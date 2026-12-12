@@ -18,7 +18,7 @@ from types import ModuleType
 from typing import Any
 
 # Order matters only for dashboard panel order.
-FEATURES: list[str] = ["sdrbox.store"]
+FEATURES: list[str] = ["sdrbox.store", "sdrbox.scheduler"]
 
 
 class Extension:
