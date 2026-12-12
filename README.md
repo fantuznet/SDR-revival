@@ -153,6 +153,30 @@ the two TX flowgraphs do, and only inside `config/tx-bands.toml`, with a Morse
 ID, at the lowest gain, after `--dummy-load`; see
 [gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only).
 
+## Checks (CI)
+
+Every pull request runs [CI](.github/workflows/ci.yml) on Debian 13 and
+Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
+
+| Job | What it checks |
+| --- | --- |
+| Lint and static checks | `ruff check` and `ruff format --check` (config in `ruff.toml`), shellcheck on every `*.sh`, flowgraph structure (`scripts/ci/check_grc.py`), markdownlint, relative links and anchors (lychee), workflow files (actionlint) |
+| Packages | every apt package list resolves on each distro |
+| sdrbox tests | controller tests against simulated devices, coverage at least 85% |
+| GNU Radio flowgraphs | every `.grc` compiles with `grcc`; receive and TX-guard chains run on synthetic recordings |
+
+Run the quick ones locally before pushing:
+
+```sh
+pip install -r .github/ci-requirements.txt
+ruff check . && ruff format --check .
+python3 scripts/ci/check_grc.py
+(cd sdrbox && pytest)
+```
+
+External links are checked weekly ([links.yml](.github/workflows/links.yml)),
+and Dependabot proposes GitHub Actions and Python updates every Monday.
+
 ## Status
 
 Written before the hardware was unpacked; not yet run on the real devices.

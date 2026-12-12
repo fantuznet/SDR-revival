@@ -1,46 +1,148 @@
 name: CI
 
 on:
+  pull_request: {}
   push:
-  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  shellcheck:
-    runs-on: ubuntu-latest
+  lint:
+    name: Lint and static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-      - run: shellcheck -x -S warning scripts/*.sh
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Python and pip download cache
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: .github/ci-requirements.txt
+      - name: Install pinned lint tools
+        run: python -m pip install -r .github/ci-requirements.txt
+      - name: Ruff lint (sdrbox, sdrdsp, tests, tools)
+        run: ruff check --output-format=github .
+      - name: Ruff format is applied
+        run: ruff format --check --diff .
+      - name: Shellcheck every tracked shell script
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -x -S warning
+      - name: Validate GNU Radio flowgraph structure
+        run: python scripts/ci/check_grc.py
+      - name: Lint Markdown with pinned markdownlint-cli2
+        run: npx --yes markdownlint-cli2@0.24.2 '**/*.md'
+      - name: Check relative links and anchors with pinned lychee
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/lychee.tar.gz"
+          printf '1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  %s\n' "$RUNNER_TEMP/lychee.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/lychee.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
+          "$RUNNER_TEMP/lychee" --offline --include-fragments --no-progress './**/*.md'
+      - name: Lint every GitHub workflow with pinned actionlint
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/actionlint.tar.gz"
+          printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
 
   packages:
     # Both targets are first class: every package list must resolve on each.
+    name: Packages (${{ matrix.image }})
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:26.04", "debian:trixie"]
-    runs-on: ubuntu-latest
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
-      - run: scripts/ci-check-packages.sh
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every package list resolves on this distro
+        run: scripts/ci-check-packages.sh
+
+  sdrbox:
+    # The controller runs against simulated devices; no radios in CI.
+    name: sdrbox tests (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the distro's Python
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 python3-venv
+      - name: Install sdrbox with web and test extras
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q -e './sdrbox[web,test]' pytest-cov
+      - name: Run tests with a coverage floor
+        working-directory: sdrbox
+        run: /tmp/venv/bin/pytest -q --cov=sdrbox --cov-report=term-missing:skip-covered --cov-fail-under=85
 
   gnuradio:
-    # Flowgraphs compile and every receive/transmit chain works end to end on
-    # synthetic recordings (no radios in CI), on both targets.
+    # Flowgraphs compile with grcc and every receive/transmit chain works end
+    # to end on synthetic recordings (no radios in CI), on both targets.
+    name: GNU Radio flowgraphs (${{ matrix.image }})
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:26.04", "debian:trixie"]
-    runs-on: ubuntu-latest
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install GNU Radio
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gnuradio python3-pytest python3-numpy python3-pyqt5 python3-yaml make
+      - name: Require grcc so the flowgraph tests cannot silently skip
+        run: command -v grcc
       - name: Compile flowgraphs and run tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: make -C gnuradio check
+
+  gate:
+    # The one check to require in branch rules: it passes only when every
+    # job above passed, so new jobs never need a settings change.
+    name: CI gate
+    if: ${{ !cancelled() }}
+    needs: [lint, packages, sdrbox, gnuradio]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS_JSON" | jq -e 'all(.[]; .result == "success")' > /dev/null
