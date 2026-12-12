@@ -1,6 +1,7 @@
-# sdrbox: unified multi-receiver control (proposal)
+# sdrbox: unified multi-receiver control
 
-Status: proposal, waiting for review. Nothing below is built yet.
+Status: built and tested against simulated devices and recorded signals;
+not yet run on the real radios. See "Delivery in steps" below.
 
 ## Goal
 

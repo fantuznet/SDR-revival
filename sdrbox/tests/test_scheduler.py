@@ -558,6 +558,7 @@ def test_features_are_wired_into_serve(tmp_path, manager):
         ["serve", "--db", str(tmp_path / "m.db"), "--tle-file", str(DATA / "sats.tle")]
     )
     exts = extensions.build(args, cfg.load(EXAMPLE), manager)
-    assert [e.name for e in exts] == ["store", "schedule"]
-    assert exts[1].scheduler.elements.file == DATA / "sats.tle"
-    exts[0].store.close()
+    by_name = {e.name: e for e in exts}
+    assert {"store", "schedule"} <= set(by_name)
+    assert by_name["schedule"].scheduler.elements.file == DATA / "sats.tle"
+    by_name["store"].store.close()
