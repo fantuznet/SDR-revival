@@ -1,0 +1,83 @@
+#### SDR box: Debian 13 (trixie) unattended install. THIS ERASES THE TARGET DISK.
+#
+# Template rendered by image/build-iso.sh. The upper-case placeholders between at-signs are replaced at
+# build time; do not use this file as-is. Reference:
+# https://www.debian.org/releases/trixie/amd64/apbs04.en.html
+#
+# Boot entry: "SDR box: automatic install (ERASES DISK)". It passes
+#   auto=true priority=critical preseed/file=/cdrom/sdrbox/preseed.cfg
+# so every question below is answered and only unanswered critical ones are
+# asked. In the default (confirm) build the "Write the changes to disks?"
+# question is left unanswered on purpose: the installer stops once and shows
+# which disk it is about to wipe.
+
+### Localisation (also on the kernel command line, because these are asked
+### before the preseed file is read)
+d-i debian-installer/locale string en_US.UTF-8
+d-i debian-installer/language string en
+d-i debian-installer/country string @COUNTRY@
+d-i localechooser/supported-locales multiselect en_US.UTF-8
+d-i keyboard-configuration/xkb-keymap select @KEYMAP@
+
+### Network: wired DHCP on the first interface with a link
+d-i netcfg/choose_interface select auto
+d-i netcfg/link_wait_timeout string 10
+d-i netcfg/dhcp_timeout string 60
+d-i netcfg/get_hostname string @HOSTNAME@
+d-i netcfg/get_domain string local
+d-i netcfg/hostname string @HOSTNAME@
+d-i hw-detect/load_firmware boolean true
+
+### Mirror
+d-i mirror/country string manual
+d-i mirror/http/hostname string deb.debian.org
+d-i mirror/http/directory string /debian
+d-i mirror/http/proxy string
+
+### Accounts: no root password (sudo for the first user), user @USERNAME@
+d-i passwd/root-login boolean false
+d-i passwd/make-user boolean true
+d-i passwd/user-fullname string SDR box
+d-i passwd/username string @USERNAME@
+d-i passwd/user-password-crypted password @PASSWORD_HASH@
+d-i passwd/user-default-groups string audio dialout plugdev video sudo
+
+### Clock
+d-i clock-setup/utc boolean true
+d-i time/zone string @TIMEZONE@
+d-i clock-setup/ntp boolean true
+
+### Partitioning: whole disk, one root partition plus swap (EFI added on UEFI).
+### With more than one disk the installer asks which one; unplug the others.
+d-i partman-auto/method string regular
+d-i partman-auto/choose_recipe select atomic
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-md/device_remove_md boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true
+d-i partman-efi/non_efi_system boolean true
+d-i partman-partitioning/confirm_write_new_label boolean true
+d-i partman/choose_partition select finish
+@PARTMAN_CONFIRM@
+
+### Packages: contrib for the bladeRF FPGA and FX3 images, non-free firmware
+d-i apt-setup/contrib boolean true
+d-i apt-setup/non-free-firmware boolean true
+d-i apt-setup/services-select multiselect security, updates
+d-i apt-setup/disable-cdrom-entries boolean true
+tasksel tasksel/first multiselect standard, ssh-server
+d-i pkgsel/include string openssh-server sudo ca-certificates curl git
+d-i pkgsel/upgrade select full-upgrade
+popularity-contest popularity-contest/participate boolean false
+
+### Boot loader
+d-i grub-installer/only_debian boolean true
+d-i grub-installer/with_other_os boolean true
+d-i grub-installer/bootdev string default
+
+### Our packages, first-boot wizard, SSH (see image/common/late-command.sh)
+d-i preseed/late_command string sh /cdrom/sdrbox/late-command.sh debian
+
+### Finish
+d-i finish-install/reboot_in_progress note
+d-i cdrom-detect/eject boolean true

@@ -1,0 +1,42 @@
+# SDR box: Ubuntu 26.04 LTS unattended install. THIS ERASES THE TARGET DISK.
+#
+# Template rendered by image/build-iso.sh into /autoinstall.yaml at the root
+# of the ISO, where Subiquity looks for it. The upper-case placeholders between at-signs are replaced at
+# build time; do not use this file as-is. Schema and reference:
+# https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html
+#
+# Without "autoinstall" on the kernel command line Subiquity stops once before
+# touching the disk and asks "Continue with autoinstall? (yes|no)". The
+# default (confirm) build keeps that question; only a --no-confirm build adds
+# the kernel argument.
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: @KEYMAP@
+  timezone: @TIMEZONE@
+  refresh-installer:
+    update: false
+  identity:
+    hostname: @HOSTNAME@
+    realname: SDR box
+    username: @USERNAME@
+    password: "@PASSWORD_HASH@"
+  ssh:
+    install-server: true
+    allow-pw: true
+    authorized-keys: @SSH_KEYS_YAML@
+  # Whole disk, no LVM. With several disks Subiquity picks the largest one:
+  # unplug the others before installing.
+  storage:
+    layout:
+      name: direct
+  packages:
+    - ca-certificates
+    - curl
+    - git
+  updates: security
+  # Our packages, first-boot wizard, SSH (see image/common/late-command.sh)
+  late-commands:
+    - sh /cdrom/sdrbox/late-command.sh ubuntu
+  shutdown: reboot
