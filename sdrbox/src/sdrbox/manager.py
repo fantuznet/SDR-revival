@@ -87,7 +87,7 @@ class Manager:
                 if job.name != name:
                     self.supervisor.stop(job.name)
                     self.emit("stopped", station=job.name)
-            job = self.supervisor.start(name, key, argv, restart=st.run != "recorder")
+            job = self.supervisor.start(name, key, argv, restart=commands.restarts(st))
         self.emit("started", station=name, job=job)
         return job
 
@@ -164,6 +164,7 @@ class Manager:
                     "rate": st.rate,
                     "decoder": st.decoder,
                     "profiles": list(st.profiles),
+                    "extra": st.extra,
                     "autostart": st.autostart,
                     "state": job.state if job else "stopped",
                     "job": job.summary() if job else None,

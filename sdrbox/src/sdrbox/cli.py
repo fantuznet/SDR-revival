@@ -62,6 +62,8 @@ def _describe(station: cfg.Station | None) -> str:
     if station.run == "free":
         return f"{station.name}: free for SDR++ / GNU Radio"
     detail = station.decoder or ",".join(station.profiles) or ""
+    if station.run == "sdrdsp":
+        detail = " ".join(str(station.extra.get(k, "")) for k in ("command", "mode")).strip()
     if station.freq:
         detail = f"{detail} @ {format_hz(station.freq)}".strip()
     return f"{station.name}: {station.run} {detail}".rstrip()

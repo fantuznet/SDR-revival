@@ -8,10 +8,11 @@ from typing import Any
 
 import yaml
 
+from . import sdrdsp_jobs
 from .inventory import Device
 from .units import parse_hz
 
-RUN_TYPES = ("openwebrx", "decoder", "recorder", "free")
+RUN_TYPES = ("openwebrx", "decoder", "recorder", "sdrdsp", "free")
 DEFAULT_PATH = Path("/etc/sdrbox/stations.yaml")
 
 
@@ -98,6 +99,11 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         raise ConfigError(f"station {name!r}: run {run!r} needs 'freq'")
     if run == "openwebrx" and not raw.get("profiles"):
         raise ConfigError(f"station {name!r}: run 'openwebrx' needs at least one profile")
+    if run == "sdrdsp":
+        try:
+            sdrdsp_jobs.validate(raw)
+        except ValueError as exc:
+            raise ConfigError(f"station {name!r}: {exc}") from None
     gain = raw.get("gain")
     return Station(
         name=name,

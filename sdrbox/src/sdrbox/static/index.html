@@ -104,6 +104,14 @@ function describe(st) {
   if (st.run === "free") return "Free for SDR++ / GNU Radio";
   if (st.run === "openwebrx") return "OpenWebRX+: " + st.profiles.join(", ");
   if (st.run === "recorder") return "Recording " + hz(st.freq) + " @ " + hz(st.rate).replace("Hz", "S/s");
+  if (st.run === "sdrdsp") {
+    const x = st.extra || {};
+    const src = x.source ? " from " + String(x.source).split("/").pop() : "";
+    if (x.command === "multi") return "sdrdsp multi: " + String(x.receivers || "").split("/").pop();
+    if (x.command === "record") return "sdrdsp recording " + hz(st.freq) + (x.channel ? " (" + x.channel + " slice)" : "") + src;
+    const ev = x.events === "none" || x.events === false ? "" : " · " + (x.events || "signal") + " events";
+    return "sdrdsp " + String(x.mode || "").toUpperCase() + " @ " + hz(st.freq) + ev + src;
+  }
   return st.decoder + " @ " + hz(st.freq);
 }
 

@@ -1,0 +1,172 @@
+"""End to end: sdrbox supervises an sdrdsp receiver fed from a recorded signal.
+
+A synthetic SigMF recording holds an NBFM carrier keyed in Morse. A station
+`run: sdrdsp` with `source: file:...` makes sdrbox start the real
+`python3 -m sdrdsp rx ... --events`, whose JSON lines the supervisor turns
+into decoded messages: the Morse text (or the key-down events) must show up
+in manager.feed. Needs GNU Radio; skipped cleanly without it.
+"""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+gr = pytest.importorskip("gnuradio.gr")
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "sdrbox" / "src"))
+
+from sdrbox.commands import Settings
+from sdrbox.inventory import SimulatedBackend
+from sdrbox.manager import Manager
+
+from sdrbox import config as cfg
+from sdrdsp import morse
+from sdrdsp.testsignal import write_test_recording
+
+TEXT = "CQ DE HB9GUS"
+WPM = 20
+EVENTS = ["--out", "null", "--events", "morse"]
+
+
+def wait_for(cond, timeout=60.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture
+def recording(tmp):
+    return write_test_recording(
+        tmp / "cw",
+        "nbfm",
+        seconds=1.0,
+        rate=2.4e6,
+        center=145.0e6,
+        offset=250e3,
+        morse=TEXT,
+        wpm=WPM,
+    )
+
+
+def manager_for(station: dict, data_dir: Path) -> Manager:
+    conf = cfg.parse(
+        {
+            "devices": {"nesdr": {"match": {"driver": "rtlsdr", "serial": "00000002"}}},
+            "stations": {"cw": {"device": "nesdr", "run": "sdrdsp", **station}},
+        }
+    )
+    settings = Settings(data_dir=data_dir, sdrdsp_dir=ROOT, sdrdsp_python=sys.executable)
+    backend = SimulatedBackend([{"driver": "rtlsdr", "serial": "00000002"}])
+    return Manager(conf, backend, settings)
+
+
+def test_cli_prints_morse_event(tmp, recording):
+    out = subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "rx", f"file:{recording}", "145.25M", "nbfm", *EVENTS],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    events = [json.loads(line) for line in out.stdout.splitlines() if line.startswith("{")]
+    assert events == [
+        {
+            "event": "morse",
+            "freq": 145250000,
+            "text": TEXT,
+            "wpm": pytest.approx(WPM, rel=0.1),
+            "t": pytest.approx(0.3, abs=0.02),
+            "duration_s": pytest.approx(morse.duration(TEXT, WPM), abs=0.05),
+            "peak_db": pytest.approx(-10.5, abs=1.5),
+        }
+    ]
+
+
+def test_sdrbox_station_decodes_morse_from_recording(tmp, recording):
+    mgr = manager_for(
+        {"command": "rx", "freq": "145.25M", "mode": "nbfm", "events": "morse"}
+        | {"source": f"file:{recording}"},
+        tmp,
+    )
+    try:
+        job = mgr.start_station("cw")
+        assert job.argv[3:6] == ["-m", "sdrdsp", "rx"]
+        assert wait_for(lambda: any(m["data"].get("event") == "morse" for m in mgr.feed))
+        msg = next(m for m in mgr.feed if m["data"].get("event") == "morse")
+        assert msg["station"] == "cw"
+        assert msg["data"]["text"] == TEXT
+        # A replay ends by itself and is not restarted.
+        assert wait_for(lambda: job.state == "finished"), list(job.log)
+        assert job.restarts == 0
+    finally:
+        mgr.shutdown()
+
+
+def test_sdrbox_station_reports_signal_events(tmp, recording):
+    # A relative source path is taken from the data directory.
+    mgr = manager_for(
+        {"command": "rx", "freq": "145.25M", "mode": "nbfm", "squelch": -40}
+        | {"source": "file:" + Path(recording).name},
+        Path(recording).parent,
+    )
+    try:
+        job = mgr.start_station("cw")
+        assert wait_for(lambda: job.state in ("finished", "failed")), list(job.log)
+        assert job.state == "finished", list(job.log)
+        events = [m["data"] for m in mgr.feed]
+        opens = [e for e in events if e["state"] == "open"]
+        closes = [e for e in events if e["state"] == "close"]
+        marks = sum(1 for on, _ in morse.units(TEXT) if on)
+        assert len(opens) == len(closes) == marks
+        assert all(e["event"] == "signal" and e["freq"] == 145250000 for e in events)
+        dot = 1.2 / WPM
+        durations = sorted(e["duration_s"] for e in closes)
+        assert durations[0] == pytest.approx(dot, abs=0.02)
+        assert durations[-1] == pytest.approx(3 * dot, abs=0.02)
+    finally:
+        mgr.shutdown()
+
+
+def test_wrong_channel_gives_no_events(tmp, recording):
+    mgr = manager_for(
+        {"command": "rx", "freq": "144.75M", "mode": "nbfm", "squelch": -40}
+        | {"source": f"file:{recording}"},
+        tmp,
+    )
+    try:
+        job = mgr.start_station("cw")
+        assert wait_for(lambda: job.state in ("finished", "failed"))
+        assert job.state == "finished", list(job.log)
+        assert list(mgr.feed) == []
+    finally:
+        mgr.shutdown()
+
+
+def test_record_job_writes_sigmf_and_reports_it(tmp, recording):
+    mgr = manager_for(
+        {"command": "record", "freq": "145.25M", "channel": "48k", "format": "cf32_le"}
+        | {"source": f"file:{recording}"},
+        tmp / "data",
+    )
+    try:
+        job = mgr.start_station("cw")
+        assert wait_for(lambda: job.state in ("finished", "failed")), list(job.log)
+        assert job.state == "finished", list(job.log)
+        done = [m["data"] for m in mgr.feed if m["data"].get("state") == "done"]
+        assert len(done) == 1 and done[0]["event"] == "recording"
+        path = Path(done[0]["path"])
+        assert path.parent == tmp / "data" / "recordings" / "cw"
+        assert path.with_suffix(".sigmf-meta").exists()
+        assert done[0]["rate"] == 48000
+        assert done[0]["seconds"] > 3
+    finally:
+        mgr.shutdown()
