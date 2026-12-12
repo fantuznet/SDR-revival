@@ -1,0 +1,22 @@
+Package: sdr-box
+Version: @VERSION@
+Architecture: all
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: sdrbox (= @VERSION@), sdrdsp (= @VERSION@), @BASE_DEPENDS@
+Recommends: @RECOMMENDS@
+Suggests: @SUGGESTS@
+Section: hamradio
+Priority: optional
+Homepage: @HOMEPAGE@
+Description: SDR box: five receivers on one Linux PC (metapackage)
+ Installs everything the SDR box needs in one step: drivers and SoapySDR
+ modules for the RTL-SDR, Airspy, HackRF and bladeRF, GNU Radio, the sdrbox
+ controller and dashboard, and the sdrdsp tools.
+ .
+ Also blacklists the kernel DVB-T and HackRF V4L2 drivers that grab the
+ radios, and adds sdr-healthcheck.timer (identify and stream-test every
+ radio daily at 04:30, results in /var/log/sdr-box/health.log).
+ .
+ The package list is config/packages/base.list in the source repository,
+ the same list scripts/01-install.sh installs.

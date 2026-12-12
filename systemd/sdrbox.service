@@ -1,5 +1,6 @@
 # sdrbox: runs the stations in /etc/sdrbox/stations.yaml and the dashboard on :8080.
-# Install: see sdrbox/README.md
+# Installed by the sdrbox package (sudo apt install ./dist/sdr-box_*.deb); see sdrbox/README.md.
+# Running from a source venv instead? Override ExecStart in a drop-in (systemctl edit sdrbox).
 [Unit]
 Description=sdrbox multi-receiver control
 After=network-online.target docker.service
@@ -9,7 +10,7 @@ Wants=network-online.target
 Type=simple
 User=sdr
 Group=plugdev
-ExecStart=/opt/sdr-box/venv/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073
+ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073
 Restart=on-failure
 RestartSec=5
 # Jobs run as children; stopping sdrbox stops them.

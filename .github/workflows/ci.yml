@@ -131,12 +131,51 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: make -C gnuradio check
 
+  install:
+    # Build the .deb packages and install them in a clean container: files,
+    # user, commands, first-boot wizard, unit files, dashboard, then purge.
+    # Same script runs locally: scripts/ci/install-test.sh (see its header).
+    name: Package install (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, apt install, check and purge the packages
+        run: scripts/ci/install-test.sh debs
+
+  installer:
+    # The base installer on a fresh system (no Docker, no desktop tools), with
+    # the packages on top, as on a new box.
+    name: Installer script (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run 01-install.sh --no-docker --no-gui --with-debs and check
+        run: scripts/ci/install-test.sh installer
+
   gate:
     # The one check to require in branch rules: it passes only when every
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio]
+    needs: [lint, packages, sdrbox, gnuradio, install, installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

@@ -22,6 +22,7 @@ FEATURES: list[str] = [
     "sdrbox.openwebrx",
     "sdrbox.store",
     "sdrbox.scheduler",
+    "sdrbox.wizard",
 ]
 
 

@@ -33,6 +33,37 @@ base package is missing on either. Distribution differences are handled in
 | bladeRF x115 + XB-200 (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
 | HackRF One + PortaPack (Mayhem) | Free for SDR++ exploring and GNU Radio TX |
 
+## Quick install (packages)
+
+Three packages, built from this repository, install the whole box in one
+step on Debian 13 or Ubuntu 26.04 (enable universe on Ubuntu first:
+`sudo add-apt-repository universe`):
+
+```bash
+git clone <this repo> ~/sdr-box && cd ~/sdr-box
+./scripts/build-debs.sh                 # needs only dpkg-deb; writes dist/*.deb
+sudo apt install ./dist/*.deb           # sdr-box (metapackage), sdrbox, sdrdsp
+sudo reboot                             # applies the kernel blacklist
+```
+
+| Package | What it installs |
+| --- | --- |
+| `sdr-box` | Metapackage: drivers and SoapySDR modules from `config/packages/base.list`, GNU Radio, the kernel blacklist, `sdr-healthcheck.timer`; recommends the decoders and bladeRF firmware |
+| `sdrbox` | Controller and dashboard (`/usr/bin/sdrbox`, distro `python3-fastapi`/`uvicorn`, no venv), `sdrbox.service` as user `sdr` (group plugdev), first-boot setup, `/etc/sdrbox/stations.yaml`, udev access, `sdr-record`, `sdr-check` |
+| `sdrdsp` | GNU Radio command-line tools (`sdrdsp rx`, `record`, `multi`, `tx-test`) and the flowgraphs in `/usr/share/sdrdsp/flowgraphs` |
+
+On the first boot with radios plugged in, `sdrbox-firstboot.service` runs
+`sdrbox setup --firstboot`: it writes a stations file for the radios it finds,
+then enables the dashboard on port 8080. To choose yourself (SpyVerter on the
+Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
+`sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup.
+Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
+
+`sudo ./scripts/01-install.sh --with-debs` does the same after the base
+install below. The packages are architecture-independent; the build is plain
+`dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in
+clean Debian and Ubuntu containers on every pull request.
+
 ## Setup, in order
 
 Plug devices in one at a time; each step ends with a check.
@@ -164,6 +195,8 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Packages | every apt package list resolves on each distro |
 | sdrbox tests | controller tests against simulated devices, coverage at least 85% |
 | GNU Radio flowgraphs | every `.grc` compiles with `grcc`; receive and TX-guard chains run on synthetic recordings |
+| Package install | `scripts/ci/install-test.sh`: build the `.deb` files, `apt install` them in a clean container, check files, user, `sdrbox check`/`status`/`setup`, `systemd-analyze verify`, the dashboard's `/api/status`, lintian, then purge |
+| Installer script | `scripts/01-install.sh --no-docker --no-gui --with-debs` in a clean container, then the same checks |
 
 Run the quick ones locally before pushing:
 
@@ -172,6 +205,7 @@ pip install -r .github/ci-requirements.txt
 ruff check . && ruff format --check .
 python3 scripts/ci/check_grc.py
 (cd sdrbox && pytest)
+docker run --rm -v "$PWD:/src" -w /src debian:trixie scripts/ci/install-test.sh   # package install test
 ```
 
 External links are checked weekly ([links.yml](.github/workflows/links.yml)),
