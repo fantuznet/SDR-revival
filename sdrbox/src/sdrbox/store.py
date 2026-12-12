@@ -1,0 +1,753 @@
+"""Decoded-message store: every decode in SQLite, searchable from the API.
+
+Each message a decoder prints is classified (adsb, ais, aprs, pager, ism,
+other), its key fields go into indexed columns and the whole message is
+kept as JSON. Text search uses SQLite FTS5 when the library has it and
+falls back to LIKE. readsb and dump1090 write aircraft.json files rather
+than printing lines, so a poller reads those; Direwolf and multimon-ng
+print text, which small parsers here turn into messages.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .extensions import Extension
+
+DEFAULT_DB = Path("/var/lib/sdrbox/messages.db")
+KINDS = ("adsb", "ais", "aprs", "pager", "ism", "other")
+DECODER_KIND = {
+    "readsb": "adsb",
+    "dump1090": "adsb",
+    "rtl_433": "ism",
+    "direwolf": "aprs",
+    "multimon": "pager",
+    "ais-catcher": "ais",
+    "aiscatcher": "ais",
+    "ais": "ais",
+}
+ADSB_DECODERS = ("readsb", "dump1090")
+MAX_LIMIT = 1000
+MAX_EXPORT = 100_000
+
+
+# -- classification -------------------------------------------------------
+
+
+def _s(v: Any) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None
+
+
+def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, str | None]:
+    """(kind, ident, label) for a decoded message.
+
+    ident is the thing that sent it (ICAO hex, MMSI, callsign, pager
+    address, sensor id) and label its human name or text (flight, ship
+    name, APRS comment, page text, sensor model).
+    """
+    kind = DECODER_KIND.get(decoder or "")
+    if kind is None:
+        if "mmsi" in data:
+            kind = "ais"
+        elif "hex" in data or "icao" in data:
+            kind = "adsb"
+        elif "model" in data:
+            kind = "ism"
+        elif "address" in data and ("message" in data or "protocol" in data):
+            kind = "pager"
+        elif ("src" in data or "from" in data) and ("info" in data or "path" in data):
+            kind = "aprs"
+        else:
+            kind = "other"
+    if kind == "adsb":
+        ident = _s(data.get("hex") or data.get("icao"))
+        return kind, ident.lower() if ident else None, _s(data.get("flight"))
+    if kind == "ais":
+        return kind, _s(data.get("mmsi")), _s(data.get("shipname") or data.get("name"))
+    if kind == "aprs":
+        return (
+            kind,
+            _s(data.get("src") or data.get("from")),
+            _s(data.get("comment") or data.get("info")),
+        )
+    if kind == "pager":
+        return kind, _s(data.get("address")), _s(data.get("message"))
+    if kind == "ism":
+        return (
+            kind,
+            _s(data.get("id") if "id" in data else data.get("channel")),
+            _s(data.get("model")),
+        )
+    return kind, None, None
+
+
+def _search_text(station: str, kind: str, data: dict) -> str:
+    parts = [station, kind]
+    for k, v in data.items():
+        if isinstance(v, str | int | float) and not isinstance(v, bool):
+            parts.append(f"{k} {v}")
+    return " ".join(parts)
+
+
+# -- text decoders --------------------------------------------------------
+
+_DIREWOLF = re.compile(
+    r"^(?:\[[\d.]+\]\s*)?(?P<src>[A-Za-z0-9]{1,6}(?:-[A-Za-z0-9]{1,2})?)>"
+    r"(?P<dst>[A-Za-z0-9-]+)(?P<path>(?:,[A-Za-z0-9*-]+)*):(?P<info>.*)$"
+)
+_APRS_POS = re.compile(
+    r"^[!=/@](?:\d{6}[hz/])?(?P<lat>\d{4}\.\d{2})(?P<ns>[NS]).(?P<lon>\d{5}\.\d{2})(?P<ew>[EW])"
+)
+_POCSAG = re.compile(
+    r"^(?P<protocol>POCSAG\d+):\s+Address:\s*(?P<address>\d+)\s+Function:\s*(?P<function>\d+)"
+    r"(?:\s+(?P<type>Alpha|Numeric):\s?(?P<message>.*))?$"
+)
+
+
+def parse_direwolf(line: str) -> dict | None:
+    """An APRS frame as Direwolf prints it: [0.3] SRC>DST,PATH:info"""
+    m = _DIREWOLF.match(line.strip())
+    if not m:
+        return None
+    out: dict[str, Any] = {
+        "src": m["src"].upper(),
+        "dst": m["dst"].upper(),
+        "path": [p for p in m["path"].split(",") if p],
+        "info": m["info"],
+    }
+    pos = _APRS_POS.match(m["info"])
+    if pos:
+        lat = int(pos["lat"][:2]) + float(pos["lat"][2:]) / 60
+        lon = int(pos["lon"][:3]) + float(pos["lon"][3:]) / 60
+        out["lat"] = round(-lat if pos["ns"] == "S" else lat, 5)
+        out["lon"] = round(-lon if pos["ew"] == "W" else lon, 5)
+    return out
+
+
+def parse_multimon(line: str) -> dict | None:
+    """A POCSAG line (`-t raw -a POCSAG1200`) or a FLEX pipe line from multimon-ng."""
+    line = line.strip()
+    m = _POCSAG.match(line)
+    if m:
+        out: dict[str, Any] = {
+            "protocol": m["protocol"],
+            "address": int(m["address"]),
+            "function": int(m["function"]),
+        }
+        if m["type"]:
+            out["type"] = m["type"].lower()
+            out["message"] = m["message"].rstrip()
+        return out
+    if line.startswith("FLEX"):
+        parts = line.split("|")
+        if len(parts) >= 7 and parts[4].strip().isdigit():
+            return {
+                "protocol": parts[0].rstrip(":"),
+                "address": int(parts[4]),
+                "type": parts[5].strip().lower(),
+                "message": "|".join(parts[6:]).strip(),
+            }
+    return None
+
+
+TEXT_PARSERS = {"direwolf": parse_direwolf, "multimon": parse_multimon}
+
+
+# -- times ----------------------------------------------------------------
+
+_REL = re.compile(r"^(\d+(?:\.\d+)?)\s*([smhd])$")
+
+
+def parse_time(value: str | float | None, now: float | None = None) -> float | None:
+    """Epoch seconds from a number, an ISO 8601 time, or "15m"/"2h"/"7d" ago."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    v = str(value).strip()
+    with contextlib.suppress(ValueError):
+        return float(v)
+    m = _REL.match(v)
+    if m:
+        mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+        return (time.time() if now is None else now) - float(m[1]) * mult
+    try:
+        dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"bad time {value!r}: use epoch seconds, ISO 8601 or 15m/2h/7d") from None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.timestamp()
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+# -- the store ------------------------------------------------------------
+
+
+class Store:
+    """Thread-safe SQLite message store (one connection, one lock, WAL)."""
+
+    def __init__(self, path: str | Path = DEFAULT_DB, fts: bool | None = None):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        with self._lock:
+            if self.path != ":memory:":
+                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.execute("PRAGMA synchronous=NORMAL")
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY,
+                    ts REAL NOT NULL,
+                    station TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    ident TEXT,
+                    label TEXT,
+                    text TEXT NOT NULL,
+                    data TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
+                CREATE INDEX IF NOT EXISTS messages_kind_ts ON messages(kind, ts);
+                CREATE INDEX IF NOT EXISTS messages_station_ts ON messages(station, ts);
+                CREATE INDEX IF NOT EXISTS messages_ident ON messages(ident);
+                """
+            )
+            self.fts = self._setup_fts() if fts is not False else False
+
+    def _setup_fts(self) -> bool:
+        try:
+            self._db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, tokenize='unicode61')"
+            )
+        except sqlite3.OperationalError:
+            return False
+        return True
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- writing ---------------------------------------------------------
+    def add(
+        self,
+        station: str,
+        data: dict,
+        received: float | None = None,
+        decoder: str | None = None,
+    ) -> int:
+        return self.add_many([(station, data, received, decoder)])[0]
+
+    def add_many(self, rows: list[tuple[str, dict, float | None, str | None]]) -> list[int]:
+        ids = []
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                for station, data, received, decoder in rows:
+                    kind, ident, label = classify(data, decoder)
+                    text = _search_text(station, kind, data)
+                    cur = self._db.execute(
+                        "INSERT INTO messages(ts, station, kind, ident, label, text, data)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            time.time() if received is None else received,
+                            station,
+                            kind,
+                            ident,
+                            label,
+                            text,
+                            json.dumps(data, default=str),
+                        ),
+                    )
+                    if self.fts:
+                        self._db.execute(
+                            "INSERT INTO messages_fts(rowid, text) VALUES (?, ?)",
+                            (cur.lastrowid, text),
+                        )
+                    ids.append(cur.lastrowid)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return ids
+
+    def purge(self, older_than: float) -> int:
+        """Delete messages received before the given epoch time."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            if self.fts:
+                self._db.execute(
+                    "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE ts < ?)",
+                    (older_than,),
+                )
+            n = self._db.execute("DELETE FROM messages WHERE ts < ?", (older_than,)).rowcount
+            self._db.execute("COMMIT")
+        return n
+
+    # -- reading ---------------------------------------------------------
+    def _where(self, q, kind, station, since, until) -> tuple[str, list]:
+        clauses, params = [], []
+        if kind:
+            kinds = [k for k in str(kind).split(",") if k]
+            clauses.append(f"m.kind IN ({','.join('?' * len(kinds))})")
+            params += kinds
+        if station:
+            clauses.append("m.station = ?")
+            params.append(station)
+        if since is not None:
+            clauses.append("m.ts >= ?")
+            params.append(since)
+        if until is not None:
+            clauses.append("m.ts < ?")
+            params.append(until)
+        tokens = re.findall(r"[\w.:/-]+", q or "")
+        if tokens and self.fts:
+            fts_q = " ".join('"' + t.replace('"', "") + '"*' for t in tokens)
+            clauses.append("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)")
+            params.append(fts_q)
+        else:
+            for t in tokens:
+                clauses.append("m.text LIKE ? ESCAPE '\\'")
+                params.append("%" + re.sub(r"([%_\\])", r"\\\1", t) + "%")
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    def search(
+        self,
+        q: str | None = None,
+        kind: str | None = None,
+        station: str | None = None,
+        since: float | None = None,
+        until: float | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict:
+        where, params = self._where(q, kind, station, since, until)
+        limit = max(0, min(int(limit), MAX_EXPORT))
+        with self._lock:
+            total = self._db.execute(f"SELECT count(*) FROM messages m{where}", params).fetchone()[
+                0
+            ]
+            rows = self._db.execute(
+                f"SELECT * FROM messages m{where} ORDER BY m.ts DESC, m.id DESC LIMIT ? OFFSET ?",
+                [*params, limit, max(0, int(offset))],
+            ).fetchall()
+        return {"total": total, "items": [self._row(r) for r in rows]}
+
+    @staticmethod
+    def _row(r: sqlite3.Row) -> dict:
+        return {
+            "id": r["id"],
+            "time": r["ts"],
+            "iso": _iso(r["ts"]),
+            "station": r["station"],
+            "kind": r["kind"],
+            "ident": r["ident"],
+            "label": r["label"],
+            "data": json.loads(r["data"]),
+        }
+
+    def stats(self) -> dict:
+        with self._lock:
+            kinds = self._db.execute(
+                "SELECT kind, count(*) n, max(ts) last, count(DISTINCT ident) idents"
+                " FROM messages GROUP BY kind ORDER BY kind"
+            ).fetchall()
+            stations = self._db.execute(
+                "SELECT station, count(*) n, max(ts) last FROM messages GROUP BY station"
+                " ORDER BY station"
+            ).fetchall()
+            first = self._db.execute("SELECT min(ts) FROM messages").fetchone()[0]
+        return {
+            "total": sum(r["n"] for r in kinds),
+            "first": first,
+            "kinds": {
+                r["kind"]: {"count": r["n"], "last": r["last"], "distinct": r["idents"]}
+                for r in kinds
+            },
+            "stations": {r["station"]: {"count": r["n"], "last": r["last"]} for r in stations},
+            "fts": self.fts,
+        }
+
+    def count(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
+
+    def export_csv(self, **filters) -> str:
+        filters.setdefault("limit", MAX_EXPORT)
+        result = self.search(**filters)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["time", "station", "kind", "ident", "label", "data"])
+        for m in result["items"]:
+            row = [m["iso"], m["station"], m["kind"], m["ident"] or "", m["label"] or ""]
+            w.writerow([*row, json.dumps(m["data"])])
+        return buf.getvalue()
+
+
+# -- readsb / dump1090 aircraft.json --------------------------------------
+
+
+class AircraftPoller:
+    """Store aircraft from readsb/dump1090 JSON output, without repeats.
+
+    An aircraft is stored when first seen, when its flight or squawk
+    changes, and otherwise at most every `interval` seconds while it keeps
+    being heard.
+    """
+
+    def __init__(self, store: Store, interval: float = 60.0, max_seen: float = 60.0):
+        self.store = store
+        self.interval = interval
+        self.max_seen = max_seen
+        self._last: dict[tuple[str, str], tuple[float, tuple]] = {}
+        self._mtimes: dict[Path, float] = {}
+
+    def poll_file(self, station: str, path: Path, now: float | None = None) -> int:
+        try:
+            mtime = path.stat().st_mtime
+            if self._mtimes.get(path) == mtime:
+                return 0
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return 0
+        self._mtimes[path] = mtime
+        now = time.time() if now is None else now
+        base = float(doc.get("now", now)) if isinstance(doc, dict) else now
+        rows = []
+        for ac in doc.get("aircraft", []) if isinstance(doc, dict) else []:
+            if not isinstance(ac, dict) or not ac.get("hex"):
+                continue
+            seen = float(ac.get("seen", 0) or 0)
+            if seen > self.max_seen:
+                continue
+            key = (station, str(ac["hex"]).lower())
+            sig = (_s(ac.get("flight")), _s(ac.get("squawk")))
+            prev = self._last.get(key)
+            if prev and prev[1] == sig and now - prev[0] < self.interval:
+                continue
+            self._last[key] = (now, sig)
+            data = {k: v for k, v in ac.items() if k not in ("seen", "seen_pos", "messages")}
+            if isinstance(data.get("flight"), str):
+                data["flight"] = data["flight"].strip()
+            rows.append((station, data, base - seen, "readsb"))
+        # forget aircraft not stored for a long time
+        cutoff = now - max(self.interval * 10, 600)
+        for k in [k for k, (t, _) in self._last.items() if t < cutoff]:
+            del self._last[k]
+        if rows:
+            self.store.add_many(rows)
+        return len(rows)
+
+
+# -- feature wiring -------------------------------------------------------
+
+
+def _store_conf(config: Any) -> dict:
+    raw = (getattr(config, "sections", None) or {}).get("store") or {}
+    if not isinstance(raw, dict):
+        raise ValueError("store: expected a mapping")
+    return raw
+
+
+def default_path(config: Any = None, explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    conf = _store_conf(config) if config is not None else {}
+    if conf.get("path"):
+        return Path(conf["path"])
+    return DEFAULT_DB
+
+
+def _usable(path: Path) -> bool:
+    d = path.parent
+    while not d.exists() and d != d.parent:
+        d = d.parent
+    return os.access(path if path.exists() else d, os.W_OK)
+
+
+class StoreExtension(Extension):
+    name = "store"
+    script = "store.js"
+
+    def __init__(
+        self,
+        store: Store,
+        manager: Any = None,
+        retention_days: float | None = 30,
+        poll_interval: float = 5.0,
+        aircraft_interval: float = 60.0,
+    ):
+        self.store = store
+        self.manager = manager
+        self.retention_days = retention_days
+        self.poll_interval = poll_interval
+        self.poller = AircraftPoller(store, aircraft_interval)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_purge = 0.0
+        self.errors = 0
+
+    def _decoder(self, station: str) -> str | None:
+        st = self.manager.config.stations.get(station) if self.manager else None
+        return st.decoder if st else None
+
+    # events
+    def attach(self, manager: Any) -> None:
+        self.manager = manager
+        manager.subscribe("message", self.on_message)
+        manager.subscribe("line", self.on_line)
+
+    def on_message(self, station: str, received: float, data: dict) -> None:
+        self.store.add(station, data, received, self._decoder(station))
+
+    def on_line(self, station: str, received: float, line: str) -> None:
+        parser = TEXT_PARSERS.get(self._decoder(station) or "")
+        msg = parser(line) if parser else None
+        if msg is not None:
+            # Through the manager so the feed and other features see it too;
+            # on_message above then stores it.
+            self.manager.publish(station, msg, received)
+
+    # background work
+    def poll_aircraft(self) -> int:
+        if self.manager is None:
+            return 0
+        n = 0
+        data_dir = Path(self.manager.settings.data_dir)
+        for name, job in self.manager.supervisor.jobs().items():
+            if job.state not in ("running", "restarting", "starting"):
+                continue
+            if self._decoder(name) in ADSB_DECODERS:
+                n += self.poller.poll_file(name, data_dir / "decoded" / name / "aircraft.json")
+        return n
+
+    def purge(self, now: float | None = None) -> int:
+        if not self.retention_days:
+            return 0
+        now = time.time() if now is None else now
+        self._last_purge = now
+        return self.store.purge(now - float(self.retention_days) * 86400)
+
+    def tick(self, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        try:
+            self.poll_aircraft()
+            if now - self._last_purge >= 3600:
+                self.purge(now)
+        except Exception:
+            self.errors += 1
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.poll_interval):
+            self.tick()
+
+    def start(self) -> None:
+        self.tick()
+        self._thread = threading.Thread(target=self._loop, name="store", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(5)
+
+    def status(self) -> dict:
+        return {"path": self.store.path, "count": self.store.count(), "fts": self.store.fts}
+
+    def routes(self, app: Any) -> None:
+        from fastapi import HTTPException
+        from fastapi.responses import Response
+
+        store = self.store
+
+        def filters(q, kind, station, since, until) -> dict:
+            if kind and any(k not in KINDS for k in kind.split(",")):
+                raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+            try:
+                return {
+                    "q": q,
+                    "kind": kind,
+                    "station": station,
+                    "since": parse_time(since),
+                    "until": parse_time(until),
+                }
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+
+        @app.get("/api/messages")
+        def messages(
+            q: str | None = None,
+            kind: str | None = None,
+            station: str | None = None,
+            since: str | None = None,
+            until: str | None = None,
+            limit: int = 100,
+            offset: int = 0,
+        ):
+            f = filters(q, kind, station, since, until)
+            return store.search(**f, limit=min(max(limit, 0), MAX_LIMIT), offset=offset)
+
+        @app.get("/api/messages/stats")
+        def message_stats():
+            return store.stats()
+
+        @app.get("/api/messages/export.csv")
+        def export(
+            q: str | None = None,
+            kind: str | None = None,
+            station: str | None = None,
+            since: str | None = None,
+            until: str | None = None,
+            limit: int = MAX_EXPORT,
+        ):
+            f = filters(q, kind, station, since, until)
+            body = store.export_csv(**f, limit=min(max(limit, 0), MAX_EXPORT))
+            return Response(
+                body,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="messages.csv"'},
+            )
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument("--db", help=f"decoded-message database (default {DEFAULT_DB})")
+    parser.add_argument("--no-store", action="store_true", help="do not keep decoded messages")
+
+
+def make_extension(args, config, manager) -> StoreExtension | None:
+    if getattr(args, "no_store", False):
+        return None
+    conf = _store_conf(config)
+    if conf.get("enabled") is False:
+        return None
+    explicit = getattr(args, "db", None) or conf.get("path")
+    path = default_path(config, getattr(args, "db", None))
+    if not explicit and not _usable(path):
+        fallback = Path.home() / ".local/share/sdrbox/messages.db"
+        print(f"sdrbox: {path} is not writable, keeping messages in {fallback}", file=sys.stderr)
+        path = fallback
+    return StoreExtension(
+        Store(path),
+        manager,
+        retention_days=conf.get("retention_days", 30),
+        poll_interval=float(conf.get("poll_interval", 5)),
+        aircraft_interval=float(conf.get("aircraft_interval", 60)),
+    )
+
+
+# -- CLI ------------------------------------------------------------------
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("messages", help="search and export stored decodes")
+    msub = p.add_subparsers(dest="messages_command", required=True)
+    s = msub.add_parser("search", help="find stored messages")
+    s.add_argument("query", nargs="*", help="words to look for (all must match)")
+    s.add_argument("--kind", choices=KINDS)
+    s.add_argument("--station")
+    s.add_argument("--since", help="epoch, ISO 8601, or 15m / 2h / 7d ago")
+    s.add_argument("--until")
+    s.add_argument("--limit", type=int, default=50)
+    s.add_argument("--offset", type=int, default=0)
+    s.add_argument("--json", action="store_true", help="one JSON object per line")
+    s.add_argument("--csv", action="store_true", help="CSV like /api/messages/export.csv")
+    s.add_argument("--db", help=f"database file (default from stations file, else {DEFAULT_DB})")
+    s.set_defaults(func=cmd_search)
+    st = msub.add_parser("stats", help="counts per kind and station")
+    st.add_argument("--db")
+    st.set_defaults(func=cmd_stats)
+
+
+def _open_for_cli(args) -> Store | None:
+    config = None
+    with contextlib.suppress(Exception):
+        from . import config as cfg
+
+        config = cfg.load(args.config)
+    path = default_path(config, args.db)
+    if not path.exists():
+        return None
+    return Store(path)
+
+
+def _fmt_ts(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+
+
+def cmd_search(args, out) -> int:
+    store = _open_for_cli(args)
+    if store is None:
+        out.write("No message database yet (sdrbox serve creates it).\n")
+        return 1
+    try:
+        f = {
+            "q": " ".join(args.query),
+            "kind": args.kind,
+            "station": args.station,
+            "since": parse_time(args.since),
+            "until": parse_time(args.until),
+        }
+    except ValueError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if args.csv:
+        out.write(store.export_csv(**f, limit=args.limit))
+        return 0
+    res = store.search(**f, limit=args.limit, offset=args.offset)
+    if args.json:
+        for m in res["items"]:
+            out.write(json.dumps(m) + "\n")
+        return 0
+    if not res["items"]:
+        out.write("No messages match.\n")
+        return 1
+    from .cli import _table
+
+    rows = [["TIME", "STATION", "KIND", "IDENT", "LABEL"]]
+    for m in res["items"]:
+        label = (m["label"] or "")[:50]
+        rows.append([_fmt_ts(m["time"]), m["station"], m["kind"], m["ident"] or "", label])
+    _table(rows, out)
+    out.write(f"{len(res['items'])} of {res['total']} shown\n")
+    return 0
+
+
+def cmd_stats(args, out) -> int:
+    store = _open_for_cli(args)
+    if store is None:
+        out.write("No message database yet (sdrbox serve creates it).\n")
+        return 1
+    s = store.stats()
+    from .cli import _table
+
+    rows = [["KIND", "COUNT", "DISTINCT", "LAST"]]
+    for k, v in s["kinds"].items():
+        rows.append([k, str(v["count"]), str(v["distinct"]), _fmt_ts(v["last"])])
+    rows.append(["", "", "", ""])
+    rows.append(["STATION", "COUNT", "", "LAST"])
+    for k, v in s["stations"].items():
+        rows.append([k, str(v["count"]), "", _fmt_ts(v["last"])])
+    _table(rows, out)
+    out.write(f"{s['total']} messages\n")
+    return 0
