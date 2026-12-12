@@ -39,7 +39,10 @@ if [[ $WANT_GUI == 1 ]]; then
   # SDR++ is only in backports on Debian 13; everything else comes from the main archive.
   mapfile -t DESK < <(pkglist desktop)
   for p in "${DESK[@]}"; do
-    if [[ $p == sdrpp ]]; then APT_EXTRA="$BACKPORTS" install_each "$p"; else install_each "$p"; fi
+    if [[ $p == sdrpp ]]; then
+      if apt-cache policy sdrpp 2>/dev/null | grep -q 'Candidate: [0-9]'; then APT_EXTRA="$BACKPORTS" install_each sdrpp
+      else install_sdrpp_upstream; fi
+    else install_each "$p"; fi
   done
 fi
 
