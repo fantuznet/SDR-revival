@@ -11,7 +11,8 @@ Two first-class targets, kept in step and both tested:
 
 | | Ubuntu 26.04 LTS | Debian 13 (trixie) |
 | --- | --- | --- |
-| Extra archive enabled | universe | trixie-backports (for SDR++) |
+| Extra archive enabled | universe | contrib (bladeRF FPGA and FX3 images), trixie-backports (SDR++) |
+| SDR++ | not in the archive: upstream nightly .deb, or `sdr-build` | trixie-backports |
 | HackRF tools | 2026.01.3 | 2024.02.1 (fine: the HackRF runs Mayhem) |
 | bladeRF | 2024.05 | 2024.05 |
 | Compose package | docker-compose-v2 | docker-compose |

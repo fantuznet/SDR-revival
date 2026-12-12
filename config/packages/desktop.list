@@ -1,4 +1,5 @@
-# Desktop receivers. On Debian 13, sdrpp comes from trixie-backports.
+# Desktop receivers. sdrpp: Debian 13 from trixie-backports; Ubuntu 26.04 has no
+# package, so 01-install.sh falls back to the upstream nightly .deb.
 sdrpp
 inspectrum
 gqrx-sdr

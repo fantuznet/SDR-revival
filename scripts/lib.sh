@@ -77,16 +77,39 @@ setup_repos() {
       add-apt-repository -y universe >/dev/null
       BACKPORTS="" ;;
     debian)
+      # bladeRF FPGA and FX3 packages live in contrib (they fetch the images from Nuand).
+      info "Enabling the contrib component"
+      [[ -f /etc/apt/sources.list.d/debian.sources ]] && \
+        sed -i -E '/^Components:/{/contrib/! s/$/ contrib/}' /etc/apt/sources.list.d/debian.sources
+      [[ -f /etc/apt/sources.list ]] && \
+        sed -i -E '/^deb .*debian/{/contrib/! s/ main/ main contrib/}' /etc/apt/sources.list
       info "Enabling ${CODENAME}-backports (newer SDR++)"
       cat > /etc/apt/sources.list.d/sdr-box-backports.sources <<EOT
 Types: deb
 URIs: http://deb.debian.org/debian
 Suites: ${CODENAME}-backports
-Components: main
+Components: main contrib
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOT
       BACKPORTS="-t ${CODENAME}-backports" ;;
     *) BACKPORTS="" ;;
   esac
   apt-get update -qq
+}
+
+# SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
+# Fallback: the upstream nightly .deb for this release, then the previous LTS.
+install_sdrpp_upstream() {
+  local base=https://github.com/AlexandreRouma/SDRPlusPlus/releases/download/nightly
+  local tmp rel; tmp=$(mktemp -d)
+  for rel in "$CODENAME" noble; do
+    if curl -fsSL -o "$tmp/sdrpp.deb" "$base/sdrpp_${DISTRO}_${rel}_amd64.deb"; then
+      info "Installing SDR++ nightly built for ${DISTRO} ${rel}"
+      if apt-get install -y -qq "$tmp/sdrpp.deb" >/dev/null 2>&1; then ok "SDR++ installed"; rm -rf "$tmp"; return 0; fi
+      warn "The ${rel} build did not install cleanly"
+    fi
+  done
+  rm -rf "$tmp"
+  warn "SDR++ not installed. Build it: sdr-build https://github.com/AlexandreRouma/SDRPlusPlus"
+  return 0
 }
