@@ -1,4 +1,6 @@
-"""Morse keying for station identification (CW, or MCW tone on FM)."""
+"""Morse keying for station identification (CW, or MCW tone on FM), and decoding."""
+
+import itertools
 
 import numpy as np
 
@@ -81,3 +83,52 @@ def envelope(text: str, wpm: float, rate: float, rise: float = 0.005) -> np.ndar
 
 def duration(text: str, wpm: float) -> float:
     return sum(n for _, n in units(text)) * 1.2 / wpm
+
+
+# ------------------------------------------------------------------ decoding
+
+FROM_CODE = {v: k for k, v in CODE.items()}
+
+
+def timing_unit(marks) -> float:
+    """Dot length from key-down (start, end) times: the shortest marks and gaps.
+
+    Inside a character, marks are 1 or 3 units and gaps 1 unit, so the values
+    under twice the shortest one are all single units; their mean is the dot.
+    """
+    if not marks:
+        return 0.0
+    values = [e - s for s, e in marks]
+    values += [b[0] - a[1] for a, b in itertools.pairwise(marks)]
+    values = [v for v in values if v > 0]
+    if not values:
+        return 0.0
+    shortest = min(values)
+    singles = [v for v in values if v < 2 * shortest]
+    return sum(singles) / len(singles)
+
+
+def decode_marks(marks):
+    """Key-down (start, end) times in seconds -> (text, words per minute).
+
+    Marks shorter than 2 units are dots, longer ones dashes; gaps under 2
+    units join elements, under 5 units end a character, longer ones a word.
+    Unknown element groups come out as '*'.
+    """
+    unit = timing_unit(marks)
+    if not unit:
+        return "", 0.0
+    words, word, char = [], [], ""
+    for i, (start, end) in enumerate(marks):
+        if i:
+            gap = start - marks[i - 1][1]
+            if gap >= 2 * unit:
+                word.append(FROM_CODE.get(char, "*"))
+                char = ""
+                if gap >= 5 * unit:
+                    words.append("".join(word))
+                    word = []
+        char += "." if end - start < 2 * unit else "-"
+    word.append(FROM_CODE.get(char, "*"))
+    words.append("".join(word))
+    return " ".join(words), 1.2 / unit
