@@ -19,7 +19,7 @@
 # Receive only. Output goes to $SDR_DATA/iq/<date>/ and is removed after
 # IQ_RETENTION_DAYS (see /etc/sdr-box.conf); move keepers to $SDR_DATA/projects.
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 CONF="${SDRBOX_CONF:-/etc/sdr-box.conf}"

@@ -13,7 +13,7 @@
 #   sdr-build https://github.com/szpajder/dumphfdl cmake
 #   sdr-build https://github.com/TLeconte/acarsdec cmake
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 
@@ -36,7 +36,7 @@ info "At $(git describe --tags --always 2>/dev/null)"
 if [[ -z "$kind" ]]; then
   if [[ -f CMakeLists.txt ]]; then kind=cmake
   elif [[ -f meson.build ]]; then kind=meson
-  elif [[ -f Makefile ]]; then kind=make
+  elif [[ -f Makefile ]]; then kind="make"
   else die "No CMakeLists.txt, meson.build or Makefile; pass the build system"; fi
 fi
 

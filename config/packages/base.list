@@ -1,0 +1,19 @@
+# Drivers, device layer and core tools. Every name here must exist on both
+# Ubuntu 26.04 and Debian 13; CI fails if one is missing.
+rtl-sdr
+airspy
+hackrf
+bladerf
+bladerf-firmware-fx3
+bladerf-fpga-hostedx115
+soapysdr-tools
+soapysdr-module-rtlsdr
+soapysdr-module-airspy
+soapysdr-module-hackrf
+soapysdr-module-bladerf
+soapyremote-server
+gnuradio
+gr-osmosdr
+usbutils
+pciutils
+jq

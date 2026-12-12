@@ -1,0 +1,10 @@
+chrony
+sysstat
+htop
+iotop
+lm-sensors
+smartmontools
+nvme-cli
+ethtool
+tmux
+git-lfs

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# SDR box base install for Ubuntu 26.04 LTS.
+# SDR box base install for Ubuntu 26.04 LTS and Debian 13 (trixie).
 # Installs drivers, SoapySDR modules, tools, the bladeRF x115 FPGA image,
 # kernel-module blacklists, udev access and Docker for OpenWebRX+.
 # Safe to re-run. Touches no device firmware.
 #
 # Usage: sudo ./01-install.sh [--no-docker] [--no-gui]
+#   On Debian without sudo: su -c 'SDRBOX_USER=<you> ./01-install.sh' 
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 need_root
@@ -20,35 +21,26 @@ for a in "$@"; do
   esac
 done
 
-TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
-
-. /etc/os-release
-if [[ "${VERSION_ID:-}" != "26.04" ]]; then
-  warn "Tested for Ubuntu 26.04, this is ${PRETTY_NAME:-unknown}. Package names may differ."
+TARGET_USER="$(target_user)"
+detect_distro
+if [[ $DISTRO_SUPPORTED != 1 ]]; then
+  warn "Tested on Ubuntu 26.04 and Debian 13; this is ${PRETTY_NAME:-unknown}. Package names may differ."
   confirm "Continue anyway?" || exit 1
 fi
+info "Target: $PRETTY_NAME"
 
-info "Enabling the universe component"
-add-apt-repository -y universe >/dev/null
-apt-get update
-
-PKGS=(
-  # Drivers and their command-line tools
-  rtl-sdr airspy hackrf bladerf bladerf-firmware-fx3 bladerf-fpga-hostedx115
-  # SoapySDR device layer
-  soapysdr-tools soapysdr-module-rtlsdr soapysdr-module-airspy
-  soapysdr-module-hackrf soapysdr-module-bladerf soapyremote-server
-  # Processing and transmit
-  gnuradio gr-osmosdr
-  # Health-check helpers
-  usbutils pciutils jq
-)
-GUI_PKGS=( sdrpp inspectrum gqrx-sdr )
+setup_repos
 
 info "Installing SDR packages"
-apt-get install -y "${PKGS[@]}"
+mapfile -t PKGS < <(pkglist base)
+install_each "${PKGS[@]}"
 if [[ $WANT_GUI == 1 ]]; then
-  apt-get install -y "${GUI_PKGS[@]}" || warn "Some GUI packages failed; install them later."
+  info "Installing desktop tools"
+  # SDR++ is only in backports on Debian 13; everything else comes from the main archive.
+  mapfile -t DESK < <(pkglist desktop)
+  for p in "${DESK[@]}"; do
+    if [[ $p == sdrpp ]]; then APT_EXTRA="$BACKPORTS" install_each "$p"; else install_each "$p"; fi
+  done
 fi
 
 info "Blacklisting kernel drivers that grab the SDRs"
@@ -83,7 +75,9 @@ fi
 
 if [[ $WANT_DOCKER == 1 ]]; then
   info "Installing Docker for OpenWebRX+"
-  apt-get install -y docker.io docker-compose-v2
+  # Compose v2 is packaged as docker-compose-v2 on Ubuntu and docker-compose on Debian.
+  install_each docker.io
+  install_each docker-compose-v2 2>/dev/null; docker compose version >/dev/null 2>&1 || install_each docker-compose
   systemctl enable --now docker
   usermod -aG docker "$TARGET_USER"
 fi

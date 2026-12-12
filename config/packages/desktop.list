@@ -1,0 +1,4 @@
+# Desktop receivers. On Debian 13, sdrpp comes from trixie-backports.
+sdrpp
+inspectrum
+gqrx-sdr

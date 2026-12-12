@@ -1,9 +1,26 @@
 # SDR box
 
-One Intel i5 PC on Ubuntu 26.04 LTS running five receivers at once, with one
+One Intel i5 PC running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
 
 Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
+
+## Supported systems
+
+Two first-class targets, kept in step and both tested:
+
+| | Ubuntu 26.04 LTS | Debian 13 (trixie) |
+| --- | --- | --- |
+| Extra archive enabled | universe | trixie-backports (for SDR++) |
+| HackRF tools | 2026.01.3 | 2024.02.1 (fine: the HackRF runs Mayhem) |
+| bladeRF | 2024.05 | 2024.05 |
+| Compose package | docker-compose-v2 | docker-compose |
+| Admin rights | sudo is installed | install sudo, or run as root with `SDRBOX_USER=<you>` |
+
+Package names live in `config/packages/*.list`, shared by both. CI resolves
+every list on `ubuntu:26.04` and `debian:trixie` on each push and fails if a
+base package is missing on either. Distribution differences are handled in
+`scripts/lib.sh` (`detect_distro`, `setup_repos`).
 
 ## Hardware
 

@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # Shared helpers for the SDR box scripts. Sourced, not run.
+# shellcheck disable=SC2034  # variables here are used by the scripts that source this file
 
 SDRBOX_LOG_DIR="${SDRBOX_LOG_DIR:-/var/log/sdr-box}"
 
@@ -32,3 +33,60 @@ USB_BLADERF1="2cf0:5246"    # bladeRF 1 (x40 / x115)
 USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------- distributions
+# Supported targets, tested in parallel:
+#   ubuntu 26.04 (resolute)  and  debian 13 (trixie)
+detect_distro() {
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  DISTRO="${ID:-unknown}"; DISTRO_VERSION="${VERSION_ID:-}"; CODENAME="${VERSION_CODENAME:-}"
+  case "$DISTRO:$DISTRO_VERSION" in
+    ubuntu:26.04|debian:13) DISTRO_SUPPORTED=1 ;;
+    *) DISTRO_SUPPORTED=0 ;;
+  esac
+}
+
+# The user who should get device access: SDRBOX_USER, else the sudo caller.
+target_user() { echo "${SDRBOX_USER:-${SUDO_USER:-$(logname 2>/dev/null || echo root)}}"; }
+
+# Install packages one by one so a single missing name never blocks the rest.
+# Extra apt options (e.g. -t trixie-backports) go in APT_EXTRA.
+install_each() {
+  local missing=() p
+  for p in "$@"; do
+    # shellcheck disable=SC2086
+    if apt-get install -y -qq ${APT_EXTRA:-} "$p" >/dev/null 2>&1; then printf '  %-28s ok\n' "$p"
+    else printf '  %-28s %sunavailable%s\n' "$p" "$c_warn" "$c_off"; missing+=("$p"); fi
+  done
+  [[ ${#missing[@]} -eq 0 ]] || warn "Not installed: ${missing[*]}"
+  return 0
+}
+
+# Read a package list from config/packages/<name>.list (comments and blanks skipped).
+pkglist() { grep -vE '^\s*(#|$)' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../config/packages/$1.list"; }
+
+# Enable the extra archive parts each distribution needs, then apt-get update.
+# Sets BACKPORTS to the apt option for Debian backports (empty on Ubuntu).
+setup_repos() {
+  case "$DISTRO" in
+    ubuntu)
+      info "Enabling the universe component"
+      apt-get update -qq
+      apt-get install -y -qq software-properties-common >/dev/null
+      add-apt-repository -y universe >/dev/null
+      BACKPORTS="" ;;
+    debian)
+      info "Enabling ${CODENAME}-backports (newer SDR++)"
+      cat > /etc/apt/sources.list.d/sdr-box-backports.sources <<EOT
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: ${CODENAME}-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOT
+      BACKPORTS="-t ${CODENAME}-backports" ;;
+    *) BACKPORTS="" ;;
+  esac
+  apt-get update -qq
+}

@@ -9,7 +9,7 @@
 #   ./03-update-firmware.sh bladerf-fpga-flash [hostedx115.rbf] (optional: store FPGA in flash)
 #   ./03-update-firmware.sh hackrf      (prints the PortaPack Mayhem procedure; writes nothing)
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 

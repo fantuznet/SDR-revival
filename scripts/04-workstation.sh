@@ -6,22 +6,14 @@
 #
 # Usage: sudo ./04-workstation.sh
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 need_root
 REPO="$(cd .. && pwd)"
-TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
-
-# Install each package on its own so one missing name never blocks the rest.
-install_each() {
-  local missing=()
-  for p in "$@"; do
-    if apt-get install -y -qq "$p" >/dev/null 2>&1; then printf '  %-28s ok\n' "$p"
-    else printf '  %-28s %sunavailable%s\n' "$p" "$c_warn" "$c_off"; missing+=("$p"); fi
-  done
-  [[ ${#missing[@]} -eq 0 ]] || warn "Not installed: ${missing[*]} (build from source with build-from-source.sh if needed)"
-}
+TARGET_USER="$(target_user)"
+detect_distro
+[[ $DISTRO_SUPPORTED == 1 ]] || warn "Tested on Ubuntu 26.04 and Debian 13; this is $PRETTY_NAME"
 
 info "Settings file"
 [[ -f /etc/sdr-box.conf ]] || install -m 0644 "$REPO/config/sdr-box.conf" /etc/sdr-box.conf
@@ -32,21 +24,16 @@ ok "/etc/sdr-box.conf (data in $SDR_DATA)"
 apt-get update -qq
 
 info "Build toolchain and SDR development headers"
-install_each build-essential cmake ninja-build meson git pkg-config ccache gdb \
-  libusb-1.0-0-dev libfftw3-dev libvolk-dev libliquid-dev \
-  libsoapysdr-dev librtlsdr-dev libairspy-dev libhackrf-dev libbladerf-dev \
-  gnuradio-dev libzmq3-dev libboost-all-dev
+mapfile -t L < <(pkglist build); install_each "${L[@]}"
 
 info "Decoders and analysis tools"
-install_each rtl-433 multimon-ng direwolf welle.io gnss-sdr wsjtx fldigi \
-  gr-satellites satdump inspectrum gqrx-sdr sox ffmpeg
+mapfile -t L < <(pkglist decoders); install_each "${L[@]}"
 
 info "Monitoring and diagnostics"
-install_each chrony sysstat htop iotop lm-sensors smartmontools nvme-cli \
-  ethtool tmux git-lfs
+mapfile -t L < <(pkglist monitoring); install_each "${L[@]}"
 
 info "Python environment at /opt/sdr-box/venv"
-install_each python3-venv python3-numpy python3-scipy python3-matplotlib python3-soapysdr
+mapfile -t L < <(pkglist python); install_each "${L[@]}"
 if [[ ! -x /opt/sdr-box/venv/bin/python ]]; then
   # System site packages give the venv the apt-installed SoapySDR and GNU Radio bindings.
   python3 -m venv --system-site-packages /opt/sdr-box/venv
