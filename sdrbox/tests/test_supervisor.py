@@ -65,3 +65,14 @@ def test_stop_kills_stubborn_process_group(sup):
     assert wait_for(lambda: job.state == "running")
     sup.stop("stubborn", timeout=0.3)
     assert job.state == "stopped"
+
+
+def test_stop_right_after_start_kills_the_process():
+    import time as _time
+
+    sup = Supervisor(LeaseManager())
+    for i in range(5):
+        t0 = _time.time()
+        sup.start(f"j{i}", "dev", py("import time; time.sleep(30)"))
+        job = sup.stop(f"j{i}")
+        assert _time.time() - t0 < 3 and job.state == "stopped"
