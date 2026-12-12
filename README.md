@@ -81,6 +81,7 @@ sudo reboot
 ./scripts/02-check-devices.sh bladerf  # x115, FPGA autoloaded from the package
 
 ./scripts/02-check-devices.sh all --together   # all streams at once: USB load test
+./scripts/05-smoke-test.sh             # receive-only smoke test of all five radios, JSON report
 
 sudo ./scripts/04-workstation.sh      # build tools, decoders, Python, data folders, logging, USB tuning
 
@@ -173,6 +174,8 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
 | [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |
 | [gnuradio/README.md](gnuradio/README.md) | Flowgraphs, `sdrdsp` commands, TX safety rails, tests |
+| [image/README.md](image/README.md) | USB installer image (Debian 13 / Ubuntu 26.04) that sets the box up unattended; erases the disk |
+| [docs/releasing.md](docs/releasing.md) | Cutting a tagged release; what it contains; [CHANGELOG.md](CHANGELOG.md) |
 
 ![The five radios](docs/images/hardware/devices.svg)
 
@@ -197,6 +200,8 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | GNU Radio flowgraphs | every `.grc` compiles with `grcc`; receive and TX-guard chains run on synthetic recordings |
 | Package install | `scripts/ci/install-test.sh`: build the `.deb` files, `apt install` them in a clean container, check files, user, `sdrbox check`/`status`/`setup`, `systemd-analyze verify`, the dashboard's `/api/status`, lintian, then purge |
 | Installer script | `scripts/01-install.sh --no-docker --no-gui --with-debs` in a clean container, then the same checks |
+| Smoke test and release tooling | `scripts/05-smoke-test.sh` against stub radio tools (PASS and FAIL paths, never transmits), `scripts/ci/release.py` tests, CHANGELOG format |
+| Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
 
 Run the quick ones locally before pushing:
 

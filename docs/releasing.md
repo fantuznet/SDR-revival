@@ -1,0 +1,83 @@
+# Releasing
+
+Releases are Git tags `vX.Y.Z` ([Semantic Versioning](https://semver.org/)).
+Pushing a tag runs the [release workflow](../.github/workflows/release.yml),
+which publishes a GitHub release with the packages, checksums and notes taken
+from [CHANGELOG.md](../CHANGELOG.md). Nothing is published unless every check
+passes.
+
+## What a release contains
+
+| File | What it is |
+| --- | --- |
+| `sdr-box_X.Y.Z_all.deb`, `sdrbox_…deb`, `sdrdsp_…deb` | Debian packages from `scripts/build-debs.sh` (Debian 13 and Ubuntu 26.04) |
+| `sdrbox-X.Y.Z-py3-none-any.whl`, `sdrbox-X.Y.Z.tar.gz` | the sdrbox controller as a wheel and source distribution |
+| `SHA256SUMS` | SHA-256 of every file above |
+| `COMMIT-LOG.txt` | every commit since the previous tag |
+
+The notes start with the introduction of the CHANGELOG section, then a
+**Downloads** table linking each file, then the Added / Changed / Fixed lists,
+and end with a *Changes since vX.Y.Z* compare link. For a hand-written
+announcement, add `docs/releases/vX.Y.Z.md`; it replaces the CHANGELOG text
+(the Downloads table and compare link are still added).
+
+The USB installer images are not release files (the Ubuntu one is over
+GitHub's 2 GiB limit): the [image workflow](../.github/workflows/image.yml)
+builds them for each tag as workflow artifacts. See
+[image/README.md](../image/README.md).
+
+## Cut a release
+
+1. Make sure `main` is green (the **CI gate** check).
+2. On a branch, pick the version: patch for fixes only, minor for new
+   features, major for changes that break existing configs (while the version
+   is 0.x, minor may break).
+3. Update the version in `sdrbox/pyproject.toml` and, if the packaging keeps
+   its own version, in the Debian changelog that `scripts/build-debs.sh` reads.
+4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
+   (today's date), tidy the entries, and add a new empty `## [Unreleased]`
+   above it with a placeholder line such as `- Nothing yet.`
+5. Check locally, then open a pull request and merge it:
+
+   ```sh
+   python3 scripts/ci/release.py lint
+   python3 scripts/ci/release.py check --tag vX.Y.Z
+   python3 scripts/ci/release.py notes --tag vX.Y.Z --repo fantuznet/sdr-revival
+   ```
+
+6. Tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "SDR box X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+7. Watch **Actions → Release**. When it finishes, the release page links every
+   file. Test-install the `.deb` files on the box, or in a container:
+   `sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`.
+
+Pre-releases: a tag with a suffix, such as `v0.3.0-rc.1`, is published as a
+pre-release. It needs a matching version (`0.3.0-rc.1`) and CHANGELOG section,
+like any other tag.
+
+## What the workflow checks
+
+| Job | Checks |
+| --- | --- |
+| Validate tag, version and changelog | `scripts/ci/release.py check`: the tag is `v` + the version in `sdrbox/pyproject.toml`, and `CHANGELOG.md` has a dated `## [X.Y.Z]` section; the tagged commit is on the default branch |
+| Full CI on the tagged commit | the whole [CI](../.github/workflows/ci.yml), the same jobs as the **CI gate** |
+| Build packages, checksums and notes | `.deb` files (skipped with a warning if `scripts/build-debs.sh` is missing), wheel and sdist, `COMMIT-LOG.txt`, `SHA256SUMS`, notes |
+| Publish the GitHub release | the only job with `contents: write`; re-checks `SHA256SUMS`, then creates the release (or, on a re-run, replaces its files and notes) |
+
+Every pull request also runs `release.py lint`, so a malformed CHANGELOG is
+caught before release day.
+
+## If something goes wrong
+
+- **Validation failed**: fix the version or CHANGELOG on `main`, delete the
+  tag (`git push --delete origin vX.Y.Z && git tag -d vX.Y.Z`) and tag again.
+- **A later job failed**: re-run the workflow; publishing is idempotent.
+- **A bad release went out**: do not move the tag. Mark the GitHub release as
+  a pre-release or delete it, fix on `main`, and release the next patch
+  version.

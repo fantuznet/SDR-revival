@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch: {}
+  workflow_call: {}   # the release workflow runs the full CI on the tagged commit
 
 permissions:
   contents: read
@@ -170,12 +171,65 @@ jobs:
       - name: Run 01-install.sh --no-docker --no-gui --with-debs and check
         run: scripts/ci/install-test.sh installer
 
+  scripts:
+    # Shell and Python tooling that needs no radios: the hardware smoke test
+    # against stub tools (asserting it never transmits) and the release tooling.
+    name: Smoke test and release tooling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hardware smoke test with stubbed SDR tools
+        run: tests/smoke/run.sh
+      - name: Release tooling tests
+        run: python3 -m unittest discover -s tests/release -v
+      - name: CHANGELOG.md is well formed
+        run: python3 scripts/ci/release.py lint
+
+  image-configs:
+    # The USB installer configs, rendered as build-iso.sh renders them. The
+    # ISOs themselves are built by image.yml (on demand and for tags).
+    name: Installer configs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: debian:trixie
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install debconf, YAML and JSON-schema tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            debconf python3-yaml python3-jsonschema curl ca-certificates
+      - name: Render the Debian preseed and Ubuntu autoinstall configs
+        run: |
+          image/build-iso.sh debian --render-only /tmp/rendered
+          image/build-iso.sh ubuntu --render-only /tmp/rendered
+          image/build-iso.sh ubuntu --render-only /tmp/rendered-keys --ssh-key .github/ci-fixtures/example.pub
+      - name: Preseed syntax (debconf-set-selections -c; it exits 0 on warnings, so fail on any output)
+        run: |
+          out=$(debconf-set-selections -c /tmp/rendered/preseed.cfg 2>&1)
+          if [[ -n "$out" ]]; then echo "$out"; exit 1; fi
+      - name: Autoinstall against Subiquity's pinned JSON schema
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            https://raw.githubusercontent.com/canonical/subiquity/cc0fea212e80e82c8618b63a4a55ab7e08a73e5f/autoinstall-schema.json \
+            -o /tmp/autoinstall-schema.json
+          echo 'beb72fefb590af5dfaaa615f6836c56fd74451f31b21dca631cb8c414f45a2ae  /tmp/autoinstall-schema.json' | sha256sum --check
+          python3 scripts/ci/check_image_configs.py /tmp/rendered --schema /tmp/autoinstall-schema.json
+          python3 scripts/ci/check_image_configs.py /tmp/rendered-keys --schema /tmp/autoinstall-schema.json
+
   gate:
     # The one check to require in branch rules: it passes only when every
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, installer]
+    needs: [lint, packages, sdrbox, gnuradio, install, installer, scripts, image-configs]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
