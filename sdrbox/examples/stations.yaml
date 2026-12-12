@@ -1,0 +1,24 @@
+# sdrbox stations file. Copy to /etc/sdrbox/stations.yaml and edit.
+# Get serial numbers with:  sdrbox devices
+#
+# devices: a name for each SDR and how to recognise it (always by serial
+#          when two of the same kind are plugged in).
+# stations: jobs. run is one of openwebrx, decoder, recorder, free.
+#           Several stations may name the same device; only one of them
+#           may autostart, the others are started from the dashboard or CLI.
+
+devices:
+  rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}
+  nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}
+  airspy:  {match: {driver: airspy}}
+  bladerf: {match: {driver: bladerf}, options: {xb200: auto}}
+  hackrf:  {match: {driver: hackrf}}
+
+stations:
+  adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
+  ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
+  airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
+  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M}
+  vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
+  meteor:  {device: airspy, run: recorder, freq: 137.9M, rate: 2.5M, autostart: false}
+  explore: {device: hackrf, run: free}

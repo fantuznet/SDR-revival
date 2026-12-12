@@ -1,0 +1,145 @@
+"""Turn a station into the command line of the program that does the job.
+
+sdrbox does no DSP: each job is an existing tool started with the right
+device and frequency. Stations can add arguments with `args: [...]`.
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import DeviceSpec, Station
+from .inventory import Device
+
+
+class CommandError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    scripts_dir: Path = Path(__file__).resolve().parents[3] / "scripts"
+    data_dir: Path = Path("/srv/sdr")
+    demo: bool = False  # replace real tools with a fake that prints sample output
+
+
+def _rtl_only(station: Station, device: Device) -> None:
+    if device.driver != "rtlsdr":
+        raise CommandError(
+            f"station {station.name!r}: {station.decoder} needs an RTL-SDR, "
+            f"device is {device.driver}"
+        )
+
+
+def _gain(station: Station, flag: str) -> list[str]:
+    return [flag, f"{station.gain:g}"] if station.gain is not None else []
+
+
+def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    _rtl_only(st, dev)
+    return ["readsb", "--device-type", "rtlsdr", "--device", dev.serial, *_gain(st, "--gain"),
+            "--net", "--write-json", str(s.data_dir / "decoded" / st.name)]
+
+
+def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    _rtl_only(st, dev)
+    return ["dump1090-fa", "--device-index", dev.serial, *_gain(st, "--gain"), "--net", "--quiet",
+            "--write-json", str(s.data_dir / "decoded" / st.name)]
+
+
+def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
+    target = f":{dev.serial}" if dev.driver == "rtlsdr" else dev.soapy_args()
+    cmd = ["rtl_433", "-d", target, "-f", str(st.freq), "-M", "time:iso", "-F", "json"]
+    if st.rate:
+        cmd += ["-s", str(st.rate)]
+    return cmd + _gain(st, "-g")
+
+
+def _fm_pipe(st: Station, dev: Device, consumer: str) -> list[str]:
+    _rtl_only(st, dev)
+    rate = st.rate or 22050
+    gain = f" -g {st.gain:g}" if st.gain is not None else ""
+    fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain} -"
+    return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
+
+
+def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    return _fm_pipe(st, dev, "direwolf -r {rate} -D 1 -t 0 -")
+
+
+def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
+    flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
+    return _fm_pipe(st, dev, f"multimon-ng -t raw {flags} -")
+
+
+DECODERS = {
+    "readsb": _readsb,
+    "dump1090": _dump1090,
+    "rtl_433": _rtl_433,
+    "direwolf": _direwolf,
+    "multimon": _multimon,
+}
+
+
+def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
+    seconds = int(st.extra.get("seconds", 60))
+    gain = f"{st.gain:g}" if st.gain is not None else ""
+    return [str(s.scripts_dir / "record-iq.sh"), f"{dev.driver}:{dev.serial}", str(st.freq),
+            str(st.rate or 2_400_000), str(seconds), gain, st.name]
+
+
+_DEMO_OUTPUT = {
+    "readsb": {"hex": "4b1805", "flight": "SWR123", "alt_baro": 37000, "gs": 451},
+    "dump1090": {"hex": "4b1a2e", "flight": "EZS45KP", "alt_baro": 12500, "gs": 288},
+    "rtl_433": {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5, "humidity": 81},
+    "direwolf": {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"},
+    "multimon": {"protocol": "POCSAG1200", "address": 1234567, "message": "TEST"},
+}
+
+
+def demo_command(st: Station) -> list[str]:
+    """A stand-in job: prints one JSON line every few seconds."""
+    sample = _DEMO_OUTPUT.get(st.decoder or "", {"note": f"{st.run} running"})
+    code = (
+        "import json,random,sys,time\n"
+        f"m={sample!r}\n"
+        "while True:\n"
+        "    d=dict(m)\n"
+        "    for k,v in d.items():\n"
+        "        if k not in ('id','address') and isinstance(v,(int,float)) and not isinstance(v,bool):\n"
+        "            x=v*random.uniform(.97,1.03); d[k]=round(x,1) if isinstance(v,float) else int(x)\n"
+        "    print(json.dumps(d),flush=True); time.sleep(random.uniform(1,4))\n"
+    )
+    if st.run == "recorder":
+        code = "import time\nprint('recording (demo)',flush=True)\ntime.sleep(20)\nprint('done')\n"
+    return [sys.executable, "-c", code]
+
+
+def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings | None = None) -> list[str] | None:
+    """Command for the station, or None when sdrbox only holds the device."""
+    s = s or Settings()
+    argv = _build(st, dev, spec, s)
+    if argv is not None and s.demo:
+        return demo_command(st)
+    return argv
+
+
+def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str] | None:
+    extra = [str(a) for a in st.extra.get("args", [])]
+    if st.run in ("free", "openwebrx"):
+        return None
+    if st.run == "recorder":
+        return recorder(st, dev, s) + extra
+    try:
+        builder = DECODERS[st.decoder or ""]
+    except KeyError:
+        raise CommandError(
+            f"station {st.name!r}: unknown decoder {st.decoder!r} "
+            f"(known: {', '.join(sorted(DECODERS))})"
+        ) from None
+    return builder(st, dev, spec, s) + extra
