@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: sdr-box
+Upstream-Contact: Massimiliano Fantuzzi HB9GUS <7545138+fantuz@users.noreply.github.com>
+Source: https://github.com/fantuznet/sdr-revival
+Comment: Built from the source repository by scripts/build-debs.sh.
+ The upstream repository does not state a licence yet; until it does,
+ all rights are reserved by the copyright holder.
+
+Files: *
+Copyright: Massimiliano Fantuzzi HB9GUS and the sdr-box contributors
+License: none
+ No licence has been granted yet. See the Source repository for updates.

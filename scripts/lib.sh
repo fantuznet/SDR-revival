@@ -57,10 +57,22 @@ install_each() {
   for p in "$@"; do
     # shellcheck disable=SC2086
     if apt-get install -y -qq ${APT_EXTRA:-} "$p" >/dev/null 2>&1; then printf '  %-28s ok\n' "$p"
-    else printf '  %-28s %sunavailable%s\n' "$p" "$c_warn" "$c_off"; missing+=("$p"); fi
+    else printf '  %-28s %sunavailable%s\n' "$p" "$c_warn" "$c_off"; missing+=("$p"); drop_broken >/dev/null; fi
   done
   [[ ${#missing[@]} -eq 0 ]] || warn "Not installed: ${missing[*]}"
   return 0
+}
+
+# Purge packages a failed install left unpacked or half-configured (a firmware
+# downloader without network, say), so the next apt-get install still works.
+# Prints the names it purged.
+drop_broken() {
+  local p
+  while read -r p; do
+    [[ -n "$p" ]] || continue
+    dpkg --purge --force-remove-reinstreq "$p" >/dev/null 2>&1 || true
+    echo "$p"
+  done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null | awk 'substr($1,2,1) ~ /[UFH]/ {print $2}')
 }
 
 # Read a package list from config/packages/<name>.list (comments and blanks skipped).

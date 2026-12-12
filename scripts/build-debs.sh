@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Build the SDR box .deb packages into dist/:
+#   sdr-box_<v>_all.deb   metapackage: drivers (config/packages/base.list),
+#                         kernel blacklist, daily health-check timer
+#   sdrbox_<v>_all.deb    controller, dashboard, systemd units, user `sdr`,
+#                         udev access, first-boot setup, /etc/sdrbox/stations.yaml
+#   sdrdsp_<v>_all.deb    GNU Radio command-line tools and flowgraphs
+#
+# Usage: scripts/build-debs.sh [--out DIR] [--version-suffix SUFFIX]
+#   --out DIR              where the .deb files go (default: dist/ in the repo)
+#   --version-suffix S     appended to the version, e.g. "~git20261212.abc1234"
+#
+# Needs only dpkg-deb, gzip and coreutils, so it runs on any Debian or Ubuntu
+# host (no debhelper or build-dependencies). The version comes from
+# sdrbox/pyproject.toml. Builds are reproducible: file times are clamped to
+# SOURCE_DATE_EPOCH (default: the last commit time), owners are root:root and
+# file order is fixed, so two builds of one commit give identical files.
+#
+# Install: sudo apt install ./dist/sdr-box_*.deb ./dist/sdrbox_*.deb ./dist/sdrdsp_*.deb
+set -euo pipefail
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# shellcheck source=lib.sh
+source "$REPO/scripts/lib.sh"
+
+OUT="$REPO/dist"; SUFFIX=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) OUT="$2"; shift 2 ;;
+    --version-suffix) SUFFIX="$2"; shift 2 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) die "Unknown option: $1" ;;
+  esac
+done
+have dpkg-deb || die "dpkg-deb not found (apt install dpkg)"
+
+MAINTAINER="Massimiliano Fantuzzi HB9GUS <7545138+fantuz@users.noreply.github.com>"
+HOMEPAGE="https://github.com/fantuznet/sdr-revival"
+PYTHON_SITE=usr/lib/python3/dist-packages
+
+UPSTREAM=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/pyproject.toml" | head -n1)
+[[ -n "$UPSTREAM" ]] || die "No version in sdrbox/pyproject.toml"
+INIT=$(sed -nE 's/^__version__ *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/src/sdrbox/__init__.py")
+[[ "$INIT" == "$UPSTREAM" ]] || die "sdrbox/__init__.py says $INIT, pyproject.toml says $UPSTREAM"
+VERSION="${UPSTREAM}${SUFFIX}"
+
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  SOURCE_DATE_EPOCH=$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || stat -c %Y "$REPO/sdrbox/pyproject.toml")
+fi
+export SOURCE_DATE_EPOCH
+COMMIT=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+BUILD_DATE=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" -R)
+
+umask 022
+WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$OUT"
+
+# Package names from a config/packages list, comma-separated, minus any given.
+deps_from() { # deps_from <list> [exclude...]
+  local list="$1"; shift
+  local ex=" $* " out=() p
+  while read -r p; do [[ "$ex" == *" $p "* ]] || out+=("$p"); done < <(pkglist "$list")
+  local IFS=,; echo "${out[*]}" | sed 's/,/, /g'
+}
+
+# Firmware and FPGA "downloader" packages fetch from nuand.com at install time,
+# and soapyremote-server is optional: recommended rather than required.
+DOWNLOADERS="bladerf-firmware-fx3 bladerf-fpga-hostedx115"
+BASE_DEPENDS=$(deps_from base $DOWNLOADERS soapyremote-server)
+RECOMMENDS="${DOWNLOADERS// /, }, soapyremote-server, rtl-433, multimon-ng, direwolf, sox, chrony"
+SUGGESTS="$(deps_from decoders rtl-433 multimon-ng direwolf sox), $(deps_from desktop), docker.io"
+
+stage_doc() { # stage_doc <root> <package>
+  local doc="$1/usr/share/doc/$2"
+  install -d "$doc"
+  install -m 0644 "$REPO/packaging/deb/copyright" "$doc/copyright"
+  printf '%s (%s) unstable; urgency=medium\n\n  * Built by scripts/build-debs.sh from commit %s.\n\n -- %s  %s\n' \
+    "$2" "$VERSION" "$COMMIT" "$MAINTAINER" "$BUILD_DATE" | gzip -9n > "$doc/changelog.gz"
+}
+
+copy_python() { # copy_python <src-dir> <dest-dir>: sources and data, no bytecode
+  install -d "$2"
+  (cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '.*' -print0 | sort -z) |
+    while IFS= read -r -d '' f; do install -D -m 0644 "$1/$f" "$2/$f"; done
+}
+
+build() { # build <package> <root>
+  local pkg="$1" root="$2" ctl="$2/DEBIAN" f size
+  install -d "$ctl"
+  for f in postinst prerm postrm preinst; do
+    [[ -f "$REPO/packaging/deb/$pkg/$f" ]] && install -m 0755 "$REPO/packaging/deb/$pkg/$f" "$ctl/$f"
+  done
+  if [[ -d "$root/etc" ]]; then
+    (cd "$root" && find etc -type f | sort | sed 's|^|/|') > "$ctl/conffiles"
+  fi
+  (cd "$root" && find . -path ./DEBIAN -prune -o -type f -print0 | sort -z | xargs -0r md5sum | sed 's|  \./|  |') > "$ctl/md5sums"
+  size=$(du -sk --apparent-size --exclude=DEBIAN "$root" | cut -f1)
+  sed -e "s|@VERSION@|$VERSION|g" -e "s|@MAINTAINER@|$MAINTAINER|g" -e "s|@HOMEPAGE@|$HOMEPAGE|g" \
+      -e "s|@INSTALLED_SIZE@|$size|g" -e "s|@BASE_DEPENDS@|$BASE_DEPENDS|g" \
+      -e "s|@RECOMMENDS@|$RECOMMENDS|g" -e "s|@SUGGESTS@|$SUGGESTS|g" \
+      "$REPO/packaging/deb/$pkg/control.in" > "$ctl/control"
+  find "$root" -exec touch --no-dereference -d "@$SOURCE_DATE_EPOCH" {} +
+  local deb="$OUT/${pkg}_${VERSION}_all.deb"
+  dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
+  ok "$(basename "$deb")  $(du -h "$deb" | cut -f1)"
+}
+
+# ------------------------------------------------------------------- sdrbox
+R="$WORK/sdrbox"
+copy_python "$REPO/sdrbox/src/sdrbox" "$R/$PYTHON_SITE/sdrbox"
+DI="$R/$PYTHON_SITE/sdrbox-$UPSTREAM.dist-info"
+install -d "$DI"
+printf 'Metadata-Version: 2.1\nName: sdrbox\nVersion: %s\nSummary: %s\nHome-page: %s\nRequires-Python: >=3.11\nRequires-Dist: pyyaml>=6\nProvides-Extra: web\nRequires-Dist: fastapi>=0.110; extra == "web"\nRequires-Dist: uvicorn>=0.29; extra == "web"\n' \
+  "$UPSTREAM" "$(sed -nE 's/^description *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/pyproject.toml")" "$HOMEPAGE" > "$DI/METADATA"
+printf '[console_scripts]\nsdrbox = sdrbox.cli:main\n' > "$DI/entry_points.txt"
+printf 'sdrbox\n' > "$DI/top_level.txt"
+printf 'debian\n' > "$DI/INSTALLER"
+install -d "$R/usr/bin"
+cat > "$R/usr/bin/sdrbox" <<'EOF'
+#!/usr/bin/python3
+import sys
+
+from sdrbox.cli import main
+
+sys.exit(main())
+EOF
+chmod 0755 "$R/usr/bin/sdrbox"
+install -d "$R/usr/lib/sdr-box/scripts"
+for s in lib.sh record-iq.sh 02-check-devices.sh; do
+  install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
+done
+chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"
+ln -s ../lib/sdr-box/scripts/record-iq.sh "$R/usr/bin/sdr-record"
+ln -s ../lib/sdr-box/scripts/02-check-devices.sh "$R/usr/bin/sdr-check"
+install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdrbox.service"
+install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/system/sdrbox-firstboot.service"
+install -D -m 0644 "$REPO/system/sysusers-sdrbox.conf" "$R/usr/lib/sysusers.d/sdrbox.conf"
+install -D -m 0644 "$REPO/system/tmpfiles-sdrbox.conf" "$R/usr/lib/tmpfiles.d/sdrbox.conf"
+# Data folders, log folder and USB tuning with the default retention from
+# config/sdr-box.conf. 04-workstation.sh writes /etc/tmpfiles.d/sdr-box.conf
+# from the same template with your settings, which replaces this file.
+(
+  # shellcheck source=../config/sdr-box.conf
+  source "$REPO/config/sdr-box.conf"
+  sed -e '1s|.*|# Installed by the sdrbox package; /etc/tmpfiles.d/sdr-box.conf (from 04-workstation.sh) replaces it.|' \
+      -e "s|@SDR_DATA@|$SDR_DATA|g" -e "s|@IQ_RETENTION_DAYS@|$IQ_RETENTION_DAYS|g" \
+      -e "s|@DECODED_RETENTION_DAYS@|$DECODED_RETENTION_DAYS|g" \
+      "$REPO/system/tmpfiles-sdr-box.conf.in" > "$R/usr/lib/tmpfiles.d/sdr-box.conf"
+)
+install -D -m 0644 "$REPO/system/udev-60-sdr-box.rules" "$R/usr/lib/udev/rules.d/60-sdr-box.rules"
+install -D -m 0644 "$REPO/system/logrotate-sdr-box" "$R/etc/logrotate.d/sdr-box"
+install -D -m 0644 "$REPO/sdrbox/examples/stations.yaml" "$R/etc/sdrbox/stations.yaml"
+install -D -m 0644 "$REPO/sdrbox/examples/stations.yaml" "$R/usr/share/sdrbox/stations.example.yaml"
+stage_doc "$R" sdrbox
+install -m 0644 "$REPO/sdrbox/README.md" "$R/usr/share/doc/sdrbox/README.md"
+build sdrbox "$R"
+
+# ------------------------------------------------------------------- sdrdsp
+R="$WORK/sdrdsp"
+copy_python "$REPO/sdrdsp" "$R/$PYTHON_SITE/sdrdsp"
+install -d "$R/usr/bin"
+cat > "$R/usr/bin/sdrdsp" <<'EOF'
+#!/bin/sh
+# TX band limits: $SDRDSP_TX_BANDS, else /etc/sdrdsp/tx-bands.toml, else built in.
+if [ -z "${SDRDSP_TX_BANDS:-}" ] && [ -f /etc/sdrdsp/tx-bands.toml ]; then
+  SDRDSP_TX_BANDS=/etc/sdrdsp/tx-bands.toml
+  export SDRDSP_TX_BANDS
+fi
+exec /usr/bin/python3 -m sdrdsp "$@"
+EOF
+chmod 0755 "$R/usr/bin/sdrdsp"
+install -d "$R/usr/share/sdrdsp/flowgraphs" "$R/usr/share/sdrdsp/examples"
+install -m 0644 "$REPO"/gnuradio/flowgraphs/*.grc "$R/usr/share/sdrdsp/flowgraphs/"
+install -m 0644 "$REPO/config/receivers.example.toml" "$REPO/config/tx-bands.example.toml" "$R/usr/share/sdrdsp/examples/"
+stage_doc "$R" sdrdsp
+install -m 0644 "$REPO/gnuradio/README.md" "$R/usr/share/doc/sdrdsp/README.md"
+build sdrdsp "$R"
+
+# ------------------------------------------------------------------ sdr-box
+R="$WORK/sdr-box"
+install -D -m 0644 "$REPO/system/modprobe-sdr-box-blacklist.conf" "$R/usr/lib/modprobe.d/sdr-box-blacklist.conf"
+install -D -m 0644 "$REPO/systemd/sdr-healthcheck.service" "$R/usr/lib/systemd/system/sdr-healthcheck.service"
+install -D -m 0644 "$REPO/systemd/sdr-healthcheck.timer" "$R/usr/lib/systemd/system/sdr-healthcheck.timer"
+stage_doc "$R" sdr-box
+build sdr-box "$R"
+
+info "Install with: sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb"

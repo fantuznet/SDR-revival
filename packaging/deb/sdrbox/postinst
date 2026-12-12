@@ -1,0 +1,53 @@
+#!/bin/sh
+# postinst for sdrbox. Snippets follow debhelper's autoscripts
+# (dh_installsysusers, dh_installtmpfiles, dh_installsystemd, dh_python3).
+set -e
+
+case "$1" in
+  configure|abort-upgrade|abort-deconfigure|abort-remove)
+    # User `sdr` (group plugdev) and its state directory.
+    systemd-sysusers ${DPKG_ROOT:+--root="$DPKG_ROOT"} sdrbox.conf
+    if [ -x "$(command -v systemd-tmpfiles)" ]; then
+      systemd-tmpfiles ${DPKG_ROOT:+--root="$DPKG_ROOT"} --create sdrbox.conf sdr-box.conf >/dev/null 2>&1 || true
+    fi
+
+    # Radio access for group plugdev: apply the udev rule to radios already plugged in.
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/udev ] && command -v udevadm >/dev/null 2>&1; then
+      udevadm control --reload-rules >/dev/null 2>&1 || true
+      udevadm trigger --subsystem-match=usb --action=add >/dev/null 2>&1 || true
+    fi
+
+    if command -v py3compile >/dev/null 2>&1; then
+      py3compile -p sdrbox || true
+    fi
+
+    # First-boot setup is enabled; sdrbox.service is enabled by it once a
+    # stations file exists for the radios (or by hand: systemctl enable --now sdrbox).
+    deb-systemd-helper unmask 'sdrbox-firstboot.service' >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled 'sdrbox-firstboot.service'; then
+      deb-systemd-helper enable 'sdrbox-firstboot.service' >/dev/null || true
+    else
+      deb-systemd-helper update-state 'sdrbox-firstboot.service' >/dev/null || true
+    fi
+    if deb-systemd-helper debian-installed 'sdrbox.service'; then
+      deb-systemd-helper unmask 'sdrbox.service' >/dev/null || true
+      if deb-systemd-helper --quiet was-enabled 'sdrbox.service'; then
+        deb-systemd-helper enable 'sdrbox.service' >/dev/null || true
+      fi
+    fi
+    deb-systemd-helper update-state 'sdrbox.service' >/dev/null || true
+
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+      systemctl --system daemon-reload >/dev/null || true
+      if [ -n "$2" ]; then
+        # Upgrade: restart the controller only if it was running.
+        systemctl try-restart sdrbox.service >/dev/null 2>&1 || true
+      else
+        # Fresh install on a running system: configure now if radios are plugged in.
+        deb-systemd-invoke start 'sdrbox-firstboot.service' >/dev/null 2>&1 || true
+      fi
+    fi
+    ;;
+esac
+
+exit 0
