@@ -23,3 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/ci-check-packages.sh
+
+  gnuradio:
+    # Flowgraphs compile and every receive/transmit chain works end to end on
+    # synthetic recordings (no radios in CI), on both targets.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:26.04", "debian:trixie"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GNU Radio
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gnuradio python3-pytest python3-numpy python3-pyqt5 python3-yaml make
+      - name: Compile flowgraphs and run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: make -C gnuradio check

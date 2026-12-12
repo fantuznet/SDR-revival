@@ -1,0 +1,77 @@
+# Several radios, several channels each, in one process:
+#   python3 -m sdrbox multi config/receivers.example.toml --meter
+#
+# A [[receiver]] is one radio tuned to one centre frequency. Each
+# [[receiver.channel]] is a slice of that radio's bandwidth, with its own mode
+# (wbfm, nbfm, am), squelch (dB) and output:
+#   audio | audio:<alsa device> | wav:<path> | udp:<host>:<port> | null
+# UDP carries raw S16LE mono 48 kHz; listen with
+#   nc -lu 7355 | aplay -r 48000 -f S16_LE -c 1
+#
+# Radios used here are not available to OpenWebRX+ at the same time: stop it
+# (docker compose stop) or give it different devices. Set enabled = false to
+# keep a section without using it.
+
+[[receiver]]
+name = "2m-airspy"
+device = "airspy"
+center = "145.0M"          # 2.5 MS/s covers 143.75-146.25 MHz
+rate = "2.5M"
+gain = 15
+
+  [[receiver.channel]]
+  name = "S20 calling"
+  freq = "145.500M"
+  mode = "nbfm"
+  squelch = -50
+  out = "udp:127.0.0.1:7355"
+
+  [[receiver.channel]]
+  name = "APRS"
+  freq = "144.800M"
+  mode = "nbfm"
+  squelch = -60
+  out = "udp:127.0.0.1:7356"   # feed Direwolf: nc -lu 7356 | direwolf -r 48000 -
+
+  [[receiver.channel]]
+  name = "local repeater"
+  freq = "145.6875M"         # set to your nearest repeater output
+  mode = "nbfm"
+  squelch = -50
+  out = "udp:127.0.0.1:7357"
+
+[[receiver]]
+name = "airband"
+device = "rtlsdr:serial=00000002"   # NESDR
+center = "125.0M"
+rate = "2.4M"
+gain = 35
+
+  [[receiver.channel]]
+  name = "approach"
+  freq = "124.800M"          # set to your local frequencies
+  mode = "am"
+  squelch = -55
+  out = "udp:127.0.0.1:7360"
+
+[[receiver]]
+name = "broadcast"
+enabled = false            # the Blog V3 normally runs ADS-B in OpenWebRX+
+device = "rtlsdr:serial=00000001"
+center = "98.25M"
+rate = "2.4M"
+
+  [[receiver.channel]]
+  freq = "98.5M"
+  mode = "wbfm"
+  out = "audio"
+
+# A recording works anywhere a radio does (repeat = true loops it):
+# [[receiver]]
+# name = "replay"
+# device = "file:/srv/sdr/projects/pass.sigmf-meta"
+# repeat = true
+#   [[receiver.channel]]
+#   freq = "137.9M"
+#   mode = "nbfm"
+#   out = "wav:/tmp/replay.wav"

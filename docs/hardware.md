@@ -1,0 +1,61 @@
+# Hardware reference
+
+![The five radios](images/hardware/devices.svg)
+
+The drawings here are made for this repo (`tools/make_hardware_svg.py`), so
+the repo holds no third-party photos. For real photos, the makers' pages are
+below. Photos of the actual units on the bench go in
+[`images/photos/`](images/photos/README.md).
+
+## The radios
+
+| Radio | Range | ADC, rate | TX | Connectors | Maker's page (photos, manuals) |
+| --- | --- | --- | --- | --- | --- |
+| RTL-SDR Blog V3 | 24 MHz–1.766 GHz; 0.5–28.8 MHz direct sampling | 8-bit, 2.4 MS/s stable | no | SMA, USB-A | [RTL-SDR Blog V3 user guide](https://www.rtl-sdr.com/v3) |
+| NooElec NESDR | 25 MHz–1.75 GHz | 8-bit, 2.4 MS/s stable | no | SMA or MCX (by model), USB-A | [nooelec.com](https://www.nooelec.com/store/) (pick your model) |
+| Airspy R2 | 24 MHz–1.8 GHz | 12-bit, 10 or 2.5 MS/s | no | SMA, micro-USB | [airspy.com: Airspy R2](https://airspy.com/airspy-r2/) |
+| SpyVerter R2 | HF up to 60 MHz, shifted up 120 MHz | passive upconverter | no | SMA in/out, bias-T powered | [airspy.com: SpyVerter R2](https://airspy.com/spyverter-r2/) |
+| bladeRF x115 (bladeRF 1) | 300 MHz–3.8 GHz | 12-bit, up to 40 MS/s, full duplex | yes | RX SMA, TX SMA, USB 3 | [nuand.com](https://www.nuand.com/) and the [bladeRF wiki](https://github.com/Nuand/bladeRF/wiki) |
+| XB-200 transverter | 60 kHz–300 MHz, filter banks for 50, 144, 222 MHz | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |
+| XB-300 amplifier | PA + LNA for the bladeRF | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |
+| HackRF One | 1 MHz–6 GHz | 8-bit, 2–20 MS/s, half duplex | yes, about −10…+15 dBm depending on band | ANT SMA, CLKIN/CLKOUT, micro-USB | [Great Scott Gadgets HackRF docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) |
+| PortaPack + Mayhem | screen and controls on the HackRF | firmware | | | [Mayhem firmware](https://github.com/portapack-mayhem/mayhem-firmware) |
+
+For pictures with a free licence (for slides, a wiki), search Wikimedia
+Commons, e.g. [HackRF One](https://commons.wikimedia.org/w/index.php?search=HackRF+One&title=Special:MediaSearch&type=image),
+and copy the author and licence line from the file page into
+[`images/CREDITS.md`](images/CREDITS.md) when you add one.
+
+## Which radio covers what
+
+![Frequency coverage of the five radios](images/examples/coverage.png)
+
+## Transmit bench
+
+![TX bench: radio, band-pass filter, attenuator, dummy load](images/hardware/tx-bench.svg)
+
+Both TX-capable radios put out strong harmonics, so the band-pass filter stays
+in line even once an antenna replaces the dummy load. `sdrbox tx-test` and the
+TX flowgraphs refuse any frequency outside `config/tx-bands.toml` (see
+[gnuradio/README.md](../gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
+
+## USB layout
+
+```mermaid
+flowchart TB
+    subgraph PC["Intel i5 PC (rear panel)"]
+        c1["USB 3 controller A"]
+        c2["USB 3 controller B<br/>(PCIe card if --together fails)"]
+        hub["Powered USB 2 hub"]
+    end
+    c1 --- blade["bladeRF x115<br/>USB 3, own port"]
+    c1 --- hack["HackRF One<br/>own port, 20 MS/s"]
+    c2 --- air["Airspy R2<br/>own port, 10 MS/s"]
+    c2 --- hub
+    hub --- rtl1["RTL-SDR Blog V3"]
+    hub --- rtl2["NESDR"]
+```
+
+`lsusb -t` shows which controller each radio landed on;
+`./scripts/02-check-devices.sh all --together` checks that they can all
+stream at once.

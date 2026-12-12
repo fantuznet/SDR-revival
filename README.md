@@ -115,10 +115,42 @@ systemctl list-timers sdr-healthcheck.timer
 column -t -s $'\t' /var/log/sdr-box/health.log | tail -n 20
 ```
 
+## GNU Radio, and the sdrbox tools
+
+Nine GNU Radio Companion flowgraphs (one or more per radio, plus record,
+playback and two guarded TX tests) and a small Python package, `sdrbox`, for
+receiving, multi-channel listening, SigMF recording and TX tests from the
+command line. Everything also runs on recordings, so it can be tried before
+the radios are plugged in. Guide: [gnuradio/README.md](gnuradio/README.md).
+
+```bash
+python3 -m sdrbox testsignal /tmp/test                          # no radio needed
+python3 -m sdrbox rx file:/tmp/test.sigmf-meta 145.25M nbfm
+python3 -m sdrbox rx airspy 145.5M nbfm --center 145M --squelch -50
+python3 -m sdrbox multi config/receivers.example.toml --meter   # many channels, few radios
+make -C gnuradio grc                                            # open the flowgraphs
+make -C gnuradio check                                          # compile + 56 offline tests
+```
+
+## Documentation
+
+| Page | What is in it |
+| --- | --- |
+| [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver, TX sequence, roadmap (Mermaid) |
+| [docs/hardware.md](docs/hardware.md) | The five radios, coverage chart, TX bench, USB layout, makers' links |
+| [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
+| [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |
+| [gnuradio/README.md](gnuradio/README.md) | Flowgraphs, `sdrbox` commands, TX safety rails, tests |
+
+![The five radios](docs/images/hardware/devices.svg)
+
 ## Transmit
 
 TX only on bands your HB9 licence covers, through a band filter, into a dummy
-load first. The scripts here never transmit.
+load first. The setup scripts never transmit. `python3 -m sdrbox tx-test` and
+the two TX flowgraphs do, and only inside `config/tx-bands.toml`, with a Morse
+ID, at the lowest gain, after `--dummy-load`; see
+[gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only).
 
 ## Status
 

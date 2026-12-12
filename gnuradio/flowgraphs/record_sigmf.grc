@@ -1,0 +1,181 @@
+options:
+  parameters:
+    author: SDR box
+    title: Record any radio to SigMF
+    description: 'Pick the driver on the command line: --driver rtlsdr|airspy|hackrf|bladerf.'
+    id: record_sigmf
+    generate_options: qt_gui
+    output_language: python
+    run: 'True'
+    run_options: prompt
+    category: '[GRC Hier Blocks]'
+    placement: (0,0)
+    window_size: (1000,1000)
+    max_nouts: '0'
+    realtime_scheduling: ''
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    qt_qss_theme: ''
+    copyright: ''
+    comment: ''
+    gen_linking: dynamic
+    gen_cmake: 'On'
+    cmake_opt: ''
+    hier_block_src_path: '.:'
+    run_command: '{python} -u {filename}'
+  states:
+    coordinate:
+    - 8
+    - 8
+    rotation: 0
+    state: enabled
+blocks:
+- name: driver
+  id: parameter
+  parameters:
+    label: Soapy driver
+    type: str
+    value: rtlsdr
+    short_id: d
+    hide: none
+  states:
+    coordinate:
+    - 200
+    - 8
+    rotation: 0
+    state: enabled
+- name: freq
+  id: parameter
+  parameters:
+    label: Centre frequency
+    type: eng_float
+    value: 1090e6
+    short_id: f
+    hide: none
+  states:
+    coordinate:
+    - 370
+    - 8
+    rotation: 0
+    state: enabled
+- name: samp_rate
+  id: parameter
+  parameters:
+    label: Sample rate
+    type: eng_float
+    value: 2.4e6
+    short_id: r
+    hide: none
+  states:
+    coordinate:
+    - 540
+    - 8
+    rotation: 0
+    state: enabled
+- name: gain
+  id: parameter
+  parameters:
+    label: Gain (dB)
+    type: eng_float
+    value: '30'
+    short_id: g
+    hide: none
+  states:
+    coordinate:
+    - 710
+    - 8
+    rotation: 0
+    state: enabled
+- name: outfile
+  id: parameter
+  parameters:
+    label: Output (.sigmf-data)
+    type: str
+    value: /srv/sdr/iq/grc-recording.sigmf-data
+    short_id: o
+    hide: none
+  states:
+    coordinate:
+    - 880
+    - 8
+    rotation: 0
+    state: enabled
+- name: radio
+  id: soapy_custom_source
+  parameters:
+    driver: driver
+    type: fc32
+    nchan: '1'
+    dev_args: ''''''
+    stream_args: ''''''
+    samp_rate: samp_rate
+    tune_args0: ''''''
+    settings0: ''''''
+    bandwidth0: '0'
+    antenna0: ''''''
+    center_freq0: freq
+    freq_correction0: '0'
+    agc0: 'False'
+    gain0: gain
+    dc_removal0: 'True'
+    dc_offset0: '0'
+    iq_balance0: '0'
+  states:
+    coordinate:
+    - 16
+    - 300
+    rotation: 0
+    state: enabled
+- name: sigmf
+  id: blocks_sigmf_sink_minimal
+  parameters:
+    filename: outfile
+    type: complex float (fc32_le)
+    sample_rate: samp_rate
+    center_freq: freq
+    author: ''''''
+    description: '''GRC record_sigmf'''
+    hw_info: driver
+  states:
+    coordinate:
+    - 248
+    - 300
+    rotation: 0
+    state: enabled
+- name: waterfall
+  id: qtgui_waterfall_sink_x
+  parameters:
+    type: complex
+    name: '""'
+    fftsize: '2048'
+    fc: freq
+    bw: samp_rate
+    wintype: window.WIN_BLACKMAN_hARRIS
+    int_min: '-120'
+    int_max: '-20'
+    update_time: '0.05'
+    gui_hint: 0,0,1,1
+    nconnections: '1'
+    legend: 'True'
+    freqhalf: 'True'
+    grid: 'False'
+    axislabels: 'True'
+    showports: 'False'
+  states:
+    coordinate:
+    - 16
+    - 440
+    rotation: 0
+    state: enabled
+connections:
+- - radio
+  - '0'
+  - sigmf
+  - '0'
+- - radio
+  - '0'
+  - waterfall
+  - '0'
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2
