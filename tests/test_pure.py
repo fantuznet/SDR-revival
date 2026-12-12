@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from sdrbox import bands, morse, sigmf_io
-from sdrbox.devices import DEVICES, parse_spec
-from sdrbox.units import fmt_hz, parse_hz
+from sdrdsp import bands, morse, sigmf_io
+from sdrdsp.devices import DEVICES, parse_spec
+from sdrdsp.units import fmt_hz, parse_hz
 
 
 @pytest.mark.parametrize("text,hz", [

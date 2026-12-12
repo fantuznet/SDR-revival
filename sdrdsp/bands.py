@@ -38,8 +38,8 @@ class TxNotAllowed(Exception):
 
 
 def load_tx_bands(path=None):
-    """Bands from config/tx-bands.toml (or $SDRBOX_TX_BANDS), else the defaults."""
-    path = Path(path or os.environ.get("SDRBOX_TX_BANDS") or REPO_BANDS_FILE)
+    """Bands from config/tx-bands.toml (or $SDRDSP_TX_BANDS), else the defaults."""
+    path = Path(path or os.environ.get("SDRDSP_TX_BANDS") or REPO_BANDS_FILE)
     if not path.is_file():
         return DEFAULT_TX_BANDS
     with path.open("rb") as fh:

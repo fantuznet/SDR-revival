@@ -1,5 +1,5 @@
 # Several radios, several channels each, in one process:
-#   python3 -m sdrbox multi config/receivers.example.toml --meter
+#   python3 -m sdrdsp multi config/receivers.example.toml --meter
 #
 # A [[receiver]] is one radio tuned to one centre frequency. Each
 # [[receiver.channel]] is a slice of that radio's bandwidth, with its own mode

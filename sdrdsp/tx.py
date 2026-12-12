@@ -6,7 +6,7 @@ What goes on air, in order:
     NBFM mode:  the same message as MCW (800 Hz keyed tone, FM), then a
                 1 kHz test tone, then the ID again
 
-The guard (sdrbox.bands.check_tx) runs before the radio is opened: the signal
+The guard (sdrdsp.bands.check_tx) runs before the radio is opened: the signal
 and the LO must both fall inside one allowed band. The LO is offset from the
 signal so that LO leakage does not sit on top of it, and the guard checks
 that leakage is still in band. Power starts at the lowest gain.

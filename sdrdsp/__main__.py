@@ -1,13 +1,13 @@
-"""sdrbox: command-line receivers, recorder and TX test built on GNU Radio.
+"""sdrdsp: command-line receivers, recorder and TX test built on GNU Radio.
 
-    python3 -m sdrbox devices
-    python3 -m sdrbox rx      rtlsdr 98.5M wbfm
-    python3 -m sdrbox rx      airspy 145.5M nbfm --center 145.0M --rate 10M --squelch -50
-    python3 -m sdrbox rx      file:rec.sigmf-meta am --out wav:airband.wav
-    python3 -m sdrbox multi   config/receivers.example.toml
-    python3 -m sdrbox record  hackrf 433.92M --rate 8M --channel 200k --seconds 30
-    python3 -m sdrbox testsignal /tmp/test --mode nbfm
-    python3 -m sdrbox tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
+    python3 -m sdrdsp devices
+    python3 -m sdrdsp rx      rtlsdr 98.5M wbfm
+    python3 -m sdrdsp rx      airspy 145.5M nbfm --center 145.0M --rate 10M --squelch -50
+    python3 -m sdrdsp rx      file:rec.sigmf-meta am --out wav:airband.wav
+    python3 -m sdrdsp multi   config/receivers.example.toml
+    python3 -m sdrdsp record  hackrf 433.92M --rate 8M --channel 200k --seconds 30
+    python3 -m sdrdsp testsignal /tmp/test --mode nbfm
+    python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
 """
@@ -95,7 +95,7 @@ def cmd_rx(args):
                       throttle=args.out.startswith("audio") or args.out.startswith("udp"))
     offset = freq - src.center
     rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume)
-    tb = gr.top_block(f"sdrbox rx {args.mode}")
+    tb = gr.top_block(f"sdrdsp rx {args.mode}")
     tb.connect(src.block, rx, audio_sink(args.out))
     print(f"{src.description}\n{args.mode.upper()} at {fmt_hz(freq)} "
           f"(offset {offset/1e3:+.1f} kHz) -> {args.out}", file=sys.stderr)
@@ -128,7 +128,7 @@ def cmd_record(args):
                       gain=args.gain, settings=_settings(args.setting),
                       upconverter=parse_hz(args.upconverter))
     rate = src.sample_rate
-    tb = gr.top_block("sdrbox record")
+    tb = gr.top_block("sdrdsp record")
     last = src.block
     if args.channel:
         # Keep only a slice around freq: a 200 kHz slice of a 20 MS/s stream is 1% of the disk.
@@ -155,7 +155,7 @@ def cmd_record(args):
         chain.append(blocks.file_sink(gr.sizeof_gr_complex, str(data), False))
     tb.connect(*chain)
     sigmf_io.write_meta(base, args.format, rate, freq, hw=src.description,
-                        description=args.label or "", recorder=f"sdrbox (GNU Radio {gr.version()})",
+                        description=args.label or "", recorder=f"sdrdsp (GNU Radio {gr.version()})",
                         start=stamp)
     print(f"{src.description}\nrecording {fmt_hz(freq)} at {rate/1e3:g} kS/s -> {data}", file=sys.stderr)
     _run(tb, None)
@@ -185,7 +185,7 @@ def cmd_tx_test(args):
     msg = baseband_message(args.mode, args.callsign, args.carrier_seconds, args.wpm)
     tx_rate = parse_hz(args.rate)
     bb = TxBaseband(args.mode, msg, tx_rate, freq - lo)
-    tb = gr.top_block("sdrbox tx-test")
+    tb = gr.top_block("sdrdsp tx-test")
     secs = msg.size / AUDIO_RATE
     print(f"{args.mode.upper()} test on {fmt_hz(freq)} ({band.name}), LO {fmt_hz(lo)}, "
           f"{secs:.1f} s, ID {args.callsign.upper()}", file=sys.stderr)
@@ -195,7 +195,7 @@ def cmd_tx_test(args):
         tb.connect(bb, blocks.file_sink(gr.sizeof_gr_complex, str(data), False))
         sigmf_io.write_meta(args.dry_run, "cf32_le", tx_rate, lo,
                             description=f"tx-test dry run, {args.mode}, signal at {freq:.0f} Hz",
-                            recorder="sdrbox tx-test --dry-run")
+                            recorder="sdrdsp tx-test --dry-run")
         tb.run()
         print(f"dry run written to {data} (nothing transmitted)", file=sys.stderr)
         return
@@ -230,7 +230,7 @@ def cmd_tx_test(args):
 # ------------------------------------------------------------------ parser
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="sdrbox", description=__doc__,
+    p = argparse.ArgumentParser(prog="sdrdsp", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 

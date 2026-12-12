@@ -130,7 +130,7 @@ def bench():
     p = [f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {W} {H}' width='{W}' height='{H}'>",
          f"<rect width='{W}' height='{H}' fill='#fafafa'/>",
          text(20, 30, "TX test bench: first runs go into a dummy load, never an antenna", 15, INK, "bold"),
-         box(20, 70, 150, "HackRF / bladeRF", "sdrbox tx-test", WARN),
+         box(20, 70, 150, "HackRF / bladeRF", "sdrdsp tx-test", WARN),
          arrow(170, 220, 102, WARN),
          box(220, 70, 150, "Band-pass filter", "2 m or 70 cm"),
          arrow(370, 420, 102, WARN),

@@ -2,7 +2,7 @@ options:
   parameters:
     author: SDR box
     title: HackRF NBFM test with Morse ID
-    description: 'Licensed amateurs only. Needs the sdrbox package: start GRC with ''make -C gnuradio
+    description: 'Licensed amateurs only. Needs the sdrdsp package: start GRC with ''make -C gnuradio
       grc''. The tx_plan variable refuses frequencies outside config/tx-bands.toml before the radio opens.
       Dummy load first.'
     id: tx_hackrf_nbfm_test
@@ -113,7 +113,7 @@ blocks:
 - name: tx_plan
   id: variable
   parameters:
-    value: sdrbox_tx.plan(freq, 'nbfm', lo_offset)
+    value: sdrdsp_tx.plan(freq, 'nbfm', lo_offset)
     comment: raises TxNotAllowed outside the allowed bands
   states:
     coordinate:
@@ -135,7 +135,7 @@ blocks:
 - name: message
   id: variable
   parameters:
-    value: sdrbox_tx.baseband_message('nbfm', callsign, carrier_s)
+    value: sdrdsp_tx.baseband_message('nbfm', callsign, carrier_s)
     comment: ''
   states:
     coordinate:
@@ -146,7 +146,7 @@ blocks:
 - name: imports
   id: import
   parameters:
-    imports: import sdrbox.tx as sdrbox_tx
+    imports: import sdrdsp.tx as sdrdsp_tx
   states:
     coordinate:
     - 16

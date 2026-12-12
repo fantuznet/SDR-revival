@@ -278,7 +278,7 @@ def record_sigmf():
 
 def play_sigmf_nbfm():
     fg = Flowgraph("play_sigmf_nbfm", "Play back a recording (NBFM)",
-                   "No radio needed. Opens a cf32 SigMF/raw file; try: python3 -m sdrbox testsignal /tmp/test")
+                   "No radio needed. Opens a cf32 SigMF/raw file; try: python3 -m sdrdsp testsignal /tmp/test")
     fg.param("infile", "Recording (.sigmf-data, cf32_le)", "/tmp/test.sigmf-data", "str", "i")
     fg.param("samp_rate", "Its sample rate", "2.4e6", "eng_float", "r")
     fg.param("center", "Its centre frequency", "145.0e6", "eng_float", "c")
@@ -299,7 +299,7 @@ def play_sigmf_nbfm():
 
 # --------------------------------------------------------------------- TX
 
-TX_NOTE = ("Licensed amateurs only. Needs the sdrbox package: start GRC with "
+TX_NOTE = ("Licensed amateurs only. Needs the sdrdsp package: start GRC with "
            "'make -C gnuradio grc'. The tx_plan variable refuses frequencies outside "
            "config/tx-bands.toml before the radio opens. Dummy load first.")
 
@@ -311,11 +311,11 @@ def _tx_common(fg, mode, default_freq):
     fg.param("dummy_load", "Dummy load connected? (yes)", "no", "str", "y")
     fg.var("samp_rate", "2e6")
     fg.var("lo_offset", "100e3", "LO below the signal: keeps LO leakage off it (also checked)")
-    fg.var("tx_plan", f"sdrbox_tx.plan(freq, '{mode}', lo_offset)",
+    fg.var("tx_plan", f"sdrdsp_tx.plan(freq, '{mode}', lo_offset)",
            "raises TxNotAllowed outside the allowed bands")
     fg.var("lo", "tx_plan[0]")
-    fg.var("message", f"sdrbox_tx.baseband_message('{mode}', callsign, carrier_s)")
-    fg._add("imports", "import", {"imports": "import sdrbox.tx as sdrbox_tx"}, (16, 100))
+    fg.var("message", f"sdrdsp_tx.baseband_message('{mode}', callsign, carrier_s)")
+    fg._add("imports", "import", {"imports": "import sdrdsp.tx as sdrdsp_tx"}, (16, 100))
     fg.block("confirm", "snippet",
              {"section": "init_before_blocks", "priority": 0,
               "code": "if self.dummy_load != 'yes':\n"

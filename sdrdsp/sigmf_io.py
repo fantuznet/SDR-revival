@@ -28,7 +28,7 @@ def paths(base) -> tuple:
 
 
 def write_meta(base, datatype, sample_rate, frequency, hw="", description="",
-               author="", recorder="sdrbox", start=None, extra=None) -> Path:
+               author="", recorder="sdrdsp", start=None, extra=None) -> Path:
     if datatype not in DATATYPES:
         raise ValueError(f"unsupported SigMF datatype {datatype}")
     _, meta_path = paths(base)

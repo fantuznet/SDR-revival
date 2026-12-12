@@ -2,7 +2,7 @@ options:
   parameters:
     author: SDR box
     title: Play back a recording (NBFM)
-    description: 'No radio needed. Opens a cf32 SigMF/raw file; try: python3 -m sdrbox testsignal /tmp/test'
+    description: 'No radio needed. Opens a cf32 SigMF/raw file; try: python3 -m sdrdsp testsignal /tmp/test'
     id: play_sigmf_nbfm
     generate_options: qt_gui
     output_language: python

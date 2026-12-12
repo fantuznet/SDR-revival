@@ -41,7 +41,7 @@ def load_config(path):
 
 def build(cfg):
     """Return (top_block, list of channel dicts with their Receiver blocks)."""
-    tb = gr.top_block("sdrbox multi")
+    tb = gr.top_block("sdrdsp multi")
     channels = []
     for r in cfg["receiver"]:
         if r.get("enabled", True) is False:

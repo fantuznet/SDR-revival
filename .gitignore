@@ -3,9 +3,3 @@ openwebrx/data/
 *.bin
 *.img
 *.rbf
-
-# GNU Radio Companion output and Python caches
-gnuradio/build/
-gnuradio/flowgraphs/*.py
-__pycache__/
-.pytest_cache/

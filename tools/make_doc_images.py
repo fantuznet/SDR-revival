@@ -68,7 +68,7 @@ def waterfall_2m():
     ax.grid(False)
     ax.set_xlabel("Frequency (MHz)")
     ax.set_ylabel("Time (s)")
-    ax.set_title("One Airspy, three 2 m channels: what sdrbox multi listens to (synthetic)")
+    ax.set_title("One Airspy, three 2 m channels: what sdrdsp multi listens to (synthetic)")
     for f, label, ha in ((145.5, "S20 calling ", "right"), (144.8, " APRS bursts", "left"),
                          (145.6875, " repeater", "left")):
         ax.text(f, 0.08, label, ha=ha, va="top", fontsize=9, color=INK,
@@ -77,7 +77,7 @@ def waterfall_2m():
     ax.text(center / 1e6, 1.92, " radio tuned here (keep channels off the DC spike)",
             ha="left", fontsize=8, color=INK2,
             bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": "none", "alpha": 0.85})
-    ax.set_title("One Airspy, three 2 m channels: what sdrbox multi listens to (synthetic)", pad=10)
+    ax.set_title("One Airspy, three 2 m channels: what sdrdsp multi listens to (synthetic)", pad=10)
     fig.tight_layout()
     fig.savefig(OUT / "waterfall_2m_synthetic.png")
     plt.close(fig)
@@ -87,8 +87,8 @@ def rx_chain_stages():
     """Spectrum at each stage of a Receiver: 2.5 MS/s in, 48 kS/s channel, 48 kHz audio."""
     from gnuradio import blocks, gr
 
-    from sdrbox.chains import Channelizer, Demodulator
-    from sdrbox.testsignal import make_iq
+    from sdrdsp.chains import Channelizer, Demodulator
+    from sdrdsp.testsignal import make_iq
 
     rate = 2.5e6
     iq = make_iq("nbfm", 1.0, rate, offset=500e3, tone=1000, snr_db=25)
@@ -125,7 +125,7 @@ def rx_chain_stages():
     for ax in axes:
         ax.set_ylim(-90, 5)
     axes[0].set_ylabel("Level (dB)")
-    fig.suptitle("Inside sdrbox rx: the same 1 kHz tone at each stage (synthetic signal)",
+    fig.suptitle("Inside sdrdsp rx: the same 1 kHz tone at each stage (synthetic signal)",
                  x=0.01, ha="left", fontsize=11, fontweight="bold")
     fig.tight_layout()
     fig.savefig(OUT / "rx_chain_stages.png")
@@ -134,7 +134,7 @@ def rx_chain_stages():
 
 def tx_cw_envelope():
     """The keying the CW test sends before its carrier."""
-    from sdrbox import morse
+    from sdrdsp import morse
     rate = 1000
     pad = np.zeros(int(0.2 * rate))
     env = np.concatenate([pad, morse.envelope("VVV DE HB9GUS", 18, rate), pad])

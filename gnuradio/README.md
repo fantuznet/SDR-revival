@@ -5,7 +5,12 @@ Two ways in, sharing the same radios:
 | | What | Best for |
 | --- | --- | --- |
 | **Flowgraphs** (`gnuradio/flowgraphs/*.grc`) | Open in GNU Radio Companion, see every block, drag sliders | learning, quick experiments, changing the DSP |
-| **`python3 -m sdrbox`** (`sdrbox/`) | Command line: `rx`, `multi`, `record`, `testsignal`, `tx-test` | running unattended, many channels at once, scripting; the base for the unified UI |
+| **`python3 -m sdrdsp`** (`sdrdsp/`) | Command line: `rx`, `multi`, `record`, `testsignal`, `tx-test` | running unattended, many channels at once, scripting; jobs the sdrbox controller can run |
+
+`sdrdsp` is the signal-processing side of the box. It is separate from
+`sdrbox`, the controller that assigns radios to jobs and serves the
+dashboard: a radio the controller marks `run: free` is the one to use here
+(see [docs/diagrams.md](../docs/diagrams.md#5-how-the-dsp-tools-fit-under-the-controller)).
 
 Both use GNU Radio 3.10's built-in SoapySDR blocks, so one code path covers
 the RTL sticks, Airspy, HackRF and bladeRF. Everything also runs on a SigMF
@@ -22,7 +27,7 @@ To check:
 ```bash
 python3 -c "from gnuradio import gr, soapy; print(gr.version())"   # 3.10.x
 SoapySDRUtil --find                                                # lists attached radios
-python3 -m sdrbox devices                                          # presets + what is attached
+python3 -m sdrdsp devices                                          # presets + what is attached
 make -C gnuradio check                                             # compile all .grc, run tests
 ```
 
@@ -31,7 +36,7 @@ in `openwebrx/`): a radio serves one program at a time.
 
 ## Flowgraphs
 
-Open them all with `make -C gnuradio grc` (this puts the `sdrbox` package on
+Open them all with `make -C gnuradio grc` (this puts the `sdrdsp` package on
 `PYTHONPATH`, which the TX flowgraphs need).
 
 | File | Radio | What it does |
@@ -55,51 +60,51 @@ them to `gnuradio/build/`):
 
 ```bash
 python3 gnuradio/build/record_sigmf.py --driver airspy -f 137.9e6 -r 2.5e6 -g 15 -o /srv/sdr/iq/noaa.sigmf-data
-python3 -m sdrbox testsignal /tmp/test && python3 gnuradio/build/play_sigmf_nbfm.py
+python3 -m sdrdsp testsignal /tmp/test && python3 gnuradio/build/play_sigmf_nbfm.py
 ```
 
 `tools/make_grc.py` laid the flowgraphs out; after that, edit them in GRC and
 save. Re-running the tool overwrites GRC edits.
 
-## `python3 -m sdrbox`
+## `python3 -m sdrdsp`
 
 ```bash
-# One channel to the speakers. The device default rate/gain come from sdrbox/devices.py.
-python3 -m sdrbox rx rtlsdr:serial=00000001 98.5M wbfm
-python3 -m sdrbox rx airspy 145.500M nbfm --center 145.0M --squelch -50 --meter
-python3 -m sdrbox rx rtlsdr:serial=00000002 124.8M am --center 125M --out udp:127.0.0.1:7360
-python3 -m sdrbox rx airspy 7.074M nbfm --upconverter 120M --setting biastee=true   # SpyVerter HF
-python3 -m sdrbox rx bladerf 50.5M nbfm --setting xb200=auto                           # XB-200
+# One channel to the speakers. The device default rate/gain come from sdrdsp/devices.py.
+python3 -m sdrdsp rx rtlsdr:serial=00000001 98.5M wbfm
+python3 -m sdrdsp rx airspy 145.500M nbfm --center 145.0M --squelch -50 --meter
+python3 -m sdrdsp rx rtlsdr:serial=00000002 124.8M am --center 125M --out udp:127.0.0.1:7360
+python3 -m sdrdsp rx airspy 7.074M nbfm --upconverter 120M --setting biastee=true   # SpyVerter HF
+python3 -m sdrdsp rx bladerf 50.5M nbfm --setting xb200=auto                           # XB-200
 
 # Many channels from one config (see config/receivers.example.toml)
-python3 -m sdrbox multi config/receivers.example.toml --meter
+python3 -m sdrdsp multi config/receivers.example.toml --meter
 
 # Record IQ; --channel keeps only a slice (200 kHz of a 20 MS/s HackRF stream is 1% of the disk)
-python3 -m sdrbox record hackrf 433.92M --rate 8M --channel 200k --seconds 60 --out /srv/sdr/iq
-python3 -m sdrbox record airspy 137.9M --rate 2.5M --seconds 900 --label meteor
+python3 -m sdrdsp record hackrf 433.92M --rate 8M --channel 200k --seconds 60 --out /srv/sdr/iq
+python3 -m sdrdsp record airspy 137.9M --rate 2.5M --seconds 900 --label meteor
 
 # No radio: make a test recording, then demodulate it like a radio
-python3 -m sdrbox testsignal /tmp/test --mode nbfm --center 145M --offset 250k
-python3 -m sdrbox rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
+python3 -m sdrdsp testsignal /tmp/test --mode nbfm --center 145M --offset 250k
+python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
 ```
 
 Outputs: `audio` (default sound card), `wav:<path>`, `udp:<host>:<port>`
 (raw S16LE mono 48 kHz, e.g. into Direwolf or `aplay`), `null`.
 
-`sdrbox record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
+`sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
 metadata. Use `sdr-record` for the radio's native format at full rate with
-nothing in between; use `sdrbox record` to cut a narrow slice, or from Python.
+nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
 
 ## Transmit tests (licensed amateurs only)
 
 ```bash
 # Rehearse without a radio: writes the exact baseband to SigMF, then listen to it
-python3 -m sdrbox tx-test hackrf 433.450M nbfm --callsign HB9GUS --dry-run /tmp/tx
-python3 -m sdrbox rx file:/tmp/tx.sigmf-meta 433.45M nbfm
+python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dry-run /tmp/tx
+python3 -m sdrdsp rx file:/tmp/tx.sigmf-meta 433.45M nbfm
 
 # On the bench: radio → band-pass filter → attenuator → dummy load
-python3 -m sdrbox tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
-python3 -m sdrbox tx-test bladerf 432.050M cw --callsign HB9GUS --dummy-load --gain -20
+python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
+python3 -m sdrdsp tx-test bladerf 432.050M cw --callsign HB9GUS --dummy-load --gain -20
 ```
 
 What it sends: `VVV DE <call>` in Morse (CW, or 800 Hz MCW on FM), then a

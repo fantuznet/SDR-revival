@@ -1,8 +1,8 @@
 # Copy to config/tx-bands.toml to replace the built-in TX band list
-# (sdrbox/bands.py). Only add a band after checking the current Swiss
+# (sdrdsp/bands.py). Only add a band after checking the current Swiss
 # allocation for your licence class: https://www.bakom.admin.ch/en/amateur-radio
 #
-# Every TX path (python3 -m sdrbox tx-test, the TX flowgraphs' guard) refuses
+# Every TX path (python3 -m sdrdsp tx-test, the TX flowgraphs' guard) refuses
 # a frequency whose signal or LO falls outside these ranges.
 
 [[band]]

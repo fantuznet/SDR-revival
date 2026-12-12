@@ -39,7 +39,7 @@ def test_all_flowgraphs_compile(compiled):
 
 def test_playback_flowgraph_runs_headless(compiled, tmp_path):
     sys.path.insert(0, str(ROOT))
-    from sdrbox.testsignal import write_test_recording
+    from sdrdsp.testsignal import write_test_recording
     write_test_recording(tmp_path / "t", "nbfm", seconds=0.5, rate=2.4e6, offset=250e3)
     runner = tmp_path / "run.py"
     runner.write_text(f"""

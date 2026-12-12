@@ -1,5 +1,5 @@
 # GNU Radio flowgraphs for the SDR box.
-#   make -C gnuradio grc        open GNU Radio Companion with the sdrbox package on the path
+#   make -C gnuradio grc        open GNU Radio Companion with the sdrdsp package on the path
 #   make -C gnuradio compile    turn every .grc into a runnable Python script in build/
 #   make -C gnuradio check      compile + run the offline test suite (no radios needed)
 ROOT   := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)

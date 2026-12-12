@@ -13,15 +13,15 @@ import pytest
 gr = pytest.importorskip("gnuradio.gr")
 
 from conftest import peak_hz, read_wav  # noqa: E402
-from sdrbox.chains import MODES, plan_decimation  # noqa: E402
-from sdrbox.devices import DEVICES  # noqa: E402
-from sdrbox.testsignal import write_test_recording  # noqa: E402
+from sdrdsp.chains import MODES, plan_decimation  # noqa: E402
+from sdrdsp.devices import DEVICES  # noqa: E402
+from sdrdsp.testsignal import write_test_recording  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def sdrbox(*args, check=True):
-    return subprocess.run([sys.executable, "-m", "sdrbox", *map(str, args)], cwd=ROOT,
+def sdrdsp(*args, check=True):
+    return subprocess.run([sys.executable, "-m", "sdrdsp", *map(str, args)], cwd=ROOT,
                           capture_output=True, text=True, check=check, timeout=120)
 
 
@@ -53,7 +53,7 @@ def test_demodulates_tone(tmp, mode, datatype, rate):
     write_test_recording(base, mode, seconds=0.6, rate=rate, center=145e6,
                          offset=-300e3, tone=1000.0, datatype=datatype)
     wav = tmp / "out.wav"
-    sdrbox("rx", f"file:{base}.sigmf-meta", "144.7M", mode, "--out", f"wav:{wav}")
+    sdrdsp("rx", f"file:{base}.sigmf-meta", "144.7M", mode, "--out", f"wav:{wav}")
     audio = read_wav(wav)
     assert len(audio) == pytest.approx(0.6 * 48000, rel=0.02)
     steady = audio[len(audio) // 3:]
@@ -65,21 +65,21 @@ def test_wrong_channel_is_quiet_with_squelch(tmp):
     base = tmp / "n"
     write_test_recording(base, "nbfm", seconds=0.5, rate=2.4e6, offset=200e3)
     wav = tmp / "q.wav"
-    sdrbox("rx", f"file:{base}.sigmf-meta", "144.6M", "nbfm", "--squelch", "-40", "--out", f"wav:{wav}")
+    sdrdsp("rx", f"file:{base}.sigmf-meta", "144.6M", "nbfm", "--squelch", "-40", "--out", f"wav:{wav}")
     assert np.abs(read_wav(wav)).max() < 0.01
 
 
 def test_record_narrow_slice_then_play(tmp):
     base = tmp / "wide"
     write_test_recording(base, "nbfm", seconds=0.5, rate=2.4e6, center=145e6, offset=500e3)
-    sdrbox("record", f"file:{base}.sigmf-meta", "145.5M", "--channel", "48k",
+    sdrdsp("record", f"file:{base}.sigmf-meta", "145.5M", "--channel", "48k",
            "--out", tmp / "rec", "--label", "slice")
     metas = list((tmp / "rec").glob("*.sigmf-meta"))
     assert len(metas) == 1
     data = metas[0].with_suffix(".sigmf-data")
     assert data.stat().st_size == pytest.approx(0.5 * 48000 * 4, rel=0.05)  # ci16: 4 B/sample
     wav = tmp / "slice.wav"
-    sdrbox("rx", f"file:{metas[0]}", "145.5M", "nbfm", "--out", f"wav:{wav}")
+    sdrdsp("rx", f"file:{metas[0]}", "145.5M", "nbfm", "--out", f"wav:{wav}")
     assert peak_hz(read_wav(wav)[8000:]) == pytest.approx(1000, abs=10)
 
 
@@ -110,7 +110,7 @@ def test_multi_receiver_config(tmp):
           mode = "am"
           out = "wav:{tmp}/air.wav"
     """))
-    r = sdrbox("multi", cfg)
+    r = sdrdsp("multi", cfg)
     assert "s20" in r.stderr
     assert peak_hz(read_wav(tmp / "s20.wav")[8000:]) == pytest.approx(700, abs=10)
     assert peak_hz(read_wav(tmp / "air.wav")[8000:]) == pytest.approx(1500, abs=10)
@@ -119,11 +119,11 @@ def test_multi_receiver_config(tmp):
 
 def test_tx_nbfm_loopback(tmp):
     """TX baseband (dry run) -> NBFM receiver: MCW ID at 800 Hz, then the 1 kHz test tone."""
-    from sdrbox import morse
-    sdrbox("tx-test", "hackrf", "432.5M", "nbfm", "--callsign", "HB9GUS",
+    from sdrdsp import morse
+    sdrdsp("tx-test", "hackrf", "432.5M", "nbfm", "--callsign", "HB9GUS",
            "--carrier-seconds", "2", "--dry-run", tmp / "tx")
     wav = tmp / "tx.wav"
-    sdrbox("rx", f"file:{tmp}/tx.sigmf-meta", "432.5M", "nbfm", "--out", f"wav:{wav}")
+    sdrdsp("rx", f"file:{tmp}/tx.sigmf-meta", "432.5M", "nbfm", "--out", f"wav:{wav}")
     audio = read_wav(wav)
     head = morse.duration("VVV DE HB9GUS", 18)
     t_tone = 0.5 + head + 0.5 + 1.0          # middle of the carrier/tone part
@@ -134,8 +134,8 @@ def test_tx_nbfm_loopback(tmp):
 
 
 def test_tx_cw_envelope_keys_the_callsign(tmp):
-    from sdrbox import morse, sigmf_io
-    sdrbox("tx-test", "bladerf", "144.05M", "cw", "--callsign", "HB9GUS",
+    from sdrdsp import morse, sigmf_io
+    sdrdsp("tx-test", "bladerf", "144.05M", "cw", "--callsign", "HB9GUS",
            "--lo-offset=-100k", "--carrier-seconds", "1", "--dry-run", tmp / "cw")
     m = sigmf_io.read_meta(tmp / "cw")
     iq = np.fromfile(m["data"], np.complex64)
@@ -150,16 +150,16 @@ def test_tx_cw_envelope_keys_the_callsign(tmp):
 
 def test_tx_refuses_outside_bands(tmp):
     # Broadcast band: refused.
-    r = sdrbox("tx-test", "hackrf", "98.5M", "nbfm", "--callsign", "HB9GUS",
+    r = sdrdsp("tx-test", "hackrf", "98.5M", "nbfm", "--callsign", "HB9GUS",
                "--dry-run", tmp / "x", check=False)
     assert r.returncode != 0 and "refused" in r.stderr
     # Signal in 70 cm, but the LO 5 MHz below (428.9 MHz) would leak outside it.
-    r = sdrbox("tx-test", "hackrf", "433.92M", "cw", "--callsign", "HB9GUS",
+    r = sdrdsp("tx-test", "hackrf", "433.92M", "cw", "--callsign", "HB9GUS",
                "--lo-offset", "5M", "--dry-run", tmp / "x", check=False)
     assert r.returncode != 0 and "refused" in r.stderr
     assert not (tmp / "x.sigmf-data").exists()
 
 
 def test_tx_needs_dummy_load_confirmation():
-    r = sdrbox("tx-test", "hackrf", "432.5M", "cw", "--callsign", "HB9GUS", check=False)
+    r = sdrdsp("tx-test", "hackrf", "432.5M", "cw", "--callsign", "HB9GUS", check=False)
     assert r.returncode != 0 and "dummy-load" in r.stderr

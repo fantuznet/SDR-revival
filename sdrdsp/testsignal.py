@@ -56,6 +56,6 @@ def write_test_recording(base, mode="nbfm", seconds=2.0, rate=2.4e6, center=145.
     else:
         raise ValueError(datatype)
     return sigmf_io.write_meta(
-        base, datatype, rate, center, hw="synthetic (sdrbox testsignal)",
+        base, datatype, rate, center, hw="synthetic (sdrdsp testsignal)",
         description=f"{mode} {tone:g} Hz tone at {(center + offset)/1e6:.4f} MHz, SNR {snr_db:g} dB",
-        recorder="sdrbox testsignal")
+        recorder="sdrdsp testsignal")
