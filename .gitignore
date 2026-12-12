@@ -1,0 +1,5 @@
+openwebrx/data/
+*.log
+*.bin
+*.img
+*.rbf

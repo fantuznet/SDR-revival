@@ -1,0 +1,11 @@
+[Unit]
+Description=SDR box daily health check (identify and short stream test)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Devices held by OpenWebRX+ fail to open; stop it during the check.
+ExecStartPre=-/usr/bin/docker stop openwebrx
+ExecStart=/opt/sdr-box/scripts/02-check-devices.sh all --quick
+ExecStartPost=-/usr/bin/docker start openwebrx
+Environment=SDRBOX_LOG_DIR=/var/log/sdr-box

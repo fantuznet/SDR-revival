@@ -1,0 +1,17 @@
+# OpenWebRX+ : the always-on unified web receiver.
+# Start:  cd openwebrx && docker compose up -d
+# Then:   docker exec -it openwebrx python3 openwebrx.py admin adduser <name>
+#         and open http://<box-ip>:8073 , log in, Settings > SDR devices.
+services:
+  openwebrx:
+    image: slechev/openwebrxplus:latest
+    container_name: openwebrx
+    restart: unless-stopped
+    ports:
+      - "8073:8073"
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    volumes:
+      - ./data:/var/lib/openwebrx   # web-configured settings, survives updates
+    tmpfs:
+      - /tmp/openwebrx              # keeps decoder scratch files off the disk
