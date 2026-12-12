@@ -442,7 +442,7 @@ class Scheduler:
         try:
             previous = self._current_station(run.device)
             kw: dict[str, Any] = {}
-            if st.run == "recorder":
+            if st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record"):
                 run.label = run.file_label()
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}

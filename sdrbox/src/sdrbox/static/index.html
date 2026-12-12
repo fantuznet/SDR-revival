@@ -93,7 +93,7 @@ const chosen = {};  // dropdown picks survive the 2 s refresh
 async function post(url) {
   busy = true;
   try {
-    const r = await fetch(url, {method: "POST"});
+    const r = await fetch(url, {method: "POST", headers: {"X-Sdrbox": "1"}});
     if (!r.ok) { $("error").textContent = (await r.json()).detail || r.statusText; }
     else { $("error").textContent = ""; }
   } finally { busy = false; load(); }
