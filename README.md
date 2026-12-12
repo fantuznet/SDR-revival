@@ -21,6 +21,7 @@ Plug devices in one at a time; each step ends with a check.
 
 ```bash
 git clone <this repo> ~/sdr-box && cd ~/sdr-box
+./scripts/00-host-report.sh           # CPU class, memory, USB 2/3 controllers, disks
 sudo ./scripts/01-install.sh          # packages, blacklists, udev, Docker, health timer
 sudo reboot
 
