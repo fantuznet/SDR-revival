@@ -1,0 +1,332 @@
+options:
+  parameters:
+    author: SDR box
+    title: HackRF NBFM test with Morse ID
+    description: 'Licensed amateurs only. Needs the sdrdsp package: start GRC with ''make -C gnuradio
+      grc''. The tx_plan variable refuses frequencies outside config/tx-bands.toml before the radio opens.
+      Dummy load first.'
+    id: tx_hackrf_nbfm_test
+    generate_options: no_gui
+    output_language: python
+    run: 'True'
+    run_options: run
+    category: '[GRC Hier Blocks]'
+    placement: (0,0)
+    window_size: (1000,1000)
+    max_nouts: '0'
+    realtime_scheduling: ''
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    qt_qss_theme: ''
+    copyright: ''
+    comment: ''
+    gen_linking: dynamic
+    gen_cmake: 'On'
+    cmake_opt: ''
+    hier_block_src_path: '.:'
+    run_command: '{python} -u {filename}'
+  states:
+    coordinate:
+    - 8
+    - 8
+    rotation: 0
+    state: enabled
+blocks:
+- name: callsign
+  id: parameter
+  parameters:
+    label: Callsign (sent in Morse)
+    type: str
+    value: HB9GUS
+    short_id: c
+    hide: none
+  states:
+    coordinate:
+    - 200
+    - 8
+    rotation: 0
+    state: enabled
+- name: freq
+  id: parameter
+  parameters:
+    label: Signal frequency
+    type: eng_float
+    value: 433.45e6
+    short_id: f
+    hide: none
+  states:
+    coordinate:
+    - 370
+    - 8
+    rotation: 0
+    state: enabled
+- name: carrier_s
+  id: parameter
+  parameters:
+    label: Carrier/tone seconds
+    type: eng_float
+    value: '5'
+    short_id: s
+    hide: none
+  states:
+    coordinate:
+    - 540
+    - 8
+    rotation: 0
+    state: enabled
+- name: dummy_load
+  id: parameter
+  parameters:
+    label: Dummy load connected? (yes)
+    type: str
+    value: 'no'
+    short_id: y
+    hide: none
+  states:
+    coordinate:
+    - 710
+    - 8
+    rotation: 0
+    state: enabled
+- name: samp_rate
+  id: variable
+  parameters:
+    value: 2e6
+    comment: ''
+  states:
+    coordinate:
+    - 880
+    - 8
+    rotation: 0
+    state: enabled
+- name: lo_offset
+  id: variable
+  parameters:
+    value: 100e3
+    comment: 'LO below the signal: keeps LO leakage off it (also checked)'
+  states:
+    coordinate:
+    - 1030
+    - 8
+    rotation: 0
+    state: enabled
+- name: tx_plan
+  id: variable
+  parameters:
+    value: sdrdsp_tx.plan(freq, 'nbfm', lo_offset)
+    comment: raises TxNotAllowed outside the allowed bands
+  states:
+    coordinate:
+    - 1180
+    - 8
+    rotation: 0
+    state: enabled
+- name: lo
+  id: variable
+  parameters:
+    value: tx_plan[0]
+    comment: ''
+  states:
+    coordinate:
+    - 1330
+    - 8
+    rotation: 0
+    state: enabled
+- name: message
+  id: variable
+  parameters:
+    value: sdrdsp_tx.baseband_message('nbfm', callsign, carrier_s)
+    comment: ''
+  states:
+    coordinate:
+    - 1480
+    - 8
+    rotation: 0
+    state: enabled
+- name: imports
+  id: import
+  parameters:
+    imports: import sdrdsp.tx as sdrdsp_tx
+  states:
+    coordinate:
+    - 16
+    - 100
+    rotation: 0
+    state: enabled
+- name: confirm
+  id: snippet
+  parameters:
+    section: init_before_blocks
+    priority: '0'
+    code: "if self.dummy_load != 'yes':\n    raise SystemExit('Connect a dummy load, then run with --dummy-load\
+      \ yes')"
+  states:
+    coordinate:
+    - 16
+    - 160
+    rotation: 0
+    state: enabled
+- name: msg
+  id: blocks_vector_source_x
+  parameters:
+    type: float
+    vector: message
+    tags: '[]'
+    repeat: 'False'
+    vlen: '1'
+  states:
+    coordinate:
+    - 16
+    - 300
+    rotation: 0
+    state: enabled
+- name: mod
+  id: analog_frequency_modulator_fc
+  parameters:
+    sensitivity: 2 * math.pi * 2.5e3 / 48000
+  states:
+    coordinate:
+    - 248
+    - 300
+    rotation: 0
+    state: enabled
+- name: import_math
+  id: import
+  parameters:
+    imports: import math
+  states:
+    coordinate:
+    - 200
+    - 100
+    rotation: 0
+    state: enabled
+- name: up5
+  id: rational_resampler_xxx
+  parameters:
+    type: ccc
+    interp: '5'
+    decim: '1'
+    taps: '[]'
+    fbw: '0.4'
+  states:
+    coordinate:
+    - 480
+    - 300
+    rotation: 0
+    state: enabled
+- name: up_rest
+  id: rational_resampler_xxx
+  parameters:
+    type: ccc
+    interp: '25'
+    decim: '3'
+    taps: '[]'
+    fbw: '0.4'
+  states:
+    coordinate:
+    - 712
+    - 300
+    rotation: 0
+    state: enabled
+- name: offset_osc
+  id: analog_sig_source_x
+  parameters:
+    type: complex
+    samp_rate: samp_rate
+    waveform: analog.GR_COS_WAVE
+    freq: freq - lo
+    amp: '1'
+    offset: '0'
+    phase: '0'
+  states:
+    coordinate:
+    - 16
+    - 440
+    rotation: 0
+    state: enabled
+- name: mix
+  id: blocks_multiply_xx
+  parameters:
+    type: complex
+    num_inputs: '2'
+    vlen: '1'
+  states:
+    coordinate:
+    - 944
+    - 300
+    rotation: 0
+    state: enabled
+- name: headroom
+  id: blocks_multiply_const_vxx
+  parameters:
+    type: complex
+    const: '0.7'
+    vlen: '1'
+  states:
+    coordinate:
+    - 1176
+    - 300
+    rotation: 0
+    state: enabled
+- name: vga
+  id: parameter
+  parameters:
+    label: TX VGA gain 0-47 dB
+    type: eng_float
+    value: '0'
+    short_id: g
+    hide: none
+  states:
+    coordinate:
+    - 1630
+    - 8
+    rotation: 0
+    state: enabled
+- name: hackrf
+  id: soapy_hackrf_sink
+  parameters:
+    type: fc32
+    dev_args: ''''''
+    samp_rate: samp_rate
+    bandwidth: '0'
+    center_freq: lo
+    amp: 'False'
+    vga: vga
+  states:
+    coordinate:
+    - 1408
+    - 300
+    rotation: 0
+    state: enabled
+connections:
+- - msg
+  - '0'
+  - mod
+  - '0'
+- - mod
+  - '0'
+  - up5
+  - '0'
+- - up5
+  - '0'
+  - up_rest
+  - '0'
+- - up_rest
+  - '0'
+  - mix
+  - '0'
+- - offset_osc
+  - '0'
+  - mix
+  - '1'
+- - mix
+  - '0'
+  - headroom
+  - '0'
+- - headroom
+  - '0'
+  - hackrf
+  - '0'
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2

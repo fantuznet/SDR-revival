@@ -1,0 +1,368 @@
+options:
+  parameters:
+    author: SDR box
+    title: Airband AM, NooElec NESDR
+    description: NESDR on the VHF airband (118-137 MHz), AM with AGC. Set dev_args to the stick's serial.
+    id: rx_am_airband_nesdr
+    generate_options: qt_gui
+    output_language: python
+    run: 'True'
+    run_options: prompt
+    category: '[GRC Hier Blocks]'
+    placement: (0,0)
+    window_size: (1000,1000)
+    max_nouts: '0'
+    realtime_scheduling: ''
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    qt_qss_theme: ''
+    copyright: ''
+    comment: ''
+    gen_linking: dynamic
+    gen_cmake: 'On'
+    cmake_opt: ''
+    hier_block_src_path: '.:'
+    run_command: '{python} -u {filename}'
+  states:
+    coordinate:
+    - 8
+    - 8
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters:
+    value: 2.4e6
+    comment: ''
+  states:
+    coordinate:
+    - 200
+    - 8
+    rotation: 0
+    state: enabled
+- name: center
+  id: variable
+  parameters:
+    value: 125.0e6
+    comment: move in 2 MHz steps to cover 118-137 MHz
+  states:
+    coordinate:
+    - 350
+    - 8
+    rotation: 0
+    state: enabled
+- name: dev_args
+  id: variable
+  parameters:
+    value: '''serial=00000002'''
+    comment: set with rtl_eeprom -s 00000002
+  states:
+    coordinate:
+    - 500
+    - 8
+    rotation: 0
+    state: enabled
+- name: freq
+  id: variable_qtgui_range
+  parameters:
+    label: Channel (Hz)
+    value: 124.8e6
+    start: 123.9e6
+    stop: 126.1e6
+    step: 8.333e3
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 0,0,1,2
+  states:
+    coordinate:
+    - 650
+    - 8
+    rotation: 0
+    state: enabled
+- name: gain
+  id: variable_qtgui_range
+  parameters:
+    label: RF gain (dB)
+    value: '35'
+    start: '0'
+    stop: '49.6'
+    step: '0.1'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,0,1,1
+  states:
+    coordinate:
+    - 820
+    - 8
+    rotation: 0
+    state: enabled
+- name: squelch
+  id: variable_qtgui_range
+  parameters:
+    label: Squelch (dB)
+    value: '-60'
+    start: '-100'
+    stop: '0'
+    step: '1'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,1,1,1
+  states:
+    coordinate:
+    - 990
+    - 8
+    rotation: 0
+    state: enabled
+- name: volume
+  id: variable_qtgui_range
+  parameters:
+    label: Volume
+    value: '0.5'
+    start: '0'
+    stop: '2'
+    step: '0.05'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 3,0,1,1
+  states:
+    coordinate:
+    - 1160
+    - 8
+    rotation: 0
+    state: enabled
+- name: nesdr
+  id: soapy_rtlsdr_source
+  parameters:
+    type: fc32
+    dev_args: dev_args
+    samp_rate: samp_rate
+    center_freq: center
+    freq_correction: '0'
+    agc: 'False'
+    gain: gain
+    bias: 'False'
+    bufflen: '16384'
+  states:
+    coordinate:
+    - 16
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_rate
+  id: variable
+  parameters:
+    value: '48000'
+    comment: rate after channel selection
+  states:
+    coordinate:
+    - 1330
+    - 8
+    rotation: 0
+    state: enabled
+- name: decim
+  id: variable
+  parameters:
+    value: max(1, int(samp_rate // chan_rate))
+    comment: whole-number first step
+  states:
+    coordinate:
+    - 1480
+    - 8
+    rotation: 0
+    state: enabled
+- name: select
+  id: freq_xlating_fir_filter_xxx
+  parameters:
+    type: ccf
+    decim: decim
+    taps: firdes.low_pass(1.0, samp_rate, samp_rate/decim/2, samp_rate/decim - 2*min(7200, 0.45*chan_rate))
+    center_freq: freq - center
+    samp_rate: samp_rate
+  states:
+    coordinate:
+    - 248
+    - 300
+    rotation: 0
+    state: enabled
+- name: resample
+  id: pfb_arb_resampler_xxx
+  parameters:
+    type: ccf
+    rrate: chan_rate / (samp_rate / decim)
+    taps: ''
+    nfilts: '32'
+    atten: '80'
+    samp_delay: '0'
+  states:
+    coordinate:
+    - 480
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_filter
+  id: low_pass_filter
+  parameters:
+    type: fir_filter_ccf
+    decim: '1'
+    interp: '1'
+    gain: '1'
+    samp_rate: chan_rate
+    cutoff_freq: '4500.0'
+    width: '1125.0'
+    win: window.WIN_HAMMING
+    beta: '6.76'
+  states:
+    coordinate:
+    - 712
+    - 300
+    rotation: 0
+    state: enabled
+- name: sq
+  id: analog_pwr_squelch_xx
+  parameters:
+    type: complex
+    threshold: squelch
+    alpha: 1e-3
+    ramp: '0'
+    gate: 'False'
+  states:
+    coordinate:
+    - 944
+    - 300
+    rotation: 0
+    state: enabled
+- name: agc
+  id: analog_agc2_xx
+  parameters:
+    type: complex
+    attack_rate: '0.1'
+    decay_rate: 1e-3
+    reference: '1.0'
+    gain: '1.0'
+    max_gain: '65536'
+  states:
+    coordinate:
+    - 1176
+    - 300
+    rotation: 0
+    state: enabled
+- name: demod
+  id: analog_am_demod_cf
+  parameters:
+    chan_rate: chan_rate
+    audio_decim: '1'
+    audio_pass: '4000'
+    audio_stop: '4800'
+  states:
+    coordinate:
+    - 1408
+    - 300
+    rotation: 0
+    state: enabled
+- name: dc_block
+  id: dc_blocker_xx
+  parameters:
+    type: ff
+    length: '256'
+    long_form: 'True'
+  states:
+    coordinate:
+    - 1640
+    - 300
+    rotation: 0
+    state: enabled
+- name: volume_ctl
+  id: blocks_multiply_const_vxx
+  parameters:
+    type: float
+    const: volume
+    vlen: '1'
+  states:
+    coordinate:
+    - 1872
+    - 300
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters:
+    samp_rate: '48000'
+    device_name: '""'
+    ok_to_block: 'True'
+    num_inputs: '1'
+  states:
+    coordinate:
+    - 2104
+    - 300
+    rotation: 0
+    state: enabled
+- name: waterfall
+  id: qtgui_waterfall_sink_x
+  parameters:
+    type: complex
+    name: '""'
+    fftsize: '2048'
+    fc: center
+    bw: samp_rate
+    wintype: window.WIN_BLACKMAN_hARRIS
+    int_min: '-120'
+    int_max: '-20'
+    update_time: '0.05'
+    gui_hint: 2,0,1,2
+    nconnections: '1'
+    legend: 'True'
+    freqhalf: 'True'
+    grid: 'False'
+    axislabels: 'True'
+    showports: 'False'
+  states:
+    coordinate:
+    - 16
+    - 440
+    rotation: 0
+    state: enabled
+connections:
+- - nesdr
+  - '0'
+  - select
+  - '0'
+- - select
+  - '0'
+  - resample
+  - '0'
+- - resample
+  - '0'
+  - chan_filter
+  - '0'
+- - chan_filter
+  - '0'
+  - sq
+  - '0'
+- - sq
+  - '0'
+  - agc
+  - '0'
+- - agc
+  - '0'
+  - demod
+  - '0'
+- - demod
+  - '0'
+  - dc_block
+  - '0'
+- - dc_block
+  - '0'
+  - volume_ctl
+  - '0'
+- - volume_ctl
+  - '0'
+  - speaker
+  - '0'
+- - nesdr
+  - '0'
+  - waterfall
+  - '0'
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2

@@ -1,0 +1,296 @@
+options:
+  parameters:
+    author: SDR box
+    title: Broadcast FM, RTL-SDR
+    description: 'RTL-SDR Blog V3 or NESDR: tune 88-108 MHz, waterfall, WBFM to the sound card.'
+    id: rx_fm_broadcast_rtlsdr
+    generate_options: qt_gui
+    output_language: python
+    run: 'True'
+    run_options: prompt
+    category: '[GRC Hier Blocks]'
+    placement: (0,0)
+    window_size: (1000,1000)
+    max_nouts: '0'
+    realtime_scheduling: ''
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    qt_qss_theme: ''
+    copyright: ''
+    comment: ''
+    gen_linking: dynamic
+    gen_cmake: 'On'
+    cmake_opt: ''
+    hier_block_src_path: '.:'
+    run_command: '{python} -u {filename}'
+  states:
+    coordinate:
+    - 8
+    - 8
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters:
+    value: 2.4e6
+    comment: ''
+  states:
+    coordinate:
+    - 200
+    - 8
+    rotation: 0
+    state: enabled
+- name: freq
+  id: variable_qtgui_range
+  parameters:
+    label: Station (Hz)
+    value: 98.5e6
+    start: 87.5e6
+    stop: 108e6
+    step: 100e3
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 0,0,1,2
+  states:
+    coordinate:
+    - 350
+    - 8
+    rotation: 0
+    state: enabled
+- name: gain
+  id: variable_qtgui_range
+  parameters:
+    label: RF gain (dB)
+    value: '30'
+    start: '0'
+    stop: '49.6'
+    step: '0.1'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,0,1,1
+  states:
+    coordinate:
+    - 520
+    - 8
+    rotation: 0
+    state: enabled
+- name: volume
+  id: variable_qtgui_range
+  parameters:
+    label: Volume
+    value: '0.5'
+    start: '0'
+    stop: '2'
+    step: '0.05'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,1,1,1
+  states:
+    coordinate:
+    - 690
+    - 8
+    rotation: 0
+    state: enabled
+- name: dev_args
+  id: variable
+  parameters:
+    value: ''''''
+    comment: e.g. 'serial=00000001' for one stick of two
+  states:
+    coordinate:
+    - 860
+    - 8
+    rotation: 0
+    state: enabled
+- name: lo_offset
+  id: variable
+  parameters:
+    value: 250e3
+    comment: keeps the DC spike off the station
+  states:
+    coordinate:
+    - 1010
+    - 8
+    rotation: 0
+    state: enabled
+- name: rtl
+  id: soapy_rtlsdr_source
+  parameters:
+    type: fc32
+    dev_args: dev_args
+    samp_rate: samp_rate
+    center_freq: freq - lo_offset
+    freq_correction: '0'
+    agc: 'False'
+    gain: gain
+    bias: 'False'
+    bufflen: '16384'
+  states:
+    coordinate:
+    - 16
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_rate
+  id: variable
+  parameters:
+    value: '240000'
+    comment: rate after channel selection
+  states:
+    coordinate:
+    - 1160
+    - 8
+    rotation: 0
+    state: enabled
+- name: decim
+  id: variable
+  parameters:
+    value: max(1, int(samp_rate // chan_rate))
+    comment: whole-number first step
+  states:
+    coordinate:
+    - 1310
+    - 8
+    rotation: 0
+    state: enabled
+- name: select
+  id: freq_xlating_fir_filter_xxx
+  parameters:
+    type: ccf
+    decim: decim
+    taps: firdes.low_pass(1.0, samp_rate, samp_rate/decim/2, samp_rate/decim - 2*min(160000, 0.45*chan_rate))
+    center_freq: lo_offset
+    samp_rate: samp_rate
+  states:
+    coordinate:
+    - 248
+    - 300
+    rotation: 0
+    state: enabled
+- name: resample
+  id: pfb_arb_resampler_xxx
+  parameters:
+    type: ccf
+    rrate: chan_rate / (samp_rate / decim)
+    taps: ''
+    nfilts: '32'
+    atten: '80'
+    samp_delay: '0'
+  states:
+    coordinate:
+    - 480
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_filter
+  id: low_pass_filter
+  parameters:
+    type: fir_filter_ccf
+    decim: '1'
+    interp: '1'
+    gain: '1'
+    samp_rate: chan_rate
+    cutoff_freq: '100000.0'
+    width: '25000.0'
+    win: window.WIN_HAMMING
+    beta: '6.76'
+  states:
+    coordinate:
+    - 712
+    - 300
+    rotation: 0
+    state: enabled
+- name: demod
+  id: analog_wfm_rcv
+  parameters:
+    quad_rate: chan_rate
+    audio_decimation: '5'
+  states:
+    coordinate:
+    - 944
+    - 300
+    rotation: 0
+    state: enabled
+- name: volume_ctl
+  id: blocks_multiply_const_vxx
+  parameters:
+    type: float
+    const: volume
+    vlen: '1'
+  states:
+    coordinate:
+    - 1176
+    - 300
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters:
+    samp_rate: '48000'
+    device_name: '""'
+    ok_to_block: 'True'
+    num_inputs: '1'
+  states:
+    coordinate:
+    - 1408
+    - 300
+    rotation: 0
+    state: enabled
+- name: waterfall
+  id: qtgui_waterfall_sink_x
+  parameters:
+    type: complex
+    name: '""'
+    fftsize: '2048'
+    fc: freq - lo_offset
+    bw: samp_rate
+    wintype: window.WIN_BLACKMAN_hARRIS
+    int_min: '-120'
+    int_max: '-20'
+    update_time: '0.05'
+    gui_hint: 2,0,1,2
+    nconnections: '1'
+    legend: 'True'
+    freqhalf: 'True'
+    grid: 'False'
+    axislabels: 'True'
+    showports: 'False'
+  states:
+    coordinate:
+    - 16
+    - 440
+    rotation: 0
+    state: enabled
+connections:
+- - rtl
+  - '0'
+  - select
+  - '0'
+- - select
+  - '0'
+  - resample
+  - '0'
+- - resample
+  - '0'
+  - chan_filter
+  - '0'
+- - chan_filter
+  - '0'
+  - demod
+  - '0'
+- - demod
+  - '0'
+  - volume_ctl
+  - '0'
+- - volume_ctl
+  - '0'
+  - speaker
+  - '0'
+- - rtl
+  - '0'
+  - waterfall
+  - '0'
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2

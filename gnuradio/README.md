@@ -1,0 +1,155 @@
+# GNU Radio on the SDR box
+
+Two ways in, sharing the same radios:
+
+| | What | Best for |
+| --- | --- | --- |
+| **Flowgraphs** (`gnuradio/flowgraphs/*.grc`) | Open in GNU Radio Companion, see every block, drag sliders | learning, quick experiments, changing the DSP |
+| **`python3 -m sdrdsp`** (`sdrdsp/`) | Command line: `rx`, `multi`, `record`, `testsignal`, `tx-test` | running unattended, many channels at once, scripting; jobs the sdrbox controller can run |
+
+`sdrdsp` is the signal-processing side of the box. It is separate from
+`sdrbox`, the controller that assigns radios to jobs and serves the
+dashboard: a radio the controller marks `run: free` is the one to use here
+(see [docs/diagrams.md](../docs/diagrams.md#5-how-the-dsp-tools-fit-under-the-controller)).
+
+Both use GNU Radio 3.10's built-in SoapySDR blocks, so one code path covers
+the RTL sticks, Airspy, HackRF and bladeRF. Everything also runs on a SigMF
+recording instead of a radio, which is how it is tested (no hardware in CI).
+
+Diagrams of all of this: [docs/diagrams.md](../docs/diagrams.md).
+
+## Setup
+
+`04-workstation.sh` already installs GNU Radio, the Soapy modules and
+`python3-soapysdr` on Debian 13 and Ubuntu 26.04 (same package names on both).
+To check:
+
+```bash
+python3 -c "from gnuradio import gr, soapy; print(gr.version())"   # 3.10.x
+SoapySDRUtil --find                                                # lists attached radios
+python3 -m sdrdsp devices                                          # presets + what is attached
+make -C gnuradio check                                             # compile all .grc, run tests
+```
+
+Stop OpenWebRX+ first if it is using the radio you want (`docker compose stop`
+in `openwebrx/`): a radio serves one program at a time.
+
+## Flowgraphs
+
+Open them all with `make -C gnuradio grc` (this puts the `sdrdsp` package on
+`PYTHONPATH`, which the TX flowgraphs need).
+
+| File | Radio | What it does |
+| --- | --- | --- |
+| `rx_fm_broadcast_rtlsdr.grc` | RTL-SDR Blog V3 / NESDR | 88–108 MHz broadcast FM; tunes 250 kHz off the station so the RTL's DC spike stays clear |
+| `rx_nbfm_2m_airspy.grc` | Airspy R2 | Parks at 145.0 MHz, 2.5 MS/s; a slider picks any 12.5 kHz channel in 144–146 MHz; squelch |
+| `rx_am_airband_nesdr.grc` | NESDR (by serial) | VHF airband AM with AGC; 8.33 kHz steps |
+| `rx_explorer_hackrf.grc` | HackRF One | 1 MHz–6 GHz, 10 MS/s spectrum and waterfall; LNA/VGA sliders, amp off |
+| `rx_bladerf_xb200_2m.grc` | bladeRF x115 + XB-200 | 2 m NBFM below the bladeRF's 300 MHz floor; a snippet attaches the XB-200 and retunes |
+| `record_sigmf.grc` | any (`--driver`) | Waterfall + SigMF recording (cf32); runs from the command line too |
+| `play_sigmf_nbfm.grc` | none | Plays back a recording through the NBFM chain: try it before any radio is plugged in |
+| `tx_hackrf_nbfm_test.grc` | HackRF One | NBFM test with Morse ID; guarded (see below) |
+| `tx_bladerf_cw_test.grc` | bladeRF x115 | CW beacon test with Morse ID; guarded |
+
+Every RX flowgraph has the same channel chain: frequency-xlating filter
+(shift + integer decimation), polyphase resampler to the exact channel rate,
+channel filter, squelch, demodulator, volume, sound card.
+
+Command-line use of the generated scripts (`make -C gnuradio compile` writes
+them to `gnuradio/build/`):
+
+```bash
+python3 gnuradio/build/record_sigmf.py --driver airspy -f 137.9e6 -r 2.5e6 -g 15 -o /srv/sdr/iq/noaa.sigmf-data
+python3 -m sdrdsp testsignal /tmp/test && python3 gnuradio/build/play_sigmf_nbfm.py
+```
+
+`tools/make_grc.py` laid the flowgraphs out; after that, edit them in GRC and
+save. Re-running the tool overwrites GRC edits.
+
+## `python3 -m sdrdsp`
+
+```bash
+# One channel to the speakers. The device default rate/gain come from sdrdsp/devices.py.
+python3 -m sdrdsp rx rtlsdr:serial=00000001 98.5M wbfm
+python3 -m sdrdsp rx airspy 145.500M nbfm --center 145.0M --squelch -50 --meter
+python3 -m sdrdsp rx rtlsdr:serial=00000002 124.8M am --center 125M --out udp:127.0.0.1:7360
+python3 -m sdrdsp rx airspy 7.074M nbfm --upconverter 120M --setting biastee=true   # SpyVerter HF
+python3 -m sdrdsp rx bladerf 50.5M nbfm --setting xb200=auto                           # XB-200
+
+# Many channels from one config (see config/receivers.example.toml)
+python3 -m sdrdsp multi config/receivers.example.toml --meter
+
+# Record IQ; --channel keeps only a slice (200 kHz of a 20 MS/s HackRF stream is 1% of the disk)
+python3 -m sdrdsp record hackrf 433.92M --rate 8M --channel 200k --seconds 60 --out /srv/sdr/iq
+python3 -m sdrdsp record airspy 137.9M --rate 2.5M --seconds 900 --label meteor
+
+# No radio: make a test recording, then demodulate it like a radio
+python3 -m sdrdsp testsignal /tmp/test --mode nbfm --center 145M --offset 250k
+python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.wav
+```
+
+Outputs: `audio` (default sound card), `wav:<path>`, `udp:<host>:<port>`
+(raw S16LE mono 48 kHz, e.g. into Direwolf or `aplay`), `null`.
+
+`sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
+metadata. Use `sdr-record` for the radio's native format at full rate with
+nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
+
+## Transmit tests (licensed amateurs only)
+
+```bash
+# Rehearse without a radio: writes the exact baseband to SigMF, then listen to it
+python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dry-run /tmp/tx
+python3 -m sdrdsp rx file:/tmp/tx.sigmf-meta 433.45M nbfm
+
+# On the bench: radio → band-pass filter → attenuator → dummy load
+python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
+python3 -m sdrdsp tx-test bladerf 432.050M cw --callsign HB9GUS --dummy-load --gain -20
+```
+
+What it sends: `VVV DE <call>` in Morse (CW, or 800 Hz MCW on FM), then a
+carrier or a 1 kHz tone for `--carrier-seconds` (default 5), then `DE <call> K`.
+Then it stops.
+
+![CW test ID envelope](../docs/images/examples/tx_cw_envelope.png)
+
+The safety rails, all tested in `tests/`:
+
+- **Band guard.** Before the radio opens, the signal (± its bandwidth) *and*
+  the LO must lie inside one band from `config/tx-bands.toml` (default 2 m,
+  70 cm, 23 cm; copy `config/tx-bands.example.toml` to change it, after
+  checking the [BAKOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
+  The TX flowgraphs run the same check through their `tx_plan` variable.
+- **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
+  LO leakage is not on top of it; the guard checks the leak is in band too.
+- **Low power by default.** HackRF VGA 0 dB with the 14 dB amp off
+  (`--allow-amp` to enable); bladeRF −20 dB. Both radios are well under
+  100 mW even at full gain, but their harmonics are not small: keep the filter.
+- **Explicit confirmation.** Nothing transmits without `--dummy-load`
+  (`--dummy-load yes` for the flowgraphs), a callsign, and a finite duration.
+
+Pick a frequency from the IARU Region 1 band plan that suits a test, away
+from calling channels, repeater inputs and beacons.
+
+## Tests
+
+```bash
+make -C gnuradio check        # or: python3 -m pytest -q tests
+```
+
+- `tests/test_pure.py`: units, band guard, Morse timing, SigMF, configs (no GNU Radio needed)
+- `tests/test_flowgraphs.py`: synthetic recordings in each radio's own format
+  (cu8, ci8, ci16, cf32) at each radio's rates, demodulated end to end; record → play;
+  `multi` with three channels; TX loopback (the dry-run baseband is received and
+  the ID and test tone come back out)
+- `tests/test_grc.py`: every `.grc` compiles; the playback flowgraph runs headless;
+  the TX flowgraphs refuse out-of-band frequencies and a missing dummy-load answer
+
+CI runs all of them on Debian 13 and Ubuntu 26.04.
+
+## Still to verify on the real radios
+
+Written and tested against recordings only. On first contact, expect to check:
+Soapy setting names per driver version (`biastee`, `direct_samp`, `xb200`:
+`SoapySDRUtil --probe="driver=bladerf"` lists them), gain ranges, the
+bladeRF's XB-200 auto filter choice, and real CPU load with `multi` on the i5.

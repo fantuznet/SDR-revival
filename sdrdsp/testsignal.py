@@ -1,0 +1,61 @@
+"""Synthetic recordings: a known tone, modulated, at a known offset, plus noise.
+
+Lets every receive chain be tested (and demonstrated) with no radio attached:
+demodulate the file and the tone must come back out.
+"""
+
+import numpy as np
+
+from . import sigmf_io
+
+
+def make_iq(mode, seconds, rate, offset, tone=1000.0, snr_db=30.0, seed=1):
+    n = int(seconds * rate)
+    t = np.arange(n) / rate
+    audio = np.sin(2 * np.pi * tone * t)
+    if mode == "wbfm":
+        phase = 2 * np.pi * 75e3 * np.cumsum(audio) / rate
+        sig = np.exp(1j * phase)
+    elif mode == "nbfm":
+        phase = 2 * np.pi * 2.5e3 * np.cumsum(audio) / rate
+        sig = np.exp(1j * phase)
+    elif mode == "am":
+        sig = (1.0 + 0.6 * audio).astype(complex) / 1.6
+    else:
+        raise ValueError(mode)
+    sig = sig * np.exp(2j * np.pi * offset * t) * 0.3
+    rng = np.random.default_rng(seed)
+    p_sig = np.mean(np.abs(sig) ** 2)
+    p_noise = p_sig / 10 ** (snr_db / 10)
+    noise = np.sqrt(p_noise / 2) * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    return (sig + noise).astype(np.complex64)
+
+
+def write_test_recording(base, mode="nbfm", seconds=2.0, rate=2.4e6, center=145.0e6,
+                         offset=250e3, tone=1000.0, snr_db=30.0, datatype="cf32_le"):
+    iq = make_iq(mode, seconds, rate, offset, tone, snr_db)
+    data, _ = sigmf_io.paths(base)
+    data.parent.mkdir(parents=True, exist_ok=True)
+    if datatype == "cf32_le":
+        iq.tofile(data)
+    elif datatype == "ci16_le":
+        inter = np.empty(iq.size * 2, dtype="<i2")
+        inter[0::2] = np.clip(iq.real * 32767, -32768, 32767)
+        inter[1::2] = np.clip(iq.imag * 32767, -32768, 32767)
+        inter.tofile(data)
+    elif datatype == "ci8":
+        inter = np.empty(iq.size * 2, dtype="i1")
+        inter[0::2] = np.clip(iq.real * 127, -128, 127)
+        inter[1::2] = np.clip(iq.imag * 127, -128, 127)
+        inter.tofile(data)
+    elif datatype == "cu8":
+        inter = np.empty(iq.size * 2, dtype="u1")
+        inter[0::2] = np.clip(iq.real * 127.5 + 127.5, 0, 255)
+        inter[1::2] = np.clip(iq.imag * 127.5 + 127.5, 0, 255)
+        inter.tofile(data)
+    else:
+        raise ValueError(datatype)
+    return sigmf_io.write_meta(
+        base, datatype, rate, center, hw="synthetic (sdrdsp testsignal)",
+        description=f"{mode} {tone:g} Hz tone at {(center + offset)/1e6:.4f} MHz, SNR {snr_db:g} dB",
+        recorder="sdrdsp testsignal")

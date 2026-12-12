@@ -1,0 +1,330 @@
+options:
+  parameters:
+    author: SDR box
+    title: 2 m NBFM, Airspy R2
+    description: Airspy R2 parked mid 2 m band; pick any 12.5 kHz channel with the slider.
+    id: rx_nbfm_2m_airspy
+    generate_options: qt_gui
+    output_language: python
+    run: 'True'
+    run_options: prompt
+    category: '[GRC Hier Blocks]'
+    placement: (0,0)
+    window_size: (1000,1000)
+    max_nouts: '0'
+    realtime_scheduling: ''
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    qt_qss_theme: ''
+    copyright: ''
+    comment: ''
+    gen_linking: dynamic
+    gen_cmake: 'On'
+    cmake_opt: ''
+    hier_block_src_path: '.:'
+    run_command: '{python} -u {filename}'
+  states:
+    coordinate:
+    - 8
+    - 8
+    rotation: 0
+    state: enabled
+blocks:
+- name: samp_rate
+  id: variable
+  parameters:
+    value: 2.5e6
+    comment: 'Airspy R2: 2.5e6 or 10e6'
+  states:
+    coordinate:
+    - 200
+    - 8
+    rotation: 0
+    state: enabled
+- name: center
+  id: variable
+  parameters:
+    value: 145.0e6
+    comment: radio tuned here; covers 143.75-146.25 MHz
+  states:
+    coordinate:
+    - 350
+    - 8
+    rotation: 0
+    state: enabled
+- name: freq
+  id: variable_qtgui_range
+  parameters:
+    label: Channel (Hz)
+    value: 145.5e6
+    start: 144.0e6
+    stop: 146.0e6
+    step: 12.5e3
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 0,0,1,2
+  states:
+    coordinate:
+    - 500
+    - 8
+    rotation: 0
+    state: enabled
+- name: gain
+  id: variable_qtgui_range
+  parameters:
+    label: Linearity gain (dB)
+    value: '15'
+    start: '0'
+    stop: '21'
+    step: '1'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,0,1,1
+  states:
+    coordinate:
+    - 670
+    - 8
+    rotation: 0
+    state: enabled
+- name: squelch
+  id: variable_qtgui_range
+  parameters:
+    label: Squelch (dB)
+    value: '-50'
+    start: '-100'
+    stop: '0'
+    step: '1'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 1,1,1,1
+  states:
+    coordinate:
+    - 840
+    - 8
+    rotation: 0
+    state: enabled
+- name: volume
+  id: variable_qtgui_range
+  parameters:
+    label: Volume
+    value: '0.5'
+    start: '0'
+    stop: '2'
+    step: '0.05'
+    widget: counter_slider
+    rangeType: float
+    gui_hint: 3,0,1,1
+  states:
+    coordinate:
+    - 1010
+    - 8
+    rotation: 0
+    state: enabled
+- name: airspy
+  id: soapy_custom_source
+  parameters:
+    driver: '''airspy'''
+    type: fc32
+    nchan: '1'
+    dev_args: ''''''
+    stream_args: ''''''
+    samp_rate: samp_rate
+    tune_args0: ''''''
+    settings0: ''''''
+    bandwidth0: '0'
+    antenna0: '''RX'''
+    center_freq0: center
+    freq_correction0: '0'
+    agc0: 'False'
+    gain0: gain
+    dc_removal0: 'True'
+    dc_offset0: '0'
+    iq_balance0: '0'
+  states:
+    coordinate:
+    - 16
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_rate
+  id: variable
+  parameters:
+    value: '48000'
+    comment: rate after channel selection
+  states:
+    coordinate:
+    - 1180
+    - 8
+    rotation: 0
+    state: enabled
+- name: decim
+  id: variable
+  parameters:
+    value: max(1, int(samp_rate // chan_rate))
+    comment: whole-number first step
+  states:
+    coordinate:
+    - 1330
+    - 8
+    rotation: 0
+    state: enabled
+- name: select
+  id: freq_xlating_fir_filter_xxx
+  parameters:
+    type: ccf
+    decim: decim
+    taps: firdes.low_pass(1.0, samp_rate, samp_rate/decim/2, samp_rate/decim - 2*min(10400, 0.45*chan_rate))
+    center_freq: freq - center
+    samp_rate: samp_rate
+  states:
+    coordinate:
+    - 248
+    - 300
+    rotation: 0
+    state: enabled
+- name: resample
+  id: pfb_arb_resampler_xxx
+  parameters:
+    type: ccf
+    rrate: chan_rate / (samp_rate / decim)
+    taps: ''
+    nfilts: '32'
+    atten: '80'
+    samp_delay: '0'
+  states:
+    coordinate:
+    - 480
+    - 300
+    rotation: 0
+    state: enabled
+- name: chan_filter
+  id: low_pass_filter
+  parameters:
+    type: fir_filter_ccf
+    decim: '1'
+    interp: '1'
+    gain: '1'
+    samp_rate: chan_rate
+    cutoff_freq: '6500.0'
+    width: '1625.0'
+    win: window.WIN_HAMMING
+    beta: '6.76'
+  states:
+    coordinate:
+    - 712
+    - 300
+    rotation: 0
+    state: enabled
+- name: sq
+  id: analog_pwr_squelch_xx
+  parameters:
+    type: complex
+    threshold: squelch
+    alpha: 1e-3
+    ramp: '0'
+    gate: 'False'
+  states:
+    coordinate:
+    - 944
+    - 300
+    rotation: 0
+    state: enabled
+- name: demod
+  id: analog_nbfm_rx
+  parameters:
+    audio_rate: '48000'
+    quad_rate: chan_rate
+    tau: 75e-6
+    max_dev: 2.5e3
+  states:
+    coordinate:
+    - 1176
+    - 300
+    rotation: 0
+    state: enabled
+- name: volume_ctl
+  id: blocks_multiply_const_vxx
+  parameters:
+    type: float
+    const: volume
+    vlen: '1'
+  states:
+    coordinate:
+    - 1408
+    - 300
+    rotation: 0
+    state: enabled
+- name: speaker
+  id: audio_sink
+  parameters:
+    samp_rate: '48000'
+    device_name: '""'
+    ok_to_block: 'True'
+    num_inputs: '1'
+  states:
+    coordinate:
+    - 1640
+    - 300
+    rotation: 0
+    state: enabled
+- name: waterfall
+  id: qtgui_waterfall_sink_x
+  parameters:
+    type: complex
+    name: '""'
+    fftsize: '2048'
+    fc: center
+    bw: samp_rate
+    wintype: window.WIN_BLACKMAN_hARRIS
+    int_min: '-120'
+    int_max: '-20'
+    update_time: '0.05'
+    gui_hint: 2,0,1,2
+    nconnections: '1'
+    legend: 'True'
+    freqhalf: 'True'
+    grid: 'False'
+    axislabels: 'True'
+    showports: 'False'
+  states:
+    coordinate:
+    - 16
+    - 440
+    rotation: 0
+    state: enabled
+connections:
+- - airspy
+  - '0'
+  - select
+  - '0'
+- - select
+  - '0'
+  - resample
+  - '0'
+- - resample
+  - '0'
+  - chan_filter
+  - '0'
+- - chan_filter
+  - '0'
+  - sq
+  - '0'
+- - sq
+  - '0'
+  - demod
+  - '0'
+- - demod
+  - '0'
+  - volume_ctl
+  - '0'
+- - volume_ctl
+  - '0'
+  - speaker
+  - '0'
+- - airspy
+  - '0'
+  - waterfall
+  - '0'
+metadata:
+  file_format: 1
+  grc_version: 3.10.9.2

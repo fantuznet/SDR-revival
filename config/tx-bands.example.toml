@@ -1,0 +1,28 @@
+# Copy to config/tx-bands.toml to replace the built-in TX band list
+# (sdrdsp/bands.py). Only add a band after checking the current Swiss
+# allocation for your licence class: https://www.bakom.admin.ch/en/amateur-radio
+#
+# Every TX path (python3 -m sdrdsp tx-test, the TX flowgraphs' guard) refuses
+# a frequency whose signal or LO falls outside these ranges.
+
+[[band]]
+name = "2 m"
+low = "144.0M"
+high = "146.0M"
+
+[[band]]
+name = "70 cm"
+low = "430.0M"
+high = "440.0M"
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+
+# Check the BAKOM table first, then uncomment.
+# The bladeRF needs the XB-200 for 6 m; the HackRF reaches it directly.
+# [[band]]
+# name = "6 m"
+# low = "50.0M"
+# high = "52.0M"
