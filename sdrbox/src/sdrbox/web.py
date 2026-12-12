@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -31,10 +32,8 @@ def create_app(
         results = health.check(manager)
         state["health"] = [asdict(r) for r in results]
         if health_log:
-            try:
+            with contextlib.suppress(OSError):
                 health.append_log(results, health_log)
-            except OSError:
-                pass
 
     def health_loop() -> None:
         while not stop.wait(health_interval):

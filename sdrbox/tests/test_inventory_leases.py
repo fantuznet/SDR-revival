@@ -1,7 +1,6 @@
 import threading
 
 import pytest
-
 from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
 from sdrbox.leases import DeviceBusy, LeaseManager
 
@@ -16,7 +15,9 @@ def test_simulated_plug_unplug():
 
 
 def test_device_from_soapy_kwargs():
-    dev = Device.from_kwargs({"driver": "rtlsdr", "serial": "00000001", "label": "x", "tuner": "R820T"})
+    dev = Device.from_kwargs(
+        {"driver": "rtlsdr", "serial": "00000001", "label": "x", "tuner": "R820T"}
+    )
     assert dev.key == "rtlsdr:00000001"
     assert dev.get("tuner") == "R820T"
     assert dev.soapy_args() == "driver=rtlsdr,serial=00000001"

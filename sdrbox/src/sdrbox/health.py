@@ -49,11 +49,15 @@ def check(manager: Manager) -> list[Result]:
         if st["state"] == "restarting":
             results.append(Result(dev["name"], "job", "WARN", f"{active} restarting ({restarts})"))
         elif restarts:
-            results.append(Result(dev["name"], "job", "WARN", f"{active} {st['state']}, {restarts} restarts"))
+            results.append(
+                Result(dev["name"], "job", "WARN", f"{active} {st['state']}, {restarts} restarts")
+            )
         else:
             results.append(Result(dev["name"], "job", "PASS", f"{active} {st['state']}"))
     for d in snap["unnamed"]:
-        results.append(Result(d["key"], "configured", "WARN", "plugged in but not in stations file"))
+        results.append(
+            Result(d["key"], "configured", "WARN", "plugged in but not in stations file")
+        )
     return results
 
 

@@ -16,7 +16,7 @@ import argparse
 import signal
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .devices import DEVICES, parse_spec
@@ -43,9 +43,11 @@ def _run(tb, seconds=None, meter=None):
     done = {"flag": False}
 
     import threading
+
     def waiter():
         tb.wait()
         done["flag"] = True
+
     threading.Thread(target=waiter, daemon=True).start()
     last = 0.0
     while not (stop["now"] or done["flag"]):
@@ -62,26 +64,31 @@ def _run(tb, seconds=None, meter=None):
 
 # ------------------------------------------------------------------ commands
 
+
 def cmd_devices(_args):
     for key, d in DEVICES.items():
         tx = "RX/TX" if d.tx else "RX"
         print(f"{key:8} {tx:5} {d.label}")
-        print(f"         {d.rx_range[0]/1e6:g}-{d.rx_range[1]/1e6:g} MHz, rates "
-              f"{', '.join(f'{r/1e6:g}' for r in d.rates)} MS/s, default gain {d.default_gain}")
+        print(
+            f"         {d.rx_range[0] / 1e6:g}-{d.rx_range[1] / 1e6:g} MHz, rates "
+            f"{', '.join(f'{r / 1e6:g}' for r in d.rates)} MS/s, default gain {d.default_gain}"
+        )
         if d.notes:
             print(f"         {d.notes}")
     try:
         import SoapySDR
+
         found = SoapySDR.Device.enumerate()
         print(f"\nAttached now ({len(found)}):")
         for f in found:
-            print("  " + ", ".join(f"{k}={f[k]}" for k in f.keys() if k in ("driver", "label", "serial")))
+            print("  " + ", ".join(f"{k}={f[k]}" for k in f if k in ("driver", "label", "serial")))
     except Exception as exc:  # SoapySDR missing or no USB access
         print(f"\n(could not list attached devices: {exc})")
 
 
 def cmd_rx(args):
     from gnuradio import gr
+
     from .chains import Receiver
     from .sinks import audio_sink
     from .sources import open_source
@@ -89,44 +96,70 @@ def cmd_rx(args):
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
     center = parse_hz(args.center) if args.center else None
-    src = open_source(spec, freq=center or freq, rate=parse_hz(args.rate) if args.rate else None,
-                      gain=args.gain, agc=args.agc, settings=_settings(args.setting),
-                      upconverter=parse_hz(args.upconverter), ppm=args.ppm,
-                      throttle=args.out.startswith("audio") or args.out.startswith("udp"))
+    src = open_source(
+        spec,
+        freq=center or freq,
+        rate=parse_hz(args.rate) if args.rate else None,
+        gain=args.gain,
+        agc=args.agc,
+        settings=_settings(args.setting),
+        upconverter=parse_hz(args.upconverter),
+        ppm=args.ppm,
+        throttle=args.out.startswith("audio") or args.out.startswith("udp"),
+    )
     offset = freq - src.center
     rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume)
     tb = gr.top_block(f"sdrdsp rx {args.mode}")
     tb.connect(src.block, rx, audio_sink(args.out))
-    print(f"{src.description}\n{args.mode.upper()} at {fmt_hz(freq)} "
-          f"(offset {offset/1e3:+.1f} kHz) -> {args.out}", file=sys.stderr)
-    meter = (lambda: print(f"  level {rx.level_db():6.1f} dBFS", file=sys.stderr)) if args.meter else None
+    print(
+        f"{src.description}\n{args.mode.upper()} at {fmt_hz(freq)} "
+        f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}",
+        file=sys.stderr,
+    )
+    meter = (
+        (lambda: print(f"  level {rx.level_db():6.1f} dBFS", file=sys.stderr))
+        if args.meter
+        else None
+    )
     _run(tb, args.seconds, meter)
 
 
 def cmd_multi(args):
-    from .multi import load_config, build
+    from .multi import build, load_config
+
     cfg = load_config(args.config)
     tb, receivers = build(cfg)
     for r in receivers:
-        print(f"{r['name']:16} {r['mode']:5} {fmt_hz(r['freq']):>14}  -> {r['out']}", file=sys.stderr)
+        print(
+            f"{r['name']:16} {r['mode']:5} {fmt_hz(r['freq']):>14}  -> {r['out']}", file=sys.stderr
+        )
 
     def meter():
-        print("  " + "  ".join(f"{r['name']}:{r['rx'].level_db():5.1f}" for r in receivers),
-              file=sys.stderr)
+        print(
+            "  " + "  ".join(f"{r['name']}:{r['rx'].level_db():5.1f}" for r in receivers),
+            file=sys.stderr,
+        )
+
     _run(tb, args.seconds, meter if args.meter else None)
 
 
 def cmd_record(args):
     from gnuradio import blocks, gr
+
     from . import sigmf_io
     from .chains import Channelizer
     from .sources import open_source
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
-    src = open_source(spec, freq=freq, rate=parse_hz(args.rate) if args.rate else None,
-                      gain=args.gain, settings=_settings(args.setting),
-                      upconverter=parse_hz(args.upconverter))
+    src = open_source(
+        spec,
+        freq=freq,
+        rate=parse_hz(args.rate) if args.rate else None,
+        gain=args.gain,
+        settings=_settings(args.setting),
+        upconverter=parse_hz(args.upconverter),
+    )
     rate = src.sample_rate
     tb = gr.top_block("sdrdsp record")
     last = src.block
@@ -139,8 +172,8 @@ def cmd_record(args):
     else:
         freq = src.center
 
-    stamp = datetime.now(timezone.utc)
-    base = Path(args.out or ".") / f"{stamp:%Y%m%dT%H%M%SZ}_{spec.kind}_{freq/1e6:.4f}MHz"
+    stamp = datetime.now(UTC)
+    base = Path(args.out or ".") / f"{stamp:%Y%m%dT%H%M%SZ}_{spec.kind}_{freq / 1e6:.4f}MHz"
     if args.label:
         base = base.with_name(base.name + "_" + args.label)
     base.parent.mkdir(parents=True, exist_ok=True)
@@ -149,28 +182,49 @@ def cmd_record(args):
     if args.seconds:
         chain.append(blocks.head(gr.sizeof_gr_complex, int(rate * args.seconds)))
     if args.format == "ci16_le":
-        chain += [blocks.complex_to_interleaved_short(False, 32767.0),
-                  blocks.file_sink(gr.sizeof_short, str(data), False)]
+        chain += [
+            blocks.complex_to_interleaved_short(False, 32767.0),
+            blocks.file_sink(gr.sizeof_short, str(data), False),
+        ]
     else:
         chain.append(blocks.file_sink(gr.sizeof_gr_complex, str(data), False))
     tb.connect(*chain)
-    sigmf_io.write_meta(base, args.format, rate, freq, hw=src.description,
-                        description=args.label or "", recorder=f"sdrdsp (GNU Radio {gr.version()})",
-                        start=stamp)
-    print(f"{src.description}\nrecording {fmt_hz(freq)} at {rate/1e3:g} kS/s -> {data}", file=sys.stderr)
+    sigmf_io.write_meta(
+        base,
+        args.format,
+        rate,
+        freq,
+        hw=src.description,
+        description=args.label or "",
+        recorder=f"sdrdsp (GNU Radio {gr.version()})",
+        start=stamp,
+    )
+    print(
+        f"{src.description}\nrecording {fmt_hz(freq)} at {rate / 1e3:g} kS/s -> {data}",
+        file=sys.stderr,
+    )
     _run(tb, None)
 
 
 def cmd_testsignal(args):
     from .testsignal import write_test_recording
-    meta = write_test_recording(args.base, args.mode, seconds=args.seconds,
-                                rate=parse_hz(args.rate), center=parse_hz(args.center),
-                                offset=parse_hz(args.offset), tone=args.tone, snr_db=args.snr)
+
+    meta = write_test_recording(
+        args.base,
+        args.mode,
+        seconds=args.seconds,
+        rate=parse_hz(args.rate),
+        center=parse_hz(args.center),
+        offset=parse_hz(args.offset),
+        tone=args.tone,
+        snr_db=args.snr,
+    )
     print(meta)
 
 
 def cmd_tx_test(args):
     from gnuradio import blocks, gr
+
     from . import sigmf_io
     from .bands import TxNotAllowed
     from .tx import AUDIO_RATE, TxBaseband, baseband_message, plan
@@ -181,21 +235,29 @@ def cmd_tx_test(args):
     try:
         lo, band = plan(freq, args.mode, parse_hz(args.lo_offset))
     except TxNotAllowed as exc:
-        raise SystemExit(f"refused: {exc}")
+        raise SystemExit(f"refused: {exc}") from exc
     msg = baseband_message(args.mode, args.callsign, args.carrier_seconds, args.wpm)
     tx_rate = parse_hz(args.rate)
     bb = TxBaseband(args.mode, msg, tx_rate, freq - lo)
     tb = gr.top_block("sdrdsp tx-test")
     secs = msg.size / AUDIO_RATE
-    print(f"{args.mode.upper()} test on {fmt_hz(freq)} ({band.name}), LO {fmt_hz(lo)}, "
-          f"{secs:.1f} s, ID {args.callsign.upper()}", file=sys.stderr)
+    print(
+        f"{args.mode.upper()} test on {fmt_hz(freq)} ({band.name}), LO {fmt_hz(lo)}, "
+        f"{secs:.1f} s, ID {args.callsign.upper()}",
+        file=sys.stderr,
+    )
 
     if args.dry_run:
         data, _ = sigmf_io.paths(args.dry_run)
         tb.connect(bb, blocks.file_sink(gr.sizeof_gr_complex, str(data), False))
-        sigmf_io.write_meta(args.dry_run, "cf32_le", tx_rate, lo,
-                            description=f"tx-test dry run, {args.mode}, signal at {freq:.0f} Hz",
-                            recorder="sdrdsp tx-test --dry-run")
+        sigmf_io.write_meta(
+            args.dry_run,
+            "cf32_le",
+            tx_rate,
+            lo,
+            description=f"tx-test dry run, {args.mode}, signal at {freq:.0f} Hz",
+            recorder="sdrdsp tx-test --dry-run",
+        )
         tb.run()
         print(f"dry run written to {data} (nothing transmitted)", file=sys.stderr)
         return
@@ -205,13 +267,16 @@ def cmd_tx_test(args):
     if not dev.tx:
         raise SystemExit(f"{dev.label} cannot transmit")
     if not args.dummy_load:
-        raise SystemExit("add --dummy-load to confirm a dummy load (or filtered antenna) is connected")
+        raise SystemExit(
+            "add --dummy-load to confirm a dummy load (or filtered antenna) is connected"
+        )
     gmin, gmax = dev.tx_gain_range
     gain = dev.tx_default_gain if args.gain is None else args.gain
     if not gmin <= gain <= gmax:
         raise SystemExit(f"TX gain for {spec.kind} must be {gmin}..{gmax} dB")
 
     from gnuradio import soapy
+
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, tx_rate)
     sink.set_frequency(0, lo)
@@ -229,27 +294,41 @@ def cmd_tx_test(args):
 
 # ------------------------------------------------------------------ parser
 
+
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="sdrdsp", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="sdrdsp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("devices", help="list supported and attached radios").set_defaults(fn=cmd_devices)
+    sub.add_parser("devices", help="list supported and attached radios").set_defaults(
+        fn=cmd_devices
+    )
 
     def hw(sp):
-        sp.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, file:<x.sigmf-meta>")
+        sp.add_argument(
+            "device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, file:<x.sigmf-meta>"
+        )
         sp.add_argument("freq", help="frequency, e.g. 145.5M")
         sp.add_argument("--rate", help="sample rate (default per device)")
         sp.add_argument("--gain", type=float, help="gain in dB (default per device)")
-        sp.add_argument("--setting", action="append", metavar="KEY=VALUE",
-                        help="Soapy setting, e.g. biastee=true, direct_samp=2, xb200=auto")
-        sp.add_argument("--upconverter", default="0", help="upconverter LO, e.g. 120M for SpyVerter")
+        sp.add_argument(
+            "--setting",
+            action="append",
+            metavar="KEY=VALUE",
+            help="Soapy setting, e.g. biastee=true, direct_samp=2, xb200=auto",
+        )
+        sp.add_argument(
+            "--upconverter", default="0", help="upconverter LO, e.g. 120M for SpyVerter"
+        )
         sp.add_argument("--seconds", type=float, help="stop after this long")
 
     rx = sub.add_parser("rx", help="receive and demodulate one channel")
     hw(rx)
     rx.add_argument("mode", choices=["wbfm", "nbfm", "am"])
-    rx.add_argument("--center", help="tune here and pick freq out of the band (several channels per device)")
+    rx.add_argument(
+        "--center", help="tune here and pick freq out of the band (several channels per device)"
+    )
     rx.add_argument("--agc", action="store_true", help="device AGC instead of fixed gain")
     rx.add_argument("--ppm", type=float, default=0.0, help="frequency correction")
     rx.add_argument("--squelch", type=float, help="squelch level in dB, e.g. -50")
@@ -288,26 +367,41 @@ def main(argv=None):
     tx.add_argument("freq")
     tx.add_argument("mode", choices=["cw", "nbfm"])
     tx.add_argument("--callsign", required=True)
-    tx.add_argument("--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna")
-    tx.add_argument("--gain", type=float, help="TX gain (HackRF VGA 0-47; bladeRF -35..25); default lowest useful")
+    tx.add_argument(
+        "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"
+    )
+    tx.add_argument(
+        "--gain",
+        type=float,
+        help="TX gain (HackRF VGA 0-47; bladeRF -35..25); default lowest useful",
+    )
     tx.add_argument("--allow-amp", action="store_true", help="HackRF: enable the 14 dB TX amp")
     tx.add_argument("--rate", default="2M")
     tx.add_argument("--lo-offset", default="100k", help="LO sits this far below the signal")
     tx.add_argument("--carrier-seconds", type=float, default=5.0)
     tx.add_argument("--wpm", type=float, default=18)
-    tx.add_argument("--setting", action="append", metavar="KEY=VALUE", help="e.g. xb200=auto for bladeRF 6 m/2 m")
-    tx.add_argument("--dry-run", metavar="BASE", help="write the baseband to SigMF instead of transmitting")
+    tx.add_argument(
+        "--setting",
+        action="append",
+        metavar="KEY=VALUE",
+        help="e.g. xb200=auto for bladeRF 6 m/2 m",
+    )
+    tx.add_argument(
+        "--dry-run", metavar="BASE", help="write the baseband to SigMF instead of transmitting"
+    )
     tx.set_defaults(fn=cmd_tx_test)
 
     args = p.parse_args(argv)
     try:
         args.fn(args)
     except ValueError as exc:
-        raise SystemExit(f"error: {exc}")
+        raise SystemExit(f"error: {exc}") from exc
     except RuntimeError as exc:
         if "no match" in str(exc):
-            raise SystemExit(f"error: {getattr(args, 'device', 'radio')} not found (plugged in? used by OpenWebRX+? "
-                             "try: SoapySDRUtil --find)")
+            raise SystemExit(
+                f"error: {getattr(args, 'device', 'radio')} not found (plugged in? used by OpenWebRX+? "
+                "try: SoapySDRUtil --find)"
+            ) from exc
         raise
 
 

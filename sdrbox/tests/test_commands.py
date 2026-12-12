@@ -1,9 +1,10 @@
 from pathlib import Path
 
 import pytest
-
-from sdrbox import commands, config as cfg
 from sdrbox.inventory import Device
+
+from sdrbox import commands
+from sdrbox import config as cfg
 
 RTL = Device("rtlsdr", "00000001")
 AIR = Device("airspy", "a7")
@@ -46,7 +47,16 @@ def test_direwolf_pipe():
 def test_recorder_and_extra_args():
     st, spec = station(run="recorder", freq="137.9M", rate="2.5M", seconds=900, args=["--x"])
     argv = commands.build(st, AIR, spec, S)
-    assert argv == ["/opt/box/scripts/record-iq.sh", "airspy:a7", "137900000", "2500000", "900", "", "s", "--x"]
+    assert argv == [
+        "/opt/box/scripts/record-iq.sh",
+        "airspy:a7",
+        "137900000",
+        "2500000",
+        "900",
+        "",
+        "s",
+        "--x",
+    ]
 
 
 def test_free_and_openwebrx_have_no_command():

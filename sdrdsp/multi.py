@@ -49,20 +49,38 @@ def build(cfg):
         spec = parse_spec(r["device"])
         center = parse_hz(r["center"]) if "center" in r else None
         settings = {k: str(v) for k, v in r.get("settings", {}).items()}
-        src = open_source(spec, freq=center, rate=parse_hz(r["rate"]) if "rate" in r else None,
-                          gain=r.get("gain"), settings=settings,
-                          upconverter=parse_hz(r.get("upconverter", 0)),
-                          ppm=float(r.get("ppm", 0)),
-                          throttle=spec.kind == "file", repeat=bool(r.get("repeat", False)))
+        src = open_source(
+            spec,
+            freq=center,
+            rate=parse_hz(r["rate"]) if "rate" in r else None,
+            gain=r.get("gain"),
+            settings=settings,
+            upconverter=parse_hz(r.get("upconverter", 0)),
+            ppm=float(r.get("ppm", 0)),
+            throttle=spec.kind == "file",
+            repeat=bool(r.get("repeat", False)),
+        )
         if not r.get("channel"):
             raise ValueError(f"receiver {r.get('name', r['device'])}: no [[receiver.channel]]")
         for ch in r["channel"]:
             freq = parse_hz(ch["freq"])
-            rx = Receiver(src.sample_rate, freq - src.center, ch["mode"],
-                          ch.get("squelch"), float(ch.get("volume", 1.0)))
+            rx = Receiver(
+                src.sample_rate,
+                freq - src.center,
+                ch["mode"],
+                ch.get("squelch"),
+                float(ch.get("volume", 1.0)),
+            )
             out = ch.get("out", "null")
             tb.connect(src.block, rx, audio_sink(out))
-            channels.append({"name": ch.get("name", f"{freq/1e6:.4f}"), "mode": ch["mode"],
-                             "freq": freq, "out": out, "rx": rx,
-                             "receiver": r.get("name", r["device"])})
+            channels.append(
+                {
+                    "name": ch.get("name", f"{freq / 1e6:.4f}"),
+                    "mode": ch["mode"],
+                    "freq": freq,
+                    "out": out,
+                    "rx": rx,
+                    "receiver": r.get("name", r["device"]),
+                }
+            )
     return tb, channels

@@ -16,11 +16,11 @@ from .devices import DeviceSpec
 
 @dataclass
 class SourceInfo:
-    block: gr.basic_block      # complex float output
+    block: gr.basic_block  # complex float output
     sample_rate: float
-    center: float              # frequency at the middle of the stream (Hz)
+    center: float  # frequency at the middle of the stream (Hz)
     description: str
-    soapy: object = None       # the soapy block, for retuning; None for files
+    soapy: object = None  # the soapy block, for retuning; None for files
 
 
 class _SigmfFileSource(gr.hier_block2):
@@ -28,9 +28,12 @@ class _SigmfFileSource(gr.hier_block2):
 
     def __init__(self, path, repeat=False, throttle=False):
         meta = sigmf_io.read_meta(path)
-        gr.hier_block2.__init__(self, "sigmf_file_source",
-                                gr.io_signature(0, 0, 0),
-                                gr.io_signature(1, 1, gr.sizeof_gr_complex))
+        gr.hier_block2.__init__(
+            self,
+            "sigmf_file_source",
+            gr.io_signature(0, 0, 0),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
         self.meta = meta
         dt, data = meta["datatype"], str(meta["data"])
         if dt == "cf32_le":
@@ -63,9 +66,20 @@ class _SigmfFileSource(gr.hier_block2):
         self.connect(last, self)
 
 
-def open_source(spec: DeviceSpec, freq=None, rate=None, gain=None, agc=False,
-                settings=None, upconverter=0.0, ppm=0.0, antenna=None,
-                bandwidth=0.0, repeat=False, throttle=False) -> SourceInfo:
+def open_source(
+    spec: DeviceSpec,
+    freq=None,
+    rate=None,
+    gain=None,
+    agc=False,
+    settings=None,
+    upconverter=0.0,
+    ppm=0.0,
+    antenna=None,
+    bandwidth=0.0,
+    repeat=False,
+    throttle=False,
+) -> SourceInfo:
     """Open hardware (tuned to freq) or a SigMF file.
 
     upconverter: LO of an upconverter in front of the radio (SpyVerter: 120M).
@@ -74,8 +88,9 @@ def open_source(spec: DeviceSpec, freq=None, rate=None, gain=None, agc=False,
     if spec.kind == "file":
         blk = _SigmfFileSource(spec.args, repeat=repeat, throttle=throttle)
         m = blk.meta
-        return SourceInfo(blk, m["sample_rate"], m["frequency"],
-                          f"SigMF {m['data'].name} ({m['datatype']})")
+        return SourceInfo(
+            blk, m["sample_rate"], m["frequency"], f"SigMF {m['data'].name} ({m['datatype']})"
+        )
 
     from gnuradio import soapy  # imported late so file-only use needs no Soapy modules
 
@@ -88,12 +103,14 @@ def open_source(spec: DeviceSpec, freq=None, rate=None, gain=None, agc=False,
     lo, hi = dev.rx_range
     merged = {**dev.settings, **(settings or {})}
     if spec.kind == "bladerf" and merged.get("xb200", "disabled") not in ("disabled", "bypass"):
-        lo = 60e3          # XB-200 transverter extends the bladeRF down to 60 kHz
+        lo = 60e3  # XB-200 transverter extends the bladeRF down to 60 kHz
     if spec.kind == "rtlsdr" and str(merged.get("direct_samp", "0")) in ("1", "2"):
-        lo = 0.5e6         # direct sampling (Blog V3 HF input)
+        lo = 0.5e6  # direct sampling (Blog V3 HF input)
     if not (lo <= tuned <= hi):
-        raise ValueError(f"{dev.label} tunes {lo/1e6:.0f}-{hi/1e6:.0f} MHz; "
-                         f"{tuned/1e6:.3f} MHz is outside (converter or direct sampling needed?)")
+        raise ValueError(
+            f"{dev.label} tunes {lo / 1e6:.0f}-{hi / 1e6:.0f} MHz; "
+            f"{tuned / 1e6:.3f} MHz is outside (converter or direct sampling needed?)"
+        )
 
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     for key, value in merged.items():
@@ -110,7 +127,7 @@ def open_source(spec: DeviceSpec, freq=None, rate=None, gain=None, agc=False,
         src.set_gain_mode(0, bool(agc))
     if not agc:
         src.set_gain(0, float(gain))
-    desc = f"{dev.label} at {tuned/1e6:.4f} MHz, {rate/1e6:g} MS/s, gain {gain} dB"
+    desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {gain} dB"
     if upconverter:
-        desc += f" (upconverter {upconverter/1e6:g} MHz)"
+        desc += f" (upconverter {upconverter / 1e6:g} MHz)"
     return SourceInfo(src, rate, freq, desc, soapy=src)

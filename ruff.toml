@@ -1,0 +1,27 @@
+# One Python style for the whole repository: the sdrbox controller, the
+# sdrdsp GNU Radio package, the flowgraph tests and the tools/ generators.
+target-version = "py311"
+line-length = 100
+extend-exclude = ["gnuradio/build", "openwebrx/data"]
+
+[lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes
+  "I",       # import order
+  "B",       # bugbear
+  "UP",      # pyupgrade (Python 3.11 is the floor on both distros)
+  "SIM",     # simplifications
+  "RUF",     # ruff-specific checks
+]
+
+ignore = [
+  "E501",             # the formatter owns line length; long strings and URLs stay whole
+  "RUF001", "RUF002", "RUF003",  # µ, ×, ° and dashes are real units in radio text
+]
+
+[lint.per-file-ignores]
+# Tests and conftest add the repository root to sys.path before importing.
+"tests/*" = ["E402"]
+# The SVG generator builds its shapes from small inline lambdas.
+"tools/make_hardware_svg.py" = ["E731"]

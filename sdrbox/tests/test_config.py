@@ -1,7 +1,7 @@
 import pytest
+from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
 
 from sdrbox import config as cfg
-from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
 
 
 def test_example_loads(example_config_path):
@@ -18,14 +18,17 @@ def base():
     return {"devices": {"rtl": {"match": {"driver": "rtlsdr"}}}, "stations": {}}
 
 
-@pytest.mark.parametrize("station,message", [
-    ({"device": "nope", "run": "free"}, "unknown device"),
-    ({"device": "rtl", "run": "transmit"}, "run must be one of"),
-    ({"device": "rtl", "run": "decoder", "freq": "1090M"}, "needs a 'decoder'"),
-    ({"device": "rtl", "run": "recorder"}, "needs 'freq'"),
-    ({"device": "rtl", "run": "openwebrx"}, "at least one profile"),
-    ({"device": "rtl", "run": "recorder", "freq": "lots"}, "not a frequency"),
-])
+@pytest.mark.parametrize(
+    "station,message",
+    [
+        ({"device": "nope", "run": "free"}, "unknown device"),
+        ({"device": "rtl", "run": "transmit"}, "run must be one of"),
+        ({"device": "rtl", "run": "decoder", "freq": "1090M"}, "needs a 'decoder'"),
+        ({"device": "rtl", "run": "recorder"}, "needs 'freq'"),
+        ({"device": "rtl", "run": "openwebrx"}, "at least one profile"),
+        ({"device": "rtl", "run": "recorder", "freq": "lots"}, "not a frequency"),
+    ],
+)
 def test_station_errors(station, message):
     data = base()
     data["stations"]["s"] = station
@@ -35,7 +38,10 @@ def test_station_errors(station, message):
 
 def test_two_autostarts_on_one_device_rejected():
     data = base()
-    data["stations"] = {"a": {"device": "rtl", "run": "free"}, "b": {"device": "rtl", "run": "free"}}
+    data["stations"] = {
+        "a": {"device": "rtl", "run": "free"},
+        "b": {"device": "rtl", "run": "free"},
+    }
     with pytest.raises(cfg.ConfigError, match="only one station may autostart"):
         cfg.parse(data)
 
@@ -60,8 +66,14 @@ def test_resolve_demo(example_config_path):
 
 
 def test_resolve_ambiguous_and_missing():
-    conf = cfg.parse({"devices": {"rtl": {"match": {"driver": "rtlsdr"}},
-                                  "hack": {"match": {"driver": "hackrf"}}}})
+    conf = cfg.parse(
+        {
+            "devices": {
+                "rtl": {"match": {"driver": "rtlsdr"}},
+                "hack": {"match": {"driver": "hackrf"}},
+            }
+        }
+    )
     found = [Device("rtlsdr", "1"), Device("rtlsdr", "2")]
     resolved = cfg.resolve(conf, found)
     assert "add a serial" in resolved["rtl"].problem
@@ -69,8 +81,14 @@ def test_resolve_ambiguous_and_missing():
 
 
 def test_resolve_same_device_twice():
-    conf = cfg.parse({"devices": {"a": {"match": {"driver": "airspy"}},
-                                  "b": {"match": {"driver": "airspy", "serial": "x"}}}})
+    conf = cfg.parse(
+        {
+            "devices": {
+                "a": {"match": {"driver": "airspy"}},
+                "b": {"match": {"driver": "airspy", "serial": "x"}},
+            }
+        }
+    )
     resolved = cfg.resolve(conf, [Device("airspy", "x")])
     assert resolved["a"].device is not None
     assert "same device" in resolved["b"].problem

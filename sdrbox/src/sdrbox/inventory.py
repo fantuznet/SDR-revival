@@ -7,8 +7,9 @@ rest of sdrbox can be developed and tested without hardware.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, Protocol
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class Device:
         return f"driver={self.driver},serial={self.serial}"
 
     @classmethod
-    def from_kwargs(cls, kwargs: dict[str, str]) -> "Device":
+    def from_kwargs(cls, kwargs: dict[str, str]) -> Device:
         kw = {str(k): str(v) for k, v in kwargs.items()}
         driver = kw.pop("driver", "unknown")
         serial = kw.pop("serial", "") or kw.get("device_id", "") or kw.get("label", "")
@@ -71,23 +72,42 @@ class SoapyBackend:
     """Real devices through the SoapySDR Python bindings."""
 
     def __init__(self) -> None:
-        import SoapySDR  # noqa: F401  (fails early if the bindings are missing)
+        import SoapySDR
 
         self._soapy = SoapySDR
 
     def enumerate(self) -> list[Device]:
         found = []
         for result in self._soapy.Device.enumerate():
-            found.append(Device.from_kwargs({k: result[k] for k in result.keys()}))
+            found.append(Device.from_kwargs({k: result[k] for k in result}))
         # Soapy's "remote" and "audio" drivers are not SDR hardware.
         return [d for d in found if d.driver not in {"remote", "audio"}]
 
 
 # Typical set for this box, used by `--simulate` with no file.
 DEMO_DEVICES = [
-    {"driver": "rtlsdr", "serial": "00000001", "label": "Generic RTL2832U OEM :: 00000001", "tuner": "R820T"},
-    {"driver": "rtlsdr", "serial": "00000002", "label": "NooElec NESDR :: 00000002", "tuner": "R820T"},
+    {
+        "driver": "rtlsdr",
+        "serial": "00000001",
+        "label": "Generic RTL2832U OEM :: 00000001",
+        "tuner": "R820T",
+    },
+    {
+        "driver": "rtlsdr",
+        "serial": "00000002",
+        "label": "NooElec NESDR :: 00000002",
+        "tuner": "R820T",
+    },
     {"driver": "airspy", "serial": "a74068c82f531693", "label": "AirSpy R2 [a74068c82f531693]"},
-    {"driver": "bladerf", "serial": "b7f3b2c9a1d0e8f6", "label": "bladeRF #0 [b7f3..e8f6]", "backend": "libusb"},
-    {"driver": "hackrf", "serial": "0000000000000000457863c82f3a2b4f", "label": "HackRF One #0 457863c8"},
+    {
+        "driver": "bladerf",
+        "serial": "b7f3b2c9a1d0e8f6",
+        "label": "bladeRF #0 [b7f3..e8f6]",
+        "backend": "libusb",
+    },
+    {
+        "driver": "hackrf",
+        "serial": "0000000000000000457863c82f3a2b4f",
+        "label": "HackRF One #0 457863c8",
+    },
 ]

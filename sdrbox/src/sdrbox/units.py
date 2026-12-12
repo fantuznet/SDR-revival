@@ -10,14 +10,14 @@ def parse_hz(value: int | float | str) -> int:
     if isinstance(value, bool):
         raise ValueError(f"not a frequency: {value!r}")
     if isinstance(value, (int, float)):
-        return int(round(value))
+        return round(value)
     text = str(value).strip().replace("_", "")
     if text.lower().endswith("hz"):
         text = text[:-2]
     suffix = text[-1:] if text[-1:] in _SUFFIX and text[-1:] != "" else ""
     number = text[:-1] if suffix else text
     try:
-        return int(round(float(number) * _SUFFIX[suffix]))
+        return round(float(number) * _SUFFIX[suffix])
     except ValueError:
         raise ValueError(f"not a frequency: {value!r}") from None
 

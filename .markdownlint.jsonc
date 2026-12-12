@@ -1,0 +1,6 @@
+{
+  // Prose is wrapped by the editor, not by hand; long lines and URLs are fine.
+  "MD013": false,
+  // Inline HTML (<img>, <br/>, <details>) is used for picture layout on GitHub.
+  "MD033": false
+}

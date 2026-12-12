@@ -1,5 +1,4 @@
 import pytest
-
 from helpers import py, wait_for
 from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.supervisor import Supervisor
@@ -13,11 +12,16 @@ def sup():
 
 
 def test_runs_and_collects_json(sup):
-    job = sup.start("ism", "rtlsdr:1", py(
-        "import json,time\n"
-        "print('starting', flush=True)\n"
-        "print(json.dumps({'model':'Acurite','temp_C':4.5}), flush=True)\n"
-        "time.sleep(30)"))
+    job = sup.start(
+        "ism",
+        "rtlsdr:1",
+        py(
+            "import json,time\n"
+            "print('starting', flush=True)\n"
+            "print(json.dumps({'model':'Acurite','temp_C':4.5}), flush=True)\n"
+            "time.sleep(30)"
+        ),
+    )
     assert wait_for(lambda: len(job.messages) == 1)
     assert job.state == "running" and job.pid
     assert job.messages[0]["model"] == "Acurite"
@@ -57,8 +61,7 @@ def test_held_job_and_busy_device(sup):
 
 
 def test_stop_kills_stubborn_process_group(sup):
-    job = sup.start("stubborn", "d", ["sh", "-c",
-                    "trap '' TERM; sleep 30 & wait; sleep 30"])
+    job = sup.start("stubborn", "d", ["sh", "-c", "trap '' TERM; sleep 30 & wait; sleep 30"])
     assert wait_for(lambda: job.state == "running")
     sup.stop("stubborn", timeout=0.3)
     assert job.state == "stopped"

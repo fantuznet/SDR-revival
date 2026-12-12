@@ -1,11 +1,12 @@
 import pytest
-
 from helpers import py, wait_for
-from sdrbox import commands, config as cfg, health
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager, StationError
 from sdrbox.supervisor import Supervisor
-from sdrbox.leases import LeaseManager
+
+from sdrbox import commands, health
+from sdrbox import config as cfg
 
 LONG = py("import json,time\nprint(json.dumps({'msg':'hello'}),flush=True)\ntime.sleep(30)")
 
@@ -14,25 +15,40 @@ LONG = py("import json,time\nprint(json.dumps({'msg':'hello'}),flush=True)\ntime
 def fake_decoders(monkeypatch):
     monkeypatch.setitem(commands.DECODERS, "readsb", lambda st, dev, spec, s: LONG)
     monkeypatch.setitem(commands.DECODERS, "rtl_433", lambda st, dev, spec, s: LONG)
-    monkeypatch.setitem(commands.DECODERS, "crash", lambda st, dev, spec, s: py("raise SystemExit(1)"))
+    monkeypatch.setitem(
+        commands.DECODERS, "crash", lambda st, dev, spec, s: py("raise SystemExit(1)")
+    )
 
 
 @pytest.fixture
 def mgr(example_config_path):
-    m = Manager(cfg.load(example_config_path), SimulatedBackend(DEMO_DEVICES),
-                supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)))
+    m = Manager(
+        cfg.load(example_config_path),
+        SimulatedBackend(DEMO_DEVICES),
+        supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)),
+    )
     yield m
     m.shutdown()
 
 
 def test_autostart_starts_one_station_per_device(mgr):
     results = mgr.autostart()
-    assert results == {"adsb": "started", "ism": "started", "hf": "started",
-                       "vhf-uhf": "started", "explore": "started"}
+    assert results == {
+        "adsb": "started",
+        "ism": "started",
+        "hf": "started",
+        "vhf-uhf": "started",
+        "explore": "started",
+    }
     snap = mgr.snapshot()
     active = {d["name"]: d["active"] for d in snap["devices"]}
-    assert active == {"rtl-v3": "adsb", "nesdr": "ism", "airspy": "hf",
-                      "bladerf": "vhf-uhf", "hackrf": "explore"}
+    assert active == {
+        "rtl-v3": "adsb",
+        "nesdr": "ism",
+        "airspy": "hf",
+        "bladerf": "vhf-uhf",
+        "hackrf": "explore",
+    }
     assert wait_for(lambda: len(mgr.feed) >= 2)
     assert {m["station"] for m in mgr.feed} == {"adsb", "ism"}
 
@@ -60,15 +76,24 @@ def test_errors(mgr, example_config_path):
 
 
 def test_health(mgr, tmp_path):
-    conf = cfg.parse({
-        "devices": {"a": {"match": {"driver": "rtlsdr", "serial": "00000001"}},
-                    "b": {"match": {"driver": "rtlsdr", "serial": "00000002"}},
-                    "gone": {"match": {"driver": "sdrplay"}}},
-        "stations": {"good": {"device": "a", "run": "decoder", "decoder": "readsb", "freq": "1090M"},
-                     "bad": {"device": "b", "run": "decoder", "decoder": "crash", "freq": "1M"}},
-    })
-    m = Manager(conf, SimulatedBackend(DEMO_DEVICES),
-                supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)))
+    conf = cfg.parse(
+        {
+            "devices": {
+                "a": {"match": {"driver": "rtlsdr", "serial": "00000001"}},
+                "b": {"match": {"driver": "rtlsdr", "serial": "00000002"}},
+                "gone": {"match": {"driver": "sdrplay"}},
+            },
+            "stations": {
+                "good": {"device": "a", "run": "decoder", "decoder": "readsb", "freq": "1090M"},
+                "bad": {"device": "b", "run": "decoder", "decoder": "crash", "freq": "1M"},
+            },
+        }
+    )
+    m = Manager(
+        conf,
+        SimulatedBackend(DEMO_DEVICES),
+        supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)),
+    )
     try:
         m.autostart()
         assert wait_for(lambda: m.supervisor.get("bad").state == "failed")

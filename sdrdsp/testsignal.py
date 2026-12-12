@@ -31,8 +31,17 @@ def make_iq(mode, seconds, rate, offset, tone=1000.0, snr_db=30.0, seed=1):
     return (sig + noise).astype(np.complex64)
 
 
-def write_test_recording(base, mode="nbfm", seconds=2.0, rate=2.4e6, center=145.0e6,
-                         offset=250e3, tone=1000.0, snr_db=30.0, datatype="cf32_le"):
+def write_test_recording(
+    base,
+    mode="nbfm",
+    seconds=2.0,
+    rate=2.4e6,
+    center=145.0e6,
+    offset=250e3,
+    tone=1000.0,
+    snr_db=30.0,
+    datatype="cf32_le",
+):
     iq = make_iq(mode, seconds, rate, offset, tone, snr_db)
     data, _ = sigmf_io.paths(base)
     data.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +65,11 @@ def write_test_recording(base, mode="nbfm", seconds=2.0, rate=2.4e6, center=145.
     else:
         raise ValueError(datatype)
     return sigmf_io.write_meta(
-        base, datatype, rate, center, hw="synthetic (sdrdsp testsignal)",
-        description=f"{mode} {tone:g} Hz tone at {(center + offset)/1e6:.4f} MHz, SNR {snr_db:g} dB",
-        recorder="sdrdsp testsignal")
+        base,
+        datatype,
+        rate,
+        center,
+        hw="synthetic (sdrdsp testsignal)",
+        description=f"{mode} {tone:g} Hz tone at {(center + offset) / 1e6:.4f} MHz, SNR {snr_db:g} dB",
+        recorder="sdrdsp testsignal",
+    )

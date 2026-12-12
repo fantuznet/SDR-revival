@@ -95,7 +95,7 @@ class Manager:
             try:
                 self.start_station(st.name)
                 results[st.name] = "started"
-            except Exception as exc:  # noqa: BLE001  (report, keep going)
+            except Exception as exc:
                 results[st.name] = f"error: {exc}"
         return results
 
@@ -112,26 +112,35 @@ class Manager:
         for name, r in self.resolved.items():
             key = r.device.key if r.device else None
             active = self.supervisor.active_on(key) if key else []
-            devices.append({
-                "name": name,
-                "key": key,
-                "label": r.device.label if r.device else "",
-                "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
-                "present": r.device is not None,
-                "problem": r.problem,
-                "active": active[0].name if active else None,
-                "stations": [s.name for s in self.config.stations_for(name)],
-            })
+            devices.append(
+                {
+                    "name": name,
+                    "key": key,
+                    "label": r.device.label if r.device else "",
+                    "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
+                    "present": r.device is not None,
+                    "problem": r.problem,
+                    "active": active[0].name if active else None,
+                    "stations": [s.name for s in self.config.stations_for(name)],
+                }
+            )
         stations = []
         for st in self.config.stations.values():
             job = jobs.get(st.name)
-            stations.append({
-                "name": st.name, "device": st.device, "run": st.run, "freq": st.freq,
-                "rate": st.rate, "decoder": st.decoder, "profiles": list(st.profiles),
-                "autostart": st.autostart,
-                "state": job.state if job else "stopped",
-                "job": job.summary() if job else None,
-            })
+            stations.append(
+                {
+                    "name": st.name,
+                    "device": st.device,
+                    "run": st.run,
+                    "freq": st.freq,
+                    "rate": st.rate,
+                    "decoder": st.decoder,
+                    "profiles": list(st.profiles),
+                    "autostart": st.autostart,
+                    "state": job.state if job else "stopped",
+                    "job": job.summary() if job else None,
+                }
+            )
         return {
             "devices": devices,
             "stations": stations,

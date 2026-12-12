@@ -25,8 +25,13 @@ def env():
 def compiled(tmp_path_factory):
     out = tmp_path_factory.mktemp("grc")
     for grc in FLOWGRAPHS:
-        r = subprocess.run([sys.executable, GRCC, "-o", str(out), str(grc)],
-                           capture_output=True, text=True, env=env(), timeout=120)
+        r = subprocess.run(
+            [sys.executable, GRCC, "-o", str(out), str(grc)],
+            capture_output=True,
+            text=True,
+            env=env(),
+            timeout=120,
+        )
         assert r.returncode == 0, f"{grc.name}:\n{r.stdout}\n{r.stderr}"
     return out
 
@@ -40,6 +45,7 @@ def test_all_flowgraphs_compile(compiled):
 def test_playback_flowgraph_runs_headless(compiled, tmp_path):
     sys.path.insert(0, str(ROOT))
     from sdrdsp.testsignal import write_test_recording
+
     write_test_recording(tmp_path / "t", "nbfm", seconds=0.5, rate=2.4e6, offset=250e3)
     runner = tmp_path / "run.py"
     runner.write_text(f"""
@@ -50,25 +56,33 @@ sys.path.insert(0, {str(compiled)!r})
 import play_sigmf_nbfm as m
 from PyQt5 import Qt
 app = Qt.QApplication([])
-tb = m.play_sigmf_nbfm(infile={str(tmp_path / 't.sigmf-data')!r}, samp_rate=2.4e6, center=145e6)
+tb = m.play_sigmf_nbfm(infile={str(tmp_path / "t.sigmf-data")!r}, samp_rate=2.4e6, center=145e6)
 tb.start()
 Qt.QTimer.singleShot(1500, app.quit)
 app.exec_()
 tb.stop(); tb.wait()
 print("ran", tb.realtime.nitems_written(0))
 """)
-    r = subprocess.run([sys.executable, str(runner)], capture_output=True, text=True,
-                       env=env(), timeout=60)
+    r = subprocess.run(
+        [sys.executable, str(runner)], capture_output=True, text=True, env=env(), timeout=60
+    )
     assert r.returncode == 0, r.stderr
     ran = int(r.stdout.split("ran")[1])
-    assert ran > 1e6          # about 1.5 s of samples at 2.4 MS/s went through
+    assert ran > 1e6  # about 1.5 s of samples at 2.4 MS/s went through
 
 
 @pytest.mark.parametrize("name", ["tx_hackrf_nbfm_test", "tx_bladerf_cw_test"])
 def test_tx_flowgraph_guards(compiled, name):
     py = compiled / f"{name}.py"
-    r = subprocess.run([sys.executable, str(py), "--freq", "98.5e6", "--dummy-load", "yes"],
-                       capture_output=True, text=True, env=env(), timeout=60)
+    r = subprocess.run(
+        [sys.executable, str(py), "--freq", "98.5e6", "--dummy-load", "yes"],
+        capture_output=True,
+        text=True,
+        env=env(),
+        timeout=60,
+    )
     assert r.returncode != 0 and "TxNotAllowed" in r.stderr
-    r = subprocess.run([sys.executable, str(py)], capture_output=True, text=True, env=env(), timeout=60)
+    r = subprocess.run(
+        [sys.executable, str(py)], capture_output=True, text=True, env=env(), timeout=60
+    )
     assert r.returncode != 0 and "dummy load" in r.stderr

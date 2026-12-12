@@ -44,8 +44,9 @@ def load_tx_bands(path=None):
         return DEFAULT_TX_BANDS
     with path.open("rb") as fh:
         data = tomllib.load(fh)
-    bands = tuple(Band(b["name"], parse_hz(b["low"]), parse_hz(b["high"]))
-                  for b in data.get("band", []))
+    bands = tuple(
+        Band(b["name"], parse_hz(b["low"]), parse_hz(b["high"])) for b in data.get("band", [])
+    )
     return bands or DEFAULT_TX_BANDS
 
 
@@ -71,5 +72,6 @@ def check_tx(center: float, lo: float, occupied_bw: float, bands=None) -> Band:
     if band is None:
         allowed = ", ".join(f"{b.name} {fmt_hz(b.low)}-{fmt_hz(b.high)}" for b in bands)
         raise TxNotAllowed(
-            f"{fmt_hz(low)} to {fmt_hz(high)} is not inside one allowed band ({allowed})")
+            f"{fmt_hz(low)} to {fmt_hz(high)} is not inside one allowed band ({allowed})"
+        )
     return band
