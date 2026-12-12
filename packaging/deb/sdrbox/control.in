@@ -1,0 +1,20 @@
+Package: sdrbox
+Version: @VERSION@
+Architecture: all
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= 3.11), python3-yaml, python3-fastapi, python3-uvicorn, python3-soapysdr, systemd | systemd-standalone-sysusers | systemd-sysusers
+Recommends: python3-sgp4, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf, rtl-sdr, rtl-433, multimon-ng, direwolf
+Suggests: sdr-box, docker.io
+Section: hamradio
+Priority: optional
+Homepage: @HOMEPAGE@
+Description: assign several SDRs to jobs, supervise them, one web dashboard
+ sdrbox gives each receiver in the box a job from /etc/sdrbox/stations.yaml
+ (a decoder, an OpenWebRX+ band, a recording, or "free" for SDR++ and GNU
+ Radio), starts and supervises it, checks device health and shows it all on
+ one page on port 8080. It does no signal processing and never transmits.
+ .
+ Includes sdrbox.service (runs as the system user "sdr", group plugdev),
+ sdrbox-firstboot.service (runs "sdrbox setup" once radios are plugged in),
+ udev access for the supported radios and the sdr-record / sdr-check tools.

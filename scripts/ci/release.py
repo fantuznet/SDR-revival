@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Release checks and notes for the SDR box.
+
+    release.py lint                       CHANGELOG.md is well formed (every PR)
+    release.py check --tag v0.2.0         tag = v + sdrbox version, and CHANGELOG
+                                          has a dated section for it (release only)
+    release.py notes --tag v0.2.0 --repo owner/name [--assets DIR]
+                                          print the GitHub release notes
+
+Versions follow SemVer and tags are vX.Y.Z. CHANGELOG.md follows Keep a
+Changelog: "## [Unreleased]" on top, then "## [X.Y.Z] - YYYY-MM-DD" sections,
+newest first. If docs/releases/vX.Y.Z.md exists it is used as the release
+notes instead of the CHANGELOG section (for a hand-written announcement).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[2]
+SEMVER = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?"
+TAG_RE = re.compile(rf"v({SEMVER})")
+HEADING_RE = re.compile(r"^## \[(?P<name>[^\]]+)\](?: - (?P<date>\S+))?\s*$")
+DOWNLOADS_START = "<!-- sdr-box-downloads:start -->"
+DOWNLOADS_END = "<!-- sdr-box-downloads:end -->"
+
+ASSET_LABELS = [
+    (
+        re.compile(r"^sdr-box_.*\.deb$"),
+        "Meta package: installs sdrbox, sdrdsp and the system setup",
+    ),
+    (re.compile(r"^sdrbox_.*\.deb$"), "sdrbox controller and dashboard (Debian package)"),
+    (re.compile(r"^sdrdsp_.*\.deb$"), "sdrdsp GNU Radio tools (Debian package)"),
+    (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
+    (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
+    (re.compile(r"\.iso$"), "USB installer image"),
+]
+
+
+class ReleaseError(Exception):
+    pass
+
+
+@dataclass
+class Section:
+    name: str  # "Unreleased" or a version
+    date: str | None
+    body: str
+    line: int
+
+
+def parse_changelog(text: str) -> list[Section]:
+    sections: list[Section] = []
+    current: dict | None = None
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            if current:
+                sections.append(Section(**current))
+            m = HEADING_RE.match(line)
+            if not m:
+                raise ReleaseError(f"CHANGELOG.md:{n}: heading must be '## [X.Y.Z] - YYYY-MM-DD'")
+            current = {"name": m["name"], "date": m["date"], "body": "", "line": n}
+        elif current is not None:
+            if re.match(r"^\[[^\]]+\]: ", line):  # link reference definitions end the sections
+                sections.append(Section(**current))
+                current = None
+                continue
+            current["body"] += line + "\n"
+    if current:
+        sections.append(Section(**current))
+    for s in sections:
+        s.body = s.body.strip("\n")
+    return sections
+
+
+def _key(version: str) -> tuple:
+    core = version.split("-", 1)[0]
+    return (*(int(p) for p in core.split(".")), "-" not in version)
+
+
+def lint(text: str) -> list[Section]:
+    sections = parse_changelog(text)
+    if not sections or sections[0].name != "Unreleased":
+        raise ReleaseError("CHANGELOG.md: the first section must be '## [Unreleased]'")
+    versions = sections[1:]
+    for s in versions:
+        if not re.fullmatch(SEMVER, s.name):
+            raise ReleaseError(f"CHANGELOG.md:{s.line}: {s.name!r} is not a SemVer version")
+        if s.date is None:
+            raise ReleaseError(f"CHANGELOG.md:{s.line}: [{s.name}] needs a date (YYYY-MM-DD)")
+        try:
+            dt.date.fromisoformat(s.date)
+        except ValueError:
+            raise ReleaseError(f"CHANGELOG.md:{s.line}: bad date {s.date!r}") from None
+        if not s.body.strip():
+            raise ReleaseError(f"CHANGELOG.md:{s.line}: [{s.name}] is empty")
+    names = [s.name for s in versions]
+    if len(set(names)) != len(names):
+        raise ReleaseError("CHANGELOG.md: a version appears twice")
+    if names != sorted(names, key=_key, reverse=True):
+        raise ReleaseError("CHANGELOG.md: versions must be listed newest first")
+    return sections
+
+
+def project_version(pyproject: Path) -> str:
+    m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject.read_text(encoding="utf-8"))
+    if not m:
+        raise ReleaseError(f"{pyproject}: no version")
+    return m[1]
+
+
+def check(tag: str, root: Path = ROOT) -> Section:
+    m = TAG_RE.fullmatch(tag)
+    if not m:
+        raise ReleaseError(f"tag {tag!r} is not v<SemVer>, e.g. v0.2.0")
+    version = m[1]
+    pyver = project_version(root / "sdrbox" / "pyproject.toml")
+    if pyver != version:
+        raise ReleaseError(f"tag {tag} does not match sdrbox/pyproject.toml version {pyver}")
+    sections = lint((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    for s in sections:
+        if s.name == version:
+            return s
+    raise ReleaseError(
+        f"CHANGELOG.md has no '## [{version}] - YYYY-MM-DD' section: "
+        "rename [Unreleased] to it before tagging"
+    )
+
+
+def previous_version(sections: list[Section], version: str) -> str | None:
+    names = [s.name for s in sections if s.name != "Unreleased"]
+    older = [n for n in names if _key(n) < _key(version)]
+    return max(older, key=_key) if older else None
+
+
+def label_for(name: str) -> str:
+    for pattern, label in ASSET_LABELS:
+        if pattern.search(name):
+            return label
+    return ""
+
+
+def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
+    base = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}"
+
+    def link(name: str) -> str:
+        return f"[`{name}`]({base}/{quote(name, safe='')})"
+
+    files = [a for a in sorted(assets) if a not in {"SHA256SUMS", "COMMIT-LOG.txt"}]
+    rows = [DOWNLOADS_START, "## Downloads", ""]
+    if files:
+        rows += ["| File | What it is |", "| --- | --- |"]
+        rows += [f"| {link(a)} | {label_for(a)} |" for a in files]
+        rows.append("")
+    rows += [
+        f"Verify downloads against {link('SHA256SUMS')} with "
+        "`sha256sum --check --ignore-missing SHA256SUMS`.",
+        f"{link('COMMIT-LOG.txt')} lists every commit in this release. Install the packages with",
+        "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`; see",
+        f"[docs/releasing.md](https://github.com/{repo}/blob/{quote(tag, safe='')}/docs/releasing.md).",
+        DOWNLOADS_END,
+    ]
+    return "\n".join(rows)
+
+
+def notes(tag: str, repo: str, assets: list[str], root: Path = ROOT) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ReleaseError(f"repository {repo!r} is not owner/name")
+    section = check(tag, root)
+    version = section.name
+    sections = parse_changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    curated = root / "docs" / "releases" / f"{tag}.md"
+    if curated.is_file():
+        body = curated.read_text(encoding="utf-8").strip()
+        title, intro, rest = "", "", body
+    else:
+        title = f"# SDR box {version}"
+        # Text before the first "###" is the introduction; the rest moves up one level.
+        parts = re.split(r"(?m)^(?=### )", section.body, maxsplit=1)
+        intro = parts[0].strip()
+        rest = re.sub(r"(?m)^### ", "## ", parts[1]).strip() if len(parts) > 1 else ""
+    prev = previous_version(sections, version)
+    if prev:
+        compare = f"[Changes since v{prev}](https://github.com/{repo}/compare/v{prev}...{tag})"
+    else:
+        compare = f"[All commits](https://github.com/{repo}/commits/{tag})"
+    block = downloads_block(repo, tag, assets)
+    if curated.is_file():
+        return f"{rest}\n\n{block}\n\n{compare}\n"
+    out = [title, ""]
+    if intro:
+        out += [intro, ""]
+    out += [block, ""]
+    if rest:
+        out += [rest, ""]
+    out.append(compare)
+    return "\n".join(out) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("lint", help="check CHANGELOG.md structure")
+    c = sub.add_parser("check", help="check a release tag against versions and CHANGELOG")
+    c.add_argument("--tag", required=True)
+    n = sub.add_parser("notes", help="print release notes for a tag")
+    n.add_argument("--tag", required=True)
+    n.add_argument("--repo", required=True, help="owner/name")
+    n.add_argument("--assets", type=Path, help="directory of release files")
+    ap.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "lint":
+            secs = lint((args.root / "CHANGELOG.md").read_text(encoding="utf-8"))
+            print(f"CHANGELOG.md OK: {len(secs) - 1} released version(s) and [Unreleased]")
+        elif args.cmd == "check":
+            s = check(args.tag, args.root)
+            print(f"{args.tag}: sdrbox version and CHANGELOG [{s.name}] - {s.date} agree")
+        else:
+            assets = (
+                sorted(p.name for p in args.assets.iterdir() if p.is_file()) if args.assets else []
+            )
+            sys.stdout.write(notes(args.tag, args.repo, assets, args.root))
+    except ReleaseError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

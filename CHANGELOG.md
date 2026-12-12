@@ -1,0 +1,128 @@
+# Changelog
+
+<!-- Each release has its own Added / Changed / Fixed headings. -->
+<!-- markdownlint-configure-file { "MD024": { "siblings_only": true } } -->
+
+All notable changes to the SDR box are listed here, newest first. The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html); a release is
+the Git tag `vX.Y.Z`, matching the version in `sdrbox/pyproject.toml`. How to
+cut one: [docs/releasing.md](docs/releasing.md).
+
+## [Unreleased]
+
+The box can now install itself from a USB stick, set itself up on first boot,
+hand receivers to OpenWebRX+, run GNU Radio receivers and timed satellite
+recordings as supervised jobs, keep everything it decodes, and ship as Debian
+packages with tagged releases. Nothing here has run on the real radios yet.
+
+### Added
+
+- OpenWebRX+ bridge: `run: openwebrx` stations write OpenWebRX+'s `sdrs`
+  device list into its `settings.json` (only `sdrbox-*` entries are touched,
+  atomic write, one-time backup) and restart the container once per burst of
+  changes. Built-in Region 1 band profiles fitted to each radio, overridable
+  in an `openwebrx:` section; `sdrbox openwebrx render` prints the result
+  without writing; a dashboard panel shows the bridge state.
+- `run: sdrdsp` stations: sdrbox starts and supervises sdrdsp `rx`, `record`
+  and `multi` jobs; `source: file:<rec>.sigmf-meta` replays a recording.
+  TX commands are refused when the stations file loads and again on the final
+  command line: sdrbox never transmits.
+- sdrdsp `--events`: JSON lines for signal open/close, decoded Morse and
+  recording start/done, shown on the dashboard; `testsignal --morse` makes
+  keyed test recordings.
+- Decoded-message store: every decode goes into SQLite with full-text search,
+  classified as ADS-B, AIS, APRS, pager, ISM or other with key fields indexed.
+  Direwolf and multimon-ng text output is parsed; readsb/dump1090 aircraft are
+  read from `aircraft.json`. `/api/messages`, `/api/messages/stats`,
+  `/api/messages/export.csv`, `sdrbox messages search|stats`, a Message log
+  panel, retention, `--db` and `--no-store`.
+- Scheduled runs: `schedules:` with `at:` times (daily, weekdays, every N
+  minutes) or satellite passes take a device over and give it back to the
+  previous station afterwards; overlaps are decided by priority.
+  `/api/schedule`, `run-now`, `sdrbox schedule list` and a Schedule panel.
+- Satellite pass prediction (optional `sdrbox[sat]`, sgp4) from CelesTrak OMM
+  elements cached 12 h or a local TLE/OMM file. The example records
+  Meteor-M N2-3 and N2-4 LRPT on 137.9 MHz (NOAA 15/18/19 were switched off
+  in 2025).
+- Debian packages `sdr-box` (meta), `sdrbox` and `sdrdsp` for Debian 13 and
+  Ubuntu 26.04, built reproducibly by `scripts/build-debs.sh`; install with
+  `sudo apt install ./dist/*.deb`. systemd units, the `sdr` service user, a
+  udev rule for the five radios, the kernel blacklist and a conffile
+  `/etc/sdrbox/stations.yaml`. `01-install.sh --with-debs`.
+- First-boot wizard: `sdrbox setup` recognises the RTL-SDR V3 and NESDR,
+  Airspy (+SpyVerter), bladeRF (+XB-200) and HackRF, proposes a stations
+  file, shows a diff and writes it with a backup; `sdrbox-firstboot.service`
+  runs it once radios are present. Also `sdrbox --version`.
+- USB installer image: `image/build-iso.sh debian|ubuntu` remasters the
+  official Debian 13 netinst (preseed) or Ubuntu 26.04 live-server
+  (autoinstall) ISO with our packages into a BIOS+UEFI USB image that installs
+  the box unattended. It erases the target disk, so it needs `--erase-disk-ok`
+  and asks once at boot unless built with `--no-confirm`. `image.yml` builds
+  both ISOs on demand and for tags (too large for every pull request).
+- Hardware smoke test `scripts/05-smoke-test.sh`: USB presence, tools,
+  firmware/FPGA versions, a short receive-only capture per radio, dropped
+  samples, USB controller sharing; PASS/WARN/FAIL table and JSON report. Every
+  radio command goes through a receive-only guard.
+- Releases: `vX.Y.Z` tags run the full CI, build the `.deb` files, the sdrbox
+  wheel and sdist, `SHA256SUMS` and `COMMIT-LOG.txt`, and publish a GitHub
+  release with notes from this file (`docs/releasing.md`).
+- CI: package install and `01-install.sh` in clean Debian 13 and Ubuntu 26.04
+  containers, end-to-end test of sdrbox running sdrdsp on a recorded signal
+  (decoded Morse reaches the feed), smoke test against stub tools, installer
+  config validation (debconf, Subiquity schema). All in the `CI gate`.
+
+### Changed
+
+- The project is now under the MIT licence (`LICENSE`).
+- `sdrbox.service` runs `/usr/bin/sdrbox`; the health check runs
+  `/usr/lib/sdr-box/scripts/02-check-devices.sh`.
+- Features plug into sdrbox through `extensions.py` (manager events, API
+  routes, dashboard panels) instead of editing the core.
+
+### Fixed
+
+- Stopping a job right after starting it could leave its process running.
+- One failing package install script (for example the bladeRF firmware
+  download without network) no longer blocks every later package in
+  `01-install.sh`.
+- sdrbox finds `record-iq.sh` when installed outside the repository.
+
+## [0.1.0] - 2026-12-12
+
+First version: install scripts for both distributions, the sdrbox controller,
+GNU Radio flowgraphs with the sdrdsp tools, and CI. Never tagged; the history
+below is from pull requests #1 to #3.
+
+### Added
+
+- Base installer for Debian 13 (trixie) and Ubuntu 26.04 as parallel
+  first-class targets (`scripts/01-install.sh`): packages, driver blacklists,
+  udev rules, Docker and the daily health-check timer.
+- Device checks and stream tests for the RTL-SDR sticks, Airspy R2, HackRF and
+  bladeRF x115 (`scripts/02-check-devices.sh`), firmware helpers
+  (`scripts/03-update-firmware.sh`) and a host report (`scripts/00-host-report.sh`).
+- Workstation layer (`scripts/04-workstation.sh`): build tools, decoders, a
+  Python environment, data folders, logging and USB tuning; SigMF IQ recorder
+  (`sdr-record`) and a source builder (`sdr-build`).
+- OpenWebRX+ in Docker with device profiles for the five radios.
+- sdrbox controller (#1): device inventory with simulated devices, stations
+  file, leases, decoder commands, job supervisor, health checks, REST API,
+  dashboard, `sdrbox devices|check|status|serve` and a systemd unit; later
+  extension hooks for manager events, features and dashboard panels.
+- GNU Radio flowgraphs and the `sdrdsp` package (#2): nine flowgraphs, receive,
+  multi-channel listening, SigMF recording and guarded transmit tests, all
+  runnable on recordings; diagrams and hardware pictures.
+- CI (#3): lint job (ruff, shellcheck, markdownlint, lychee, actionlint,
+  flowgraph structure), package lists resolved on both distributions, sdrbox
+  tests with a coverage floor, flowgraph tests, a single `CI gate` check,
+  Dependabot and a pull request template.
+
+### Changed
+
+- The DSP package is named `sdrdsp`, beside the `sdrbox` controller.
+- All Python code is linted and formatted with ruff.
+
+### Fixed
+
+- Package names that CI found missing on one of the two distributions.

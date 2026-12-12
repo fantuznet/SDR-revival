@@ -150,7 +150,8 @@ class Demodulator(gr.hier_block2):
 class Receiver(gr.hier_block2):
     """Channelizer + Demodulator: wide IQ in, 48 kHz audio out."""
 
-    def __init__(self, in_rate, offset, mode, squelch_db=None, volume=1.0):
+    def __init__(self, in_rate, offset, mode, squelch_db=None, volume=1.0, probe=None):
+        """probe: optional complex sink fed with the channel (e.g. an EventProbe)."""
         gr.hier_block2.__init__(
             self,
             f"rx_{mode}",
@@ -164,6 +165,8 @@ class Receiver(gr.hier_block2):
         self.level = analog.probe_avg_mag_sqrd_c(0, 2e-4)
         self.connect(self, self.chan, self.demod, self)
         self.connect(self.chan, self.level)
+        if probe is not None:
+            self.connect(self.chan, probe)
 
     def level_db(self):
         return 10 * math.log10(max(self.level.level(), 1e-20))

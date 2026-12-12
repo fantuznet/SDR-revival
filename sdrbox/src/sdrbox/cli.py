@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from . import __version__, extensions
 from . import config as cfg
 from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
 from .units import format_hz
@@ -61,6 +62,8 @@ def _describe(station: cfg.Station | None) -> str:
     if station.run == "free":
         return f"{station.name}: free for SDR++ / GNU Radio"
     detail = station.decoder or ",".join(station.profiles) or ""
+    if station.run == "sdrdsp":
+        detail = " ".join(str(station.extra.get(k, "")) for k in ("command", "mode")).strip()
     if station.freq:
         detail = f"{detail} @ {format_hz(station.freq)}".strip()
     return f"{station.name}: {station.run} {detail}".rstrip()
@@ -101,12 +104,14 @@ def cmd_serve(args, out) -> int:
     if args.data_dir:
         settings = Settings(data_dir=Path(args.data_dir), demo=settings.demo)
     manager = Manager(conf, make_backend(args.simulate), settings)
+    exts = extensions.build(args, conf, manager)
     app = create_app(
         manager,
         autostart=not args.no_autostart,
         health_interval=args.health_interval,
         health_log=Path(args.health_log) if args.health_log else None,
         openwebrx_url=args.openwebrx_url,
+        extensions=exts,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
@@ -114,6 +119,7 @@ def cmd_serve(args, out) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sdrbox", description="Run several SDRs from one place")
+    p.add_argument("--version", action="version", version=f"sdrbox {__version__}")
     p.add_argument("--config", default=str(cfg.DEFAULT_PATH), help="stations file")
     p.add_argument(
         "--simulate",
@@ -140,6 +146,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="run stand-in jobs that print sample decodes (implied by --simulate demo)",
     )
     serve.set_defaults(func=cmd_serve)
+    for mod in extensions.modules():
+        if hasattr(mod, "add_serve_args"):
+            mod.add_serve_args(serve)
+        if hasattr(mod, "add_commands"):
+            mod.add_commands(sub)
     return p
 
 

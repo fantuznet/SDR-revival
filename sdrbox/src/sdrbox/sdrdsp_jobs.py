@@ -1,0 +1,245 @@
+"""`run: sdrdsp` stations: sdrbox starts and supervises sdrdsp receive jobs.
+
+    rx:     {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm,
+             squelch: -45, events: signal}
+    record: {device: airspy, run: sdrdsp, command: record, freq: 137.9M,
+             rate: 2.5M, channel: 200k, seconds: 900}
+    multi:  {device: airspy, run: sdrdsp, command: multi, receivers: /etc/sdrbox/2m.toml}
+
+`source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
+and tests); a relative path is taken from the data directory.
+
+sdrbox never transmits. Only the receive commands below are accepted, both
+when the stations file is loaded (validate) and again on the final command
+line (assert_receive_only), so a TX command cannot slip in through `args`.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .units import parse_hz
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .commands import Settings
+    from .config import DeviceSpec, Station
+    from .inventory import Device
+
+COMMANDS = ("rx", "record", "multi")
+MODES = ("wbfm", "nbfm", "am")
+EVENT_KINDS = ("signal", "morse")
+FORMATS = ("ci16_le", "cf32_le")
+# sdrdsp drivers (sdrdsp/devices.py); anything else has no sdrdsp source.
+DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
+REPO_DIR = Path(__file__).resolve().parents[3]
+
+
+class NeverTransmit(ValueError):
+    """A station tried to make sdrbox transmit."""
+
+
+def default_repo_dir() -> Path:
+    """Folder that holds the sdrdsp package (the repository checkout)."""
+    return Path(os.environ.get("SDRBOX_SDRDSP_DIR") or REPO_DIR)
+
+
+def default_python() -> str:
+    """Interpreter with GNU Radio: the distro's python3, not sdrbox's venv."""
+    return os.environ.get("SDRBOX_SDRDSP_PYTHON") or "python3"
+
+
+def _is_tx_word(token: Any) -> bool:
+    t = str(token).strip().lower()
+    return t in ("tx", "tx-test", "tx_test", "txtest", "--tx", "transmit") or t.startswith("tx-")
+
+
+def validate(raw: dict[str, Any]) -> None:
+    """Check a raw station mapping; raises ValueError with a readable reason."""
+    command = str(raw.get("command", "")).strip()
+    if _is_tx_word(command) or "tx" in command.lower():
+        raise NeverTransmit(
+            f"sdrdsp command {command!r} transmits; sdrbox never transmits "
+            "(use sdrdsp tx-test by hand on a device marked free)"
+        )
+    if command not in COMMANDS:
+        raise ValueError(f"run 'sdrdsp' needs command: one of {', '.join(COMMANDS)}")
+    bad = [a for a in raw.get("args", []) or [] if _is_tx_word(a)]
+    if bad:
+        raise NeverTransmit(f"args {bad} would transmit; sdrbox never transmits")
+    source = raw.get("source")
+    if source is not None and not str(source).startswith("file:"):
+        raise ValueError("source must be file:<path>.sigmf-meta (the device is the radio)")
+    if command in ("rx", "record") and "freq" not in raw:
+        raise ValueError(f"sdrdsp {command} needs 'freq'")
+    if command == "rx":
+        if raw.get("mode") not in MODES:
+            raise ValueError(f"sdrdsp rx needs mode: one of {', '.join(MODES)}")
+        events = raw.get("events", "signal")
+        if events not in (*EVENT_KINDS, None, False, "none"):
+            raise ValueError(f"events must be one of {', '.join(EVENT_KINDS)} or none")
+    if command == "record" and raw.get("format", "ci16_le") not in FORMATS:
+        raise ValueError(f"format must be one of {', '.join(FORMATS)}")
+    if command == "multi":
+        if not raw.get("receivers"):
+            raise ValueError("sdrdsp multi needs receivers: <path to receivers.toml>")
+        if source is not None:
+            raise ValueError("sdrdsp multi takes its devices from the receivers file, not source")
+    for key in ("center", "channel"):
+        if key in raw:
+            parse_hz(raw[key])
+
+
+def restarts(st: Station) -> bool:
+    """rx and multi keep running; recordings and file replays end on their own."""
+    if st.extra.get("command") == "record":
+        return False
+    return st.extra.get("source") is None
+
+
+def _file_path(text: str, s: Settings) -> str:
+    path = Path(text[len("file:") :]).expanduser()
+    if not path.is_absolute():
+        path = s.data_dir / path
+    return f"file:{path}"
+
+
+def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
+    """What sdrdsp's parse_spec reads: 'rtlsdr:serial=00000001' or 'file:...'."""
+    source = st.extra.get("source")
+    if source is not None:
+        return _file_path(str(source), s)
+    if dev.driver not in DRIVERS:
+        raise ValueError(
+            f"station {st.name!r}: sdrdsp has no source for {dev.driver} "
+            f"(supported: {', '.join(DRIVERS)})"
+        )
+    return f"{dev.driver}:serial={dev.serial}" if dev.serial else dev.driver
+
+
+def _hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
+    if st.extra.get("source") is not None:
+        return []  # a recording has no gain, settings or converter
+    out: list[str] = []
+    if st.rate:
+        out += ["--rate", str(st.rate)]
+    if st.gain is not None:
+        out += ["--gain", f"{st.gain:g}"]
+    settings = {**spec.options, **{str(k): v for k, v in (st.extra.get("settings") or {}).items()}}
+    for key, value in settings.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        out += ["--setting", f"{key}={value}"]
+    if st.offset:
+        out += ["--upconverter", str(st.offset)]
+    return out
+
+
+def _rx_out(st: Station, s: Settings) -> str:
+    out = str(st.extra.get("out", "null"))
+    kind, _, rest = out.partition(":")
+    if kind == "wav" and rest and not Path(rest).is_absolute():
+        return f"wav:{s.data_dir / 'audio' / st.name / rest}"
+    return out
+
+
+def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    command = st.extra.get("command")
+    validate({**st.extra, "command": command, **({"freq": st.freq} if st.freq else {})})
+    prefix = ["env", f"PYTHONPATH={s.sdrdsp_dir}", s.sdrdsp_python, "-m", "sdrdsp"]
+    x = st.extra
+    if command == "multi":
+        receivers = Path(str(x["receivers"])).expanduser()
+        argv = [*prefix, "multi", str(receivers)]
+        if x.get("events") in EVENT_KINDS:
+            argv += ["--events", x["events"]]
+        if x.get("seconds"):
+            argv += ["--seconds", str(x["seconds"])]
+        return assert_receive_only(argv)
+    target = device_spec(st, dev, spec, s)
+    argv = [*prefix, command, target, str(st.freq)]
+    if command == "rx":
+        argv.append(x["mode"])
+        if "center" in x:
+            argv += ["--center", str(parse_hz(x["center"]))]
+        argv += _hardware_flags(st, spec)
+        if x.get("squelch") is not None:
+            argv += ["--squelch", f"{float(x['squelch']):g}"]
+        argv += ["--out", _rx_out(st, s)]
+        events = x.get("events", "signal")
+        if events in EVENT_KINDS:
+            argv += ["--events", events]
+            if x.get("threshold") is not None:
+                argv += ["--threshold", f"{float(x['threshold']):g}"]
+    else:  # record
+        argv += _hardware_flags(st, spec)
+        if "channel" in x:
+            argv += ["--channel", str(parse_hz(x["channel"]))]
+        argv += [
+            "--seconds",
+            str(x.get("seconds", 60)),
+            "--format",
+            str(x.get("format", "ci16_le")),
+            "--out",
+            str(s.data_dir / "recordings" / st.name),
+            "--label",
+            st.name,
+            "--events",
+        ]
+    if x.get("seconds") and command == "rx":
+        argv += ["--seconds", str(x["seconds"])]
+    return assert_receive_only(argv)
+
+
+def assert_receive_only(argv: Iterable[str]) -> list[str]:
+    """Last check before a command runs: an sdrdsp receive job, nothing that sends."""
+    argv = [str(a) for a in argv]
+    bad = [a for a in argv if _is_tx_word(a)]
+    try:
+        i = argv.index("sdrdsp")
+        sub = argv[i + 1]
+    except (ValueError, IndexError):
+        raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
+    if bad or sub not in COMMANDS:
+        raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
+    return argv
+
+
+_DEMO = {
+    "rx": [
+        {"event": "signal", "state": "open", "t": 0.0, "level_db": -31.5},
+        {"event": "signal", "state": "close", "t": 2.4, "duration_s": 2.4, "peak_db": -28.0},
+    ],
+    "morse": [{"event": "morse", "text": "CQ DE HB9XYZ K", "wpm": 18.0}],
+}
+
+
+def demo_code(st: Station) -> str:
+    """Stand-in job for --simulate demo: sdrdsp-shaped JSON lines, no GNU Radio."""
+    x = st.extra
+    if x.get("command") == "record":
+        path = f"/srv/sdr/recordings/{st.name}/demo.sigmf-data"
+        start = {"event": "recording", "state": "start", "path": path, "freq": st.freq}
+        done = {**start, "state": "done", "seconds": 20}
+        return (
+            "import json,time\n"
+            f"print(json.dumps({start!r}),flush=True)\n"
+            "time.sleep(20)\n"
+            f"print(json.dumps({done!r}),flush=True)\n"
+        )
+    samples = _DEMO["morse" if x.get("events") == "morse" else "rx"]
+    samples = [{**m, "freq": st.freq} for m in samples]
+    return (
+        "import json,random,time\n"
+        f"ms={samples!r}\n"
+        "while True:\n"
+        "    for m in ms:\n"
+        "        print(json.dumps(m),flush=True); time.sleep(random.uniform(1,4))\n"
+    )
+
+
+def demo_command(st: Station) -> list[str]:
+    return [sys.executable, "-c", demo_code(st)]

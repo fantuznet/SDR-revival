@@ -5,6 +5,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
 
 from . import commands
 from .config import Config, Resolved, resolve, unconfigured
@@ -31,10 +33,29 @@ class Manager:
         self.leases = supervisor.leases if supervisor else LeaseManager()
         self.supervisor = supervisor or Supervisor(self.leases)
         self.supervisor.on_message = self._on_message
+        self.supervisor.on_line = self._on_line
         self.feed: deque = deque(maxlen=1000)
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
+        self._listeners: dict[str, list[Callable[..., None]]] = {}
         self.refresh()
+
+    # -- events ----------------------------------------------------------
+    # "message"  (station: str, received: float, data: dict)
+    # "started"  (station: str, job: Job)
+    # "stopped"  (station: str)
+    # "line"     (station: str, received: float, line: str)  non-JSON output
+    def subscribe(self, event: str, fn: Callable[..., None]) -> None:
+        self._listeners.setdefault(event, []).append(fn)
+
+    def emit(self, event: str, **kw) -> None:
+        for fn in self._listeners.get(event, []):
+            try:
+                fn(**kw)
+            except Exception as exc:  # a broken listener must not stop jobs
+                self.feed.append(
+                    {"station": "sdrbox", "received": time.time(), "data": {"error": str(exc)}}
+                )
 
     # -- devices ---------------------------------------------------------
     def refresh(self) -> dict[str, Resolved]:
@@ -53,28 +74,44 @@ class Manager:
         return r.device.key
 
     # -- stations --------------------------------------------------------
-    def start_station(self, name: str) -> Job:
-        """Start a station, first stopping whatever else runs on its device."""
+    def start_station(
+        self, name: str, *, label: str | None = None, extra: dict | None = None
+    ) -> Job:
+        """Start a station, first stopping whatever else runs on its device.
+
+        label replaces the station name in output file names and extra is
+        merged into the station's extra keys, for this run only (the
+        scheduler uses both for timed recordings).
+        """
         with self._lock:
             st = self.config.stations.get(name)
             if st is None:
                 raise StationError(f"unknown station {name!r}")
             key = self.device_key(st.device)
             r = self.resolved[st.device]
+            run_as = st
+            if label or extra:
+                run_as = replace(st, name=label or st.name, extra={**st.extra, **(extra or {})})
             try:
-                argv = commands.build(st, r.device, r.spec, self.settings)
+                argv = commands.build(run_as, r.device, r.spec, self.settings)
             except commands.CommandError as exc:
                 raise StationError(str(exc)) from None
             for job in self.supervisor.active_on(key):
                 if job.name != name:
                     self.supervisor.stop(job.name)
-            return self.supervisor.start(name, key, argv, restart=st.run != "recorder")
+                    self.emit("stopped", station=job.name)
+            job = self.supervisor.start(name, key, argv, restart=commands.restarts(st))
+        self.emit("started", station=name, job=job)
+        return job
 
     def stop_station(self, name: str) -> Job | None:
         with self._lock:
             if name not in self.config.stations:
                 raise StationError(f"unknown station {name!r}")
-            return self.supervisor.stop(name)
+            job = self.supervisor.stop(name)
+        if job is not None:
+            self.emit("stopped", station=name)
+        return job
 
     def free_device(self, device_name: str) -> list[str]:
         """Stop everything on a device so SDR++ or GNU Radio can open it."""
@@ -83,7 +120,9 @@ class Manager:
             stopped = [j.name for j in self.supervisor.active_on(key)]
             for n in stopped:
                 self.supervisor.stop(n)
-            return stopped
+        for n in stopped:
+            self.emit("stopped", station=n)
+        return stopped
 
     def autostart(self) -> dict[str, str]:
         """Start each device's autostart station. Returns station -> result."""
@@ -104,7 +143,17 @@ class Manager:
 
     # -- views -----------------------------------------------------------
     def _on_message(self, job: Job, msg: dict) -> None:
-        self.feed.append({"station": job.name, "received": time.time(), "data": msg})
+        self.publish(job.name, msg)
+
+    def publish(self, station: str, data: dict, received: float | None = None) -> None:
+        """Add a decoded message to the feed and tell "message" listeners."""
+        received = time.time() if received is None else received
+        self.feed.append({"station": station, "received": received, "data": data})
+        self.emit("message", station=station, received=received, data=data)
+
+    def _on_line(self, job: Job, line: str) -> None:
+        if self._listeners.get("line"):
+            self.emit("line", station=job.name, received=time.time(), line=line)
 
     def snapshot(self) -> dict:
         jobs = self.supervisor.jobs()
@@ -136,6 +185,7 @@ class Manager:
                     "rate": st.rate,
                     "decoder": st.decoder,
                     "profiles": list(st.profiles),
+                    "extra": st.extra,
                     "autostart": st.autostart,
                     "state": job.state if job else "stopped",
                     "job": job.summary() if job else None,

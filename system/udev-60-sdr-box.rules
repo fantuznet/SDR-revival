@@ -1,0 +1,17 @@
+# sdr-box: the five radios in this box are readable and writable by group plugdev.
+# The driver packages add seat (uaccess) access for desktop users; this rule is
+# for service users without a seat, such as `sdr` running sdrbox.service.
+# IDs as in scripts/lib.sh.
+SUBSYSTEM!="usb", GOTO="sdr_box_end"
+ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
+# RTL-SDR Blog V3 and NooElec NESDR (RTL2832U)
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0660", GROUP="plugdev"
+# Airspy R2
+ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1", MODE="0660", GROUP="plugdev"
+# HackRF One, and in DFU recovery mode
+ATTR{idVendor}=="1d50", ATTR{idProduct}=="6089", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
+# bladeRF 1 (x40 / x115), and with very old FX3 firmware
+ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
+LABEL="sdr_box_end"

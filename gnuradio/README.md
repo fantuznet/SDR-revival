@@ -91,6 +91,32 @@ python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm --out wav:/tmp/test.
 Outputs: `audio` (default sound card), `wav:<path>`, `udp:<host>:<port>`
 (raw S16LE mono 48 kHz, e.g. into Direwolf or `aplay`), `null`.
 
+### Events as JSON lines
+
+With `--events`, `rx` and `multi` print one JSON object per line on stdout
+(all other output goes to stderr). This is how the sdrbox controller reads
+an `sdrdsp` job's results into its Decoded feed.
+
+```bash
+python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20     # keyed carrier, no radio
+python3 -m sdrdsp rx file:/tmp/cw.sigmf-meta 145.25M nbfm --out null --events morse
+# {"event":"morse","freq":145250000,"text":"CQ DE HB9GUS","wpm":20.3,"t":0.3,"duration_s":7.265,"peak_db":-10.4}
+python3 -m sdrdsp rx airspy 145.5M nbfm --squelch -45 --out null --events signal
+# {"event":"signal","freq":145500000,"state":"open","t":12.41,"level_db":-31.2}
+# {"event":"signal","freq":145500000,"state":"close","t":15.02,"duration_s":2.61,"peak_db":-28.9}
+```
+
+- `signal`: the channel level (5 ms windows) rose above the threshold
+  (`--threshold`, else `--squelch`, else −40 dBFS) or fell 3 dB below it.
+- `morse`: on/off keying turned into text once a transmission ends (a
+  silence of about two word gaps, or the end of the stream). Works for CW and
+  for a keyed FM carrier; dot length, and so the speed, is found from the signal.
+- `t` counts seconds of stream, so a recording that plays faster than real
+  time gives the same numbers as the live signal.
+- `record --events` prints a line when the recording starts and when it is done
+  (path, rate, length). In `multi`, a channel can set `events = "signal"` and
+  `threshold = -50` itself; lines carry the channel name.
+
 `sdrdsp record` and `scripts/record-iq.sh` (`sdr-record`) write the same SigMF
 metadata. Use `sdr-record` for the radio's native format at full rate with
 nothing in between; use `sdrdsp record` to cut a narrow slice, or from Python.
@@ -137,11 +163,14 @@ from calling channels, repeater inputs and beacons.
 make -C gnuradio check        # or: python3 -m pytest -q tests
 ```
 
-- `tests/test_pure.py`: units, band guard, Morse timing, SigMF, configs (no GNU Radio needed)
+- `tests/test_pure.py`: units, band guard, Morse timing and decoding, signal events, SigMF, configs (no GNU Radio needed)
 - `tests/test_flowgraphs.py`: synthetic recordings in each radio's own format
   (cu8, ci8, ci16, cf32) at each radio's rates, demodulated end to end; record → play;
   `multi` with three channels; TX loopback (the dry-run baseband is received and
   the ID and test tone come back out)
+- `tests/test_sdrbox_sdrdsp.py`: the sdrbox controller runs `run: sdrdsp` stations
+  on a Morse-keyed recording (`source: file:...`) and the decoded text and signal
+  events arrive in its message feed; a record job writes SigMF and reports it
 - `tests/test_grc.py`: every `.grc` compiles; the playback flowgraph runs headless;
   the TX flowgraphs refuse out-of-band frequencies and a missing dummy-load answer
 

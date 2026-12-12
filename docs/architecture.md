@@ -1,6 +1,7 @@
-# sdrbox: unified multi-receiver control (proposal)
+# sdrbox: unified multi-receiver control
 
-Status: proposal, waiting for review. Nothing below is built yet.
+Status: built and tested against simulated devices and recorded signals;
+not yet run on the real radios. See "Delivery in steps" below.
 
 ## Goal
 
@@ -23,8 +24,9 @@ watches health, and shows it all on one page.
 | ISM sensors 433/868 MHz | rtl_433 |
 | APRS, packet | Direwolf (fed by rtl_fm or a Soapy pipe) |
 | Pagers, misc | multimon-ng |
-| Satellites | SatDump |
+| Satellites | SatDump (on recordings sdrbox schedules per pass) |
 | Raw capture | `scripts/record-iq.sh` (SigMF) |
+| Own receive chains, many channels per radio, slices of IQ | `sdrdsp` (GNU Radio, this repository) |
 | Exploration, TX | SDR++, GNU Radio, PortaPack (device marked "free") |
 | Device access | SoapySDR (one API for all four device families) |
 
@@ -58,16 +60,17 @@ flowchart LR
    gives fake devices for tests and for running on a laptop.
 2. **Stations file** (`/etc/sdrbox/stations.yaml`). One entry per job:
    which device (by serial), centre frequency, sample rate, gain, and what
-   runs (`openwebrx`, `decoder`, `recorder`, `free`).
+   runs (`openwebrx`, `decoder`, `recorder`, `sdrdsp`, `free`).
 3. **Lease manager.** One device, one owner. Moving a device from
    OpenWebRX+ to a decoder releases it from the first before starting the
    second. Marking a device `free` stops everything on it so SDR++ or a
    TX flowgraph can take it.
 4. **Supervisor.** Runs each job as a child process (or a container for
    OpenWebRX+), restarts it with backoff if it dies, keeps its log tail.
-5. **OpenWebRX+ bridge.** Writes the `sdrs` section of OpenWebRX+'s
-   settings for the devices assigned to it, then restarts the container.
-   OpenWebRX+ keeps doing the listening UI.
+5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
+   of OpenWebRX+'s settings for the devices assigned to it, then restarts
+   the container. OpenWebRX+ keeps doing the listening UI. Details:
+   [openwebrx-devices.md](openwebrx-devices.md).
 6. **Health.** Every few minutes: is the device on the bus, which USB
    controller it is on, and for idle devices a short sample read that
    checks for dropped samples. Results also go to the existing
@@ -77,6 +80,70 @@ flowchart LR
    feed; recordings list; link to OpenWebRX+.
 8. **CLI.** `sdrbox status`, `sdrbox assign <serial> <station>`,
    `sdrbox free <serial>`, for SSH use.
+9. **Message store** (`store.py`, a feature in `extensions.FEATURES`).
+   Listens to the manager's `message` events (and `line` events, which
+   small parsers turn into messages for Direwolf and multimon-ng) and
+   writes each decode into SQLite: one `messages` table in WAL mode, one
+   connection behind a lock, with kind (`adsb`, `ais`, `aprs`, `pager`,
+   `ism`, `other`), ident and label in indexed columns, the full message as
+   JSON, and an FTS5 index (LIKE when SQLite lacks FTS5). A poller reads
+   readsb/dump1090 `aircraft.json` and stores new or changed aircraft. Old
+   rows go after `retention_days`. API: `/api/messages`, `/stats`,
+   `/export.csv`; CLI: `sdrbox messages`.
+10. **Scheduler** (`scheduler.py`, `satpass.py`). Reads `schedules:` and
+    `location:` from stations.yaml. Each entry is either cron-like (`at:
+    weekdays 18:00`, `every 30m`) with a duration, or a list of satellites
+    whose passes above `min_elevation` are predicted with `sgp4` (optional
+    extra `sdrbox[sat]`) from CelesTrak OMM elements, cached for 12 h.
+    Every few seconds it plans the next 24 h: overlapping runs on one
+    device are settled by priority, then start time, and the losers are
+    marked skipped with a reason. A due run starts its station (stopping
+    whatever ran on the device) and remembers that station; at the end it
+    stops its own and restarts the remembered one, unless someone changed
+    the device meanwhile. The clock is injected, so tests step through
+    time without waiting. API: `/api/schedule`,
+    `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
+
+## sdrdsp jobs
+
+`run: sdrdsp` stations run this repository's GNU Radio receiver as a
+supervised job, `python3 -m sdrdsp rx|record|multi`
+(`sdrbox/sdrdsp_jobs.py` builds the command line):
+
+```yaml
+watch-2m:  {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm,
+            squelch: -45, events: signal}
+meteor-iq: {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.5M,
+            channel: 200k, seconds: 900}
+replay:    {device: nesdr, run: sdrdsp, command: rx, freq: 145.25M, mode: nbfm,
+            events: morse, source: file:recordings/cw.sigmf-meta}
+```
+
+- The device spec (`rtlsdr:serial=...`), rate, gain, the converter `offset`
+  (`--upconverter`) and the device `options` (`--setting xb200=auto`) come
+  from the matched device; recordings and WAV files go under the data
+  directory (`/srv/sdr/recordings/<station>/`, `/srv/sdr/audio/<station>/`).
+- `source: file:<path>.sigmf-meta` replaces the radio with a recording
+  (relative to the data directory). sdrbox still holds the station's device.
+- rx and multi jobs restart when they die; `record` jobs and file replays end
+  on their own and are not restarted.
+- With `--events`, sdrdsp prints one JSON object per line: signal open/close
+  with level and duration, decoded Morse text, recording start/done. The
+  supervisor already turns JSON lines into decoded messages, so these reach
+  the dashboard feed (and any message store) like rtl_433's output.
+- The interpreter and the checkout default to `python3` and this
+  repository; `SDRBOX_SDRDSP_PYTHON` and `SDRBOX_SDRDSP_DIR` change them (the
+  interpreter must have GNU Radio, which a venv usually does not).
+- **Never transmit.** Only `rx`, `record` and `multi` are accepted. A station
+  with `command: tx-test` (or any TX command, or a TX word in `args`) fails
+  validation when the stations file loads, and the final command line is
+  checked again before it runs, so a station built in code is refused too.
+
+The end-to-end test `tests/test_sdrbox_sdrdsp.py` (GNU Radio CI job) makes a
+recording of a carrier keyed in Morse with `sdrdsp testsignal --morse`, runs
+a `run: sdrdsp` station on it through sdrbox's Manager and Supervisor, and
+checks that the decoded text, and in another run each key-down as a signal
+event, arrive in the manager's feed.
 
 ## Example stations.yaml
 
@@ -91,7 +158,7 @@ devices:
 stations:
   adsb:     {device: rtl-v3,  run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:      {device: nesdr,   run: decoder, decoder: rtl_433, freq: 433.92M}
-  hf:       {device: airspy,  run: openwebrx, profiles: [40m, 20m], offset: 120M}
+  hf:       {device: airspy,  run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf:  {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
   explore:  {device: hackrf,  run: free}
 ```
@@ -103,12 +170,14 @@ stations:
 | 1 | Package skeleton, inventory, simulated devices, stations file, lease manager, CLI `status` | pytest with simulated devices |
 | 2 | Supervisor for decoder and recorder jobs; health probes | pytest with fake job commands |
 | 3 | REST API and dashboard | API tests; screenshot with simulated devices |
-| 4 | OpenWebRX+ bridge | config-generation tests; on real box later |
+| 4 | OpenWebRX+ bridge (done): settings.json merge, debounced restart, `sdrbox openwebrx render`, dashboard panel | config-generation and merge tests with temp files and a fake restart command; on real box later |
+| 4b | sdrdsp jobs (done): `run: sdrdsp` rx/record/multi, replay from SigMF, JSON events and Morse decoding, TX refused | command-line tests; end-to-end test through Manager on a synthetic recording in the GNU Radio CI job |
 | 5 | Packaging: systemd unit, installer step for Debian and Ubuntu | CI on both distros in containers |
-| Later | Scheduled jobs (satellite passes), decoded-message store, GNU Radio examples | |
+| 6 | Decoded-message store (SQLite, search, CSV), scheduled runs and satellite-pass recordings | pytest with a fake clock, fixture orbital elements, concurrent inserts |
+| Later | GNU Radio examples, decoding satellite recordings | |
 
 ## Not in scope
 
 - sdrbox never transmits. TX stays manual (SDR++, GNU Radio, PortaPack) on
-  a device marked `free`.
-- No DSP inside sdrbox.
+  a device marked `free`. `sdrdsp tx-test` is refused as a station command.
+- No DSP inside sdrbox. Receive chains run in separate sdrdsp processes.

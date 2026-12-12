@@ -4,7 +4,10 @@
 # kernel-module blacklists, udev access and Docker for OpenWebRX+.
 # Safe to re-run. Touches no device firmware.
 #
-# Usage: sudo ./01-install.sh [--no-docker] [--no-gui]
+# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs]
+#   --with-debs  also build and install the sdr-box, sdrbox and sdrdsp packages
+#                (scripts/build-debs.sh): controller, dashboard, first-boot setup;
+#                the packages then own the blacklist, udev rule and health timer.
 #   On Debian without sudo: su -c 'SDRBOX_USER=<you> ./01-install.sh' 
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
@@ -12,11 +15,12 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./lib.sh
 need_root
 
-WANT_DOCKER=1; WANT_GUI=1
+WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0
 for a in "$@"; do
   case "$a" in
     --no-docker) WANT_DOCKER=0 ;;
     --no-gui)    WANT_GUI=0 ;;
+    --with-debs) WANT_DEBS=1 ;;
     *) die "Unknown option: $a" ;;
   esac
 done
@@ -46,17 +50,14 @@ if [[ $WANT_GUI == 1 ]]; then
   done
 fi
 
+# Containers and chroots have no running systemd or udev: skip the live steps there.
+booted() { [[ -d /run/systemd/system ]]; }
+
 info "Blacklisting kernel drivers that grab the SDRs"
-cat > /etc/modprobe.d/sdr-box-blacklist.conf <<'EOF'
-# Written by sdr-box 01-install.sh
-# RTL-SDR sticks: stop the DVB-T TV driver claiming them
-blacklist dvb_usb_rtl28xxu
-blacklist rtl2832
-blacklist rtl2832_sdr
-blacklist e4000
-# HackRF: stop the kernel V4L2 driver claiming it (needed for Docker access)
-blacklist hackrf
-EOF
+if [[ $WANT_DEBS == 0 ]]; then
+  # With --with-debs the sdr-box package installs it to /usr/lib/modprobe.d.
+  install -m 0644 ../system/modprobe-sdr-box-blacklist.conf /etc/modprobe.d/sdr-box-blacklist.conf
+fi
 for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf; do
   modprobe -r "$m" 2>/dev/null || true
 done
@@ -64,8 +65,11 @@ done
 info "Giving $TARGET_USER access to the SDRs (plugdev group)"
 getent group plugdev >/dev/null || groupadd plugdev
 usermod -aG plugdev "$TARGET_USER"
-udevadm control --reload-rules
-udevadm trigger
+[[ $WANT_DEBS == 1 ]] || install -m 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules
+if [[ -d /run/udev ]]; then
+  udevadm control --reload-rules
+  udevadm trigger
+fi
 
 info "Checking the bladeRF x115 FPGA image"
 FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
@@ -85,13 +89,29 @@ if [[ $WANT_DOCKER == 1 ]]; then
   usermod -aG docker "$TARGET_USER"
 fi
 
-info "Installing the daily health check"
-install -d -m 0755 /opt/sdr-box "$SDRBOX_LOG_DIR"
-cp -r ../scripts /opt/sdr-box/
-install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/
-install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable sdr-healthcheck.timer
+if [[ $WANT_DEBS == 1 ]]; then
+  info "Building and installing the sdr-box packages"
+  ./build-debs.sh --out ../dist
+  DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
+  if ! apt-get install -y -qq "${DEBS[@]}"; then
+    # Usually a recommended firmware downloader that could not reach nuand.com:
+    # drop it and install without it (re-run later: dpkg-reconfigure <package>).
+    mapfile -t BROKEN < <(drop_broken)
+    [[ ${#BROKEN[@]} -gt 0 ]] || die "Package install failed"
+    warn "Skipping what failed to install: ${BROKEN[*]}"
+    apt-get install -y -qq "${DEBS[@]}" "${BROKEN[@]/%/-}"
+  fi
+  ok "sdr-box, sdrbox and sdrdsp installed (dashboard after first boot with radios: http://$(hostname):8080)"
+else
+  info "Installing the daily health check"
+  # Same path as the sdrbox package, so the unit file is shared.
+  install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts "$SDRBOX_LOG_DIR"
+  install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
+  install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/
+  install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
+  if booted; then systemctl daemon-reload; fi
+  systemctl enable sdr-healthcheck.timer
+fi
 
 echo
 ok "Base install done."

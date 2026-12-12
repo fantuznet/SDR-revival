@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Install the SDR box packages in a clean Debian 13 or Ubuntu 26.04 system and
+# check that they work, then purge them and check that nothing is left.
+# Run as root in a throwaway container; CI runs it on every pull request:
+#
+#   docker run --rm -v "$PWD:/src" -w /src debian:trixie scripts/ci/install-test.sh
+#   docker run --rm -v "$PWD:/src" -w /src ubuntu:26.04  scripts/ci/install-test.sh installer
+#
+# Modes:
+#   debs       (default) build dist/*.deb, apt install them, check, purge
+#   installer  run scripts/01-install.sh --no-docker --no-gui --with-debs, check
+#
+# No radios are needed: every check that talks to devices uses --simulate demo.
+set -euo pipefail
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+# shellcheck source=../lib.sh
+source "$REPO/scripts/lib.sh"
+need_root
+export DEBIAN_FRONTEND=noninteractive
+MODE="${1:-debs}"
+PORT="${SDRBOX_TEST_PORT:-18080}"
+FAILS=0
+
+check() { # check <description> <command...>
+  local what="$1"; shift
+  if "$@" >/tmp/check.out 2>&1; then ok "$what"
+  else fail "$what"; sed 's/^/    /' /tmp/check.out | tail -n 30; FAILS=$((FAILS + 1)); fi
+}
+absent() { [[ ! -e "$1" && ! -L "$1" ]]; }
+
+detect_distro
+info "Install test ($MODE) on $PRETTY_NAME"
+
+# The radio firmware/FPGA packages download from nuand.com in their postinst;
+# keep CI independent of that site in the package test.
+no_downloaders() {
+  local p
+  for p in bladerf-firmware-fx3 bladerf-fpga-hostedx115; do
+    apt-cache show "$p" >/dev/null 2>&1 && printf '%s- ' "$p"
+  done
+  return 0
+}
+
+case "$MODE" in
+  debs)
+    setup_repos
+    "$REPO/scripts/build-debs.sh" --out "$REPO/dist"
+    VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
+    info "apt install ./dist/*.deb"
+    # shellcheck disable=SC2046  # word splitting of the exclusion list is wanted
+    apt-get install -y -q "$REPO"/dist/sdr-box_*.deb "$REPO"/dist/sdrbox_*.deb \
+      "$REPO"/dist/sdrdsp_*.deb $(no_downloaders) >/tmp/apt.log 2>&1 \
+      || { tail -n 60 /tmp/apt.log; die "apt install failed"; }
+    ok "apt install ($(grep -c '^Setting up' /tmp/apt.log) packages set up)"
+    ;;
+  installer)
+    SDRBOX_YES=1 "$REPO/scripts/01-install.sh" --no-docker --no-gui --with-debs
+    VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
+    check "blacklist installed by the sdr-box package" test -f /usr/lib/modprobe.d/sdr-box-blacklist.conf
+    check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
+    check "rtl_test, hackrf_info, airspy_info, bladeRF-cli on PATH" \
+      bash -c 'command -v rtl_test && command -v hackrf_info && command -v airspy_info && command -v bladeRF-cli'
+    ;;
+  *) die "Unknown mode: $MODE (debs or installer)" ;;
+esac
+
+info "Files and users"
+for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check \
+         /usr/lib/python3/dist-packages/sdrbox/cli.py /usr/lib/python3/dist-packages/sdrbox/static/index.html \
+         /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh \
+         /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
+         /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \
+         /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
+         /usr/lib/udev/rules.d/60-sdr-box.rules /usr/lib/modprobe.d/sdr-box-blacklist.conf \
+         /etc/sdrbox/stations.yaml /etc/logrotate.d/sdr-box /usr/share/sdrdsp/flowgraphs/record_sigmf.grc; do
+  check "$f" test -e "$f"
+done
+check "stations.yaml is a conffile" grep -qx /etc/sdrbox/stations.yaml /var/lib/dpkg/info/sdrbox.conffiles
+check "user sdr exists, in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev'
+check "/var/lib/sdrbox owned by sdr" bash -c '[[ $(stat -c %U /var/lib/sdrbox) == sdr ]]'
+check "/var/log/sdr-box and /srv/sdr/decoded writable by group plugdev" \
+  bash -c '[[ $(stat -c %G:%a /var/log/sdr-box) == plugdev:2775 && $(stat -c %G /srv/sdr/decoded) == plugdev ]]'
+check "firstboot unit enabled, sdrbox.service waits for it" \
+  bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
+           ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
+check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
+
+info "Commands"
+check "sdrbox --version = $VERSION" bash -c "sdrbox --version | grep -qx 'sdrbox ${VERSION%%[~+]*}'"
+check "importlib.metadata sees sdrbox" python3 -c 'import importlib.metadata as m; print(m.version("sdrbox"))'
+check "sdrbox check (packaged example config)" sdrbox check
+check "sdrbox --simulate demo status" sdrbox --simulate demo status
+check "sdrbox --simulate demo devices" sdrbox --simulate demo devices
+check "sdr-record prints its usage" bash -c 'sdr-record 2>&1 | grep -q "Usage: sdr-record"'
+check "sdrdsp --help" sdrdsp --help
+check "sdrdsp testsignal (GNU Radio, no radio)" sdrdsp testsignal /tmp/sdrdsp-test --seconds 1
+
+info "First-boot wizard"
+check "sdrbox setup --yes --simulate demo writes a valid file" \
+  bash -c 'sdrbox --config /tmp/setup.yaml setup --yes --simulate demo && sdrbox --config /tmp/setup.yaml check'
+check "setup over /etc/sdrbox/stations.yaml shows a diff and keeps a backup" \
+  bash -c 'sdrbox setup --yes --simulate demo --xb200 --no-spyverter | grep -q "^Changes:" &&
+           ls /etc/sdrbox/stations.yaml.*.bak && sdrbox check'
+check "setup --firstboot marks the box configured" \
+  bash -c 'sdrbox setup --firstboot --simulate demo; test -f /etc/sdrbox/.configured'
+check "setup --firstboot does nothing the second time" \
+  bash -c 'sdrbox setup --firstboot --simulate demo | grep -q "Already configured"'
+
+info "systemd units"
+if have systemd-analyze; then
+  # Units that start other programs need them on PATH (docker is optional).
+  check "systemd-analyze verify" systemd-analyze verify \
+    /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
+    /usr/lib/systemd/system/sdr-healthcheck.timer
+else
+  warn "systemd-analyze not installed; unit check skipped"
+fi
+
+info "Dashboard (as user sdr, --simulate demo)"
+runuser -u sdr -- sdrbox --simulate demo serve --port "$PORT" --host 127.0.0.1 >/tmp/serve.log 2>&1 &
+SERVE=$!
+check "GET /api/status answers with the demo stations" python3 - "$PORT" <<'PY'
+import json, sys, time, urllib.request
+url = f"http://127.0.0.1:{sys.argv[1]}/api/status"
+for _ in range(60):
+    try:
+        data = json.load(urllib.request.urlopen(url, timeout=2))
+        break
+    except OSError:
+        time.sleep(0.5)
+else:
+    sys.exit(f"no answer from {url}")
+text = json.dumps(data)
+assert "adsb" in text and "rtlsdr" in text, text[:500]
+print(text[:300])
+PY
+check "dashboard page served" python3 -c "import urllib.request; assert b'<html' in urllib.request.urlopen('http://127.0.0.1:$PORT/').read().lower()"
+kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
+[[ $FAILS == 0 ]] || sed 's/^/    serve: /' /tmp/serve.log | tail -n 20
+
+if [[ "$MODE" == debs ]]; then
+  if [[ "${SDRBOX_LINTIAN:-1}" == 1 ]]; then
+    info "lintian"
+    apt-get install -y -qq --no-install-recommends lintian >/dev/null
+    # Expected for a local, upstream-built package: no man pages yet, no
+    # Debian source package, and the Python files are installed by hand.
+    check "lintian: no errors" lintian --fail-on error --tag-display-limit 0 \
+      --suppress-tags no-manual-page,initial-upload-closes-no-bugs,changelog-file-missing-in-native-package,debian-changelog-file-missing-or-wrong-name \
+      "$REPO"/dist/*.deb
+    sed 's/^/    /' /tmp/check.out | head -n 40
+  fi
+
+  info "Purge"
+  check "apt purge sdr-box sdrbox sdrdsp" apt-get purge -y -q sdr-box sdrbox sdrdsp
+  for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/lib/python3/dist-packages/sdrbox \
+           /usr/lib/python3/dist-packages/sdrdsp /usr/lib/sdr-box /etc/sdrbox /var/lib/sdrbox \
+           /usr/lib/systemd/system/sdrbox.service /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service \
+           /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer /usr/lib/modprobe.d/sdr-box-blacklist.conf \
+           /etc/logrotate.d/sdr-box; do
+    check "gone: $f" absent "$f"
+  done
+  check "dpkg knows none of the three" bash -c '! dpkg -l sdr-box sdrbox sdrdsp 2>/dev/null | grep -E "^(ii|rc)"'
+fi
+
+echo
+[[ $FAILS == 0 ]] || die "$FAILS check(s) failed"
+ok "All install checks passed ($MODE, $PRETTY_NAME)"

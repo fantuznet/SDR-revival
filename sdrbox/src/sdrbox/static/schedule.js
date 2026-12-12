@@ -1,0 +1,35 @@
+// Scheduler panel: upcoming runs (next 24 h) with a run-now button per schedule.
+(() => {
+  const {esc} = sdrbox;
+  const box = document.createElement("div");
+  box.innerHTML = `<h2 style="margin-top:22px">Schedule</h2>
+    <div class="card"><div class="muted small" id="sch-info"></div>
+    <div style="max-height:420px;overflow:auto"><table id="sch-table"></table></div></div>`;
+  document.getElementById("panels-side").appendChild(box);
+  const $ = (id) => document.getElementById(id);
+  const t = (iso) => new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const day = (iso) => new Date(iso).toLocaleDateString([], {weekday: "short"});
+  let last = 0;
+
+  async function load() {
+    last = Date.now();
+    const s = await (await fetch("/api/schedule")).json();
+    const names = s.schedules.filter((x) => x.enabled).map((x) => x.name);
+    $("sch-info").innerHTML = (s.errors || []).map((e) => `<div style="color:var(--warn)">${esc(e)}</div>`).join("") +
+      (names.length ? "Run now: " + names.map((n) =>
+        `<button class="small" onclick="sdrbox.post('/api/schedule/${encodeURIComponent(n)}/run-now')">${esc(n)}</button>`).join(" ") : "") +
+      (s.runs.length ? "" : "<div>Nothing scheduled in the next 24 h.</div>");
+    $("sch-table").innerHTML = "<tr><th>When</th><th>Run</th><th>State</th></tr>" + s.runs.map((r) => `<tr>
+      <td class="small">${day(r.start)} ${t(r.start)}–${t(r.end)}</td>
+      <td><b>${esc(r.station)}</b> <span class="muted small">${esc(r.device)}</span>
+        ${r.satellite ? `<br><span class="small">${esc(r.satellite)} · max ${esc(r.max_elevation)}°</span>` : ""}</td>
+      <td class="small"><span class="dot ${r.status === "running" ? "ok" : r.status === "skipped" ? "warn" : ""}" style="display:inline-block"></span>
+        ${esc(r.status)}${r.reason ? `<br><span class="muted">${esc(r.reason)}</span>` : ""}</td></tr>`).join("");
+  }
+  sdrbox.panels.push({
+    render(status) {
+      const active = status.schedule && status.schedule.active.length;
+      if (active || Date.now() - last > 30000) return load();
+    },
+  });
+})();

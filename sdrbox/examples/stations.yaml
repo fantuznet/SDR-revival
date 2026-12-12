@@ -3,9 +3,14 @@
 #
 # devices: a name for each SDR and how to recognise it (always by serial
 #          when two of the same kind are plugged in).
-# stations: jobs. run is one of openwebrx, decoder, recorder, free.
+# stations: jobs. run is one of openwebrx, decoder, recorder, sdrdsp, free.
 #           Several stations may name the same device; only one of them
 #           may autostart, the others are started from the dashboard or CLI.
+#           sdrdsp runs this repository's GNU Radio receiver (rx, record or
+#           multi; never tx-test: sdrbox does not transmit). Add
+#           source: file:<rec>.sigmf-meta to replay a recording instead.
+# openwebrx: where OpenWebRX+ keeps its settings and how to restart it. sdrbox
+#           writes the devices of running openwebrx stations there.
 
 devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}
@@ -18,7 +23,57 @@ stations:
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
-  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M}
+  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
+  # Meteor LRPT recordings, started by the meteor-passes schedule below.
   meteor:  {device: airspy, run: recorder, freq: 137.9M, rate: 2.5M, autostart: false}
+  watch-2m:
+    {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm, squelch: -45,
+     events: signal, autostart: false}
+  meteor-iq:
+    {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.5M, channel: 200k,
+     seconds: 900, autostart: false}
   explore: {device: hackrf, run: free}
+
+openwebrx:
+  # With openwebrx/docker-compose.yml from this repository the file is
+  # openwebrx/data/settings.json in the checkout.
+  settings: /var/lib/openwebrx/settings.json
+  restart: docker restart openwebrx
+  profiles:
+    # Built in: 160m 80m 60m 40m 30m 20m 17m 15m 12m cb 10m 6m fm airband 2m
+    # aprs marine 70cm ism433 pmr446 ism868 23cm. Change one field of one:
+    2m: {start_freq: 145.6M}
+    # or add your own:
+    noaa: {name: "137 MHz satellites", low: 137.0M, high: 138.0M, start_freq: 137.9M,
+           start_mod: nfm, tuning_step: 5000}
+
+# Where the antennas are: satellite passes are predicted for this point.
+location: {lat: 47.37, lon: 8.54, alt: 410}
+
+# Orbital elements for satellite schedules (needs: pip install 'sdrbox[sat]').
+# By default they are fetched from CelesTrak (OMM JSON) and cached for 12 h;
+# set tle_file to use a local TLE or OMM JSON file instead (offline boxes).
+satellites:
+  cache_dir: /var/lib/sdrbox/tle
+  max_age: 12h
+  # tle_file: /etc/sdrbox/weather.tle
+
+# Timed runs. At the start the station takes over its device; at the end
+# the station that ran before (e.g. the autostart one) comes back.
+# Overlapping runs on one device: the higher priority wins, the other is
+# skipped and shown with the reason.
+schedules:
+  # Meteor-M N2-3 and N2-4 send LRPT on 137.9 MHz; record each pass that
+  # climbs above 20° with the Airspy, then decode it with SatDump.
+  # (NOAA 15/18/19 APT ended in 2025 when NOAA switched them off.)
+  meteor-passes:
+    station: meteor
+    satellites: [METEOR-M2-3, METEOR-M2-4]
+    min_elevation: 20
+    priority: 10
+  # Weekday evenings: the NESDR leaves ISM for the airband in OpenWebRX+.
+  evening-airband:
+    station: airband
+    at: weekdays 18:00
+    duration: 2h

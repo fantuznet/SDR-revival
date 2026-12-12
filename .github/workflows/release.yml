@@ -1,0 +1,138 @@
+name: Release
+
+# Push a tag vX.Y.Z (see docs/releasing.md). Nothing is published unless the
+# tag matches sdrbox/pyproject.toml and CHANGELOG.md, the tagged commit is on
+# the default branch, and the full CI passes on it.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate tag, version and changelog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag equals v + sdrbox version, and CHANGELOG has a dated section for it
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/ci/release.py check --tag "$RELEASE_TAG"
+      - name: The tagged commit is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"
+
+  ci:
+    name: Full CI on the tagged commit
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build packages, checksums and notes
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the .deb packages when the packaging script exists
+        run: |
+          mkdir -p release
+          if [[ -x scripts/build-debs.sh ]]; then
+            scripts/build-debs.sh
+            cp dist/*.deb release/
+          else
+            echo "::warning::scripts/build-debs.sh not found; this release has no .deb files"
+          fi
+      - name: Build the sdrbox sdist and wheel
+        run: |
+          python -m pip install -q -r .github/release-requirements.txt
+          python -m build --sdist --wheel --outdir release sdrbox
+      - name: Commit log since the previous release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "${RELEASE_TAG}^" 2>/dev/null || true)
+          range=${prev:+$prev..}$RELEASE_TAG
+          { echo "SDR box $RELEASE_TAG ($GITHUB_SHA)"; echo "Commits: ${range}"; echo
+            git log --no-color --format='commit %H%nAuthor: %an%nDate:   %ad%n%n%w(0,4,4)%B' "$range"; } > release/COMMIT-LOG.txt
+      - name: SHA256SUMS over every release file
+        working-directory: release
+        run: |
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cat SHA256SUMS
+      - name: Release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --assets release > "$RUNNER_TEMP/notes.md"
+          mkdir -p release-meta && mv "$RUNNER_TEMP/notes.md" release-meta/notes.md
+          cat release-meta/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the release bundle for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ github.sha }}
+          path: |
+            release/
+            release-meta/
+          retention-days: 14
+
+  publish:
+    name: Publish the GitHub release
+    needs: [validate, ci, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download the bundle built in this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle-${{ github.sha }}
+          path: bundle
+      - name: Verify the checksums before publishing
+        working-directory: bundle/release
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Create the release, or update its files and notes on a re-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          title="SDR box ${RELEASE_TAG#v}"
+          prerelease=()
+          [[ "$RELEASE_TAG" == *-* ]] && prerelease=(--prerelease)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" bundle/release/* --clobber
+            gh release edit "$RELEASE_TAG" --title "$title" --notes-file bundle/release-meta/notes.md
+          else
+            gh release create "$RELEASE_TAG" bundle/release/* --verify-tag "${prerelease[@]}" \
+              --title "$title" --notes-file bundle/release-meta/notes.md
+          fi
+      - name: Link the release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: echo "[Release $RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)" >> "$GITHUB_STEP_SUMMARY"

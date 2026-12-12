@@ -1,0 +1,291 @@
+import argparse
+import io
+import subprocess
+
+import pytest
+import yaml
+from sdrbox.cli import main
+from sdrbox.inventory import DEMO_DEVICES, Device
+
+from sdrbox import config as cfg
+from sdrbox import extensions, wizard
+
+
+def answers(*replies):
+    """An ask() that returns the given replies in order, then EOF."""
+    it = iter(replies)
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        try:
+            return next(it)
+        except StopIteration:
+            raise EOFError from None
+
+    ask.asked = asked
+    return ask
+
+
+def args(tmp_path, **kw):
+    base = {
+        "config": str(tmp_path / "stations.yaml"),
+        "simulate": "demo",
+        "yes": False,
+        "dry_run": False,
+        "spyverter": None,
+        "xb200": None,
+        "firstboot": False,
+        "marker": str(tmp_path / ".configured"),
+        "pristine": str(tmp_path / "pristine.yaml"),
+    }
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def sim(tmp_path, devices):
+    f = tmp_path / "devs.yaml"
+    f.write_text(yaml.safe_dump(devices))
+    return str(f)
+
+
+def demo():
+    return [Device.from_kwargs(d) for d in DEMO_DEVICES]
+
+
+def test_registered_as_feature():
+    assert "sdrbox.wizard" in extensions.FEATURES
+
+
+def test_model_hints():
+    kinds = [wizard.model(d) for d in demo()]
+    assert kinds == ["rtl-v3", "nesdr", "airspy", "bladerf", "hackrf"]
+    assert wizard.model(Device("rtlsdr", "9", "Some stick")) == "rtlsdr"
+    assert wizard.model(Device("lime", "1")) == "unknown"
+
+
+def test_yes_on_demo_writes_valid_file(tmp_path):
+    out = io.StringIO()
+    code = main(
+        [
+            "--config",
+            str(tmp_path / "s.yaml"),
+            "setup",
+            "--yes",
+            "--simulate",
+            "demo",
+            "--marker",
+            str(tmp_path / "m"),
+        ],
+        out=out,
+    )
+    assert code == 0, out.getvalue()
+    conf = cfg.load(tmp_path / "s.yaml")
+    assert conf.stations["adsb"].device == "rtl-v3"
+    assert conf.stations["hf"].offset == 120_000_000
+    assert conf.devices["airspy"].options == {"biastee": "true"}
+    assert conf.devices["bladerf"].options == {"xb200": "auto"}
+    assert conf.stations["explore"].run == "free"
+    assert conf.devices["hackrf"].match == {"driver": "hackrf"}
+    # Two sticks: matched by serial so a re-plug never swaps them.
+    assert conf.devices["nesdr"].match == {"driver": "rtlsdr", "serial": "00000002"}
+    resolved = cfg.resolve(conf, demo())
+    assert all(r.device for r in resolved.values())
+    assert not (tmp_path / "m").exists()  # only --firstboot marks the box
+
+
+def test_interactive_answers(tmp_path):
+    out = io.StringIO()
+    # ADS-B on stick 2 (the NESDR), no SpyVerter, no XB-200, then confirm.
+    ask = answers("2", "n", "no", "y")
+    assert wizard.run_setup(args(tmp_path), out, ask=ask) == 0
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert conf.stations["adsb"].device == "nesdr"
+    assert conf.stations["ism"].device == "rtl-v3"
+    assert conf.stations["vhf"].profiles == ("2m", "70cm")
+    assert conf.stations["meteor"].autostart is False
+    assert conf.stations["uhf"].profiles == ("70cm", "23cm")
+    assert "biastee" not in conf.devices["airspy"].options
+    assert len(ask.asked) == 4
+
+
+def test_invalid_replies_reprompt_then_default(tmp_path):
+    out = io.StringIO()
+    ask = answers("9", "x", "", "maybe", "y", "", "")
+    assert wizard.run_setup(args(tmp_path), out, ask=ask) == 0
+    text = out.getvalue()
+    assert "Please enter a number" in text and "Please answer y or n" in text
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert conf.stations["adsb"].device == "rtl-v3"
+    assert "hf" in conf.stations
+
+
+def test_three_bad_replies_fall_back_to_default():
+    p = wizard.Prompter(io.StringIO(), answers("a", "b", "c"))
+    assert p.yes_no("Q?", False) is False
+    p = wizard.Prompter(io.StringIO(), answers("a", "b", "c"))
+    assert p.choose("Q?", ["x", "y"], default=1) == 1
+
+
+def test_decline_writes_nothing(tmp_path):
+    out = io.StringIO()
+    code = wizard.run_setup(args(tmp_path, spyverter=True, xb200=True), out, ask=answers("", "n"))
+    assert code == 0
+    assert not (tmp_path / "stations.yaml").exists()
+    assert "Nothing written" in out.getvalue()
+    assert "from the command line" in out.getvalue()
+
+
+def test_dry_run(tmp_path):
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True, dry_run=True), out) == 0
+    assert not (tmp_path / "stations.yaml").exists()
+    assert "Dry run" in out.getvalue()
+
+
+def test_diff_and_backup(tmp_path, example_config_path):
+    target = tmp_path / "stations.yaml"
+    target.write_text(example_config_path.read_text())
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True), out) == 0
+    text = out.getvalue()
+    assert "Changes:" in text and "+++" in text and "Backup:" in text
+    backups = list(tmp_path.glob("stations.yaml.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == example_config_path.read_text()
+    # Same proposal again: only the date stamp would change, so nothing is written.
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True), out) == 0
+    assert "nothing to write" in out.getvalue()
+    assert len(list(tmp_path.glob("stations.yaml.*.bak"))) == 1
+
+
+def test_no_radios(tmp_path):
+    out = io.StringIO()
+    empty = sim(tmp_path, [])
+    assert wizard.run_setup(args(tmp_path, simulate=empty, yes=True), out) == 1
+    assert "No radios" in out.getvalue()
+    out = io.StringIO()
+    code = wizard.run_setup(args(tmp_path, simulate=empty, firstboot=True), out)
+    assert code == 0 and "next boot" in out.getvalue()
+    assert not (tmp_path / ".configured").exists()
+
+
+def test_single_rtl_and_unknown(tmp_path):
+    devs = sim(
+        tmp_path,
+        [
+            {"driver": "rtlsdr", "serial": "77", "label": "Some stick"},
+            {"driver": "lime", "serial": "1"},
+        ],
+    )
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, simulate=devs, yes=True), out) == 0
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert conf.devices["rtl"].match == {"driver": "rtlsdr"}
+    assert conf.stations["ism"].autostart is False
+    assert conf.stations["lime-free"].run == "free"
+    assert "not a radio sdrbox knows" in out.getvalue()
+
+
+def test_duplicate_serials_and_extra_sticks(tmp_path):
+    devs = sim(
+        tmp_path,
+        [
+            {"driver": "rtlsdr", "serial": "00000001", "label": "Generic RTL2832U OEM"},
+            {"driver": "rtlsdr", "serial": "00000001", "label": "NooElec NESDR"},
+            {"driver": "rtlsdr", "serial": "3"},
+        ],
+    )
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, simulate=devs, yes=True), out) == 0
+    text = out.getvalue()
+    assert "share serial 00000001" in text and "rtl_eeprom" in text
+    assert "matches 2 devices" in text
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert conf.stations["rtl-free"].run == "free"
+
+
+def test_two_of_a_kind_get_unique_names(tmp_path):
+    devs = sim(
+        tmp_path,
+        [{"driver": "hackrf", "serial": "a"}, {"driver": "hackrf", "serial": "b"}],
+    )
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, simulate=devs, yes=True), out) == 0
+    conf = cfg.load(tmp_path / "stations.yaml")
+    assert set(conf.devices) == {"hackrf", "hackrf-2"}
+    assert set(conf.stations) == {"explore", "explore-2"}
+
+
+class Runner:
+    def __init__(self, code=0, missing=False):
+        self.calls, self.code, self.missing = [], code, missing
+
+    def __call__(self, cmd, check=False):
+        if self.missing:
+            raise FileNotFoundError(cmd[0])
+        self.calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, self.code)
+
+
+def test_firstboot_writes_marks_and_enables(tmp_path, example_config_path):
+    pristine = tmp_path / "pristine.yaml"
+    pristine.write_text(example_config_path.read_text())
+    (tmp_path / "stations.yaml").write_text(example_config_path.read_text())
+    run = Runner()
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
+    assert (tmp_path / ".configured").exists()
+    assert run.calls == [["systemctl", "enable", "--now", "--no-block", "sdrbox.service"]]
+    assert "Enabled and started" in out.getvalue()
+    assert list(tmp_path.glob("stations.yaml.*.bak"))
+    # Second run: the marker stops it.
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
+    assert "Already configured" in out.getvalue()
+    assert len(run.calls) == 1
+
+
+def test_firstboot_keeps_hand_edited_file(tmp_path, example_config_path):
+    target = tmp_path / "stations.yaml"
+    target.write_text(example_config_path.read_text() + "# mine\n")
+    run = Runner(code=1)
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
+    assert target.read_text().endswith("# mine\n")
+    assert "edited by hand" in out.getvalue()
+    assert "could not enable" in out.getvalue()
+    assert (tmp_path / ".configured").exists()
+
+
+def test_firstboot_without_systemctl(tmp_path):
+    out = io.StringIO()
+    run = Runner(missing=True)
+    assert wizard.run_setup(args(tmp_path, firstboot=True), out, runner=run) == 0
+    assert "systemctl not found" in out.getvalue()
+    cfg.load(tmp_path / "stations.yaml")
+
+
+def test_invalid_proposal_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(wizard, "render", lambda p: "devices: {x: {}}\n")
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True), out) == 2
+    assert "proposed file is invalid" in out.getvalue()
+
+
+def test_write_failure_leaves_no_temp_file(tmp_path, monkeypatch):
+    def boom(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wizard.os, "replace", boom)
+    with pytest.raises(OSError):
+        wizard.write_with_backup(tmp_path / "s.yaml", "x: 1\n", io.StringIO())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_version_flag(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.startswith("sdrbox ")

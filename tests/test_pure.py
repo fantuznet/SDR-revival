@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from sdrdsp import bands, morse, sigmf_io
@@ -120,3 +121,134 @@ def test_example_receivers_config_is_consistent():
         for ch in r["channel"]:
             assert ch["mode"] in ("wbfm", "nbfm", "am")
             assert abs(parse_hz(ch["freq"]) - center) < rate / 2 - 100e3, ch
+
+
+# ------------------------------------------------------------------ events and Morse decoding
+
+
+def _marks(text, wpm, start=0.5):
+    """Key-down (start, end) times of perfectly keyed text."""
+    dot = 1.2 / wpm
+    t, out = start, []
+    for on, n in morse.units(text):
+        if on:
+            out.append((t, t + n * dot))
+        t += n * dot
+    return out
+
+
+@pytest.mark.parametrize("text", ["CQ DE HB9GUS", "PARIS PARIS", "TO", "E", "73 ES GL"])
+def test_morse_decode_perfect_keying(text):
+    got, wpm = morse.decode_marks(_marks(text, 18))
+    assert got == text
+    assert wpm == pytest.approx(18, rel=0.05)
+
+
+def test_morse_decode_tolerates_jitter():
+    import random
+
+    rnd = random.Random(3)
+    marks = [
+        (s + rnd.uniform(-0.006, 0.006), e + rnd.uniform(-0.006, 0.006))
+        for s, e in _marks("SOS DE HB9GUS", 20)
+    ]
+    assert morse.decode_marks(marks)[0] == "SOS DE HB9GUS"
+
+
+def test_morse_decode_empty_and_unknown():
+    assert morse.decode_marks([]) == ("", 0.0)
+    assert morse.timing_unit([(1.0, 1.0)]) == 0.0
+    # eight dots is no character
+    dot = 0.06
+    marks = [(i * 2 * dot, i * 2 * dot + dot) for i in range(8)]
+    assert morse.decode_marks(marks)[0] == "*"
+
+
+def _keyed_iq(rate, segments, level=0.3, noise=1e-4, seed=0):
+    rng = np.random.default_rng(seed)
+    parts = []
+    for on, secs in segments:
+        n = int(secs * rate)
+        x = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * noise
+        if on:
+            x = x + level
+        parts.append(x)
+    return np.concatenate(parts).astype(np.complex64)
+
+
+def test_level_tracker_open_close_with_times():
+    from sdrdsp.events import LevelTracker
+
+    rate = 48000
+    iq = _keyed_iq(rate, [(False, 0.2), (True, 0.1), (False, 0.3), (True, 0.05), (False, 0.1)])
+    tr = LevelTracker(rate, threshold_db=-40)
+    got = []
+    for chunk in range(0, len(iq), 1000):  # arbitrary block sizes, as GNU Radio gives them
+        got += tr.feed(iq[chunk : chunk + 1000])
+    got += tr.finish()
+    states = [g[0] for g in got]
+    assert states == ["open", "close", "open", "close"]
+    assert got[0][1] == pytest.approx(0.2, abs=0.006)
+    assert got[1][1] - got[0][1] == pytest.approx(0.1, abs=0.006)
+    assert got[3][1] - got[2][1] == pytest.approx(0.05, abs=0.006)
+    assert got[1][2] == pytest.approx(10 * np.log10(0.09), abs=0.5)
+
+
+def test_level_tracker_closes_at_end_of_stream():
+    from sdrdsp.events import LevelTracker
+
+    tr = LevelTracker(48000, threshold_db=-40)
+    assert tr.finish() == []
+    tr.feed(_keyed_iq(48000, [(True, 0.1)]))
+    ((state, t, _),) = tr.finish()
+    assert state == "close" and t == pytest.approx(0.1, abs=0.006)
+
+
+def test_event_decoder_signal_json(capsys):
+    from sdrdsp.events import EventDecoder, emit
+
+    dec = EventDecoder("signal", 48000, -40, freq=145.5e6, name="ch1")
+    evs = dec.feed(_keyed_iq(48000, [(False, 0.1), (True, 0.2), (False, 0.1)])) + dec.finish()
+    assert [e["state"] for e in evs] == ["open", "close"]
+    assert evs[1]["duration_s"] == pytest.approx(0.2, abs=0.006)
+    assert evs[0]["freq"] == 145500000 and evs[0]["channel"] == "ch1"
+    emit(evs[0])
+    line = capsys.readouterr().out
+    assert line.endswith("\n") and json.loads(line) == evs[0]
+
+
+def test_event_decoder_morse_flushes_after_silence():
+    from sdrdsp.events import EventDecoder
+
+    rate = 24000
+    dot = 1.2 / 20
+    segs = [(False, 0.2)]
+    for on, n in morse.units("HI HI"):
+        segs.append((on, n * dot))
+    segs.append((False, 2.0))  # long silence: the decoder reports without waiting for the end
+    dec = EventDecoder("morse", rate, -40, flush_s=1.0)
+    iq = _keyed_iq(rate, segs)
+    evs = []
+    for chunk in np.array_split(iq, 50):
+        evs += dec.feed(chunk)
+    assert [e["text"] for e in evs] == ["HI HI"]
+    assert dec.finish() == []
+
+
+def test_event_decoder_rejects_unknown_kind():
+    from sdrdsp.events import EventDecoder
+
+    with pytest.raises(ValueError, match="unknown event kind"):
+        EventDecoder("ft8", 48000)
+
+
+def test_testsignal_morse_keying_lengthens_recording():
+    from sdrdsp.testsignal import MORSE_LEAD, make_iq
+
+    rate = 48000.0
+    iq = make_iq("nbfm", 0.5, rate, 0.0, morse="E E", wpm=20, snr_db=60)
+    expect = MORSE_LEAD + morse.duration("E E", 20) + 0.5
+    assert len(iq) == pytest.approx(expect * rate, rel=0.01)
+    power = np.abs(iq) ** 2
+    assert power[: int(0.25 * rate)].max() < 1e-3  # key up before the first element
+    assert power[int((MORSE_LEAD + 0.03) * rate)] > 0.05  # key down in the first dot

@@ -6,11 +6,13 @@ device and frequency. Stations can add arguments with `args: [...]`.
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import sdrdsp_jobs
 from .config import DeviceSpec, Station
 from .inventory import Device
 
@@ -19,11 +21,26 @@ class CommandError(ValueError):
     pass
 
 
+# Where the .deb puts record-iq.sh and friends.
+INSTALLED_SCRIPTS = Path("/usr/lib/sdr-box/scripts")
+
+
+def default_scripts_dir() -> Path:
+    """$SDRBOX_SCRIPTS_DIR, else the repo's scripts/ in a checkout, else the packaged copy."""
+    if env := os.environ.get("SDRBOX_SCRIPTS_DIR"):
+        return Path(env)
+    repo = Path(__file__).resolve().parents[3] / "scripts"
+    return repo if (repo / "record-iq.sh").exists() else INSTALLED_SCRIPTS
+
+
 @dataclass(frozen=True)
 class Settings:
-    scripts_dir: Path = Path(__file__).resolve().parents[3] / "scripts"
+    scripts_dir: Path = field(default_factory=default_scripts_dir)
     data_dir: Path = Path("/srv/sdr")
     demo: bool = False  # replace real tools with a fake that prints sample output
+    # run: sdrdsp jobs: the checkout holding sdrdsp/ and a python3 with GNU Radio.
+    sdrdsp_dir: Path = field(default_factory=sdrdsp_jobs.default_repo_dir)
+    sdrdsp_python: str = field(default_factory=sdrdsp_jobs.default_python)
 
 
 def _rtl_only(station: Station, device: Device) -> None:
@@ -126,8 +143,17 @@ _DEMO_OUTPUT = {
 }
 
 
+def restarts(st: Station) -> bool:
+    """Whether the supervisor restarts the job when it exits."""
+    if st.run == "sdrdsp":
+        return sdrdsp_jobs.restarts(st)
+    return st.run != "recorder"
+
+
 def demo_command(st: Station) -> list[str]:
     """A stand-in job: prints one JSON line every few seconds."""
+    if st.run == "sdrdsp":
+        return sdrdsp_jobs.demo_command(st)
     sample = _DEMO_OUTPUT.get(st.decoder or "", {"note": f"{st.run} running"})
     code = (
         "import json,random,sys,time\n"
@@ -150,6 +176,11 @@ def build(
     """Command for the station, or None when sdrbox only holds the device."""
     s = s or Settings()
     argv = _build(st, dev, spec, s)
+    if st.run == "sdrdsp":
+        try:  # checked on the complete command line, extra args included
+            sdrdsp_jobs.assert_receive_only(argv or [])
+        except ValueError as exc:
+            raise CommandError(f"station {st.name!r}: {exc}") from None
     if argv is not None and s.demo:
         return demo_command(st)
     return argv
@@ -161,6 +192,11 @@ def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]
         return None
     if st.run == "recorder":
         return recorder(st, dev, s) + extra
+    if st.run == "sdrdsp":
+        try:
+            return sdrdsp_jobs.build(st, dev, spec, s) + extra
+        except ValueError as exc:
+            raise CommandError(str(exc)) from None
     try:
         builder = DECODERS[st.decoder or ""]
     except KeyError:

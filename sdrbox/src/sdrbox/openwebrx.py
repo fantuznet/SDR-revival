@@ -1,0 +1,717 @@
+"""OpenWebRX+ bridge: give OpenWebRX+ exactly the devices sdrbox assigned to it.
+
+When a `run: openwebrx` station starts or stops, sdrbox writes the `sdrs`
+section of OpenWebRX+'s settings for every device currently held by such a
+station, then restarts the container (several changes in a row cause one
+write and one restart).
+
+OpenWebRX+ keeps what is set in its web UI in <data_directory>/settings.json
+(/var/lib/openwebrx in the container; openwebrx/data/ with the
+docker-compose.yml in this repository). Only entries whose id starts with
+"sdrbox-" belong to sdrbox; everything else in the file is kept as it is.
+
+    sdrs:
+      sdrbox-airspy:                   one entry per device
+        name, type, enabled, device, lfo_offset, bias_tee, ...
+        profiles:
+          40m: {name, center_freq, samp_rate, start_freq, start_mod, tuning_step}
+
+Field names and types follow OpenWebRX+'s owrx/source/*.py: "rtl_sdr"
+takes the serial as `device`, the SoapySDR-based types ("airspy", "hackrf",
+"bladerf", ...) take a Soapy string such as "serial=...,xb200=auto", and
+`lfo_offset` is added to the centre frequency to tune the radio (SpyVerter:
+120 MHz).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from .config import ConfigError, DeviceSpec, Station
+from .extensions import Extension
+from .inventory import Device
+from .units import format_hz, parse_hz
+
+ID_PREFIX = "sdrbox-"
+DEFAULT_SETTINGS = Path("/var/lib/openwebrx/settings.json")
+DEFAULT_RESTART = ("docker", "restart", "openwebrx")
+SETTINGS_VERSION = 8  # OpenWebRX+ config version; a new file must carry it
+BACKUP_SUFFIX = ".sdrbox-orig"
+
+
+# ---------------------------------------------------------------- profiles
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A band to listen to. Centre and rate are fitted to each device unless fixed."""
+
+    id: str
+    name: str
+    low: int
+    high: int
+    start_freq: int
+    start_mod: str
+    tuning_step: int
+    center: int | None = None  # fixed centre frequency (else fitted)
+    rate: int | None = None  # fixed sample rate (else fitted)
+    extra: dict[str, Any] = field(default_factory=dict)  # raw OpenWebRX+ profile keys
+
+
+def _p(id_, name, low, high, start, mod, step) -> Profile:
+    return Profile(id_, name, parse_hz(low), parse_hz(high), parse_hz(start), mod, step)
+
+
+# IARU Region 1 band plans (Switzerland: HB9). Override or add in stations.yaml.
+CATALOGUE: dict[str, Profile] = {
+    p.id: p
+    for p in (
+        _p("160m", "160 m", "1.81M", "2.0M", "1.84M", "lsb", 500),
+        _p("80m", "80 m", "3.5M", "3.8M", "3.65M", "lsb", 500),
+        _p("60m", "60 m", "5.3515M", "5.3665M", "5.357M", "usb", 500),
+        _p("40m", "40 m", "7.0M", "7.2M", "7.1M", "lsb", 500),
+        _p("30m", "30 m", "10.1M", "10.15M", "10.136M", "usb", 500),
+        _p("20m", "20 m", "14.0M", "14.35M", "14.2M", "usb", 500),
+        _p("17m", "17 m", "18.068M", "18.168M", "18.13M", "usb", 500),
+        _p("15m", "15 m", "21.0M", "21.45M", "21.3M", "usb", 500),
+        _p("12m", "12 m", "24.89M", "24.99M", "24.94M", "usb", 500),
+        _p("cb", "CB 27 MHz", "26.965M", "27.405M", "27.185M", "am", 10000),
+        _p("10m", "10 m", "28.0M", "29.7M", "28.5M", "usb", 500),
+        _p("6m", "6 m", "50.0M", "52.0M", "50.15M", "usb", 500),
+        _p("fm", "FM broadcast", "87.5M", "108.0M", "98.0M", "wfm", 50000),
+        _p("airband", "Airband", "118.0M", "137.0M", "121.5M", "am", 8330),
+        _p("2m", "2 m", "144.0M", "146.0M", "145.5M", "nfm", 12500),
+        _p("aprs", "APRS 144.800", "144.79M", "144.81M", "144.8M", "nfm", 12500),
+        _p("marine", "Marine VHF", "156.0M", "162.025M", "156.8M", "nfm", 25000),
+        _p("70cm", "70 cm", "430.0M", "440.0M", "433.5M", "nfm", 12500),
+        _p("ism433", "ISM 433 MHz", "433.05M", "434.79M", "433.92M", "nfm", 25000),
+        _p("pmr446", "PMR446", "446.0M", "446.2M", "446.00625M", "nfm", 12500),
+        _p("ism868", "SRD 868 MHz", "868.0M", "868.6M", "868.3M", "nfm", 25000),
+        _p("23cm", "23 cm", "1240M", "1300M", "1297.5M", "nfm", 12500),
+    )
+}
+
+
+# ---------------------------------------------------------------- devices
+
+
+@dataclass(frozen=True)
+class DeviceType:
+    owrx_type: str  # "type" in OpenWebRX+ (module name in owrx/source/)
+    # Sample rates that work well, ascending. Capped at 10 MS/s: every client's
+    # waterfall is computed from the full stream, which a small box must keep up with.
+    rates: tuple[int, ...]
+    low: int  # tuning range without converters (Hz)
+    high: int
+    soapy: bool = True  # device string is a SoapySDR query, else the bare serial
+
+
+DEVICE_TYPES: dict[str, DeviceType] = {
+    "rtlsdr": DeviceType(
+        "rtl_sdr", (1_024_000, 2_048_000, 2_400_000), 24_000_000, 1_766_000_000, False
+    ),
+    "airspy": DeviceType("airspy", (2_500_000, 10_000_000), 24_000_000, 1_800_000_000),
+    "airspyhf": DeviceType("airspyhf", (192_000, 384_000, 768_000, 912_000), 9_000, 260_000_000),
+    "hackrf": DeviceType(
+        "hackrf", (2_000_000, 4_000_000, 8_000_000, 10_000_000), 1_000_000, 6_000_000_000
+    ),
+    "bladerf": DeviceType(
+        "bladerf", (2_000_000, 4_000_000, 5_000_000, 10_000_000), 300_000_000, 3_800_000_000
+    ),
+    "sdrplay": DeviceType(
+        "sdrplay", (2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000), 1_000, 2_000_000_000
+    ),
+}
+RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
+XB200_LOW = 60_000  # bladeRF with the XB-200 transverter
+# Options OpenWebRX+ has its own fields for; other device options go into the Soapy string.
+OWRX_FIELDS = {"bias_tee", "direct_sampling", "rf_gain", "antenna", "ppm"}
+
+
+def _truthy(v: Any) -> bool:
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def fit(profile: Profile, dtype: DeviceType) -> tuple[int, int]:
+    """(center_freq, samp_rate) for a profile on a device type.
+
+    The smallest good rate whose usable 90 % covers the band; if none does,
+    the largest rate, centred on the start frequency but kept inside the band.
+    """
+    span = profile.high - profile.low
+    rate = profile.rate or next((r for r in dtype.rates if r * 0.9 >= span), dtype.rates[-1])
+    if profile.center is not None:
+        return profile.center, rate
+    usable = rate * 0.9
+    if span <= usable:
+        center = (profile.low + profile.high) / 2
+    else:
+        center = min(max(profile.start_freq, profile.low + usable / 2), profile.high - usable / 2)
+    return int(round(center / 1000) * 1000), rate
+
+
+# ---------------------------------------------------------------- settings
+
+
+@dataclass(frozen=True)
+class BridgeConfig:
+    settings: Path = DEFAULT_SETTINGS
+    restart: tuple[str, ...] | None = DEFAULT_RESTART
+    debounce: float = 2.0
+    profiles: dict[str, Profile] = field(default_factory=lambda: dict(CATALOGUE))
+
+    @property
+    def restart_text(self) -> str | None:
+        return shlex.join(self.restart) if self.restart else None
+
+
+_PROFILE_ALIASES = {
+    "center_freq": "center",
+    "samp_rate": "rate",
+    "mod": "start_mod",
+    "step": "tuning_step",
+    "start": "start_freq",
+}
+_HZ = ("low", "high", "start_freq", "center", "rate")
+
+
+def _profile(pid: str, raw: Any, base: Profile | None) -> Profile:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"openwebrx profile {pid!r}: expected a mapping")
+    known: dict[str, Any] = {}
+    extra: dict[str, Any] = dict(base.extra) if base else {}
+    for key, value in raw.items():
+        key = _PROFILE_ALIASES.get(str(key), str(key))
+        if key in _HZ:
+            try:
+                known[key] = parse_hz(value)
+            except ValueError as exc:
+                raise ConfigError(f"openwebrx profile {pid!r}: {key}: {exc}") from None
+        elif key in ("name", "start_mod"):
+            known[key] = str(value)
+        elif key == "tuning_step":
+            known[key] = int(value)
+        else:
+            extra[key] = value
+    if base is not None:
+        out = replace(base, extra=extra, **known)
+    else:
+        if "start_freq" not in known or "start_mod" not in known:
+            raise ConfigError(f"openwebrx profile {pid!r}: needs start_freq and start_mod")
+        if "center" not in known and not ("low" in known and "high" in known):
+            raise ConfigError(f"openwebrx profile {pid!r}: needs low and high, or center")
+        center = known.get("center")
+        half = known.get("rate", 0) // 2
+        out = Profile(
+            id=pid,
+            name=known.get("name", pid),
+            low=known.get("low", (center or 0) - half),
+            high=known.get("high", (center or 0) + half),
+            start_freq=known["start_freq"],
+            start_mod=known["start_mod"],
+            tuning_step=known.get("tuning_step", 1000),
+            center=center,
+            rate=known.get("rate"),
+            extra=extra,
+        )
+    if out.low > out.high:
+        raise ConfigError(f"openwebrx profile {pid!r}: low is above high")
+    return out
+
+
+def parse_section(raw: Any) -> BridgeConfig:
+    """The optional `openwebrx:` section of stations.yaml."""
+    if raw is None:
+        return BridgeConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("openwebrx: expected a mapping")
+    unknown = set(raw) - {"settings", "restart", "debounce", "profiles"}
+    if unknown:
+        raise ConfigError(f"openwebrx: unknown keys {', '.join(sorted(unknown))}")
+    restart: tuple[str, ...] | None = DEFAULT_RESTART
+    if "restart" in raw:
+        value = raw["restart"]
+        if not value:
+            restart = None
+        elif isinstance(value, str):
+            restart = tuple(shlex.split(value))
+        elif isinstance(value, list):
+            restart = tuple(str(v) for v in value)
+        else:
+            raise ConfigError("openwebrx: restart must be a command (string or list) or empty")
+    profiles = dict(CATALOGUE)
+    for pid, praw in (raw.get("profiles") or {}).items():
+        pid = str(pid)
+        profiles[pid] = _profile(pid, praw, profiles.get(pid))
+    try:
+        debounce = float(raw.get("debounce", 2.0))
+    except (TypeError, ValueError):
+        raise ConfigError("openwebrx: debounce must be a number of seconds") from None
+    return BridgeConfig(
+        settings=Path(str(raw.get("settings", DEFAULT_SETTINGS))).expanduser(),
+        restart=restart,
+        debounce=debounce,
+        profiles=profiles,
+    )
+
+
+# ---------------------------------------------------------------- rendering
+
+
+class RenderError(ValueError):
+    pass
+
+
+def device_id(device_name: str) -> str:
+    return ID_PREFIX + device_name
+
+
+def render_device(
+    st: Station, spec: DeviceSpec, dev: Device | None, bridge: BridgeConfig
+) -> tuple[dict[str, Any], list[str]]:
+    """One OpenWebRX+ `sdrs` entry for a station. Returns (entry, warnings)."""
+    driver = dev.driver if dev else spec.match.get("driver", "")
+    serial = dev.serial if dev else spec.match.get("serial", "")
+    dtype = DEVICE_TYPES.get(driver)
+    if dtype is None:
+        raise RenderError(
+            f"station {st.name!r}: no OpenWebRX+ type for driver {driver!r} "
+            f"(known: {', '.join(sorted(DEVICE_TYPES))})"
+        )
+    opts: dict[str, Any] = {**spec.options}
+    for key in ("bias_tee", "direct_sampling"):
+        if key in st.extra:
+            opts[key] = st.extra[key]
+    warnings: list[str] = []
+    entry: dict[str, Any] = {
+        "name": f"{spec.name} (sdrbox: {st.name})",
+        "type": dtype.owrx_type,
+        "enabled": True,
+    }
+    if dtype.soapy:
+        parts = [f"serial={serial}"] if serial else []
+        parts += [f"{k}={v}" for k, v in opts.items() if k not in OWRX_FIELDS]
+        if parts:
+            entry["device"] = ",".join(parts)
+    elif serial:
+        entry["device"] = serial
+    if not serial:
+        warnings.append(f"{spec.name}: no serial, OpenWebRX+ takes the first {driver} it finds")
+    if st.gain is not None:
+        entry["rf_gain"] = st.gain
+    if st.offset:
+        entry["lfo_offset"] = st.offset
+    if "bias_tee" in opts:
+        entry["bias_tee"] = _truthy(opts["bias_tee"])
+    for key in ("antenna", "ppm"):
+        if key in opts:
+            entry[key] = opts[key] if key == "antenna" else int(opts[key])
+
+    low, high = dtype.low, dtype.high
+    direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
+    if driver == "bladerf" and str(opts.get("xb200", "")).lower() not in ("", "disabled", "bypass"):
+        low = XB200_LOW
+    profiles: dict[str, Any] = {}
+    for pid in st.profiles:
+        prof = bridge.profiles.get(pid)
+        if prof is None:
+            raise RenderError(
+                f"station {st.name!r}: unknown profile {pid!r} "
+                f"(known: {', '.join(sorted(bridge.profiles))}; add it under openwebrx: profiles:)"
+            )
+        center, rate = fit(prof, dtype)
+        out: dict[str, Any] = {
+            "name": prof.name,
+            "center_freq": center,
+            "samp_rate": rate,
+            "start_freq": prof.start_freq,
+            "start_mod": prof.start_mod,
+            "tuning_step": prof.tuning_step,
+        }
+        tuned = center + st.offset
+        if direct and RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not st.offset:
+            out["direct_sampling"] = direct
+        elif not low <= tuned <= high:
+            hint = ""
+            if driver == "airspy" and not st.offset:
+                hint = " (HF needs a SpyVerter: offset: 120M)"
+            elif driver == "rtlsdr":
+                hint = " (RTL-SDR Blog V3 HF: device option direct_sampling: 2)"
+            elif driver == "bladerf":
+                hint = " (below 300 MHz needs the XB-200: device option xb200: auto)"
+            raise RenderError(
+                f"station {st.name!r}: profile {pid!r} tunes {driver} to {format_hz(tuned)}, "
+                f"outside {format_hz(low)}-{format_hz(high)}{hint}"
+            )
+        if not center - rate / 2 <= prof.start_freq <= center + rate / 2:
+            warnings.append(
+                f"{st.name}/{pid}: start frequency {format_hz(prof.start_freq)} is outside "
+                f"the {format_hz(rate)} wide window"
+            )
+        out.update(prof.extra)
+        profiles[pid] = out
+    entry["profiles"] = profiles
+    return entry, warnings
+
+
+def render(
+    assigned: list[tuple[Station, DeviceSpec, Device | None]], bridge: BridgeConfig
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """sdrbox's part of `sdrs` for the assigned stations: (sdrs, errors, warnings).
+
+    A station that cannot be rendered is left out and reported; the others
+    are still written, so one bad profile does not take every device away.
+    """
+    sdrs: dict[str, Any] = {}
+    errors: list[str] = []
+    warnings: list[str] = []
+    for st, spec, dev in assigned:
+        try:
+            entry, warn = render_device(st, spec, dev, bridge)
+        except RenderError as exc:
+            errors.append(str(exc))
+            continue
+        sdrs[device_id(spec.name)] = entry
+        warnings += warn
+    return sdrs, errors, warnings
+
+
+def merge(existing: dict[str, Any], owned: dict[str, Any]) -> dict[str, Any]:
+    """existing settings with sdrbox's devices replaced; nothing else is touched."""
+    out = copy.deepcopy(existing)
+    out.setdefault("version", SETTINGS_VERSION)
+    sdrs = out.get("sdrs")
+    if not isinstance(sdrs, dict):
+        sdrs = {}
+    kept = {k: v for k, v in sdrs.items() if not str(k).startswith(ID_PREFIX)}
+    out["sdrs"] = {**kept, **copy.deepcopy(owned)}
+    return out
+
+
+def read_settings(path: Path) -> dict[str, Any]:
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise RenderError(f"{path}: not valid JSON ({exc}); not touching it") from None
+    if not isinstance(data, dict):
+        raise RenderError(f"{path}: expected a JSON object; not touching it")
+    return data
+
+
+def write_settings(path: Path, data: dict[str, Any]) -> bool:
+    """Atomically write settings if they changed. Keeps one backup of the original.
+
+    Returns True when the file changed.
+    """
+    text = json.dumps(data, indent=4) + "\n"
+    try:
+        if path.read_text() == text:
+            return False
+        old = path.stat()
+    except FileNotFoundError:
+        old = None
+    if not path.parent.is_dir():
+        raise RenderError(f"{path.parent} does not exist (is OpenWebRX+ installed there?)")
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if old is not None and not backup.exists():
+        shutil.copy2(path, backup)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if old is not None:
+            os.chmod(tmp, old.st_mode & 0o7777)
+            with contextlib.suppress(PermissionError):
+                os.chown(tmp, old.st_uid, old.st_gid)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+    return True
+
+
+# ---------------------------------------------------------------- the bridge
+
+
+Runner = Any  # subprocess.run-compatible callable
+
+
+class Bridge(Extension):
+    name = "openwebrx"
+    script = "openwebrx.js"
+
+    def __init__(self, config, manager, bridge: BridgeConfig, runner: Runner = subprocess.run):
+        self.config = config
+        self.manager = manager
+        self.bridge = bridge
+        self.runner = runner
+        self._lock = threading.Lock()
+        self._sync_lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+        self.last_sync: float | None = None
+        self.last_write: float | None = None
+        self.last_restart: dict[str, Any] | None = None
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self.devices: list[dict[str, Any]] = []
+        self.syncs = 0
+
+    # -- events ------------------------------------------------------------
+    def attach(self, manager) -> None:
+        manager.subscribe("started", self._on_change)
+        manager.subscribe("stopped", self._on_change)
+
+    def _on_change(self, station: str, **_kw) -> None:
+        st = self.config.stations.get(station)
+        if st is not None and st.run == "openwebrx":
+            self.schedule()
+
+    def schedule(self) -> None:
+        """Sync after `debounce` seconds of quiet: a burst of changes, one restart."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+            self._timer = threading.Timer(self.bridge.debounce, self._timed_sync)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _timed_sync(self) -> None:
+        with self._lock:
+            self._timer = None
+        self.sync()
+
+    @property
+    def pending(self) -> bool:
+        return self._timer is not None
+
+    # -- work --------------------------------------------------------------
+    def assigned(self) -> list[tuple[Station, DeviceSpec, Device | None]]:
+        """openwebrx stations holding their device right now."""
+        jobs = self.manager.supervisor.jobs()
+        out = []
+        for st in self.config.stations.values():
+            job = jobs.get(st.name)
+            if st.run != "openwebrx" or job is None or job.state != "held":
+                continue
+            r = self.manager.resolved.get(st.device)
+            if r is not None:
+                out.append((st, r.spec, r.device))
+        return out
+
+    def sync(self) -> dict[str, Any]:
+        """Write settings for the current assignment; restart OpenWebRX+ if they changed."""
+        with self._sync_lock:
+            self.syncs += 1
+            assigned = self.assigned()
+            sdrs, errors, warnings = render(assigned, self.bridge)
+            changed = False
+            try:
+                data = merge(read_settings(self.bridge.settings), sdrs)
+                changed = write_settings(self.bridge.settings, data)
+            except (RenderError, OSError) as exc:
+                errors.append(f"cannot write {self.bridge.settings}: {exc}")
+            now = time.time()
+            self.last_sync = now
+            if changed:
+                self.last_write = now
+                self._restart()
+            self.errors, self.warnings = errors, warnings
+            self.devices = [
+                {
+                    "id": device_id(spec.name),
+                    "device": spec.name,
+                    "station": st.name,
+                    "profiles": list(sdrs.get(device_id(spec.name), {}).get("profiles", {})),
+                }
+                for st, spec, _ in assigned
+                if device_id(spec.name) in sdrs
+            ]
+            for msg in errors:
+                self.manager.feed.append(
+                    {"station": "openwebrx", "received": now, "data": {"error": msg}}
+                )
+            return {"changed": changed, **self.status()}
+
+    def _restart(self) -> None:
+        argv = self.bridge.restart
+        if not argv:
+            self.last_restart = {"time": time.time(), "ok": None, "detail": "no restart command"}
+            return
+        try:
+            proc = self.runner(list(argv), capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            ok, detail = False, str(exc)
+        else:
+            ok = proc.returncode == 0
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            detail = out.splitlines()[-1] if out else f"exit {proc.returncode}"
+        self.last_restart = {"time": time.time(), "ok": ok, "detail": detail}
+        if not ok:
+            self.manager.feed.append(
+                {
+                    "station": "openwebrx",
+                    "received": time.time(),
+                    "data": {"error": f"restart failed: {detail}"},
+                }
+            )
+
+    # -- extension hooks ---------------------------------------------------
+    def start(self) -> None:
+        self.schedule()  # reconcile once: drop entries left over from an earlier run
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def routes(self, app) -> None:
+        @app.post("/api/openwebrx/sync")
+        def sync_now():
+            return self.sync()
+
+        @app.get("/api/openwebrx/render")
+        def preview():
+            sdrs, errors, warnings = render(self.assigned(), self.bridge)
+            return {"sdrs": sdrs, "errors": errors, "warnings": warnings}
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "settings": str(self.bridge.settings),
+            "restart": self.bridge.restart_text,
+            "pending": self.pending,
+            "devices": self.devices,
+            "last_sync": self.last_sync,
+            "last_write": self.last_write,
+            "last_restart": self.last_restart,
+            "errors": self.errors,
+            "warnings": self.warnings,
+        }
+
+
+# ---------------------------------------------------------------- feature hooks
+
+
+def _bridge_config(args, config) -> BridgeConfig:
+    bridge = parse_section(config.sections.get("openwebrx"))
+    if getattr(args, "openwebrx_settings", None):
+        bridge = replace(bridge, settings=Path(args.openwebrx_settings))
+    return bridge
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--openwebrx-settings",
+        metavar="FILE",
+        help="OpenWebRX+ settings.json to manage (default: openwebrx: settings: in the "
+        f"stations file, else {DEFAULT_SETTINGS})",
+    )
+    parser.add_argument(
+        "--no-openwebrx-bridge",
+        action="store_true",
+        help="never write OpenWebRX+ settings or restart it",
+    )
+
+
+def make_extension(args, config, manager) -> Bridge | None:
+    if getattr(args, "no_openwebrx_bridge", False):
+        return None
+    uses = any(s.run == "openwebrx" for s in config.stations.values())
+    if not uses and "openwebrx" not in config.sections:
+        return None
+    return Bridge(config, manager, _bridge_config(args, config))
+
+
+def cmd_render(args, out) -> int:
+    from . import config as cfg
+
+    try:
+        conf = cfg.load(args.config)
+        bridge = _bridge_config(args, conf)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if args.station:
+        names = args.station
+    else:  # what `sdrbox serve` would hand to OpenWebRX+ at boot
+        names = [s.name for s in conf.stations.values() if s.run == "openwebrx" and s.autostart]
+    found = _devices(args.simulate)
+    resolved = cfg.resolve(conf, found) if found else {}
+    assigned = []
+    for name in names:
+        st = conf.stations.get(name)
+        if st is None or st.run != "openwebrx":
+            out.write(f"error: {name!r} is not an openwebrx station\n")
+            return 2
+        r = resolved.get(st.device)
+        assigned.append((st, conf.devices[st.device], r.device if r else None))
+    sdrs, errors, warnings = render(assigned, bridge)
+    if args.merged:
+        try:
+            doc: dict[str, Any] = merge(read_settings(bridge.settings), sdrs)
+        except RenderError as exc:
+            out.write(f"error: {exc}\n")
+            return 2
+    else:
+        doc = {"sdrs": sdrs}
+    out.write(json.dumps(doc, indent=4) + "\n")
+    for w in warnings:
+        sys.stderr.write(f"warning: {w}\n")
+    for e in errors:
+        sys.stderr.write(f"error: {e}\n")
+    return 1 if errors else 0
+
+
+def _devices(simulate: str | None) -> list[Device]:
+    """Plugged-in devices for serial numbers; without SoapySDR, the stations file's match."""
+    if simulate is not None:
+        from .cli import make_backend
+
+        return make_backend(simulate).enumerate()
+    try:
+        from .inventory import SoapyBackend
+
+        return SoapyBackend().enumerate()
+    except Exception:  # no SoapySDR on this machine: render from the stations file
+        return []
+
+
+def add_commands(sub) -> None:
+    owrx = sub.add_parser("openwebrx", help="OpenWebRX+ bridge")
+    osub = owrx.add_subparsers(dest="openwebrx_command", required=True)
+    render_p = osub.add_parser(
+        "render", help="print the OpenWebRX+ device config sdrbox would write (dry run)"
+    )
+    render_p.add_argument(
+        "--station",
+        action="append",
+        metavar="NAME",
+        help="openwebrx station to include (repeatable; default: the autostart ones)",
+    )
+    render_p.add_argument(
+        "--merged",
+        action="store_true",
+        help="print the whole settings file with sdrbox's devices merged in",
+    )
+    render_p.add_argument("--openwebrx-settings", metavar="FILE", help="settings.json to merge")
+    render_p.set_defaults(func=cmd_render)

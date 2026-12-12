@@ -65,10 +65,12 @@
     <div class="card"><table id="stations"></table></div>
     <h2 style="margin-top:22px">Health</h2>
     <div class="card"><table id="health"></table></div>
+    <div id="panels-main"></div>
   </section>
   <section>
     <h2>Decoded</h2>
     <div class="card feed" id="feed"><span class="muted">Nothing decoded yet.</span></div>
+    <div id="panels-side"></div>
   </section>
 </main>
 <script>
@@ -77,6 +79,15 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + " MHz" : v >= 1e3 ? (v/1e3) + " kHz" : v + " Hz";
 const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
 let busy = false;
+// Feature panels (static/*.js) register here: sdrbox.panels.push({main|side: "<h2>..", render(status)}).
+window.sdrbox = {panels: [], esc, hz, post: (u) => post(u), loaded: new Set()};
+function loadPanels(urls) {
+  for (const u of urls || []) {
+    if (sdrbox.loaded.has(u)) continue;
+    sdrbox.loaded.add(u);
+    const el = document.createElement("script"); el.src = u; el.defer = true; document.body.appendChild(el);
+  }
+}
 const chosen = {};  // dropdown picks survive the 2 s refresh
 
 async function post(url) {
@@ -93,6 +104,14 @@ function describe(st) {
   if (st.run === "free") return "Free for SDR++ / GNU Radio";
   if (st.run === "openwebrx") return "OpenWebRX+: " + st.profiles.join(", ");
   if (st.run === "recorder") return "Recording " + hz(st.freq) + " @ " + hz(st.rate).replace("Hz", "S/s");
+  if (st.run === "sdrdsp") {
+    const x = st.extra || {};
+    const src = x.source ? " from " + String(x.source).split("/").pop() : "";
+    if (x.command === "multi") return "sdrdsp multi: " + String(x.receivers || "").split("/").pop();
+    if (x.command === "record") return "sdrdsp recording " + hz(st.freq) + (x.channel ? " (" + x.channel + " slice)" : "") + src;
+    const ev = x.events === "none" || x.events === false ? "" : " · " + (x.events || "signal") + " events";
+    return "sdrdsp " + String(x.mode || "").toUpperCase() + " @ " + hz(st.freq) + ev + src;
+  }
   return st.decoder + " @ " + hz(st.freq);
 }
 
@@ -145,7 +164,10 @@ async function loadFeed() {
 async function load() {
   if (busy) return;
   try {
-    render(await (await fetch("/api/status")).json());
+    const status = await (await fetch("/api/status")).json();
+    render(status);
+    loadPanels(status.panels);
+    for (const p of sdrbox.panels) { try { await p.render(status); } catch (e) { console.error(e); } }
     await loadFeed();
   } catch (e) { $("error").textContent = "sdrbox not reachable"; }
 }

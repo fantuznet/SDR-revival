@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl --system daemon-reload >/dev/null || true
+fi
+
+if [ "$1" = purge ]; then
+  if command -v deb-systemd-helper >/dev/null 2>&1; then
+    deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' >/dev/null || true
+  fi
+  # Left by `sdrbox setup` and the services; the system user `sdr` is kept
+  # (Debian policy: files it owned elsewhere may outlive the package).
+  rm -f /etc/sdrbox/.configured /etc/sdrbox/stations.yaml.*.bak /etc/sdrbox/.stations.yaml.*
+  rmdir --ignore-fail-on-non-empty /etc/sdrbox 2>/dev/null || true
+  rm -rf /var/lib/sdrbox
+  rmdir --ignore-fail-on-non-empty /var/log/sdr-box 2>/dev/null || true
+fi
+
+exit 0

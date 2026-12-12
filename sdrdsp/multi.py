@@ -39,8 +39,12 @@ def load_config(path):
     return cfg
 
 
-def build(cfg):
-    """Return (top_block, list of channel dicts with their Receiver blocks)."""
+def build(cfg, events=None):
+    """Return (top_block, list of channel dicts with their Receiver blocks).
+
+    events: "signal" or "morse" adds JSON events to every channel; a channel
+    may choose its own with events = "..." (and threshold = dBFS).
+    """
     tb = gr.top_block("sdrdsp multi")
     channels = []
     for r in cfg["receiver"]:
@@ -64,18 +68,28 @@ def build(cfg):
             raise ValueError(f"receiver {r.get('name', r['device'])}: no [[receiver.channel]]")
         for ch in r["channel"]:
             freq = parse_hz(ch["freq"])
+            name = ch.get("name", f"{freq / 1e6:.4f}")
+            kind = ch.get("events", events)
+            probe = None
+            if kind:
+                from .chains import MODES
+                from .eventprobe import EventProbe
+
+                level = ch.get("threshold", ch.get("squelch", -40.0))
+                probe = EventProbe(kind, MODES[ch["mode"]][0], float(level), freq, name)
             rx = Receiver(
                 src.sample_rate,
                 freq - src.center,
                 ch["mode"],
                 ch.get("squelch"),
                 float(ch.get("volume", 1.0)),
+                probe,
             )
             out = ch.get("out", "null")
             tb.connect(src.block, rx, audio_sink(out))
             channels.append(
                 {
-                    "name": ch.get("name", f"{freq / 1e6:.4f}"),
+                    "name": name,
                     "mode": ch["mode"],
                     "freq": freq,
                     "out": out,

@@ -1,0 +1,20 @@
+Package: sdrdsp
+Version: @VERSION@
+Architecture: all
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= 3.11), python3-numpy, gnuradio (>= 3.10)
+Recommends: gr-osmosdr, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf
+Suggests: sdr-box
+Section: hamradio
+Priority: optional
+Homepage: @HOMEPAGE@
+Description: GNU Radio receivers, SigMF recorder and guarded TX test for the SDR box
+ Command-line tools on GNU Radio 3.10 and SoapySDR (gr-soapy) for the
+ RTL-SDR, Airspy R2, HackRF One and bladeRF x115: single and multi-channel
+ receivers (AM, NBFM, WBFM, SSB), SigMF recording and playback, a test signal
+ generator and a transmit test that refuses frequencies outside the amateur
+ bands in /etc/sdrdsp/tx-bands.toml (or the built-in list).
+ .
+ Run "sdrdsp --help". GNU Radio Companion flowgraphs are in
+ /usr/share/sdrdsp/flowgraphs.

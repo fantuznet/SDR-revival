@@ -74,3 +74,11 @@ def test_unknown_decoder():
 
 def test_default_scripts_dir_is_repo_scripts():
     assert (commands.Settings().scripts_dir / "record-iq.sh").exists()
+
+
+def test_scripts_dir_env_and_installed_fallback(monkeypatch, tmp_path):
+    monkeypatch.setenv("SDRBOX_SCRIPTS_DIR", str(tmp_path))
+    assert commands.Settings().scripts_dir == tmp_path
+    monkeypatch.delenv("SDRBOX_SCRIPTS_DIR")
+    monkeypatch.setattr(commands, "__file__", str(tmp_path / "a" / "b" / "c" / "commands.py"))
+    assert commands.default_scripts_dir() == commands.INSTALLED_SCRIPTS

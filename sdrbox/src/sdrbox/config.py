@@ -8,10 +8,11 @@ from typing import Any
 
 import yaml
 
+from . import sdrdsp_jobs
 from .inventory import Device
 from .units import parse_hz
 
-RUN_TYPES = ("openwebrx", "decoder", "recorder", "free")
+RUN_TYPES = ("openwebrx", "decoder", "recorder", "sdrdsp", "free")
 DEFAULT_PATH = Path("/etc/sdrbox/stations.yaml")
 
 
@@ -48,6 +49,9 @@ class Station:
 class Config:
     devices: dict[str, DeviceSpec]
     stations: dict[str, Station]
+    # Other top-level sections (openwebrx, schedules, store, ...), parsed by
+    # the feature that owns them.
+    sections: dict[str, Any] = field(default_factory=dict)
 
     def stations_for(self, device_name: str) -> list[Station]:
         return [s for s in self.stations.values() if s.device == device_name]
@@ -95,6 +99,11 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         raise ConfigError(f"station {name!r}: run {run!r} needs 'freq'")
     if run == "openwebrx" and not raw.get("profiles"):
         raise ConfigError(f"station {name!r}: run 'openwebrx' needs at least one profile")
+    if run == "sdrdsp":
+        try:
+            sdrdsp_jobs.validate(raw)
+        except ValueError as exc:
+            raise ConfigError(f"station {name!r}: {exc}") from None
     gain = raw.get("gain")
     return Station(
         name=name,
@@ -132,7 +141,8 @@ def parse(data: dict[str, Any]) -> Config:
             raise ConfigError(
                 f"device {dev!r}: only one station may autostart, found {', '.join(auto)}"
             )
-    return Config(devices=devices, stations=stations)
+    sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
+    return Config(devices=devices, stations=stations, sections=sections)
 
 
 def load(path: str | Path = DEFAULT_PATH) -> Config:

@@ -1,0 +1,18 @@
+# sdrbox first boot: write /etc/sdrbox/stations.yaml for the radios plugged in,
+# then mark the box configured and enable sdrbox.service. Does nothing once
+# /etc/sdrbox/.configured exists; with no radios plugged in it tries again on
+# the next boot. Run it again by hand: sudo sdrbox setup
+[Unit]
+Description=sdrbox first-boot setup (stations file for the radios found)
+Documentation=https://github.com/fantuznet/sdr-revival/blob/main/sdrbox/README.md
+ConditionPathExists=!/etc/sdrbox/.configured
+After=local-fs.target systemd-udev-trigger.service
+Before=sdrbox.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml setup --firstboot
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

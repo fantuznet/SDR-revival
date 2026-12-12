@@ -1,0 +1,369 @@
+"""Satellite pass prediction for scheduled recordings.
+
+Orbits come from GP element sets (TLE text or CelesTrak OMM JSON) and are
+propagated with the `sgp4` package, an optional extra: pip install
+'sdrbox[sat]'. The rest is a little spherical geometry: TEME to Earth-fixed
+through Greenwich sidereal time, then elevation above the observer.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+# Common names -> NORAD catalog number, so "METEOR-M2-3" and "ISS" just work.
+# NOAA 15/18/19 were switched off in 2025; they stay here so old configs
+# still resolve, but they no longer transmit.
+ALIASES: dict[str, int] = {
+    "ISS": 25544,
+    "METEORM23": 57166,
+    "METEORM24": 59051,
+    "NOAA15": 25338,
+    "NOAA18": 28654,
+    "NOAA19": 33591,
+}
+
+CELESTRAK_GP = "https://celestrak.org/NORAD/elements/gp.php"
+# CelesTrak refreshes GP data every 2 hours and blocks clients that fetch
+# more often; 12 hours is plenty for pass prediction.
+DEFAULT_MAX_AGE = 12 * 3600
+MIN_MAX_AGE = 2 * 3600
+
+
+class SatError(RuntimeError):
+    pass
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", name.upper())
+
+
+@dataclass(frozen=True)
+class Location:
+    lat: float
+    lon: float
+    alt: float = 0.0  # metres above the WGS84 ellipsoid
+
+    @classmethod
+    def parse(cls, raw: Any) -> Location:
+        if not isinstance(raw, dict) or "lat" not in raw or "lon" not in raw:
+            raise SatError("location needs 'lat' and 'lon' (degrees) and optional 'alt' (metres)")
+        try:
+            loc = cls(float(raw["lat"]), float(raw["lon"]), float(raw.get("alt", 0)))
+        except (TypeError, ValueError):
+            raise SatError(f"location: bad number in {raw!r}") from None
+        if not (-90 <= loc.lat <= 90 and -180 <= loc.lon <= 360):
+            raise SatError(f"location out of range: {raw!r}")
+        return loc
+
+
+@dataclass(frozen=True)
+class Pass:
+    satellite: str
+    aos: datetime
+    los: datetime
+    max_elevation: float
+    max_at: datetime
+
+    @property
+    def duration(self) -> timedelta:
+        return self.los - self.aos
+
+
+class Orbit:
+    """One satellite's elements, ready to propagate."""
+
+    def __init__(self, name: str, satrec: Any):
+        self.name = name.strip()
+        self.satrec = satrec
+        self.catnr = int(satrec.satnum)
+
+    @classmethod
+    def from_tle(cls, name: str, line1: str, line2: str) -> Orbit:
+        api = _sgp4_api()
+        return cls(name, api.Satrec.twoline2rv(line1, line2))
+
+    @classmethod
+    def from_omm(cls, fields: dict) -> Orbit:
+        api = _sgp4_api()
+        from sgp4 import omm
+
+        sat = api.Satrec()
+        omm.initialize(sat, {k: str(v) for k, v in fields.items()})
+        return cls(str(fields.get("OBJECT_NAME", fields.get("NORAD_CAT_ID"))), sat)
+
+    def teme(self, when: datetime) -> tuple[float, float, float]:
+        jd, fr = _julian(when)
+        err, pos, _vel = self.satrec.sgp4(jd, fr)
+        if err:
+            raise SatError(f"{self.name}: propagation error {err} at {when.isoformat()}")
+        return pos
+
+    def elevation(self, loc: Location, when: datetime) -> float:
+        return look_angles(self.teme(when), loc, when)[0]
+
+
+def _sgp4_api():
+    try:
+        from sgp4 import api
+    except ImportError:
+        raise SatError(
+            "satellite schedules need the sgp4 package: pip install 'sdrbox[sat]'"
+        ) from None
+    return api
+
+
+def _julian(when: datetime) -> tuple[float, float]:
+    when = when.astimezone(UTC)
+    # Julian date split into whole day (at midnight) + fraction, as sgp4 wants.
+    days = (when.date() - datetime(2000, 1, 1).date()).days
+    jd = 2451544.5 + days
+    fr = (when.hour * 3600 + when.minute * 60 + when.second + when.microsecond / 1e6) / 86400.0
+    return jd, fr
+
+
+def gmst(when: datetime) -> float:
+    """Greenwich mean sidereal time in radians (IAU 1982, UT1 ~ UTC)."""
+    jd, fr = _julian(when)
+    t = (jd + fr - 2451545.0) / 36525.0
+    sec = 67310.54841 + (876600.0 * 3600 + 8640184.812866) * t + 0.093104 * t * t - 6.2e-6 * t**3
+    return math.radians((sec % 86400.0) / 240.0)
+
+
+_A = 6378.137  # WGS84 equatorial radius, km
+_F = 1 / 298.257223563
+_E2 = _F * (2 - _F)
+
+
+def observer_ecef(loc: Location) -> tuple[float, float, float]:
+    lat, lon, h = math.radians(loc.lat), math.radians(loc.lon), loc.alt / 1000.0
+    n = _A / math.sqrt(1 - _E2 * math.sin(lat) ** 2)
+    return (
+        (n + h) * math.cos(lat) * math.cos(lon),
+        (n + h) * math.cos(lat) * math.sin(lon),
+        (n * (1 - _E2) + h) * math.sin(lat),
+    )
+
+
+def look_angles(teme: Iterable[float], loc: Location, when: datetime) -> tuple[float, float]:
+    """(elevation, azimuth) in degrees of a TEME position seen from loc."""
+    xt, yt, zt = teme
+    g = gmst(when)
+    x = math.cos(g) * xt + math.sin(g) * yt
+    y = -math.sin(g) * xt + math.cos(g) * yt
+    ox, oy, oz = observer_ecef(loc)
+    dx, dy, dz = x - ox, y - oy, zt - oz
+    lat, lon = math.radians(loc.lat), math.radians(loc.lon)
+    e = -math.sin(lon) * dx + math.cos(lon) * dy
+    n = (
+        -math.sin(lat) * math.cos(lon) * dx
+        - math.sin(lat) * math.sin(lon) * dy
+        + math.cos(lat) * dz
+    )
+    u = math.cos(lat) * math.cos(lon) * dx + math.cos(lat) * math.sin(lon) * dy + math.sin(lat) * dz
+    el = math.degrees(math.atan2(u, math.hypot(e, n)))
+    az = math.degrees(math.atan2(e, n)) % 360.0
+    return el, az
+
+
+def _bisect(f: Callable[[datetime], float], a: datetime, b: datetime, tol: float = 1.0) -> datetime:
+    """Time in [a, b] where f changes sign (f(a) and f(b) differ in sign)."""
+    fa = f(a)
+    while (b - a).total_seconds() > tol:
+        m = a + (b - a) / 2
+        fm = f(m)
+        if (fm > 0) == (fa > 0):
+            a, fa = m, fm
+        else:
+            b = m
+    return a + (b - a) / 2
+
+
+def _peak(f: Callable[[datetime], float], a: datetime, b: datetime) -> tuple[datetime, float]:
+    """Golden-section search for the maximum of f on [a, b]."""
+    r = (math.sqrt(5) - 1) / 2
+    c, d = b - (b - a) * r, a + (b - a) * r
+    fc, fd = f(c), f(d)
+    while (b - a).total_seconds() > 1.0:
+        if fc > fd:
+            b, d, fd = d, c, fc
+            c = b - (b - a) * r
+            fc = f(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + (b - a) * r
+            fd = f(d)
+    m = a + (b - a) / 2
+    return m, f(m)
+
+
+def passes(
+    orbit: Orbit,
+    loc: Location,
+    start: datetime,
+    end: datetime,
+    min_elevation: float = 0.0,
+    horizon: float = 0.0,
+    step: float = 30.0,
+) -> list[Pass]:
+    """Passes rising above `horizon` between start and end whose highest
+    point reaches min_elevation. AOS/LOS are the horizon crossings."""
+
+    def f(t: datetime) -> float:
+        return orbit.elevation(loc, t) - horizon
+
+    out: list[Pass] = []
+    dt = timedelta(seconds=step)
+    t, prev = start, f(start)
+    aos = start if prev > 0 else None
+    while t < end:
+        nxt = min(t + dt, end)
+        cur = f(nxt)
+        if prev <= 0 < cur:
+            aos = _bisect(f, t, nxt)
+        elif prev > 0 >= cur and aos is not None:
+            los = _bisect(f, t, nxt)
+            out.append(_make(orbit, loc, aos, los, f, horizon))
+            aos = None
+        t, prev = nxt, cur
+    if aos is not None:  # still up at the end of the window
+        los = _find_los(f, end, dt)
+        out.append(_make(orbit, loc, aos, los, f, horizon))
+    return [p for p in out if p.max_elevation >= min_elevation]
+
+
+def _find_los(f: Callable[[datetime], float], t: datetime, dt: timedelta) -> datetime:
+    for _ in range(240):  # no LEO pass lasts two hours
+        nxt = t + dt
+        if f(nxt) <= 0:
+            return _bisect(f, t, nxt)
+        t = nxt
+    return t
+
+
+def _make(orbit, loc, aos, los, f, horizon) -> Pass:
+    at, el = _peak(f, aos, los)
+    return Pass(orbit.name, aos, los, round(el + horizon, 1), at)
+
+
+# -- element sets ---------------------------------------------------------
+
+
+def parse_elements(text: str) -> list[Orbit]:
+    """Orbits from TLE/3LE text or CelesTrak OMM JSON."""
+    stripped = text.lstrip()
+    if stripped.startswith("[") or stripped.startswith("{"):
+        data = json.loads(stripped)
+        rows = data if isinstance(data, list) else [data]
+        return [Orbit.from_omm(r) for r in rows]
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    out, name = [], None
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("1 ") and i + 1 < len(lines) and lines[i + 1].startswith("2 "):
+            out.append(Orbit.from_tle(name or ln[2:7].strip(), ln, lines[i + 1]))
+            name = None
+            i += 2
+            continue
+        name = ln[2:] if ln.startswith("0 ") else ln
+        i += 1
+    return out
+
+
+def find(orbits: list[Orbit], wanted: str) -> Orbit | None:
+    key = _norm(str(wanted))
+    catnr = ALIASES.get(key)
+    if catnr is None and key.isdigit():
+        catnr = int(key)
+    for o in orbits:
+        if catnr is not None and o.catnr == catnr:
+            return o
+    for o in orbits:
+        if _norm(o.name) == key:
+            return o
+    return None
+
+
+class ElementSource:
+    """Element sets from a local file, or fetched from CelesTrak and cached.
+
+    One GP query per satellite (by catalog number when the name is known,
+    else by name), in OMM JSON: TLE cannot carry the six-digit catalog
+    numbers CelesTrak hands out since 2026. Each answer is cached for
+    max_age seconds (at least 2 h, CelesTrak's update interval); a failed
+    download falls back to the stale cache.
+    """
+
+    def __init__(
+        self,
+        file: str | Path | None = None,
+        cache_dir: str | Path | None = None,
+        max_age: float = DEFAULT_MAX_AGE,
+        fetch: Callable[[str], str] | None = None,
+        now: Callable[[], float] = time.time,
+    ):
+        self.file = Path(file) if file else None
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.max_age = max(float(max_age), MIN_MAX_AGE)
+        self._fetch = fetch or _http_get
+        self._now = now
+        self.errors: list[str] = []
+
+    def orbits(self, names: Iterable[str]) -> dict[str, Orbit]:
+        names = list(names)
+        if self.file:
+            pool = parse_elements(self.file.read_text())
+            return {n: o for n in names if (o := find(pool, n)) is not None}
+        out = {}
+        for n in names:
+            text = self._cached(n)
+            if text is None:
+                continue
+            try:
+                o = find(parse_elements(text), n)
+            except (ValueError, SatError, KeyError) as exc:
+                self.errors.append(f"{n}: bad element data: {exc}")
+                continue
+            if o is not None:
+                out[n] = o
+        return out
+
+    def url(self, name: str) -> str:
+        key = _norm(name)
+        catnr = ALIASES.get(key) or (int(key) if key.isdigit() else None)
+        query = {"CATNR": str(catnr)} if catnr else {"NAME": name}
+        return CELESTRAK_GP + "?" + urllib.parse.urlencode({**query, "FORMAT": "JSON"})
+
+    def _cached(self, name: str) -> str | None:
+        path = self.cache_dir / f"{_norm(name) or 'sat'}.json" if self.cache_dir else None
+        if path and path.exists() and self._now() - path.stat().st_mtime < self.max_age:
+            return path.read_text()
+        try:
+            text = self._fetch(self.url(name))
+            json.loads(text)  # CelesTrak answers "No GP data found" in plain text
+        except Exception as exc:
+            self.errors.append(f"{name}: download failed: {exc}")
+            return path.read_text() if path and path.exists() else None
+        if path:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            except OSError as exc:
+                self.errors.append(f"cannot cache elements in {path}: {exc}")
+        return text
+
+
+def _http_get(url: str) -> str:  # pragma: no cover - network
+    req = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode()

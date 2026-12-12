@@ -1,0 +1,175 @@
+"""Tests for scripts/ci/release.py (stdlib unittest; pytest collects them too).
+
+python3 -m unittest discover -s tests/release -v
+"""
+
+import importlib.util
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("release_tool", ROOT / "scripts/ci/release.py")
+release = importlib.util.module_from_spec(_spec)
+sys.modules["release_tool"] = release
+_spec.loader.exec_module(release)
+
+CHANGELOG = textwrap.dedent(
+    """\
+    # Changelog
+
+    ## [Unreleased]
+
+    ### Added
+
+    - Something new.
+
+    ## [0.2.0] - 2027-01-10
+
+    The second release.
+
+    ### Added
+
+    - Releases.
+
+    ### Fixed
+
+    - A bug.
+
+    ## [0.1.0] - 2026-12-12
+
+    ### Added
+
+    - First version.
+    """
+)
+
+
+class Repo:
+    """A throwaway tree with CHANGELOG.md and sdrbox/pyproject.toml."""
+
+    def __init__(self, version="0.2.0", changelog=CHANGELOG):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "sdrbox").mkdir()
+        (self.root / "sdrbox/pyproject.toml").write_text(
+            f'[project]\nname = "sdrbox"\nversion = "{version}"\n'
+        )
+        (self.root / "CHANGELOG.md").write_text(changelog)
+
+    def close(self):
+        self._tmp.cleanup()
+
+
+class CheckTag(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+
+    def test_matching_tag_passes(self):
+        section = release.check("v0.2.0", self.repo.root)
+        self.assertEqual((section.name, section.date), ("0.2.0", "2027-01-10"))
+
+    def test_tag_must_match_pyproject(self):
+        with self.assertRaisesRegex(release.ReleaseError, "does not match"):
+            release.check("v0.1.0", self.repo.root)
+
+    def test_tag_format(self):
+        for bad in ("0.2.0", "v0.2", "release-0.2.0", "v01.2.0"):
+            with self.subTest(bad), self.assertRaisesRegex(release.ReleaseError, "not v<SemVer>"):
+                release.check(bad, self.repo.root)
+
+    def test_changelog_needs_a_section(self):
+        repo = Repo(version="0.3.0")
+        self.addCleanup(repo.close)
+        with self.assertRaisesRegex(release.ReleaseError, r"no '## \[0.3.0\]"):
+            release.check("v0.3.0", repo.root)
+
+    def test_main_exit_codes(self):
+        root = str(self.repo.root)
+        self.assertEqual(release.main(["--root", root, "check", "--tag", "v0.2.0"]), 0)
+        self.assertEqual(release.main(["--root", root, "check", "--tag", "v9.9.9"]), 1)
+
+
+class Lint(unittest.TestCase):
+    def test_repository_changelog_is_valid(self):
+        release.lint((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+    def test_unreleased_first(self):
+        with self.assertRaisesRegex(release.ReleaseError, "Unreleased"):
+            release.lint("# C\n\n## [0.1.0] - 2026-01-01\n\n- x\n")
+
+    def test_needs_date(self):
+        with self.assertRaisesRegex(release.ReleaseError, "needs a date"):
+            release.lint("## [Unreleased]\n\n## [0.1.0]\n\n- x\n")
+
+    def test_bad_date(self):
+        with self.assertRaisesRegex(release.ReleaseError, "bad date"):
+            release.lint("## [Unreleased]\n\n## [0.1.0] - 2026-13-01\n\n- x\n")
+
+    def test_newest_first(self):
+        text = (
+            "## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- a\n\n## [0.10.0] - 2026-02-01\n\n- b\n"
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "newest first"):
+            release.lint(text)
+
+    def test_empty_section(self):
+        with self.assertRaisesRegex(release.ReleaseError, "empty"):
+            release.lint("## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n")
+
+    def test_malformed_heading(self):
+        with self.assertRaisesRegex(release.ReleaseError, "heading"):
+            release.lint("## Unreleased\n")
+
+
+class Notes(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+        self.assets = [
+            "sdr-box_0.2.0_all.deb",
+            "sdrbox-0.2.0.tar.gz",
+            "SHA256SUMS",
+            "COMMIT-LOG.txt",
+        ]
+
+    def test_notes_from_changelog(self):
+        text = release.notes("v0.2.0", "owner/sdr", self.assets, self.repo.root)
+        self.assertTrue(text.startswith("# SDR box 0.2.0\n\nThe second release.\n"))
+        self.assertIn("## Added\n\n- Releases.", text)
+        self.assertIn("## Fixed\n\n- A bug.", text)
+        self.assertNotIn("Something new", text)  # Unreleased stays out
+        self.assertNotIn("First version", text)  # older versions stay out
+        self.assertIn("https://github.com/owner/sdr/compare/v0.1.0...v0.2.0", text)
+        base = "https://github.com/owner/sdr/releases/download/v0.2.0/"
+        for asset in self.assets:
+            self.assertEqual(text.count(f"]({base}{asset})"), 1, asset)
+        self.assertEqual(text.count(release.DOWNLOADS_START), 1)
+        # Downloads come right after the introduction, before the sections.
+        self.assertLess(text.index("## Downloads"), text.index("## Added"))
+
+    def test_first_release_links_all_commits(self):
+        repo = Repo(version="0.1.0")
+        self.addCleanup(repo.close)
+        text = release.notes("v0.1.0", "owner/sdr", [], repo.root)
+        self.assertIn("https://github.com/owner/sdr/commits/v0.1.0", text)
+
+    def test_curated_notes_win(self):
+        (self.repo.root / "docs/releases").mkdir(parents=True)
+        (self.repo.root / "docs/releases/v0.2.0.md").write_text(
+            "# SDR box 0.2.0\n\nHand written.\n"
+        )
+        text = release.notes("v0.2.0", "owner/sdr", self.assets, self.repo.root)
+        self.assertTrue(text.startswith("# SDR box 0.2.0\n\nHand written."))
+        self.assertIn("## Downloads", text)
+
+    def test_repository_name_checked(self):
+        with self.assertRaisesRegex(release.ReleaseError, "owner/name"):
+            release.notes("v0.2.0", "not a repo", [], self.repo.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

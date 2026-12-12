@@ -1,0 +1,161 @@
+# USB installer image
+
+A USB stick that installs Debian 13 or Ubuntu 26.04 on the SDR box PC and
+sets it up by itself: hostname `sdrbox`, user `sdr`, SSH on, our `.deb`
+packages installed and the first-boot wizard armed. Built for the day the i5
+comes out of storage.
+
+> [!CAUTION]
+> **This stick ERASES THE WHOLE DISK of the PC it installs on.** Everything on
+> that disk is lost: partitions, other systems, data. Unplug every disk you
+> want to keep (and other USB drives) before you boot it, and never leave the
+> stick in a PC you do not mean to wipe.
+>
+> Three guards stand in the way of an accident:
+>
+> 1. `build-iso.sh` refuses to build without `--erase-disk-ok`.
+> 2. Nothing installs unless you pick the boot entry named
+>    **SDR box: automatic install (ERASES DISK)**. The menu waits for Enter;
+>    it has no countdown.
+> 3. The installer stops once before it writes to the disk: Debian asks
+>    *Write the changes to disks?* (it shows which disk), Ubuntu asks
+>    *Continue with autoinstall? (yes/no)*. Answer no, or pull the stick, to
+>    stop.
+>
+> A `--no-confirm` build removes guards 2 and 3 (5-second countdown, no
+> question). Use it only for a stick that stays in a drawer labelled as such.
+
+## Build
+
+Needs `xorriso`, `curl`, `openssl` and, for Debian, `gpg` (no root needed):
+
+```sh
+sudo apt install xorriso curl openssl gpg
+scripts/build-debs.sh                       # optional: our packages into dist/
+image/build-iso.sh debian --erase-disk-ok --ssh-key ~/.ssh/id_ed25519.pub
+image/build-iso.sh ubuntu --erase-disk-ok --ssh-key ~/.ssh/id_ed25519.pub --keymap ch --timezone Europe/Zurich
+```
+
+The ISO, its `.sha256` and (when the password was generated) a
+`.credentials.txt` land in `dist/image/`:
+
+```text
+dist/image/sdr-box-0.1.0-debian-13.2.0-amd64.iso
+dist/image/sdr-box-0.1.0-ubuntu-26.04.1-amd64.iso
+```
+
+What the script does:
+
+1. Downloads the pinned upstream ISO into `~/.cache/sdr-box-iso` and verifies it:
+   Ubuntu against the SHA-256 pinned in the script (from
+   `releases.ubuntu.com/26.04/SHA256SUMS`); Debian against `SHA256SUMS` whose
+   GPG signature must come from the Debian CD signing key
+   (`DF9B 9C49 EAA9 2984 3258 9D76 DA87 E80D 6294 BE9B`). Set
+   `SDRBOX_DEBIAN_SHA256` to pin the Debian hash as well.
+2. Renders the unattended config from the templates here, with your hostname,
+   user, password hash, keymap and timezone.
+3. Adds `/sdrbox/` to the ISO: the `.deb` files from `dist/` (or `--debs DIR`),
+   a `git archive` of this repository, and the two late-install scripts.
+4. Adds the boot entry and rebuilds the ISO with `xorriso ... -boot_image any
+   replay`, which keeps the upstream BIOS and UEFI boot records and the hybrid
+   MBR/GPT layout, so the same file boots from DVD or USB on either firmware.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--erase-disk-ok` | required | you have read the caution above |
+| `--no-confirm` | off | zero-touch stick, see above; asks you to type `erase` |
+| `--debs DIR` | `dist/` | `.deb` files to install; without any, first boot runs `scripts/01-install.sh` |
+| `--build-debs` | off | run `scripts/build-debs.sh` first |
+| `--ssh-key FILE` | none | public key(s) for `sdr`; recommended |
+| `--password-hash HASH` | generated | `openssl passwd -6`; without it a random password is printed, saved next to the ISO and expires at first login |
+| `--hostname`, `--user` | `sdrbox`, `sdr` | |
+| `--keymap`, `--timezone`, `--country` | `us`, `Etc/UTC`, `CH` | |
+| `--iso FILE` | download | use an ISO you already have (still verified) |
+| `--render-only DIR` | | write the rendered config only (used by CI) |
+
+## Write it to a USB stick
+
+The ISO is a hybrid image: copy it byte for byte to the whole stick (not to
+a partition). Any stick of 4 GB or more works.
+
+Linux:
+
+```sh
+lsblk -d -o NAME,SIZE,MODEL,TRAN          # find the stick, e.g. /dev/sdX
+sha256sum -c dist/image/sdr-box-*.iso.sha256
+sudo dd if=dist/image/sdr-box-0.1.0-debian-13.2.0-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+macOS: `diskutil list`, `diskutil unmountDisk /dev/diskN`, then
+`sudo dd if=sdr-box-....iso of=/dev/rdiskN bs=4m`.
+Windows, or if you prefer a GUI: balenaEtcher, Raspberry Pi Imager
+("Use custom") or Rufus in **DD mode**.
+
+## Install
+
+1. Unplug every disk you want to keep. Plug in Ethernet (the installer and
+   the `.deb` dependencies come from the distro mirror).
+2. Boot from the stick (F12, F11 or Esc for the boot menu on most i5 boards).
+   Secure Boot can stay on: the upstream signed boot loaders are kept.
+3. Pick **SDR box: automatic install (ERASES DISK)** and press Enter.
+4. Confirm the disk once (see the caution above). The rest runs alone:
+   about 10 to 20 minutes, then the PC reboots. Remove the stick.
+5. `ssh sdr@sdrbox.local` (or the address your router shows). With a
+   generated password you must change it at the first login.
+
+After the install:
+
+| Where | What |
+| --- | --- |
+| `/opt/sdr-box/src` | this repository, as built into the image |
+| `/opt/sdr-box/media` | the payload copied from the stick (`.debs`, scripts) |
+| `/var/log/sdr-box/install-image.log` | what the late-install step did |
+| `sdrbox-firstboot.service` | the first-boot wizard (`sdrbox setup --yes`), when the `.debs` were on the stick |
+| `sdr-box-image-firstboot.service` | fallback when they were not: runs `scripts/01-install.sh` once, log in `/var/log/sdr-box/firstboot.log` |
+
+Then plug in the radios and run the smoke test:
+`/opt/sdr-box/src/scripts/05-smoke-test.sh` (receive only).
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| [build-iso.sh](build-iso.sh) | downloads, verifies, injects, rebuilds |
+| [debian/preseed.cfg.in](debian/preseed.cfg.in) | Debian installer answers (preseed) |
+| [ubuntu/autoinstall.yaml.in](ubuntu/autoinstall.yaml.in) | Subiquity autoinstall, placed at `/autoinstall.yaml` on the ISO |
+| [common/late-command.sh](common/late-command.sh) | runs at the end of either installer, copies the payload in |
+| [common/target-setup.sh](common/target-setup.sh) | runs inside the new system: `.debs`, source, first boot, SSH, keys |
+
+How each distro is driven:
+
+- **Debian**: the boot entry passes `auto=true priority=critical
+  preseed/file=/cdrom/sdrbox/preseed.cfg` plus locale and keymap (asked before
+  the file is read). The entry is added to GRUB (UEFI) and isolinux (BIOS).
+  `preseed/late_command` runs `late-command.sh`, which uses `in-target`.
+- **Ubuntu**: Subiquity reads `/autoinstall.yaml` from the root of the install
+  media. Without `autoinstall` on the kernel command line it asks for
+  confirmation first; a `--no-confirm` build adds it. Note that the stock
+  *Try or Install Ubuntu Server* entry also finds the file and asks the same
+  question. `late-commands` runs `late-command.sh`, which uses `curtin
+  in-target`.
+
+## CI
+
+Every pull request renders both configs and checks them
+(`debconf-set-selections -c` in a Debian 13 container for the preseed;
+YAML, required keys and Subiquity's JSON schema for the autoinstall file),
+and shellchecks the scripts. Building the ISOs downloads about 4 GB, so it is
+not done on every pull request: the [image workflow](../.github/workflows/image.yml)
+builds both on demand (**Actions → USB installer image → Run workflow**) and
+for each `v*` tag, and keeps them as workflow artifacts for 14 days. The
+Ubuntu ISO is larger than the 2 GiB limit for GitHub release assets, so the
+images are not attached to releases; build your own with your SSH key for
+real use.
+
+## Updating the pins
+
+- Ubuntu: take the new file name and hash from
+  `https://releases.ubuntu.com/26.04/SHA256SUMS` and update `UBUNTU_VERSION`
+  and `UBUNTU_SHA256`.
+- Debian: set `DEBIAN_VERSION` to the new point release (for example 13.3.0);
+  the signed `SHA256SUMS` is checked automatically.

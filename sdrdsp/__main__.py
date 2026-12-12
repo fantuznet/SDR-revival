@@ -4,12 +4,16 @@
     python3 -m sdrdsp rx      rtlsdr 98.5M wbfm
     python3 -m sdrdsp rx      airspy 145.5M nbfm --center 145.0M --rate 10M --squelch -50
     python3 -m sdrdsp rx      file:rec.sigmf-meta am --out wav:airband.wav
+    python3 -m sdrdsp rx      file:cw.sigmf-meta 145.25M nbfm --out null --events morse
     python3 -m sdrdsp multi   config/receivers.example.toml
     python3 -m sdrdsp record  hackrf 433.92M --rate 8M --channel 200k --seconds 30
     python3 -m sdrdsp testsignal /tmp/test --mode nbfm
+    python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
+With --events, rx, multi and record print one JSON object per line on stdout
+(signal open/close, decoded Morse, recordings); everything else goes to stderr.
 """
 
 import argparse
@@ -89,7 +93,7 @@ def cmd_devices(_args):
 def cmd_rx(args):
     from gnuradio import gr
 
-    from .chains import Receiver
+    from .chains import MODES, Receiver
     from .sinks import audio_sink
     from .sources import open_source
 
@@ -108,7 +112,12 @@ def cmd_rx(args):
         throttle=args.out.startswith("audio") or args.out.startswith("udp"),
     )
     offset = freq - src.center
-    rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume)
+    probe = None
+    if args.events:
+        from .eventprobe import EventProbe
+
+        probe = EventProbe(args.events, MODES[args.mode][0], _threshold(args), freq=freq)
+    rx = Receiver(src.sample_rate, offset, args.mode, args.squelch, args.volume, probe)
     tb = gr.top_block(f"sdrdsp rx {args.mode}")
     tb.connect(src.block, rx, audio_sink(args.out))
     print(
@@ -124,11 +133,18 @@ def cmd_rx(args):
     _run(tb, args.seconds, meter)
 
 
+def _threshold(args):
+    """Event threshold: --threshold, else the squelch level, else -40 dBFS."""
+    if args.threshold is not None:
+        return args.threshold
+    return args.squelch if args.squelch is not None else -40.0
+
+
 def cmd_multi(args):
     from .multi import build, load_config
 
     cfg = load_config(args.config)
-    tb, receivers = build(cfg)
+    tb, receivers = build(cfg, events=args.events)
     for r in receivers:
         print(
             f"{r['name']:16} {r['mode']:5} {fmt_hz(r['freq']):>14}  -> {r['out']}", file=sys.stderr
@@ -203,7 +219,25 @@ def cmd_record(args):
         f"{src.description}\nrecording {fmt_hz(freq)} at {rate / 1e3:g} kS/s -> {data}",
         file=sys.stderr,
     )
+    info = {"event": "recording", "path": str(data), "freq": round(freq), "rate": round(rate)}
+    if args.events:
+        from .events import emit
+
+        emit({**info, "state": "start"})
+    t0 = time.monotonic()
     _run(tb, None)
+    if args.events:
+        size = data.stat().st_size if data.exists() else 0
+        per_sample = 4 if args.format == "ci16_le" else 8
+        emit(
+            {
+                **info,
+                "state": "done",
+                "bytes": size,
+                "seconds": round(size / per_sample / rate, 3),
+                "wall_s": round(time.monotonic() - t0, 3),
+            }
+        )
 
 
 def cmd_testsignal(args):
@@ -218,6 +252,8 @@ def cmd_testsignal(args):
         offset=parse_hz(args.offset),
         tone=args.tone,
         snr_db=args.snr,
+        morse=args.morse,
+        wpm=args.wpm,
     )
     print(meta)
 
@@ -323,6 +359,18 @@ def main(argv=None):
         )
         sp.add_argument("--seconds", type=float, help="stop after this long")
 
+    def events(sp):
+        sp.add_argument(
+            "--events",
+            choices=["signal", "morse"],
+            help="print JSON lines on stdout: signal open/close, or decoded Morse",
+        )
+        sp.add_argument(
+            "--threshold",
+            type=float,
+            help="event level in dBFS (default: --squelch, else -40)",
+        )
+
     rx = sub.add_parser("rx", help="receive and demodulate one channel")
     hw(rx)
     rx.add_argument("mode", choices=["wbfm", "nbfm", "am"])
@@ -335,12 +383,18 @@ def main(argv=None):
     rx.add_argument("--volume", type=float, default=1.0)
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
     rx.add_argument("--meter", action="store_true", help="print channel level every second")
+    events(rx)
     rx.set_defaults(fn=cmd_rx)
 
     mu = sub.add_parser("multi", help="several receivers and channels from one TOML file")
     mu.add_argument("config")
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")
+    mu.add_argument(
+        "--events",
+        choices=["signal", "morse"],
+        help="JSON events for every channel (a channel can set events = ... itself)",
+    )
     mu.set_defaults(fn=cmd_multi)
 
     rec = sub.add_parser("record", help="record IQ to SigMF, optionally only a narrow slice")
@@ -349,6 +403,9 @@ def main(argv=None):
     rec.add_argument("--format", choices=["cf32_le", "ci16_le"], default="ci16_le")
     rec.add_argument("--out", help="folder (default: current)")
     rec.add_argument("--label", default="")
+    rec.add_argument(
+        "--events", action="store_true", help="JSON line on stdout when recording starts and ends"
+    )
     rec.set_defaults(fn=cmd_record)
 
     ts = sub.add_parser("testsignal", help="write a synthetic SigMF recording (no hardware)")
@@ -360,6 +417,8 @@ def main(argv=None):
     ts.add_argument("--offset", default="250k", help="signal offset from center")
     ts.add_argument("--tone", type=float, default=1000.0)
     ts.add_argument("--snr", type=float, default=30.0)
+    ts.add_argument("--morse", metavar="TEXT", help="key the carrier on and off with this text")
+    ts.add_argument("--wpm", type=float, default=20.0, help="Morse speed")
     ts.set_defaults(fn=cmd_testsignal)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
