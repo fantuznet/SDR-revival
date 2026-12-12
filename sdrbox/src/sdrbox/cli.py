@@ -8,8 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from . import __version__, extensions
 from . import config as cfg
-from . import extensions
 from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
 from .units import format_hz
 
@@ -117,6 +117,7 @@ def cmd_serve(args, out) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sdrbox", description="Run several SDRs from one place")
+    p.add_argument("--version", action="version", version=f"sdrbox {__version__}")
     p.add_argument("--config", default=str(cfg.DEFAULT_PATH), help="stations file")
     p.add_argument(
         "--simulate",

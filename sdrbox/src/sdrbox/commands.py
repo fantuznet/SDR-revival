@@ -6,9 +6,10 @@ device and frequency. Stations can add arguments with `args: [...]`.
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import DeviceSpec, Station
@@ -19,9 +20,21 @@ class CommandError(ValueError):
     pass
 
 
+# Where the .deb puts record-iq.sh and friends.
+INSTALLED_SCRIPTS = Path("/usr/lib/sdr-box/scripts")
+
+
+def default_scripts_dir() -> Path:
+    """$SDRBOX_SCRIPTS_DIR, else the repo's scripts/ in a checkout, else the packaged copy."""
+    if env := os.environ.get("SDRBOX_SCRIPTS_DIR"):
+        return Path(env)
+    repo = Path(__file__).resolve().parents[3] / "scripts"
+    return repo if (repo / "record-iq.sh").exists() else INSTALLED_SCRIPTS
+
+
 @dataclass(frozen=True)
 class Settings:
-    scripts_dir: Path = Path(__file__).resolve().parents[3] / "scripts"
+    scripts_dir: Path = field(default_factory=default_scripts_dir)
     data_dir: Path = Path("/srv/sdr")
     demo: bool = False  # replace real tools with a fake that prints sample output
 

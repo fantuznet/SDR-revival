@@ -1,0 +1,416 @@
+"""`sdrbox setup`: find the radios, propose a stations file, write it.
+
+The wizard knows the radios this box is built around and what each is good
+at: two RTL sticks share ADS-B and ISM/airband, the Airspy does HF through a
+SpyVerter (120 MHz offset) or VHF/UHF without one, the bladeRF reaches 6 m
+and 2 m only with an XB-200, and the HackRF stays free because it is the TX
+device. Anything else it finds is listed and left free.
+
+Interactive by default (plain questions on the terminal). `--yes` takes the
+default answer to every question, and `--firstboot` is what
+sdrbox-firstboot.service runs on the first boot with radios plugged in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import config as cfg
+from .inventory import Device
+
+MARKER = Path("/etc/sdrbox/.configured")
+# Untouched copy of the packaged stations.yaml; an /etc file that still
+# matches it was never edited, so first boot may replace it.
+PRISTINE = Path("/usr/share/sdrbox/stations.example.yaml")
+
+Ask = Callable[[str], str]
+
+
+class Prompter:
+    """Asks questions through an injectable `ask` (input() by default)."""
+
+    def __init__(self, out, ask: Ask | None = None, assume_yes: bool = False):
+        self.out = out
+        self.ask = ask or input
+        self.assume_yes = assume_yes
+
+    def _reply(self, prompt: str) -> str:
+        try:
+            return self.ask(prompt).strip().lower()
+        except EOFError:
+            return ""
+
+    def yes_no(self, question: str, default: bool, preset: bool | None = None) -> bool:
+        if preset is not None:
+            self.out.write(f"{question} {'yes' if preset else 'no'} (from the command line)\n")
+            return preset
+        if self.assume_yes:
+            self.out.write(f"{question} {'yes' if default else 'no'}\n")
+            return default
+        hint = "[Y/n]" if default else "[y/N]"
+        for _ in range(3):
+            reply = self._reply(f"{question} {hint} ")
+            if reply == "":
+                return default
+            if reply in ("y", "yes"):
+                return True
+            if reply in ("n", "no"):
+                return False
+            self.out.write("Please answer y or n.\n")
+        return default
+
+    def choose(self, question: str, options: list[str], default: int = 0) -> int:
+        self.out.write(question + "\n")
+        for i, opt in enumerate(options, 1):
+            mark = " (default)" if i - 1 == default else ""
+            self.out.write(f"  {i}) {opt}{mark}\n")
+        if self.assume_yes:
+            self.out.write(f"Choice: {default + 1}\n")
+            return default
+        for _ in range(3):
+            reply = self._reply(f"Choice [{default + 1}]: ")
+            if reply == "":
+                return default
+            if reply.isdigit() and 1 <= int(reply) <= len(options):
+                return int(reply) - 1
+            self.out.write(f"Please enter a number from 1 to {len(options)}.\n")
+        return default
+
+
+@dataclass
+class Proposal:
+    devices: dict[str, dict[str, Any]] = field(default_factory=dict)
+    stations: dict[str, dict[str, Any]] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"devices": self.devices, "stations": self.stations}
+
+
+def model(device: Device) -> str:
+    """Which known radio this is, from the driver and the label."""
+    label = device.label.lower()
+    if device.driver == "rtlsdr":
+        if "nesdr" in label or "nooelec" in label:
+            return "nesdr"
+        if "blog" in label or "generic rtl2832u" in label:
+            return "rtl-v3"
+        return "rtlsdr"
+    if device.driver in ("airspy", "bladerf", "hackrf"):
+        return device.driver
+    return "unknown"
+
+
+def _unique(name: str, used: dict[str, Any]) -> str:
+    out, n = name, 2
+    while out in used:
+        out, n = f"{name}-{n}", n + 1
+    return out
+
+
+def _match(device: Device, found: list[Device]) -> dict[str, str]:
+    """Match by driver when it is the only one of its kind, else by serial too."""
+    same = [d for d in found if d.driver == device.driver]
+    if len(same) == 1:
+        return {"driver": device.driver}
+    return {"driver": device.driver, "serial": device.serial}
+
+
+def _add_device(p: Proposal, name: str, dev: Device, found: list[Device], **options: str) -> str:
+    name = _unique(name, p.devices)
+    entry: dict[str, Any] = {"match": _match(dev, found)}
+    if options:
+        entry["options"] = dict(options)
+    p.devices[name] = entry
+    return name
+
+
+def _add_station(p: Proposal, name: str, **fields: Any) -> None:
+    p.stations[_unique(name, p.stations)] = fields
+
+
+def _rtl_name(device: Device) -> str:
+    kind = model(device)
+    return kind if kind in ("rtl-v3", "nesdr") else "rtl"
+
+
+def _rtl(p: Proposal, rtls: list[Device], found: list[Device], prompter: Prompter) -> None:
+    if not rtls:
+        return
+    serials = [d.serial for d in rtls]
+    dupes = sorted({s for s in serials if serials.count(s) > 1})
+    if dupes:
+        p.notes.append(
+            f"RTL sticks share serial {', '.join(dupes)}: give each its own with "
+            "`rtl_eeprom -d <n> -s <serial>`, then run `sdrbox setup` again"
+        )
+    # ADS-B gets the V3 (TCXO, bias tee) and ISM/airband the NESDR when both are here.
+    rank = {"rtl-v3": 0, "nesdr": 1}
+    rtls = sorted(rtls, key=lambda d: (rank.get(model(d), 2), d.serial))
+    adsb_idx = 0
+    if len(rtls) > 1:
+        adsb_idx = prompter.choose(
+            "Two or more RTL sticks: which one does ADS-B (1090 MHz, around the clock)?",
+            [f"{d.label or d.driver} [{d.serial}]" for d in rtls],
+        )
+    adsb = rtls[adsb_idx]
+    others = [d for i, d in enumerate(rtls) if i != adsb_idx]
+    name = _add_device(p, _rtl_name(adsb), adsb, found)
+    _add_station(p, "adsb", device=name, run="decoder", decoder="readsb", freq="1090M", rate="2.4M")
+    if not others:
+        _add_station(
+            p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M", autostart=False
+        )
+        return
+    second = others[0]
+    name = _add_device(p, _rtl_name(second), second, found)
+    _add_station(p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M")
+    _add_station(p, "airband", device=name, run="openwebrx", profiles=["airband"], autostart=False)
+    for extra in others[1:]:
+        name = _add_device(p, _rtl_name(extra), extra, found)
+        _add_station(p, f"{name}-free", device=name, run="free")
+
+
+def _airspy(
+    p: Proposal, dev: Device, found: list[Device], prompter: Prompter, spyverter: bool | None
+) -> None:
+    if prompter.yes_no(
+        f"Airspy {dev.serial}: is a SpyVerter (HF upconverter) attached?", True, spyverter
+    ):
+        # The SpyVerter is powered from the Airspy bias tee and shifts HF up by 120 MHz.
+        name = _add_device(p, "airspy", dev, found, biastee="true")
+        _add_station(p, "hf", device=name, run="openwebrx", profiles=["40m", "20m"], offset="120M")
+        p.notes.append("Airspy: HF through the SpyVerter, 120 MHz offset, bias tee on")
+    else:
+        name = _add_device(p, "airspy", dev, found)
+        _add_station(p, "vhf", device=name, run="openwebrx", profiles=["2m", "70cm"])
+        _add_station(
+            p, "meteor", device=name, run="recorder", freq="137.9M", rate="2.5M", autostart=False
+        )
+
+
+def _bladerf(
+    p: Proposal, dev: Device, found: list[Device], prompter: Prompter, xb200: bool | None
+) -> None:
+    if prompter.yes_no(
+        f"bladeRF {dev.serial}: is an XB-200 transverter board attached?", True, xb200
+    ):
+        name = _add_device(p, "bladerf", dev, found, xb200="auto")
+        _add_station(p, "vhf-uhf", device=name, run="openwebrx", profiles=["6m", "2m", "70cm"])
+    else:
+        # Without the XB-200 the x115 starts at 300 MHz: no 6 m or 2 m.
+        name = _add_device(p, "bladerf", dev, found)
+        _add_station(p, "uhf", device=name, run="openwebrx", profiles=["70cm", "23cm"])
+        p.notes.append("bladeRF without XB-200: 300 MHz and up only (70 cm, 23 cm)")
+
+
+def propose(
+    found: list[Device],
+    prompter: Prompter,
+    spyverter: bool | None = None,
+    xb200: bool | None = None,
+) -> Proposal:
+    p = Proposal()
+    _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter)
+    for dev in found:
+        kind = model(dev)
+        if kind == "airspy":
+            _airspy(p, dev, found, prompter, spyverter)
+        elif kind == "bladerf":
+            _bladerf(p, dev, found, prompter, xb200)
+        elif kind == "hackrf":
+            name = _add_device(p, "hackrf", dev, found)
+            _add_station(p, "explore", device=name, run="free")
+            p.notes.append(
+                "HackRF: left free (run: free), it is the TX device for GNU Radio, "
+                "SDR++ and the PortaPack"
+            )
+        elif kind == "unknown":
+            name = _add_device(p, dev.driver, dev, found)
+            _add_station(p, f"{name}-free", device=name, run="free")
+            p.notes.append(f"{dev.key}: not a radio sdrbox knows; left free")
+    return p
+
+
+def _flow(value: Any) -> str:
+    return yaml.safe_dump(value, default_flow_style=True, sort_keys=False, width=10**6).strip()
+
+
+def render(p: Proposal) -> str:
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"# sdrbox stations file, written by `sdrbox setup` on {stamp}.",
+        "# Edit freely; check it with `sdrbox check`. Serial numbers: `sdrbox devices`.",
+        "# stations: run is one of openwebrx, decoder, recorder, free; one autostart",
+        "# station per device, the others start from the dashboard or the CLI.",
+        "",
+        "devices:",
+    ]
+    width = max((len(n) for n in [*p.devices, *p.stations]), default=0) + 1
+    lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.devices.items()]
+    lines += ["", "stations:"]
+    lines += [f"  {(n + ':').ljust(width)} {_flow(v)}" for n, v in p.stations.items()]
+    return "\n".join(lines) + "\n"
+
+
+def _body(text: str) -> list[str]:
+    """Lines without the comment header, so the date stamp alone is no change."""
+    return [ln for ln in text.splitlines(keepends=True) if not ln.startswith("#")]
+
+
+def write_with_backup(path: Path, text: str, out) -> Path | None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if path.exists():
+        backup = path.with_name(f"{path.name}.{datetime.now():%Y%m%d-%H%M%S}.bak")
+        shutil.copy2(path, backup)
+        out.write(f"Backup: {backup}\n")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    out.write(f"Wrote {path}\n")
+    return backup
+
+
+def _edited_by_admin(path: Path, pristine: Path) -> bool:
+    if not path.exists():
+        return False
+    if not pristine.exists():
+        return True  # no reference copy: assume a person wrote it
+    return path.read_bytes() != pristine.read_bytes()
+
+
+def _enable_service(out, runner) -> None:
+    cmd = ["systemctl", "enable", "--now", "--no-block", "sdrbox.service"]
+    try:
+        res = runner(cmd, check=False)
+    except FileNotFoundError:
+        out.write("systemctl not found: start sdrbox yourself (sdrbox serve)\n")
+        return
+    if getattr(res, "returncode", 0) != 0:
+        out.write("warning: could not enable sdrbox.service; run: systemctl enable --now sdrbox\n")
+    else:
+        out.write("Enabled and started sdrbox.service\n")
+
+
+def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
+    from .cli import make_backend
+
+    path = Path(args.config)
+    marker = Path(args.marker)
+    firstboot = args.firstboot
+    if firstboot and marker.exists():
+        out.write(f"Already configured ({marker} exists); nothing to do.\n")
+        return 0
+
+    found = make_backend(args.simulate).enumerate()
+    if not found:
+        out.write("No radios found. Plug them in, check `lsusb`, then run `sdrbox setup`.\n")
+        if firstboot:
+            out.write("First boot setup will try again on the next boot.\n")
+            return 0
+        return 1
+    out.write(f"Found {len(found)} radio(s):\n")
+    for d in found:
+        out.write(f"  {d.key:<40} {d.label}\n")
+
+    if firstboot and _edited_by_admin(path, Path(args.pristine)):
+        out.write(f"{path} was edited by hand; keeping it.\n")
+    else:
+        prompter = Prompter(out, ask, assume_yes=args.yes or firstboot)
+        proposal = propose(found, prompter, spyverter=args.spyverter, xb200=args.xb200)
+        text = render(proposal)
+        try:
+            conf = cfg.parse(yaml.safe_load(text))
+        except cfg.ConfigError as exc:  # a bug in propose(), never the user's fault
+            out.write(f"error: proposed file is invalid: {exc}\n{text}")
+            return 2
+        for name, r in cfg.resolve(conf, found).items():
+            if r.device is None:
+                proposal.notes.append(f"device {name!r}: {r.problem}")
+        out.write("\nProposed stations file:\n\n" + text + "\n")
+        for note in proposal.notes:
+            out.write(f"note: {note}\n")
+        old = path.read_text() if path.exists() else ""
+        if old and _body(old) == _body(text):
+            out.write(f"{path} already says this; nothing to write.\n")
+        else:
+            if old:
+                diff = difflib.unified_diff(
+                    old.splitlines(keepends=True),
+                    text.splitlines(keepends=True),
+                    fromfile=str(path),
+                    tofile=f"{path} (proposed)",
+                )
+                out.write("\nChanges:\n" + "".join(diff) + "\n")
+            if args.dry_run:
+                out.write("Dry run: nothing written.\n")
+                return 0
+            if not prompter.yes_no(f"Write {path}?", True):
+                out.write("Nothing written.\n")
+                return 0
+            write_with_backup(path, text, out)
+
+    if firstboot:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"configured by sdrbox setup --firstboot on {datetime.now():%F %T}\n")
+        _enable_service(out, runner)
+    elif not args.dry_run:
+        out.write("Next: sdrbox check && sudo systemctl enable --now sdrbox\n")
+    return 0
+
+
+def cmd_setup(args, out) -> int:
+    return run_setup(args, out)
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser(
+        "setup",
+        help="detect the radios and write a stations file (first-boot wizard)",
+        description="Detect the radios, propose a stations file, show the diff, write it.",
+    )
+    p.add_argument("-y", "--yes", action="store_true", help="take every default, ask nothing")
+    p.add_argument("--dry-run", action="store_true", help="show the proposal, write nothing")
+    p.add_argument(
+        "--spyverter",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Airspy has a SpyVerter attached (default: ask; yes with --yes)",
+    )
+    p.add_argument(
+        "--xb200",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="bladeRF has an XB-200 attached (default: ask; yes with --yes)",
+    )
+    p.add_argument(
+        "--firstboot",
+        action="store_true",
+        help="non-interactive first-boot mode: keep a hand-edited file, mark the box "
+        "configured and enable sdrbox.service",
+    )
+    p.add_argument("--marker", default=str(MARKER), help=argparse.SUPPRESS)
+    p.add_argument("--pristine", default=str(PRISTINE), help=argparse.SUPPRESS)
+    # Also accepted after the subcommand: `sdrbox setup --simulate demo`.
+    p.add_argument("--config", default=argparse.SUPPRESS, help="stations file to write")
+    p.add_argument("--simulate", default=argparse.SUPPRESS, metavar="FILE|demo")
+    p.set_defaults(func=cmd_setup)
