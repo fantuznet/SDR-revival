@@ -9,7 +9,7 @@
 # Exit code: 0 if every requested check passed, 1 otherwise.
 # Results are appended to $SDRBOX_LOG_DIR/health.log as one line per check.
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$(readlink -f "$0")")"
 # shellcheck source=lib.sh
 source ./lib.sh
 

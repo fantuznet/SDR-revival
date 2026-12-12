@@ -3,7 +3,7 @@
 One Intel i5 PC on Ubuntu 26.04 LTS running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
 
-Plan and background: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
+Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
 
 ## Hardware
 
@@ -32,10 +32,52 @@ sudo reboot
 
 ./scripts/02-check-devices.sh all --together   # all streams at once: USB load test
 
+sudo ./scripts/04-workstation.sh      # build tools, decoders, Python, data folders, logging, USB tuning
+
 cd openwebrx && docker compose up -d
 docker exec -it openwebrx python3 openwebrx.py admin adduser <name>
 # then http://<box-ip>:8073 and docs/openwebrx-devices.md
 ```
+
+## Workstation layer (04-workstation.sh)
+
+| Area | What it sets up |
+| --- | --- |
+| Build | gcc, CMake, Ninja, Meson, ccache, headers for libusb, FFTW, VOLK, liquid-dsp, SoapySDR, all four drivers, GNU Radio |
+| Decoders | rtl_433, multimon-ng, Direwolf, welle.io, gnss-sdr, WSJT-X, fldigi, gr-satellites, SatDump, Inspectrum, Gqrx (each installed on its own; missing ones are listed) |
+| Python | `/opt/sdr-box/venv` with numpy, scipy, matplotlib, SoapySDR bindings, `sigmf`, JupyterLab |
+| Data | `/srv/sdr/{iq,decoded,audio,satellites,projects}`, group plugdev; IQ deleted after 14 days, decoded after 180 (see `/etc/sdr-box.conf`); `projects` is never cleaned |
+| Logging | persistent journal capped at 1 GB; `/var/log/sdr-box/*.log` rotated weekly (health, recordings, builds) |
+| Tuning | usbfs buffer limit removed (the 16 MB default breaks several SDRs streaming at once), USB autosuspend off, CPU governor `performance` |
+| Time | chrony, so FT8 and satellite decoders have the clock right |
+| Shortcuts | `sdr-check`, `sdr-record`, `sdr-build` |
+
+### Recording IQ
+
+```bash
+sdr-record rtlsdr:00000001 1090M 2.4M 60 40 adsb-test
+sdr-record airspy 137.9M 2.5M 900 15 meteor-pass
+```
+
+Each recording is a SigMF pair (`.sigmf-data` + `.sigmf-meta` with frequency,
+rate, time and device), readable by SatDump, Inspectrum, GNU Radio and Python.
+
+| Device and rate | Sample format | Disk per hour |
+| --- | --- | --- |
+| RTL-SDR at 2.4 MS/s | 8-bit unsigned (cu8) | about 17 GB |
+| Airspy R2 at 10 MS/s | 16-bit (ci16) | about 144 GB |
+| HackRF at 20 MS/s | 8-bit signed (ci8) | about 144 GB |
+| bladeRF at 10 MS/s | 16-bit (ci16) | about 144 GB |
+| bladeRF at 40 MS/s | 16-bit (ci16) | about 576 GB, needs an SSD |
+
+Record narrow and short where you can: a 15-minute Meteor pass at 2.5 MS/s on the
+Airspy is about 9 GB.
+
+### Building tools from source
+
+`sdr-build <git-url>` clones into `/opt/sdr-box/src`, detects CMake, Meson or
+Make, and installs to `/usr/local`. Re-run it to update. Examples are in the
+script header (libacars, dumpvdl2, dumphfdl, acarsdec, newer rtl-sdr).
 
 ## Ports
 
