@@ -23,7 +23,7 @@ watches health, and shows it all on one page.
 | ISM sensors 433/868 MHz | rtl_433 |
 | APRS, packet | Direwolf (fed by rtl_fm or a Soapy pipe) |
 | Pagers, misc | multimon-ng |
-| Satellites | SatDump |
+| Satellites | SatDump (on recordings sdrbox schedules per pass) |
 | Raw capture | `scripts/record-iq.sh` (SigMF) |
 | Exploration, TX | SDR++, GNU Radio, PortaPack (device marked "free") |
 | Device access | SoapySDR (one API for all four device families) |
@@ -77,6 +77,29 @@ flowchart LR
    feed; recordings list; link to OpenWebRX+.
 8. **CLI.** `sdrbox status`, `sdrbox assign <serial> <station>`,
    `sdrbox free <serial>`, for SSH use.
+9. **Message store** (`store.py`, a feature in `extensions.FEATURES`).
+   Listens to the manager's `message` events (and `line` events, which
+   small parsers turn into messages for Direwolf and multimon-ng) and
+   writes each decode into SQLite: one `messages` table in WAL mode, one
+   connection behind a lock, with kind (`adsb`, `ais`, `aprs`, `pager`,
+   `ism`, `other`), ident and label in indexed columns, the full message as
+   JSON, and an FTS5 index (LIKE when SQLite lacks FTS5). A poller reads
+   readsb/dump1090 `aircraft.json` and stores new or changed aircraft. Old
+   rows go after `retention_days`. API: `/api/messages`, `/stats`,
+   `/export.csv`; CLI: `sdrbox messages`.
+10. **Scheduler** (`scheduler.py`, `satpass.py`). Reads `schedules:` and
+    `location:` from stations.yaml. Each entry is either cron-like (`at:
+    weekdays 18:00`, `every 30m`) with a duration, or a list of satellites
+    whose passes above `min_elevation` are predicted with `sgp4` (optional
+    extra `sdrbox[sat]`) from CelesTrak OMM elements, cached for 12 h.
+    Every few seconds it plans the next 24 h: overlapping runs on one
+    device are settled by priority, then start time, and the losers are
+    marked skipped with a reason. A due run starts its station (stopping
+    whatever ran on the device) and remembers that station; at the end it
+    stops its own and restarts the remembered one, unless someone changed
+    the device meanwhile. The clock is injected, so tests step through
+    time without waiting. API: `/api/schedule`,
+    `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
 
 ## Example stations.yaml
 
@@ -105,7 +128,8 @@ stations:
 | 3 | REST API and dashboard | API tests; screenshot with simulated devices |
 | 4 | OpenWebRX+ bridge | config-generation tests; on real box later |
 | 5 | Packaging: systemd unit, installer step for Debian and Ubuntu | CI on both distros in containers |
-| Later | Scheduled jobs (satellite passes), decoded-message store, GNU Radio examples | |
+| 6 | Decoded-message store (SQLite, search, CSV), scheduled runs and satellite-pass recordings | pytest with a fake clock, fixture orbital elements, concurrent inserts |
+| Later | GNU Radio examples, decoding satellite recordings | |
 
 ## Not in scope
 
