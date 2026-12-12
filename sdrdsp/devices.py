@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 class Device:
     driver: str
     label: str
-    rx_range: tuple            # Hz, without converters
-    rates: tuple               # sample rates that work well (S/s)
+    rx_range: tuple  # Hz, without converters
+    rates: tuple  # sample rates that work well (S/s)
     default_rate: float
     default_gain: float
     gain_range: tuple
@@ -41,7 +41,7 @@ DEVICES = {
         default_gain=30,
         gain_range=(0, 49.6),
         notes="Blog V3 HF: add --setting direct_samp=2 and tune 0.5-28.8 MHz. "
-              "Bias tee (V3 only): --setting biastee=true.",
+        "Bias tee (V3 only): --setting biastee=true.",
     ),
     "airspy": Device(
         driver="airspy",
@@ -60,9 +60,9 @@ DEVICES = {
         rates=(2e6, 4e6, 8e6, 10e6, 16e6, 20e6),
         default_rate=8e6,
         default_gain=30,
-        gain_range=(0, 116),        # Soapy sums LNA, VGA and AMP
+        gain_range=(0, 116),  # Soapy sums LNA, VGA and AMP
         tx=True,
-        tx_gain_range=(0, 47),      # VGA only; the 14 dB amp needs --allow-amp
+        tx_gain_range=(0, 47),  # VGA only; the 14 dB amp needs --allow-amp
         tx_default_gain=0,
         notes="RX amp stays off unless you add --setting amp=1; it is easy to overload.",
     ),
@@ -75,7 +75,7 @@ DEVICES = {
         default_gain=30,
         gain_range=(-6, 60),
         tx=True,
-        tx_gain_range=(-35, 25),    # Soapy overall TX gain (VGA1 + VGA2)
+        tx_gain_range=(-35, 25),  # Soapy overall TX gain (VGA1 + VGA2)
         tx_default_gain=-20,
         notes="Below 300 MHz needs the XB-200: --setting xb200=auto (6 m, 2 m, 1.25 m).",
     ),
@@ -84,8 +84,8 @@ DEVICES = {
 
 @dataclass
 class DeviceSpec:
-    kind: str                  # key in DEVICES, or "file"
-    args: str = ""             # extra Soapy args, or the file path
+    kind: str  # key in DEVICES, or "file"
+    args: str = ""  # extra Soapy args, or the file path
 
     @property
     def device(self) -> Device:

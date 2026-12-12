@@ -9,10 +9,19 @@ from sdrdsp.devices import DEVICES, parse_spec
 from sdrdsp.units import fmt_hz, parse_hz
 
 
-@pytest.mark.parametrize("text,hz", [
-    ("145.5M", 145.5e6), ("7.074m", 7.074e6), ("2.4G", 2.4e9), ("48k", 48e3),
-    ("1e6", 1e6), (433920000, 433.92e6), ("1_090M", 1090e6), ("100MHz", 100e6),
-])
+@pytest.mark.parametrize(
+    "text,hz",
+    [
+        ("145.5M", 145.5e6),
+        ("7.074m", 7.074e6),
+        ("2.4G", 2.4e9),
+        ("48k", 48e3),
+        ("1e6", 1e6),
+        (433920000, 433.92e6),
+        ("1_090M", 1090e6),
+        ("100MHz", 100e6),
+    ],
+)
 def test_parse_hz(text, hz):
     assert parse_hz(text) == pytest.approx(hz)
 
@@ -100,8 +109,10 @@ def test_sigmf_roundtrip(tmp_path):
 def test_example_receivers_config_is_consistent():
     import tomllib
     from pathlib import Path
-    cfg = tomllib.loads((Path(__file__).resolve().parent.parent / "config" /
-                         "receivers.example.toml").read_text())
+
+    cfg = tomllib.loads(
+        (Path(__file__).resolve().parent.parent / "config" / "receivers.example.toml").read_text()
+    )
     for r in cfg["receiver"]:
         spec = parse_spec(r["device"])
         rate = parse_hz(r.get("rate", spec.device.default_rate))

@@ -17,6 +17,7 @@ HackRF and bladeRF put out strong harmonics.
 """
 
 import numpy as np
+
 from gnuradio import analog, blocks, filter, gr
 
 from . import morse
@@ -25,7 +26,7 @@ from .bands import check_tx
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
 TEST_TONE = 1000.0
-FM_DEVIATION = 2.5e3        # 12.5 kHz channel spacing
+FM_DEVIATION = 2.5e3  # 12.5 kHz channel spacing
 
 
 def baseband_message(mode, callsign, carrier_s=5.0, wpm=18):
@@ -38,15 +39,24 @@ def baseband_message(mode, callsign, carrier_s=5.0, wpm=18):
     ramp = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, int(0.005 * AUDIO_RATE)))
     steady = np.ones(n)
     steady[: ramp.size] = ramp
-    steady[-ramp.size:] = ramp[::-1]
+    steady[-ramp.size :] = ramp[::-1]
     if mode == "cw":
         return np.concatenate([gap, head, gap, steady, gap, tail, gap]).astype(np.float32)
     if mode == "nbfm":
+
         def tone(env, f):
             t = np.arange(env.size) / AUDIO_RATE
             return env * np.sin(2 * np.pi * f * t)
-        parts = [gap, tone(head, MCW_TONE), gap, tone(steady, TEST_TONE), gap,
-                 tone(tail, MCW_TONE), gap]
+
+        parts = [
+            gap,
+            tone(head, MCW_TONE),
+            gap,
+            tone(steady, TEST_TONE),
+            gap,
+            tone(tail, MCW_TONE),
+            gap,
+        ]
         return (0.9 * np.concatenate(parts)).astype(np.float32)
     raise ValueError("mode must be cw or nbfm")
 
@@ -55,8 +65,12 @@ class TxBaseband(gr.hier_block2):
     """Message -> complex baseband at tx_rate, shifted by `offset` Hz from the LO."""
 
     def __init__(self, mode, message, tx_rate, offset):
-        gr.hier_block2.__init__(self, "tx_baseband", gr.io_signature(0, 0, 0),
-                                gr.io_signature(1, 1, gr.sizeof_gr_complex))
+        gr.hier_block2.__init__(
+            self,
+            "tx_baseband",
+            gr.io_signature(0, 0, 0),
+            gr.io_signature(1, 1, gr.sizeof_gr_complex),
+        )
         src = blocks.vector_source_f(message.tolist(), False)
         if mode == "cw":
             mod = blocks.float_to_complex()
@@ -79,6 +93,7 @@ class TxBaseband(gr.hier_block2):
 
 def _ratio(out_rate, in_rate):
     from fractions import Fraction
+
     r = Fraction(int(out_rate), int(in_rate))
     return r.numerator, r.denominator
 

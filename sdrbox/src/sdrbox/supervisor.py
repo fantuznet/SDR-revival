@@ -7,6 +7,7 @@ kept free for SDR++ and GNU Radio.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -14,8 +15,8 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from .leases import LeaseManager
 
@@ -38,9 +39,14 @@ class Job:
 
     def summary(self) -> dict:
         return {
-            "name": self.name, "device": self.device, "state": self.state,
-            "command": self.argv, "restarts": self.restarts, "pid": self.pid,
-            "exit_code": self.exit_code, "started_at": self.started_at,
+            "name": self.name,
+            "device": self.device,
+            "state": self.state,
+            "command": self.argv,
+            "restarts": self.restarts,
+            "pid": self.pid,
+            "exit_code": self.exit_code,
+            "started_at": self.started_at,
             "log_tail": list(self.log)[-20:],
         }
 
@@ -77,7 +83,9 @@ class Supervisor:
             job.state = "held"
             return job
         stop = threading.Event()
-        thread = threading.Thread(target=self._run, args=(job, stop), name=f"job-{name}", daemon=True)
+        thread = threading.Thread(
+            target=self._run, args=(job, stop), name=f"job-{name}", daemon=True
+        )
         with self._lock:
             self._stops[name] = stop
             self._threads[name] = thread
@@ -120,16 +128,23 @@ class Supervisor:
             return dict(self._jobs)
 
     def active_on(self, device: str) -> list[Job]:
-        return [j for j in self.jobs().values()
-                if j.device == device and j.state in ("starting", "running", "restarting", "held")]
+        return [
+            j
+            for j in self.jobs().values()
+            if j.device == device and j.state in ("starting", "running", "restarting", "held")
+        ]
 
     # -- internals --------------------------------------------------------
     def _run(self, job: Job, stop: threading.Event) -> None:
         while not stop.is_set():
             try:
                 proc = subprocess.Popen(
-                    job.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, start_new_session=True,
+                    job.argv,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
                 )
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
@@ -175,7 +190,5 @@ class Supervisor:
 
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, sig)
-    except ProcessLookupError:
-        pass

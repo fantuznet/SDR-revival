@@ -5,7 +5,7 @@ tool open in SatDump, Inspectrum, SDR++ and the `sigmf` Python package.
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # SigMF datatype -> (bytes per complex sample, numpy dtype of one component)
@@ -27,12 +27,22 @@ def paths(base) -> tuple:
     return Path(base + ".sigmf-data"), Path(base + ".sigmf-meta")
 
 
-def write_meta(base, datatype, sample_rate, frequency, hw="", description="",
-               author="", recorder="sdrdsp", start=None, extra=None) -> Path:
+def write_meta(
+    base,
+    datatype,
+    sample_rate,
+    frequency,
+    hw="",
+    description="",
+    author="",
+    recorder="sdrdsp",
+    start=None,
+    extra=None,
+) -> Path:
     if datatype not in DATATYPES:
         raise ValueError(f"unsupported SigMF datatype {datatype}")
     _, meta_path = paths(base)
-    start = start or datetime.now(timezone.utc)
+    start = start or datetime.now(UTC)
     meta = {
         "global": {
             "core:datatype": datatype,
@@ -43,11 +53,13 @@ def write_meta(base, datatype, sample_rate, frequency, hw="", description="",
             "core:description": description,
             "core:author": author,
         },
-        "captures": [{
-            "core:sample_start": 0,
-            "core:frequency": float(frequency),
-            "core:datetime": start.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        }],
+        "captures": [
+            {
+                "core:sample_start": 0,
+                "core:frequency": float(frequency),
+                "core:datetime": start.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            }
+        ],
         "annotations": [],
     }
     if extra:
@@ -64,8 +76,9 @@ def read_meta(base) -> dict:
     caps = raw.get("captures") or [{}]
     datatype = g["core:datatype"]
     if datatype not in DATATYPES:
-        raise ValueError(f"{meta_path}: datatype {datatype} not supported "
-                         f"(use one of {', '.join(DATATYPES)})")
+        raise ValueError(
+            f"{meta_path}: datatype {datatype} not supported (use one of {', '.join(DATATYPES)})"
+        )
     return {
         "data": data_path,
         "datatype": datatype,

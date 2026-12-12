@@ -40,14 +40,31 @@ def _gain(station: Station, flag: str) -> list[str]:
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     _rtl_only(st, dev)
-    return ["readsb", "--device-type", "rtlsdr", "--device", dev.serial, *_gain(st, "--gain"),
-            "--net", "--write-json", str(s.data_dir / "decoded" / st.name)]
+    return [
+        "readsb",
+        "--device-type",
+        "rtlsdr",
+        "--device",
+        dev.serial,
+        *_gain(st, "--gain"),
+        "--net",
+        "--write-json",
+        str(s.data_dir / "decoded" / st.name),
+    ]
 
 
 def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     _rtl_only(st, dev)
-    return ["dump1090-fa", "--device-index", dev.serial, *_gain(st, "--gain"), "--net", "--quiet",
-            "--write-json", str(s.data_dir / "decoded" / st.name)]
+    return [
+        "dump1090-fa",
+        "--device-index",
+        dev.serial,
+        *_gain(st, "--gain"),
+        "--net",
+        "--quiet",
+        "--write-json",
+        str(s.data_dir / "decoded" / st.name),
+    ]
 
 
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -89,8 +106,15 @@ DECODERS = {
 def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
     seconds = int(st.extra.get("seconds", 60))
     gain = f"{st.gain:g}" if st.gain is not None else ""
-    return [str(s.scripts_dir / "record-iq.sh"), f"{dev.driver}:{dev.serial}", str(st.freq),
-            str(st.rate or 2_400_000), str(seconds), gain, st.name]
+    return [
+        str(s.scripts_dir / "record-iq.sh"),
+        f"{dev.driver}:{dev.serial}",
+        str(st.freq),
+        str(st.rate or 2_400_000),
+        str(seconds),
+        gain,
+        st.name,
+    ]
 
 
 _DEMO_OUTPUT = {
@@ -120,7 +144,9 @@ def demo_command(st: Station) -> list[str]:
     return [sys.executable, "-c", code]
 
 
-def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings | None = None) -> list[str] | None:
+def build(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings | None = None
+) -> list[str] | None:
     """Command for the station, or None when sdrbox only holds the device."""
     s = s or Settings()
     argv = _build(st, dev, spec, s)

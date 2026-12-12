@@ -59,7 +59,17 @@ class Config:
         return None
 
 
-_STATION_KEYS = {"device", "run", "freq", "rate", "gain", "decoder", "profiles", "offset", "autostart"}
+_STATION_KEYS = {
+    "device",
+    "run",
+    "freq",
+    "rate",
+    "gain",
+    "decoder",
+    "profiles",
+    "offset",
+    "autostart",
+}
 
 
 def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> Station:
@@ -70,7 +80,9 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         raise ConfigError(f"station {name!r}: unknown device {device!r}")
     run = raw.get("run")
     if run not in RUN_TYPES:
-        raise ConfigError(f"station {name!r}: run must be one of {', '.join(RUN_TYPES)}, got {run!r}")
+        raise ConfigError(
+            f"station {name!r}: run must be one of {', '.join(RUN_TYPES)}, got {run!r}"
+        )
     try:
         freq = parse_hz(raw["freq"]) if "freq" in raw else None
         rate = parse_hz(raw["rate"]) if "rate" in raw else None
@@ -111,7 +123,9 @@ def parse(data: dict[str, Any]) -> Config:
             match={str(k): str(v) for k, v in raw["match"].items()},
             options={str(k): str(v) for k, v in (raw.get("options") or {}).items()},
         )
-    stations = {name: _station(name, raw, devices) for name, raw in (data.get("stations") or {}).items()}
+    stations = {
+        name: _station(name, raw, devices) for name, raw in (data.get("stations") or {}).items()
+    }
     for dev in devices:
         auto = [s.name for s in stations.values() if s.device == dev and s.autostart]
         if len(auto) > 1:
@@ -148,7 +162,9 @@ def resolve(config: Config, found: list[Device]) -> dict[str, Resolved]:
             out[name] = Resolved(spec, None, "not plugged in")
         elif len(hits) > 1:
             serials = ", ".join(d.serial for d in hits)
-            out[name] = Resolved(spec, None, f"matches {len(hits)} devices ({serials}); add a serial")
+            out[name] = Resolved(
+                spec, None, f"matches {len(hits)} devices ({serials}); add a serial"
+            )
         elif hits[0].key in claimed:
             out[name] = Resolved(spec, None, f"same device as {claimed[hits[0].key]!r}")
         else:

@@ -18,17 +18,21 @@ def audio_sink(target: str) -> gr.basic_block:
     kind, _, rest = target.partition(":")
     if kind == "audio":
         from gnuradio import audio
+
         return audio.sink(AUDIO_RATE, rest, True)
     if kind == "wav":
         if not rest:
             raise ValueError("wav: needs a path")
-        return blocks.wavfile_sink(rest, 1, AUDIO_RATE, blocks.FORMAT_WAV,
-                                   blocks.FORMAT_PCM_16, False)
+        return blocks.wavfile_sink(
+            rest, 1, AUDIO_RATE, blocks.FORMAT_WAV, blocks.FORMAT_PCM_16, False
+        )
     if kind == "udp":
         from gnuradio import network
+
         host, _, port = rest.rpartition(":")
-        hier = gr.hier_block2("udp_audio", gr.io_signature(1, 1, gr.sizeof_float),
-                              gr.io_signature(0, 0, 0))
+        hier = gr.hier_block2(
+            "udp_audio", gr.io_signature(1, 1, gr.sizeof_float), gr.io_signature(0, 0, 0)
+        )
         to_s16 = blocks.float_to_short(1, 32767)
         # header_type 0 = none; 960 bytes = 10 ms of audio per packet
         udp = network.udp_sink(gr.sizeof_short, 1, host or "127.0.0.1", int(port), 0, 960, False)
