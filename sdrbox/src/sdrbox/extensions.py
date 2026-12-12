@@ -18,7 +18,11 @@ from types import ModuleType
 from typing import Any
 
 # Order matters only for dashboard panel order.
-FEATURES: list[str] = ["sdrbox.openwebrx"]
+FEATURES: list[str] = [
+    "sdrbox.openwebrx",
+    "sdrbox.store",
+    "sdrbox.scheduler",
+]
 
 
 class Extension:

@@ -6,6 +6,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 
 from . import commands
 from .config import Config, Resolved, resolve, unconfigured
@@ -32,6 +33,7 @@ class Manager:
         self.leases = supervisor.leases if supervisor else LeaseManager()
         self.supervisor = supervisor or Supervisor(self.leases)
         self.supervisor.on_message = self._on_message
+        self.supervisor.on_line = self._on_line
         self.feed: deque = deque(maxlen=1000)
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
@@ -42,6 +44,7 @@ class Manager:
     # "message"  (station: str, received: float, data: dict)
     # "started"  (station: str, job: Job)
     # "stopped"  (station: str)
+    # "line"     (station: str, received: float, line: str)  non-JSON output
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 
@@ -71,16 +74,26 @@ class Manager:
         return r.device.key
 
     # -- stations --------------------------------------------------------
-    def start_station(self, name: str) -> Job:
-        """Start a station, first stopping whatever else runs on its device."""
+    def start_station(
+        self, name: str, *, label: str | None = None, extra: dict | None = None
+    ) -> Job:
+        """Start a station, first stopping whatever else runs on its device.
+
+        label replaces the station name in output file names and extra is
+        merged into the station's extra keys, for this run only (the
+        scheduler uses both for timed recordings).
+        """
         with self._lock:
             st = self.config.stations.get(name)
             if st is None:
                 raise StationError(f"unknown station {name!r}")
             key = self.device_key(st.device)
             r = self.resolved[st.device]
+            run_as = st
+            if label or extra:
+                run_as = replace(st, name=label or st.name, extra={**st.extra, **(extra or {})})
             try:
-                argv = commands.build(st, r.device, r.spec, self.settings)
+                argv = commands.build(run_as, r.device, r.spec, self.settings)
             except commands.CommandError as exc:
                 raise StationError(str(exc)) from None
             for job in self.supervisor.active_on(key):
@@ -130,9 +143,17 @@ class Manager:
 
     # -- views -----------------------------------------------------------
     def _on_message(self, job: Job, msg: dict) -> None:
-        received = time.time()
-        self.feed.append({"station": job.name, "received": received, "data": msg})
-        self.emit("message", station=job.name, received=received, data=msg)
+        self.publish(job.name, msg)
+
+    def publish(self, station: str, data: dict, received: float | None = None) -> None:
+        """Add a decoded message to the feed and tell "message" listeners."""
+        received = time.time() if received is None else received
+        self.feed.append({"station": station, "received": received, "data": data})
+        self.emit("message", station=station, received=received, data=data)
+
+    def _on_line(self, job: Job, line: str) -> None:
+        if self._listeners.get("line"):
+            self.emit("line", station=job.name, received=time.time(), line=line)
 
     def snapshot(self) -> dict:
         jobs = self.supervisor.jobs()

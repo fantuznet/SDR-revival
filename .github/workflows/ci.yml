@@ -95,10 +95,10 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 python3-venv
-      - name: Install sdrbox with web and test extras
+      - name: Install sdrbox with web, test and sat extras
         run: |
           python3 -m venv /tmp/venv
-          /tmp/venv/bin/pip install -q -e './sdrbox[web,test]' pytest-cov
+          /tmp/venv/bin/pip install -q -e './sdrbox[web,test,sat]' pytest-cov
       - name: Run tests with a coverage floor
         working-directory: sdrbox
         run: /tmp/venv/bin/pytest -q --cov=sdrbox --cov-report=term-missing:skip-covered --cov-fail-under=85

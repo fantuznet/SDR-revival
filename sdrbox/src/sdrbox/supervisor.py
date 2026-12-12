@@ -63,6 +63,7 @@ class Supervisor:
         self.max_restarts = max_restarts
         self.backoff = backoff
         self.on_message = on_message
+        self.on_line: Callable[[Job, str], None] | None = None  # lines that are not JSON
         self._jobs: dict[str, Job] = {}
         self._procs: dict[str, subprocess.Popen] = {}
         self._stops: dict[str, threading.Event] = {}
@@ -97,11 +98,11 @@ class Supervisor:
             job = self._jobs.get(name)
             stop = self._stops.pop(name, None)
             thread = self._threads.pop(name, None)
+            if stop:
+                stop.set()  # under the lock: _run sees it or we see its process
             proc = self._procs.get(name)
         if job is None:
             return None
-        if stop:
-            stop.set()
         if proc and proc.poll() is None:
             _signal_group(proc, signal.SIGTERM)
             try:
@@ -152,6 +153,8 @@ class Supervisor:
             else:
                 with self._lock:
                     self._procs[job.name] = proc
+                    if stop.is_set():  # stopped while starting
+                        _signal_group(proc, signal.SIGTERM)
                 job.pid, job.state = proc.pid, "running"
                 for line in proc.stdout:  # type: ignore[union-attr]
                     self._line(job, line.rstrip("\n"))
@@ -182,11 +185,14 @@ class Supervisor:
             try:
                 msg = json.loads(line)
             except ValueError:
-                return
+                msg = None
             if isinstance(msg, dict):
                 job.messages.append(msg)
                 if self.on_message:
                     self.on_message(job, msg)
+                return
+        if self.on_line:
+            self.on_line(job, line)
 
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:

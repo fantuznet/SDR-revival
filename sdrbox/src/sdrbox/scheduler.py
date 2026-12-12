@@ -1,0 +1,673 @@
+"""Scheduled jobs: start a station at set times or for satellite passes.
+
+A `schedules:` section in stations.yaml lists entries such as
+
+    schedules:
+      meteor-passes:
+        station: meteor              # a station from the stations section
+        satellites: [METEOR-M2-3, METEOR-M2-4]
+        min_elevation: 20            # skip passes lower than this (degrees)
+        priority: 10
+      evening-airband:
+        station: airband
+        at: weekdays 18:00           # see CronRule
+        duration: 2h
+
+At the start of a run the scheduler starts the station (which stops
+whatever ran on that device), and at the end it stops it and restarts the
+station that ran before. Runs on the same device that overlap are settled
+by priority (then by who starts first); the loser is skipped and listed
+with the reason. Satellite passes need `location:` (top level or per entry)
+and orbital elements: see satpass.ElementSource and the `satellites:`
+section.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import threading
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Any
+
+from . import satpass
+from .extensions import Extension
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DAY_SETS = {
+    "daily": set(range(7)),
+    "everyday": set(range(7)),
+    "weekdays": set(range(5)),
+    "weekends": {5, 6},
+}
+WINDOW = timedelta(hours=24)
+DEFAULT_MANUAL = timedelta(minutes=15)
+
+
+class ScheduleError(ValueError):
+    pass
+
+
+_DUR = re.compile(r"(\d+(?:\.\d+)?)\s*([hms])")
+
+
+def parse_duration(value: Any) -> timedelta:
+    """'90s', '10m', '1h30m', or a number of seconds."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        secs = float(value)
+    else:
+        text = str(value).strip().lower().replace(" ", "")
+        if re.fullmatch(r"\d+(\.\d+)?", text):
+            secs = float(text)
+        elif text and re.fullmatch(r"(\d+(\.\d+)?[hms])+", text):
+            secs = sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u] for n, u in _DUR.findall(text))
+        else:
+            raise ScheduleError(f"bad duration {value!r}: use e.g. 90s, 10m, 1h30m")
+    if secs <= 0:
+        raise ScheduleError(f"duration must be positive, got {value!r}")
+    return timedelta(seconds=secs)
+
+
+def _parse_days(text: str) -> set[int]:
+    if text in DAY_SETS:
+        return set(DAY_SETS[text])
+    out: set[int] = set()
+    for part in text.split(","):
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a not in DAYS or b not in DAYS:
+                raise ScheduleError(f"bad day range {part!r}")
+            i, j = DAYS.index(a), DAYS.index(b)
+            out |= {d % 7 for d in range(i, j + 1 if j >= i else j + 8)}
+        elif part[:3] in DAYS and DAYS[DAYS.index(part[:3])].startswith(part[:3]):
+            out.add(DAYS.index(part[:3]))
+        else:
+            raise ScheduleError(f"bad day {part!r} (mon..sun, weekdays, weekends, daily)")
+    return out
+
+
+def _parse_hhmm(text: str) -> tuple[int, int]:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        raise ScheduleError(f"bad time {text!r}: use HH:MM (24 h)")
+    return int(m[1]), int(m[2])
+
+
+@dataclass(frozen=True)
+class CronRule:
+    """A small cron: `[days] HH:MM[,HH:MM...]` or `[days] every N(m|h)`.
+
+    days is daily (default), weekdays, weekends, or a list/range of mon..sun
+    such as `mon,wed,fri` or `mon-fri`. `every` counts from midnight, so
+    `every 90m` runs at 00:00, 01:30, 03:00 ... each listed day.
+    """
+
+    text: str
+    days: frozenset[int]
+    times: tuple[tuple[int, int], ...] = ()
+    every: int = 0  # minutes
+
+    @classmethod
+    def parse(cls, text: Any) -> CronRule:
+        if isinstance(text, list):
+            text = ",".join(str(t) for t in text)
+        raw = str(text).strip()
+        words = raw.lower().split()
+        if not words:
+            raise ScheduleError("empty 'at'")
+        days: set[int] = set(range(7))
+        if not re.match(r"\d", words[0]) and words[0] != "every":
+            days = _parse_days(words.pop(0))
+        if not words:
+            raise ScheduleError(f"{raw!r}: missing time")
+        if words[0] == "every":
+            m = re.fullmatch(r"(\d+)(m|min|h)", "".join(words[1:]))
+            if not m or int(m[1]) == 0:
+                raise ScheduleError(f"{raw!r}: use 'every N m' or 'every N h'")
+            minutes = int(m[1]) * (60 if m[2] == "h" else 1)
+            return cls(raw, frozenset(days), every=minutes)
+        times = tuple(sorted({_parse_hhmm(t) for t in "".join(words).split(",") if t}))
+        return cls(raw, frozenset(days), times=times)
+
+    def occurrences(self, start: date, end: date):
+        """Local wall-clock datetimes (naive) on days start..end."""
+        d = start
+        while d <= end:
+            if d.weekday() in self.days:
+                if self.every:
+                    for minute in range(0, 24 * 60, self.every):
+                        yield datetime(d.year, d.month, d.day, minute // 60, minute % 60)
+                else:
+                    for h, m in self.times:
+                        yield datetime(d.year, d.month, d.day, h, m)
+            d += timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class Schedule:
+    name: str
+    station: str
+    device: str
+    priority: int = 0
+    rule: CronRule | None = None
+    duration: timedelta | None = None
+    satellites: tuple[str, ...] = ()
+    min_elevation: float = 0.0
+    horizon: float = 0.0
+    location: satpass.Location | None = None
+    enabled: bool = True
+
+    @property
+    def kind(self) -> str:
+        return "satellite" if self.satellites else "cron"
+
+
+def parse_schedules(config: Any) -> list[Schedule]:
+    sections = getattr(config, "sections", None) or {}
+    raw = sections.get("schedules") or {}
+    if not isinstance(raw, dict):
+        raise ScheduleError("schedules: expected a mapping of name -> entry")
+    top_loc = sections.get("location")
+    out = []
+    for name, entry in raw.items():
+        if not isinstance(entry, dict):
+            raise ScheduleError(f"schedule {name!r}: expected a mapping")
+        try:
+            out.append(_schedule(str(name), entry, config, top_loc))
+        except (satpass.SatError, ScheduleError) as exc:
+            raise ScheduleError(f"schedule {name!r}: {exc}") from None
+    return out
+
+
+def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
+    station = e.get("station")
+    st = config.stations.get(station)
+    if st is None:
+        raise ScheduleError(f"unknown station {station!r}")
+    sats = e.get("satellites", e.get("satellite"))
+    if isinstance(sats, str):
+        sats = [sats]
+    if sats and "at" in e:
+        raise ScheduleError("use either 'at' or 'satellites', not both")
+    common = {
+        "name": name,
+        "station": station,
+        "device": st.device,
+        "priority": int(e.get("priority", 0)),
+        "enabled": bool(e.get("enabled", True)),
+    }
+    if sats:
+        loc_raw = e.get("location", top_loc)
+        if loc_raw is None:
+            raise ScheduleError("satellite passes need a 'location: {lat, lon, alt}'")
+        return Schedule(
+            **common,
+            satellites=tuple(str(s) for s in sats),
+            min_elevation=float(e.get("min_elevation", 10)),
+            horizon=float(e.get("horizon", 0)),
+            location=satpass.Location.parse(loc_raw),
+            duration=parse_duration(e["duration"]) if "duration" in e else None,
+        )
+    if "at" not in e:
+        raise ScheduleError("needs 'at' (times) or 'satellites'")
+    if "duration" not in e:
+        raise ScheduleError("needs 'duration' (e.g. 10m)")
+    return Schedule(**common, rule=CronRule.parse(e["at"]), duration=parse_duration(e["duration"]))
+
+
+def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementSource:
+    raw = (getattr(config, "sections", None) or {}).get("satellites") or {}
+    if not isinstance(raw, dict):
+        raise ScheduleError("satellites: expected a mapping")
+    max_age = raw.get("max_age", "12h")
+    return satpass.ElementSource(
+        file=tle_file or raw.get("tle_file"),
+        cache_dir=raw.get("cache_dir", "/var/lib/sdrbox/tle"),
+        max_age=parse_duration(max_age).total_seconds(),
+    )
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+@dataclass
+class Run:
+    schedule: str
+    station: str
+    device: str
+    start: datetime
+    end: datetime
+    priority: int = 0
+    satellite: str | None = None
+    max_elevation: float | None = None
+    manual: bool = False
+    status: str = "planned"  # planned skipped running done failed
+    reason: str | None = None
+    previous: str | None = None  # station restored when the run ends
+    label: str | None = None
+
+    @property
+    def id(self) -> str:
+        return f"{self.schedule}@{self.start.astimezone(UTC):%Y%m%dT%H%M%SZ}"
+
+    def file_label(self) -> str:
+        """Label for recordings: the satellite (or schedule) name.
+
+        record-iq.sh puts the UTC start time in front, so files read
+        <time>_<device>_<freq>_<satellite>.sigmf-data.
+        """
+        return _slug(self.satellite or self.schedule)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "schedule": self.schedule,
+            "station": self.station,
+            "device": self.device,
+            "start": self.start.isoformat(timespec="seconds"),
+            "end": self.end.isoformat(timespec="seconds"),
+            "seconds": round((self.end - self.start).total_seconds()),
+            "priority": self.priority,
+            "satellite": self.satellite,
+            "max_elevation": self.max_elevation,
+            "manual": self.manual,
+            "status": self.status,
+            "reason": self.reason,
+            "previous": self.previous,
+            "label": self.label,
+        }
+
+
+def _local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+@dataclass
+class Scheduler:
+    """Plans runs and, given a manager, starts and stops them on tick()."""
+
+    config: Any
+    manager: Any = None
+    clock: Callable[[], datetime] = _local_now
+    tz: tzinfo | None = None  # wall-clock zone for 'at' times; None = system local
+    elements: satpass.ElementSource | None = None
+    interval: float = 5.0
+    schedules: list[Schedule] = field(default_factory=list)
+
+    def __post_init__(self):
+        if not self.schedules:
+            self.schedules = parse_schedules(self.config)
+        self.by_name = {s.name: s for s in self.schedules}
+        self.active: dict[str, Run] = {}  # device -> running run
+        self.finished: dict[str, Run] = {}  # run id -> done/failed/skipped run
+        self.log: deque = deque(maxlen=200)
+        self.errors: list[str] = []
+        self._orbits: dict[str, satpass.Orbit] | None = None
+        self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # -- time ------------------------------------------------------------
+    def now(self) -> datetime:
+        t = self.clock()
+        return t if t.tzinfo else t.astimezone()
+
+    def _localize(self, naive: datetime) -> datetime:
+        return naive.replace(tzinfo=self.tz) if self.tz else naive.astimezone()
+
+    def _note(self, text: str) -> None:
+        self.log.append({"time": self.now().isoformat(), "event": text})
+
+    # -- candidates ------------------------------------------------------
+    def _cron_runs(self, s: Schedule, start: datetime, end: datetime) -> list[Run]:
+        assert s.rule and s.duration
+        wall = start.astimezone(self.tz) if self.tz else start.astimezone()
+        first = (wall - s.duration).date() - timedelta(days=1)
+        last = end.astimezone(self.tz).date() if self.tz else end.astimezone().date()
+        out = []
+        for naive in s.rule.occurrences(first, last):
+            t0 = self._localize(naive)
+            t1 = t0 + s.duration
+            if t1 > start and t0 < end:
+                out.append(Run(s.name, s.station, s.device, t0, t1, s.priority))
+        return out
+
+    def orbits(self) -> dict[str, satpass.Orbit]:
+        if self._orbits is None:
+            names = sorted({n for s in self.schedules for n in s.satellites})
+            if not names:
+                self._orbits = {}
+                return self._orbits
+            src = self.elements or element_source(self.config)
+            try:
+                self._orbits = src.orbits(names)
+            except (satpass.SatError, OSError, ValueError) as exc:
+                self.errors.append(str(exc))
+                self._orbits = {}
+            self.errors += src.errors
+            src.errors.clear()
+            missing = [n for n in names if n not in self._orbits]
+            if missing and self._orbits is not None:
+                self.errors.append(f"no orbital elements for {', '.join(missing)}")
+        return self._orbits
+
+    def reload_elements(self) -> None:
+        with self._lock:
+            self._orbits = None
+            self._pass_cache.clear()
+            self.errors = []
+
+    def _sat_runs(self, s: Schedule, start: datetime, end: datetime) -> list[Run]:
+        assert s.location is not None
+        cached = self._pass_cache.get(s.name)
+        if cached is None or cached[0] > start - timedelta(hours=2) or cached[1] < end:
+            c0, c1 = start - timedelta(hours=2), end + timedelta(hours=12)
+            found: list[satpass.Pass] = []
+            for sat in s.satellites:
+                orbit = self.orbits().get(sat)
+                if orbit is None:
+                    continue
+                try:
+                    for p in satpass.passes(orbit, s.location, c0, c1, s.min_elevation, s.horizon):
+                        found.append(satpass.Pass(sat, p.aos, p.los, p.max_elevation, p.max_at))
+                except satpass.SatError as exc:
+                    self.errors.append(str(exc))
+            cached = (c0, c1, found)
+            self._pass_cache[s.name] = cached
+        return [
+            Run(
+                s.name,
+                s.station,
+                s.device,
+                p.aos,
+                p.los,
+                s.priority,
+                satellite=p.satellite,
+                max_elevation=p.max_elevation,
+            )
+            for p in cached[2]
+            if p.los > start and p.aos < end
+        ]
+
+    def candidates(self, start: datetime, end: datetime) -> list[Run]:
+        out: list[Run] = []
+        for s in self.schedules:
+            if not s.enabled:
+                continue
+            out += self._sat_runs(s, start, end) if s.satellites else self._cron_runs(s, start, end)
+        return out
+
+    # -- planning --------------------------------------------------------
+    def plan(self, now: datetime | None = None, window: timedelta = WINDOW) -> list[Run]:
+        """Active and upcoming runs until now + window, conflicts resolved."""
+        now = now or self.now()
+        with self._lock:
+            runs = [r for r in self.candidates(now, now + window) if r.id not in self.finished]
+            active_ids = {r.id for r in self.active.values()}
+            runs = [r for r in runs if r.id not in active_ids]
+            accepted: list[Run] = list(self.active.values())
+            order = sorted(runs, key=lambda r: (-r.priority, r.start, r.schedule))
+            for r in order:
+                clash = next(
+                    (
+                        a
+                        for a in accepted
+                        if a.device == r.device and a.start < r.end and r.start < a.end
+                    ),
+                    None,
+                )
+                if clash is None:
+                    accepted.append(r)
+                else:
+                    r.status = "skipped"
+                    why = (
+                        "is running" if clash.status == "running" else f"priority {clash.priority}"
+                    )
+                    r.reason = f"overlaps {clash.schedule} on {r.device} ({why})"
+            return sorted(order + list(self.active.values()), key=lambda r: (r.start, r.schedule))
+
+    # -- running ---------------------------------------------------------
+    def _current_station(self, device: str) -> str | None:
+        key = self.manager.device_key(device)
+        jobs = self.manager.supervisor.active_on(key)
+        return jobs[0].name if jobs else None
+
+    def _begin(self, run: Run, now: datetime) -> None:
+        st = self.manager.config.stations[run.station]
+        try:
+            previous = self._current_station(run.device)
+            kw: dict[str, Any] = {}
+            if st.run == "recorder":
+                run.label = run.file_label()
+                seconds = max(1, int((run.end - now).total_seconds()))
+                kw = {"label": run.label, "extra": {"seconds": seconds}}
+            self.manager.start_station(run.station, **kw)
+        except Exception as exc:
+            run.status, run.reason = "failed", str(exc)
+            self.finished[run.id] = run
+            self._note(f"{run.schedule}: could not start {run.station}: {exc}")
+            return
+        run.status = "running"
+        run.previous = previous if previous != run.station else None
+        self.active[run.device] = run
+        what = f" for {run.satellite} (max {run.max_elevation}°)" if run.satellite else ""
+        pre = f", preempting {previous}" if run.previous else ""
+        self._note(f"{run.schedule}: started {run.station} on {run.device}{what}{pre}")
+
+    def _finish(self, run: Run, status: str = "done") -> None:
+        self.active.pop(run.device, None)
+        run.status = status
+        self.finished[run.id] = run
+        job = self.manager.supervisor.get(run.station)
+        try:
+            current = self._current_station(run.device)
+        except Exception:
+            current = None
+        if job is not None and job.state == "stopped":
+            self._note(f"{run.schedule}: {run.station} was stopped by hand; nothing restored")
+            return
+        if current not in (None, run.station):
+            self._note(f"{run.schedule}: {run.device} now runs {current}; leaving it")
+            return
+        with contextlib.suppress(Exception):
+            self.manager.stop_station(run.station)
+        if run.previous:
+            try:
+                self.manager.start_station(run.previous)
+                self._note(f"{run.schedule}: done, restored {run.previous} on {run.device}")
+            except Exception as exc:
+                self._note(f"{run.schedule}: done, could not restore {run.previous}: {exc}")
+        else:
+            self._note(f"{run.schedule}: done, {run.device} idle")
+
+    def tick(self, now: datetime | None = None) -> None:
+        now = now or self.now()
+        with self._lock:
+            for run in list(self.active.values()):
+                if run.end <= now:
+                    self._finish(run)
+            if self.manager is None:
+                return
+            for run in self.plan(now):
+                if run.status == "skipped" and run.start <= now:
+                    if run.id not in self.finished:
+                        self.finished[run.id] = run
+                        self._note(f"{run.schedule}: skipped, {run.reason}")
+                elif run.status == "planned" and run.start <= now < run.end:
+                    self._begin(run, now)
+            # forget old history
+            cutoff = now - timedelta(days=2)
+            for rid in [k for k, r in self.finished.items() if r.end < cutoff]:
+                del self.finished[rid]
+
+    def run_now(self, name: str, now: datetime | None = None) -> Run:
+        s = self.by_name.get(name)
+        if s is None:
+            raise KeyError(name)
+        now = now or self.now()
+        with self._lock:
+            busy = self.active.get(s.device)
+            if busy is not None:
+                raise ScheduleError(f"{s.device} is busy with schedule {busy.schedule}")
+            run = Run(
+                s.name,
+                s.station,
+                s.device,
+                now,
+                now + (s.duration or DEFAULT_MANUAL),
+                s.priority,
+                satellite=s.satellites[0] if s.satellites else None,
+                manual=True,
+            )
+            self._begin(run, now)
+            if run.status == "failed":
+                raise ScheduleError(run.reason or "failed")
+            return run
+
+    # -- views -----------------------------------------------------------
+    def upcoming(self, hours: float = 24) -> dict:
+        now = self.now()
+        with self._lock:
+            runs = self.plan(now, timedelta(hours=hours))
+            recent = sorted(self.finished.values(), key=lambda r: r.start)
+        return {
+            "now": now.isoformat(),
+            "schedules": [
+                {
+                    "name": s.name,
+                    "station": s.station,
+                    "device": s.device,
+                    "kind": s.kind,
+                    "priority": s.priority,
+                    "enabled": s.enabled,
+                }
+                for s in self.schedules
+            ],
+            "runs": [r.to_dict() for r in runs],
+            "recent": [r.to_dict() for r in recent[-20:]],
+            "log": list(self.log)[-50:],
+            "errors": list(dict.fromkeys(self.errors)),
+        }
+
+
+class SchedulerExtension(Extension):
+    name = "schedule"
+    script = "schedule.js"
+
+    def __init__(self, scheduler: Scheduler):
+        self.scheduler = scheduler
+
+    def start(self) -> None:
+        sch = self.scheduler
+
+        def loop() -> None:
+            while True:
+                with contextlib.suppress(Exception):
+                    sch.tick()
+                if sch._stop.wait(sch.interval):
+                    return
+
+        sch._thread = threading.Thread(target=loop, name="scheduler", daemon=True)
+        sch._thread.start()
+
+    def stop(self) -> None:
+        self.scheduler._stop.set()
+        if self.scheduler._thread:
+            self.scheduler._thread.join(5)
+
+    def status(self) -> dict:
+        sch = self.scheduler
+        with sch._lock:
+            nxt = next((r for r in sch.plan() if r.status == "planned"), None)
+            active = [r.to_dict() for r in sch.active.values()]
+        return {"active": active, "next": nxt.to_dict() if nxt else None}
+
+    def routes(self, app: Any) -> None:
+        from fastapi import HTTPException
+
+        sch = self.scheduler
+
+        @app.get("/api/schedule")
+        def schedule(hours: float = 24):
+            return sch.upcoming(min(max(hours, 0), 24 * 7))
+
+        @app.post("/api/schedule/{name}/run-now")
+        def run_now(name: str):
+            try:
+                return sch.run_now(name).to_dict()
+            except KeyError:
+                raise HTTPException(404, f"unknown schedule {name!r}") from None
+            except ScheduleError as exc:
+                raise HTTPException(409, str(exc)) from None
+
+
+def make_extension(args, config, manager) -> SchedulerExtension | None:
+    try:
+        schedules = parse_schedules(config)
+    except ScheduleError as exc:
+        raise SystemExit(f"error: {exc}") from None
+    if not schedules:
+        return None
+    tle = getattr(args, "tle_file", None)
+    return SchedulerExtension(
+        Scheduler(config, manager, schedules=schedules, elements=element_source(config, tle))
+    )
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--tle-file", help="orbital elements (TLE or OMM JSON) instead of CelesTrak"
+    )
+
+
+# -- CLI ------------------------------------------------------------------
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("schedule", help="scheduled runs and satellite passes")
+    ssub = p.add_subparsers(dest="schedule_command", required=True)
+    ls = ssub.add_parser("list", help="runs in the next hours, conflicts resolved")
+    ls.add_argument("--hours", type=float, default=24)
+    ls.add_argument("--tle-file", help="orbital elements (TLE or OMM JSON) instead of CelesTrak")
+    ls.add_argument("--utc", action="store_true", help="show times in UTC")
+    ls.set_defaults(func=cmd_list)
+
+
+def cmd_list(args, out) -> int:
+    from . import config as cfg
+    from .cli import _table
+
+    try:
+        conf = cfg.load(args.config)
+        schedules = parse_schedules(conf)
+        sch = Scheduler(
+            conf, schedules=schedules or [], elements=element_source(conf, args.tle_file)
+        )
+    except (cfg.ConfigError, ScheduleError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if not schedules:
+        out.write("No schedules in the stations file.\n")
+        return 0
+    view = sch.upcoming(args.hours)
+    fmt = "%Y-%m-%d %H:%M:%S"
+
+    def show(iso: str) -> str:
+        t = datetime.fromisoformat(iso)
+        return (t.astimezone(UTC) if args.utc else t.astimezone()).strftime(fmt)
+
+    rows = [["START", "END", "SCHEDULE", "STATION", "DEVICE", "DETAIL", "STATUS"]]
+    for r in view["runs"]:
+        detail = f"{r['satellite']} max {r['max_elevation']}°" if r["satellite"] else ""
+        status = r["status"] + (f": {r['reason']}" if r["reason"] else "")
+        times = [show(r["start"]), show(r["end"])[11:]]
+        rows.append([*times, r["schedule"], r["station"], r["device"], detail, status])
+    _table(rows, out)
+    for e in view["errors"]:
+        out.write(f"warning: {e}\n")
+    return 0

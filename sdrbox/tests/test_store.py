@@ -1,0 +1,413 @@
+import io
+import json
+import os
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from helpers import wait_for
+from sdrbox.cli import main
+from sdrbox.commands import Settings
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.store import (
+    AircraftPoller,
+    Store,
+    StoreExtension,
+    classify,
+    make_extension,
+    parse_direwolf,
+    parse_multimon,
+    parse_time,
+)
+from sdrbox.supervisor import Supervisor
+from sdrbox.web import create_app
+
+from sdrbox import config as cfg
+from sdrbox import store as store_mod
+
+ADSB = {"hex": "4B1805", "flight": "SWR123  ", "alt_baro": 37000}
+ISM = {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5}
+APRS = {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"}
+PAGER = {"protocol": "POCSAG1200", "address": 1234567, "message": "FIRE ALARM"}
+AIS = {"class": "AIS", "mmsi": 269057000, "shipname": "MS ZUERICH"}
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "m.db")
+    yield s
+    s.close()
+
+
+def test_classify_by_fields_and_decoder():
+    assert classify(ADSB) == ("adsb", "4b1805", "SWR123")
+    assert classify(ISM) == ("ism", "1234", "Acurite-Tower")
+    assert classify(APRS) == ("aprs", "HB9XYZ-9", "!4700.00N/00800.00E>")
+    assert classify(PAGER) == ("pager", "1234567", "FIRE ALARM")
+    assert classify(AIS) == ("ais", "269057000", "MS ZUERICH")
+    assert classify({"note": "x"}) == ("other", None, None)
+    assert classify({"model": "X", "channel": 2}) == ("ism", "2", "X")
+    # the station's decoder wins over guessing
+    assert classify({"icao": "abc"}, "dump1090")[0] == "adsb"
+    assert classify({"foo": 1}, "rtl_433") == ("ism", None, None)
+
+
+def test_add_search_filters(store):
+    t0 = 1_800_000_000.0
+    store.add("adsb", ADSB, t0, "readsb")
+    store.add("ism", ISM, t0 + 10, "rtl_433")
+    store.add("aprs", APRS, t0 + 20)
+    store.add("pagers", PAGER, t0 + 30)
+    store.add("ais", AIS, t0 + 40)
+    res = store.search()
+    assert res["total"] == 5 and res["items"][0]["kind"] == "ais"  # newest first
+    assert res["items"][0]["iso"].endswith("Z")
+    assert store.search(q="swr123")["items"][0]["ident"] == "4b1805"
+    assert store.search(q="HB9XYZ")["items"][0]["station"] == "aprs"
+    assert store.search(q="fire alarm")["total"] == 1
+    assert store.search(q="fire nothing")["total"] == 0
+    assert store.search(q="zuer")["total"] == 1  # prefix match
+    assert store.search(kind="ism")["items"][0]["data"]["temperature_C"] == 4.5
+    assert store.search(kind="ism,adsb")["total"] == 2
+    assert store.search(station="pagers")["total"] == 1
+    assert store.search(since=t0 + 15, until=t0 + 35)["total"] == 2
+    page = store.search(limit=2, offset=2)
+    assert page["total"] == 5 and [m["kind"] for m in page["items"]] == ["aprs", "ism"]
+
+
+def test_like_fallback_matches_fts(tmp_path):
+    s = Store(tmp_path / "like.db", fts=False)
+    assert s.fts is False
+    s.add("aprs", APRS)
+    s.add("pagers", {**PAGER, "message": "100% done_now"})
+    assert s.search(q="hb9xyz")["total"] == 1
+    assert s.search(q="100%")["total"] == 1
+    assert s.search(q="done_now")["total"] == 1
+    assert s.search(q="d_ne")["total"] == 0  # _ is literal, not a wildcard
+    s.close()
+
+
+def test_wal_and_stats(store, tmp_path):
+    assert store.fts is True
+    mode = store._db.execute("PRAGMA journal_mode").fetchone()[0]
+    assert mode == "wal"
+    store.add("adsb", ADSB, 100.0, "readsb")
+    store.add("adsb", {**ADSB, "hex": "abcdef"}, 200.0, "readsb")
+    store.add("ism", ISM, 150.0)
+    st = store.stats()
+    assert st["total"] == 3 and st["first"] == 100.0
+    assert st["kinds"]["adsb"] == {"count": 2, "last": 200.0, "distinct": 2}
+    assert st["stations"]["ism"]["count"] == 1
+    assert store.count() == 3
+
+
+def test_purge_removes_from_index(store):
+    store.add("ism", ISM, 100.0)
+    store.add("ism", {**ISM, "id": 99}, 1000.0)
+    assert store.purge(500.0) == 1
+    assert store.search(q="acurite")["total"] == 1
+    assert store._db.execute("SELECT count(*) FROM messages_fts").fetchone()[0] == 1
+
+
+def test_concurrent_inserts_and_reads(store):
+    errors = []
+
+    def writer(n):
+        try:
+            for i in range(200):
+                store.add(f"st{n}", {"model": "T", "id": i}, None, "rtl_433")
+        except Exception as exc:  # pragma: no cover - would fail the test
+            errors.append(exc)
+
+    def reader():
+        try:
+            for _ in range(50):
+                store.search(q="T", limit=5)
+                store.stats()
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
+    threads += [threading.Thread(target=reader) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert store.count() == 1600
+    assert store.stats()["stations"]["st3"]["count"] == 200
+
+
+def test_failed_batch_rolls_back(store):
+    with pytest.raises(TypeError):
+        store.add_many([("a", ISM, 1.0, None), ("b", ISM, "not-a-time", None), (None, {}, 1, None)])
+    assert store.count() == 0
+
+
+def test_parse_direwolf():
+    m = parse_direwolf("[0.3] HB9XYZ-9>APDR16,WIDE1-1,WIDE2-1:!4700.50N/00800.00W>hello")
+    assert m["src"] == "HB9XYZ-9" and m["dst"] == "APDR16"
+    assert m["path"] == ["WIDE1-1", "WIDE2-1"]
+    assert m["lat"] == pytest.approx(47.00833, abs=1e-4) and m["lon"] == -8.0
+    m = parse_direwolf("n0call>APRS:>status text")
+    assert m["src"] == "N0CALL" and "lat" not in m
+    assert m["info"] == ">status text"
+    assert parse_direwolf("Dire Wolf version 1.7") is None
+
+
+def test_parse_multimon():
+    m = parse_multimon("POCSAG1200: Address: 1234567  Function: 0  Alpha:   FIRE ALARM<NUL>")
+    assert m == {
+        "protocol": "POCSAG1200",
+        "address": 1234567,
+        "function": 0,
+        "type": "alpha",
+        "message": "  FIRE ALARM<NUL>",
+    }
+    assert parse_multimon("POCSAG512: Address:   12  Function: 3")["address"] == 12
+    m = parse_multimon("FLEX|2026-12-10 10:00:00|1600/2/K/A|07.120|001234567|ALN|Test|msg")
+    assert m["protocol"] == "FLEX" and m["address"] == 1234567 and m["message"] == "Test|msg"
+    assert parse_multimon("multimon-ng 1.3.0") is None
+    assert parse_multimon("FLEX|short") is None
+
+
+def test_parse_time():
+    assert parse_time(None) is None and parse_time("") is None
+    assert parse_time(5) == 5.0 and parse_time("12.5") == 12.5
+    assert parse_time("2h", now=10_000) == 10_000 - 7200
+    assert parse_time("1d", now=100_000) == 100_000 - 86400
+    assert parse_time("2026-12-10T00:00:00Z") == 1796860800.0
+    assert isinstance(parse_time("2026-12-10T00:00:00"), float)
+    with pytest.raises(ValueError):
+        parse_time("yesterday")
+
+
+def _aircraft(path, now, aircraft):
+    path.write_text(json.dumps({"now": now, "aircraft": aircraft}))
+
+
+def test_aircraft_poller_dedupes(store, tmp_path):
+    f = tmp_path / "aircraft.json"
+    poller = AircraftPoller(store, interval=60)
+    ac = {"hex": "4B1805", "flight": "SWR123 ", "alt_baro": 37000, "seen": 1, "messages": 9}
+    _aircraft(f, 1000, [ac, {"hex": "old", "seen": 300}, {"flight": "nohex"}])
+    assert poller.poll_file("adsb", f, now=1000) == 1
+    assert poller.poll_file("adsb", f, now=1001) == 0  # file unchanged
+    _aircraft(f, 1010, [{**ac, "alt_baro": 36000}])
+    os.utime(f, (1, 1))
+    assert poller.poll_file("adsb", f, now=1010) == 0  # same flight, too soon
+    _aircraft(f, 1020, [{**ac, "squawk": "7700"}])
+    os.utime(f, (2, 2))
+    assert poller.poll_file("adsb", f, now=1020) == 1  # squawk changed
+    _aircraft(f, 1100, [ac])
+    os.utime(f, (3, 3))
+    assert poller.poll_file("adsb", f, now=1100) == 1  # interval passed
+    assert poller.poll_file("adsb", tmp_path / "missing.json") == 0
+    rows = store.search(kind="adsb")["items"]
+    assert len(rows) == 3 and rows[-1]["label"] == "SWR123"
+    assert rows[-1]["time"] == 999 and "seen" not in rows[-1]["data"]
+    # forgets aircraft after a long silence
+    _aircraft(f, 5000, [])
+    os.utime(f, (4, 4))
+    poller.poll_file("adsb", f, now=5000)
+    assert poller._last == {}
+
+
+SECTIONS = {
+    "devices": {
+        "rtl1": {"match": {"driver": "rtlsdr", "serial": "00000001"}},
+        "rtl2": {"match": {"driver": "rtlsdr", "serial": "00000002"}},
+    },
+    "stations": {
+        "adsb": {"device": "rtl1", "run": "decoder", "decoder": "readsb", "freq": "1090M"},
+        "aprs": {
+            "device": "rtl2",
+            "run": "decoder",
+            "decoder": "direwolf",
+            "freq": "144.8M",
+            "autostart": False,
+        },
+        "pagers": {
+            "device": "rtl2",
+            "run": "decoder",
+            "decoder": "multimon",
+            "freq": "466M",
+            "autostart": False,
+        },
+    },
+    "store": {"retention_days": 7},
+}
+
+
+@pytest.fixture
+def mgr(tmp_path):
+    m = Manager(
+        cfg.parse(SECTIONS),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True, data_dir=tmp_path / "srv"),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    yield m
+    m.shutdown()
+
+
+def test_extension_stores_events_and_text_lines(mgr, store):
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    mgr.publish("adsb", {"hex": "abc123", "flight": "X1"})
+    job = type("J", (), {"name": "aprs"})()
+    mgr._on_line(job, "[0] HB9XYZ>APRS:!4700.00N/00800.00E>x")
+    mgr._on_line(job, "not a frame")
+    mgr._on_line(type("J", (), {"name": "pagers"})(), "POCSAG1200: Address: 7  Function: 0")
+    mgr._on_line(type("J", (), {"name": "adsb"})(), "readsb chatter")
+    kinds = sorted(m["kind"] for m in store.search()["items"])
+    assert kinds == ["adsb", "aprs", "pager"]
+    assert [m["station"] for m in mgr.feed][-2:] == ["aprs", "pagers"]
+
+
+def test_extension_polls_running_adsb_jobs_and_purges(mgr, store, tmp_path):
+    ext = StoreExtension(store, retention_days=7)
+    ext.attach(mgr)
+    mgr.start_station("adsb")
+    d = tmp_path / "srv" / "decoded" / "adsb"
+    d.mkdir(parents=True)
+    _aircraft(d / "aircraft.json", time.time(), [{"hex": "4ca1b2", "flight": "EIN1", "seen": 0}])
+    store.add("old", ISM, time.time() - 30 * 86400)
+    ext.tick()
+    assert store.search(q="EIN1")["total"] == 1
+    assert store.search(station="old")["total"] == 0  # purged by retention
+    assert ext.status()["count"] >= 1
+    assert StoreExtension(store, retention_days=None).purge() == 0
+    assert StoreExtension(store).poll_aircraft() == 0  # no manager
+
+
+def test_tick_counts_errors(store):
+    ext = StoreExtension(store)
+
+    def boom():
+        raise RuntimeError("x")
+
+    ext.poll_aircraft = boom
+    ext.tick()
+    assert ext.errors == 1
+
+
+def test_background_thread_start_stop(store):
+    ext = StoreExtension(store, poll_interval=0.01)
+    calls = []
+    ext.poll_aircraft = lambda: calls.append(1) or 0
+    ext.start()
+    assert wait_for(lambda: len(calls) >= 3)
+    ext.stop()
+
+
+def test_live_demo_jobs_reach_the_store(mgr, store):
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    mgr.start_station("adsb")
+    assert wait_for(lambda: store.count() >= 1, timeout=10)
+    assert store.search()["items"][0]["kind"] == "adsb"
+
+
+@pytest.fixture
+def client(mgr, store):
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    app = create_app(mgr, autostart=False, health_interval=3600, extensions=[ext])
+    store.add("adsb", ADSB, 1_800_000_000.0, "readsb")
+    store.add("pagers", PAGER, 1_800_000_100.0, "multimon")
+    with TestClient(app) as c:
+        yield c
+
+
+def test_api_messages(client):
+    r = client.get("/api/messages?q=fire")
+    assert r.status_code == 200 and r.json()["total"] == 1
+    assert client.get("/api/messages?kind=adsb").json()["items"][0]["ident"] == "4b1805"
+    assert client.get("/api/messages?since=1800000050").json()["total"] == 1
+    assert client.get("/api/messages?until=2027-01-01T00:00:00Z").json()["total"] == 0
+    assert client.get("/api/messages?limit=1&offset=1").json()["items"][0]["kind"] == "adsb"
+    assert client.get("/api/messages?kind=bogus").status_code == 400
+    assert client.get("/api/messages?since=soon").status_code == 400
+    stats = client.get("/api/messages/stats").json()
+    assert stats["kinds"]["pager"]["count"] == 1 and stats["stations"]["adsb"]["count"] == 1
+    csv_r = client.get("/api/messages/export.csv?kind=pager")
+    assert csv_r.headers["content-type"].startswith("text/csv")
+    lines = csv_r.text.strip().splitlines()
+    assert lines[0] == "time,station,kind,ident,label,data" and "FIRE ALARM" in lines[1]
+    assert len(lines) == 2
+    s = client.get("/api/status").json()
+    assert s["store"]["count"] == 2 and "/static/store.js" in s["panels"]
+    assert client.get("/static/store.js").status_code == 200
+
+
+class Args:
+    db = None
+    no_store = False
+
+
+def test_make_extension(mgr, tmp_path, monkeypatch):
+    args = Args()
+    args.no_store = True
+    assert make_extension(args, mgr.config, mgr) is None
+    args = Args()
+    args.db = str(tmp_path / "x" / "m.db")
+    ext = make_extension(args, mgr.config, mgr)
+    assert ext.store.path == args.db and ext.retention_days == 7
+    off = cfg.parse({**SECTIONS, "store": {"enabled": False}})
+    assert make_extension(Args(), off, mgr) is None
+    conf = cfg.parse({**SECTIONS, "store": {"path": str(tmp_path / "c.db")}})
+    assert make_extension(Args(), conf, mgr).store.path == str(tmp_path / "c.db")
+    # default path not writable: falls back to the user's home
+    monkeypatch.setattr(store_mod, "_usable", lambda p: False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ext = make_extension(Args(), mgr.config, mgr)
+    assert ext.store.path.startswith(str(tmp_path / "home"))
+    with pytest.raises(ValueError):
+        make_extension(Args(), cfg.parse({**SECTIONS, "store": [1]}), mgr)
+
+
+def test_usable(tmp_path):
+    assert store_mod._usable(tmp_path / "a" / "b" / "m.db")
+
+
+def run(*argv):
+    out = io.StringIO()
+    code = main(list(argv), out=out)
+    return code, out.getvalue()
+
+
+def test_cli_messages(tmp_path):
+    db = tmp_path / "m.db"
+    code, text = run("--config", str(tmp_path / "none.yaml"), "messages", "search", "--db", str(db))
+    assert code == 1 and "No message database" in text
+    code, text = run("messages", "stats", "--db", str(db))
+    assert code == 1
+    s = Store(db)
+    s.add("adsb", ADSB, 1_800_000_000.0, "readsb")
+    s.add("pagers", PAGER, 1_800_000_100.0, "multimon")
+    s.close()
+    code, text = run("messages", "search", "--db", str(db))
+    assert code == 0 and "SWR123" in text and "2 of 2 shown" in text
+    code, text = run("messages", "search", "fire", "--db", str(db), "--json")
+    assert code == 0 and json.loads(text.splitlines()[0])["kind"] == "pager"
+    code, text = run("messages", "search", "--kind", "adsb", "--db", str(db), "--csv")
+    assert code == 0 and text.count("\n") == 2
+    code, text = run("messages", "search", "nothing", "--db", str(db))
+    assert code == 1 and "No messages" in text
+    code, text = run("messages", "search", "--since", "later", "--db", str(db))
+    assert code == 2
+    code, text = run("messages", "stats", "--db", str(db))
+    assert code == 0 and "pager" in text and "2 messages" in text
+
+
+def test_cli_messages_uses_config_path(tmp_path):
+    db = tmp_path / "from-config.db"
+    Store(db).add("ism", ISM)
+    conf = tmp_path / "s.yaml"
+    conf.write_text(f"devices: {{}}\nstations: {{}}\nstore: {{path: {db}}}\n")
+    code, text = run("--config", str(conf), "messages", "search", "acurite")
+    assert code == 0 and "Acurite" in text
