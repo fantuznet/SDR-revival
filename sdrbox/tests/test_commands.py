@@ -1,0 +1,66 @@
+from pathlib import Path
+
+import pytest
+
+from sdrbox import commands, config as cfg
+from sdrbox.inventory import Device
+
+RTL = Device("rtlsdr", "00000001")
+AIR = Device("airspy", "a7")
+S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/sdr"))
+
+
+def station(**kw):
+    data = {"devices": {"d": {"match": {"driver": "x"}}}, "stations": {"s": {"device": "d", **kw}}}
+    conf = cfg.parse(data)
+    return conf.stations["s"], conf.devices["d"]
+
+
+def test_readsb():
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", gain=40)
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[:5] == ["readsb", "--device-type", "rtlsdr", "--device", "00000001"]
+    assert "--gain" in argv and "40" in argv
+    assert argv[-1] == "/srv/sdr/decoded/s"
+
+
+def test_readsb_needs_rtl():
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    with pytest.raises(commands.CommandError, match="needs an RTL-SDR"):
+        commands.build(st, AIR, spec, S)
+
+
+def test_rtl_433_rtl_and_soapy():
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
+    assert commands.build(st, RTL, spec, S)[:5] == ["rtl_433", "-d", ":00000001", "-f", "433920000"]
+    assert commands.build(st, AIR, spec, S)[2] == "driver=airspy,serial=a7"
+
+
+def test_direwolf_pipe():
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M")
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[:2] == ["sh", "-c"]
+    assert argv[2] == "rtl_fm -d 00000001 -f 144800000 -s 22050 - | direwolf -r 22050 -D 1 -t 0 -"
+
+
+def test_recorder_and_extra_args():
+    st, spec = station(run="recorder", freq="137.9M", rate="2.5M", seconds=900, args=["--x"])
+    argv = commands.build(st, AIR, spec, S)
+    assert argv == ["/opt/box/scripts/record-iq.sh", "airspy:a7", "137900000", "2500000", "900", "", "s", "--x"]
+
+
+def test_free_and_openwebrx_have_no_command():
+    st, spec = station(run="free")
+    assert commands.build(st, RTL, spec, S) is None
+    st, spec = station(run="openwebrx", profiles=["2m"])
+    assert commands.build(st, RTL, spec, S) is None
+
+
+def test_unknown_decoder():
+    st, spec = station(run="decoder", decoder="nope", freq="1M")
+    with pytest.raises(commands.CommandError, match="unknown decoder"):
+        commands.build(st, RTL, spec, S)
+
+
+def test_default_scripts_dir_is_repo_scripts():
+    assert (commands.Settings().scripts_dir / "record-iq.sh").exists()

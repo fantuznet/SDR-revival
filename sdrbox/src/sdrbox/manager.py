@@ -1,0 +1,139 @@
+"""Ties it together: stations file + devices on the bus + running jobs."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+
+from . import commands
+from .config import Config, Resolved, resolve, unconfigured
+from .inventory import Backend
+from .leases import LeaseManager
+from .supervisor import Job, Supervisor
+
+
+class StationError(RuntimeError):
+    pass
+
+
+class Manager:
+    def __init__(
+        self,
+        config: Config,
+        backend: Backend,
+        settings: commands.Settings | None = None,
+        supervisor: Supervisor | None = None,
+    ):
+        self.config = config
+        self.backend = backend
+        self.settings = settings or commands.Settings()
+        self.leases = supervisor.leases if supervisor else LeaseManager()
+        self.supervisor = supervisor or Supervisor(self.leases)
+        self.supervisor.on_message = self._on_message
+        self.feed: deque = deque(maxlen=1000)
+        self._lock = threading.RLock()
+        self.resolved: dict[str, Resolved] = {}
+        self.refresh()
+
+    # -- devices ---------------------------------------------------------
+    def refresh(self) -> dict[str, Resolved]:
+        found = self.backend.enumerate()
+        with self._lock:
+            self.resolved = resolve(self.config, found)
+            self._unnamed = unconfigured(self.config, found)
+        return self.resolved
+
+    def device_key(self, device_name: str) -> str:
+        r = self.resolved.get(device_name)
+        if r is None:
+            raise StationError(f"unknown device {device_name!r}")
+        if r.device is None:
+            raise StationError(f"device {device_name!r}: {r.problem}")
+        return r.device.key
+
+    # -- stations --------------------------------------------------------
+    def start_station(self, name: str) -> Job:
+        """Start a station, first stopping whatever else runs on its device."""
+        with self._lock:
+            st = self.config.stations.get(name)
+            if st is None:
+                raise StationError(f"unknown station {name!r}")
+            key = self.device_key(st.device)
+            r = self.resolved[st.device]
+            try:
+                argv = commands.build(st, r.device, r.spec, self.settings)
+            except commands.CommandError as exc:
+                raise StationError(str(exc)) from None
+            for job in self.supervisor.active_on(key):
+                if job.name != name:
+                    self.supervisor.stop(job.name)
+            return self.supervisor.start(name, key, argv, restart=st.run != "recorder")
+
+    def stop_station(self, name: str) -> Job | None:
+        with self._lock:
+            if name not in self.config.stations:
+                raise StationError(f"unknown station {name!r}")
+            return self.supervisor.stop(name)
+
+    def free_device(self, device_name: str) -> list[str]:
+        """Stop everything on a device so SDR++ or GNU Radio can open it."""
+        with self._lock:
+            key = self.device_key(device_name)
+            stopped = [j.name for j in self.supervisor.active_on(key)]
+            for n in stopped:
+                self.supervisor.stop(n)
+            return stopped
+
+    def autostart(self) -> dict[str, str]:
+        """Start each device's autostart station. Returns station -> result."""
+        results = {}
+        for dev in self.config.devices:
+            st = self.config.autostart_station(dev)
+            if st is None:
+                continue
+            try:
+                self.start_station(st.name)
+                results[st.name] = "started"
+            except Exception as exc:  # noqa: BLE001  (report, keep going)
+                results[st.name] = f"error: {exc}"
+        return results
+
+    def shutdown(self) -> None:
+        self.supervisor.stop_all()
+
+    # -- views -----------------------------------------------------------
+    def _on_message(self, job: Job, msg: dict) -> None:
+        self.feed.append({"station": job.name, "received": time.time(), "data": msg})
+
+    def snapshot(self) -> dict:
+        jobs = self.supervisor.jobs()
+        devices = []
+        for name, r in self.resolved.items():
+            key = r.device.key if r.device else None
+            active = self.supervisor.active_on(key) if key else []
+            devices.append({
+                "name": name,
+                "key": key,
+                "label": r.device.label if r.device else "",
+                "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
+                "present": r.device is not None,
+                "problem": r.problem,
+                "active": active[0].name if active else None,
+                "stations": [s.name for s in self.config.stations_for(name)],
+            })
+        stations = []
+        for st in self.config.stations.values():
+            job = jobs.get(st.name)
+            stations.append({
+                "name": st.name, "device": st.device, "run": st.run, "freq": st.freq,
+                "rate": st.rate, "decoder": st.decoder, "profiles": list(st.profiles),
+                "autostart": st.autostart,
+                "state": job.state if job else "stopped",
+                "job": job.summary() if job else None,
+            })
+        return {
+            "devices": devices,
+            "stations": stations,
+            "unnamed": [{"key": d.key, "label": d.label} for d in self._unnamed],
+        }
