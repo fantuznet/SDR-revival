@@ -83,6 +83,33 @@ def cmd_status(args, out) -> int:
     return 0 if all(r.device for r in resolved.values()) else 1
 
 
+def cmd_serve(args, out) -> int:
+    try:
+        conf = cfg.load(args.config)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    import uvicorn
+
+    from .commands import Settings
+    from .manager import Manager
+    from .web import create_app
+
+    settings = Settings(demo=args.demo_jobs or args.simulate == "demo")
+    if args.data_dir:
+        settings = Settings(data_dir=Path(args.data_dir), demo=settings.demo)
+    manager = Manager(conf, make_backend(args.simulate), settings)
+    app = create_app(
+        manager,
+        autostart=not args.no_autostart,
+        health_interval=args.health_interval,
+        health_log=Path(args.health_log) if args.health_log else None,
+        openwebrx_url=args.openwebrx_url,
+    )
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sdrbox", description="Run several SDRs from one place")
     p.add_argument("--config", default=str(cfg.DEFAULT_PATH), help="stations file")
@@ -92,6 +119,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("devices", help="list SDRs on the USB bus").set_defaults(func=cmd_devices)
     sub.add_parser("check", help="validate the stations file").set_defaults(func=cmd_check)
     sub.add_parser("status", help="configured devices, presence and jobs").set_defaults(func=cmd_status)
+    serve = sub.add_parser("serve", help="run jobs and the dashboard")
+    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
+    serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")
+    serve.add_argument("--health-log", default="/var/log/sdr-box/health.log")
+    serve.add_argument("--data-dir", help="recordings and decoder output (default /srv/sdr)")
+    serve.add_argument("--openwebrx-url", default=None, help="link shown on the dashboard")
+    serve.add_argument("--demo-jobs", action="store_true",
+                       help="run stand-in jobs that print sample decodes (implied by --simulate demo)")
+    serve.set_defaults(func=cmd_serve)
     return p
 
 

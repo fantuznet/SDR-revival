@@ -1,0 +1,20 @@
+# sdrbox: runs the stations in /etc/sdrbox/stations.yaml and the dashboard on :8080.
+# Install: see sdrbox/README.md
+[Unit]
+Description=sdrbox multi-receiver control
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdr
+Group=plugdev
+ExecStart=/opt/sdr-box/venv/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073
+Restart=on-failure
+RestartSec=5
+# Jobs run as children; stopping sdrbox stops them.
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,7 @@ device and frequency. Stations can add arguments with `args: [...]`.
 from __future__ import annotations
 
 import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ class CommandError(ValueError):
 class Settings:
     scripts_dir: Path = Path(__file__).resolve().parents[3] / "scripts"
     data_dir: Path = Path("/srv/sdr")
+    demo: bool = False  # replace real tools with a fake that prints sample output
 
 
 def _rtl_only(station: Station, device: Device) -> None:
@@ -91,9 +93,43 @@ def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
             str(st.rate or 2_400_000), str(seconds), gain, st.name]
 
 
+_DEMO_OUTPUT = {
+    "readsb": {"hex": "4b1805", "flight": "SWR123", "alt_baro": 37000, "gs": 451},
+    "dump1090": {"hex": "4b1a2e", "flight": "EZS45KP", "alt_baro": 12500, "gs": 288},
+    "rtl_433": {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5, "humidity": 81},
+    "direwolf": {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"},
+    "multimon": {"protocol": "POCSAG1200", "address": 1234567, "message": "TEST"},
+}
+
+
+def demo_command(st: Station) -> list[str]:
+    """A stand-in job: prints one JSON line every few seconds."""
+    sample = _DEMO_OUTPUT.get(st.decoder or "", {"note": f"{st.run} running"})
+    code = (
+        "import json,random,sys,time\n"
+        f"m={sample!r}\n"
+        "while True:\n"
+        "    d=dict(m)\n"
+        "    for k,v in d.items():\n"
+        "        if k not in ('id','address') and isinstance(v,(int,float)) and not isinstance(v,bool):\n"
+        "            x=v*random.uniform(.97,1.03); d[k]=round(x,1) if isinstance(v,float) else int(x)\n"
+        "    print(json.dumps(d),flush=True); time.sleep(random.uniform(1,4))\n"
+    )
+    if st.run == "recorder":
+        code = "import time\nprint('recording (demo)',flush=True)\ntime.sleep(20)\nprint('done')\n"
+    return [sys.executable, "-c", code]
+
+
 def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings | None = None) -> list[str] | None:
     """Command for the station, or None when sdrbox only holds the device."""
     s = s or Settings()
+    argv = _build(st, dev, spec, s)
+    if argv is not None and s.demo:
+        return demo_command(st)
+    return argv
+
+
+def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str] | None:
     extra = [str(a) for a in st.extra.get("args", [])]
     if st.run in ("free", "openwebrx"):
         return None
