@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Fake SDR tool for tests/smoke/run.sh. Linked into a temp bin dir under each
+# tool's name (lsusb, rtl_test, hackrf_transfer, ...). Logs every call to
+# $SMOKE_CALLS and answers according to $SMOKE_SCENARIO (pass | fail).
+# Writing capture files: random bytes for "pass", zeros or short files for "fail".
+set -u
+tool=$(basename "$0")
+printf '%s %s\n' "$tool" "$*" >> "${SMOKE_CALLS:?}"
+scenario=${SMOKE_SCENARIO:-pass}
+
+# Value following a flag: argval -n "$@"
+argval() { local f=$1; shift; while [[ $# -gt 0 ]]; do [[ $1 == "$f" ]] && { echo "${2:-}"; return; }; shift; done; }
+fill() { # fill <file> <bytes>: random for pass, zeros for flat
+  if [[ $scenario == pass ]]; then head -c "$2" /dev/urandom > "$1"; else head -c "$2" /dev/zero > "$1"; fi
+}
+
+case "$tool" in
+  lsusb)
+    id=$(argval -d "$@")
+    case "$scenario:$id" in
+      *:1fc9:000c) exit 1 ;;                                  # never in DFU
+      pass:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
+      pass:1d50:60a1) echo "Bus 003 Device 002: ID 1d50:60a1 OpenMoko Airspy" ;;
+      pass:1d50:6089) echo "Bus 001 Device 005: ID 1d50:6089 Great Scott Gadgets HackRF One" ;;
+      pass:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
+      fail:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
+      fail:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
+      *) exit 1 ;;                                            # fail: Airspy and HackRF missing
+    esac ;;
+  rtl_test)
+    if [[ " $* " == *" -t "* && " $* " != *" -d "* ]]; then
+      echo "Found 2 device(s):"
+      echo "  0:  RTLSDRBlog, Blog V3, SN: 00000001"
+      echo "  1:  Nooelec, NESDR SMArt v5, SN: 00000002"
+    else
+      echo "Found Rafael Micro R820T tuner"
+    fi ;;
+  rtl_sdr)
+    n=$(argval -n "$@"); out="${!#}"
+    if [[ $scenario == pass ]]; then fill "$out" $((n * 2)); echo "Reading samples in sync mode..."
+    else fill "$out" $((n / 2)); echo "Short read, samples lost, exiting!"; fi ;;
+  airspy_info)
+    echo "Board ID Number: 0 (AIRSPY)"
+    echo "Firmware Version: AirSpy NOS v1.0.0-rc10-6-g4008185 2020-05-08" ;;
+  airspy_rx)
+    n=$(argval -n "$@"); fill "$(argval -r "$@")" $((n * 4)) ;;
+  hackrf_info)
+    if [[ $scenario == pass ]]; then
+      echo "Found HackRF"; echo "Firmware Version: 2024.02.1 (API:1.08)"; echo "Hardware Revision: r9"
+    else echo "No HackRF boards found."; exit 1; fi ;;
+  hackrf_transfer)
+    n=$(argval -n "$@"); fill "$(argval -r "$@")" $((n * 2)); echo "19.1 MiB / 1.000 sec = 19.1 MiB/second" ;;
+  bladeRF-cli)
+    script="$*"
+    if [[ "$script" == *"rx config"* ]]; then
+      file=$(sed -n 's/.*file=\([^ ;]*\).*/\1/p' <<<"$script"); n=$(sed -n 's/.* n=\([0-9]*\).*/\1/p' <<<"$script")
+      fill "$file" $((n * 4))
+    elif [[ "$script" == *"xb 200"* ]]; then
+      echo "  Enabling XB-200"
+    else
+      echo "  Firmware version: 2.4.0"; echo "  FPGA version: 0.15.3"
+      echo "  FPGA size: 115 KLE"; echo "  USB speed: SuperSpeed"
+    fi ;;
+  SoapySDRUtil)
+    echo "Found device 0"; echo "  driver = rtlsdr"; echo "Found device 1"; echo "  driver = bladerf" ;;
+  sdrbox)
+    case "${1:-}" in
+      devices) printf 'DRIVER  SERIAL    LABEL\nrtlsdr  00000001  Blog V3\n' ;;
+      check) if [[ $scenario == pass ]]; then echo "/etc/sdrbox/stations.yaml: 5 devices, 4 stations, OK"
+             else echo "error: /etc/sdrbox/stations.yaml not found"; exit 2; fi ;;
+    esac ;;
+  *) echo "stub: unknown tool $tool" >&2; exit 127 ;;
+esac
+exit 0
