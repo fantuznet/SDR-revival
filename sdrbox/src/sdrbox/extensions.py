@@ -1,0 +1,59 @@
+"""Optional features plug into sdrbox here without touching the core.
+
+A feature is a module listed in FEATURES. It may define any of:
+
+    add_commands(subparsers)                 extra `sdrbox <cmd>` subcommands
+    add_serve_args(parser)                   extra `sdrbox serve` options
+    make_extension(args, config, manager)    returns an Extension or None
+
+An Extension subscribes to manager events in attach(), adds API routes in
+routes(), runs background work between start() and stop(), and may ship a
+dashboard panel as static/<script>.
+"""
+
+from __future__ import annotations
+
+import importlib
+from types import ModuleType
+from typing import Any
+
+# Order matters only for dashboard panel order.
+FEATURES: list[str] = []
+
+
+class Extension:
+    name: str = "extension"
+    script: str | None = None  # file in static/ the dashboard loads as a panel
+
+    def attach(self, manager: Any) -> None:
+        pass
+
+    def routes(self, app: Any) -> None:
+        pass
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def status(self) -> dict | None:
+        """Extra data merged into /api/status under the extension's name."""
+        return None
+
+
+def modules() -> list[ModuleType]:
+    return [importlib.import_module(m) for m in FEATURES]
+
+
+def build(args: Any, config: Any, manager: Any) -> list[Extension]:
+    out = []
+    for mod in modules():
+        factory = getattr(mod, "make_extension", None)
+        if factory is None:
+            continue
+        ext = factory(args, config, manager)
+        if ext is not None:
+            ext.attach(manager)
+            out.append(ext)
+    return out

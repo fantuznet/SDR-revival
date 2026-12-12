@@ -10,8 +10,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import health
+from .extensions import Extension
 from .leases import DeviceBusy
 from .manager import Manager, StationError
 
@@ -24,6 +26,7 @@ def create_app(
     health_interval: float = 300.0,
     health_log: Path | None = None,
     openwebrx_url: str | None = None,
+    extensions: list[Extension] | tuple[Extension, ...] = (),
 ) -> FastAPI:
     state: dict = {"health": []}
     stop = threading.Event()
@@ -46,11 +49,17 @@ def create_app(
         run_health()
         thread = threading.Thread(target=health_loop, name="health", daemon=True)
         thread.start()
+        for ext in extensions:
+            ext.start()
         yield
         stop.set()
+        for ext in reversed(extensions):
+            with contextlib.suppress(Exception):
+                ext.stop()
         manager.shutdown()
 
     app = FastAPI(title="sdrbox", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def guard(fn, *args):
         try:
@@ -69,6 +78,11 @@ def create_app(
         snap = manager.snapshot()
         snap["health"] = state["health"]
         snap["openwebrx_url"] = openwebrx_url
+        snap["panels"] = [f"/static/{e.script}" for e in extensions if e.script]
+        for ext in extensions:
+            extra = ext.status()
+            if extra is not None:
+                snap[ext.name] = extra
         return snap
 
     @app.get("/api/health")
@@ -103,5 +117,8 @@ def create_app(
     def refresh():
         manager.refresh()
         return manager.snapshot()
+
+    for ext in extensions:
+        ext.routes(app)
 
     return app

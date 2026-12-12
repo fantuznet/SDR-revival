@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from . import config as cfg
+from . import extensions
 from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
 from .units import format_hz
 
@@ -101,12 +102,14 @@ def cmd_serve(args, out) -> int:
     if args.data_dir:
         settings = Settings(data_dir=Path(args.data_dir), demo=settings.demo)
     manager = Manager(conf, make_backend(args.simulate), settings)
+    exts = extensions.build(args, conf, manager)
     app = create_app(
         manager,
         autostart=not args.no_autostart,
         health_interval=args.health_interval,
         health_log=Path(args.health_log) if args.health_log else None,
         openwebrx_url=args.openwebrx_url,
+        extensions=exts,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
@@ -140,6 +143,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="run stand-in jobs that print sample decodes (implied by --simulate demo)",
     )
     serve.set_defaults(func=cmd_serve)
+    for mod in extensions.modules():
+        if hasattr(mod, "add_serve_args"):
+            mod.add_serve_args(serve)
+        if hasattr(mod, "add_commands"):
+            mod.add_commands(sub)
     return p
 
 
