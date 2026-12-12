@@ -287,8 +287,12 @@ def active(m, device):
     return {d["name"]: d["active"] for d in m.snapshot()["devices"]}[device]
 
 
-def runner(manager, schedules, clock):
+def runner(manager, schedules, clock, stations=None):
     conf = conf_with(schedules)
+    if stations:
+        conf = cfg.parse(
+            {**BASE, "stations": {**BASE["stations"], **stations}, "schedules": schedules}
+        )
     manager.config = conf  # same devices and stations, plus schedules
     return Scheduler(conf, manager, clock=clock, tz=UTC, elements=tle_source())
 
@@ -337,6 +341,28 @@ def test_satellite_pass_records_with_label_and_length(manager, monkeypatch):
     sch.tick(run.end)
     assert active(manager, "airspy") == "hf"
     assert calls[-1] == ("hf", {})
+
+
+def test_timed_sdrdsp_recording_gets_the_run_length(manager, monkeypatch):
+    calls = []
+    real = manager.start_station
+
+    def spy(name, **kw):
+        calls.append((name, kw))
+        return real(name, **kw)
+
+    monkeypatch.setattr(manager, "start_station", spy)
+    clock = Clock(T0)
+    sch = runner(
+        manager,
+        {"r": {"station": "iq", "at": "06:10", "duration": "7m"}},
+        clock,
+        stations={"iq": {"device": "airspy", "run": "sdrdsp", "command": "record",
+                         "freq": "137.9M", "seconds": 60, "autostart": False}},
+    )  # fmt: skip
+    sch.tick(clock.advance(minutes=10))
+    name, kw = calls[-1]
+    assert name == "iq" and kw["extra"]["seconds"] == 7 * 60 and kw["label"]
 
 
 def test_restore_when_previous_idle_and_after_manual_stop(manager):
@@ -464,7 +490,7 @@ def test_extension_api(manager):
     )
     ext = SchedulerExtension(sch)
     app = create_app(manager, autostart=False, health_interval=3600, extensions=[ext])
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
         body = c.get("/api/schedule").json()
         assert body["runs"][0]["schedule"] == "p" and body["errors"] == []
         assert [x["name"] for x in body["schedules"]] == ["p", "m"]

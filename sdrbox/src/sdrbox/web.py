@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import health
@@ -18,6 +18,10 @@ from .leases import DeviceBusy
 from .manager import Manager, StationError
 
 STATIC = Path(__file__).parent / "static"
+
+
+CSRF_HEADER = "X-Sdrbox"
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
 def create_app(
@@ -59,6 +63,17 @@ def create_app(
         manager.shutdown()
 
     app = FastAPI(title="sdrbox", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        # The dashboard has no login, so a web page open in any browser on
+        # the LAN could otherwise POST here (start/stop stations, restart
+        # OpenWebRX+). Browsers only send a custom header cross-site after a
+        # CORS preflight, which this app never grants.
+        if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+            return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
+        return await call_next(request)
+
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def guard(fn, *args):

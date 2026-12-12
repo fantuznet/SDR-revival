@@ -76,6 +76,13 @@ if [ -s "$MEDIA/authorized_keys" ] && grep -q . "$MEDIA/authorized_keys"; then
   done < "$MEDIA/authorized_keys"
   chown "$USERNAME:$USERNAME" "$home/.ssh/authorized_keys"; chmod 0600 "$home/.ssh/authorized_keys"
   echo "installed SSH keys for $USERNAME"
+  # With a key in place, SSH takes keys only: the password hash is inside the
+  # image (and the image workflow's artifact), so it must not open SSH too.
+  # 10- sorts before Ubuntu's 50-cloud-init.conf, and sshd keeps the first value.
+  install -d -m 0755 /etc/ssh/sshd_config.d
+  printf '# sdr-box image: an SSH key was installed, so no password logins.\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' \
+    > /etc/ssh/sshd_config.d/10-sdr-box.conf
+  echo "SSH password login off (key login only)"
 fi
 if [ "${SDRBOX_IMAGE_EXPIRE_PASSWORD:-0}" = 1 ]; then
   chage -d 0 "$USERNAME" && echo "password of $USERNAME expires at first login"

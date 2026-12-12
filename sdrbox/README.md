@@ -189,6 +189,10 @@ OpenWebRX+'s device list and restarts the container. See
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`.
 Interactive docs at `/docs`.
 
+The dashboard has no login: keep port 8080 on your LAN. To stop other web
+pages in a LAN browser from driving it, every `POST` must carry the header
+`X-Sdrbox: 1` (the dashboard sends it; with curl add `-H 'X-Sdrbox: 1'`).
+
 ## Not done yet
 
 - Satellite recordings are raw IQ; decoding them (SatDump) is still manual.

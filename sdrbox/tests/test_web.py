@@ -22,7 +22,7 @@ def client(example_config_path, tmp_path):
     app = create_app(
         m, health_interval=3600, health_log=tmp_path / "health.log", openwebrx_url="http://box:8073"
     )
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
         c.manager = m
         c.log = tmp_path / "health.log"
         yield c
@@ -42,6 +42,12 @@ def test_feed_fills_from_demo_jobs(client):
     items = client.get("/api/feed?station=ism").json()
     assert items and all(i["station"] == "ism" for i in items)
     assert "temperature_C" in items[0]["data"]
+
+
+def test_post_without_csrf_header_is_refused(client):
+    r = client.post("/api/refresh", headers={"X-Sdrbox": ""})
+    assert r.status_code == 403 and "X-Sdrbox" in r.json()["detail"]
+    assert client.get("/api/status", headers={"X-Sdrbox": ""}).status_code == 200  # reads stay open
 
 
 def test_start_stop_free(client):

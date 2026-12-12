@@ -531,7 +531,7 @@ def test_make_extension(example_config_path, tmp_path):
 def test_api_and_panel(setup):
     manager, bridge, _runner, settings = setup
     app = create_app(manager, autostart=False, health_interval=3600, extensions=[bridge])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client:
         status = client.get("/api/status").json()
         assert "/static/openwebrx.js" in status["panels"]
         assert status["openwebrx"]["settings"] == str(settings)

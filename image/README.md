@@ -66,7 +66,7 @@ What the script does:
 | `--no-confirm` | off | zero-touch stick, see above; asks you to type `erase` |
 | `--debs DIR` | `dist/` | `.deb` files to install; without any, first boot runs `scripts/01-install.sh` |
 | `--build-debs` | off | run `scripts/build-debs.sh` first |
-| `--ssh-key FILE` | none | public key(s) for `sdr`; recommended |
+| `--ssh-key FILE` | none | public key(s) for `sdr`; recommended. With a key, SSH password login is turned off (the console still takes the password) |
 | `--password-hash HASH` | generated | `openssl passwd -6`; without it a random password is printed, saved next to the ISO and expires at first login |
 | `--hostname`, `--user` | `sdrbox`, `sdr` | |
 | `--keymap`, `--timezone`, `--country` | `us`, `Etc/UTC`, `CH` | |
