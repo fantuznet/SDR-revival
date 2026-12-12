@@ -1,0 +1,85 @@
+import pytest
+
+from helpers import py, wait_for
+from sdrbox import commands, config as cfg, health
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.manager import Manager, StationError
+from sdrbox.supervisor import Supervisor
+from sdrbox.leases import LeaseManager
+
+LONG = py("import json,time\nprint(json.dumps({'msg':'hello'}),flush=True)\ntime.sleep(30)")
+
+
+@pytest.fixture(autouse=True)
+def fake_decoders(monkeypatch):
+    monkeypatch.setitem(commands.DECODERS, "readsb", lambda st, dev, spec, s: LONG)
+    monkeypatch.setitem(commands.DECODERS, "rtl_433", lambda st, dev, spec, s: LONG)
+    monkeypatch.setitem(commands.DECODERS, "crash", lambda st, dev, spec, s: py("raise SystemExit(1)"))
+
+
+@pytest.fixture
+def mgr(example_config_path):
+    m = Manager(cfg.load(example_config_path), SimulatedBackend(DEMO_DEVICES),
+                supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)))
+    yield m
+    m.shutdown()
+
+
+def test_autostart_starts_one_station_per_device(mgr):
+    results = mgr.autostart()
+    assert results == {"adsb": "started", "ism": "started", "hf": "started",
+                       "vhf-uhf": "started", "explore": "started"}
+    snap = mgr.snapshot()
+    active = {d["name"]: d["active"] for d in snap["devices"]}
+    assert active == {"rtl-v3": "adsb", "nesdr": "ism", "airspy": "hf",
+                      "bladerf": "vhf-uhf", "hackrf": "explore"}
+    assert wait_for(lambda: len(mgr.feed) >= 2)
+    assert {m["station"] for m in mgr.feed} == {"adsb", "ism"}
+
+
+def test_switching_station_on_a_device(mgr):
+    mgr.start_station("ism")
+    mgr.start_station("airband")  # same NESDR: ism must stop first
+    states = {s["name"]: s["state"] for s in mgr.snapshot()["stations"]}
+    assert states["ism"] == "stopped" and states["airband"] == "held"
+
+
+def test_free_device(mgr):
+    mgr.start_station("hf")
+    assert mgr.free_device("airspy") == ["hf"]
+    assert mgr.leases.holder(mgr.device_key("airspy")) is None
+
+
+def test_errors(mgr, example_config_path):
+    with pytest.raises(StationError, match="unknown station"):
+        mgr.start_station("nope")
+    mgr.backend.unplug(mgr.device_key("hackrf"))
+    mgr.refresh()
+    with pytest.raises(StationError, match="not plugged in"):
+        mgr.start_station("explore")
+
+
+def test_health(mgr, tmp_path):
+    conf = cfg.parse({
+        "devices": {"a": {"match": {"driver": "rtlsdr", "serial": "00000001"}},
+                    "b": {"match": {"driver": "rtlsdr", "serial": "00000002"}},
+                    "gone": {"match": {"driver": "sdrplay"}}},
+        "stations": {"good": {"device": "a", "run": "decoder", "decoder": "readsb", "freq": "1090M"},
+                     "bad": {"device": "b", "run": "decoder", "decoder": "crash", "freq": "1M"}},
+    })
+    m = Manager(conf, SimulatedBackend(DEMO_DEVICES),
+                supervisor=Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,)))
+    try:
+        m.autostart()
+        assert wait_for(lambda: m.supervisor.get("bad").state == "failed")
+        results = {(r.device, r.check): r for r in health.check(m)}
+        assert results[("a", "job")].status == "PASS"
+        assert results[("b", "job")].status == "FAIL"
+        assert results[("gone", "present")].status == "FAIL"
+        assert results[("airspy:a74068c82f531693", "configured")].status == "WARN"
+        log = tmp_path / "health.log"
+        health.append_log(list(results.values()), log)
+        fields = log.read_text().splitlines()[0].split("\t")
+        assert len(fields) == 5 and fields[3] in {"PASS", "WARN", "FAIL"}
+    finally:
+        m.shutdown()

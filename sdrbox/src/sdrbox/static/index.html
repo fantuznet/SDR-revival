@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sdrbox</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+  header .sp { flex: 1; }
+  header a { color: var(--accent); text-decoration: none; }
+  main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+  .devices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .dev-head { display: flex; align-items: center; gap: 8px; }
+  .dev-head b { font-size: 15px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--fail); }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .job { margin: 10px 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); }
+  .job .state { float: right; font-size: 12px; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  select, button { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  select { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: 12px; color: var(--muted); }
+  .feed { max-height: 520px; overflow: auto; }
+  .feed .msg { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .feed code { font-size: 12px; word-break: break-word; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  #error { color: var(--fail); }
+</style>
+</head>
+<body>
+<header>
+  <h1>sdrbox</h1>
+  <span class="muted small" id="summary"></span>
+  <span class="sp"></span>
+  <span id="error" class="small"></span>
+  <a id="owrx" href="#" target="_blank" hidden>OpenWebRX+ ↗</a>
+  <button onclick="post('/api/refresh')">Rescan USB</button>
+</header>
+<main>
+  <section>
+    <h2>Receivers</h2>
+    <div class="devices" id="devices"></div>
+    <h2 style="margin-top:22px">Stations</h2>
+    <div class="card"><table id="stations"></table></div>
+    <h2 style="margin-top:22px">Health</h2>
+    <div class="card"><table id="health"></table></div>
+  </section>
+  <section>
+    <h2>Decoded</h2>
+    <div class="card feed" id="feed"><span class="muted">Nothing decoded yet.</span></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + " MHz" : v >= 1e3 ? (v/1e3) + " kHz" : v + " Hz";
+const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
+let busy = false;
+const chosen = {};  // dropdown picks survive the 2 s refresh
+
+async function post(url) {
+  busy = true;
+  try {
+    const r = await fetch(url, {method: "POST"});
+    if (!r.ok) { $("error").textContent = (await r.json()).detail || r.statusText; }
+    else { $("error").textContent = ""; }
+  } finally { busy = false; load(); }
+}
+
+function describe(st) {
+  if (!st) return "";
+  if (st.run === "free") return "Free for SDR++ / GNU Radio";
+  if (st.run === "openwebrx") return "OpenWebRX+: " + st.profiles.join(", ");
+  if (st.run === "recorder") return "Recording " + hz(st.freq) + " @ " + hz(st.rate).replace("Hz", "S/s");
+  return st.decoder + " @ " + hz(st.freq);
+}
+
+function render(s) {
+  const stations = Object.fromEntries(s.stations.map((x) => [x.name, x]));
+  const present = s.devices.filter((d) => d.present).length;
+  const running = s.stations.filter((x) => ["running", "held"].includes(x.state)).length;
+  $("summary").textContent = `${present}/${s.devices.length} receivers present · ${running} stations active`;
+  if (s.openwebrx_url) { $("owrx").href = s.openwebrx_url; $("owrx").hidden = false; }
+
+  $("devices").innerHTML = s.devices.map((d) => {
+    const st = d.active ? stations[d.active] : null;
+    const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
+    const opts = d.stations.map((n) => `<option value="${esc(n)}" ${n === (chosen[d.name] ?? d.active) ? "selected" : ""}>${esc(n)}: ${esc(describe(stations[n]))}</option>`).join("");
+    return `<div class="card">
+      <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
+      <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
+      <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b><br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
+      <div class="row">
+        <select id="sel-${esc(d.name)}" onchange="chosen['${esc(d.name)}'] = this.value" ${d.present && d.stations.length ? "" : "disabled"}>${opts}</select>
+        <button class="primary" ${d.present && d.stations.length ? "" : "disabled"} onclick="post('/api/stations/' + encodeURIComponent($('sel-${esc(d.name)}').value) + '/start')">Start</button>
+        <button ${d.active ? "" : "disabled"} onclick="post('/api/devices/${encodeURIComponent(d.name)}/free')">Free</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  $("stations").innerHTML = "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
+    s.stations.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}</td>
+      <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
+      <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}</td>
+      <td>${["running", "held", "restarting", "starting"].includes(x.state)
+            ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
+            : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}</td></tr>`).join("");
+
+  const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
+  $("health").innerHTML = "<tr><th>Device</th><th>Check</th><th>Result</th></tr>" +
+    s.health.map((h) => `<tr><td>${esc(h.device)}</td><td>${esc(h.check)}</td>
+      <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join("");
+}
+
+async function loadFeed() {
+  const items = await (await fetch("/api/feed?limit=60")).json();
+  if (!items.length) return;
+  $("feed").innerHTML = items.map((m) => `<div class="msg">
+    <span class="tag">${esc(m.station)}</span> <span class="muted small">${new Date(m.received * 1000).toLocaleTimeString()}</span><br>
+    <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join("");
+}
+
+async function load() {
+  if (busy) return;
+  try {
+    render(await (await fetch("/api/status")).json());
+    await loadFeed();
+  } catch (e) { $("error").textContent = "sdrbox not reachable"; }
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>

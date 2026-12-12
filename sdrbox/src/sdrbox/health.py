@@ -1,0 +1,63 @@
+"""Periodic health: is each device on the bus and is its job well.
+
+Results use the same tab-separated line as scripts/02-check-devices.sh
+(time, device, check, PASS|WARN|FAIL, detail), so both land in one
+health.log.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from pathlib import Path
+
+from .manager import Manager
+
+
+@dataclass(frozen=True)
+class Result:
+    device: str
+    check: str
+    status: str  # PASS WARN FAIL
+    detail: str
+
+    def line(self) -> str:
+        now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        return f"{now}\t{self.device}\t{self.check}\t{self.status}\t{self.detail}\n"
+
+
+def check(manager: Manager) -> list[Result]:
+    manager.refresh()
+    snap = manager.snapshot()
+    results: list[Result] = []
+    stations = {s["name"]: s for s in snap["stations"]}
+    for dev in snap["devices"]:
+        if not dev["present"]:
+            results.append(Result(dev["name"], "present", "FAIL", dev["problem"] or "missing"))
+            continue
+        results.append(Result(dev["name"], "present", "PASS", dev["key"]))
+        active = dev["active"]
+        if active is None:
+            failed = [s for s in dev["stations"] if stations[s]["state"] == "failed"]
+            if failed:
+                job = stations[failed[0]]["job"] or {}
+                tail = (job.get("log_tail") or ["no output"])[-1]
+                results.append(Result(dev["name"], "job", "FAIL", f"{failed[0]} failed: {tail}"))
+            continue
+        st = stations[active]
+        restarts = (st["job"] or {}).get("restarts", 0)
+        if st["state"] == "restarting":
+            results.append(Result(dev["name"], "job", "WARN", f"{active} restarting ({restarts})"))
+        elif restarts:
+            results.append(Result(dev["name"], "job", "WARN", f"{active} {st['state']}, {restarts} restarts"))
+        else:
+            results.append(Result(dev["name"], "job", "PASS", f"{active} {st['state']}"))
+    for d in snap["unnamed"]:
+        results.append(Result(d["key"], "configured", "WARN", "plugged in but not in stations file"))
+    return results
+
+
+def append_log(results: list[Result], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        fh.writelines(r.line() for r in results)
