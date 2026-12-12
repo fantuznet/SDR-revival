@@ -240,7 +240,8 @@ case "$DISTRO" in
           for b in "${DEBIAN_BASES[@]}"; do URLS+=("$b/$DEBIAN_ISO"); done ;;
 esac
 
-if [[ $DISTRO == debian ]]; then
+# With --iso and a pinned SDRBOX_DEBIAN_SHA256 the pin alone is trusted (offline builds).
+if [[ $DISTRO == debian && ( -z "$LOCAL_ISO" || -z "$WANT_SHA" ) ]]; then
   signed="$(debian_signed_sha)"
   [[ -n "$signed" ]] || die "$DEBIAN_ISO is not listed in the signed SHA256SUMS"
   [[ -z "$WANT_SHA" || "$WANT_SHA" == "$signed" ]] || die "Pinned DEBIAN_SHA256 differs from the signed SHA256SUMS"
@@ -347,6 +348,8 @@ case "$DISTRO" in
       for f in isolinux.cfg menu.cfg gtk.cfg txt.cfg; do
         if extract "/isolinux/$f" "$STAGE/isolinux/$f"; then chmod u+w "$STAGE/isolinux/$f"; fi
       done
+      # vesamenu (isolinux.cfg "default vesamenu.c32") boots the "menu default"
+      # entry when the timeout runs out.
       cat > "$STAGE/isolinux/sdrbox.cfg" <<EOF
 label sdrbox
 	menu label ^$BOOT_LABEL
@@ -357,7 +360,8 @@ EOF
       awk 'BEGIN{done=0} !done && /^include / && !/stdmenu/ {print "include sdrbox.cfg"; done=1} {print}' \
         "$STAGE/isolinux/menu.cfg" > "$STAGE/isolinux/menu.cfg.new" && mv "$STAGE/isolinux/menu.cfg.new" "$STAGE/isolinux/menu.cfg"
       for f in gtk.cfg txt.cfg; do
-        [[ -f "$STAGE/isolinux/$f" ]] && sed -i '/^\s*menu default/d' "$STAGE/isolinux/$f"
+        # Ours is the highlighted entry and the timeout target, not "Graphical install".
+        [[ -f "$STAGE/isolinux/$f" ]] && sed -i -E '/^\s*(menu default|default )/d' "$STAGE/isolinux/$f"
       done
       [[ -n "$TIMEOUT" && -f "$STAGE/isolinux/isolinux.cfg" ]] && sed -i "s/^timeout .*/timeout $((TIMEOUT * 10))/" "$STAGE/isolinux/isolinux.cfg"
       for f in "$STAGE"/isolinux/*.cfg; do
