@@ -41,7 +41,7 @@ PKGS=(
   # Processing and transmit
   gnuradio gr-osmosdr
   # Health-check helpers
-  usbutils jq
+  usbutils pciutils jq
 )
 GUI_PKGS=( sdrpp inspectrum gqrx-sdr )
 
