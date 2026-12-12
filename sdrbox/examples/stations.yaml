@@ -3,9 +3,14 @@
 #
 # devices: a name for each SDR and how to recognise it (always by serial
 #          when two of the same kind are plugged in).
-# stations: jobs. run is one of openwebrx, decoder, recorder, free.
+# stations: jobs. run is one of openwebrx, decoder, recorder, sdrdsp, free.
 #           Several stations may name the same device; only one of them
 #           may autostart, the others are started from the dashboard or CLI.
+#           sdrdsp runs this repository's GNU Radio receiver (rx, record or
+#           multi; never tx-test: sdrbox does not transmit). Add
+#           source: file:<rec>.sigmf-meta to replay a recording instead.
+# openwebrx: where OpenWebRX+ keeps its settings and how to restart it. sdrbox
+#           writes the devices of running openwebrx stations there.
 
 devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}
@@ -18,7 +23,26 @@ stations:
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
-  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M}
+  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
   meteor:  {device: airspy, run: recorder, freq: 137.9M, rate: 2.5M, autostart: false}
+  watch-2m:
+    {device: nesdr, run: sdrdsp, command: rx, freq: 145.5M, mode: nbfm, squelch: -45,
+     events: signal, autostart: false}
+  meteor-iq:
+    {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.5M, channel: 200k,
+     seconds: 900, autostart: false}
   explore: {device: hackrf, run: free}
+
+openwebrx:
+  # With openwebrx/docker-compose.yml from this repository the file is
+  # openwebrx/data/settings.json in the checkout.
+  settings: /var/lib/openwebrx/settings.json
+  restart: docker restart openwebrx
+  profiles:
+    # Built in: 160m 80m 60m 40m 30m 20m 17m 15m 12m cb 10m 6m fm airband 2m
+    # aprs marine 70cm ism433 pmr446 ism868 23cm. Change one field of one:
+    2m: {start_freq: 145.6M}
+    # or add your own:
+    noaa: {name: "137 MHz satellites", low: 137.0M, high: 138.0M, start_freq: 137.9M,
+           start_mod: nfm, tuning_step: 5000}

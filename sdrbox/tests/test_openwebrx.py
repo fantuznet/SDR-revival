@@ -1,0 +1,619 @@
+import argparse
+import io
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from helpers import wait_for
+from sdrbox.cli import main
+from sdrbox.commands import Settings
+from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
+from sdrbox.manager import Manager
+from sdrbox.web import create_app
+
+from sdrbox import config as cfg
+from sdrbox import extensions
+from sdrbox import openwebrx as ow
+
+AIRSPY = Device("airspy", "a74068c82f531693")
+RTL = Device("rtlsdr", "00000002")
+BLADE = Device("bladerf", "b7f3")
+
+
+def station(device_match, options=None, **kw):
+    dev = {"match": device_match}
+    if options:
+        dev["options"] = options
+    conf = cfg.parse({"devices": {"dev": dev}, "stations": {"s": {"device": "dev", **kw}}})
+    return conf.stations["s"], conf.devices["dev"]
+
+
+def owrx(profiles, **kw):
+    return {"run": "openwebrx", "profiles": profiles, **kw}
+
+
+# -- profiles and fitting -----------------------------------------------------
+
+
+def test_fit_narrow_band_is_centred_with_smallest_rate():
+    rtl = ow.DEVICE_TYPES["rtlsdr"]
+    assert ow.fit(ow.CATALOGUE["2m"], rtl) == (145_000_000, 2_400_000)
+    assert ow.fit(ow.CATALOGUE["40m"], rtl) == (7_100_000, 1_024_000)
+    assert ow.fit(ow.CATALOGUE["2m"], ow.DEVICE_TYPES["airspy"]) == (145_000_000, 2_500_000)
+
+
+def test_fit_wide_band_follows_start_but_stays_inside():
+    rtl = ow.DEVICE_TYPES["rtlsdr"]
+    center, rate = ow.fit(ow.CATALOGUE["airband"], rtl)
+    assert rate == 2_400_000 and center == 121_500_000
+    center, rate = ow.fit(ow.CATALOGUE["70cm"], ow.DEVICE_TYPES["airspy"])
+    assert rate == 10_000_000 and center == 434_500_000  # 433.5 would leave the band
+    center, _ = ow.fit(ow.CATALOGUE["marine"], rtl)
+    assert center - 1_080_000 >= 156_000_000
+
+
+def test_fit_fixed_values():
+    prof = ow.Profile("x", "X", 1, 2, 1, "am", 1, center=100_000_000, rate=1_000_000)
+    assert ow.fit(prof, ow.DEVICE_TYPES["hackrf"]) == (100_000_000, 1_000_000)
+
+
+def test_catalogue_is_sane_on_every_device():
+    for prof in ow.CATALOGUE.values():
+        assert prof.low <= prof.start_freq <= prof.high, prof.id
+        for dtype in ow.DEVICE_TYPES.values():
+            center, rate = ow.fit(prof, dtype)
+            assert center - rate / 2 <= prof.start_freq <= center + rate / 2, (prof.id, dtype)
+
+
+# -- the openwebrx: section ---------------------------------------------------
+
+
+def test_section_defaults():
+    b = ow.parse_section(None)
+    assert b.settings == ow.DEFAULT_SETTINGS
+    assert b.restart == ("docker", "restart", "openwebrx")
+    assert b.restart_text == "docker restart openwebrx"
+    assert "2m" in b.profiles
+
+
+def test_section_values():
+    b = ow.parse_section(
+        {
+            "settings": "/opt/owrx/settings.json",
+            "restart": "docker compose -f /opt/x.yml restart openwebrx",
+            "debounce": 0.5,
+            "profiles": {
+                "2m": {"start_freq": "145.6M", "initial_squelch_level": -60},
+                "aprs": {"step": 25000},
+                "noaa": {
+                    "name": "NOAA",
+                    "center_freq": "137.5M",
+                    "samp_rate": "2.048M",
+                    "start": "137.62M",
+                    "mod": "wfm",
+                },
+                "pocsag": {
+                    "low": "439.9M",
+                    "high": "440.0M",
+                    "start_freq": "439.9875M",
+                    "start_mod": "nfm",
+                },
+            },
+        }
+    )
+    assert b.settings == Path("/opt/owrx/settings.json")
+    assert b.restart[:3] == ("docker", "compose", "-f")
+    assert b.debounce == 0.5
+    two = b.profiles["2m"]
+    assert two.start_freq == 145_600_000 and two.low == 144_000_000
+    assert two.extra == {"initial_squelch_level": -60}
+    assert b.profiles["aprs"].tuning_step == 25000
+    noaa = b.profiles["noaa"]
+    assert (noaa.center, noaa.rate, noaa.start_mod) == (137_500_000, 2_048_000, "wfm")
+    assert noaa.low == 137_500_000 - 1_024_000
+    assert b.profiles["pocsag"].name == "pocsag" and b.profiles["pocsag"].tuning_step == 1000
+    assert ow.CATALOGUE["2m"].start_freq == 145_500_000  # catalogue itself untouched
+
+
+@pytest.mark.parametrize("restart", ["", None, False, []])
+def test_section_no_restart(restart):
+    assert ow.parse_section({"restart": restart}).restart is None
+
+
+def test_section_restart_list():
+    assert ow.parse_section({"restart": ["systemctl", "restart", "owrx"]}).restart == (
+        "systemctl",
+        "restart",
+        "owrx",
+    )
+
+
+@pytest.mark.parametrize(
+    "raw,msg",
+    [
+        ([], "expected a mapping"),
+        ({"setting": "x"}, "unknown keys"),
+        ({"restart": 5}, "restart must be"),
+        ({"debounce": "soon"}, "debounce"),
+        ({"profiles": {"x": "40m"}}, "expected a mapping"),
+        ({"profiles": {"x": {"low": "1M", "high": "2M", "start_mod": "am"}}}, "needs start_freq"),
+        ({"profiles": {"x": {"start_freq": "1M", "start_mod": "am"}}}, "needs low and high"),
+        ({"profiles": {"2m": {"low": "lots"}}}, "low"),
+        ({"profiles": {"2m": {"low": "150M"}}}, "low is above high"),
+    ],
+)
+def test_section_errors(raw, msg):
+    with pytest.raises(cfg.ConfigError, match=msg):
+        ow.parse_section(raw)
+
+
+# -- rendering devices --------------------------------------------------------
+
+
+def test_render_rtl_by_serial():
+    st, spec = station({"driver": "rtlsdr", "serial": "00000002"}, **owrx(["airband"], gain=35))
+    entry, warnings = ow.render_device(st, spec, RTL, ow.BridgeConfig())
+    assert warnings == []
+    assert entry["type"] == "rtl_sdr" and entry["device"] == "00000002"
+    assert entry["enabled"] is True and entry["rf_gain"] == 35
+    prof = entry["profiles"]["airband"]
+    assert set(prof) == {
+        "name",
+        "center_freq",
+        "samp_rate",
+        "start_freq",
+        "start_mod",
+        "tuning_step",
+    }
+    assert prof["start_mod"] == "am" and prof["tuning_step"] == 8330
+
+
+def test_render_airspy_spyverter():
+    st, spec = station({"driver": "airspy"}, **owrx(["40m", "20m"], offset="120M", bias_tee=True))
+    entry, _ = ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+    assert entry["type"] == "airspy"
+    assert entry["device"] == "serial=a74068c82f531693"
+    assert entry["lfo_offset"] == 120_000_000
+    assert entry["bias_tee"] is True
+    assert entry["profiles"]["20m"]["samp_rate"] == 2_500_000
+
+
+def test_render_airspy_hf_without_converter_fails():
+    st, spec = station({"driver": "airspy"}, **owrx(["40m"]))
+    with pytest.raises(ow.RenderError, match="SpyVerter"):
+        ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+
+
+def test_render_rtl_direct_sampling():
+    st, spec = station({"driver": "rtlsdr"}, {"direct_sampling": "2"}, **owrx(["40m", "2m"]))
+    entry, _ = ow.render_device(st, spec, RTL, ow.BridgeConfig())
+    assert entry["profiles"]["40m"]["direct_sampling"] == 2
+    assert "direct_sampling" not in entry["profiles"]["2m"]
+    st, spec = station({"driver": "rtlsdr"}, **owrx(["40m"]))
+    with pytest.raises(ow.RenderError, match="direct_sampling"):
+        ow.render_device(st, spec, RTL, ow.BridgeConfig())
+
+
+def test_render_bladerf_xb200():
+    st, spec = station({"driver": "bladerf"}, {"xb200": "auto"}, **owrx(["2m", "6m", "70cm"]))
+    entry, _ = ow.render_device(st, spec, BLADE, ow.BridgeConfig())
+    assert entry["device"] == "serial=b7f3,xb200=auto"
+    assert set(entry["profiles"]) == {"2m", "6m", "70cm"}
+    st, spec = station({"driver": "bladerf"}, **owrx(["2m"]))
+    with pytest.raises(ow.RenderError, match="XB-200"):
+        ow.render_device(st, spec, BLADE, ow.BridgeConfig())
+
+
+def test_render_options_antenna_ppm_and_hackrf():
+    st, spec = station(
+        {"driver": "hackrf"}, {"antenna": "TX/RX", "ppm": "3", "bias_tee": "no"}, **owrx(["70cm"])
+    )
+    entry, _ = ow.render_device(st, spec, Device("hackrf", "457863"), ow.BridgeConfig())
+    assert entry["type"] == "hackrf" and entry["device"] == "serial=457863"
+    assert entry["antenna"] == "TX/RX" and entry["ppm"] == 3 and entry["bias_tee"] is False
+
+
+def test_render_without_plugged_device_uses_match_and_warns_without_serial():
+    st, spec = station({"driver": "rtlsdr", "serial": "77"}, **owrx(["2m"]))
+    entry, warnings = ow.render_device(st, spec, None, ow.BridgeConfig())
+    assert entry["device"] == "77" and warnings == []
+    st, spec = station({"driver": "airspy"}, **owrx(["2m"]))
+    entry, warnings = ow.render_device(st, spec, None, ow.BridgeConfig())
+    assert "device" not in entry
+    assert "no serial" in warnings[0]
+
+
+def test_render_unknown_driver_and_profile():
+    st, spec = station({"driver": "rtlsdr"}, **owrx(["2m"]))
+    with pytest.raises(ow.RenderError, match="no OpenWebRX\\+ type"):
+        ow.render_device(st, spec, Device("weird", "1"), ow.BridgeConfig())
+    st, spec = station({"driver": "rtlsdr"}, **owrx(["11m"]))
+    with pytest.raises(ow.RenderError, match="unknown profile '11m'"):
+        ow.render_device(st, spec, RTL, ow.BridgeConfig())
+
+
+def test_render_custom_profile_extra_keys_and_window_warning():
+    bridge = ow.parse_section(
+        {
+            "profiles": {
+                "odd": {
+                    "center": "145M",
+                    "rate": "1M",
+                    "start_freq": "146M",
+                    "start_mod": "nfm",
+                    "waterfall_levels": {"min": -90, "max": -20},
+                }
+            }
+        }
+    )
+    st, spec = station({"driver": "rtlsdr"}, **owrx(["odd"]))
+    entry, warnings = ow.render_device(st, spec, RTL, bridge)
+    assert entry["profiles"]["odd"]["waterfall_levels"] == {"min": -90, "max": -20}
+    assert "outside" in warnings[0]
+
+
+def test_render_collects_errors_and_keeps_good_devices():
+    conf = cfg.parse(
+        {
+            "devices": {
+                "rtl": {"match": {"driver": "rtlsdr", "serial": "1"}},
+                "air": {"match": {"driver": "airspy"}},
+            },
+            "stations": {
+                "a": {"device": "rtl", **owrx(["2m"])},
+                "b": {"device": "air", **owrx(["40m"])},
+            },
+        }
+    )
+    assigned = [(conf.stations[n], conf.devices[d], None) for n, d in (("a", "rtl"), ("b", "air"))]
+    sdrs, errors, _ = ow.render(assigned, ow.BridgeConfig())
+    assert list(sdrs) == ["sdrbox-rtl"]
+    assert len(errors) == 1 and "SpyVerter" in errors[0]
+
+
+# -- merging and writing ------------------------------------------------------
+
+USER_FILE = {
+    "version": 8,
+    "receiver_name": "HB9GUS",
+    "sdrs": {
+        "my-rtl": {"name": "Mine", "type": "rtl_sdr", "profiles": {}},
+        "sdrbox-old": {"name": "stale", "type": "airspy", "profiles": {}},
+    },
+}
+
+
+def test_merge_keeps_everything_not_owned():
+    merged = ow.merge(USER_FILE, {"sdrbox-air": {"name": "new"}})
+    assert merged["receiver_name"] == "HB9GUS"
+    assert list(merged["sdrs"]) == ["my-rtl", "sdrbox-air"]
+    assert USER_FILE["sdrs"]["sdrbox-old"]["name"] == "stale"  # input not modified
+
+
+def test_merge_new_file_gets_version():
+    assert ow.merge({}, {}) == {"version": 8, "sdrs": {}}
+    assert ow.merge({"sdrs": "junk"}, {"sdrbox-x": {}})["sdrs"] == {"sdrbox-x": {}}
+
+
+def test_read_settings(tmp_path):
+    assert ow.read_settings(tmp_path / "none.json") == {}
+    bad = tmp_path / "bad.json"
+    bad.write_text("{nope")
+    with pytest.raises(ow.RenderError, match="not valid JSON"):
+        ow.read_settings(bad)
+    bad.write_text("[1]")
+    with pytest.raises(ow.RenderError, match="JSON object"):
+        ow.read_settings(bad)
+
+
+def test_write_settings_atomic_with_one_backup(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(USER_FILE))
+    os.chmod(path, 0o640)
+    first = ow.merge(USER_FILE, {"sdrbox-a": {"name": "a"}})
+    assert ow.write_settings(path, first) is True
+    backup = tmp_path / "settings.json.sdrbox-orig"
+    assert json.loads(backup.read_text()) == USER_FILE
+    assert json.loads(path.read_text()) == first
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert ow.write_settings(path, first) is False  # unchanged: no write
+    second = ow.merge(first, {})
+    assert ow.write_settings(path, second) is True
+    assert json.loads(backup.read_text()) == USER_FILE  # backup is of the original only
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json", backup.name]
+
+
+def test_write_settings_new_file_and_missing_folder(tmp_path):
+    path = tmp_path / "settings.json"
+    assert ow.write_settings(path, {"sdrs": {}}) is True
+    assert not (tmp_path / "settings.json.sdrbox-orig").exists()
+    with pytest.raises(ow.RenderError, match="does not exist"):
+        ow.write_settings(tmp_path / "nope" / "settings.json", {})
+
+
+def test_write_settings_cleans_up_on_failure(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+
+    def boom(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ow.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        ow.write_settings(path, {"sdrs": {}})
+    assert list(tmp_path.iterdir()) == []
+
+
+# -- the bridge with a running manager ----------------------------------------
+
+
+class FakeRunner:
+    def __init__(self, returncode=0, raises=None):
+        self.calls = []
+        self.returncode = returncode
+        self.raises = raises
+
+    def __call__(self, argv, **kw):
+        self.calls.append(argv)
+        if self.raises:
+            raise self.raises
+        return subprocess.CompletedProcess(argv, self.returncode, "", "Error: no such container")
+
+
+@pytest.fixture
+def setup(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(USER_FILE))
+    runner = FakeRunner()
+    bridge = ow.Bridge(
+        conf,
+        manager,
+        ow.BridgeConfig(settings=settings, debounce=0.05, profiles=ow.CATALOGUE),
+        runner=runner,
+    )
+    bridge.attach(manager)
+    yield manager, bridge, runner, settings
+    bridge.stop()
+    manager.shutdown()
+
+
+def sdrs(path):
+    return json.loads(path.read_text())["sdrs"]
+
+
+def test_bridge_writes_on_start_and_stop(setup):
+    manager, bridge, runner, settings = setup
+    manager.start_station("hf")
+    assert wait_for(lambda: runner.calls)
+    assert runner.calls == [["docker", "restart", "openwebrx"]]
+    got = sdrs(settings)
+    assert set(got) == {"my-rtl", "sdrbox-airspy"}  # the stale sdrbox entry is gone
+    assert got["sdrbox-airspy"]["lfo_offset"] == 120_000_000
+    st = bridge.status()
+    assert st["devices"] == [
+        {"id": "sdrbox-airspy", "device": "airspy", "station": "hf", "profiles": ["40m", "20m"]}
+    ]
+    assert st["last_restart"]["ok"] is True and st["errors"] == []
+    manager.stop_station("hf")
+    assert wait_for(lambda: len(runner.calls) == 2)
+    assert set(sdrs(settings)) == {"my-rtl"}
+
+
+def test_bridge_debounces_bursts(setup):
+    manager, bridge, runner, settings = setup
+    manager.start_station("hf")
+    manager.start_station("vhf-uhf")
+    manager.start_station("airband")
+    assert wait_for(lambda: runner.calls and not bridge.pending)
+    time.sleep(0.2)  # a second sync would show up here
+    assert len(runner.calls) == 1 and bridge.syncs == 1
+    assert set(sdrs(settings)) == {"my-rtl", "sdrbox-airspy", "sdrbox-bladerf", "sdrbox-nesdr"}
+
+
+def test_bridge_ignores_other_stations(setup):
+    manager, bridge, _runner, _ = setup
+    manager.start_station("adsb")
+    assert not bridge.pending
+    manager.start_station("airband")
+    assert bridge.pending
+
+
+def test_bridge_no_restart_when_nothing_changed(setup):
+    manager, bridge, runner, _ = setup
+    manager.start_station("hf")
+    assert wait_for(lambda: runner.calls)
+    result = bridge.sync()
+    assert result["changed"] is False and len(runner.calls) == 1
+
+
+def test_bridge_restart_failure_is_reported(setup):
+    manager, bridge, runner, _ = setup
+    runner.returncode = 1
+    manager.start_station("hf")
+    assert wait_for(lambda: bridge.last_restart is not None)
+    assert bridge.last_restart["ok"] is False
+    assert "no such container" in bridge.last_restart["detail"]
+    assert any("restart failed" in m["data"].get("error", "") for m in manager.feed)
+
+
+def test_bridge_restart_command_missing(setup):
+    manager, bridge, runner, _ = setup
+    runner.raises = FileNotFoundError("docker")
+    bridge.sync()
+    manager.start_station("hf")
+    bridge.sync()
+    assert bridge.last_restart["ok"] is False and "docker" in bridge.last_restart["detail"]
+
+
+def test_bridge_without_restart_command(setup):
+    manager, bridge, runner, settings = setup
+    bridge.bridge = ow.BridgeConfig(settings=settings, restart=None, debounce=0.05)
+    manager.start_station("hf")
+    bridge.sync()
+    assert runner.calls == []
+    assert bridge.last_restart["detail"] == "no restart command"
+
+
+def test_bridge_refuses_to_overwrite_broken_settings(setup):
+    manager, bridge, runner, settings = setup
+    settings.write_text("{broken")
+    manager.start_station("hf")
+    result = bridge.sync()
+    assert result["changed"] is False and runner.calls == []
+    assert "not valid JSON" in result["errors"][0]
+    assert settings.read_text() == "{broken"
+    assert any("not valid JSON" in m["data"].get("error", "") for m in manager.feed)
+
+
+def test_bridge_render_errors_reach_status_and_feed(example_config_path, tmp_path):
+    conf = cfg.parse(
+        {
+            "devices": {"air": {"match": {"driver": "airspy"}}},
+            "stations": {"hf": {"device": "air", **owrx(["40m"])}},  # no SpyVerter offset
+        }
+    )
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    bridge = ow.Bridge(
+        conf, manager, ow.BridgeConfig(settings=tmp_path / "s.json"), runner=FakeRunner()
+    )
+    manager.start_station("hf")
+    result = bridge.sync()
+    assert "SpyVerter" in result["errors"][0]
+    assert manager.feed[-1]["station"] == "openwebrx"
+    manager.shutdown()
+
+
+def test_bridge_start_reconciles_and_stop_cancels(setup):
+    _manager, bridge, _runner, settings = setup
+    bridge.start()
+    assert bridge.pending
+    assert wait_for(lambda: not bridge.pending)
+    assert set(sdrs(settings)) == {"my-rtl"}  # left-over sdrbox entry cleaned up
+    bridge.schedule()
+    bridge.stop()
+    assert not bridge.pending
+
+
+# -- feature hooks, API, dashboard --------------------------------------------
+
+
+def serve_args(*argv):
+    p = argparse.ArgumentParser()
+    ow.add_serve_args(p)
+    return p.parse_args(list(argv))
+
+
+def test_registered_as_feature():
+    assert "sdrbox.openwebrx" in extensions.FEATURES
+
+
+def test_make_extension(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    ext = ow.make_extension(
+        serve_args("--openwebrx-settings", str(tmp_path / "x.json")), conf, manager
+    )
+    assert isinstance(ext, ow.Bridge)
+    assert ext.bridge.settings == tmp_path / "x.json"
+    assert ow.make_extension(serve_args("--no-openwebrx-bridge"), conf, manager) is None
+    plain = cfg.parse({"devices": {"d": {"match": {"driver": "rtlsdr"}}}, "stations": {}})
+    assert ow.make_extension(serve_args(), plain, manager) is None
+    with_section = cfg.parse({"devices": {}, "stations": {}, "openwebrx": {"restart": ""}})
+    ext = ow.make_extension(serve_args(), with_section, manager)
+    assert ext is not None and ext.bridge.restart is None
+
+
+def test_api_and_panel(setup):
+    manager, bridge, _runner, settings = setup
+    app = create_app(manager, autostart=False, health_interval=3600, extensions=[bridge])
+    with TestClient(app) as client:
+        status = client.get("/api/status").json()
+        assert "/static/openwebrx.js" in status["panels"]
+        assert status["openwebrx"]["settings"] == str(settings)
+        assert client.post("/api/stations/hf/start").status_code == 200
+        preview = client.get("/api/openwebrx/render").json()
+        assert list(preview["sdrs"]) == ["sdrbox-airspy"]
+        result = client.post("/api/openwebrx/sync").json()
+        assert result["devices"][0]["station"] == "hf"
+        js = client.get("/static/openwebrx.js")
+        assert js.status_code == 200 and "panels-side" in js.text
+
+
+# -- CLI ----------------------------------------------------------------------
+
+
+def run(*argv):
+    out = io.StringIO()
+    code = main(list(argv), out=out)
+    return code, out.getvalue()
+
+
+def test_cli_render_autostart_stations(example_config_path):
+    code, text = run(
+        "--config", str(example_config_path), "--simulate", "demo", "openwebrx", "render"
+    )
+    assert code == 0
+    got = json.loads(text)["sdrs"]
+    assert set(got) == {"sdrbox-airspy", "sdrbox-bladerf"}
+    assert got["sdrbox-bladerf"]["device"] == "serial=b7f3b2c9a1d0e8f6,xb200=auto"
+
+
+def test_cli_render_station_and_merged(example_config_path, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(USER_FILE))
+    code, text = run(
+        "--config",
+        str(example_config_path),
+        "--simulate",
+        "demo",
+        "openwebrx",
+        "render",
+        "--station",
+        "airband",
+        "--merged",
+        "--openwebrx-settings",
+        str(settings),
+    )
+    assert code == 0
+    doc = json.loads(text)
+    assert doc["receiver_name"] == "HB9GUS"
+    assert set(doc["sdrs"]) == {"my-rtl", "sdrbox-nesdr"}
+    assert json.loads(settings.read_text()) == USER_FILE  # dry run: nothing written
+
+
+def test_cli_render_errors(example_config_path, tmp_path, capsys):
+    base = ["--config", str(example_config_path), "--simulate", "demo", "openwebrx", "render"]
+    code, text = run(*base, "--station", "adsb")
+    assert code == 2 and "not an openwebrx station" in text
+    bad = tmp_path / "s.json"
+    bad.write_text("{")
+    code, text = run(*base, "--merged", "--openwebrx-settings", str(bad))
+    assert code == 2 and "not valid JSON" in text
+    conf = tmp_path / "st.yaml"
+    conf.write_text(
+        "devices: {air: {match: {driver: airspy}}}\n"
+        "stations: {hf: {device: air, run: openwebrx, profiles: [40m, 99m]}}\n"
+    )
+    code, text = run("--config", str(conf), "openwebrx", "render")
+    assert code == 1 and json.loads(text) == {"sdrs": {}}
+    assert "error:" in capsys.readouterr().err
+    code, text = run("--config", str(tmp_path / "missing.yaml"), "openwebrx", "render")
+    assert code == 2
+
+
+def test_cli_render_without_soapy_uses_stations_file(example_config_path, monkeypatch):
+    import sdrbox.inventory as inv
+
+    def no_soapy():
+        raise ImportError("SoapySDR")
+
+    monkeypatch.setattr(inv, "SoapyBackend", no_soapy)
+    code, text = run("--config", str(example_config_path), "openwebrx", "render")
+    got = json.loads(text)["sdrs"]
+    assert code == 0
+    assert "device" not in got["sdrbox-airspy"]  # serial unknown without the hardware
