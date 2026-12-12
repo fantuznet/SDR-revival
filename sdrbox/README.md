@@ -41,6 +41,7 @@ sudo cp ../systemd/sdrbox.service /etc/systemd/system/ && sudo systemctl enable 
 | `sdrbox check` | Validate the stations file |
 | `sdrbox status` | Configured devices, presence, the job each would run |
 | `sdrbox serve` | Run the autostart stations, health checks and the dashboard |
+| `sdrbox openwebrx render` | Print the OpenWebRX+ device config sdrbox would write (dry run) |
 
 Add `--simulate demo` (or a YAML list of fake devices) to any command.
 
@@ -58,15 +59,24 @@ Add `--simulate demo` (or a YAML list of fake devices) to any command.
 `args: [...]` for extra flags. Decoders that print JSON lines (rtl_433)
 feed the dashboard's Decoded panel.
 
+`run: sdrdsp` runs this repository's GNU Radio receiver (`command: rx`,
+`record` or `multi`), with `source: file:<rec>.sigmf-meta` to replay a
+recording instead of the radio; its signal and Morse events feed the
+Decoded panel too. `tx-test` is refused: sdrbox never transmits. See
+[architecture.md](../docs/architecture.md#sdrdsp-jobs).
+
+`run: openwebrx` stations give their device to OpenWebRX+: sdrbox writes
+OpenWebRX+'s device list and restarts the container. See
+[openwebrx-devices.md](../docs/openwebrx-devices.md).
+
 ## API
 
 `GET /api/status`, `GET /api/feed?station=`, `GET|POST /api/health`,
 `POST /api/stations/{name}/start|stop`, `POST /api/devices/{name}/free`,
-`POST /api/refresh`. Interactive docs at `/docs`.
+`POST /api/refresh`, `GET /api/openwebrx/render`, `POST /api/openwebrx/sync`.
+Interactive docs at `/docs`.
 
 ## Not done yet
 
-- OpenWebRX+ bridge: `run: openwebrx` stations hold the device but don't
-  yet write OpenWebRX+'s device settings (next step).
 - Scheduled jobs (satellite passes), decoded-message storage.
 - Not yet run on the real hardware.
