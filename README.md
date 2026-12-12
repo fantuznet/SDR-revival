@@ -220,3 +220,7 @@ and Dependabot proposes GitHub Actions and Python updates every Monday.
 
 Written before the hardware was unpacked; not yet run on the real devices.
 Expect small fixes on first run (tool output formats vary between versions).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

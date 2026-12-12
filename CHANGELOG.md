@@ -74,6 +74,7 @@ packages with tagged releases. Nothing here has run on the real radios yet.
 
 ### Changed
 
+- The project is now under the MIT licence (`LICENSE`).
 - `sdrbox.service` runs `/usr/bin/sdrbox`; the health check runs
   `/usr/lib/sdr-box/scripts/02-check-devices.sh`.
 - Features plug into sdrbox through `extensions.py` (manager events, API
