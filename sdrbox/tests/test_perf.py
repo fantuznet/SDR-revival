@@ -51,11 +51,12 @@ def test_os_release_and_memory(tmp_path):
 
 def test_host_info_and_label(monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
     monkeypatch.setenv("RUNNER_ARCH", "ARM64")
     monkeypatch.setenv("SDRBOX_PERF_IMAGE", "debian:trixie")
     h = perf.host_info()
     assert h["arch"] and h["cores"] and h["sdrbox"]
-    assert h["ci"] == {"runner_os": None, "runner_arch": "ARM64", "image": "debian:trixie"}
+    assert h["ci"] == {"runner_os": "Linux", "runner_arch": "ARM64", "image": "debian:trixie"}
     assert perf.default_label({"os_id": "debian", "os_version": "13", "arch": "aarch64"}) == (
         "debian 13 aarch64"
     )
