@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.4.0] - 2026-12-13
+
+Aircraft on a map and a proper clock: one RTL stick decodes ADS-B for a
+tar1090 map, each of several RTL sticks gets its own serial, and the 10 MHz
+GPS reference becomes the clock every radio is measured against. Still not
+run on the real radios.
+
 ### Added
 
 - ADS-B map: `scripts/06-adsb.sh` builds readsb v3.16.22 from source (tag
@@ -42,7 +51,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The readsb station now serves Beast output on port 30005 (`beast_port:` to
   change it; readsb opens no port with `--net` alone), passes the stations
   file's `location:` as `--lat`/`--lon`, and takes `bias_tee: true`.
-- The firewall's default ports add 8078 (map) and 30005 (Beast).
+- The firewall's default ports add 8078 (map) and 30005 (Beast); an existing
+  `/etc/sdr-box.conf` keeps its own list, so add them there.
 - Hints for duplicate RTL serials (`02-check-devices.sh`, wizard,
   troubleshooting) point to `sdrbox rtl-serial`.
 
