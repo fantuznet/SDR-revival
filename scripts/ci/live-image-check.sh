@@ -62,7 +62,7 @@ fi
 # Root filesystem.
 x /live/filesystem.squashfs "$W/fs.sq"
 unsquashfs -l "$W/fs.sq" > "$W/list"
-for f in usr/bin/sdrbox usr/sbin/sdrbox-live usr/lib/systemd/system/sdrbox-firstboot.service \
+for f in usr/bin/sdrbox usr/bin/rtl_433 usr/bin/multimon-ng usr/sbin/sdrbox-live usr/lib/systemd/system/sdrbox-firstboot.service \
          etc/systemd/system/sdr-live-credentials.service etc/systemd/system/sdr-live-installer.service \
          etc/systemd/system/sdr-ssh-hostkeys.service var/lib/sdr-box-live/debs/efi \
          etc/systemd/system/sysinit.target.wants/sdr-live-credentials.service \

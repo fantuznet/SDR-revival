@@ -417,6 +417,7 @@ EOF
 # ------------------------------------------------------------------ selftest
 no_hash() { ! getent shadow "$1" | cut -d: -f2 | grep -q '[$]'; }
 locked() { getent shadow "$1" | cut -d: -f2 | grep -q '^[!*]'; }
+ssh_up() { systemctl is-active --quiet ssh.service || systemctl is-active --quiet ssh.socket; }
 persistence_on() { findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; }
 cmd_selftest() {
   local step out=/dev/console rc=0 msg=""
@@ -433,10 +434,12 @@ cmd_selftest() {
       local user; user="$(live_user)"
       check "sdrbox runs" sdrbox --version
       check "sdrdsp imports" python3 -c 'import sdrdsp'
+      check "rtl_433 installed" command -v rtl_433
+      check "multimon-ng installed" command -v multimon-ng
       check "live medium mounted" mountpoint -q "$MEDIUM"
       check "live root filesystem" test -d "$LIVE_ROOT/etc"
       check "SSH host keys made at boot" test -s /etc/ssh/ssh_host_ed25519_key
-      check "sshd running" systemctl is-active --quiet ssh.service
+      check "SSH listening (service or socket)" ssh_up
       check "no password hash for $user" no_hash "$user"
       check "root locked" locked root
       check "first-boot wizard enabled" systemctl is-enabled --quiet sdrbox-firstboot.service

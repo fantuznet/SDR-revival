@@ -98,6 +98,13 @@ echo "-- SDR box software"
 gui=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || gui=(--no-gui)
 SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs "${gui[@]}"
 command -v sdrbox >/dev/null || { echo "FAIL: sdrbox did not install"; exit 1; }
+# The image installs without recommends (size); add what our packages
+# recommend, as apt does on a normal install (decoders, firmware loaders,
+# satellite passes, chrony, nftables, uhubctl).
+mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/dev/null | tr ',' '\n' \
+  | sed -E 's/\(.*\)//; s/\|.*//; s/^ +//; s/ +$//' | grep . | sort -u)
+echo "-- recommended by the SDR box packages"
+try_install "${RECS[@]}"
 systemctl enable sdrbox-firstboot.service
 systemctl enable sdr-box-firewall.service 2>/dev/null || echo "WARN: no sdr-box-firewall.service"
 
@@ -107,6 +114,9 @@ if [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]]; then
   apt-get install -y -qq xserver-xorg xfce4 xfce4-terminal xfce4-notifyd lightdm lightdm-gtk-greeter \
     dbus-x11 fonts-dejavu-core >/dev/null
   try_install network-manager-gnome falkon mousepad xfce4-taskmanager adwaita-icon-theme
+  # A browser for the dashboard (Ubuntu's Firefox is a snap, which a live
+  # image cannot carry): Falkon, else GNOME Web.
+  command -v falkon >/dev/null || try_install epiphany-browser
   install -d /etc/lightdm/lightdm.conf.d
   printf '[Seat:*]\nautologin-user=%s\nautologin-session=xfce\n' "$USERNAME" \
     > /etc/lightdm/lightdm.conf.d/50-sdr-box-live.conf
