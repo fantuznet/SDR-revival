@@ -510,9 +510,14 @@ class Bridge(Extension):
             self._timer.start()
 
     def _timed_sync(self) -> None:
-        with self._lock:
-            self._timer = None
-        self.sync()
+        # Stay `pending` until the sync has written the settings: clearing the
+        # timer first let callers see "not pending" while the file was stale.
+        try:
+            self.sync()
+        finally:
+            with self._lock:
+                if self._timer is threading.current_thread():
+                    self._timer = None
 
     @property
     def pending(self) -> bool:

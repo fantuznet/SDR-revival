@@ -168,11 +168,25 @@ def read_samples(base, start: int = 0, count: int | None = None):
     return (raw[0::2] + 1j * raw[1::2]).astype(np.complex64)
 
 
-def write_samples(base, samples, sample_rate, frequency, **meta) -> Path:
-    """Write complex samples as cf32_le with metadata; returns the meta path."""
+def write_samples(base, samples, sample_rate, frequency, datatype="cf32_le", **meta) -> Path:
+    """Write complex samples with metadata; returns the meta path.
+
+    datatype cf32_le keeps everything; ci16_le (half the size) and ci8 (a
+    quarter) scale full scale (+-1.0) to the integer range and clip above it,
+    which is what an 8-bit RTL-SDR delivers anyway.
+    """
     import numpy as np
 
+    if datatype not in ("cf32_le", "ci16_le", "ci8"):
+        raise ValueError(f"cannot write SigMF datatype {datatype} (cf32_le, ci16_le or ci8)")
     data_path, _ = paths(base)
     data_path.parent.mkdir(parents=True, exist_ok=True)
-    np.asarray(samples, dtype=np.complex64).tofile(data_path)
-    return write_meta(base, "cf32_le", sample_rate, frequency, **meta)
+    x = np.asarray(samples, dtype=np.complex64)
+    if datatype == "cf32_le":
+        x.tofile(data_path)
+    else:
+        full, dtype = (32767, "<i2") if datatype == "ci16_le" else (127, "i1")
+        inter = np.empty(2 * len(x), np.float32)
+        inter[0::2], inter[1::2] = x.real, x.imag
+        np.clip(np.rint(inter * full), -full, full).astype(dtype).tofile(data_path)
+    return write_meta(base, datatype, sample_rate, frequency, **meta)

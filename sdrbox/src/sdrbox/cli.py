@@ -56,13 +56,14 @@ def cmd_devices(args, out) -> int:
 
 
 def cmd_check(args, out) -> int:
-    from . import regions, tdoa
+    from . import regions, tdoa, tdoa_node
 
     try:
         conf = cfg.load(args.config)
         active = regions.active(conf)
         regions.licence(conf)
         tdoa.parse(conf.sections.get("tdoa"))
+        tdoa_node.check(conf)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2

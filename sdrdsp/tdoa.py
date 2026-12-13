@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -164,6 +165,28 @@ def segment_delays(
         float(np.median([q for _, q in found])),
         len(found),
     )
+
+
+def coarse_shift(a: np.ndarray, b: np.ndarray, rate: float, max_offset: float) -> int:
+    """Whole samples by which b lags a, searched within +-max_offset seconds.
+
+    Uses the whole overlap at once, so lags far longer than a correlation
+    segment are found; the fine measurement then starts from there.
+    """
+    d, q = xcorr_delay(a, b, rate, max_lag=max_offset)
+    if q < 6:
+        raise ValueError("recordings do not overlap: the nodes did not record at the same time")
+    return round(d * rate)
+
+
+def _overlap(a: np.ndarray, b: np.ndarray, shift: int) -> tuple[np.ndarray, np.ndarray]:
+    """a and b cut so that a[i] and b[i] line up, b lagging a by `shift` samples."""
+    if shift >= 0:
+        b = b[shift:]
+    else:
+        a = a[-shift:]
+    n = min(len(a), len(b))
+    return a[:n], b[:n]
 
 
 # ---------------------------------------------------------------- geometry side
@@ -430,13 +453,20 @@ def locate(
     segment: float = 0.05,
     phat: bool = False,
     max_lag: float = 2e-3,
+    max_offset: float = 0.0,
 ) -> Result:
     """Measure the target's time differences and solve its position.
 
-    `captures` maps node name to its recording (same start within max_lag,
-    same rate and centre frequency). With a reference transmitter the start
-    offsets are measured and removed; without one the recordings must be
-    aligned already (PPS-tagged, or GPS-timestamped by the radio).
+    `captures` maps node name to its recording (same rate and centre
+    frequency). With a reference transmitter the start offsets are measured
+    and removed; without one the recordings must be aligned already
+    (PPS-tagged, or GPS-timestamped by the radio).
+
+    Recordings started by one process line up within max_lag (2 ms). Nodes
+    that each start their own recording at an agreed time (over the LAN or a
+    VPN, clocks kept by NTP) can be off by tens of milliseconds: max_offset
+    (seconds) first lines them up coarsely on the reference (or the target)
+    over the whole span, then the fine measurement runs as usual.
     """
     if setup.target is None:
         raise ValueError("the nodes file has no [target] (offset and bandwidth to locate)")
@@ -459,29 +489,30 @@ def locate(
     rd = []
     spreads = []
     for k, name in enumerate(names[1:], start=1):
-        dt = segment_delays(
-            base_t,
-            bandpass(captures[name], rate, tgt.offset, tgt.bandwidth),
-            rate,
-            segment,
-            max_lag,
-            phat,
-        )
+        node_t = bandpass(captures[name], rate, tgt.offset, tgt.bandwidth)
+        node_r = bandpass(captures[name], rate, ref.offset, ref.bandwidth) if ref else None
+        shift = 0
+        a_t, a_r = base_t, base_r
+        if max_offset > 0:
+            shift = coarse_shift(
+                base_r if ref else base_t, node_r if ref else node_t, rate, max_offset
+            )
+            a_t, node_t = _overlap(base_t, node_t, shift)
+            if ref:
+                a_r, node_r = _overlap(base_r, node_r, shift)
+        dt = segment_delays(a_t, node_t, rate, segment, max_lag, phat)
         if dt is None:
             raise ValueError(f"target not found in the recording of {name}")
+        dt.seconds += shift / rate
         offset = 0.0
         entry = {"target": dt.seconds, "target_spread": dt.spread, "quality": round(dt.quality, 1)}
+        if shift:
+            entry["coarse_shift"] = shift
         if ref is not None:
-            dr = segment_delays(
-                base_r,
-                bandpass(captures[name], rate, ref.offset, ref.bandwidth),
-                rate,
-                segment,
-                max_lag,
-                phat,
-            )
+            dr = segment_delays(a_r, node_r, rate, segment, max_lag, phat)
             if dr is None:
                 raise ValueError(f"reference {ref.name} not found in the recording of {name}")
+            dr.seconds += shift / rate
             geometric = (
                 np.linalg.norm(ref_enu - nodes_enu[k]) - np.linalg.norm(ref_enu - nodes_enu[0])
             ) / C
@@ -502,6 +533,199 @@ def locate(
         z = float(frame.enu(setup.target.lat, setup.target.lon, setup.target.alt)[2])
     fix = solve(nodes_enu, rd, z=z, sigma_m=sigma_m)
     return Result(fix, delays, frame, rd, nodes_enu, sigma_m)
+
+
+# -------------------------------------------------------------------- planning
+
+
+def expected_error(nodes: np.ndarray, pts: np.ndarray, sigma_m: float) -> np.ndarray:
+    """1-sigma horizontal position error (m) at each point, from geometry alone.
+
+    Each node's timing noise is sigma_m (metres of range); the differences
+    share node 0, hence their covariance sigma^2 (I + 1 1^T). Points where the
+    geometry cannot fix a position (on the baseline, or far outside a small
+    array) come out very large or inf.
+    """
+    m = len(nodes) - 1
+    cov_inv = np.linalg.inv(sigma_m**2 * (np.eye(m) + np.ones((m, m))))
+    out = np.empty(len(pts))
+    for i, p in enumerate(pts):
+        jac = _jacobian(p, nodes, 2)
+        fisher = jac.T @ cov_inv @ jac
+        try:
+            out[i] = math.sqrt(max(float(np.trace(np.linalg.inv(fisher))), 0.0))
+        except np.linalg.LinAlgError:
+            out[i] = math.inf
+    return out
+
+
+def single_site(centre: np.ndarray, spacing_m: float, count: int = 3) -> np.ndarray:
+    """`count` antennas on a circle around one place, `spacing_m` apart."""
+    r = spacing_m / (2 * math.sin(math.pi / count))
+    a = np.arange(count) * 2 * math.pi / count + math.pi / 2
+    return np.stack(
+        [centre[0] + r * np.cos(a), centre[1] + r * np.sin(a), np.full(count, centre[2])], 1
+    )
+
+
+def bearing_sigma_deg(nodes: np.ndarray, sigma_m: float, distance_m: float = 1000.0) -> float:
+    """Median 1-sigma bearing error (degrees) seen from the array's centre:
+    what a small array still gives when it cannot give a range."""
+    m = len(nodes) - 1
+    cov_inv = np.linalg.inv(sigma_m**2 * (np.eye(m) + np.ones((m, m))))
+    c = nodes.mean(0)
+    out = []
+    for a in np.linspace(0, 2 * math.pi, 36, endpoint=False):
+        u = np.array([math.cos(a), math.sin(a)])
+        p = np.array([c[0] + distance_m * u[0], c[1] + distance_m * u[1], c[2]])
+        jac = _jacobian(p, nodes, 2)
+        try:
+            cov = np.linalg.inv(jac.T @ cov_inv @ jac)
+        except np.linalg.LinAlgError:
+            continue
+        t = np.array([-u[1], u[0]])
+        out.append(math.degrees(math.sqrt(max(float(t @ cov @ t), 0.0)) / distance_m))
+    return round(float(np.median(out)), 2) if out else math.inf
+
+
+@dataclass
+class Plan:
+    nodes: np.ndarray
+    xs: np.ndarray
+    ys: np.ndarray
+    error: np.ndarray  # (len(ys), len(xs)) metres
+    sigma_m: float
+    radius_m: float
+
+    def stats(self) -> dict:
+        gx, gy = np.meshgrid(self.xs, self.ys)
+        c = self.nodes[:, :2].mean(0)
+        r = np.hypot(gx - c[0], gy - c[1])
+        out = {"sigma_ns": round(self.sigma_m / C * 1e9, 1), "radius_km": self.radius_m / 1000}
+        for label, mask in (
+            ("inside_1km", r <= 1000),
+            ("inside_radius", r <= self.radius_m),
+        ):
+            e = self.error[mask & np.isfinite(self.error)]
+            if e.size:
+                out[label] = {
+                    "median_m": round(float(np.median(e)), 1),
+                    "p90_m": round(float(np.percentile(e, 90)), 1),
+                    "under_100m_pct": round(float(np.mean(e < 100) * 100), 1),
+                }
+        rings = []
+        for km in (0.5, 1, 2, 5, 10, 20):
+            if km * 1000 > self.radius_m * 1.01:
+                break
+            ring = self.error[(np.abs(r - km * 1000) < max(self.xs[1] - self.xs[0], 1.0))]
+            ring = ring[np.isfinite(ring)]
+            if ring.size:
+                rings.append({"km": km, "median_m": round(float(np.median(ring)), 1)})
+        out["by_distance"] = rings
+        spacing = [
+            float(np.linalg.norm(a[:2] - b[:2]))
+            for i, a in enumerate(self.nodes)
+            for b in self.nodes[i + 1 :]
+        ]
+        out["baseline_m"] = {"min": round(min(spacing), 1), "max": round(max(spacing), 1)}
+        return out
+
+
+def plan(nodes: np.ndarray, sigma_m: float, radius_m: float, cells: int = 81) -> Plan:
+    c = nodes[:, :2].mean(0)
+    xs = np.linspace(c[0] - radius_m, c[0] + radius_m, cells)
+    ys = np.linspace(c[1] - radius_m, c[1] + radius_m, cells)
+    gx, gy = np.meshgrid(xs, ys)
+    pts = np.stack([gx.ravel(), gy.ravel(), np.full(gx.size, float(nodes[:, 2].mean()))], 1)
+    err = expected_error(nodes, pts, sigma_m).reshape(gx.shape)
+    return Plan(nodes, xs, ys, err, sigma_m, radius_m)
+
+
+PLAN_STEPS = [
+    (10, "#1a9850"),
+    (30, "#66bd63"),
+    (100, "#a6d96a"),
+    (300, "#fee08b"),
+    (1000, "#fdae61"),
+    (3000, "#f46d43"),
+    (math.inf, "#d73027"),
+]
+
+
+def plan_svg(pl: Plan, names: list[str], title: str) -> str:
+    size = 520
+    x0, x1, y0, y1 = pl.xs[0], pl.xs[-1], pl.ys[0], pl.ys[-1]
+    cw = size / len(pl.xs)
+
+    def xy(x, y):
+        return (x - x0) / (x1 - x0) * size, size - (y - y0) / (y1 - y0) * size
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size + 170} {size + 40}" '
+        f'font-family="sans-serif" font-size="12">',
+        f'<text x="4" y="{size + 30}">{title}</text>',
+    ]
+    for j in range(len(pl.ys)):
+        for i in range(len(pl.xs)):
+            e = pl.error[j, i]
+            colour = next(c for lim, c in PLAN_STEPS if e < lim)
+            x, y = xy(pl.xs[i], pl.ys[j])
+            parts.append(
+                f'<rect x="{x - cw / 2:.1f}" y="{y - cw / 2:.1f}" width="{cw + 0.3:.1f}" '
+                f'height="{cw + 0.3:.1f}" fill="{colour}"/>'
+            )
+    for name, p in zip(names, pl.nodes, strict=True):
+        x, y = xy(p[0], p[1])
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#111"/>')
+        parts.append(f'<text x="{x + 6:.1f}" y="{y - 6:.1f}">{name}</text>')
+    lo = 0
+    for k, (lim, colour) in enumerate(PLAN_STEPS):
+        y = 20 + k * 22
+        text = f"{lo:g}-{lim:g} m" if math.isfinite(lim) else f"over {lo:g} m"
+        parts.append(f'<rect x="{size + 14}" y="{y}" width="16" height="16" fill="{colour}"/>')
+        parts.append(f'<text x="{size + 36}" y="{y + 12}">{text}</text>')
+        lo = lim
+    km = pl.radius_m / 1000
+    parts.append(f'<text x="{size + 14}" y="{20 + 8 * 22}">Square: {2 * km:g} km wide</text>')
+    parts.append(
+        f'<text x="{size + 14}" y="{20 + 9 * 22}">1-sigma, timing {pl.sigma_m / C * 1e9:.0f} ns</text>'
+    )
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
+def cmd_plan(args) -> int:
+    setup = load_setup(args.nodes)
+    frame = setup.frame()
+    names = [n.name for n in setup.nodes]
+    pos = np.array([frame.enu(n.lat, n.lon, n.alt) for n in setup.nodes])
+    sigma_m = args.sigma_ns * 1e-9 * C
+    radius = args.radius_km * 1000
+    pl = plan(pos, sigma_m, radius, args.cells)
+    report: dict = {"event": "tdoa_plan", "nodes": names, **pl.stats()}
+    out = Path(args.out) if args.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "plan-nodes.svg").write_text(plan_svg(pl, names, f"Expected error: {args.nodes}"))
+        report["map"] = str(out / "plan-nodes.svg")
+    if args.single_site:
+        site = single_site(pos[0], args.single_site, args.antennas)
+        one = plan(site, sigma_m, radius, args.cells)
+        report["single_site"] = {
+            "spacing_m": args.single_site,
+            "antennas": args.antennas,
+            "bearing_sigma_deg": bearing_sigma_deg(site, sigma_m),
+            **one.stats(),
+        }
+        if out:
+            labels = [f"{names[0]}-{k + 1}" for k in range(len(site))]
+            title = (
+                f"Expected error: {len(site)} antennas {args.single_site:g} m apart at {names[0]}"
+            )
+            (out / "plan-single-site.svg").write_text(plan_svg(one, labels, title))
+            report["single_site"]["map"] = str(out / "plan-single-site.svg")
+    print(json.dumps(report))
+    return 0
 
 
 # ------------------------------------------------------------------ simulation
@@ -751,6 +975,13 @@ def cmd_simulate(args) -> int:
         setup.target.lat, setup.target.lon = float(lat), float(lon)
     rate = parse_hz(args.rate or sim.get("rate", "2.4M"))
     offsets = {k: float(v) * 1e-6 for k, v in (sim.get("offset_us") or {}).items()} or None
+    if args.offset_ms:
+        # Nodes that start on their own clocks: up to +-offset_ms apart.
+        rng = np.random.default_rng(10_000 + (args.seed or 0))
+        offsets = {
+            nd.name: float(rng.uniform(-args.offset_ms, args.offset_ms)) * 1e-3
+            for nd in setup.nodes[1:]
+        }
     caps = simulate(
         setup,
         rate,
@@ -779,6 +1010,17 @@ def cmd_simulate(args) -> int:
     return 0
 
 
+def wait_until(start_at: float | None, clock=time.time, sleep=time.sleep) -> None:
+    """Sleep until the wall clock reaches start_at (epoch seconds), finely at the end."""
+    if not start_at:
+        return
+    while True:
+        left = start_at - clock()
+        if left <= 0:
+            return
+        sleep(left - 0.02 if left > 0.05 else min(left, 0.001))
+
+
 def capture_all(
     specs: dict[str, str],
     freq: float,
@@ -786,13 +1028,18 @@ def capture_all(
     seconds: float,
     gain: float | None = None,
     soapy=None,
-) -> dict[str, np.ndarray]:
-    """Record every node's radio at the same moment (threads, one per radio).
+    start_at: float | None = None,
+) -> tuple[dict[str, np.ndarray], float]:
+    """Record every radio at the same moment (threads, one per radio).
 
     Remote radios (SoapyRemote on an edge node) open like local ones. The
     streams are activated together after all radios are set up, so the
     recordings start within milliseconds; the reference transmitter takes
-    out what is left.
+    out what is left. start_at (epoch seconds) holds the start until then,
+    so nodes recording on their own machines begin together (to within
+    their clocks' agreement, which `locate --max-offset` absorbs).
+
+    Returns the recordings and the wall-clock time of the start.
     """
     import threading
 
@@ -811,8 +1058,14 @@ def capture_all(
         devs[name] = (sdr, sdr.setupStream(rx, soapy.SOAPY_SDR_CF32))
     n = int(rate * seconds)
     out = {name: np.zeros(n, np.complex64) for name in devs}
-    barrier = threading.Barrier(len(devs))
     errors: list[str] = []
+    started: list[float] = []
+
+    def go():
+        wait_until(start_at)
+        started.append(time.time())
+
+    barrier = threading.Barrier(len(devs), action=go)
 
     def run(name):
         sdr, st = devs[name]
@@ -840,40 +1093,95 @@ def capture_all(
         t.join()
     if errors:
         raise RuntimeError("; ".join(errors))
-    return out
+    return out, (started[0] if started else time.time())
 
 
-def cmd_capture(args) -> int:
+def _soapy_spec(spec: str) -> str:
+    from .devices import parse_spec
+
+    return spec if spec.startswith(("driver=", "remote=")) else parse_spec(spec).soapy_args()
+
+
+def _write_capture(out: Path, name, x, rate, freq, start, fmt, what, extra) -> None:
     from datetime import UTC, datetime
 
     from . import sigmf_io
-    from .devices import parse_spec
+
+    sigmf_io.write_samples(
+        out / name,
+        x,
+        rate,
+        freq,
+        datatype=FORMATS[fmt],
+        start=datetime.fromtimestamp(start, UTC),
+        description=f"sdrdsp tdoa {what}: node {name}",
+        extra={"sdrbox:node": name, "sdrbox:start_epoch": round(start, 6), **extra},
+    )
+
+
+FORMATS = {"cf32": "cf32_le", "ci16": "ci16_le", "ci8": "ci8"}
+
+
+def cmd_capture(args) -> int:
     from .units import parse_hz
 
     setup = load_setup(args.nodes)
+    only = {s.strip() for s in (args.only or "").split(",") if s.strip()}
+    unknown = only - {n.name for n in setup.nodes}
+    if unknown:
+        raise ValueError(f"--only: no node named {', '.join(sorted(unknown))}")
     specs = {}
     for nd in setup.nodes:
+        if only and nd.name not in only:
+            continue
         if not nd.device:
             raise ValueError(f'node {nd.name} has no device = "..." in {args.nodes}')
-        spec = nd.device
-        if not spec.startswith(("driver=", "remote=")):
-            spec = parse_spec(spec).soapy_args()
-        specs[nd.name] = spec
+        specs[nd.name] = _soapy_spec(nd.device)
     freq, rate = parse_hz(args.freq), parse_hz(args.rate)
-    start = datetime.now(UTC)
-    caps = capture_all(specs, freq, rate, args.seconds, args.gain)
+    caps, start = capture_all(specs, freq, rate, args.seconds, args.gain, start_at=args.start_at)
     out = Path(args.out)
     for name, x in caps.items():
-        sigmf_io.write_samples(
-            out / name,
-            x,
-            rate,
-            freq,
-            start=start,
-            description=f"sdrdsp tdoa capture: node {name}",
-            extra={"sdrbox:node": name, "sdrbox:device": specs[name]},
+        _write_capture(
+            out, name, x, rate, freq, start, args.format, "capture", {"sdrbox:device": specs[name]}
         )
     print(json.dumps({"event": "tdoa_capture", "folder": str(out), "nodes": list(caps)}))
+    return 0
+
+
+def cmd_record(args) -> int:
+    """One radio, on the node itself: what a remote node does for a run."""
+    from .units import parse_hz
+
+    spec = _soapy_spec(args.device)
+    freq, rate = parse_hz(args.freq), parse_hz(args.rate)
+    if args.start_at and args.start_at < time.time() - 1:
+        raise ValueError("--start-at is in the past: check the clocks (chronyc tracking)")
+    caps, start = capture_all(
+        {args.node: spec}, freq, rate, args.seconds, args.gain, start_at=args.start_at
+    )
+    late = start - args.start_at if args.start_at else 0.0
+    _write_capture(
+        Path(args.out),
+        args.node,
+        caps[args.node],
+        rate,
+        freq,
+        start,
+        args.format,
+        "record",
+        {"sdrbox:device": spec, "sdrbox:start_late_s": round(late, 6)},
+    )
+    print(
+        json.dumps(
+            {
+                "event": "tdoa_record",
+                "folder": str(args.out),
+                "node": args.node,
+                "start": start,
+                "late_s": round(late, 6),
+            }
+        )
+    )
     return 0
 
 
@@ -881,7 +1189,15 @@ def cmd_locate(args) -> int:
     setup = load_setup(args.nodes)
     folder = Path(args.folder)
     caps, rate, freq, truth = _captures_in(folder, setup)
-    result = locate(setup, caps, rate, args.reference, segment=args.segment, phat=args.phat)
+    result = locate(
+        setup,
+        caps,
+        rate,
+        args.reference,
+        segment=args.segment,
+        phat=args.phat,
+        max_offset=args.max_offset,
+    )
     names = [n.name for n in setup.nodes if n.name in caps]
     report = result.to_dict(names, truth)
     report["frequency"] = freq
@@ -905,6 +1221,12 @@ def add_parser(sub) -> None:
     s.add_argument("--snr", type=float, default=10.0, help="signal to noise in dB")
     s.add_argument("--target", metavar="LAT,LON", help="put the target here instead")
     s.add_argument("--seed", type=int, help="noise seed (default from the file, or 7)")
+    s.add_argument(
+        "--offset-ms",
+        type=float,
+        metavar="MS",
+        help="start each node up to MS ms off (remote nodes on their own clocks)",
+    )
     s.set_defaults(fn=cmd_simulate)
     c = tsub.add_parser("capture", help="record on every node's radio at the same moment")
     c.add_argument("nodes")
@@ -913,11 +1235,46 @@ def add_parser(sub) -> None:
     c.add_argument("--rate", default="2.4M")
     c.add_argument("--seconds", type=float, default=1.0)
     c.add_argument("--gain", type=float)
+    c.add_argument("--only", metavar="NODE,NODE", help="record only these nodes")
+    c.add_argument("--start-at", type=float, metavar="EPOCH", help="start at this time")
+    c.add_argument("--format", choices=list(FORMATS), default="cf32", help="sample format")
     c.set_defaults(fn=cmd_capture)
+    r = tsub.add_parser("record", help="record one radio at an agreed time (on a remote node)")
+    r.add_argument("device", help="radio, e.g. rtlsdr:serial=00000002 or driver=...")
+    r.add_argument("out", help="folder for <node>.sigmf-meta")
+    r.add_argument("freq")
+    r.add_argument("--node", required=True, help="this node's name in the nodes file")
+    r.add_argument("--rate", default="2.4M")
+    r.add_argument("--seconds", type=float, default=1.0)
+    r.add_argument("--gain", type=float)
+    r.add_argument("--start-at", type=float, metavar="EPOCH", help="start at this time")
+    r.add_argument("--format", choices=list(FORMATS), default="ci16", help="sample format")
+    r.set_defaults(fn=cmd_record)
+    pl = tsub.add_parser("plan", help="expected error map of a node layout (no radio needed)")
+    pl.add_argument("nodes")
+    pl.add_argument("--sigma-ns", type=float, default=25.0, help="timing noise per node (ns)")
+    pl.add_argument("--radius-km", type=float, default=5.0, help="half-width of the map")
+    pl.add_argument("--cells", type=int, default=81, help="grid cells per side")
+    pl.add_argument("--out", help="folder for plan-*.svg")
+    pl.add_argument(
+        "--single-site",
+        type=float,
+        metavar="M",
+        help="compare with antennas M metres apart at the first node (one PC)",
+    )
+    pl.add_argument("--antennas", type=int, default=3, help="antennas for --single-site")
+    pl.set_defaults(fn=cmd_plan)
     lo = tsub.add_parser("locate", help="time differences, position, map (SVG + GeoJSON)")
     lo.add_argument("nodes")
     lo.add_argument("folder", help="folder with <node>.sigmf-meta recordings")
     lo.add_argument("--reference", help="name of the reference to use (default the first)")
     lo.add_argument("--segment", type=float, default=0.05, help="correlation segment (s)")
     lo.add_argument("--phat", action="store_true", help="whitened correlation (wide signals)")
+    lo.add_argument(
+        "--max-offset",
+        type=float,
+        default=0.0,
+        metavar="S",
+        help="nodes recorded on their own machines: search start offsets up to S seconds",
+    )
     lo.set_defaults(fn=cmd_locate)

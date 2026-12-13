@@ -38,6 +38,7 @@ FEATURES: list[str] = [
     "sdrbox.perf",
     "sdrbox.calibration",
     "sdrbox.tdoa",
+    "sdrbox.tdoa_node",
 ]
 
 
