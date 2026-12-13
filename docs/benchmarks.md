@@ -68,13 +68,15 @@ match within the noise of a shared runner. Differences come from:
 - **Kernel and its USB stack**. This does not show here, because no radio is
   opened. On real hardware, `sdrbox bench --together` measures it.
 
-The CI table below shows how close the two systems come. Where they differ
-by more than about 15 % on the same runner type, that is worth an issue.
+The CI table below shows how close the two systems come. Compare them on
+the same CPU only: the x86 runners are not always the same model (the
+"Machines" lines say which). Where the two systems differ by more than
+about 15 % on the same CPU, that is worth an issue.
 
 ## Intel vs ARM
 
-The CI runners are 4-core x86-64 (AMD EPYC or Intel Xeon) and 4-core ARM64
-(Neoverse N2). They are much faster than a Pi, so read the ARM column as
+The CI runners are 4-core x86-64 (AMD EPYC or Intel Xeon, whichever the
+runner gets) and 4-core ARM64 (Neoverse N2). They are much faster than a Pi, so read the ARM column as
 "what the code does on ARM", not "what a Pi 4 does". Run `sdrbox perf run`
 on the Pi itself for its own numbers. [raspberry-pi.md](raspberry-pi.md)
 gives the rule of thumb (Pi 4: a wideband radio up to about 10 MS/s, or a
@@ -83,9 +85,79 @@ few RTL decoders).
 ## Measured in CI
 
 <!-- perf-results -->
-The table is filled from the "perf comparison" artifact of the Benchmarks
-workflow. Every pull request runs the quick version, and pushes to main and
-a weekly run do the full one.
+From the quick pass on [PR 22](https://github.com/fantuznet/SDR-revival/pull/22)
+(2026-12-13, a fifth of the full work, 4-core runners). In the ratio
+columns, above 1 means faster. For latencies (ms) the ratio is inverted, so
+above 1 is still better. `(n×)` is the margin over one live radio of that
+kind, and `[a/b]` counts packets decoded out of those sent.
+
+| Area | Benchmark | Unit | Debian x86 | Ubuntu x86 | Debian ARM | Ubuntu ARM | Ubuntu/Debian x86 | ARM/x86 (Debian) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| api | GET status (dashboard refresh) | req/s | 1,676 | 1,293 | 891 | 854 | 0.77 | 0.53 |
+| api | GET message search | req/s | 590 | 470 | 343 | 332 | 0.80 | 0.58 |
+| api | GET Prometheus /metrics | req/s | 2,200 | 1,586 | 955 | 944 | 0.72 | 0.43 |
+| api | GET status, 8 clients at once | req/s | 1,577 | 1,096 | 845 | 809 | 0.69 | 0.54 |
+| storage | store one decode per transaction | msg/s | 5,629 | 13,741 | 5,228 | 5,419 | 2.44 | 0.93 |
+| storage | store decodes in batches of 1000 | msg/s | 106,454 | 89,160 | 66,984 | 61,348 | 0.84 | 0.63 |
+| storage | full-text search in 10400 decodes | ms | 0.59 | 0.74 | 1.08 | 1.12 | 0.80 | 0.55 |
+| storage | counts per kind and station | ms | 2.31 | 2.92 | 4.14 | 4.09 | 0.79 | 0.56 |
+| storage | write a recording to the data disk | MB/s | 194 (1.21×) | 1,895 (11.8×) | 322 (2.01×) | 330 (2.06×) | 9.77 | 1.66 |
+| stream | convert cu8 to cf32 | MS/s | 1,562 (651×) | 1,072 (447×) | 985 (410×) | 1,340 (558×) | 0.69 | 0.63 |
+| stream | convert ci8 to cf32 | MS/s | 1,474 (73.7×) | 1,637 (81.9×) | 1,247 (62.3×) | 2,004 (100×) | 1.11 | 0.85 |
+| stream | convert ci16_le to cf32 | MS/s | 1,477 (36.9×) | 1,495 (37.4×) | 1,247 (31.2×) | 1,769 (44.2×) | 1.01 | 0.84 |
+| stream | pipe between processes | MB/s | 1,916 (12.0×) | 1,068 (6.67×) | 1,320 (8.25×) | 1,383 (8.64×) | 0.56 | 0.69 |
+| stream | GNU Radio source to sink | MS/s | 370 (9.24×) | 481 (12.0×) | 237 (5.94×) | 239 (5.98×) | 1.30 | 0.64 |
+| dsp | spectrum FFT 4096 points | MS/s | 103 (5.13×) | 91.3 (4.57×) | 51.0 (2.55×) | 67.9 (3.39×) | 0.89 | 0.50 |
+| dsp | spectrum FFT 65536 points | MS/s | 71.3 (3.56×) | 53.1 (2.66×) | 40.0 (2.00×) | 54.4 (2.72×) | 0.74 | 0.56 |
+| dsp | NBFM receiver at 2.4 MS/s (rtlsdr) | MS/s | 131 (54.7×) | 141 (58.9×) | 99.8 (41.6×) | 97.7 (40.7×) | 1.08 | 0.76 |
+| dsp | WBFM receiver at 2.4 MS/s (rtlsdr) | MS/s | 89.1 (37.1×) | 86.3 (36.0×) | 57.6 (24.0×) | 50.2 (20.9×) | 0.97 | 0.65 |
+| dsp | AM receiver at 2.4 MS/s (rtlsdr) | MS/s | 131 (54.5×) | 145 (60.3×) | 97.9 (40.8×) | 105 (43.7×) | 1.11 | 0.75 |
+| dsp | NBFM receiver at 10 MS/s (airspy) | MS/s | 176 (17.6×) | 195 (19.5×) | 119 (11.8×) | 122 (12.2×) | 1.11 | 0.68 |
+| dsp | NBFM receiver at 20 MS/s (hackrf) | MS/s | 175 (8.73×) | 177 (8.87×) | 138 (6.92×) | 155 (7.73×) | 1.01 | 0.79 |
+| dsp | 8 NBFM channels from one 10 MS/s stream (airspy) | MS/s | 28.1 (2.81×) | 27.9 (2.79×) | 29.3 (2.93×) | 29.0 (2.90×) | 0.99 | 1.04 |
+| decoders | sdrdsp signal events on a 48 kS/s channel | x realtime | 10,477 | 7,570 | 4,195 | 4,257 | 0.72 | 0.40 |
+| decoders | sdrdsp morse events on a 48 kS/s channel | x realtime | 9,326 | 6,870 | 3,794 | 3,914 | 0.74 | 0.41 |
+| decoders | multimon-ng AFSK1200 (APRS) | x realtime | 1,861 [12/12] | 1,931 [12/12] | 1,416 [12/12] | 1,579 [12/12] | 1.04 | 0.76 |
+| decoders | Dire Wolf AFSK1200 (atest) | x realtime | 150 [12/12] | 84.2 [12/12] | 87.9 [12/12] | 88.6 [12/12] | 0.56 | 0.59 |
+
+| Column | Machine |
+| --- | --- |
+| Debian x86 | Debian 13, Python 3.13.5, AMD EPYC 9V45 (Azure), VOLK avx512cd |
+| Ubuntu x86 | Ubuntu 26.04.1, Python 3.14.4, Intel Xeon 6975P-C (AWS), VOLK avx512dq |
+| Debian ARM, Ubuntu ARM | Neoverse N2 (Azure Cobalt), NEON + SVE2, VOLK neonv8 |
+
+All four run GNU Radio 3.10.12.0 and kernel 7.0.
+
+### What the numbers say
+
+- **Debian vs Ubuntu, on the same hardware (the ARM pair):** the receive
+  chains, decoders and API are within about 10 % of each other, which is
+  the noise of a shared runner. Ubuntu's newer NumPy is faster at raw
+  conversion (ci8 +60 %) and at small FFTs (+33 %). Debian is ahead on
+  wideband FM (+15 %). Python 3.13 vs 3.14 makes no difference to the
+  Python parts (API, store, sdrdsp events). The choice of distribution does
+  not decide how many radios the box can run.
+- **The x86 pair is not a fair Debian vs Ubuntu test.** GitHub gave Debian
+  an AMD EPYC and Ubuntu an Intel Xeon. Their differences (DSP ±10 %, API
+  and Python decoders −25 % on the Xeon, disk results that differ ten
+  times) follow the machine, not the OS. Run both systems on your own i5
+  for a fair test.
+- **ARM vs x86:** a Neoverse N2 core gives 65–80 % of the x86 speed in the
+  GNU Radio chains (VOLK has good NEON kernels) but only 40–55 % in Python
+  code (API, store, sdrdsp's own event decoders). A Pi 4's Cortex-A72 is
+  several times slower than an N2, so use these columns for the shape of
+  the gap and `sdrbox perf run` on the Pi for its own numbers.
+- **Every machine has room for the radios one at a time.** The slowest
+  receive chain (NBFM at a HackRF's 20 MS/s) still runs about 7× faster than
+  real time on ARM. Conversion and pipes have 30–600× margin. multimon-ng
+  and Dire Wolf decode every packet at more than 80× real time.
+- **The weak spot is many channels from one wide stream.** 8 NBFM channels
+  from 10 MS/s reach only about 2.8× real time, and that figure is the same
+  on all four machines. Each channel runs its own frequency-translating
+  filter at the full 10 MS/s, so the cost grows with the number of channels
+  and is limited by memory traffic, not by the CPU model. A polyphase
+  channelizer, or one shared first decimation stage, would remove most of
+  that cost. This is the first optimisation to make in sdrdsp.
 <!-- /perf-results -->
 
 ## Suggestions
@@ -110,10 +182,11 @@ These hold whatever the numbers say, from most to least effect:
 5. **Spread radios across USB controllers**, not just across ports. Put the
    bladeRF on USB 3, the HackRF on its own USB 2 controller, and the RTL
    sticks together. `lsusb -t` shows the controllers.
-6. **One wideband radio, many channels** (`sdrdsp multi`, or OpenWebRX+) is
-   cheaper than one radio per channel. In the "8 NBFM channels from one
-   10 MS/s stream" row, the shared conversion and the first decimation are
-   paid once.
+6. **One wideband radio, many channels** (`sdrdsp multi`, or OpenWebRX+)
+   saves USB bandwidth and radios. In sdrdsp today, however, each channel
+   filters the full-rate stream (see the table above): keep the radio's rate
+   as low as the band allows, or use OpenWebRX+ for many channels, until
+   sdrdsp shares the first decimation stage.
 7. **Keep the message store on the SSD**, not on an SD card. It writes
    thousands of decodes a second when batched. One decode per transaction,
    as a live feed writes them, is the slow path on slow media.

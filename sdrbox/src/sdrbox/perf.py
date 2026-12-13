@@ -97,7 +97,14 @@ def cpu_info(path: Path = Path("/proc/cpuinfo")) -> dict[str, Any]:
         elif key in ("flags", "features"):
             flags.update(value.split())
     if not model:
-        part = {"0xd03": "Cortex-A53", "0xd08": "Cortex-A72", "0xd0b": "Cortex-A76"}
+        part = {
+            "0xd03": "Cortex-A53",
+            "0xd08": "Cortex-A72",
+            "0xd0b": "Cortex-A76",
+            "0xd0c": "Neoverse-N1",
+            "0xd40": "Neoverse-V1",
+            "0xd49": "Neoverse-N2",
+        }
         parts = {line.split(":")[1].strip() for line in text.splitlines() if "CPU part" in line}
         model = ", ".join(part.get(p, p) for p in sorted(parts)) or platform.processor()
     wanted = ("sse4_2", "avx", "avx2", "fma", "avx512f", "neon", "asimd", "sve", "sve2")
