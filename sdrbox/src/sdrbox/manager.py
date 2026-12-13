@@ -45,6 +45,7 @@ class Manager:
     # "started"  (station: str, job: Job)
     # "stopped"  (station: str)
     # "line"     (station: str, received: float, line: str)  non-JSON output
+    # "reloaded" (config: Config)  the stations file changed (reload())
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 
@@ -136,6 +137,44 @@ class Manager:
                 results[st.name] = "started"
             except Exception as exc:
                 results[st.name] = f"error: {exc}"
+        return results
+
+    def reload(self, config: Config) -> dict[str, str]:
+        """Switch to a changed stations file without restarting sdrbox.
+
+        Stations that changed or were removed are stopped; changed ones that
+        were running start again with their new settings. Everything else
+        keeps running. Returns station -> "restarted" | "stopped" | "error: ..".
+        """
+        results: dict[str, str] = {}
+        restart: list[str] = []
+        with self._lock:
+            old = self.config
+            for name, st in old.stations.items():
+                job = self.supervisor.get(name)
+                if job is None or job.state not in ("starting", "running", "restarting", "held"):
+                    continue
+                new = config.stations.get(name)
+                same_device = new is not None and old.devices.get(st.device) == config.devices.get(
+                    new.device
+                )
+                if new == st and same_device:
+                    continue
+                self.supervisor.stop(name)
+                self.emit("stopped", station=name)
+                if new is None:
+                    results[name] = "stopped"
+                else:
+                    restart.append(name)
+            self.config = config
+            self.refresh()
+        for name in restart:
+            try:
+                self.start_station(name)
+                results[name] = "restarted"
+            except Exception as exc:
+                results[name] = f"error: {exc}"
+        self.emit("reloaded", config=config)
         return results
 
     def shutdown(self) -> None:

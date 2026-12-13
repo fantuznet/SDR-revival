@@ -1,0 +1,4 @@
+# Pinned browser driver for the dashboard test (CI job "Dashboard in a browser").
+# Dependabot keeps it current.
+playwright==1.66.0
+pytest==9.1.1

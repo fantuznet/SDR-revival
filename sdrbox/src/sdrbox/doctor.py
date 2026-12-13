@@ -1,0 +1,206 @@
+"""`sdrbox doctor`: one report with everything needed to debug the box.
+
+Collects versions, USB layout, what SoapySDR and each radio's own tool see,
+recent kernel and service logs, the health log and the stations file into a
+single text file that can be pasted into an issue or a chat. It only reads:
+nothing is started, stopped, flashed or transmitted. Missing tools are noted,
+never fatal. Run it with sudo for the kernel log and full USB details.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import re
+import shutil
+import subprocess
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import __version__
+
+TIMEOUT = 20.0
+MAX_LINES = 300
+
+
+@dataclass(frozen=True)
+class Probe:
+    title: str
+    argv: Sequence[str]
+    timeout: float = TIMEOUT
+    # Only the lines matching this (case-insensitive) are kept, when set.
+    grep: str | None = None
+
+
+# Read-only commands. Device tools are the ones that only query: no
+# transfers, flashing or TX (hackrf_info, airspy_info, bladeRF-cli -p/-e
+# version, rtl_test -t, SoapySDRUtil --find/--info).
+PROBES: tuple[Probe, ...] = (
+    Probe("Operating system", ["cat", "/etc/os-release"]),
+    Probe("Kernel", ["uname", "-a"]),
+    Probe("Uptime and load", ["uptime"]),
+    Probe("Memory", ["free", "-h"]),
+    Probe("Disks", ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"]),
+    Probe("USB devices", ["lsusb"]),
+    Probe("USB tree (speed per port)", ["lsusb", "-t"]),
+    Probe("usbfs buffer limit (MB)", ["cat", "/sys/module/usbcore/parameters/usbfs_memory_mb"]),
+    Probe("SoapySDR modules", ["SoapySDRUtil", "--info"]),
+    Probe("SoapySDR devices", ["SoapySDRUtil", "--find"], timeout=40),
+    Probe("RTL-SDR", ["rtl_test", "-t"], timeout=15),
+    Probe("Airspy", ["airspy_info"]),
+    Probe("HackRF", ["hackrf_info"]),
+    Probe("bladeRF", ["bladeRF-cli", "-p"]),
+    Probe("bladeRF versions", ["bladeRF-cli", "-e", "version"]),
+    Probe("Kernel modules that grab SDRs", ["lsmod"], grep=r"rtl28|dvb|hackrf|e4000"),
+    Probe(
+        "Kernel log, USB and SDR lines",
+        ["dmesg", "--ctime"],
+        grep=r"usb|rtl|airspy|hackrf|blade|nuand|dvb|xhci|ehci|reset|disconnect",
+    ),
+    Probe("sdrbox version", ["sdrbox", "--version"]),
+    Probe("Installed sdr-box packages", ["dpkg-query", "-W", "sdr-box", "sdrbox", "sdrdsp"]),
+    Probe(
+        "Service state",
+        [
+            "systemctl",
+            "is-active",
+            "sdrbox.service",
+            "sdrbox-firstboot.service",
+            "sdr-healthcheck.timer",
+            "docker.service",
+        ],
+    ),
+    Probe("sdrbox service log", ["journalctl", "-u", "sdrbox", "-n", "150", "--no-pager"]),
+    Probe(
+        "Containers",
+        ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"],
+    ),
+    Probe("Time sync", ["timedatectl", "show", "-p", "NTPSynchronized", "-p", "Timezone"]),
+)
+
+FILES: tuple[tuple[str, str], ...] = (
+    ("Health log (last lines)", "/var/log/sdr-box/health.log"),
+    ("Stations file", "/etc/sdrbox/stations.yaml"),
+    ("Box settings", "/etc/sdr-box.conf"),
+)
+
+# Never copied into a report, whatever file or command they appear in.
+SECRET_RE = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)(\s*[:=]\s*)\S+")
+
+
+Runner = Callable[[Sequence[str], float], tuple[int, str]]
+
+
+def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+    if shutil.which(argv[0]) is None:
+        return 127, f"({argv[0]} is not installed)"
+    try:
+        proc = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, f"(no answer after {timeout:g} s)"
+    except OSError as exc:
+        return 126, f"(cannot run: {exc})"
+    return proc.returncode, (proc.stdout + proc.stderr).rstrip()
+
+
+def redact(text: str) -> str:
+    return SECRET_RE.sub(r"\1\2<redacted>", text)
+
+
+def _tail(text: str, grep: str | None = None, limit: int = MAX_LINES) -> str:
+    lines = text.splitlines()
+    if grep:
+        rx = re.compile(grep, re.IGNORECASE)
+        lines = [ln for ln in lines if rx.search(ln)]
+    if len(lines) > limit:
+        lines = [f"... {len(lines) - limit} earlier lines left out", *lines[-limit:]]
+    return "\n".join(lines)
+
+
+def _section(title: str, body: str, note: str = "") -> str:
+    head = f"## {title}" + (f"  [{note}]" if note else "")
+    return f"{head}\n\n```text\n{body.strip() or '(empty)'}\n```\n"
+
+
+def report(
+    runner: Runner = run,
+    probes: Sequence[Probe] | None = None,
+    files: Sequence[tuple[str, str]] | None = None,
+    stations_check: Callable[[], str] | None = None,
+) -> str:
+    probes = PROBES if probes is None else probes
+    files = FILES if files is None else files
+    started = time.strftime("%Y-%m-%d %H:%M:%S %z")
+    out = [
+        f"# sdrbox doctor report, {platform.node()}, {started}\n",
+        f"sdrbox {__version__}, Python {platform.python_version()}, "
+        f"running as {'root' if os.geteuid() == 0 else 'a normal user (run with sudo for more)'}\n",
+        "Read-only: nothing was started, stopped, flashed or transmitted. Secrets are redacted.\n",
+    ]
+    summary: list[str] = []
+    for p in probes:
+        code, text = runner(p.argv, p.timeout)
+        note = "" if code == 0 else ("missing" if code == 127 else f"exit {code}")
+        if note:
+            summary.append(f"- {p.title}: {note}")
+        out.append(_section(p.title, redact(_tail(text, p.grep)), note))
+    for title, path in files:
+        try:
+            text = Path(path).read_text(errors="replace")
+            note = ""
+        except FileNotFoundError:
+            text, note = f"({path} does not exist)", "missing"
+        except PermissionError:
+            text, note = f"({path} is not readable; run with sudo)", "no access"
+        if note:
+            summary.append(f"- {title}: {note}")
+        out.append(_section(f"{title}: {path}", redact(_tail(text, limit=80)), note))
+    if stations_check:
+        out.append(_section("Stations file check", stations_check()))
+    head = "\n".join(summary) if summary else "- every probe answered"
+    out.insert(3, f"## Summary\n\n{head}\n")
+    return "\n".join(out)
+
+
+def _check_stations(config_path: str) -> Callable[[], str]:
+    def check() -> str:
+        from . import config as cfg
+
+        try:
+            conf = cfg.load(config_path)
+        except cfg.ConfigError as exc:
+            return f"error: {exc}"
+        return f"{config_path}: {len(conf.devices)} devices, {len(conf.stations)} stations, OK"
+
+    return check
+
+
+def cmd_doctor(args, out) -> int:
+    text = report(stations_check=_check_stations(args.config))
+    if args.stdout:
+        out.write(text)
+        return 0
+    path = Path(
+        args.output or f"sdrbox-doctor-{platform.node()}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    )
+    path.write_text(text)
+    out.write(
+        f"Wrote {path} ({len(text.splitlines())} lines). Attach it to an issue or paste it.\n"
+    )
+    return 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("doctor", help="write a read-only diagnostic report of the whole box")
+    p.add_argument("-o", "--output", help="report file (default sdrbox-doctor-<host>-<time>.md)")
+    p.add_argument("--stdout", action="store_true", help="print the report instead")
+    p.set_defaults(func=cmd_doctor)

@@ -5,25 +5,84 @@
 # Safe to re-run. Touches no device firmware.
 #
 # Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs]
+#        ./01-install.sh --dry-run | --check   [same options]
 #   --with-debs  also build and install the sdr-box, sdrbox and sdrdsp packages
 #                (scripts/build-debs.sh): controller, dashboard, first-boot setup;
 #                the packages then own the blacklist, udev rule and health timer.
+#   --dry-run    show what an install would add or change; changes nothing,
+#                needs no sudo
+#   --check      the same comparison, exit 1 if anything is missing (for after
+#                an install, or in monitoring)
+# Undo: ./uninstall.sh
 #   On Debian without sudo: su -c 'SDRBOX_USER=<you> ./01-install.sh' 
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
-need_root
 
-WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0
+WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; MODE=install
 for a in "$@"; do
   case "$a" in
     --no-docker) WANT_DOCKER=0 ;;
     --no-gui)    WANT_GUI=0 ;;
     --with-debs) WANT_DEBS=1 ;;
+    --dry-run)   MODE=dry-run ;;
+    --check)     MODE=check ;;
+    -h|--help)   sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $a" ;;
   esac
 done
+
+if [[ $MODE != install ]]; then
+  # Compare the system with what an install would leave; change nothing.
+  detect_distro
+  info "Target: ${PRETTY_NAME:-unknown} ($([[ $DISTRO_SUPPORTED == 1 ]] && echo supported || echo 'not a tested release'))"
+  MISSING=0
+  have_file() { local f; for f in "$@"; do [[ -e $f ]] && return 0; done; return 1; }
+  item() {  # item <0 if present> <description>
+    if [[ $1 == 0 ]]; then ok "$2"
+    else MISSING=$((MISSING + 1)); if [[ $MODE == check ]]; then fail "$2"; else warn "would add: $2"; fi; fi
+  }
+  chk() {  # chk <description> <command...>: present when the command succeeds
+    local d=$1; shift
+    if "$@"; then item 0 "$d"; else item 1 "$d"; fi
+  }
+  in_plugdev() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx plugdev; }
+  installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
+  lists=(base); [[ $WANT_GUI == 1 ]] && lists+=(desktop)
+  for l in "${lists[@]}"; do
+    mapfile -t PKGS < <(pkglist "$l")
+    absent=(); for p in "${PKGS[@]}"; do installed "$p" || absent+=("$p"); done
+    item "${#absent[@]}" "packages ($l.list): ${#PKGS[@]} listed${absent:+, not installed: ${absent[*]}}"
+  done
+  case "$DISTRO" in
+    debian) chk "Debian contrib component (bladeRF FPGA/FX3)" grep -rqs contrib /etc/apt/sources.list /etc/apt/sources.list.d/
+            chk "${CODENAME:-trixie}-backports source (SDR++)" have_file /etc/apt/sources.list.d/sdr-box-backports.sources ;;
+    ubuntu) chk "Ubuntu universe component" grep -rqsE '(^|\s)universe' /etc/apt/sources.list /etc/apt/sources.list.d/ ;;
+  esac
+  chk "kernel driver blacklist" have_file /etc/modprobe.d/sdr-box-blacklist.conf /usr/lib/modprobe.d/sdr-box-blacklist.conf
+  chk "udev rule (radios for group plugdev)" have_file /etc/udev/rules.d/60-sdr-box.rules /usr/lib/udev/rules.d/60-sdr-box.rules
+  TARGET_USER="$(target_user)"
+  chk "$TARGET_USER in group plugdev" in_plugdev "$TARGET_USER"
+  chk "daily health check timer" have_file /etc/systemd/system/sdr-healthcheck.timer /usr/lib/systemd/system/sdr-healthcheck.timer
+  if [[ $WANT_DOCKER == 1 ]]; then
+    chk "Docker (for OpenWebRX+)" have docker
+  fi
+  if [[ $WANT_DEBS == 1 ]]; then
+    for p in sdr-box sdrbox sdrdsp; do chk "package $p" installed "$p"; done
+  fi
+  # The install only warns about this one too (the image comes from nuand.com).
+  FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
+  if [[ -n $FPGA ]]; then ok "bladeRF x115 FPGA image"
+  else warn "no bladeRF x115 FPGA image: https://www.nuand.com/fpga_images/ (not counted)"; fi
+  echo
+  if [[ $MISSING == 0 ]]; then ok "Nothing to do: the install is complete."; exit 0; fi
+  if [[ $MODE == check ]]; then fail "$MISSING item(s) missing; run: sudo $0"; exit 1; fi
+  info "$MISSING item(s) would be added by: sudo $0 ${*/--dry-run/}"
+  exit 0
+fi
+
+need_root
 
 TARGET_USER="$(target_user)"
 detect_distro

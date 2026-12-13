@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from helpers import wait_for
@@ -9,23 +11,6 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-
-
-@pytest.fixture
-def client(example_config_path, tmp_path):
-    m = Manager(
-        cfg.load(example_config_path),
-        SimulatedBackend(DEMO_DEVICES),
-        Settings(demo=True),
-        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
-    )
-    app = create_app(
-        m, health_interval=3600, health_log=tmp_path / "health.log", openwebrx_url="http://box:8073"
-    )
-    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
-        c.manager = m
-        c.log = tmp_path / "health.log"
-        yield c
 
 
 def test_status_after_autostart(client):
@@ -71,3 +56,70 @@ def test_errors(client):
 def test_dashboard_page(client):
     r = client.get("/")
     assert r.status_code == 200 and "<title>sdrbox</title>" in r.text
+
+
+def test_station_log_tail(client):
+    assert wait_for(lambda: client.get("/api/stations/ism/log").json()["lines"], timeout=10)
+    log = client.get("/api/stations/ism/log?lines=1").json()
+    assert log["state"] == "running" and len(log["lines"]) == 1 and log["command"]
+    assert client.get("/api/stations/airband/log").json() == {
+        "name": "airband",
+        "state": "stopped",
+        "command": None,
+        "lines": [],
+    }
+    assert client.get("/api/stations/nope/log").status_code == 404
+
+
+def test_events_stream_sends_status_and_feed(client):
+    with client.stream("GET", "/api/events?once=1") as r:
+        assert r.headers["content-type"].startswith("text/event-stream")
+        body = "".join(r.iter_text())
+    assert body.startswith("retry: 3000")
+    event = next(ln for ln in body.splitlines() if ln.startswith("data: "))
+    data = json.loads(event[len("data: ") :])
+    assert {d["name"] for d in data["status"]["devices"]} >= {"rtl-v3", "hackrf"}
+    assert isinstance(data["feed"], list)
+
+
+@pytest.fixture
+def token_client(example_config_path):
+    m = Manager(
+        cfg.load(example_config_path),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    app = create_app(m, autostart=False, health_interval=3600, token="s3cret-token")
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+        yield c
+
+
+def test_token_login_cookie_and_bearer(token_client):
+    c = token_client
+    assert c.get("/").status_code == 200  # the page shows the login form
+    assert c.get("/api/auth").json() == {"required": True, "ok": False}
+    assert c.get("/api/status").status_code == 401
+    assert c.post("/api/refresh").status_code == 401
+    assert c.get("/api/events?once=1").status_code == 401
+    assert c.post("/api/login", json={"token": "wrong"}).status_code == 401
+    assert c.get("/api/status", headers={"Authorization": "Bearer s3cret-token"}).status_code == 200
+    r = c.post("/api/login", json={"token": "s3cret-token"})
+    assert r.status_code == 200
+    cookie = r.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
+    assert "s3cret-token" not in cookie
+    assert c.get("/api/auth").json()["ok"] is True
+    assert c.get("/api/status").status_code == 200
+    c.post("/api/logout")
+    assert c.get("/api/status").status_code == 401
+
+
+def test_login_still_needs_csrf_header(token_client):
+    r = token_client.post("/api/login", json={"token": "s3cret-token"}, headers={"X-Sdrbox": ""})
+    assert r.status_code == 403
+
+
+def test_no_token_means_open(client):
+    assert client.get("/api/auth").json() == {"required": False, "ok": True}
+    assert client.post("/api/login", json={}).json() == {"ok": True}

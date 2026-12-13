@@ -562,6 +562,18 @@ class SchedulerExtension(Extension):
     def __init__(self, scheduler: Scheduler):
         self.scheduler = scheduler
 
+    def attach(self, manager: Any) -> None:
+        manager.subscribe("reloaded", self._reloaded)
+
+    def _reloaded(self, config: Any) -> None:
+        # Station edits from the dashboard: schedules stay, the stations they
+        # name may have new settings (checked before the file was written).
+        sch = self.scheduler
+        with sch._lock:
+            sch.config = config
+            sch.schedules = parse_schedules(config)
+            sch.by_name = {s.name: s for s in sch.schedules}
+
     def start(self) -> None:
         sch = self.scheduler
 

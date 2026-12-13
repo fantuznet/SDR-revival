@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/fantuznet/sdr-revival/blob/main/docs/troubleshooting.md
+    about: Common first-run problems (USB, drivers, firmware, OpenWebRX+) and their fixes.

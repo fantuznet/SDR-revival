@@ -1,0 +1,82 @@
+# Contributing
+
+This repository is the SDR box: setup scripts, the `sdrbox` controller and
+dashboard, the `sdrdsp` GNU Radio tools, packaging and the USB installer.
+Changes come in through pull requests to `main`; nothing is pushed to `main`
+directly.
+
+## Working on it
+
+```sh
+git clone https://github.com/fantuznet/sdr-revival.git && cd sdr-revival
+python3 -m venv .venv && .venv/bin/pip install -e './sdrbox[web,test,sat]' -r .github/ci-requirements.txt
+.venv/bin/sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve --allow-edit \
+  --backup-dir /tmp --health-log /tmp/health.log --data-dir /tmp/sdr --db /tmp/messages.db
+# http://localhost:8080 : five simulated radios
+```
+
+Everything runs without radios: `--simulate demo` fakes the five devices and
+prints sample decodes; `sdrdsp testsignal` writes recordings to receive from.
+
+## Pull requests
+
+- One topic per pull request, or one wave of related work when asked for;
+  the template in `.github/pull_request_template.md` lists what to fill in.
+- Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md)
+  (Added, Changed or Fixed) for anything a user of the box would notice.
+- Docs change with the code: README for the quick start, `docs/` for the
+  details, `sdrbox/README.md` for the controller.
+- Pull requests are merged with a merge commit (no squash), so the history
+  keeps every change. `main` needs a green **CI gate** and an up-to-date
+  branch ([ruleset](.github/rulesets/main.json)).
+- Shell scripts must pass shellcheck, Python ruff (`ruff.toml`), Markdown
+  markdownlint. Never add anything that transmits outside `sdrdsp tx-test`
+  and its guards ([gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
+
+## Checks (CI)
+
+Every pull request runs [CI](.github/workflows/ci.yml) on Debian 13 and
+Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
+
+| Job | What it checks |
+| --- | --- |
+| Lint and static checks | `ruff check` and `ruff format --check` (config in `ruff.toml`), shellcheck on every `*.sh`, flowgraph structure (`scripts/ci/check_grc.py`), markdownlint, relative links and anchors (lychee), workflow files (actionlint) |
+| Packages | every apt package list resolves on each distro |
+| sdrbox tests | controller tests against simulated devices, coverage at least 85% |
+| GNU Radio flowgraphs | every `.grc` compiles with `grcc`; receive and TX-guard chains run on synthetic recordings; sdrdsp coverage floor |
+| Package install | `scripts/ci/install-test.sh`: build the `.deb` files, `apt install` them in a clean container, check files, user, `sdrbox check`/`status`/`setup`/`doctor`/`token`, `systemd-analyze verify`, the dashboard with and without a login token, lintian, then purge |
+| Package upgrade | `install-test.sh upgrade`: install the latest release (or this tree as an older version before the first release), edit the stations file, upgrade; the edit and `/var/lib/sdrbox` must survive |
+| Installer script | `scripts/01-install.sh --no-docker --no-gui --with-debs` in a clean container, the same checks, then `01-install.sh --check` and `uninstall.sh --packages` |
+| Dashboard in a browser | headless Chromium against `--simulate demo`: login, live updates, start/stop, job log, add/edit/delete a station (`sdrbox/tests_ui`) |
+| Smoke test and release tooling | `scripts/05-smoke-test.sh` against stub radio tools (PASS and FAIL paths, never transmits), `scripts/ci/release.py` tests, CHANGELOG format |
+| Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
+
+Run the quick ones locally before pushing:
+
+```sh
+pip install -r .github/ci-requirements.txt
+ruff check . && ruff format --check .
+python3 scripts/ci/check_grc.py
+(cd sdrbox && pytest)
+docker run --rm -v "$PWD:/src" -w /src debian:trixie scripts/ci/install-test.sh   # package install test
+```
+
+External links are checked weekly ([links.yml](.github/workflows/links.yml)),
+and Dependabot proposes GitHub Actions and Python updates every Monday.
+
+The dashboard test needs a browser:
+
+```sh
+pip install -r .github/ui-requirements.txt && python -m playwright install chromium
+(cd sdrbox && pytest -q tests_ui)
+```
+
+## Reporting hardware results and bugs
+
+Use the issue forms: **Hardware report** for a first run on a radio (what
+worked, what did not), **Bug** for anything else. Attach the report from
+`sudo sdrbox doctor`: it is read-only, redacts tokens and passwords, and
+holds what is needed to debug (versions, USB tree, SoapySDR probe, kernel
+log, service log, health log, stations file).
+
+Releases: [docs/releasing.md](docs/releasing.md).
