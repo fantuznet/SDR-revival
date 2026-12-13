@@ -35,6 +35,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   radio, keeps a calibration log (/var/lib/sdrbox/calibration, in
   `sdrbox backup`), drift per day, antenna ranking per band, a Markdown
   report; `/api/calibration` and a Calibration panel on the dashboard.
+- TDOA hunt mode and live map: a `tdoa:` section in the stations file makes
+  sdrbox locate the target every `every` seconds (or once, on demand), log
+  each fix (/var/lib/sdrbox/tdoa, in `sdrbox backup`), post it to the live
+  feed, and draw nodes, references and the track on the dashboard's TDOA
+  panel (no map tiles; a link opens the latest fix in OpenStreetMap). The
+  nodes' radios are leased like a station's. `sdrbox tdoa run|hunt|fixes`,
+  `/api/tdoa`, `/api/tdoa/hunt`, `/api/tdoa/run`. With `--simulate` the
+  target circles the nodes. `sdrdsp tdoa simulate --target --seed`; simulated
+  recordings carry their true position, and fixes report the frequency and
+  recording time.
 - Docs: calibration, RF chain and clock distribution diagrams, inventory
   and still-to-get list, calibration report template and issue form.
 

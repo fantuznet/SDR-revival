@@ -3,7 +3,7 @@
 One .tar.gz holds the stations file and the rest of /etc/sdrbox (the login
 token included, so the archive is written readable by its owner only), the
 box settings, the TX band limits, OpenWebRX+'s web-configured settings and
-users, the calibration log, and a consistent copy of the decoded-message database (SQLite's own
+users, the calibration and TDOA fixes logs, and a consistent copy of the decoded-message database (SQLite's own
 backup, safe while sdrbox writes to it). Recordings are not included:
 they are large and have their own retention (/etc/sdr-box.conf).
 
@@ -65,6 +65,7 @@ def default_items(config_path: Path) -> list[Item]:
         pass  # a broken stations file still gets backed up, with the default paths
     items.append(Item("messages", db, "sqlite"))
     items.append(Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"))
+    items.append(Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.

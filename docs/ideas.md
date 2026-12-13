@@ -13,6 +13,7 @@ a promise: each open item says what it would need.
 | GPS timestamps for TDoA across distant receivers | [KiwiSDR TDoA](https://www.rtl-sdr.com/kiwisdr-tdoa-direction-finding-now-freely-available-for-public-use/) | The GPSDO; the DAB+ reference covers nodes without GPS |
 | DAB+ as a calibration source where GSM is gone | [CalibrateSDR](https://www.rtl-sdr.com/?p=49349) | `sdrdsp calibrate dab`, timing and carrier cross-checked |
 | Hyperbola and heat-map views of a fix | KrakenSDR's [web interface](https://github.com/krakenrf/krakensdr_docs/wiki/05.-KrakenSDR-Web-Interface-Controls) | `tdoa.svg`, `tdoa.geojson` |
+| Live map of fixes, repeated fixes on a schedule ("hunt mode") | [Kraken Pro Cloud Mapper](https://github.com/krakenrf/krakensdr_docs/wiki/11.-Kraken-Pro-Cloud-Mapper), KrakenSDR | The dashboard's TDOA panel, `sdrbox tdoa hunt` ([tdoa.md](tdoa.md#hunt-mode-and-the-live-map)) |
 
 ## Open
 
@@ -20,8 +21,7 @@ a promise: each open item says what it would need.
 | --- | --- | --- |
 | PPS injected into each radio's input to time-stamp recordings at distant nodes | [DART](https://www.rtl-sdr.com/dart-low-cost-rtl-sdr-tdoa-direction-finding-synced-via-gps-pps-injection/) (about 300 ns RMS between two nodes) | A GPS module per node, a resistive combiner, and pulse detection in `tdoa locate`; removes the need for a reference transmitter in band |
 | Coherent direction finding (bearing) with several RTL sticks on one clock | [KrakenSDR](https://www.crowdsupply.com/krakenrf/krakensdr) | Board modification to share one 28.8 MHz clock, a noise source for phase calibration, MUSIC or Bartlett DoA; a different method from TDOA |
-| Shared map of bearings or fixes from several stations | [Kraken Pro Cloud Mapper](https://github.com/krakenrf/krakensdr_docs/wiki/11.-Kraken-Pro-Cloud-Mapper) | A map panel on the dashboard fed by `tdoa locate` results; tiles need internet or a local tile cache |
-| Continuous TDOA on a schedule ("hunt mode") | KrakenSDR, GammaRF | `sdrbox` station of type tdoa: capture every N seconds, keep the fixes, plot the track |
+| Map tiles under the TDOA track | Kraken Pro Cloud Mapper | A local tile cache (tiles from the internet would leave the LAN); the panel draws on a plain background today |
 | Distributed collection from many small nodes into one database | [GammaRF](https://www.rtl-sdr.com/gammarf-distributed-radio-signal-collection-and-analysis-with-rtl-sdr-and-hackrf/) | Edge nodes already stream radios; they could also push decodes to the main box's store |
 | Alerts when a known signal appears; signal fingerprint library | Spectrum loggers on DragonOS | Fingerprints from workbench captures (bandwidth, modulation, burst timing); a matcher on `sdrdsp rx --events`; notifications |
 | Radiosonde tracking with positions on the map | [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx) | The CH region already adds an OpenWebRX+ radiosonde profile; auto_rx as a decoder station on a free RTL stick would add tracks and landing predictions |

@@ -708,10 +708,12 @@ def geojson(result: Result, names: list[str]) -> dict:
 # ----------------------------------------------------------------- command line
 
 
-def _captures_in(folder: Path, setup: Setup) -> tuple[dict, float, float]:
+def _captures_in(folder: Path, setup: Setup) -> tuple[dict, float, float, tuple | None]:
+    """Recordings per node, their rate and frequency, and the true target
+    position when they were simulated."""
     from . import sigmf_io
 
-    caps, rate, freq = {}, None, None
+    caps, rate, freq, truth = {}, None, None, None
     for nd in setup.nodes:
         meta = folder / f"{nd.name}.sigmf-meta"
         if not meta.exists():
@@ -721,9 +723,19 @@ def _captures_in(folder: Path, setup: Setup) -> tuple[dict, float, float]:
             raise ValueError(f"{meta}: rate or frequency differs from the other recordings")
         rate, freq = m["sample_rate"], m["frequency"]
         caps[nd.name] = sigmf_io.read_samples(meta)
+        t = m["raw"]["global"].get("sdrbox:truth")
+        if t:
+            truth = tuple(float(v) for v in t)
     if rate is None:
         raise ValueError(f"no <node>.sigmf-meta recordings in {folder}")
-    return caps, rate, freq
+    return caps, rate, freq, truth
+
+
+def _start_time(meta) -> str | None:
+    from . import sigmf_io
+
+    caps = sigmf_io.read_meta(meta)["raw"].get("captures") or [{}]
+    return caps[0].get("core:datetime")
 
 
 def cmd_simulate(args) -> int:
@@ -732,6 +744,11 @@ def cmd_simulate(args) -> int:
 
     setup = load_setup(args.nodes)
     sim = setup.simulate
+    if args.target:
+        lat, _, lon = args.target.partition(",")
+        if setup.target is None:
+            raise ValueError("--target needs a [target] (offset, bandwidth) in the nodes file")
+        setup.target.lat, setup.target.lon = float(lat), float(lon)
     rate = parse_hz(args.rate or sim.get("rate", "2.4M"))
     offsets = {k: float(v) * 1e-6 for k, v in (sim.get("offset_us") or {}).items()} or None
     caps = simulate(
@@ -740,7 +757,7 @@ def cmd_simulate(args) -> int:
         float(args.seconds or sim.get("seconds", 0.5)),
         float(sim.get("snr_db", args.snr)),
         offsets,
-        seed=int(sim.get("seed", 7)),
+        seed=args.seed if args.seed is not None else int(sim.get("seed", 7)),
     )
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -752,7 +769,11 @@ def cmd_simulate(args) -> int:
             rate,
             freq,
             description=f"sdrdsp tdoa simulate: node {name}",
-            extra={"sdrbox:node": name, "sdrbox:simulated": True},
+            extra={
+                "sdrbox:node": name,
+                "sdrbox:simulated": True,
+                "sdrbox:truth": [setup.target.lat, setup.target.lon, setup.target.alt],
+            },
         )
     print(json.dumps({"event": "tdoa_simulate", "folder": str(out), "nodes": list(caps)}))
     return 0
@@ -859,14 +880,12 @@ def cmd_capture(args) -> int:
 def cmd_locate(args) -> int:
     setup = load_setup(args.nodes)
     folder = Path(args.folder)
-    caps, rate, _ = _captures_in(folder, setup)
+    caps, rate, freq, truth = _captures_in(folder, setup)
     result = locate(setup, caps, rate, args.reference, segment=args.segment, phat=args.phat)
     names = [n.name for n in setup.nodes if n.name in caps]
-    truth = None
-    t = setup.target
-    if t is not None and not math.isnan(t.lat):
-        truth = (t.lat, t.lon, t.alt)
     report = result.to_dict(names, truth)
+    report["frequency"] = freq
+    report["time"] = _start_time(folder / f"{names[0]}.sigmf-meta")
     (folder / "tdoa.svg").write_text(svg(result, names, setup, truth))
     (folder / "tdoa.geojson").write_text(json.dumps(geojson(result, names)) + "\n")
     report["map"] = str(folder / "tdoa.svg")
@@ -884,6 +903,8 @@ def add_parser(sub) -> None:
     s.add_argument("--rate", help="sample rate (default 2.4M)")
     s.add_argument("--seconds", type=float, help="length (default 0.5)")
     s.add_argument("--snr", type=float, default=10.0, help="signal to noise in dB")
+    s.add_argument("--target", metavar="LAT,LON", help="put the target here instead")
+    s.add_argument("--seed", type=int, help="noise seed (default from the file, or 7)")
     s.set_defaults(fn=cmd_simulate)
     c = tsub.add_parser("capture", help="record on every node's radio at the same moment")
     c.add_argument("nodes")
