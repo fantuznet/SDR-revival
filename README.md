@@ -97,12 +97,13 @@ make -C gnuradio check                                          # compile + 56 o
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver, TX sequence, roadmap (Mermaid) |
-| [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, clock reference without 2G |
-| [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas, filters, LNAs and bias tee, input limits, TX guard, 10 MHz reference, grounding, interference, heat |
+| [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
+| [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
+| [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [docs/regions.md](docs/regions.md) | Several countries at once (CH, FR built in): profiles, presets, receive rules; TX stays with the licence |
-| [docs/hardware.md](docs/hardware.md) | The five radios, coverage chart, TX bench, USB layout, makers' links |
+| [docs/hardware.md](docs/hardware.md) | The radios, the rest of the inventory (antennas, GPSDO, test gear), coverage chart, TX bench, USB layout, makers' links |
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
 | [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |
 | [gnuradio/README.md](gnuradio/README.md) | Flowgraphs, `sdrdsp` commands, TX safety rails, tests |

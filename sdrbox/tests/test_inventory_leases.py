@@ -7,7 +7,7 @@ from sdrbox.leases import DeviceBusy, LeaseManager
 
 def test_simulated_plug_unplug():
     sim = SimulatedBackend(DEMO_DEVICES)
-    assert len(sim.enumerate()) == 5
+    assert len(sim.enumerate()) == 6
     sim.unplug("hackrf:0000000000000000457863c82f3a2b4f")
     assert {d.driver for d in sim.enumerate()} == {"rtlsdr", "airspy", "bladerf"}
     dev = sim.plug(driver="hackrf", serial="abc")

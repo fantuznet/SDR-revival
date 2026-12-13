@@ -103,7 +103,7 @@ def cmd_serve(args, out) -> int:
         return 2
     import uvicorn
 
-    from .commands import Settings
+    from .commands import Settings, location_of
     from .manager import Manager
     from .web import create_app
 
@@ -120,9 +120,13 @@ def cmd_serve(args, out) -> int:
                 "warning: --allow-edit without a token: anyone on the network can change "
                 "stations. Create one with `sudo sdrbox token`.\n"
             )
-    settings = Settings(demo=args.demo_jobs or args.simulate == "demo")
+    settings = Settings(
+        demo=args.demo_jobs or args.simulate == "demo", location=location_of(conf.sections)
+    )
     if args.data_dir:
-        settings = Settings(data_dir=Path(args.data_dir), demo=settings.demo)
+        settings = Settings(
+            data_dir=Path(args.data_dir), demo=settings.demo, location=settings.location
+        )
     manager = Manager(conf, make_backend(args.simulate), settings)
     exts = extensions.build(args, conf, manager)
     app = create_app(

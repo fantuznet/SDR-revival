@@ -117,3 +117,32 @@ def test_device_ppm_reaches_sdrdsp_and_openwebrx():
     st, spec = ppm_station(run="openwebrx", profiles=["2m"])
     entry, _ = openwebrx.render_device(st, spec, RTL, openwebrx.parse_section(None))
     assert entry["ppm"] == 2
+
+
+def test_readsb_serves_beast_for_the_map_and_knows_where_it_is():
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[argv.index("--net-bo-port") + 1] == "30005"
+    assert "--lat" not in argv and "--enable-biastee" not in argv
+    here = commands.Settings(data_dir=Path("/srv/sdr"), location=(45.5, 7.25))
+    st, spec = station(
+        run="decoder", decoder="readsb", freq="1090M", bias_tee=True, beast_port=30105
+    )
+    argv = commands.build(st, RTL, spec, here)
+    assert argv[argv.index("--lat") + 1] == "45.50000"
+    assert argv[argv.index("--lon") + 1] == "7.25000"
+    assert "--enable-biastee" in argv
+    assert argv[argv.index("--net-bo-port") + 1] == "30105"
+    # SDR options come after --device-type, as readsb requires.
+    assert argv.index("--device-type") < argv.index("--device")
+
+
+def test_location_of():
+    assert commands.location_of({"location": {"lat": 45.5, "lon": 7.25, "alt": 430}}) == (
+        45.5,
+        7.25,
+    )
+    assert commands.location_of({}) is None
+    assert commands.location_of({"location": {"lat": "x", "lon": 1}}) is None
+    assert commands.location_of({"location": {"lat": 95, "lon": 1}}) is None
+    assert commands.location_of({"location": "somewhere"}) is None

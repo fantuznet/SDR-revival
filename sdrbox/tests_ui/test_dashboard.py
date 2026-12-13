@@ -114,8 +114,8 @@ def log_in(page):
 def test_login_then_live_dashboard(page):
     log_in(page)
     expect(page.locator("#live")).to_have_text("live")
-    expect(page.locator("#devices .card")).to_have_count(5)
-    expect(page.locator("#summary")).to_contain_text("5/5 receivers present")
+    expect(page.locator("#devices .card")).to_have_count(6)
+    expect(page.locator("#summary")).to_contain_text("6/6 receivers present")
     expect(page.locator("#feed .msg").first).to_be_visible(timeout=15000)
     expect(page.locator("#logout")).to_be_visible()
 

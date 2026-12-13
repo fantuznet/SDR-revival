@@ -6,7 +6,7 @@ from sdrbox import config as cfg
 
 def test_example_loads(example_config_path):
     conf = cfg.load(example_config_path)
-    assert set(conf.devices) == {"rtl-v3", "nesdr", "airspy", "bladerf", "hackrf"}
+    assert set(conf.devices) == {"rtl-v3", "nesdr", "rtl-3", "airspy", "bladerf", "hackrf"}
     adsb = conf.stations["adsb"]
     assert adsb.freq == 1_090_000_000 and adsb.rate == 2_400_000 and adsb.decoder == "readsb"
     assert conf.stations["hf"].offset == 120_000_000
@@ -92,3 +92,19 @@ def test_resolve_same_device_twice():
     resolved = cfg.resolve(conf, [Device("airspy", "x")])
     assert resolved["a"].device is not None
     assert "same device" in resolved["b"].problem
+
+
+def test_clock_external_only_for_radios_with_a_reference_input():
+    c = cfg.parse({"devices": {"h": {"match": {"driver": "hackrf"}, "clock": "external"}}})
+    assert c.devices["h"].clock == "external"
+    assert cfg.parse({"devices": {"r": {"match": {"driver": "rtlsdr"}}}}).devices["r"].clock == (
+        "internal"
+    )
+    with pytest.raises(cfg.ConfigError, match="no 10 MHz reference input"):
+        cfg.parse({"devices": {"r": {"match": {"driver": "rtlsdr"}, "clock": "external"}}})
+    with pytest.raises(cfg.ConfigError, match="needs no ppm"):
+        cfg.parse(
+            {"devices": {"a": {"match": {"driver": "airspy"}, "clock": "external", "ppm": 1}}}
+        )
+    with pytest.raises(cfg.ConfigError, match="internal or external"):
+        cfg.parse({"devices": {"a": {"match": {"driver": "airspy"}, "clock": "gps"}}})

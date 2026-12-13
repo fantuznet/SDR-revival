@@ -5,6 +5,74 @@ collects what to put between the antennas and the five radios, and the
 limits that keep them alive. It is a checklist for the bench, not a
 design for a particular mast.
 
+## Antennas and which radio gets which
+
+What is in hand ([hardware.md](hardware.md#rest-of-the-inventory)), and a
+starting assignment. Swap freely; the stations file says which stick is
+on which antenna through its serial number.
+
+| Antenna | Radio | Stations |
+| --- | --- | --- |
+| ADS-B antenna (1090 MHz) | RTL-SDR Blog V3, serial 00001090 | `adsb` (readsb and the map, [adsb.md](adsb.md)) |
+| VHF/UHF antenna, most sensitive | Airspy R2 or the bladeRF | OpenWebRX+ on 2 m / 70 cm, airband |
+| VHF/UHF antenna, second | NESDR | ISM 433/868 (rtl_433), airband in the evening |
+| VHF/UHF antenna, third | third RTL stick | APRS on 144.800 MHz (Direwolf) |
+| Satellite antenna (name unknown) | Airspy R2 (best dynamic range) | Meteor-M LRPT on 137.9 MHz if it is a 137 MHz QFH or turnstile; other bands, see below |
+| HF wire through the SpyVerter | Airspy R2 | HF in OpenWebRX+ |
+
+To name the unknown satellite antenna, look at its shape and measure it: a
+QFH (two twisted loops) or a turnstile (crossed dipoles over reflectors) of
+about 50–70 cm is for 137 MHz; a helix or a small patch is for L band
+(1.5–1.7 GHz, Inmarsat, GOES/HRIT); a dish feed is for 2.4 GHz or above. Its
+resonance on an antenna analyser, or a noise-floor sweep with `sdrdsp`,
+settles it.
+
+### ADS-B next to an airport
+
+With an airport a few kilometres away, aircraft on approach arrive very
+strong. Strong signals overload an 8-bit stick before weak ones are
+lost, so near an airport:
+
+- Start with the gain well below the maximum (`gain: 38.6` or lower on the
+  `adsb` station) and raise it while the message rate on the map's graphs
+  (`/graphs1090`) still climbs; back off when it drops.
+- Use a 1090 MHz band-pass filter: the airport's radars and the mobile
+  networks around it are the usual overload source.
+- A mast LNA rarely helps here; if one is used, a filtered one, powered
+  through the V3's bias tee (`bias_tee: true`).
+
+## Satellite dish converters
+
+The home-made down- and up-converters for the dish (typically for QO-100:
+2.4 GHz up, 10.489 GHz down through an LNB) bring two hazards:
+
+- **LNB supply voltage.** An LNB takes 12–18 V up the coax. That must never
+  reach a radio input: power the LNB from a bias-T injector with a DC block
+  towards the radio, and keep the radio's own bias tee off. 18 V into an RTL
+  stick or the Airspy destroys the input.
+- **Frequency error.** A standard LNB's oscillator is off by tens to
+  hundreds of kHz at 10 GHz and drifts with temperature. Lock it to the GPSDO
+  (a modified LNB with a 25 or 27 MHz reference input, fed from a
+  synthesiser on the GPSDO), or correct on the QO-100 beacon. The up-
+  converter, when it carries the HackRF or the bladeRF, needs the same
+  reference and a band-pass filter; transmitting on 13 cm (2400 MHz) is not
+  in the default TX band list (`config/tx-bands.toml`), add it there
+  yourself if your licence covers it.
+
+## Using the oscilloscope and the logic analyzer
+
+- **Before a clock input**: the GPSDO output's shape and levels into the
+  real load (the radio's input, or 50 Ω for an attenuator chain). Square,
+  between 0 V and the input's limit (3.3 V HackRF, 1.8 V bladeRF).
+- **Supplies**: the 5 V on the powered USB hub and on the bias tee under
+  load. Dips when an LNA or the bladeRF's XB-300 switches on explain
+  dropouts that the bench shows as overflows.
+- **TX tests**: with a 1PPS from the GPSDO on one logic analyzer channel and
+  the PTT or relay line on another, the TX guard's pause and resume are
+  visible to the millisecond.
+- **Not on the antenna side**: an oscilloscope probe has no business on a
+  receiver input carrying RF; measure RF with the SDRs themselves.
+
 ## Input limits
 
 Too much signal at the input overloads a receiver (false signals all over
@@ -77,12 +145,13 @@ receivers' damage limits.
 
 ## Clock reference
 
-One 10 MHz reference (a GPSDO) can discipline three of the radios: the
-HackRF on CLKIN, the Airspy R2 on its clock input, and the bladeRF's
-oscillator through its trim DAC. That removes the ppm error altogether and
-keeps the radios in step with each other. Without one, measure each radio's
-error with `sdrbox bench --carrier` ([bringup.md](bringup.md#clock-reference))
-and set `ppm:` per device.
+The 10 MHz GPSDO is the box's reference. The HackRF (CLKIN) and the Airspy
+R2 can run from it, the bladeRF's oscillator is trimmed to it, and the RTL
+sticks are measured against carriers derived from it. Levels, wiring and
+the order of the measurements: [bringup.md](bringup.md#clock-reference).
+Distribute it with a proper 10 MHz distribution amplifier or a resistive
+splitter plus attenuators per output, never by daisy-chaining clock inputs,
+and check each output on the scope with the radio connected.
 
 ## Grounding and lightning
 

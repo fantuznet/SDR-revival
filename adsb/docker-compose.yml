@@ -1,0 +1,29 @@
+# Aircraft map (tar1090) for the ADS-B station.
+# sdrbox runs readsb on the ADS-B RTL stick (station `adsb` in the stations
+# file) and readsb serves Beast data on port 30005; this container only reads
+# that port and draws the map, it never opens a radio.
+#
+# Start:  sdrbox adsb env --write .env    (antenna position, from the stations file)
+#         docker compose up -d
+# Then:   http://<box-ip>:8078  (graphs: /graphs1090)
+# .env is ignored by git: the antenna position stays on the box.
+services:
+  tar1090:
+    # Upstream publishes only :latest and per-commit tags, so the digest pins it.
+    # Dependabot proposes new digests (.github/dependabot.yml).
+    image: ghcr.io/sdr-enthusiasts/docker-tar1090:latest@sha256:efa783a8ef42f57d8ca71b29bfe61d63db1b683eff87b72e305b5250642850c0
+    container_name: tar1090
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - UPDATE_TAR1090=false        # no download at start: the pinned image is what runs
+      - GRAPHS1090_REDUCE_IO=true
+    extra_hosts:
+      - host.docker.internal:host-gateway   # readsb runs on the host, not in a container
+    ports:
+      - "8078:80"
+    volumes:
+      - ./data/globe_history:/var/globe_history   # range outline, heatmap, history
+      - ./data/graphs1090:/var/lib/collectd        # message rate and range graphs
+    tmpfs:
+      - /run:exec,size=64M

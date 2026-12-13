@@ -52,7 +52,7 @@ a stations file:
 
 | Radio found | Proposal |
 | --- | --- |
-| Two RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the other (NESDR) |
+| Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz) on a third |
 | One RTL stick | ADS-B, with ISM as a second station |
 | Airspy R2 | asks for a SpyVerter: yes gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF x115 | asks for an XB-200: yes gives 6 m / 2 m / 70 cm (`xb200: auto`), no gives 70 cm / 23 cm (the x115 starts at 300 MHz) |
@@ -92,6 +92,8 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
 | `sdrbox bench [names] [--together] [--carrier F] [--seconds N]` | Bring-up test per radio: dropped samples, rate, level, clock ppm ([docs/bringup.md](../docs/bringup.md)) |
+| `sdrbox rtl-serial [set <index> <serial>]` | List RTL stick serials, flag duplicates, write a new serial (one stick plugged in) |
+| `sdrbox adsb [env --write FILE]` | Check the ADS-B station; write the map's settings ([docs/adsb.md](../docs/adsb.md)) |
 | `sdrbox power-cycle <device> [--dry-run]` | Switch the radio's USB port off and on (uhubctl; `power:` in the stations file) |
 | `sdrbox regions [CODE...]` | Regions known and active; notes, profiles and presets ([docs/regions.md](../docs/regions.md)) |
 | `sdrbox backup [-o FILE \| --dir D --keep N]`, `sdrbox restore FILE [--dry-run]` | Save and restore stations, settings and the message database |
@@ -103,7 +105,7 @@ Add `--simulate demo` (or a YAML list of fake devices) to any command.
 
 | `decoder:` | Program | Devices |
 | --- | --- | --- |
-| `readsb` | readsb (ADS-B) | RTL-SDR |
+| `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR |
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
 | `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others via SoapySDR) |
 | `direwolf` | rtl_fm into Direwolf (APRS) | RTL-SDR |

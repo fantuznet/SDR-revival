@@ -11,7 +11,40 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- ADS-B map: `scripts/06-adsb.sh` builds readsb v3.16.22 from source (tag
+  checked against its commit) and starts tar1090 from `adsb/docker-compose.yml`
+  (image pinned by digest, port 8078, Dependabot watches it). `sdrbox adsb
+  env` writes the map's `.env` (antenna position, Beast port, time zone) from
+  the stations file; `.env` is ignored by git. Guide: `docs/adsb.md`.
+- `sdrbox rtl-serial`: lists RTL sticks with their serials, flags duplicates
+  and writes a new serial with `rtl_eeprom` (only with one stick plugged in,
+  unless `--several`; asks first; `--dry-run`).
+- `clock: external` per device for radios that run from the 10 MHz GPS
+  reference (HackRF, Airspy R2, bladeRF). sdrbox rejects a `ppm:` on them,
+  and `sdrbox bench --carrier` fails one that reads more than 0.2 ppm off.
+- The setup wizard gives a third RTL stick an APRS station (Direwolf on
+  144.800 MHz); the example stations file and the simulated radios have
+  three sticks.
+- CI: "readsb build" (Debian 13 and Ubuntu 26.04) and "ADS-B map" (sdrbox's
+  readsb command line against the real readsb, the pinned map serving its
+  page and `aircraft.json`).
+- Docs: the GPSDO as the primary clock reference in `docs/bringup.md` (which
+  radios take 10 MHz, levels, carriers derived from it); in
+  `docs/rf-frontend.md` the antenna assignment, ADS-B next to an airport,
+  satellite dish converters (LNB supply, LNB drift) and the oscilloscope and
+  logic analyzer on the bench; the rest of the inventory in
+  `docs/hardware.md`.
+
+### Changed
+
+- The readsb station now serves Beast output on port 30005 (`beast_port:` to
+  change it; readsb opens no port with `--net` alone), passes the stations
+  file's `location:` as `--lat`/`--lon`, and takes `bias_tee: true`.
+- The firewall's default ports add 8078 (map) and 30005 (Beast).
+- Hints for duplicate RTL serials (`02-check-devices.sh`, wizard,
+  troubleshooting) point to `sdrbox rtl-serial`.
 
 ## [0.3.0] - 2026-12-13
 

@@ -26,6 +26,23 @@ Commons, e.g. [HackRF One](https://commons.wikimedia.org/w/index.php?search=Hack
 and copy the author and licence line from the file page into
 [`images/CREDITS.md`](images/CREDITS.md) when you add one.
 
+## Rest of the inventory
+
+| Item | Count | Use in the box |
+| --- | --- | --- |
+| RTL-SDR sticks | 3 | ADS-B (with the ADS-B antenna), ISM, APRS; told apart by serial |
+| VHF/UHF antennas | 3, different sensitivities | 2 m / 70 cm, airband, ISM, APRS ([rf-frontend.md](rf-frontend.md#antennas-and-which-radio-gets-which)) |
+| ADS-B antenna | 1 | The ADS-B stick ([adsb.md](adsb.md)) |
+| Satellite antenna (model to identify) | 1 | Weather satellites if it is a 137 MHz QFH or turnstile |
+| Satellite dish with home-made down- and up-converters | 1 set | 10 GHz receive through an LNB, 2.4 GHz uplink ([rf-frontend.md](rf-frontend.md#satellite-dish-converters)) |
+| Filters, connector adapters | assorted | Between antennas and radios; list them here with their passbands |
+| 10 MHz GPS reference (GPSDO) | 1 | The clock for the HackRF and Airspy R2, the reference for every other radio ([bringup.md](bringup.md#clock-reference)) |
+| Oscilloscopes | several | Clock levels before connecting, supply ripple |
+| Logic analyzers | several | 1PPS and PTT timing in TX tests |
+
+Write model names into this table as they come out of the boxes; they
+decide filter and level choices.
+
 ## Which radio covers what
 
 ![Frequency coverage of the five radios](images/examples/coverage.png)
@@ -53,8 +70,9 @@ flowchart TB
     c1 --- hack["HackRF One<br/>own port, 20 MS/s"]
     c2 --- air["Airspy R2<br/>own port, 10 MS/s"]
     c2 --- hub
-    hub --- rtl1["RTL-SDR Blog V3"]
+    hub --- rtl1["RTL-SDR Blog V3<br/>ADS-B"]
     hub --- rtl2["NESDR"]
+    hub --- rtl3["third RTL stick"]
 ```
 
 `lsusb -t` shows which controller each radio landed on;

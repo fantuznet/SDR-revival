@@ -9,3 +9,5 @@ __pycache__/
 .pytest_cache/
 dist/
 .coverage
+adsb/.env
+adsb/data/

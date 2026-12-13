@@ -41,6 +41,21 @@ class Settings:
     # run: sdrdsp jobs: the checkout holding sdrdsp/ and a python3 with GNU Radio.
     sdrdsp_dir: Path = field(default_factory=sdrdsp_jobs.default_repo_dir)
     sdrdsp_python: str = field(default_factory=sdrdsp_jobs.default_python)
+    # Antenna position (lat, lon) from the stations file's `location:`; readsb
+    # uses it to place aircraft from a single position message.
+    location: tuple[float, float] | None = None
+
+
+def location_of(sections: dict) -> tuple[float, float] | None:
+    """(lat, lon) from the stations file's `location:` section, or None."""
+    raw = sections.get("location")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        lat, lon = float(raw["lat"]), float(raw["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 360 else None
 
 
 def _rtl_only(station: Station, device: Device) -> None:
@@ -60,8 +75,13 @@ def _ppm(spec: DeviceSpec, flag: str) -> list[str]:
     return [flag, f"{spec.ppm:g}"] if spec.ppm else []
 
 
+# Beast output for the map (adsb/docker-compose.yml) and feeders.
+BEAST_PORT = 30005
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     _rtl_only(st, dev)
+    where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
     return [
         "readsb",
         "--device-type",
@@ -70,7 +90,12 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         dev.serial,
         *_gain(st, "--gain"),
         *_ppm(spec, "--ppm"),
+        # Powers an LNA or filtered preamp on the coax (RTL-SDR Blog V3 only).
+        *(["--enable-biastee"] if st.extra.get("bias_tee") else []),
+        *where,
         "--net",
+        "--net-bo-port",
+        str(int(st.extra.get("beast_port", BEAST_PORT))),
         "--write-json",
         str(s.data_dir / "decoded" / st.name),
     ]

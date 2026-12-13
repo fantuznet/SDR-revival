@@ -67,7 +67,9 @@ def test_plan_builds_sdrdsp_commands_and_skips_missing(conf, tmp_path):
 def test_plan_skips_radios_that_cannot_tune_there(conf):
     c, r = resolved(conf)
     c2 = cfg.parse({"devices": {"b": {"match": {"driver": "bladerf"}}}, "stations": {}})
-    r2 = cfg.resolve(c2, [Device.from_kwargs(DEMO_DEVICES[3])])
+    r2 = cfg.resolve(
+        c2, [Device.from_kwargs(next(d for d in DEMO_DEVICES if d["driver"] == "bladerf"))]
+    )
     plans, skipped = bench.plan(c2, r2, freq=100e6)
     assert plans == [] and "outside its range" in skipped[0]
     # The XB-200 brings the bladeRF down to 60 kHz.
@@ -230,3 +232,13 @@ def test_run_reports_missing_program_and_timeout():
     code, _ = bench.run(["sleep", "5"], 0.2)
     assert code == 124
     assert bench.run(["echo", "hi"], 5) == (0, "hi\n")
+
+
+def test_judge_radio_on_the_10_mhz_reference():
+    c = cfg.parse({"devices": {"h": {"match": {"driver": "hackrf"}, "clock": "external"}}})
+    spec = c.devices["h"]
+    locked = judged(result(ppm=0.03), spec=spec, carrier=144.3e6)
+    assert locked.checks[-1] == ("clock", "PASS", "+0.03 ppm, locked to the reference")
+    loose = judged(result(ppm=-2.6), spec=spec, carrier=144.3e6)
+    assert loose.checks[-1][1] == "FAIL" and "not locked" in loose.checks[-1][2]
+    assert loose.status == "FAIL"

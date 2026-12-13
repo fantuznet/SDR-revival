@@ -1,0 +1,80 @@
+# ADS-B: aircraft on a map
+
+One RTL stick on the ADS-B antenna decodes aircraft on 1090 MHz around the
+clock; a map in the browser shows them. sdrbox runs the decoder (readsb) like
+any other station, so the stick is leased, watched and restarted like the
+others. The map is [tar1090](https://github.com/wiedehopf/tar1090) in a
+container that only reads readsb's network output: it never opens a radio.
+
+```mermaid
+flowchart LR
+    ant["ADS-B antenna<br/>1090 MHz filter"] --> rtl["RTL-SDR Blog V3<br/>serial 00001090"]
+    rtl --> readsb["readsb<br/>(sdrbox station adsb)"]
+    readsb -- "Beast, port 30005" --> map["tar1090 container<br/>map on :8078"]
+    readsb -- "aircraft.json" --> store["sdrbox message store<br/>dashboard feed"]
+```
+
+## Set up
+
+1. **Give the stick its own serial**, with only that stick plugged in:
+
+   ```bash
+   sudo systemctl stop sdrbox
+   sdrbox rtl-serial                    # list: index, serial, duplicates
+   sdrbox rtl-serial set 0 00001090     # then unplug and replug it
+   ```
+
+   Do the same for the other sticks (e.g. 00000433, 00000144), one at a
+   time. With three identical sticks this is the only way to know which is
+   which after a reboot.
+
+2. **The station** in `/etc/sdrbox/stations.yaml`:
+
+   ```yaml
+   devices:
+     rtl-adsb: {match: {driver: rtlsdr, serial: "00001090"}, ppm: 0.8}
+   stations:
+     adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 38.6}
+   location: {lat: <your latitude>, lon: <your longitude>, alt: <metres>}
+   ```
+
+   Optional on the station: `bias_tee: true` (RTL-SDR Blog V3 only, powers a
+   mast LNA) and `beast_port:` (default 30005). `location:` lets readsb place
+   an aircraft from a single position message and centres the map. It stays
+   on the box: the stations file in `/etc` and `adsb/.env` are not in git.
+
+3. **Install readsb and start the map**, from the repository checkout:
+
+   ```bash
+   sudo scripts/06-adsb.sh              # builds readsb v3.16.22, writes adsb/.env, starts tar1090
+   sudo systemctl start sdrbox          # the adsb station autostarts
+   ```
+
+   The map is on `http://<box>:8078`, message-rate and range graphs on
+   `http://<box>:8078/graphs1090`. After changing `location:`, run `sdrbox
+   adsb env --write adsb/.env` and `docker compose up -d` in `adsb/` again.
+   `sdrbox adsb` alone checks the station and prints the settings.
+
+## Versions
+
+readsb is built from source at a pinned tag, checked against its commit
+(`scripts/06-adsb.sh`), the same on Debian and Ubuntu. The tar1090 image is
+pinned by digest in `adsb/docker-compose.yml` and Dependabot proposes new
+digests. CI builds readsb on both systems, runs the exact command line
+sdrbox gives it, and starts the pinned map against it (jobs "readsb build"
+and "ADS-B map").
+
+## Near an airport
+
+Strong signals from aircraft on approach overload an 8-bit stick. Lower the
+gain until the message rate on `/graphs1090` peaks, and keep a 1090 MHz
+filter in line ([rf-frontend.md](rf-frontend.md#ads-b-next-to-an-airport)).
+
+## Privacy and the network
+
+The map shows your antenna position and the range outline, which reveal
+where you live. Ports 8078 (map) and 30005 (Beast) answer the local network
+only ([security.md](security.md)); round the position before sharing
+screenshots. Feeding the data to community networks (MLAT and others) is
+possible with readsb's net connectors and a feeder container, and is left
+out on purpose: it publishes the position too.
