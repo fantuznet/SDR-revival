@@ -27,6 +27,10 @@
 #                          random password, print it, expire it at first login
 #   --ssh-key FILE         public key for the user (repeatable); turns SSH
 #                          password login off
+#   --first-boot-credentials
+#                          for published images: no password or key inside;
+#                          the owner writes them into sdrbox-credentials.txt on
+#                          the card's boot partition before the first boot
 #   --timezone TZ          default: Etc/UTC
 #   --keymap XKB           default: us (e.g. ch for Swiss German)
 #   --country CC           Wi-Fi regulatory domain, default: CH
@@ -81,7 +85,7 @@ esac
 LOCAL_IMG=""; OUT_DIR="$REPO/dist/image"; CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sdr-box-iso"
 HOSTNAME_="sdrbox-pi"; USERNAME="sdr"; PASSWORD_HASH=""; SSH_KEY_FILES=()
 TIMEZONE="Etc/UTC"; KEYMAP="us"; COUNTRY="CH"; WIFI_SSID=""; WIFI_PASSWORD_FILE=""
-PACKAGES=1; ADSB=1; GROW_MIB=2048; COMPRESS=1; RENDER_ONLY=""
+PACKAGES=1; ADSB=1; GROW_MIB=2048; COMPRESS=1; RENDER_ONLY=""; FIRST_BOOT_CREDENTIALS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --img) LOCAL_IMG="${2:?}"; shift ;;
@@ -96,6 +100,7 @@ while [[ $# -gt 0 ]]; do
     --country) COUNTRY="${2:?}"; shift ;;
     --wifi-ssid) WIFI_SSID="${2:?}"; shift ;;
     --wifi-password-file) WIFI_PASSWORD_FILE="${2:?}"; shift ;;
+    --first-boot-credentials) FIRST_BOOT_CREDENTIALS=1 ;;
     --no-packages) PACKAGES=0 ;;
     --no-adsb) ADSB=0 ;;
     --grow) GROW_MIB="${2:?}"; shift ;;
@@ -117,6 +122,12 @@ done
 [[ "$GROW_MIB" =~ ^[0-9]{1,6}$ ]] || die "Bad --grow: $GROW_MIB"
 [[ -z "$PASSWORD_HASH" || "$PASSWORD_HASH" =~ ^[A-Za-z0-9./\$=,-]+$ || "$PASSWORD_HASH" == '!' ]] \
   || die "Bad --password-hash (expected crypt(3) output)"
+
+if [[ $FIRST_BOOT_CREDENTIALS == 1 ]]; then
+  [[ -z "$PASSWORD_HASH" && ${#SSH_KEY_FILES[@]} -eq 0 ]] \
+    || die "--first-boot-credentials takes no --password-hash or --ssh-key: the owner sets them on the card"
+  PASSWORD_HASH='!'   # locked until the first boot sets it
+fi
 
 SSH_KEYS=()
 for f in "${SSH_KEY_FILES[@]}"; do
@@ -190,6 +201,9 @@ render_cloud_init() { # render_cloud_init <dir>
   render "$HERE/pi/user-data.in" "$1/user-data"
   render "$HERE/pi/network-config.in" "$1/network-config"
   render "$HERE/pi/meta-data.in" "$1/meta-data"
+  if [[ $FIRST_BOOT_CREDENTIALS == 1 ]]; then
+    render "$HERE/pi/sdrbox-credentials.txt" "$1/sdrbox-credentials.txt"
+  fi
 }
 
 if [[ -n "$RENDER_ONLY" ]]; then
@@ -305,7 +319,8 @@ if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
 else
   tar -c -C "$REPO" --exclude=./dist --exclude=./.git . | tar -x -C "$MNT/opt/sdr-box/src"
 fi
-install -m 0755 "$HERE/pi/chroot-setup.sh" "$MNT/opt/sdr-box/media/chroot-setup.sh"
+install -m 0755 "$HERE/pi/chroot-setup.sh" "$HERE/pi/first-boot-credentials.sh" "$MNT/opt/sdr-box/media/"
+install -m 0644 "$HERE/pi/sdr-image-credentials.service" "$MNT/opt/sdr-box/media/"
 printf '%s\n' "${SSH_KEYS[@]}" > "$MNT/opt/sdr-box/media/authorized_keys"
 chmod 0600 "$MNT/opt/sdr-box/media/authorized_keys"
 {
@@ -316,6 +331,7 @@ chmod 0600 "$MNT/opt/sdr-box/media/authorized_keys"
   printf 'SDRBOX_IMAGE_EXPIRE_PASSWORD=%q\n' "$EXPIRE_PASSWORD"
   printf 'SDRBOX_IMAGE_PACKAGES=%q\n' "$PACKAGES"
   printf 'SDRBOX_IMAGE_ADSB=%q\n' "$ADSB"
+  printf 'SDRBOX_IMAGE_FIRST_BOOT_CREDENTIALS=%q\n' "$FIRST_BOOT_CREDENTIALS"
   printf 'SDRBOX_IMAGE_UPSTREAM=%q\n' "$IMG_NAME"
 } > "$MNT/opt/sdr-box/media/image.env"
 chmod 0600 "$MNT/opt/sdr-box/media/image.env"
@@ -323,7 +339,8 @@ chmod 0600 "$MNT/opt/sdr-box/media/image.env"
 say "Setting up inside the image (this takes a while)"
 chroot "$MNT" /bin/bash /opt/sdr-box/media/chroot-setup.sh
 # The hash is in /etc/shadow now; keep no second copy.
-rm -f "$MNT/opt/sdr-box/media/image.env" "$MNT/opt/sdr-box/media/authorized_keys"
+rm -f "$MNT/opt/sdr-box/media/image.env" "$MNT/opt/sdr-box/media/authorized_keys" \
+  "$MNT/opt/sdr-box/media/first-boot-credentials.sh" "$MNT/opt/sdr-box/media/sdr-image-credentials.service"
 
 say "Writing the cloud-init files to the boot partition"
 render_cloud_init "$MNT/boot/firmware"

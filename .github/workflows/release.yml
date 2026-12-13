@@ -136,3 +136,14 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: echo "[Release $RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)" >> "$GITHUB_STEP_SUMMARY"
+
+  pi-images:
+    # The Raspberry Pi SD-card images (no password inside), built on arm64
+    # and attached once the release exists; the notes are refreshed to list them.
+    name: Raspberry Pi images
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/pi-image.yml
+    with:
+      release_tag: ${{ github.ref_name }}

@@ -200,6 +200,7 @@ What the script does:
 | `--timezone`, `--keymap` | `Etc/UTC`, `us` | |
 | `--wifi-ssid`, `--wifi-password-file` | none | join a Wi-Fi network (stored in clear text in `network-config` on the card) |
 | `--country CC` | `CH` | Wi-Fi regulatory domain |
+| `--first-boot-credentials` | off | for published images: no password or key inside; the owner fills in `sdrbox-credentials.txt` on the boot partition before the first boot (else a random password is made and shown) |
 | `--no-packages` | off | leave the software out; the Pi installs it at first boot over the network |
 | `--no-adsb` | off | do not build readsb into the image |
 | `--grow MIB` | 2048 | extra space for the software |
@@ -213,9 +214,12 @@ runs `01-install.sh --edge` natively on arm64 ("Pi edge install"). The
 [Pi image workflow](../.github/workflows/pi-image.yml) builds both images on
 an arm64 runner and checks what is inside them
 ([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It runs
-for pull requests that touch them (test build, nothing kept), on demand
-(**Actions → Raspberry Pi image → Run workflow**, artifacts kept 14 days) and
-for `v*` tags. Kept images use the `SDRBOX_IMAGE_PASSWORD_HASH` secret.
+for pull requests that touch them (test build of the release variant,
+nothing kept), for every release (called by release.yml, built with
+`--first-boot-credentials` and attached to the release), and on demand
+(**Actions → Raspberry Pi image → Run workflow**: with *release_tag* it
+attaches to that release, without it a personal image with the
+`SDRBOX_IMAGE_PASSWORD_HASH` secret is kept as an artifact for 14 days).
 
 ## Updating the pins
 

@@ -37,6 +37,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   message. `sdrbox nodes` and the health check say whether each node answers.
 - `soapysdr-module-remote` in the base package list (the main box's
   SoapyRemote client).
+- Releases include both Raspberry Pi images (`.img.xz` and `.sha256`).
+  release.yml builds them on arm64 once the release is published, attaches
+  them and refreshes the notes. Published images carry no password or key:
+  `build-pi.sh --first-boot-credentials` makes the first boot read them from
+  `sdrbox-credentials.txt` on the card. If that file is left empty, it makes
+  a random password, shows it on the console and writes it to the card. The
+  Pi image workflow also takes a `release_tag` to attach images to an
+  existing release.
 - CI: "Pi image configs" (cloud-init schema on Debian 13 and Ubuntu 26.04),
   "Pi edge install" (`01-install.sh --edge` on arm64 runners) and the
   "Raspberry Pi image" workflow (builds and inspects both images on arm64).

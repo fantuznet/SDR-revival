@@ -12,17 +12,22 @@ on:
         description: Release tag, e.g. v0.2.0
         required: true
         type: string
+  # pi-image.yml calls it after attaching the Raspberry Pi images.
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-publication-${{ github.repository }}
-  cancel-in-progress: false
-
 jobs:
   notes:
     name: Rewrite the notes of ${{ inputs.tag }}
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

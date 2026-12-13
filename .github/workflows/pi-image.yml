@@ -2,8 +2,16 @@ name: Raspberry Pi image
 
 # Builds the SD-card images for the Raspberry Pi 3 / 4 edge node
 # (image/build-pi.sh) on GitHub's arm64 runners, natively, and checks what is
-# inside. Pull requests that touch the image build both images as a test and
-# keep nothing; manual runs and release tags keep them as artifacts.
+# inside.
+#
+# - Pull requests that touch the image: test build of the published variant,
+#   nothing kept.
+# - Releases (release.yml calls this for each tag, or a manual run with
+#   "release_tag" set): the published variant, attached to that release. It
+#   carries no password or key (the repository is public); the owner writes
+#   them into sdrbox-credentials.txt on the card (--first-boot-credentials).
+# - A manual run without "release_tag": a personal image with the
+#   SDRBOX_IMAGE_PASSWORD_HASH secret, kept as a workflow artifact.
 on:
   pull_request:
     paths:
@@ -14,7 +22,9 @@ on:
       - scripts/06-adsb.sh
       - scripts/build-debs.sh
       - scripts/ci/pi-image-check.sh
+      - scripts/ci/release.py
       - .github/workflows/pi-image.yml
+      - .github/workflows/release-notes.yml
   workflow_dispatch:
     inputs:
       distro:
@@ -22,8 +32,16 @@ on:
         type: choice
         options: [both, raspios, ubuntu]
         default: both
-  push:
-    tags: ['v*.*.*']
+      release_tag:
+        description: Attach the published images to this release (e.g. v0.4.0); empty for a personal image
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release to attach both images to
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -60,10 +78,12 @@ jobs:
           SSH_KEY: ${{ vars.SDRBOX_IMAGE_SSH_KEY }}
           DISTRO: ${{ matrix.distro }}
           EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           args=(--out dist/image --cache "$RUNNER_TEMP/cache")
-          if [[ "$EVENT" == pull_request ]]; then
-            args+=(--password-hash '!' --ssh-key .github/ci-fixtures/example.pub)
+          if [[ "$EVENT" == pull_request || -n "$RELEASE_TAG" ]]; then
+            # The published variant: no password or key in the image.
+            args+=(--first-boot-credentials)
           else
             if [[ -z "$PASSWORD_HASH" ]]; then
               echo "::error::Set the repository secret SDRBOX_IMAGE_PASSWORD_HASH (output of: openssl passwd -6)"
@@ -79,7 +99,13 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" dist
           ls -lh dist/image
       - name: Check what is inside the image
-        run: sudo scripts/ci/pi-image-check.sh dist/image/*.img.xz
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mode=""
+          [[ "$EVENT" == pull_request || -n "$RELEASE_TAG" ]] && mode=first-boot
+          sudo scripts/ci/pi-image-check.sh dist/image/*.img.xz sdr $mode
       - name: Keep the image as a workflow artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,3 +116,41 @@ jobs:
             dist/image/*.sha256
           retention-days: 14
           compression-level: 0
+
+  attach:
+    name: Attach the images to ${{ inputs.release_tag }}
+    if: inputs.release_tag != ''
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Download both images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sdr-box-pi-image-*
+          merge-multiple: true
+          path: images
+      - name: Verify and upload them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          cd images
+          ls -l
+          for f in *.sha256; do sha256sum --check "$f"; done
+          gh release view "$RELEASE_TAG" >/dev/null
+          gh release upload "$RELEASE_TAG" ./*.img.xz ./*.sha256 --clobber
+
+  notes:
+    name: Release notes list the images
+    if: inputs.release_tag != ''
+    needs: attach
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-notes.yml
+    with:
+      tag: ${{ inputs.release_tag }}

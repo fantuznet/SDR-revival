@@ -3,13 +3,16 @@
 # that it is ready to boot as an SDR box edge node. Needs root and an arm64
 # host (it runs the image's own sdrbox in a chroot).
 #
-#   sudo scripts/ci/pi-image-check.sh dist/image/sdr-box-*-pi-raspios-*.img.xz [user]
+#   sudo scripts/ci/pi-image-check.sh dist/image/sdr-box-*-pi-raspios-*.img.xz [user] [first-boot]
+#
+# "first-boot": the image was built with --first-boot-credentials (published
+# images); the check also runs the first-boot login step in the image copy.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 # shellcheck source=../lib.sh
 source "$REPO/scripts/lib.sh"
 need_root
-IMG="${1:?image file}"; USERNAME="${2:-sdr}"
+IMG="${1:?image file}"; USERNAME="${2:-sdr}"; MODE="${3:-}"
 FAILS=0
 check() { # check <description> <command...>
   local what="$1"; shift
@@ -31,10 +34,16 @@ if [[ "$IMG" == *.xz ]]; then
   check "checksum file matches" bash -c "cd '$(dirname "$IMG")' && sha256sum -c '$(basename "$IMG").sha256'"
   RAW="$WORK/image.img"; xz -dc -T0 "$IMG" > "$RAW"
 fi
-LOOP="$(losetup --find --show --partscan --read-only "$RAW")"
+# Read-only, except for the first-boot test, which works on the temporary copy.
+RO=(--read-only); MO=(-o ro)
+if [[ "$MODE" == first-boot ]]; then
+  [[ "$RAW" != "$IMG" ]] || { RAW="$WORK/image.img"; cp --sparse=always "$IMG" "$RAW"; }
+  RO=(); MO=()
+fi
+LOOP="$(losetup --find --show --partscan "${RO[@]}" "$RAW")"
 for _ in $(seq 20); do [[ -b "${LOOP}p2" ]] && break; sleep 0.5; done
-mount -o ro "${LOOP}p2" "$MNT"
-mount -o ro "${LOOP}p1" "$MNT/boot/firmware"
+mount "${MO[@]}" "${LOOP}p2" "$MNT"
+mount "${MO[@]}" "${LOOP}p1" "$MNT/boot/firmware"
 for d in dev proc sys; do mount --bind "/$d" "$MNT/$d"; done
 mount -t tmpfs tmpfs "$MNT/tmp"
 
@@ -68,6 +77,30 @@ check "SoapySDR has all four radio modules" bash -c \
 check "edge wizard on a Pi 3 (simulated radios)" bash -c \
   "chroot '$R' env SDRBOX_BOARD=pi3 sdrbox --config /tmp/s.yaml setup --yes --dry-run --simulate demo | grep -q 'Edge-node profile'"
 check "readsb --version" bash -c "chroot '$R' /usr/local/bin/readsb --version 2>&1 | grep -qi readsb"
+
+if [[ "$MODE" == first-boot ]]; then
+  info "Published image: no login inside, set at the first boot"
+  check "password locked in the image" bash -c "chroot '$R' passwd -S '$USERNAME' | awk '{print \$2}' | grep -qx L"
+  check "no authorized_keys in the image" bash -c "! test -s '$R/home/$USERNAME/.ssh/authorized_keys'"
+  check "sdrbox-credentials.txt template on the boot partition" grep -q '^#password=' "$R/boot/firmware/sdrbox-credentials.txt"
+  check "sdr-image-credentials.service enabled" test -L "$R/etc/systemd/system/multi-user.target.wants/sdr-image-credentials.service"
+  first_boot() { chroot "$R" /usr/lib/sdr-box/image/first-boot-credentials.sh; }
+  # 1. The owner filled in a password and a key.
+  key=$(cat "$REPO/.github/ci-fixtures/example.pub")
+  printf 'password=Correct horse 1\nssh_key=%s\n' "$key" >> "$R/boot/firmware/sdrbox-credentials.txt"
+  check "first boot with password and key" first_boot
+  check "password set (not locked, not expired)" bash -c "chroot '$R' passwd -S '$USERNAME' | awk '{print \$2}' | grep -qx P"
+  check "key installed, SSH password login off" bash -c \
+    "grep -qF '$key' '$R/home/$USERNAME/.ssh/authorized_keys' && grep -q 'PasswordAuthentication no' '$R/etc/ssh/sshd_config.d/10-sdr-box.conf'"
+  check "password removed from the card" bash -c "! grep -q 'Correct horse' '$R/boot/firmware/sdrbox-credentials.txt'"
+  # 2. Nothing filled in: a random password, shown and expired.
+  rm -f "$R/var/lib/sdr-box/credentials.done" "$R/home/$USERNAME/.ssh/authorized_keys" "$R/etc/ssh/sshd_config.d/10-sdr-box.conf"
+  sed -i '/^ssh_key=/d' "$R/boot/firmware/sdrbox-credentials.txt"
+  check "first boot with nothing filled in" first_boot
+  check "random password written to the card and the console, expired" bash -c \
+    "grep -q '^password: ' '$R/boot/firmware/sdrbox-password.txt' && test -f '$R/etc/issue.d/sdr-box-password.issue' &&
+     chroot '$R' chage -l '$USERNAME' | grep -qi 'must be changed'"
+fi
 
 df -h "$MNT" | tail -n1
 echo
