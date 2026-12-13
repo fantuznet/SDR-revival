@@ -139,6 +139,21 @@ def previous_version(sections: list[Section], version: str) -> str | None:
     return max(older, key=_key) if older else None
 
 
+def tag_exists(tag: str, root: Path) -> bool:
+    """True when the tag is in the checkout (release.yml fetches full history)."""
+    import subprocess
+
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return r.returncode == 0
+
+
 def label_for(name: str) -> str:
     for pattern, label in ASSET_LABELS:
         if pattern.search(name):
@@ -152,7 +167,12 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
     def link(name: str) -> str:
         return f"[`{name}`]({base}/{quote(name, safe='')})"
 
-    files = [a for a in sorted(assets) if a not in {"SHA256SUMS", "COMMIT-LOG.txt"}]
+    def order(name: str) -> tuple[int, str]:
+        hits = [i for i, (pattern, _) in enumerate(ASSET_LABELS) if pattern.search(name)]
+        return (hits[0] if hits else len(ASSET_LABELS), name)
+
+    # Packages first, in the order of ASSET_LABELS, then anything else.
+    files = sorted((a for a in assets if a not in {"SHA256SUMS", "COMMIT-LOG.txt"}), key=order)
     rows = [DOWNLOADS_START, "## Downloads", ""]
     if files:
         rows += ["| File | What it is |", "| --- | --- |"]
@@ -167,6 +187,42 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
         DOWNLOADS_END,
     ]
     return "\n".join(rows)
+
+
+def unwrap(md: str) -> str:
+    """Join hard-wrapped lines of paragraphs and list items.
+
+    GitHub shows every newline in a release body as a line break, so text
+    wrapped at 80 columns in CHANGELOG.md would come out ragged. Headings,
+    tables, code blocks, HTML comments and blank lines are left alone.
+    """
+    out: list[str] = []
+    fence = False
+    for line in md.splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            fence = not fence
+            out.append(line)
+            continue
+        if s.startswith(">") and out and out[-1].lstrip().startswith(">") and s[1:].strip():
+            prev = out[-1].rstrip()
+            if prev.strip() != ">" and not fence:
+                out[-1] = prev + " " + s[1:].strip()
+                continue
+        joinable = (
+            not fence
+            and out
+            and s
+            and not re.match(r"([-*+]|\d+\.)\s|#|\||<!--|```|>", s)
+            and out[-1].strip()
+            and not re.match(r"#|\||<!--|```|>", out[-1].strip())
+            and not out[-1].endswith("  ")
+        )
+        if joinable:
+            out[-1] = out[-1].rstrip() + " " + s
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def notes(tag: str, repo: str, assets: list[str], root: Path = ROOT) -> str:
@@ -186,13 +242,14 @@ def notes(tag: str, repo: str, assets: list[str], root: Path = ROOT) -> str:
         intro = parts[0].strip()
         rest = re.sub(r"(?m)^### ", "## ", parts[1]).strip() if len(parts) > 1 else ""
     prev = previous_version(sections, version)
-    if prev:
+    # A CHANGELOG version that was never tagged (0.1.0) has nothing to compare with.
+    if prev and tag_exists(f"v{prev}", root):
         compare = f"[Changes since v{prev}](https://github.com/{repo}/compare/v{prev}...{tag})"
     else:
         compare = f"[All commits](https://github.com/{repo}/commits/{tag})"
     block = downloads_block(repo, tag, assets)
     if curated.is_file():
-        return f"{rest}\n\n{block}\n\n{compare}\n"
+        return unwrap(f"{rest}\n\n{block}\n\n{compare}") + "\n"
     out = [title, ""]
     if intro:
         out += [intro, ""]
@@ -200,7 +257,7 @@ def notes(tag: str, repo: str, assets: list[str], root: Path = ROOT) -> str:
     if rest:
         out += [rest, ""]
     out.append(compare)
-    return "\n".join(out) + "\n"
+    return unwrap("\n".join(out)) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:

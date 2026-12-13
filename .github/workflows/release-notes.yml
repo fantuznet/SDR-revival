@@ -1,0 +1,60 @@
+name: Release notes
+
+# Rewrite the notes of a published release without rebuilding or moving its
+# tag: Actions > Release notes > Run workflow, enter the tag. The CHANGELOG
+# section and version come from the tagged commit; the notes tool and any
+# hand-written docs/releases/<tag>.md come from the default branch, so
+# curated notes can be added after the tag. Files are left untouched.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publication-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    name: Rewrite the notes of ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the default branch (notes tool, curated notes)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the notes from the tagged tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null || { echo "no tag $RELEASE_TAG"; exit 1; }
+          gh release view "$RELEASE_TAG" >/dev/null || { echo "no release for $RELEASE_TAG"; exit 1; }
+          tree="$RUNNER_TEMP/tagged"
+          git worktree add --detach "$tree" "$RELEASE_TAG"
+          mkdir -p "$tree/docs/releases" "$RUNNER_TEMP/assets"
+          cp scripts/ci/release.py "$tree/scripts/ci/release.py"
+          [[ -f "docs/releases/$RELEASE_TAG.md" ]] && cp "docs/releases/$RELEASE_TAG.md" "$tree/docs/releases/"
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
+            | while read -r a; do touch "$RUNNER_TEMP/assets/$a"; done
+          python3 "$tree/scripts/ci/release.py" --root "$tree" notes --tag "$RELEASE_TAG" \
+            --repo "$GH_REPO" --assets "$RUNNER_TEMP/assets" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Replace the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"

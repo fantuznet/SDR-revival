@@ -13,7 +13,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- Nothing yet.
+- `docs/releases/v0.2.0.md`: hand-written notes for 0.2.0 with highlight,
+  package and command tables, and a **Release notes** workflow that rewrites
+  the notes of a published release from `main` without moving its tag.
+
+### Fixed
+
+- Release notes no longer break lines where CHANGELOG.md wraps them, and do
+  not link a compare view to a version that was never tagged.
 
 ## [0.2.0] - 2026-12-13
 
