@@ -4,11 +4,15 @@ python3 -m unittest discover -s tests/release -v
 """
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("release_tool", ROOT / "scripts/ci/release.py")
@@ -58,6 +62,19 @@ class Repo:
             f'[project]\nname = "sdrbox"\nversion = "{version}"\n'
         )
         (self.root / "CHANGELOG.md").write_text(changelog)
+
+    def tag(self, name):
+        """Make the tree a git repository with this tag (for compare links)."""
+        env = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.root),
+        }
+        for cmd in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["tag", name]):
+            subprocess.run(["git", "-C", str(self.root), *cmd], check=True, env=env)
 
     def close(self):
         self._tmp.cleanup()
@@ -137,7 +154,8 @@ class Notes(unittest.TestCase):
         ]
 
     def test_notes_from_changelog(self):
-        text = release.notes("v0.2.0", "owner/sdr", self.assets, self.repo.root)
+        with mock.patch.object(release, "tag_exists", return_value=True):
+            text = release.notes("v0.2.0", "owner/sdr", self.assets, self.repo.root)
         self.assertTrue(text.startswith("# SDR box 0.2.0\n\nThe second release.\n"))
         self.assertIn("## Added\n\n- Releases.", text)
         self.assertIn("## Fixed\n\n- A bug.", text)
@@ -156,6 +174,33 @@ class Notes(unittest.TestCase):
         self.addCleanup(repo.close)
         text = release.notes("v0.1.0", "owner/sdr", [], repo.root)
         self.assertIn("https://github.com/owner/sdr/commits/v0.1.0", text)
+
+    def test_untagged_previous_version_links_all_commits(self):
+        with mock.patch.object(release, "tag_exists", return_value=False):
+            text = release.notes("v0.2.0", "owner/sdr", [], self.repo.root)
+        self.assertNotIn("/compare/", text)
+        self.assertIn("https://github.com/owner/sdr/commits/v0.2.0", text)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this container")
+    def test_tag_exists_reads_the_checkout(self):
+        self.assertFalse(release.tag_exists("v0.1.0", self.repo.root))
+        self.repo.tag("v0.1.0")
+        self.assertTrue(release.tag_exists("v0.1.0", self.repo.root))
+        self.assertFalse(release.tag_exists("v0.0.9", self.repo.root))
+
+    def test_unwrap_joins_wrapped_text_only(self):
+        md = (
+            "A wrapped\nparagraph.\n\n- item one\n  continues\n- item two\n\n"
+            "| a | b |\n| --- | --- |\n\n```sh\nline 1\nline 2\n```\n\n"
+            "> quote\n> goes on\n\n## Heading\nText"
+        )
+        out = release.unwrap(md)
+        self.assertIn("A wrapped paragraph.", out)
+        self.assertIn("- item one continues\n- item two", out)
+        self.assertIn("| a | b |\n| --- | --- |", out)
+        self.assertIn("line 1\nline 2", out)
+        self.assertIn("> quote goes on", out)
+        self.assertIn("## Heading\nText", out)
 
     def test_curated_notes_win(self):
         (self.repo.root / "docs/releases").mkdir(parents=True)

@@ -73,6 +73,19 @@ like any other tag.
 Every pull request also runs `release.py lint`, so a malformed CHANGELOG is
 caught before release day.
 
+## Change the notes of a published release
+
+Add or edit `docs/releases/vX.Y.Z.md` on `main` (through a pull request),
+then run **Actions → Release notes → Run workflow** with the tag. It rebuilds
+the notes (the CHANGELOG section and version from the tagged commit, the
+hand-written page and the notes tool from `main`) and replaces them on the
+release. The tag and the files stay as they are.
+
+The notes join lines that the CHANGELOG wraps at 80 columns, because GitHub
+shows every newline in a release body as a line break. A previous version
+that was never tagged (0.1.0) gets an "All commits" link instead of a
+compare link.
+
 ## If something goes wrong
 
 - **Validation failed**: fix the version or CHANGELOG on `main`, delete the
