@@ -281,7 +281,10 @@ e2fsck -fy "${LOOP}p2" >/dev/null || [[ $? -le 1 ]] || die "e2fsck failed on the
 resize2fs "${LOOP}p2" >/dev/null
 
 mount "${LOOP}p2" "$MNT"
-[[ -d "$MNT/boot/firmware" ]] || die "No /boot/firmware in the root file system: not a Pi image?"
+# Both systems mount the FAT boot partition at /boot/firmware (fstab); the
+# Ubuntu image ships without the empty mount point.
+grep -qE '[[:space:]]/boot/firmware[[:space:]]' "$MNT/etc/fstab" || die "/etc/fstab has no /boot/firmware: not a Pi image?"
+mkdir -p "$MNT/boot/firmware"
 mount "${LOOP}p1" "$MNT/boot/firmware"
 for d in dev dev/pts proc sys; do mount --bind "/$d" "$MNT/$d"; done
 mount -t tmpfs tmpfs "$MNT/run"
