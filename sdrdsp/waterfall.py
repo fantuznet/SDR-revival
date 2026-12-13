@@ -7,6 +7,9 @@ of one slice of the recording, quantised to 0..255 between the 5th and
 99.8th percentile so weak signals stay visible. Pure numpy and a memory map:
 a 10 GB recording costs the same as a small one. The dashboard's capture
 browser draws it and puts decodes (annotations, replay runs) on top.
+
+With a Vulkan GPU (sdrdsp.accel, docs/gpu.md) the FFTs run there, 64 rows
+per submission; --accel off keeps everything in numpy.
 """
 
 from __future__ import annotations
@@ -36,7 +39,28 @@ def _complex(raw: np.ndarray, datatype: str) -> np.ndarray:
     return f[0::2] + 1j * f[1::2]
 
 
-def compute(base, rows=256, bins=512, start_s=0.0, seconds=None, ffts_per_row=8) -> dict:
+GPU_ROWS = 64
+
+
+def _gpu_spectrum(bins, counts, win, mode):
+    """A Vulkan spectrum plan when mode allows and a GPU works, else None."""
+    from . import accel
+
+    mode = accel.resolve_mode(mode)
+    if mode in ("off", "cpu") or bins & (bins - 1) or not accel.gpu_available():
+        return None
+    from .accel.vulkan import Spectrum, VulkanError
+
+    try:
+        return Spectrum(bins, GPU_ROWS, next(iter(counts)), win)
+    except VulkanError as e:
+        print(f"sdrdsp: GPU waterfall unavailable ({e}); using the CPU", file=sys.stderr)
+        return None
+
+
+def compute(
+    base, rows=256, bins=512, start_s=0.0, seconds=None, ffts_per_row=8, accel=None
+) -> dict:
     meta = sigmf_io.read_meta(base)
     rows = max(1, min(int(rows), MAX_ROWS))
     bins = max(16, min(int(bins), MAX_BINS))
@@ -54,21 +78,47 @@ def compute(base, rows=256, bins=512, start_s=0.0, seconds=None, ffts_per_row=8)
     win = np.hanning(bins).astype(np.float32)
     out = np.full((rows, bins), -200.0, dtype=np.float32)
     per_row = span / rows if rows else 0
+
+    def frame(s0):
+        if meta["datatype"] == "cf32_le":
+            return np.asarray(mm[s0 : s0 + bins])
+        return _complex(np.asarray(mm[2 * s0 : 2 * (s0 + bins)]), meta["datatype"])
+
+    plan = []  # (row, frame starts)
     for r in range(rows):
         a = first + int(r * per_row)
         b = first + int((r + 1) * per_row)
         if b - a < bins:
             continue
-        starts = np.linspace(a, b - bins, num=min(ffts_per_row, max(1, (b - a) // bins))).astype(
-            int
-        )
+        n = min(ffts_per_row, max(1, (b - a) // bins))
+        plan.append((r, np.linspace(a, b - bins, num=n).astype(int)))
+    counts = {len(st) for _, st in plan}
+    spectrum = _gpu_spectrum(bins, counts, win, accel) if len(counts) == 1 else None
+    if spectrum is not None:
+        nf = counts.pop()
+        for i in range(0, len(plan), GPU_ROWS):
+            chunk = plan[i : i + GPU_ROWS]
+            frames = np.zeros((GPU_ROWS * nf, bins), dtype=np.complex64)
+            for j, (_, starts) in enumerate(chunk):
+                for f, s0 in enumerate(starts):
+                    frames[j * nf + f] = frame(s0)
+            try:
+                power = spectrum.run(frames)
+            except Exception as e:
+                print(f"sdrdsp: GPU waterfall failed ({e}); using the CPU", file=sys.stderr)
+                spectrum.close()
+                spectrum = None
+                plan = plan[i:]
+                break
+            for j, (r, _) in enumerate(chunk):
+                out[r] = 10 * np.log10(np.fft.fftshift(power[j]) / nf / bins + 1e-20)
+        else:
+            plan = []
+            spectrum.close()
+    for r, starts in plan:
         acc = np.zeros(bins, dtype=np.float64)
         for s0 in starts:
-            if meta["datatype"] == "cf32_le":
-                x = np.asarray(mm[s0 : s0 + bins])
-            else:
-                x = _complex(np.asarray(mm[2 * s0 : 2 * (s0 + bins)]), meta["datatype"])
-            acc += np.abs(np.fft.fftshift(np.fft.fft(x * win))) ** 2
+            acc += np.abs(np.fft.fftshift(np.fft.fft(frame(s0) * win))) ** 2
         out[r] = 10 * np.log10(acc / len(starts) / bins + 1e-20)
     valid = out[out > -199]
     lo, hi = np.percentile(valid, [5, 99.8]) if valid.size else (-120.0, 0.0)
@@ -90,7 +140,7 @@ def compute(base, rows=256, bins=512, start_s=0.0, seconds=None, ffts_per_row=8)
 
 
 def cmd_waterfall(args) -> None:
-    res = compute(args.base, args.rows, args.bins, args.start, args.seconds)
+    res = compute(args.base, args.rows, args.bins, args.start, args.seconds, accel=args.accel)
     json.dump(res, sys.stdout)
     sys.stdout.write("\n")
 
@@ -102,4 +152,9 @@ def add_parser(sub) -> None:
     p.add_argument("--bins", type=int, default=512)
     p.add_argument("--start", type=float, default=0.0, help="seconds into the recording")
     p.add_argument("--seconds", type=float, help="length to show (default: all)")
+    p.add_argument(
+        "--accel",
+        choices=["auto", "vulkan", "cpu", "off"],
+        help="FFTs on a Vulkan GPU when there is one (auto)",
+    )
     p.set_defaults(fn=cmd_waterfall)

@@ -1,0 +1,19 @@
+#version 450
+// Cut the input stream into overlapping blocks of n samples, hop apart,
+// optionally windowed: dst[b*n + j] = src[b*hop + j] * w[j].
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(std430, binding = 0) readonly buffer Src { vec2 s[]; };
+layout(std430, binding = 1) writeonly buffer Dst { vec2 d[]; };
+layout(std430, binding = 3) readonly buffer Win { vec2 w[]; };
+
+void main() {
+    uint i = gid();
+    if (i >= p.count) return;
+    uint b = i >> p.log2n;
+    uint j = i & (p.n - 1u);
+    vec2 v = s[p.src_off + b * p.hop + j];
+    if ((p.flags & 1u) != 0u) v *= w[p.aux_off + j].x;
+    d[p.dst_off + i] = v;
+}

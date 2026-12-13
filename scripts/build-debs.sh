@@ -5,10 +5,19 @@
 #   sdrbox_<v>_all.deb    controller, dashboard, systemd units, user `sdr`,
 #                         udev access, first-boot setup, /etc/sdrbox/stations.yaml
 #   sdrdsp_<v>_all.deb    GNU Radio command-line tools and flowgraphs
+#   sdrdsp-vulkan_<v>_<arch>.deb
+#                         optional GPU accelerator (native/vulkan), for this
+#                         machine's architecture (amd64, arm64...)
 #
-# Usage: scripts/build-debs.sh [--out DIR] [--version-suffix SUFFIX]
+# Usage: scripts/build-debs.sh [--out DIR] [--version-suffix SUFFIX] [--vulkan|--no-vulkan|--vulkan-only]
 #   --out DIR              where the .deb files go (default: dist/ in the repo)
 #   --version-suffix S     appended to the version, e.g. "~git20261212.abc1234"
+#   --vulkan               sdrdsp-vulkan is required (fail without its build tools)
+#   --no-vulkan            only the architecture-independent packages
+#   --vulkan-only          only sdrdsp-vulkan (release builds, one per architecture)
+#   By default sdrdsp-vulkan is built when its tools are installed:
+#   make, cc, glslangValidator and the Vulkan headers
+#   (apt install build-essential glslang-tools libvulkan-dev).
 #
 # Needs only dpkg-deb, gzip and coreutils, so it runs on any Debian or Ubuntu
 # host (no debhelper or build-dependencies). The version comes from
@@ -22,12 +31,15 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck source=lib.sh
 source "$REPO/scripts/lib.sh"
 
-OUT="$REPO/dist"; SUFFIX=""
+OUT="$REPO/dist"; SUFFIX=""; VULKAN=auto
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
     --version-suffix) SUFFIX="$2"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --vulkan) VULKAN=yes; shift ;;
+    --no-vulkan) VULKAN=no; shift ;;
+    --vulkan-only) VULKAN=only; shift ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) die "Unknown option: $1" ;;
   esac
 done
@@ -83,8 +95,8 @@ copy_python() { # copy_python <src-dir> <dest-dir>: sources and data, no bytecod
     while IFS= read -r -d '' f; do install -D -m 0644 "$1/$f" "$2/$f"; done
 }
 
-build() { # build <package> <root>
-  local pkg="$1" root="$2" ctl="$2/DEBIAN" f size
+build() { # build <package> <root> [arch]
+  local pkg="$1" root="$2" arch="${3:-all}" ctl="$2/DEBIAN" f size
   install -d "$ctl"
   for f in postinst prerm postrm preinst; do
     [[ -f "$REPO/packaging/deb/$pkg/$f" ]] && install -m 0755 "$REPO/packaging/deb/$pkg/$f" "$ctl/$f"
@@ -96,13 +108,32 @@ build() { # build <package> <root>
   size=$(du -sk --apparent-size --exclude=DEBIAN "$root" | cut -f1)
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@MAINTAINER@|$MAINTAINER|g" -e "s|@HOMEPAGE@|$HOMEPAGE|g" \
       -e "s|@INSTALLED_SIZE@|$size|g" -e "s|@BASE_DEPENDS@|$BASE_DEPENDS|g" \
-      -e "s|@RECOMMENDS@|$RECOMMENDS|g" -e "s|@SUGGESTS@|$SUGGESTS|g" \
+      -e "s|@RECOMMENDS@|$RECOMMENDS|g" -e "s|@SUGGESTS@|$SUGGESTS|g" -e "s|@ARCH@|$arch|g" \
       "$REPO/packaging/deb/$pkg/control.in" > "$ctl/control"
   find "$root" -exec touch --no-dereference -d "@$SOURCE_DATE_EPOCH" {} +
-  local deb="$OUT/${pkg}_${VERSION}_all.deb"
+  local deb="$OUT/${pkg}_${VERSION}_${arch}.deb"
   dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
   ok "$(basename "$deb")  $(du -h "$deb" | cut -f1)"
 }
+
+vulkan_tools() { have make && have cc && have glslangValidator && [[ -f /usr/include/vulkan/vulkan.h ]]; }
+
+# ------------------------------------------------------------ sdrdsp-vulkan
+if [[ $VULKAN == yes || $VULKAN == only ]] || { [[ $VULKAN == auto ]] && vulkan_tools; }; then
+  vulkan_tools || die "sdrdsp-vulkan needs make, cc, glslangValidator and libvulkan-dev (apt install build-essential glslang-tools libvulkan-dev)"
+  ARCH=$(dpkg --print-architecture)
+  VKB="$WORK/vk-build"
+  # Same bytes from any checkout: no temporary paths in the debug info.
+  make -s -C "$REPO/native/vulkan" BUILD="$VKB" \
+    CFLAGS="-O2 -g -ffile-prefix-map=$VKB=build -ffile-prefix-map=$REPO/=" >/dev/null
+  R="$WORK/sdrdsp-vulkan"
+  install -D -m 0644 "$VKB/libsdrdsp-vk.so" "$R/usr/lib/sdrdsp/libsdrdsp-vk.so"
+  stage_doc "$R" sdrdsp-vulkan
+  build sdrdsp-vulkan "$R" "$ARCH"
+elif [[ $VULKAN == auto ]]; then
+  info "sdrdsp-vulkan skipped (no Vulkan build tools; apt install build-essential glslang-tools libvulkan-dev)"
+fi
+if [[ $VULKAN == only ]]; then exit 0; fi
 
 # ------------------------------------------------------------------- sdrbox
 R="$WORK/sdrbox"
@@ -189,4 +220,4 @@ install -D -m 0644 "$REPO/systemd/sdr-healthcheck.timer" "$R/usr/lib/systemd/sys
 stage_doc "$R" sdr-box
 build sdr-box "$R"
 
-info "Install with: sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb"
+info "Install with: sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb (GPU: add $OUT/sdrdsp-vulkan_${VERSION}_*.deb)"

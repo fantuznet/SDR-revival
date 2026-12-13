@@ -236,3 +236,28 @@ class PiImageAssets(unittest.TestCase):
         self.assertTrue(rows[0].startswith("| [`sdrbox_0.4.0_all.deb`]"))
         self.assertIn("pi-raspios", rows[1])
         self.assertIn("pi-ubuntu", rows[2])
+
+
+class GpuPackageAssets(unittest.TestCase):
+    def test_vulkan_packages_follow_sdrdsp_per_architecture(self):
+        assets = [
+            "sdrdsp-vulkan_0.6.0_arm64.deb",
+            "sdrdsp_0.6.0_all.deb",
+            "sdrdsp-vulkan_0.6.0_amd64.deb",
+            "sdr-box-0.6.0-pi-raspios-2026-12-11-arm64.img.xz",
+        ]
+        self.assertIn("Intel/AMD", release.label_for(assets[2]))
+        self.assertIn("ARM", release.label_for(assets[0]))
+        self.assertNotIn("GPU", release.label_for(assets[1]))
+        block = release.downloads_block("o/r", "v0.6.0", assets)
+        rows = [ln for ln in block.splitlines() if ln.startswith("| [")]
+        self.assertEqual(
+            [r.split("`")[1] for r in rows],
+            [
+                "sdrdsp_0.6.0_all.deb",
+                "sdrdsp-vulkan_0.6.0_amd64.deb",
+                "sdrdsp-vulkan_0.6.0_arm64.deb",
+                assets[3],
+            ],
+        )
+        self.assertIn("dpkg --print-architecture", block)

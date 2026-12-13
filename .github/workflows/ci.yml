@@ -125,12 +125,16 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gnuradio python3-pytest python3-pytest-cov python3-numpy python3-pyqt5 python3-yaml make \
-            multimon-ng direwolf
+            multimon-ng direwolf gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
       - name: Require grcc so the flowgraph tests cannot silently skip
         run: command -v grcc
+      - name: Build the Vulkan accelerator and run its self-test on lavapipe (software Vulkan)
+        run: make -C native/vulkan test
       - name: Compile flowgraphs and run tests with an sdrdsp coverage floor
         env:
           QT_QPA_PLATFORM: offscreen
+          # The GPU tests run on lavapipe and may not skip.
+          SDRDSP_REQUIRE_VULKAN: "1"
         run: >-
           make -C gnuradio check
           PYTEST_ARGS="--cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=84"
@@ -415,6 +419,32 @@ jobs:
       - name: Run 01-install.sh --edge --with-debs and check
         run: scripts/ci/edge-test.sh
 
+  vulkan:
+    # The sdrdsp-vulkan package built, installed and checked on both systems
+    # and both architectures, on lavapipe (no GPUs on runners); the same
+    # build the release attaches.
+    name: Vulkan GPU package (${{ matrix.image }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, install, check and purge sdrdsp-vulkan
+        run: scripts/ci/vulkan-test.sh
+
   perf:
     # Benchmarks on Debian/Ubuntu x Intel/ARM, a fifth of the work: every
     # benchmark must run and every synthetic packet must decode.
@@ -427,7 +457,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge, perf]
+    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge, vulkan, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

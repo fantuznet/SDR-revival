@@ -1,0 +1,20 @@
+#version 450
+// Power spectrum rows: out[r*n + j] = sum over `frames` FFTs of |X|^2.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(std430, binding = 0) readonly buffer Src { vec2 s[]; };
+layout(std430, binding = 1) writeonly buffer Dst { float d[]; };
+
+void main() {
+    uint i = gid();
+    if (i >= p.count) return;
+    uint r = i >> p.log2n;
+    uint j = i & (p.n - 1u);
+    float acc = 0.0;
+    for (uint f = 0u; f < p.frames; ++f) {
+        vec2 v = s[p.src_off + ((r * p.frames + f) << p.log2n) + j];
+        acc += dot(v, v);
+    }
+    d[p.dst_off + i] = acc;
+}

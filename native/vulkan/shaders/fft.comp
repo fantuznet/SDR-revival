@@ -1,0 +1,28 @@
+#version 450
+// One radix-2 Stockham pass over a batch of transforms (natural order in and
+// out after log2(n) passes, no bit reversal). One invocation per butterfly.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(std430, binding = 0) readonly buffer Src { vec2 s[]; };
+layout(std430, binding = 1) writeonly buffer Dst { vec2 d[]; };
+layout(std430, binding = 2) readonly buffer Tw { vec2 tw[]; };
+
+void main() {
+    uint i = gid();
+    if (i >= p.count) return;
+    uint half_n = p.n >> 1;
+    uint b = i >> (p.log2n - 1u);
+    uint j = i & (half_n - 1u);
+    uint bs = p.src_off + b * p.n;
+    uint bd = p.dst_off + b * p.n;
+    vec2 x0 = s[bs + j];
+    vec2 x1 = s[bs + j + half_n];
+    uint kk = j & (p.ns - 1u);
+    vec2 w = tw[kk * (p.ntab / (2u * p.ns))];
+    w.y *= float(p.sign);
+    vec2 t = cmul(x1, w);
+    uint o = ((j - kk) << 1) + kk;
+    d[bd + o] = x0 + t;
+    d[bd + o + p.ns] = x0 - t;
+}

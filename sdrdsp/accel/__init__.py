@@ -1,0 +1,126 @@
+"""Optional GPU acceleration for sdrdsp, with automatic CPU fallback.
+
+    mode     where the multi-channel channelizer runs
+    auto     Vulkan GPU if one works, else GNU Radio's per-channel filters (default)
+    vulkan   Vulkan GPU, else the numpy channelizer (says why)
+    cpu      numpy fast-convolution channelizer (no GPU)
+    off      GNU Radio's per-channel filters, as before
+
+Choose with --accel, `accel = "..."` in receivers.toml or $SDRDSP_ACCEL.
+`sdrdsp accel` shows what this machine has. docs/gpu.md explains it all.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .engine import CpuBackend, Engine
+from .plan import ChannelSpec, FastConvPlan
+
+MODES = ("auto", "vulkan", "cpu", "off")
+PROBE_TIMEOUT = 20
+_probe_cache: dict | None = None
+
+__all__ = [
+    "MODES",
+    "ChannelSpec",
+    "Engine",
+    "FastConvPlan",
+    "make_engine",
+    "probe",
+    "resolve_mode",
+    "use_fastconv",
+]
+
+
+def resolve_mode(mode: str | None = None) -> str:
+    m = (mode or os.environ.get("SDRDSP_ACCEL") or "auto").strip().lower()
+    if m not in MODES:
+        raise ValueError(f"accel mode {m!r}: use one of {', '.join(MODES)}")
+    return m
+
+
+def probe(refresh: bool = False, timeout: float = PROBE_TIMEOUT) -> dict:
+    """Ask a child process what Vulkan offers (cached per process)."""
+    global _probe_cache
+    if _probe_cache is not None and not refresh:
+        return _probe_cache
+    from .vulkan import library_path
+
+    lib = library_path()
+    if lib is None or not lib.exists():
+        # Nothing to probe: skip starting a child process (waterfalls ask often).
+        _probe_cache = {
+            "library": None,
+            "devices": [],
+            "selected": None,
+            "error": "libsdrdsp-vk.so not installed (apt install sdrdsp-vulkan)",
+        }
+        return _probe_cache
+    env = dict(os.environ)
+    root = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "sdrdsp.accel.probe"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+        if r.returncode != 0:
+            tail = (r.stderr.strip().splitlines() or [f"exit code {r.returncode}"])[-1]
+            res = {"devices": [], "selected": None, "error": f"Vulkan probe crashed: {tail}"}
+        else:
+            res = json.loads(r.stdout)
+    except subprocess.TimeoutExpired:
+        res = {
+            "devices": [],
+            "selected": None,
+            "error": f"Vulkan probe did not finish in {timeout:g} s (driver hang?)",
+        }
+    except (OSError, ValueError) as e:
+        res = {"devices": [], "selected": None, "error": f"Vulkan probe failed: {e}"}
+    _probe_cache = res
+    return res
+
+
+def gpu_available() -> bool:
+    return probe().get("selected") is not None
+
+
+def use_fastconv(mode: str, nchannels: int) -> bool:
+    """Should a receiver with this many channels use the shared channelizer?"""
+    mode = resolve_mode(mode)
+    if mode == "off":
+        return False
+    if mode in ("cpu", "vulkan"):
+        return True
+    return nchannels >= 2 and gpu_available()
+
+
+def make_engine(plan: FastConvPlan, mode: str = "auto") -> Engine:
+    """An Engine on the GPU when mode allows and one works, else on the CPU."""
+    mode = resolve_mode(mode)
+    reason = None
+    if mode in ("auto", "vulkan"):
+        info = probe()
+        if info.get("selected"):
+            from .vulkan import VulkanBackend, VulkanError
+
+            try:
+                return Engine(plan, VulkanBackend(plan))
+            except VulkanError as e:
+                reason = str(e)
+        else:
+            reason = info.get("error") or "no Vulkan device"
+        if mode == "vulkan":
+            print(f"sdrdsp: Vulkan unavailable ({reason}); channelizer on the CPU", file=sys.stderr)
+    eng = Engine(plan, CpuBackend(plan))
+    eng.failure = reason
+    return eng

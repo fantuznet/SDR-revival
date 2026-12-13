@@ -1,0 +1,171 @@
+# GPU acceleration (Vulkan)
+
+sdrdsp can run its multi-channel channelizer and its waterfall FFTs on a
+GPU. It uses Vulkan compute, so an old card works: a GeForce GTX 750
+(Maxwell, 2014) with NVIDIA's driver, any recent Intel or AMD graphics
+through Mesa, and the Raspberry Pi 4 through Mesa's v3dv. Everything is
+optional. With no GPU, or when the GPU fails, sdrdsp works on the CPU as
+before.
+
+```text
+                       ┌───────────── one FFT per block, shared by every channel ─────────────┐
+ Airspy 10 MS/s ──►  blocks of n samples ──► FFT(n) ─┬─ bins near ch 1 × filter ─► IFFT(m) ─► 78 kS/s ─► NBFM ─► audio
+ (or any source)     (overlap = filter memory)       ├─ bins near ch 2 × filter ─► IFFT(m) ─► 78 kS/s ─► NBFM ─► audio
+                                                     └─ ... 8, 32 channels ...
+                     └──────────── GPU (libsdrdsp-vk, Vulkan) or numpy (CPU) ────────────┘
+```
+
+## What it speeds up, and what it does not
+
+- **Many channels from one wide stream** (`sdrdsp multi`). Without it, each
+  channel filters the full-rate stream on its own, so 32 channels cost 32
+  times one. With the shared channelizer, one forward FFT serves all of
+  them, and each channel adds only a small inverse FFT at its own low rate.
+  This is an overlap-save "fast convolution filter bank". Unlike GNU Radio's
+  polyphase channelizer, the channels need no fixed spacing: any frequency,
+  any mode, and their own rates (NBFM, AM and WBFM in one receiver).
+- **Waterfalls of long recordings** (`sdrdsp waterfall`, the dashboard's
+  capture browser). The windowed FFTs go to the GPU 64 rows at a time.
+- **Not the demodulators.** After the channelizer each channel runs at
+  78 kS/s (NBFM) or 625 kS/s (WBFM) through GNU Radio as before. That part
+  is cheap, but with dozens of channels it becomes the next limit.
+- **Not single-channel receivers** (`sdrdsp rx`). They stay on GNU Radio's
+  filters, which are already fast for one channel.
+
+Measured on a 4-core cloud machine with no GPU: the numpy channelizer runs 8 NBFM channels from 10 MS/s at about
+4 to 5 times realtime on one core, and 32 channels at about 3.5 times. A
+real GPU does the channelizer maths many times faster than realtime, so the
+demodulators set the limit. CI cannot measure a real GPU, so run
+`sdrdsp accel` and `sdrbox perf` on your own box to get its numbers.
+
+## Install
+
+On the PC (Debian 13 or Ubuntu 26.04, Intel/AMD or ARM):
+
+```sh
+sudo scripts/01-install.sh --with-debs --gpu   # Vulkan, Mesa, and the sdrdsp-vulkan package
+sdrdsp accel                                   # devices, a GPU-vs-CPU check, speed
+```
+
+From a release, install the package for your processor next to `sdrdsp`:
+
+```sh
+sudo apt install ./sdrdsp_*_all.deb ./sdrdsp-vulkan_*_$(dpkg --print-architecture).deb mesa-vulkan-drivers vulkan-tools
+```
+
+`sdrdsp-vulkan` holds one small library, `/usr/lib/sdrdsp/libsdrdsp-vk.so`.
+It needs only the Vulkan loader (`libvulkan1`) and a driver. Releases carry
+it for `amd64` (Intel/AMD PCs) and `arm64` (Pi 4 and other 64-bit ARM
+boards), built on Debian 13 so it also installs on Ubuntu 26.04 and
+Raspberry Pi OS.
+
+### NVIDIA GTX 750 (and other Maxwell, Pascal, Volta cards)
+
+- **NVIDIA's driver is the fast option.** The 580 series is the last
+  branch that supports these cards: 590 and later drop them. On Debian 13,
+  enable `non-free` and run `apt install nvidia-driver nvidia-vulkan-icd`
+  (550 series). On Ubuntu 26.04, install `nvidia-driver-580`, not a newer
+  branch. Reboot, then `vulkaninfo --summary` should list the card as a
+  `DISCRETE_GPU`.
+- **Mesa's open driver (nouveau + NVK) also works** with no extra
+  packages, but on Maxwell it stays at low boot clocks. Expect it to be
+  slower than NVIDIA's driver, possibly slower than the CPU path. Compare
+  both with `sdrdsp accel`.
+- **CUDA is not used.** Current CUDA releases have dropped Maxwell, so
+  CUDA would mean pinning an old toolkit. Vulkan reaches the same card with
+  the normal driver, and also Intel, AMD and the Pi.
+
+### Raspberry Pi 4
+
+Mesa's v3dv driver gives the Pi 4 Vulkan 1.2 with compute, and the `arm64`
+package works there. The Pi only uses it when it runs the receivers itself,
+that is a full install with `sdrdsp`. The SD-card images are edge nodes
+([raspberry-pi.md](raspberry-pi.md)): they lend their radios to the PC over
+SoapyRemote and run no DSP, so they do not include it. The Pi 3 has no
+Vulkan compute.
+
+## Choosing where it runs
+
+| Mode | Multi-channel receivers use |
+| --- | --- |
+| `auto` (default) | the GPU if one passes the probe, else GNU Radio's per-channel filters, as before |
+| `vulkan` | the GPU, else the numpy channelizer (and it says why) |
+| `cpu` | the numpy channelizer: no GPU, and it beats per-channel filters with many channels |
+| `off` | GNU Radio's per-channel filters, as before this feature |
+
+Set it with `sdrdsp multi --accel MODE`, with `accel = "MODE"` at the top
+of `receivers.toml` or in one `[[receiver]]`, or with `SDRDSP_ACCEL=MODE`.
+`auto` uses the shared channelizer only for receivers with two or more
+channels.
+
+Other settings, all environment variables:
+
+- `SDRDSP_VULKAN_DEVICE=N` picks device N from `sdrdsp accel` (default: a
+  discrete GPU, then an integrated one).
+- `SDRDSP_VULKAN_SOFTWARE=1` also accepts software Vulkan (lavapipe, which
+  runs on the CPU). It is for tests: on a real box it is slower than numpy.
+- `SDRDSP_VK_LIB=/path/libsdrdsp-vk.so` uses another build of the library.
+
+## When the GPU fails
+
+The design follows the Vulkan work in
+[recordbox](https://github.com/fantuz/recordbox): probe first, wait with
+deadlines, and fall back to the CPU rather than stop.
+
+- **Probe in a child process.** Listing devices and compiling kernels can
+  enter a buggy driver. sdrdsp asks a child process, with a 20 s deadline,
+  so a hang or crash there only means "no GPU".
+- **Deadlines on every submission.** A batch that does not finish in 5 s
+  marks the GPU unusable for the rest of the run.
+- **No gap in the audio.** The CPU and GPU engines share their state: the
+  last block of input and the block counter. When a GPU batch fails, the CPU
+  recomputes that same batch and carries on from that sample. The receiver
+  prints `GPU channelizer failed (...); continuing on the CPU` once.
+- **Results are checked.** `sdrdsp accel` runs the same signal through both
+  engines and compares them. A GPU that does not match within 1e-4 is
+  reported, and `--require-gpu` exits 1. Non-finite output from the GPU also
+  triggers the fallback.
+
+## How it is built
+
+| Part | What it does |
+| --- | --- |
+| `native/vulkan/sdrvk.c` | Plain Vulkan 1.0 host code: device choice, buffers, one recorded command buffer per plan, fences with deadlines |
+| `native/vulkan/shaders/*.comp` | Four GLSL compute kernels: block loader (with window), radix-2 Stockham FFT pass, channel bin select × filter, power-spectrum sum. Compiled to SPIR-V at build time and embedded in the library |
+| `sdrdsp/accel/plan.py` | The maths shared by both engines: FFT size, overlap, per-channel decimation and Kaiser filter, centre bin and leftover offset |
+| `sdrdsp/accel/engine.py` | numpy engine, the block phase that makes the per-block mixers one continuous mixer, GPU-to-CPU fallback |
+| `sdrdsp/accel/vulkan.py` | ctypes binding to the library |
+| `sdrdsp/accel/block.py` | The GNU Radio block: one input, one output per channel, each at its own rate |
+
+Each channel's centre is rounded to the nearest FFT bin (about 600 Hz at
+10 MS/s). The receive chain after it shifts the remaining fraction of a bin
+at the low rate, so channels land exactly where they were asked for. The
+output equals a mixer, a 80 dB Kaiser low-pass and a decimator run on the
+full-rate stream (`tests/test_accel.py` checks that sample by sample), with
+the GPU matching the CPU to about 1e-7.
+
+## Tests and CI
+
+GitHub's runners have no GPU, so CI runs the GPU path on **lavapipe**,
+Mesa's Vulkan on the CPU. That proves the kernels and the fallback are
+correct on every system and architecture. It says nothing about GPU speed.
+
+- **"GNU Radio flowgraphs" job (Debian 13, Ubuntu 26.04).** Builds the
+  library, runs its C self-test, and runs `tests/test_accel.py` with
+  `SDRDSP_REQUIRE_VULKAN=1`, so GPU tests fail instead of skipping.
+- **"Vulkan GPU package" job (Debian 13 and Ubuntu 26.04 × amd64 and
+  arm64).** Builds `sdrdsp-vulkan` with `scripts/ci/vulkan-test.sh`,
+  installs it with apt, checks `sdrdsp accel`, runs the tests against the
+  installed package and a multi-channel receiver on Vulkan, then purges.
+- **`perf.yml`.** Adds "8/32 NBFM channels from 10 MS/s" rows for
+  per-channel filters, the CPU channelizer and the Vulkan channelizer
+  (lavapipe) on all four runners.
+
+Build and test it yourself:
+
+```sh
+sudo apt install build-essential glslang-tools libvulkan-dev mesa-vulkan-drivers
+make -C native/vulkan test                      # C self-test
+SDRDSP_REQUIRE_VULKAN=1 SDRDSP_VULKAN_SOFTWARE=1 python3 -m pytest tests/test_accel.py
+scripts/build-debs.sh --vulkan                  # adds dist/sdrdsp-vulkan_<v>_<arch>.deb
+```

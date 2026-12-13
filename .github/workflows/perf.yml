@@ -8,6 +8,9 @@ name: Benchmarks
 #   must keep working (the numbers are not judged, runners are shared VMs).
 # - Pushes to main, a weekly run and manual runs do the full amount of work;
 #   their comparison is what docs/benchmarks.md quotes.
+# - Runners have no GPU: the Vulkan channelizer runs on lavapipe (Mesa's
+#   Vulkan on the CPU, SDRDSP_VULKAN_SOFTWARE=1), so its rows prove the GPU
+#   path works on every system and architecture; its speed is not a GPU's.
 on:
   push:
     branches: [main]
@@ -65,7 +68,10 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-numpy python3-venv multimon-ng direwolf git
+            gnuradio python3-numpy python3-venv multimon-ng direwolf git \
+            make gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
+      - name: Build the Vulkan accelerator and check it on lavapipe
+        run: make -C native/vulkan test
       - name: Install sdrbox with the web extra
         run: |
           python3 -m venv /tmp/venv
@@ -74,6 +80,7 @@ jobs:
         env:
           LABEL: ${{ matrix.image }} ${{ matrix.arch }}
           SDRBOX_SDRDSP_DIR: ${{ github.workspace }}
+          SDRDSP_VULKAN_SOFTWARE: "1"
         run: |
           mkdir -p perf-out
           # shellcheck disable=SC2086 # QUICK is one flag or nothing
