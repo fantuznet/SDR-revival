@@ -73,6 +73,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   "Pi edge install" (`01-install.sh --edge` on arm64 runners) and the
   "Raspberry Pi image" workflow (builds and inspects both images on arm64).
 
+### Changed
+
+- sdrdsp sizes the output buffers of radio sources, file sources and
+  first-stage channel filters to about 20 ms of samples instead of GNU
+  Radio's 32 KiB default. The scheduler was the bottleneck at MS/s rates:
+  8 NBFM channels from one 10 MS/s stream now run about 2.1× faster
+  (3.3× to 6.9× real time on the test machine), a single NBFM receiver at
+  10 MS/s 2.9× faster. Numbers in [docs/benchmarks.md](docs/benchmarks.md).
+
 ### Fixed
 
 - Dire Wolf stations never started: Dire Wolf exits without a configuration
