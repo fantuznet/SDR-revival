@@ -10,7 +10,12 @@ Wants=network-online.target
 Type=simple
 User=sdr
 Group=plugdev
-ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073
+# Extra serve options, e.g. SDRBOX_ARGS=--allow-edit, go in /etc/default/sdrbox
+# (see docs/dashboard.md). A login token is used when /etc/sdrbox/token exists
+# (create it with: sudo sdrbox token).
+Environment=SDRBOX_ARGS=
+EnvironmentFile=-/etc/default/sdrbox
+ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073 $SDRBOX_ARGS
 Restart=on-failure
 RestartSec=5
 # Jobs run as children; stopping sdrbox stops them.

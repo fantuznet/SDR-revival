@@ -100,6 +100,19 @@ def cmd_serve(args, out) -> int:
     from .manager import Manager
     from .web import create_app
 
+    token = read_token(args.token_file, out)
+    stations_file = None
+    if args.allow_edit:
+        from .editor import StationsFile
+
+        stations_file = StationsFile(Path(args.config), Path(args.backup_dir))
+        if reason := stations_file.writable():
+            out.write(f"warning: station editing is on but not possible: {reason}\n")
+        if token is None:
+            out.write(
+                "warning: --allow-edit without a token: anyone on the network can change "
+                "stations. Create one with `sudo sdrbox token`.\n"
+            )
     settings = Settings(demo=args.demo_jobs or args.simulate == "demo")
     if args.data_dir:
         settings = Settings(data_dir=Path(args.data_dir), demo=settings.demo)
@@ -112,8 +125,54 @@ def cmd_serve(args, out) -> int:
         health_log=Path(args.health_log) if args.health_log else None,
         openwebrx_url=args.openwebrx_url,
         extensions=exts,
+        token=token,
+        stations_file=stations_file,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+DEFAULT_TOKEN_FILE = Path("/etc/sdrbox/token")
+
+
+def read_token(path: str | None, out) -> str | None:
+    """The dashboard token, or None (no login) when the file is absent or empty."""
+    if not path:
+        return None
+    try:
+        text = Path(path).read_text().strip()
+    except FileNotFoundError:
+        return None
+    except PermissionError:
+        sys.exit(f"error: cannot read the token file {path} (it must be readable by this user)")
+    if text:
+        out.write(f"Dashboard login required (token from {path})\n")
+    return text or None
+
+
+def cmd_token(args, out) -> int:
+    """Write a new random dashboard token, readable by root and group plugdev."""
+    import grp
+    import os
+    import secrets
+
+    path = Path(args.file)
+    value = secrets.token_urlsafe(24)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value + "\n")
+    os.chmod(path, 0o640)
+    try:
+        os.chown(path, -1, grp.getgrnam(args.group).gr_gid)
+    except (KeyError, PermissionError):
+        out.write(f"note: could not give group {args.group} read access to {path}\n")
+    out.write(f"{value}\n")
+    out.write(
+        f"Wrote {path}. Restart the dashboard to use it: sudo systemctl restart sdrbox\n"
+        "Log in with this token in the browser; scripts send it as "
+        "'Authorization: Bearer <token>'.\n"
+    )
     return 0
 
 
@@ -141,11 +200,30 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--data-dir", help="recordings and decoder output (default /srv/sdr)")
     serve.add_argument("--openwebrx-url", default=None, help="link shown on the dashboard")
     serve.add_argument(
+        "--token-file",
+        default=str(DEFAULT_TOKEN_FILE),
+        help="require this token to use the dashboard and API (no login if the file is absent)",
+    )
+    serve.add_argument(
+        "--allow-edit",
+        action="store_true",
+        help="allow adding, changing and deleting stations from the dashboard",
+    )
+    serve.add_argument(
+        "--backup-dir",
+        default="/var/lib/sdrbox/backups",
+        help="where dashboard edits keep a copy of the stations file before each change",
+    )
+    serve.add_argument(
         "--demo-jobs",
         action="store_true",
         help="run stand-in jobs that print sample decodes (implied by --simulate demo)",
     )
     serve.set_defaults(func=cmd_serve)
+    tok = sub.add_parser("token", help="create a dashboard login token")
+    tok.add_argument("--file", default=str(DEFAULT_TOKEN_FILE))
+    tok.add_argument("--group", default="plugdev", help="group that may read the token file")
+    tok.set_defaults(func=cmd_token)
     for mod in extensions.modules():
         if hasattr(mod, "add_serve_args"):
             mod.add_serve_args(serve)

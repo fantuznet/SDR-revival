@@ -23,6 +23,7 @@ FEATURES: list[str] = [
     "sdrbox.store",
     "sdrbox.scheduler",
     "sdrbox.wizard",
+    "sdrbox.doctor",
 ]
 
 

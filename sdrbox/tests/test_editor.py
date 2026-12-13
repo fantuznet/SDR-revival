@@ -1,0 +1,150 @@
+import shutil
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+from sdrbox.commands import Settings
+from sdrbox.editor import EditError, StationsFile, render
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.supervisor import Supervisor
+from sdrbox.web import create_app
+
+from sdrbox import config as cfg
+
+
+@pytest.fixture
+def sf(example_config_path, tmp_path):
+    path = tmp_path / "stations.yaml"
+    shutil.copy(example_config_path, path)
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    return StationsFile(path, backups)
+
+
+def test_render_round_trips(example_config_path):
+    data = yaml.safe_load(example_config_path.read_text())
+    assert cfg.parse(yaml.safe_load(render(data))) == cfg.parse(data)
+
+
+def test_change_frequency_keeps_order_and_backs_up(sf):
+    before = list(sf.raw()["stations"])
+    saved = sf.upsert(
+        "ism", {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "868.3M"}
+    )
+    assert saved.config.stations["ism"].freq == 868_300_000
+    assert list(sf.raw()["stations"]) == before
+    assert saved.backup.exists() and "433.92M" in saved.backup.read_text()
+    assert cfg.load(sf.path).stations["ism"].freq == 868_300_000
+
+
+def test_invalid_change_writes_nothing(sf):
+    text = sf.path.read_text()
+    with pytest.raises(EditError, match="needs 'freq'"):
+        sf.upsert("ism", {"device": "nesdr", "run": "decoder", "decoder": "rtl_433"})
+    with pytest.raises(EditError, match="unknown device"):
+        sf.upsert("new", {"device": "nope", "run": "free"})
+    with pytest.raises(EditError, match="only one station may autostart"):
+        sf.upsert("ism2", {"device": "nesdr", "run": "free"})
+    assert sf.path.read_text() == text
+    assert not list(sf.backup_dir.iterdir())
+
+
+def test_args_cannot_be_set_but_survive(sf, tmp_path):
+    with pytest.raises(EditError, match="cannot be changed from the dashboard"):
+        sf.upsert("ism", {"device": "nesdr", "run": "free", "args": ["--evil"]})
+    data = sf.raw()
+    data["stations"]["ism"]["args"] = ["-M", "level"]
+    sf.path.write_text(yaml.safe_dump(data))
+    sf.upsert("ism", {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "433.92M"})
+    assert sf.raw()["stations"]["ism"]["args"] == ["-M", "level"]
+
+
+def test_add_rename_delete(sf):
+    sf.upsert("pmr", {"device": "nesdr", "run": "recorder", "freq": "446.1M", "autostart": False})
+    assert "pmr" in sf.raw()["stations"]
+    sf.upsert(
+        "pmr446",
+        {"device": "nesdr", "run": "recorder", "freq": "446.1M", "autostart": False},
+        rename_from="pmr",
+    )
+    names = list(sf.raw()["stations"])
+    assert "pmr446" in names and "pmr" not in names
+    with pytest.raises(EditError, match="already exists"):
+        sf.upsert("ism", {"device": "nesdr", "run": "free"}, rename_from="pmr446")
+    sf.delete("pmr446")
+    assert "pmr446" not in sf.raw()["stations"]
+    with pytest.raises(EditError, match="unknown station"):
+        sf.delete("pmr446")
+
+
+def test_station_named_by_a_schedule_cannot_go(sf):
+    with pytest.raises(EditError, match="schedules"):
+        sf.delete("meteor")
+
+
+def test_bad_names_and_read_only(sf):
+    with pytest.raises(EditError, match="station name"):
+        sf.upsert("../x", {"device": "nesdr", "run": "free"})
+    sf.path.chmod(0o444)
+    try:
+        if sf.writable() is None:
+            pytest.skip("running as root: permissions are not enforced")
+        assert "chmod g+w" in sf.writable()
+        with pytest.raises(EditError, match="read-only"):
+            sf.upsert(
+                "ism", {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "433.9M"}
+            )
+    finally:
+        sf.path.chmod(0o644)
+
+
+@pytest.fixture
+def edit_client(sf):
+    m = Manager(
+        cfg.load(sf.path),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    app = create_app(m, health_interval=3600, stations_file=sf)
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+        c.manager = m
+        yield c
+
+
+def test_api_edit_restarts_only_the_changed_station(edit_client):
+    c = edit_client
+    assert c.get("/api/status").json()["editable"] is True
+    conf = c.get("/api/config").json()
+    assert conf["editable"] and "nesdr" in conf["devices"] and "ism" in conf["stations"]
+    adsb_job = c.manager.supervisor.get("adsb")
+    r = c.put(
+        "/api/stations/ism",
+        json={
+            "station": {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "868.3M"}
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["results"] == {"ism": "restarted"}
+    assert c.manager.config.stations["ism"].freq == 868_300_000
+    assert c.manager.supervisor.get("adsb") is adsb_job  # untouched
+
+
+def test_api_edit_errors(edit_client):
+    c = edit_client
+    r = c.put("/api/stations/ism", json={"station": {"device": "nesdr", "run": "decoder"}})
+    assert r.status_code == 422 and "decoder" in r.json()["detail"]
+    assert c.put("/api/stations/ism", json={"nope": 1}).status_code == 400
+    assert c.delete("/api/stations/meteor").status_code == 422
+    assert c.delete("/api/stations/missing").status_code == 404
+    r = c.delete("/api/stations/ism")
+    assert r.status_code == 200 and r.json()["results"] == {"ism": "stopped"}
+    assert "ism" not in c.manager.config.stations
+
+
+def test_editing_off_by_default(client):
+    assert client.get("/api/config").json()["editable"] is False
+    r = client.put("/api/stations/ism", json={"station": {"device": "nesdr", "run": "free"}})
+    assert r.status_code == 403 and "--allow-edit" in r.json()["detail"]

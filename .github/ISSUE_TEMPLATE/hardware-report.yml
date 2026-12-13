@@ -1,0 +1,50 @@
+name: Hardware report
+description: A run on one of the radios (first bring-up or later), what worked and what did not
+title: "Hardware: <radio> on <Debian 13 | Ubuntu 26.04>"
+labels: [hardware]
+body:
+  - type: dropdown
+    id: radio
+    attributes:
+      label: Radio
+      options:
+        - RTL-SDR Blog V3
+        - NooElec NESDR
+        - Airspy R2 (with or without SpyVerter)
+        - bladeRF x115 (with or without XB-200)
+        - HackRF One + PortaPack (Mayhem)
+        - All of them together
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options: [Debian 13, Ubuntu 26.04, Other]
+    validations:
+      required: true
+  - type: checkboxes
+    id: steps
+    attributes:
+      label: What passed
+      description: Tick each step that worked.
+      options:
+        - label: Detected (`lsusb`, `sdrbox devices`)
+        - label: "`./scripts/02-check-devices.sh <radio>` passes"
+        - label: Streams together with the others (`02-check-devices.sh all --together`)
+        - label: Its sdrbox station runs (dashboard shows running or held)
+        - label: Decodes or audio as expected (OpenWebRX+, decoder, or sdrdsp)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did and what you saw, including anything that did not work.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: sdrbox doctor report
+      description: Run `sudo sdrbox doctor` and drop the .md file here (it is read-only and redacts secrets).
+    validations:
+      required: false

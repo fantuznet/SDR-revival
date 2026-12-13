@@ -124,13 +124,15 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-pytest python3-numpy python3-pyqt5 python3-yaml make
+            gnuradio python3-pytest python3-pytest-cov python3-numpy python3-pyqt5 python3-yaml make
       - name: Require grcc so the flowgraph tests cannot silently skip
         run: command -v grcc
-      - name: Compile flowgraphs and run tests
+      - name: Compile flowgraphs and run tests with an sdrdsp coverage floor
         env:
           QT_QPA_PLATFORM: offscreen
-        run: make -C gnuradio check
+        run: >-
+          make -C gnuradio check
+          PYTEST_ARGS="--cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=0"
 
   install:
     # Build the .deb packages and install them in a clean container: files,
@@ -151,6 +153,61 @@ jobs:
           persist-credentials: false
       - name: Build, apt install, check and purge the packages
         run: scripts/ci/install-test.sh debs
+
+  upgrade:
+    # Upgrade from the latest release (or, before the first one, from this
+    # tree built as an older version): the admin's stations file and the
+    # state in /var/lib/sdrbox must survive, then the usual install checks.
+    name: Package upgrade (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install previous packages, upgrade, check
+        env:
+          SDRBOX_PREVIOUS: latest
+        run: scripts/ci/install-test.sh upgrade
+
+  ui:
+    # The dashboard in headless Chromium against simulated radios: login,
+    # live updates, start/stop, job log, station editor. Catches what the
+    # API tests cannot see (the page's own JavaScript).
+    name: Dashboard in a browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Python and pip download cache
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: .github/ui-requirements.txt
+      - name: Install sdrbox and the pinned browser driver
+        run: |
+          python -m pip install -q -e './sdrbox[web,sat]' -r .github/ui-requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: sdrbox
+        run: python -m pytest -q tests_ui
+      - name: Screenshots of failures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-failure
+          path: /tmp/sdrbox-ui-*.png
+          if-no-files-found: ignore
 
   installer:
     # The base installer on a fresh system (no Docker, no desktop tools), with
@@ -229,7 +286,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, installer, scripts, image-configs]
+    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, image-configs]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

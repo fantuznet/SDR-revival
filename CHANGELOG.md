@@ -11,6 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Nothing yet.
+
+## [0.2.0] - 2026-12-13
+
 The box can now install itself from a USB stick, set itself up on first boot,
 hand receivers to OpenWebRX+, run GNU Radio receivers and timed satellite
 recordings as supervised jobs, keep everything it decodes, and ship as Debian
@@ -71,6 +77,35 @@ packages with tagged releases. Nothing here has run on the real radios yet.
   containers, end-to-end test of sdrbox running sdrdsp on a recorded signal
   (decoded Morse reaches the feed), smoke test against stub tools, installer
   config validation (debconf, Subiquity schema). All in the `CI gate`.
+- Dashboard live updates: the page follows `/api/events` (server-sent
+  events) instead of asking every 2 seconds, and falls back to polling when
+  the stream cannot stay open; the header says which.
+- Job logs: a **Log** button per station shows the job's command line, state
+  and last output lines (`/api/stations/{name}/log`).
+- Edit stations from the dashboard (`sdrbox serve --allow-edit`): add,
+  change, rename and delete, each checked like `sdrbox check` and against the
+  schedules, with a timestamped backup; only the changed station restarts
+  (`Manager.reload`). `args` stays file-only. `/api/config`,
+  `PUT|DELETE /api/stations/{name}`.
+- Optional dashboard login: `sudo sdrbox token` writes `/etc/sdrbox/token`;
+  with it the page asks once per browser (HttpOnly, SameSite=Strict cookie)
+  and scripts send `Authorization: Bearer`. Extra service options go in
+  `/etc/default/sdrbox` (`SDRBOX_ARGS`).
+- `sdrbox doctor`: one read-only Markdown report (versions, USB tree,
+  SoapySDR and each radio's tool, kernel and service logs, health log,
+  stations file) with secrets redacted, to attach to an issue.
+- `01-install.sh --dry-run` (what an install would add, no sudo) and
+  `--check` (exit 1 when something is missing); `scripts/uninstall.sh`
+  removes what the scripts installed by hand and, with `--packages`, purges
+  the packages after backing up `/etc/sdrbox`. Data and drivers stay.
+- Docs: [troubleshooting](docs/troubleshooting.md),
+  [dashboard](docs/dashboard.md), [step-by-step install](docs/install.md),
+  [CONTRIBUTING.md](CONTRIBUTING.md), and issue forms for hardware reports and
+  bugs. The README starts with the quick start and the real clone URL.
+- CI: the dashboard in headless Chromium (login, live updates, start/stop,
+  log, station editor), a package upgrade test from the latest release (the
+  admin's stations file and state must survive), `--check` and the uninstaller
+  after the installer test, and an sdrdsp coverage floor.
 
 ### Changed
 
