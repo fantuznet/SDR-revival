@@ -1,0 +1,20 @@
+Package: sdrdsp-vulkan
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6 (>= 2.34), libvulkan1, sdrdsp (= @VERSION@)
+Recommends: mesa-vulkan-drivers
+Suggests: vulkan-tools
+Section: hamradio
+Priority: optional
+Homepage: @HOMEPAGE@
+Description: Vulkan GPU accelerator for the sdrdsp receivers
+ Runs sdrdsp's shared FFT channelizer and waterfall spectra on a GPU through
+ Vulkan compute: NVIDIA (proprietary driver, GTX 750 and newer), AMD and
+ Intel (Mesa), and the Raspberry Pi 4 (Mesa v3dv). One FFT serves every
+ channel of a receiver, so many channels cost little more than one.
+ .
+ Without a working GPU sdrdsp falls back to the CPU on its own; after a GPU
+ timeout or device loss it carries on on the CPU without a gap. Run
+ "sdrdsp accel" to see the devices and check the GPU against the CPU.

@@ -32,7 +32,9 @@ Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
 Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
 
 `sudo ./scripts/01-install.sh --with-debs` does the same after the base
-install ([docs/install.md](docs/install.md)). The packages are architecture-independent; the build is plain
+install ([docs/install.md](docs/install.md)). The packages are architecture-independent, except
+the optional GPU accelerator `sdrdsp-vulkan` (amd64 and arm64, add `--gpu`;
+[docs/gpu.md](docs/gpu.md)). The build is plain
 `dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in
 clean Debian and Ubuntu containers on every pull request.
 
@@ -108,6 +110,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
+| [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |

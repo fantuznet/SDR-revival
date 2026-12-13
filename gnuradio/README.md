@@ -78,6 +78,9 @@ python3 -m sdrdsp rx bladerf 50.5M nbfm --setting xb200=auto                    
 
 # Many channels from one config (see config/receivers.example.toml)
 python3 -m sdrdsp multi config/receivers.example.toml --meter
+# ...with the channels sharing one FFT on a GPU (or --accel cpu); see docs/gpu.md
+python3 -m sdrdsp accel
+python3 -m sdrdsp multi config/receivers.example.toml --accel vulkan
 
 # Record IQ; --channel keeps only a slice (200 kHz of a 20 MS/s HackRF stream is 1% of the disk)
 python3 -m sdrdsp record hackrf 433.92M --rate 8M --channel 200k --seconds 60 --out /srv/sdr/iq

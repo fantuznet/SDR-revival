@@ -1,0 +1,13 @@
+# Optional GPU acceleration (01-install.sh --gpu, docs/gpu.md): the Vulkan
+# loader and Mesa's drivers (Intel, AMD, Raspberry Pi 4 v3dv, nouveau/NVK and
+# lavapipe), vulkaninfo, and what scripts/build-debs.sh needs to build the
+# sdrdsp-vulkan package. NVIDIA's own driver (GTX 750: the 580 series) is
+# separate: see docs/gpu.md.
+libvulkan1
+mesa-vulkan-drivers
+vulkan-tools
+make
+gcc
+libc6-dev
+libvulkan-dev
+glslang-tools

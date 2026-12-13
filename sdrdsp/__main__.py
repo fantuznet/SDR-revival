@@ -151,7 +151,10 @@ def cmd_multi(args):
     from .multi import build, load_config
 
     cfg = load_config(args.config)
-    tb, receivers = build(cfg, events=args.events)
+    tb, receivers = build(cfg, events=args.events, accel_mode=args.accel)
+    for name, engine, _ in tb.accel:
+        why = f" ({engine.failure})" if engine.failure else ""
+        print(f"{name}: shared channelizer on {engine.name}{why}", file=sys.stderr)
     for r in receivers:
         print(
             f"{r['name']:16} {r['mode']:5} {fmt_hz(r['freq']):>14}  -> {r['out']}", file=sys.stderr
@@ -467,6 +470,11 @@ def main(argv=None):
         choices=["signal", "morse"],
         help="JSON events for every channel (a channel can set events = ... itself)",
     )
+    mu.add_argument(
+        "--accel",
+        choices=["auto", "vulkan", "cpu", "off"],
+        help="shared FFT channelizer: auto (GPU if any, default), vulkan, cpu, off (docs/gpu.md)",
+    )
     mu.set_defaults(fn=cmd_multi)
 
     rec = sub.add_parser("record", help="record IQ to SigMF, optionally only a narrow slice")
@@ -510,6 +518,9 @@ def main(argv=None):
 
     add_perf(sub)
 
+    from .accel.cli import add_parser as add_accel
+
+    add_accel(sub)
     from .waterfall import add_parser as add_waterfall
 
     add_waterfall(sub)

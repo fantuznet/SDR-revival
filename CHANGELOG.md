@@ -32,7 +32,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   compares it with one PC with three antennas (`--single-site M`): the
   single site gives a bearing at best, so a fix needs nodes kilometres
   apart. docs/tdoa.md "One PC or several sites?".
-
+- GPU acceleration (optional, Vulkan): the channels of a `sdrdsp multi`
+  receiver share one FFT channelizer (overlap-save fast-convolution filter
+  bank) instead of each filtering the full-rate stream, on a GPU (GTX 750
+  with NVIDIA's 580-or-older driver, Intel/AMD through Mesa, Raspberry Pi 4
+  v3dv) or with numpy on the CPU. `--accel auto|vulkan|cpu|off`,
+  `accel = ...` in receivers.toml or `$SDRDSP_ACCEL`; `auto` falls back to
+  the old path without a GPU. Waterfall FFTs also run on the GPU. A GPU
+  timeout or device loss switches to the CPU mid-stream without a gap.
+  `sdrdsp accel` lists devices and checks the GPU against the CPU. New
+  package `sdrdsp-vulkan` per architecture (amd64, arm64) in releases,
+  `01-install.sh --gpu`, CI on lavapipe for Debian/Ubuntu × amd64/arm64,
+  CPU-vs-GPU rows in `sdrdsp perf`. docs/gpu.md.
 - TDOA: `python3 -m sdrdsp tdoa simulate|capture|locate` locates a
   transmitter from recordings made at three or more nodes (PC and Raspberry
   Pi edge nodes through SoapyRemote). A reference transmitter in the same

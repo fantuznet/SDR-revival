@@ -37,6 +37,14 @@ ASSET_LABELS = [
     ),
     (re.compile(r"^sdrbox_.*\.deb$"), "sdrbox controller and dashboard (Debian package)"),
     (re.compile(r"^sdrdsp_.*\.deb$"), "sdrdsp GNU Radio tools (Debian package)"),
+    (
+        re.compile(r"^sdrdsp-vulkan_.*_amd64\.deb$"),
+        "Optional GPU accelerator for sdrdsp, Intel/AMD 64-bit PCs (Vulkan; docs/gpu.md)",
+    ),
+    (
+        re.compile(r"^sdrdsp-vulkan_.*_arm64\.deb$"),
+        "Optional GPU accelerator for sdrdsp, 64-bit ARM such as the Pi 4 (Vulkan; docs/gpu.md)",
+    ),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
     (re.compile(r"\.iso$"), "USB installer image"),
@@ -191,7 +199,8 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
         f"Verify downloads against {link('SHA256SUMS')} with "
         "`sha256sum --check --ignore-missing SHA256SUMS`.",
         f"{link('COMMIT-LOG.txt')} lists every commit in this release. Install the packages with",
-        "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`; see",
+        "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`, plus",
+        "`./sdrdsp-vulkan_*_$(dpkg --print-architecture).deb` for a GPU; see",
         f"[docs/releasing.md](https://github.com/{repo}/blob/{quote(tag, safe='')}/docs/releasing.md).",
         DOWNLOADS_END,
     ]
