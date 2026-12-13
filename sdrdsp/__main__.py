@@ -12,6 +12,10 @@
     python3 -m sdrdsp perf    --quick                     # benchmarks, no radio needed
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
+    python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
+    python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
+    python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
 With --events, rx, multi and record print one JSON object per line on stdout
@@ -509,6 +513,16 @@ def main(argv=None):
     from .waterfall import add_parser as add_waterfall
 
     add_waterfall(sub)
+
+    from .dabcal import add_parser as add_calibrate
+    from .mlat import add_parser as add_adsb_sync
+    from .noisemap import add_parser as add_noisemap
+    from .tdoa import add_parser as add_tdoa
+
+    add_calibrate(sub)
+    add_noisemap(sub)
+    add_tdoa(sub)
+    add_adsb_sync(sub)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])

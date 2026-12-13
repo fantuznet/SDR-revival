@@ -1,0 +1,51 @@
+name: Calibration report
+description: Clock error, drift, gains and antenna ranking from one calibration session
+title: "Calibration: <date> <reference>"
+labels: [hardware, calibration]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Run the measurements in [docs/calibration.md](https://github.com/fantuznet/sdr-revival/blob/main/docs/calibration.md),
+        then `sdrbox calibrate report` and paste its output below. The full template, with what to note, is
+        [docs/templates/calibration-report.md](https://github.com/fantuznet/sdr-revival/blob/main/docs/templates/calibration-report.md).
+  - type: dropdown
+    id: reference
+    attributes:
+      label: Reference used
+      multiple: true
+      options:
+        - DAB+ ensemble (sdrbox calibrate ppm --dab)
+        - Carrier from the GPSDO-locked HackRF or a generator (--carrier)
+        - Radios locked to the 10 MHz GPSDO (clock external)
+    validations:
+      required: true
+  - type: input
+    id: session
+    attributes:
+      label: Session
+      description: Date and time, room temperature, minutes since the radios were powered, sdrbox version
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of `sdrbox calibrate report`
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: drift
+    attributes:
+      label: Drift
+      description: "`sdrbox calibrate log` after an hour from power-up, or a screenshot of the dashboard's Calibration panel"
+  - type: textarea
+    id: antennas
+    attributes:
+      label: Antennas and front ends
+      description: Where each antenna is, feed line, filters and LNAs in front of each radio
+  - type: textarea
+    id: odd
+    attributes:
+      label: Anything odd
+      description: Clock inputs that did not lock, timing and carrier disagreeing, bands where every gain clips

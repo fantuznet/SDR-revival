@@ -126,7 +126,9 @@ def log_in(page):
 
 def test_login_then_live_dashboard(page):
     log_in(page)
-    expect(page.locator("#live")).to_have_text("live")
+    # The event stream opens after the first status poll; on a busy CI runner
+    # that has taken longer than the default 5 s (one flaky run, PR 23).
+    expect(page.locator("#live")).to_have_text("live", timeout=15000)
     expect(page.locator("#devices .card")).to_have_count(6)
     expect(page.locator("#summary")).to_contain_text("6/6 receivers present")
     expect(page.locator("#feed .msg").first).to_be_visible(timeout=15000)
