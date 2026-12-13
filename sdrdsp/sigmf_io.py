@@ -145,3 +145,34 @@ def read_meta(base) -> dict:
         "frequency": float(caps[0].get("core:frequency", 0.0)),
         "raw": raw,
     }
+
+
+def read_samples(base, start: int = 0, count: int | None = None):
+    """Complex64 numpy array of `count` samples from `start`, whatever the datatype."""
+    import numpy as np
+
+    meta = read_meta(base)
+    bps, comp = DATATYPES[meta["datatype"]]
+    total = meta["data"].stat().st_size // bps
+    start = max(0, min(int(start), total))
+    stop = total if count is None else min(total, start + int(count))
+    if meta["datatype"] == "cf32_le":
+        return np.array(np.memmap(meta["data"], dtype=np.complex64, mode="r")[start:stop])
+    raw = np.memmap(meta["data"], dtype=comp, mode="r")[2 * start : 2 * stop].astype(np.float32)
+    if meta["datatype"] == "cu8":
+        raw = (raw - 127.5) / 127.5
+    elif meta["datatype"] == "ci8":
+        raw /= 128.0
+    else:
+        raw /= 32768.0
+    return (raw[0::2] + 1j * raw[1::2]).astype(np.complex64)
+
+
+def write_samples(base, samples, sample_rate, frequency, **meta) -> Path:
+    """Write complex samples as cf32_le with metadata; returns the meta path."""
+    import numpy as np
+
+    data_path, _ = paths(base)
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    np.asarray(samples, dtype=np.complex64).tofile(data_path)
+    return write_meta(base, "cf32_le", sample_rate, frequency, **meta)

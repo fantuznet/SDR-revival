@@ -102,6 +102,11 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |
+| [docs/tdoa.md](docs/tdoa.md) | **Locating transmitters (TDOA)** from the PC and edge nodes: a DAB+ reference removes clock offsets; aircraft (ADS-B) measure node clocks and check the accuracy |
+| [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
+| [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
+| [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
+| [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |

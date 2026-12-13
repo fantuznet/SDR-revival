@@ -11,7 +11,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- TDOA: `python3 -m sdrdsp tdoa simulate|capture|locate` locates a
+  transmitter from recordings made at three or more nodes (PC and Raspberry
+  Pi edge nodes through SoapyRemote). A reference transmitter in the same
+  recording (a DAB+ site) removes each node's start offset; the fix comes
+  with a 1-sigma error ellipse, an SVG map and GeoJSON. docs/tdoa.md,
+  config/tdoa-nodes.example.toml.
+- ADS-B clock sync: `python3 -m sdrdsp adsb-sync record|analyse|simulate`
+  reads each node's readsb Beast port, pairs the position frames several
+  nodes heard, and fits every node's clock offset, drift (ppm) and timing
+  noise from where the aircraft said they were; held-out aircraft are then
+  located by TDOA alone and compared with their broadcast position. Mode S
+  CRC, CPR position decoding and a Beast reader in sdrdsp/modes.py.
+- DAB+ clock measurement: `python3 -m sdrdsp calibrate dab` gives a radio's
+  ppm from any DAB+ ensemble twice (frame timing and carrier) and flags
+  disagreement; `--scan` picks the strongest ensemble. No generator needed,
+  and it works where 2G is gone.
+- `python3 -m sdrdsp noisemap`: noise floor, strongest signal, signal
+  count and clipping per band and gain, with a suggested gain.
+- `sdrbox calibrate ppm|log|noise|antennas|report`: runs those on every
+  radio, keeps a calibration log (/var/lib/sdrbox/calibration, in
+  `sdrbox backup`), drift per day, antenna ranking per band, a Markdown
+  report; `/api/calibration` and a Calibration panel on the dashboard.
+- Docs: calibration, RF chain and clock distribution diagrams, inventory
+  and still-to-get list, calibration report template and issue form.
 
 ## [0.5.0] - 2026-12-13
 

@@ -1,0 +1,330 @@
+"""Clock error (ppm) of a radio from a DAB+ broadcast: no generator needed.
+
+DAB+ transmitters run on GPS-disciplined clocks (single-frequency networks
+need it), so their timing and frequency are references good to far better
+than 0.01 ppm. Switzerland has no 2G left for kalibrate, but DAB+ covers the
+whole country. Two independent measurements come out of one recording:
+
+    timing   frames arrive every 96 ms exactly and each starts with the same
+             phase reference symbol; a radio whose clock runs fast counts
+             too many samples per frame. Locating that symbol in every frame
+             over a few seconds gives the sample-clock error with no
+             ambiguity.
+    carrier  the cyclic prefix of each symbol repeats its end; the phase
+             between the two gives the frequency offset within +-500 Hz,
+             and the timing estimate picks which 1 kHz step it is in.
+
+On all four radios here the tuner and the ADC share one crystal, so both
+should agree; if they do not, something (a converter LO, a bad reference
+input) is in between. Record at 2.048 MS/s (DAB mode I native rate):
+
+    sdrdsp calibrate dab rtlsdr:serial=00000001 --scan        strongest ensemble
+    sdrdsp calibrate dab hackrf 12C --seconds 10
+    sdrdsp calibrate dab simulate 12C --simulate-ppm 2.5      no radio needed
+    sdrdsp calibrate dab file:dab.sigmf-meta                  a recording
+
+ppm uses the convention of `sdrdsp bench` and the stations file: positive
+when the radio's clock runs fast.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+RATE = 2.048e6
+TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
+TG = 504  # cyclic prefix
+TS = TU + TG
+TNULL = 2656
+SYMBOLS = 76  # including the phase reference symbol
+FRAME = TNULL + SYMBOLS * TS  # 196608 samples = 96 ms
+CARRIERS = 1536
+
+# Band III channel centres (MHz), ETSI EN 300 401.
+CHANNELS = {
+    "5A": 174.928, "5B": 176.640, "5C": 178.352, "5D": 180.064,
+    "6A": 181.936, "6B": 183.648, "6C": 185.360, "6D": 187.072,
+    "7A": 188.928, "7B": 190.640, "7C": 192.352, "7D": 194.064,
+    "8A": 195.936, "8B": 197.648, "8C": 199.360, "8D": 201.072,
+    "9A": 202.928, "9B": 204.640, "9C": 206.352, "9D": 208.064,
+    "10A": 209.936, "10N": 210.096, "10B": 211.648, "10C": 213.360, "10D": 215.072,
+    "11A": 216.928, "11N": 217.088, "11B": 218.640, "11C": 220.352, "11D": 222.064,
+    "12A": 223.936, "12N": 224.096, "12B": 225.648, "12C": 227.360, "12D": 229.072,
+    "13A": 230.784, "13B": 232.496, "13C": 234.208, "13D": 235.776, "13E": 237.488,
+    "13F": 239.200,
+}  # fmt: skip
+
+
+def channel_hz(name: str) -> float:
+    key = name.strip().upper()
+    if key in CHANNELS:
+        return CHANNELS[key] * 1e6
+    from .units import parse_hz
+
+    return parse_hz(name)
+
+
+@dataclass
+class DabResult:
+    freq: float
+    ppm: float | None  # the value for the stations file (carrier, refined)
+    ppm_timing: float | None
+    ppm_carrier: float | None
+    offset_hz: float | None  # where the ensemble appeared vs its nominal centre
+    frames: int
+    symbols: int
+    timing_rms: float | None  # frame position misfit (samples)
+    ppm_timing_err: float | None  # 1-sigma uncertainty of ppm_timing
+    quality: float  # cyclic-prefix correlation, 0 (noise) .. 1 (clean DAB)
+    agree: bool | None  # timing and carrier agree (0.2 ppm, or 3 sigma of timing)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        for k in ("ppm", "ppm_timing", "ppm_carrier", "ppm_timing_err"):
+            if d[k] is not None:
+                d[k] = round(d[k], 3) + 0.0
+        if d["offset_hz"] is not None:
+            d["offset_hz"] = round(d["offset_hz"], 1)
+        d["timing_rms"] = None if d["timing_rms"] is None else round(d["timing_rms"], 3)
+        d["quality"] = round(d["quality"], 3)
+        return {"event": "calibration", "method": "dab", **d}
+
+
+def cp_metric(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Cyclic-prefix correlation at every start n, and its normalised size."""
+    x = np.asarray(x, np.complex128)  # long running sums need double precision
+    prod = x[:-TU] * np.conj(x[TU:])
+    c = np.concatenate([[0], np.cumsum(prod)])
+    gamma = c[TG:] - c[:-TG]
+    p = np.abs(x) ** 2
+    e = np.concatenate([[0], np.cumsum(p)])
+    energy = (e[TG : len(gamma) + TG] - e[: len(gamma)]) + (
+        e[TG + TU : len(gamma) + TG + TU] - e[TU : len(gamma) + TU]
+    )
+    return gamma, 2 * np.abs(gamma) / np.maximum(energy, 1e-30)
+
+
+def null_starts(x: np.ndarray) -> list[int]:
+    """Start of each frame's null symbol (power dip), one per whole frame."""
+    p = np.abs(np.asarray(x, np.complex128)) ** 2
+    c = np.concatenate([[0], np.cumsum(p)])
+    win = c[TNULL:] - c[:-TNULL]  # energy of TNULL samples from each n
+    if len(win) < FRAME:
+        return []
+    first = int(np.argmin(win[:FRAME]))
+    out = []
+    pos = first
+    while pos + FRAME <= len(x):
+        lo, hi = max(0, pos - 400), min(len(win), pos + 400)
+        pos = lo + int(np.argmin(win[lo:hi]))
+        out.append(pos)
+        pos += FRAME
+    return out
+
+
+def _locate(ref: np.ndarray, seg: np.ndarray) -> float:
+    """Where `ref` starts inside `seg` (samples, sub-sample precision)."""
+    from .tdoa import _refine
+
+    m = 1 << math.ceil(math.log2(len(seg) + len(ref)))
+    cross = np.fft.fft(seg, m) * np.conj(np.fft.fft(ref, m))
+    corr = np.fft.ifft(cross)
+    valid = len(seg) - len(ref) + 1
+    k = int(np.argmax(np.abs(corr[:valid])))
+    return _refine(corr, k)
+
+
+def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
+    """Both clock estimates from a recording centred on a DAB ensemble.
+
+    Timing: the phase reference symbol (the first after each null) is the
+    same in every frame, so each frame's copy is located against the first
+    one by cross-correlation; the spacing of the copies is FRAME samples
+    times (1 + clock error). Carrier: prefix phase, as described above.
+    """
+    if abs(rate - RATE) > 1:
+        raise ValueError(f"record at 2.048 MS/s for DAB (got {rate / 1e6:g} MS/s)")
+    x = np.asarray(x, np.complex64)
+    gamma, norm = cp_metric(x)
+    nulls = null_starts(x)
+    phases, quality = [], []
+    for n0 in nulls:
+        for sym in range(SYMBOLS):
+            k = n0 + TNULL + sym * TS
+            lo, hi = k - 40, k + 40
+            if lo < 0 or hi >= len(norm):
+                continue
+            j = lo + int(np.argmax(norm[lo:hi]))
+            quality.append(norm[j])
+            phases.append(gamma[j])
+    q = float(np.median(quality)) if quality else 0.0
+    margin = 200
+    usable = [n0 for n0 in nulls if n0 + TNULL - margin >= 0 and n0 + TNULL + TS + margin <= len(x)]
+    if len(usable) < 2 or q < 0.15:
+        return DabResult(freq, None, None, None, None, len(nulls), len(phases), None, None, q, None)
+    p0 = usable[0] + TNULL
+    ref = x[p0 : p0 + TS]
+    idx, pos = [], []
+    for n0 in usable:
+        f = round((n0 - usable[0]) / FRAME)
+        start = n0 + TNULL - margin
+        pos.append(start + _locate(ref, x[start : start + TS + 2 * margin]))
+        idx.append(f)
+    idx_a, pos_a = np.array(idx, float), np.array(pos)
+    slope, icpt = np.polyfit(idx_a, pos_a, 1)
+    res = pos_a - (icpt + slope * idx_a)
+    ppm_t = (slope / FRAME - 1) * 1e6
+    if len(idx) > 2:
+        sxx = float(np.sum((idx_a - idx_a.mean()) ** 2))
+        ppm_t_err = float(np.sqrt(np.sum(res**2) / (len(idx) - 2) / sxx)) / FRAME * 1e6
+    else:
+        ppm_t_err = 0.05 / FRAME * 1e6  # two frames: a twentieth of a sample
+    ppm_t_err = max(ppm_t_err, 0.002)
+    # Fine offset within +-500 Hz from the prefix phase, the 1 kHz step from timing.
+    g = np.sum(phases)
+    frac = -math.atan2(g.imag, g.real) * rate / (2 * math.pi * TU)
+    spacing = rate / TU
+    predicted = -ppm_t * 1e-6 * freq
+    k = round((predicted - frac) / spacing)
+    offset = frac + k * spacing
+    ppm_c = -offset / freq * 1e6
+    # Timing too noisy to pick the 1 kHz step for sure: report timing alone.
+    best = ppm_c if 3 * ppm_t_err * 1e-6 * freq < spacing / 2 else ppm_t
+    return DabResult(
+        freq,
+        best,
+        ppm_t,
+        ppm_c,
+        offset,
+        len(nulls),
+        len(phases),
+        float(np.sqrt(np.mean(res**2))),
+        ppm_t_err,
+        q,
+        bool(abs(ppm_c - ppm_t) <= max(0.2, 3 * ppm_t_err)),
+    )
+
+
+def synthesize(
+    seconds: float, freq: float, clock_ppm: float = 0.0, snr_db: float = 20.0, seed: int = 5
+) -> np.ndarray:
+    """A DAB mode I-like signal as a radio clock_ppm fast would record it.
+
+    Random QPSK on 1536 carriers, real frame layout (null, 76 symbols with
+    prefixes). The radio's clock error shifts the ensemble by -freq*ppm and
+    stretches time by (1 + ppm); both are applied, so `measure` must find
+    clock_ppm twice.
+    """
+    rng = np.random.default_rng(seed)
+    over = 4
+    e = clock_ppm * 1e-6
+    n_out = int(seconds * RATE)
+    n_tx = int(n_out / (1 + e)) + 2 * FRAME
+    frames = n_tx // FRAME + 1
+    nfft = TU * over
+    ks = np.concatenate([np.arange(-CARRIERS // 2, 0), np.arange(1, CARRIERS // 2 + 1)])
+    idx = ks % nfft
+    tx = np.zeros(frames * FRAME * over, np.complex64)
+    prs = np.exp(1j * np.pi / 2 * np.random.default_rng(1).integers(0, 4, CARRIERS))
+    for f in range(frames):
+        base = (f * FRAME + TNULL) * over
+        spec = np.zeros((SYMBOLS, nfft), complex)
+        qpsk = (rng.integers(0, 2, (SYMBOLS, CARRIERS)) * 2 - 1) + 1j * (
+            rng.integers(0, 2, (SYMBOLS, CARRIERS)) * 2 - 1
+        )
+        spec[:, idx] = qpsk
+        spec[0, idx] = prs  # the phase reference symbol is the same in every frame
+        sym = np.fft.ifft(spec, axis=1) * (nfft / math.sqrt(2 * CARRIERS))  # unit power
+        for s in range(SYMBOLS):
+            block = np.concatenate([sym[s, -TG * over :], sym[s]])
+            tx[base + s * TS * over : base + (s + 1) * TS * over] = block
+    # The radio samples at its own rate (1+e) and its LO sits freq*e high.
+    t_rx = np.arange(n_out) / (RATE * (1 + e))  # true seconds of each radio sample
+    start = 0.37 * FRAME / RATE  # start mid-frame, as a real recording would
+    pos = (t_rx + start) * RATE * over
+    i = pos.astype(np.int64)
+    w = (pos - i).astype(np.float32)
+    x = tx[i] * (1 - w) + tx[i + 1] * w
+    x = x * np.exp(-2j * np.pi * freq * e * (t_rx + start)).astype(np.complex64)
+    sigma = 10 ** (-snr_db / 20) / math.sqrt(2)
+    x += (rng.normal(0, sigma, n_out) + 1j * rng.normal(0, sigma, n_out)).astype(np.complex64)
+    return (x * 0.2).astype(np.complex64)
+
+
+def scan_score(x: np.ndarray) -> float:
+    """How DAB-like a short recording is: median prefix correlation at symbol peaks."""
+    _, norm = cp_metric(x)
+    if len(norm) < TS * 4:
+        return 0.0
+    n = len(norm) // TS
+    peaks = [norm[i * TS : (i + 1) * TS].max() for i in range(n)]
+    return float(np.median(peaks))
+
+
+def cmd_dab(args) -> int:
+    from . import sigmf_io
+
+    seconds = args.seconds
+    if args.device.startswith("file:"):
+        meta = sigmf_io.read_meta(args.device[5:])
+        x = sigmf_io.read_samples(args.device[5:])
+        result = measure(
+            x,
+            meta["frequency"] if not args.channel else channel_hz(args.channel),
+            meta["sample_rate"],
+        )
+        print(json.dumps({**result.to_dict(), "device": args.device}))
+        return 0
+    if args.device == "simulate":
+
+        def grab(freq, secs):
+            return synthesize(secs, freq, args.simulate_ppm, seed=int(freq) % 1000)
+    else:
+        from .bench import stream_soapy
+        from .devices import parse_spec
+
+        spec = parse_spec(args.device)
+        dev = spec.device
+        gain = dev.default_gain if args.gain is None else args.gain
+
+        def grab(freq, secs):
+            _, data = stream_soapy(
+                spec.soapy_args(), freq, RATE, gain, dict(dev.settings), secs, keep=int(secs * RATE)
+            )
+            return data
+
+    channel = args.channel
+    scores = {}
+    if args.scan or not channel:
+        names = args.only.split(",") if args.only else list(CHANNELS)
+        for ch in names:
+            scores[ch] = round(scan_score(grab(channel_hz(ch), 0.15)), 3)
+        channel = max(scores, key=scores.get)
+        if scores[channel] < 0.15:
+            raise SystemExit("error: no DAB ensemble found (antenna for Band III connected?)")
+    freq = channel_hz(channel)
+    result = measure(grab(freq, seconds), freq)
+    out = {**result.to_dict(), "device": args.device, "channel": channel.upper()}
+    if scores:
+        out["scan"] = scores
+    print(json.dumps(out))
+    return 0 if result.ppm is not None else 1
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("calibrate", help="clock error (ppm) from a GPS-locked broadcast")
+    csub = p.add_subparsers(dest="cal_cmd", required=True)
+    d = csub.add_parser("dab", help="from a DAB+ ensemble (timing and carrier)")
+    d.add_argument("device", help="rtlsdr[:serial=..], hackrf, bladerf, simulate, file:<x>")
+    d.add_argument("channel", nargs="?", help="e.g. 12C, or a frequency (default: --scan)")
+    d.add_argument("--scan", action="store_true", help="measure on the strongest ensemble")
+    d.add_argument("--only", help="channels to scan, e.g. 7D,12C,12D")
+    d.add_argument("--seconds", type=float, default=5.0)
+    d.add_argument("--gain", type=float)
+    d.add_argument("--simulate-ppm", type=float, default=0.0, help=argparse.SUPPRESS)
+    d.set_defaults(fn=cmd_dab)
