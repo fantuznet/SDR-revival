@@ -51,7 +51,7 @@ if have systemd-analyze; then
     systemd-analyze verify /etc/systemd/system/sdr-soapyremote.service
 fi
 check "01-install.sh --edge --check: nothing missing" \
-  "$REPO/scripts/01-install.sh" --edge --with-debs --check
+  env SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs --check
 
 info "Edge profile in sdrbox"
 cat > /tmp/radios.yaml <<'EOF'
