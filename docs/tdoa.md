@@ -92,6 +92,46 @@ do worse, see "What limits accuracy".
 
 Free the radios first (stop sdrbox or the stations using them).
 
+## Hunt mode and the live map
+
+To follow a transmitter, let sdrbox locate it again and again and draw the
+track on the dashboard. Add a `tdoa:` section to the stations file:
+
+```yaml
+tdoa:
+  nodes: /etc/sdrbox/tdoa-nodes.toml   # the nodes file above
+  freq: 227.0M                         # centre of the recordings
+  rate: 2.4M
+  seconds: 1                           # length of each recording
+  every: 60                            # hunt mode: seconds between fixes (5 or more)
+  hunt: false                          # true: start hunting when sdrbox starts
+  keep_recordings: false               # true keeps every run's IQ (about 77 MB for 4 nodes)
+```
+
+The dashboard then has a **TDOA** panel: a map of the nodes, the reference
+transmitters and the last 50 fixes (newest largest, with its 1-sigma
+ellipse), a **Locate once** button, and **Start hunting** / **Stop
+hunting**. The map is drawn in the page with no map tiles, so nothing
+leaves the network; the latest fix has an "open in OpenStreetMap" link.
+Each fix also appears in the live feed (station `tdoa`) and is appended to
+`/var/lib/sdrbox/tdoa/fixes.jsonl`, which `sdrbox backup` keeps. Each
+run's folder under `/srv/sdr/tdoa/` keeps `tdoa.svg`, `tdoa.geojson` and the
+SigMF metadata; the samples are deleted unless `keep_recordings` is set.
+
+The same from a shell:
+
+```sh
+sdrbox tdoa run               # one fix now
+sdrbox tdoa hunt --count 30   # 30 fixes, `every` seconds apart
+sdrbox tdoa fixes --last 10   # the latest fixes from the log
+```
+
+The nodes' radios that sdrbox knows (by serial) are taken the way a
+station takes them: if a station is using one, the run fails with "radio
+busy" instead of fighting over it. With `sdrbox serve --simulate demo` the
+recordings are synthetic and the target circles the nodes, so the panel
+and hunt mode can be tried without radios.
+
 ## Checking the system on aircraft (ADS-B)
 
 Aircraft broadcast their GPS position about twice a second on 1090 MHz,

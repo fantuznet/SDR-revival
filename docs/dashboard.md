@@ -89,6 +89,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
+| `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
+| `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
+| `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
 [sdrbox/README.md](../sdrbox/README.md#api). Interactive docs at `/docs`.
