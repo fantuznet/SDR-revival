@@ -307,7 +307,13 @@ def render_device(
         "type": dtype.owrx_type,
         "enabled": True,
     }
-    if dtype.soapy:
+    remote = dev.remote if dev else ""
+    if remote:
+        # A radio on an edge node: OpenWebRX+'s SoapyRemote source.
+        entry["type"] = "soapy_remote"
+        entry["remote"] = remote
+        entry["remote_driver"] = driver
+    if dtype.soapy or remote:
         parts = [f"serial={serial}"] if serial else []
         parts += [f"{k}={v}" for k, v in opts.items() if k not in OWRX_FIELDS]
         if parts:

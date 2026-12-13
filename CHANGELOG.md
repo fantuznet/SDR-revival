@@ -11,7 +11,35 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Raspberry Pi 3 and 4 as edge nodes. `image/build-pi.sh` builds a microSD
+  image from Raspberry Pi OS Lite 64-bit (2026-12-11, Debian 13) or Ubuntu
+  Server 26.04.1 for Raspberry Pi (both pinned by SHA-256). It contains the
+  edge software, the login user, cloud-init files for hostname and Wi-Fi,
+  the first-boot wizard, the SoapyRemote server and the firewall. Guide:
+  `docs/raspberry-pi.md`, with what each Pi can carry.
+- `scripts/01-install.sh --edge`: the slim `config/packages/edge.list` (no
+  GNU Radio, desktop tools or Docker), `sdr-soapyremote.service` (lends the
+  radios to the main box on port 55132), the usbfs limit lifted at boot, and
+  only the `sdrbox` package with `--with-debs`.
+- `sdrbox board`: detects a PC, Raspberry Pi 3 or Pi 4, prints its reliable
+  sample rates, checks the autostart stations against the Pi's USB budget
+  and reports Pi under-voltage. It also runs with the periodic health check
+  on a Pi.
+- The setup wizard has an edge profile (`--profile auto|edge|full`, automatic
+  on a Pi): RTL decoders (two on a Pi 3, three on a Pi 4), no OpenWebRX+,
+  and the Airspy, bladeRF and HackRF left free for the main box.
+- Remote radios: `remotes:` in the stations file lists edge nodes, and their
+  radios join `sdrbox devices` (new `NODE` column) with `node:` to match on.
+  They work with OpenWebRX+ (`soapy_remote`), `run: sdrdsp` and rtl_433;
+  tools that open the USB device themselves refuse them with a clear
+  message. `sdrbox nodes` and the health check say whether each node answers.
+- `soapysdr-module-remote` in the base package list (the main box's
+  SoapyRemote client).
+- CI: "Pi image configs" (cloud-init schema on Debian 13 and Ubuntu 26.04),
+  "Pi edge install" (`01-install.sh --edge` on arm64 runners) and the
+  "Raspberry Pi image" workflow (builds and inspects both images on arm64).
 
 ## [0.4.0] - 2026-12-13
 

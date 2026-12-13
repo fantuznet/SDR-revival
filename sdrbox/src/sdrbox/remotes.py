@@ -1,0 +1,172 @@
+"""Radios on other machines: Raspberry Pi edge nodes shared with SoapyRemote.
+
+An edge node (image/pi) runs SoapySDRServer, which lends its radios to any
+SoapySDR program on the network. The main box lists the nodes in its
+stations file::
+
+    remotes:
+      pi4: {host: sdrbox-pi.local}            # port 55132, dashboard 8080
+      pi3: {host: 192.168.1.42, port: 55132}
+
+and their radios then show up in `sdrbox devices` like local ones, with
+`node: <name>` and `remote: tcp://host:port` in their attributes, so a device
+can match them::
+
+    devices:
+      far-airspy: {match: {driver: airspy, node: pi4}}
+
+What works on a remote radio: SoapySDR-based jobs (run: sdrdsp, rtl_433,
+OpenWebRX+ through its soapy_remote type, and SDR++ or GNU Radio on a free
+station). Tools that open the USB device themselves (readsb, rtl_fm for
+direwolf and multimon, record-iq.sh) cannot: run those on the node itself.
+
+The stream crosses the network as 16-bit samples by default: 2.4 MS/s is
+~10 MB/s, 10 MS/s ~40 MB/s, so use Ethernet and keep Wi-Fi for RTL rates.
+
+`sdrbox nodes` checks that each node answers.
+"""
+
+from __future__ import annotations
+
+import socket
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any
+
+SOAPY_REMOTE_PORT = 55132
+DASHBOARD_PORT = 8080
+
+
+@dataclass(frozen=True)
+class Remote:
+    name: str
+    host: str
+    port: int = SOAPY_REMOTE_PORT
+    dashboard: int = DASHBOARD_PORT
+
+    @property
+    def url(self) -> str:
+        return f"tcp://{self.host}:{self.port}"
+
+
+def _port(name: str, key: str, raw: Any, default: int) -> int:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
+        raise ValueError(f"remote {name!r}: {key} must be a port number, got {value!r}")
+    return value
+
+
+def parse(raw: Any) -> list[Remote]:
+    """The stations file's `remotes:` section. Raises ValueError when malformed."""
+    if raw in (None, {}):
+        return []
+    if not isinstance(raw, dict):
+        raise ValueError("remotes: expected a mapping of name -> {host: ...}")
+    out = []
+    for name, entry in raw.items():
+        if isinstance(entry, str):
+            entry = {"host": entry}
+        if not isinstance(entry, dict) or not str(entry.get("host", "")).strip():
+            raise ValueError(f"remote {name!r}: needs a host, e.g. {{host: sdrbox-pi.local}}")
+        host = str(entry["host"]).strip()
+        if any(c in host for c in " /,=") or host.startswith("-"):
+            raise ValueError(f"remote {name!r}: {host!r} is not a host name or address")
+        unknown = set(entry) - {"host", "port", "dashboard"}
+        if unknown:
+            raise ValueError(f"remote {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
+        out.append(
+            Remote(
+                str(name),
+                host,
+                _port(name, "port", entry, SOAPY_REMOTE_PORT),
+                _port(name, "dashboard", entry, DASHBOARD_PORT),
+            )
+        )
+    return out
+
+
+def of(conf) -> list[Remote]:
+    """Remotes of a loaded Config (already validated by config.parse)."""
+    return parse(conf.sections.get("remotes"))
+
+
+def from_config_file(path: str) -> list[Remote]:
+    """Remotes from a stations file, or none when it is missing or broken."""
+    from . import config as cfg
+
+    try:
+        return of(cfg.load(path))
+    except cfg.ConfigError:
+        return []
+
+
+def tcp_open(host: str, port: int, timeout: float = 3.0) -> str | None:
+    """None when the port accepts a connection, else why not."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return None
+    except OSError as exc:
+        return str(exc) or exc.__class__.__name__
+
+
+def dashboard_state(remote: Remote, timeout: float = 3.0, opener=urllib.request.urlopen) -> str:
+    url = f"http://{remote.host}:{remote.dashboard}/api/auth"
+    try:
+        with opener(url, timeout=timeout) as resp:
+            return f"dashboard up (HTTP {resp.status})"
+    except urllib.error.HTTPError as exc:
+        return f"dashboard up (HTTP {exc.code})"
+    except (OSError, ValueError) as exc:
+        return f"no dashboard ({getattr(exc, 'reason', exc)})"
+
+
+def check(remotes: list[Remote], probe=tcp_open) -> list:
+    from .health import Result
+
+    out = []
+    for r in remotes:
+        why = probe(r.host, r.port)
+        if why is None:
+            out.append(Result(f"node:{r.name}", "soapyremote", "PASS", r.url))
+        else:
+            out.append(Result(f"node:{r.name}", "soapyremote", "FAIL", f"{r.url}: {why}"))
+    return out
+
+
+def cmd_nodes(args, out) -> int:
+    from . import config as cfg
+
+    try:
+        remotes = of(cfg.load(args.config))
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if not remotes:
+        out.write(f"No remotes in {args.config}. Add e.g.:\n")
+        out.write("remotes:\n  pi4: {host: sdrbox-pi.local}\n")
+        return 0
+    bad = 0
+    for r in remotes:
+        why = tcp_open(r.host, r.port)
+        state = "SoapyRemote up" if why is None else f"SoapyRemote DOWN ({why})"
+        bad += why is not None
+        out.write(f"{r.name:<12} {r.url:<32} {state}; {dashboard_state(r)}\n")
+    if bad:
+        out.write(
+            "On the node: systemctl status sdr-soapyremote; the firewall must allow port "
+            f"{SOAPY_REMOTE_PORT} from this box (scripts/firewall.sh does for the LAN).\n"
+        )
+    return 1 if bad else 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("nodes", help="check the Raspberry Pi edge nodes in 'remotes:'")
+    p.set_defaults(func=cmd_nodes)
+
+
+def make_extension(args, conf, manager):
+    remotes = of(conf)
+    if remotes:
+        manager.health_checks.append(lambda: check(remotes))
+    return None

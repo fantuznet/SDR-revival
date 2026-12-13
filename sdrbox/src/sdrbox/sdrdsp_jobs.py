@@ -117,7 +117,10 @@ def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
             f"station {st.name!r}: sdrdsp has no source for {dev.driver} "
             f"(supported: {', '.join(DRIVERS)})"
         )
-    return f"{dev.driver}:serial={dev.serial}" if dev.serial else dev.driver
+    args = [f"serial={dev.serial}"] if dev.serial else []
+    if dev.remote:  # sdrdsp opens it through SoapyRemote (driver=remote)
+        args.append(f"remote={dev.remote}")
+    return f"{dev.driver}:{','.join(args)}" if args else dev.driver
 
 
 def _hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:

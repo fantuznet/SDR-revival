@@ -40,6 +40,8 @@ class Probe:
 PROBES: tuple[Probe, ...] = (
     Probe("Operating system", ["cat", "/etc/os-release"]),
     Probe("Kernel", ["uname", "-a"]),
+    Probe("Board (Raspberry Pi model, if any)", ["sdrbox", "board"]),
+    Probe("Raspberry Pi power and throttling", ["vcgencmd", "get_throttled"]),
     Probe("Uptime and load", ["uptime"]),
     Probe("Memory", ["free", "-h"]),
     Probe("Disks", ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"]),

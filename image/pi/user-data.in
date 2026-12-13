@@ -1,0 +1,15 @@
+#cloud-config
+# SDR box edge node (image/build-pi.sh). cloud-init reads this file from the
+# FAT boot partition at the first boot. You may edit it, and network-config
+# next to it (Wi-Fi), on any computer before that first boot.
+# The login user, its password or SSH key and the SDR software are already
+# inside the image; this file only names the machine.
+hostname: @HOSTNAME@
+preserve_hostname: false
+manage_etc_hosts: true
+timezone: @TIMEZONE@
+keyboard:
+  layout: @KEYMAP@
+# No extra users: "@USERNAME@" exists already (no default "ubuntu" or "pi" user).
+users: []
+ssh_pwauth: @SSH_PWAUTH@

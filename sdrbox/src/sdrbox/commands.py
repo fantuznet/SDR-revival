@@ -58,7 +58,18 @@ def location_of(sections: dict) -> tuple[float, float] | None:
     return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 360 else None
 
 
+def _local_only(station: Station, device: Device, tool: str) -> None:
+    """Tools that open the USB device themselves cannot reach an edge node's radio."""
+    if device.remote:
+        raise CommandError(
+            f"station {station.name!r}: {tool} needs the radio on this machine, but "
+            f"{device.key} is on the edge node {device.remote}; run the station on that "
+            "node, or use a SoapySDR job (rtl_433, run: sdrdsp) here"
+        )
+
+
 def _rtl_only(station: Station, device: Device) -> None:
+    _local_only(station, device, station.decoder or station.run)
     if device.driver != "rtlsdr":
         raise CommandError(
             f"station {station.name!r}: {station.decoder} needs an RTL-SDR, "
@@ -118,7 +129,8 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
 
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
-    target = f":{dev.serial}" if dev.driver == "rtlsdr" else dev.soapy_args()
+    local_rtl = dev.driver == "rtlsdr" and not dev.remote
+    target = f":{dev.serial}" if local_rtl else dev.soapy_args()
     cmd = ["rtl_433", "-d", target, "-f", str(st.freq), "-M", "time:iso", "-F", "json"]
     if st.rate:
         cmd += ["-s", str(st.rate)]
@@ -154,6 +166,7 @@ DECODERS = {
 
 
 def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
+    _local_only(st, dev, "record-iq.sh")
     seconds = int(st.extra.get("seconds", 60))
     gain = f"{st.gain:g}" if st.gain is not None else ""
     return [

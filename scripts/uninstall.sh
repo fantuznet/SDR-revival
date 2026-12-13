@@ -39,6 +39,9 @@ FILES=(
   /usr/lib/sdr-box/scripts/firewall.sh
   /etc/apt/sources.list.d/sdr-box-backports.sources
   /etc/tmpfiles.d/sdr-box.conf
+  /etc/tmpfiles.d/sdr-edge.conf
+  /etc/systemd/system/sdr-soapyremote.service
+  /etc/sysctl.d/60-sdr-soapyremote.conf
   /etc/systemd/journald.conf.d/sdr-box.conf
   /etc/logrotate.d/sdr-box
   /usr/local/bin/sdr-record
@@ -75,7 +78,7 @@ confirm "Remove these?" || exit 1
 
 booted() { [[ -d /run/systemd/system ]]; }
 if booted; then
-  for unit in sdr-healthcheck.timer sdrbox-backup.timer sdr-box-firewall.service; do
+  for unit in sdr-healthcheck.timer sdrbox-backup.timer sdr-box-firewall.service sdr-soapyremote.service; do
     [[ -e /etc/systemd/system/$unit ]] && systemctl disable --now "$unit" >/dev/null 2>&1
   done
   true

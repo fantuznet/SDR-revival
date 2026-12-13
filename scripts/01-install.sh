@@ -4,8 +4,14 @@
 # kernel-module blacklists, udev access and Docker for OpenWebRX+.
 # Safe to re-run. Touches no device firmware.
 #
-# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs]
+# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--edge]
 #        ./01-install.sh --dry-run | --check   [same options]
+#   --edge       Raspberry Pi edge node (Pi 3 / Pi 4, Raspberry Pi OS or Ubuntu
+#                arm64): the slim config/packages/edge.list, no desktop tools or
+#                Docker, the SoapyRemote server (sdr-soapyremote.service) that
+#                lends the radios to the main box, usbfs limit lifted at boot.
+#                With --with-debs only the sdrbox package is installed (no GNU
+#                Radio). See docs/raspberry-pi.md.
 #   --with-debs  also build and install the sdr-box, sdrbox and sdrdsp packages
 #                (scripts/build-debs.sh): controller, dashboard, first-boot setup;
 #                the packages then own the blacklist, udev rule and health timer.
@@ -20,18 +26,26 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 
-WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; MODE=install
+WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; MODE=install
 for a in "$@"; do
   case "$a" in
     --no-docker) WANT_DOCKER=0 ;;
     --no-gui)    WANT_GUI=0 ;;
     --with-debs) WANT_DEBS=1 ;;
+    --edge)      WANT_EDGE=1 ;;
     --dry-run)   MODE=dry-run ;;
     --check)     MODE=check ;;
     -h|--help)   sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $a" ;;
   esac
 done
+
+# The edge node has no desktop and no Docker (no OpenWebRX+ on a Pi).
+if [[ $WANT_EDGE == 1 ]]; then WANT_GUI=0; WANT_DOCKER=0; LIST=edge; else LIST=base; fi
+# Full .deb set (sdr-box metapackage owns the blacklist and health timer) only on the PC.
+FULL_DEBS=0; [[ $WANT_DEBS == 1 && $WANT_EDGE == 0 ]] && FULL_DEBS=1
+# The user may not exist yet: the Pi images create it with cloud-init at first boot.
+user_exists() { id "$1" >/dev/null 2>&1; }
 
 if [[ $MODE != install ]]; then
   # Compare the system with what an install would leave; change nothing.
@@ -49,7 +63,7 @@ if [[ $MODE != install ]]; then
   }
   in_plugdev() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx plugdev; }
   installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
-  lists=(base); [[ $WANT_GUI == 1 ]] && lists+=(desktop)
+  lists=("$LIST"); [[ $WANT_GUI == 1 ]] && lists+=(desktop)
   for l in "${lists[@]}"; do
     mapfile -t PKGS < <(pkglist "$l")
     absent=(); for p in "${PKGS[@]}"; do installed "$p" || absent+=("$p"); done
@@ -68,8 +82,14 @@ if [[ $MODE != install ]]; then
   if [[ $WANT_DOCKER == 1 ]]; then
     chk "Docker (for OpenWebRX+)" have docker
   fi
-  if [[ $WANT_DEBS == 1 ]]; then
+  if [[ $FULL_DEBS == 1 ]]; then
     for p in sdr-box sdrbox sdrdsp; do chk "package $p" installed "$p"; done
+  elif [[ $WANT_DEBS == 1 ]]; then
+    chk "package sdrbox" installed sdrbox
+  fi
+  if [[ $WANT_EDGE == 1 ]]; then
+    chk "SoapyRemote server unit (edge node)" have_file /etc/systemd/system/sdr-soapyremote.service
+    chk "usbfs limit lifted at boot (edge node)" have_file /etc/tmpfiles.d/sdr-edge.conf
   fi
   # The install only warns about this one too (the image comes from nuand.com).
   FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
@@ -94,8 +114,8 @@ info "Target: $PRETTY_NAME"
 
 setup_repos
 
-info "Installing SDR packages"
-mapfile -t PKGS < <(pkglist base)
+info "Installing SDR packages ($LIST.list)"
+mapfile -t PKGS < <(pkglist "$LIST")
 install_each "${PKGS[@]}"
 if [[ $WANT_GUI == 1 ]]; then
   info "Installing desktop tools"
@@ -113,7 +133,7 @@ fi
 booted() { [[ -d /run/systemd/system ]]; }
 
 info "Blacklisting kernel drivers that grab the SDRs"
-if [[ $WANT_DEBS == 0 ]]; then
+if [[ $FULL_DEBS == 0 ]]; then
   # With --with-debs the sdr-box package installs it to /usr/lib/modprobe.d.
   install -m 0644 ../system/modprobe-sdr-box-blacklist.conf /etc/modprobe.d/sdr-box-blacklist.conf
 fi
@@ -123,7 +143,8 @@ done
 
 info "Giving $TARGET_USER access to the SDRs (plugdev group)"
 getent group plugdev >/dev/null || groupadd plugdev
-usermod -aG plugdev "$TARGET_USER"
+if user_exists "$TARGET_USER"; then usermod -aG plugdev "$TARGET_USER"
+else warn "User $TARGET_USER does not exist yet; add it to group plugdev when it is created"; fi
 [[ $WANT_DEBS == 1 ]] || install -m 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules
 if [[ -d /run/udev ]]; then
   udevadm control --reload-rules
@@ -148,10 +169,29 @@ if [[ $WANT_DOCKER == 1 ]]; then
   usermod -aG docker "$TARGET_USER"
 fi
 
+if [[ $WANT_EDGE == 1 ]]; then
+  info "Edge node: SoapyRemote server and USB settings"
+  install -D -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/sdr-soapyremote.service
+  install -D -m 0644 ../system/sysctl-sdr-soapyremote.conf /etc/sysctl.d/60-sdr-soapyremote.conf
+  install -D -m 0644 ../system/tmpfiles-sdr-edge.conf /etc/tmpfiles.d/sdr-edge.conf
+  # The packaged unit (if any) would bind the same port: ours replaces it.
+  systemctl disable SoapySDRServer.service >/dev/null 2>&1 || true
+  if booted; then
+    systemctl daemon-reload
+    sysctl -q -p /etc/sysctl.d/60-sdr-soapyremote.conf || true
+    systemd-tmpfiles --create /etc/tmpfiles.d/sdr-edge.conf || true
+  fi
+  systemctl enable sdr-soapyremote.service
+  # mDNS, so the main box finds the node as <hostname>.local.
+  systemctl enable avahi-daemon.service >/dev/null 2>&1 || true
+  ok "SoapyRemote server enabled (port 55132); list this node under remotes: on the main box"
+fi
+
 if [[ $WANT_DEBS == 1 ]]; then
   info "Building and installing the sdr-box packages"
   ./build-debs.sh --out ../dist
-  DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
+  if [[ $FULL_DEBS == 1 ]]; then DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
+  else DEBS=(../dist/sdrbox_*.deb); fi
   if ! apt-get install -y -qq "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:
     # drop it and install without it (re-run later: dpkg-reconfigure <package>).
@@ -160,12 +200,14 @@ if [[ $WANT_DEBS == 1 ]]; then
     warn "Skipping what failed to install: ${BROKEN[*]}"
     apt-get install -y -qq "${DEBS[@]}" "${BROKEN[@]/%/-}"
   fi
-  ok "sdr-box, sdrbox and sdrdsp installed (dashboard after first boot with radios: http://$(hostname):8080)"
-else
+  ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: http://$(hostname):8080)"
+fi
+if [[ $FULL_DEBS == 0 ]]; then
   info "Installing the daily health check"
   # Same path as the sdrbox package, so the unit file is shared.
   install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts "$SDRBOX_LOG_DIR"
-  install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
+  # The sdrbox package (edge node with --with-debs) already ships these scripts.
+  [[ $WANT_DEBS == 1 ]] || install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
   install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/
   install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
   if booted; then systemctl daemon-reload; fi

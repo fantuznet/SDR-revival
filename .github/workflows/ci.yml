@@ -326,12 +326,100 @@ jobs:
           python3 scripts/ci/check_image_configs.py /tmp/rendered --schema /tmp/autoinstall-schema.json
           python3 scripts/ci/check_image_configs.py /tmp/rendered-keys --schema /tmp/autoinstall-schema.json
 
+  pi-configs:
+    # The Raspberry Pi images' cloud-init files, rendered as build-pi.sh
+    # renders them and checked by that distro's own cloud-init. The images
+    # themselves are built by pi-image.yml (pull requests that touch them,
+    # on demand and for tags).
+    name: Pi image configs (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cloud-init
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cloud-init python3-yaml
+      - name: Render and validate user-data, network-config and meta-data
+        shell: bash
+        run: |
+          printf 'not "a" real\\password\n' > /tmp/wifi-password
+          for d in raspios ubuntu; do
+            image/build-pi.sh "$d" --render-only "/tmp/pi-$d"
+            image/build-pi.sh "$d" --render-only "/tmp/pi-$d-wifi" --ssh-key .github/ci-fixtures/example.pub \
+              --wifi-ssid 'Home "Wi-Fi" & more' --wifi-password-file /tmp/wifi-password --timezone Europe/Zurich --keymap ch
+          done
+          for dir in /tmp/pi-*; do
+            echo "== $dir"
+            cloud-init schema --config-file "$dir/user-data" --annotate
+            # Debian 13's cloud-init schema predates "wifis" (the parser and
+            # Raspberry Pi OS handle it); there, that one error is expected.
+            if ! out=$(cloud-init schema --schema-type network-config --config-file "$dir/network-config" --annotate 2>&1); then
+              echo "$out"
+              errs=$(grep -E '^# E[0-9]+:' <<<"$out" || true)
+              if [[ "$errs" == "# E1: Additional properties are not allowed ('wifis' was unexpected)" ]] \
+                 && grep -q '^ID=debian' /etc/os-release; then
+                echo "::notice::Debian's cloud-init schema has no wifis; checked by the YAML assertions below"
+              else
+                exit 1
+              fi
+            else
+              echo "$out"
+            fi
+            python3 - "$dir" <<'PY'
+          import sys, yaml
+          d = sys.argv[1]
+          meta = yaml.safe_load(open(f"{d}/meta-data"))
+          assert meta["instance-id"].startswith("sdrbox-pi-"), meta
+          user = yaml.safe_load(open(f"{d}/user-data"))
+          assert open(f"{d}/user-data").readline().strip() == "#cloud-config"
+          assert user["hostname"] == "sdrbox-pi" and user["users"] == [], user
+          net = yaml.safe_load(open(f"{d}/network-config"))["network"]
+          assert net["ethernets"]["eth0"]["dhcp4"] is True
+          if d.endswith("-wifi"):
+              ap = net["wifis"]["wlan0"]["access-points"]
+              assert ap == {'Home "Wi-Fi" & more': {"password": 'not "a" real\\password'}}, ap
+              assert user["ssh_pwauth"] is False and user["timezone"] == "Europe/Zurich"
+          assert ("renderer" in net) == ("raspios" in d)
+          print("ok", d)
+          PY
+          done
+
+  edge:
+    # The Raspberry Pi edge-node install (01-install.sh --edge) natively on
+    # arm64, on both systems the Pi images are built from.
+    name: Pi edge install (${{ matrix.image }}, arm64)
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every edge package resolves on arm64
+        run: scripts/ci-check-packages.sh edge
+      - name: Run 01-install.sh --edge --with-debs and check
+        run: scripts/ci/edge-test.sh
+
   gate:
     # The one check to require in branch rules: it passes only when every
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs]
+    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

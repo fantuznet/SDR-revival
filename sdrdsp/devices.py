@@ -92,7 +92,13 @@ class DeviceSpec:
         return DEVICES[self.kind]
 
     def soapy_args(self) -> str:
-        base = f"driver={self.device.driver}"
+        # 'remote=tcp://host:55132' among the args: the radio is on an edge
+        # node, reached through SoapyRemote with the real driver as remote:driver.
+        remote = any(a.strip().startswith("remote=") for a in self.args.split(","))
+        if remote:
+            base = f"driver=remote,remote:driver={self.device.driver}"
+        else:
+            base = f"driver={self.device.driver}"
         return f"{base},{self.args}" if self.args else base
 
     def __str__(self):
