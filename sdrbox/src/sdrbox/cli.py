@@ -128,7 +128,9 @@ def cmd_serve(args, out) -> int:
         token=token,
         stations_file=stations_file,
     )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    # Open dashboards hold /api/events streams; without a time limit they
+    # would keep sdrbox (and its jobs) from stopping until systemd kills it.
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", timeout_graceful_shutdown=2)
     return 0
 
 
