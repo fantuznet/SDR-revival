@@ -11,6 +11,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.3.0] - 2026-12-13
+
+Ready for the bench: the box now measures each radio against pass marks,
+watches its live streams for dropped samples and USB errors, power-cycles a
+radio that hangs, pauses nearby receivers while it transmits, knows which
+country it listens in (Switzerland and France built in, several at once),
+keeps its web ports on the local network and backs itself up. Still not run
+on the real radios; `docs/bringup.md` is the plan for that first run.
+
 ### Added
 
 - `sdrbox bench` and `sdrdsp bench`: the bring-up measurements per radio, one
