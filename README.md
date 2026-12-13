@@ -1,9 +1,43 @@
 # SDR box
 
+<!-- Status -->
+[![CI](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain)
+[![Live USB image](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml)
+[![Raspberry Pi image](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml)
+[![Latest release](https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&logo=github)](https://github.com/fantuznet/sdr-revival/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&label=downloads)](https://github.com/fantuznet/sdr-revival/releases)
+[![License: MIT](https://img.shields.io/github/license/fantuznet/sdr-revival)](LICENSE)
+[![Dependabot](https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
+[![Last commit](https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main)](https://github.com/fantuznet/sdr-revival/commits/main)
+
+<!-- Supported systems and platforms -->
+[![Debian 13](https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&logoColor=white)](docs/install.md)
+[![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&logoColor=white)](docs/install.md)
+[![Raspberry Pi OS](https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&logoColor=white)](docs/raspberry-pi.md)
+[![amd64](https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB)](image/README.md#live-usb-image)
+[![arm64](https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB)](docs/raspberry-pi.md)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](sdrbox/pyproject.toml)
+[![GNU Radio 3.10](https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7)](docs/diagrams.md)
+[![Vulkan optional](https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&logoColor=white)](docs/gpu.md)
+
+<!-- Radios -->
+[![RTL-SDR](https://img.shields.io/badge/RTL--SDR-supported-2E7D32)](docs/hardware.md)
+[![Airspy](https://img.shields.io/badge/Airspy_R2-supported-2E7D32)](docs/hardware.md)
+[![HackRF](https://img.shields.io/badge/HackRF_One-supported-2E7D32)](docs/hardware.md)
+[![bladeRF](https://img.shields.io/badge/bladeRF_x115-supported-2E7D32)](docs/hardware.md)
+
 One Intel i5 PC running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
 
 Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
+
+## Try it from a USB stick
+
+Every [release](https://github.com/fantuznet/sdr-revival/releases/latest) carries live USB images of the whole
+box for Debian 13 and Ubuntu 26.04 (amd64 and arm64): write one to a stick,
+boot, plug in the radios and open the dashboard. Keep changes on the stick
+if you like, and install to a disk from the boot menu when you are happy.
+No password is baked in; see [image/README.md](image/README.md#live-usb-image).
 
 ## Quick start
 

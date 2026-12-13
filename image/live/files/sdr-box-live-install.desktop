@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install SDR box to a disk
+Comment=Text installer: asks which disk, and asks again before erasing it
+Exec=xfce4-terminal --title "SDR box installer" --hold -x sudo sdrbox-live install
+Icon=system-software-install
+Terminal=false

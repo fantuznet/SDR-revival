@@ -1,0 +1,174 @@
+name: Live USB image
+
+# Builds the live USB images (image/build-live.sh): try the SDR box without
+# installing, keep changes on the stick, install from there. Debian 13 and
+# Ubuntu 26.04, amd64 and arm64, each built in a container of its own
+# distribution. amd64 images are booted in QEMU/KVM (live session,
+# persistence, BIOS and UEFI installs, Secure Boot menu); arm64 images get
+# the static checks only (no KVM on the arm64 runners).
+#
+# - Pull requests that touch the image: test builds, nothing kept.
+# - Releases (release.yml calls this for each tag, or a manual run with
+#   "release_tag" set): the images are attached to that release. They carry
+#   no password or key; the owner fills sdrbox-credentials.txt on the stick.
+# - A manual run without "release_tag": kept as workflow artifacts.
+on:
+  pull_request:
+    paths:
+      - image/build-live.sh
+      - image/live/**
+      - scripts/01-install.sh
+      - scripts/build-debs.sh
+      - scripts/ci/live-image-check.sh
+      - scripts/ci/live-boot-test.sh
+      - .github/workflows/live-image.yml
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: Which distribution
+        type: choice
+        options: [both, debian, ubuntu]
+        default: both
+      arch:
+        description: Which architecture
+        type: choice
+        options: [both, amd64, arm64]
+        default: both
+      release_tag:
+        description: Attach the images to this release (e.g. v0.6.0); empty to keep them as artifacts
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release to attach the images to
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-image-${{ github.ref }}-${{ inputs.release_tag }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Live image (${{ matrix.distro }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ (inputs.distro == 'debian' || inputs.distro == 'ubuntu') && fromJSON(format('["{0}"]', inputs.distro)) || fromJSON('["debian", "ubuntu"]') }}
+        arch: ${{ (inputs.arch == 'amd64' || inputs.arch == 'arm64') && fromJSON(format('["{0}"]', inputs.arch)) || fromJSON('["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space (the build needs about 15 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo docker image prune --all --force >/dev/null || true
+          df -h / /mnt || df -h /
+      - name: Install the check and test tools
+        run: |
+          sudo apt-get update -qq
+          pkgs=(xorriso fdisk squashfs-tools mtools)
+          [[ "$(dpkg --print-architecture)" == amd64 ]] && pkgs+=(qemu-system-x86 ovmf)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+      - name: Build the image in a ${{ matrix.distro }} container
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          case "$DISTRO" in
+            debian) image=debian:trixie; keyring=debian-archive-keyring ;;
+            ubuntu) image=ubuntu:26.04; keyring=ubuntu-keyring ;;
+          esac
+          # /mnt is the runner's large scratch disk, where there is one.
+          work=/mnt/sdr-box-live; sudo mkdir -p "$work" 2>/dev/null || { work="$RUNNER_TEMP/sdr-box-live"; mkdir -p "$work"; }
+          sudo chmod 0777 "$work"
+          docker run --rm --privileged -v "$PWD:/src" -v "$work:/work" -w /src \
+            -e DISTRO -e ARCH -e KEYRING="$keyring" "$image" bash -euo pipefail -c '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                mmdebstrap squashfs-tools xorriso mtools dosfstools git ca-certificates "$KEYRING" >/dev/null
+              git config --global --add safe.directory /src
+              image/build-live.sh "$DISTRO" --arch "$ARCH" --out /src/dist/image --work /work/build
+              chown -R "$(stat -c %u:%g /src)" /src/dist'
+          ls -lh dist/image
+      - name: Check what is inside the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: scripts/ci/live-image-check.sh dist/image/*.iso "$ARCH"
+      - name: Boot it in QEMU (live, persistence, installs)
+        if: matrix.arch == 'amd64'
+        run: |
+          work=/mnt/sdr-box-boot; sudo mkdir -p "$work" 2>/dev/null || work="$RUNNER_TEMP/sdr-box-boot"
+          sudo scripts/ci/live-boot-test.sh dist/image/*.iso "$work"
+      - name: Keep the boot logs when a test fails
+        if: failure() && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-boot-logs-${{ matrix.distro }}
+          path: |
+            /mnt/sdr-box-boot/*.log
+            ${{ runner.temp }}/sdr-box-boot/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep the image as a workflow artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdr-box-live-image-${{ matrix.distro }}-${{ matrix.arch }}
+          path: |
+            dist/image/*.iso
+            dist/image/*.sha256
+          retention-days: 14
+          compression-level: 0
+
+  attach:
+    # amd64 images are required; an arm64 image that failed to build is left
+    # out rather than holding back the others.
+    name: Attach the images to ${{ inputs.release_tag }}
+    if: ${{ !cancelled() && inputs.release_tag != '' }}
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download the images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sdr-box-live-image-*
+          merge-multiple: true
+          path: images
+      - name: Verify and upload them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          cd images
+          ls -l
+          for d in debian ubuntu; do
+            compgen -G "*-live-$d-*-amd64.iso" >/dev/null || { echo "::error::no amd64 $d live image"; exit 1; }
+          done
+          compgen -G '*-arm64.iso' >/dev/null || echo "::warning::no arm64 live image this time"
+          for f in *.sha256; do sha256sum --check "$f"; done
+          gh release view "$RELEASE_TAG" >/dev/null
+          gh release upload "$RELEASE_TAG" ./*.iso ./*.sha256 --clobber
+
+  notes:
+    name: Release notes list the images
+    if: ${{ !cancelled() && inputs.release_tag != '' && needs.attach.result == 'success' }}
+    needs: attach
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-notes.yml
+    with:
+      tag: ${{ inputs.release_tag }}

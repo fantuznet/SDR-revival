@@ -1,0 +1,40 @@
+# SDR box live image: boot menu (BIOS and UEFI). Written by image/build-live.sh.
+# The menu is also sent to the first serial port, for headless PCs.
+if [ "$grub_platform" = "pc" ]; then insmod serial; fi
+if serial --unit=0 --speed=115200; then
+  terminal_input console serial
+  terminal_output console serial
+fi
+set default=0
+set timeout=10
+set timeout_style=menu
+
+menuentry "Try @TITLE@" {
+	linux /live/vmlinuz boot=live quiet splash ---
+	initrd /live/initrd.img
+}
+menuentry "Try with persistence (keep changes on the stick)" {
+	linux /live/vmlinuz boot=live persistence quiet splash ---
+	initrd /live/initrd.img
+}
+menuentry "Try, copied to RAM (frees the stick's USB bandwidth for the radios)" {
+	linux /live/vmlinuz boot=live toram quiet splash ---
+	initrd /live/initrd.img
+}
+menuentry "Try, safe graphics" {
+	linux /live/vmlinuz boot=live nomodeset ---
+	initrd /live/initrd.img
+}
+menuentry "Install SDR box to a disk (text installer, asks before erasing)" {
+	linux /live/vmlinuz boot=live sdrbox.install=1 systemd.unit=multi-user.target ---
+	initrd /live/initrd.img
+}
+menuentry "Try, console only (no desktop)" {
+	linux /live/vmlinuz boot=live systemd.unit=multi-user.target console=tty0 console=ttyS0,115200n8 ---
+	initrd /live/initrd.img
+}
+if [ "$grub_platform" = "efi" ]; then
+	menuentry "UEFI firmware settings" {
+		fwsetup
+	}
+fi

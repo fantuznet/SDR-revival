@@ -238,6 +238,24 @@ class PiImageAssets(unittest.TestCase):
         self.assertIn("pi-ubuntu", rows[2])
 
 
+class LiveImageAssets(unittest.TestCase):
+    def test_live_images_are_labelled_per_distro_and_architecture(self):
+        assets = [
+            "sdr-box-0.6.0-live-ubuntu-26.04-arm64.iso",
+            "sdr-box-0.6.0-live-debian-13-amd64.iso.sha256",
+            "sdr-box-0.6.0-live-debian-13-amd64.iso",
+            "sdr-box-0.6.0-live-ubuntu-26.04-amd64.iso",
+            "sdrbox_0.6.0_all.deb",
+        ]
+        self.assertIn("Debian 13, Intel/AMD", release.label_for(assets[2]))
+        self.assertIn("Ubuntu 26.04, Intel/AMD", release.label_for(assets[3]))
+        self.assertIn("Ubuntu 26.04, 64-bit ARM", release.label_for(assets[0]))
+        self.assertIn("SHA-256", release.label_for(assets[1]))
+        block = release.downloads_block("o/r", "v0.6.0", assets)
+        rows = [r.split("`")[1] for r in block.splitlines() if r.startswith("| [")]
+        self.assertEqual(rows, [assets[4], assets[2], assets[3], assets[0], assets[1]])
+
+
 class GpuPackageAssets(unittest.TestCase):
     def test_vulkan_packages_follow_sdrdsp_per_architecture(self):
         assets = [
