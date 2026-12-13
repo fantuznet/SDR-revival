@@ -130,9 +130,16 @@ check "user sdr exists, in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev
 check "/var/lib/sdrbox owned by sdr" bash -c '[[ $(stat -c %U /var/lib/sdrbox) == sdr ]]'
 check "/var/log/sdr-box and /srv/sdr/decoded writable by group plugdev" \
   bash -c '[[ $(stat -c %G:%a /var/log/sdr-box) == plugdev:2775 && $(stat -c %G /srv/sdr/decoded) == plugdev ]]'
-check "firstboot unit enabled, sdrbox.service waits for it" \
-  bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
-           ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
+if [[ "$MODE" == upgrade ]]; then
+  # Configured before the upgrade: the first-boot unit stays inert because
+  # /etc/sdrbox/.configured exists (checked above).
+  check "first-boot unit skips a configured box" \
+    grep -q '^ConditionPathExists=!/etc/sdrbox/.configured' /usr/lib/systemd/system/sdrbox-firstboot.service
+else
+  check "firstboot unit enabled, sdrbox.service waits for it" \
+    bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
+             ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
+fi
 check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
 
 info "Commands"

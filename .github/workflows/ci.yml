@@ -132,7 +132,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: >-
           make -C gnuradio check
-          PYTEST_ARGS="--cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=0"
+          PYTEST_ARGS="--cov=sdrdsp --cov-report=term-missing:skip-covered --cov-fail-under=84"
 
   install:
     # Build the .deb packages and install them in a clean container: files,
