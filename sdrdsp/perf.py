@@ -226,15 +226,16 @@ def _run_receivers(in_rate: float, channels: list[tuple[float, str]], seconds: f
     """Wall time for `channels` receivers (offset, mode) on `seconds` of one stream."""
     from gnuradio import blocks, gr
 
-    from .chains import Receiver
+    from .chains import Receiver, widen
 
     n = int(in_rate * seconds)
     rng = np.random.default_rng(5)
     buf = (rng.standard_normal(1 << 16) + 1j * rng.standard_normal(1 << 16)).astype(np.complex64)
     buf *= 0.1
     tb = gr.top_block()
-    src = blocks.vector_source_c(buf, True)
-    head = blocks.head(gr.sizeof_gr_complex, n)
+    # Widened like a real source (sdrdsp.sources): the head block stands in for it.
+    src = widen(blocks.vector_source_c(buf, True), in_rate)
+    head = widen(blocks.head(gr.sizeof_gr_complex, n), in_rate)
     tb.connect(src, head)
     for offset, mode in channels:
         rx = Receiver(in_rate, offset, mode)

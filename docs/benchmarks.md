@@ -151,13 +151,50 @@ All four run GNU Radio 3.10.12.0 and kernel 7.0.
   receive chain (NBFM at a HackRF's 20 MS/s) still runs about 7× faster than
   real time on ARM. Conversion and pipes have 30–600× margin. multimon-ng
   and Dire Wolf decode every packet at more than 80× real time.
-- **The weak spot is many channels from one wide stream.** 8 NBFM channels
-  from 10 MS/s reach only about 2.8× real time, and that figure is the same
-  on all four machines. Each channel runs its own frequency-translating
-  filter at the full 10 MS/s, so the cost grows with the number of channels
-  and is limited by memory traffic, not by the CPU model. A polyphase
-  channelizer, or one shared first decimation stage, would remove most of
-  that cost. This is the first optimisation to make in sdrdsp.
+- **The weak spot was many channels from one wide stream.** 8 NBFM
+  channels from 10 MS/s reached only about 2.8× real time, the same on all
+  four machines. That sameness was the clue: the limit was not the CPU but
+  the GNU Radio scheduler. Each block's default output buffer is 32 KiB
+  (4,096 complex samples, 0.4 ms at 10 MS/s), so at MS/s rates the
+  scheduler wakes every block thousands of times a second and the fan-out
+  to 8 channels spends its time waking threads. Since 0.5.0 sdrdsp sizes the
+  buffers of sources and first-stage filters to about 20 ms of samples
+  (`chains.buffer_items`, 16 k to 256 k items). The table above predates
+  that change; see [Buffer sizing](#buffer-sizing-sdrdsp-050) for the
+  before/after numbers. A polyphase channelizer was also tried and was
+  slower than eight translating filters with large buffers.
+
+### Buffer sizing (sdrdsp 0.5.0)
+
+Same machine (sandbox x86, GNU Radio 3.10.9), `sdrdsp perf --areas dsp`,
+MS/s, before and after:
+
+| Chain | Before | After | Gain |
+| --- | --- | --- | --- |
+| NBFM receiver at 2.4 MS/s | 133 | 178 | 1.3× |
+| WBFM receiver at 2.4 MS/s | 61 | 69 | 1.1× |
+| AM receiver at 2.4 MS/s | 107 | 173 | 1.6× |
+| NBFM receiver at 10 MS/s | 110 | 318 | 2.9× |
+| NBFM receiver at 20 MS/s | 109 | 259 | 2.4× |
+| 8 NBFM channels from 10 MS/s | 32.5 (3.3×) | 68.7 (6.9×) | 2.1× |
+
+On the four CI machines (full Benchmarks run on the change, real-time
+factor, before → after; columns as in the table above):
+
+| Chain | Debian x86 | Ubuntu x86 | Debian ARM | Ubuntu ARM |
+| --- | --- | --- | --- | --- |
+| NBFM receiver at 2.4 MS/s | 54.7× → 125× | 58.9× → 100× | 41.6× → 90.3× | 40.7× → 104× |
+| WBFM receiver at 2.4 MS/s | 37.1× → 48.0× | 36.0× → 46.4× | 24.0× → 28.8× | 20.9× → 24.1× |
+| AM receiver at 2.4 MS/s | 54.5× → 104× | 60.3× → 100× | 40.8× → 81.1× | 43.7× → 106× |
+| NBFM receiver at 10 MS/s | 17.6× → 26.9× | 19.5× → 32.6× | 11.8× → 27.3× | 12.2× → 35.9× |
+| NBFM receiver at 20 MS/s | 8.73× → 20.1× | 8.87× → 22.4× | 6.92× → 18.1× | 7.73× → 19.0× |
+| 8 NBFM channels from 10 MS/s | 2.81× → 7.60× | 2.79× → 6.21× | 2.93× → 7.60× | 2.90× → 10.0× |
+
+ARM gains the most: with the scheduler overhead gone, a Neoverse N2 now
+matches x86 on the receive chains.
+
+The more samples a second, the bigger the gain. Each buffer costs at most
+256 k × 8 bytes = 2 MB of RAM per block, a few MB per job.
 <!-- /perf-results -->
 
 ## Suggestions
@@ -183,10 +220,11 @@ These hold whatever the numbers say, from most to least effect:
    bladeRF on USB 3, the HackRF on its own USB 2 controller, and the RTL
    sticks together. `lsusb -t` shows the controllers.
 6. **One wideband radio, many channels** (`sdrdsp multi`, or OpenWebRX+)
-   saves USB bandwidth and radios. In sdrdsp today, however, each channel
-   filters the full-rate stream (see the table above): keep the radio's rate
-   as low as the band allows, or use OpenWebRX+ for many channels, until
-   sdrdsp shares the first decimation stage.
+   saves USB bandwidth and radios. Since sdrdsp 0.5.0, 8 channels from a
+   10 MS/s Airspy run 6–10× faster than real time on the CI machines,
+   x86 and ARM. Each channel still filters the full-rate stream, so the
+   cost grows with the number of channels: keep the radio's rate as low as
+   the band allows.
 7. **Keep the message store on the SSD**, not on an SD card. It writes
    thousands of decodes a second when batched. One decode per transaction,
    as a live feed writes them, is the slow path on slow media.
