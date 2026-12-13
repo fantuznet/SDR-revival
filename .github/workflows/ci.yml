@@ -359,7 +359,20 @@ jobs:
           for dir in /tmp/pi-*; do
             echo "== $dir"
             cloud-init schema --config-file "$dir/user-data" --annotate
-            cloud-init schema --schema-type network-config --config-file "$dir/network-config" --annotate
+            # Debian 13's cloud-init schema predates "wifis" (the parser and
+            # Raspberry Pi OS handle it); there, that one error is expected.
+            if ! out=$(cloud-init schema --schema-type network-config --config-file "$dir/network-config" --annotate 2>&1); then
+              echo "$out"
+              errs=$(grep -E '^# E[0-9]+:' <<<"$out" || true)
+              if [[ "$errs" == "# E1: Additional properties are not allowed ('wifis' was unexpected)" ]] \
+                 && grep -q '^ID=debian' /etc/os-release; then
+                echo "::notice::Debian's cloud-init schema has no wifis; checked by the YAML assertions below"
+              else
+                exit 1
+              fi
+            else
+              echo "$out"
+            fi
             python3 - "$dir" <<'PY'
           import sys, yaml
           d = sys.argv[1]
