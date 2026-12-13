@@ -11,6 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.5.0] - 2026-12-13
+
+Measure, record, replay: benchmarks of the whole box on Debian and Ubuntu,
+x86 and ARM; a capture workbench that replays recordings through the real
+decoders and compares runs; Raspberry Pi 3 and 4 as edge nodes lending their
+radios to the main box; and sdrdsp twice as fast with many channels. Still
+not run on the real radios.
+
 ### Added
 
 - `sdrbox perf` (and `python3 -m sdrdsp perf`): benchmarks of sample
