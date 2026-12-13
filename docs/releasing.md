@@ -21,6 +21,16 @@ and end with a *Changes since vX.Y.Z* compare link. For a hand-written
 announcement, add `docs/releases/vX.Y.Z.md`; it replaces the CHANGELOG text
 (the Downloads table and compare link are still added).
 
+Each release also gets the two Raspberry Pi SD-card images
+(`sdr-box-X.Y.Z-pi-raspios-….img.xz`, `…-pi-ubuntu-….img.xz`, each with a
+`.sha256`). release.yml calls the [Pi image workflow](../.github/workflows/pi-image.yml)
+once the release is published. It builds them on arm64 without any password
+or key inside (`--first-boot-credentials`), attaches them, and refreshes
+the notes so the Downloads table lists them. This takes about 15 minutes
+after the packages. To attach images to an existing release, run
+**Actions → Raspberry Pi image → Run workflow** with *release_tag*; it builds
+from the branch you run it on.
+
 The USB installer images are not release files (the Ubuntu one is over
 GitHub's 2 GiB limit): the [image workflow](../.github/workflows/image.yml)
 builds them for each tag as workflow artifacts. See

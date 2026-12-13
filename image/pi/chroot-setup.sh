@@ -42,6 +42,15 @@ if grep -q . "$MEDIA/authorized_keys" 2>/dev/null; then
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/10-sdr-box.conf
   echo "SSH keys installed for $USERNAME; SSH password login off"
 fi
+if [[ "${SDRBOX_IMAGE_FIRST_BOOT_CREDENTIALS:-0}" == 1 ]]; then
+  # Published image: no password or key inside; the first boot reads them
+  # from sdrbox-credentials.txt on the boot partition.
+  install -D -m 0755 "$MEDIA/first-boot-credentials.sh" /usr/lib/sdr-box/image/first-boot-credentials.sh
+  printf '%s\n' "$USERNAME" > /usr/lib/sdr-box/image/user
+  install -m 0644 "$MEDIA/sdr-image-credentials.service" /etc/systemd/system/
+  systemctl enable sdr-image-credentials.service
+  echo "login is set at the first boot from sdrbox-credentials.txt"
+fi
 if [[ "$SDRBOX_IMAGE_EXPIRE_PASSWORD" == 1 ]]; then
   chage -d 0 "$USERNAME"
   echo "generated password expires at first login"

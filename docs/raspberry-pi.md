@@ -59,10 +59,17 @@ Both images contain the same software, installed by `scripts/01-install.sh
 
 ### Get an image
 
-From GitHub: **Actions → Raspberry Pi image → Run workflow**, pick the
-image, and download it from the run's artifacts once it finishes (kept 14
-days). It uses the repository secret `SDRBOX_IMAGE_PASSWORD_HASH` and,
-if set, the variable `SDRBOX_IMAGE_SSH_KEY`, like the USB installer.
+Easiest: download `sdr-box-<version>-pi-raspios-….img.xz` or
+`…-pi-ubuntu-….img.xz` from a [release](https://github.com/fantuznet/sdr-revival/releases),
+with its `.sha256`. Release images carry **no password and no SSH key**,
+because the repository is public: you set the login on the card before the
+first boot (step 2 below).
+
+A personal image with your login inside: **Actions → Raspberry Pi image →
+Run workflow**, leave *release_tag* empty, and download it from the run's
+artifacts (kept 14 days). It uses the repository secret
+`SDRBOX_IMAGE_PASSWORD_HASH` and, if set, the variable `SDRBOX_IMAGE_SSH_KEY`,
+like the USB installer.
 
 Or build it yourself, on a Pi 4, another arm64 machine or an x86 PC with
 `qemu-user-static`. The x86 route is much slower:
@@ -82,15 +89,25 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
    Imager (**Choose OS → Use custom**; skip its "OS customisation", because
    the image already has its user), balenaEtcher, or
    `xz -dc sdr-box-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`.
-2. Optional: before the first boot, edit `user-data` (hostname, time zone)
-   or `network-config` (Wi-Fi) on the card's boot partition. Any computer can
-   read that partition.
+2. Before the first boot, open the card's boot partition on any computer
+   (it shows up as a small FAT drive):
+   - **Release image:** edit `sdrbox-credentials.txt` and add
+     `password=…`, an `ssh_key=ssh-ed25519 AAAA…` line, or both. The
+     first boot sets them for the user `sdr`, then deletes the password line
+     from the card. With a key, SSH accepts keys only. With only a key, sudo
+     asks no password, as on Raspberry Pi OS. Leave the file untouched and
+     the Pi makes a random password instead, shows it on the HDMI console,
+     and writes it to `sdrbox-password.txt` on the card. You must change it
+     at the first login.
+   - Optional for any image: `user-data` (hostname, time zone) and
+     `network-config` (Wi-Fi).
 3. Plug in Ethernet, the powered hub and the radios, then power the Pi. The
    first boot takes a few minutes: it grows the file system, makes the SSH
    host keys and runs the setup wizard, which writes
    `/etc/sdrbox/stations.yaml` for the radios it finds and starts sdrbox.
-4. `ssh sdr@sdrbox-pi.local`. A generated password (local builds without
-   `--password-hash`) must be changed at the first login. Then run
+4. `ssh sdr@sdrbox-pi.local`. A generated password (a release image left
+   untouched, or a local build without `--password-hash`) must be changed at
+   the first login. Then run
    `sdrbox board` and `sdrbox status`, and open `http://sdrbox-pi.local:8080`.
 
 ### What the wizard proposes on a Pi

@@ -218,3 +218,21 @@ class Notes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PiImageAssets(unittest.TestCase):
+    def test_pi_images_are_labelled_and_listed_after_the_packages(self):
+        assets = [
+            "sdr-box-0.4.0-pi-ubuntu-26.04.1-arm64.img.xz",
+            "sdr-box-0.4.0-pi-ubuntu-26.04.1-arm64.img.xz.sha256",
+            "sdr-box-0.4.0-pi-raspios-2026-12-11-arm64.img.xz",
+            "sdrbox_0.4.0_all.deb",
+        ]
+        self.assertIn("Raspberry Pi OS", release.label_for(assets[2]))
+        self.assertIn("Ubuntu", release.label_for(assets[0]))
+        self.assertIn("SHA-256", release.label_for(assets[1]))
+        block = release.downloads_block("o/r", "v0.4.0", assets)
+        rows = [ln for ln in block.splitlines() if ln.startswith("| [")]
+        self.assertTrue(rows[0].startswith("| [`sdrbox_0.4.0_all.deb`]"))
+        self.assertIn("pi-raspios", rows[1])
+        self.assertIn("pi-ubuntu", rows[2])

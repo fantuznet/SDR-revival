@@ -40,6 +40,15 @@ ASSET_LABELS = [
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
     (re.compile(r"\.iso$"), "USB installer image"),
+    (
+        re.compile(r"-pi-raspios-.*\.img\.xz$"),
+        "Raspberry Pi 3 / 4 SD-card image, Raspberry Pi OS Lite 64-bit (docs/raspberry-pi.md)",
+    ),
+    (
+        re.compile(r"-pi-ubuntu-.*\.img\.xz$"),
+        "Raspberry Pi 3 / 4 SD-card image, Ubuntu Server 26.04 (docs/raspberry-pi.md)",
+    ),
+    (re.compile(r"\.img\.xz\.sha256$"), "SHA-256 of the SD-card image above"),
 ]
 
 
