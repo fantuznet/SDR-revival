@@ -101,6 +101,8 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
+| [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |
+| [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [docs/regions.md](docs/regions.md) | Several countries at once (CH, FR built in): profiles, presets, receive rules; TX stays with the licence |

@@ -1,0 +1,153 @@
+# Capture workbench: record, replay, compare
+
+A packet analyser for radio, inside sdrbox. Record a band once and play it
+back through any station's decoder as often as you like. Every live session
+and every replay is kept as a *run* with its decodes, and two runs can be
+put side by side: two radios on the same band, two antennas, or the same
+recording with two settings.
+
+```text
+ radio ──► station (live run) ──────────────► decodes ──┐
+   │                                                    │
+   └──► sdrdsp record ──► capture (SigMF) ──► replay ──►├──► compare two runs
+                          + metadata          (run)     │    dashboard: Captures, Runs
+                          + annotations ◄── annotate ◄──┘
+```
+
+| Word | What it is |
+| --- | --- |
+| capture | A SigMF recording (`x.sigmf-meta` + `x.sigmf-data`) under `/srv/sdr/recordings/`, made by an `sdrdsp record` station, `sdr-record`, or any SigMF tool. |
+| run | One session of a station and everything it decoded. *Live*: each start of a station on its radio. *Replay*: the station fed from a capture. |
+| annotation | A decode written back into the capture's SigMF file, with its time and frequency, so Inspectrum, SigMF tools and the dashboard show it in place. |
+
+## Metadata in each recording
+
+`sdrdsp record` (and every `run: sdrdsp, command: record` station) writes the
+standard SigMF fields plus an `sdrbox:` namespace, declared in
+`core:extensions` so other tools may ignore it:
+
+| Field | Example |
+| --- | --- |
+| `sdrbox:station`, `sdrbox:device`, `sdrbox:serial`, `sdrbox:label` | `meteor-iq`, `airspy`, `a74068c82f531693` |
+| `sdrbox:driver`, `sdrbox:gain_db`, `sdrbox:ppm`, `sdrbox:settings`, `sdrbox:upconverter_hz` | how the radio was set |
+| `sdrbox:clock` | `external` when the radio runs from the 10 MHz reference |
+| `sdrbox:source_rate`, `sdrbox:channel_hz` | radio rate, and the slice kept with `--channel` |
+| `sdrbox:host`, `sdrbox:os`, `sdrbox:kernel`, `sdrbox:arch` | the machine that recorded |
+| `sdrbox:sdrbox`, `sdrbox:sdrdsp_gnuradio` | software versions |
+| `sdrbox:antenna` | from the station's `antenna:` key, when set |
+
+Add your own with `--meta key=value` on `sdrdsp record` (saved as
+`sdrbox:key`).
+
+## Replay
+
+```sh
+sdrbox captures list                                # id, start, frequency, rate, length
+sdrbox replay /srv/sdr/recordings/meteor-iq/2026…sigmf-meta --station aprs
+sdrbox replay <capture> --station watch-2m --realtime
+```
+
+The replay uses the station's own settings and decoder, but the recording
+instead of the radio. No radio is opened, so a replay runs next to live
+stations. By default it runs as fast as the CPU allows; `--realtime` plays
+the recording at its own speed. The station's frequency has to be inside
+the recording.
+
+| Station | How it is replayed |
+| --- | --- |
+| `run: sdrdsp`, `command: rx` | The same `sdrdsp rx` with `source: file:…`. Signal and Morse events carry their time in the recording (`t`). |
+| `decoder: direwolf` | sdrdsp demodulates NBFM at the station's frequency, and the audio goes into Dire Wolf as rtl_fm's would. |
+| `decoder: multimon` | The same, at 22050 Hz for multimon-ng, with the station's `modes`. |
+| `decoder: rtl_433` | `rtl_433 -r` reads the samples directly (cu8, cs8, cs16 or cf32). |
+
+ADS-B (readsb), OpenWebRX+ and recorder stations do not replay. Decodes of a
+replay are stored as `<station>@replay`, so they never mix with live traffic
+in the message log, and the run records the replay speed (`realtime_x`).
+
+Dire Wolf will not start without a configuration file, so stations and
+replays use `scripts/direwolf-rx.conf`. It is receive-only: it has no PTT,
+no beacons and no digipeater.
+
+## Runs and comparison
+
+```sh
+sdrbox runs list                    # live and replay runs, newest first
+sdrbox runs show 15                 # metadata and decodes
+sdrbox runs compare 12 15           # side by side
+```
+
+`compare` matches decodes that have the same content, ignoring levels and
+timing fields:
+
+- **Two replays** (the same recording through two settings or decoders)
+  match on the time in the recording when the decoder gives one (0.25 s
+  tolerance). Otherwise the content alone decides.
+- **Two live runs** (two radios or antennas on the same band at the same
+  time) only count the time both were running, and match within 2 s
+  (`--tolerance`).
+
+The result shows decodes per kind, what only one run caught, decodes per
+minute and the median signal level. For decodes both runs caught, it also
+gives the level difference: with the same signal, that is the difference
+between the two antennas or radios. Each run stores the station settings,
+the radio (driver, serial, ppm, clock) and the machine (OS, kernel, CPU,
+sdrbox version and commit), so a comparison always says what was compared.
+
+## Annotations
+
+```sh
+sdrbox captures annotate <capture> --run 15
+```
+
+This writes the run's decodes into the recording's `annotations`
+(`core:sample_start`, `core:sample_count`, frequency edges, label, and the
+full decode in `core:comment`). Writing the same run again replaces its
+annotations instead of adding a second copy. Only decodes that carry a time
+in the recording can be placed: sdrdsp signal and Morse events can, while
+Dire Wolf and multimon-ng lines cannot.
+
+## In the dashboard
+
+The **Captures** panel lists the recordings. Click one to see:
+
+- its waterfall, computed by `sdrdsp waterfall` from a memory map, so even a
+  large recording opens quickly;
+- the file's annotations (white) and the decodes of a replay run (orange),
+  drawn on the waterfall;
+- a station picker (stations that cannot replay this recording are greyed
+  out, with the reason), a *real time* box and **Replay**.
+
+The **Runs** panel lists live and replay runs. Click a number to see a run's
+decodes, or tick two and press **Compare**.
+
+API (same login as the rest, POST needs the `X-Sdrbox` header):
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/captures`, `GET /api/captures/{id}` | catalogue; one capture with its SigMF metadata, runs and replayable stations |
+| `GET /api/captures/{id}/waterfall?rows=&bins=&start=&seconds=` | waterfall, base64 bytes 0–255 |
+| `POST /api/captures/{id}/replay` `{"station": "aprs", "realtime": false}` | starts a replay, answers `{"run": 17}` |
+| `GET /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/stop` | runs, one run with decodes, stop a replay |
+| `GET /api/runs/compare?a=&b=` | comparison (JSON, plus a Markdown `text`) |
+
+Recordings outside `/srv/sdr/recordings` can be listed too:
+
+```yaml
+workbench:
+  captures: [/srv/sdr/archive, /media/usb/iq]
+```
+
+`sdrbox serve --no-workbench` turns the panel and run tracking off. Runs
+need the message store (`--no-store` disables both).
+
+## Trying it without a radio
+
+```sh
+python3 -m sdrdsp testsignal /srv/sdr/recordings/test/aprs --aprs 10 \
+    --rate 1.2M --center 144.6M --offset 200k     # 10 APRS packets on 144.8 MHz
+sdrbox replay /srv/sdr/recordings/test/aprs.sigmf-meta --station aprs
+```
+
+The test recording uses the same synthetic packets as the benchmarks, sent
+with the 75 µs pre-emphasis a real radio uses. CI replays it into
+multimon-ng and Dire Wolf and expects every packet back.

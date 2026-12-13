@@ -151,6 +151,28 @@ def _rx_out(st: Station, s: Settings) -> str:
     return out
 
 
+def _record_meta(st: Station, dev: Device, spec: DeviceSpec) -> list[str]:
+    """Rich SigMF metadata for the capture workbench: which station, radio, clock."""
+    from . import __version__
+
+    pairs = {
+        "station": st.name,
+        "device": spec.name,
+        "serial": dev.serial if dev else "",
+        "label": dev.label if dev else "",
+        "remote": dev.remote if dev else "",
+        "clock": spec.clock,
+        "sdrbox": __version__,
+    }
+    if st.extra.get("antenna"):
+        pairs["antenna"] = str(st.extra["antenna"])
+    out: list[str] = []
+    for key, value in pairs.items():
+        if value:
+            out += ["--meta", f"{key}={value}"]
+    return out
+
+
 def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     command = st.extra.get("command")
     validate({**st.extra, "command": command, **({"freq": st.freq} if st.freq else {})})
@@ -193,6 +215,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             "--label",
             st.name,
             "--events",
+            *_record_meta(st, dev, spec),
         ]
     if x.get("seconds") and command == "rx":
         argv += ["--seconds", str(x["seconds"])]

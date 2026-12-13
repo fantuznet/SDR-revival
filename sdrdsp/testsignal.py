@@ -28,14 +28,45 @@ def morse_keying(text, wpm, rate, seconds):
     return keyed, total
 
 
-def make_iq(mode, seconds, rate, offset, tone=1000.0, snr_db=30.0, seed=1, morse=None, wpm=20.0):
-    """Modulated tone plus noise; with morse="TEXT" the carrier is keyed (OOK)."""
+def aprs_audio(packets, rate, seconds):
+    """AFSK1200 APRS packets as audio at `rate`, padded to at least `seconds`."""
+    from .afsk import afsk1200, aprs_frames
+
+    audio_rate = 48000
+    audio = afsk1200(aprs_frames(packets), audio_rate).astype(np.float32) / 32767 / 0.5
+    # Radios send FM voice and packet with 75 us pre-emphasis (receivers undo it).
+    spec = np.fft.rfft(audio)
+    f = np.fft.rfftfreq(audio.size, 1 / audio_rate)
+    audio = np.fft.irfft(spec * (1 + 1j * f / 2122.0), audio.size)
+    audio /= np.max(np.abs(audio)) or 1.0
+    total = max(seconds, audio.size / audio_rate + 0.5)
+    t = np.arange(int(total * rate)) / rate
+    return np.interp(t, np.arange(audio.size) / audio_rate, audio, left=0.0, right=0.0), total
+
+
+def make_iq(
+    mode,
+    seconds,
+    rate,
+    offset,
+    tone=1000.0,
+    snr_db=30.0,
+    seed=1,
+    morse=None,
+    wpm=20.0,
+    aprs=0,
+):
+    """Modulated tone plus noise; with morse="TEXT" the carrier is keyed (OOK);
+    with aprs=N the audio is N APRS packets (AFSK1200) instead of a tone."""
     keying = None
     if morse:
         keying, seconds = morse_keying(morse, wpm, rate, seconds)
+    if aprs:
+        audio, seconds = aprs_audio(aprs, rate, seconds)
     n = int(seconds * rate)
     t = np.arange(n) / rate
-    audio = np.sin(2 * np.pi * tone * t)
+    if not aprs:
+        audio = np.sin(2 * np.pi * tone * t)
     if mode == "wbfm":
         phase = 2 * np.pi * 75e3 * np.cumsum(audio) / rate
         sig = np.exp(1j * phase)
@@ -68,8 +99,9 @@ def write_test_recording(
     datatype="cf32_le",
     morse=None,
     wpm=20.0,
+    aprs=0,
 ):
-    iq = make_iq(mode, seconds, rate, offset, tone, snr_db, morse=morse, wpm=wpm)
+    iq = make_iq(mode, seconds, rate, offset, tone, snr_db, morse=morse, wpm=wpm, aprs=aprs)
     data, _ = sigmf_io.paths(base)
     data.parent.mkdir(parents=True, exist_ok=True)
     if datatype == "cf32_le":
@@ -98,6 +130,7 @@ def write_test_recording(
         center,
         hw="synthetic (sdrdsp testsignal)",
         description=f"{mode} {tone:g} Hz tone at {(center + offset) / 1e6:.4f} MHz, SNR {snr_db:g} dB"
-        + (f", keyed in Morse at {wpm:g} wpm: {morse.upper()}" if morse else ""),
+        + (f", keyed in Morse at {wpm:g} wpm: {morse.upper()}" if morse else "")
+        + (f", {aprs} APRS packets (AFSK1200) instead of the tone" if aprs else ""),
         recorder="sdrdsp testsignal",
     )

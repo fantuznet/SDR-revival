@@ -13,6 +13,10 @@ def audio_sink(target: str) -> gr.basic_block:
     wav:<path>       16-bit mono WAV file
     udp:<host>:<port> raw signed 16-bit little-endian mono at 48 kHz.
                      Listen with: nc -lu 7355 | aplay -r 48000 -f S16_LE -c 1
+    fd:<n>[:<rate>]  raw signed 16-bit little-endian mono on file descriptor n,
+                     at 48 kHz or resampled to <rate> (multimon-ng wants
+                     22050): how a recording is replayed into a decoder,
+                     e.g. sh -c 'sdrdsp rx ... --out fd:3 3>&1 1>&2 | direwolf -'
     null             discard (for level metering only)
     """
     kind, _, rest = target.partition(":")
@@ -38,6 +42,28 @@ def audio_sink(target: str) -> gr.basic_block:
         udp = network.udp_sink(gr.sizeof_short, 1, host or "127.0.0.1", int(port), 0, 960, False)
         hier.connect(hier, to_s16, udp)
         return hier
+    if kind == "fd":
+        from fractions import Fraction
+
+        from gnuradio import filter as gr_filter
+
+        fd_text, _, rate_text = rest.partition(":")
+        if not fd_text.isdigit():
+            raise ValueError("fd: needs a file descriptor number, e.g. fd:3 or fd:3:22050")
+        hier = gr.hier_block2(
+            "fd_audio", gr.io_signature(1, 1, gr.sizeof_float), gr.io_signature(0, 0, 0)
+        )
+        chain = []
+        rate = int(float(rate_text)) if rate_text else AUDIO_RATE
+        if rate != AUDIO_RATE:
+            ratio = Fraction(rate, AUDIO_RATE)
+            chain.append(gr_filter.rational_resampler_fff(ratio.numerator, ratio.denominator))
+        chain.append(blocks.float_to_short(1, 32767))
+        chain.append(blocks.file_descriptor_sink(gr.sizeof_short, int(fd_text)))
+        hier.connect(hier, *chain)
+        return hier
     if kind == "null":
         return blocks.null_sink(gr.sizeof_float)
-    raise ValueError(f"unknown output {target!r} (audio, wav:<path>, udp:<host>:<port>, null)")
+    raise ValueError(
+        f"unknown output {target!r} (audio, wav:<path>, udp:<host>:<port>, fd:<n>, null)"
+    )

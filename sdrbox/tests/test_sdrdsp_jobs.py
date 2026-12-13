@@ -204,7 +204,11 @@ def test_record():
     assert argv[argv.index("--seconds") + 1] == "900"
     assert argv[argv.index("--out") + 1] == "/srv/sdr/recordings/s"
     assert argv[argv.index("--label") + 1] == "s"
-    assert argv[-1] == "--events"
+    assert "--events" in argv
+    # Rich SigMF metadata for the capture workbench
+    metas = [argv[i + 1] for i, a in enumerate(argv) if a == "--meta"]
+    assert "station=s" in metas and "serial=a74068c82f531693" in metas
+    assert any(m.startswith("sdrbox=") for m in metas)
 
 
 def test_multi():

@@ -146,8 +146,14 @@ def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, consumer: str) -> list[
     return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
 
 
+def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
+    # Dire Wolf refuses to start without a config file: ship a receive-only one.
+    conf = shlex.quote(str(s.scripts_dir / "direwolf-rx.conf"))
+    return f"direwolf -c {conf} -r {rate} -t 0 -"
+
+
 def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    return _fm_pipe(st, dev, spec, "direwolf -r {rate} -D 1 -t 0 -")
+    return _fm_pipe(st, dev, spec, direwolf_cmd(s))
 
 
 def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:

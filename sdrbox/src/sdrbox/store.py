@@ -232,8 +232,24 @@ class Store:
                 CREATE INDEX IF NOT EXISTS messages_kind_ts ON messages(kind, ts);
                 CREATE INDEX IF NOT EXISTS messages_station_ts ON messages(station, ts);
                 CREATE INDEX IF NOT EXISTS messages_ident ON messages(ident);
+                CREATE TABLE IF NOT EXISTS runs (
+                    id INTEGER PRIMARY KEY,
+                    kind TEXT NOT NULL,          -- live | replay
+                    station TEXT NOT NULL,
+                    source TEXT NOT NULL,        -- radio (driver:serial) or recording path
+                    started REAL NOT NULL,
+                    ended REAL,
+                    state TEXT NOT NULL,         -- running | done | failed | stopped
+                    meta TEXT NOT NULL,          -- station settings, radio, machine, versions
+                    stats TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE INDEX IF NOT EXISTS runs_station ON runs(station, started);
                 """
             )
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
+            if "run_id" not in cols:  # databases from sdrbox 0.4 and older
+                self._db.execute("ALTER TABLE messages ADD COLUMN run_id INTEGER")
+            self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
             self.fts = self._setup_fts() if fts is not False else False
 
     def _setup_fts(self) -> bool:
@@ -256,10 +272,13 @@ class Store:
         data: dict,
         received: float | None = None,
         decoder: str | None = None,
+        run_id: int | None = None,
     ) -> int:
-        return self.add_many([(station, data, received, decoder)])[0]
+        return self.add_many([(station, data, received, decoder)], run_id=run_id)[0]
 
-    def add_many(self, rows: list[tuple[str, dict, float | None, str | None]]) -> list[int]:
+    def add_many(
+        self, rows: list[tuple[str, dict, float | None, str | None]], run_id: int | None = None
+    ) -> list[int]:
         ids = []
         with self._lock:
             self._db.execute("BEGIN")
@@ -268,8 +287,8 @@ class Store:
                     kind, ident, label = classify(data, decoder)
                     text = _search_text(station, kind, data)
                     cur = self._db.execute(
-                        "INSERT INTO messages(ts, station, kind, ident, label, text, data)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO messages(ts, station, kind, ident, label, text, data, run_id)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             time.time() if received is None else received,
                             station,
@@ -278,6 +297,7 @@ class Store:
                             label,
                             text,
                             json.dumps(data, default=str),
+                            run_id,
                         ),
                     )
                     if self.fts:
@@ -364,8 +384,95 @@ class Store:
             "kind": r["kind"],
             "ident": r["ident"],
             "label": r["label"],
+            "run": r["run_id"],
             "data": json.loads(r["data"]),
         }
+
+    # -- runs (capture workbench) -------------------------------------------
+    def start_run(
+        self, kind: str, station: str, source: str, meta: dict, started: float | None = None
+    ) -> int:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO runs(kind, station, source, started, state, meta)"
+                " VALUES (?, ?, ?, ?, 'running', ?)",
+                (kind, station, source, started or time.time(), json.dumps(meta, default=str)),
+            )
+            return cur.lastrowid
+
+    def end_run(self, run_id: int, state: str, stats: dict | None = None) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE runs SET ended = ?, state = ?, stats = ? WHERE id = ?",
+                (time.time(), state, json.dumps(stats or {}, default=str), run_id),
+            )
+
+    def close_dangling_runs(self) -> int:
+        """Runs left 'running' by a crash or restart of sdrbox."""
+        with self._lock:
+            return self._db.execute(
+                "UPDATE runs SET state = 'interrupted', ended = coalesce(ended, ?)"
+                " WHERE state = 'running'",
+                (time.time(),),
+            ).rowcount
+
+    def _run_row(self, r: sqlite3.Row, counts: dict | None = None) -> dict:
+        return {
+            "id": r["id"],
+            "kind": r["kind"],
+            "station": r["station"],
+            "source": r["source"],
+            "started": r["started"],
+            "ended": r["ended"],
+            "state": r["state"],
+            "meta": json.loads(r["meta"]),
+            "stats": json.loads(r["stats"] or "{}"),
+            "messages": (counts or {}).get(r["id"], 0),
+        }
+
+    def runs(self, station: str | None = None, kind: str | None = None, limit: int = 100) -> list:
+        clauses, params = [], []
+        if station:
+            clauses.append("station = ?")
+            params.append(station)
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM runs{where} ORDER BY started DESC, id DESC LIMIT ?",
+                [*params, max(1, min(int(limit), 1000))],
+            ).fetchall()
+            ids = [r["id"] for r in rows]
+            counts = {}
+            if ids:
+                counts = dict(
+                    self._db.execute(
+                        f"SELECT run_id, count(*) FROM messages WHERE run_id IN"
+                        f" ({','.join('?' * len(ids))}) GROUP BY run_id",
+                        ids,
+                    ).fetchall()
+                )
+        return [self._run_row(r, counts) for r in rows]
+
+    def run(self, run_id: int) -> dict | None:
+        with self._lock:
+            r = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if r is None:
+                return None
+            n = self._db.execute(
+                "SELECT count(*) FROM messages WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
+        return self._run_row(r, {run_id: n})
+
+    def run_messages(self, run_id: int, limit: int = MAX_EXPORT) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM messages WHERE run_id = ? ORDER BY ts, id LIMIT ?",
+                (run_id, max(1, min(int(limit), MAX_EXPORT))),
+            ).fetchall()
+        return [self._row(r) for r in rows]
 
     def stats(self) -> dict:
         with self._lock:
@@ -520,11 +627,14 @@ class StoreExtension(Extension):
     # events
     def attach(self, manager: Any) -> None:
         self.manager = manager
+        # Shared with the capture workbench (runs live in the same database).
+        manager.message_store = self.store
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
 
     def on_message(self, station: str, received: float, data: dict) -> None:
-        self.store.add(station, data, received, self._decoder(station))
+        run_id = (getattr(self.manager, "run_ids", None) or {}).get(station)
+        self.store.add(station, data, received, self._decoder(station), run_id=run_id)
 
     def on_line(self, station: str, received: float, line: str) -> None:
         parser = TEXT_PARSERS.get(self._decoder(station) or "")
