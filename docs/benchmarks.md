@@ -17,7 +17,7 @@ No radio is opened and nothing is transmitted.
 ## What is measured
 
 | Area | Benchmarks | Why it matters |
-|---|---|---|
+| --- | --- | --- |
 | stream | cu8/ci8/ci16 → complex float conversion; a pipe between two processes; the GNU Radio scheduler alone | Every sample from USB is converted before any DSP. Decoder stations are `rtl_fm \| decoder` pipes. |
 | dsp | window + FFT + dB at 4096 and 65536 points; the real sdrdsp NBFM/WBFM/AM receivers at 2.4, 10 and 20 MS/s; 8 NBFM channels from one 10 MS/s stream | Spectrum, waterfall, OpenWebRX-style channelisers, `sdrdsp rx` and `multi` |
 | decoders | sdrdsp signal and Morse events; multimon-ng and Dire Wolf on synthetic APRS packets (each must decode every packet) | Decoder stations and replays |
@@ -35,7 +35,7 @@ whether it ran in a container.
 ## What each radio asks of the machine (theory)
 
 | Radio | Sample rate | On the USB link | Recording (ci16) | Bus |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | RTL-SDR (V3, NESDR) | 2.4 MS/s | 4.8 MB/s (8-bit) | 9.6 MB/s | USB 2 |
 | Airspy R2 | 10 MS/s | about 30 MB/s (12-bit packed) | 40 MB/s | USB 2 |
 | HackRF One | 20 MS/s | 40 MB/s (8-bit) | 80 MB/s | USB 2 (its ceiling) |

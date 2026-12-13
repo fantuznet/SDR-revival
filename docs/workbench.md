@@ -15,7 +15,7 @@ recording with two settings.
 ```
 
 | Word | What it is |
-|---|---|
+| --- | --- |
 | capture | A SigMF recording (`x.sigmf-meta` + `x.sigmf-data`) under `/srv/sdr/recordings/`, made by an `sdrdsp record` station, `sdr-record`, or any SigMF tool. |
 | run | One session of a station and everything it decoded. *Live*: each start of a station on its radio. *Replay*: the station fed from a capture. |
 | annotation | A decode written back into the capture's SigMF file, with its time and frequency, so Inspectrum, SigMF tools and the dashboard show it in place. |
@@ -27,7 +27,7 @@ standard SigMF fields plus an `sdrbox:` namespace, declared in
 `core:extensions` so other tools may ignore it:
 
 | Field | Example |
-|---|---|
+| --- | --- |
 | `sdrbox:station`, `sdrbox:device`, `sdrbox:serial`, `sdrbox:label` | `meteor-iq`, `airspy`, `a74068c82f531693` |
 | `sdrbox:driver`, `sdrbox:gain_db`, `sdrbox:ppm`, `sdrbox:settings`, `sdrbox:upconverter_hz` | how the radio was set |
 | `sdrbox:clock` | `external` when the radio runs from the 10 MHz reference |
@@ -54,7 +54,7 @@ the recording at its own speed. The station's frequency has to be inside
 the recording.
 
 | Station | How it is replayed |
-|---|---|
+| --- | --- |
 | `run: sdrdsp`, `command: rx` | The same `sdrdsp rx` with `source: file:…`. Signal and Morse events carry their time in the recording (`t`). |
 | `decoder: direwolf` | sdrdsp demodulates NBFM at the station's frequency, and the audio goes into Dire Wolf as rtl_fm's would. |
 | `decoder: multimon` | The same, at 22050 Hz for multimon-ng, with the station's `modes`. |
@@ -123,7 +123,7 @@ decodes, or tick two and press **Compare**.
 API (same login as the rest, POST needs the `X-Sdrbox` header):
 
 | Endpoint | |
-|---|---|
+| --- | --- |
 | `GET /api/captures`, `GET /api/captures/{id}` | catalogue; one capture with its SigMF metadata, runs and replayable stations |
 | `GET /api/captures/{id}/waterfall?rows=&bins=&start=&seconds=` | waterfall, base64 bytes 0–255 |
 | `POST /api/captures/{id}/replay` `{"station": "aprs", "realtime": false}` | starts a replay, answers `{"run": 17}` |
