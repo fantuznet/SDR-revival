@@ -28,6 +28,7 @@ OVMF_SB_VARS=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
 xorriso -osirrox on -indev "$ISO" -extract /live/vmlinuz "$W/vmlinuz" -extract /live/initrd.img "$W/initrd.img" >/dev/null 2>&1
 chmod u+w "$W/vmlinuz" "$W/initrd.img"
 
+# shellcheck disable=SC2054  # commas belong to the qemu options
 QEMU=(qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -display none -monitor none -no-reboot
       -netdev user,id=n0 -device virtio-net-pci,netdev=n0)
 
