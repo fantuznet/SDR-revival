@@ -59,7 +59,7 @@ def test_registered_as_feature():
 
 def test_model_hints():
     kinds = [wizard.model(d) for d in demo()]
-    assert kinds == ["rtl-v3", "nesdr", "airspy", "bladerf", "hackrf"]
+    assert kinds == ["rtl-v3", "nesdr", "rtlsdr", "airspy", "bladerf", "hackrf"]
     assert wizard.model(Device("rtlsdr", "9", "Some stick")) == "rtlsdr"
     assert wizard.model(Device("lime", "1")) == "unknown"
 
@@ -200,10 +200,11 @@ def test_duplicate_serials_and_extra_sticks(tmp_path):
     out = io.StringIO()
     assert wizard.run_setup(args(tmp_path, simulate=devs, yes=True), out) == 0
     text = out.getvalue()
-    assert "share serial 00000001" in text and "rtl_eeprom" in text
+    assert "share serial 00000001" in text and "sdrbox rtl-serial" in text
     assert "matches 2 devices" in text
     conf = cfg.load(tmp_path / "stations.yaml")
-    assert conf.stations["rtl-free"].run == "free"
+    assert conf.stations["aprs"].decoder == "direwolf"
+    assert conf.stations["aprs"].freq == 144_800_000
 
 
 def test_two_of_a_kind_get_unique_names(tmp_path):

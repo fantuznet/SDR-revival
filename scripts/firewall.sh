@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Network filter for the box's web ports (nftables).
 #
-# The dashboard (8080), OpenWebRX+ (8073) and SoapyRemote (55132) should only
-# answer the local network. ufw cannot do that for OpenWebRX+: Docker writes
+# The dashboard (8080), OpenWebRX+ (8073), the aircraft map (8078), readsb's
+# Beast output (30005) and SoapyRemote (55132) should only answer the local
+# network. ufw cannot do that for OpenWebRX+: Docker writes
 # its own forwarding rules and published container ports skip ufw's chains.
 # This table filters in the prerouting hook at priority -150, before Docker's
 # port forwarding (-100), so it covers containers and host services alike.
@@ -11,7 +12,7 @@
 # Settings in /etc/sdr-box.conf (or the environment):
 #   SDR_FIREWALL=1                       0 makes `apply` remove the table instead
 #   SDR_ALLOWED_NETS="192.168.0.0/16 ..." networks that may connect (IPv4 and IPv6)
-#   SDR_FIREWALL_PORTS="8073 8080 55132"
+#   SDR_FIREWALL_PORTS="8073 8080 8078 30005 55132"
 #
 # Usage: firewall.sh render     print the nft rules (no root needed)
 #        sudo firewall.sh apply  load them (sdr-box-firewall.service runs this)
@@ -24,7 +25,7 @@ CONF="${SDR_BOX_CONF:-/etc/sdr-box.conf}"
 [[ -r "$CONF" ]] && source "$CONF"
 SDR_FIREWALL="${SDR_FIREWALL:-1}"
 SDR_ALLOWED_NETS="${SDR_ALLOWED_NETS:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fe80::/10 fc00::/7}"
-SDR_FIREWALL_PORTS="${SDR_FIREWALL_PORTS:-8073 8080 55132}"
+SDR_FIREWALL_PORTS="${SDR_FIREWALL_PORTS:-8073 8080 8078 30005 55132}"
 TABLE="sdr_box"
 
 join() { local IFS=,; echo "$*"; }

@@ -179,7 +179,7 @@ smoke_rtl() { # smoke_rtl <rtlsdr|nesdr>
   if idx=$(rtl_index_for "$dev"); then
     record "$dev" identify PASS "$name is index $idx: $(rtl_list | sed -n "/^ *$idx:/{s/^ *[0-9]*: *//;p}")"
   elif [[ -n "$idx" ]]; then
-    record "$dev" identify WARN "no stick named like a $name; assuming generic index $idx (set names: rtl_eeprom)"
+    record "$dev" identify WARN "no stick named like a $name; assuming generic index $idx (give each stick its own serial: sdrbox rtl-serial)"
   else
     record "$dev" identify FAIL "driver sees no stick for the $name (blacklist applied? rebooted?)"; return
   fi

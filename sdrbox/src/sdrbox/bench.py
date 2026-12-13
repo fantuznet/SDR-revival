@@ -8,7 +8,14 @@ pass/fail limits of docs/bringup.md:
     delivered sample rate         within 0.5 % of the asked rate, else FAIL
     read errors                   0, else FAIL; timeouts are a WARN
     clock error (with --carrier)  reported in ppm; WARN when it differs from
-                                  the stations file's ppm by more than 1
+                                  the stations file's ppm by more than 1;
+                                  FAIL for a radio set to `clock: external`
+                                  that is more than 0.2 ppm off (it is not
+                                  locked to the 10 MHz reference)
+
+The best carrier is one derived from the 10 MHz GPS reference: the HackRF
+locked to it (CLKIN) sending a CW tone into a dummy load, or a signal
+generator on the same reference (docs/bringup.md, "Clock reference").
 
 --together streams all radios at once, the USB and CPU stress test. The
 report is printed as a Markdown table (paste it into the hardware report
@@ -45,6 +52,8 @@ RANGE = {
 }
 RATE_FAIL_PCT = 0.5
 PPM_DRIFT_WARN = 1.0
+# A radio on the 10 MHz reference reads within this of 0 ppm when it is locked.
+LOCKED_PPM_FAIL = 0.2
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 
@@ -205,7 +214,19 @@ def judge(outcome: Outcome, spec: cfg.DeviceSpec | None, carrier: float | None) 
         else:
             ppm = round(ppm, 2) + 0.0  # no "-0.00"
             configured = spec.ppm if spec else 0.0
-            if abs(ppm - configured) > PPM_DRIFT_WARN:
+            if spec is not None and spec.clock == "external":
+                if abs(ppm) > LOCKED_PPM_FAIL:
+                    checks.append(
+                        (
+                            "clock",
+                            "FAIL",
+                            f"{ppm:+.2f} ppm: not locked to the 10 MHz reference "
+                            "(check the cable, the level and docs/bringup.md)",
+                        )
+                    )
+                else:
+                    checks.append(("clock", "PASS", f"{ppm:+.2f} ppm, locked to the reference"))
+            elif abs(ppm - configured) > PPM_DRIFT_WARN:
                 checks.append(
                     (
                         "clock",

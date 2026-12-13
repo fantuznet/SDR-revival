@@ -39,6 +39,11 @@ def server(tmp_path_factory):
     (tmp / "backups").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
     port = free_port()
+    # The server's output goes to a file, not a pipe: nobody reads a pipe while
+    # the tests run, and once its buffer is full the server blocks on its next
+    # log line, so every request (and the live updates) stalls.
+    log = tmp / "server.log"
+    log_fh = log.open("w")
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -65,7 +70,7 @@ def server(tmp_path_factory):
             "--db",
             str(tmp / "messages.db"),
         ],
-        stdout=subprocess.PIPE,
+        stdout=log_fh,
         stderr=subprocess.STDOUT,
         text=True,
     )
@@ -76,11 +81,13 @@ def server(tmp_path_factory):
             break
         except OSError:
             if proc.poll() is not None:
-                pytest.fail(proc.stdout.read())
+                pytest.fail(log.read_text())
             time.sleep(0.1)
     yield {"url": url, "stations": stations, "backups": tmp / "backups"}
     proc.terminate()
     proc.wait(10)
+    log_fh.close()
+    print(log.read_text()[-4000:])  # shown by pytest when a test failed
 
 
 @pytest.fixture
@@ -114,8 +121,8 @@ def log_in(page):
 def test_login_then_live_dashboard(page):
     log_in(page)
     expect(page.locator("#live")).to_have_text("live")
-    expect(page.locator("#devices .card")).to_have_count(5)
-    expect(page.locator("#summary")).to_contain_text("5/5 receivers present")
+    expect(page.locator("#devices .card")).to_have_count(6)
+    expect(page.locator("#summary")).to_contain_text("6/6 receivers present")
     expect(page.locator("#feed .msg").first).to_be_visible(timeout=15000)
     expect(page.locator("#logout")).to_be_visible()
 

@@ -154,7 +154,8 @@ def _rtl(p: Proposal, rtls: list[Device], found: list[Device], prompter: Prompte
     if dupes:
         p.notes.append(
             f"RTL sticks share serial {', '.join(dupes)}: give each its own with "
-            "`rtl_eeprom -d <n> -s <serial>`, then run `sdrbox setup` again"
+            "`sdrbox rtl-serial set <index> <serial>` (one stick plugged in at a time), "
+            "then run `sdrbox setup` again"
         )
     # ADS-B gets the V3 (TCXO, bias tee) and ISM/airband the NESDR when both are here.
     rank = {"rtl-v3": 0, "nesdr": 1}
@@ -178,7 +179,12 @@ def _rtl(p: Proposal, rtls: list[Device], found: list[Device], prompter: Prompte
     name = _add_device(p, _rtl_name(second), second, found)
     _add_station(p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M")
     _add_station(p, "airband", device=name, run="openwebrx", profiles=["airband"], autostart=False)
-    for extra in others[1:]:
+    if len(others) > 1:
+        # A third stick listens to APRS on 144.800 MHz (Europe's APRS channel).
+        third = others[1]
+        name = _add_device(p, _rtl_name(third), third, found)
+        _add_station(p, "aprs", device=name, run="decoder", decoder="direwolf", freq="144.8M")
+    for extra in others[2:]:
         name = _add_device(p, _rtl_name(extra), extra, found)
         _add_station(p, f"{name}-free", device=name, run="free")
 

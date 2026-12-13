@@ -23,15 +23,16 @@ with a summary of every probe that failed or is missing.
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 
-## Two RTL sticks, one serial
+## Several RTL sticks, one serial
 
-Both sticks often ship with serial `00000001`, so sdrbox cannot tell them
-apart (`sdrbox status` says "matches 2 devices"). Give one a new serial,
-with only that stick plugged in:
+Sticks often ship with serial `00000001`, so sdrbox cannot tell them apart
+(`sdrbox status` says "matches 2 devices"). Give each its own serial, with
+only that stick plugged in:
 
 ```bash
-rtl_eeprom -d 0 -s 00000002     # then unplug and replug it
-sdrbox devices                  # both serials listed
+sdrbox rtl-serial                    # index, serial, duplicates flagged
+sdrbox rtl-serial set 0 00001090     # then unplug and replug it
+sdrbox devices                       # every serial listed once
 ```
 
 Then match each device by serial in `/etc/sdrbox/stations.yaml`, or run

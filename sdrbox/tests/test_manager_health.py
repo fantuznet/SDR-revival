@@ -36,6 +36,7 @@ def test_autostart_starts_one_station_per_device(mgr):
     assert results == {
         "adsb": "started",
         "ism": "started",
+        "aprs": "started",
         "hf": "started",
         "vhf-uhf": "started",
         "explore": "started",
@@ -45,12 +46,12 @@ def test_autostart_starts_one_station_per_device(mgr):
     assert active == {
         "rtl-v3": "adsb",
         "nesdr": "ism",
+        "rtl-3": "aprs",
         "airspy": "hf",
         "bladerf": "vhf-uhf",
         "hackrf": "explore",
     }
-    assert wait_for(lambda: len(mgr.feed) >= 2)
-    assert {m["station"] for m in mgr.feed} == {"adsb", "ism"}
+    assert wait_for(lambda: {m["station"] for m in mgr.feed} >= {"adsb", "ism"})
 
 
 def test_switching_station_on_a_device(mgr):

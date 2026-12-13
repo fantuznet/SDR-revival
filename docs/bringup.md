@@ -16,28 +16,69 @@ licence.
 | --- | --- |
 | 50 Ω SMA terminator for each radio | Noise floor with nothing connected: a clean number to compare radios and days |
 | One wideband antenna, a short SMA cable, an FM band-stop filter | First signals; the filter avoids overload near FM transmitters (see [rf-frontend.md](rf-frontend.md)) |
-| A known carrier for clock calibration | See "Clock reference" below |
+| 10 MHz GPSDO, 40–50 dB of SMA attenuators, an SMA T or splitter | The clock reference for every radio (see "Clock reference" below) |
+| Oscilloscope | GPSDO level and shape before it goes into a clock input; USB 5 V and LNA supply ripple |
+| Logic analyzer | Optional: timing of the GPSDO's 1PPS, a PTT or relay line during TX tests |
 | Powered USB 2 hub (ideally one [uhubctl](https://github.com/mvp/uhubctl) can switch) | The RTL sticks; lets sdrbox power-cycle a hung stick |
 | 30 dB SMA attenuator, dummy load, band-pass filter | Only for step 7 (TX) |
 
 ## Clock reference
 
-`sdrbox bench --carrier F` measures each radio's clock error in ppm from a
-carrier at a known frequency. Switzerland has switched off 2G, so the usual
-GSM tool (kalibrate) finds nothing here. Options, best first:
+The box's reference is the 10 MHz GPS-disciplined oscillator (GPSDO). Every
+frequency measurement in this plan traces back to it: the radios that can
+take 10 MHz run from it directly, and every other radio is measured against
+a carrier derived from it. Switzerland has switched off 2G, so the usual GSM
+tool (kalibrate) finds nothing here anyway.
 
-1. A signal generator locked to a 10 MHz GPS reference (GPSDO). The HackRF
-   (CLKIN) and the Airspy R2 (external clock input) can also take that 10 MHz
-   directly, and the bladeRF's oscillator can be locked to it or to 1PPS
-   ([Taming your VCTCXO](https://github.com/Nuand/bladeRF/wiki/Taming-Your-VCTCXO)).
-2. A carrier steered by an atomic clock: DCF77 on 77.5 kHz or ALS162 on
-   162 kHz (France), through the SpyVerter or RTL direct sampling. This
-   checks the HF path only.
-3. A strong local FM station's carrier: good to about 1 ppm, enough to find
-   a badly wrong stick, not to calibrate a TCXO.
+Before connecting anything, look at the GPSDO output on the oscilloscope
+into a 50 Ω load and into high impedance: shape (square or sine), high and
+low level, and that it never goes below 0 V. Many GPSDOs have a sine output
+of +7 to +13 dBm that swings negative; that one must not go into a 3.3 V
+clock input.
 
-Write the result into the stations file as `ppm:` under the device. sdrbox
-then passes it to every decoder, sdrdsp job and OpenWebRX+.
+### Radios that take the 10 MHz
+
+| Radio | Input | What it wants | How to check it is locked |
+| --- | --- | --- | --- |
+| HackRF One | CLKIN (SMA) | 10 MHz square, 3.3 V, never above 3.3 V or below 0 V; high impedance ([HackRF docs](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)) | `hackrf_clock -i` says "clock signal detected"; it switches over when a receive or transmit starts |
+| bladeRF x115 | J71 pin 1, ground on J72 pin 2 | 10 MHz (or 1PPS) square, 1.8 V CMOS, 3.3 V tolerant; Nuand fed a 3.3 V GPSDO through a 10 dB attenuator ([Nuand](https://www.nuand.com/?p=4871)) | `bladeRF-cli -e "set vctcxo_tamer 10MHz"`, wait 10 minutes, `print trimdac`; then `flash_init_cal 115 <trim>` stores the trim so it starts calibrated even without the GPSDO |
+| Airspy R2 | 10 MHz clock input on the board's header (not an SMA) | 3.3 V logic | check the pinout on [airspy.com](https://airspy.com/airspy-r2/) before wiring; the bench below tells whether it locked |
+| RTL-SDR Blog V3, NESDR | none (only by modifying the board) | | measured against the reference, `ppm:` in the stations file |
+
+Mark the radios that run from the reference with `clock: external` in the
+stations file. sdrbox then refuses a `ppm:` for them (they need none), and
+`sdrbox bench --carrier` fails them if they read more than 0.2 ppm off,
+which means the reference is not reaching them (cable, level, or a radio
+that does not switch). For the bladeRF, tame once and store the trim, then
+leave it as `clock: internal` with its measured ppm (normally close to 0).
+
+The SpyVerter has its own oscillator: anything received through it carries
+the SpyVerter's error on top of the Airspy's, so calibrate HF with an HF
+carrier (below), not by trusting the Airspy's lock.
+
+### Carriers for the other radios
+
+Use one of these as `sdrbox bench --carrier F`, best first:
+
+1. **Harmonics of the GPSDO itself.** A 10 MHz square wave also carries
+   every odd multiple: 30, 50, 70 ... 150 MHz. Through 40 to 50 dB of
+   attenuation into the radio they are carriers at exactly known
+   frequencies, with nothing transmitted. Try `--carrier 150M`; the bench
+   needs 10 dB of SNR and says so when the line is too weak.
+2. **The HackRF on CLKIN as a signal source**, cabled into a dummy load
+   with an attenuator chain (at least 60 dB to the receiver): `sdrdsp
+   tx-test hackrf 144.3M cw --callsign HB9GUS --dummy-load
+   --carrier-seconds 45 --no-guard` while `sdrbox bench --carrier 144.3M
+   --seconds 30` runs. This is a transmission: amateur band, your licence,
+   into a dummy load only. `--no-guard` because sdrbox is stopped for the
+   bench.
+3. **Atomic-clock carriers** for the HF path: DCF77 on 77.5 kHz or ALS162 on
+   162 kHz (France), through the SpyVerter or RTL direct sampling.
+4. **A strong local FM station**: good to about 1 ppm, enough to find a
+   badly wrong stick, not to calibrate a TCXO.
+
+Write each RTL stick's result into the stations file as `ppm:` under the
+device. sdrbox then passes it to every decoder, sdrdsp job and OpenWebRX+.
 
 ## Steps and pass marks
 
@@ -48,8 +89,8 @@ opens the radios itself.
 | --- | --- | --- | --- |
 | 1. Host | #8 | `sudo sdrbox doctor`; check "USB link per radio" and the USB tree | Every radio on the link it needs (bladeRF 5000 Mbit/s, others 480), usbfs limit 0, no USB errors in the kernel log |
 | 2. Each radio alone, terminator on | #9 to #12 | `sdrbox bench <name> --seconds 60` | 0 dropped samples, rate within 0.5 %, level recorded |
-| 3. Clock | #9 to #12 | `sdrbox bench --carrier <F> --seconds 30` | ppm measured and written to the stations file; the RTL Blog V3 and the Airspy within about 2 ppm of 0 |
-| 4. First signals, antenna on | #9 to #12 | OpenWebRX+ or `sdrdsp rx`: FM broadcast, ADS-B on 1090 MHz, airband | Audio clear; ADS-B messages in the dashboard feed |
+| 3. Clock | #9 to #12 | GPSDO on the radios that take it; `sdrbox bench --carrier <F> --seconds 30` with a carrier from the GPSDO | `clock: external` radios within 0.2 ppm (locked); each RTL stick's ppm written to the stations file, the Blog V3 within about 2 ppm of 0 |
+| 4. First signals, antenna on | #9 to #12 | OpenWebRX+ or `sdrdsp rx`: FM broadcast, airband; the ADS-B station with its own antenna ([adsb.md](adsb.md)) | Audio clear; aircraft on the map at :8078 and in the dashboard feed |
 | 5. All together | #13 | `sdrbox bench --together --seconds 600` | 0 dropped samples on every radio over 10 minutes |
 | 6. Long run | #13 | `sudo systemctl start sdrbox`, 24 hours with the usual stations | Health log clean; `sdrbox_stream_overflows_total` and `sdrbox_usb_errors_total` stay at 0 ([monitoring.md](monitoring.md)); temperatures below 70 °C |
 | 7. TX (optional) | #11, #12 | `sdrdsp tx-test` into the attenuator and dummy load, with sdrbox running | Refused outside the band list; the TX guard pauses nearby receive stations and resumes them ([rf-frontend.md](rf-frontend.md#transmitting-in-the-same-box)) |

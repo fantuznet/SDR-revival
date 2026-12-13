@@ -29,6 +29,9 @@ class DeviceSpec:
     ppm: float = 0.0
     # Where uhubctl can switch the radio's power: (hub location, port), e.g. ("1-1", "2").
     power: tuple[str, str] | None = None
+    # "external": the radio runs from the 10 MHz reference (GPSDO) instead of
+    # its own crystal, so its clock error is ~0 and `ppm` must stay 0.
+    clock: str = "internal"
 
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
@@ -147,6 +150,31 @@ def _power(name: str, raw: Any) -> tuple[str, str] | None:
     return hub, port
 
 
+# Radios that can run from an external 10 MHz reference (docs/bringup.md):
+# HackRF One (CLKIN), Airspy R2 (clock input), bladeRF 1 (VCTCXO tamer).
+EXTERNAL_CLOCK_DRIVERS = ("hackrf", "airspy", "bladerf")
+CLOCKS = ("internal", "external")
+
+
+def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
+    clock = str(raw.get("clock", "internal"))
+    if clock not in CLOCKS:
+        raise ConfigError(f"device {name!r}: clock must be internal or external, got {clock!r}")
+    if clock == "external":
+        driver = str(raw["match"].get("driver", ""))
+        if driver and driver not in EXTERNAL_CLOCK_DRIVERS:
+            raise ConfigError(
+                f"device {name!r}: {driver} has no 10 MHz reference input "
+                f"(only {', '.join(EXTERNAL_CLOCK_DRIVERS)}); measure its ppm instead"
+            )
+        if ppm:
+            raise ConfigError(
+                f"device {name!r}: a radio on the external 10 MHz reference needs no ppm "
+                f"correction; remove 'ppm: {ppm:g}'"
+            )
+    return clock
+
+
 def parse(data: dict[str, Any]) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("stations file must be a mapping with 'devices' and 'stations'")
@@ -154,12 +182,14 @@ def parse(data: dict[str, Any]) -> Config:
     for name, raw in (data.get("devices") or {}).items():
         if not isinstance(raw, dict) or not isinstance(raw.get("match"), dict) or not raw["match"]:
             raise ConfigError(f"device {name!r}: needs a non-empty 'match' mapping")
+        ppm = _ppm(name, raw.get("ppm", 0))
         devices[name] = DeviceSpec(
             name=name,
             match={str(k): str(v) for k, v in raw["match"].items()},
             options={str(k): str(v) for k, v in (raw.get("options") or {}).items()},
-            ppm=_ppm(name, raw.get("ppm", 0)),
+            ppm=ppm,
             power=_power(name, raw.get("power")),
+            clock=_clock(name, raw, ppm),
         )
     stations = {
         name: _station(name, raw, devices) for name, raw in (data.get("stations") or {}).items()

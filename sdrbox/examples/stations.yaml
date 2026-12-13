@@ -12,16 +12,28 @@
 # openwebrx: where OpenWebRX+ keeps its settings and how to restart it. sdrbox
 #           writes the devices of running openwebrx stations there.
 
+#
+# RTL sticks usually all ship as serial 00000001: give each its own first
+# (`sdrbox rtl-serial`, one stick plugged in at a time), e.g. 00001090 for
+# the ADS-B one. ppm: measured clock error (`sdrbox bench --carrier`).
+# clock: external for radios fed from the 10 MHz GPS reference (HackRF CLKIN,
+# Airspy R2); they need no ppm. The bladeRF is tamed once and keeps its trim
+# (docs/bringup.md, "Clock reference").
 devices:
-  rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}
-  nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}
-  airspy:  {match: {driver: airspy}}
+  rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}   # ADS-B antenna
+  nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}   # VHF/UHF antenna
+  rtl-3:   {match: {driver: rtlsdr, serial: "00000003"}}   # 2 m antenna
+  airspy:  {match: {driver: airspy}, clock: external}
   bladerf: {match: {driver: bladerf}, options: {xb200: auto}}
-  hackrf:  {match: {driver: hackrf}}
+  hackrf:  {match: {driver: hackrf}, clock: external}
 
 stations:
+  # Aircraft for the map (adsb/docker-compose.yml, docs/adsb.md). readsb also
+  # takes gain (dB, lower it near an airport), bias_tee: true (V3 only, for an
+  # LNA on the mast) and beast_port (default 30005).
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
+  aprs:    {device: rtl-3, run: decoder, decoder: direwolf, freq: 144.8M}
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
   hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
@@ -62,7 +74,9 @@ tx_guard:
   pause: []           # stations to pause during any transmission
   max_seconds: 900    # they come back by themselves after this long at most
 
-# Where the antennas are: satellite passes are predicted for this point.
+# Where the antennas are: satellite passes are predicted for this point and
+# the ADS-B map is centred on it. Put your real position only in
+# /etc/sdrbox/stations.yaml (never in a public repository).
 location: {lat: 47.37, lon: 8.54, alt: 410}
 
 # Orbital elements for satellite schedules (needs: pip install 'sdrbox[sat]').

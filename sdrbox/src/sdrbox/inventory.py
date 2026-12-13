@@ -98,6 +98,12 @@ DEMO_DEVICES = [
         "label": "NooElec NESDR :: 00000002",
         "tuner": "R820T",
     },
+    {
+        "driver": "rtlsdr",
+        "serial": "00000003",
+        "label": "Realtek RTL2838UHIDIR :: 00000003",
+        "tuner": "R820T",
+    },
     {"driver": "airspy", "serial": "a74068c82f531693", "label": "AirSpy R2 [a74068c82f531693]"},
     {
         "driver": "bladerf",

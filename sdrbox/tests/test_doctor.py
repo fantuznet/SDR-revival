@@ -69,7 +69,7 @@ def test_cli_doctor_writes_file(tmp_path, example_config_path, monkeypatch):
     target = tmp_path / "r.md"
     assert main(["--config", str(example_config_path), "doctor", "-o", str(target)], out) == 0
     text = target.read_text()
-    assert "## Echo" in text and "5 devices" in text
+    assert "## Echo" in text and "6 devices" in text
     out = io.StringIO()
     assert main(["--config", str(example_config_path), "doctor", "--stdout"], out) == 0
     assert "## Echo" in out.getvalue()

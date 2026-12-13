@@ -9,6 +9,8 @@ change if it ever faces anything else.
 | --- | --- |
 | 8080 | sdrbox dashboard and API |
 | 8073 | OpenWebRX+ |
+| 8078 | Aircraft map, tar1090 ([adsb.md](adsb.md)) |
+| 30005 | readsb Beast output (the map reads it; feeders may too) |
 | 55132 | SoapyRemote (only if you run it) |
 
 ufw alone does not protect OpenWebRX+: Docker publishes container ports
@@ -46,7 +48,8 @@ it: `sudo systemctl enable --now sdr-box-firewall`.
 ## Updates
 
 The OpenWebRX+ image is pinned to a release and digest in
-`openwebrx/docker-compose.yml` instead of `:latest`, so an upstream change
+`openwebrx/docker-compose.yml` instead of `:latest` (the map in
+`adsb/docker-compose.yml` by digest), so an upstream change
 never arrives unannounced. Dependabot proposes the update as a pull request
 every Monday; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`. For the OS, enable `unattended-upgrades` for

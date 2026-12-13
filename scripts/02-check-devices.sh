@@ -54,7 +54,7 @@ rtlsdr_identify() {
   rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/^ */  /'
   local serials; serials=$(rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/.*SN: *//' | sort)
   if [[ $n -ge 2 && -n "$(uniq -d <<<"$serials")" ]]; then
-    record rtlsdr identify WARN "$n sticks but duplicate serials; set unique ones with: rtl_eeprom -d <index> -s <serial>"
+    record rtlsdr identify WARN "$n sticks but duplicate serials; set unique ones with: sdrbox rtl-serial (one stick plugged in at a time)"
   else
     record rtlsdr identify PASS "$n stick(s), serials: $(tr '\n' ' ' <<<"$serials")"
   fi
