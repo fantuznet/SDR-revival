@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# CI: the Raspberry Pi edge-node install (scripts/01-install.sh --edge) in a
+# clean Debian 13 or Ubuntu 26.04 arm64 container, as image/pi/chroot-setup.sh
+# runs it inside the Pi images. Run as root in a throwaway container:
+#
+#   docker run --rm --platform linux/arm64 -v "$PWD:/src" -w /src debian:trixie scripts/ci/edge-test.sh
+#
+# No radios are needed: device checks use --simulate.
+set -euo pipefail
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+# shellcheck source=../lib.sh
+source "$REPO/scripts/lib.sh"
+need_root
+export DEBIAN_FRONTEND=noninteractive
+FAILS=0
+check() { # check <description> <command...>
+  local what="$1"; shift
+  if "$@" >/tmp/check.out 2>&1; then ok "$what"
+  else fail "$what"; sed 's/^/    /' /tmp/check.out | tail -n 30; FAILS=$((FAILS + 1)); fi
+}
+detect_distro
+info "Edge-node install test on $PRETTY_NAME ($(uname -m))"
+
+# The image creates the login user before the packages, so does this test.
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends passwd >/dev/null
+id sdr >/dev/null 2>&1 || useradd -m -s /bin/bash sdr
+
+SDRBOX_YES=1 SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs
+
+info "What the edge node has, and what it leaves out"
+check "sdrbox installed" dpkg -s sdrbox
+check "no GNU Radio, sdrdsp or sdr-box metapackage" \
+  bash -c '! dpkg -l gnuradio sdrdsp sdr-box 2>/dev/null | grep -q "^ii"'
+check "no Docker" bash -c '! command -v docker'
+check "SoapySDRServer, rtl_433, direwolf, bladeRF-cli on PATH" \
+  bash -c 'command -v SoapySDRServer && command -v rtl_433 && command -v direwolf && command -v bladeRF-cli'
+check "SoapySDR modules for all four radios" \
+  bash -c 'SoapySDRUtil --info | grep -q rtlsdr && SoapySDRUtil --info | grep -q airspy &&
+           SoapySDRUtil --info | grep -q hackrf && SoapySDRUtil --info | grep -q bladerf'
+check "sdr-soapyremote.service enabled" test -L /etc/systemd/system/multi-user.target.wants/sdr-soapyremote.service
+check "usbfs limit lifted at boot" grep -q usbfs_memory_mb /etc/tmpfiles.d/sdr-edge.conf
+check "socket buffers for SoapyRemote" test -f /etc/sysctl.d/60-sdr-soapyremote.conf
+check "kernel driver blacklist" test -f /etc/modprobe.d/sdr-box-blacklist.conf
+check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
+check "user sdr in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev'
+check "first-boot unit present" test -f /usr/lib/systemd/system/sdrbox-firstboot.service
+if have systemd-analyze; then
+  check "systemd-analyze verify sdr-soapyremote.service" \
+    systemd-analyze verify /etc/systemd/system/sdr-soapyremote.service
+fi
+check "01-install.sh --edge --check: nothing missing" \
+  "$REPO/scripts/01-install.sh" --edge --with-debs --check
+
+info "Edge profile in sdrbox"
+cat > /tmp/radios.yaml <<'EOF'
+- {driver: rtlsdr, serial: "00000001", label: "Generic RTL2832U OEM :: 00000001"}
+- {driver: rtlsdr, serial: "00000002", label: "NooElec NESDR :: 00000002"}
+- {driver: rtlsdr, serial: "00000003", label: "RTL2838 :: 00000003"}
+- {driver: airspy, serial: a7, label: "AirSpy R2"}
+- {driver: bladerf, serial: b1, label: "bladeRF"}
+EOF
+for b in pi3 pi4; do
+  check "setup on a $b: edge stations, no OpenWebRX+, wideband radios shared" bash -c "
+    SDRBOX_BOARD=$b sdrbox --config /tmp/$b.yaml setup --yes --simulate /tmp/radios.yaml >/tmp/$b.out &&
+    sdrbox --config /tmp/$b.yaml check && ! grep -q 'run: openwebrx' /tmp/$b.yaml &&
+    grep -q 'airspy-shared' /tmp/$b.yaml && grep -q 'bladerf-shared' /tmp/$b.yaml"
+  check "sdrbox board on a $b: the proposed stations fit" \
+    env SDRBOX_BOARD=$b sdrbox --config /tmp/$b.yaml --simulate /tmp/radios.yaml board
+done
+check "a Pi 3 autostarts two RTL decoders, a Pi 4 three" bash -c \
+  '! grep -q direwolf /tmp/pi3.yaml && grep -q direwolf /tmp/pi4.yaml'
+
+echo
+[[ $FAILS == 0 ]] || die "$FAILS check(s) failed"
+ok "All edge-node checks passed ($PRETTY_NAME)"

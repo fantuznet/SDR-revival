@@ -1,0 +1,25 @@
+# Raspberry Pi edge node: lend this machine's radios to the main SDR box over
+# the network (SoapyRemote, TCP/UDP port 55132). The main box lists the node
+# under `remotes:` in /etc/sdrbox/stations.yaml. A radio a local sdrbox job
+# holds is busy; give the radios you want to share `run: free` here.
+# Installed and enabled by scripts/01-install.sh --edge (and the Pi images).
+[Unit]
+Description=SoapyRemote server: share this node's radios with the main SDR box
+Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/raspberry-pi.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/SoapySDRServer --bind
+KillMode=process
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+SupplementaryGroups=plugdev
+LimitRTPRIO=99
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

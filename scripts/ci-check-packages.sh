@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # CI: check that every package in config/packages/*.list resolves on this
 # distribution (run inside a ubuntu:26.04 or debian:trixie container as root).
-# Fails if a name from base.list is missing; reports the rest.
+# Fails if a name from base.list or edge.list is missing; reports the rest.
+# Usage: scripts/ci-check-packages.sh [LIST...]   (default: every list)
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
@@ -12,8 +13,8 @@ echo "Checking packages on $PRETTY_NAME"
 setup_repos
 
 fail=0
-for list in ../config/packages/*.list; do
-  name=$(basename "$list" .list)
+lists=("$@"); [[ ${#lists[@]} -gt 0 ]] || for l in ../config/packages/*.list; do lists+=("$(basename "$l" .list)"); done
+for name in "${lists[@]}"; do
   while read -r p; do
     extra=""; [[ $p == sdrpp ]] && extra="$BACKPORTS"
     # shellcheck disable=SC2086
@@ -23,7 +24,7 @@ for list in ../config/packages/*.list; do
     fi
     if [[ -z "$cand" || "$cand" == "(none)" ]]; then
       printf '%-12s %-28s MISSING\n' "$name" "$p"
-      [[ $name == base ]] && fail=1
+      [[ $name == base || $name == edge ]] && fail=1
     else
       printf '%-12s %-28s %s\n' "$name" "$p" "$cand"
     fi

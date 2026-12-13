@@ -39,6 +39,10 @@ def test_fmt_hz():
 def test_device_specs():
     assert parse_spec("rtlsdr:serial=00000001").soapy_args() == "driver=rtlsdr,serial=00000001"
     assert parse_spec("bladerf").soapy_args() == "driver=bladerf"
+    # A radio on a Raspberry Pi edge node goes through SoapyRemote.
+    assert parse_spec("airspy:serial=a7,remote=tcp://pi:55132").soapy_args() == (
+        "driver=remote,remote:driver=airspy,serial=a7,remote=tcp://pi:55132"
+    )
     assert parse_spec("file:x.sigmf-meta").args == "x.sigmf-meta"
     with pytest.raises(ValueError):
         parse_spec("usrp")

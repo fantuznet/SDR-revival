@@ -14,12 +14,13 @@ from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
 from .units import format_hz
 
 
-def make_backend(simulate: str | None) -> Backend:
+def make_backend(simulate: str | None, remotes=()) -> Backend:
+    """Real radios (plus those of the edge nodes in `remotes`), or simulated ones."""
     if simulate is None:
         from .inventory import SoapyBackend
 
         try:
-            return SoapyBackend()
+            return SoapyBackend(remotes)
         except ImportError:
             sys.exit(
                 "SoapySDR Python bindings not found (apt install python3-soapysdr), "
@@ -36,12 +37,20 @@ def _table(rows: list[list[str]], out) -> None:
         out.write("  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip() + "\n")
 
 
+def _remotes(args) -> list:
+    from .remotes import from_config_file
+
+    return from_config_file(args.config) if args.simulate is None else []
+
+
 def cmd_devices(args, out) -> int:
-    found = make_backend(args.simulate).enumerate()
+    found = make_backend(args.simulate, _remotes(args)).enumerate()
     if not found:
         out.write("No SDRs found. Check `lsusb` and ./scripts/02-check-devices.sh\n")
         return 1
-    rows = [["DRIVER", "SERIAL", "LABEL"]] + [[d.driver, d.serial, d.label] for d in found]
+    rows = [["DRIVER", "SERIAL", "NODE", "LABEL"]] + [
+        [d.driver, d.serial, d.get("node") or "local", d.label] for d in found
+    ]
     _table(rows, out)
     return 0
 
@@ -82,7 +91,7 @@ def cmd_status(args, out) -> int:
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    found = make_backend(args.simulate).enumerate()
+    found = make_backend(args.simulate, _remotes(args)).enumerate()
     resolved = cfg.resolve(conf, found)
     rows = [["NAME", "DEVICE", "STATE", "JOB"]]
     for name, r in resolved.items():
@@ -127,7 +136,10 @@ def cmd_serve(args, out) -> int:
         settings = Settings(
             data_dir=Path(args.data_dir), demo=settings.demo, location=settings.location
         )
-    manager = Manager(conf, make_backend(args.simulate), settings)
+    from .remotes import of as remotes_of
+
+    backend = make_backend(args.simulate, remotes_of(conf) if args.simulate is None else [])
+    manager = Manager(conf, backend, settings)
     exts = extensions.build(args, conf, manager)
     app = create_app(
         manager,

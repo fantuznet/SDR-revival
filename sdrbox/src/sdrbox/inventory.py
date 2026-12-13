@@ -21,8 +21,9 @@ class Device:
 
     @property
     def key(self) -> str:
-        """Stable identity: driver plus serial number."""
-        return f"{self.driver}:{self.serial}"
+        """Stable identity: driver plus serial number (plus '@node' on an edge node)."""
+        node = dict(self.extra).get("node")
+        return f"{self.driver}:{self.serial}@{node}" if node else f"{self.driver}:{self.serial}"
 
     def get(self, name: str) -> str | None:
         if name == "driver":
@@ -33,8 +34,22 @@ class Device:
             return self.label
         return dict(self.extra).get(name)
 
+    @property
+    def remote(self) -> str:
+        """SoapyRemote URL of the node the radio is on, or '' for a local radio."""
+        return dict(self.extra).get("remote", "")
+
     def soapy_args(self) -> str:
-        """Device string for SoapySDR-based tools: 'driver=rtlsdr,serial=...'."""
+        """Device string for SoapySDR-based tools: 'driver=rtlsdr,serial=...'.
+
+        A radio on an edge node goes through SoapyRemote:
+        'driver=remote,remote=tcp://pi:55132,remote:driver=rtlsdr,serial=...'.
+        """
+        if self.remote:
+            return (
+                f"driver=remote,remote={self.remote},remote:driver={self.driver},"
+                f"serial={self.serial}"
+            )
         return f"driver={self.driver},serial={self.serial}"
 
     @classmethod
@@ -68,20 +83,55 @@ class SimulatedBackend:
         self._devices = [d for d in self._devices if d.key != key]
 
 
-class SoapyBackend:
-    """Real devices through the SoapySDR Python bindings."""
+def from_remote(result: dict[str, str], node: str) -> Device | None:
+    """A SoapyRemote find result as a Device of its real driver, tagged with its node.
 
-    def __init__(self) -> None:
+    SoapyRemote reports the server's driver as 'remote:driver' (and SoapySDR
+    sets 'driver' to 'remote'); the URL is in 'remote'.
+    """
+    kw = {str(k): str(v) for k, v in result.items()}
+    real = kw.pop("remote:driver", "")
+    if not real or real in {"remote", "audio"} or not kw.get("remote"):
+        return None
+    kw.pop("remote:type", None)
+    kw["driver"] = real
+    kw["node"] = node
+    return Device.from_kwargs(kw)
+
+
+class SoapyBackend:
+    """Real devices through the SoapySDR Python bindings.
+
+    `remotes` (remotes.Remote) adds the radios of Raspberry Pi edge nodes,
+    found through their SoapyRemote servers. A node that does not answer adds
+    nothing: its devices show as "not plugged in".
+    """
+
+    def __init__(self, remotes=()) -> None:
         import SoapySDR
 
         self._soapy = SoapySDR
+        self._remotes = list(remotes)
 
     def enumerate(self) -> list[Device]:
         found = []
         for result in self._soapy.Device.enumerate():
             found.append(Device.from_kwargs({k: result[k] for k in result}))
-        # Soapy's "remote" and "audio" drivers are not SDR hardware.
-        return [d for d in found if d.driver not in {"remote", "audio"}]
+        # Soapy's "remote" and "audio" drivers are not SDR hardware; remote
+        # radios come only from the nodes named in the stations file.
+        found = [d for d in found if d.driver not in {"remote", "audio"}]
+        for r in self._remotes:
+            try:
+                results = self._soapy.Device.enumerate(
+                    {"driver": "remote", "remote": r.url, "remote:timeout": "2000000"}
+                )
+            except Exception:  # an unreachable node must not hide the local radios
+                continue
+            for result in results:
+                dev = from_remote({k: result[k] for k in result}, r.name)
+                if dev is not None:
+                    found.append(dev)
+        return found
 
 
 # Typical set for this box, used by `--simulate` with no file.

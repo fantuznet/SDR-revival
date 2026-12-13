@@ -152,6 +152,71 @@ Ubuntu ISO is larger than the 2 GiB limit for GitHub release assets, so the
 images are not attached to releases; build your own with your SSH key for
 real use.
 
+## Raspberry Pi SD-card images
+
+`build-pi.sh` makes a ready-to-boot microSD image for a Raspberry Pi 3 or 4
+running as an *edge node*: a few radios with light decoders, and the
+wideband radios lent to the main box over the network. What a Pi can carry,
+first boot and use from the main box: [docs/raspberry-pi.md](../docs/raspberry-pi.md).
+Nothing here erases a disk: you write the image to a card yourself.
+
+```sh
+sudo image/build-pi.sh raspios --ssh-key ~/.ssh/id_ed25519.pub   # Raspberry Pi OS Lite 64-bit
+sudo image/build-pi.sh ubuntu  --ssh-key ~/.ssh/id_ed25519.pub   # Ubuntu Server 26.04 for Pi
+```
+
+Needs root, `curl xz-utils fdisk e2fsprogs git openssl`, and an arm64 host
+(a Pi 4, an arm64 server or GitHub's arm64 runner), or `qemu-user-static` on
+x86 (slow). Output in `dist/image/`:
+
+```text
+dist/image/sdr-box-0.4.0-pi-raspios-2026-12-11-arm64.img.xz
+dist/image/sdr-box-0.4.0-pi-ubuntu-26.04.1-arm64.img.xz
+```
+
+What the script does:
+
+1. Downloads the pinned upstream image into `~/.cache/sdr-box-iso` and checks
+   its SHA-256: Raspberry Pi OS Lite from raspberrypi.com, Ubuntu from
+   `cdimage.ubuntu.com/releases/26.04.1/release/SHA256SUMS`.
+2. Grows the root partition by `--grow` MiB, loop-mounts the image and,
+   in a chroot, runs [pi/chroot-setup.sh](pi/chroot-setup.sh): creates the
+   login user (password hash, SSH key), then `scripts/01-install.sh --edge
+   --with-debs` and `scripts/06-adsb.sh --no-map`. It also enables the
+   first-boot wizard, the SoapyRemote server and the firewall, and removes
+   the SSH host keys (the Pi makes its own at first boot).
+3. Writes `user-data`, `network-config` and `meta-data` for cloud-init to the
+   boot partition (hostname, time zone, keyboard, Wi-Fi). Both systems read
+   them at first boot, and you can edit them on the card before that.
+4. Trims, compresses with xz and writes the `.sha256` (plus a
+   `.credentials.txt` when the password was generated).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `raspios` or `ubuntu` | required | which upstream image |
+| `--ssh-key FILE` | none | public key(s) for the user; turns SSH password login off |
+| `--password-hash HASH` | generated | `openssl passwd -6`; without it a random password is printed, saved next to the image and expires at first login |
+| `--hostname`, `--user` | `sdrbox-pi`, `sdr` | |
+| `--timezone`, `--keymap` | `Etc/UTC`, `us` | |
+| `--wifi-ssid`, `--wifi-password-file` | none | join a Wi-Fi network (stored in clear text in `network-config` on the card) |
+| `--country CC` | `CH` | Wi-Fi regulatory domain |
+| `--no-packages` | off | leave the software out; the Pi installs it at first boot over the network |
+| `--no-adsb` | off | do not build readsb into the image |
+| `--grow MIB` | 2048 | extra space for the software |
+| `--img FILE` | download | use an upstream `.img.xz` you already have (still verified) |
+| `--no-compress` | off | keep the plain `.img` |
+| `--render-only DIR` | | write the cloud-init files only (used by CI) |
+
+CI: every pull request renders the cloud-init files and validates them with
+`cloud-init schema` on Debian 13 and Ubuntu 26.04 ("Pi image configs"), and
+runs `01-install.sh --edge` natively on arm64 ("Pi edge install"). The
+[Pi image workflow](../.github/workflows/pi-image.yml) builds both images on
+an arm64 runner and checks what is inside them
+([scripts/ci/pi-image-check.sh](../scripts/ci/pi-image-check.sh)). It runs
+for pull requests that touch them (test build, nothing kept), on demand
+(**Actions → Raspberry Pi image → Run workflow**, artifacts kept 14 days) and
+for `v*` tags. Kept images use the `SDRBOX_IMAGE_PASSWORD_HASH` secret.
+
 ## Updating the pins
 
 - Ubuntu: take the new file name and hash from
@@ -159,3 +224,10 @@ real use.
   and `UBUNTU_SHA256`.
 - Debian: set `DEBIAN_VERSION` to the new point release (for example 13.3.0);
   the signed `SHA256SUMS` is checked automatically.
+- Raspberry Pi OS: take the newest *Raspberry Pi OS Lite (64-bit)* file name
+  and SHA-256 from `https://www.raspberrypi.com/software/operating-systems/`
+  and update `RASPIOS_DATE`, `RASPIOS_IMG` and `RASPIOS_SHA256` in
+  `build-pi.sh`.
+- Ubuntu for Raspberry Pi: `UBUNTU_PI_VERSION` and `UBUNTU_PI_SHA256` from
+  `https://cdimage.ubuntu.com/releases/<version>/release/SHA256SUMS`
+  (the `preinstalled-server-arm64+raspi` line).

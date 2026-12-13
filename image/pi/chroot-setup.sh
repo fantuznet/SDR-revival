@@ -1,0 +1,115 @@
+#!/bin/bash
+# Runs inside the Raspberry Pi image (chroot) from image/build-pi.sh.
+# Creates the login user, installs the edge-node software with
+# scripts/01-install.sh --edge, builds readsb, arms the first-boot wizard and
+# leaves the image ready to boot on a Pi 3 or Pi 4. Nothing here transmits.
+set -euo pipefail
+MEDIA=/opt/sdr-box/media
+SRC=/opt/sdr-box/src
+mkdir -p /var/log/sdr-box
+exec > >(tee -a /var/log/sdr-box/install-image.log) 2>&1
+echo "== sdr-box Pi image setup $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# shellcheck source=/dev/null
+. "$MEDIA/image.env"
+USERNAME="$SDRBOX_IMAGE_USER"
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+
+# 1. Hostname (cloud-init sets it again from user-data at first boot).
+echo "$SDRBOX_IMAGE_HOSTNAME" > /etc/hostname
+if grep -q '^127\.0\.1\.1' /etc/hosts; then
+  sed -i -E "s/^127\.0\.1\.1.*/127.0.1.1\t$SDRBOX_IMAGE_HOSTNAME/" /etc/hosts
+else
+  printf '127.0.1.1\t%s\n' "$SDRBOX_IMAGE_HOSTNAME" >> /etc/hosts
+fi
+
+# 2. The login user, before the packages: the sdrbox package then reuses it
+#    as its service user when it is called "sdr" (as on the PC images).
+groupadd -f plugdev
+if ! id "$USERNAME" >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -c "SDR box" "$USERNAME"
+fi
+usermod -p "$SDRBOX_IMAGE_PASSWORD_HASH" "$USERNAME"
+for g in sudo adm plugdev dialout video gpio i2c spi netdev; do
+  getent group "$g" >/dev/null && usermod -aG "$g" "$USERNAME"
+done
+home=$(getent passwd "$USERNAME" | cut -d: -f6)
+if grep -q . "$MEDIA/authorized_keys" 2>/dev/null; then
+  install -d -m 0700 -o "$USERNAME" -g "$USERNAME" "$home/.ssh"
+  install -m 0600 -o "$USERNAME" -g "$USERNAME" "$MEDIA/authorized_keys" "$home/.ssh/authorized_keys"
+  # With a key in place SSH takes keys only: the password hash is inside the
+  # image file, so it must not open SSH too. The console still takes it.
+  install -d /etc/ssh/sshd_config.d
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/10-sdr-box.conf
+  echo "SSH keys installed for $USERNAME; SSH password login off"
+fi
+if [[ "$SDRBOX_IMAGE_EXPIRE_PASSWORD" == 1 ]]; then
+  chage -d 0 "$USERNAME"
+  echo "generated password expires at first login"
+fi
+# Raspberry Pi OS would ask for a new user on the console at first boot.
+if [[ "$SDRBOX_IMAGE_DISTRO" == raspios ]]; then
+  systemctl disable userconfig.service >/dev/null 2>&1 || true
+  systemctl mask userconfig.service >/dev/null 2>&1 || true
+fi
+chown -R "$USERNAME:$USERNAME" "$SRC"
+
+# 3. Software: the edge node install, from the copy of this repository.
+if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
+  SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --edge --with-debs
+  if [[ "$SDRBOX_IMAGE_ADSB" == 1 ]]; then
+    "$SRC/scripts/06-adsb.sh" --no-map
+  fi
+  # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
+  # found (edge profile on a Pi) and starts sdrbox.
+  systemctl enable sdrbox-firstboot.service
+  # SoapyRemote has no login: dashboard and radio ports answer only to
+  # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
+  systemctl enable sdr-box-firewall.service
+else
+  # No packages in the image: install them at the first boot, over the network.
+  cat > /etc/systemd/system/sdr-box-image-firstboot.service <<UNIT
+[Unit]
+Description=SDR box first boot: install the edge node software once (image fallback)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/sdr-box/image-firstboot.done
+
+[Service]
+Type=oneshot
+Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
+ExecStart=$SRC/scripts/01-install.sh --edge --with-debs
+ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/image-firstboot.done'
+ExecStartPost=/bin/systemctl --no-block start sdrbox-firstboot.service
+StandardOutput=append:/var/log/sdr-box/firstboot.log
+StandardError=append:/var/log/sdr-box/firstboot.log
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl enable sdr-box-image-firstboot.service
+fi
+
+# 4. SSH on, with host keys made on the Pi at first boot (never shared
+#    between images).
+cat > /etc/systemd/system/sdr-ssh-hostkeys.service <<'UNIT'
+[Unit]
+Description=Create SSH host keys on the first boot of an SDR box image
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+Before=ssh.service ssh.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable sdr-ssh-hostkeys.service
+systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket
+rm -f /etc/ssh/ssh_host_*
+
+# 5. Leave a clean image.
+apt-get clean
+rm -rf /var/lib/apt/lists/* "$SRC/dist" /tmp/* 2>/dev/null || true
+echo "== done"

@@ -1,0 +1,159 @@
+# Raspberry Pi 3 and 4: the edge node
+
+An old Raspberry Pi can still do useful SDR work, but not everything the
+i5 box does. This page explains what each model can carry, how to put the
+SDR box software on one with a ready-made SD-card image, and how the main
+box uses the Pi's radios over the network.
+
+## What a Pi can carry
+
+A Pi is limited by its USB bus and CPU much more than by the radios. These
+figures come from the USB arithmetic (bytes per sample × sample rate) and
+common reports. `sdrbox bench` measures the real figures on your hardware.
+
+| | Pi 3B / 3B+ (and Zero 2 W) | Pi 4B / 400 / CM4 |
+| --- | --- | --- |
+| CPU, RAM | 4× Cortex-A53 1.2–1.4 GHz, 1 GB | 4× Cortex-A72 1.5–1.8 GHz, 1–8 GB |
+| USB | one USB 2 link, **shared with Ethernet**, ~30 MB/s usable in total | USB 3 controller on one PCIe lane, ~350 MB/s for all ports; Gigabit Ethernet on its own link |
+| RTL-SDR (2.4 MS/s ≈ 5 MB/s) | 1–2 sticks with decoders (ADS-B, rtl_433, APRS) | 3 sticks with decoders |
+| Airspy R2 (10 MS/s ≈ 40 MB/s) | 2.5 MS/s at most, as a remote receiver | 10 MS/s recording or remote receiver |
+| HackRF One (USB 2, 2 bytes/sample) | ~4 MS/s, only while Ethernet is quiet | ~8–10 MS/s; TX of prepared files works |
+| bladeRF x115 (USB 3, 4 bytes/sample) | works over USB 2 at a few MS/s; not worth it | 5–10 MS/s recording or remote receiver; needs its 5 V jack or a powered hub |
+| OpenWebRX+ | no | possible with one RTL stick and few listeners, not set up by the image |
+| Good job for it | ADS-B feeder plus one narrowband decoder | remote receiver for the i5, or 2–3 radios with light decoders |
+
+`sdrbox board` prints these limits for the Pi it runs on, checks the
+stations file against them, and reports under-voltage (`vcgencmd
+get_throttled`). The periodic health check runs the same checks.
+
+### Power
+
+A Pi's USB ports share 1.2 A in total. A bladeRF, a HackRF with its amplifier
+or several RTL sticks need more than that, and an under-powered radio drops
+off the bus at random. Use:
+
+- the official power supply (Pi 3: 5 V 2.5 A micro-USB; Pi 4: 5 V 3 A USB-C);
+- a **powered USB hub** for the radios. A USB 3 hub is best on the Pi 4,
+  with the bladeRF on it or on its own 5 V barrel jack;
+- short, good cables; `sdrbox doctor` shows each radio's USB link speed.
+
+## The SD-card images
+
+Two images, both 64-bit, both boot on the Pi 3, 3B+, 4, 400, CM4 and
+Zero 2 W:
+
+| Image | Based on | Pick it when |
+| --- | --- | --- |
+| `raspios` | Raspberry Pi OS Lite, 2026-12-11 (Debian 13 "trixie") | default: best Pi firmware and USB support, lightest on 1 GB |
+| `ubuntu` | Ubuntu Server 26.04.1 for Raspberry Pi | you want the same system as an Ubuntu PC |
+
+Both images contain the same software, installed by `scripts/01-install.sh
+--edge`:
+
+- drivers and SoapySDR modules for the RTL-SDR, Airspy, HackRF and bladeRF
+  (with the x115 FPGA image), and the **SoapyRemote server**;
+- the sdrbox controller and dashboard (port 8080), and readsb, rtl_433,
+  direwolf and multimon-ng;
+- no GNU Radio, desktop tools or Docker: they do not fit a Pi 3 and are not
+  needed on a node.
+
+### Get an image
+
+From GitHub: **Actions → Raspberry Pi image → Run workflow**, pick the
+image, and download it from the run's artifacts once it finishes (kept 14
+days). It uses the repository secret `SDRBOX_IMAGE_PASSWORD_HASH` and,
+if set, the variable `SDRBOX_IMAGE_SSH_KEY`, like the USB installer.
+
+Or build it yourself, on a Pi 4, another arm64 machine or an x86 PC with
+`qemu-user-static`. The x86 route is much slower:
+
+```sh
+sudo apt install curl xz-utils fdisk e2fsprogs git openssl
+sudo image/build-pi.sh raspios --ssh-key ~/.ssh/id_ed25519.pub --timezone Europe/Zurich --keymap ch
+sudo image/build-pi.sh ubuntu  --ssh-key ~/.ssh/id_ed25519.pub \
+  --wifi-ssid MyWifi --wifi-password-file ~/wifi.txt
+```
+
+All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-images).
+
+### Write it and boot
+
+1. Write the `.img.xz` to a microSD card of 8 GB or more: Raspberry Pi
+   Imager (**Choose OS → Use custom**; skip its "OS customisation", because
+   the image already has its user), balenaEtcher, or
+   `xz -dc sdr-box-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`.
+2. Optional: before the first boot, edit `user-data` (hostname, time zone)
+   or `network-config` (Wi-Fi) on the card's boot partition. Any computer can
+   read that partition.
+3. Plug in Ethernet, the powered hub and the radios, then power the Pi. The
+   first boot takes a few minutes: it grows the file system, makes the SSH
+   host keys and runs the setup wizard, which writes
+   `/etc/sdrbox/stations.yaml` for the radios it finds and starts sdrbox.
+4. `ssh sdr@sdrbox-pi.local`. A generated password (local builds without
+   `--password-hash`) must be changed at the first login. Then run
+   `sdrbox board` and `sdrbox status`, and open `http://sdrbox-pi.local:8080`.
+
+### What the wizard proposes on a Pi
+
+The edge profile (`sdrbox setup --profile edge`, automatic on a Pi):
+
+| Radio | Pi 3 | Pi 4 |
+| --- | --- | --- |
+| 1st RTL stick | ADS-B (readsb) | ADS-B (readsb) |
+| 2nd RTL stick | rtl_433 (433.92 MHz) | rtl_433 (433.92 MHz) |
+| 3rd RTL stick | left free (USB budget) | APRS (direwolf, 144.800 MHz) |
+| Airspy, bladeRF, HackRF | free, shared with the main box | free, shared with the main box |
+
+"Free" radios are the ones the SoapyRemote server lends to the main box. A
+radio that a local job holds is busy for remote use.
+
+## Using the Pi's radios from the main box
+
+The Pi runs `sdr-soapyremote.service` (SoapySDRServer, port 55132). On the
+i5, list the node in `/etc/sdrbox/stations.yaml`:
+
+```yaml
+remotes:
+  pi4: {host: sdrbox-pi.local}          # port 55132, dashboard 8080
+devices:
+  far-airspy: {match: {driver: airspy, node: pi4}}
+stations:
+  far-2m: {device: far-airspy, run: openwebrx, profiles: ["2m"]}
+```
+
+- `sdrbox devices` lists the node's radios with a `NODE` column, and
+  `sdrbox nodes` checks that each node answers.
+- What works with a remote radio: OpenWebRX+ (sdrbox writes its
+  `soapy_remote` device type), `run: sdrdsp`, rtl_433, and SDR++ or GNU
+  Radio on a free station (device string `driver=remote,remote=tcp://sdrbox-pi.local:55132,remote:driver=airspy`).
+- What does not: readsb, direwolf, multimon and recordings with
+  `record-iq.sh` open the USB device themselves. Run those on the Pi.
+- The main box needs the SoapyRemote client module (`soapysdr-module-remote`,
+  in the base package list) and mDNS (`libnss-mdns`) for `.local` names, or
+  use the Pi's IP address.
+- Bandwidth: samples cross the network as 16-bit values, so 2.4 MS/s is about
+  10 MB/s and 10 MS/s about 40 MB/s. Use Ethernet; Wi-Fi is fine for RTL
+  rates only. On a Pi 3, Ethernet and the radios share one USB 2 link.
+- SoapyRemote has no login. The images turn on `sdr-box-firewall`, so port
+  55132 and the dashboard answer only to private networks
+  ([security.md](security.md)). After a hand install, enable it yourself:
+  `sudo systemctl enable --now sdr-box-firewall`.
+
+## Install on a Pi by hand
+
+Starting from a stock Raspberry Pi OS Lite 64-bit or Ubuntu Server 26.04
+card:
+
+```sh
+git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
+sudo scripts/01-install.sh --edge --with-debs
+sudo scripts/06-adsb.sh --no-map        # readsb, for ADS-B
+sudo sdrbox setup                       # edge profile on a Pi
+```
+
+## Not tested yet
+
+The images are built and inspected in CI (arm64 runners): packages, units,
+user, the wizard in a chroot. They have not been booted on a real Pi yet.
+The first boot on your Pi 3 and Pi 4 is part of the hardware bring-up
+([bringup.md](bringup.md)), and the rates above become measured values then.

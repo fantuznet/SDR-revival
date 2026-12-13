@@ -6,6 +6,11 @@ SpyVerter (120 MHz offset) or VHF/UHF without one, the bladeRF reaches 6 m
 and 2 m only with an XB-200, and the HackRF stays free because it is the TX
 device. Anything else it finds is listed and left free.
 
+On a Raspberry Pi (board.py) it proposes the edge-node profile instead: RTL
+sticks run local decoders (ADS-B, rtl_433, APRS on a Pi 4), nothing needs
+OpenWebRX+ or Docker, and the Airspy, bladeRF and HackRF stay free so the main
+box can use them over the network through SoapyRemote.
+
 Interactive by default (plain questions on the terminal). `--yes` takes the
 default answer to every question, and `--firstboot` is what
 sdrbox-firstboot.service runs on the first boot with radios plugged in.
@@ -27,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from . import board as boards
 from . import config as cfg
 from .inventory import Device
 
@@ -146,7 +152,13 @@ def _rtl_name(device: Device) -> str:
     return kind if kind in ("rtl-v3", "nesdr") else "rtl"
 
 
-def _rtl(p: Proposal, rtls: list[Device], found: list[Device], prompter: Prompter) -> None:
+def _rtl(
+    p: Proposal,
+    rtls: list[Device],
+    found: list[Device],
+    prompter: Prompter,
+    board: boards.Board = boards.PC,
+) -> None:
     if not rtls:
         return
     serials = [d.serial for d in rtls]
@@ -178,7 +190,20 @@ def _rtl(p: Proposal, rtls: list[Device], found: list[Device], prompter: Prompte
     second = others[0]
     name = _add_device(p, _rtl_name(second), second, found)
     _add_station(p, "ism", device=name, run="decoder", decoder="rtl_433", freq="433.92M")
-    _add_station(p, "airband", device=name, run="openwebrx", profiles=["airband"], autostart=False)
+    if not board.edge:  # an edge node has no OpenWebRX+
+        _add_station(
+            p, "airband", device=name, run="openwebrx", profiles=["airband"], autostart=False
+        )
+    if len(others) > 1 and board.key == "pi3":
+        # Two decoders already fill a Pi 3's USB 2 link next to Ethernet.
+        for extra in others[1:]:
+            name = _add_device(p, _rtl_name(extra), extra, found)
+            _add_station(p, f"{name}-free", device=name, run="free")
+        p.notes.append(
+            "Raspberry Pi 3: only two RTL decoders autostart; the other sticks are left "
+            "free (move them to a Pi 4 or the main box)"
+        )
+        return
     if len(others) > 1:
         # A third stick listens to APRS on 144.800 MHz (Europe's APRS channel).
         third = others[1]
@@ -222,17 +247,33 @@ def _bladerf(
         p.notes.append("bladeRF without XB-200: 300 MHz and up only (70 cm, 23 cm)")
 
 
+def _edge_shared(p: Proposal, dev: Device, found: list[Device], board: boards.Board) -> None:
+    """On an edge node a wideband radio stays free, lent to the main box by SoapyRemote."""
+    kind = model(dev)
+    name = _add_device(p, kind, dev, found)
+    _add_station(p, f"{name}-shared", device=name, run="free")
+    cap = board.cap(dev.driver)
+    limit = f" at up to {boards.msps(cap)}" if cap else ""
+    p.notes.append(
+        f"{kind}: left free on this {board.model}; the main box can use it{limit} over "
+        "the network (add this node under 'remotes:' in its stations file)"
+    )
+
+
 def propose(
     found: list[Device],
     prompter: Prompter,
     spyverter: bool | None = None,
     xb200: bool | None = None,
+    board: boards.Board = boards.PC,
 ) -> Proposal:
     p = Proposal()
-    _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter)
+    _rtl(p, [d for d in found if d.driver == "rtlsdr"], found, prompter, board)
     for dev in found:
         kind = model(dev)
-        if kind == "airspy":
+        if board.edge and kind in ("airspy", "bladerf", "hackrf"):
+            _edge_shared(p, dev, found, board)
+        elif kind == "airspy":
             _airspy(p, dev, found, prompter, spyverter)
         elif kind == "bladerf":
             _bladerf(p, dev, found, prompter, xb200)
@@ -342,7 +383,10 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         out.write(f"{path} was edited by hand; keeping it.\n")
     else:
         prompter = Prompter(out, ask, assume_yes=args.yes or firstboot)
-        proposal = propose(found, prompter, spyverter=args.spyverter, xb200=args.xb200)
+        board = _board(getattr(args, "profile", "auto"))
+        if board.edge:
+            out.write(f"Edge-node profile for this {board.model} ({board.advice}).\n")
+        proposal = propose(found, prompter, spyverter=args.spyverter, xb200=args.xb200, board=board)
         text = render(proposal)
         try:
             conf = cfg.parse(yaml.safe_load(text))
@@ -384,6 +428,15 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
     return 0
 
 
+def _board(profile: str) -> boards.Board:
+    detected = boards.detect()
+    if profile == "full":
+        return boards.PC
+    if profile == "edge" and not detected.edge:
+        return boards.PI4  # an edge node on other hardware: the Pi 4 limits
+    return detected
+
+
 def cmd_setup(args, out) -> int:
     return run_setup(args, out)
 
@@ -413,6 +466,13 @@ def add_commands(sub) -> None:
         action="store_true",
         help="non-interactive first-boot mode: keep a hand-edited file, mark the box "
         "configured and enable sdrbox.service",
+    )
+    p.add_argument(
+        "--profile",
+        choices=("auto", "edge", "full"),
+        default="auto",
+        help="edge: Raspberry Pi node (local decoders, wideband radios shared); "
+        "full: the PC box; auto: edge on a Raspberry Pi (default)",
     )
     p.add_argument("--marker", default=str(MARKER), help=argparse.SUPPRESS)
     p.add_argument("--pristine", default=str(PRISTINE), help=argparse.SUPPRESS)

@@ -12,6 +12,7 @@ soapysdr-module-airspy
 soapysdr-module-hackrf
 soapysdr-module-bladerf
 soapyremote-server
+soapysdr-module-remote
 gnuradio
 gr-osmosdr
 usbutils

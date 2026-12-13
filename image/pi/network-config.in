@@ -1,0 +1,11 @@
+# SDR box edge node network (cloud-init network config version 2, Netplan
+# syntax). Ethernet is recommended: a radio shared with the main box streams
+# 10 to 40 MB/s. Wi-Fi: set it at build time (--wifi-ssid) or edit below
+# before the first boot; the password is stored here in clear text.
+network:
+  version: 2
+@RENDERER@  ethernets:
+    eth0:
+      dhcp4: true
+      optional: true
+@WIFI@

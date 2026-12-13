@@ -1,0 +1,31 @@
+# Raspberry Pi edge node (scripts/01-install.sh --edge, image/build-pi.sh):
+# drivers, SoapySDR with the SoapyRemote server, light decoders. No GNU Radio,
+# desktop tools, Docker or compilers beyond what readsb needs (06-adsb.sh adds
+# its own build dependencies). Every name must exist on Debian 13 / Raspberry
+# Pi OS and Ubuntu 26.04 for arm64; CI checks both.
+rtl-sdr
+airspy
+hackrf
+bladerf
+bladerf-firmware-fx3
+bladerf-fpga-hostedx115
+soapysdr-tools
+soapysdr-module-rtlsdr
+soapysdr-module-airspy
+soapysdr-module-hackrf
+soapysdr-module-bladerf
+soapyremote-server
+python3-soapysdr
+python3-numpy
+rtl-433
+multimon-ng
+direwolf
+sox
+usbutils
+jq
+chrony
+uhubctl
+nftables
+avahi-daemon
+htop
+tmux

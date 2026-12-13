@@ -201,6 +201,12 @@ def parse(data: dict[str, Any]) -> Config:
                 f"device {dev!r}: only one station may autostart, found {', '.join(auto)}"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
+    from . import remotes
+
+    try:
+        remotes.parse(sections.get("remotes"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
     return Config(devices=devices, stations=stations, sections=sections)
 
 

@@ -290,3 +290,61 @@ def test_version_flag(capsys):
         main(["--version"])
     assert exc.value.code == 0
     assert capsys.readouterr().out.startswith("sdrbox ")
+
+
+# -- Raspberry Pi edge-node profile ---------------------------------------------
+
+EDGE_RADIOS = [
+    {"driver": "rtlsdr", "serial": "1", "label": "Generic RTL2832U OEM :: 1"},
+    {"driver": "rtlsdr", "serial": "2", "label": "NooElec NESDR :: 2"},
+    {"driver": "rtlsdr", "serial": "3", "label": "RTL2838 :: 3"},
+    {"driver": "airspy", "serial": "a7"},
+    {"driver": "bladerf", "serial": "b1"},
+    {"driver": "hackrf", "serial": "h1"},
+]
+
+
+def _edge(board_key):
+    from sdrbox.inventory import Device
+
+    from sdrbox import board
+
+    found = [Device.from_kwargs(d) for d in EDGE_RADIOS]
+    p = wizard.propose(
+        found, wizard.Prompter(io.StringIO(), assume_yes=True), board=board.BOARDS[board_key]
+    )
+    conf = cfg.parse(p.as_dict())
+    return p, conf
+
+
+def test_edge_pi4_shares_wideband_radios_and_runs_three_rtl_decoders():
+    p, conf = _edge("pi4")
+    runs = {n: (s.run, s.decoder) for n, s in conf.stations.items()}
+    assert runs["adsb"] == ("decoder", "readsb")
+    assert runs["ism"] == ("decoder", "rtl_433")
+    assert runs["aprs"] == ("decoder", "direwolf")
+    assert {runs[n] for n in ("airspy-shared", "bladerf-shared", "hackrf-shared")} == {
+        ("free", None)
+    }
+    assert not any(s.run == "openwebrx" for s in conf.stations.values())
+    assert any("10 MS/s" in n and "remotes:" in n for n in p.notes)
+
+
+def test_edge_pi3_keeps_to_two_rtl_decoders():
+    p, conf = _edge("pi3")
+    decoders = [s.decoder for s in conf.stations.values() if s.run == "decoder" and s.autostart]
+    assert decoders == ["readsb", "rtl_433"]
+    assert any("Raspberry Pi 3" in n for n in p.notes)
+    assert any("2.5 MS/s" in n for n in p.notes)
+
+
+def test_profile_option(tmp_path, monkeypatch):
+    monkeypatch.setenv("SDRBOX_BOARD", "pc")
+    out = io.StringIO()
+    assert wizard.run_setup(args(tmp_path, yes=True, profile="edge"), out) == 0
+    text = (tmp_path / "stations.yaml").read_text()
+    assert "run: openwebrx" not in text and "-shared" in text
+    assert "Edge-node profile" in out.getvalue()
+    monkeypatch.setenv("SDRBOX_BOARD", "pi4")
+    assert wizard.run_setup(args(tmp_path, yes=True, profile="full"), io.StringIO()) == 0
+    assert "run: openwebrx" in (tmp_path / "stations.yaml").read_text()
