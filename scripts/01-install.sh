@@ -171,9 +171,9 @@ fi
 
 if [[ $WANT_EDGE == 1 ]]; then
   info "Edge node: SoapyRemote server and USB settings"
-  install -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/
-  install -m 0644 ../system/sysctl-sdr-soapyremote.conf /etc/sysctl.d/60-sdr-soapyremote.conf
-  install -m 0644 ../system/tmpfiles-sdr-edge.conf /etc/tmpfiles.d/sdr-edge.conf
+  install -D -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/sdr-soapyremote.service
+  install -D -m 0644 ../system/sysctl-sdr-soapyremote.conf /etc/sysctl.d/60-sdr-soapyremote.conf
+  install -D -m 0644 ../system/tmpfiles-sdr-edge.conf /etc/tmpfiles.d/sdr-edge.conf
   # The packaged unit (if any) would bind the same port: ours replaces it.
   systemctl disable SoapySDRServer.service >/dev/null 2>&1 || true
   if booted; then

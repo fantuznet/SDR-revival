@@ -23,7 +23,8 @@ info "Edge-node install test on $PRETTY_NAME ($(uname -m))"
 
 # The image creates the login user before the packages, so does this test.
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends passwd >/dev/null
+# A Pi image has systemd; a bare container does not.
+apt-get install -y -qq --no-install-recommends passwd systemd >/dev/null
 id sdr >/dev/null 2>&1 || useradd -m -s /bin/bash sdr
 
 SDRBOX_YES=1 SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs
