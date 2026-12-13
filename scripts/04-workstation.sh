@@ -67,6 +67,28 @@ info "Time sync (decoders such as FT8 need the clock within about 1 s)"
 systemctl enable --now chrony >/dev/null 2>&1 || true
 chronyc tracking 2>/dev/null | grep -E 'System time|Leap status' | sed 's/^/  /' || true
 
+info "Firewall: web ports for the local network only (docs/security.md)"
+install -D -m 0755 "$REPO/scripts/firewall.sh" /usr/lib/sdr-box/scripts/firewall.sh
+install -D -m 0644 "$REPO/systemd/sdr-box-firewall.service" /etc/systemd/system/sdr-box-firewall.service
+systemctl daemon-reload
+if [[ "${SDR_FIREWALL:-1}" == 1 ]] && have nft; then
+  systemctl enable --now sdr-box-firewall.service >/dev/null && systemctl restart sdr-box-firewall.service
+  ok "Ports ${SDR_FIREWALL_PORTS:-8073 8080 55132} open to ${SDR_ALLOWED_NETS:-private networks} only"
+else
+  systemctl disable --now sdr-box-firewall.service >/dev/null 2>&1 || true
+  warn "Firewall off (SDR_FIREWALL=${SDR_FIREWALL:-} or nft missing): web ports open to every network"
+fi
+
+info "Weekly backup of stations, settings and decoded messages"
+if have sdrbox; then
+  install -D -m 0644 "$REPO/systemd/sdrbox-backup.service" /etc/systemd/system/sdrbox-backup.service
+  install -D -m 0644 "$REPO/systemd/sdrbox-backup.timer" /etc/systemd/system/sdrbox-backup.timer
+  systemctl daemon-reload && systemctl enable --now sdrbox-backup.timer >/dev/null
+  ok "sdrbox-backup.timer: Sundays 03:30 into /var/backups/sdrbox, newest 8 kept"
+else
+  warn "sdrbox not installed yet; enable later: sudo systemctl enable --now sdrbox-backup.timer"
+fi
+
 info "Command-line shortcuts"
 cp -r "$REPO/scripts" /opt/sdr-box/
 ln -sf /opt/sdr-box/scripts/record-iq.sh          /usr/local/bin/sdr-record

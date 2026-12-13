@@ -33,6 +33,10 @@ FILES=(
   /etc/udev/rules.d/60-sdr-box.rules
   /etc/systemd/system/sdr-healthcheck.service
   /etc/systemd/system/sdr-healthcheck.timer
+  /etc/systemd/system/sdr-box-firewall.service
+  /etc/systemd/system/sdrbox-backup.service
+  /etc/systemd/system/sdrbox-backup.timer
+  /usr/lib/sdr-box/scripts/firewall.sh
   /etc/apt/sources.list.d/sdr-box-backports.sources
   /etc/tmpfiles.d/sdr-box.conf
   /etc/systemd/journald.conf.d/sdr-box.conf
@@ -42,7 +46,7 @@ FILES=(
   /usr/local/bin/sdr-check
 )
 DIRS=(/opt/sdr-box/scripts /opt/sdr-box/venv)
-KEEP=(/etc/sdr-box.conf /srv/sdr /var/log/sdr-box /opt/sdr-box/src)
+KEEP=(/etc/sdr-box.conf /srv/sdr /var/log/sdr-box /opt/sdr-box/src /var/backups/sdrbox)
 
 owned_by_package() { dpkg -S "$1" >/dev/null 2>&1; }
 
@@ -70,8 +74,11 @@ if [[ $DRY == 1 ]]; then exit 0; fi
 confirm "Remove these?" || exit 1
 
 booted() { [[ -d /run/systemd/system ]]; }
-if [[ -e /etc/systemd/system/sdr-healthcheck.timer ]] && booted; then
-  systemctl disable --now sdr-healthcheck.timer >/dev/null 2>&1 || true
+if booted; then
+  for unit in sdr-healthcheck.timer sdrbox-backup.timer sdr-box-firewall.service; do
+    [[ -e /etc/systemd/system/$unit ]] && systemctl disable --now "$unit" >/dev/null 2>&1
+  done
+  true
 fi
 if [[ ${#pkgs[@]} -gt 0 ]]; then
   if [[ -d /etc/sdrbox ]]; then

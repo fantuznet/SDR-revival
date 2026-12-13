@@ -91,6 +91,10 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox setup` | Detect the radios and write a stations file (first-boot wizard) |
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
+| `sdrbox bench [names] [--together] [--carrier F] [--seconds N]` | Bring-up test per radio: dropped samples, rate, level, clock ppm ([docs/bringup.md](../docs/bringup.md)) |
+| `sdrbox power-cycle <device> [--dry-run]` | Switch the radio's USB port off and on (uhubctl; `power:` in the stations file) |
+| `sdrbox regions [CODE...]` | Regions known and active; notes, profiles and presets ([docs/regions.md](../docs/regions.md)) |
+| `sdrbox backup [-o FILE \| --dir D --keep N]`, `sdrbox restore FILE [--dry-run]` | Save and restore stations, settings and the message database |
 | `sdrbox --version` | Installed version |
 
 Add `--simulate demo` (or a YAML list of fake devices) to any command.
@@ -190,7 +194,9 @@ OpenWebRX+'s device list and restarts the container. See
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
 `GET /api/events` (live updates), `GET /api/stations/{name}/log`,
-`GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`).
+`GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`),
+`GET /metrics` (Prometheus), `POST /api/devices/{name}/power-cycle`,
+`GET /api/tx`, `POST /api/tx/begin|end` (TX guard), `GET /api/regions`.
 Interactive docs at `/docs`. Details, editing and login:
 [docs/dashboard.md](../docs/dashboard.md).
 

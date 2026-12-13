@@ -8,3 +8,5 @@ nvme-cli
 ethtool
 tmux
 git-lfs
+uhubctl
+nftables

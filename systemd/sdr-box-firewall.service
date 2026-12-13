@@ -1,0 +1,17 @@
+[Unit]
+Description=SDR box: web ports (dashboard, OpenWebRX+) reachable from the LAN only
+Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/security.md
+# Its own nftables table: independent of ufw, nftables.service and Docker's rules.
+After=network-pre.target
+Before=docker.service sdrbox.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/sdr-box/scripts/firewall.sh apply
+ExecReload=/usr/lib/sdr-box/scripts/firewall.sh apply
+ExecStop=/usr/lib/sdr-box/scripts/firewall.sh remove
+
+[Install]
+WantedBy=multi-user.target

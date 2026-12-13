@@ -232,10 +232,16 @@ def _profile(pid: str, raw: Any, base: Profile | None) -> Profile:
     return out
 
 
-def parse_section(raw: Any) -> BridgeConfig:
-    """The optional `openwebrx:` section of stations.yaml."""
+def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> BridgeConfig:
+    """The optional `openwebrx:` section of stations.yaml.
+
+    extra_profiles: profiles from the active regions, added to the built-in
+    catalogue before the section's own profiles (which win)."""
+    base = dict(CATALOGUE)
+    for pid, praw in (extra_profiles or {}).items():
+        base[str(pid)] = _profile(str(pid), praw, base.get(str(pid)))
     if raw is None:
-        return BridgeConfig()
+        return BridgeConfig(profiles=base)
     if not isinstance(raw, dict):
         raise ConfigError("openwebrx: expected a mapping")
     unknown = set(raw) - {"settings", "restart", "debounce", "profiles"}
@@ -252,7 +258,7 @@ def parse_section(raw: Any) -> BridgeConfig:
             restart = tuple(str(v) for v in value)
         else:
             raise ConfigError("openwebrx: restart must be a command (string or list) or empty")
-    profiles = dict(CATALOGUE)
+    profiles = dict(base)
     for pid, praw in (raw.get("profiles") or {}).items():
         pid = str(pid)
         profiles[pid] = _profile(pid, praw, profiles.get(pid))
@@ -319,6 +325,8 @@ def render_device(
     for key in ("antenna", "ppm"):
         if key in opts:
             entry[key] = opts[key] if key == "antenna" else int(opts[key])
+    if spec.ppm and "ppm" not in opts:
+        entry["ppm"] = round(spec.ppm)  # OpenWebRX+ takes whole ppm
 
     low, high = dtype.low, dtype.high
     direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
@@ -612,8 +620,15 @@ class Bridge(Extension):
 # ---------------------------------------------------------------- feature hooks
 
 
+def section_for(config) -> BridgeConfig:
+    """The openwebrx section with the active regions' profiles (regions: [CH, FR])."""
+    from . import regions
+
+    return parse_section(config.sections.get("openwebrx"), regions.profiles(config))
+
+
 def _bridge_config(args, config) -> BridgeConfig:
-    bridge = parse_section(config.sections.get("openwebrx"))
+    bridge = section_for(config)
     if getattr(args, "openwebrx_settings", None):
         bridge = replace(bridge, settings=Path(args.openwebrx_settings))
     return bridge

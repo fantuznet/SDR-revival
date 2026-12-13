@@ -25,6 +25,10 @@ class DeviceSpec:
     name: str
     match: dict[str, str]
     options: dict[str, str] = field(default_factory=dict)
+    # Clock correction in ppm (rtl_sdr convention; `sdrbox bench --carrier` measures it).
+    ppm: float = 0.0
+    # Where uhubctl can switch the radio's power: (hub location, port), e.g. ("1-1", "2").
+    power: tuple[str, str] | None = None
 
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
@@ -120,6 +124,29 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
     )
 
 
+def _ppm(name: str, raw: Any) -> float:
+    try:
+        ppm = float(raw)
+    except (TypeError, ValueError):
+        raise ConfigError(f"device {name!r}: ppm must be a number, got {raw!r}") from None
+    if not -200 <= ppm <= 200:
+        raise ConfigError(f"device {name!r}: ppm {ppm:g} is not a plausible clock error")
+    return ppm
+
+
+def _power(name: str, raw: Any) -> tuple[str, str] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw.get("hub") or raw.get("port") in (None, ""):
+        raise ConfigError(f"device {name!r}: power needs {{hub: <location>, port: <n>}}")
+    hub, port = str(raw["hub"]), str(raw["port"])
+    if not all(c.isdigit() or c in "-." for c in hub) or not port.isdigit():
+        raise ConfigError(
+            f"device {name!r}: power hub looks like 1-1.4 and port like 2 (see `uhubctl`)"
+        )
+    return hub, port
+
+
 def parse(data: dict[str, Any]) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("stations file must be a mapping with 'devices' and 'stations'")
@@ -131,6 +158,8 @@ def parse(data: dict[str, Any]) -> Config:
             name=name,
             match={str(k): str(v) for k, v in raw["match"].items()},
             options={str(k): str(v) for k, v in (raw.get("options") or {}).items()},
+            ppm=_ppm(name, raw.get("ppm", 0)),
+            power=_power(name, raw.get("power")),
         )
     stations = {
         name: _station(name, raw, devices) for name, raw in (data.get("stations") or {}).items()

@@ -66,7 +66,7 @@ deps_from() { # deps_from <list> [exclude...]
 # and soapyremote-server is optional: recommended rather than required.
 DOWNLOADERS="bladerf-firmware-fx3 bladerf-fpga-hostedx115"
 BASE_DEPENDS=$(deps_from base $DOWNLOADERS soapyremote-server)
-RECOMMENDS="${DOWNLOADERS// /, }, soapyremote-server, rtl-433, multimon-ng, direwolf, sox, chrony"
+RECOMMENDS="${DOWNLOADERS// /, }, soapyremote-server, rtl-433, multimon-ng, direwolf, sox, chrony, nftables, uhubctl"
 SUGGESTS="$(deps_from decoders rtl-433 multimon-ng direwolf sox), $(deps_from desktop), docker.io"
 
 stage_doc() { # stage_doc <root> <package>
@@ -125,7 +125,7 @@ sys.exit(main())
 EOF
 chmod 0755 "$R/usr/bin/sdrbox"
 install -d "$R/usr/lib/sdr-box/scripts"
-for s in lib.sh record-iq.sh 02-check-devices.sh; do
+for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh; do
   install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
 done
 chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"
@@ -133,6 +133,11 @@ ln -s ../lib/sdr-box/scripts/record-iq.sh "$R/usr/bin/sdr-record"
 ln -s ../lib/sdr-box/scripts/02-check-devices.sh "$R/usr/bin/sdr-check"
 install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdrbox.service"
 install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/system/sdrbox-firstboot.service"
+# Not enabled by the package: `sudo systemctl enable --now sdr-box-firewall sdrbox-backup.timer`
+# (04-workstation.sh enables both). See docs/security.md.
+install -D -m 0644 "$REPO/systemd/sdr-box-firewall.service" "$R/usr/lib/systemd/system/sdr-box-firewall.service"
+install -D -m 0644 "$REPO/systemd/sdrbox-backup.service" "$R/usr/lib/systemd/system/sdrbox-backup.service"
+install -D -m 0644 "$REPO/systemd/sdrbox-backup.timer" "$R/usr/lib/systemd/system/sdrbox-backup.timer"
 install -D -m 0644 "$REPO/system/sysusers-sdrbox.conf" "$R/usr/lib/sysusers.d/sdrbox.conf"
 install -D -m 0644 "$REPO/system/tmpfiles-sdrbox.conf" "$R/usr/lib/tmpfiles.d/sdrbox.conf"
 # Data folders, log folder and USB tuning with the default retention from

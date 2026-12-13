@@ -89,6 +89,10 @@ Airspy each on their own rear port; the RTL sticks can share. If
 `--together` fails on HackRF or Airspy, add a PCIe USB 3 card for a second
 controller.
 
+`04-workstation.sh` also enables the web-port firewall
+(`sdr-box-firewall.service`) and the weekly backup (`sdrbox-backup.timer`);
+see [security.md](security.md).
+
 ## Health check
 
 `sdr-healthcheck.timer` runs `02-check-devices.sh all --quick` daily at 04:30,

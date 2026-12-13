@@ -34,6 +34,15 @@ body:
         - label: Streams together with the others (`02-check-devices.sh all --together`)
         - label: Its sdrbox station runs (dashboard shows running or held)
         - label: Decodes or audio as expected (OpenWebRX+, decoder, or sdrdsp)
+        - label: "`sdrbox bench` passes (0 dropped samples, rate within 0.5 %)"
+  - type: textarea
+    id: bench
+    attributes:
+      label: sdrbox bench table
+      description: Paste the table `sdrbox bench <radio> --seconds 60` printed (add `--carrier <F>` for the clock). See docs/bringup.md.
+      render: markdown
+    validations:
+      required: false
   - type: textarea
     id: what
     attributes:

@@ -230,7 +230,8 @@ jobs:
 
   scripts:
     # Shell and Python tooling that needs no radios: the hardware smoke test
-    # against stub tools (asserting it never transmits) and the release tooling.
+    # against stub tools (asserting it never transmits), the release tooling
+    # and the nftables filter for the web ports.
     name: Smoke test and release tooling
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -245,6 +246,11 @@ jobs:
         run: python3 -m unittest discover -s tests/release -v
       - name: CHANGELOG.md is well formed
         run: python3 scripts/ci/release.py lint
+      - name: Firewall blocks web ports from outside the LAN (network namespaces)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables
+          sudo scripts/ci/firewall-test.sh
 
   image-configs:
     # The USB installer configs, rendered as build-iso.sh renders them. The

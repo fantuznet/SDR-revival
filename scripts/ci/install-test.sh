@@ -120,6 +120,8 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh \
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \
+         /usr/lib/systemd/system/sdr-box-firewall.service /usr/lib/sdr-box/scripts/firewall.sh \
+         /usr/lib/systemd/system/sdrbox-backup.service /usr/lib/systemd/system/sdrbox-backup.timer \
          /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
          /usr/lib/udev/rules.d/60-sdr-box.rules /usr/lib/modprobe.d/sdr-box-blacklist.conf \
          /etc/sdrbox/stations.yaml /etc/logrotate.d/sdr-box /usr/share/sdrdsp/flowgraphs/record_sigmf.grc; do
@@ -151,6 +153,14 @@ check "sdrbox --simulate demo devices" sdrbox --simulate demo devices
 check "sdr-record prints its usage" bash -c 'sdr-record 2>&1 | grep -q "Usage: sdr-record"'
 check "sdrdsp --help" sdrdsp --help
 check "sdrdsp testsignal (GNU Radio, no radio)" sdrdsp testsignal /tmp/sdrdsp-test --seconds 1
+check "sdrbox bench --simulate demo: every radio PASS" \
+  bash -c 'sdrbox --simulate demo bench --seconds 1 --carrier 100.1M --report-dir /tmp/bench | grep -q "Overall: \*\*PASS\*\*" && ls /tmp/bench/bench-*.json'
+check "sdrbox backup and restore round trip" \
+  bash -c 'sdrbox backup -o /tmp/sdrbox-backup.tar.gz && sdrbox restore /tmp/sdrbox-backup.tar.gz --root /tmp/restored &&
+           cmp /etc/sdrbox/stations.yaml /tmp/restored/etc/sdrbox/stations.yaml &&
+           [[ $(stat -c %a /tmp/sdrbox-backup.tar.gz) == 600 ]]'
+check "firewall.sh renders the nftables table" \
+  bash -c '/usr/lib/sdr-box/scripts/firewall.sh render | grep -q "hook prerouting priority -150"'
 
 if [[ "$MODE" != upgrade ]]; then  # the upgraded box is configured already
 info "First-boot wizard"
@@ -170,7 +180,8 @@ if have systemd-analyze; then
   # Units that start other programs need them on PATH (docker is optional).
   check "systemd-analyze verify" systemd-analyze verify \
     /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
-    /usr/lib/systemd/system/sdr-healthcheck.timer
+    /usr/lib/systemd/system/sdr-healthcheck.timer /usr/lib/systemd/system/sdr-box-firewall.service \
+    /usr/lib/systemd/system/sdrbox-backup.timer
 else
   warn "systemd-analyze not installed; unit check skipped"
 fi
@@ -219,6 +230,8 @@ except urllib.error.HTTPError as e:
     assert e.code == 401, e.code
 req = urllib.request.Request(base + "/api/status", headers={"Authorization": f"Bearer {token}"})
 assert b"adsb" in urllib.request.urlopen(req, timeout=2).read()
+req = urllib.request.Request(base + "/metrics", headers={"Authorization": f"Bearer {token}"})
+assert b"sdrbox_device_present" in urllib.request.urlopen(req, timeout=2).read()
 PY
 kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
 rm -f /etc/sdrbox/token

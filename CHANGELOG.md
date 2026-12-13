@@ -13,9 +13,48 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrbox bench` and `sdrdsp bench`: the bring-up measurements per radio, one
+  after another or `--together`: dropped samples, delivered sample rate, level
+  and, with `--carrier`, the clock error in ppm, with pass/fail marks, a
+  Markdown table for the hardware report and a JSON copy in
+  `/var/lib/sdrbox/bench`. New `ppm:` per device in the stations file, passed
+  to decoders, sdrdsp jobs and OpenWebRX+. Test plan: `docs/bringup.md`.
+- Stream health and `GET /metrics` (Prometheus): dropped-sample lines per
+  station, USB errors from the kernel log, job CPU and memory, free disk,
+  temperature; new drops, USB errors and low disk show as health warnings.
+- `sdrbox power-cycle` and `sdrbox serve --auto-power-cycle`: switch a hung
+  radio's USB port off and on with uhubctl (`power: {hub, port}` per device),
+  with a cooldown and a daily cap; udev rule so group plugdev may do it.
+- TX guard: `sdrdsp tx-test` asks sdrbox (`POST /api/tx/begin|end`) to pause
+  receive stations tuned near the TX frequency and to free the transmitting
+  radio, and refuses without it unless `--no-guard`; stations resume when the
+  test ends or after `tx_guard: max_seconds`.
+- Regions (`regions: [CH, FR]`, several at once): extra OpenWebRX+ profiles
+  (radiosondes, DCF77, ALS162), suggested stations, regulator links and
+  receive rules; `sdrbox regions`, `GET /api/regions`; local regions in
+  `/etc/sdrbox/regions/`. TX limits stay with the licence country.
+- `sdrbox backup` / `sdrbox restore` and a weekly `sdrbox-backup.timer`:
+  stations, settings, OpenWebRX+ users and a consistent copy of the message
+  database in one owner-only archive.
+- Firewall for the web ports (`scripts/firewall.sh`,
+  `sdr-box-firewall.service`): 8080, 8073 and 55132 answer the local network
+  only, filtered before Docker's rules (which bypass ufw); tested in network
+  namespaces in CI.
+- `sdrbox doctor` shows each radio's USB link speed and warns when the
+  bladeRF runs on USB 2.
+- Docs: `docs/bringup.md`, `docs/rf-frontend.md`, `docs/monitoring.md`,
+  `docs/security.md`, `docs/regions.md`.
+
 - `docs/releases/v0.2.0.md`: hand-written notes for 0.2.0 with highlight,
   package and command tables, and a **Release notes** workflow that rewrites
   the notes of a published release from `main` without moving its tag.
+
+### Changed
+
+- OpenWebRX+ is pinned to release 1.2.133 by digest instead of `:latest`;
+  Dependabot proposes updates.
+- `sdrbox.service` joins group `systemd-journal` to read the kernel log.
+- `--ppm` is accepted by `sdrdsp record` too.
 
 ### Fixed
 

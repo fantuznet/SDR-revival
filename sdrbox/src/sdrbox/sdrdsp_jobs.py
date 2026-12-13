@@ -135,6 +135,8 @@ def _hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
         out += ["--setting", f"{key}={value}"]
     if st.offset:
         out += ["--upconverter", str(st.offset)]
+    if spec.ppm:
+        out += ["--ppm", f"{spec.ppm:g}"]
     return out
 
 

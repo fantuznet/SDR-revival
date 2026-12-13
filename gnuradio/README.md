@@ -153,6 +153,12 @@ The safety rails, all tested in `tests/`:
   100 mW even at full gain, but their harmonics are not small: keep the filter.
 - **Explicit confirmation.** Nothing transmits without `--dummy-load`
   (`--dummy-load yes` for the flowgraphs), a callsign, and a finite duration.
+- **TX guard.** Before keying up, `tx-test` asks sdrbox (`--sdrbox`, default
+  `http://127.0.0.1:8080`, or `$SDRBOX_URL`) to pause the receive stations
+  tuned near the TX frequency and to free the transmitting radio, then
+  resumes them. If sdrbox cannot be reached it refuses; add `--no-guard` when
+  no receiver can be hit. The token comes from `$SDRBOX_TOKEN` or
+  `/etc/sdrbox/token`. See [docs/rf-frontend.md](../docs/rf-frontend.md#transmitting-in-the-same-box).
 
 Pick a frequency from the IARU Region 1 band plan that suits a test, away
 from calling channels, repeater inputs and beacons.

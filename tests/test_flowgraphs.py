@@ -238,3 +238,13 @@ def test_tx_refuses_outside_bands(tmp):
 def test_tx_needs_dummy_load_confirmation():
     r = sdrdsp("tx-test", "hackrf", "432.5M", "cw", "--callsign", "HB9GUS", check=False)
     assert r.returncode != 0 and "dummy-load" in r.stderr
+
+
+def test_tx_refuses_when_the_tx_guard_cannot_pause_receivers():
+    # Nothing listens on port 9: sdrdsp must stop before it opens the radio.
+    r = sdrdsp(
+        "tx-test", "hackrf", "432.5M", "cw", "--callsign", "HB9GUS", "--dummy-load",
+        "--sdrbox", "http://127.0.0.1:9", check=False,
+    )  # fmt: skip
+    assert r.returncode != 0
+    assert "TX guard" in r.stderr and "--no-guard" in r.stderr
