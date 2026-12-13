@@ -82,3 +82,38 @@ def test_scripts_dir_env_and_installed_fallback(monkeypatch, tmp_path):
     monkeypatch.delenv("SDRBOX_SCRIPTS_DIR")
     monkeypatch.setattr(commands, "__file__", str(tmp_path / "a" / "b" / "c" / "commands.py"))
     assert commands.default_scripts_dir() == commands.INSTALLED_SCRIPTS
+
+
+def ppm_station(**kw):
+    data = {
+        "devices": {"d": {"match": {"driver": "rtlsdr"}, "ppm": 1.5}},
+        "stations": {"s": {"device": "d", **kw}},
+    }
+    conf = cfg.parse(data)
+    return conf.stations["s"], conf.devices["d"]
+
+
+@pytest.mark.parametrize(
+    "decoder,flag",
+    [("readsb", "--ppm"), ("dump1090", "--ppm"), ("rtl_433", "-p")],
+)
+def test_device_ppm_reaches_decoders(decoder, flag):
+    st, spec = ppm_station(run="decoder", decoder=decoder, freq="433.92M")
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[argv.index(flag) + 1] == "1.5"
+
+
+def test_device_ppm_reaches_rtl_fm_pipes():
+    st, spec = ppm_station(run="decoder", decoder="direwolf", freq="144.8M")
+    assert "-p 1.5 " in commands.build(st, RTL, spec, S)[2]
+
+
+def test_device_ppm_reaches_sdrdsp_and_openwebrx():
+    from sdrbox import openwebrx
+
+    st, spec = ppm_station(run="sdrdsp", command="rx", freq="145.5M", mode="nbfm")
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[argv.index("--ppm") + 1] == "1.5"
+    st, spec = ppm_station(run="openwebrx", profiles=["2m"])
+    entry, _ = openwebrx.render_device(st, spec, RTL, openwebrx.parse_section(None))
+    assert entry["ppm"] == 2

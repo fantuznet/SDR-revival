@@ -97,6 +97,11 @@ make -C gnuradio check                                          # compile + 56 o
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver, TX sequence, roadmap (Mermaid) |
+| [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, clock reference without 2G |
+| [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas, filters, LNAs and bias tee, input limits, TX guard, 10 MHz reference, grounding, interference, heat |
+| [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
+| [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
+| [docs/regions.md](docs/regions.md) | Several countries at once (CH, FR built in): profiles, presets, receive rules; TX stays with the licence |
 | [docs/hardware.md](docs/hardware.md) | The five radios, coverage chart, TX bench, USB layout, makers' links |
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
 | [docs/openwebrx-devices.md](docs/openwebrx-devices.md) | OpenWebRX+ device profiles |
@@ -114,6 +119,9 @@ load first. The setup scripts never transmit. `python3 -m sdrdsp tx-test` and
 the two TX flowgraphs do, and only inside `config/tx-bands.toml`, with a Morse
 ID, at the lowest gain, after `--dummy-load`; see
 [gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only).
+`tx-test` first asks sdrbox to pause the receive stations near the TX
+frequency and resumes them afterwards (the TX guard,
+[docs/rf-frontend.md](docs/rf-frontend.md#transmitting-in-the-same-box)).
 
 ## Status
 
@@ -121,8 +129,9 @@ Written before the hardware was unpacked; not yet run on the real devices.
 Expect small fixes on first run (tool output formats vary between versions).
 The first run is tracked in the
 [Hardware bring-up milestone](https://github.com/fantuznet/sdr-revival/milestones),
-one issue per radio; report results with the "Hardware report" issue form and
-a `sdrbox doctor` report attached.
+one issue per radio, following [docs/bringup.md](docs/bringup.md); report
+results with the "Hardware report" issue form, the `sdrbox bench` table and a
+`sdrbox doctor` report attached.
 
 ## Licence
 

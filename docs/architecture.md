@@ -103,6 +103,29 @@ flowchart LR
     the device meanwhile. The clock is injected, so tests step through
     time without waiting. API: `/api/schedule`,
     `/api/schedule/{name}/run-now`; CLI: `sdrbox schedule list`.
+11. **Metrics** (`metrics.py`). Subscribes to `line` and `message` events,
+    counts dropped-sample lines per station, follows the kernel log for USB
+    errors, and adds health checks (new drops, USB errors, low disk) through
+    `manager.health_checks`. `GET /metrics` renders everything in the
+    Prometheus text format. Details: [monitoring.md](monitoring.md).
+12. **Power** (`power.py`). Runs uhubctl for devices with `power: {hub,
+    port}`; with `--auto-power-cycle` a watcher cycles a radio whose station
+    failed or that vanished while in use, then restarts the station, within a
+    cooldown and a daily cap.
+13. **TX guard** (`txguard.py`). sdrbox still never transmits; `sdrdsp
+    tx-test` calls `POST /api/tx/begin` before keying up. The guard works out
+    each station's RF range (decoder frequency and rate, OpenWebRX+ profile
+    bands), stops the running ones within `guard` of the TX frequency plus
+    those listed, frees the transmitting radio, and restarts them on `POST
+    /api/tx/end` or after `max_seconds`.
+14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
+    `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
+    catalogue (`openwebrx.section_for`), and serves notes and presets. It
+    never touches TX limits. Details: [regions.md](regions.md).
+15. **Bench and backup** (`bench.py`, `backup.py`). CLI-only: `sdrbox bench`
+    runs `sdrdsp bench` per radio and judges the numbers
+    ([bringup.md](bringup.md)); `sdrbox backup`/`restore` archive the
+    configuration ([security.md](security.md#backups)).
 
 ## sdrdsp jobs
 

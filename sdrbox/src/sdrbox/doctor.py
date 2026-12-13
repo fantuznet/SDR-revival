@@ -92,6 +92,50 @@ SECRET_RE = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)(\s*[:=]\
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 
+# USB ids of the radios (as in system/udev-60-sdr-box.rules) and the link they want.
+SDR_USB = {
+    ("0bda", "2838"): ("RTL-SDR", 480),
+    ("1d50", "60a1"): ("Airspy R2", 480),
+    ("1d50", "6089"): ("HackRF One", 480),
+    ("1fc9", "000c"): ("HackRF One in DFU recovery", 12),
+    ("2cf0", "5246"): ("bladeRF x115", 5000),
+    ("1d50", "6066"): ("bladeRF (old FX3 firmware)", 5000),
+}
+
+
+def usb_links(sysfs: Path = Path("/sys/bus/usb/devices")) -> str:
+    """Each radio's USB port and negotiated speed, with a warning when it is too slow."""
+    lines = []
+    try:
+        entries = sorted(sysfs.iterdir())
+    except OSError:
+        return "(no USB information in sysfs)"
+    for d in entries:
+        try:
+            vid = (d / "idVendor").read_text().strip()
+            pid = (d / "idProduct").read_text().strip()
+        except OSError:
+            continue
+        known = SDR_USB.get((vid, pid))
+        if known is None:
+            continue
+        label, want = known
+        try:
+            speed = int(float((d / "speed").read_text().strip()))
+        except (OSError, ValueError):
+            speed = 0
+        line = f"{label} at port {d.name}: {speed} Mbit/s"
+        if speed and speed < want:
+            if want >= 5000:
+                line += (
+                    "  WARN: on a USB 2 link. Use a USB 3 port and cable: 40 MS/s needs it, "
+                    "and the XB-300 amplifier draws more current than USB 2 supplies"
+                )
+            else:
+                line += "  WARN: slower than High Speed; move it off this hub or port"
+        lines.append(line)
+    return "\n".join(lines) or "(no radio found on the USB bus)"
+
 
 def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     if shutil.which(argv[0]) is None:
@@ -136,6 +180,7 @@ def report(
     probes: Sequence[Probe] | None = None,
     files: Sequence[tuple[str, str]] | None = None,
     stations_check: Callable[[], str] | None = None,
+    computed: Sequence[tuple[str, Callable[[], str]]] | None = None,
 ) -> str:
     probes = PROBES if probes is None else probes
     files = FILES if files is None else files
@@ -164,6 +209,11 @@ def report(
         if note:
             summary.append(f"- {title}: {note}")
         out.append(_section(f"{title}: {path}", redact(_tail(text, limit=80)), note))
+    for title, fn in (("USB link per radio", usb_links),) if computed is None else computed:
+        body = fn()
+        if "WARN" in body:
+            summary.append(f"- {title}: warning")
+        out.append(_section(title, body))
     if stations_check:
         out.append(_section("Stations file check", stations_check()))
     head = "\n".join(summary) if summary else "- every probe answered"

@@ -58,6 +58,12 @@ def check(manager: Manager) -> list[Result]:
         results.append(
             Result(d["key"], "configured", "WARN", "plugged in but not in stations file")
         )
+    # Checks added by features (dropped samples, USB errors, disk space, ...).
+    for extra in getattr(manager, "health_checks", ()):
+        try:
+            results.extend(extra())
+        except Exception as exc:  # one broken check must not hide the others
+            results.append(Result("sdrbox", "health check", "WARN", f"check failed: {exc}"))
     return results
 
 

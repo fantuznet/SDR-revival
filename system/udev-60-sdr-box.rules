@@ -14,4 +14,8 @@ ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
 # bladeRF 1 (x40 / x115), and with very old FX3 firmware
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
+# USB hubs: let group plugdev switch port power, so `sdrbox power-cycle` and
+# `sdrbox serve --auto-power-cycle` work without root (rule from uhubctl's README).
+DRIVER=="hub|usb", RUN+="/bin/sh -c \"chown -f root:plugdev $sys$devpath/*port*/disable || true\""
+DRIVER=="hub|usb", RUN+="/bin/sh -c \"chmod -f 660 $sys$devpath/*port*/disable || true\""
 LABEL="sdr_box_end"

@@ -47,12 +47,19 @@ def cmd_devices(args, out) -> int:
 
 
 def cmd_check(args, out) -> int:
+    from . import regions
+
     try:
         conf = cfg.load(args.config)
+        active = regions.active(conf)
+        regions.licence(conf)
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    out.write(f"{args.config}: {len(conf.devices)} devices, {len(conf.stations)} stations, OK\n")
+    extra = f", regions {' '.join(r.code for r in active)}" if active else ""
+    out.write(
+        f"{args.config}: {len(conf.devices)} devices, {len(conf.stations)} stations{extra}, OK\n"
+    )
     return 0
 
 

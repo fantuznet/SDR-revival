@@ -53,7 +53,9 @@ Use the x115 image only (not x40, xA4 or xA9).
 
 ## Streams drop when several radios run together
 
-`02-check-devices.sh all --together` fails, or OpenWebRX+ shows gaps.
+`02-check-devices.sh all --together` fails, `sdrbox bench --together` shows
+dropped samples, the health log warns about "dropped samples" or "kernel
+errors", or OpenWebRX+ shows gaps ([monitoring.md](monitoring.md)).
 
 - USB bandwidth: `lsusb -t` shows which controller each radio is on. Put the
   bladeRF on a USB 3 (blue, `5000M`) port, give HackRF and Airspy their own
@@ -63,7 +65,11 @@ Use the x115 image only (not x40, xA4 or xA9).
   be `0` (unlimited) after `04-workstation.sh`; the default 16 is too small
   for several radios at once.
 - CPU: `uptime` load near the core count means a decoder is too heavy;
-  lower the sample rate of the station that uses most.
+  lower the sample rate of the station that uses most
+  (`sdrbox_job_cpu_seconds_total` in `/metrics` shows which).
+- A radio that stops answering after hours: try another cable or powered
+  hub, then let sdrbox power-cycle it (`power:` and `--auto-power-cycle`,
+  [monitoring.md](monitoring.md#power-cycling-a-hung-radio)).
 
 ## The dashboard
 

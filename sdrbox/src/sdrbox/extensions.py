@@ -24,6 +24,12 @@ FEATURES: list[str] = [
     "sdrbox.scheduler",
     "sdrbox.wizard",
     "sdrbox.doctor",
+    "sdrbox.bench",
+    "sdrbox.metrics",
+    "sdrbox.power",
+    "sdrbox.txguard",
+    "sdrbox.backup",
+    "sdrbox.regions",
 ]
 
 

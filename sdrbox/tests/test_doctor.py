@@ -87,3 +87,38 @@ def test_token_command_and_reading(tmp_path):
     (tmp_path / "empty").write_text("\n")
     assert read_token(str(tmp_path / "empty"), io.StringIO()) is None
     assert read_token(None, io.StringIO()) is None
+
+
+def test_usb_links_flags_slow_ports(tmp_path):
+    def dev(name, vid, pid, speed):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "idVendor").write_text(vid + "\n")
+        (d / "idProduct").write_text(pid + "\n")
+        (d / "speed").write_text(speed + "\n")
+
+    dev("2-1", "2cf0", "5246", "480")  # bladeRF on USB 2
+    dev("1-3", "1d50", "6089", "480")  # HackRF fine
+    dev("1-4", "0bda", "2838", "12")  # RTL on a full-speed hub
+    dev("1-5", "046d", "c52b", "12")  # a mouse: ignored
+    (tmp_path / "usb1").mkdir()  # a root hub without ids
+    text = doctor.usb_links(tmp_path)
+    lines = text.splitlines()
+    assert len(lines) == 3
+    assert "bladeRF x115 at port 2-1: 480 Mbit/s  WARN: on a USB 2 link" in text
+    assert "HackRF One at port 1-3: 480 Mbit/s" in text and "1-3: 480 Mbit/s  WARN" not in text
+    assert "RTL-SDR at port 1-4: 12 Mbit/s  WARN: slower" in text
+    assert doctor.usb_links(tmp_path / "none") == "(no USB information in sysfs)"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert doctor.usb_links(empty) == "(no radio found on the USB bus)"
+
+
+def test_report_includes_computed_sections():
+    text = doctor.report(
+        runner=lambda a, t: (0, ""),
+        probes=[],
+        files=[],
+        computed=[("USB link per radio", lambda: "bladeRF x115 at port 2-1  WARN: slow")],
+    )
+    assert "## USB link per radio" in text and "- USB link per radio: warning" in text

@@ -8,6 +8,7 @@
     python3 -m sdrdsp multi   config/receivers.example.toml
     python3 -m sdrdsp record  hackrf 433.92M --rate 8M --channel 200k --seconds 30
     python3 -m sdrdsp testsignal /tmp/test --mode nbfm
+    python3 -m sdrdsp bench   rtlsdr:serial=00000001 100M --seconds 60 --carrier 100.1M
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
 
@@ -17,6 +18,7 @@ With --events, rx, multi and record print one JSON object per line on stdout
 """
 
 import argparse
+import os
 import signal
 import sys
 import time
@@ -175,6 +177,7 @@ def cmd_record(args):
         gain=args.gain,
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
+        ppm=args.ppm,
     )
     rate = src.sample_rate
     tb = gr.top_block("sdrdsp record")
@@ -313,6 +316,33 @@ def cmd_tx_test(args):
 
     from gnuradio import soapy
 
+    from . import txguard
+
+    guarded = False
+    if not args.no_guard:
+        try:
+            got = txguard.begin(args.sdrbox, freq, spec.kind, secs + 30)
+        except txguard.GuardUnavailable as exc:
+            raise SystemExit(
+                f"{exc}. The TX guard pauses receive radios near {fmt_hz(freq)} first; "
+                "start sdrbox, or add --no-guard if no receiver can be hit"
+            ) from exc
+        guarded = True
+        paused = ", ".join(sorted(got.get("paused") or {})) or "none"
+        print(f"TX guard: paused receive stations: {paused}", file=sys.stderr)
+    try:
+        _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy)
+    finally:
+        if guarded:
+            try:
+                back = txguard.end(args.sdrbox)
+                resumed = ", ".join(back.get("resumed") or []) or "none"
+                print(f"TX guard: resumed {resumed}", file=sys.stderr)
+            except txguard.GuardUnavailable as exc:
+                print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
+
+
+def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, tx_rate)
     sink.set_frequency(0, lo)
@@ -358,6 +388,9 @@ def main(argv=None):
             "--upconverter", default="0", help="upconverter LO, e.g. 120M for SpyVerter"
         )
         sp.add_argument("--seconds", type=float, help="stop after this long")
+        sp.add_argument(
+            "--ppm", type=float, default=0.0, help="frequency correction (see sdrdsp bench)"
+        )
 
     def events(sp):
         sp.add_argument(
@@ -378,7 +411,6 @@ def main(argv=None):
         "--center", help="tune here and pick freq out of the band (several channels per device)"
     )
     rx.add_argument("--agc", action="store_true", help="device AGC instead of fixed gain")
-    rx.add_argument("--ppm", type=float, default=0.0, help="frequency correction")
     rx.add_argument("--squelch", type=float, help="squelch level in dB, e.g. -50")
     rx.add_argument("--volume", type=float, default=1.0)
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
@@ -421,6 +453,10 @@ def main(argv=None):
     ts.add_argument("--wpm", type=float, default=20.0, help="Morse speed")
     ts.set_defaults(fn=cmd_testsignal)
 
+    from .bench import add_parser as add_bench
+
+    add_bench(sub)
+
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])
     tx.add_argument("freq")
@@ -447,6 +483,16 @@ def main(argv=None):
     )
     tx.add_argument(
         "--dry-run", metavar="BASE", help="write the baseband to SigMF instead of transmitting"
+    )
+    tx.add_argument(
+        "--sdrbox",
+        default=os.environ.get("SDRBOX_URL", "http://127.0.0.1:8080"),
+        help="sdrbox that pauses nearby receive radios during the test (TX guard)",
+    )
+    tx.add_argument(
+        "--no-guard",
+        action="store_true",
+        help="transmit without asking sdrbox (no receiver near the antenna)",
     )
     tx.set_defaults(fn=cmd_tx_test)
 

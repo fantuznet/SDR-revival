@@ -1,0 +1,39 @@
+# France. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+code: FR
+name: France
+itu_region: 1
+iaru_region: 1
+links:
+  - [ANFR, spectrum management and amateur licences, "https://www.anfr.fr"]
+  - [ARCEP, telecom regulator, "https://www.arcep.fr"]
+  - [REF, French amateur radio association and band plans, "https://www.r-e-f.org"]
+notes:
+  - Receiving needs no licence.
+  - >-
+    The secrecy of correspondence covers radio: the Code penal (article
+    226-15) punishes intercepting, using or disclosing correspondence sent
+    electronically, and article 226-3 regulates equipment designed for
+    interception. Do not decode or pass on the content of private, company,
+    public-service or phone traffic. Broadcast, amateur, weather satellites,
+    radiosondes, time signals and ADS-B are sent for anyone to receive.
+tx: >-
+  A Swiss licence allows short visits to France under CEPT T/R 61-01 (call
+  F/<own call>); living or operating permanently in France needs a French
+  licence. sdrdsp's TX limits stay those of the licence country
+  (/etc/sdrdsp/tx-bands.toml).
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (Meteo-France)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000}
+  als162:     {name: "ALS162 time signal 162 kHz (Allouis)", low: 150k, high: 175k,
+               start_freq: 162k, start_mod: am, tuning_step: 100}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
+  - {name: Radiosondes, freq: 400M-406M, how: "profile radiosonde, or radiosonde_auto_rx"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
+  - {name: ALS162 clock reference, freq: 162k, how: "profile als162 (SpyVerter or direct sampling)",
+     note: "long-wave carrier from Allouis, steered by an atomic clock"}

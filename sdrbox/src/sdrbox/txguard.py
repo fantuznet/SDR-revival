@@ -1,0 +1,277 @@
+"""TX guard: pause the receive radios that a nearby transmission could hurt.
+
+sdrbox never transmits. But the HackRF and the bladeRF sit in the same box
+as four receivers, and a few milliwatts into an antenna a metre away can
+overload, or with an amplifier destroy, a receiver's input stage. Before a
+transmission `sdrdsp tx-test` asks sdrbox here; sdrbox stops every running
+receive station tuned near the TX frequency (and the ones listed under
+`pause`), frees the transmitting radio if a station holds it, and starts
+them all again when the transmission ends, or after `max_seconds` at the
+latest if the transmitter never says it is done.
+
+    tx_guard:
+      guard: 20M           # pause stations whose band comes within 20 MHz of the TX frequency
+      pause: [vhf-uhf]     # always pause these during any transmission
+      max_seconds: 900     # resume by themselves after this long
+
+API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60},
+POST /api/tx/end, GET /api/tx. Stations whose frequency sdrbox cannot
+know (sdrdsp multi) are paused to be safe. Filters and attenuators are
+still needed: see docs/rf-frontend.md.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .config import Config, ConfigError, Station
+from .extensions import Extension
+from .units import format_hz, parse_hz
+
+RUNNING = ("starting", "running", "restarting", "held")
+DEFAULT_RATE = 2_400_000
+
+
+@dataclass(frozen=True)
+class GuardConfig:
+    guard: int = 20_000_000
+    pause: tuple[str, ...] = ()
+    max_seconds: float = 900.0
+
+
+def parse_section(raw: Any, stations: dict[str, Station] | None = None) -> GuardConfig:
+    if raw is None:
+        return GuardConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("tx_guard: expected a mapping")
+    unknown = set(raw) - {"guard", "pause", "max_seconds"}
+    if unknown:
+        raise ConfigError(f"tx_guard: unknown keys {', '.join(sorted(unknown))}")
+    try:
+        guard = parse_hz(raw.get("guard", "20M"))
+        max_seconds = float(raw.get("max_seconds", 900))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"tx_guard: {exc}") from None
+    pause = tuple(str(p) for p in raw.get("pause") or ())
+    if stations is not None:
+        missing = [p for p in pause if p not in stations]
+        if missing:
+            raise ConfigError(f"tx_guard: pause names unknown station {', '.join(missing)}")
+    if max_seconds <= 0:
+        raise ConfigError("tx_guard: max_seconds must be positive")
+    return GuardConfig(guard=guard, pause=pause, max_seconds=max_seconds)
+
+
+def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
+    """RF frequency ranges a station listens to; None when it cannot be known."""
+    if st.run == "free":
+        return []
+    if st.run == "openwebrx":
+        from . import openwebrx
+
+        try:
+            profiles = openwebrx.section_for(config).profiles
+        except ConfigError:
+            return None
+        out = []
+        for pid in st.profiles:
+            prof = profiles.get(pid)
+            if prof is None:
+                return None
+            out.append((prof.low, prof.high))
+        return out
+    if st.run == "sdrdsp" and st.extra.get("command") == "multi":
+        return None
+    center = st.freq
+    if st.run == "sdrdsp" and "center" in st.extra:
+        try:
+            center = parse_hz(st.extra["center"])
+        except ValueError:
+            return None
+    if center is None:
+        return None
+    half = (st.rate or DEFAULT_RATE) // 2
+    return [(center - half, center + half)]
+
+
+def affected(config: Config, guard: GuardConfig, freq: int) -> dict[str, str]:
+    """Stations a transmission on freq would pause, with the reason for each."""
+    out: dict[str, str] = {}
+    for st in config.stations.values():
+        if st.name in guard.pause:
+            out[st.name] = "listed under tx_guard: pause"
+            continue
+        ranges = station_ranges(st, config)
+        if ranges is None:
+            out[st.name] = "its band is not known"
+            continue
+        for lo, hi in ranges:
+            if lo - guard.guard <= freq <= hi + guard.guard:
+                out[st.name] = f"listens {format_hz(lo)}-{format_hz(hi)}"
+                break
+    return out
+
+
+@dataclass
+class Session:
+    id: str
+    freq: int
+    device: str | None
+    started: float
+    until: float
+    paused: dict[str, str] = field(default_factory=dict)  # station -> reason
+    freed: list[str] = field(default_factory=list)
+
+    def view(self) -> dict:
+        return {
+            "id": self.id,
+            "freq": self.freq,
+            "device": self.device,
+            "started": self.started,
+            "until": self.until,
+            "paused": dict(self.paused),
+            "freed": list(self.freed),
+        }
+
+
+class TxGuard(Extension):
+    name = "tx_guard"
+
+    def __init__(
+        self,
+        manager: Any,
+        guard: GuardConfig,
+        clock: Callable[[], float] = time.time,
+        check_every: float = 1.0,
+    ):
+        self.manager = manager
+        self.guard = guard
+        self.clock = clock
+        self.check_every = check_every
+        self.session: Session | None = None
+        self.history: list[dict] = []
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # -- the two calls --------------------------------------------------
+    def _tx_device(self, device: str | None) -> str | None:
+        """A configured device name from a name or a driver (hackrf, bladerf)."""
+        if not device:
+            return None
+        if device in self.manager.config.devices:
+            return device
+        for name, r in self.manager.resolved.items():
+            driver = r.spec.match.get("driver") or (r.device.driver if r.device else "")
+            if driver == device and r.device is not None:
+                return name
+        return None
+
+    def begin(self, freq: int, device: str | None = None, seconds: float | None = None) -> dict:
+        seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
+        now = self.clock()
+        with self._lock:
+            jobs = self.manager.supervisor.jobs()
+            running = {n for n, j in jobs.items() if j.state in RUNNING}
+            if self.session is None:
+                self.session = Session(secrets.token_hex(8), freq, device, now, now + seconds)
+            s = self.session
+            s.until = max(s.until, now + seconds)
+            name = self._tx_device(device)
+            if name is not None:
+                for st in self.manager.free_device(name):
+                    s.freed.append(st)
+                    s.paused.setdefault(st, "holds the transmitting radio")
+            for st, reason in affected(self.manager.config, self.guard, freq).items():
+                if st in running and st not in s.paused:
+                    self.manager.stop_station(st)
+                    s.paused[st] = reason
+            view = s.view()
+        self.manager.publish(
+            "sdrbox",
+            {"event": "tx-guard", "state": "begin", "freq": freq, "paused": sorted(view["paused"])},
+        )
+        return view
+
+    def end(self, reason: str = "transmitter done") -> dict:
+        with self._lock:
+            s, self.session = self.session, None
+        if s is None:
+            return {"resumed": [], "errors": {}}
+        resumed, errors = [], {}
+        for st in s.paused:
+            if st not in self.manager.config.stations:
+                continue
+            try:
+                self.manager.start_station(st)
+                resumed.append(st)
+            except Exception as exc:  # reported; the dashboard can start it by hand
+                errors[st] = str(exc)
+        done = {"resumed": resumed, "errors": errors, "reason": reason, **s.view()}
+        self.history = [*self.history[-19:], done]
+        self.manager.publish(
+            "sdrbox", {"event": "tx-guard", "state": "end", "reason": reason, "resumed": resumed}
+        )
+        return done
+
+    def expire(self) -> dict | None:
+        with self._lock:
+            due = self.session is not None and self.clock() >= self.session.until
+        return self.end("max_seconds passed") if due else None
+
+    # -- extension --------------------------------------------------------
+    def _loop(self) -> None:
+        while not self._stop.wait(self.check_every):
+            self.expire()
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="txguard", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self.session is not None:
+            self.end("sdrbox stopping")
+
+    def routes(self, app) -> None:
+        from fastapi import Body, HTTPException
+
+        @app.get("/api/tx")
+        def tx_state():
+            return {
+                "active": self.session.view() if self.session else None,
+                "guard": {
+                    "guard": self.guard.guard,
+                    "pause": list(self.guard.pause),
+                    "max_seconds": self.guard.max_seconds,
+                },
+                "history": self.history[-5:],
+            }
+
+        @app.post("/api/tx/begin")
+        def tx_begin(body: Any = Body(None)):  # noqa: B008
+            if not isinstance(body, dict) or "freq" not in body:
+                raise HTTPException(400, 'body must be {"freq": <Hz>, "device": .., "seconds": ..}')
+            try:
+                freq = parse_hz(body["freq"])
+                seconds = float(body["seconds"]) if body.get("seconds") else None
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, str(exc)) from None
+            return self.begin(freq, body.get("device"), seconds)
+
+        @app.post("/api/tx/end")
+        def tx_end():
+            return self.end()
+
+    def status(self) -> dict:
+        return {"active": self.session.view() if self.session else None}
+
+
+def make_extension(args, config: Config, manager) -> TxGuard:
+    return TxGuard(manager, parse_section(config.sections.get("tx_guard"), config.stations))

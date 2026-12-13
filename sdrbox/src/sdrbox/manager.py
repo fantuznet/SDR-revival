@@ -38,6 +38,8 @@ class Manager:
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
+        # Extra health checks from features: each returns a list of health.Result.
+        self.health_checks: list[Callable[[], list]] = []
         self.refresh()
 
     # -- events ----------------------------------------------------------

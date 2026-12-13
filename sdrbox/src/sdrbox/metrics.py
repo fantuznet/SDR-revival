@@ -1,0 +1,357 @@
+"""Live stream health and a Prometheus /metrics page.
+
+What it watches while `sdrbox serve` runs:
+
+- job output: lines that mean dropped samples ("O" from SoapySDR/UHD style
+  drivers, "overflow", "lost N samples", ...) are counted per station;
+- the kernel log (`journalctl -k -f`): USB resets, disconnects and xHCI
+  errors, the usual sign of a weak hub, cable or power supply;
+- per job CPU time and memory (the whole process group, pipelines included);
+- free space where recordings go, and the hottest temperature sensor.
+
+The health check turns new drops, new USB errors and a nearly full disk
+into WARN/FAIL lines, and everything is served at GET /metrics in the
+Prometheus text format (same login as the API: Prometheus sends the token
+as a bearer token, see docs/monitoring.md).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .extensions import Extension
+from .health import Result
+
+OVERFLOW_RE = re.compile(
+    r"^\s*[OD]+\s*$"  # SoapySDR/UHD print one O (overflow) or D (drop) per event
+    r"|overflow|overrun|samples? lost|lost (at least )?\d+ (samples|bytes)"
+    r"|dropped (\d+ )?samples|buffer (is )?full|async read.*fail",
+    re.IGNORECASE,
+)
+USB_ERROR_RE = re.compile(
+    r"usb \S+: (reset|USB disconnect|device descriptor read|device not accepting address"
+    r"|unable to enumerate|cannot enable|can't set config)"
+    r"|xhci_hcd.*(error|WARN|died|not responding)|over-current",
+    re.IGNORECASE,
+)
+KERNEL_CMD = ("journalctl", "-k", "-f", "-n", "0", "-o", "cat", "--no-pager")
+RUNNING = ("starting", "running", "restarting", "held")
+
+
+def _label(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def _labels(**kw: Any) -> str:
+    if not kw:
+        return ""
+    return "{" + ",".join(f'{k}="{_label(v)}"' for k, v in kw.items()) + "}"
+
+
+class Exposition:
+    """Builds Prometheus text: HELP and TYPE once per metric, then the samples."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self._seen: set[str] = set()
+
+    def add(self, name: str, kind: str, help_: str, value: float, **labels: Any) -> None:
+        if name not in self._seen:
+            self._seen.add(name)
+            self.lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}"]
+        v = int(value) if float(value).is_integer() else round(float(value), 6)
+        self.lines.append(f"{name}{_labels(**labels)} {v}")
+
+    def text(self) -> str:
+        return "\n".join(self.lines) + "\n"
+
+
+def process_group_usage(pgid: int, proc: Path = Path("/proc")) -> tuple[float, int]:
+    """(CPU seconds, resident bytes) of every process in a process group."""
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    page = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+    cpu, rss = 0.0, 0
+    try:
+        entries = [p for p in proc.iterdir() if p.name.isdigit()]
+    except OSError:
+        return 0.0, 0
+    for p in entries:
+        try:
+            stat = (p / "stat").read_text()
+        except OSError:
+            continue
+        rest = stat[stat.rfind(")") + 2 :].split()
+        if len(rest) < 22 or int(rest[2]) != pgid:
+            continue
+        cpu += (int(rest[11]) + int(rest[12])) / tick
+        rss += int(rest[21]) * page
+    return cpu, rss
+
+
+def max_temperature(sys_class: Path = Path("/sys/class")) -> float | None:
+    """Hottest sensor in degrees C (thermal zones and hwmon), None if there are none."""
+    temps = []
+    for pattern in ("thermal/thermal_zone*/temp", "hwmon/hwmon*/temp*_input"):
+        for f in sys_class.glob(pattern):
+            try:
+                milli = int(f.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            if -40_000 < milli < 150_000:
+                temps.append(milli / 1000)
+    return max(temps) if temps else None
+
+
+class MetricsExtension(Extension):
+    name = "metrics"
+
+    def __init__(
+        self,
+        manager: Any,
+        data_dir: Path = Path("/srv/sdr"),
+        kernel_cmd: Sequence[str] | None = KERNEL_CMD,
+        min_free_gb: float = 20.0,
+        sys_class: Path = Path("/sys/class"),
+        proc: Path = Path("/proc"),
+    ):
+        self.manager = manager
+        self.data_dir = data_dir
+        self.kernel_cmd = list(kernel_cmd) if kernel_cmd else None
+        self.min_free_gb = min_free_gb
+        self.sys_class = sys_class
+        self.proc = proc
+        self.overflows: dict[str, int] = {}
+        self.messages: dict[str, int] = {}
+        self.usb_errors = 0
+        self.usb_recent: deque = deque(maxlen=20)
+        self._seen_overflows: dict[str, int] = {}
+        self._seen_usb = 0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+
+    # -- counting -----------------------------------------------------------
+    def attach(self, manager: Any) -> None:
+        manager.subscribe("line", self._on_line)
+        manager.subscribe("message", self._on_message)
+        manager.health_checks.append(self.health)
+
+    def _on_line(self, station: str, received: float, line: str) -> None:
+        if OVERFLOW_RE.search(line):
+            with self._lock:
+                self.overflows[station] = self.overflows.get(station, 0) + 1
+
+    def _on_message(self, station: str, received: float, data: dict) -> None:
+        with self._lock:
+            self.messages[station] = self.messages.get(station, 0) + 1
+
+    def kernel_line(self, line: str) -> bool:
+        if not USB_ERROR_RE.search(line):
+            return False
+        with self._lock:
+            self.usb_errors += 1
+            self.usb_recent.append({"time": time.time(), "line": line.strip()[:300]})
+        return True
+
+    def _watch_kernel(self) -> None:
+        assert self.kernel_cmd
+        try:
+            self._proc = subprocess.Popen(
+                self.kernel_cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                text=True,
+            )
+        except OSError as exc:
+            self.usb_recent.append({"time": time.time(), "line": f"kernel log unavailable: {exc}"})
+            return
+        for line in self._proc.stdout:  # type: ignore[union-attr]
+            if self._stop.is_set():
+                break
+            self.kernel_line(line)
+
+    # -- extension ----------------------------------------------------------
+    def start(self) -> None:
+        if self.kernel_cmd and self._thread is None:
+            self._thread = threading.Thread(target=self._watch_kernel, name="kmsg", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(2)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+
+    def disk(self) -> tuple[int, int] | None:
+        try:
+            usage = shutil.disk_usage(self.data_dir)
+        except OSError:
+            return None
+        return usage.free, usage.total
+
+    def health(self) -> list[Result]:
+        out: list[Result] = []
+        with self._lock:
+            for station, n in sorted(self.overflows.items()):
+                new = n - self._seen_overflows.get(station, 0)
+                if new > 0:
+                    out.append(
+                        Result(station, "dropped samples", "WARN", f"{new} new overflow lines")
+                    )
+                self._seen_overflows[station] = n
+            new_usb = self.usb_errors - self._seen_usb
+            self._seen_usb = self.usb_errors
+            last = self.usb_recent[-1]["line"] if self.usb_recent else ""
+        if new_usb > 0:
+            out.append(Result("usb", "kernel errors", "WARN", f"{new_usb} new: {last}"))
+        disk = self.disk()
+        if disk is not None:
+            free_gb = disk[0] / 1e9
+            if free_gb < self.min_free_gb / 4:
+                out.append(Result("disk", "free space", "FAIL", f"{free_gb:.1f} GB left"))
+            elif free_gb < self.min_free_gb:
+                out.append(Result("disk", "free space", "WARN", f"{free_gb:.1f} GB left"))
+        return out
+
+    def render(self) -> str:
+        e = Exposition()
+        e.add("sdrbox_info", "gauge", "sdrbox version", 1, version=__version__)
+        snap = self.manager.snapshot()
+        for d in snap["devices"]:
+            e.add(
+                "sdrbox_device_present",
+                "gauge",
+                "1 when the configured radio is plugged in",
+                1 if d["present"] else 0,
+                device=d["name"],
+                driver=d["driver"],
+            )
+        jobs = self.manager.supervisor.jobs()
+        with self._lock:
+            overflows, messages = dict(self.overflows), dict(self.messages)
+            usb = self.usb_errors
+        for st in snap["stations"]:
+            name = st["name"]
+            e.add(
+                "sdrbox_station_up",
+                "gauge",
+                "1 while the station runs or holds its radio",
+                1 if st["state"] in RUNNING else 0,
+                station=name,
+                device=st["device"],
+                run=st["run"],
+            )
+            job = jobs.get(name)
+            e.add(
+                "sdrbox_station_restarts_total",
+                "counter",
+                "times the supervisor restarted the job",
+                job.restarts if job else 0,
+                station=name,
+            )
+            e.add(
+                "sdrbox_stream_overflows_total",
+                "counter",
+                "job output lines reporting dropped samples",
+                overflows.get(name, 0),
+                station=name,
+            )
+            e.add(
+                "sdrbox_messages_total",
+                "counter",
+                "decoded messages received from the job",
+                messages.get(name, 0),
+                station=name,
+            )
+            if job and job.pid:
+                cpu, rss = process_group_usage(job.pid, self.proc)
+                e.add(
+                    "sdrbox_job_cpu_seconds_total",
+                    "counter",
+                    "CPU time of the job's processes",
+                    cpu,
+                    station=name,
+                )
+                e.add(
+                    "sdrbox_job_memory_bytes",
+                    "gauge",
+                    "resident memory of the job's processes",
+                    rss,
+                    station=name,
+                )
+        e.add("sdrbox_usb_errors_total", "counter", "USB errors in the kernel log", usb)
+        disk = self.disk()
+        if disk:
+            e.add(
+                "sdrbox_disk_free_bytes",
+                "gauge",
+                "free space for recordings",
+                disk[0],
+                path=self.data_dir,
+            )
+            e.add(
+                "sdrbox_disk_size_bytes", "gauge", "size of that disk", disk[1], path=self.data_dir
+            )
+        temp = max_temperature(self.sys_class)
+        if temp is not None:
+            e.add("sdrbox_temperature_celsius", "gauge", "hottest temperature sensor", temp)
+        return e.text()
+
+    def routes(self, app) -> None:
+        from fastapi.responses import PlainTextResponse
+
+        @app.get("/metrics", response_class=PlainTextResponse)
+        def metrics():
+            return PlainTextResponse(self.render(), media_type="text/plain; version=0.0.4")
+
+    def status(self) -> dict:
+        disk = self.disk()
+        with self._lock:
+            return {
+                "overflows": dict(self.overflows),
+                "usb_errors": self.usb_errors,
+                "usb_recent": list(self.usb_recent)[-5:],
+                "disk_free_gb": round(disk[0] / 1e9, 1) if disk else None,
+                "temperature_c": max_temperature(self.sys_class),
+            }
+
+
+def make_extension(args, config, manager) -> MetricsExtension | None:
+    if getattr(args, "no_metrics", False):
+        return None
+    data_dir = Path(getattr(args, "data_dir", None) or "/srv/sdr")
+    cmd = getattr(args, "kernel_log_cmd", None)
+    kernel = None if cmd == "" else (cmd.split() if cmd else KERNEL_CMD)
+    return MetricsExtension(
+        manager,
+        data_dir=data_dir,
+        kernel_cmd=kernel,
+        min_free_gb=getattr(args, "min_free_gb", 20.0),
+    )
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument("--no-metrics", action="store_true", help="no /metrics, no drop counting")
+    parser.add_argument(
+        "--kernel-log-cmd",
+        default=None,
+        help="command that follows the kernel log for USB errors ('' turns it off)",
+    )
+    parser.add_argument(
+        "--min-free-gb", type=float, default=20.0, help="warn below this much free disk"
+    )

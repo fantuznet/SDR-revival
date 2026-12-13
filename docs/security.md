@@ -1,0 +1,71 @@
+# Security and backups
+
+The box is meant for a home network. These are the defaults and what to
+change if it ever faces anything else.
+
+## Web ports: local network only
+
+| Port | Service |
+| --- | --- |
+| 8080 | sdrbox dashboard and API |
+| 8073 | OpenWebRX+ |
+| 55132 | SoapyRemote (only if you run it) |
+
+ufw alone does not protect OpenWebRX+: Docker publishes container ports
+with its own forwarding rules, which skip ufw's chains. The box therefore
+ships its own nftables table, `inet sdr_box`, loaded by
+`sdr-box-firewall.service` from `scripts/firewall.sh`. It filters in the
+prerouting hook before Docker's port forwarding and drops connections to
+those ports from any address outside `SDR_ALLOWED_NETS`. SSH and everything
+else are not touched.
+
+```bash
+sudo systemctl status sdr-box-firewall      # 04-workstation.sh enables it
+sudo /usr/lib/sdr-box/scripts/firewall.sh show
+/usr/lib/sdr-box/scripts/firewall.sh render  # what would be loaded
+```
+
+Settings are in `/etc/sdr-box.conf` (`SDR_FIREWALL`, `SDR_ALLOWED_NETS`,
+`SDR_FIREWALL_PORTS`); after a change, `sudo systemctl restart
+sdr-box-firewall`. The default allows the private ranges (10/8, 172.16/12,
+192.168/16), CGNAT and Tailscale (100.64/10), and IPv6 link-local and ULA. CI
+proves the behaviour in two network namespaces
+(`scripts/ci/firewall-test.sh`). Packages install the unit without enabling
+it: `sudo systemctl enable --now sdr-box-firewall`.
+
+## Logins
+
+- Dashboard: `sudo sdrbox token` creates `/etc/sdrbox/token`; from then on
+  the dashboard asks for it and scripts send it as a bearer token
+  ([dashboard.md](dashboard.md)). Without a token anyone on the LAN can stop
+  and start stations, so create one, and always with `--allow-edit`.
+- OpenWebRX+: its own users (`docker exec -it openwebrx python3 openwebrx.py
+  admin adduser <name>`).
+- Remote access: a VPN (WireGuard, Tailscale) rather than a port forward.
+
+## Updates
+
+The OpenWebRX+ image is pinned to a release and digest in
+`openwebrx/docker-compose.yml` instead of `:latest`, so an upstream change
+never arrives unannounced. Dependabot proposes the update as a pull request
+every Monday; to update by hand, change the tag and run `docker compose pull
+&& docker compose up -d`. For the OS, enable `unattended-upgrades` for
+security updates.
+
+## Backups
+
+`sdrbox backup` writes one archive with everything that is not in a package:
+the stations file and the rest of `/etc/sdrbox` (token included, so the
+archive is readable by its owner only), `/etc/sdr-box.conf`, the TX band
+list, OpenWebRX+'s settings and users, and a consistent copy of the message
+database. Recordings are left out; they have their own retention.
+
+```bash
+sudo sdrbox backup                                  # into the current folder
+sudo systemctl enable --now sdrbox-backup.timer     # Sundays 03:30, /var/backups/sdrbox, newest 8
+sudo sdrbox restore FILE --dry-run                  # what would go where
+sudo sdrbox restore FILE                            # replaced files are kept as *.before-restore-*
+```
+
+`04-workstation.sh` enables the timer. Copy `/var/backups/sdrbox` off the
+box now and then: a backup on the same disk does not survive the disk.

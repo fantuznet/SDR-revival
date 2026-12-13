@@ -1,0 +1,40 @@
+# Switzerland. Receive presets, extra OpenWebRX+ profiles and notes for sdrbox.
+# Notes are a summary to point you to the rules, not legal advice; the
+# regulator's pages and the law are what count.
+code: CH
+name: Switzerland
+itu_region: 1
+iaru_region: 1   # amateur band plan: IARU Region 1, as in sdrbox's built-in profiles
+links:
+  - [OFCOM (BAKOM), regulator for radio and amateur licences, "https://www.bakom.admin.ch"]
+  - [USKA, Swiss amateur radio association and band plans, "https://www.uska.ch"]
+notes:
+  - Receiving needs no licence and no registration.
+  - >-
+    Communications not meant for the public (pagers, company and public-service
+    radio, cordless and mobile phones) are protected by telecommunications
+    secrecy: do not decode, record, use or pass on their content. Broadcast,
+    amateur, weather satellites, radiosondes, time signals and ADS-B are sent
+    for anyone to receive.
+  - >-
+    2G (GSM) is switched off in Switzerland, so kalibrate-style clock
+    calibration does not work here: use DCF77 or a GPS-locked reference
+    (docs/bringup.md).
+tx: >-
+  Transmitting needs a Swiss amateur licence and follows the Swiss band plan;
+  sdrdsp enforces /etc/sdrdsp/tx-bands.toml, which a receive region never changes.
+profiles:
+  radiosonde: {name: "Radiosondes 400-406 MHz (MeteoSwiss, Payerne)", low: 400M, high: 406M,
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000}
+  dcf77:      {name: "DCF77 time signal 77.5 kHz", low: 70k, high: 85k, start_freq: 77.5k,
+               start_mod: am, tuning_step: 100}
+presets:
+  - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb (RTL-SDR Blog V3 with bias tee LNA)"}
+  - {name: Radiosondes, freq: 400M-406M, how: "profile radiosonde, or radiosonde_auto_rx",
+     note: "MeteoSwiss launches from Payerne twice a day"}
+  - {name: Weather satellites (Meteor-M LRPT), freq: 137.9M, how: "recorder on a satellite schedule"}
+  - {name: Sensors on 433 and 868 MHz, freq: 433.92M, how: "decoder rtl_433"}
+  - {name: APRS, freq: 144.8M, how: "decoder direwolf"}
+  - {name: FM and DAB+ broadcast, freq: 87.5M-108M, how: "profile fm"}
+  - {name: DCF77 clock reference, freq: 77.5k, how: "profile dcf77 (SpyVerter or direct sampling)",
+     note: "carrier steered by an atomic clock; usable to measure ppm on HF-capable setups"}

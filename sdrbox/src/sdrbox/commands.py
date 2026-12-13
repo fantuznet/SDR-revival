@@ -55,6 +55,11 @@ def _gain(station: Station, flag: str) -> list[str]:
     return [flag, f"{station.gain:g}"] if station.gain is not None else []
 
 
+def _ppm(spec: DeviceSpec, flag: str) -> list[str]:
+    """Clock correction from the stations file (devices: <name>: ppm)."""
+    return [flag, f"{spec.ppm:g}"] if spec.ppm else []
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     _rtl_only(st, dev)
     return [
@@ -64,6 +69,7 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         "--device",
         dev.serial,
         *_gain(st, "--gain"),
+        *_ppm(spec, "--ppm"),
         "--net",
         "--write-json",
         str(s.data_dir / "decoded" / st.name),
@@ -77,6 +83,7 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
         "--device-index",
         dev.serial,
         *_gain(st, "--gain"),
+        *_ppm(spec, "--ppm"),
         "--net",
         "--quiet",
         "--write-json",
@@ -90,25 +97,26 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
     cmd = ["rtl_433", "-d", target, "-f", str(st.freq), "-M", "time:iso", "-F", "json"]
     if st.rate:
         cmd += ["-s", str(st.rate)]
-    return cmd + _gain(st, "-g")
+    return cmd + _gain(st, "-g") + _ppm(spec, "-p")
 
 
-def _fm_pipe(st: Station, dev: Device, consumer: str) -> list[str]:
+def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, consumer: str) -> list[str]:
     _rtl_only(st, dev)
     rate = st.rate or 22050
     gain = f" -g {st.gain:g}" if st.gain is not None else ""
-    fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain} -"
+    ppm = f" -p {spec.ppm:g}" if spec.ppm else ""
+    fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain}{ppm} -"
     return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
 
 
 def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    return _fm_pipe(st, dev, "direwolf -r {rate} -D 1 -t 0 -")
+    return _fm_pipe(st, dev, spec, "direwolf -r {rate} -D 1 -t 0 -")
 
 
 def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
     flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
-    return _fm_pipe(st, dev, f"multimon-ng -t raw {flags} -")
+    return _fm_pipe(st, dev, spec, f"multimon-ng -t raw {flags} -")
 
 
 DECODERS = {

@@ -35,7 +35,8 @@ and copy the author and licence line from the file page into
 ![TX bench: radio, band-pass filter, attenuator, dummy load](images/hardware/tx-bench.svg)
 
 Both TX-capable radios put out strong harmonics, so the band-pass filter stays
-in line even once an antenna replaces the dummy load. `sdrdsp tx-test` and the
+in line even once an antenna replaces the dummy load. Filters, input limits,
+the TX guard and the rest of the RF side: [rf-frontend.md](rf-frontend.md). `sdrdsp tx-test` and the
 TX flowgraphs refuse any frequency outside `config/tx-bands.toml` (see
 [gnuradio/README.md](../gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
 

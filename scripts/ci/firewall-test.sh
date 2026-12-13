@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Proves scripts/firewall.sh does what docs/security.md says, in two network
+# namespaces joined by a veth pair: the web ports answer a LAN address, are
+# dropped for a public address, and other ports stay open to everyone.
+# Needs root, ip (iproute2), nft, python3 and curl. Leaves nothing behind.
+#
+# Usage: sudo scripts/ci/firewall-test.sh
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+BOX=sdrfw-box LAN=sdrfw-lan
+cleanup() {
+  ip netns pids "$BOX" 2>/dev/null | xargs -r kill 2>/dev/null || true
+  ip netns del "$BOX" 2>/dev/null || true
+  ip netns del "$LAN" 2>/dev/null || true
+}
+trap cleanup EXIT
+cleanup
+ip netns add "$BOX"; ip netns add "$LAN"
+ip link add v-box type veth peer name v-lan
+ip link set v-box netns "$BOX"; ip link set v-lan netns "$LAN"
+inbox() { ip netns exec "$BOX" "$@"; }
+inlan() { ip netns exec "$LAN" "$@"; }
+inbox ip addr add 192.168.50.1/24 dev v-box
+inbox ip addr add 203.0.113.1/24 dev v-box
+inlan ip addr add 192.168.50.2/24 dev v-lan
+inlan ip addr add 203.0.113.2/24 dev v-lan
+inbox ip link set lo up; inbox ip link set v-box up
+inlan ip link set lo up; inlan ip link set v-lan up
+
+inbox python3 -m http.server 8080 --bind 0.0.0.0 >/dev/null 2>&1 &
+inbox python3 -m http.server 9000 --bind 0.0.0.0 >/dev/null 2>&1 &
+sleep 1
+SDR_BOX_CONF=/nonexistent SDR_ALLOWED_NETS="192.168.50.0/24 fd00::/8" inbox scripts/firewall.sh apply
+
+get() { inlan curl --silent --output /dev/null --max-time 3 --interface "$1" "http://$2/"; }
+fails=0
+check() {
+  local what=$1 want=$2; shift 2
+  if "$@"; then got=open; else got=blocked; fi
+  if [[ $got == "$want" ]]; then echo "ok   $what: $got"; else echo "FAIL $what: $got, want $want"; fails=1; fi
+}
+check "dashboard port from the LAN"      open    get 192.168.50.2 192.168.50.1:8080
+check "dashboard port from a public IP"  blocked get 203.0.113.2  203.0.113.1:8080
+check "other port from a public IP"      open    get 203.0.113.2  203.0.113.1:9000
+check "box itself (loopback)"            open    inbox curl --silent --output /dev/null --max-time 3 http://127.0.0.1:8080/
+SDR_BOX_CONF=/nonexistent inbox scripts/firewall.sh remove
+check "dashboard from a public IP after remove" open get 203.0.113.2 203.0.113.1:8080
+exit "$fails"

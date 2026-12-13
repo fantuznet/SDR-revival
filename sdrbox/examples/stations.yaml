@@ -48,6 +48,20 @@ openwebrx:
     noaa: {name: "137 MHz satellites", low: 137.0M, high: 138.0M, start_freq: 137.9M,
            start_mod: nfm, tuning_step: 5000}
 
+# Countries this box listens in (several at once, receive only): extra
+# OpenWebRX+ profiles, suggested stations and receive rules. `sdrbox regions`
+# lists them; add your own in /etc/sdrbox/regions/. TX limits are not changed:
+# they follow the licence country (/etc/sdrdsp/tx-bands.toml).
+regions: [CH, FR]
+# licence: {country: CH, callsign: HB9GUS}
+
+# Radios that a transmission nearby could hurt are paused while sdrdsp
+# tx-test runs (sdrbox asks nothing of you; see docs/rf-frontend.md).
+tx_guard:
+  guard: 20M          # pause stations whose band comes within 20 MHz of the TX frequency
+  pause: []           # stations to pause during any transmission
+  max_seconds: 900    # they come back by themselves after this long at most
+
 # Where the antennas are: satellite passes are predicted for this point.
 location: {lat: 47.37, lon: 8.54, alt: 410}
 
