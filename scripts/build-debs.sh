@@ -129,6 +129,7 @@ for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh; do
   install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
 done
 chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"
+install -m 0644 "$REPO/scripts/direwolf-rx.conf" "$R/usr/lib/sdr-box/scripts/direwolf-rx.conf"
 ln -s ../lib/sdr-box/scripts/record-iq.sh "$R/usr/bin/sdr-record"
 ln -s ../lib/sdr-box/scripts/02-check-devices.sh "$R/usr/bin/sdr-check"
 install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdrbox.service"

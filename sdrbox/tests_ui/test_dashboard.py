@@ -73,6 +73,12 @@ def server(tmp_path_factory):
         stdout=log_fh,
         stderr=subprocess.STDOUT,
         text=True,
+        # The capture browser's waterfall: sdrdsp from this checkout, numpy only.
+        env={
+            **os.environ,
+            "SDRBOX_SDRDSP_PYTHON": sys.executable,
+            "SDRBOX_SDRDSP_DIR": str(Path(__file__).resolve().parents[2]),
+        },
     )
     url = f"http://127.0.0.1:{port}"
     for _ in range(100):
@@ -83,7 +89,7 @@ def server(tmp_path_factory):
             if proc.poll() is not None:
                 pytest.fail(log.read_text())
             time.sleep(0.1)
-    yield {"url": url, "stations": stations, "backups": tmp / "backups"}
+    yield {"url": url, "stations": stations, "backups": tmp / "backups", "data": tmp / "data"}
     proc.terminate()
     proc.wait(10)
     log_fh.close()
@@ -181,3 +187,39 @@ def test_add_and_delete_station(page, server):
     row.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Delete").click()
     expect(page.locator("#stations tr", has_text="pmr")).to_have_count(0)
+
+
+def test_captures_replay_and_compare(page, server):
+    import json
+
+    rec = server["data"] / "recordings" / "test"
+    rec.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "global": {"core:datatype": "ci16_le", "core:sample_rate": 240000.0,
+                   "core:version": "1.0.0", "sdrbox:station": "watch-2m"},
+        "captures": [{"core:sample_start": 0, "core:frequency": 145.5e6,
+                      "core:datetime": "2026-12-13T10:00:00Z"}],
+        "annotations": [{"core:sample_start": 24000, "core:sample_count": 24000,
+                         "core:label": "test mark"}],
+    }  # fmt: skip
+    (rec / "cap.sigmf-meta").write_text(json.dumps(meta))
+    (rec / "cap.sigmf-data").write_bytes(bytes(240000 * 4))  # one second of silence
+    log_in(page)
+    row = page.locator("#wb-caps tr[data-id]").first
+    expect(row).to_contain_text("145.5 MHz", timeout=15000)
+    row.click()
+    expect(page.locator("#wb-axis")).to_contain_text("145.6200 MHz", timeout=30000)
+    expect(page.locator("#wb-station option:not([disabled])")).to_contain_text(["watch-2m"])
+    for _ in range(2):  # demo mode: the stand-in job prints sample decodes
+        page.click("#wb-replay")
+        expect(page.locator("#wb-err")).to_contain_text("started")
+    page.wait_for_timeout(1000)
+    runs = page.locator("#wb-runs tr", has=page.locator("span.tag", has_text="replay")).locator(
+        "input[data-run]"
+    )
+    expect(runs).to_have_count(2, timeout=15000)
+    runs.nth(0).check()
+    runs.nth(1).check()
+    page.click("#wb-compare")
+    expect(page.locator("#wb-out")).to_contain_text("Decodes")
+    expect(page.locator("#perf-host")).to_contain_text("This machine")

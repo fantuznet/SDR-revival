@@ -124,7 +124,8 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-pytest python3-pytest-cov python3-numpy python3-pyqt5 python3-yaml make
+            gnuradio python3-pytest python3-pytest-cov python3-numpy python3-pyqt5 python3-yaml make \
+            multimon-ng direwolf
       - name: Require grcc so the flowgraph tests cannot silently skip
         run: command -v grcc
       - name: Compile flowgraphs and run tests with an sdrdsp coverage floor
@@ -414,12 +415,19 @@ jobs:
       - name: Run 01-install.sh --edge --with-debs and check
         run: scripts/ci/edge-test.sh
 
+  perf:
+    # Benchmarks on Debian/Ubuntu x Intel/ARM, a fifth of the work: every
+    # benchmark must run and every synthetic packet must decode.
+    uses: ./.github/workflows/perf.yml
+    with:
+      quick: true
+
   gate:
     # The one check to require in branch rules: it passes only when every
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge]
+    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

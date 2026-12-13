@@ -21,6 +21,7 @@ from typing import Any
 FEATURES: list[str] = [
     "sdrbox.openwebrx",
     "sdrbox.store",
+    "sdrbox.workbench",
     "sdrbox.scheduler",
     "sdrbox.wizard",
     "sdrbox.doctor",
@@ -34,6 +35,7 @@ FEATURES: list[str] = [
     "sdrbox.rtlserial",
     "sdrbox.board",
     "sdrbox.remotes",
+    "sdrbox.perf",
 ]
 
 

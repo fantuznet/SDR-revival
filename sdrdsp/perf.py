@@ -1,0 +1,480 @@
+"""Benchmarks of the signal side: how much radio this computer can handle.
+
+    python3 -m sdrdsp perf                 # all areas, about a minute
+    python3 -m sdrdsp perf --quick         # a few seconds, for CI smoke runs
+    python3 -m sdrdsp perf --areas dsp     # one area: stream, dsp or decoders
+
+No radio is needed: every benchmark works on synthetic samples, with the
+same amount of work on every machine, so the numbers from a Debian i5, an
+Ubuntu Pi 4 and a GitHub runner compare directly. One JSON object goes to
+stdout (`sdrbox perf` merges it with the controller's own benchmarks):
+
+    stream     sample format conversion (what each radio's USB stream needs
+               before any DSP), a pipe between two processes (rtl_sdr | decoder
+               style), and the GNU Radio scheduler on its own
+    dsp        FFTs (spectrum and waterfall) and the real receive chains of
+               sdrdsp.chains at RTL, Airspy and HackRF rates, alone and as
+               several channels sharing one wide stream
+    decoders   the built-in signal and Morse decoders, and multimon-ng and
+               Dire Wolf (atest) on synthetic APRS packets when installed
+
+Every result carries `realtime_x` where it makes sense: 1.0 means exactly
+keeping up with a live radio, 10 means one core does ten such jobs (in
+theory: USB, memory and other jobs share the machine).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+
+from .afsk import afsk1200, aprs_frames
+
+AREAS = ("stream", "dsp", "decoders")
+
+# What each radio delivers on its USB link (Max's models, at the rates sdrbox uses).
+# rate in samples/s, SigMF datatype of the raw stream, bytes per complex sample.
+RADIOS = {
+    "rtlsdr": (2.4e6, "cu8", 2),
+    "airspy": (10e6, "ci16_le", 4),
+    "hackrf": (20e6, "ci8", 2),
+    "bladerf": (40e6, "ci16_le", 4),
+}
+
+
+def _result(area, name, value, unit, realtime_x=None, note="", **extra) -> dict:
+    out = {"area": area, "name": name, "value": round(float(value), 3), "unit": unit}
+    if realtime_x is not None:
+        out["realtime_x"] = round(float(realtime_x), 2)
+    if note:
+        out["note"] = note
+    out.update(extra)
+    return out
+
+
+def best_of(fn: Callable[[], object], repeat: int = 3) -> float:
+    """Shortest wall time of `repeat` runs: the least disturbed by other work."""
+    best = math.inf
+    for _ in range(max(1, repeat)):
+        t0 = time.perf_counter()
+        fn()
+        best = min(best, time.perf_counter() - t0)
+    return max(best, 1e-9)
+
+
+# -- stream ------------------------------------------------------------------
+
+
+def _raw_samples(datatype: str, n: int) -> np.ndarray:
+    rng = np.random.default_rng(7)
+    if datatype == "cu8":
+        return rng.integers(0, 256, 2 * n, dtype=np.uint8)
+    if datatype == "ci8":
+        return rng.integers(-128, 128, 2 * n, dtype=np.int8)
+    return rng.integers(-2048, 2048, 2 * n, dtype=np.int16)  # 12-bit ADC in 16 bits
+
+
+def to_complex(raw: np.ndarray, datatype: str) -> np.ndarray:
+    """Raw interleaved IQ -> complex64, as SoapySDR's CF32 conversion does."""
+    f = raw.astype(np.float32)
+    if datatype == "cu8":
+        f -= 127.5
+        f *= 1 / 127.5
+    elif datatype == "ci8":
+        f *= 1 / 128.0
+    else:
+        f *= 1 / 2048.0
+    return f.view(np.complex64)
+
+
+def bench_convert(scale: float) -> list[dict]:
+    out = []
+    n = int(4e6 * scale)
+    for datatype in ("cu8", "ci8", "ci16_le"):
+        raw = _raw_samples(datatype, n)
+        secs = best_of(lambda raw=raw, dt=datatype: to_complex(raw, dt))
+        msps = n / secs / 1e6
+        radios = [r for r, (_, dt, _) in RADIOS.items() if dt == datatype]
+        rate = max(RADIOS[r][0] for r in radios)
+        out.append(
+            _result(
+                "stream",
+                f"convert {datatype} to cf32",
+                msps,
+                "MS/s",
+                realtime_x=msps * 1e6 / rate,
+                note=f"vs {', '.join(radios)} at {rate / 1e6:g} MS/s",
+            )
+        )
+    return out
+
+
+PIPE_READER = (
+    "import sys\n"
+    "r = sys.stdin.buffer\n"
+    "n = 0\n"
+    "while True:\n"
+    "    b = r.read(1 << 18)\n"
+    "    if not b: break\n"
+    "    n += len(b)\n"
+    "print(n)\n"
+)
+
+
+def bench_pipe(scale: float) -> list[dict]:
+    """Bytes through a pipe to another process: rtl_sdr | multimon-ng style."""
+    total = int(256e6 * scale)
+    chunk = bytes(1 << 18)
+    t0 = time.perf_counter()
+    p = subprocess.Popen(
+        [sys.executable, "-c", PIPE_READER], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    sent = 0
+    while sent < total:
+        p.stdin.write(chunk)
+        sent += len(chunk)
+    p.stdin.close()
+    got = int(p.stdout.read() or 0)
+    p.wait()
+    secs = time.perf_counter() - t0
+    mbps = got / secs / 1e6
+    need = RADIOS["bladerf"][0] * RADIOS["bladerf"][2]
+    return [
+        _result(
+            "stream",
+            "pipe between processes",
+            mbps,
+            "MB/s",
+            realtime_x=mbps * 1e6 / need,
+            note="vs bladeRF 40 MS/s ci16 (160 MB/s)",
+        )
+    ]
+
+
+def bench_gr_scheduler(scale: float) -> list[dict]:
+    from gnuradio import blocks, gr
+
+    n = int(50e6 * scale)
+    buf = np.zeros(1 << 16, dtype=np.complex64)
+
+    def run():
+        tb = gr.top_block()
+        src = blocks.vector_source_c(buf, True)
+        tb.connect(
+            src, blocks.head(gr.sizeof_gr_complex, n), blocks.null_sink(gr.sizeof_gr_complex)
+        )
+        tb.run()
+
+    secs = best_of(run, 2)
+    msps = n / secs / 1e6
+    return [
+        _result(
+            "stream",
+            "GNU Radio source to sink",
+            msps,
+            "MS/s",
+            realtime_x=msps * 1e6 / RADIOS["bladerf"][0],
+            note="scheduler and buffers only, vs bladeRF 40 MS/s",
+        )
+    ]
+
+
+# -- dsp ---------------------------------------------------------------------
+
+
+def bench_fft(scale: float) -> list[dict]:
+    out = []
+    for nfft in (4096, 65536):
+        rows = max(4, int(2e6 * scale) // nfft)
+        x = (np.random.default_rng(3).standard_normal((rows, nfft)) * (1 + 1j)).astype(np.complex64)
+        win = np.hanning(nfft).astype(np.float32)
+
+        def run(x=x, win=win):
+            spec = np.fft.fft(x * win, axis=1)
+            return 10 * np.log10(np.abs(spec) ** 2 + 1e-20)
+
+        secs = best_of(run)
+        msps = rows * nfft / secs / 1e6
+        out.append(
+            _result(
+                "dsp",
+                f"spectrum FFT {nfft} points",
+                msps,
+                "MS/s",
+                realtime_x=msps * 1e6 / RADIOS["hackrf"][0],
+                note="window + FFT + dB, vs HackRF 20 MS/s",
+                ffts_per_s=round(rows / secs),
+            )
+        )
+    return out
+
+
+def _run_receivers(in_rate: float, channels: list[tuple[float, str]], seconds: float) -> float:
+    """Wall time for `channels` receivers (offset, mode) on `seconds` of one stream."""
+    from gnuradio import blocks, gr
+
+    from .chains import Receiver
+
+    n = int(in_rate * seconds)
+    rng = np.random.default_rng(5)
+    buf = (rng.standard_normal(1 << 16) + 1j * rng.standard_normal(1 << 16)).astype(np.complex64)
+    buf *= 0.1
+    tb = gr.top_block()
+    src = blocks.vector_source_c(buf, True)
+    head = blocks.head(gr.sizeof_gr_complex, n)
+    tb.connect(src, head)
+    for offset, mode in channels:
+        rx = Receiver(in_rate, offset, mode)
+        tb.connect(head, rx, blocks.null_sink(gr.sizeof_float))
+    t0 = time.perf_counter()
+    tb.run()
+    return max(time.perf_counter() - t0, 1e-9)
+
+
+def bench_receivers(scale: float) -> list[dict]:
+    seconds = 2.0 * scale
+    cases = [
+        ("rtlsdr", "nbfm", 2.4e6),
+        ("rtlsdr", "wbfm", 2.4e6),
+        ("rtlsdr", "am", 2.4e6),
+        ("airspy", "nbfm", 10e6),
+        ("hackrf", "nbfm", 20e6),
+    ]
+    out = []
+    for radio, mode, rate in cases:
+        secs = _run_receivers(rate, [(rate / 8, mode)], seconds)
+        rt = seconds / secs
+        out.append(
+            _result(
+                "dsp",
+                f"{mode.upper()} receiver at {rate / 1e6:g} MS/s ({radio})",
+                rate * rt / 1e6,
+                "MS/s",
+                realtime_x=rt,
+            )
+        )
+    # One Airspy covering the 2 m band: 8 NBFM channels from one 10 MS/s stream.
+    offs = [(-3.5e6 + i * 1e6, "nbfm") for i in range(8)]
+    secs = _run_receivers(10e6, offs, seconds)
+    rt = seconds / secs
+    out.append(
+        _result(
+            "dsp",
+            "8 NBFM channels from one 10 MS/s stream (airspy)",
+            10 * rt,
+            "MS/s",
+            realtime_x=rt,
+        )
+    )
+    return out
+
+
+# -- decoders ----------------------------------------------------------------
+
+
+def bench_events(scale: float) -> list[dict]:
+    from .events import EventDecoder
+    from .testsignal import make_iq
+
+    rate = 48000.0
+    out = []
+    text = "CQ CQ DE N0CALL N0CALL K " * max(1, round(4 * scale))
+    iq = make_iq("am", 1.0, rate, 0.0, morse=text, wpm=25.0)
+    seconds = iq.size / rate
+    for kind in ("signal", "morse"):
+        decoded = []
+
+        def run(kind=kind, decoded=decoded):
+            dec = EventDecoder(kind, rate, threshold_db=-20.0)
+            evs = []
+            for i in range(0, iq.size, 8192):
+                evs += dec.feed(iq[i : i + 8192])
+            evs += dec.finish()
+            decoded[:] = evs
+
+        secs = best_of(run, 2)
+        extra = {}
+        if kind == "morse":
+            got = " ".join(e.get("text", "") for e in decoded)
+            extra["correct"] = "N0CALL" in got
+        out.append(
+            _result(
+                "decoders",
+                f"sdrdsp {kind} events on a 48 kS/s channel",
+                seconds / secs,
+                "x realtime",
+                realtime_x=seconds / secs,
+                **extra,
+            )
+        )
+    return out
+
+
+def bench_multimon(scale: float, workdir: Path) -> list[dict]:
+    exe = shutil.which("multimon-ng")
+    if not exe:
+        return [_result("decoders", "multimon-ng AFSK1200 (APRS)", 0, "x realtime", skipped=True)]
+    count = max(5, int(60 * scale))
+    rate = 22050
+    audio = afsk1200(aprs_frames(count), rate)
+    raw = workdir / "afsk.raw"
+    audio.tofile(raw)
+    seconds = audio.size / rate
+    t0 = time.perf_counter()
+    res = subprocess.run(
+        [exe, "-q", "-t", "raw", "-a", "AFSK1200", str(raw)],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    secs = max(time.perf_counter() - t0, 1e-9)
+    got = sum(1 for line in res.stdout.splitlines() if "sdrbox perf test packet" in line)
+    return [
+        _result(
+            "decoders",
+            "multimon-ng AFSK1200 (APRS)",
+            seconds / secs,
+            "x realtime",
+            realtime_x=seconds / secs,
+            decoded=got,
+            expected=count,
+        )
+    ]
+
+
+def bench_atest(scale: float, workdir: Path) -> list[dict]:
+    exe = shutil.which("atest")
+    if not exe:
+        return [_result("decoders", "Dire Wolf AFSK1200 (atest)", 0, "x realtime", skipped=True)]
+    count = max(5, int(60 * scale))
+    rate = 48000
+    audio = afsk1200(aprs_frames(count), rate)
+    path = workdir / "afsk.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(audio.tobytes())
+    seconds = audio.size / rate
+    t0 = time.perf_counter()
+    res = subprocess.run([exe, str(path)], capture_output=True, text=True, timeout=600)
+    secs = max(time.perf_counter() - t0, 1e-9)
+    text = res.stdout + res.stderr
+    got = 0
+    for line in text.splitlines():
+        # atest ends with "N packets decoded in X seconds."
+        if "packets decoded" in line:
+            with contextlib.suppress(ValueError):
+                got = int(line.split()[0])
+    return [
+        _result(
+            "decoders",
+            "Dire Wolf AFSK1200 (atest)",
+            seconds / secs,
+            "x realtime",
+            realtime_x=seconds / secs,
+            decoded=got,
+            expected=count,
+        )
+    ]
+
+
+# -- running -----------------------------------------------------------------
+
+
+def environment() -> dict:
+    env = {"numpy": np.__version__, "python": platform.python_version()}
+    try:
+        from gnuradio import gr
+
+        env["gnuradio"] = gr.version()
+    except ImportError:  # pragma: no cover - CI always has GNU Radio here
+        env["gnuradio"] = None
+    exe = shutil.which("volk-config-info")
+    if exe:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            env["volk_machine"] = subprocess.run(
+                [exe, "--machine"], capture_output=True, text=True, timeout=10
+            ).stdout.strip()
+    try:
+        cfg = np.show_config(mode="dicts")  # numpy >= 1.26
+        blas = cfg.get("Build Dependencies", {}).get("blas", {})
+        env["numpy_blas"] = blas.get("name")
+        simd = cfg.get("SIMD Extensions", {})
+        env["numpy_simd"] = simd.get("found", [])
+    except (TypeError, AttributeError):  # pragma: no cover - old numpy
+        pass
+    return env
+
+
+def run(areas=AREAS, quick=False, log=None) -> dict:
+    scale = 0.2 if quick else 1.0
+    log = log or (lambda msg: print(msg, file=sys.stderr, flush=True))
+    results: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="sdrdsp-perf-") as tmp:
+        work = Path(tmp)
+        steps = {
+            "stream": [bench_convert, bench_pipe, bench_gr_scheduler],
+            "dsp": [bench_fft, bench_receivers],
+            "decoders": [
+                bench_events,
+                lambda s: bench_multimon(s, work),
+                lambda s: bench_atest(s, work),
+            ],
+        }
+        for area in areas:
+            for step in steps[area]:
+                t0 = time.perf_counter()
+                try:
+                    got = step(scale)
+                except Exception as exc:  # one broken benchmark must not hide the others
+                    name = getattr(step, "__name__", "benchmark")
+                    got = [_result(area, name, 0, "", error=f"{type(exc).__name__}: {exc}")]
+                for r in got:
+                    log(f"  {r['area']:9} {r['name']:52} {r['value']:>10g} {r['unit']}")
+                results += got
+                log(f"  ({time.perf_counter() - t0:.1f} s)")
+    return {"tool": "sdrdsp perf", "quick": quick, "env": environment(), "results": results}
+
+
+def cmd_perf(args) -> None:
+    areas = [a.strip() for a in args.areas.split(",")] if args.areas else list(AREAS)
+    bad = [a for a in areas if a not in AREAS]
+    if bad:
+        raise SystemExit(f"error: unknown area {', '.join(bad)} (use {', '.join(AREAS)})")
+    # GNU Radio blocks print to stdout from C++ (nbfm_rx: "len(audio_taps)"):
+    # send fd 1 to stderr while benchmarking so stdout carries only the JSON.
+    sys.stdout.flush()
+    saved = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        report = run(areas, quick=args.quick)
+    finally:
+        sys.stdout.flush()
+        os.dup2(saved, 1)
+        os.close(saved)
+    text = json.dumps(report, indent=2)
+    if args.json:
+        Path(args.json).write_text(text + "\n")
+    print(text)
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("perf", help="benchmarks without a radio: streaming, DSP, decoders")
+    p.add_argument("--quick", action="store_true", help="a fifth of the work (CI smoke runs)")
+    p.add_argument("--areas", help=f"comma-separated subset of {', '.join(AREAS)}")
+    p.add_argument("--json", metavar="FILE", help="also write the report here")
+    p.set_defaults(fn=cmd_perf)

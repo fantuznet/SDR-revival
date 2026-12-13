@@ -41,7 +41,10 @@ def test_direwolf_pipe():
     st, spec = station(run="decoder", decoder="direwolf", freq="144.8M")
     argv = commands.build(st, RTL, spec, S)
     assert argv[:2] == ["sh", "-c"]
-    assert argv[2] == "rtl_fm -d 00000001 -f 144800000 -s 22050 - | direwolf -r 22050 -D 1 -t 0 -"
+    assert (
+        argv[2]
+        == "rtl_fm -d 00000001 -f 144800000 -s 22050 - | direwolf -c /opt/box/scripts/direwolf-rx.conf -r 22050 -t 0 -"
+    )
 
 
 def test_recorder_and_extra_args():

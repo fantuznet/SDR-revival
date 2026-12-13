@@ -1,0 +1,141 @@
+name: Benchmarks
+
+# `sdrbox perf` on both systems (Debian 13, Ubuntu 26.04) and both
+# processor families (Intel/AMD x86-64, ARM64), then one comparison table
+# in the run summary and as the "perf-comparison" artifact.
+#
+# - CI calls this with quick: true on every pull request: the benchmarks
+#   must keep working (the numbers are not judged, runners are shared VMs).
+# - Pushes to main, a weekly run and manual runs do the full amount of work;
+#   their comparison is what docs/benchmarks.md quotes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - sdrdsp/**
+      - sdrbox/src/**
+      - .github/workflows/perf.yml
+  schedule:
+    - cron: "17 4 * * 1"   # Mondays 04:17 UTC
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: A fifth of the work (smoke run)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      quick:
+        description: A fifth of the work (smoke run)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: perf (${{ matrix.image }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+        arch: [x86-64, arm64]
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    env:
+      SDRBOX_PERF_IMAGE: ${{ matrix.image }}
+      QUICK: ${{ inputs.quick && '--quick' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GNU Radio, decoders and Python
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gnuradio python3-numpy python3-venv multimon-ng direwolf git
+      - name: Install sdrbox with the web extra
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q './sdrbox[web]'
+      - name: Run the benchmarks
+        env:
+          LABEL: ${{ matrix.image }} ${{ matrix.arch }}
+          SDRBOX_SDRDSP_DIR: ${{ github.workspace }}
+        run: |
+          mkdir -p perf-out
+          # shellcheck disable=SC2086 # QUICK is one flag or nothing
+          /tmp/venv/bin/sdrbox perf run $QUICK --label "$LABEL" --out perf-out --data-dir "$PWD"
+      - name: Every benchmark ran (none skipped, none failed)
+        run: |
+          python3 - <<'PY'
+          import json, glob, sys
+          (path,) = glob.glob("perf-out/perf-*.json")
+          report = json.load(open(path))
+          bad = [r for r in report["results"] if r.get("skipped") or r.get("error")]
+          wrong = [r for r in report["results"] if "decoded" in r and r["decoded"] < r["expected"]]
+          for r in bad + wrong:
+              print("::error::", r["area"], r["name"], r.get("error") or r.get("note") or r)
+          sys.exit(1 if bad or wrong else 0)
+          PY
+      - name: Keep the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-${{ matrix.arch }}-${{ startsWith(matrix.image, 'debian') && 'debian' || 'ubuntu' }}
+          path: perf-out/*.json
+          retention-days: 30
+
+  compare:
+    name: perf comparison
+    needs: bench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the four reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: perf-*
+          path: reports
+          merge-multiple: true
+      - name: One table, Debian on Intel as the baseline
+        run: |
+          shopt -s nullglob
+          ordered=()
+          for want in debian*x86-64 ubuntu*x86-64 debian*arm64 ubuntu*arm64; do
+            for f in reports/*.json; do
+              label=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["label"])' "$f")
+              # shellcheck disable=SC2053 # $want is a glob on purpose
+              [[ $label == $want ]] && ordered+=("$f")
+            done
+          done
+          {
+            echo "# sdrbox benchmarks"
+            echo
+            PYTHONPATH=sdrbox/src python3 -c \
+              'import sys; from sdrbox.perf import compare, load; print(compare([load(p) for p in sys.argv[1:]]))' \
+              "${ordered[@]}"
+          } | tee perf-comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-comparison
+          path: |
+            perf-comparison.md
+            reports/*.json
+          retention-days: 90

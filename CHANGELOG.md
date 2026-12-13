@@ -13,6 +13,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrbox perf` (and `python3 -m sdrdsp perf`): benchmarks of sample
+  conversion, pipes, the GNU Radio scheduler, FFTs, the real receive chains
+  at RTL/Airspy/HackRF rates, the built-in decoders, multimon-ng and Dire
+  Wolf on synthetic APRS packets, the HTTP API and the message store. Each
+  report records the machine (OS, kernel, CPU, SIMD, Python, NumPy, GNU
+  Radio, VOLK). `sdrbox perf compare` puts reports side by side, and the
+  dashboard has a Benchmarks panel (`/api/perf`). The Benchmarks workflow
+  runs on Debian 13 and Ubuntu 26.04, x86-64 and ARM64, and writes one
+  comparison table. CI runs a quick pass on every pull request. Guide and
+  tuning suggestions: `docs/benchmarks.md`.
+- Capture workbench (`docs/workbench.md`): recordings carry rich SigMF
+  metadata (`sdrbox:` namespace: station, radio, serial, gain, ppm, clock,
+  machine, versions; `sdrdsp record --meta`). `sdrbox captures`
+  lists and shows recordings. `sdrbox replay` runs a station's decoder
+  (sdrdsp rx, Dire Wolf, multimon-ng, rtl_433) on a recording instead of the
+  radio. Every live start and every replay is a run, and `sdrbox runs
+  compare` sets two runs side by side. `sdrbox captures annotate` writes a
+  run's decodes into the file as SigMF annotations. The dashboard's
+  Captures and Runs panels show the waterfall with decodes on top, replay
+  buttons and the comparison.
+- `sdrdsp waterfall`; `sdrdsp rx --realtime` and the `fd:<n>[:<rate>]` audio
+  output; `sdrdsp testsignal --aprs N` (an NBFM recording with N APRS
+  packets).
+
 - Raspberry Pi 3 and 4 as edge nodes. `image/build-pi.sh` builds a microSD
   image from Raspberry Pi OS Lite 64-bit (2026-12-11, Debian 13) or Ubuntu
   Server 26.04.1 for Raspberry Pi (both pinned by SHA-256). It contains the
@@ -48,6 +72,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - CI: "Pi image configs" (cloud-init schema on Debian 13 and Ubuntu 26.04),
   "Pi edge install" (`01-install.sh --edge` on arm64 runners) and the
   "Raspberry Pi image" workflow (builds and inspects both images on arm64).
+
+### Fixed
+
+- Dire Wolf stations never started: Dire Wolf exits without a configuration
+  file. They now use the receive-only `scripts/direwolf-rx.conf` (installed
+  with the packages). The station command dropped the no-op `-D 1`.
+- The message store gained a `run_id` column and a `runs` table. Existing
+  databases are upgraded in place on the first start.
 
 ## [0.4.0] - 2026-12-13
 

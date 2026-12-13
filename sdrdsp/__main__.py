@@ -9,6 +9,7 @@
     python3 -m sdrdsp record  hackrf 433.92M --rate 8M --channel 200k --seconds 30
     python3 -m sdrdsp testsignal /tmp/test --mode nbfm
     python3 -m sdrdsp bench   rtlsdr:serial=00000001 100M --seconds 60 --carrier 100.1M
+    python3 -m sdrdsp perf    --quick                     # benchmarks, no radio needed
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
 
@@ -111,7 +112,7 @@ def cmd_rx(args):
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
         ppm=args.ppm,
-        throttle=args.out.startswith("audio") or args.out.startswith("udp"),
+        throttle=args.realtime or args.out.startswith("audio") or args.out.startswith("udp"),
     )
     offset = freq - src.center
     probe = None
@@ -217,6 +218,7 @@ def cmd_record(args):
         description=args.label or "",
         recorder=f"sdrdsp (GNU Radio {gr.version()})",
         start=stamp,
+        extra=recording_fields(args, spec, src, rate),
     )
     print(
         f"{src.description}\nrecording {fmt_hz(freq)} at {rate / 1e3:g} kS/s -> {data}",
@@ -243,6 +245,34 @@ def cmd_record(args):
         )
 
 
+def recording_fields(args, spec, src, rate) -> dict:
+    """Rich SigMF metadata: radio, settings and machine, as sdrbox:<key> fields."""
+    from gnuradio import gr
+
+    from . import sigmf_io
+
+    fields = {
+        "driver": spec.kind,
+        "device_args": spec.args if spec.kind != "file" else "",
+        "source_rate": src.sample_rate,
+        "gain_db": args.gain,
+        "ppm": args.ppm,
+        "upconverter_hz": parse_hz(args.upconverter),
+        "settings": _settings(args.setting),
+        "channel_hz": parse_hz(args.channel) if args.channel else None,
+        "sdrdsp_gnuradio": gr.version(),
+    }
+    if spec.kind == "file":
+        fields["replayed_from"] = str(spec.args)
+    for pair in args.meta or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key:
+            raise ValueError(f"--meta needs key=value, got {pair!r}")
+        fields[key] = value
+    fields = {k: v for k, v in fields.items() if v not in (None, "", {})}
+    return {**sigmf_io.host_fields(), **sigmf_io.namespaced(fields)}
+
+
 def cmd_testsignal(args):
     from .testsignal import write_test_recording
 
@@ -257,6 +287,7 @@ def cmd_testsignal(args):
         snr_db=args.snr,
         morse=args.morse,
         wpm=args.wpm,
+        aprs=args.aprs,
     )
     print(meta)
 
@@ -415,6 +446,11 @@ def main(argv=None):
     rx.add_argument("--volume", type=float, default=1.0)
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
     rx.add_argument("--meter", action="store_true", help="print channel level every second")
+    rx.add_argument(
+        "--realtime",
+        action="store_true",
+        help="play a recording at its real speed (default: as fast as the CPU allows)",
+    )
     events(rx)
     rx.set_defaults(fn=cmd_rx)
 
@@ -438,6 +474,12 @@ def main(argv=None):
     rec.add_argument(
         "--events", action="store_true", help="JSON line on stdout when recording starts and ends"
     )
+    rec.add_argument(
+        "--meta",
+        action="append",
+        metavar="KEY=VALUE",
+        help="extra metadata (station=, antenna=, serial=...), saved as sdrbox:KEY",
+    )
     rec.set_defaults(fn=cmd_record)
 
     ts = sub.add_parser("testsignal", help="write a synthetic SigMF recording (no hardware)")
@@ -451,11 +493,22 @@ def main(argv=None):
     ts.add_argument("--snr", type=float, default=30.0)
     ts.add_argument("--morse", metavar="TEXT", help="key the carrier on and off with this text")
     ts.add_argument("--wpm", type=float, default=20.0, help="Morse speed")
+    ts.add_argument(
+        "--aprs", type=int, default=0, metavar="N", help="N APRS packets (AFSK1200) as the audio"
+    )
     ts.set_defaults(fn=cmd_testsignal)
 
     from .bench import add_parser as add_bench
 
     add_bench(sub)
+
+    from .perf import add_parser as add_perf
+
+    add_perf(sub)
+
+    from .waterfall import add_parser as add_waterfall
+
+    add_waterfall(sub)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])
