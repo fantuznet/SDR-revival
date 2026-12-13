@@ -178,11 +178,17 @@ def create_app(
         async def stream():
             last, quiet = None, 0.0
             yield "retry: 3000\n\n"
-            while True:
-                body = json.dumps(
+
+            def snapshot() -> str:
+                return json.dumps(
                     {"status": status_payload(), "feed": feed_items(FEED_ON_PAGE)},
                     default=str,
                 )
+
+            while True:
+                # In a worker thread: a slow probe must never stall the event loop
+                # (every other request and every open page waits on it).
+                body = await asyncio.to_thread(snapshot)
                 if body != last:
                     last, quiet = body, 0.0
                     yield f"event: status\ndata: {body}\n\n"

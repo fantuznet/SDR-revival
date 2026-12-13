@@ -140,6 +140,8 @@ class MetricsExtension(Extension):
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
+        # Some sensors (disk and NVMe hwmon) answer slowly: read them at most every 30 s.
+        self._temp: tuple[float, float | None] = (-1e9, None)
 
     # -- counting -----------------------------------------------------------
     def attach(self, manager: Any) -> None:
@@ -196,6 +198,12 @@ class MetricsExtension(Extension):
                 self._proc.wait(2)
             except subprocess.TimeoutExpired:
                 self._proc.kill()
+
+    def temperature(self, max_age: float = 30.0) -> float | None:
+        now = time.monotonic()
+        if now - self._temp[0] >= max_age:
+            self._temp = (now, max_temperature(self.sys_class))
+        return self._temp[1]
 
     def disk(self) -> tuple[int, int] | None:
         try:
@@ -307,7 +315,7 @@ class MetricsExtension(Extension):
             e.add(
                 "sdrbox_disk_size_bytes", "gauge", "size of that disk", disk[1], path=self.data_dir
             )
-        temp = max_temperature(self.sys_class)
+        temp = self.temperature()
         if temp is not None:
             e.add("sdrbox_temperature_celsius", "gauge", "hottest temperature sensor", temp)
         return e.text()
@@ -327,7 +335,7 @@ class MetricsExtension(Extension):
                 "usb_errors": self.usb_errors,
                 "usb_recent": list(self.usb_recent)[-5:],
                 "disk_free_gb": round(disk[0] / 1e9, 1) if disk else None,
-                "temperature_c": max_temperature(self.sys_class),
+                "temperature_c": self.temperature(),
             }
 
 
