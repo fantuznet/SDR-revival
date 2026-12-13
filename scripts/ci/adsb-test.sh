@@ -18,7 +18,9 @@ build() {
   scripts/06-adsb.sh --no-map
   readsb --version
   # A second run finds it installed and builds nothing.
-  scripts/06-adsb.sh --no-map | grep -q "already installed"
+  again=$(scripts/06-adsb.sh --no-map)
+  echo "$again"
+  [[ $again == *"already installed"* ]] || { echo "FAIL: second run rebuilt readsb" >&2; exit 1; }
   echo "readsb builds and installs"
 }
 

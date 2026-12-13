@@ -44,7 +44,8 @@ fi
 need_root
 
 info "readsb $READSB_TAG"
-if have readsb && readsb --version 2>/dev/null | grep -q "${READSB_TAG#v}"; then
+have readsb && current=$(readsb --version 2>&1 || true) || current=""
+if [[ $current == *"version: ${READSB_TAG#v} "* ]]; then
   ok "readsb ${READSB_TAG#v} is already installed"
 else
   apt-get update -qq
