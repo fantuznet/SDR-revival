@@ -32,6 +32,10 @@ lat = 46.9900
 lon = 7.9600
 alt = 440
 device = "driver=remote,remote=tcp://192.0.2.23:55132,remote:driver=rtlsdr"
+# A node far away (over WireGuard, docs/wireguard.md) records on its own
+# instead of streaming: sdrbox asks its agent and downloads the file.
+# agent = "http://10.8.0.4:8080"
+# token_file = "/etc/sdrbox/tokens/pi-west"
 beast = "192.0.2.23:30005"
 
 # A transmitter at a known place inside the same recording: its known time

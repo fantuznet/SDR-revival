@@ -132,6 +132,82 @@ busy" instead of fighting over it. With `sdrbox serve --simulate demo` the
 recordings are synthetic and the target circles the nodes, so the panel
 and hunt mode can be tried without radios.
 
+## Nodes on other networks (WireGuard)
+
+The PC's radios and Pi edge nodes on the LAN are recorded together from
+the PC: SoapyRemote streams each edge node's samples live, about 10 MB/s
+at 2.4 MS/s. That is too much for a node in another house reached over a
+VPN. Such a node runs sdrbox with a `tdoa_node:` section and gets
+`agent = "http://10.8.0.2:8080"` in the nodes file; sdrbox then asks it to
+record at an agreed time, downloads its file (about 10 MB per second
+recorded in ci16, half in ci8) and lines the recordings up on the
+reference with `locate --max-offset`. The nodes' clocks only need to agree
+to within tens of milliseconds (chrony is enough). Agents, local radios
+and SoapyRemote radios can be mixed in one run.
+
+```sh
+sdrbox tdoa nodes        # each node: answers? round trip, clock offset, radio free?
+```
+
+The setup, from WireGuard keys to chrony and tokens, is in
+[docs/wireguard.md](wireguard.md). The same agent mode works on a LAN too,
+for a Pi on Wi-Fi that cannot stream.
+
+The pieces underneath, usable by hand:
+
+```sh
+# on a node: record 1 s at an agreed time (epoch seconds), 8-bit samples
+python3 -m sdrdsp tdoa record rtlsdr:serial=00000002 /tmp/run1 227.0M \
+    --node pi-north --seconds 1 --start-at 1765660000 --format ci8
+# on the PC: the PC's own radios at the same moment, then locate
+python3 -m sdrdsp tdoa capture nodes.toml /srv/sdr/tdoa/run1 227.0M --only pc --start-at 1765660000
+python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1 --max-offset 0.05
+```
+
+## One PC or several sites?
+
+One PC with three antennas is the simplest system: one clock, one
+recording, no network. For TDOA it has a hard limit, though: the time
+differences are the antennas' path differences, and with antennas tens of
+metres apart they are tens of nanoseconds at most, about the timing noise
+itself. `sdrdsp tdoa plan` puts numbers on a layout before any radio is
+installed:
+
+```sh
+python3 -m sdrdsp tdoa plan config/tdoa-nodes.example.toml --single-site 30 --out /tmp/plan
+```
+
+It maps the expected 1-sigma position error (from geometry and the timing
+noise, default 25 ns per node) and compares the nodes file with three
+antennas at the first node. For the example layout:
+
+| Layout | Median within 1 km | At 2 km | At 5 km | Bearing at 1 km |
+| --- | --- | --- | --- | --- |
+| Four nodes 3-7 km apart | 9 m | 11 m | 48 m | not needed |
+| One PC, 3 antennas 300 m apart | 600 m | 4.7 km | 29 km | about 3 degrees |
+| One PC, 3 antennas 30 m apart | 60 km (no fix) | no fix | no fix | about 30 degrees |
+
+So a single site cannot give a position by timing alone: it gives at best
+a rough bearing, and only with antennas hundreds of metres apart (long
+cables, whose delay the reference calibrates out). Ways to still use a
+single PC:
+
+- **As one node among several.** The PC with its best antenna is one node;
+  Pi nodes at friends' houses or club stations, over the LAN or WireGuard,
+  are the others. This is the way to a real fix.
+- **Coherent direction finding.** Antennas a fraction of a wavelength
+  apart on one shared clock measure phase, not time, and give a bearing
+  to a degree or two (KrakenSDR-style). That needs a coherent receiver;
+  it is in [docs/ideas.md](ideas.md), not built.
+- **Bearings from two places.** Two such bearings cross at the
+  transmitter.
+
+The nodes also need to hear the signal: an antenna too deaf for the
+target at one node removes that node from the fix (`locate` then reports
+"target not found in the recording of ..."). Three nodes is the minimum;
+a fourth makes the fix robust to one failing and removes most ambiguous
+fixes.
+
 ## Checking the system on aircraft (ADS-B)
 
 Aircraft broadcast their GPS position about twice a second on 1090 MHz,
@@ -172,10 +248,11 @@ Each node's beast port goes in the nodes file: `beast = "192.0.2.20:30005"`.
 | Multipath | Reflections shift the correlation peak, worst for narrow signals and low frequencies | Nodes with a clear view; wider signals |
 | Clocks | Radios not on the 10 MHz reference drift during a recording | GPSDO on every radio that takes it; short recordings for the others |
 | Node positions | 3 m of position error is 10 ns | Survey positions properly once |
-| Simultaneity | Recordings must overlap; edge nodes stream over the network | Wired Ethernet for edge nodes; check that `capture` reports no dropped samples |
+| Simultaneity | Recordings must overlap; edge nodes stream over the network, remote nodes start on their own clocks | Wired Ethernet for streamed nodes; agent mode and chrony for remote ones (`sdrbox tdoa nodes`); check that `capture` reports no dropped samples |
 
 Nodes on one roof, a few metres apart, cannot locate anything this way:
-the time differences are a few nanoseconds. That setup is for coherent
+the time differences are a few nanoseconds (see
+[One PC or several sites?](#one-pc-or-several-sites)). That setup is for coherent
 direction finding (one clock shared by several RTL sticks, as KrakenSDR
 does), which is a different method and not built here.
 

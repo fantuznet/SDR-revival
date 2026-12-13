@@ -11,6 +11,9 @@ The `tdoa:` section of the stations file names the nodes file of
       every: 60                            # hunt mode: seconds between fixes
       hunt: false                          # start hunting when sdrbox starts
       keep_recordings: false               # keep the IQ of every run (large)
+      lead: 3                              # remote nodes: start this many s ahead
+      max_offset: 0.05                     # remote nodes: clocks agree to within this
+      format: ci16                         # remote nodes: ci8 halves the download
 
 Each run records on every node at once (`sdrdsp tdoa capture`), locates the
 target (`sdrdsp tdoa locate`), appends the fix to the fixes log
@@ -25,7 +28,15 @@ fixes, and switches hunt mode on and off.
 The nodes' radios that sdrbox knows (by serial, the PC's and the edge
 nodes') are taken like a station takes them: a station using one of them
 makes the run fail with "busy" rather than fight over it. Edge-node radios
-are opened through SoapyRemote. With --simulate,
+are opened through SoapyRemote.
+
+A node with `agent = "http://10.8.0.2:8080"` in the nodes file (a node far
+away, over WireGuard; docs/wireguard.md) is not streamed: the PC asks it to
+record at an agreed time (now + `lead`), records its own radios at that
+moment too, downloads the node's file, and lines the recordings up on the
+reference (`locate --max-offset`). See sdrbox.tdoa_node for the node side.
+`sdrbox tdoa nodes` shows whether each node answers, its round trip, how
+far its clock is from the PC's, and whether its radio is free. With --simulate,
 recordings are synthetic and the target circles the nodes, so the map and
 hunt mode can be tried with no radio at all. Nothing is transmitted.
 """
@@ -35,9 +46,13 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import socket
 import threading
 import time
 import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +79,9 @@ class HuntConfig:
     gain: float | None = None
     hunt: bool = False
     keep_recordings: bool = False
+    lead: float = 3.0
+    max_offset: float = 0.05
+    format: str = "ci16"
 
 
 def parse(section: Any) -> HuntConfig | None:
@@ -85,6 +103,9 @@ def parse(section: Any) -> HuntConfig | None:
             gain=None if section.get("gain") is None else float(section["gain"]),
             hunt=bool(section.get("hunt", False)),
             keep_recordings=bool(section.get("keep_recordings", False)),
+            lead=float(section.get("lead", 3.0)),
+            max_offset=float(section.get("max_offset", 0.05)),
+            format=str(section.get("format", "ci16")),
         )
     except (TypeError, ValueError) as exc:
         raise cfg.ConfigError(f"tdoa: {exc}") from None
@@ -92,6 +113,14 @@ def parse(section: Any) -> HuntConfig | None:
         raise cfg.ConfigError("tdoa: seconds must be between 0.05 and 30")
     if hc.every < max(5.0, hc.seconds * 2):
         raise cfg.ConfigError("tdoa: every must be at least 5 s and twice `seconds`")
+    if not 0.5 <= hc.lead <= 60:
+        raise cfg.ConfigError("tdoa: lead must be between 0.5 and 60 s")
+    if not 0.001 <= hc.max_offset <= 1:
+        raise cfg.ConfigError("tdoa: max_offset must be between 0.001 and 1 s")
+    if hc.format not in ("ci8", "ci16", "cf32"):
+        raise cfg.ConfigError("tdoa: format must be ci8, ci16 or cf32")
+    if hc.every < hc.seconds * 2 + hc.lead:
+        raise cfg.ConfigError("tdoa: every must leave room for `lead` and twice `seconds`")
     return hc
 
 
@@ -110,6 +139,8 @@ def read_nodes(path: Path) -> dict:
                         "lat": float(d["lat"]),
                         "lon": float(d["lon"]),
                         "device": str(d.get("device", "")),
+                        "agent": str(d.get("agent", "")).rstrip("/"),
+                        "token_file": str(d.get("token_file", "")),
                     }
                 )
             except (KeyError, TypeError, ValueError):
@@ -184,6 +215,66 @@ def simulated_target(nodes: list[dict], k: int) -> tuple[float, float]:
 
 
 Runner = Callable[[list[str], float], tuple[int, str]]
+# http(method, url, token, json_body, timeout) -> (status, body bytes)
+Http = Callable[[str, str, str | None, dict | None, float], tuple[int, bytes]]
+
+
+def http(method: str, url: str, token: str | None, body: dict | None, timeout: float):
+    """A request to a node's sdrbox (stdlib only). Status 0 means no answer."""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("X-Sdrbox", "1")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+    except urllib.error.URLError as exc:
+        return 0, str(exc.reason).encode()
+    except (OSError, ValueError) as exc:
+        return 0, str(exc).encode()
+
+
+def _detail(status: int, body: bytes) -> str:
+    try:
+        d = json.loads(body)
+        if isinstance(d, dict) and d.get("detail"):
+            return str(d["detail"])
+    except ValueError:
+        pass
+    text = body.decode(errors="replace").strip()
+    return text or f"HTTP {status}" if status else (text or "no answer")
+
+
+def _token(node: dict) -> str | None:
+    path = node.get("token_file")
+    if not path:
+        return None
+    try:
+        return Path(path).read_text().strip() or None
+    except OSError as exc:
+        raise RuntimeError(f"node {node['name']}: cannot read token_file: {exc}") from None
+
+
+def node_mode(node: dict) -> str:
+    if node.get("agent"):
+        return "agent"
+    if "remote=" in node.get("device", ""):
+        return "soapyremote"
+    return "local" if node.get("device") else "none"
+
+
+def _soapy_host(device: str) -> tuple[str, int] | None:
+    for part in device.split(","):
+        if part.startswith("remote=tcp://"):
+            host, _, port = part[len("remote=tcp://") :].rpartition(":")
+            if host and port.isdigit():
+                return host.strip("[]"), int(port)
+    return None
 
 
 class Hunter:
@@ -200,8 +291,12 @@ class Hunter:
         runner: Runner | None = None,
         sdrdsp_dir: Path | None = None,
         python: str | None = None,
+        http: Http | None = None,
+        clock: Callable[[], float] = time.time,
     ):
         self.hc = hc
+        self.http = http or globals()["http"]
+        self.clock = clock
         self.data_dir = Path(data_dir)
         self.fixes = fixes
         self.manager = manager
@@ -270,6 +365,12 @@ class Hunter:
             nodes = read_nodes(self.hc.nodes)["nodes"]
         except (OSError, tomllib.TOMLDecodeError) as exc:
             return self._fail(f"nodes file {self.hc.nodes}: {exc}")
+        agents = [n for n in nodes if n["agent"]]
+        locate = [*self.prefix, "locate", str(self.hc.nodes), str(folder)]
+        if agents:
+            locate += ["--max-offset", f"{self.hc.max_offset:g}"]
+        keys: list[str] = []
+        record: list[str] | None
         if self.simulate:
             lat, lon = simulated_target(nodes, self.runs)
             record = [
@@ -286,34 +387,34 @@ class Hunter:
                 "--seed",
                 str(self.runs),
             ]
-            keys: list[str] = []
+            if agents:  # remote nodes start when their own clock says so
+                record += ["--offset-ms", f"{self.hc.max_offset * 1000 * 0.6:g}"]
+            agents = []
         else:
-            record = [
-                *self.prefix,
-                "capture",
-                str(self.hc.nodes),
-                str(folder),
-                f"{self.hc.freq:.0f}",
-                "--rate",
-                f"{self.hc.rate:.0f}",
-                "--seconds",
-                f"{self.hc.seconds:g}",
-            ]
-            if self.hc.gain is not None:
-                record += ["--gain", f"{self.hc.gain:g}"]
-            keys = self.local_devices(nodes)
+            direct = [n for n in nodes if not n["agent"]]
+            record = self._capture_cmd(folder, direct, nodes)
+            keys = self.local_devices(direct)
         self.runs += 1
         try:
+            asked: list[tuple] = []
+            if agents:
+                start_at = self.clock() + self.hc.lead
+                if record is not None:
+                    record += ["--start-at", f"{start_at:.6f}", "--format", self.hc.format]
+                asked = self._ask_agents(agents, folder.name, start_at)
             if keys:
                 self._take(keys)
             try:
-                code, out = runner(record, self.hc.seconds + 60)
+                if record is not None:
+                    code, out = runner(record, self.hc.seconds + self.hc.lead + 60)
+                    if code != 0:
+                        return self._fail(_tail(out, f"recording failed (exit {code})"))
             finally:
                 if keys:
                     self._give(keys)
-            if code != 0:
-                return self._fail(_tail(out, f"recording failed (exit {code})"))
-            code, out = runner([*self.prefix, "locate", str(self.hc.nodes), str(folder)], 120)
+            if asked:
+                self._fetch_agents(asked, folder)
+            code, out = runner(locate, 120)
             fix = _json_event(out, "tdoa")
             if code != 0 or fix is None:
                 return self._fail(_tail(out, f"locate failed (exit {code})"))
@@ -337,6 +438,149 @@ class Hunter:
                 },
             )
         return entry
+
+    # -- recording ------------------------------------------------------------
+    def _capture_cmd(self, folder: Path, direct: list[dict], nodes: list[dict]) -> list[str] | None:
+        """`sdrdsp tdoa capture` for the radios the PC opens itself (local and
+        SoapyRemote), or None when every node records on its own."""
+        if not direct:
+            return None
+        cmd = [
+            *self.prefix,
+            "capture",
+            str(self.hc.nodes),
+            str(folder),
+            f"{self.hc.freq:.0f}",
+            "--rate",
+            f"{self.hc.rate:.0f}",
+            "--seconds",
+            f"{self.hc.seconds:g}",
+        ]
+        if self.hc.gain is not None:
+            cmd += ["--gain", f"{self.hc.gain:g}"]
+        if len(direct) < len(nodes):
+            cmd += ["--only", ",".join(n["name"] for n in direct)]
+        return cmd
+
+    def _ask_agents(self, agents: list[dict], rid: str, start_at: float) -> list[tuple]:
+        """Ask every remote node to record at start_at. All or nothing: when one
+        refuses, the others' recordings are cancelled (deleted once done)."""
+        body = {
+            "id": rid,
+            "freq": self.hc.freq,
+            "rate": self.hc.rate,
+            "seconds": self.hc.seconds,
+            "start_at": start_at,
+            "format": self.hc.format,
+        }
+        if self.hc.gain is not None:
+            body["gain"] = self.hc.gain
+        asked = []
+        for node in agents:
+            token = _token(node)
+            status, raw = self.http(
+                "POST", f"{node['agent']}/api/tdoa-node/record", token, body, 10
+            )
+            if status != 202:
+                for n, tok in asked:
+                    self.http("DELETE", f"{n['agent']}/api/tdoa-node/record/{rid}", tok, None, 5)
+                raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
+            asked.append((node, token))
+        return [(n, tok, rid) for n, tok in asked]
+
+    def _fetch_agents(self, asked: list[tuple], folder: Path) -> None:
+        """Wait for each node's recording, download it as <node>.sigmf-*, delete it there."""
+        folder.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.hc.lead + self.hc.seconds + 60
+        for node, token, rid in asked:
+            base = f"{node['agent']}/api/tdoa-node/record/{rid}"
+            while True:
+                status, raw = self.http("GET", base, token, None, 10)
+                if status != 200:
+                    raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
+                rec = json.loads(raw)
+                if rec["state"] == "done":
+                    break
+                if rec["state"] == "failed":
+                    raise RuntimeError(f"node {node['name']}: {rec.get('error') or 'failed'}")
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"node {node['name']}: recording not ready in time")
+                time.sleep(0.5)
+            for name in rec["files"]:
+                status, raw = self.http(
+                    "GET", f"{base}/{urllib.parse.quote(name)}", token, None, 300
+                )
+                if status != 200:
+                    raise RuntimeError(f"node {node['name']}: download {name}: HTTP {status}")
+                suffix = name[name.index(".sigmf-") :]
+                (folder / f"{node['name']}{suffix}").write_bytes(raw)
+            self.http("DELETE", base, token, None, 10)
+
+    # -- node health ----------------------------------------------------------
+    def nodes_health(self) -> list[dict]:
+        """For each node: how it records, whether it answers, the round trip,
+        how far its clock is from this one, and its radio's state."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        nodes = read_nodes(self.hc.nodes)["nodes"]
+        if not nodes:
+            return []
+        with ThreadPoolExecutor(max_workers=min(8, len(nodes))) as pool:
+            return list(pool.map(self._node_health, nodes))  # all nodes at once
+
+    def _node_health(self, node: dict) -> dict:
+        mode = node_mode(node)
+        row: dict = {"name": node["name"], "mode": mode, "ok": True}
+        if mode == "agent":
+            row.update(self._agent_health(node))
+        elif mode == "soapyremote":
+            hp = _soapy_host(node["device"])
+            if hp is None:
+                row.update(ok=False, error="cannot read remote=tcp://host:port")
+            else:
+                t0 = time.monotonic()
+                try:
+                    socket.create_connection(hp, timeout=3).close()
+                    row["rtt_ms"] = round((time.monotonic() - t0) * 1000, 1)
+                except OSError as exc:
+                    row.update(ok=False, error=f"{hp[0]}:{hp[1]}: {exc}")
+        elif mode == "none":
+            row.update(ok=False, error="no device or agent in the nodes file")
+        return row
+
+    def _agent_health(self, node: dict) -> dict:
+        try:
+            token = _token(node)
+        except RuntimeError as exc:
+            return {"ok": False, "error": str(exc)}
+        t0 = self.clock()
+        m0 = time.monotonic()
+        status, raw = self.http("GET", f"{node['agent']}/api/tdoa-node", token, None, 5)
+        rtt = time.monotonic() - m0
+        if status != 200:
+            return {"ok": False, "error": _detail(status, raw), "agent": node["agent"]}
+        st = json.loads(raw)
+        # NTP-style: the node read its clock about halfway through the round trip.
+        offset = float(st.get("time", 0)) - (t0 + rtt / 2)
+        clock = st.get("clock") or {}
+        problems = []
+        if st.get("problem"):
+            problems.append(st["problem"])
+        if st.get("busy"):
+            problems.append(f"radio busy ({st['busy']})")
+        if abs(offset) > self.hc.max_offset / 2:
+            problems.append(f"clock {offset * 1000:+.0f} ms from this PC")
+        if clock and not clock.get("ok"):
+            problems.append(f"chrony: {clock.get('error') or clock.get('leap') or 'not synced'}")
+        return {
+            "ok": not problems,
+            "agent": node["agent"],
+            "rtt_ms": round(rtt * 1000, 1),
+            "clock_offset_ms": round(offset * 1000, 1),
+            "chrony": clock,
+            "radio": st.get("radio"),
+            "error": "; ".join(problems) or None,
+        }
 
     def _fail(self, why: str) -> dict:
         self.last_error = why
@@ -433,6 +677,17 @@ def _line(fix: dict) -> str:
     return f"{fix.get('time', '')}  {fix['lat']:.5f}, {fix['lon']:.5f}  {size}{amb}{extra}"
 
 
+def _node_line(row: dict) -> str:
+    bits = [f"{row['name']:<12}", f"{row['mode']:<11}", "ok  " if row["ok"] else "FAIL"]
+    if "rtt_ms" in row:
+        bits.append(f"round trip {row['rtt_ms']:.0f} ms")
+    if "clock_offset_ms" in row:
+        bits.append(f"clock {row['clock_offset_ms']:+.1f} ms")
+    if row.get("error"):
+        bits.append(row["error"])
+    return "  ".join(bits)
+
+
 def cmd_tdoa(args, out) -> int:
     try:
         if args.tdoa_cmd == "fixes":
@@ -445,6 +700,13 @@ def cmd_tdoa(args, out) -> int:
         hunter = _hunter(args, out)
         if hunter is None:
             return 2
+        if args.tdoa_cmd == "nodes":
+            rows = hunter.nodes_health()
+            if args.json:
+                out.write(json.dumps(rows, indent=2) + "\n")
+            else:
+                out.write("\n".join(_node_line(r) for r in rows) + "\n")
+            return 0 if all(r["ok"] for r in rows) else 1
         count = 1 if args.tdoa_cmd == "run" else args.count
         out.write(
             f"Locating on {format_hz(hunter.hc.freq)} with {hunter.hc.nodes}"
@@ -474,6 +736,9 @@ def add_commands(sub) -> None:
     h = tsub.add_parser("hunt", help="locate again and again, `every` seconds apart")
     h.add_argument("--count", type=int, default=10)
     h.set_defaults(func=cmd_tdoa)
+    n = tsub.add_parser("nodes", help="does each node answer, its clock, its radio")
+    n.add_argument("--json", action="store_true")
+    n.set_defaults(func=cmd_tdoa)
     f = tsub.add_parser("fixes", help="the latest fixes")
     f.add_argument("--last", type=int, default=20)
     f.add_argument("--json", action="store_true")
@@ -523,11 +788,20 @@ def make_extension(args, config, manager):
                     places = {"nodes": [], "references": [], "error": str(exc)}
                 for n in places["nodes"]:
                     n.pop("device", None)
+                    n.pop("token_file", None)
+                    n["mode"] = "agent" if n.pop("agent", "") else "direct"
                 return {
                     **hunter.status(),
                     **places,
                     "fixes": read_fixes(fixes, max(1, min(last, 2000))),
                 }
+
+            @app.get("/api/tdoa/nodes")
+            def nodes_health():
+                try:
+                    return {"nodes": hunter.nodes_health()}
+                except (OSError, tomllib.TOMLDecodeError) as exc:
+                    raise HTTPException(503, f"nodes file: {exc}") from None
 
             @app.post("/api/tdoa/hunt")
             def hunt(on: bool = True):

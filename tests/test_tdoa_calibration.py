@@ -238,7 +238,10 @@ class FakeSoapy:
 
 def test_capture_all_records_every_radio():
     fake = FakeSoapy()
-    out = tdoa.capture_all({"a": "driver=x", "b": "driver=y"}, 1e8, 1e4, 0.5, gain=10, soapy=fake)
+    out, start = tdoa.capture_all(
+        {"a": "driver=x", "b": "driver=y"}, 1e8, 1e4, 0.5, gain=10, soapy=fake
+    )
+    assert start > 1e9
     assert set(out) == {"a", "b"} and len(out["a"]) == 5000 and np.all(out["b"] == 0.5)
     with pytest.raises(RuntimeError, match="b: dropped samples"):
         tdoa.capture_all({"a": "driver=x", "b": "driver=y"}, 1e8, 1e4, 0.1, soapy=FakeSoapy("y"))
@@ -248,13 +251,146 @@ def test_capture_command_writes_one_recording_per_node(nodes_file, tmp_path, mon
     fake = FakeSoapy()
     real = tdoa.capture_all
     monkeypatch.setattr(
-        tdoa, "capture_all", lambda specs, f, r, s, g=None: real(specs, f, r, s, g, soapy=fake)
+        tdoa,
+        "capture_all",
+        lambda specs, f, r, s, g=None, start_at=None: real(
+            specs, f, r, s, g, soapy=fake, start_at=start_at
+        ),
     )
     main(["tdoa", "capture", str(nodes_file), str(tmp_path / "c"), "194.064M", "--rate", "10k"])
     assert last_json(capsys)["event"] == "tdoa_capture"
     assert "driver=remote,remote=tcp://10.0.0.2:55132" in fake.opened
     assert "driver=rtlsdr,serial=00000001" in fake.opened
     assert len(sigmf_io.read_samples(tmp_path / "c" / "pi-west.sigmf-meta")) == 10_000
+
+
+def test_capture_only_some_nodes_in_ci8(nodes_file, tmp_path, monkeypatch, capsys):
+    fake = FakeSoapy()
+    real = tdoa.capture_all
+    monkeypatch.setattr(
+        tdoa,
+        "capture_all",
+        lambda specs, f, r, s, g=None, start_at=None: real(
+            specs, f, r, s, g, soapy=fake, start_at=start_at
+        ),
+    )
+    folder = tmp_path / "c"
+    main(
+        [
+            "tdoa",
+            "capture",
+            str(nodes_file),
+            str(folder),
+            "194.064M",
+            "--rate",
+            "10k",
+            "--only",
+            "pc",
+            "--format",
+            "ci8",
+            "--start-at",
+            "1",
+        ]
+    )
+    assert last_json(capsys)["nodes"] == ["pc"]
+    assert (folder / "pc.sigmf-data").stat().st_size == 20_000  # 2 bytes a sample
+    assert sigmf_io.read_samples(folder / "pc.sigmf-meta")[5] == pytest.approx(0.5, abs=0.01)
+    with pytest.raises(SystemExit, match="no node named nowhere"):
+        main(["tdoa", "capture", str(nodes_file), str(folder), "1M", "--only", "nowhere"])
+
+
+def test_record_one_radio_at_an_agreed_time(tmp_path, monkeypatch, capsys):
+    fake = FakeSoapy()
+    real = tdoa.capture_all
+    seen = {}
+
+    def capture(specs, f, r, s, g=None, start_at=None):
+        seen["start_at"] = start_at
+        return real(specs, f, r, s, g, soapy=fake, start_at=start_at)
+
+    monkeypatch.setattr(tdoa, "capture_all", capture)
+    import time as _time
+
+    at = _time.time() + 0.05
+    main(
+        [
+            "tdoa",
+            "record",
+            "rtlsdr:serial=00000002",
+            str(tmp_path),
+            "194.064M",
+            "--node",
+            "pi-north",
+            "--rate",
+            "10k",
+            "--seconds",
+            "0.2",
+            "--start-at",
+            str(at),
+        ]
+    )
+    out = last_json(capsys)
+    assert out["event"] == "tdoa_record" and out["node"] == "pi-north"
+    assert 0 <= out["late_s"] < 0.5 and seen["start_at"] == at
+    meta = json.loads((tmp_path / "pi-north.sigmf-meta").read_text())
+    assert meta["global"]["core:datatype"] == "ci16_le"
+    assert meta["global"]["sdrbox:start_epoch"] >= at
+    assert fake.opened == ["driver=rtlsdr,serial=00000002"]
+    with pytest.raises(SystemExit, match="in the past"):
+        main(["tdoa", "record", "driver=x", str(tmp_path), "1M", "--node", "a", "--start-at", "5"])
+
+
+def test_wait_until_sleeps_to_the_agreed_time():
+    now = [100.0]
+    naps = []
+
+    def sleep(dt):
+        naps.append(dt)
+        now[0] += dt
+
+    tdoa.wait_until(101.0, clock=lambda: now[0], sleep=sleep)
+    assert now[0] >= 101.0 and naps[0] == pytest.approx(0.98)
+    tdoa.wait_until(None, clock=lambda: 1 / 0)  # no start time: returns at once
+
+
+def test_write_samples_integer_formats(tmp_path):
+    x = (np.array([0.5, -1.2, 0.0]) + 1j * np.array([-0.25, 0.1, 1.0])).astype(np.complex64)
+    sigmf_io.write_samples(tmp_path / "a", x, 1e6, 1e8, datatype="ci16_le")
+    back = sigmf_io.read_samples(tmp_path / "a")
+    assert back[0] == pytest.approx(0.5 - 0.25j, abs=1e-4) and back[1].real == pytest.approx(
+        -1, abs=1e-4
+    )
+    with pytest.raises(ValueError, match="cannot write"):
+        sigmf_io.write_samples(tmp_path / "b", x, 1e6, 1e8, datatype="cu8")
+
+
+def test_locate_lines_up_nodes_that_started_tens_of_ms_apart(nodes_file, tmp_path, capsys):
+    setup = tdoa.load_setup(nodes_file)
+    offsets = {"pi-north": 0.031, "pi-east": -0.022, "pi-west": 0.012}
+    caps = tdoa.simulate(setup, seconds=0.4, snr_db=0, offsets_s=offsets)
+    with pytest.raises(ValueError, match="target not found"):
+        tdoa.locate(setup, caps, 2.4e6)
+    result = tdoa.locate(setup, caps, 2.4e6, max_offset=0.05)
+    truth = (setup.target.lat, setup.target.lon, setup.target.alt)
+    assert result.to_dict([n.name for n in setup.nodes], truth)["error_m"] < 20
+    assert result.delays["pi-north"]["coarse_shift"] == pytest.approx(
+        -0.031 * 2.4e6, abs=100
+    )  # + path difference
+    folder = tmp_path / "s"
+    for name, x in caps.items():
+        sigmf_io.write_samples(folder / name, x, 2.4e6, 194.064e6, extra={"sdrbox:truth": truth})
+    main(["tdoa", "locate", str(nodes_file), str(folder), "--max-offset", "0.05"])
+    assert last_json(capsys)["error_m"] < 20
+
+
+def test_coarse_shift_refuses_recordings_that_do_not_overlap():
+    rng = np.random.default_rng(1)
+    a = (rng.normal(size=20000) + 1j * rng.normal(size=20000)).astype(np.complex64)
+    b = (rng.normal(size=20000) + 1j * rng.normal(size=20000)).astype(np.complex64)
+    with pytest.raises(ValueError, match="do not overlap"):
+        tdoa.coarse_shift(a, b, 1e5, 0.05)
+    x, y = tdoa._overlap(a, a, -5)
+    assert len(x) == len(y) == 19995
 
 
 # --------------------------------------------------------------------- Mode S
@@ -484,3 +620,43 @@ def test_noisemap_command_line(capsys):
     main(["noisemap", "simulate", "--bands", "144M:146M", "--gains", "0,30", "--antenna", "roof"])
     lines = [json.loads(ln) for ln in capsys.readouterr().out.splitlines()]
     assert len(lines) == 2 and lines[0]["antenna"] == "roof" and lines[0]["device"] == "simulate"
+
+
+# ------------------------------------------------------------------ planning
+
+
+def test_plan_spread_out_nodes_beat_one_site(nodes_file, tmp_path, capsys):
+    main(
+        [
+            "tdoa",
+            "plan",
+            str(nodes_file),
+            "--single-site",
+            "30",
+            "--out",
+            str(tmp_path),
+            "--cells",
+            "41",
+        ]
+    )
+    out = last_json(capsys)
+    assert out["event"] == "tdoa_plan" and out["inside_1km"]["median_m"] < 30
+    one = out["single_site"]
+    assert one["antennas"] == 3 and one["baseline_m"]["min"] == pytest.approx(30, abs=0.1)
+    assert one["inside_1km"]["median_m"] > 100 * out["inside_1km"]["median_m"]
+    assert 5 < one["bearing_sigma_deg"] < 90  # a bearing, not a position
+    assert (tmp_path / "plan-nodes.svg").read_text().startswith("<svg")
+    assert "3 antennas 30 m apart" in (tmp_path / "plan-single-site.svg").read_text()
+    assert [r["km"] for r in out["by_distance"]][:3] == [0.5, 1, 2]
+
+
+def test_expected_error_scales_with_timing_noise():
+    nodes = np.array([[0, 0, 0], [3000, 0, 0], [0, 3000, 0], [3000, 3000, 0]], float)
+    p = np.array([[1500.0, 1500.0, 0.0]])
+    e1 = tdoa.expected_error(nodes, p, 7.5)[0]
+    assert tdoa.expected_error(nodes, p, 15.0)[0] == pytest.approx(2 * e1)
+    line = np.array([[0, 0, 0], [1000, 0, 0], [2000, 0, 0]], float)
+    assert tdoa.expected_error(line, np.array([[5000.0, 0, 0]]), 7.5)[0] > 1e4
+    site = tdoa.single_site(np.zeros(3), 30.0)
+    assert np.linalg.norm(site[0] - site[1]) == pytest.approx(30.0)
+    assert tdoa.bearing_sigma_deg(site, 0.6) < tdoa.bearing_sigma_deg(site, 7.5)

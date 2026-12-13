@@ -13,6 +13,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Remote TDOA nodes (LAN or WireGuard): a node with a `tdoa_node:` section
+  records its own radio at a time the PC picks (`/api/tdoa-node`, token
+  and X-Sdrbox header, radio leased, files dropped once fetched), and the
+  PC's hunt mode asks every `agent =` node in the nodes file, records its
+  own radios at the same moment, downloads the files and runs
+  `locate --max-offset`. `sdrbox tdoa nodes`, `GET /api/tdoa/nodes` and a
+  **Check nodes** button show each node's round trip, clock offset, chrony
+  state and radio. New `tdoa:` options `lead`, `max_offset`, `format`.
+  docs/wireguard.md (WireGuard hub, chrony, tokens, data volumes).
+- `sdrdsp tdoa locate --max-offset S` lines up recordings that started up
+  to S seconds apart (nodes on their own clocks) on the reference before
+  the fine measurement; `sdrdsp tdoa record` records one radio at
+  `--start-at EPOCH`; `capture` gained `--start-at`, `--only` and
+  `--format ci8|ci16|cf32` (SigMF ci8/ci16_le writing); `simulate
+  --offset-ms`.
+- `sdrdsp tdoa plan` maps the expected position error of a node layout and
+  compares it with one PC with three antennas (`--single-site M`): the
+  single site gives a bearing at best, so a fix needs nodes kilometres
+  apart. docs/tdoa.md "One PC or several sites?".
+
 - TDOA: `python3 -m sdrdsp tdoa simulate|capture|locate` locates a
   transmitter from recordings made at three or more nodes (PC and Raspberry
   Pi edge nodes through SoapyRemote). A reference transmitter in the same
