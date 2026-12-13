@@ -125,6 +125,9 @@ done
 # render <template> <outfile>: replace @NAME@ placeholders; fail on leftovers.
 render() {
   local tpl out
+  # bash 5.2+ would expand '&' in a replacement to the matched text (an SSH
+  # key comment may contain one); take replacements literally.
+  shopt -u patsub_replacement 2>/dev/null || true
   tpl="$(cat "$1")"
   out="${tpl//@HOSTNAME@/$HOSTNAME_}"
   out="${out//@USERNAME@/$USERNAME}"

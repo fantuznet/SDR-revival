@@ -89,6 +89,8 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox messages stats` | Stored decodes per kind and station |
 | `sdrbox schedule list [--hours 24]` | Upcoming scheduled runs and satellite passes, conflicts resolved |
 | `sdrbox setup` | Detect the radios and write a stations file (first-boot wizard) |
+| `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
+| `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
 | `sdrbox --version` | Installed version |
 
 Add `--simulate demo` (or a YAML list of fake devices) to any command.
@@ -186,8 +188,16 @@ OpenWebRX+'s device list and restarts the container. See
 `POST /api/refresh`, `GET /api/openwebrx/render`, `POST /api/openwebrx/sync`,
 `GET /api/messages?q=&kind=&station=&since=&until=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
-`GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`.
-Interactive docs at `/docs`.
+`GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
+`GET /api/events` (live updates), `GET /api/stations/{name}/log`,
+`GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`).
+Interactive docs at `/docs`. Details, editing and login:
+[docs/dashboard.md](../docs/dashboard.md).
+
+Without a token the dashboard has no login: keep port 8080 on your LAN, or
+create one with `sudo sdrbox token`. To stop other web pages in a LAN browser
+from driving it, every `POST`, `PUT` and `DELETE` must carry the header
+`X-Sdrbox: 1` (the dashboard sends it; with curl add `-H 'X-Sdrbox: 1'`).
 
 ## Not done yet
 

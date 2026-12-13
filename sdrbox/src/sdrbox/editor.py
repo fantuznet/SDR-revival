@@ -1,0 +1,165 @@
+"""Change stations in the stations file from the dashboard.
+
+Every change is checked like `sdrbox check` (and against the schedules that
+name stations) before anything is written. The old file is copied to a
+timestamped backup first. Comments in the file are not kept by a dashboard
+edit; the backup still has them.
+
+Only `stations:` entries change. Devices, schedules and the other sections
+are written back as they were read. The `args` key is refused here: extra
+command-line arguments are edited in the file itself, by someone with a
+shell on the box.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import config as cfg
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+REFUSED_KEYS = ("args",)
+
+
+class EditError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Saved:
+    config: cfg.Config
+    backup: Path | None
+
+
+def _flow(value: Any) -> str:
+    return yaml.safe_dump(value, default_flow_style=True, sort_keys=False, width=10**6).strip()
+
+
+def render(data: dict[str, Any]) -> str:
+    """devices and stations one per line (as `sdrbox setup` writes them), the rest as YAML."""
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"# sdrbox stations file, last changed from the dashboard on {stamp}.",
+        "# Check it with `sdrbox check`. The file before this change is in the backup",
+        "# folder (comments are kept there, not here).",
+        "",
+    ]
+    names = [*(data.get("devices") or {}), *(data.get("stations") or {})]
+    width = max((len(str(n)) for n in names), default=0) + 1
+    for section in ("devices", "stations"):
+        entries = data.get(section) or {}
+        lines.append(f"{section}:")
+        lines += [f"  {(str(n) + ':').ljust(width)} {_flow(v)}" for n, v in entries.items()]
+        lines.append("")
+    rest = {k: v for k, v in data.items() if k not in ("devices", "stations")}
+    if rest:
+        lines.append(yaml.safe_dump(rest, sort_keys=False, width=100).rstrip())
+    return "\n".join(lines).rstrip() + "\n"
+
+
+class StationsFile:
+    def __init__(self, path: Path, backup_dir: Path | None = None):
+        self.path = Path(path)
+        self.backup_dir = Path(backup_dir) if backup_dir else self.path.parent
+
+    # -- reading ---------------------------------------------------------
+    def raw(self) -> dict[str, Any]:
+        try:
+            data = yaml.safe_load(self.path.read_text()) or {}
+        except FileNotFoundError:
+            raise EditError(f"stations file not found: {self.path}") from None
+        if not isinstance(data, dict):
+            raise EditError("stations file must be a mapping")
+        return data
+
+    def writable(self) -> str | None:
+        """None when the file can be changed, else the reason it cannot."""
+        if not self.path.exists():
+            return f"{self.path} does not exist"
+        if not os.access(self.path, os.W_OK):
+            return (
+                f"{self.path} is read-only for this user. Allow it with: "
+                f"sudo chgrp plugdev {self.path} && sudo chmod g+w {self.path}"
+            )
+        if not self.backup_dir.is_dir() or not os.access(self.backup_dir, os.W_OK):
+            return f"backup folder {self.backup_dir} is missing or read-only"
+        return None
+
+    # -- changing --------------------------------------------------------
+    def upsert(self, name: str, fields: dict[str, Any], rename_from: str | None = None) -> Saved:
+        if not NAME_RE.match(name or ""):
+            raise EditError(
+                "station name: letters, digits, '-', '_' and '.', at most 40 characters"
+            )
+        if not isinstance(fields, dict):
+            raise EditError("station must be a mapping of keys to values")
+        refused = [k for k in REFUSED_KEYS if k in fields]
+        if refused:
+            raise EditError(
+                f"{', '.join(refused)} cannot be changed from the dashboard; edit {self.path}"
+            )
+        data = self.raw()
+        stations = dict(data.get("stations") or {})
+        old_key = rename_from or name
+        if rename_from and rename_from not in stations:
+            raise EditError(f"unknown station {rename_from!r}")
+        if name != old_key and name in stations:
+            raise EditError(f"a station named {name!r} already exists")
+        # Keys the editor does not show (args, say) survive an edit.
+        kept = {k: v for k, v in (stations.get(old_key) or {}).items() if k in REFUSED_KEYS}
+        clean = {k: v for k, v in fields.items() if v is not None and v != "" and v != []}
+        new_entry = {**clean, **kept}
+        # Keep the station's place in the file.
+        stations = {(name if k == old_key else k): v for k, v in stations.items()}
+        stations[name] = new_entry
+        data["stations"] = stations
+        return self._save(data)
+
+    def delete(self, name: str) -> Saved:
+        data = self.raw()
+        stations = dict(data.get("stations") or {})
+        if name not in stations:
+            raise EditError(f"unknown station {name!r}")
+        del stations[name]
+        data["stations"] = stations
+        return self._save(data)
+
+    def _validate(self, data: dict[str, Any]) -> cfg.Config:
+        try:
+            conf = cfg.parse(data)
+        except cfg.ConfigError as exc:
+            raise EditError(str(exc)) from None
+        from .scheduler import ScheduleError, parse_schedules
+
+        try:
+            parse_schedules(conf)
+        except ScheduleError as exc:
+            raise EditError(f"schedules: {exc}") from None
+        return conf
+
+    def _save(self, data: dict[str, Any]) -> Saved:
+        conf = self._validate(data)
+        reason = self.writable()
+        if reason:
+            raise EditError(reason)
+        text = render(data)
+        # Written text must load back to the same config.
+        if cfg.parse(yaml.safe_load(text)) != conf:
+            raise EditError("internal error: the rewritten file does not match the change")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup = self.backup_dir / f"{self.path.name}.{stamp}.bak"
+        shutil.copy2(self.path, backup)
+        # Written in place, not replaced: the service user may be allowed to
+        # write the file but not /etc/sdrbox itself. The text is complete
+        # before the file is opened, so a failure leaves the backup to restore.
+        with open(self.path, "w") as fh:
+            fh.write(text)
+        return Saved(conf, backup)

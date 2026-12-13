@@ -393,6 +393,11 @@ class Store:
         with self._lock:
             return self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
 
+    @staticmethod
+    def _csv_cell(value: str) -> str:
+        """Decoded text comes off the air: keep spreadsheets from running it as a formula."""
+        return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
     def export_csv(self, **filters) -> str:
         filters.setdefault("limit", MAX_EXPORT)
         result = self.search(**filters)
@@ -401,7 +406,7 @@ class Store:
         w.writerow(["time", "station", "kind", "ident", "label", "data"])
         for m in result["items"]:
             row = [m["iso"], m["station"], m["kind"], m["ident"] or "", m["label"] or ""]
-            w.writerow([*row, json.dumps(m["data"])])
+            w.writerow([self._csv_cell(str(c)) for c in (*row, json.dumps(m["data"]))])
         return buf.getvalue()
 
 

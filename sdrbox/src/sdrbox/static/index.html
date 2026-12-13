@@ -14,6 +14,7 @@
             --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff; }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
   header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
   header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
@@ -46,6 +47,22 @@
   .feed code { font-size: 12px; word-break: break-word; }
   .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
   #error { color: var(--fail); }
+  #live { font-size: 12px; }
+  #live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
+  #live.on::before { background: var(--ok); }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 18px; width: min(720px, 94vw); }
+  dialog::backdrop { background: rgb(0 0 0 / .35); }
+  dialog h3 { margin: 0 0 12px; font-size: 15px; }
+  dialog pre { background: var(--bg); border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  .form { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: center; }
+  .form input, .form textarea, .form select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); width: 100%; }
+  .form textarea { min-height: 70px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .actions .left { margin-right: auto; }
+  .err { color: var(--fail); min-height: 1.2em; margin-top: 8px; }
+  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
+  #login .card { width: min(360px, 92vw); }
+  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
 </style>
 </head>
 <body>
@@ -53,15 +70,17 @@
   <h1>sdrbox</h1>
   <span class="muted small" id="summary"></span>
   <span class="sp"></span>
-  <span id="error" class="small"></span>
-  <a id="owrx" href="#" target="_blank" hidden>OpenWebRX+ ↗</a>
+  <span id="error" class="small" role="status"></span>
+  <span id="live" class="muted" title="How the page gets updates">connecting</span>
+  <a id="owrx" href="#" target="_blank" rel="noopener" hidden>OpenWebRX+ ↗</a>
   <button onclick="post('/api/refresh')">Rescan USB</button>
+  <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
 <main>
   <section>
     <h2>Receivers</h2>
     <div class="devices" id="devices"></div>
-    <h2 style="margin-top:22px">Stations</h2>
+    <h2 style="margin-top:22px">Stations <button id="add-station" class="small" style="margin-left:8px" onclick="editStation(null)" hidden>Add station</button></h2>
     <div class="card"><table id="stations"></table></div>
     <h2 style="margin-top:22px">Health</h2>
     <div class="card"><table id="health"></table></div>
@@ -73,6 +92,43 @@
     <div id="panels-side"></div>
   </section>
 </main>
+<dialog id="log-dlg" aria-labelledby="log-title">
+  <h3 id="log-title">Log</h3>
+  <div class="muted small" id="log-cmd" style="margin-bottom:8px"></div>
+  <pre id="log-text"></pre>
+  <div class="actions"><button onclick="closeLog()">Close</button></div>
+</dialog>
+<dialog id="edit-dlg" aria-labelledby="edit-title">
+  <h3 id="edit-title">Station</h3>
+  <form id="edit-form" class="form" onsubmit="event.preventDefault(); saveStation()">
+    <label for="f-name">Name</label><input id="f-name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}">
+    <label for="f-device">Device</label><select id="f-device"></select>
+    <label for="f-run">Job</label><select id="f-run"></select>
+    <label for="f-freq">Frequency</label><input id="f-freq" placeholder="e.g. 145.5M">
+    <label for="f-rate">Sample rate</label><input id="f-rate" placeholder="e.g. 2.4M">
+    <label for="f-gain">Gain (dB)</label><input id="f-gain" type="number" step="0.1">
+    <label for="f-decoder">Decoder</label><input id="f-decoder" placeholder="readsb, rtl_433, multimon-ng, direwolf…">
+    <label for="f-profiles">OpenWebRX+ profiles</label><input id="f-profiles" placeholder="2m, 70cm">
+    <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
+    <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
+  </form>
+  <div class="muted small" id="edit-note"></div>
+  <div class="err" id="edit-err" role="alert"></div>
+  <div class="actions">
+    <button class="left" id="edit-delete" onclick="deleteStation()">Delete</button>
+    <button onclick="document.getElementById('edit-dlg').close()">Cancel</button>
+    <button class="primary" onclick="saveStation()">Save</button>
+  </div>
+</dialog>
+<div id="login" hidden>
+  <form class="card" onsubmit="event.preventDefault(); login()">
+    <h3 style="margin:0">sdrbox</h3>
+    <div class="muted small">This dashboard needs its token (on the box: <code>sudo cat /etc/sdrbox/token</code>).</div>
+    <input id="login-token" type="password" autocomplete="current-password" aria-label="Token" required>
+    <div class="err" id="login-err" role="alert"></div>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -80,7 +136,7 @@ const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + "
 const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
 let busy = false;
 // Feature panels (static/*.js) register here: sdrbox.panels.push({main|side: "<h2>..", render(status)}).
-window.sdrbox = {panels: [], esc, hz, post: (u) => post(u), loaded: new Set()};
+window.sdrbox = {panels: [], esc, hz, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
 function loadPanels(urls) {
   for (const u of urls || []) {
     if (sdrbox.loaded.has(u)) continue;
@@ -90,14 +146,35 @@ function loadPanels(urls) {
 }
 const chosen = {};  // dropdown picks survive the 2 s refresh
 
+// All requests go through api(): it adds the header POSTs need and shows the
+// login form when the dashboard has a token and this browser is not logged in.
+async function api(url, opts = {}) {
+  const method = opts.method || "GET";
+  const headers = {...(opts.headers || {})};
+  if (method !== "GET") headers["X-Sdrbox"] = "1";
+  if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
+  const r = await fetch(url, {method, headers, body: opts.body});
+  if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
+  return r;
+}
+async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
+
 async function post(url) {
   busy = true;
   try {
-    const r = await fetch(url, {method: "POST"});
-    if (!r.ok) { $("error").textContent = (await r.json()).detail || r.statusText; }
-    else { $("error").textContent = ""; }
-  } finally { busy = false; load(); }
+    const r = await api(url, {method: "POST"});
+    $("error").textContent = r.ok ? "" : await detail(r);
+  } catch (e) { /* login form shown */ } finally { busy = false; if (!live) load(); }
 }
+
+function showLogin() { $("login").hidden = false; $("login-token").focus(); stopLive(); }
+async function login() {
+  const r = await api("/api/login", {method: "POST", json: {token: $("login-token").value}});
+  if (!r.ok) { $("login-err").textContent = await detail(r); return; }
+  $("login").hidden = true; $("login-token").value = ""; $("login-err").textContent = "";
+  start();
+}
+async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
 
 function describe(st) {
   if (!st) return "";
@@ -143,9 +220,12 @@ function render(s) {
       <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}</td>
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
       <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}</td>
-      <td>${["running", "held", "restarting", "starting"].includes(x.state)
+      <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
-            : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}</td></tr>`).join("");
+            : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}
+          ${x.job && x.job.command ? `<button data-log="${esc(x.name)}" onclick="openLog(this.dataset.log)">Log</button>` : ""}
+          ${s.editable ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join("");
+  $("add-station").hidden = !s.editable;
 
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
   $("health").innerHTML = "<tr><th>Device</th><th>Check</th><th>Result</th></tr>" +
@@ -153,26 +233,145 @@ function render(s) {
       <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join("");
 }
 
-async function loadFeed() {
-  const items = await (await fetch("/api/feed?limit=60")).json();
-  if (!items.length) return;
+function renderFeed(items) {
+  if (!items || !items.length) return;
   $("feed").innerHTML = items.map((m) => `<div class="msg">
     <span class="tag">${esc(m.station)}</span> <span class="muted small">${new Date(m.received * 1000).toLocaleTimeString()}</span><br>
     <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join("");
 }
 
+async function apply(status, feed) {
+  render(status);
+  loadPanels(status.panels);
+  for (const p of sdrbox.panels) { try { await p.render(status); } catch (e) { console.error(e); } }
+  renderFeed(feed);
+  if (logOpen) refreshLog();
+}
+
+// Updates: server-sent events from /api/events (pushed when something
+// changes); if the browser or a proxy cannot keep the stream open, poll.
+let live = null, poller = null;
+function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); }
+function stopLive() { if (live) { live.close(); live = null; } clearInterval(poller); poller = null; }
 async function load() {
   if (busy) return;
   try {
-    const status = await (await fetch("/api/status")).json();
-    render(status);
-    loadPanels(status.panels);
-    for (const p of sdrbox.panels) { try { await p.render(status); } catch (e) { console.error(e); } }
-    await loadFeed();
-  } catch (e) { $("error").textContent = "sdrbox not reachable"; }
+    const r = await api("/api/status");
+    const status = await r.json();
+    const feed = await (await api("/api/feed?limit=60")).json();
+    $("error").textContent = "";
+    await apply(status, feed);
+  } catch (e) { if ($("login").hidden) $("error").textContent = "sdrbox not reachable"; }
 }
-load();
-setInterval(load, 2000);
+function poll() {
+  if (poller) return;
+  setLive("polling", false);
+  load(); poller = setInterval(load, 2000);
+}
+function start() {
+  stopLive();
+  if (!window.EventSource) { poll(); return; }
+  let opened = false;
+  live = new EventSource("/api/events");
+  live.addEventListener("status", (ev) => {
+    opened = true; setLive("live", true); $("error").textContent = "";
+    const d = JSON.parse(ev.data);
+    if (!busy) apply(d.status, d.feed);
+  });
+  live.onerror = async () => {
+    setLive("reconnecting", false);
+    if (opened) return;  // EventSource retries by itself
+    stopLive();
+    const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+    if (auth.required && !auth.ok) showLogin(); else poll();
+  };
+}
+
+// Job log viewer: the last lines the job printed, refreshed with the page.
+let logOpen = null;
+async function refreshLog() {
+  const r = await api(`/api/stations/${encodeURIComponent(logOpen)}/log?lines=300`);
+  if (!r.ok) return;
+  const d = await r.json();
+  const pre = $("log-text"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  $("log-cmd").textContent = (d.command ? d.command.join(" ") : "no command") + " · " + d.state;
+  pre.textContent = d.lines.length ? d.lines.join("\n") : "(no output yet)";
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
+function openLog(name) {
+  logOpen = name; $("log-title").textContent = "Log: " + name; $("log-text").textContent = "";
+  $("log-dlg").showModal(); refreshLog();
+}
+function closeLog() { logOpen = null; $("log-dlg").close(); }
+$("log-dlg").addEventListener("close", () => { logOpen = null; });
+
+// Station editor (sdrbox serve --allow-edit): the server checks every change
+// like `sdrbox check`, keeps a backup, and restarts only that station.
+const KNOWN = ["device", "run", "freq", "rate", "gain", "decoder", "profiles", "autostart"];
+let editing = null, editConf = null;
+function yamlLine(k, v) { return k + ": " + (typeof v === "string" && /^[\w.+-]+$/.test(v) ? v : JSON.stringify(v)); }
+function parseMore(text) {
+  // "key: value" lines; values are JSON when they parse (numbers, true, lists), else text.
+  const out = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const i = line.indexOf(":");
+    if (i < 1) throw new Error(`"${line}": expected key: value`);
+    const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+    try { out[k] = JSON.parse(v); } catch { out[k] = v; }
+  }
+  return out;
+}
+async function editStation(name) {
+  const r = await api("/api/config");
+  editConf = await r.json();
+  if (!editConf.editable) { $("error").textContent = editConf.reason; return; }
+  editing = name;
+  const st = name ? (editConf.stations[name] || {}) : {run: "decoder", autostart: false};
+  $("edit-title").textContent = name ? "Edit station " + name : "Add station";
+  $("f-name").value = name || "";
+  $("f-device").innerHTML = editConf.devices.map((d) => `<option ${d === st.device ? "selected" : ""}>${esc(d)}</option>`).join("");
+  $("f-run").innerHTML = editConf.run_types.map((t) => `<option ${t === st.run ? "selected" : ""}>${esc(t)}</option>`).join("");
+  $("f-freq").value = st.freq ?? ""; $("f-rate").value = st.rate ?? ""; $("f-gain").value = st.gain ?? "";
+  $("f-decoder").value = st.decoder ?? ""; $("f-profiles").value = (st.profiles || []).join(", ");
+  $("f-autostart").checked = st.autostart ?? true;
+  $("f-more").value = Object.entries(st).filter(([k]) => !KNOWN.includes(k) && k !== "args").map(([k, v]) => yamlLine(k, v)).join("\n");
+  $("edit-note").textContent = `Saved to ${editConf.path} with a backup of the old file.` + (st.args ? " Its args are kept; edit them in the file." : "");
+  $("edit-err").textContent = ""; $("edit-delete").hidden = !name;
+  $("edit-dlg").showModal();
+}
+async function saveStation() {
+  if (!$("edit-form").reportValidity()) return;
+  let station;
+  try {
+    station = {
+      device: $("f-device").value, run: $("f-run").value,
+      freq: $("f-freq").value.trim() || null, rate: $("f-rate").value.trim() || null,
+      gain: $("f-gain").value === "" ? null : Number($("f-gain").value),
+      decoder: $("f-decoder").value.trim() || null,
+      profiles: $("f-profiles").value.split(",").map((p) => p.trim()).filter(Boolean),
+      autostart: $("f-autostart").checked, ...parseMore($("f-more").value),
+    };
+  } catch (e) { $("edit-err").textContent = e.message; return; }
+  const name = $("f-name").value.trim();
+  const body = {station};
+  if (editing && editing !== name) body.rename_from = editing;
+  const r = await api(`/api/stations/${encodeURIComponent(name)}`, {method: "PUT", json: body});
+  if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
+  $("edit-dlg").close(); if (!live) load();
+}
+async function deleteStation() {
+  const r = await api(`/api/stations/${encodeURIComponent(editing)}`, {method: "DELETE"});
+  if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
+  $("edit-dlg").close(); if (!live) load();
+}
+
+(async () => {
+  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  $("logout").hidden = !auth.required;
+  if (auth.required && !auth.ok) showLogin(); else start();
+})();
 </script>
 </body>
 </html>

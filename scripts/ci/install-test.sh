@@ -8,7 +8,13 @@
 #
 # Modes:
 #   debs       (default) build dist/*.deb, apt install them, check, purge
-#   installer  run scripts/01-install.sh --no-docker --no-gui --with-debs, check
+#   installer  run scripts/01-install.sh --no-docker --no-gui --with-debs, check,
+#              then 01-install.sh --check and uninstall.sh --packages
+#   upgrade    install the previous packages, change config and state, upgrade
+#              to this tree's packages, check nothing was lost. "Previous" is
+#              the latest GitHub release (SDRBOX_PREVIOUS=latest, needs
+#              network) or, with no release yet, this tree built as an older
+#              version (SDRBOX_PREVIOUS=self, the default).
 #
 # No radios are needed: every check that talks to devices uses --simulate demo.
 set -euo pipefail
@@ -61,7 +67,51 @@ case "$MODE" in
     check "rtl_test, hackrf_info, airspy_info, bladeRF-cli on PATH" \
       bash -c 'command -v rtl_test && command -v hackrf_info && command -v airspy_info && command -v bladeRF-cli'
     ;;
-  *) die "Unknown mode: $MODE (debs or installer)" ;;
+  upgrade)
+    setup_repos
+    apt-get install -y -qq --no-install-recommends curl ca-certificates jq >/dev/null
+    PREV_DIR=/tmp/prev-debs; mkdir -p "$PREV_DIR"
+    if [[ "${SDRBOX_PREVIOUS:-self}" == latest ]]; then
+      api="https://api.github.com/repos/${GITHUB_REPOSITORY:-fantuznet/sdr-revival}/releases/latest"
+      if urls=$(curl -fsSL "$api" | jq -r '.assets[].browser_download_url | select(endswith("_all.deb"))') \
+         && [[ -n "$urls" ]]; then
+        while read -r u; do curl -fsSL -o "$PREV_DIR/$(basename "$u")" "$u"; done <<<"$urls"
+        info "Previous: latest release ($(basename "$(head -n1 <<<"$urls")"))"
+      else
+        warn "No release to upgrade from yet; using this tree built as an older version"
+      fi
+    fi
+    if ! compgen -G "$PREV_DIR/sdrbox_*.deb" >/dev/null; then
+      "$REPO/scripts/build-debs.sh" --out "$PREV_DIR" --version-suffix "~0prev"
+    fi
+    PREV_VERSION=$(dpkg-deb -f "$PREV_DIR"/sdrbox_*_all.deb Version)
+    # shellcheck disable=SC2046
+    apt-get install -y -q "$PREV_DIR"/sdr-box_*.deb "$PREV_DIR"/sdrbox_*.deb \
+      "$PREV_DIR"/sdrdsp_*.deb $(no_downloaders) >/tmp/apt.log 2>&1 \
+      || { tail -n 60 /tmp/apt.log; die "installing $PREV_VERSION failed"; }
+    ok "installed previous version $PREV_VERSION"
+
+    # What a person changes between versions: the stations file, state.
+    sdrbox setup --firstboot --simulate demo >/dev/null
+    echo "# edited by the admin" >> /etc/sdrbox/stations.yaml
+    cp /etc/sdrbox/stations.yaml /tmp/stations.before
+    echo kept > /var/lib/sdrbox/upgrade-marker
+
+    # "+ci" sorts after a release of the same version (the tree right after a tag).
+    "$REPO/scripts/build-debs.sh" --out "$REPO/dist" --version-suffix "+ci"
+    VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
+    check "new version $VERSION sorts after $PREV_VERSION" dpkg --compare-versions "$VERSION" gt "$PREV_VERSION"
+    # shellcheck disable=SC2046
+    apt-get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      "$REPO"/dist/sdr-box_*.deb "$REPO"/dist/sdrbox_*.deb "$REPO"/dist/sdrdsp_*.deb \
+      $(no_downloaders) >/tmp/apt.log 2>&1 || { tail -n 60 /tmp/apt.log; die "upgrade failed"; }
+    check "upgrade ran (dpkg: Unpacking over the old version)" grep -q "over (${PREV_VERSION})" /tmp/apt.log
+    check "installed version is $VERSION" bash -c "[[ \$(dpkg-query -W -f='\${Version}' sdrbox) == '$VERSION' ]]"
+    check "the admin's stations file survived" cmp /etc/sdrbox/stations.yaml /tmp/stations.before
+    check "state in /var/lib/sdrbox survived" grep -qx kept /var/lib/sdrbox/upgrade-marker
+    check "configured box stays configured" test -f /etc/sdrbox/.configured
+    ;;
+  *) die "Unknown mode: $MODE (debs, installer or upgrade)" ;;
 esac
 
 info "Files and users"
@@ -80,9 +130,16 @@ check "user sdr exists, in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev
 check "/var/lib/sdrbox owned by sdr" bash -c '[[ $(stat -c %U /var/lib/sdrbox) == sdr ]]'
 check "/var/log/sdr-box and /srv/sdr/decoded writable by group plugdev" \
   bash -c '[[ $(stat -c %G:%a /var/log/sdr-box) == plugdev:2775 && $(stat -c %G /srv/sdr/decoded) == plugdev ]]'
-check "firstboot unit enabled, sdrbox.service waits for it" \
-  bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
-           ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
+if [[ "$MODE" == upgrade ]]; then
+  # Configured before the upgrade: the first-boot unit stays inert because
+  # /etc/sdrbox/.configured exists (checked above).
+  check "first-boot unit skips a configured box" \
+    grep -q '^ConditionPathExists=!/etc/sdrbox/.configured' /usr/lib/systemd/system/sdrbox-firstboot.service
+else
+  check "firstboot unit enabled, sdrbox.service waits for it" \
+    bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
+             ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
+fi
 check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
 
 info "Commands"
@@ -95,6 +152,7 @@ check "sdr-record prints its usage" bash -c 'sdr-record 2>&1 | grep -q "Usage: s
 check "sdrdsp --help" sdrdsp --help
 check "sdrdsp testsignal (GNU Radio, no radio)" sdrdsp testsignal /tmp/sdrdsp-test --seconds 1
 
+if [[ "$MODE" != upgrade ]]; then  # the upgraded box is configured already
 info "First-boot wizard"
 check "sdrbox setup --yes --simulate demo writes a valid file" \
   bash -c 'sdrbox --config /tmp/setup.yaml setup --yes --simulate demo && sdrbox --config /tmp/setup.yaml check'
@@ -105,6 +163,7 @@ check "setup --firstboot marks the box configured" \
   bash -c 'sdrbox setup --firstboot --simulate demo; test -f /etc/sdrbox/.configured'
 check "setup --firstboot does nothing the second time" \
   bash -c 'sdrbox setup --firstboot --simulate demo | grep -q "Already configured"'
+fi
 
 info "systemd units"
 if have systemd-analyze; then
@@ -138,6 +197,36 @@ check "dashboard page served" python3 -c "import urllib.request; assert b'<html'
 kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
 [[ $FAILS == 0 ]] || sed 's/^/    serve: /' /tmp/serve.log | tail -n 20
 
+info "Dashboard login token"
+check "sdrbox token writes /etc/sdrbox/token (root:plugdev 0640)" \
+  bash -c 'sdrbox token >/dev/null && [[ $(stat -c %G:%a /etc/sdrbox/token) == plugdev:640 ]]'
+runuser -u sdr -- sdrbox --simulate demo serve --port "$PORT" --host 127.0.0.1 >/tmp/serve.log 2>&1 &
+SERVE=$!
+check "API refuses without the token, answers with it" python3 - "$PORT" <<'PY'
+import sys, time, urllib.error, urllib.request
+base = f"http://127.0.0.1:{sys.argv[1]}"
+token = open("/etc/sdrbox/token").read().strip()
+for _ in range(60):
+    try:
+        urllib.request.urlopen(base + "/api/auth", timeout=2)
+        break
+    except OSError:
+        time.sleep(0.5)
+try:
+    urllib.request.urlopen(base + "/api/status", timeout=2)
+    sys.exit("status answered without a token")
+except urllib.error.HTTPError as e:
+    assert e.code == 401, e.code
+req = urllib.request.Request(base + "/api/status", headers={"Authorization": f"Bearer {token}"})
+assert b"adsb" in urllib.request.urlopen(req, timeout=2).read()
+PY
+kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
+rm -f /etc/sdrbox/token
+
+info "Diagnostics"
+check "sdrbox doctor writes a report" \
+  bash -c 'cd /tmp && sdrbox doctor -o /tmp/doctor.md && grep -q "^## Summary" /tmp/doctor.md && grep -q "^## USB devices" /tmp/doctor.md'
+
 if [[ "$MODE" == debs ]]; then
   if [[ "${SDRBOX_LINTIAN:-1}" == 1 ]]; then
     info "lintian"
@@ -160,6 +249,20 @@ if [[ "$MODE" == debs ]]; then
     check "gone: $f" absent "$f"
   done
   check "dpkg knows none of the three" bash -c '! dpkg -l sdr-box sdrbox sdrdsp 2>/dev/null | grep -E "^(ii|rc)"'
+fi
+
+if [[ "$MODE" == installer ]]; then
+  info "Install check and uninstall"
+  check "01-install.sh --check: nothing missing" \
+    "$REPO/scripts/01-install.sh" --check --no-docker --no-gui --with-debs
+  check "uninstall.sh --dry-run changes nothing" bash -c \
+    "'$REPO/scripts/uninstall.sh' --dry-run --packages | grep -q 'packages (purge)' && dpkg -s sdrbox >/dev/null"
+  check "uninstall.sh --packages --yes" "$REPO/scripts/uninstall.sh" --packages --yes
+  check "packages gone" bash -c '! dpkg -l sdr-box sdrbox sdrdsp 2>/dev/null | grep -E "^(ii|rc)"'
+  check "/etc/sdrbox backed up before the purge" bash -c 'ls /root/sdrbox-etc-*.tar.gz'
+  check "01-install.sh --check now reports what is missing" \
+    bash -c "! '$REPO/scripts/01-install.sh' --check --no-docker --no-gui --with-debs"
+  check "uninstall.sh: nothing left to remove" bash -c "'$REPO/scripts/uninstall.sh' --dry-run | grep -q 'Nothing to remove'"
 fi
 
 echo

@@ -319,7 +319,7 @@ def client(mgr, store):
     app = create_app(mgr, autostart=False, health_interval=3600, extensions=[ext])
     store.add("adsb", ADSB, 1_800_000_000.0, "readsb")
     store.add("pagers", PAGER, 1_800_000_100.0, "multimon")
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
         yield c
 
 
@@ -411,3 +411,13 @@ def test_cli_messages_uses_config_path(tmp_path):
     conf.write_text(f"devices: {{}}\nstations: {{}}\nstore: {{path: {db}}}\n")
     code, text = run("--config", str(conf), "messages", "search", "acurite")
     assert code == 0 and "Acurite" in text
+
+
+def test_csv_cells_never_start_a_formula():
+    from sdrbox.store import Store
+
+    assert Store._csv_cell("=HYPERLINK(1)") == "'=HYPERLINK(1)"
+    assert Store._csv_cell("+41 pager") == "'+41 pager"
+    assert Store._csv_cell("@SUM") == "'@SUM"
+    assert Store._csv_cell("DLH4AB") == "DLH4AB"
+    assert Store._csv_cell("") == ""

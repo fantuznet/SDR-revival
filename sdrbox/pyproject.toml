@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdrbox"
-version = "0.1.0"
+version = "0.2.0"
 description = "Assign several SDRs to jobs, supervise them, and show it all on one page"
 requires-python = ">=3.11"
 license = "MIT"
