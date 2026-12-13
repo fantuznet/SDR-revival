@@ -178,6 +178,21 @@ MS/s, before and after:
 | NBFM receiver at 20 MS/s | 109 | 259 | 2.4× |
 | 8 NBFM channels from 10 MS/s | 32.5 (3.3×) | 68.7 (6.9×) | 2.1× |
 
+On the four CI machines (full Benchmarks run on the change, real-time
+factor, before → after; columns as in the table above):
+
+| Chain | Debian x86 | Ubuntu x86 | Debian ARM | Ubuntu ARM |
+| --- | --- | --- | --- | --- |
+| NBFM receiver at 2.4 MS/s | 54.7× → 125× | 58.9× → 100× | 41.6× → 90.3× | 40.7× → 104× |
+| WBFM receiver at 2.4 MS/s | 37.1× → 48.0× | 36.0× → 46.4× | 24.0× → 28.8× | 20.9× → 24.1× |
+| AM receiver at 2.4 MS/s | 54.5× → 104× | 60.3× → 100× | 40.8× → 81.1× | 43.7× → 106× |
+| NBFM receiver at 10 MS/s | 17.6× → 26.9× | 19.5× → 32.6× | 11.8× → 27.3× | 12.2× → 35.9× |
+| NBFM receiver at 20 MS/s | 8.73× → 20.1× | 8.87× → 22.4× | 6.92× → 18.1× | 7.73× → 19.0× |
+| 8 NBFM channels from 10 MS/s | 2.81× → 7.60× | 2.79× → 6.21× | 2.93× → 7.60× | 2.90× → 10.0× |
+
+ARM gains the most: with the scheduler overhead gone, a Neoverse N2 now
+matches x86 on the receive chains.
+
 The more samples a second, the bigger the gain. Each buffer costs at most
 256 k × 8 bytes = 2 MB of RAM per block, a few MB per job.
 <!-- /perf-results -->
@@ -206,8 +221,8 @@ These hold whatever the numbers say, from most to least effect:
    sticks together. `lsusb -t` shows the controllers.
 6. **One wideband radio, many channels** (`sdrdsp multi`, or OpenWebRX+)
    saves USB bandwidth and radios. Since sdrdsp 0.5.0, 8 channels from a
-   10 MS/s Airspy run about 7× faster than real time on an x86 test
-   machine. Each channel still filters the full-rate stream, so the
+   10 MS/s Airspy run 6–10× faster than real time on the CI machines,
+   x86 and ARM. Each channel still filters the full-rate stream, so the
    cost grows with the number of channels: keep the radio's rate as low as
    the band allows.
 7. **Keep the message store on the SSD**, not on an SD card. It writes
