@@ -349,6 +349,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cloud-init python3-yaml
       - name: Render and validate user-data, network-config and meta-data
+        shell: bash
         run: |
           printf 'not "a" real\\password\n' > /tmp/wifi-password
           for d in raspios ubuntu; do
