@@ -4,6 +4,8 @@
 #   1. boot menu shown by GRUB: BIOS from DVD, BIOS from the stick, UEFI from
 #      DVD, UEFI with Secure Boot from the stick (when OVMF has the MS keys)
 #   2. live boot: SDR box, SSH, dashboard, no password hash   (sdrbox.selftest=boot)
+#      and the same boot copied to RAM (toram), both timed: boot time, RAM in
+#      use and the slowest units: scripts/ci/live-perf-report.sh
 #   3. persistence: create the partition, write, reboot, read back
 #   3b. data disk (FAT, label SDRBOX-DATA): mounted on /srv/sdr, profile and
 #      a persistence file saved on it; a fresh RAM-only boot gets the profile
@@ -61,10 +63,12 @@ until_seen() {
 # selftest <step> <extra kernel args> <qemu args...>: direct kernel boot of
 # the live system with sdrbox.selftest=<step>; passes on its PASS line.
 selftest() {
-  local step=$1 extra=$2; shift 2
+  local step=$1 extra=$2 t0; shift 2
   say "live self-test: $step"
+  t0=$(date +%s)
   vm "selftest-$step" 900 -kernel "$W/vmlinuz" -initrd "$W/initrd.img" \
     -append "boot=live $extra console=ttyS0,115200n8 systemd.unit=multi-user.target sdrbox.selftest=$step" "$@"
+  printf 'SDRBOX-METRIC vm_wall_s=%s\n' "$(( $(date +%s) - t0 ))" >> "$W/selftest-$step.log"
   grep -a 'SDRBOX-SELFTEST\|^  \(ok\|FAIL\) ' "$W/selftest-$step.log" | sed 's/^/    /' || true
   if grep -aq "SDRBOX-SELFTEST $step: PASS" "$W/selftest-$step.log"; then ok "$step"
   else bad "$step (log: $W/selftest-$step.log)"; tail -n 40 "$W/selftest-$step.log" | sed 's/^/    | /'; fi
@@ -100,6 +104,7 @@ fi
 stick
 DISK=(-drive "file=$W/stick.img,format=raw,if=virtio")
 selftest boot "" "${DISK[@]}"
+selftest toram toram "${DISK[@]}"
 selftest persist-create "" "${DISK[@]}"
 sfdisk -d "$W/stick.img" 2>/dev/null | sed 's/^/    /'
 selftest persist-write persistence "${DISK[@]}"
