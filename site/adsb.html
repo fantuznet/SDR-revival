@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: ADS-B replay</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <h1>ADS-B: aircraft from 1090 MHz</h1>
+  <p class="lead">Airliners broadcast their position twice a second on
+    1090 MHz (Mode S extended squitter). On the box an RTL-SDR runs readsb and
+    the tar1090 map. Here, made-up flights are encoded into real Mode S
+    position frames, "heard" by four nodes, and decoded back by the box's own
+    CPR decoder (<code>sdrdsp.modes</code>). The same frames then synchronise
+    the nodes' clocks for TDOA (<code>sdrdsp adsb-sync</code>).</p>
+  <p class="note">Synthetic flights and made-up node positions. Callsigns are invented.</p>
+  <div id="player"></div>
+  <div class="split">
+    <div>
+      <div id="map" class="map" role="img" aria-label="Aircraft map"></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>aircraft (trail: last 60 s)</span>
+        <span><i style="background:#1d2330"></i>receiving node</span><span>rings: 25, 50, 100 km</span></div>
+    </div>
+    <div>
+      <div class="card"><h2 style="margin-top:0">In view</h2><table id="planes"></table></div>
+      <div class="card" style="margin-top:14px"><h2 style="margin-top:0">Node clocks from aircraft</h2>
+        <div id="sync" class="small"></div></div>
+    </div>
+  </div>
+  <h2>Do it yourself</h2>
+  <pre>python3 -m sdrdsp adsb-sync simulate config/tdoa-nodes.example.toml /tmp/frames.jsonl
+python3 -m sdrdsp adsb-sync analyse config/tdoa-nodes.example.toml /tmp/frames.jsonl  # clocks from aircraft
+sudo scripts/06-adsb.sh && sdrbox adsb env    # the real map on the box (port 8078)</pre>
+  <p class="small">More in <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/adsb.md">docs/adsb.md</a>
+    and <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/tdoa.md">docs/tdoa.md</a>.</p>
+</main>
+<script src="assets/adsb.js"></script>
+</body>
+</html>

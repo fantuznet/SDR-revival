@@ -13,6 +13,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Demo website on GitHub Pages ([docs/demo-site.md](docs/demo-site.md)):
+  the real dashboard replaying a recorded `--simulate demo` session, a TDOA
+  hunt on a Leaflet map (hyperbolas, ellipses, expected-error map), ADS-B
+  aircraft decoded from synthetic Mode S frames with node clock sync, a
+  scrolling 2 m waterfall, and every `sdrdsp invent demo` with charts and an
+  ISM census / Remote ID map. Built from the repo's own code by
+  `tools/make_site.py`, checked in a browser (`tests_ui/test_site.py`),
+  published by `pages.yml`. All places made up.
+- Diagrams (`tools/make_diagrams.py`: architecture, TDOA principle, site
+  build) and demo screenshots (`tools/site_screenshots.py`) in the README,
+  architecture, TDOA, ADS-B, workbench and dashboard docs.
+
 - Inventions catalogue ([docs/inventions.md](docs/inventions.md)) and
   `sdrdsp invent list|show|demo|run`: 14 receive-only experiments, each
   with physics, use cases, ratings (inventiveness, usefulness, difficulty)

@@ -1,0 +1,140 @@
+"""The demo website (GitHub Pages) in a real browser.
+
+Builds the site with tools/make_site.py --quick (or uses SDRBOX_SITE, a folder
+it already built) and opens every page: no script errors, and each replay
+shows what it should. Map tiles are answered locally with a blank picture, so
+the test needs no network.
+
+Run: pytest -q tests_ui/test_site.py   (needs the same packages as test_dashboard.py)
+"""
+
+import functools
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+playwright = pytest.importorskip("playwright.sync_api")
+expect = playwright.expect
+
+ROOT = Path(__file__).resolve().parents[2]
+# A 1x1 transparent PNG for every map tile.
+BLANK_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082"
+)
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    out = os.environ.get("SDRBOX_SITE")
+    if out:
+        folder = Path(out)
+    else:
+        folder = tmp_path_factory.mktemp("site") / "_site"
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "make_site.py"), "--quick", "--out", str(folder)],
+            check=True,
+            cwd=ROOT,
+        )
+    handler = functools.partial(QuietHandler, directory=str(folder))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "dir": folder}
+    httpd.shutdown()
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def open_page(site, request):
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        pg = browser.new_page(viewport={"width": 1280, "height": 900})
+        errors = []
+        pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.route(
+            "https://tile.openstreetmap.org/**",
+            lambda route: route.fulfill(body=BLANK_PNG, content_type="image/png"),
+        )
+
+        def go(path):
+            pg.goto(f"{site['url']}/{path}")
+            return pg
+
+        yield go
+        pg.screenshot(path=f"/tmp/sdrbox-ui-{request.node.name}.png", full_page=True)
+        browser.close()
+        assert errors == [], errors
+
+
+def test_overview_links_every_demo(open_page, site):
+    pg = open_page("index.html")
+    expect(pg.locator(".demo-card")).to_have_count(5)
+    for href in pg.locator(".demo-card").evaluate_all(
+        "els => els.map(e => e.getAttribute('href'))"
+    ):
+        target = site["dir"] / href
+        assert target.exists(), href
+    expect(pg.locator(".top nav a")).to_have_count(6)
+
+
+def test_tdoa_hunt_replays_fixes(open_page):
+    pg = open_page("tdoa.html")
+    expect(pg.locator("#fix")).to_contain_text("Error")
+    expect(pg.locator("#delays tr")).to_have_count(5)  # header + 4 nodes
+    # Hyperbolas, track and markers are SVG paths in Leaflet's overlay pane.
+    assert pg.locator(".leaflet-overlay-pane path").count() > 5
+    pg.locator("#show-plan").check()
+    expect(pg.locator(".leaflet-image-layer")).to_have_count(1)
+    first = pg.locator("#fix").inner_text()
+    pg.locator(".player input[type=range]").fill("900")
+    expect(pg.locator("#fix")).not_to_have_text(first)
+
+
+def test_adsb_shows_aircraft(open_page):
+    pg = open_page("adsb.html")
+    expect(pg.locator("#planes tr").nth(2)).to_be_visible()
+    assert pg.locator(".leaflet-marker-pane svg").count() >= 2
+    expect(pg.locator("#sync")).to_contain_text("pi-north")
+
+
+def test_signals_waterfall_scrolls(open_page):
+    pg = open_page("signals.html")
+    expect(pg.locator("#scene tr")).to_have_count(6)  # header + 5 emitters
+    pg.wait_for_function("document.querySelector('.player span').textContent.startsWith('1.')")
+    lit = pg.evaluate(
+        "() => { const c = document.getElementById('wf'), d = c.getContext('2d')"
+        ".getImageData(0, 0, c.width, 40).data; let n = 0;"
+        " for (let i = 0; i < d.length; i += 4) if (d[i] + d[i+1] + d[i+2] > 120) n++; return n; }"
+    )
+    assert lit > 100
+
+
+def test_inventions_every_demo_has_a_card(open_page, site):
+    pg = open_page("inventions.html")
+    inventions = json.loads((site["dir"] / "data" / "inventions.json").read_text())
+    expect(pg.locator("#cards > .card")).to_have_count(len(inventions))
+    expect(pg.locator("#cards")).not_to_contain_text("demo failed")
+    assert pg.locator(".leaflet-overlay-pane path").count() > 10  # ISM census on the map
+
+
+def test_dashboard_replay_is_the_real_page(open_page):
+    pg = open_page("dashboard/")
+    expect(pg.locator("#live")).to_have_text("replay", timeout=10_000)
+    assert pg.locator("#devices .card").count() >= 5
+    expect(pg.locator("#stations tr").nth(3)).to_be_visible()
+    expect(pg.locator("#feed .msg").first).to_be_visible()
+    expect(pg.locator("#tdoa-map circle").first).to_be_attached()
+    # Buttons only say that this is a replay.
+    pg.locator("#stations button", has_text="Stop").first.click()
+    expect(pg.locator("#replay-notice")).to_be_visible()

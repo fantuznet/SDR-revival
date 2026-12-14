@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: demos</title>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <h1>One PC, five radios, one dashboard</h1>
+  <p class="lead">The SDR box runs several receive-only software-defined radios
+    (RTL-SDR, Airspy, bladeRF, HackRF) on one Linux computer, each on its own
+    band, all controlled from one page. These demos replay what it does on
+    synthetic signals, right in your browser: nothing to install, no radio
+    needed.</p>
+  <p class="note">Everything below is simulated: the radios, the signals, the
+    aircraft and the places. The repository's own code produced every number
+    when this site was built.</p>
+
+  <h2>Demos</h2>
+  <div class="grid">
+    <a class="card demo-card" href="dashboard/">
+      <img src="img/demo-dashboard.png" alt="The sdrbox dashboard replaying a simulated session" loading="lazy">
+      <b>Dashboard replay</b>
+      <span class="small muted">The real sdrbox dashboard, fed a recording of
+        <code>sdrbox serve --simulate demo</code>: receivers, stations, health,
+        decodes, the TDOA panel and the capture workbench.</span>
+    </a>
+    <a class="card demo-card" href="tdoa.html">
+      <img src="img/demo-tdoa.png" alt="TDOA hunt on a map: nodes, hyperbolas and fixes" loading="lazy">
+      <b>TDOA hunt on a map</b>
+      <span class="small muted">Four nodes record a moving transmitter;
+        <code>sdrdsp tdoa locate</code> finds it from time differences, run
+        after run. Hyperbolas, error ellipses and the expected-error map.</span>
+    </a>
+    <a class="card demo-card" href="adsb.html">
+      <img src="img/demo-adsb.png" alt="Aircraft tracks decoded from synthetic Mode S frames" loading="lazy">
+      <b>ADS-B aircraft</b>
+      <span class="small muted">Made-up flights encoded as Mode S position
+        frames, decoded back by the box's CPR decoder, and used to
+        synchronise the nodes' clocks.</span>
+    </a>
+    <a class="card demo-card" href="signals.html">
+      <img src="img/demo-signals.png" alt="Waterfall of a synthetic 2 m band" loading="lazy">
+      <b>Signals and waterfall</b>
+      <span class="small muted">A synthetic slice of the 2 m band scrolling by:
+        CW beacon, APRS packets, a repeater tone, a wideband burst, as the
+        capture workbench shows them.</span>
+    </a>
+    <a class="card demo-card" href="inventions.html">
+      <img src="img/demo-inventions.png" alt="Inventions catalogue with maps and charts" loading="lazy">
+      <b>Inventions</b>
+      <span class="small muted">Every receive-only experiment of
+        <code>sdrdsp invent demo</code>: ISM census and drone Remote ID on a
+        map, winds aloft from airliners, meteors, solar flares and more.</span>
+    </a>
+  </div>
+
+  <h2>How it fits together</h2>
+  <div class="card">
+    <img src="img/architecture.svg" alt="Architecture: radios on USB, sdrbox assigns them to jobs, the dashboard controls everything" style="width:100%;max-width:980px;display:block;margin:auto">
+  </div>
+
+  <h2>Try it on your own computer</h2>
+  <pre>git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e './sdrbox[web,sat]' numpy
+
+# The dashboard with simulated radios: open http://localhost:8080
+sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve
+
+# Rebuild this website, data included, and look at it
+python3 tools/make_site.py --out _site && python3 -m http.server -d _site 8000</pre>
+  <p class="small muted">Real hardware: start with the
+    <a href="https://github.com/fantuznet/sdr-revival#readme">README</a> and
+    <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/install.md">docs/install.md</a>.</p>
+</main>
+</body>
+</html>

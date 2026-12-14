@@ -4,6 +4,9 @@
 | --- | --- | --- |
 | `hardware/devices.svg`, `hardware/tx-bench.svg` | Drawn for this repo by `tools/make_hardware_svg.py` | Made for this repo |
 | `examples/*.png` | Rendered from the repo's code with synthetic signals by `tools/make_doc_images.py` | Made for this repo |
+| `../img/architecture.svg`, `../img/tdoa-principle.svg`, `../img/demo-site.svg` | Drawn for this repo by `tools/make_diagrams.py` | Made for this repo |
+| `../img/demo-*.png` | Screenshots of the demo website (synthetic data, no map tiles) by `tools/site_screenshots.py` | Made for this repo |
+| `site/vendor/leaflet/` (demo website) | [Leaflet](https://leafletjs.com/) 1.9.4, Volodymyr Agafonkin and contributors | BSD 2-Clause, see `site/vendor/leaflet/LICENSE` |
 | `photos/*` | Owner's own photos | Made for this repo |
 
 When adding a third-party picture (e.g. from Wikimedia Commons), add a row with
