@@ -1,0 +1,360 @@
+"""Live spectrum: power spectra of a radio, a recording or a simulated band,
+streamed as JSON lines for the dashboard's live spectrum and waterfall.
+
+    python3 -m sdrdsp spectrum --simulate --freq 433.92M --rate 2.4M
+    python3 -m sdrdsp spectrum --source file:rec.sigmf-meta --loop
+    python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 144.8M --rate 2.4M
+
+The first line describes the stream, each further line is one row:
+
+    {"type": "start", "frequency": .., "sample_rate": .., "bins": .., "fps": .., "source": ..}
+    {"type": "row", "t": 1.2, "min_db": -92.1, "max_db": -31.0, "data": "<base64 uint8 x bins>"}
+    {"type": "end", "reason": "end of recording"}
+
+A row is the average of up to --average Hann-windowed FFTs (Welch), fft-
+shifted (lowest frequency first) and quantised to 0..255 between min_db and
+max_db. That range follows the signal slowly (a few seconds), so the
+waterfall's colours stay steady while the dB values stay true: a row's dB in
+bin i is min_db + data[i] / 255 * (max_db - min_db).
+
+A recording plays at its own speed (one row every 1/fps seconds of samples),
+so it looks like the live band it was taken from. Only numpy is needed for
+--simulate and recordings; a radio needs SoapySDR's Python module
+(python3-soapysdr). Receive only: nothing here can transmit.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import sys
+import time
+from collections.abc import Callable, Iterator
+
+import numpy as np
+
+from . import sigmf_io
+from .units import parse_hz as parse_freq
+
+MAX_BINS = 4096
+MIN_BINS = 64
+MAX_FPS = 30.0
+# How fast the colour range follows the band: about 3 s at 10 rows/s.
+RANGE_ALPHA = 0.03
+
+
+class SpectrumError(ValueError):
+    pass
+
+
+# -- sources: each yields (t, iq) with iq at least n complex samples long -------------
+
+
+def simulated(freq: float, rate: float, n: int, fps: float, seed: int = 1) -> Iterator:
+    """A made-up but busy band around freq: steady carriers, an FM voice
+    channel that drifts with its audio, short packet bursts (ISM sensors,
+    APRS), a weak carrier sweeping across the span and a little DC spike,
+    as a cheap stick shows. The same signals sit at the same offsets for any
+    centre frequency, so the demo works on every band."""
+    rng = np.random.default_rng(seed)
+    k = np.arange(n, dtype=np.float64)
+    row = 0
+    while True:
+        t = row / fps
+        noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * 0.7
+        sig = np.zeros(n, dtype=np.complex128)
+
+        def tone(f_off, amp, _sig=sig):
+            _sig += amp * np.exp(2j * np.pi * (f_off / rate) * k + 1j * rng.uniform(0, 2 * np.pi))
+
+        tone(-0.31 * rate, 40.0)  # a strong carrier (a beacon or a birdie)
+        tone(0.38 * rate, 6.0)  # a weak steady one
+        # FM voice: on 6 s, off 4 s; its carrier swings with the "audio".
+        if (t % 10.0) < 6.0:
+            dev = 0.006 * rate * math.sin(2 * math.pi * 0.9 * t) * (0.5 + 0.5 * math.sin(t * 7.3))
+            tone(-0.08 * rate + dev, 25.0)
+        # Bursts: 0.3 s every 2.5 s, a wide-ish FSK smear.
+        if (t % 2.5) < 0.3:
+            for d in (-0.002, 0.002):
+                tone(0.21 * rate + d * rate * (1 if row % 2 else -1), 14.0)
+        # A weak carrier sweeping the span every 20 s.
+        tone(((t % 20.0) / 20.0 - 0.5) * 0.9 * rate, 3.0)
+        sig += 1.5  # DC
+        # Scaled like a radio with sensible gain: noise floor near -60 dBFS.
+        yield t, ((sig + noise) * 0.002).astype(np.complex64)
+        row += 1
+
+
+def _complex(raw: np.ndarray, datatype: str) -> np.ndarray:
+    if datatype == "cf32_le":
+        return raw.astype(np.complex64, copy=False)
+    f = raw.astype(np.float32)
+    if datatype == "cu8":
+        f = (f - 127.5) / 127.5
+    elif datatype == "ci8":
+        f /= 128.0
+    else:
+        f /= 32768.0
+    return (f[0::2] + 1j * f[1::2]).astype(np.complex64)
+
+
+def recording(base: str, n: int, fps: float, loop: bool = False) -> Iterator:
+    """Rows of a SigMF recording at its own pace: row r starts at r/fps seconds."""
+    meta = sigmf_io.read_meta(base)
+    bps, comp = sigmf_io.DATATYPES[meta["datatype"]]
+    rate = float(meta["sample_rate"])
+    path = meta["data"]
+    total = path.stat().st_size // bps
+    if total < n:
+        raise SpectrumError(f"{base}: too short for {n}-sample rows")
+    if meta["datatype"] == "cf32_le":
+        mm = np.memmap(path, dtype=np.complex64, mode="r")
+    else:
+        mm = np.memmap(path, dtype=comp, mode="r")
+    row = 0
+    while True:
+        s0 = int(row / fps * rate)
+        if s0 + n > total:
+            if not loop:
+                return
+            row, s0 = 0, 0
+        if meta["datatype"] == "cf32_le":
+            iq = np.asarray(mm[s0 : s0 + n])
+        else:
+            iq = _complex(np.asarray(mm[2 * s0 : 2 * (s0 + n)]), meta["datatype"])
+        yield s0 / rate, iq
+        row += 1
+
+
+def recording_info(base: str) -> tuple[float, float]:
+    meta = sigmf_io.read_meta(base)
+    return float(meta["frequency"]), float(meta["sample_rate"])
+
+
+def radio(spec_text: str, freq: float, rate: float, gain, n: int, fps: float, settings=()):
+    """Rows from a radio through SoapySDR. Every sample is read (so the
+    driver never overflows) but only the first n of each 1/fps slice is
+    transformed, which keeps a 20 MS/s HackRF cheap."""
+    try:
+        import SoapySDR  # type: ignore[import-not-found]
+        from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
+    from .devices import parse_spec
+
+    spec = parse_spec(spec_text)
+    if spec.kind == "file":
+        raise SpectrumError("use --source file:... for recordings")
+    dev = SoapySDR.Device(spec.soapy_args())
+    for key, value in settings:
+        dev.writeSetting(key, value)
+    dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
+    dev.setFrequency(SOAPY_SDR_RX, 0, freq)
+    if gain is None:
+        dev.setGainMode(SOAPY_SDR_RX, 0, True)
+    else:
+        dev.setGain(SOAPY_SDR_RX, 0, float(gain))
+    stream = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
+    dev.activateStream(stream)
+    per_row = max(n, int(rate / fps))
+    chunk = 1 << 16
+    buf = np.empty(chunk, dtype=np.complex64)
+    keep = np.empty(n, dtype=np.complex64)
+    t0 = time.monotonic()
+    try:
+        while True:
+            got = 0
+            while got < per_row:
+                sr = dev.readStream(stream, [buf], min(chunk, per_row - got), timeoutUs=1_000_000)
+                if sr.ret <= 0:
+                    if sr.ret == -1:  # SOAPY_SDR_TIMEOUT
+                        raise SpectrumError("the radio sends no samples (timeout)")
+                    continue  # overflow and the like: keep reading
+                if got < n:
+                    take = min(sr.ret, n - got)
+                    keep[got : got + take] = buf[:take]
+                got += sr.ret
+            yield time.monotonic() - t0, keep.copy()
+    finally:
+        dev.deactivateStream(stream)
+        dev.closeStream(stream)
+
+
+# -- rows -----------------------------------------------------------------------------
+
+
+class Ranger:
+    """The colour range: noise floor (20th percentile) minus a margin up to
+    the strongest bins, following slowly so the picture does not flicker."""
+
+    def __init__(self, alpha: float = RANGE_ALPHA):
+        self.alpha = alpha
+        self.lo: float | None = None
+        self.hi: float | None = None
+
+    def update(self, db: np.ndarray) -> tuple[float, float]:
+        floor = float(np.percentile(db, 20))
+        top = float(np.max(db))
+        lo, hi = floor - 6.0, max(top + 3.0, floor + 30.0)
+        if self.lo is None or self.hi is None:
+            self.lo, self.hi = lo, hi
+        else:
+            a = self.alpha
+            self.lo += a * (lo - self.lo)
+            # Rise fast (a strong signal must not clip for seconds), fall slowly.
+            self.hi += (0.5 if hi > self.hi else a) * (hi - self.hi)
+        return self.lo, self.hi
+
+
+def power_db(iq: np.ndarray, bins: int, average: int, win: np.ndarray) -> np.ndarray:
+    """Welch power spectrum in dB (full scale), fftshifted."""
+    frames = min(average, max(1, len(iq) // bins))
+    x = iq[: frames * bins].reshape(frames, bins) * win
+    p = np.mean(np.abs(np.fft.fft(x, axis=1)) ** 2, axis=0)
+    p /= float(np.sum(win) ** 2)
+    return 10 * np.log10(np.fft.fftshift(p) + 1e-20)
+
+
+def quantise(db: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    return np.clip((db - lo) / max(hi - lo, 1e-6) * 255.0, 0, 255).astype(np.uint8)
+
+
+def rows(source: Iterator, bins: int, average: int, ranger: Ranger | None = None) -> Iterator[dict]:
+    win = np.hanning(bins).astype(np.float32)
+    ranger = ranger or Ranger()
+    for t, iq in source:
+        db = power_db(iq, bins, average, win)
+        lo, hi = ranger.update(db)
+        yield {
+            "type": "row",
+            "t": round(float(t), 3),
+            "min_db": round(lo, 1),
+            "max_db": round(hi, 1),
+            "data": base64.b64encode(quantise(db, lo, hi).tobytes()).decode(),
+        }
+
+
+def stream(
+    source: Iterator,
+    header: dict,
+    bins: int,
+    fps: float,
+    average: int,
+    write: Callable[[str], None],
+    frames: int | None = None,
+    pace: bool = True,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Write the header and rows; at most one row per 1/fps seconds when pace.
+    Returns the number of rows written."""
+    write(json.dumps({"type": "start", **header}))
+    n = 0
+    start = clock()
+    reason = "end of recording"
+    for row in rows(source, bins, average):
+        if pace:
+            due = start + n / fps
+            wait = due - clock()
+            if wait > 0:
+                sleep(wait)
+        write(json.dumps(row))
+        n += 1
+        if frames is not None and n >= frames:
+            reason = "frames"
+            break
+    write(json.dumps({"type": "end", "reason": reason}))
+    return n
+
+
+def _settings(pairs) -> list[tuple[str, str]]:
+    out = []
+    for p in pairs or []:
+        key, sep, value = p.partition("=")
+        if not sep:
+            raise SpectrumError(f"--setting {p!r}: use key=value")
+        out.append((key.strip(), value.strip()))
+    return out
+
+
+def open_stream(args) -> tuple[Iterator, dict]:
+    bins = args.bins
+    n = bins * args.average
+    if args.simulate:
+        freq = parse_freq(args.freq) if args.freq else 100e6
+        rate = parse_freq(args.rate) if args.rate else 2.4e6
+        src = simulated(freq, rate, n, args.fps)
+        kind = "simulated"
+    elif args.source and args.source.startswith("file:"):
+        base = args.source[len("file:") :]
+        freq, rate = recording_info(base)
+        src = recording(base, n, args.fps, args.loop)
+        kind = "recording"
+    elif args.source:
+        if not args.freq:
+            raise SpectrumError("a radio needs --freq")
+        from .devices import parse_spec
+
+        spec = parse_spec(args.source)
+        freq = parse_freq(args.freq)
+        rate = parse_freq(args.rate) if args.rate else spec.device.default_rate
+        lo_hz, hi_hz = spec.device.rx_range
+        if not lo_hz <= freq <= hi_hz:
+            raise SpectrumError(
+                f"{freq / 1e6:g} MHz is outside the {spec.device.label} range "
+                f"({lo_hz / 1e6:g}-{hi_hz / 1e6:g} MHz without a converter)"
+            )
+        src = radio(args.source, freq, rate, args.gain, n, args.fps, _settings(args.setting))
+        kind = "radio"
+    else:
+        raise SpectrumError("give --simulate or --source")
+    header = {
+        "frequency": freq,
+        "sample_rate": rate,
+        "bins": bins,
+        "fps": args.fps,
+        "average": args.average,
+        "source": kind,
+    }
+    return src, header
+
+
+def _out(line: str) -> None:
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def cmd_spectrum(args) -> None:
+    if not MIN_BINS <= args.bins <= MAX_BINS or args.bins & (args.bins - 1):
+        raise SystemExit(f"sdrdsp: --bins must be a power of two, {MIN_BINS}..{MAX_BINS}")
+    if not 0 < args.fps <= MAX_FPS:
+        raise SystemExit(f"sdrdsp: --fps must be above 0 and at most {MAX_FPS:g}")
+    args.average = max(1, min(int(args.average), 64))
+    try:
+        src, header = open_stream(args)
+        stream(src, header, args.bins, args.fps, args.average, _out, args.frames)
+    except SpectrumError as exc:
+        _out(json.dumps({"type": "error", "error": str(exc)}))
+        raise SystemExit(f"sdrdsp: {exc}") from None
+    except BrokenPipeError:  # the dashboard went away
+        pass
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser(
+        "spectrum", help="live spectrum rows as JSON lines (dashboard spectrum and waterfall)"
+    )
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--simulate", action="store_true", help="a made-up busy band, no hardware")
+    g.add_argument("--source", help="a radio (rtlsdr:serial=..) or file:rec.sigmf-meta")
+    p.add_argument("--freq", help="centre frequency, e.g. 144.8M (radio, --simulate)")
+    p.add_argument("--rate", help="sample rate, e.g. 2.4M (default: the radio's)")
+    p.add_argument("--gain", type=float, help="dB (default: the radio's automatic gain)")
+    p.add_argument("--setting", action="append", help="Soapy setting key=value (repeatable)")
+    p.add_argument("--bins", type=int, default=1024, help="FFT size, a power of two")
+    p.add_argument("--fps", type=float, default=10.0, help="rows per second")
+    p.add_argument("--average", type=int, default=4, help="FFTs averaged per row")
+    p.add_argument("--loop", action="store_true", help="start a recording again at its end")
+    p.add_argument("--frames", type=int, help="stop after this many rows")
+    p.set_defaults(fn=cmd_spectrum)
