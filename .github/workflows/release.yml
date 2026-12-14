@@ -193,3 +193,15 @@ jobs:
     uses: ./.github/workflows/pi-image.yml
     with:
       release_tag: ${{ github.ref_name }}
+
+  live-images:
+    # The live USB images (Debian 13 and Ubuntu 26.04, amd64 and arm64; no
+    # password inside), booted in QEMU, then attached; the notes are
+    # refreshed to list them.
+    name: Live USB images
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/live-image.yml
+    with:
+      release_tag: ${{ github.ref_name }}

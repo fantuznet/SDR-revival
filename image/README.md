@@ -1,4 +1,12 @@
-# USB installer image
+# USB images
+
+Three kinds of image live here: the **USB installer** (below), which installs
+the SDR box unattended and erases the disk; the **live USB image**
+([Live USB image](#live-usb-image)), to try it without installing, keep
+changes on the stick and install from there; and the **Raspberry Pi SD-card
+images** ([Raspberry Pi SD-card images](#raspberry-pi-sd-card-images)).
+
+## USB installer
 
 A USB stick that installs Debian 13 or Ubuntu 26.04 on the SDR box PC and
 sets it up by itself: hostname `sdrbox`, user `sdr`, SSH on, our `.deb`
@@ -151,6 +159,148 @@ for each `v*` tag, and keeps them as workflow artifacts for 14 days. The
 Ubuntu ISO is larger than the 2 GiB limit for GitHub release assets, so the
 images are not attached to releases; build your own with your SSH key for
 real use.
+
+## Live USB image
+
+`build-live.sh` makes a **live** stick: boot it on any PC to try the whole SDR
+box without touching the PC's disk, keep your changes on the stick if you
+like, and install it to a disk from there once you are happy. One image per
+distribution and architecture; releases carry all four, built and
+boot-tested by the [live image workflow](../.github/workflows/live-image.yml):
+
+| Image | Boots on |
+| --- | --- |
+| `sdr-box-X.Y.Z-live-debian-13-amd64.iso` | Intel/AMD 64-bit PCs, BIOS or UEFI, Secure Boot on or off |
+| `sdr-box-X.Y.Z-live-ubuntu-26.04-amd64.iso` | the same |
+| `sdr-box-X.Y.Z-live-debian-13-arm64.iso` | 64-bit ARM machines with UEFI (not the Raspberry Pi: use the SD-card images) |
+| `sdr-box-X.Y.Z-live-ubuntu-26.04-arm64.iso` | the same |
+
+Inside: the packages of `scripts/01-install.sh --with-debs` (drivers,
+SoapySDR, GNU Radio, decoders, `sdrbox`, `sdrdsp`, the dashboard and the
+first-boot wizard), SDR++ and Gqrx on a light Xfce desktop with a browser
+for the dashboard, the firewall, SSH, and the `sdrbox-live` tool. Not
+inside: Docker and OpenWebRX+ (run `sudo ./scripts/01-install.sh` from
+`/opt/sdr-box/src` on the installed system to add them) and the optional
+GPU package (install `sdrdsp-vulkan_*.deb` from the release).
+
+### Write it to a stick
+
+Any stick of 4 GB or more; 8 GB or more to keep changes. The stick is
+overwritten.
+
+```sh
+sha256sum --check sdr-box-*-live-debian-13-amd64.iso.sha256
+lsblk                                   # find the stick, e.g. /dev/sdX
+sudo dd if=sdr-box-0.6.0-live-debian-13-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+On Windows or macOS use balenaEtcher or Rufus (DD mode). Afterwards the
+stick shows a small drive called **SDRBOXCFG**.
+
+### Log in
+
+The image has no password and no key inside. In the live session the
+desktop and the console log in as `sdr` without a password, and `sudo`
+needs none; SSH refuses empty passwords, so it stays closed until you
+open `sdrbox-credentials.txt` on the SDRBOXCFG drive (any computer can) and
+fill in:
+
+```text
+password=your password            # SSH and sudo; also the installed system's login
+ssh_key=ssh-ed25519 AAAA... you@laptop   # repeat for more keys; with a key, SSH takes keys only
+```
+
+Every live boot reads the file again. It stays on the stick, so prefer a
+key if others may borrow it. The console shows the dashboard address
+(`http://<address>:8080`), reachable from your LAN only (firewall).
+
+### Boot menu
+
+| Entry | What it does |
+| --- | --- |
+| Try SDR box | the live system; nothing is kept at power-off |
+| Try with persistence | the same, with changes kept on the stick (see below) |
+| Try, copied to RAM | loads the whole system into memory (needs 6 GB of RAM or more), so the stick can be pulled and its USB bandwidth goes to the radios |
+| Try, safe graphics | `nomodeset`, for graphics cards that show a black screen |
+| Install SDR box to a disk | starts the text installer on the first console |
+| Try, console only | no desktop; also logs to the serial port |
+
+The menu is also on the first serial port (115200 baud) for headless PCs.
+
+### Keep changes on the stick (persistence)
+
+In the live session double-click **Keep changes on this stick**, or run:
+
+```sh
+sudo sdrbox-live persistence            # asks once; --yes to skip the question
+```
+
+It adds a fourth partition labelled `persistence` in the free space behind
+the image (1 GB or more needed) and leaves the image and SDRBOXCFG alone.
+Then reboot and pick **Try with persistence**: stations, recordings,
+installed packages and settings survive reboots. `sdrbox-live status` shows
+whether persistence is on. Rewriting the image with `dd` removes it.
+
+### Install to a disk
+
+Pick **Install SDR box to a disk** in the boot menu, double-click the
+desktop icon, or run `sudo sdrbox-live install`. The installer:
+
+1. lists the disks (never the stick it runs from) and asks which one;
+2. asks you to type the disk's name to confirm that **everything on it is
+   erased**;
+3. takes the password and keys from `sdrbox-credentials.txt`, or asks for a
+   password; with neither, it makes a random one, shows it once and
+   requires a change at the first login;
+4. partitions the disk (GPT: BIOS boot, 512 MB EFI system partition, ext4
+   root), copies the system exactly as shipped on the stick (not the live
+   session's changes), removes the live-only parts (password-less sudo,
+   desktop auto-login, live-boot), and installs GRUB for UEFI (signed shim
+   for Secure Boot, plus the fallback path `EFI/BOOT`) or BIOS, with no
+   network needed.
+
+Options for scripted installs: `--disk /dev/nvme0n1 --yes-erase
+--password-file FILE --ssh-key FILE --hostname NAME --serial-console`.
+The installed system keeps hostname `sdrbox`, user `sdr`, SSH, the firewall
+and the first-boot wizard, like a box set up with `01-install.sh`.
+
+### Build it yourself
+
+As root on a Debian 13 or Ubuntu 26.04 machine (or container) of the target
+architecture, with network access to the mirror; about 12 GB of scratch
+space and 20-40 minutes:
+
+```sh
+sudo apt install mmdebstrap squashfs-tools xorriso mtools dosfstools git debian-archive-keyring ubuntu-keyring
+sudo image/build-live.sh debian                     # or: ubuntu
+sudo image/build-live.sh ubuntu --arch arm64 --no-desktop
+```
+
+Results land in `dist/image/`: the ISO, its `.sha256` and the package list
+(`.packages.txt`). Options: `--no-desktop` (console only, smaller),
+`--mirror URL`, `--comp zstd` (faster build, larger ISO), `--hostname`,
+`--user`, `--work DIR`, `--keep-work`.
+
+How it is put together: `mmdebstrap` builds the root filesystem with
+`live-boot` (on Ubuntu too, so both images behave the same),
+`image/live/chroot-setup.sh` installs the software inside it, `mksquashfs`
+packs it, and `xorriso` writes a hybrid ISO with an MBR partition table:
+the ISO, the EFI system partition (the distribution's signed shim and
+GRUB), and SDRBOXCFG. MBR rather than GPT leaves room to add the
+persistence partition on the stick.
+
+### Tests in CI
+
+Pull requests that touch the live image build all four images. The
+[static check](../scripts/ci/live-image-check.sh) looks at the partitions,
+boot records, menu, SDRBOXCFG and the root filesystem (no password hash, no
+SSH host keys, no token, root locked, size under GitHub's 2 GiB limit for
+release files). On amd64 the [boot test](../scripts/ci/live-boot-test.sh)
+runs the image in QEMU with KVM: the GRUB menu from DVD and stick under BIOS,
+UEFI and UEFI with Secure Boot; the live session (SDR box, SSH, dashboard
+on simulated radios); persistence created, written and read back across
+reboots; and installs to an empty disk under BIOS and UEFI, each booted to
+its login prompt.
 
 ## Raspberry Pi SD-card images
 

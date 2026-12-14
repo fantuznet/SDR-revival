@@ -47,6 +47,22 @@ ASSET_LABELS = [
     ),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
+    (
+        re.compile(r"-live-debian-.*-amd64\.iso$"),
+        "Live USB image, Debian 13, Intel/AMD 64-bit PCs: try, keep changes, install (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-ubuntu-.*-amd64\.iso$"),
+        "Live USB image, Ubuntu 26.04, Intel/AMD 64-bit PCs: try, keep changes, install (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-debian-.*-arm64\.iso$"),
+        "Live USB image, Debian 13, 64-bit ARM UEFI PCs (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-ubuntu-.*-arm64\.iso$"),
+        "Live USB image, Ubuntu 26.04, 64-bit ARM UEFI PCs (image/README.md)",
+    ),
     (re.compile(r"\.iso$"), "USB installer image"),
     (
         re.compile(r"-pi-raspios-.*\.img\.xz$"),
@@ -57,6 +73,7 @@ ASSET_LABELS = [
         "Raspberry Pi 3 / 4 SD-card image, Ubuntu Server 26.04 (docs/raspberry-pi.md)",
     ),
     (re.compile(r"\.img\.xz\.sha256$"), "SHA-256 of the SD-card image above"),
+    (re.compile(r"\.iso\.sha256$"), "SHA-256 of the live USB image above"),
 ]
 
 

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Keep changes on this stick
+Comment=Add a persistence partition in the free space behind the image
+Exec=xfce4-terminal --title "SDR box persistence" --hold -x sudo sdrbox-live persistence
+Icon=drive-removable-media
+Terminal=false

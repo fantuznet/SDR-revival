@@ -11,8 +11,31 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 
+- Live USB images (`image/build-live.sh`) for Debian 13 and Ubuntu 26.04,
+  amd64 and arm64: boot to try the whole box without installing (Xfce,
+  SDR++, Gqrx, dashboard, all drivers and decoders), keep changes on the
+  stick (`sudo sdrbox-live persistence` adds a persistence partition behind
+  the image; boot "Try with persistence"), copy to RAM to free the stick's
+  USB bandwidth, and install to a disk (`sudo sdrbox-live install` or the
+  boot menu: GPT, BIOS and UEFI with the signed shim, no network needed).
+  Built from scratch with mmdebstrap and live-boot on both distributions;
+  hybrid MBR ISO for BIOS, UEFI and Secure Boot. No password, key or host
+  key inside: the live user logs in on the console and desktop only, and
+  `sdrbox-credentials.txt` on the stick's small SDRBOXCFG drive sets the
+  password and SSH keys (live and installed), as on the Pi images. Workflow
+  `live-image.yml` builds all four in Debian/Ubuntu containers, checks them
+  (`scripts/ci/live-image-check.sh`) and boots the amd64 ones in QEMU/KVM
+  (`scripts/ci/live-boot-test.sh`: GRUB menu under BIOS, UEFI and Secure
+  Boot; live session; persistence across reboots; BIOS and UEFI installs
+  booted to the login prompt). Releases attach them (`release.yml` job
+  "Live USB images"). image/README.md "Live USB image".
+- README badges: CI and image workflows, latest release, downloads,
+  licence, Dependabot, supported systems (Debian 13, Ubuntu 26.04,
+  Raspberry Pi OS), architectures, Python, GNU Radio, Vulkan and radios.
 - Remote TDOA nodes (LAN or WireGuard): a node with a `tdoa_node:` section
   records its own radio at a time the PC picks (`/api/tdoa-node`, token
   and X-Sdrbox header, radio leased, files dropped once fetched), and the
@@ -78,6 +101,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
   recording time.
 - Docs: calibration, RF chain and clock distribution diagrams, inventory
   and still-to-get list, calibration report template and issue form.
+
+### Fixed
+
+- Raspberry Pi Ubuntu image: the first-boot credentials unit was ordered
+  before `ssh.socket` but after `basic.target`, an ordering cycle systemd
+  can break by skipping it (it did in the live image, which has Ubuntu's
+  socket-activated SSH too), leaving `sdrbox-credentials.txt` unapplied. It
+  now runs early in boot without default dependencies (found by the live
+  image's boot test).
+- The OpenWebRX+ bridge could report "not pending" before its debounced
+  sync had written the settings file, so a reader right after could see the
+  old settings.
 
 ## [0.5.0] - 2026-12-13
 

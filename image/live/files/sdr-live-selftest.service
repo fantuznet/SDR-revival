@@ -1,0 +1,17 @@
+# CI only: boot checks of the live image, run when the kernel command line
+# has sdrbox.selftest=<step> (scripts/ci/live-boot-test.sh). Results go to
+# the console (serial port in CI); the machine powers off afterwards.
+[Unit]
+Description=SDR box live self-test
+ConditionKernelCommandLine=sdrbox.selftest
+After=multi-user.target sdr-live-credentials.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/sdrbox-live selftest
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
