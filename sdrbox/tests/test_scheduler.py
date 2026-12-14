@@ -1,5 +1,7 @@
 import importlib.util
 import io
+import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -256,6 +258,37 @@ def test_element_source_failure_is_reported():
     sch = make({"x": {"station": "meteor", "satellites": ["ISS"]}})
     sch.elements = Broken()
     assert sch.plan() == [] and "sgp4 missing" in sch.errors
+
+
+def test_dashboard_status_never_waits_for_orbital_elements():
+    # A slow CelesTrak (up to 30 s per request) once held the scheduler lock
+    # inside every dashboard status poll, so the page stayed "connecting".
+    release = threading.Event()
+
+    class Slow:
+        def __init__(self):
+            self.errors = []
+            self.inner = tle_source()
+
+        def orbits(self, names):
+            release.wait(10)
+            return self.inner.orbits(names)
+
+    sch = make(
+        {
+            "pass": {"station": "meteor", "satellites": ["ISS"]},
+            "morning": {"station": "pagers", "at": "07:00", "duration": "1h"},
+        }
+    )
+    sch.elements = Slow()
+    ext = SchedulerExtension(sch)
+    started = time.monotonic()
+    status = ext.status()
+    assert time.monotonic() - started < 2
+    assert status["next"]["schedule"] == "morning"  # passes not known yet
+    release.set()
+    assert wait_for(lambda: sch._orbits is not None)
+    assert any(r.satellite == "ISS" for r in sch.plan(wait=False))
 
 
 def test_run_labels():
