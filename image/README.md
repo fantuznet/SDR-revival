@@ -25,10 +25,10 @@ comes out of storage.
 > 2. Nothing installs unless you pick the boot entry named
 >    **SDR box: automatic install (ERASES DISK)**. The menu waits for Enter;
 >    it has no countdown.
-> 3. The installer stops once before it writes to the disk: Debian asks
->    *Write the changes to disks?* (it shows which disk), Ubuntu asks
->    *Continue with autoinstall? (yes/no)*. Answer no, or pull the stick, to
->    stop.
+> 3. Review the disk before confirming. Debian asks *Write the changes to
+>    disks?* and can ask separately about RAID, LVM or a new partition
+>    table. Ubuntu asks *Continue with autoinstall? (yes/no)*. Decline
+>    if you are unsure which disk will be erased.
 >
 > A `--no-confirm` build removes guards 2 and 3 (5-second countdown, no
 > question). Use it only for a stick that stays in a drawer labelled as such.
@@ -106,7 +106,7 @@ Windows, or if you prefer a GUI: balenaEtcher, Raspberry Pi Imager
 2. Boot from the stick (F12, F11 or Esc for the boot menu on most i5 boards).
    Secure Boot can stay on: the upstream signed boot loaders are kept.
 3. Pick **SDR box: automatic install (ERASES DISK)** and press Enter.
-4. Confirm the disk once (see the caution above). The rest runs alone:
+4. Review each disk prompt (see the caution above). The rest runs unattended.
    about 10 to 20 minutes, then the PC reboots. Remove the stick.
 5. `ssh sdr@sdrbox.local` (or the address your router shows). With a
    generated password you must change it at the first login.
@@ -154,11 +154,11 @@ Every pull request renders both configs and checks them
 YAML, required keys and Subiquity's JSON schema for the autoinstall file),
 and shellchecks the scripts. Building the ISOs downloads about 4 GB, so it is
 not done on every pull request: the [image workflow](../.github/workflows/image.yml)
-builds both on demand (**Actions → USB installer image → Run workflow**) and
-for each `v*` tag, and keeps them as workflow artifacts for 14 days. The
-Ubuntu ISO is larger than the 2 GiB limit for GitHub release assets, so the
-images are not attached to releases; build your own with your SSH key for
-real use.
+builds both on installer changes, on demand (**Actions → USB installer image →
+Run workflow**) and for each release tag. These builds use a disposable hash.
+CI checks the checksums, boot records and confirmation menu, then discards
+the ISOs. Build a personal installer locally and keep its answer file and
+ISO private. The public live images below are ready to download.
 
 ## Live USB image
 
@@ -394,9 +394,9 @@ an arm64 runner and checks what is inside them
 for pull requests that touch them (test build of the release variant,
 nothing kept), for every release (called by release.yml, built with
 `--first-boot-credentials` and attached to the release), and on demand
-(**Actions → Raspberry Pi image → Run workflow**: with *release_tag* it
-attaches to that release, without it a personal image with the
-`SDRBOX_IMAGE_PASSWORD_HASH` secret is kept as an artifact for 14 days).
+(**Actions → Raspberry Pi image → Run workflow**). With *release_tag* the
+images attach to that release. Without it, the same first-boot variant
+is kept as an artifact for 14 days. Build personal images locally.
 
 ## Updating the pins
 

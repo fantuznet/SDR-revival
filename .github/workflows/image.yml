@@ -1,9 +1,15 @@
 name: USB installer image
 
-# Building the ISOs downloads about 4 GB of upstream images, so it runs on
-# demand and for release tags, not on every pull request. The cheap checks of
-# the installer configs run in ci.yml ("Installer configs").
+# Building both ISOs downloads about 4 GB. Limit PR builds to installer changes.
+# The cheap checks of the installer configs run in ci.yml ("Installer configs").
 on:
+  pull_request:
+    paths:
+      - image/build-iso.sh
+      - image/common/**
+      - image/debian/**
+      - image/ubuntu/**
+      - .github/workflows/image.yml
   workflow_dispatch:
     inputs:
       distro:
@@ -44,37 +50,23 @@ jobs:
         run: |
           if [[ -x scripts/build-debs.sh ]]; then scripts/build-debs.sh
           else echo "::notice::scripts/build-debs.sh not found; the image falls back to 01-install.sh at first boot"; fi
-      - name: Build the image (confirm-at-boot variant only)
-        # A published image must not carry a password anyone can read in the
-        # logs: the hash comes from a secret, and without it the job stops.
+      - name: Build a test installer with a disposable login (confirmation required)
+        # The installer embeds its answer file. Never load personal credentials
+        # or upload this ISO from a public build.
         env:
-          PASSWORD_HASH: ${{ secrets.SDRBOX_IMAGE_PASSWORD_HASH }}
-          SSH_KEY: ${{ vars.SDRBOX_IMAGE_SSH_KEY }}
           DISTRO: ${{ matrix.distro }}
+        shell: bash
         run: |
-          if [[ -z "$PASSWORD_HASH" ]]; then
-            echo "::error::Set the repository secret SDRBOX_IMAGE_PASSWORD_HASH (output of: openssl passwd -6)"
-            exit 1
-          fi
-          args=(--erase-disk-ok --password-hash "$PASSWORD_HASH" --out dist/image)
-          if [[ -n "$SSH_KEY" ]]; then
-            printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key.pub"
-            args+=(--ssh-key "$RUNNER_TEMP/key.pub")
-          fi
-          image/build-iso.sh "$DISTRO" "${args[@]}"
+          hash="$(openssl rand -hex 32 | openssl passwd -6 -stdin)"
+          test -n "$hash"
+          image/build-iso.sh "$DISTRO" --erase-disk-ok --password-hash "$hash" --out dist/image
+          (cd dist/image && sha256sum --check --strict ./*.iso.sha256)
       - name: Check the rebuilt ISO still has BIOS and UEFI boot records
         run: |
           iso=$(ls dist/image/*.iso)
           xorriso -indev "$iso" -report_el_torito plain 2>/dev/null | tee "$RUNNER_TEMP/eltorito.txt"
+          grep -qE 'El Torito boot img : +[0-9]+ +BIOS' "$RUNNER_TEMP/eltorito.txt"
           grep -qE 'El Torito boot img : +[0-9]+ +UEFI' "$RUNNER_TEMP/eltorito.txt"
           xorriso -osirrox on -indev "$iso" -extract /boot/grub/grub.cfg "$RUNNER_TEMP/grub.cfg"
           grep -q 'SDR box: automatic install (ERASES DISK)' "$RUNNER_TEMP/grub.cfg"
-      - name: Keep the image as a workflow artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sdr-box-image-${{ matrix.distro }}
-          path: |
-            dist/image/*.iso
-            dist/image/*.sha256
-          retention-days: 14
-          compression-level: 0
+          grep -qx 'set timeout=-1' "$RUNNER_TEMP/grub.cfg"

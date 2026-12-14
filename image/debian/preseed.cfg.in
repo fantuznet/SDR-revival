@@ -7,9 +7,8 @@
 # Boot entry: "SDR box: automatic install (ERASES DISK)". It passes
 #   auto=true priority=critical preseed/file=/cdrom/sdrbox/preseed.cfg
 # so every question below is answered and only unanswered critical ones are
-# asked. In the default (confirm) build the "Write the changes to disks?"
-# question is left unanswered on purpose: the installer stops once and shows
-# which disk it is about to wipe.
+# asked. The default build leaves disk confirmations unanswered, including
+# any questions about removing existing RAID or LVM volumes.
 
 ### Localisation (also on the kernel command line, because these are asked
 ### before the preseed file is read)
@@ -51,12 +50,7 @@ d-i clock-setup/ntp boolean true
 ### With more than one disk the installer asks which one; unplug the others.
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
-d-i partman-lvm/device_remove_lvm boolean true
-d-i partman-md/device_remove_md boolean true
-d-i partman-lvm/confirm boolean true
-d-i partman-lvm/confirm_nooverwrite boolean true
 d-i partman-efi/non_efi_system boolean true
-d-i partman-partitioning/confirm_write_new_label boolean true
 d-i partman/choose_partition select finish
 @PARTMAN_CONFIRM@
 

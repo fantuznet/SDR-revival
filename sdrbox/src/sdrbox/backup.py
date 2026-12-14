@@ -45,6 +45,8 @@ from . import __version__
 from . import config as cfg
 
 FORMAT = 1
+_TOKEN = Path("/etc/sdrbox/token")
+_MESSAGES = Path("/var/lib/sdrbox/messages.db")
 
 
 @dataclass(frozen=True)
@@ -63,7 +65,7 @@ def default_items(config_path: Path) -> list[Item]:
         Item("sdrbox-defaults", Path("/etc/default/sdrbox"), "file"),
         Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
     ]
-    db = Path("/var/lib/sdrbox/messages.db")
+    db = _MESSAGES
     owrx: Path | None = Path("/var/lib/openwebrx")
     try:
         conf = cfg.load(config_path)
@@ -324,6 +326,33 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
         return out
 
 
+def _restore_permissions(fd: int, target: Path, mode: int) -> None:
+    """Use the destination's owners, never numeric IDs from another box."""
+    if target in (_TOKEN, _MESSAGES):
+        mode = 0o600
+    if os.geteuid() == 0:
+        if target.is_file():
+            existing = target.stat(follow_symlinks=False)
+            os.fchown(fd, existing.st_uid, existing.st_gid)
+            if target == _TOKEN:
+                mode |= existing.st_mode & 0o040
+        elif target in (_TOKEN, _MESSAGES):
+            # Only the installed paths use this host's service accounts. A
+            # staging tree (--root) may have an entirely different passwd file.
+            import grp
+            import pwd
+
+            try:
+                gid = grp.getgrnam("plugdev").gr_gid
+                uid = 0 if target == _TOKEN else pwd.getpwnam("sdr").pw_uid
+            except KeyError:
+                pass  # No installed service account: leave the caller as owner.
+            else:
+                os.fchown(fd, uid, gid)
+                mode = 0o640 if target == _TOKEN else 0o600
+    os.fchmod(fd, mode & 0o777)
+
+
 def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
     """Write every file; one that already has the same content is left alone."""
     written = []
@@ -347,7 +376,7 @@ def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
                     f.write(data)
                     f.flush()
                     os.fsync(f.fileno())
-                    os.fchmod(f.fileno(), member.mode & 0o777)
+                    _restore_permissions(f.fileno(), target, member.mode)
                     if target.exists():
                         # Keep the old file in place until the atomic replacement.
                         before = target.with_name(f"{target.name}.before-restore-{stamp}")

@@ -10,8 +10,8 @@ name: Raspberry Pi image
 #   "release_tag" set): the published variant, attached to that release. It
 #   carries no password or key (the repository is public); the owner writes
 #   them into sdrbox-credentials.txt on the card (--first-boot-credentials).
-# - A manual run without "release_tag": a personal image with the
-#   SDRBOX_IMAGE_PASSWORD_HASH secret, kept as a workflow artifact.
+# - A manual run without "release_tag" keeps the same credential-free
+#   variant as a workflow artifact.
 on:
   pull_request:
     paths:
@@ -33,7 +33,7 @@ on:
         options: [both, raspios, ubuntu]
         default: both
       release_tag:
-        description: Attach the published images to this release (e.g. v0.4.0); empty for a personal image
+        description: Attach images to this release (e.g. v0.4.0) or leave empty for artifacts only
         type: string
         default: ''
   workflow_call:
@@ -70,42 +70,14 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             xz-utils fdisk e2fsprogs util-linux openssl
       - name: Build the image
-        # A kept image must not carry a password anyone can read in the logs:
-        # the hash comes from a secret. A pull request builds a test image with
-        # the password locked and the CI example key, and keeps nothing.
         env:
-          PASSWORD_HASH: ${{ secrets.SDRBOX_IMAGE_PASSWORD_HASH }}
-          SSH_KEY: ${{ vars.SDRBOX_IMAGE_SSH_KEY }}
           DISTRO: ${{ matrix.distro }}
-          EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          args=(--out dist/image --cache "$RUNNER_TEMP/cache")
-          if [[ "$EVENT" == pull_request || -n "$RELEASE_TAG" ]]; then
-            # The published variant: no password or key in the image.
-            args+=(--first-boot-credentials)
-          else
-            if [[ -z "$PASSWORD_HASH" ]]; then
-              echo "::error::Set the repository secret SDRBOX_IMAGE_PASSWORD_HASH (output of: openssl passwd -6)"
-              exit 1
-            fi
-            args+=(--password-hash "$PASSWORD_HASH")
-            if [[ -n "$SSH_KEY" ]]; then
-              printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key.pub"
-              args+=(--ssh-key "$RUNNER_TEMP/key.pub")
-            fi
-          fi
-          sudo image/build-pi.sh "$DISTRO" "${args[@]}"
+          sudo image/build-pi.sh "$DISTRO" --out dist/image --cache "$RUNNER_TEMP/cache" --first-boot-credentials
           sudo chown -R "$(id -u):$(id -g)" dist
           ls -lh dist/image
       - name: Check what is inside the image
-        env:
-          EVENT: ${{ github.event_name }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          mode=""
-          [[ "$EVENT" == pull_request || -n "$RELEASE_TAG" ]] && mode=first-boot
-          sudo scripts/ci/pi-image-check.sh dist/image/*.img.xz sdr $mode
+        run: sudo scripts/ci/pi-image-check.sh dist/image/*.img.xz sdr first-boot
       - name: Keep the image as a workflow artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,9 +111,19 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
           cd images
           ls -l
-          for f in *.sha256; do sha256sum --check "$f"; done
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            for d in raspios ubuntu; do
+              compgen -G "*-pi-$d-*.img.xz" >/dev/null || { echo "::error::missing $d Pi image"; exit 1; }
+            done
+          fi
+          for f in *.img.xz; do
+            [[ -f "$f" && -f "$f.sha256" ]] || exit 1
+            sha256sum "$f" | diff -u "$f.sha256" -
+          done
           gh release view "$RELEASE_TAG" >/dev/null
           gh release upload "$RELEASE_TAG" ./*.img.xz ./*.sha256 --clobber
 

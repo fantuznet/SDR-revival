@@ -124,6 +124,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Unattended installer checks now use disposable credentials and discard
+  their test ISOs. All Pi workflow builds take credentials at first boot.
 - The live installer stops on disk or copy failures and checks credentials
   before erasing a target. Persistence checks the boot medium and partition
   geometry. Data disk operations reject busy and ambiguous devices. Private

@@ -130,10 +130,9 @@ jobs:
           compression-level: 0
 
   attach:
-    # amd64 images are required; an arm64 image that failed to build is left
-    # out rather than holding back the others.
+    # Publish only when the selected builds and their checks all passed.
     name: Attach the images to ${{ inputs.release_tag }}
-    if: ${{ !cancelled() && inputs.release_tag != '' }}
+    if: inputs.release_tag != ''
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -153,13 +152,21 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
           cd images
           ls -l
-          for d in debian ubuntu; do
-            compgen -G "*-live-$d-*-amd64.iso" >/dev/null || { echo "::error::no amd64 $d live image"; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            for d in debian ubuntu; do
+              for arch in amd64 arm64; do
+                compgen -G "*-live-$d-*-$arch.iso" >/dev/null || { echo "::error::missing $d $arch live image"; exit 1; }
+              done
+            done
+          fi
+          for f in *.iso; do
+            [[ -f "$f" && -f "$f.sha256" ]] || exit 1
+            sha256sum "$f" | diff -u "$f.sha256" -
           done
-          compgen -G '*-arm64.iso' >/dev/null || echo "::warning::no arm64 live image this time"
-          for f in *.sha256; do sha256sum --check "$f"; done
           gh release view "$RELEASE_TAG" >/dev/null
           gh release upload "$RELEASE_TAG" ./*.iso ./*.sha256 --clobber
 
