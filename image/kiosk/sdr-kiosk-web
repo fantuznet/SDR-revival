@@ -7,12 +7,18 @@ so it runs in cage with touch and no X server. No address bar, menus, context
 menu or new windows; it retries when the box is not up yet and reloads when
 the page's process dies.
 
+    SDR_KIOSK_URL=URL sdr-kiosk-web [--zoom 1.25]
     sdr-kiosk-web URL [--zoom 1.25]
+
+sdr-kiosk passes the address in SDR_KIOSK_URL, because it may carry the
+dashboard token (#token=...) and a command line is visible to every local
+user. Logged addresses never show the part after "#".
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 import gi
@@ -24,9 +30,14 @@ from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
 RETRY_S = 5
 
 
+def shown(uri: str | None) -> str:
+    """An address for the log: without the fragment, which may hold the token."""
+    return (uri or "").split("#", 1)[0]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sdr-kiosk-web")
-    ap.add_argument("url")
+    ap.add_argument("url", nargs="?", default=os.environ.get("SDR_KIOSK_URL"))
     ap.add_argument("--zoom", type=float, default=1.0, help="page zoom (1.0 = 100 %%)")
     ap.add_argument(
         "--fullscreen",
@@ -34,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         help="ask for full screen (not needed in cage, which fills the screen anyway)",
     )
     args = ap.parse_args(argv)
+    if not args.url:
+        ap.error("no address: give URL or set SDR_KIOSK_URL")
 
     win = Gtk.Window(title="sdrbox kiosk")
     win.set_decorated(False)
@@ -58,7 +71,10 @@ def main(argv: list[str] | None = None) -> int:
         return False
 
     def on_failed(_view, _event, uri, error) -> bool:
-        print(f"sdr-kiosk-web: {uri}: {error.message}; retrying in {RETRY_S} s", file=sys.stderr)
+        print(
+            f"sdr-kiosk-web: {shown(uri)}: {error.message}; retrying in {RETRY_S} s",
+            file=sys.stderr,
+        )
         GLib.timeout_add_seconds(RETRY_S, retry)
         return False
 
