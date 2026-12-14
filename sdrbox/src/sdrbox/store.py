@@ -611,7 +611,11 @@ def default_path(config: Any = None, explicit: str | None = None) -> Path:
     conf = _store_conf(config) if config is not None else {}
     if conf.get("path"):
         return Path(conf["path"])
-    return DEFAULT_DB
+    # On an SD card or a live session with a USB data disk plugged in, the
+    # database lives on that disk (sdrbox storage, wear.py).
+    from . import wear
+
+    return wear.store_path()
 
 
 def _usable(path: Path) -> bool:
@@ -671,13 +675,16 @@ class StoreExtension(Extension):
     def poll_aircraft(self) -> int:
         if self.manager is None:
             return 0
+        from .commands import live_json_dir
+
         n = 0
-        data_dir = Path(self.manager.settings.data_dir)
+        settings = self.manager.settings
         for name, job in self.manager.supervisor.jobs().items():
             if job.state not in ("running", "restarting", "starting"):
                 continue
             if self._decoder(name) in ADSB_DECODERS:
-                n += self.poller.poll_file(name, data_dir / "decoded" / name / "aircraft.json")
+                path = live_json_dir(settings, name) / "aircraft.json"
+                n += self.poller.poll_file(name, path)
         return n
 
     def purge(self, now: float | None = None) -> int:

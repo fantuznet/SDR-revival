@@ -116,7 +116,13 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # SoapyRemote has no login: dashboard and radio ports answer only to
   # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
   systemctl enable sdr-box-firewall.service
-else
+fi
+# SD-card low-write mode: journal and /tmp in RAM, commit=60, no swap file
+# (scripts/08-sd-card.sh; `sudo sdr-sd-card remove` undoes it). The journal,
+# the decoded-message database and recordings go to a USB disk labelled
+# SDRBOX-DATA when one is plugged in (sdrbox storage).
+"$SRC/scripts/08-sd-card.sh" install
+if [[ "$SDRBOX_IMAGE_PACKAGES" != 1 ]]; then
   # No packages in the image: install them at the first boot, over the network.
   cat > /etc/systemd/system/sdr-box-image-firstboot.service <<UNIT
 [Unit]

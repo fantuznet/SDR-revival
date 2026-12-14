@@ -177,6 +177,12 @@ def _section(title: str, body: str, note: str = "") -> str:
     return f"{head}\n\n```text\n{body.strip() or '(empty)'}\n```\n"
 
 
+def _wear() -> str:
+    from . import wear
+
+    return wear.report()
+
+
 def report(
     runner: Runner = run,
     probes: Sequence[Probe] | None = None,
@@ -211,7 +217,8 @@ def report(
         if note:
             summary.append(f"- {title}: {note}")
         out.append(_section(f"{title}: {path}", redact(_tail(text, limit=80)), note))
-    for title, fn in (("USB link per radio", usb_links),) if computed is None else computed:
+    default = (("USB link per radio", usb_links), ("Storage and flash wear", _wear))
+    for title, fn in default if computed is None else computed:
         body = fn()
         if "WARN" in body:
             summary.append(f"- {title}: warning")

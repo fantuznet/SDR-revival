@@ -177,6 +177,35 @@ lighter (a few KiB, rebuilt at each boot) and survives image upgrades; a
 persistence file keeps everything, including things a profile does not
 know about, but belongs to one image version.
 
+## What moves to the data disk
+
+When the system runs from an SD card, eMMC or a live session (RAM), the
+data disk also takes the busy writers the system would otherwise keep on
+the card or lose at power-off (`SDR_OFFLOAD=auto` in `/etc/sdr-box.conf`;
+`1` does it on any box, `0` never):
+
+| What | On the data disk | Without it |
+| --- | --- | --- |
+| Recordings, decoder output, captures | the data folder itself | the system disk, card or RAM |
+| Decoded-message database | `state/<hostname>/messages.db` (copied from the old one the first time) | `/var/lib/sdrbox/messages.db` |
+| System journal | `state/<hostname>/journal`, on ext4, xfs, btrfs or f2fs | RAM |
+
+The journal moves only where `/var/log/journal` links to
+`/run/sdr-box-journal`, which the SD-card low-write mode sets up
+(`sudo sdr-sd-card install`, built into the Raspberry Pi images; `sudo
+sdr-sd-card journal-link` does just this part). `sdrbox storage mount`
+binds the disk's journal folder there and asks journald to write to it;
+`umount` and `eject` give it back to RAM first.
+
+sdrbox restarts once after the disk is mounted so the database follows it;
+`sdrbox storage eject` stops sdrbox, unmounts and starts it again, and a disk
+pulled out without eject makes sdrbox restart on the system disk's
+database. The two databases are never merged: each keeps what was decoded
+while it was in use. `sdrbox storage status` and `sdrbox doctor` show where
+each of these is now, and warn when a card or live session has no data disk
+(`SDR_DISK_HINT=0` to silence it; the dashboard and kiosk show the same
+warning in the health table).
+
 ## Memory and speed on live sessions
 
 - The root filesystem is compressed with zstd, which unpacks several times

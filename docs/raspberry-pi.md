@@ -178,6 +178,60 @@ stations:
   ([security.md](security.md)). After a hand install, enable it yourself:
   `sudo systemctl enable --now sdr-box-firewall`.
 
+## The SD card: fewer writes, and a USB disk
+
+An SD card wears out from many small writes, and a worn card corrupts
+files without warning. The images keep writes to the card low, and send the
+heavy writing to a USB disk when you plug one in.
+
+Built into the images (`sudo sdr-sd-card status` shows it; `sudo sdr-sd-card
+remove` undoes it; on a hand install run `sudo scripts/08-sd-card.sh`):
+
+| What | Where it goes |
+| --- | --- |
+| System journal (sdrbox's own log is in it) | RAM, 48 MB; on the USB disk while one is plugged in |
+| `/tmp` | RAM (tmpfs) |
+| readsb / dump1090 `aircraft.json`, rewritten every second | RAM (`/run/sdrbox-jobs`), on every SDR box |
+| Root filesystem | `noatime`, and ext4 commits once a minute instead of every 5 s |
+| Page cache | dirty data written after 60 s instead of 30 s |
+| Swap | compressed RAM (zram) only, no swap file on the card |
+| rsyslog, apt lists, man-db | rsyslog off (the journal has it all), package lists refreshed weekly, man-db rebuild off |
+
+A power cut can lose up to about a minute of writes.
+
+### Attach a USB disk for recordings, decodes and logs
+
+Recordings, decoded messages and logs belong on a USB disk (a stick is
+fine for decodes and logs; prefer an SSD or hard disk for IQ recordings).
+Label it once, then it is mounted automatically whenever it is plugged in
+([storage-and-profiles.md](storage-and-profiles.md#what-moves-to-the-data-disk)):
+
+```sh
+sudo sdrbox storage prepare /dev/sda1 --format ext4 --yes   # erases it
+sudo sdrbox storage status
+```
+
+With the disk in place:
+
+- recordings, decoder output and workbench captures go to the disk (the data
+  folder `/srv/sdr` is the disk);
+- the decoded-message database moves to `state/<hostname>/messages.db` on the
+  disk (a copy of the one on the card, the first time); sdrbox restarts once
+  to switch;
+- the system journal is kept in `state/<hostname>/journal` on the disk, so
+  logs survive a reboot (ext4 or another Linux filesystem only; on FAT or
+  exFAT it stays in RAM).
+
+Without a disk, the dashboard's health table, the kiosk and `sdrbox doctor`
+say so ("USB disk: none attached"). `SDR_DISK_HINT=0` in `/etc/sdr-box.conf`
+silences that, and `SDR_OFFLOAD=0` keeps the database and journal off the
+disk. Unplug with `sudo sdrbox storage eject`, which stops sdrbox for a
+moment, lets go of the disk and starts it again on the card.
+
+On a Pi 3, the disk shares the single USB 2 link with Ethernet and the
+radios: fine for decodes and logs, but not for IQ recordings above about
+2 MS/s.
+
 ## Install on a Pi by hand
 
 Starting from a stock Raspberry Pi OS Lite 64-bit or Ubuntu Server 26.04
@@ -188,6 +242,7 @@ git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
 sudo scripts/01-install.sh --edge --with-debs
 sudo scripts/06-adsb.sh --no-map        # readsb, for ADS-B
 sudo sdrbox setup                       # edge profile on a Pi
+sudo scripts/08-sd-card.sh              # SD-card low-write mode, then reboot
 ```
 
 ## Not tested yet

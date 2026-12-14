@@ -25,6 +25,8 @@ Layout on the disk (made at the first mount):
     backups/                                    sdrbox backup archives
     profiles/                                   sdrbox profile archives; sdrbox-profile.tar.gz
                                                 is the one a live boot applies
+    state/<host>/                               the busy writers moved off an SD card or a
+                                                live session: messages.db, journal/ (wear.py)
 
 ext4, xfs, btrfs and f2fs keep Linux owners (group plugdev may write); FAT,
 exFAT and NTFS are mounted with the sdr user and group plugdev as owners.
@@ -48,6 +50,8 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from . import wear
 
 LABEL = "SDRBOX-DATA"
 MARK = ".sdrbox-data"
@@ -178,7 +182,8 @@ def _inspect(device: str, run: Run, action: str, target: Path | None = None) -> 
                 if not isinstance(node["mountpoints"], list):
                     raise StorageError(f"cannot check mounts on {node['name']}")
                 for path in node["mountpoints"]:
-                    if path and not (node is part and target and path == str(target)):
+                    ours = target and path in (str(target), str(wear.JOURNAL_RUN))
+                    if path and not (node is part and ours):
                         raise StorageError(f"{disk['name']} is in use at {path}")
         return (
             number,
@@ -284,13 +289,23 @@ def mount(
     target: Path | None = None,
     run: Run = _run,
     proc: Path = Path("/proc/self/mounts"),
+    notes: list[str] | None = None,
 ) -> tuple[str, Path, bool]:
-    """Mount the data disk. Returns (device, mount point, newly mounted)."""
+    """Mount the data disk. Returns (device, mount point, newly mounted).
+
+    A new mount also moves the busy writers onto it (wear.attach) when
+    offload is on; what moved is appended to notes.
+    """
     device = device or find_device()
     if not device:
         raise StorageError(f"no disk labelled {LABEL} (see `sdrbox storage prepare`)")
     with _lock():
-        return _mount(os.path.realpath(device), target or data_dir(), run, proc)
+        result = _mount(os.path.realpath(device), target or data_dir(), run, proc)
+        if result[2]:
+            moved = wear.attach(result[1], fs_type(result[0], run), run, proc)
+            if notes is not None:
+                notes.extend(moved)
+        return result
 
 
 def _mount(device: str, target: Path, run: Run, proc: Path) -> tuple[str, Path, bool]:
@@ -308,6 +323,8 @@ def _mount(device: str, target: Path, run: Run, proc: Path) -> tuple[str, Path, 
             raise StorageError(f"a filesystem is mounted below {target}")
         if os.path.realpath(src) != os.path.realpath(device) or tgt == str(target):
             continue
+        if tgt == str(wear.JOURNAL_RUN):
+            continue  # our own journal bind from an earlier mount
         # live-boot mounts a disk holding a persistence file under /run/live:
         # show that same filesystem on the data folder too.
         if tgt.startswith("/run/live/persistence/"):
@@ -353,9 +370,14 @@ def _umount(target: Path, run: Run, lazy: bool, device: str | None) -> bool:
         if not is_data_disk(target):
             raise StorageError(f"not an SDR data disk: {target}")
         _inspect(os.path.realpath(current), run, "umount")
-        if run(["sync", "-f", str(target)]).returncode:
-            raise StorageError(f"cannot flush {target}")
+    # The journal and sdrbox's database may live on the disk (wear.py).
+    stopped = wear.before_detach(target, run, lazy)
+    present = not (lazy and device and not Path(device).exists())
+    if present and run(["sync", "-f", str(target)]).returncode:
+        wear.after_detach(run, stopped)
+        raise StorageError(f"cannot flush {target}")
     res = run(["umount", *(["-l"] if lazy else []), str(target)])
+    wear.after_detach(run, stopped, lazy)
     if res.returncode != 0:
         raise StorageError(
             f"umount {target} failed: {res.stderr.strip()} (is a recording running?)"
@@ -468,18 +490,22 @@ def cmd_status(args, out) -> int:
             "RAM (lost at power-off)" if Path("/run/live/medium").exists() else "the system disk"
         )
         out.write(f"mounted:      no; recordings go to {where}\n")
+    out.write("\n" + wear.report())
     return 0
 
 
 def cmd_mount(args, out) -> int:
+    notes: list[str] = []
     try:
-        dev, target, new = mount(args.device)
+        dev, target, new = mount(args.device, notes=notes)
     except (StorageError, OSError) as exc:
         if args.quiet_if_absent and not (args.device or find_device()):
             return 0
         out.write(f"error: {exc}\n")
         return 1
     out.write(f"{'Mounted' if new else 'Already mounted:'} {dev} on {target}\n")
+    for note in notes:
+        out.write(note + "\n")
     return 0
 
 

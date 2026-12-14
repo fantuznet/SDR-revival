@@ -65,13 +65,15 @@ def default_items(config_path: Path) -> list[Item]:
         Item("sdrbox-defaults", Path("/etc/default/sdrbox"), "file"),
         Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
     ]
-    db = _MESSAGES
+    from . import wear
+
+    db = wear.store_path()
     owrx: Path | None = Path("/var/lib/openwebrx")
     try:
         conf = cfg.load(config_path)
         store = conf.sections.get("store") or {}
-        if isinstance(store, dict) and store.get("db"):
-            db = Path(str(store["db"]))
+        if isinstance(store, dict) and (store.get("path") or store.get("db")):
+            db = Path(str(store.get("path") or store["db"]))
         ow = conf.sections.get("openwebrx") or {}
         if isinstance(ow, dict) and ow.get("settings"):
             owrx = Path(str(ow["settings"])).parent

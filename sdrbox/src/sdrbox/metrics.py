@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, wear
 from .extensions import Extension
 from .health import Result
 
@@ -130,6 +130,9 @@ class MetricsExtension(Extension):
         self.min_free_gb = min_free_gb
         self.sys_class = sys_class
         self.proc = proc
+        # What the system runs from (SD card, live, disk): asked once, for the
+        # "attach a USB disk" hint. Tests set it.
+        self.media: str | None = None
         self.overflows: dict[str, int] = {}
         self.messages: dict[str, int] = {}
         self.usb_errors = 0
@@ -234,6 +237,10 @@ class MetricsExtension(Extension):
                 out.append(Result("disk", "free space", "FAIL", f"{free_gb:.1f} GB left"))
             elif free_gb < self.min_free_gb:
                 out.append(Result("disk", "free space", "WARN", f"{free_gb:.1f} GB left"))
+        if self.media is None:
+            self.media = wear.system_media()
+        for check, advice in wear.hint(self.media):
+            out.append(Result("storage", check, "WARN", advice))
         return out
 
     def render(self) -> str:
