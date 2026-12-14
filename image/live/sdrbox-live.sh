@@ -57,8 +57,32 @@ medium_disk() {
   local src pk
   src="$(findmnt -no SOURCE "$MEDIUM" 2>/dev/null | head -n1 || true)"
   [[ -b "$src" ]] || { echo ""; return 0; }
-  pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1 || true)"
+  src="$(readlink -e -- "$src")"
+  pk="$(lsblk -dno PKNAME "$src")"
   if [[ -n "$pk" ]]; then echo "/dev/$pk"; else echo "$src"; fi
+}
+
+# Resolve /dev/disk/by-* before comparing names or deriving partition paths.
+whole_disk() {
+  local dev name
+  dev="$(readlink -e -- "$1")" || die "Cannot resolve $1"
+  [[ -b "$dev" ]] || die "$1 is not a block device"
+  name="$(lsblk -dno KNAME "$dev")" || die "Cannot identify $dev"
+  [[ "$dev" == "/dev/$name" && "$(lsblk -dno TYPE "$dev")" == disk ]] || die "$1 is not a whole disk"
+  printf '%s\n' "$dev"
+}
+
+check_install_disk() {
+  local disk=$1 medium=$2 tree labels row
+  [[ "$disk" != "$medium" ]] || die "$disk is the stick this system runs from"
+  labels="$(lsblk -rn -o LABEL "$disk")" || die "Cannot inspect labels on $disk"
+  if grep -qxE "SDRBOX_LIVE|$CFG_LABEL" <<< "$labels"; then die "$disk contains live media"; fi
+  # A failed probe, stacked devices (e.g. an active LVM volume), swap and
+  # mounted filesystems all disqualify a target. Never infer 'free' from EOF.
+  tree="$(lsblk -rn -o TYPE,MOUNTPOINTS "$disk")" || die "Cannot inspect mounts on $disk"
+  while IFS= read -r row; do
+    [[ "$row" =~ ^(disk|part)[[:space:]]*$ ]] || die "Cannot confirm $disk is unused ($row)"
+  done <<< "$tree"
 }
 
 # partdev <disk> <n>: /dev/sda + 3 -> /dev/sda3, /dev/nvme0n1 + 3 -> /dev/nvme0n1p3
@@ -72,12 +96,18 @@ wait_for() {  # wait_for <block device>
 # ------------------------------------------------------------------ credentials
 CRED_PASSWORD=""; CRED_KEYS=()
 read_credentials() {  # fills CRED_PASSWORD and CRED_KEYS from the SDRBOXCFG partition
-  local dev mnt line
+  local dev mnt line medium
   udevadm settle --timeout=10 2>/dev/null || true
-  dev="$(blkid -L "$CFG_LABEL" 2>/dev/null || true)"
+  medium="$(medium_disk)"
+  [[ -n "$medium" ]] || return 0
+  dev="$(blkid -c /dev/null -t "LABEL=$CFG_LABEL" -o device 2>/dev/null)" || return 0
   [[ -n "$dev" ]] || return 0
+  if [[ "$dev" != "$(partdev "$medium" 3)" ]]; then
+    warn "Ignoring ambiguous credentials or credentials from a different device"
+    return 0
+  fi
   mnt="$(mktemp -d)"
-  if mount -o ro "$dev" "$mnt" 2>/dev/null; then
+  if mount -t vfat -o ro,nodev,nosuid,noexec "$dev" "$mnt" 2>/dev/null; then
     if [[ -f "$mnt/$CRED_NAME" ]]; then
       while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
@@ -92,7 +122,19 @@ read_credentials() {  # fills CRED_PASSWORD and CRED_KEYS from the SDRBOXCFG par
   rmdir "$mnt"
 }
 
-valid_key() { [[ "$1" =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+\ [A-Za-z0-9+/=]+(\ .*)?$ ]]; }
+valid_key() {
+  [[ "$1" =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+\ [A-Za-z0-9+/=]+(\ .*)?$ ]] &&
+    ssh-keygen -l -f - <<< "$1" >/dev/null 2>&1
+}
+
+read_password_file() {
+  local value
+  [[ -f "$1" && -r "$1" ]] || die "Cannot read password file $1"
+  value="$(head -n1 -- "$1")" || die "Cannot read password file $1"
+  value="${value%$'\r'}"
+  [[ "$value" =~ [^[:space:]] ]] || die "Empty password in $1"
+  printf '%s' "$value"
+}
 
 # apply_keys <root> <user> <key>...: authorized_keys; SSH keys-only when any
 apply_keys() {
@@ -159,9 +201,36 @@ cmd_status() {
 }
 
 # ------------------------------------------------------------------ persistence
+disk_sequence() {
+  local id
+  id="$(cat "/sys/class/block/${1##*/}/diskseq")" || die "Cannot identify $1"
+  [[ "$id" =~ ^[0-9]+$ ]] || die "Missing disk sequence for $1"
+  echo "$id"
+}
+
+check_live_layout() {
+  local disk=$1 efi cfg
+  efi="$(partdev "$disk" 2)"; cfg="$(partdev "$disk" 3)"
+  [[ "$(blockdev --getss "$disk")" == 512 && "$(blkid -p -o value -s PTTYPE "$disk")" == dos ]] ||
+    die "Expected a live stick with a 512-byte sector MBR"
+  [[ "$(blkid -p -o value -s LABEL "$disk")" == SDRBOX_LIVE &&
+     "$(blkid -p -o value -s LABEL "$efi")" == SDRBOXEFI &&
+     "$(blkid -p -o value -s LABEL "$cfg")" == "$CFG_LABEL" ]] ||
+    die "$disk lacks the expected live ISO, EFI and configuration partitions"
+}
+
+check_new_partition() {
+  local dev=$1 disk=$2 start=$3 sectors=$4
+  [[ "$(lsblk -dno PKNAME "$dev")" == "${disk##*/}" &&
+     "$(lsblk -dnro START "$dev")" == "$start" &&
+     "$(blockdev --getsz "$dev")" == "$sectors" ]] ||
+    die "$dev does not match the new partition geometry"
+}
+
 cmd_persistence() {
   need_root persistence
-  local yes=0 disk="" pttype free_start free_sectors before after n dev mnt file="" size=""
+  local yes=0 disk="" medium free_start free_sectors before after dev mnt file="" size=""
+  local cfg cfg_start cfg_sectors diskseq
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --yes) yes=1 ;;
@@ -172,22 +241,36 @@ cmd_persistence() {
     esac
     shift
   done
-  if [[ -n "$file" ]]; then persistence_file "$file" "$size" "$yes"; return; fi
-  [[ -n "$disk" ]] || disk="$(medium_disk)"
-  [[ -b "$disk" ]] || die "Cannot tell which stick this is (booted with toram?). Name it: --device /dev/sdX"
-  [[ "$(lsblk -dno TYPE "$disk")" == disk ]] || die "$disk is not a whole disk"
-  pttype="$(blkid -p -o value -s PTTYPE "$disk" 2>/dev/null || true)"
-  [[ "$pttype" == dos ]] || die "$disk has no MBR partition table (got '${pttype:-none}'): is it the SDR box live stick?"
+  [[ -d "$LIVE_ROOT/etc" ]] || die "Persistence must be set up from a live session"
+  if [[ -n "$file" ]]; then
+    [[ -z "$disk" ]] || die "Choose either --file or --device"
+    persistence_file "$file" "$size" "$yes"
+    return
+  fi
+  medium="$(medium_disk)"
+  [[ -n "$disk" ]] || disk="$medium"
+  [[ -n "$disk" ]] || die "Cannot tell which stick this is (booted with toram?). Name it: --device /dev/sdX"
+  disk="$(whole_disk "$disk")"
+  [[ -z "$medium" || "$disk" == "$medium" ]] || die "$disk is not the current live stick"
+  diskseq="$(disk_sequence "$disk")"
+  check_live_layout "$disk"
   if lsblk -rno LABEL "$disk" | grep -qx "$PERSIST_LABEL"; then
     say "$disk already has a persistence partition. Reboot and pick \"Try with persistence\"."
     return 0
   fi
-  # The largest free region on the disk (sfdisk -F prints start, end, sectors).
-  read -r free_start free_sectors < <(sfdisk -F "$disk" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, $3}' | sort -k2 -n | tail -n1) || true
-  [[ -n "${free_sectors:-}" ]] || die "No free space on $disk behind the image (use a stick of 8 GB or more)"
+  before="$(sfdisk -d "$disk" | grep '^/dev/')"
+  dev="$(partdev "$disk" 4)"
+  [[ "$(wc -l <<< "$before")" == 3 && ! -e "$dev" ]] || die "Expected three live partitions on $disk"
+  # Only use space after the third partition. Never format a pre-existing gap.
+  cfg="$(partdev "$disk" 3)"
+  cfg_start="$(lsblk -dnro START "$cfg")"
+  cfg_sectors="$(blockdev --getsz "$cfg")"
+  [[ "$cfg_start" =~ ^[0-9]+$ && "$cfg_sectors" =~ ^[0-9]+$ ]] || die "Cannot read $cfg geometry"
+  read -r free_start free_sectors < <(LC_ALL=C sfdisk -F "$disk" |
+    awk -v end="$((cfg_start + cfg_sectors))" '$1 ~ /^[0-9]+$/ && $1 >= end {print $1, $3}') ||
+    die "No free space on $disk behind the image (use a stick of 8 GB or more)"
+  [[ "$free_sectors" =~ ^[0-9]+$ ]] || die "Invalid free space on $disk"
   (( free_sectors * 512 >= 1024 * 1024 * 1024 )) || die "Only $(( free_sectors / 2048 )) MiB free on $disk; persistence needs 1 GiB or more"
-  n=$(sfdisk -d "$disk" | grep -c '^/dev/' || true)
-  (( n < 4 )) || die "$disk already has 4 partitions (MBR limit)"
 
   echo "Stick:  $disk ($(lsblk -dno SIZE,MODEL "$disk" | xargs))"
   echo "Adds a partition of $(( free_sectors / 2048 )) MiB labelled '$PERSIST_LABEL' in the free space"
@@ -196,17 +279,19 @@ cmd_persistence() {
     read -r -p "Go ahead? [y/N] " reply
     [[ "$reply" =~ ^[yY] ]] || die "Nothing changed."
   fi
-  before="$(sfdisk -d "$disk" | grep -c '^/dev/' || true)"
+  [[ "$(disk_sequence "$disk")" == "$diskseq" && "$(sfdisk -d "$disk" | grep '^/dev/')" == "$before" ]] ||
+    die "Live stick or partition table changed"
   # The image is mounted from this disk: write the table without asking the
   # kernel to re-read it, then add only the new partition.
-  echo "start=$free_start, type=83" | sfdisk --append --no-reread --no-tell-kernel --force -q "$disk" >/dev/null
-  after="$(sfdisk -d "$disk" | grep -c '^/dev/' || true)"
-  (( after == before + 1 )) || die "sfdisk did not add a partition"
-  dev="$(sfdisk -d "$disk" | sed -nE "s|^(/dev/[^ ]+) *: *start= *$free_start,.*|\1|p" | head -n1)"
-  [[ -n "$dev" ]] || die "Cannot find the new partition in the table of $disk"
-  n="${dev##*[!0-9]}"
-  partx -a --nr "$n" "$disk" 2>/dev/null || partx -u "$disk" 2>/dev/null || true
+  echo "start=$free_start, size=$free_sectors, type=83" |
+    sfdisk --append --no-reread --no-tell-kernel --force -q "$disk" >/dev/null
+  after="$(sfdisk -d "$disk" | grep '^/dev/')"
+  [[ "$(wc -l <<< "$after")" == 4 && "$(head -n3 <<< "$after")" == "$before" ]] ||
+    die "Unexpected partition table after appending to $disk"
+  partx -a --nr 4 "$disk" 2>/dev/null || partx -u --nr 4 "$disk"
   wait_for "$dev"
+  [[ "$(disk_sequence "$disk")" == "$diskseq" ]] || die "Live stick changed"
+  check_new_partition "$dev" "$disk" "$free_start" "$free_sectors"
   mkfs.ext4 -F -q -L "$PERSIST_LABEL" "$dev"
   mnt="$(mktemp -d)"
   mount "$dev" "$mnt"
@@ -219,12 +304,28 @@ cmd_persistence() {
 # persistence_file <folder on the disk> <MiB or ""> <yes>: a file called
 # "persistence" at the top of that disk's filesystem, which live-boot finds
 # at boot ("Try with persistence") like a partition. No repartitioning.
-persistence_file() {
-  local dir=$1 size=$2 yes=$3 src fstype top free_mib max img mnt
+check_file_destination() {
+  local dir=$1 top=$2
+  [[ "$(realpath -es -- "$dir")" == "$(realpath -e -- "$dir")" ]] || die "Refusing symlinked folder $dir"
+  case "$top" in
+    /|/boot|/boot/*|/usr|/usr/*|/var|/var/*|/home|/home/*|/run/live|/run/live/*)
+      die "$top is a system mount, not a data disk" ;;
+  esac
+  [[ ! -e "$top/persistence" && ! -L "$top/persistence" ]] || die "$top/persistence already exists"
+}
+
+persistence_file() (
+  local dir=$1 size=$2 yes=$3 src fstype top free_mib max img mnt parent disk labels diskseq tmp
   [[ -d "$dir" ]] || die "$dir is not a folder"
-  read -r src fstype top < <(findmnt -n -o SOURCE,FSTYPE,TARGET -T "$dir") || die "Cannot tell which disk holds $dir"
+  read -r src fstype top < <(findmnt -rn -o SOURCE,FSTYPE,TARGET -T "$dir") || die "Cannot tell which disk holds $dir"
+  check_file_destination "$dir" "$top"
   [[ -b "$src" ]] || die "$dir is not on a disk ($src)"
-  [[ "$top" != / && "$top" != /run/live/* ]] || die "$dir is in the live system's RAM: name a folder on a disk"
+  parent="$(lsblk -dnro PKNAME "$src")"
+  disk="$(whole_disk "${parent:+/dev/}${parent:-$src}")"
+  diskseq="$(disk_sequence "$disk")"
+  labels="$(lsblk -rn -o LABEL "$disk")"
+  [[ "$disk" != "$(medium_disk)" ]] || die "Choose a disk other than the live stick"
+  if grep -qxE "SDRBOX_LIVE|SDRBOXEFI|$CFG_LABEL" <<< "$labels"; then die "$disk contains boot media"; fi
   case "$fstype" in
     ext2|ext3|ext4|xfs|btrfs) max=$((64 * 1024)) ;;
     vfat) max=4095 ;;
@@ -232,7 +333,6 @@ persistence_file() {
     *) die "live-boot cannot use a persistence file on $fstype (use ext4, FAT or NTFS)" ;;
   esac
   img="$top/persistence"
-  [[ ! -e "$img" ]] || die "$img exists already. Reboot and pick \"Try with persistence\"."
   free_mib=$(( $(df --output=avail -B1M "$top" | tail -n1) - 256 ))
   if [[ -z "$size" ]]; then size=$(( free_mib < 8192 ? free_mib : 8192 )); fi
   [[ "$size" =~ ^[0-9]+$ ]] || die "Bad --size: $size (MiB)"
@@ -245,22 +345,33 @@ persistence_file() {
     read -r -p "Go ahead? [y/N] " reply
     [[ "$reply" =~ ^[yY] ]] || die "Nothing changed."
   fi
-  fallocate -l "${size}M" "$img" 2>/dev/null || dd if=/dev/zero of="$img" bs=1M count="$size" status=none
-  mkfs.ext4 -F -q -L "$PERSIST_LABEL" "$img"
+  check_file_destination "$dir" "$top"
+  cd -- "$top"
+  [[ "$(findmnt -rn -o SOURCE -T .)" == "$src" && "$(disk_sequence "$disk")" == "$diskseq" ]] ||
+    die "The data disk changed"
+  # Build privately. Never open an existing persistence file for writing.
+  tmp="$(mktemp -d .sdrbox-persistence.XXXXXXXX)"
+  cd -- "$tmp"
   mnt="$(mktemp -d)"
-  mount -o loop "$img" "$mnt"
+  trap 'if mountpoint -q "$mnt"; then umount "$mnt" || exit 1; fi
+        rmdir -- "$mnt"; rm -f -- persistence; cd ..; rmdir -- "$tmp"' EXIT
+  fallocate -l "${size}M" persistence 2>/dev/null || dd if=/dev/zero of=persistence bs=1M count="$size" status=none
+  mkfs.ext4 -F -q -L "$PERSIST_LABEL" persistence
+  mount -o loop persistence "$mnt"
   echo "/ union" > "$mnt/persistence.conf"
-  umount "$mnt"; rmdir "$mnt"
+  umount "$mnt"
+  mv -nT -- persistence ../persistence
+  [[ ! -e persistence ]] || die "$img appeared during creation"
   sync
   say "Persistence file ready on $src. Keep the disk plugged in, reboot and pick \"Try with persistence\"."
-}
+)
 
 # ------------------------------------------------------------------ install
 cmd_install() {
   need_root install
-  local disk="" yes=0 hostname_ password_file="" serial=0 reboot=1 from_menu=0 keys=() f line
+  local disk="" yes=0 hostname_ password_file="" serial=0 reboot=1 keys=() f line count
   hostname_="$(cat /etc/hostname 2>/dev/null || echo sdrbox)"
-  PROFILE=auto; KEEP_HOSTNAME=0
+  PROFILE=auto; KEEP_HOSTNAME=0; INSTALL_MENU=0; INSTALL_MOUNTED=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --disk) disk="${2:?}"; shift ;;
@@ -269,11 +380,16 @@ cmd_install() {
       --profile) PROFILE="${2:?}"; shift ;;
       --password-file) password_file="${2:?}"; shift ;;
       --ssh-key) f="${2:?}"; shift
-        [[ -r "$f" ]] || die "Cannot read $f"
-        while IFS= read -r line; do [[ -n "$line" && "$line" != \#* ]] && keys+=("$line"); done < "$f" ;;
+        [[ -f "$f" && -r "$f" ]] || die "Cannot read $f"
+        count=${#keys[@]}
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          line="${line%$'\r'}"
+          [[ -z "$line" || "$line" == \#* ]] || keys+=("$line")
+        done < "$f"
+        (( ${#keys[@]} > count )) || die "No SSH key in $f" ;;
       --serial-console) serial=1 ;;
       --no-reboot) reboot=0 ;;
-      --from-boot-menu) from_menu=1 ;;
+      --from-boot-menu) INSTALL_MENU=1 ;;
       -h|--help) usage; return 0 ;;
       *) die "Unknown option: $1 (see sdrbox-live --help)" ;;
     esac
@@ -281,21 +397,25 @@ cmd_install() {
   done
   [[ "$hostname_" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "Bad --hostname: $hostname_"
   [[ $yes == 0 || -n "$disk" ]] || die "--yes-erase needs --disk"
+  INSTALL_TEMP="$(mktemp -d)"
+  trap 'install_cleanup "$?"' EXIT
   if [[ "$PROFILE" != auto && "$PROFILE" != none ]]; then
-    sdrbox profile show "$PROFILE" >/dev/null || die "--profile $PROFILE: not a readable sdrbox profile"
+    [[ -f "$PROFILE" ]] || die "Cannot read $PROFILE"
+    # Install exactly the bytes checked here, even on removable media.
+    cp -- "$PROFILE" "$INSTALL_TEMP/profile.tar.gz"
+    PROFILE="$INSTALL_TEMP/profile.tar.gz"
+    sdrbox profile show "$PROFILE" >/dev/null || die "Not a readable sdrbox profile"
+    sdrbox restore "$PROFILE" --verify >/dev/null || die "Profile integrity check failed"
   fi
-  if [[ $from_menu == 1 ]]; then
+  if [[ $INSTALL_MENU == 1 ]]; then
     clear 2>/dev/null || true
     echo "SDR box installer ($(cat /etc/sdr-box-live-release 2>/dev/null || echo live))"
     echo
   fi
-  if ! install_main "$disk" "$yes" "$hostname_" "$password_file" "$serial" "${keys[@]}"; then
-    [[ $from_menu == 1 ]] || return 1
-    echo; echo "The install did not finish. Log in on another console (Alt+F2) to look around,"
-    read -r -p "or press Enter to power off. " _ || true
-    systemctl poweroff
-    return 1
-  fi
+  # Calling a function inside 'if !' disables errexit throughout that function.
+  install_main "$disk" "$yes" "$hostname_" "$password_file" "$serial" "${keys[@]}"
+  trap - EXIT
+  install_cleanup 0
   if [[ $reboot == 1 && -t 0 ]]; then
     echo
     read -r -p "Remove the stick, then press Enter to reboot into the installed system. " _ || true
@@ -303,11 +423,23 @@ cmd_install() {
   fi
 }
 
+install_cleanup() {
+  local rc=$1
+  if [[ $INSTALL_MOUNTED == 1 ]]; then umount -R "$TARGET" || warn "Check mounts under $TARGET"; fi
+  rm -f -- "$INSTALL_TEMP/profile.tar.gz"
+  rmdir -- "$INSTALL_TEMP"
+  if [[ $rc != 0 && $INSTALL_MENU == 1 ]]; then
+    echo "The install did not finish. Log in on another console (Alt+F2) to look around."
+    read -r -p "Press Enter to power off. " _ || true
+    systemctl poweroff
+  fi
+}
+
 # The settings of this live session (or a saved profile) for the installed
 # system: stations, SSH public keys, time zone, keyboard, extra packages
 # (installed at its first boot, once online). Never a password.
 install_profile() {
-  local prof=/tmp/sdrbox-install-profile.tar.gz args=(--no-packages)
+  local prof="$INSTALL_TEMP/profile.tar.gz" args=(--no-packages)
   [[ $KEEP_HOSTNAME == 1 ]] && args+=(--keep-hostname)
   case "$PROFILE" in
     none) return 0 ;;
@@ -315,15 +447,16 @@ install_profile() {
     *) prof="$PROFILE" ;;
   esac
   say "Settings from profile ($PROFILE)"
-  sdrbox profile apply "$prof" --root "$TARGET" "${args[@]}" | sed 's/^/  /' || warn "profile not applied"
-  [[ "$PROFILE" == auto ]] && rm -f "$prof"
-  return 0
+  if ! sdrbox profile apply "$prof" --root "$TARGET" "${args[@]}" | sed 's/^/  /'; then
+    [[ "$PROFILE" == auto ]] || die "Requested profile failed to apply"
+    warn "Automatic profile not applied"
+  fi
 }
 
 install_main() {
   local disk=$1 yes=$2 hostname_=$3 password_file=$4 serial=$5; shift 5
   local keys=("$@") medium efi=0 user distro_id generated="" password="" reply
-  local p_esp p_root uuid_root uuid_esp src kernel_cmdline=""
+  local p_esp p_root uuid_root uuid_esp src kernel_cmdline="" key diskseq
   user="$(live_user)"
   medium="$(medium_disk)"
   [[ -d /sys/firmware/efi ]] && efi=1
@@ -339,10 +472,9 @@ install_main() {
     echo
     read -r -p "Install to which disk (e.g. /dev/sda, /dev/nvme0n1)? " disk
   fi
-  [[ -b "$disk" ]] || die "$disk is not a block device"
-  [[ "$(lsblk -dno TYPE "$disk")" == disk ]] || die "$disk is not a whole disk"
-  [[ "$disk" != "$medium" ]] || die "$disk is the stick this system runs from"
-  if lsblk -rno MOUNTPOINT "$disk" | grep -q .; then die "Something on $disk is mounted; unmount it first"; fi
+  disk="$(whole_disk "$disk")"
+  check_install_disk "$disk" "$medium"
+  diskseq="$(disk_sequence "$disk")"
   echo
   echo "Target: $disk ($(lsblk -dno SIZE,MODEL "$disk" | xargs))"
   lsblk -o NAME,SIZE,FSTYPE,LABEL "$disk" | sed 's/^/  /'
@@ -356,8 +488,9 @@ install_main() {
   # 2. Login for the installed system.
   read_credentials
   keys+=("${CRED_KEYS[@]}")
+  for key in "${keys[@]}"; do valid_key "$key" || die "Invalid SSH public key"; done
   if [[ -n "$password_file" ]]; then
-    IFS= read -r password < "$password_file" || true
+    password="$(read_password_file "$password_file")"
   elif [[ -n "$CRED_PASSWORD" ]]; then
     password="$CRED_PASSWORD"; say "password for $user from $CRED_NAME"
   elif [[ -t 0 && $yes != 1 ]]; then
@@ -377,6 +510,8 @@ install_main() {
   fi
 
   # 3. Partitions: BIOS boot (GRUB on BIOS PCs), EFI system partition, root.
+  check_install_disk "$disk" "$medium"
+  [[ "$(disk_sequence "$disk")" == "$diskseq" ]] || die "Target disk changed"
   say "Partitioning $disk"
   wipefs -a -q "$disk"
   sfdisk -q --wipe always "$disk" >/dev/null <<EOF
@@ -397,7 +532,7 @@ EOF
   say "Copying the system (a few minutes)"
   mkdir -p "$TARGET"
   mount "$p_root" "$TARGET"
-  trap 'umount -R "$TARGET" 2>/dev/null || true' EXIT
+  INSTALL_MOUNTED=1
   rsync -aHAX --info=progress2 --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' \
     --exclude='/run/*' --exclude='/tmp/*' --exclude='/mnt/*' "$src/" "$TARGET/"
   mkdir -p "$TARGET/boot/efi"
@@ -482,11 +617,11 @@ EOF
   else
     chroot "$TARGET" grub-install --target=i386-pc "$disk" || die "grub-install failed"
   fi
-  chroot "$TARGET" update-initramfs -u -k all >/dev/null 2>&1 || warn "update-initramfs reported errors"
+  chroot "$TARGET" update-initramfs -u -k all || die "update-initramfs failed"
   chroot "$TARGET" update-grub || die "update-grub failed"
   sync
   umount -R "$TARGET"
-  trap - EXIT
+  INSTALL_MOUNTED=0
 
   echo
   say "Installed on $disk: $(. /etc/os-release; echo "$PRETTY_NAME"), hostname $hostname_, user $user."

@@ -26,8 +26,9 @@ Uses:
 
   * Permanent install: the live installer (sdrbox-live install) carries the
     live session's settings, or a profile you name, into the installed system.
-  * RAM-only live boot: sdrbox-profile.service applies a profile at every boot,
-    from the data disk (profiles/sdrbox-profile.tar.gz), else from the stick
+  * RAM-only live boot: with sdrbox.profile-from-disk=1 on the kernel command
+    line, a trusted data disk can supply profiles/sdrbox-profile.tar.gz.
+    Otherwise the service looks on the boot stick
     (SDRBOXCFG partition, sdrbox-profile.tar.gz), so a fresh RAM session comes
     up with your stations, keys and settings; extra packages follow once the
     network is up (sdrbox-profile-packages.service).
@@ -267,7 +268,9 @@ def validate(prof: dict) -> list[str]:
     if "locale" in sysinfo and not LOCALE_RE.match(str(sysinfo["locale"])):
         errors.append(f"system.locale: bad locale {sysinfo['locale']!r}")
     pkgs = prof.get("packages") or []
-    if not isinstance(pkgs, list) or not all(PKG_RE.match(str(p)) for p in pkgs):
+    if not isinstance(pkgs, list) or not all(
+        isinstance(p, str) and PKG_RE.fullmatch(p) for p in pkgs
+    ):
         errors.append("packages: must be a list of Debian package names")
     return errors
 
@@ -288,55 +291,110 @@ def export(
     errors = validate(prof)
     if errors:
         raise ProfileError("; ".join(errors))
-    manifest = backup.create(
-        items(config_path, with_data, with_secrets),
-        out,
-        tar_filter=secret_filter(with_secrets),
-        extra={PROFILE_MEMBER: yaml.safe_dump(prof, sort_keys=False).encode()},
-        kind="profile",
-    )
+    # Build and verify privately before replacing a working profile. FAT
+    # cannot enforce Unix mode bits, so never put secrets there.
+    with tempfile.TemporaryDirectory() as folder:
+        archive = Path(folder) / "profile.tar.gz"
+        manifest = backup.create(
+            items(config_path, with_data, with_secrets),
+            archive,
+            tar_filter=secret_filter(with_secrets),
+            extra={PROFILE_MEMBER: yaml.safe_dump(prof, sort_keys=False).encode()},
+            kind="profile",
+        )
+        if manifest["problems"]:
+            raise ProfileError("profile verification failed: " + ", ".join(manifest["problems"]))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _publish(archive, out, private=with_data or with_secrets)
     manifest["profile"] = prof
     return manifest
 
 
+def _publish(archive: Path, dest: Path, *, private: bool = False) -> None:
+    """Use a sibling temporary file so interrupted copies preserve the last export."""
+    if dest.is_symlink() or dest.parent.resolve() != dest.parent.absolute():
+        raise ProfileError(f"refusing a link in the profile destination {dest}")
+    tmp = None
+    try:
+        with (
+            archive.open("rb") as src,
+            tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as dst,
+        ):
+            tmp = Path(dst.name)
+            if private and os.fstat(dst.fileno()).st_mode & 0o077:
+                raise ProfileError("choose a private filesystem for profiles with data or secrets")
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if sha256(tmp) != sha256(archive):
+            raise ProfileError(f"failed to verify the copy on {dest.parent}")
+        tmp.replace(dest)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 def export_to_disk(config_path: Path, disk_root: Path, name: str) -> Path:
+    if Path(name).name != name or not name:
+        raise ProfileError("expected a profile name without path components")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     dest = disk_root / "profiles" / f"sdrbox-profile-{name}-{stamp}.tar.gz"
     export(config_path, dest, name=name)
     boot = disk_root / "profiles" / storage.BOOT_PROFILE
-    shutil.copyfile(dest, boot)
+    _publish(dest, boot)
     mark_applied(boot)  # this box already has these settings
     return dest
 
 
 def cfg_partition(run: Run = _run) -> str | None:
-    link = Path("/dev/disk/by-label") / CFG_LABEL
-    if link.exists():
-        return str(link.resolve())
-    res = run(["blkid", "-L", CFG_LABEL])
-    return res.stdout.strip() or None
+    res = run(["blkid", "-c", "/dev/null", "-t", f"LABEL={CFG_LABEL}", "-o", "device"])
+    devices = res.stdout.splitlines()
+    if res.returncode or len(devices) != 1:
+        return None
+    dev = devices[0]
+    if is_live():
+        # A second stick with the expected label is not the boot medium.
+        medium = run(["findmnt", "-rn", "-o", "SOURCE", "-M", str(LIVE_MEDIUM)])
+        src = medium.stdout.strip()
+        if medium.returncode or not src.startswith("/dev/"):
+            return None
+        source = run(["lsblk", "-dno", "PKNAME", src])
+        config = run(["lsblk", "-dno", "PKNAME", dev])
+        if source.returncode or config.returncode or not config.stdout.strip():
+            return None
+        if (source.stdout.strip() or Path(src).resolve().name) != config.stdout.strip():
+            return None
+    return dev
+
+
+@contextlib.contextmanager
+def _config_mount(dev: str, run: Run, *, writable: bool = False):
+    # Never recursively remove this directory. An unmount failure means it
+    # could still contain the entire configuration partition.
+    mnt = tempfile.mkdtemp(prefix="sdrbox-cfg-")
+    try:
+        mode = "rw" if writable else "ro"
+        res = run(["mount", "-t", "vfat", "-o", f"{mode},nodev,nosuid,noexec", dev, mnt])
+        if res.returncode:
+            raise ProfileError(f"mount {dev}: {res.stderr.strip()}")
+        try:
+            yield Path(mnt)
+        finally:
+            if run(["umount", mnt]).returncode:
+                raise ProfileError(f"cannot unmount {mnt}, keep {dev} connected")
+    finally:
+        with contextlib.suppress(OSError):
+            os.rmdir(mnt)
 
 
 def copy_to_stick(archive: Path, run: Run = _run) -> str:
     dev = cfg_partition(run)
     if not dev:
         raise ProfileError(f"no {CFG_LABEL} partition (is the live stick plugged in?)")
-    with tempfile.TemporaryDirectory() as mnt:
-        res = run(["mount", "-t", "vfat", dev, mnt])
-        if res.returncode != 0:
-            raise ProfileError(f"mount {dev}: {res.stderr.strip()}")
-        try:
-            dest = Path(mnt) / storage.BOOT_PROFILE
-            free = shutil.disk_usage(mnt).free + (dest.stat().st_size if dest.exists() else 0)
-            if archive.stat().st_size > free:
-                raise ProfileError(
-                    f"profile is {archive.stat().st_size // 1024} KiB, {CFG_LABEL} has "
-                    f"{free // 1024} KiB free (leave out --with-data)"
-                )
-            shutil.copyfile(archive, dest)
-        finally:
-            run(["sync"])
-            run(["umount", mnt])
+    with _config_mount(dev, run, writable=True) as mnt:
+        if archive.stat().st_size > shutil.disk_usage(mnt).free:
+            raise ProfileError(f"not enough free space on {CFG_LABEL} for a new profile")
+        _publish(archive, mnt / storage.BOOT_PROFILE)
     mark_applied(archive)
     return f"{dev}:/{storage.BOOT_PROFILE}"
 
@@ -357,11 +415,25 @@ def read_archive(archive: Path) -> tuple[dict, dict]:
                     f"{archive}: not an sdrbox profile (no {PROFILE_MEMBER})"
                 ) from None
             manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
-    except (OSError, tarfile.TarError, ValueError, AttributeError, KeyError) as exc:
+    except (OSError, tarfile.TarError, ValueError, EOFError, AttributeError, KeyError) as exc:
         if isinstance(exc, ProfileError):
             raise
         raise ProfileError(f"{archive}: {exc}") from None
     errors = validate(prof)
+    if not isinstance(manifest, dict) or manifest.get("kind") != "profile":
+        raise ProfileError(f"{archive}: not an sdrbox profile")
+    entries = manifest.get("items")
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict)
+        and all(isinstance(entry.get(k), str) for k in ("name", "kind", "path"))
+        for entry in entries
+    ):
+        raise ProfileError(f"{archive}: invalid profile file list")
+    if (
+        not isinstance(manifest.get("checksums"), dict)
+        or PROFILE_MEMBER not in manifest["checksums"]
+    ):
+        raise ProfileError(f"{archive}: missing profile checksum")
     if errors:
         raise ProfileError(f"{archive}: " + "; ".join(errors))
     return prof, manifest
@@ -575,29 +647,35 @@ def candidates(run: Run = _run, mount_disk: bool = True) -> list[tuple[Path, str
     if PENDING.is_file():
         found.append((PENDING, "pending (/var/lib/sdrbox)"))
     live = is_live()
-    if live or from_disk_allowed():
+    if from_disk_allowed() or (
+        live and "sdrbox.profile-from-disk=1" in _read(Path("/proc/cmdline")).split()
+    ):
         dev = storage.find_device()
         target = storage.data_dir()
         if dev and mount_disk and not storage.mounted_device(target):
             with contextlib.suppress(storage.StorageError):
                 storage.mount(dev, target, run)
         boot = target / "profiles" / storage.BOOT_PROFILE
-        if storage.is_data_disk(target) and boot.is_file():
+        mounted = storage.mounted_device(target)
+        if (
+            dev
+            and mounted
+            and os.path.realpath(dev) == os.path.realpath(mounted)
+            and storage.is_data_disk(target)
+            and boot.is_file()
+            and boot.resolve() == boot
+        ):
             found.append((boot, "data disk"))
     if live:
         dev = cfg_partition(run)
         if dev:
             copy = Path("/run/sdrbox") / storage.BOOT_PROFILE
-            with tempfile.TemporaryDirectory() as mnt:
-                if run(["mount", "-o", "ro", "-t", "vfat", dev, mnt]).returncode == 0:
-                    try:
-                        src = Path(mnt) / storage.BOOT_PROFILE
-                        if src.is_file():
-                            copy.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copyfile(src, copy)
-                            found.append((copy, f"live stick ({CFG_LABEL})"))
-                    finally:
-                        run(["umount", mnt])
+            with _config_mount(dev, run) as mnt:
+                src = mnt / storage.BOOT_PROFILE
+                if src.is_file() and not src.is_symlink():
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    _publish(src, copy)
+                    found.append((copy, f"live stick ({CFG_LABEL})"))
     if not configured():
         pi = PI_BOOT / storage.BOOT_PROFILE
         if pi.is_file():
@@ -621,8 +699,23 @@ def autoapply(out, run: Run = _run, wait: float = 0) -> int:
         out.write(f"profile from {where} already applied\n")
         return 0
     try:
-        done = apply(path, run=run)
-    except (ProfileError, backup.RestoreError) as exc:
+        if path == PENDING:
+            done = apply(path, run=run)
+        else:
+            # Freeze the removable input while validating and restoring it.
+            with tempfile.TemporaryDirectory() as folder:
+                staged = Path(folder) / storage.BOOT_PROFILE
+                _publish(path, staged, private=True)
+                _, manifest = read_archive(staged)
+                allowed = {
+                    (i.name, str(i.path), i.kind)
+                    for i in items(Path("/etc/sdrbox/stations.yaml"), True, True)
+                }
+                for entry in manifest["items"]:
+                    if (entry["name"], entry["path"], entry["kind"]) not in allowed:
+                        raise ProfileError("custom profile destinations require manual review")
+                done = apply(staged, run=run)
+    except (ProfileError, backup.RestoreError, OSError) as exc:
         out.write(f"error: profile from {where}: {exc}\n")
         return 1
     out.write(f"applied profile from {where}: {'; '.join(done)}\n")
@@ -636,6 +729,12 @@ def autoapply(out, run: Run = _run, wait: float = 0) -> int:
 
 def cmd_export(args, out) -> int:
     name = args.name or platform.node() or "sdrbox"
+    if Path(name).name != name:
+        out.write("error: expected a profile name without path components\n")
+        return 2
+    if (args.with_secrets or args.with_data) and (args.to_disk or args.to_stick):
+        out.write("error: export sensitive profiles directly to a private file\n")
+        return 2
     if args.to_disk:
         target = storage.data_dir()
         if not (storage.mounted_device(target) and storage.is_data_disk(target)):
@@ -663,13 +762,17 @@ def cmd_export(args, out) -> int:
         out.write("  includes secrets (dashboard token, OpenWebRX+ users): keep the file private\n")
     if args.to_disk:
         boot = storage.data_dir() / "profiles" / storage.BOOT_PROFILE
-        shutil.copyfile(path, boot)
+        try:
+            _publish(path, boot)
+        except (ProfileError, OSError) as exc:
+            out.write(f"error: {exc}\n")
+            return 1
         mark_applied(boot)
         out.write(f"  boot profile: {boot}\n")
     if args.to_stick:
         try:
             out.write(f"  on the stick: {copy_to_stick(path)}\n")
-        except ProfileError as exc:
+        except (ProfileError, OSError) as exc:
             out.write(f"error: {exc}\n")
             return 1
     return 0
@@ -728,7 +831,11 @@ def cmd_apply(args, out) -> int:
 
 
 def cmd_find(args, out) -> int:
-    found = candidates(mount_disk=False)
+    try:
+        found = candidates(mount_disk=False)
+    except (ProfileError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
     if not found:
         out.write("no profile where a boot looks\n")
     for path, where in found:
@@ -738,7 +845,11 @@ def cmd_find(args, out) -> int:
 
 
 def cmd_autoapply(args, out) -> int:
-    return autoapply(out, wait=args.wait)
+    try:
+        return autoapply(out, wait=args.wait)
+    except (ProfileError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
 
 
 def cmd_packages(args, out) -> int:

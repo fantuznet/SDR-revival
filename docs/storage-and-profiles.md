@@ -15,8 +15,10 @@ already installed.
 
 ## The data disk
 
-Any USB hard disk, SSD or large stick works. Give its filesystem the label
-`SDRBOX-DATA` once:
+Use one unmounted partition on a separate disk. Check its identity before
+setting the label. Only one partition labelled `SDRBOX-DATA` may be present.
+The first mount refuses existing folders with the names below to keep your
+files out of automatic retention. The format option erases the partition.
 
 ```sh
 sudo sdrbox storage prepare /dev/sdb1                 # keep the files, only set the label
@@ -56,9 +58,13 @@ sudo sdrbox storage eject    # flush and unmount: safe to unplug
 sudo sdrbox storage umount   # unmount only (what the unit runs when the disk goes away)
 ```
 
-`sdrbox storage save` writes a backup (`backups/`, newest 8 kept), exports
-the profile into `profiles/` and makes it the disk's boot profile, and copies
-bench reports and calibration logs into `validation/<host>/`.
+`sdrbox storage save` exports the profile into `profiles/`, makes it the
+disk's boot profile, and copies reports and logs to `validation/<host>/`.
+On filesystems with Linux permissions it also writes a private backup to
+`backups/` and keeps the newest eight for this host. FAT, exFAT and NTFS
+skip the private archive. Export profiles that include secrets or message
+data directly to a private file. Keep the disk connected if it hosts the
+running system's persistence or if the eject command reports an error.
 
 Plug the disk in before starting long recordings: a job that already has a
 file open keeps writing to the folder underneath until it opens the next
@@ -113,25 +119,26 @@ is kept in `/var/lib/sdrbox/profile.applied`):
 | Where | Used on |
 | --- | --- |
 | `/var/lib/sdrbox/pending-profile.tar.gz` | every box (copy a file there and reboot) |
-| data disk: `profiles/sdrbox-profile.tar.gz` | live sessions; installed boxes only with `SDRBOX_PROFILE_FROM_DISK=1` in `/etc/default/sdrbox` |
-| live stick, SDRBOXCFG partition: `sdrbox-profile.tar.gz` | live sessions |
+| data disk: `profiles/sdrbox-profile.tar.gz` | Live boots with `sdrbox.profile-from-disk=1` on the kernel command line, or systems with `SDRBOX_PROFILE_FROM_DISK=1` in `/etc/default/sdrbox` |
+| live stick, SDRBOXCFG partition: `sdrbox-profile.tar.gz` | Live sessions when the unique configuration partition can be matched to the boot stick |
 | `/boot/firmware/sdrbox-profile.tar.gz` | a box not yet configured (a fresh Raspberry Pi card) |
 
 The units run `sdrbox profile autoapply` at boot and
 `sdrbox profile packages` for the queued extra packages, once online; you
 can run both by hand.
 
-An installed box ignores profiles on removable disks by default: whoever can
-plug in a disk could otherwise change its stations and SSH keys at the next
-reboot. A live stick or a Pi card is already in your hands, which is why
-those look there.
+A data disk can supply settings and SSH keys. Only enable automatic import
+with a trusted disk connected. A checksum detects corruption but does not
+identify who made the profile. For custom destination paths, review the
+archive first with `sdrbox profile apply FILE --dry-run` and apply it manually.
 
 ### Three ways to use it
 
 **RAM-only live boots that come back the same.** Boot the live stick (any
 menu entry, also "copied to RAM"), plug in the data disk, set the box up,
-then `sudo sdrbox storage save`. Every later live boot with that disk
-plugged in applies the boot profile before sdrbox starts, so a fresh RAM
+then `sudo sdrbox storage save`. On a later boot with the trusted disk
+connected, edit the GRUB entry and append `sdrbox.profile-from-disk=1` to
+the kernel line. This applies the boot profile before sdrbox starts, so a fresh RAM
 session has your stations, keys, time zone and keyboard, and installs your
 extra packages once online. Nothing is written to the stick. Without a data
 disk, `sudo sdrbox profile export --to-stick` puts the profile on the

@@ -113,7 +113,7 @@ echo 'start=2048, type=c' | sfdisk -q "$W/data.img"
 mkfs.vfat -F 32 -n SDRBOX-DATA --offset 2048 "$W/data.img" $(( (2048 - 1) * 1024 )) >/dev/null
 DATA=(-drive "file=$W/data.img,format=raw,if=virtio")
 selftest data-save "" "${DISK[@]}" "${DATA[@]}"
-selftest data-check "" "${DISK[@]}" "${DATA[@]}"
+selftest data-check sdrbox.profile-from-disk=1 "${DISK[@]}" "${DATA[@]}"
 selftest data-persist persistence "${DISK[@]}" "${DATA[@]}"
 rm -f "$W/data.img"
 

@@ -191,8 +191,9 @@ Live sessions are built for running from RAM: the root filesystem is
 zstd-compressed (several times faster to unpack than xz), compressed swap
 in RAM (zram) stretches the memory, a data disk labelled `SDRBOX-DATA`
 takes recordings and validation results, and a **profile** brings your
-stations, keys and settings back on every fresh RAM-only boot or into a
-permanent install. All of that is in
+stations, keys and settings into a fresh RAM-only boot or a permanent install.
+To use a trusted data disk profile on a live boot, add
+`sdrbox.profile-from-disk=1` to the kernel command line. See
 [docs/storage-and-profiles.md](../docs/storage-and-profiles.md).
 
 ### Write it to a stick

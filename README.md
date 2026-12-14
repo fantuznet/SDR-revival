@@ -55,8 +55,8 @@ if you like, and install to a disk from the boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
 The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
 `SDRBOX-DATA` and recordings and captures go there instead of RAM; save a
-**profile** and every fresh RAM-only boot, permanent install or Raspberry Pi
-card comes up with your stations and settings
+**profile** to bring your stations and settings to a fresh RAM-only boot,
+permanent install or Raspberry Pi card. Import from a data disk is opt-in
 ([docs/storage-and-profiles.md](docs/storage-and-profiles.md)).
 
 ## Quick start

@@ -288,9 +288,22 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
     """(member name, destination) for every file in the archive."""
     with tarfile.open(archive, "r:gz") as tar:
         manifest = _read_manifest(tar, archive)
-        dest = {f"items/{i['name']}": Path(i["path"]) for i in manifest["items"]}
+        dest = {}
+        for item in manifest.get("items", []):
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(k), str) and item[k] for k in ("name", "path", "kind")
+            ):
+                raise RestoreError(f"{archive}: malformed restore item")
+            prefix = f"items/{item['name']}"
+            if prefix in dest or "/" in item["name"]:
+                raise RestoreError(f"{archive}: ambiguous restore item {prefix}")
+            dest[prefix] = Path(item["path"])
+        seen = set()
         out = []
         for m in tar.getmembers():
+            if m.name in seen:
+                raise RestoreError(f"{archive}: duplicate member {m.name!r}")
+            seen.add(m.name)
             if m.name in EXTRA_MEMBERS or m.isdir():
                 continue
             if not _safe_member(m.name) or not (m.isfile()):
@@ -302,7 +315,12 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
             target = dest[prefix] / rel if rel else dest[prefix]
             if not target.is_absolute():
                 raise RestoreError(f"{archive}: {target} is not an absolute path")
-            out.append((m.name, root / target.relative_to("/")))
+            if ".." in target.parts or target.anchor != "/":
+                raise RestoreError(f"{archive}: unsafe restore path {target}")
+            path = root.resolve() / target.relative_to("/")
+            if path.resolve() != path or path.is_symlink():
+                raise RestoreError(f"{archive}: refusing a symlink in {path}")
+            out.append((m.name, path))
         return out
 
 
@@ -323,15 +341,22 @@ def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
                 continue  # already the same: no copy, no .before-restore file
             # Through a temporary name: a crash leaves the old file or the new
             # one, never half of either.
-            tmp = target.with_name(f".{target.name}.restoring")
-            with open(tmp, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, member.mode & 0o777)
-            if target.exists():
-                target.rename(target.with_name(f"{target.name}.before-restore-{stamp}"))
-            tmp.rename(target)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+                tmp = Path(f.name)
+                try:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.fchmod(f.fileno(), member.mode & 0o777)
+                    if target.exists():
+                        # Keep the old file in place until the atomic replacement.
+                        before = target.with_name(f"{target.name}.before-restore-{stamp}")
+                        if before.exists():
+                            before = before.with_name(f"{before.name}-{tmp.name}")
+                        os.link(target, before)
+                    tmp.replace(target)
+                finally:
+                    tmp.unlink(missing_ok=True)
             written.append(target)
     return written
 

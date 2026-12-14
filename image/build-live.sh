@@ -30,7 +30,7 @@
 #   --mirror URL           distribution mirror (default: deb.debian.org,
 #                          archive.ubuntu.com or ports.ubuntu.com)
 #   --out DIR              output directory (default: dist/image)
-#   --work DIR             scratch directory, needs ~12 GB (default: a temp dir)
+#   --work DIR             parent for a private scratch directory (~12 GB)
 #   --hostname NAME        default: sdrbox
 #   --user NAME            default: sdr
 #   --comp auto|xz|zstd    squashfs compression. auto (default): zstd, which
@@ -144,19 +144,24 @@ NAME="sdr-box-${REPO_VERSION:-dev}-live-${DISTRO}-${DISTRO_VERSION}-${ARCH}"
 [[ $DESKTOP == 1 ]] || NAME+="-console"
 OUT="$OUT_DIR/$NAME.iso"
 
-if [[ -z "$WORK" ]]; then WORK="$(mktemp -d /var/tmp/sdr-box-live.XXXXXX)"; fi
-mkdir -p "$WORK" "$OUT_DIR"
+# Only remove a directory we created. --work may already contain other builds.
+WORK_PARENT="${WORK:-/var/tmp}"
+mkdir -p -- "$WORK_PARENT" "$OUT_DIR"
+WORK="$(mktemp -d -- "$WORK_PARENT/sdr-box-live.XXXXXXXX")"
 ROOT="$WORK/rootfs"; ISO_DIR="$WORK/iso"
-[[ ! -e "$ROOT" ]] || die "$ROOT exists: pick an empty --work directory"
 
 cleanup() {
   set +e
   if [[ -d "$ROOT" ]]; then
     [[ -e "$ROOT/etc/resolv.conf.sdrbox" || -L "$ROOT/etc/resolv.conf.sdrbox" ]] && mv -fT "$ROOT/etc/resolv.conf.sdrbox" "$ROOT/etc/resolv.conf"
     rm -f "$ROOT/usr/sbin/policy-rc.d"
-    for m in run tmp sys proc dev/pts dev; do mountpoint -q "$ROOT/$m" && umount -l "$ROOT/$m"; done
+    for m in run tmp sys proc dev/pts dev; do
+      if mountpoint -q "$ROOT/$m"; then
+        umount "$ROOT/$m" || { warn "Could not unmount $ROOT/$m. Keeping $WORK"; return; }
+      fi
+    done
   fi
-  if [[ $KEEP_WORK == 0 ]]; then rm -rf "$WORK"; else say "Scratch kept in $WORK"; fi
+  if [[ $KEEP_WORK == 0 ]]; then rm -rf --one-file-system -- "$WORK"; else say "Scratch kept in $WORK"; fi
 }
 trap cleanup EXIT
 

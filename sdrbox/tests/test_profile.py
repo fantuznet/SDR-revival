@@ -225,12 +225,60 @@ def test_candidates_order_on_a_live_boot(box, monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "find_device", lambda *a, **k: "/dev/sdz1")
     monkeypatch.setattr(storage, "data_dir", lambda *a: data)
     monkeypatch.setattr(storage, "mounted_device", lambda *a, **k: "/dev/sdz1")
-    where = [w for _, w in profile.candidates(run=fake_run())]
-    assert where == ["data disk", "boot partition"]
+    monkeypatch.setattr(profile, "from_disk_allowed", lambda: False)
+    monkeypatch.setattr(profile, "_read", lambda path: "boot=live")
+    assert [w for _, w in profile.candidates(run=fake_run())] == ["boot partition"]
+    monkeypatch.setattr(profile, "_read", lambda path: "boot=live sdrbox.profile-from-disk=1")
+    assert [w for _, w in profile.candidates(run=fake_run())] == ["data disk", "boot partition"]
+    monkeypatch.setattr(storage, "mounted_device", lambda *a, **k: "/dev/sdy1")
+    assert [w for _, w in profile.candidates(run=fake_run())] == ["boot partition"]
     # An installed box ignores removable disks unless allowed.
     monkeypatch.setattr(profile, "is_live", lambda: False)
     monkeypatch.setattr(profile, "from_disk_allowed", lambda: False)
     assert [w for _, w in profile.candidates(run=fake_run())] == ["boot partition"]
+
+
+def test_cfg_partition_requires_one_matching_boot_stick(monkeypatch):
+    monkeypatch.setattr(profile, "is_live", lambda: True)
+    results = {"blkid": "/dev/vda2\n", "findmnt": "/dev/vda1\n", "lsblk": "vda\n"}
+
+    def run(cmd):
+        return subprocess.CompletedProcess(cmd, 0, results.get(cmd[-1], results[cmd[0]]), "")
+
+    assert profile.cfg_partition(run) == "/dev/vda2"
+    results["/dev/vda2"] = "sdb\n"
+    assert profile.cfg_partition(run) is None
+    results["blkid"] = "/dev/vda2\n/dev/sdb2\n"
+    assert profile.cfg_partition(run) is None
+
+
+def test_busy_config_volume_is_never_recursively_removed(monkeypatch, tmp_path):
+    mnt = tmp_path / "mount"
+    mnt.mkdir()
+    existing = mnt / "settings"
+    existing.write_text("keep")
+    monkeypatch.setattr(profile.tempfile, "mkdtemp", lambda **kw: str(mnt))
+
+    def run(cmd):
+        return subprocess.CompletedProcess(cmd, int(cmd[0] == "umount"), "", "")
+
+    with (
+        pytest.raises(profile.ProfileError, match="cannot unmount"),
+        profile._config_mount("/dev/fake", run, writable=True),
+    ):
+        pass
+    assert existing.read_text() == "keep"
+
+
+def test_copy_failure_keeps_last_good_profile(monkeypatch, tmp_path):
+    source, dest = tmp_path / "source", tmp_path / "saved"
+    source.write_bytes(b"new")
+    dest.write_bytes(b"previous")
+    monkeypatch.setattr(profile.shutil, "copyfileobj", lambda src, dst: dst.write(b"incomplete"))
+    with pytest.raises(profile.ProfileError, match="verify"):
+        profile._publish(source, dest)
+    assert dest.read_bytes() == b"previous"
+    assert set(tmp_path.iterdir()) == {source, dest}
 
 
 def test_install_packages_keeps_the_failures(tmp_path):

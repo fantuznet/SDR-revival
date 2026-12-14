@@ -1,20 +1,67 @@
+import contextlib
 import io
+import json
+import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from sdrbox import storage
 
 
-def recorder(fstype="ext4", rc=0):
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    monkeypatch.setattr(storage, "_lock", contextlib.nullcontext)
+    original = storage._devno
+    monkeypatch.setattr(
+        storage,
+        "_devno",
+        lambda device: "8:1" if device == os.path.realpath("/dev/sdz1") else original(device),
+    )
+
+
+def recorder(fstype="ext4", rc=0, proc=None):
     calls = []
+    part = {
+        "name": os.path.realpath("/dev/sdz1"),
+        "type": "part",
+        "maj:min": "8:1",
+        "ro": False,
+        "label": storage.LABEL,
+        "parttype": "0x83",
+        "fstype": fstype,
+        "mountpoints": [None],
+        "uuid": "abc",
+        "partuuid": "def",
+        "size": 12345,
+    }
+    disk = {
+        "name": "/dev/sdz",
+        "type": "disk",
+        "maj:min": "8:0",
+        "serial": "abc",
+        "tran": "usb",
+        "label": None,
+        "ro": False,
+        "mountpoints": [None],
+        "children": [part],
+    }
 
     def run(cmd, **kw):
         calls.append(cmd)
         out = fstype if cmd[0] == "blkid" else ""
+        if cmd[0] == "lsblk":
+            out = json.dumps({"blockdevices": [disk]})
+        if cmd[0] == "blkid" and "LABEL" in cmd:
+            out = storage.LABEL
+        if cmd[0] == "mount" and proc and not rc:
+            proc.write_text(f"/dev/sdz1 {cmd[-1]} {fstype} rw 0 0\n")
         return subprocess.CompletedProcess(cmd, rc if cmd[0] == "mount" else 0, out, "boom")
 
     run.calls = calls
+    run.disk = disk
+    run.part = part
     return run
 
 
@@ -50,12 +97,12 @@ def test_mount_makes_the_layout(tmp_path):
     proc = tmp_path / "mounts"
     proc.write_text("/dev/sda2 / ext4 rw 0 0\n")
     target = tmp_path / "srv" / "sdr"
-    run = recorder("exfat")
+    run = recorder("exfat", proc=proc)
     _dev, where, new = storage.mount("/dev/sdz1", target, run, proc)
     assert new and where == target
     mount_cmd = next(c for c in run.calls if c[0] == "mount")
     assert mount_cmd[:3] == ["mount", "-t", "exfat"] and mount_cmd[-2:] == [
-        "/dev/sdz1",
+        os.path.realpath("/dev/sdz1"),
         str(target),
     ]
     assert all((target / d).is_dir() for d in storage.LAYOUT)
@@ -75,7 +122,7 @@ def test_mount_refuses_a_disk_mounted_elsewhere(tmp_path):
 def test_mount_next_to_a_live_persistence_file(tmp_path):
     proc = tmp_path / "mounts"
     proc.write_text("/dev/sdz1 /run/live/persistence/sdz1 vfat rw 0 0\n")
-    run = recorder("vfat")
+    run = recorder("vfat", proc=proc)
     assert storage.mount("/dev/sdz1", tmp_path / "t", run, proc)[2] is True
     assert ["mount", "--bind", "/run/live/persistence/sdz1", str(tmp_path / "t")] in run.calls
 
@@ -101,22 +148,190 @@ def test_relabel(fs, tool):
     assert storage.relabel_cmd("/dev/sdz1", fs)[0] == tool
 
 
-def test_prepare_refuses_the_system_disk(monkeypatch, tmp_path):
-    dev = tmp_path / "dev"
-    dev.write_text("")
-    monkeypatch.setattr(storage, "root_disks", lambda run=None: {str(dev.resolve())})
-    with pytest.raises(storage.StorageError, match="running system"):
-        storage.prepare(str(dev), None)
-
-
-def test_prepare_formats(monkeypatch, tmp_path):
-    dev = tmp_path / "dev"
-    dev.write_text("")
-    monkeypatch.setattr(storage, "root_disks", lambda run=None: set())
-    monkeypatch.setattr(storage, "mounts", lambda proc=None: [])
+@pytest.mark.parametrize("path", ["/", "/boot", "/run/live/medium", "[SWAP]", "/media/photos"])
+def test_prepare_refuses_the_system_disk(path):
     run = recorder()
-    assert storage.prepare(str(dev), "exfat", run).startswith("mkfs.exfat -L SDRBOX-DATA")
-    assert storage.prepare(str(dev), None, run).startswith("e2label")
+    run.disk["children"].append(dict(run.part, mountpoints=[path], **{"maj:min": "8:2"}))
+    with pytest.raises(storage.StorageError, match="in use"):
+        storage.prepare("/dev/sdz1", "ext4", run)
+    assert all(call[0] == "lsblk" for call in run.calls)
+
+
+def test_prepare_formats():
+    run = recorder()
+    assert storage.prepare("/dev/sdz1", "exfat", run).startswith("mkfs.exfat -L SDRBOX-DATA")
+    assert storage.prepare("/dev/sdz1", None, run).startswith("e2label")
+
+
+def test_prepare_rejects_regular_files(tmp_path):
+    file = tmp_path / "photo"
+    file.write_bytes(b"unrelated")
+    run = recorder()
+    with pytest.raises(storage.StorageError, match="not a block device"):
+        storage.prepare(str(file), "ext4", run)
+    assert run.calls == [] and file.read_bytes() == b"unrelated"
+
+
+@pytest.mark.parametrize("response", ["", "{}", '{"blockdevices": [{"name":"unknown"}]}'])
+def test_prepare_fails_closed_on_unknown_topology(response):
+    def unreadable(cmd):
+        assert cmd[0] == "lsblk"
+        return subprocess.CompletedProcess(cmd, 0, response, "")
+
+    with pytest.raises(storage.StorageError, match="incomplete"):
+        storage.prepare("/dev/sdz1", "ext4", unreadable)
+
+
+def test_prepare_rejects_whole_disks_holders_and_changed_identity(monkeypatch):
+    run = recorder()
+    run.part["children"] = [{"type": "crypt"}]
+    with pytest.raises(storage.StorageError, match="partition"):
+        storage.prepare("/dev/sdz1", "ext4", run)
+    run.part.pop("children")
+    monkeypatch.setattr(storage, "_devno", lambda device: "8:0")
+    with pytest.raises(storage.StorageError, match="partition"):
+        storage.prepare("/dev/sdz", "ext4", run)
+    monkeypatch.setattr(storage, "_devno", lambda device: "8:1")
+
+    def swapped(cmd):
+        result = run(cmd)
+        run.disk["serial"] = "replacement"
+        return result
+
+    with pytest.raises(storage.StorageError, match="changed"):
+        storage.prepare("/dev/sdz1", "ext4", swapped)
+    assert all(call[0] == "lsblk" for call in run.calls)
+
+
+def test_layout_preserves_existing_files_and_permissions(tmp_path):
+    (tmp_path / "iq").mkdir()
+    with pytest.raises(storage.StorageError, match="conflicting"):
+        storage.make_layout(tmp_path, False, 0)
+    (tmp_path / storage.MARK).write_text("existing")
+    storage.make_layout(tmp_path, False, 0)
+    assert (tmp_path / storage.MARK).read_text() == "existing"
+
+
+@pytest.mark.parametrize("name", [storage.MARK, "iq"])
+def test_unsafe_layout_is_unmounted(tmp_path, name, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (target / name).symlink_to(outside, target_is_directory=True)
+    except OSError:
+        # Windows without Create symbolic links permission.
+        original = storage.Path.is_symlink
+        monkeypatch.setattr(storage.Path, "is_symlink", lambda p: p == target / name or original(p))
+    proc = tmp_path / "mounts"
+    proc.write_text("")
+    run = recorder("vfat", proc=proc)
+    with pytest.raises(storage.StorageError, match="unsafe"):
+        storage.mount("/dev/sdz1", target, run, proc)
+    assert run.calls[-1] == ["umount", str(target)]
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.parametrize("mode", ["normal", "corrupt", "exfat", "sync-failed"])
+def test_storage_save_retention(monkeypatch, tmp_path, mode):
+    from sdrbox import backup, profile
+
+    run = recorder("exfat" if mode == "exfat" else "ext4")
+
+    def simulated(cmd):
+        result = run(cmd)
+        if mode == "sync-failed" and cmd[0] == "sync":
+            result.returncode = 1
+        return result
+
+    monkeypatch.setattr(storage, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage, "mounted_device", lambda target: "/dev/sdz1")
+    monkeypatch.setattr(storage, "_run", simulated)
+    monkeypatch.setattr(storage.platform, "node", lambda: "radio")
+    monkeypatch.setattr(storage, "copy_validation", lambda target: 0)
+    monkeypatch.setattr(profile, "export_to_disk", lambda *args, **kwargs: "profile")
+    monkeypatch.setattr(backup, "default_items", lambda config: [])
+
+    def create(items, path):
+        assert mode != "exfat"
+        path.write_bytes(b"test archive")
+        return {"items": [], "problems": ["corrupt"] if mode == "corrupt" else []}
+
+    monkeypatch.setattr(backup, "create", create)
+    storage.make_layout(tmp_path, False, 0)
+    directory = tmp_path / "backups"
+    old = directory / "sdrbox-backup-radio-20200101-010101.tar.gz"
+    other = directory / "sdrbox-backup-radio-pi-20200101-010101.tar.gz"
+    old.touch()
+    other.touch()
+    out = io.StringIO()
+    rc = storage.cmd_save(SimpleNamespace(config="stations", keep=1), out)
+    assert rc == int(mode in ("corrupt", "sync-failed"))
+    assert old.exists() == (mode != "normal")
+    assert other.exists()
+    if mode in ("corrupt", "exfat"):
+        assert set(directory.iterdir()) == {old, other}
+    if mode == "exfat":
+        assert "skipped" in out.getvalue()
+
+
+def test_conflicting_mounts_and_labels(tmp_path):
+    proc = tmp_path / "mounts"
+    target = tmp_path / "target"
+    proc.write_text(f"/dev/sdb1 {target} ext4 rw 0 0\n")
+    run = recorder()
+    with pytest.raises(storage.StorageError, match="already mounted"):
+        storage.mount("/dev/sdz1", target, run, proc)
+    proc.write_text("")
+    run.disk["children"].append(dict(run.part, **{"maj:min": "8:2"}))
+    with pytest.raises(storage.StorageError, match="expected one"):
+        storage.mount("/dev/sdz1", target, run, proc)
+    assert not any(c[0] == "mount" for c in run.calls)
+
+
+def test_stacked_and_unverified_mounts(tmp_path):
+    target = tmp_path / "target"
+    proc = tmp_path / "mounts"
+    proc.write_text(f"/dev/sdz1 {target} ext4 rw 0 0\n" * 2)
+    with pytest.raises(storage.StorageError, match="multiple"):
+        storage.mount("/dev/sdz1", target, recorder(), proc)
+    proc.write_text("")
+    with pytest.raises(storage.StorageError, match="verify"):
+        storage.mount("/dev/sdz1", target, recorder(), proc)
+    assert not storage.is_data_disk(target)
+
+
+@pytest.mark.parametrize("label", ["SDRBOXCFG", "persistence"])
+def test_prepare_protects_live_media_even_without_mounts(label):
+    run = recorder()
+    run.disk["children"].append(dict(run.part, label=label, **{"maj:min": "8:2"}))
+    with pytest.raises(storage.StorageError, match="reserved"):
+        storage.prepare("/dev/sdz1", "ext4", run)
+    assert all(call[0] == "lsblk" for call in run.calls)
+
+
+def test_eject_refuses_live_and_failed_power_off(monkeypatch, tmp_path):
+    run = recorder()
+    (tmp_path / storage.MARK).write_text("ok")
+    monkeypatch.setattr(storage, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage, "mounted_device", lambda target: "/dev/sdz1")
+    run.part["mountpoints"] = [str(tmp_path), "/run/live/persistence/sdz1"]
+    monkeypatch.setattr(storage, "_run", run)
+    out = io.StringIO()
+    assert storage.cmd_eject(None, out) == 1
+    assert all(c[0] != "umount" for c in run.calls)
+    run.part["mountpoints"] = [None]
+
+    def failed(cmd):
+        res = run(cmd)
+        if cmd[0] == "udisksctl":
+            res.returncode = 1
+        return res
+
+    monkeypatch.setattr(storage, "_run", failed)
+    assert storage.cmd_eject(None, out) == 1
+    assert "power-off failed" in out.getvalue() and "Safe to unplug" not in out.getvalue()
 
 
 def test_cli_prepare_format_needs_yes():
@@ -150,8 +365,6 @@ def test_missing_tool_is_not_a_crash():
 
 
 def test_save_and_umount_without_a_disk(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
     monkeypatch.setattr(storage, "data_dir", lambda *a: tmp_path)
     monkeypatch.setattr(storage, "mounted_device", lambda *a, **k: None)
     out = io.StringIO()

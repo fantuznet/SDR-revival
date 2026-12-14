@@ -91,6 +91,9 @@ the dashboard token, other `*token*`/`*.key`/`*secret*` files under
 apply profiles you made. A profile is applied as root and can change
 stations (which start programs), so an installed box applies profiles from
 removable disks only when `SDRBOX_PROFILE_FROM_DISK=1` is set in
-`/etc/default/sdrbox`. Live sessions and fresh Raspberry Pi cards do look
-there, as they already trust the stick or card they boot from. Details:
+`/etc/default/sdrbox`. Live sessions require explicit opt-in to import a
+data disk profile. They can use a unique SDRBOXCFG partition on their own
+boot stick. When a RAM copy leaves no identifiable boot device, the system
+skips automatic credential and profile imports from SDRBOXCFG. A fresh
+Raspberry Pi card uses its boot partition. See
 [storage-and-profiles.md](storage-and-profiles.md).

@@ -37,7 +37,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
   passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
   privacy-preserving WiFi client counter.
-- External data disk: any disk whose filesystem is labelled `SDRBOX-DATA`
+- A single external partition labelled `SDRBOX-DATA`
   (ext4, exFAT, FAT, NTFS) is mounted on the data folder when plugged in
   (udev rule + `sdr-box-storage@.service`), with folders for recordings,
   captures, validation results, backups and profiles. `sdrbox storage
@@ -46,8 +46,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   file with a box's stations, settings, SSH public keys, time zone,
   keyboard, locale and extra packages, never a password (the dashboard
   token and OpenWebRX+ users only with `--with-secrets`).
-  `sdrbox-profile.service` applies one at boot: on live sessions from the
-  data disk or the stick, on a fresh Raspberry Pi card from the boot
+  `sdrbox-profile.service` applies one at boot from the boot stick or a
+  trusted data disk (opt-in), on a fresh Raspberry Pi card from the boot
   partition, on any box from `/var/lib/sdrbox/pending-profile.tar.gz`;
   extra packages follow once online (`sdrbox-profile-packages.service`).
   [docs/storage-and-profiles.md](docs/storage-and-profiles.md).
@@ -124,6 +124,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The live installer stops on disk or copy failures and checks credentials
+  before erasing a target. Persistence checks the boot medium and partition
+  geometry. Data disk operations reject busy and ambiguous devices. Private
+  backups require Linux file permissions. An interrupted profile copy keeps
+  the previous file, and failed unmounts leave the partition contents intact.
 - Live and Raspberry Pi images: the unit that makes SSH host keys at the
   first boot was ordered after basic.target and before ssh.socket, which
   starts earlier on Ubuntu; systemd could break that cycle by dropping

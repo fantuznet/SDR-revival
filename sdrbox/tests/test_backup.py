@@ -113,6 +113,21 @@ def test_restore_refuses_bad_archives(tmp_path, member, manifest, msg):
         backup.plan_restore(arc, tmp_path / "root")
 
 
+def test_restore_confines_manifest_to_destination(tmp_path):
+    arc = tmp_path / "bad.tar.gz"
+    root = tmp_path / "root"
+    root.mkdir()
+    item = {"name": "x", "path": "/../outside", "kind": "file"}
+    evil_archive(arc, "items/x", {"format": 1, "items": [item]})
+    with pytest.raises(backup.RestoreError, match="unsafe"):
+        backup.plan_restore(arc, root)
+    (root / "etc").symlink_to(tmp_path, target_is_directory=True)
+    evil_archive(arc, "items/x")
+    with pytest.raises(backup.RestoreError, match="symlink"):
+        backup.restore(arc, root)
+    assert not (tmp_path / "x").exists()
+
+
 def test_restore_refuses_archives_without_manifest(tmp_path):
     arc = tmp_path / "plain.tar.gz"
     with tarfile.open(arc, "w:gz") as tar:
