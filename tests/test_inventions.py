@@ -169,7 +169,7 @@ def test_remote_id_decodes_and_tracks(tmp):
     lines, truth = remote_id.simulate()
     p = tmp / "rid.txt"
     p.write_text("\n".join(lines) + "\n\n0d01\n")
-    res = remote_id.run(str(p), {"home": "46.2507:6.1426"})
+    res = remote_id.run(str(p), {"home": "46.5:7.0"})
     assert {d["uas_id"] for d in res["drones"]} == set(truth["drones"])
     near = min(res["drones"], key=lambda d: d["distance_m"])
     assert near["distance_m"] == pytest.approx(math.hypot(400, 250), rel=0.02)
@@ -298,7 +298,7 @@ def test_cli_list_show_demo_run(tmp, capsys):
     p = tmp / "rid.txt"
     p.write_text("\n".join(lines))
     capsys.readouterr()
-    assert cmd_invent(A("run", "remote-id", str(p), ["home=46.25:6.14"])) == 0
+    assert cmd_invent(A("run", "remote-id", str(p), ["home=46.5:7.0"])) == 0
     assert "uas_id" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         _opts(["novalue"])

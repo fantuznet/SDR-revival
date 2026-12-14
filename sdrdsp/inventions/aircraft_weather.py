@@ -1,6 +1,6 @@
 """Airliners as weather balloons: winds and temperature aloft from Mode S.
 
-Every aircraft landing at or overflying Geneva answers the radar with
+Every aircraft landing at or overflying a nearby airport answers the radar with
 Enhanced Surveillance (Mode S EHS) registers that readsb decodes: ground
 speed and track (where it goes over the ground), true airspeed, Mach and
 heading (where it points through the air). The difference of the two
@@ -8,7 +8,7 @@ vectors is the wind at that altitude; Mach and true airspeed together give
 the speed of sound, so the air temperature: a = TAS / M, T = a^2 / (1.4 R).
 
 Dozens of aircraft an hour give a live vertical profile of wind and
-temperature over the Léman, like a radiosonde every few minutes, with no
+temperature overhead, like a radiosonde every few minutes, with no
 balloon. The same snapshots give the receiver's coverage: the furthest
 aircraft heard in each direction draws the antenna's horizon.
 """
@@ -32,13 +32,15 @@ META = {
     "inventiveness": 5,
     "usefulness": 4,
     "difficulty": 2,
-    "summary": "Live wind and temperature profile over Geneva from aircraft data, plus a range-by-bearing coverage plot",
+    "summary": "Live wind and temperature profile overhead from aircraft data, plus a range-by-bearing coverage plot",
 }
 
 KT = 0.514444  # m/s per knot
 R_AIR = 287.05
 GAMMA = 1.4
-GVA_DECLINATION = 3.0  # degrees east, about right for Geneva in 2026 (check NOAA's calculator)
+DECLINATION = (
+    3.0  # degrees east, about right for western Switzerland in 2026 (check NOAA's calculator)
+)
 
 
 def wind(gs_kt, track_deg, tas_kt, heading_deg) -> tuple[float, float]:
@@ -61,7 +63,7 @@ def isa_c(alt_ft: float) -> float:
     return max(15 - 1.98 * alt_ft / 1000, -56.5)
 
 
-def profile(aircraft: list[dict], layer_ft: int = 4000, declination: float = GVA_DECLINATION):
+def profile(aircraft: list[dict], layer_ft: int = 4000, declination: float = DECLINATION):
     """Average wind (as a vector) and temperature per altitude layer."""
     layers: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     for a in aircraft:
@@ -125,7 +127,7 @@ def true_wind(alt_ft):
 
 def simulate(seed=1, count=300, isa_dev=5.0):
     r = rng(seed)
-    home = (46.2507, 6.1426)
+    home = (46.5, 7.0)
     out = []
     for _ in range(count):
         alt = float(r.uniform(3000, 38000))
@@ -151,7 +153,7 @@ def simulate(seed=1, count=300, isa_dev=5.0):
                 "track": round(trk, 2),
                 "tas": int(round(tas / 2) * 2),  # BDS 5,0 resolution: 2 kt
                 "mach": round(mach / 0.004) * 0.004,  # BDS 6,0 resolution
-                "mag_heading": round((hdg - GVA_DECLINATION) % 360, 1),
+                "mag_heading": round((hdg - DECLINATION) % 360, 1),
                 "lat": lat,
                 "lon": lon,
             }

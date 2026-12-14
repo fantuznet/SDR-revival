@@ -1,7 +1,7 @@
 """Solar flares from your desk: sudden ionospheric disturbances (SID) on VLF.
 
 Military VLF transmitters (e.g. DHO38 in Germany on 23.4 kHz, ICV in
-Sardinia on 20.27 kHz, both continuous) reach Geneva by bouncing off the
+Sardinia on 20.27 kHz, both continuous) reach Switzerland by bouncing off the
 ionosphere's D layer. During the day the Sun's X-rays thicken that layer;
 when a solar flare goes off, the received amplitude jumps within minutes
 and relaxes over half an hour or more. Logging the carrier level all day

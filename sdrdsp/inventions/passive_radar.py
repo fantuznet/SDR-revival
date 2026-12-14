@@ -26,7 +26,7 @@ META = {
     "inventiveness": 5,
     "usefulness": 3,
     "difficulty": 5,
-    "summary": "Range and speed of aircraft landing at GVA from the echoes of La Dôle's DAB+ signal",
+    "summary": "Range and speed of aircraft on approach from the echoes of a DAB+ transmitter",
 }
 
 

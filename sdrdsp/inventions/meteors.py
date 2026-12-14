@@ -1,6 +1,6 @@
 """Meteor scatter counter on the GRAVES space-surveillance radar (143.050 MHz).
 
-GRAVES, near Dijon (about 200 km from Geneva), transmits a continuous
+GRAVES, near Dijon (a few hundred km from western Switzerland), transmits a continuous
 carrier on 143.050 MHz towards the southern sky. Normally it is below the
 horizon from here; when a meteor burns up ~100 km high, its ionised trail
 reflects the carrier for 0.1 to several seconds: a "ping". Tune a USB

@@ -151,7 +151,7 @@ def centroid(level: dict[str, float], nodes: dict) -> dict:
     return {"lat": lat, "lon": lon, "method": "rssi-centroid (tens to hundreds of m)"}
 
 
-HOME = (46.2507, 6.1426)  # Bellevue GE, a public landmark, not an address
+HOME = (46.5, 7.0)  # an arbitrary point, not anyone's address
 
 
 def simulate(seed=1, hours=1.0):

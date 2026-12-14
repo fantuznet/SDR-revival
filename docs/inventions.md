@@ -3,7 +3,7 @@
 Fourteen experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
-house near Geneva airport. Each one comes with the physics behind it, what
+house near a busy airport. Each one comes with the physics behind it, what
 it is good for, ratings, and **working code**: `sdrdsp invent` simulates
 the scene, runs the same code it would run on real data, and checks that
 it found what was simulated. Then it runs on your recordings and decoder
@@ -96,7 +96,7 @@ as `--set key=value`.
 
 ## 1. Winds and temperature aloft from airliners
 
-**Idea.** Aircraft around Geneva answer the radar with Mode S Enhanced
+**Idea.** Aircraft overhead answer the radar with Mode S Enhanced
 Surveillance registers that readsb decodes: ground speed and track (BDS
 5,0: how they move over the ground), true airspeed (TAS), Mach and
 magnetic heading (BDS 5,0 and 6,0: how they move through the air). The
@@ -109,14 +109,14 @@ aircraft gives the temperature to a few degrees; averaging the dozens of
 aircraft per hour in 4000 ft layers brings it to about a degree, and the
 wind to a few knots (the simulated test recovers a veering jet profile to
 within 6 kt and ISA+5 °C to within 3 °C). Magnetic heading needs the local
-declination, about +3° at Geneva in 2026 (check NOAA's calculator; the
+declination, about +3° in western Switzerland in 2026 (check NOAA's calculator; the
 code takes `true_heading` when readsb provides it).
 
-**Use cases.** Wind and temperature profile over the Léman every hour;
+**Use cases.** Wind and temperature profile over the house every hour;
 the bise and föhn seen aloft; temperature inversions in winter; jet stream
 position; comparison with the Payerne radiosonde twice a day. The same
 snapshots also give the **receiver coverage**: the furthest aircraft per
-15° sector draws the horizon of the ADS-B antenna (Jura, Salève, Alps).
+15° sector draws the horizon of the ADS-B antenna (hills, mountains, buildings).
 
 **Run it.**
 
@@ -124,7 +124,7 @@ snapshots also give the **receiver coverage**: the furthest aircraft per
 python3 -m sdrdsp invent demo aircraft-weather
 # save readsb's aircraft.json every 10 s for an hour, then:
 python3 -m sdrdsp invent run aircraft-weather /srv/sdr/aircraft-snaps \
-  --set home=46.25:6.14 --set layer=4000
+  --set home=46.5:7.0 --set layer=4000
 ```
 
 <a id="remote-id"></a>
@@ -147,7 +147,7 @@ is a few hundred metres, WiFi beacons more. Older drones and toys send
 nothing: the HackRF's [spectrum watch](#spectrum-watch) is the cue,
 Remote ID the confirmation.
 
-**Use cases.** A drone log for the house (Geneva's control zone covers
+**Use cases.** A drone log for the house (near an airport the control zone covers
 most of the area, so a drone flying there is worth knowing about); pilot
 position for a complaint to the police; statistics of who flies where.
 
@@ -157,15 +157,15 @@ per line.
 
 ```sh
 python3 -m sdrdsp invent demo remote-id
-python3 -m sdrdsp invent run remote-id rid-hex.txt --set home=46.25:6.14
+python3 -m sdrdsp invent run remote-id rid-hex.txt --set home=46.5:7.0
 ```
 
 <a id="meteors"></a>
 
 ## 3. Meteor scatter counter (GRAVES radar)
 
-**Idea.** The French GRAVES space-surveillance radar near Dijon, about
-200 km from Geneva, transmits a continuous carrier on 143.050 MHz towards
+**Idea.** The French GRAVES space-surveillance radar near Dijon, a few
+hundred km from western Switzerland, transmits a continuous carrier on 143.050 MHz towards
 the southern sky. It is normally below our horizon; when a meteor burns
 up about 100 km high, its ionised trail reflects the carrier for a tenth
 of a second to several seconds. Tuned in USB 1 kHz below (143.049 MHz),
@@ -221,7 +221,7 @@ without a camera.
 python3 -m sdrdsp invent demo ism-census
 rtl_433 -f 433.92M -f 868.3M -H 30 -M level -M time:unix -F json > ism.jsonl
 python3 -m sdrdsp invent run ism-census ism.jsonl \
-  --set nodes='box=46.2507:6.1426;pi-north=46.2534:6.1426'
+  --set nodes='box=46.5:7.0;pi-north=46.5027:7.0'
 ```
 
 Records need a `node` field per receiver for placement (add it with `jq`
@@ -298,7 +298,7 @@ python3 -m sdrdsp invent run presence level.csv   # t, dB at 10 per second
 ## 7. Solar flare detector (VLF sudden ionospheric disturbances)
 
 **Idea.** Military VLF transmitters (DHO38 in Germany on 23.4 kHz, ICV in
-Sardinia on 20.27 kHz) reach Geneva by bouncing off the ionosphere's D
+Sardinia on 20.27 kHz) reach Switzerland by bouncing off the ionosphere's D
 layer. A solar flare's X-rays thicken that layer within minutes, and the
 received level jumps, then relaxes over half an hour or more. Stanford's
 SuperSID network does this with a sound card.
@@ -397,8 +397,8 @@ python3 -m sdrdsp invent run clocks freq.csv --set nominal=100M   # t, Hz
 
 ## 11. Passive radar on DAB+/DVB-T
 
-**Idea.** A broadcast transmitter (for example the DAB+ multiplexes from
-La Dôle) is a free, powerful illuminator. One channel listens to the
+**Idea.** A broadcast transmitter (for example a mountain-top DAB+
+site) is a free, powerful illuminator. One channel listens to the
 transmitter, a second to the airport. Aircraft show up as weak, delayed,
 Doppler-shifted copies of the broadcast: the cross-ambiguity function over
 delay and Doppler turns them into peaks.
@@ -411,7 +411,7 @@ must share one clock (two RTL sticks on one crystal or on the GPSDO, as
 KrakenSDR does), and a 1.5 MHz DAB+ block gives about 200 m of range
 resolution. The simulation finds an echo 35 dB under the direct signal.
 
-**Use cases.** Aircraft on approach to runway 22 without ADS-B; cars on
+**Use cases.** Aircraft on approach without ADS-B; cars on
 the motorway; a radar that emits nothing.
 
 **Run it.**
@@ -439,7 +439,7 @@ analytic-signal FM demodulator for the subcarrier, single-bin DFTs at
 a fraction of a degree. Frequencies are in the Swiss AIP (skyguide).
 
 **Use cases.** Navigate like an aircraft with a dongle; check where the
-house is on the GVA localizer; a lesson in AM, FM and phase in one signal.
+house is on the local airport's localizer; a lesson in AM, FM and phase in one signal.
 
 **Run it.**
 
@@ -502,7 +502,7 @@ python3 -m sdrdsp invent run wifi-census probes.tsv --set window=300
 | Idea | Why it is fun | Inv | Use | Diff | What it needs |
 | --- | --- | --- | --- | --- | --- |
 | Radiosondes from Payerne | MeteoSwiss launches twice a day; follow and find them | 3 | 4 | 2 | radiosonde_auto_rx as a decoder station ([ideas.md](ideas.md)) |
-| AIS on the Léman | CGN paddle steamers and other boats on a map | 2 | 3 | 1 | AIS-catcher on a free RTL, 162 MHz |
+| AIS on the lake | Passenger steamers and other boats on a map | 2 | 3 | 1 | AIS-catcher on a free RTL, 162 MHz |
 | GNSS interference watch | Jamming near the airport shows as a raised L1 noise floor | 4 | 4 | 3 | Airspy or HackRF at 1575.42 MHz with an active GPS antenna, `noisemap` over time |
 | Aircraft position integrity | Compare an aircraft's claimed position with its multilateration fix | 4 | 3 | 4 | `sdrdsp adsb-sync` with three nodes already does the timing |
 | Jupiter decametric bursts | Io-controlled storms at 18-24 MHz | 5 | 2 | 4 | HF dipole pair, Airspy + SpyVerter, Radio JOVE predictions |

@@ -3,7 +3,7 @@
 python3 -m sdrdsp invent list
 python3 -m sdrdsp invent demo meteors          # simulated scene, self-checked
 python3 -m sdrdsp invent demo all              # every one, a pass/fail table
-python3 -m sdrdsp invent run ism-census ism.jsonl --set nodes='box=46.25:6.14;pi=46.26:6.14'
+python3 -m sdrdsp invent run ism-census ism.jsonl --set nodes='box=46.5:7.0;pi=46.51:7.0'
 python3 -m sdrdsp invent run hydrogen /srv/sdr/hi.sigmf-meta
 """
 

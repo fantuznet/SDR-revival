@@ -11,7 +11,7 @@ This module decodes the messages from hex: BLE service data for UUID
 0xFFFA (application code 0x0D, a counter, one message) or the WiFi beacon
 vendor element (OUI FA:0B:BC, type 0x0D, a counter, a message pack).
 Captures come from a BLE sniffer (an nRF52 dongle, or `btmon` on the Pi)
-or a monitor-mode WiFi card. Near Geneva airport the control zone covers
+or a monitor-mode WiFi card. Near an airport the control zone covers
 most of the area: seeing who flies, where, is genuinely useful.
 """
 
@@ -198,7 +198,7 @@ def wifi_pack(msgs: list[bytes], counter: int) -> str:
 def simulate() -> tuple[list[str], dict]:
     from ._common import offset_latlon
 
-    home = (46.2507, 6.1426)
+    home = (46.5, 7.0)
     lines, truth = [], {}
     for k, (uid, e, n, h) in enumerate(
         [("1581F5FKD229400A01", 400, 250, 85.0), ("CHEdrone0000042", -900, -300, 30.0)]
