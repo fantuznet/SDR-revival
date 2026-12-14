@@ -12,6 +12,7 @@ measures, where it shows up and how to act on it.
 | Free disk | the data folder (`/srv/sdr`) | WARN below `--min-free-gb` (20), FAIL below a quarter of it | `sdrbox_disk_free_bytes` |
 | Job CPU and memory | `/proc`, the job's whole process group | | `sdrbox_job_cpu_seconds_total`, `sdrbox_job_memory_bytes` |
 | Temperature | hottest sensor in `/sys/class/thermal` and `hwmon` | | `sdrbox_temperature_celsius` |
+| NVIDIA GPU | `nvidia-smi` every 15 s, when NVIDIA's driver is installed ([nvidia.md](nvidia.md)) | WARN from 83 °C, FAIL from 92 °C; WARN when 95% of its memory is used | `sdrbox_gpu_info{model,driver}`, `sdrbox_gpu_temperature_celsius`, `sdrbox_gpu_utilization_ratio`, `sdrbox_gpu_memory_used_bytes`, `sdrbox_gpu_memory_total_bytes`, `sdrbox_gpu_clock_hertz`, `sdrbox_gpu_pstate`, power and fan where the card reports them |
 | Radios and stations | the manager | present / job state (as before) | `sdrbox_device_present`, `sdrbox_station_up`, `sdrbox_station_restarts_total`, `sdrbox_messages_total` |
 
 The health checks run with the others (every 5 minutes, and `POST
@@ -19,6 +20,8 @@ The health checks run with the others (every 5 minutes, and `POST
 `/var/log/sdr-box/health.log`. The service user reads the kernel log through
 the `systemd-journal` group (set in `sdrbox.service`). Turn the kernel watch
 off with `--kernel-log-cmd ''`, everything with `--no-metrics`.
+`sdrbox gpu status` prints the GPU numbers by hand, and `sdrbox tune` checks
+the system limits the box relies on ([system-tuning.md](system-tuning.md)).
 
 ## Prometheus and Grafana
 

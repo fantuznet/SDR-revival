@@ -4,6 +4,11 @@ The library is looked for in $SDRDSP_VK_LIB, /usr/lib/sdrdsp (the package),
 then native/vulkan/build in a source checkout. Device choice follows
 $SDRDSP_VULKAN_DEVICE (index from `sdrdsp accel`), and software renderers
 such as lavapipe are only used with SDRDSP_VULKAN_SOFTWARE=1 (tests, CI).
+
+GPU memory is capped per plan: a channelizer that needs more than
+$SDRDSP_VK_MAX_MEMORY_MB (default: a quarter of the card's VRAM, so several
+receivers and the waterfall fit beside a desktop on a 1 GB GTX 750) is
+refused, and that receiver runs on the CPU instead.
 """
 
 from __future__ import annotations
@@ -16,7 +21,9 @@ import numpy as np
 
 from .plan import FastConvPlan
 
-ABI = 1
+ABI = 2
+VRAM_SHARE = 4  # default cap per plan: VRAM / VRAM_SHARE
+MIN_FREE_MB = 64  # NVIDIA: VRAM left free for the desktop and other receivers
 TIMEOUT_MS = 5000
 SEARCH = [
     Path("/usr/lib/sdrdsp/libsdrdsp-vk.so"),
@@ -85,7 +92,7 @@ def list_devices() -> list[dict]:
         raise VulkanError(last_error())
     out = []
     for line in buf.value.decode(errors="replace").splitlines():
-        idx, kind, name, api, driver, compute = line.split("\t")
+        idx, kind, name, api, driver, compute, vendor, device, vram = line.split("\t")
         out.append(
             {
                 "index": int(idx),
@@ -94,9 +101,42 @@ def list_devices() -> list[dict]:
                 "api": api,
                 "driver": int(driver),
                 "compute": compute == "compute",
+                **_ids(vendor, device, vram, int(driver)),
             }
         )
     return out
+
+
+def _ids(vendor: str, device: str, vram: str, driver: int) -> dict:
+    from ..gpuinfo import decode_driver_version
+
+    v = int(vendor, 16)
+    return {
+        "vendor_id": v,
+        "device_id": int(device, 16),
+        "vram": int(vram),
+        "driver_version": decode_driver_version(v, driver),
+    }
+
+
+def plan_memory(plan: FastConvPlan) -> int:
+    """GPU bytes a channelizer plan allocates (sdrvk_chan_new: input, two FFT
+    work buffers, twiddles, filters, two channel buffers and the readback)."""
+    msum = sum(c.m for c in plan.channels)
+    item = 8  # complex64
+    inp = (plan.overlap + plan.blocks * plan.hop) * item
+    work = 2 * plan.blocks * plan.n * item
+    small = (plan.n // 2 + msum) * item
+    chans = 3 * plan.blocks * msum * item
+    return inp + work + small + chans
+
+
+def memory_cap(vram: int) -> int | None:
+    """Most GPU bytes one plan may use: $SDRDSP_VK_MAX_MEMORY_MB, else VRAM/4."""
+    env = os.environ.get("SDRDSP_VK_MAX_MEMORY_MB", "").strip()
+    if env:
+        return int(float(env) * 2**20)
+    return vram // VRAM_SHARE if vram else None
 
 
 def software_allowed() -> bool:
@@ -118,14 +158,18 @@ class Context:
             raise VulkanError(last_error())
         buf = ctypes.create_string_buffer(1024)
         lib.sdrvk_info(self.ptr, buf, len(buf))
-        kind, name, api, driver, maxbuf = buf.value.decode(errors="replace").split("\t")
+        fields = buf.value.decode(errors="replace").split("\t")
+        kind, name, api, driver, maxbuf, vendor, device, vram = fields
         self.info = {
             "type": kind,
             "name": name,
             "api": api,
             "driver": int(driver),
             "max_buffer": int(maxbuf),
+            **_ids(vendor, device, vram, int(driver)),
         }
+        cap = memory_cap(self.info["vram"])
+        self.info["plan_memory_cap"] = cap
 
     @property
     def label(self) -> str:
@@ -151,6 +195,25 @@ class VulkanBackend:
         self.plan = plan
         self.ctx = ctx or Context()
         self.name = f"vulkan: {self.ctx.label}"
+        need = plan_memory(plan)
+        cap = self.ctx.info.get("plan_memory_cap")
+        if cap is not None and need > cap:
+            raise VulkanError(
+                f"channelizer needs {need / 2**20:.0f} MiB of GPU memory, over the "
+                f"{cap / 2**20:.0f} MiB cap per receiver (SDRDSP_VK_MAX_MEMORY_MB; "
+                f"card has {self.ctx.info['vram'] / 2**20:.0f} MiB)"
+            )
+        if self.ctx.info.get("vendor_id") == 0x10DE:
+            from ..gpuinfo import nvidia_free_mib
+
+            free = nvidia_free_mib()
+            floor = float(os.environ.get("SDRDSP_VK_MIN_FREE_MB", "") or MIN_FREE_MB)
+            if free is not None and free < floor + need / 2**20:
+                raise VulkanError(
+                    f"only {free:.0f} MiB free on the GPU (keeping {floor:.0f} MiB spare, "
+                    "SDRDSP_VK_MIN_FREE_MB); this receiver runs on the CPU"
+                )
+        self.memory = need
         chans = plan.channels
         k = np.array([c.k for c in chans], dtype=np.int32)
         lm = np.array([c.log2m for c in chans], dtype=np.int32)

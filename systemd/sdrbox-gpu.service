@@ -1,0 +1,16 @@
+# sdrbox-gpu: NVIDIA persistence mode and the optional power limit at boot
+# (sdrbox gpu apply, settings in /etc/default/sdrbox-gpu, docs/nvidia.md).
+# Does nothing on boxes without NVIDIA's driver.
+[Unit]
+Description=sdrbox NVIDIA GPU settings (persistence, power limit)
+ConditionPathExists=/usr/bin/nvidia-smi
+After=systemd-modules-load.service
+Before=sdrbox.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sdrbox gpu apply
+
+[Install]
+WantedBy=multi-user.target

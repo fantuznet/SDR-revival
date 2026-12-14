@@ -123,6 +123,7 @@ class MetricsExtension(Extension):
         min_free_gb: float = 20.0,
         sys_class: Path = Path("/sys/class"),
         proc: Path = Path("/proc"),
+        gpu: Any = None,
     ):
         self.manager = manager
         self.data_dir = data_dir
@@ -142,6 +143,12 @@ class MetricsExtension(Extension):
         self._thread: threading.Thread | None = None
         # Some sensors (disk and NVMe hwmon) answer slowly: read them at most every 30 s.
         self._temp: tuple[float, float | None] = (-1e9, None)
+        # NVIDIA GPU (nvidia-smi, cached 15 s); silent without one.
+        if gpu is None:
+            from .gpu import Telemetry
+
+            gpu = Telemetry()
+        self.gpu = gpu
 
     # -- counting -----------------------------------------------------------
     def attach(self, manager: Any) -> None:
@@ -234,6 +241,7 @@ class MetricsExtension(Extension):
                 out.append(Result("disk", "free space", "FAIL", f"{free_gb:.1f} GB left"))
             elif free_gb < self.min_free_gb:
                 out.append(Result("disk", "free space", "WARN", f"{free_gb:.1f} GB left"))
+        out += [Result(*r) for r in self.gpu.health()]
         return out
 
     def render(self) -> str:
@@ -318,6 +326,7 @@ class MetricsExtension(Extension):
         temp = self.temperature()
         if temp is not None:
             e.add("sdrbox_temperature_celsius", "gauge", "hottest temperature sensor", temp)
+        self.gpu.metrics(e.add)
         return e.text()
 
     def routes(self, app) -> None:

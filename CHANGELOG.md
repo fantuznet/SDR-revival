@@ -11,7 +11,50 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- NVIDIA Maxwell support, checked end to end for the GTX 745 and GTX 750
+  ([docs/nvidia.md](docs/nvidia.md)). `scripts/08-nvidia.sh` (also
+  `01-install.sh --nvidia`) installs the driver branch that supports the
+  card (Debian 13: 550 from `non-free`; Ubuntu 26.04: `nvidia:580` through
+  `ubuntu-drivers`), never the `-open` kernel modules on pre-Turing cards,
+  and pins apt below 590, which drops Maxwell, Pascal and Volta.
+- `sdrdsp accel` names the GPU on the PCI bus, its kernel driver, the last
+  NVIDIA branch for it and what to fix (open modules, a too-new driver,
+  missing Vulkan ICD, NVK hidden by Debian 13's Mesa); `--sweep` times the
+  GPU and CPU channelizers for 8 to 64 channels. `python3 -m
+  sdrdsp.gpuinfo` gives the same report without Vulkan.
+- GPU memory caps: a channelizer may use at most a quarter of the card's
+  memory (`SDRDSP_VK_MAX_MEMORY_MB`), and on NVIDIA cards at least 64 MiB
+  stay free (`SDRDSP_VK_MIN_FREE_MB`); otherwise that receiver runs on the
+  CPU and says why.
+- `sdrbox gpu status` and `sdrbox gpu apply`: NVIDIA temperature, load,
+  memory, clocks, power and persistence through `nvidia-smi`; persistence
+  mode and an optional power limit (`/etc/default/sdrbox-gpu`) at boot by
+  `sdrbox-gpu.service`. The same numbers in `/metrics` (`sdrbox_gpu_*`) and
+  in the health checks (temperature, full memory). `sdrbox perf` reports
+  name the GPU.
+- `sdrbox tune` ([docs/system-tuning.md](docs/system-tuning.md)): checks the
+  system limits an SDR box needs and offers the optional ones
+  (`sudo sdrbox tune apply rt-users|writeback|irqbalance`, `revert`).
+  `sdrbox doctor` includes it, `sdrdsp accel` and `sdrbox gpu status`.
+
+### Changed
+
+- The sdrbox package raises the socket buffer ceilings to 100 MiB on the PC
+  too (`/usr/lib/sysctl.d/60-sdr-box.conf`), for SoapyRemote streams from
+  Pi edge nodes; before only the Pi had them. `sdrbox.service` gets
+  `LimitNOFILE=65536` and `LimitRTPRIO=50`.
+- The Vulkan library (`sdrdsp-vulkan`) reports the PCI vendor and device ids
+  and the VRAM size (library ABI 2; install `sdrdsp` and `sdrdsp-vulkan` of
+  the same version, as their dependencies already require).
+
+### Fixed
+
+- docs/gpu.md said a GTX 750 works through NVK in both live images. Debian
+  13's Mesa (25.0) does not enable NVK on Maxwell to Volta cards, so on
+  Debian 13 such a card needs NVIDIA's driver; Ubuntu 26.04's Mesa does
+  list it.
 
 ## [0.8.0] - 2026-12-14
 

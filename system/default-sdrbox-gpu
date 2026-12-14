@@ -1,0 +1,9 @@
+# NVIDIA GPU settings applied at boot by sdrbox-gpu.service (sdrbox gpu apply).
+# See docs/nvidia.md. Apply now: sudo systemctl restart sdrbox-gpu
+
+# Keep the driver loaded between receivers (nvidia-persistenced, or nvidia-smi -pm 1).
+SDRBOX_GPU_PERSISTENCE=1
+
+# Power limit in watts, clamped to what the card allows. Maxwell GeForce cards
+# (GTX 745, GTX 750) have no settable limit; it is then ignored.
+#SDRBOX_GPU_POWER_LIMIT_W=40
