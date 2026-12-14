@@ -13,6 +13,40 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Weak signals in heavy noise ([docs/weak-signals.md](docs/weak-signals.md)):
+  `sdrdsp weak demo|scan|match|fold|coherence|combine|coincide` with a
+  matched filter, CA-CFAR, coherent and incoherent folding, long-FFT
+  carrier search, cyclostationary (cycle frequency) detection, spectral
+  kurtosis with time-frequency excision, a noise blanker, two-receiver
+  coherence with an exact threshold, multi-receiver alignment and
+  maximal-ratio combining (the TDOA correlator), and coincidence between
+  channels or nodes with a chance-rate p-value. Each method has a
+  simulated scene that checks its own answer, on noise alone too.
+- Environment context ([docs/environment.md](docs/environment.md)):
+  `sdrdsp context fetch|show|import-strikes|correlate` for earthquakes
+  (USGS, EMSC), Kp and its forecast, 10.7 cm flux and X-ray flares (NOAA
+  SWPC), thunderstorms, CAPE and pressure-level soundings (Open-Meteo) and
+  ionosondes (KC2G); lightning only from your own export (Blitzortung
+  terms) or the sferics counter. Lagged correlation with circular-shift
+  p-values, superposed-epoch analysis and coincidence-after-event tests.
+- Propagation ([docs/propagation.md](docs/propagation.md)):
+  `sdrdsp prop profile|horizon|viewshed|reflectors|tropo|windows|dem-fetch|demo`
+  with Copernicus GLO-30 and SRTM terrain (numpy GeoTIFF reader, no GDAL),
+  Fresnel clearance, Deygout knife-edge diffraction (ITU-R P.526),
+  two-ray reflection, troposcatter (ITU-R P.452), terrain echoes, ducting
+  and k-factor from the weather (ITU-R P.453), an HF MUF/LUF planning
+  model, and an advice-only TX-window planner for the HB9 bands (F2,
+  sporadic E, meteor showers, aurora, tropo).
+- RF-pollution map ([docs/rf-map.md](docs/rf-map.md)):
+  `sdrdsp rfmap fetch|import|wigle-api|map|sites|tdoa|demo` estimates
+  noise per map cell from OpenStreetMap land use (ITU-R P.372), power
+  lines and electrified railways, transmitters (OSM, transmitter lists,
+  OpenCelliD) with terrain shadowing and front-end overload, and WiFi
+  counts (no MAC addresses kept); suggests quiet sites and TDOA node
+  layouts with the `tdoa plan` error model.
+- Workflow "Live data sources" (weekly and on demand): the context
+  fetchers, Overpass and a Copernicus tile against the real services.
+
 - Demo website on GitHub Pages ([docs/demo-site.md](docs/demo-site.md)):
   the real dashboard replaying a recorded `--simulate demo` session, a TDOA
   hunt on a Leaflet map (hyperbolas, ellipses, expected-error map), ADS-B

@@ -1,0 +1,64 @@
+{
+ "type": "FeatureCollection",
+ "metadata": {
+  "generated": 1797206400000,
+  "title": "USGS Earthquakes (made-up fixture)",
+  "count": 3
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.1,
+    "place": "made-up place A",
+    "time": 1796872365000,
+    "type": "earthquake"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7.4,
+     46.3,
+     8.2
+    ]
+   },
+   "id": "fx1"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 2.8,
+    "place": "made-up place B",
+    "time": 1797055200000,
+    "type": "earthquake"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     6.8,
+     46.6,
+     5.0
+    ]
+   },
+   "id": "fx2"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 5.0,
+    "place": "made-up place C",
+    "time": 1796948000000,
+    "type": "earthquake"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     10.0,
+     44.0,
+     12.0
+    ]
+   },
+   "id": "fx3"
+  }
+ ]
+}
