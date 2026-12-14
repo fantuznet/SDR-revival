@@ -1,0 +1,59 @@
+[
+ {
+  "cs": 80,
+  "fof2": 4.2,
+  "fof1": null,
+  "foe": null,
+  "hmf2": 290.0,
+  "md": 3.1,
+  "mufd": 13.0,
+  "tec": null,
+  "time": "2026-12-14T02:30:00",
+  "station": {
+   "id": "1",
+   "name": "Made-up Ionosonde North",
+   "code": "XX001",
+   "latitude": "48.0",
+   "longitude": "8.5",
+   "use_for_essn": true
+  }
+ },
+ {
+  "cs": 60,
+  "fof2": 4.8,
+  "fof1": null,
+  "foe": null,
+  "hmf2": 300.0,
+  "md": 3.0,
+  "mufd": 14.4,
+  "tec": null,
+  "time": "2026-12-14T02:30:00",
+  "station": {
+   "id": "2",
+   "name": "Made-up Ionosonde South",
+   "code": "XX002",
+   "latitude": "42.0",
+   "longitude": "372.5",
+   "use_for_essn": true
+  }
+ },
+ {
+  "cs": 90,
+  "fof2": 7.1,
+  "fof1": null,
+  "foe": null,
+  "hmf2": 310.0,
+  "md": 2.9,
+  "mufd": 20.6,
+  "tec": null,
+  "time": "2026-12-14T02:30:00",
+  "station": {
+   "id": "3",
+   "name": "Made-up Ionosonde Far",
+   "code": "XX003",
+   "latitude": "-30.0",
+   "longitude": "150.0",
+   "use_for_essn": true
+  }
+ }
+]

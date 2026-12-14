@@ -1,0 +1,62 @@
+{
+ "type": "FeatureCollection",
+ "metadata": {
+  "count": 2
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7.4,
+     46.3,
+     -8.0
+    ]
+   },
+   "id": "20261210_0000001",
+   "properties": {
+    "source_id": "1",
+    "source_catalog": "EMSC-RTS",
+    "lastupdate": "2026-12-10T03:20:00.0Z",
+    "time": "2026-12-10T03:12:45.1Z",
+    "flynn_region": "MADE-UP REGION",
+    "lat": 46.3,
+    "lon": 7.4,
+    "depth": 8.0,
+    "evtype": "ke",
+    "auth": "XX",
+    "mag": 4.0,
+    "magtype": "ml",
+    "unid": "20261210_0000001"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7.1,
+     46.45,
+     -3.0
+    ]
+   },
+   "id": "20261213_0000002",
+   "properties": {
+    "source_id": "2",
+    "source_catalog": "EMSC-RTS",
+    "lastupdate": "2026-12-13T11:00:00.0Z",
+    "time": "2026-12-13T10:41:02.0Z",
+    "flynn_region": "MADE-UP REGION",
+    "lat": 46.45,
+    "lon": 7.1,
+    "depth": 3.0,
+    "evtype": "ke",
+    "auth": "XX",
+    "mag": 1.9,
+    "magtype": "ml",
+    "unid": "20261213_0000002"
+   }
+  }
+ ]
+}

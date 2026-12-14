@@ -1,0 +1,277 @@
+{
+ "version": 0.6,
+ "generator": "made-up fixture",
+ "osm3s": {
+  "copyright": "Made-up data in the Overpass format"
+ },
+ "elements": [
+  {
+   "type": "way",
+   "tags": {
+    "landuse": "residential",
+    "name": "Made-up Town"
+   },
+   "geometry": [
+    {
+     "lat": 46.518,
+     "lon": 6.952
+    },
+    {
+     "lat": 46.518,
+     "lon": 6.9879999999999995
+    },
+    {
+     "lat": 46.542,
+     "lon": 6.9879999999999995
+    },
+    {
+     "lat": 46.542,
+     "lon": 6.952
+    },
+    {
+     "lat": 46.518,
+     "lon": 6.952
+    }
+   ],
+   "id": 1
+  },
+  {
+   "type": "way",
+   "tags": {
+    "landuse": "industrial"
+   },
+   "geometry": [
+    {
+     "lat": 46.518,
+     "lon": 6.949
+    },
+    {
+     "lat": 46.518,
+     "lon": 6.961
+    },
+    {
+     "lat": 46.525999999999996,
+     "lon": 6.961
+    },
+    {
+     "lat": 46.525999999999996,
+     "lon": 6.949
+    },
+    {
+     "lat": 46.518,
+     "lon": 6.949
+    }
+   ],
+   "id": 2
+  },
+  {
+   "type": "way",
+   "tags": {
+    "landuse": "commercial"
+   },
+   "geometry": [
+    {
+     "lat": 46.53,
+     "lon": 6.968000000000001
+    },
+    {
+     "lat": 46.53,
+     "lon": 6.976
+    },
+    {
+     "lat": 46.536,
+     "lon": 6.976
+    },
+    {
+     "lat": 46.536,
+     "lon": 6.968000000000001
+    },
+    {
+     "lat": 46.53,
+     "lon": 6.968000000000001
+    }
+   ],
+   "id": 3
+  },
+  {
+   "type": "node",
+   "lat": 46.56,
+   "lon": 7.06,
+   "tags": {
+    "man_made": "mast",
+    "tower:type": "communication",
+    "communication:radio": "fm",
+    "name": "Made-up FM tower"
+   },
+   "id": 4
+  },
+  {
+   "type": "node",
+   "lat": 46.532,
+   "lon": 6.975,
+   "tags": {
+    "man_made": "mast",
+    "tower:type": "communication",
+    "communication:mobile_phone": "yes"
+   },
+   "id": 5
+  },
+  {
+   "type": "node",
+   "lat": 46.47,
+   "lon": 7.03,
+   "tags": {
+    "man_made": "tower",
+    "tower:type": "communication"
+   },
+   "id": 6
+  },
+  {
+   "type": "way",
+   "tags": {
+    "power": "line",
+    "voltage": "380000"
+   },
+   "geometry": [
+    {
+     "lat": 46.4,
+     "lon": 7.06
+    },
+    {
+     "lat": 46.5,
+     "lon": 7.065
+    },
+    {
+     "lat": 46.62,
+     "lon": 7.07
+    }
+   ],
+   "id": 7
+  },
+  {
+   "type": "way",
+   "tags": {
+    "power": "minor_line",
+    "voltage": "16000"
+   },
+   "geometry": [
+    {
+     "lat": 46.53,
+     "lon": 6.97
+    },
+    {
+     "lat": 46.5,
+     "lon": 6.99
+    }
+   ],
+   "id": 8
+  },
+  {
+   "type": "way",
+   "tags": {
+    "power": "cable",
+    "voltage": "110000"
+   },
+   "geometry": [
+    {
+     "lat": 46.5,
+     "lon": 6.9
+    },
+    {
+     "lat": 46.5,
+     "lon": 7.1
+    }
+   ],
+   "id": 9
+  },
+  {
+   "type": "node",
+   "lat": 46.53,
+   "lon": 6.99,
+   "tags": {
+    "power": "substation",
+    "voltage": "110000"
+   },
+   "id": 10
+  },
+  {
+   "type": "way",
+   "tags": {
+    "railway": "rail",
+    "electrified": "contact_line",
+    "voltage": "15000"
+   },
+   "geometry": [
+    {
+     "lat": 46.52,
+     "lon": 6.85
+    },
+    {
+     "lat": 46.525,
+     "lon": 6.97
+    },
+    {
+     "lat": 46.53,
+     "lon": 7.15
+    }
+   ],
+   "id": 11
+  },
+  {
+   "type": "way",
+   "tags": {
+    "aeroway": "aerodrome",
+    "name": "Made-up Airfield"
+   },
+   "geometry": [
+    {
+     "lat": 46.446000000000005,
+     "lon": 6.92
+    },
+    {
+     "lat": 46.446000000000005,
+     "lon": 6.9399999999999995
+    },
+    {
+     "lat": 46.454,
+     "lon": 6.9399999999999995
+    },
+    {
+     "lat": 46.454,
+     "lon": 6.92
+    },
+    {
+     "lat": 46.446000000000005,
+     "lon": 6.92
+    }
+   ],
+   "id": 12
+  },
+  {
+   "type": "node",
+   "lat": 46.452,
+   "lon": 6.94,
+   "tags": {
+    "navigationaid": "vor",
+    "name": "XXX"
+   },
+   "id": 13
+  },
+  {
+   "type": "node",
+   "lat": 46.6,
+   "lon": 7.1,
+   "tags": {
+    "man_made": "monitoring_station",
+    "monitoring:radar": "yes"
+   },
+   "id": 14
+  },
+  {
+   "type": "node",
+   "lat": 46.6,
+   "lon": 7.1,
+   "id": 15
+  }
+ ]
+}
