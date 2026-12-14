@@ -49,6 +49,9 @@ export SDRDSP_VULKAN_SOFTWARE=1
 check "sdrdsp accel: GPU path matches the CPU on lavapipe" sdrdsp accel --require-gpu
 sdrdsp accel || true
 check "sdrdsp accel --json names the device" bash -c "sdrdsp accel --json --no-check | grep -q '\"selected\": {'"
+check "...with its ids and memory, and the PCI/driver report" bash -c \
+  "sdrdsp accel --json --no-check | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"selected\"][\"vram\"] > 0 and \"gpus\" in d[\"hardware\"], d'"
+check "sdrdsp accel --sweep runs" bash -c "sdrdsp accel --sweep | grep -q '^Sweep:'"
 check "without software Vulkan, auto mode keeps the CPU path" bash -c \
   "SDRDSP_VULKAN_SOFTWARE=0 sdrdsp accel --no-check | grep -q 'GNU Radio per-channel filters'"
 # The accel tests against the installed package: a copy of them outside the

@@ -28,6 +28,8 @@ FEATURES: list[str] = [
     "sdrbox.doctor",
     "sdrbox.bench",
     "sdrbox.metrics",
+    "sdrbox.gpu",
+    "sdrbox.tune",
     "sdrbox.power",
     "sdrbox.txguard",
     "sdrbox.backup",
