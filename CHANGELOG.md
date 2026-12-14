@@ -76,8 +76,45 @@ cut one: [docs/releasing.md](docs/releasing.md).
   online platform of `sdrdsp hub` to catch API changes. Not part of the CI
   gate.
 
+- Stronger test harnesses ([docs/testing.md](docs/testing.md)): property-based
+  tests (Hypothesis) for the stations file, frequencies, the message store,
+  CSV export, captures and geodesy; supervisor fault injection; database and
+  backup integrity tests; docs-versus-command-line checks for every
+  `sdrbox` and `sdrdsp` command; a soak test of the real server; coverage
+  tables in each CI run's summary; registered pytest markers.
+- Nightly workflow on GitHub's runners (`nightly.yml`): both suites on
+  Debian and Ubuntu, x86-64 and ARM64, in random order with thousands of
+  property examples and Vulkan parity; a flake hunt; a 30-minute soak;
+  mutation testing per module. A failed night opens an issue.
+- `sdrbox restore FILE --verify`: checks a backup without writing anything.
+  Backups now record a SHA-256 for every file and SQLite's integrity check of
+  the database copy, and `sdrbox backup` reads back what it wrote.
+
 ### Fixed
 
+- A decoder that printed bytes that are not UTF-8 stopped its job's output
+  reader: the job showed "running" forever, its decodes were lost and its
+  pipe filled up. Output is now decoded with replacement characters.
+- A job that crashed five times over its whole life (say once a week) was
+  given up for good. Only five crashes in a row without a healthy run of
+  five minutes give up now; `restarts` still counts them all.
+- The stations file: odd values (`freq: .inf`, `gain: high`, `devices` as a
+  list, a list as a station's `device`, `profiles: 5`, `autostart: "no"`)
+  crashed `sdrbox check` with a traceback instead of a message; `autostart`
+  must now be true or false.
+- Backups: a symlink in a backed-up folder made the whole archive
+  unrestorable (restore takes regular files only); now it is skipped and
+  listed. A truncated archive could pass, because nothing read to the gzip
+  trailer; restore now checks it and refuses damaged archives before writing
+  anything, and writes each file through a temporary name.
+- Two processes opening a new message database at once (the service and a
+  `sdrbox messages` export) could fail with "database is locked".
+- `sdrdsp`: an empty recording crashed the capture reader (waterfall,
+  replay); altitudes south of 89° S were 12,700 km off; `inf` and `nan`
+  were accepted as frequencies.
+- docs/architecture.md listed `sdrbox assign` and `sdrbox free`, which never
+  existed; `sdrbox runs list|show` had no help text.
+- A flaky TDOA node-health test (an exact match on a measured clock offset).
 - Inventions that passed only on lucky scenes, found by the soak run:
   `spectrum-watch` now sorts emitters by their width in one sweep, so a
   frequency hopper is no longer mistaken for WiFi; `hydrogen` averages

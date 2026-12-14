@@ -84,6 +84,14 @@ scale. The floor rising with gain until it stops rising faster than the
 gain is where the antenna's own noise takes over: more gain past that point
 adds nothing but overload risk.
 
+`sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio and
+keeps the result in the calibration log. On a radio sdrbox does not manage
+(or with `simulate`), run it directly:
+
+```sh
+python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna gps-patch
+```
+
 ## Antenna ranking
 
 Measure each antenna on the same radio, same bands, same gains:

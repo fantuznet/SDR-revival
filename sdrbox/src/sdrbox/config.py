@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -83,14 +84,23 @@ _STATION_KEYS = {
 }
 
 
+def _mapping(what: str, raw: Any) -> dict[str, Any]:
+    """A section that must be a mapping (empty when left out)."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{what}: expected a mapping, got {type(raw).__name__}")
+    return raw
+
+
 def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> Station:
     if not isinstance(raw, dict):
         raise ConfigError(f"station {name!r}: expected a mapping")
     device = raw.get("device")
-    if device not in devices:
+    if not isinstance(device, str) or device not in devices:
         raise ConfigError(f"station {name!r}: unknown device {device!r}")
     run = raw.get("run")
-    if run not in RUN_TYPES:
+    if not isinstance(run, str) or run not in RUN_TYPES:
         raise ConfigError(
             f"station {name!r}: run must be one of {', '.join(RUN_TYPES)}, got {run!r}"
         )
@@ -112,17 +122,37 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         except ValueError as exc:
             raise ConfigError(f"station {name!r}: {exc}") from None
     gain = raw.get("gain")
+    if gain is not None:
+        try:
+            gain = float(gain)
+        except (TypeError, ValueError):
+            raise ConfigError(f"station {name!r}: gain must be a number, got {gain!r}") from None
+        if not math.isfinite(gain):
+            raise ConfigError(f"station {name!r}: gain must be a finite number")
+    profiles = raw.get("profiles", ())
+    if isinstance(profiles, str):
+        profiles = [profiles]
+    if not isinstance(profiles, list | tuple) or not all(
+        isinstance(p, str | int) for p in profiles
+    ):
+        raise ConfigError(f"station {name!r}: profiles must be a list of profile names")
+    autostart = raw.get("autostart", True)
+    if not isinstance(autostart, bool):
+        raise ConfigError(f"station {name!r}: autostart must be true or false, got {autostart!r}")
+    decoder = raw.get("decoder")
+    if decoder is not None and not isinstance(decoder, str):
+        raise ConfigError(f"station {name!r}: decoder must be a name, got {decoder!r}")
     return Station(
         name=name,
         device=device,
         run=run,
         freq=freq,
         rate=rate,
-        gain=float(gain) if gain is not None else None,
-        decoder=raw.get("decoder"),
-        profiles=tuple(str(p) for p in raw.get("profiles", ())),
+        gain=gain,
+        decoder=decoder,
+        profiles=tuple(str(p) for p in profiles),
         offset=offset,
-        autostart=bool(raw.get("autostart", True)),
+        autostart=autostart,
         extra={k: v for k, v in raw.items() if k not in _STATION_KEYS},
     )
 
@@ -130,6 +160,8 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
 def _ppm(name: str, raw: Any) -> float:
     try:
         ppm = float(raw)
+        if isinstance(raw, bool) or not math.isfinite(ppm):
+            raise ValueError
     except (TypeError, ValueError):
         raise ConfigError(f"device {name!r}: ppm must be a number, got {raw!r}") from None
     if not -200 <= ppm <= 200:
@@ -179,20 +211,24 @@ def parse(data: dict[str, Any]) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("stations file must be a mapping with 'devices' and 'stations'")
     devices: dict[str, DeviceSpec] = {}
-    for name, raw in (data.get("devices") or {}).items():
+    for name, raw in _mapping("devices", data.get("devices")).items():
         if not isinstance(raw, dict) or not isinstance(raw.get("match"), dict) or not raw["match"]:
             raise ConfigError(f"device {name!r}: needs a non-empty 'match' mapping")
         ppm = _ppm(name, raw.get("ppm", 0))
         devices[name] = DeviceSpec(
             name=name,
             match={str(k): str(v) for k, v in raw["match"].items()},
-            options={str(k): str(v) for k, v in (raw.get("options") or {}).items()},
+            options={
+                str(k): str(v)
+                for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
+            },
             ppm=ppm,
             power=_power(name, raw.get("power")),
             clock=_clock(name, raw, ppm),
         )
     stations = {
-        name: _station(name, raw, devices) for name, raw in (data.get("stations") or {}).items()
+        name: _station(name, raw, devices)
+        for name, raw in _mapping("stations", data.get("stations")).items()
     }
     for dev in devices:
         auto = [s.name for s in stations.values() if s.device == dev and s.autostart]

@@ -228,6 +228,8 @@ reaches several nodes, each stamped by the node's 12 MHz counter:
 ```sh
 python3 -m sdrdsp adsb-sync record  /etc/sdrbox/tdoa-nodes.toml /srv/sdr/adsb-frames.jsonl --seconds 600
 python3 -m sdrdsp adsb-sync analyse /etc/sdrbox/tdoa-nodes.toml /srv/sdr/adsb-frames.jsonl --markdown
+# No nodes yet? Made-up aircraft over your nodes file, to try analyse with:
+python3 -m sdrdsp adsb-sync simulate /etc/sdrbox/tdoa-nodes.toml /tmp/sim-frames.jsonl --seconds 300
 ```
 
 `analyse` does two things:
