@@ -16,6 +16,7 @@
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
+    python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
 With --events, rx, multi and record print one JSON object per line on stdout
@@ -534,6 +535,10 @@ def main(argv=None):
     add_noisemap(sub)
     add_tdoa(sub)
     add_adsb_sync(sub)
+
+    from .inventions.cli import add_parser as add_invent
+
+    add_invent(sub)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])

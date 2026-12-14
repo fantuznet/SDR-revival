@@ -153,6 +153,7 @@ check "sdrbox --simulate demo devices" sdrbox --simulate demo devices
 check "sdr-record prints its usage" bash -c 'sdr-record 2>&1 | grep -q "Usage: sdr-record"'
 check "sdrdsp --help" sdrdsp --help
 check "sdrdsp testsignal (GNU Radio, no radio)" sdrdsp testsignal /tmp/sdrdsp-test --seconds 1
+check "sdrdsp invent demo all (inventions, numpy only)" sdrdsp invent demo all
 check "sdrbox bench --simulate demo: every radio PASS" \
   bash -c 'sdrbox --simulate demo bench --seconds 1 --carrier 100.1M --report-dir /tmp/bench | grep -q "Overall: \*\*PASS\*\*" && ls /tmp/bench/bench-*.json'
 check "sdrbox backup and restore round trip" \
