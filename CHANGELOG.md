@@ -47,6 +47,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
   stub) and references for every experiment, both checked by the tests.
 
+### Fixed
+
+- The dashboard could stay on "connecting" for minutes after a start: the
+  first status poll planned satellite passes while holding the scheduler
+  lock, and fetching the orbital elements from CelesTrak can take 30 s per
+  request (or time out offline). The status now plans without passes until
+  the elements have loaded in the background, and the scheduler fetches
+  them outside its lock. This was the intermittent "Dashboard in a browser"
+  CI failure.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added
