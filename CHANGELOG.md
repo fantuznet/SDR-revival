@@ -79,12 +79,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Live images, faster and slimmer ([image/README.md](image/README.md#live-usb-image)):
   a lean initramfs for the ISO (no graphics, network or server storage
   drivers and no firmware; they load from the system a moment later), no
-  second initramfs inside the root filesystem, no leftover C compiler, no
-  documentation, translations only for English, German, French and Italian,
+  second initramfs inside the root filesystem, no documentation, translations only for English, German, French and Italian,
   no wallpaper collection; hardware database and library caches built with
   the image instead of at every boot; on live sessions only, no apt,
   man-db, fstrim or e2scrub timers and a journal capped at 64 MB; the boot
-  menu waits 5 s instead of 10.
+  menu waits 5 s instead of 10. In CI: ISOs 14-15 % smaller (Debian amd64
+  1009 -> 865 MiB), initramfs about half (Ubuntu 84 -> 35 MiB), RAM in use
+  after a toram boot 250 MiB lower.
+
 - `sdrbox-live install` picks the target from a numbered list with size,
   model, serial, bus and what is on each disk. It never offers or accepts
   the boot stick (also after a toram boot), an `SDRBOX-DATA` or persistence
@@ -93,6 +95,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Live boots no longer wait 6 s for a data disk profile that is not opted
+  in (`sdrbox-profile.service` held up SSH, sdrbox and the desktop on every
+  live boot without a data disk).
 - docs/gpu.md said a GTX 750 works through NVK in both live images. Debian
   13's Mesa (25.0) does not enable NVK on Maxwell to Volta cards, so on
   Debian 13 such a card needs NVIDIA's driver; Ubuntu 26.04's Mesa does

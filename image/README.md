@@ -206,7 +206,8 @@ memory for the radios:
   the PC's firmware to read from a slow stick.
 - **No duplicate or build-only files**: the root filesystem carries no second
   initramfs (the installer makes one for the installed system), no C
-  compiler (only needed to build the GPU accelerator), no documentation
+  compiler when nothing else needs it (it built the GPU accelerator; today
+  the SDR++ package depends on it, so it stays), no documentation
   (copyright notices stay), translations only for English, German, French
   and Italian, no wallpaper collection. Manual pages stay. dpkg keeps these
   paths out on upgrades too (`/etc/dpkg/dpkg.cfg.d/sdr-box-slim`; delete it
