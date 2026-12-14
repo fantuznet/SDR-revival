@@ -196,6 +196,7 @@ matches x86 on the receive chains.
 
 The more samples a second, the bigger the gain. Each buffer costs at most
 256 k × 8 bytes = 2 MB of RAM per block, a few MB per job.
+
 ### Shared CPU channelizer (sdrdsp 0.8.0)
 
 Many NBFM channels from one 10 MS/s stream, real-time factor on the four
