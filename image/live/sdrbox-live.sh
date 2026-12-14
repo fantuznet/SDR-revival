@@ -12,11 +12,17 @@
 #   sudo sdrbox-live install [--disk DISK] [--yes-erase] [options]
 #                                       install the live system to a disk
 #   sudo sdrbox-live credentials        apply sdrbox-credentials.txt (at boot)
+#   sudo sdrbox-live install-candidates the disks the installer would offer
+#   sudo sdrbox-live data-disk [--list]  use a USB disk for recordings, decoded
+#                                       messages, logs and settings (label
+#                                       SDRBOX-DATA; keeps the files on it)
 #   sdrbox-live selftest                CI boot checks (sdrbox.selftest=<step>)
 #
 # install options:
 #   --disk DISK           target disk, e.g. /dev/nvme0n1 (asked when missing)
 #   --yes-erase           do not ask before erasing DISK (needs --disk)
+#   --erase-existing      with --yes-erase: also erase a disk that already has
+#                         partitions or file systems (refused otherwise)
 #   --hostname NAME       default: the live hostname (sdrbox)
 #   --password-file FILE  password for the user, first line of FILE (else from
 #                         sdrbox-credentials.txt, else asked, else random)
@@ -77,12 +83,77 @@ check_install_disk() {
   [[ "$disk" != "$medium" ]] || die "$disk is the stick this system runs from"
   labels="$(lsblk -rn -o LABEL "$disk")" || die "Cannot inspect labels on $disk"
   if grep -qxE "SDRBOX_LIVE|$CFG_LABEL" <<< "$labels"; then die "$disk contains live media"; fi
+  if grep -qxE "SDRBOX-DATA|$PERSIST_LABEL" <<< "$labels"; then
+    die "$disk is an SDR box data or persistence disk; pick another disk (or relabel it first)"
+  fi
   # A failed probe, stacked devices (e.g. an active LVM volume), swap and
   # mounted filesystems all disqualify a target. Never infer 'free' from EOF.
   tree="$(lsblk -rn -o TYPE,MOUNTPOINTS "$disk")" || die "Cannot inspect mounts on $disk"
   while IFS= read -r row; do
     [[ "$row" =~ ^(disk|part)[[:space:]]*$ ]] || die "Cannot confirm $disk is unused ($row)"
   done <<< "$tree"
+}
+
+# check_install_size <disk>: writable and big enough; fails closed when the
+# size cannot be read.
+check_install_size() {
+  local disk=$1 need bytes ro
+  ro="$(cat "/sys/class/block/${disk##*/}/ro" 2>/dev/null)" || die "Cannot read whether $disk is read-only"
+  [[ "$ro" == 0 ]] || die "$disk is read-only"
+  bytes="$(blockdev --getsize64 "$disk" 2>/dev/null)" || die "Cannot read the size of $disk"
+  [[ "$bytes" =~ ^[0-9]+$ ]] || die "Cannot read the size of $disk"
+  need="$(min_install_bytes)"
+  (( bytes >= need )) || die "$disk is too small: the system needs at least $(( need / 1073741824 )) GiB"
+}
+
+# The smallest disk worth installing to: the unpacked system, twice over for
+# updates and recordings, and the boot partitions; at least 8 GiB.
+min_install_bytes() {
+  local sys=0 need
+  [[ -r "$MEDIUM/live/filesystem.size" ]] && sys="$(tr -dc 0-9 < "$MEDIUM/live/filesystem.size")"
+  [[ -n "$sys" && "$sys" -gt 0 ]] || sys="$(df -B1 --output=used "$LIVE_ROOT" 2>/dev/null | tail -n1 | tr -dc 0-9)"
+  need=$(( ${sys:-0} * 2 + 1073741824 ))
+  (( need >= 8589934592 )) || need=8589934592
+  echo "$need"
+}
+
+# disk_has_data <disk>: partitions or any file system / RAID / LVM signature.
+disk_has_data() {
+  [[ -n "$(lsblk -rn -o NAME "$1" | sed 1d)" ]] && return 0
+  [[ -n "$(wipefs -n -O TYPE --noheadings "$1" 2>/dev/null)" ]]
+}
+
+# The stick this system booted from, also after toram unmounted it: the disk
+# whose partitions carry the live image's labels.
+live_media_disks() {
+  local m
+  m="$(medium_disk)"; [[ -n "$m" ]] && echo "$m"
+  lsblk -rnpo PKNAME,LABEL 2>/dev/null | awk -v c="$CFG_LABEL" '$2 == "SDRBOX_LIVE" || $2 == c {print $1}'
+  lsblk -rdnpo NAME,LABEL 2>/dev/null | awk '$2 == "SDRBOX_LIVE" {print $1}'
+}
+
+# install_candidates: one line per disk that could take the install:
+# "<dev>|<size>|<model>|<serial>|<transport>|<used: what is on it, or empty>"
+install_candidates() {
+  local skip dev size model serial tran rm_ what min
+  skip="$(live_media_disks | sort -u)"
+  min="$(min_install_bytes)"
+  while read -r dev; do
+    grep -qxF "$dev" <<< "$skip" && continue
+    [[ "$(cat "/sys/class/block/${dev##*/}/ro" 2>/dev/null || echo 0)" == 0 ]] || continue
+    (( $(blockdev --getsize64 "$dev" 2>/dev/null || echo 0) >= min )) || continue
+    lsblk -rn -o LABEL "$dev" 2>/dev/null | grep -qxE "SDRBOX-DATA|$PERSIST_LABEL" && continue
+    size="$(lsblk -dno SIZE "$dev" | xargs)"; model="$(lsblk -dno MODEL "$dev" | xargs)"
+    serial="$(lsblk -dno SERIAL "$dev" | xargs)"; tran="$(lsblk -dno TRAN "$dev" | xargs)"
+    rm_="$(lsblk -dno RM "$dev" | xargs)"; [[ "$rm_" == 1 && -z "$tran" ]] && tran=removable
+    what=""
+    if disk_has_data "$dev"; then
+      what="$(lsblk -Pn -o FSTYPE,LABEL "$dev" | sed 1d \
+        | sed -nE 's/^FSTYPE="([^"]+)" LABEL="([^"]*)"$/\1 \2/p' | awk '{printf "%s%s ", $1, (NF > 1 ? " (" $2 ")" : "")}')"
+      what="${what:-partitions/signatures} "
+    fi
+    printf '%s|%s|%s|%s|%s|%s\n' "$dev" "$size" "${model:-?}" "${serial:-?}" "${tran:-?}" "${what% }"
+  done < <(lsblk -dpno NAME,TYPE -e 1,7,11 2>/dev/null | awk '$2 == "disk" && $1 !~ /^\/dev\/(zram|loop)/ {print $1}')
 }
 
 # partdev <disk> <n>: /dev/sda + 3 -> /dev/sda3, /dev/nvme0n1 + 3 -> /dev/nvme0n1p3
@@ -191,7 +262,7 @@ cmd_status() {
   if [[ -n "$(sdrbox_data_disk)" ]]; then
     echo "data disk:     $(sdrbox_data_disk) on /srv/sdr (recordings and profiles survive power-off)"
   else
-    echo "data disk:     none (recordings stay in RAM; see sudo sdrbox storage prepare)"
+    echo "data disk:     none (recordings stay in RAM; a USB disk keeps them: sudo sdrbox-live data-disk)"
   fi
   echo "memory:        $(free -m | awk '/^Mem:/ {print $2 " MiB RAM, " $7 " MiB available"}'), swap: $(awk 'NR > 1 {print $1}' /proc/swaps | xargs -r -n1 basename | paste -sd, - | sed 's/^$/none/')"
   echo "root fs:       $(cat "$MEDIUM/live/filesystem.comp" 2>/dev/null || echo xz) squashfs$(grep -qw toram /proc/cmdline && echo ', copied to RAM')"
@@ -366,16 +437,72 @@ persistence_file() (
   say "Persistence file ready on $src. Keep the disk plugged in, reboot and pick \"Try with persistence\"."
 )
 
+# ------------------------------------------------------------------ data disk
+# data_disk_candidates: "<partition>|<fstype>|<label>|<size>|<model>|<bus>" for
+# each file system on a disk other than the boot stick.
+data_disk_candidates() {
+  local skip name type fstype label size pk disk line
+  skip="$(live_media_disks | sort -u)"
+  # Parsed, never evaluated: labels come from whatever disk is plugged in.
+  local re='^NAME="([^"]*)" TYPE="([^"]*)" FSTYPE="([^"]*)" LABEL="([^"]*)" SIZE="([^"]*)" PKNAME="([^"]*)"$'
+  while IFS= read -r line; do
+    [[ "$line" =~ $re ]] || continue
+    name="${BASH_REMATCH[1]}" type="${BASH_REMATCH[2]}" fstype="${BASH_REMATCH[3]}"
+    label="${BASH_REMATCH[4]}" size="${BASH_REMATCH[5]}" pk="${BASH_REMATCH[6]}"
+    [[ "$type" == part || "$type" == disk ]] && [[ -n "$fstype" ]] || continue
+    [[ "$fstype" =~ ^(ext[234]|vfat|exfat|ntfs|ntfs3|btrfs|xfs)$ ]] || continue
+    disk="${pk:-$name}"
+    grep -qxF "$disk" <<< "$skip" && continue
+    [[ "$label" == "$PERSIST_LABEL" || "$label" == "$CFG_LABEL" || "$label" == SDRBOX_LIVE ]] && continue
+    printf '%s|%s|%s|%s|%s|%s\n' "$name" "$fstype" "${label:--}" "$size" \
+      "$(lsblk -dno MODEL "$disk" 2>/dev/null | xargs)" "$(lsblk -dno TRAN "$disk" 2>/dev/null | xargs)"
+  done < <(lsblk -Ppno NAME,TYPE,FSTYPE,LABEL,SIZE,PKNAME -e 1,7,11 2>/dev/null)
+}
+
+cmd_data_disk() {
+  need_root data-disk
+  local list=0 cands=() i n dev fs lb sz mo tr
+  [[ "${1:-}" == --list ]] && list=1
+  mapfile -t cands < <(data_disk_candidates)
+  if [[ $list == 1 ]]; then printf '%s\n' "${cands[@]}"; return 0; fi
+  cat <<'TXT'
+A USB disk keeps what a live session would otherwise lose at power off, and
+spares the stick (and the RAM) the constant writing: recordings, decoded
+messages, logs, caches, and the settings profile that the next live boot (or
+an install) picks up. A disk labelled SDRBOX-DATA is mounted on /srv/sdr as
+soon as it is plugged in. The stick itself is better kept for reading.
+TXT
+  echo
+  sdrbox storage status 2>/dev/null | sed 's/^/  /' || true
+  echo
+  (( ${#cands[@]} > 0 )) || { echo "No file system on another disk found. Plug in a USB disk (ext4, FAT or exFAT) and run this again."; return 1; }
+  echo "File systems on other disks (the boot stick is not offered):"
+  for i in "${!cands[@]}"; do
+    IFS='|' read -r dev fs lb sz mo tr <<< "${cands[$i]}"
+    printf '  %d) %-14s %-6s label %-14s %8s  %s %s\n' $((i + 1)) "$dev" "$fs" "$lb" "$sz" "$mo" "$tr"
+  done
+  echo
+  read -r -p "Label which one SDRBOX-DATA (files stay)? Number (Enter cancels): " n
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#cands[@]} )) || { echo "Nothing changed."; return 0; }
+  dev="${cands[$((n - 1))]%%|*}"
+  sdrbox storage prepare "$dev" || die "Could not label $dev"
+  sdrbox storage mount --device "$dev" || warn "Not mounted yet: unplug and plug it in again"
+  sdrbox storage status | sed 's/^/  /' || true
+  echo
+  echo "To start from an empty disk instead (ERASES it): sudo sdrbox storage prepare $dev --format ext4 --yes"
+}
+
 # ------------------------------------------------------------------ install
 cmd_install() {
   need_root install
   local disk="" yes=0 hostname_ password_file="" serial=0 reboot=1 keys=() f line count
   hostname_="$(cat /etc/hostname 2>/dev/null || echo sdrbox)"
-  PROFILE=auto; KEEP_HOSTNAME=0; INSTALL_MENU=0; INSTALL_MOUNTED=0
+  PROFILE=auto; KEEP_HOSTNAME=0; INSTALL_MENU=0; INSTALL_MOUNTED=0; ERASE_EXISTING=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --disk) disk="${2:?}"; shift ;;
       --yes-erase) yes=1 ;;
+      --erase-existing) ERASE_EXISTING=1 ;;
       --hostname) hostname_="${2:?}"; KEEP_HOSTNAME=1; shift ;;
       --profile) PROFILE="${2:?}"; shift ;;
       --password-file) password_file="${2:?}"; shift ;;
@@ -465,19 +592,50 @@ install_main() {
   src="$LIVE_ROOT"
   [[ -d "$src/etc" ]] || die "Cannot find the live root filesystem at $src"
 
-  # 1. Which disk.
+  # 1. Which disk. Never the stick this runs from (also after toram), a
+  #    data or persistence disk, a read-only or too small disk.
   if [[ -z "$disk" ]]; then
-    echo "Disks in this PC (the stick you booted from is not offered):"
-    lsblk -dpno NAME,SIZE,MODEL,TRAN -e 7,11 | grep -v "^${medium:-none} " || true
+    local cands=() i n
+    mapfile -t cands < <(install_candidates)
+    (( ${#cands[@]} > 0 )) || die "No disk to install to (the boot stick, data disks and disks under $(( $(min_install_bytes) / 1073741824 )) GiB are not offered)"
+    echo "Disks that can take the install (the boot stick and SDR box data disks are not offered):"
     echo
-    read -r -p "Install to which disk (e.g. /dev/sda, /dev/nvme0n1)? " disk
+    for i in "${!cands[@]}"; do
+      IFS='|' read -r d sz mo se tr wh <<< "${cands[$i]}"
+      printf '  %d) %-14s %8s  %-24s serial %-20s %s\n' $((i + 1)) "$d" "$sz" "$mo" "$se" "$tr"
+      if [[ -n "$wh" ]]; then printf '       in use: %s\n' "$wh"; else printf '       empty\n'; fi
+    done
+    echo
+    read -r -p "Install to which disk? Number (Enter cancels): " n
+    [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#cands[@]} )) || die "Nothing chosen; nothing was changed."
+    disk="${cands[$((n - 1))]%%|*}"
   fi
   disk="$(whole_disk "$disk")"
   check_install_disk "$disk" "$medium"
+  check_install_size "$disk"
+  local live_disk
+  for live_disk in $(live_media_disks); do
+    [[ "$disk" != "$live_disk" ]] || die "$disk is the stick this system booted from"
+  done
   diskseq="$(disk_sequence "$disk")"
+  local used=0 by_id
+  disk_has_data "$disk" && used=1
+  by_id="$(find -L /dev/disk/by-id -samefile "$disk" 2>/dev/null | grep -v -- '-part' | grep -v '/wwn-' | head -n1 || true)"
   echo
-  echo "Target: $disk ($(lsblk -dno SIZE,MODEL "$disk" | xargs))"
-  lsblk -o NAME,SIZE,FSTYPE,LABEL "$disk" | sed 's/^/  /'
+  echo "Target:  $disk"
+  echo "  model  $(lsblk -dno MODEL "$disk" | xargs)   size $(lsblk -dno SIZE "$disk" | xargs)   serial $(lsblk -dno SERIAL "$disk" | xargs)"
+  echo "  bus    $(lsblk -dno TRAN "$disk" | xargs)${by_id:+   id ${by_id##*/}}"
+  if [[ "$(lsblk -dno TRAN "$disk" | xargs)" == usb ]]; then
+    echo "  NOTE: this is a USB disk. An internal disk is faster and frees USB bandwidth for the radios."
+  fi
+  if [[ $used == 1 ]]; then
+    echo "  It is NOT empty:"
+    lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL "$disk" | sed 's/^/    /'
+    [[ $yes != 1 || $ERASE_EXISTING == 1 ]] ||
+      die "$disk has partitions or file systems; add --erase-existing to erase it unattended"
+  else
+    echo "  It is empty (no partitions, no file systems)."
+  fi
   echo
   echo "EVERYTHING ON $disk WILL BE ERASED: partitions, other systems, data."
   if [[ $yes != 1 ]]; then
@@ -557,8 +715,15 @@ EOF
     chroot "$TARGET" systemctl disable "$u" >/dev/null 2>&1 || true
     rm -f "$TARGET/etc/systemd/system/$u"
   done
-  rm -f "$TARGET"/home/*/Desktop/sdr-box-live-*.desktop
+  rm -f "$TARGET"/home/*/Desktop/sdr-box-live-*.desktop \
+        "$TARGET/usr/lib/systemd/system-generators/sdr-box-live-generator"
   chroot "$TARGET" dpkg --purge live-boot live-boot-initramfs-tools >/dev/null 2>&1 || warn "could not remove live-boot"
+  # The live journal follows the data disk (sdr-sd-card journal-link); an
+  # installed system keeps its journal on its own disk.
+  if [[ -L "$TARGET/var/log/journal" ]]; then
+    rm -f "$TARGET/var/log/journal"
+    install -d -m 2755 -g systemd-journal "$TARGET/var/log/journal" 2>/dev/null || install -d -m 2755 "$TARGET/var/log/journal"
+  fi
   install_profile
   : > "$TARGET/etc/machine-id"
   rm -f "$TARGET"/etc/ssh/ssh_host_*
@@ -617,7 +782,13 @@ EOF
   else
     chroot "$TARGET" grub-install --target=i386-pc "$disk" || die "grub-install failed"
   fi
-  chroot "$TARGET" update-initramfs -u -k all || die "update-initramfs failed"
+  # The live root filesystem carries no initramfs (the ISO has its own lean
+  # one): make the installed system's usual one.
+  if compgen -G "$TARGET/boot/initrd.img-*" >/dev/null; then
+    chroot "$TARGET" update-initramfs -u -k all || die "update-initramfs failed"
+  else
+    chroot "$TARGET" update-initramfs -c -k all || die "update-initramfs failed"
+  fi
   chroot "$TARGET" update-grub || die "update-grub failed"
   sync
   umount -R "$TARGET"
@@ -645,6 +816,9 @@ ssh_ready() {  # host keys and a listener on port 22, given up to 90 s after boo
   wait_for 90 test -s /etc/ssh/ssh_host_ed25519_key && wait_for 90 ssh_up && wait_for 30 ssh_listens
 }
 ssh_listens() { command -v ss >/dev/null || return 0; ss -Hltn 'sport = :22' | grep -q .; }
+toram_on() {  # live-boot copied the medium to a tmpfs and moved it onto $MEDIUM
+  [[ "$(findmnt -n -o FSTYPE "$MEDIUM" 2>/dev/null)" == tmpfs ]]
+}
 persistence_on() { findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; }
 profile_unit_ok() {
   systemctl is-enabled --quiet sdrbox-profile.service && ! systemctl is-failed --quiet sdrbox-profile.service
@@ -652,6 +826,40 @@ profile_unit_ok() {
 wait_mounted() {  # wait_mounted <dir>: up to 60 s for a data disk on it
   for _ in $(seq 1 60); do [[ -f "$1/.sdrbox-data" ]] && mountpoint -q "$1" && return 0; sleep 1; done
   return 1
+}
+# boot_metrics: lines "SDRBOX-METRIC <name>=<value>" for CI's performance
+# table (scripts/ci/live-boot-test.sh). The self-test is itself part of the
+# boot, so systemd-analyze would still say "not finished": read the
+# timestamps directly instead.
+mono() { systemctl show -P "$2" "$1" 2>/dev/null || echo 0; }
+boot_metrics() {
+  local us mu f k v
+  metric() { printf 'SDRBOX-METRIC %s=%s\n' "$1" "$2"; }
+  us=$(systemctl show -P UserspaceTimestampMonotonic)
+  mu=$(mono multi-user.target ActiveEnterTimestampMonotonic)
+  # Kernel and initramfs (live-boot finding the stick, mounting the squashfs,
+  # and copying it to RAM with toram) until systemd starts on the live root.
+  metric kernel_initrd_s "$(awk -v u="$us" 'BEGIN{printf "%.1f", u/1e6}')"
+  metric to_multi_user_s "$(awk -v m="$mu" 'BEGIN{printf "%.1f", m/1e6}')"
+  metric userspace_s "$(awk -v u="$us" -v m="$mu" 'BEGIN{printf "%.1f", (m-u)/1e6}')"
+  # RAM in use after boot (MemTotal - MemAvailable): programs, the page
+  # cache that cannot be dropped, and everything written to the RAM overlay.
+  awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2}
+       END{printf "SDRBOX-METRIC mem_total_mib=%d\nSDRBOX-METRIC mem_used_mib=%d\n", t/1024, (t-a)/1024}' /proc/meminfo
+  metric tmpfs_overlay_mib "$(df -m --output=used /run/live/overlay 2>/dev/null | tail -n1 | tr -d ' ' || echo 0)"
+  for f in vmlinuz initrd.img filesystem.squashfs; do
+    [[ -f "$MEDIUM/live/$f" ]] && metric "${f%%.*}_mib" $(( $(stat -c %s "$MEDIUM/live/$f") / 1048576 ))
+  done
+  metric units_started "$(systemctl list-units --no-legend --plain --state=active | wc -l)"
+  # The ten slowest units to start (activating -> active), seconds.
+  systemctl show -p Id -p InactiveExitTimestampMonotonic -p ActiveEnterTimestampMonotonic '*' 2>/dev/null \
+    | awk -F= '/^Id=/{id=$2} /^InactiveExit/{s=$2} /^ActiveEnter/{if (s > 0 && $2 > s) printf "%.2f %s\n", ($2-s)/1e6, id}' \
+    | sort -rn | head -n 10 | while read -r v k; do metric "slow:$k" "$v"; done
+  # The last units to become active before multi-user.target: the end of
+  # the critical chain (seconds since the kernel started).
+  systemctl show -p Id -p ActiveEnterTimestampMonotonic '*' 2>/dev/null \
+    | awk -F= -v m="$mu" '/^Id=/{id=$2} /^ActiveEnter/{if ($2 > 0 && $2 <= m) printf "%.2f %s\n", $2/1e6, id}' \
+    | sort -rn | head -n 12 | while read -r v k; do metric "late:$k" "$v"; done
 }
 cmd_selftest() {
   local step out=/dev/console rc=0 msg=""
@@ -666,6 +874,7 @@ cmd_selftest() {
   case "$step" in
     boot)
       local user; user="$(live_user)"
+      boot_metrics | tee "$out"
       check "sdrbox runs" sdrbox --version
       check "sdrdsp imports" python3 -c 'import sdrdsp'
       check "rtl_433 installed" command -v rtl_433
@@ -692,6 +901,11 @@ cmd_selftest() {
       check "zram swap on" grep -q '^/dev/zram' /proc/swaps
       check "boot-time profile unit enabled, not failed" profile_unit_ok
       check "data disk udev rule" test -f /usr/lib/udev/rules.d/61-sdr-box-storage.rules
+      check "data-disk helper does not offer the boot stick" sh -c '! sdrbox-live data-disk --list | grep -q "^/dev/vda"'
+      check "live-only boot tuning active (apt timers masked)" sh -c 'systemctl show -P LoadState apt-daily.timer | grep -qxE "masked|not-found"'
+      check "journal capped for the live session" test -f /run/systemd/journald.conf.d/zz-sdr-box-live.conf
+      check "journal follows the data disk (link to /run/sdr-box-journal)" test -L /var/log/journal
+      check "no hwdb/ldconfig rebuild at boot" sh -c '! systemctl is-active --quiet systemd-hwdb-update.service && ! systemctl is-active --quiet ldconfig.service'
       sdrbox --simulate demo serve --host 127.0.0.1 --port 18080 --no-autostart >/tmp/serve.log 2>&1 &
       local pid=$! ok=1
       for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:18080/ && { ok=0; break; }; sleep 1; done
@@ -699,6 +913,16 @@ cmd_selftest() {
       check "dashboard answers (simulated radios)" test "$ok" = 0
       systemctl --failed --no-legend --plain | sed 's/^/  failed unit: /' | tee "$out" || true
       if systemctl --failed --no-legend --plain | grep -qE '^(sdr|ssh)'; then rc=1; msg+="SDR box or SSH unit failed; "; fi
+      ;;
+    toram)
+      # Booted with toram: the whole root filesystem was copied to RAM, so the
+      # stick could be pulled out now.
+      boot_metrics | tee "$out"
+      check "root filesystem served from RAM" toram_on
+      check "sdrbox runs" sdrbox --version
+      # The stick may be unmounted now; the installer must still know it.
+      check "installer does not offer the boot stick" sh -c '! sdrbox-live install-candidates | grep -q "^/dev/vda|"'
+      check "installer refuses the boot stick" sh -c '! sdrbox-live install --disk /dev/vda --yes-erase --no-reboot --profile none </dev/null'
       ;;
     persist-create)
       check "persistence partition added" sdrbox-live persistence --yes
@@ -731,6 +955,9 @@ cmd_selftest() {
       check "profile applied at boot (time zone)" grep -qx Europe/Zurich /etc/timezone
       check "profile marked applied" test -s /var/lib/sdrbox/profile.applied
       check "persistence not used (RAM-only boot)" sh -c '! findmnt -rn -o TARGET | grep -q "^/run/live/persistence/"'
+      check "installer does not offer the data disk" sh -c '! sdrbox-live install-candidates | grep -q "^/dev/vdb|"'
+      check "data-disk helper lists the data disk" sh -c 'sdrbox-live data-disk --list | grep -q "|SDRBOX-DATA|"'
+      check "installer refuses the data disk" sh -c '! sdrbox-live install --disk /dev/vdb --yes-erase --no-reboot --profile none </dev/null'
       ;;
     data-persist)
       check "persistence from the file on the data disk" persistence_on
@@ -758,6 +985,8 @@ case "$cmd" in
   install) cmd_install "$@" ;;
   credentials) cmd_credentials "$@" ;;
   selftest) cmd_selftest "$@" ;;
+  install-candidates) need_root install-candidates; install_candidates ;;
+  data-disk) cmd_data_disk "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

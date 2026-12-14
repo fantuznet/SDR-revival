@@ -196,6 +196,39 @@ To use a trusted data disk profile on a live boot, add
 `sdrbox.profile-from-disk=1` to the kernel command line. See
 [docs/storage-and-profiles.md](../docs/storage-and-profiles.md).
 
+Kept lean, so the image boots faster, copies to RAM sooner and leaves more
+memory for the radios:
+
+- **Small initramfs**: only what finding the stick and mounting the system
+  needs (USB, disk, DVD and virtual machine drivers, file systems); graphics,
+  network and server storage drivers and all firmware load a moment later
+  from the system itself ([`slim-initrd.sh`](live/slim-initrd.sh)). Less for
+  the PC's firmware to read from a slow stick.
+- **No duplicate or build-only files**: the root filesystem carries no second
+  initramfs (the installer makes one for the installed system), no C
+  compiler when nothing else needs it (it built the GPU accelerator; today
+  the SDR++ package depends on it, so it stays), no documentation
+  (copyright notices stay), translations only for English, German, French
+  and Italian, no wallpaper collection. Manual pages stay. dpkg keeps these
+  paths out on upgrades too (`/etc/dpkg/dpkg.cfg.d/sdr-box-slim`; delete it
+  to get them back).
+- **Nothing rebuilt at every boot**: the hardware database, library cache
+  and journal catalog are made when the image is built.
+- **Live session only** (a systemd generator, never on an installed
+  system): no package-list, man-db, fstrim or e2scrub timers, and the
+  journal capped at 64 MB, since it lives in RAM (or on the stick). Boot
+  with `sdrbox.live-tune=0` to turn this off. With a data disk plugged in,
+  the journal is kept on it (`sdr-sd-card journal-link`, as on the Pi).
+
+**Use a USB disk for data.** A live session writes into RAM, or into the
+stick with persistence; sticks are slow and wear out. A USB disk (an SSD is
+best) labelled `SDRBOX-DATA` takes recordings, decoded messages, logs,
+caches and the settings profile, and is mounted on `/srv/sdr` as soon as
+it is plugged in. Double-click **Use a USB disk for data**, or run
+`sudo sdrbox-live data-disk`: it lists the file systems on other disks
+(never the boot stick) and labels the one you pick, keeping its files.
+Plug it into a different USB controller from the radios where you can.
+
 ### Write it to a stick
 
 Any stick of 4 GB or more; 8 GB or more to keep changes. The stick is
@@ -238,7 +271,8 @@ key if others may borrow it. The console shows the dashboard address
 | Install SDR box to a disk | starts the text installer on the first console |
 | Try, console only | no desktop; also logs to the serial port |
 
-The menu is also on the first serial port (115200 baud) for headless PCs.
+The menu waits 5 seconds, and is also on the first serial port (115200
+baud) for headless PCs.
 
 ### Keep changes on the stick (persistence)
 
@@ -265,9 +299,18 @@ rebuilds your settings at each RAM-only boot, see
 Pick **Install SDR box to a disk** in the boot menu, double-click the
 desktop icon, or run `sudo sdrbox-live install`. The installer:
 
-1. lists the disks (never the stick it runs from) and asks which one;
-2. asks you to type the disk's name to confirm that **everything on it is
-   erased**;
+1. lists the disks that can take it, numbered, with size, model, serial
+   number, bus and what is on them (empty, or which file systems), and
+   asks which one. It never offers the stick it runs from (also after a
+   "copied to RAM" boot, when the stick is no longer mounted), an
+   `SDRBOX-DATA` or persistence disk, a read-only disk or one too small
+   for the system (twice its unpacked size, at least 8 GB); a disk named
+   with `--disk` gets the same checks. On a PC with several disks, check the
+   serial number against the disk's label;
+2. shows the chosen disk again (model, size, serial, `/dev/disk/by-id`
+   name, a note when it is a USB disk, and its partitions when it is not
+   empty) and asks you to type the disk's name to confirm that
+   **everything on it is erased**;
 3. takes the password and keys from `sdrbox-credentials.txt`, or asks for a
    password; with neither, it makes a random one, shows it once and
    requires a change at the first login;
@@ -282,7 +325,10 @@ desktop icon, or run `sudo sdrbox-live install`. The installer:
 
 Options for scripted installs: `--disk /dev/nvme0n1 --yes-erase
 --password-file FILE --ssh-key FILE --hostname NAME --serial-console
---profile auto|none|FILE`.
+--profile auto|none|FILE`. Unattended (`--yes-erase`), a disk that already
+has partitions or file systems is refused unless you add
+`--erase-existing`. `sudo sdrbox-live install-candidates` prints the disks
+the installer would offer.
 The installed system keeps hostname `sdrbox`, user `sdr`, SSH, the firewall
 and the first-boot wizard, like a box set up with `01-install.sh`.
 
@@ -325,9 +371,18 @@ on simulated radios, Vulkan accelerator, zram swap); persistence created,
 written and read back across reboots; a FAT data disk labelled
 `SDRBOX-DATA` mounted on `/srv/sdr`, a profile and a persistence file saved
 on it, a fresh RAM-only boot that gets the profile back, and a boot that
-uses the persistence file; and installs to an empty disk under BIOS and
-UEFI that carry the live session's settings over, each booted to its login
-prompt.
+uses the persistence file; a boot copied to RAM (toram); the installer
+refusing the boot stick and the data disk; and installs to an empty disk
+under BIOS and UEFI that carry the live session's settings over, each
+booted to its login prompt.
+
+Each run also writes a performance report to the job summary
+([`live-perf-report.sh`](../scripts/ci/live-perf-report.sh)): ISO, root
+filesystem and initramfs sizes, the largest directories and the initramfs
+content, and for the normal and the toram boot the time to the live root
+and to `multi-user.target`, the RAM in use, and the slowest units and the
+last ones the boot waited for. Compare it across pull requests before
+adding anything big to the image.
 
 ## Raspberry Pi SD-card images
 

@@ -637,6 +637,15 @@ def from_disk_allowed() -> bool:
     )
 
 
+def disk_profiles_enabled(live: bool | None = None) -> bool:
+    """A data disk's boot profile is used only when opted in."""
+    if live is None:
+        live = is_live()
+    return from_disk_allowed() or (
+        live and "sdrbox.profile-from-disk=1" in _read(Path("/proc/cmdline")).split()
+    )
+
+
 def configured() -> bool:
     return Path("/etc/sdrbox/.configured").exists()
 
@@ -647,9 +656,7 @@ def candidates(run: Run = _run, mount_disk: bool = True) -> list[tuple[Path, str
     if PENDING.is_file():
         found.append((PENDING, "pending (/var/lib/sdrbox)"))
     live = is_live()
-    if from_disk_allowed() or (
-        live and "sdrbox.profile-from-disk=1" in _read(Path("/proc/cmdline")).split()
-    ):
+    if disk_profiles_enabled(live):
         dev = storage.find_device()
         target = storage.data_dir()
         if dev and mount_disk and not storage.mounted_device(target):
@@ -687,8 +694,10 @@ def autoapply(out, run: Run = _run, wait: float = 0) -> int:
     """What sdrbox-profile.service runs at boot."""
     deadline = time.monotonic() + wait
     found = candidates(run)
-    # A data disk may still be coming up on a live boot; give it a moment.
-    while not found and time.monotonic() < deadline and is_live():
+    # A data disk may still be coming up on a live boot; give it a moment,
+    # but only when its profile would be used at all: waiting otherwise held
+    # up SSH, sdrbox and the desktop by the whole --wait on every live boot.
+    while not found and time.monotonic() < deadline and is_live() and disk_profiles_enabled():
         time.sleep(1)
         found = candidates(run)
     if not found:

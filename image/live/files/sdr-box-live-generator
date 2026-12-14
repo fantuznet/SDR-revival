@@ -1,0 +1,32 @@
+#!/bin/sh
+# SDR box live image: live-session-only service settings, made at each boot
+# by systemd (a generator), so an installed system never gets them.
+# Installed as /usr/lib/systemd/system-generators/sdr-box-live-generator by
+# image/live/chroot-setup.sh; sdrbox-live install removes it.
+#
+# - Timers that make no sense on a system that forgets everything at power
+#   off (or that would wear the stick with persistence): package lists and
+#   upgrades, man-db, fstrim, e2scrub, MOTD news, dpkg database backup.
+# - A small journal: on a live system it lives in RAM (or on the stick).
+#
+# Boot with sdrbox.live-tune=0 to skip all of it.
+set -eu
+cmdline="$(cat /proc/cmdline)"
+case " $cmdline " in *" boot=live "*) ;; *) exit 0 ;; esac
+case " $cmdline " in *" sdrbox.live-tune=0 "*) exit 0 ;; esac
+
+early="${2:-/run/systemd/generator.early}"
+mkdir -p "$early"
+for unit in apt-daily.timer apt-daily-upgrade.timer man-db.timer fstrim.timer \
+            e2scrub_all.timer e2scrub_reap.service motd-news.timer dpkg-db-backup.timer \
+            update-notifier-download.timer update-notifier-motd.timer; do
+  ln -sf /dev/null "$early/$unit"
+done
+
+mkdir -p /run/systemd/journald.conf.d
+cat > /run/systemd/journald.conf.d/zz-sdr-box-live.conf <<'CONF'
+# Written at boot by sdr-box-live-generator (live session only).
+[Journal]
+SystemMaxUse=64M
+RuntimeMaxUse=48M
+CONF

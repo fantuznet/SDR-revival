@@ -52,6 +52,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   (`sudo sdrbox tune apply rt-users|writeback|irqbalance`, `revert`).
   `sdrbox doctor` includes it, `sdrdsp accel` and `sdrbox gpu status`.
 
+- `sdrbox-live data-disk` and a desktop icon: use a USB disk (label
+  `SDRBOX-DATA`) for recordings, decoded messages, logs and settings in a
+  live session, keeping its files; the console and `sdrbox-live status`
+  suggest it.
+- CI performance report for the live images in the job summary
+  (`scripts/ci/live-perf-report.sh`): sizes, initramfs content, boot time
+  to the live root and to multi-user, RAM in use, slowest units, for a
+  normal and a toram boot (new boot test step `toram`).
+
 ### Changed
 
 - readsb and dump1090 rewrite `aircraft.json` in RAM
@@ -67,8 +76,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and the VRAM size (library ABI 2; install `sdrdsp` and `sdrdsp-vulkan` of
   the same version, as their dependencies already require).
 
+- Live images, faster and slimmer ([image/README.md](image/README.md#live-usb-image)):
+  a lean initramfs for the ISO (no graphics, network or server storage
+  drivers and no firmware; they load from the system a moment later), no
+  second initramfs inside the root filesystem, no documentation, translations only for English, German, French and Italian,
+  no wallpaper collection; hardware database and library caches built with
+  the image instead of at every boot; on live sessions only, no apt,
+  man-db, fstrim or e2scrub timers and a journal capped at 64 MB; the boot
+  menu waits 5 s instead of 10. In CI (QEMU/KVM): ISOs 14-15 % smaller (Debian amd64
+  1009 -> 865 MiB), initramfs about half (Ubuntu 84 -> 36 MiB), boot to
+  multi-user.target 13.6 -> 6.2 s (Debian) and 12.9 -> 5.4 s (Ubuntu), RAM
+  after a toram boot 120-250 MiB lower.
+
+- `sdrbox-live install` picks the target from a numbered list with size,
+  model, serial, bus and what is on each disk. It never offers or accepts
+  the boot stick (also after a toram boot), an `SDRBOX-DATA` or persistence
+  disk, a read-only disk or one too small; unattended installs refuse a
+  disk that is not empty unless `--erase-existing` is given.
+
 ### Fixed
 
+- Live boots no longer wait 6 s for a data disk profile that is not opted
+  in (`sdrbox-profile.service` held up SSH, sdrbox and the desktop on every
+  live boot without a data disk).
 - docs/gpu.md said a GTX 750 works through NVK in both live images. Debian
   13's Mesa (25.0) does not enable NVK on Maxwell to Volta cards, so on
   Debian 13 such a card needs NVIDIA's driver; Ubuntu 26.04's Mesa does

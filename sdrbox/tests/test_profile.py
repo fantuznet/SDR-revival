@@ -315,6 +315,33 @@ def test_cli_export_show_apply(box, tmp_path, monkeypatch):
     assert "would write" in out.getvalue() and not (root / "etc/sdrbox").exists()
 
 
+def test_autoapply_waits_only_for_opted_in_disk_profiles(monkeypatch):
+    calls = []
+    monkeypatch.setattr(profile, "candidates", lambda run=None: calls.append(1) or [])
+    monkeypatch.setattr(profile, "is_live", lambda: True)
+    monkeypatch.setattr(profile.time, "sleep", lambda s: None)
+    monkeypatch.setattr(profile, "disk_profiles_enabled", lambda live=None: False)
+    out = io.StringIO()
+    assert profile.autoapply(out, run=fake_run(), wait=5) == 0
+    assert calls == [1] and "no profile to apply" in out.getvalue()
+    calls.clear()
+    monkeypatch.setattr(profile, "disk_profiles_enabled", lambda live=None: True)
+    ticks = iter(range(100))
+    monkeypatch.setattr(profile.time, "monotonic", lambda: next(ticks))
+    assert profile.autoapply(io.StringIO(), run=fake_run(), wait=3) == 0
+    assert len(calls) > 1
+
+
+def test_disk_profiles_enabled(monkeypatch):
+    monkeypatch.setattr(profile, "from_disk_allowed", lambda: False)
+    monkeypatch.setattr(profile, "_read", lambda p: "boot=live quiet")
+    assert not profile.disk_profiles_enabled(True)
+    monkeypatch.setattr(profile, "_read", lambda p: "boot=live sdrbox.profile-from-disk=1")
+    assert profile.disk_profiles_enabled(True) and not profile.disk_profiles_enabled(False)
+    monkeypatch.setattr(profile, "from_disk_allowed", lambda: True)
+    assert profile.disk_profiles_enabled(False)
+
+
 def test_small_commands(monkeypatch, tmp_path):
     monkeypatch.setattr(profile, "candidates", lambda run=None, mount_disk=True: [])
     out = io.StringIO()

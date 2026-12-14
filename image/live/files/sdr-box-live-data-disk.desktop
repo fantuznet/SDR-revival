@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Use a USB disk for data
+Comment=Recordings, decoded messages, logs and settings on a USB disk (label SDRBOX-DATA) instead of RAM
+Exec=xfce4-terminal --title "SDR box data disk" --hold -x sudo sdrbox-live data-disk
+Icon=drive-harddisk
+Terminal=false

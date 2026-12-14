@@ -16,6 +16,45 @@ USERNAME="$SDRBOX_IMAGE_USER"
 ARCH="$SDRBOX_IMAGE_ARCH"
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
+# 0. Slim: no translations (except English, German, French, Italian), no
+#    documentation (copyright notices stay), no GNOME help pages, only the
+#    Xfce wallpapers (Ubuntu's set is 65 MB). dpkg skips
+#    these paths from here on, for upgrades on the installed system too
+#    (sdrbox-live install keeps the file; delete it there to get them back).
+#    Manual pages stay.
+cat > /etc/dpkg/dpkg.cfg.d/sdr-box-slim <<'EOF2'
+# SDR box live image: documentation and translations left out (image/live/chroot-setup.sh)
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright
+path-exclude=/usr/share/help/*
+path-exclude=/usr/share/gnome/help/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/lintian/*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/locale.alias
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/de*
+path-include=/usr/share/locale/fr*
+path-include=/usr/share/locale/it*
+path-exclude=/usr/share/man/??/*
+path-exclude=/usr/share/man/??_*/*
+path-exclude=/usr/share/qt5/translations/*
+path-exclude=/usr/share/qt6/translations/*
+path-exclude=/usr/share/backgrounds/*
+path-include=/usr/share/backgrounds/xfce/*
+EOF2
+slim_now() {  # what was installed before the rules above
+  find /usr/share/doc -mindepth 1 ! -name copyright ! -type d -delete 2>/dev/null || true
+  find /usr/share/doc -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  rm -rf /usr/share/help/* /usr/share/gnome/help/* /usr/share/info/* /usr/share/lintian/* \
+    /usr/share/qt5/translations/* /usr/share/qt6/translations/* 2>/dev/null || true
+  find /usr/share/locale -mindepth 1 -maxdepth 1 -type d ! -name 'en*' ! -name 'de*' ! -name 'fr*' ! -name 'it*' \
+    -exec rm -rf {} + 2>/dev/null || true
+  find /usr/share/man -mindepth 1 -maxdepth 1 -type d ! -name 'man*' -exec rm -rf {} + 2>/dev/null || true
+  find /usr/share/backgrounds -mindepth 1 -maxdepth 1 ! -name xfce -exec rm -rf {} + 2>/dev/null || true
+}
+slim_now
+
 apt-get update -qq
 # Best effort: firmware and extras whose names differ between releases.
 try_install() {
@@ -106,6 +145,20 @@ dpkg -s sdrdsp-vulkan >/dev/null 2>&1 || { echo "FAIL: sdrdsp-vulkan did not ins
 apt-get purge -y -qq glslang-tools libvulkan-dev >/dev/null || true
 apt-mark auto gcc make libc6-dev >/dev/null 2>&1 || true
 apt-get autoremove --purge -y -qq >/dev/null || true
+# autoremove keeps what another package merely recommends or suggests, which
+# kept the whole C compiler (about 130 MB). Remove the toolchain explicitly,
+# but only if nothing else would go with it.
+TOOLCHAIN_RE='^(gcc(-[0-9]+)?(-[a-z0-9_-]+-linux-gnu)?|libgcc-[0-9]+-dev|libstdc\+\+-[0-9]+-dev|binutils(-[a-z0-9_-]+-linux-gnu)?(-common)?|libbinutils|libctf(-nobfd)?[0-9]*|libsframe[0-9]*|libgprofng[0-9]*|libcc1-[0-9]+|make|libc6-dev|libc-dev-bin|linux-libc-dev|libcrypt-dev|rpcsvc-proto|libtirpc-dev|libnsl-dev|manpages-dev)(:[a-z0-9]+)?$'
+mapfile -t TOOLCHAIN < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}' | grep -E "$TOOLCHAIN_RE" || true)
+if (( ${#TOOLCHAIN[@]} > 0 )); then
+  extra="$(apt-get -s purge "${TOOLCHAIN[@]}" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -vE "$TOOLCHAIN_RE" || true)"
+  if [[ -z "$extra" ]]; then
+    apt-get purge -y -qq "${TOOLCHAIN[@]}" >/dev/null && echo "  C toolchain removed (${#TOOLCHAIN[@]} packages)"
+    apt-get autoremove --purge -y -qq >/dev/null || true
+  else
+    echo "WARN: C toolchain kept; removing it would also remove: $(echo "$extra" | tr '\n' ' ')"
+  fi
+fi
 dpkg -s libvulkan1 mesa-vulkan-drivers >/dev/null || { echo "FAIL: Vulkan runtime went with the build tools"; exit 1; }
 # The image installs without recommends (size); add what our packages
 # recommend, as apt does on a normal install (decoders, firmware loaders,
@@ -115,6 +168,10 @@ mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/
 echo "-- recommended by the SDR box packages"
 try_install "${RECS[@]}"
 systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-packages.service
+# The journal: in RAM, and on the USB data disk (SDRBOX-DATA) while one is
+# mounted, instead of growing in the RAM overlay or wearing the stick
+# (scripts/09-sd-card.sh; the installer gives an installed system a normal one).
+if command -v sdr-sd-card >/dev/null; then sdr-sd-card journal-link; else echo "WARN: no sdr-sd-card"; fi
 systemctl enable sdr-box-firewall.service 2>/dev/null || echo "WARN: no sdr-box-firewall.service"
 
 # 5. Desktop: Xfce, logged in automatically in the live session.
@@ -194,7 +251,17 @@ systemctl enable sdr-ssh-hostkeys.service
 systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket
 rm -f /etc/ssh/ssh_host_*
 
-# 8. Initramfs with live-boot; a clean image without secrets or IDs.
+# 8. Faster boots: live-only service trims, caches made now instead of at
+#    every boot.
+echo "-- boot speed"
+# (The ISO's initramfs is made lean afterwards by build-live.sh with
+# slim-initrd.sh, which needs cpio: Ubuntu 26.04 builds with 3cpio.)
+try_install cpio
+# Live session only (boot=live): no apt/man-db/fstrim timers, a small journal
+# (it lives in RAM, or on the stick with persistence).
+install -D -m 0755 "$MEDIA/files/sdr-box-live-generator" /usr/lib/systemd/system-generators/sdr-box-live-generator
+
+# Initramfs with live-boot; a clean image without secrets or IDs.
 update-initramfs -u -k all
 rm -f /etc/apt/apt.conf.d/99mmdebstrap
 apt-get clean
@@ -202,4 +269,18 @@ rm -rf /var/lib/apt/lists/* "$SRC/dist" "$MEDIA" /tmp/* /var/log/journal/* 2>/de
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id /etc/sdrbox/token
 chown -R "$USERNAME:$USERNAME" "$SRC"
+slim_now
+# The caches systemd would otherwise rebuild at every live boot (hwdb, ld.so,
+# journal catalog: ConditionNeedsUpdate), then the stamp that says they are
+# current. Last, because it records the time of /usr.
+systemd-hwdb update 2>/dev/null || udevadm hwdb --update 2>/dev/null || true
+ldconfig
+journalctl --update-catalog 2>/dev/null || true
+command -v fc-cache >/dev/null && fc-cache -s >/dev/null 2>&1 || true
+for d in /usr/share/icons/*/; do
+  [[ -f "$d/index.theme" ]] && command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -f "$d" 2>/dev/null || true
+done
+touch /usr
+/usr/lib/systemd/systemd-update-done 2>/dev/null || /lib/systemd/systemd-update-done 2>/dev/null \
+  || echo "WARN: no systemd-update-done; caches rebuild at boot"
 echo "== done"
