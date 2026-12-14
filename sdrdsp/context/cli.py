@@ -22,7 +22,7 @@ import numpy as np
 from .. import site
 from ..inventions._common import rounded
 from . import analyse, sources
-from .store import Store
+from .store import Store, latest_ionosonde
 
 FIXTURE_FILES = {
     "usgs": "usgs.geojson",
@@ -113,7 +113,7 @@ def summary(store: Store, lat: float, lon: float, radius_km: float = 300, days: 
     quakes = analyse.near([r for r in recs if r["kind"] == "quake"], lat, lon, radius_km)
     storms = [r for r in recs if r["kind"] == "storm"]
     strikes = analyse.near([r for r in recs if r["kind"] == "lightning"], lat, lon, radius_km)
-    iono = [r for r in recs if r["kind"] == "ionosonde"]
+    cutoff = sources.iso(now)
     return {
         "kp": kp and {"t": kp["t"], "value": kp["value"]},
         "kp_forecast_max": max((r["value"] for r in fc), default=None),
@@ -127,7 +127,7 @@ def summary(store: Store, lat: float, lon: float, radius_km: float = 300, days: 
         "storm_hours": len(storms),
         "next_storm": next((s["t"] for s in storms if s["t"] >= sources.iso(now)), None),
         "lightning_nearby": len(strikes),
-        "ionosonde": iono[0] if iono else None,
+        "ionosonde": latest_ionosonde(r for r in recs if r["t"] <= cutoff),
         "radius_km": radius_km,
     }
 

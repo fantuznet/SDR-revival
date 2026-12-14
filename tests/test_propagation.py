@@ -1,5 +1,6 @@
 """Terrain, path loss, refractivity, ionosphere and the TX-window planner."""
 
+import argparse
 import io
 import json
 import math
@@ -386,11 +387,29 @@ def test_cli_horizon_viewshed_reflectors(tmp_path, capsys):
     capsys.readouterr()
     g = dem.read_geotiff(tif)
     assert g.data.shape == (21, 21) and g.lat0 == pytest.approx(46.5 + 8000 / 111_200, abs=1e-6)
+    lat, lon = terrain.grid_around(46.5, 7.0, 8000, 21)
+    np.testing.assert_allclose(g.lat0 - np.arange(21) * g.dlat, lat[:, 0], atol=1e-10, rtol=0)
+    np.testing.assert_allclose(g.lon0 + np.arange(21) * g.dlon, lon[0], atol=1e-10, rtol=0)
     assert (
         cli.cmd_prop(Args(action="reflectors", points=["46.5,7.0", "46.53,7.05"], radius="10k"))
         == 0
     )
     assert "reflectors" in json.loads(capsys.readouterr().out)
+
+
+def test_latest_ionosonde_used_for_summary_and_windows(tmp_path):
+    from sdrdsp.context.cli import summary
+
+    store = Store(tmp_path)
+    observation = {"kind": "ionosonde", "t": "2026-12-14T00:00:00Z"}
+    store.add([
+        {**observation, "station": "old", "t": "2026-12-13T00:00:00Z", "distance_km": 5, "fof2": 3.0},
+        {**observation, "station": "far", "distance_km": 600, "fof2": 5.0},
+        {**observation, "station": "near", "distance_km": 20, "fof2": 4.0},
+    ])  # fmt: skip
+    obs = summary(store, 46.5, 7.0, now=datetime(2026, 12, 14, tzinfo=UTC))
+    assert obs["ionosonde"]["station"] == "near"
+    assert cli._conditions(Args(context=tmp_path, use_ionosonde=True)).fof2 == 4.0
 
 
 def test_cli_tropo_and_windows_from_store(tmp_path, capsys):
@@ -413,6 +432,36 @@ def test_cli_tropo_and_windows_from_store(tmp_path, capsys):
     assert any(b["band"] == "70 cm" and "tropo duct" in b["modes"] for b in best)
     assert cli.cmd_prop(Args(action="windows", context=ctx, all=True, hours=2, kp=5, f107=90)) == 0
     assert len(json.loads(capsys.readouterr().out)) == 2 * len(windows.load_bands())
+
+
+@pytest.mark.parametrize(
+    "lat,lon,radius,columns",
+    [
+        ("46.5", "7", "50k", [6, 7]),
+        ("70.5", "7", "50000", [5, 6, 7, 8]),
+        ("46.5", "179.9", "50k", [179, -180]),
+    ],
+)
+def test_cli_dem_fetch_radius(tmp_path, monkeypatch, lat, lon, radius, columns):
+    calls = []
+
+    def download(self, la, lo):
+        calls.append((la, lo))
+        return self.folder / dem.copernicus_name(la, lo)
+
+    monkeypatch.setattr(dem.DEM, "download", download)
+    parser = argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers())
+    args = parser.parse_args([
+        "prop", "dem-fetch", "--lat", lat, "--lon", lon, "--radius", radius, "--dem", str(tmp_path),
+    ])  # fmt: skip
+    assert cli.cmd_prop(args) == 0
+    assert calls == [(math.floor(float(lat)), c) for c in columns]
+
+
+def test_dem_wraps_longitudes_at_dateline(tmp_path):
+    write_hgt(tmp_path, 46, -180, lambda la, lo: np.full_like(la, 1234), n=11)
+    assert dem.DEM(tmp_path).height(46.5, 180.1)[0] == pytest.approx(1234)
 
 
 def test_cli_dem_fetch_uses_existing_tiles(tmp_path, capsys):

@@ -105,16 +105,20 @@ def lagged_correlation(a, b, max_lag: int = 24, shuffles: int = 400, seed: int =
     by = {lag: _lagged(a, b, lag) for lag in lags}
     best = max(by, key=lambda k: abs(by[k]))
     obs = abs(by[best])
-    rng = np.random.default_rng(seed)
     n = len(b)
     beat = 0
-    lo = min(n - 1, max(max_lag + 1, n // 10))
-    for _ in range(shuffles):
-        k = int(rng.integers(lo, max(lo + 1, n - lo)))
+    # The observed alignment is shift zero. Use every other rotation once
+    # for short records, or sample distinct rotations for longer records.
+    shifts = range(1, n)
+    if len(shifts) > shuffles:
+        shifts = np.random.default_rng(seed).choice(n - 1, size=shuffles, replace=False) + 1
+    for k in shifts:
         bs = np.roll(b, k)
         if max(abs(_lagged(a, bs, lag)) for lag in lags) >= obs:
             beat += 1
-    return Correlation(best, by[best], (beat + 1) / (shuffles + 1), by, int(np.isfinite(a).sum()))
+    return Correlation(
+        best, by[best], (beat + 1) / (len(shifts) + 1), by, int(np.isfinite(a).sum())
+    )
 
 
 @dataclass

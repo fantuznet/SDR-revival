@@ -288,11 +288,9 @@ def cmd_rfmap(args) -> int:
             )
             out["svg"] = args.svg
         if args.tif:
-            from ..propagation.dem import write_geotiff
+            from ..propagation.dem import write_grid_geotiff
 
-            step = float(m.lat[0, 0] - m.lat[1, 0])
-            write_geotiff(args.tif, getattr(m, args.layer).astype("float32"), float(m.lat[0, 0]) + step / 2,
-                          float(m.lon[0, 0]) - float(m.lon[0, 1] - m.lon[0, 0]) / 2, step)  # fmt: skip
+            write_grid_geotiff(args.tif, getattr(m, args.layer), m.lat, m.lon)
             out["tif"] = args.tif
         _print(out)
         return 0

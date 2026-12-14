@@ -199,12 +199,24 @@ def read_geotiff(path) -> Grid:
     return Grid(out, lat_tl - sy / 2, lon_tl + sx / 2, sy, sx)
 
 
-def write_geotiff(path, data: np.ndarray, north: float, west: float, step: float) -> Path:
+def write_grid_geotiff(path, data: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> Path:
+    """Export a north-up grid given pixel centre coordinates, in degrees."""
+    dy = float(lat[0, 0] - lat[1, 0])
+    dx = float(lon[0, 1] - lon[0, 0])
+    north, west = float(lat[0, 0]) + dy / 2, float(lon[0, 0]) - dx / 2
+    return write_geotiff(path, data, north, west, dy, step_lon=dx)
+
+
+def write_geotiff(
+    path, data: np.ndarray, north: float, west: float, step: float, *, step_lon: float | None = None
+) -> Path:
     """Float32 GeoTIFF (Deflate, floating-point predictor, strips) for QGIS and friends.
 
     Used to export coverage and noise maps; north/west is the outer corner
-    of the top-left pixel and step the pixel size in degrees.
+    of the top-left pixel. Steps are positive degrees per row and column.
     """
+    if step_lon is None:
+        step_lon = step
     data = np.asarray(data, np.float32)
     h, w = data.shape
     rows_per = max(1, 8192 // max(w, 1))
@@ -220,7 +232,7 @@ def write_geotiff(path, data: np.ndarray, north: float, west: float, step: float
         (256, 4, [w]), (257, 4, [h]), (258, 3, [32]), (259, 3, [8]), (262, 3, [1]),
         (273, 4, [0] * len(strips)), (277, 3, [1]), (278, 4, [rows_per]),
         (279, 4, [len(s) for s in strips]), (284, 3, [1]), (317, 3, [3]), (339, 3, [3]),
-        (33550, 12, [step, step, 0.0]), (33922, 12, [0.0, 0.0, 0.0, west, north, 0.0]),
+        (33550, 12, [step_lon, step, 0.0]), (33922, 12, [0.0, 0.0, 0.0, west, north, 0.0]),
         (34735, 3, geokeys), (42113, 2, "nan"),
     ]  # fmt: skip
     # Layout: header, IFD, out-of-line values, strips.
@@ -310,6 +322,8 @@ class DEM:
     def height(self, lat, lon) -> np.ndarray:
         lat = np.atleast_1d(np.asarray(lat, float))
         lon = np.atleast_1d(np.asarray(lon, float))
+        # A grid crossing the antimeridian uses continuous longitudes, tiles do not.
+        lon = np.where((lon < -180) | (lon >= 180), (lon + 180) % 360 - 180, lon)
         out = np.zeros(lat.shape, float)
         keys = np.stack([np.floor(lat), np.floor(lon)], -1).astype(int).reshape(-1, 2)
         flat_lat, flat_lon, flat_out = lat.reshape(-1), lon.reshape(-1), out.reshape(-1)

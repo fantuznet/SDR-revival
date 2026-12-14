@@ -167,7 +167,7 @@ def _demo_weather() -> dict:
 
 
 def _conditions(args) -> windows.Conditions:
-    from ..context.store import Store
+    from ..context.store import Store, latest_ionosonde
 
     store = Store(args.context)
     cond = windows.Conditions()
@@ -190,9 +190,8 @@ def _conditions(args) -> windows.Conditions:
     raw = store.raw("weather")
     if raw:
         cond.tropo = tropo.from_open_meteo(raw)
-    iono = [r for r in recs if r["kind"] == "ionosonde"]
-    if args.use_ionosonde and iono:
-        cond.fof2 = iono[0]["fof2"]
+    if args.use_ionosonde and (iono := latest_ionosonde(recs)):
+        cond.fof2 = iono["fof2"]
     return cond
 
 
@@ -204,11 +203,21 @@ def cmd_prop(args) -> int:
         return 0 if res["ok"] else 1
     if a == "dem-fetch":
         lat, lon = site.resolve(args.lat, args.lon)
+        try:
+            radius = _parse_m(args.radius or "0")
+        except ValueError:
+            print("--radius expects metres or a distance such as 50k", file=sys.stderr)
+            return 2
+        if not math.isfinite(radius) or radius < 0 or abs(lat) + radius / 111_200 >= 90:
+            print("need a non-negative radius that stays clear of the poles", file=sys.stderr)
+            return 2
+        # Cover the same bounds as a viewshed, including partial one-degree tiles.
+        latitudes, longitudes = terrain.grid_around(lat, lon, radius, 2)
         d = demmod.DEM(args.dem or dem_dir(), fetch=True, res=args.res)
-        r = math.ceil(args.radius / 111_000) if args.radius else 0
         got = []
-        for la in range(math.floor(lat) - r, math.floor(lat) + r + 1):
-            for lo in range(math.floor(lon) - r, math.floor(lon) + r + 1):
+        for la in range(math.floor(latitudes.min()), math.floor(latitudes.max()) + 1):
+            for col in range(math.floor(longitudes.min()), math.floor(longitudes.max()) + 1):
+                lo = (col + 180) % 360 - 180
                 p = d.path_for(la, lo)
                 if p is None:
                     try:
@@ -268,9 +277,7 @@ def cmd_prop(args) -> int:
         )
         out = {"visible_fraction": float(vis.mean()), "cells": args.cells, "radius_m": radius}
         if args.tif:
-            step = float(LA[0, 0] - LA[1, 0])
-            demmod.write_geotiff(args.tif, vis.astype("float32"), float(LA[0, 0]) + step / 2,
-                                 float(LO[0, 0]) - float(LO[0, 1] - LO[0, 0]) / 2, step)  # fmt: skip
+            demmod.write_grid_geotiff(args.tif, vis, LA, LO)
             out["tif"] = args.tif
         _print(out)
         return 0

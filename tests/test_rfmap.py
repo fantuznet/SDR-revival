@@ -190,7 +190,13 @@ def test_cli_import_map_sites_tdoa(tmp_path, capsys, monkeypatch):
         cli.cmd_rfmap(Args(action="map", dir=d, svg=str(svg), tif=str(tif), layer="noise_db")) == 0
     )
     out = json.loads(capsys.readouterr().out)
-    assert svg.read_text().startswith("<svg") and read_geotiff(tif).data.shape == (25, 25)
+    g = read_geotiff(tif)
+    assert svg.read_text().startswith("<svg") and g.data.shape == (25, 25)
+    # The 12 km map radius gives 1 km cells in both directions at the site.
+    assert g.lat0 - 12 * g.dlat == pytest.approx(46.5)
+    assert g.lon0 + 12 * g.dlon == pytest.approx(7.0)
+    assert g.dlat * 111_200 == pytest.approx(1000)
+    assert g.dlon * 111_200 * math.cos(math.radians(46.5)) == pytest.approx(1000)
     assert out["environment_cells"]["residential"] > 0
     assert cli.cmd_rfmap(Args(action="sites", dir=d)) == 0
     assert len(json.loads(capsys.readouterr().out)["sites"]) == 3

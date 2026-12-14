@@ -159,6 +159,19 @@ def test_lagged_correlation_finds_a_real_lead_and_rejects_noise():
     assert analyse._pearson(np.array([1.0, np.nan]), np.array([1.0, 2.0])) == 0.0
 
 
+def test_short_correlation_counts_each_rotation_once():
+    a, b = np.random.default_rng(0).normal(size=(2, 24))
+    # One day's hourly bins with the CLI defaults. All 24 rotations,
+    # including the observed alignment, have the same weight.
+    maxima = [
+        max(abs(analyse._lagged(a, np.roll(b, k), lag)) for lag in range(-12, 13))
+        for k in range(24)
+    ]
+    expected = sum(m >= maxima[0] for m in maxima) / 24
+    assert 0.05 < expected < 1
+    assert analyse.lagged_correlation(a, b, max_lag=12).p_value == pytest.approx(expected)
+
+
 def test_superposed_epoch_sees_a_response():
     r = np.random.default_rng(2)
     x = r.normal(size=2000)

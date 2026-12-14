@@ -35,6 +35,15 @@ def _key(r: dict) -> tuple:
     )
 
 
+def latest_ionosonde(records) -> dict | None:
+    """Pick the nearest station among readings at the most recent timestamp."""
+    return max(
+        (r for r in records if r["kind"] == "ionosonde"),
+        key=lambda r: (r["t"], -r.get("distance_km", float("inf"))),
+        default=None,
+    )
+
+
 class Store:
     def __init__(self, folder=None):
         self.dir = Path(folder) if folder else default_dir()
