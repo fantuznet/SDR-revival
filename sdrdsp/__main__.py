@@ -531,6 +531,9 @@ def build_parser() -> argparse.ArgumentParser:
     from .waterfall import add_parser as add_waterfall
 
     add_waterfall(sub)
+    from .spectrum import add_parser as add_spectrum
+
+    add_spectrum(sub)
 
     from .dabcal import add_parser as add_calibrate
     from .mlat import add_parser as add_adsb_sync

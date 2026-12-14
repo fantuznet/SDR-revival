@@ -40,6 +40,10 @@ class Manager:
         self._listeners: dict[str, list[Callable[..., None]]] = {}
         # Extra health checks from features: each returns a list of health.Result.
         self.health_checks: list[Callable[[], list]] = []
+        # Called with (device key, reason) before a station takes a radio or
+        # Free is pressed: views that borrowed the radio (the live spectrum)
+        # let go, so stations always win.
+        self.preempt: list[Callable[[str, str], None]] = []
         self.refresh()
 
     # -- events ----------------------------------------------------------
@@ -99,6 +103,7 @@ class Manager:
                 argv = commands.build(run_as, r.device, r.spec, self.settings)
             except commands.CommandError as exc:
                 raise StationError(str(exc)) from None
+            self._preempt(key, f"station {name} started on this radio")
             for job in self.supervisor.active_on(key):
                 if job.name != name:
                     self.supervisor.stop(job.name)
@@ -120,12 +125,22 @@ class Manager:
         """Stop everything on a device so SDR++ or GNU Radio can open it."""
         with self._lock:
             key = self.device_key(device_name)
+            self._preempt(key, "the radio was freed")
             stopped = [j.name for j in self.supervisor.active_on(key)]
             for n in stopped:
                 self.supervisor.stop(n)
         for n in stopped:
             self.emit("stopped", station=n)
         return stopped
+
+    def _preempt(self, key: str, why: str) -> None:
+        for fn in self.preempt:
+            try:
+                fn(key, why)
+            except Exception as exc:  # a broken view must not keep a station off the air
+                self.feed.append(
+                    {"station": "sdrbox", "received": time.time(), "data": {"error": str(exc)}}
+                )
 
     def autostart(self) -> dict[str, str]:
         """Start each device's autostart station. Returns station -> result."""

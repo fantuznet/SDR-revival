@@ -1,0 +1,239 @@
+"""sdrdsp spectrum: the live rows behind the dashboard's spectrum view (numpy only)."""
+
+import base64
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import ClassVar
+
+import numpy as np
+import pytest
+
+from sdrdsp import sigmf_io
+from sdrdsp import spectrum as sp
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def decode(row):
+    q = np.frombuffer(base64.b64decode(row["data"]), dtype=np.uint8)
+    return row["min_db"] + q / 255.0 * (row["max_db"] - row["min_db"])
+
+
+def write_tone(tmp_path, datatype="ci16_le", rate=1e6, freq=144.8e6, offset=200e3, seconds=0.5):
+    n = int(rate * seconds)
+    k = np.arange(n)
+    rng = np.random.default_rng(3)
+    iq = 0.3 * np.exp(2j * np.pi * offset / rate * k) + 0.001 * (
+        rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    )
+    base = tmp_path / "tone"
+    data, _ = sigmf_io.paths(base)
+    if datatype == "cf32_le":
+        iq.astype(np.complex64).tofile(data)
+    else:
+        inter = np.empty(2 * n, dtype=np.float64)
+        inter[0::2], inter[1::2] = iq.real, iq.imag
+        if datatype == "ci16_le":
+            (inter * 32767).astype("<i2").tofile(data)
+        elif datatype == "ci8":
+            (inter * 127).astype("i1").tofile(data)
+        else:
+            (inter * 127.5 + 127.5).astype("u1").tofile(data)
+    sigmf_io.write_meta(base, datatype, rate, freq)
+    return str(base) + ".sigmf-meta"
+
+
+def peak_offset(row, rate):
+    db = decode(row)
+    return (np.argmax(db) / len(db) - 0.5) * rate
+
+
+def test_power_db_puts_a_tone_in_its_bin():
+    rate, bins = 1e6, 512
+    k = np.arange(bins * 4)
+    iq = np.exp(2j * np.pi * -250e3 / rate * k).astype(np.complex64)
+    db = sp.power_db(iq, bins, 4, np.hanning(bins).astype(np.float32))
+    assert db.shape == (bins,)
+    assert (np.argmax(db) / bins - 0.5) * rate == pytest.approx(-250e3, abs=rate / bins)
+    assert db.max() == pytest.approx(0.0, abs=1.5)  # a full-scale tone reads ~0 dBFS
+
+
+def test_ranger_follows_slowly_but_rises_fast():
+    r = sp.Ranger(alpha=0.1)
+    lo, hi = r.update(np.full(100, -80.0))
+    assert lo == pytest.approx(-86) and hi == pytest.approx(-50)
+    lo2, _ = r.update(np.full(100, -40.0))
+    assert -86 < lo2 < -80  # the floor moves a little per row
+    loud = np.full(100, -80.0)
+    loud[5] = 0.0
+    _, hi3 = r.update(loud)
+    assert hi3 > -30  # a strong signal is not clipped for long
+
+
+def test_quantise_clips():
+    q = sp.quantise(np.array([-200.0, -50.0, 100.0]), -100.0, 0.0)
+    assert list(q) == [0, 127, 255]
+
+
+@pytest.mark.parametrize("datatype", ["ci16_le", "cf32_le", "ci8", "cu8"])
+def test_recording_rows_show_the_tone(tmp_path, datatype):
+    base = write_tone(tmp_path, datatype)
+    freq, rate = sp.recording_info(base)
+    assert (freq, rate) == (144.8e6, 1e6)
+    rows = list(sp.rows(sp.recording(base, 1024 * 2, fps=10), 1024, 2))
+    assert len(rows) == 5  # 0.5 s at 10 rows/s
+    assert [r["t"] for r in rows] == pytest.approx([0, 0.1, 0.2, 0.3, 0.4])
+    for r in rows:
+        assert peak_offset(r, rate) == pytest.approx(200e3, abs=2 * rate / 1024)
+
+
+def test_recording_loops_and_rejects_short_files(tmp_path):
+    base = write_tone(tmp_path, seconds=0.2)
+    src = sp.recording(base, 1024, fps=10, loop=True)
+    ts = [next(src)[0] for _ in range(5)]
+    assert ts == pytest.approx([0, 0.1, 0, 0.1, 0])
+    tiny = write_tone(tmp_path, seconds=0.0005)
+    with pytest.raises(sp.SpectrumError, match="too short"):
+        next(sp.recording(tiny, 1024, fps=10))
+
+
+def test_simulated_band_has_its_signals():
+    rate, bins = 2.4e6, 1024
+    src = sp.simulated(433.92e6, rate, bins * 4, fps=10)
+    t, iq = next(src)
+    assert t == 0 and iq.dtype == np.complex64 and len(iq) == bins * 4
+    db = sp.power_db(iq, bins, 4, np.hanning(bins).astype(np.float32))
+    floor = np.median(db)
+    assert -95 < floor < -65  # per 2.3 kHz bin, like a radio with sensible gain
+    for off in (-0.31, -0.08, 0.38):  # carrier, FM voice (on at t=0), weak carrier
+        i = int((off + 0.5) * bins)
+        assert db[i - 3 : i + 4].max() > floor + 10, off
+    # It moves: the sweeping carrier is elsewhere 10 s later.
+    later = [next(src) for _ in range(100)][-1]
+    assert later[0] == pytest.approx(10.0)
+
+
+def test_stream_paces_and_frames():
+    lines, sleeps, now = [], [], [0.0]
+
+    def clock():
+        return now[0]
+
+    def sleep(s):
+        sleeps.append(s)
+        now[0] += s
+
+    src = sp.simulated(100e6, 1e6, 256, fps=5)
+    n = sp.stream(src, {"frequency": 100e6}, 256, 5, 1, lines.append, frames=3,
+                  clock=clock, sleep=sleep)  # fmt: skip
+    msgs = [json.loads(x) for x in lines]
+    assert n == 3 and [m["type"] for m in msgs] == ["start", "row", "row", "row", "end"]
+    assert msgs[0]["frequency"] == 100e6 and msgs[-1]["reason"] == "frames"
+    assert sleeps == pytest.approx([0.2, 0.2])
+    assert len(base64.b64decode(msgs[1]["data"])) == 256
+
+
+def run(*args):
+    return subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "spectrum", *args],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+
+
+def test_cli_simulate_and_recording(tmp_path):
+    p = run("--simulate", "--freq", "144.8M", "--rate", "1M", "--bins", "256", "--fps", "25",
+            "--frames", "2")  # fmt: skip
+    msgs = [json.loads(x) for x in p.stdout.splitlines()]
+    assert p.returncode == 0, p.stderr
+    assert msgs[0] == {"type": "start", "frequency": 144.8e6, "sample_rate": 1e6, "bins": 256,
+                       "fps": 25.0, "average": 4, "source": "simulated"}  # fmt: skip
+    assert [m["type"] for m in msgs[1:]] == ["row", "row", "end"]
+    base = write_tone(tmp_path, seconds=0.2)
+    p = run("--source", f"file:{base}", "--bins", "512", "--fps", "25")
+    msgs = [json.loads(x) for x in p.stdout.splitlines()]
+    assert msgs[0]["source"] == "recording" and msgs[-1] == {"type": "end",
+                                                             "reason": "end of recording"}  # fmt: skip
+    assert len(msgs) == 2 + 5
+
+
+def test_cli_rejects_bad_input():
+    assert "power of two" in run("--simulate", "--bins", "1000").stderr
+    assert "--fps" in run("--simulate", "--fps", "0").stderr
+    p = run("--source", "rtlsdr", "--freq", "5G")
+    assert p.returncode != 0 and "outside" in p.stderr
+    assert json.loads(p.stdout.splitlines()[-1])["type"] == "error"
+    assert "needs --freq" in run("--source", "airspy").stderr
+
+
+def test_radio_needs_soapy(monkeypatch):
+    monkeypatch.setitem(sys.modules, "SoapySDR", None)
+    with pytest.raises(sp.SpectrumError, match="python3-soapysdr"):
+        next(sp.radio("rtlsdr", 100e6, 2.4e6, None, 1024, 10))
+
+
+class FakeStream:
+    def __init__(self, ret):
+        self.ret = ret
+
+
+class FakeSoapy:
+    """Enough of SoapySDR.Device: a tone at +100 kHz, 4096 samples per read."""
+
+    log: ClassVar[list] = []
+
+    def __init__(self, args):
+        self.log.append(("open", args))
+        self.k = 0
+
+    def writeSetting(self, k, v):
+        self.log.append(("setting", k, v))
+
+    def setSampleRate(self, d, c, r):
+        self.rate = r
+
+    def setFrequency(self, d, c, f):
+        self.log.append(("freq", f))
+
+    def setGainMode(self, d, c, auto):
+        self.log.append(("agc", auto))
+
+    def setGain(self, d, c, g):
+        self.log.append(("gain", g))
+
+    def setupStream(self, d, fmt):
+        return "s"
+
+    def activateStream(self, s):
+        pass
+
+    def deactivateStream(self, s):
+        self.log.append(("deactivate",))
+
+    def closeStream(self, s):
+        pass
+
+    def readStream(self, s, bufs, n, timeoutUs=0):
+        n = min(n, 4096)
+        k = np.arange(self.k, self.k + n)
+        bufs[0][:n] = np.exp(2j * np.pi * 100e3 / self.rate * k)
+        self.k += n
+        return FakeStream(n)
+
+
+def test_radio_reads_through_soapy(monkeypatch):
+    import types
+
+    mod = types.SimpleNamespace(Device=FakeSoapy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    FakeSoapy.log = []
+    src = sp.radio("rtlsdr:serial=1", 144.8e6, 1e6, 20, 2048, 10, [("biastee", "true")])
+    _t, iq = next(src)
+    assert len(iq) == 2048
+    db = sp.power_db(iq, 1024, 2, np.hanning(1024).astype(np.float32))
+    assert (np.argmax(db) / 1024 - 0.5) * 1e6 == pytest.approx(100e3, abs=2e3)
+    src.close()
+    assert FakeSoapy.log[0] == ("open", "driver=rtlsdr,serial=1")
+    assert ("setting", "biastee", "true") in FakeSoapy.log and ("gain", 20) in FakeSoapy.log
+    assert FakeSoapy.log[-1] == ("deactivate",)

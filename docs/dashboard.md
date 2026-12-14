@@ -19,6 +19,51 @@ decode arrives. The header shows **live**. When a proxy or browser cannot keep
 the stream open, the page falls back to asking every 2 seconds and the
 header shows **polling**.
 
+## Live spectrum
+
+The **Live spectrum** panel shows a radio's band as it is now: the power
+spectrum on top (with peak hold and the radio's stations marked) and a
+waterfall scrolling under it, 10 rows a second. Pick a radio, type the
+centre frequency in MHz, pick the width (sample rate) and the FFT size, and
+press **Start**. Move the pointer over it to read frequency and level;
+double-click to centre there. A recording from the capture workbench plays
+the same way, at its own speed, in a loop.
+
+![Live spectrum of a simulated 2 m band: carriers, an FM voice channel, packet bursts and a sweeping weak carrier](img/live-spectrum.png)
+
+Only one program can open a radio, so:
+
+- a radio a station is using is greyed out (use OpenWebRX+ for that one);
+- while the view runs it holds the radio (lease owner `spectrum view`), so
+  nothing else opens it meanwhile;
+- a station always wins: starting a station on that radio, or **Free**,
+  stops the view at once and the panel says why;
+- the view lets go of the radio a few seconds after the last page that
+  shows it closes, or when the browser tab is hidden.
+
+Every page watching the same radio shares one `sdrdsp spectrum` process; a
+retune moves all of them. At most four run at once (a Pi 3 keeps up with
+that). With `--simulate demo` every radio shows a made-up busy band at the
+tuned frequency (also radios whose stand-in station runs), so the panel and
+the [kiosk](kiosk.md) can be tried without hardware. `--no-spectrum` turns
+the panel off.
+
+The rows come from `sdrdsp spectrum` (numpy, plus SoapySDR's Python module
+for a radio), which also works on its own:
+
+```sh
+python3 -m sdrdsp spectrum --simulate --freq 144.8M --rate 2.4M --frames 20
+python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 433.92M --gain 30
+python3 -m sdrdsp spectrum --source file:/srv/sdr/recordings/aprs.sigmf-meta --loop
+```
+
+It prints JSON lines: a `start` line (frequency, sample rate, bins, rows per
+second), then one `row` per 1/fps seconds with `min_db`, `max_db` and
+`data`, the bins as base64 bytes 0–255 between the two (lowest frequency
+first, averaged over `--average` FFTs), then `end` or `error`. The range
+follows the band over a few seconds, so colours stay steady and a row's dB
+are still exact: `min_db + byte / 255 * (max_db - min_db)`.
+
 ## WSPR and APRS panel
 
 The **WSPR and APRS** panel reads the decoders' logs: WSPR spots per band
@@ -111,6 +156,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
+| `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording |
+| `GET /api/spectrum` | the views running now, their pages and rows |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |

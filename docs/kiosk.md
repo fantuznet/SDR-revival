@@ -2,7 +2,8 @@
 
 A small screen next to the box shows the dashboard full screen, made for
 fingers: receivers with big Start and Stop buttons, the latest decodes, a
-map of the positions heard, the spectrum and the box's health. After two
+map of the positions heard, the spectrum (live from a free radio, or the
+latest capture) and the box's health. After two
 minutes without a touch it turns into a screensaver that cycles live data
 (clock and counts, decodes, map, a waterfall, activity, system); a tap wakes
 it.
@@ -59,6 +60,13 @@ How the combinations are handled:
   `swapxy` for panels with their own overlay; `touch_matrix=` (a libinput
   calibration matrix, such as `-1 0 1 0 1 0` to mirror left-right) for USB
   touch.
+
+The **Spectrum** tab has a **Live** card: tap a free radio to see its band
+and waterfall as it is now, step a quarter of the span up or down, **Stop**
+to let go. It runs only while that tab is open and the screen is awake (the
+screensaver stops it), and a station that starts on the radio takes it back
+at once ([dashboard](dashboard.md#live-spectrum)). With `control=0` only
+simulated radios are offered, since a view holds the radio.
 
 SPI screens need a DRM driver overlay (the kind that makes a `/dev/dri/card`
 device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers
