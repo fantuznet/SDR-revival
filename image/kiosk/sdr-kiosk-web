@@ -28,6 +28,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sdr-kiosk-web")
     ap.add_argument("url")
     ap.add_argument("--zoom", type=float, default=1.0, help="page zoom (1.0 = 100 %%)")
+    ap.add_argument(
+        "--fullscreen",
+        action="store_true",
+        help="ask for full screen (not needed in cage, which fills the screen anyway)",
+    )
     args = ap.parse_args(argv)
 
     win = Gtk.Window(title="sdrbox kiosk")
@@ -67,8 +72,12 @@ def main(argv: list[str] | None = None) -> int:
     view.connect("web-process-terminated", on_crash)
 
     win.add(view)
-    win.fullscreen()
     win.show_all()
+    # Not by default: cage gives its one window the whole screen, and a
+    # fullscreen request sent before the window's first frame crashes cage
+    # 0.2 (wlroots assertion "surface->initialized").
+    if args.fullscreen:
+        win.fullscreen()
     view.load_uri(args.url)
     Gtk.main()
     return 0
