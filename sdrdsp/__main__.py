@@ -400,7 +400,8 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 # ------------------------------------------------------------------ parser
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line (tests compare it with the docs)."""
     p = argparse.ArgumentParser(
         prog="sdrdsp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -578,8 +579,11 @@ def main(argv=None):
         help="transmit without asking sdrbox (no receiver near the antenna)",
     )
     tx.set_defaults(fn=cmd_tx_test)
+    return p
 
-    args = p.parse_args(argv)
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     try:
         args.fn(args)
     except ValueError as exc:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 _SUFFIX = {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
 
 
@@ -10,6 +12,8 @@ def parse_hz(value: int | float | str) -> int:
     if isinstance(value, bool):
         raise ValueError(f"not a frequency: {value!r}")
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise ValueError(f"not a frequency: {value!r}")
         return round(value)
     text = str(value).strip().replace("_", "")
     if text.lower().endswith("hz"):
@@ -17,7 +21,10 @@ def parse_hz(value: int | float | str) -> int:
     suffix = text[-1:] if text[-1:] in _SUFFIX and text[-1:] != "" else ""
     number = text[:-1] if suffix else text
     try:
-        return round(float(number) * _SUFFIX[suffix])
+        hz = float(number) * _SUFFIX[suffix]
+        if not math.isfinite(hz):  # "inf", "nan", "1e400"
+            raise ValueError
+        return round(hz)
     except ValueError:
         raise ValueError(f"not a frequency: {value!r}") from None
 

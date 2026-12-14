@@ -1,11 +1,15 @@
 """Parse and format frequencies and rates written the way people type them."""
 
+import math
+
 _SUFFIX = {"k": 1e3, "m": 1e6, "g": 1e9}
 
 
 def parse_hz(value) -> float:
     """Return Hz for 145.5M, 7.074m, 2.4G, 48k, 1e6 or a plain number."""
     if isinstance(value, (int, float)):
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError(f"not a frequency: {value!r}")
         return float(value)
     text = str(value).strip().replace("_", "")
     if text.lower().endswith("hz"):
@@ -16,7 +20,10 @@ def parse_hz(value) -> float:
     if mult:
         text = text[:-1]
     try:
-        return float(text) * (mult or 1.0)
+        hz = float(text) * (mult or 1.0)
+        if not math.isfinite(hz):  # "inf", "nan", "1e400"
+            raise ValueError
+        return hz
     except ValueError:
         raise ValueError(f"not a frequency: {value!r}") from None
 

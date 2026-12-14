@@ -14,6 +14,7 @@ import contextlib
 import csv
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -177,11 +178,15 @@ def parse_time(value: str | float | None, now: float | None = None) -> float | N
     """Epoch seconds from a number, an ISO 8601 time, or "15m"/"2h"/"7d" ago."""
     if value is None or value == "":
         return None
-    if isinstance(value, int | float):
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if not math.isfinite(value):
+            raise ValueError(f"bad time {value!r}")
         return float(value)
     v = str(value).strip()
     with contextlib.suppress(ValueError):
-        return float(v)
+        f = float(v)
+        if math.isfinite(f):
+            return f
     m = _REL.match(v)
     if m:
         mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
@@ -210,47 +215,65 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._want_fts = fts
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         with self._lock:
-            if self.path != ":memory:":
-                self._db.execute("PRAGMA journal_mode=WAL")
-                self._db.execute("PRAGMA synchronous=NORMAL")
-            self._db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS messages (
-                    id INTEGER PRIMARY KEY,
-                    ts REAL NOT NULL,
-                    station TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    ident TEXT,
-                    label TEXT,
-                    text TEXT NOT NULL,
-                    data TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
-                CREATE INDEX IF NOT EXISTS messages_kind_ts ON messages(kind, ts);
-                CREATE INDEX IF NOT EXISTS messages_station_ts ON messages(station, ts);
-                CREATE INDEX IF NOT EXISTS messages_ident ON messages(ident);
-                CREATE TABLE IF NOT EXISTS runs (
-                    id INTEGER PRIMARY KEY,
-                    kind TEXT NOT NULL,          -- live | replay
-                    station TEXT NOT NULL,
-                    source TEXT NOT NULL,        -- radio (driver:serial) or recording path
-                    started REAL NOT NULL,
-                    ended REAL,
-                    state TEXT NOT NULL,         -- running | done | failed | stopped
-                    meta TEXT NOT NULL,          -- station settings, radio, machine, versions
-                    stats TEXT NOT NULL DEFAULT '{}'
-                );
-                CREATE INDEX IF NOT EXISTS runs_station ON runs(station, started);
-                """
-            )
-            cols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
-            if "run_id" not in cols:  # databases from sdrbox 0.4 and older
+            # Two processes opening a new database at once (the service and a
+            # `sdrbox messages` export) race to switch it to WAL, and SQLite
+            # answers "database is locked" at once instead of waiting.
+            for attempt in range(50):
+                try:
+                    self._setup()
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc) or attempt == 49:
+                        raise
+                    time.sleep(0.05 + 0.01 * attempt)
+
+    def _setup(self) -> None:
+        if self.path != ":memory:":
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY,
+                ts REAL NOT NULL,
+                station TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                ident TEXT,
+                label TEXT,
+                text TEXT NOT NULL,
+                data TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
+            CREATE INDEX IF NOT EXISTS messages_kind_ts ON messages(kind, ts);
+            CREATE INDEX IF NOT EXISTS messages_station_ts ON messages(station, ts);
+            CREATE INDEX IF NOT EXISTS messages_ident ON messages(ident);
+            CREATE TABLE IF NOT EXISTS runs (
+                id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL,          -- live | replay
+                station TEXT NOT NULL,
+                source TEXT NOT NULL,        -- radio (driver:serial) or recording path
+                started REAL NOT NULL,
+                ended REAL,
+                state TEXT NOT NULL,         -- running | done | failed | stopped
+                meta TEXT NOT NULL,          -- station settings, radio, machine, versions
+                stats TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS runs_station ON runs(station, started);
+            """
+        )
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}
+        if "run_id" not in cols:  # databases from sdrbox 0.4 and older
+            try:
                 self._db.execute("ALTER TABLE messages ADD COLUMN run_id INTEGER")
-            self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
-            self.fts = self._setup_fts() if fts is not False else False
+            except sqlite3.OperationalError as exc:  # another process just added it
+                if "duplicate column" not in str(exc):
+                    raise
+        self._db.execute("CREATE INDEX IF NOT EXISTS messages_run ON messages(run_id, ts)")
+        self.fts = self._setup_fts() if self._want_fts is not False else False
 
     def _setup_fts(self) -> bool:
         try:

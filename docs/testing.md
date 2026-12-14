@@ -1,0 +1,135 @@
+# Testing
+
+How the SDR box is tested, where each kind of test lives, what runs on every
+pull request and what runs every night, and how to add a test. No radios are
+needed for any of it: sdrbox runs against simulated devices, sdrdsp against
+synthetic recordings. Hardware checks are a separate, manual step
+([bringup.md](bringup.md)).
+
+## What runs when
+
+| When | Where | What |
+| --- | --- | --- |
+| Every pull request | [ci.yml](../.github/workflows/ci.yml), the **CI gate** | lint, both test suites on Debian 13 and Ubuntu 26.04 with coverage floors, packages, installer, upgrade, the dashboard in a browser, Vulkan on lavapipe (x86-64 and ARM64), quick benchmarks. The full list: [CONTRIBUTING.md](../CONTRIBUTING.md#checks-ci) |
+| Every night, 02:41 UTC | [nightly.yml](../.github/workflows/nightly.yml) | the heavy suites below; a failed night opens an issue labelled `nightly` |
+| Mondays and pushes to main | [perf.yml](../.github/workflows/perf.yml) | full benchmarks ([benchmarks.md](benchmarks.md)) |
+| Weekly | [links.yml](../.github/workflows/links.yml) | external links in the docs |
+
+Heavy work runs on GitHub's runners, not on the box: the nightly suites
+take about an hour of runner time spread over a dozen parallel jobs.
+
+## Where the tests live
+
+| Folder | Runner | What it covers |
+| --- | --- | --- |
+| `sdrbox/tests/` | `cd sdrbox && pytest` | the controller: stations file, inventory, leases, supervisor, health, store, scheduler, OpenWebRX+ bridge, backups, TDOA, web API, CLI |
+| `sdrbox/tests_ui/` | `cd sdrbox && pytest tests_ui` | the dashboard and the demo site in headless Chromium |
+| `tests/` | `make -C gnuradio check` | sdrdsp: flowgraphs compiled with `grcc`, every receive chain on synthetic recordings, TX guard, accelerator (CPU and Vulkan), TDOA and calibration maths, inventions |
+| `tests/smoke/` | `tests/smoke/run.sh` | `scripts/05-smoke-test.sh` against stub radio tools |
+| `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling |
+| `scripts/ci/` | CI jobs | install, upgrade, edge, Vulkan, ADS-B, firewall tests in clean containers; `cli_docs.py` and `mutation.py` |
+
+Test files are named after the module they test (`test_store.py` for
+`store.py`). Cross-cutting suites are named after the quality they check:
+
+| File | Quality | Examples |
+| --- | --- | --- |
+| `test_properties.py`, `tests/test_properties_dsp.py` | correctness for any input | any stations file is accepted or refused with a message, never a traceback; frequencies round-trip; captures read back what was written |
+| `test_faults.py` | stability | decoders that crash, hang, flood, print raw bytes, ignore SIGTERM or fork; start/stop churn leaks no threads, processes or files |
+| `test_integrity.py` | integrity | the message database after a killed writer, two processes on one file, an old schema; backups that are edited, truncated, bit-flipped or full of symlinks |
+| `test_consistency.py` (both suites) | consistency | every command shown in the docs exists and every command is shown; help texts render; stations files in the docs parse; versions agree |
+| `test_soak.py` | stability over time | the real server for minutes to hours under churn |
+
+## Markers
+
+Markers group tests across files. They are registered in
+`sdrbox/pyproject.toml` and `tests/pytest.ini`, and an unknown marker is an
+error (`--strict-markers`), so a typo cannot silently hide a test.
+
+| Marker | Meaning | Default run |
+| --- | --- | --- |
+| `property` | property-based (Hypothesis) | yes, 100 fixed examples per test |
+| `fault` | fault injection in the supervisor | yes |
+| `integrity` | data that must survive | yes |
+| `consistency` | docs, help, examples and code agree | yes |
+| `soak` | long run under churn | no: `pytest -m soak` |
+| `checkout` | needs the repository around sdrbox (`scripts/`, `sdrdsp/`), not only the installed package | yes; skipped by mutation testing |
+
+Run one group: `pytest -m integrity`; everything but one: `pytest -m "not fault"`.
+
+## Property-based tests
+
+[Hypothesis](https://hypothesis.readthedocs.io/) generates the inputs and,
+when a test fails, shrinks them to the smallest one that still fails. Three
+profiles, chosen with `HYPOTHESIS_PROFILE`:
+
+| Profile | Examples | Random | Used by |
+| --- | --- | --- | --- |
+| `ci` (default) | 100 | no, the same examples every run | pull requests: a red build is never luck |
+| `nightly` | `HYPOTHESIS_MAX_EXAMPLES`, 3000 | yes | nightly workflow |
+| `dev` | 20 | no | quick local runs |
+
+When the nightly run finds a failure, its log shows the input. Add it as an
+`@example(...)` on the property test (it then runs in every pull request)
+and fix the code. The ones found so far are kept that way: `"inf"` and
+`1e400M` as frequencies, `devices: [1, 2]`, a station whose `device` is a
+list, `gain: high`, an empty recording, a southern polar latitude.
+
+## Nightly
+
+| Job | What | On failure |
+| --- | --- | --- |
+| Full suites | both suites on Debian 13 and Ubuntu 26.04 on x86-64 **and ARM64**, random test order (seed = run id), 3000 property examples, Vulkan on lavapipe so CPU and GPU outputs are compared on both architectures | red; the log has the seed: `pytest -p randomly --randomly-seed=N` replays the order |
+| Flake hunt | browser tests 10 times, sdrbox suite under 5 random orders; the run summary counts failures per test | red; screenshots kept |
+| Soak | `sdrbox serve --simulate demo` for 30 minutes under start/stop churn, status polls, event streams, searches and metrics; memory, threads, open files and child processes must level off | red; `soak-samples.csv` kept |
+| Mutation | [mutmut](https://github.com/boxed/mutmut) on `units`, `leases`, `config`, `txguard`, `backup`, `supervisor`, one job each | report only: the score and the surviving mutants are in the run summary |
+
+Run it by hand from the Actions tab (Nightly tests, Run workflow) with a
+shorter soak or more examples. Locally:
+
+```sh
+pip install -e './sdrbox[web,test,sat]' -r .github/nightly-requirements.txt
+cd sdrbox
+HYPOTHESIS_PROFILE=nightly pytest -m property          # thousands of examples
+pytest -p randomly --randomly-seed=1234                 # one random order
+SDRBOX_SOAK_SECONDS=120 pytest -m soak -s               # a two-minute soak
+python ../scripts/ci/mutation.py src/sdrbox/units.py    # one module, ~10 s
+mutmut show sdrbox.units.x_parse_hz__mutmut_4           # what a survivor changed
+```
+
+## Flaky tests
+
+A test that fails now and then is a bug, in the test or in the code, and
+both have turned up: the TDOA node-health test matched `clock +8` against a
+measured 78 ms on a loaded runner (now it reads the number and allows a
+range), and the dashboard stayed on "connecting" while the scheduler
+fetched orbital elements under its lock (fixed in the code). When one
+appears:
+
+1. Re-run it in a loop, under load if it is timing:
+   `pytest --count 50 -x tests/test_x.py::test_y` (pytest-repeat).
+2. If it depends on order: `pytest -p randomly --randomly-seed=N` with the
+   seed from the log.
+3. Fix the cause. Wait for a condition (`wait_for`, Playwright's `expect`
+   with a timeout) instead of sleeping a fixed time; compare measured times
+   with a tolerance; never share a port, a file or a global between tests.
+   Do not add retries.
+
+## Coverage
+
+The CI gate keeps floors: sdrbox at least 85%, sdrdsp at least 84%. Each run
+puts a per-file table in the job summary (Actions, the run, the sdrbox or
+GNU Radio job), sorted with the least covered first. Locally:
+`cd sdrbox && pytest --cov=sdrbox --cov-report=term-missing`.
+
+## Adding a test
+
+- Put it in the file of the module it tests, or in one of the cross-cutting
+  files above when it is about a quality rather than a module.
+- Name it as a sentence about the behaviour: `test_tampered_archive_is_refused`,
+  not `test_backup_3`. Open with a docstring when the reason is not obvious.
+- No radios, no network: simulated devices (`--simulate demo`,
+  `SimulatedBackend`), synthetic recordings (`sdrdsp testsignal`), local
+  sockets on port 0, `tmp_path` for files.
+- A bug fix comes with the test that failed before it.
+- Never add anything that transmits outside `sdrdsp tx-test` and its guards.
