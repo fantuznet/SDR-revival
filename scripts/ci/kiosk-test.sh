@@ -81,13 +81,67 @@ check "exactly one block" bash -c "[[ \$(grep -c '^# >>> sdr-box kiosk' '$SDR_KI
 
 printf 'panel=spi\nspi_overlay=piscreen,speed=24000000,rotate=90\n' >> "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
 setup --no-reboot
-check "panel=spi turns SPI on and loads the overlay" bash -c \
-  "grep -qx dtparam=spi=on '$SDR_KIOSK_BOOT/config.txt' && grep -qx dtoverlay=piscreen,speed=24000000,rotate=90 '$SDR_KIOSK_BOOT/config.txt' \
+check "panel=spi turns SPI on and loads the overlay (touch options from before on its end)" bash -c \
+  "grep -qx dtparam=spi=on '$SDR_KIOSK_BOOT/config.txt' && grep -qx dtoverlay=piscreen,speed=24000000,rotate=90,invx,invy '$SDR_KIOSK_BOOT/config.txt' \
    && ! grep -q ili9881 '$SDR_KIOSK_BOOT/config.txt'"
 
 printf 'panel=auto\n' >> "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
 setup --no-reboot 2>/dev/null
 check "back to panel=auto: the block is gone, config.txt as before" cmp "$W/config.orig" "$SDR_KIOSK_BOOT/config.txt"
+
+# Every panel in the catalogue renders; its overlay line gets touch_params.
+bad=""
+while read -r name kind _; do
+  [[ $name == spi || $name == custom ]] && continue
+  printf 'kiosk=on\npanel=%s\ntouch_params=invx\n' "$name" > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+  out="$(setup --dry-run 2>&1)"
+  if grep -q 'unknown panel' <<<"$out"; then bad+=" $name"; fi
+  if [[ $kind == dsi || $kind == dpi || $kind == spi ]] && ! grep -qE '^dtoverlay=.*,invx$' <<<"$out"; then bad+=" $name(touch_params)"; fi
+done < <("$K/sdr-kiosk" --list-panels)
+check "every panel in panels.txt renders its config.txt lines" test -z "$bad"
+[[ -z "$bad" ]] || echo "    panels: $bad"
+check "the catalogue has the common kinds" bash -c \
+  "'$K/sdr-kiosk' --list-panels | awk '{print \$2}' | sort -u | tr '\n' ' ' | grep -q 'auto custom dpi dsi hdmi spi'"
+
+printf 'panel=no-such-panel\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+check "an unknown panel writes nothing and says so" bash -c \
+  "'$K/sdr-kiosk-setup' --no-reboot 2>&1 | grep -q 'unknown panel=no-such-panel' && cmp '$W/config.orig' '$SDR_KIOSK_BOOT/config.txt'"
+
+printf 'panel=custom\noverlays=vc4-kms-dsi-generic,hactive=800,vactive=480;goodix,interrupt=4\ntouch_params=invy\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "panel=custom writes each overlay, touch options on the last" bash -c \
+  "grep -qx 'dtoverlay=vc4-kms-dsi-generic,hactive=800,vactive=480' '$SDR_KIOSK_BOOT/config.txt' && grep -qx 'dtoverlay=goodix,interrupt=4,invy' '$SDR_KIOSK_BOOT/config.txt'"
+
+# HDMI panels: the mode goes on the kernel command line, forced on.
+echo 'console=serial0,115200 console=tty1 root=PARTUUID=abc rootwait quiet' > "$SDR_KIOSK_BOOT/cmdline.txt"
+cp "$SDR_KIOSK_BOOT/cmdline.txt" "$W/cmdline.orig"
+printf 'panel=hdmi-1024x600\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "panel=hdmi-1024x600 forces the mode on HDMI-A-1, keeps the rest" bash -c \
+  "grep -qx '$(cat "$W/cmdline.orig") video=HDMI-A-1:1024x600@60D' '$SDR_KIOSK_BOOT/cmdline.txt' && grep -qx hdmi_force_hotplug=1 '$SDR_KIOSK_BOOT/config.txt'"
+printf 'panel=hdmi\nvideo_mode=800x480@60\noutput=HDMI-A-2\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "video_mode and output=HDMI-A-2 replace it" bash -c \
+  "grep -qx '$(cat "$W/cmdline.orig") video=HDMI-A-2:800x480@60D' '$SDR_KIOSK_BOOT/cmdline.txt'"
+printf 'panel=auto\noutput=auto\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "back to auto: cmdline.txt and config.txt as before" bash -c \
+  "cmp '$W/cmdline.orig' '$SDR_KIOSK_BOOT/cmdline.txt' && cmp '$W/config.orig' '$SDR_KIOSK_BOOT/config.txt'"
+
+# Touch that does not line up with the picture: a calibration rule.
+export SDR_KIOSK_UDEV="$W/udev/71-sdr-kiosk-touch.rules"
+printf 'touch_matrix=-1 0 1 0 1 0\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "touch_matrix writes a libinput calibration rule" \
+  grep -q 'ENV{LIBINPUT_CALIBRATION_MATRIX}="-1 0 1 0 1 0"' "$SDR_KIOSK_UDEV"
+printf 'touch_matrix=1 0 0 0 1 0; rm -rf /\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot 2>/dev/null
+check "a bad matrix is refused, the last good one stays" \
+  grep -q 'MATRIX}="-1 0 1 0 1 0"' "$SDR_KIOSK_UDEV"
+printf 'touch_matrix=\n' > "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
+setup --no-reboot
+check "touch_matrix= empty removes the rule" bash -c "! test -e '$SDR_KIOSK_UDEV'"
+unset SDR_KIOSK_UDEV
 
 # A card that does not keep what was written must not reboot in a loop.
 printf 'panel=dsi7\n' >> "$SDR_KIOSK_BOOT/sdrbox-kiosk.txt"
@@ -110,6 +164,24 @@ printf 'kiosk=off\n' > "$SDR_KIOSK_CONF"
 check "kiosk=off: does not start" bash -c "! '$K/sdr-kiosk' --check"
 printf 'kiosk=on\nmode=screensaver\nslides=map,decodes\ncontrol=0\ndim=22-6\n' > "$SDR_KIOSK_CONF"
 check "kiosk=on: starts" "$K/sdr-kiosk" --check
+mkdir -p "$SDR_KIOSK_SYS/class/drm/card1-HDMI-A-2"; echo connected > "$SDR_KIOSK_SYS/class/drm/card1-HDMI-A-2/status"
+printf 'kiosk=on\n' > "$SDR_KIOSK_CONF"
+check "a DSI panel and an HDMI screen: the panel shows the kiosk" bash -c "'$K/sdr-kiosk' --status | grep -qx 'shows on: DSI-1'"
+printf 'kiosk=on\noutput=HDMI-A-2\n' > "$SDR_KIOSK_CONF"
+check "output= picks another screen" bash -c "'$K/sdr-kiosk' --status | grep -qx 'shows on: HDMI-A-2'"
+# Touch controllers, through a stand-in udevadm that reads each device's properties.
+mkdir -p "$W/fakebin"
+printf '#!/bin/sh\n# udevadm info -q property -p DEVICE\ncat "$5/props" 2>/dev/null\n' > "$W/fakebin/udevadm"; chmod +x "$W/fakebin/udevadm"
+mkdir -p "$SDR_KIOSK_SYS/class/input/event3/device" "$SDR_KIOSK_SYS/class/input/event4/device"
+printf 'ID_INPUT=1\nID_INPUT_TABLET=1\nID_BUS=usb\n' > "$SDR_KIOSK_SYS/class/input/event3/props"
+echo "eGalax Inc. USB TouchController" > "$SDR_KIOSK_SYS/class/input/event3/device/name"
+printf 'ID_INPUT=1\nID_INPUT_MOUSE=1\nID_BUS=usb\n' > "$SDR_KIOSK_SYS/class/input/event4/props"
+echo "USB mouse" > "$SDR_KIOSK_SYS/class/input/event4/device/name"
+printf 'kiosk=auto\n' > "$SDR_KIOSK_CONF"
+check "kiosk=auto: a USB touch controller that reports as a tablet counts, a mouse does not" bash -c \
+  "PATH='$W/fakebin':\$PATH '$K/sdr-kiosk' --status | grep -qx 'touch screens: eGalax Inc. USB TouchController' && PATH='$W/fakebin':\$PATH '$K/sdr-kiosk' --check"
+rm -rf "$SDR_KIOSK_SYS/class/input/event3" "$SDR_KIOSK_SYS/class/drm/card1-HDMI-A-2"
+printf 'kiosk=on\nmode=screensaver\nslides=map,decodes\ncontrol=0\ndim=22-6\n' > "$SDR_KIOSK_CONF"
 check "address carries the settings, never the token" bash -c \
   "[[ \$('$K/sdr-kiosk' --print-url) == 'http://127.0.0.1:8080/kiosk?mode=screensaver&idle=120&slide=12&slides=map,decodes&control=0&dim=22-6&cursor=0' ]]"
 echo 'abcdefgh12345678' > "$W/token"; chmod 0644 "$W/token"
@@ -143,6 +215,10 @@ check "kiosk service runs as sdr on tty7, enabled" bash -c \
 check "units pass systemd-analyze verify (no unknown or bad settings)" bash -c \
   '! systemd-analyze verify /etc/systemd/system/sdr-kiosk.service /etc/systemd/system/sdr-kiosk-setup.service 2>&1 \
      | grep -iE "unknown (key|section)|invalid|failed to parse"'
+check "udev rule starts the kiosk when a touch screen or display appears" bash -c \
+  "grep -q 'SYSTEMD_WANTS}+=\"sdr-kiosk.service\"' /etc/udev/rules.d/70-sdr-kiosk.rules \
+   && { ! udevadm verify --help >/dev/null 2>&1 || udevadm verify /etc/udev/rules.d/70-sdr-kiosk.rules; }"
+check "panel catalogue installed" bash -c "/usr/lib/sdr-box/kiosk/sdr-kiosk --list-panels | grep -q '^dsi7 '"
 check "user sdr in group video" bash -c 'id -nG sdr | tr " " "\n" | grep -qx video'
 check "status runs" /usr/lib/sdr-box/kiosk/sdr-kiosk --status
 check "re-run keeps the settings" bash -c \

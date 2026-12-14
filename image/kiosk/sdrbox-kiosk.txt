@@ -7,18 +7,28 @@
 # on | off | auto (auto: only when a touch screen and a display are connected)
 #kiosk=auto
 
-# Raspberry Pi display. auto suits the official 7" panels and HDMI screens.
-#   auto | dsi7 (official 7", first model) | dsi7-v2 | dsi5-v2 (Touch Display 2)
-#   | hdmi | spi (needs spi_overlay)
+# The screen. auto suits the official Raspberry Pi panels and HDMI screens.
+# Or a name from the list (sdr-kiosk --list-panels, docs/kiosk.md), e.g.
+#   dsi7, dsi7-v2, dsi5-v2, waveshare-dsi-7c, waveshare-touch-7c, hyperpixel4,
+#   hdmi, hdmi-1024x600, hdmi-800x480, spi-piscreen, spi-pitft35,
+#   spi (needs spi_overlay), custom (needs overlays)
 #panel=auto
 # Screen rotation in degrees: 0 | 90 | 180 | 270 (touch turns with it)
 #rotate=0
-# Extra touch options for the dsi* overlays, e.g. invx,invy or swapxy
+# Extra touch options for the panel's overlay, e.g. invx,invy or swapxy
 #touch_params=
-# For panel=spi: the device-tree overlay with its options, e.g. piscreen,speed=24000000
+# For panel=spi: the device-tree overlay with its options, e.g. piscreen,drm,speed=24000000
 #spi_overlay=
-# Force a video mode, e.g. 1024x600@60 for HDMI panels that report it wrongly
+# For panel=custom: overlays with options, ; between them, e.g. vc4-kms-dsi-generic,hactive=800
+#overlays=
+# Force a video mode, e.g. 1024x600@60 (HDMI panels that report it wrongly)
 #video_mode=
+# Which screen when several are connected: auto (panel before HDMI) or a name
+# such as DSI-1, HDMI-A-1, HDMI-A-2
+#output=auto
+# Touch off from the picture? A libinput calibration matrix, six numbers,
+# e.g. -1 0 1 0 1 0 to mirror left-right
+#touch_matrix=
 
 # What to show: this box, or another box's dashboard (e.g. http://sdrbox.local:8080/kiosk)
 #url=http://127.0.0.1:8080/kiosk

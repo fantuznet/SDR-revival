@@ -95,6 +95,26 @@ check "kiosk address is the local dashboard" bash -c \
 check "the boot file leaves config.txt alone by default" bash -c \
   "cp '$R/boot/firmware/config.txt' /tmp/config.before && chroot '$R' env SDR_KIOSK_STATE=/tmp /usr/lib/sdr-box/kiosk/sdr-kiosk-setup --dry-run >/dev/null && cmp /tmp/config.before '$R/boot/firmware/config.txt'"
 check "the Pi firmware turns display auto-detection on (official DSI panels)" grep -q '^display_auto_detect=1' "$R/boot/firmware/config.txt"
+# Every overlay a named panel uses must exist on this image. Raspberry Pi OS
+# keeps them in overlays/ on the boot partition; Ubuntu keeps them under
+# current/overlays/ (os_prefix) and in the kernel's device-tree directory,
+# from which flash-kernel copies them at every kernel update.
+ovdirs=()
+for d in "$R/boot/firmware/overlays" "$R/boot/firmware/current/overlays" \
+  "$R"/lib/firmware/*/device-tree/overlays "$R"/usr/lib/firmware/*/device-tree/overlays; do
+  [[ -f "$d/vc4-kms-v3d.dtbo" ]] && ovdirs+=("$d")
+done
+echo "    overlay directories: ${ovdirs[*]#"$R"}"
+missing=""
+for ov in $(sed -n 's/.*dtoverlay=\([a-z0-9-]*\).*/\1/p' "$R/usr/lib/sdr-box/kiosk/panels.txt" | sort -u); do
+  found=""
+  for d in "${ovdirs[@]}"; do [[ -f "$d/$ov.dtbo" ]] && found=1; done
+  [[ -n "$found" ]] || missing+=" $ov"
+done
+check "every overlay in the panel catalogue is on the image" test "${#ovdirs[@]}" -gt 0 -a -z "$missing"
+[[ -z "$missing" ]] || echo "    missing overlays:$missing"
+check "udev starts the kiosk when a touch screen appears" test -f "$R/etc/udev/rules.d/70-sdr-kiosk.rules"
+check "panel catalogue lists the official 7\" panel" bash -c "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --list-panels | grep -q '^dsi7 '"
 
 if [[ "$MODE" == first-boot ]]; then
   info "Published image: no login inside, set at the first boot"

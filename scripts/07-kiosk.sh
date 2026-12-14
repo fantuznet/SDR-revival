@@ -67,7 +67,7 @@ if [[ $action == remove ]]; then
   need_root
   systemctl disable "${UNITS[@]}" >/dev/null 2>&1 || true
   booted && systemctl stop sdr-kiosk.service >/dev/null 2>&1 || true
-  rm -f "${UNITS[@]/#//etc/systemd/system/}"
+  rm -f "${UNITS[@]/#//etc/systemd/system/}" /etc/udev/rules.d/70-sdr-kiosk.rules
   rm -rf "$LIB"
   booted && systemctl daemon-reload || true
   ok "kiosk removed (settings kept in $CONF)"
@@ -80,9 +80,9 @@ extra="$(browser_pkg)"; [[ -z "$extra" ]] || pkgs+=("$extra")
 if [[ $dry == 1 ]]; then
   info "Dry run: nothing is changed"
   echo "apt-get install ${pkgs[*]}"
-  echo "install $REPO/image/kiosk/{sdr-kiosk,sdr-kiosk-setup,sdr-kiosk-web,kiosk-common.sh,kiosk.conf} to $LIB"
+  echo "install $REPO/image/kiosk/{sdr-kiosk,sdr-kiosk-setup,sdr-kiosk-web,kiosk-common.sh,kiosk.conf,panels.txt} to $LIB"
   echo "install $CONF (if missing)"
-  echo "install ${UNITS[*]} to /etc/systemd/system (User=$user)"
+  echo "install ${UNITS[*]} to /etc/systemd/system (User=$user), 70-sdr-kiosk.rules to /etc/udev/rules.d"
   echo "usermod -aG video,render,input $user"
   [[ $enable == 1 ]] && echo "systemctl enable ${UNITS[*]}"
   exit 0
@@ -103,7 +103,7 @@ have cage || die "cage did not install"
 info "Kiosk service for $user"
 install -d -m 0755 "$LIB"
 install -m 0755 "$REPO/image/kiosk/sdr-kiosk" "$REPO/image/kiosk/sdr-kiosk-setup" "$REPO/image/kiosk/sdr-kiosk-web" "$LIB/"
-install -m 0644 "$REPO/image/kiosk/kiosk-common.sh" "$REPO/image/kiosk/kiosk.conf" "$LIB/"
+install -m 0644 "$REPO/image/kiosk/kiosk-common.sh" "$REPO/image/kiosk/kiosk.conf" "$REPO/image/kiosk/panels.txt" "$LIB/"
 if [[ ! -f $CONF ]]; then
   install -D -m 0644 "$REPO/image/kiosk/kiosk.conf" "$CONF"
   [[ $browser == auto ]] || sed -i "s/^browser=.*/browser=$browser/" "$CONF"
@@ -113,6 +113,8 @@ else
 fi
 sed "s/@USER@/$user/" "$REPO/systemd/sdr-kiosk.service" > /etc/systemd/system/sdr-kiosk.service
 install -m 0644 "$REPO/systemd/sdr-kiosk-setup.service" /etc/systemd/system/
+# Start it when a touch screen or display shows up after boot.
+install -D -m 0644 "$REPO/image/kiosk/70-sdr-kiosk.rules" /etc/udev/rules.d/70-sdr-kiosk.rules
 chmod 0644 /etc/systemd/system/sdr-kiosk.service
 for g in video render input; do
   getent group "$g" >/dev/null && usermod -aG "$g" "$user"
@@ -121,5 +123,8 @@ if [[ $enable == 1 ]]; then
   systemctl enable "${UNITS[@]}" >/dev/null 2>&1
   ok "enabled: it starts at boot when a touch screen is connected (kiosk=auto)"
 fi
-booted && systemctl daemon-reload || true
+if booted; then
+  systemctl daemon-reload || true
+  udevadm control --reload-rules 2>/dev/null || true
+fi
 ok "kiosk installed; show it now with: sudo systemctl start sdr-kiosk (set kiosk=on first for a screen without touch)"

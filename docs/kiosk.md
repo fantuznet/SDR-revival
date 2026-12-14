@@ -18,22 +18,50 @@ sudo scripts/07-kiosk.sh install
 
 ## Which screens
 
+Any screen the Raspberry Pi kernel can drive works, with touch over USB, I2C
+or SPI. The usual ones need no setting at all; the others take one line
+(`panel=<name>`) in `sdrbox-kiosk.txt`.
+
 | Screen | How it connects | Setting |
 | --- | --- | --- |
-| Raspberry Pi Touch Display, 7", first model (800x480) | DSI ribbon; power from the Pi's GPIO or the driver board's micro-USB | none (`panel=auto`) |
-| Raspberry Pi Touch Display 2, 5" or 7" (720x1280, portrait) | DSI ribbon | none; `rotate=90` or `270` to use it landscape |
-| HDMI screen with USB touch (Waveshare, generic 5" to 10") | HDMI for the picture, USB for touch and often power | none; `video_mode=1024x600@60` if the picture is wrong |
-| Small SPI screen on the GPIO header (3.5" type) | 40-pin header | `panel=spi`, `spi_overlay=<its overlay>` |
+| Raspberry Pi Touch Display, 7", first model (800x480) | DSI ribbon; power from the GPIO or the driver board's micro-USB | none (`panel=auto`) |
+| Raspberry Pi Touch Display 2, 5" or 7" (720x1280, portrait) | DSI ribbon | none; `rotate=90` or `270` for landscape |
+| HDMI screen with USB touch (Waveshare, generic 4.3" to 10") | HDMI for the picture, USB for touch and often power | none; `panel=hdmi-1024x600` (or `-800x480`, `-1280x800`) if the picture stays black or wrong |
+| Waveshare DSI panels (4.3" to 10.1", both series) | DSI ribbon | `panel=waveshare-dsi-7c`, `waveshare-touch-7c` and so on |
+| Pimoroni HyperPixel (4.0, 4.0 Square, 2.1 Round) | GPIO header (DPI) | `panel=hyperpixel4` and so on |
+| Small SPI screen on the GPIO header (2.8" to 3.5") | 40-pin header | `panel=spi-piscreen`, `spi-pitft35`, `spi-pitft28c`, or `panel=spi` with `spi_overlay=` |
+| Anything else the kernel has an overlay for | any | `panel=custom` with `overlays=<overlay,options>;<overlay,options>` |
 | Any monitor, no touch | HDMI | `kiosk=on` (a mouse works too, `cursor=1`) |
 
-Raspberry Pi OS and Ubuntu both detect the official DSI panels by
-themselves (`display_auto_detect=1` in `config.txt`). Third-party DSI panels
-(Waveshare DSI and similar) need their maker's overlay: add their
-`dtoverlay=` line to `config.txt` by hand and keep `panel=auto`, which leaves
-your lines alone.
+The named panels and what they write are in
+[image/kiosk/panels.txt](../image/kiosk/panels.txt); on a box,
+`/usr/lib/sdr-box/kiosk/sdr-kiosk --list-panels` lists them. A new model is
+one line there, or `panel=custom` without any change to the software. CI
+checks that every overlay the list uses is on the boot partition of both Pi
+images.
+
+How the combinations are handled:
+
+- **Touch over USB** (most HDMI panels): found whenever it appears, also
+  after boot or when the panel powers up late; the kiosk then starts by
+  itself (a udev rule). Controllers that report themselves as a "tablet"
+  (eGalax, ILITEK and other single-touch ones) count as touch screens.
+- **HDMI panels without good screen data (EDID)**: the `hdmi-*` panels and
+  `video_mode=` put the mode on the kernel command line (`cmdline.txt`),
+  forced on, so the screen lights even when it reports nothing. The HDMI
+  port is HDMI0 (next to the power socket on a Pi 4); `output=HDMI-A-2`
+  for the other.
+- **Two screens** (a panel and a monitor): the kiosk uses the panel on the
+  ribbon or the GPIO header and turns the HDMI output off, so touch lands on
+  the picture; `output=HDMI-A-1` (or `DSI-1`...) picks another.
+- **Touch that does not line up** with the picture (mirrored, swapped, off
+  by a bit): `rotate=` turns both together; `touch_params=invx,invy` or
+  `swapxy` for panels with their own overlay; `touch_matrix=` (a libinput
+  calibration matrix, such as `-1 0 1 0 1 0` to mirror left-right) for USB
+  touch.
 
 SPI screens need a DRM driver overlay (the kind that makes a `/dev/dri/card`
-device, such as `piscreen` or `mipi-dbi-spi`). Old framebuffer-only drivers
+device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers
 (`fbtft`, `/dev/fb1` only) cannot show the kiosk: cage draws through DRM.
 These screens are slow for anything that moves; expect the waterfall and the
 slide fades to stutter.
@@ -51,21 +79,25 @@ dim=23-7
 ```
 
 At every boot the Pi copies these lines to `/etc/sdr-box/kiosk.conf`. When
-the display lines change (`panel`, `touch_params`, `spi_overlay`), it writes
-them into a marked block at the end of `config.txt` and reboots once; your
-own lines in `config.txt` are kept, and the old file stays as
-`config.txt.sdr-kiosk.bak`. On a PC, edit `/etc/sdr-box/kiosk.conf`
+the display lines change (`panel`, `touch_params`, `spi_overlay`,
+`overlays`, `video_mode` of an HDMI panel), it writes them into a marked
+block at the end of `config.txt` (and the mode into `cmdline.txt`) and
+reboots once; your own lines are kept, and the old files stay as
+`*.sdr-kiosk.bak`. On a PC, edit `/etc/sdr-box/kiosk.conf`
 directly. Each value is checked; a bad one is ignored and logged
 (`journalctl -u sdr-kiosk-setup`).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `kiosk` | `auto` | `auto`: start when a display and a touch screen are connected (a USB touch panel gets 20 s to appear); `on`: always; `off`: never (the text console stays) |
-| `panel` | `auto` | `auto`, `dsi7`, `dsi7-v2`, `dsi5-v2`, `hdmi`, `spi` (see above) |
+| `panel` | `auto` | a name from [panels.txt](../image/kiosk/panels.txt) (see above), `spi` or `custom` |
 | `rotate` | `0` | `90`, `180`, `270`: the picture and the touch turn together |
-| `touch_params` | | options for the `dsi*` overlays, such as `invx,invy` or `swapxy` |
-| `spi_overlay` | | overlay with its options for `panel=spi`, such as `piscreen,speed=24000000` |
-| `video_mode` | | force a mode, such as `1024x600@60` |
+| `touch_params` | | options for the panel's own overlay, such as `invx,invy` or `swapxy` |
+| `spi_overlay` | | overlay with its options for `panel=spi`, such as `piscreen,drm,speed=24000000` |
+| `overlays` | | for `panel=custom`: overlays with options, `;` between them |
+| `video_mode` | | force a mode, such as `1024x600@60` (with an HDMI panel also at boot) |
+| `output` | `auto` | the screen to use when several are connected: `auto` (a panel before HDMI), `DSI-1`, `HDMI-A-1`, `HDMI-A-2`... |
+| `touch_matrix` | | libinput calibration matrix for USB touch, six numbers |
 | `url` | `http://127.0.0.1:8080/kiosk` | what to show: this box, or another box, such as `http://sdrbox.local:8080/kiosk` |
 | `token_file` | `/etc/sdrbox/token` | the dashboard token, when the dashboard has a login |
 | `mode` | `ui` | `ui`: touch screens with the screensaver after `idle`; `screensaver`: rolling data only; `ui-only`: never the screensaver |

@@ -11,6 +11,7 @@
 #                             are connected), 1 otherwise; says why
 #   sdr-kiosk --print-url     the address the browser opens (token left out)
 #   sdr-kiosk --status        settings, screens and touch devices found
+#   sdr-kiosk --list-panels   the panels panel= knows (image/kiosk/panels.txt)
 #
 # Settings: /etc/sdr-box/kiosk.conf (on a Pi, from sdrbox-kiosk.txt on the
 # boot partition). See docs/kiosk.md.
@@ -33,17 +34,38 @@ outputs() {
   done
   return 0
 }
-# Touch screens, by name (udev marks them ID_INPUT_TOUCHSCREEN=1).
+# Touch screens, by name. udev marks most as ID_INPUT_TOUCHSCREEN=1; some
+# single-touch USB controllers in HDMI panels (eGalax, ILITEK and similar)
+# come out as an absolute-pointer "tablet" instead, so a USB tablet counts.
 touchscreens() {
-  local e
+  local e props
+  command -v udevadm >/dev/null 2>&1 || return 0
   for e in "$SYS"/class/input/event*; do
     [[ -e "$e" ]] || continue
-    if command -v udevadm >/dev/null 2>&1 \
-       && udevadm info -q property -p "$e" 2>/dev/null | grep -qx 'ID_INPUT_TOUCHSCREEN=1'; then
+    props="$(udevadm info -q property -p "$e" 2>/dev/null || true)"
+    if grep -qx 'ID_INPUT_TOUCHSCREEN=1' <<<"$props" \
+       || { grep -qx 'ID_INPUT_TABLET=1' <<<"$props" && grep -qx 'ID_BUS=usb' <<<"$props"; }; then
       cat "$e/device/name" 2>/dev/null || basename "$e"
     fi
   done
   return 0
+}
+
+# The screen the kiosk uses when several are connected (output=auto): a
+# panel on the ribbon or the GPIO header before HDMI, as that is the touch
+# screen; output=NAME picks one. The others are turned off in cage, so
+# touch maps to the one that shows the page.
+pick_output() {
+  local o
+  [[ $# -gt 0 ]] || return 0
+  if [[ "${K[output]}" != auto ]]; then
+    for o in "$@"; do [[ "$o" == "${K[output]}" ]] && { echo "$o"; return 0; }; done
+    kiosk_log "output=${K[output]} is not connected (found: $*); using the first"
+    echo "$1"; return 0
+  fi
+  for o in "$@"; do [[ "$o" == DSI-* || "$o" == DPI-* || "$o" == SPI-* ]] && { echo "$o"; return 0; }; done
+  for o in "$@"; do [[ "$o" == HDMI-A-1 ]] && { echo "$o"; return 0; }; done
+  echo "$1"
 }
 
 should_run() {
@@ -122,10 +144,14 @@ case "${1:-}" in
   --check)
     if why=$(should_run); then kiosk_log "$why"; exit 0; else kiosk_log "not starting: $why"; exit 1; fi ;;
   --print-url) page_url; exit 0 ;;
+  --list-panels) kiosk_panel_names; exit 0 ;;
   --status)
     echo "settings: $KIOSK_CONF"
     for k in "${KIOSK_KEYS[@]}"; do printf '  %-14s %s\n' "$k" "${K[$k]}"; done
-    echo "displays connected: $(outputs | paste -sd' ' - || true)"
+    if kiosk_panel "${K[panel]}"; then echo "panel: ${K[panel]} ($P_DESC)"; else echo "panel: ${K[panel]} (unknown: sdr-kiosk --list-panels)"; fi
+    mapfile -t outs < <(outputs)
+    echo "displays connected: ${outs[*]}"
+    [[ ${#outs[@]} -eq 0 ]] || echo "shows on: $(pick_output "${outs[@]}")"
     echo "touch screens: $(touchscreens | paste -sd',' - || true)"
     echo "browser: $(browser || echo 'none installed (sudo scripts/07-kiosk.sh install)')"
     echo "opens: $(page_url)"
@@ -140,12 +166,19 @@ esac
 # ---------------------------------------------------------------- inside cage
 if [[ "${1:-}" == --inside ]]; then
   if command -v wlr-randr >/dev/null 2>&1; then
-    for o in $(wlr-randr 2>/dev/null | awk '/^[^ ]/{print $1}'); do
+    mapfile -t outs < <(wlr-randr 2>/dev/null | awk '/^[^ ]/{print $1}')
+    use="$(pick_output "${outs[@]}")"
+    for o in "${outs[@]}"; do
+      if [[ "$o" != "$use" ]]; then
+        wlr-randr --output "$o" --off || kiosk_log "wlr-randr: could not turn $o off"
+        continue
+      fi
       args=()
       [[ "${K[rotate]}" != 0 ]] && args+=(--transform "${K[rotate]}")
       [[ -n "${K[video_mode]}" ]] && args+=(--custom-mode "${K[video_mode]}")
       [[ ${#args[@]} -gt 0 ]] && { wlr-randr --output "$o" "${args[@]}" || kiosk_log "wlr-randr $o ${args[*]} failed"; }
     done
+    [[ -z "$use" ]] || kiosk_log "showing on $use (connected: ${outs[*]})"
   elif [[ "${K[rotate]}" != 0 || -n "${K[video_mode]}" ]]; then
     kiosk_log "rotate/video_mode need wlr-randr (apt install wlr-randr)"
   fi

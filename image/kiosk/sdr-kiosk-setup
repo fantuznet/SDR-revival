@@ -5,8 +5,9 @@
 #    there is one) into /etc/sdr-box/kiosk.conf; the boot file wins, so the
 #    kiosk can be set up from any computer that reads the SD card.
 # 2. On a Raspberry Pi, writes the display lines for the chosen panel into a
-#    marked block at the end of config.txt and reboots once when that block
-#    changed (the firmware reads config.txt only at power-on).
+#    marked block at the end of config.txt (and, for an HDMI panel with
+#    video_mode=, the mode into cmdline.txt) and reboots once when they
+#    changed (the firmware reads them only at power-on).
 #
 #   sdr-kiosk-setup [--no-reboot] [--dry-run]
 # SDR_KIOSK_BOOT (default /boot/firmware) and SDR_KIOSK_STATE (default
@@ -51,29 +52,77 @@ if [[ -f "$BOOT/sdrbox-kiosk.txt" ]]; then
   fi
 fi
 
+# ---------------------------------------------------------------- touch
+# touch_matrix=: a libinput calibration matrix for touch screens whose touch
+# does not line up with the picture (common with cheap resistive USB
+# controllers), on any box. Six numbers: a b c d e f.
+UDEV_RULE="${SDR_KIOSK_UDEV:-/etc/udev/rules.d/71-sdr-kiosk-touch.rules}"
+touch_rule() {
+  [[ -n "${K[touch_matrix]}" ]] || return 0
+  echo "# Written by sdr-kiosk-setup from touch_matrix= (docs/kiosk.md)."
+  echo "ACTION!=\"add|change\", GOTO=\"sdr_kiosk_touch_end\""
+  echo "SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_TOUCHSCREEN}==\"1\", ENV{LIBINPUT_CALIBRATION_MATRIX}=\"${K[touch_matrix]}\""
+  echo "SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_TABLET}==\"1\", ENV{ID_BUS}==\"usb\", ENV{LIBINPUT_CALIBRATION_MATRIX}=\"${K[touch_matrix]}\""
+  echo "LABEL=\"sdr_kiosk_touch_end\""
+}
+if [[ $DRY == 1 ]]; then
+  [[ -z "${K[touch_matrix]}" ]] || { echo "--- $UDEV_RULE would be:"; touch_rule; }
+else
+  rule="$(touch_rule)"
+  if [[ -n "$rule" && "$rule" != "$(cat "$UDEV_RULE" 2>/dev/null)" ]]; then
+    install -d "$(dirname "$UDEV_RULE")"; printf '%s\n' "$rule" > "$UDEV_RULE"
+    kiosk_log "touch calibration written to $UDEV_RULE"
+    if [[ -d /run/systemd/system ]] && command -v udevadm >/dev/null; then
+      udevadm control --reload-rules && udevadm trigger --subsystem-match=input --action=change || true
+    fi
+  elif [[ -z "$rule" && -f "$UDEV_RULE" ]]; then
+    rm -f "$UDEV_RULE"; kiosk_log "touch calibration removed"
+  fi
+fi
+
 # ---------------------------------------------------------------- config.txt
 CONFIG="$BOOT/config.txt"
 [[ -f "$CONFIG" ]] || exit 0   # not a Raspberry Pi (or no boot partition)
 
+# The panel's lines from panels.txt; touch_params go on the end of its own
+# dtoverlay line (the last one), spi_overlay= and overlays= fill in spi and
+# custom.
 block_lines() {
-  local params=""
-  [[ -n "${K[touch_params]}" ]] && params=",${K[touch_params]}"
+  local i last=-1 line ov
   [[ "${K[kiosk]}" == off ]] && return 0
-  case "${K[panel]}" in
-    # Raspberry Pi OS and Ubuntu both ship display_auto_detect=1, which finds
-    # the official DSI panels; HDMI needs nothing. Only options need lines.
-    auto)    [[ -z "$params" ]] || kiosk_log "touch_params needs panel=dsi7, dsi7-v2 or dsi5-v2; ignored" ;;
-    dsi7)    echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-7inch$params" ;;
-    dsi7-v2) echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-ili9881-7inch$params" ;;
-    dsi5-v2) echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-ili9881-5inch$params" ;;
-    hdmi)    echo "hdmi_force_hotplug=1" ;;
-    spi)
-      if [[ -z "${K[spi_overlay]}" ]]; then
-        kiosk_log "panel=spi needs spi_overlay=<overlay>; no display lines written"
-        return 0
-      fi
-      echo "dtparam=spi=on"; echo "dtoverlay=${K[spi_overlay]}" ;;
-  esac
+  if ! kiosk_panel "${K[panel]}"; then
+    kiosk_log "unknown panel=${K[panel]} (sdr-kiosk --list-panels); no display lines written"
+    return 0
+  fi
+  local out=()
+  for line in "${P_LINES[@]}"; do
+    case $line in
+      *@SPI_OVERLAY@*)
+        if [[ -z "${K[spi_overlay]}" ]]; then
+          kiosk_log "panel=spi needs spi_overlay=<overlay>; no display lines written"; return 0
+        fi
+        line=${line//@SPI_OVERLAY@/${K[spi_overlay]}} ;;
+      @OVERLAYS@)
+        if [[ -z "${K[overlays]}" ]]; then
+          kiosk_log "panel=custom needs overlays=<overlay,options>[;...]; no display lines written"; return 0
+        fi
+        IFS=';' read -r -a ov <<<"${K[overlays]}"
+        local o; for o in "${ov[@]}"; do out+=("dtoverlay=$o"); done
+        continue ;;
+    esac
+    out+=("$line")
+  done
+  for i in "${!out[@]}"; do [[ "${out[$i]}" == dtoverlay=* ]] && last=$i; done
+  if [[ -n "${K[touch_params]}" ]]; then
+    if (( last >= 0 )); then
+      out[last]+=",${K[touch_params]}"
+    else
+      kiosk_log "touch_params needs a panel with its own overlay (not ${K[panel]}); ignored"
+    fi
+  fi
+  # Raspberry Pi OS and Ubuntu both ship display_auto_detect=1, which finds
+  # the official DSI panels: panel=auto needs no lines.
+  (( ${#out[@]} == 0 )) || printf '%s\n' "${out[@]}"
 }
 
 render_block() {
@@ -97,30 +146,75 @@ new_config() {
   if [[ -n "$blk" ]]; then echo; echo "$blk"; fi
 }
 
+# HDMI panels with a missing or wrong EDID: the kernel (KMS) ignores
+# hdmi_* lines in config.txt, so the mode goes on the kernel command line,
+# forced on ("D") so the screen counts as connected even without an EDID.
+CMDLINE="$BOOT/cmdline.txt"
+# HDMI0 (next to the power socket on a Pi 4), or HDMI1 with output=HDMI-A-2.
+HDMI_OUT="HDMI-A-1"; [[ "${K[output]}" == HDMI-A-2 ]] && HDMI_OUT="HDMI-A-2"
+cmdline_token() {
+  local mode="${K[video_mode]}"
+  [[ "${K[kiosk]}" != off ]] || return 0
+  kiosk_panel "${K[panel]}" || return 0
+  [[ "$P_KIND" == hdmi ]] || return 0
+  [[ -n "$mode" ]] || mode="$P_MODE"
+  [[ -n "$mode" ]] || return 0
+  echo "video=$HDMI_OUT:${mode}D"
+}
+# cmdline.txt is one line: drop the token written last time (and any other
+# video= for that port when a new one goes in), then add the new one.
+new_cmdline() {
+  local tok old w words out=()
+  tok="$(cmdline_token)"
+  old="$(cat "$STATE/kiosk-cmdline" 2>/dev/null || true)"
+  read -r -a words < "$CMDLINE" || true
+  for w in "${words[@]}"; do
+    [[ -n "$old" && "$w" == "$old" ]] && continue
+    [[ -n "$tok" && "$w" == "video=$HDMI_OUT:"* ]] && continue
+    out+=("$w")
+  done
+  [[ -z "$tok" ]] || out+=("$tok")
+  echo "${out[*]}"
+}
+
 if [[ $DRY == 1 ]]; then
   echo "--- $CONFIG would end with:"
   render_block
+  if [[ -f "$CMDLINE" ]]; then echo "--- $CMDLINE would be:"; new_cmdline; fi
   exit 0
 fi
 
-# Nothing to write and no block from before: leave config.txt alone.
-if [[ -z "$(render_block)" ]] && ! grep -qF "$BEGIN" "$CONFIG"; then
+tmp="$(mktemp)"; tmpc="$(mktemp)"; trap 'rm -f "$tmp" "$tmpc"' EXIT
+changed=()
+# Nothing to write and no block from before: config.txt stays as it is.
+if [[ -n "$(render_block)" ]] || grep -qF "$BEGIN" "$CONFIG"; then
+  new_config > "$tmp"
+  if ! cmp -s "$tmp" "$CONFIG"; then
+    cp "$CONFIG" "$CONFIG.sdr-kiosk.bak"
+    cat "$tmp" > "$CONFIG"
+    changed+=("$CONFIG")
+  fi
+fi
+if [[ -f "$CMDLINE" ]]; then
+  new_cmdline > "$tmpc"
+  if [[ "$(cat "$tmpc")" != "$(head -n1 "$CMDLINE")" ]]; then
+    cp "$CMDLINE" "$CMDLINE.sdr-kiosk.bak"
+    cat "$tmpc" > "$CMDLINE"
+    changed+=("$CMDLINE")
+  fi
+  install -d "$STATE"
+  tok="$(cmdline_token)"
+  if [[ -n "$tok" ]]; then echo "$tok" > "$STATE/kiosk-cmdline"; else rm -f "$STATE/kiosk-cmdline"; fi
+fi
+if [[ ${#changed[@]} -eq 0 ]]; then
   rm -f "$STATE/kiosk-reboot"
   exit 0
 fi
-tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
-new_config > "$tmp"
-if cmp -s "$tmp" "$CONFIG"; then
-  rm -f "$STATE/kiosk-reboot"
-  exit 0
-fi
-sum="$(sha256sum "$tmp" | cut -d' ' -f1)"
-cp "$CONFIG" "$CONFIG.sdr-kiosk.bak"
-cat "$tmp" > "$CONFIG"
 sync
-kiosk_log "display settings written to $CONFIG (backup: config.txt.sdr-kiosk.bak)"
+kiosk_log "display settings written to ${changed[*]} (backups: *.sdr-kiosk.bak)"
+sum="$({ cat "$CONFIG"; cat "$CMDLINE" 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)"
 if [[ $REBOOT == 1 ]]; then
-  # One reboot per change: if config.txt did not keep what was written (a
+  # One reboot per change: if the card did not keep what was written (a
   # read-only card, say), never loop.
   install -d "$STATE"
   if [[ "$(cat "$STATE/kiosk-reboot" 2>/dev/null)" == "$sum" ]]; then
@@ -128,6 +222,6 @@ if [[ $REBOOT == 1 ]]; then
     exit 0
   fi
   echo "$sum" > "$STATE/kiosk-reboot"
-  kiosk_log "rebooting once so the firmware reads the new display settings"
+  kiosk_log "rebooting once so the firmware and kernel read the new display settings"
   systemctl --no-block reboot
 fi
