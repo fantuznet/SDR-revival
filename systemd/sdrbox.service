@@ -23,6 +23,10 @@ EnvironmentFile=-/etc/default/sdrbox
 ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073 $SDRBOX_ARGS
 Restart=on-failure
 RestartSec=5
+# Limits for many jobs, pipes and dashboard streams, and room for receivers
+# that ask for real-time priority (`sdrbox tune` checks them).
+LimitNOFILE=65536
+LimitRTPRIO=50
 # Jobs run as children; stopping sdrbox stops them.
 KillMode=mixed
 TimeoutStopSec=20

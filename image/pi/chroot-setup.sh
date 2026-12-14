@@ -118,10 +118,10 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   systemctl enable sdr-box-firewall.service
 fi
 # SD-card low-write mode: journal and /tmp in RAM, commit=60, no swap file
-# (scripts/08-sd-card.sh; `sudo sdr-sd-card remove` undoes it). The journal,
+# (scripts/09-sd-card.sh; `sudo sdr-sd-card remove` undoes it). The journal,
 # the decoded-message database and recordings go to a USB disk labelled
 # SDRBOX-DATA when one is plugged in (sdrbox storage).
-"$SRC/scripts/08-sd-card.sh" install
+"$SRC/scripts/09-sd-card.sh" install
 if [[ "$SDRBOX_IMAGE_PACKAGES" != 1 ]]; then
   # No packages in the image: install them at the first boot, over the network.
   cat > /etc/systemd/system/sdr-box-image-firstboot.service <<UNIT

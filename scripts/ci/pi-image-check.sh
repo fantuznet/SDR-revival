@@ -69,7 +69,7 @@ check "repository source in /opt/sdr-box/src" test -x "$R/opt/sdr-box/src/script
 check "usbfs limit lifted at boot" test -f "$R/etc/tmpfiles.d/sdr-edge.conf"
 check "zram swap (generator + config)" bash -c "test -f '$R/usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf' && ls '$R'/usr/lib/systemd/system-generators/zram-generator >/dev/null"
 check "data disk rule" test -f "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules"
-# SD-card low-write mode (scripts/08-sd-card.sh)
+# SD-card low-write mode (scripts/09-sd-card.sh)
 check "journal in RAM, linked for the USB data disk" bash -c "test -f '$R/etc/systemd/journald.conf.d/zz-sdr-box-sd-card.conf' && test \"\$(readlink '$R/var/log/journal')\" = /run/sdr-box-journal"
 check "root filesystem mounted noatime,commit=60" bash -c "awk '\$2 == \"/\" {print \$4}' '$R/etc/fstab' | grep -q 'noatime.*commit=60'"
 check "/tmp in RAM" bash -c "ls '$R'/etc/systemd/system/local-fs.target.wants/tmp.mount '$R'/usr/lib/systemd/system/local-fs.target.wants/tmp.mount 2>/dev/null | grep -q . || grep -qE '^tmpfs[[:space:]]+/tmp[[:space:]]' '$R/etc/fstab'"

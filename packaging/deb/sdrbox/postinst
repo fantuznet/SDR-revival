@@ -19,6 +19,11 @@ case "$1" in
       udevadm trigger --subsystem-match=block --property-match=ID_FS_LABEL=SDRBOX-DATA --action=add >/dev/null 2>&1 || true
     fi
 
+    # Socket buffer ceilings (dh_installsysctl does the same).
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+      /usr/lib/systemd/systemd-sysctl 60-sdr-box.conf >/dev/null 2>&1 || true
+    fi
+
     if command -v py3compile >/dev/null 2>&1; then
       py3compile -p sdrbox || true
     fi
@@ -32,7 +37,8 @@ case "$1" in
       deb-systemd-helper update-state 'sdrbox-firstboot.service' >/dev/null || true
     fi
     # Profiles found at boot (sdrbox profile) and the packages they ask for.
-    for unit in sdrbox-profile.service sdrbox-profile-packages.service; do
+    # sdrbox-gpu.service only acts where NVIDIA's driver is installed.
+    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service; do
       deb-systemd-helper unmask "$unit" >/dev/null || true
       if deb-systemd-helper --quiet was-enabled "$unit"; then
         deb-systemd-helper enable "$unit" >/dev/null || true

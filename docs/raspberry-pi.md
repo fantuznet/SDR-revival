@@ -185,7 +185,7 @@ files without warning. The images keep writes to the card low, and send the
 heavy writing to a USB disk when you plug one in.
 
 Built into the images (`sudo sdr-sd-card status` shows it; `sudo sdr-sd-card
-remove` undoes it; on a hand install run `sudo scripts/08-sd-card.sh`):
+remove` undoes it; on a hand install run `sudo scripts/09-sd-card.sh`):
 
 | What | Where it goes |
 | --- | --- |
@@ -242,7 +242,7 @@ git clone https://github.com/fantuznet/sdr-revival && cd sdr-revival
 sudo scripts/01-install.sh --edge --with-debs
 sudo scripts/06-adsb.sh --no-map        # readsb, for ADS-B
 sudo sdrbox setup                       # edge profile on a Pi
-sudo scripts/08-sd-card.sh              # SD-card low-write mode, then reboot
+sudo scripts/09-sd-card.sh              # SD-card low-write mode, then reboot
 ```
 
 ## Not tested yet

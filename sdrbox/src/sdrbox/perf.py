@@ -157,6 +157,15 @@ def host_info() -> dict[str, Any]:
     if gov:
         info["governor"] = gov
     with contextlib.suppress(Exception):
+        # NVIDIA card and driver, so GPU rows compare like with like (a GTX 745
+        # has about 40% of a GTX 750's memory bandwidth: docs/nvidia.md).
+        from .gpu import query
+
+        gpus = query(timeout=3.0)
+        if gpus:
+            g = gpus[0]
+            info["gpu"] = f"{g.get('name')} (NVIDIA {g.get('driver_version')})"
+    with contextlib.suppress(Exception):
         from .board import detect
 
         b = detect()
@@ -566,6 +575,7 @@ def describe_host(report: dict) -> str:
         f"{h.get('arch', '?')}, {h.get('cpu', '?')} x{h.get('cores', '?')}, "
         f"{h.get('mem_gb', '?')} GB, SIMD {simd}, Python {h.get('python', '?')}, "
         f"GNU Radio {gr}, VOLK {report.get('sdrdsp', {}).get('volk_machine', '-')}"
+        + (f", GPU {h['gpu']}" if h.get("gpu") else "")
     )
 
 

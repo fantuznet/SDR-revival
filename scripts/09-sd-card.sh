@@ -4,10 +4,10 @@
 # and batches the rest. The Raspberry Pi images have it built in; any other
 # box can run it too. Safe to re-run. Details: docs/raspberry-pi.md.
 #
-# Usage: sudo ./08-sd-card.sh [install]   turn it on (a reboot finishes it)
-#        sudo ./08-sd-card.sh remove      back to the distribution defaults
-#        ./08-sd-card.sh status           what is on, where the journal goes
-#        sudo ./08-sd-card.sh journal-link
+# Usage: sudo ./09-sd-card.sh [install]   turn it on (a reboot finishes it)
+#        sudo ./09-sd-card.sh remove      back to the distribution defaults
+#        ./09-sd-card.sh status           what is on, where the journal goes
+#        sudo ./09-sd-card.sh journal-link
 #                                         only the journal part: in RAM, and on
 #                                         the USB data disk when one is plugged in
 # Installed as /usr/bin/sdr-sd-card by the sdrbox package.
@@ -90,7 +90,7 @@ install_mode() {
   info "Journal"
   install -d "$(dirname "$JOURNALD")"
   cat > "$JOURNALD" <<'EOF'
-# SD-card low-write mode (scripts/08-sd-card.sh). Storage=auto: persistent
+# SD-card low-write mode (scripts/09-sd-card.sh). Storage=auto: persistent
 # only when /var/log/journal resolves, and it links to /run/sdr-box-journal,
 # which `sdrbox storage` binds to the USB data disk while one is plugged in.
 [Journal]
@@ -120,7 +120,7 @@ EOF
   ok "/tmp in RAM (from the next boot)"
   install -d "$(dirname "$SYSCTL")"
   cat > "$SYSCTL" <<'EOF'
-# SD-card low-write mode (scripts/08-sd-card.sh): write dirty pages after a
+# SD-card low-write mode (scripts/09-sd-card.sh): write dirty pages after a
 # minute, so files rewritten often reach the card once instead of every time.
 vm.dirty_writeback_centisecs = 1500
 vm.dirty_expire_centisecs = 6000
