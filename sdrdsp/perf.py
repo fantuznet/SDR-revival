@@ -16,7 +16,7 @@ stdout (`sdrbox perf` merges it with the controller's own benchmarks):
                sdrdsp.chains at RTL, Airspy and HackRF rates, alone and as
                several channels sharing one wide stream; then the shared FFT
                channelizer (sdrdsp.accel) on the CPU and, when there is one,
-               a Vulkan GPU, for 8 and 32 channels
+               a Vulkan GPU, for 8, 16 and 32 channels
     decoders   the built-in signal and Morse decoders, and multimon-ng and
                Dire Wolf (atest) on synthetic APRS packets when installed
 
@@ -303,8 +303,8 @@ def bench_receivers(scale: float) -> list[dict]:
 
 
 def bench_accel(scale: float) -> list[dict]:
-    """8 and 32 NBFM channels from 10 MS/s: per-channel filters vs the shared
-    FFT channelizer on the CPU and on the GPU (Vulkan, when one works)."""
+    """8, 16 and 32 NBFM channels from 10 MS/s: per-channel filters vs the
+    shared FFT channelizer on the CPU and on the GPU (Vulkan, when one works)."""
     from . import accel
     from .accel.engine import CpuBackend, Engine
 
@@ -313,7 +313,7 @@ def bench_accel(scale: float) -> list[dict]:
     info = accel.probe()
     gpu = info.get("selected")
     note = f"GPU: {gpu['name']} ({gpu['type']})" if gpu else f"no GPU: {info.get('error')}"
-    for count in (8, 32):
+    for count in (8, 16, 32):
         offs = [(-4.6e6 + i * 9.2e6 / (count - 1), "nbfm") for i in range(count)]
         plan = accel.FastConvPlan(10e6, [accel.ChannelSpec(o, 48000, 10.4e3) for o, _ in offs])
         backends = [("off", None), ("cpu", lambda p=plan: CpuBackend(p))]

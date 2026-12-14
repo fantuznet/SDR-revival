@@ -110,9 +110,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The README opens with a download guide (which file for a PC, a live USB
   stick, a Raspberry Pi or an existing system) and previews of the tuner
   and the experiments.
+- Faster multi-channel decoding ([docs/gpu.md](docs/gpu.md)): the shared
+  CPU channelizer (`--accel cpu`) runs its FFTs in single precision on
+  several threads (scipy, now a dependency of sdrdsp) and handles all
+  channels of one width in one step: the channelizer itself is about twice
+  as fast. Without a GPU, `auto` now uses it for receivers with 12 or more
+  channels, where per-channel filters fall behind (`SDRDSP_FASTCONV_MIN`,
+  `SDRDSP_FFT_THREADS`). `sdrdsp perf` adds a 16-channel row.
 
 ### Fixed
 
+- Live spectrum: a `bins` or `fps` that is not a number gets a 400 with
+  the allowed values instead of a server error.
 - Kiosk: the dashboard token no longer shows in the process list or the
   journal. `sdr-kiosk-web` takes the address from `SDR_KIOSK_URL`, and logs
   addresses without the `#token=` part.
@@ -123,6 +132,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   after the display still starts the kiosk (up to 20 s wait).
 - Demo website links use the repository's exact spelling (`SDR-revival`);
   the lowercase address returned 404.
+- Live image self-test: the SSH check waits up to 90 s for host keys, the
+  SSH service or socket, and a listener on port 22, instead of checking
+  once right after boot (Ubuntu's socket-activated SSH could still be
+  starting). On failure it logs the SSH units' status.
 
 ## [0.7.0] - 2026-12-14
 

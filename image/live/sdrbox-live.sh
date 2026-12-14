@@ -636,6 +636,15 @@ EOF
 no_hash() { ! getent shadow "$1" | cut -d: -f2 | grep -q '[$]'; }
 locked() { getent shadow "$1" | cut -d: -f2 | grep -q '^[!*]'; }
 ssh_up() { systemctl is-active --quiet ssh.service || systemctl is-active --quiet ssh.socket; }
+wait_for() {  # wait_for <seconds> <command...>: retry once a second until it succeeds
+  local n=$1; shift
+  for _ in $(seq 1 "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  "$@"
+}
+ssh_ready() {  # host keys and a listener on port 22, given up to 90 s after boot
+  wait_for 90 test -s /etc/ssh/ssh_host_ed25519_key && wait_for 90 ssh_up && wait_for 30 ssh_listens
+}
+ssh_listens() { command -v ss >/dev/null || return 0; ss -Hltn 'sport = :22' | grep -q .; }
 persistence_on() { findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; }
 profile_unit_ok() {
   systemctl is-enabled --quiet sdrbox-profile.service && ! systemctl is-failed --quiet sdrbox-profile.service
@@ -663,8 +672,14 @@ cmd_selftest() {
       check "multimon-ng installed" command -v multimon-ng
       check "live medium mounted" mountpoint -q "$MEDIUM"
       check "live root filesystem" test -d "$LIVE_ROOT/etc"
-      check "SSH host keys made at boot" test -s /etc/ssh/ssh_host_ed25519_key
-      check "SSH listening (service or socket)" ssh_up
+      # SSH may still be starting when this runs (Ubuntu: socket activation),
+      # so wait for it rather than checking once.
+      check "SSH host keys made at boot" wait_for 90 test -s /etc/ssh/ssh_host_ed25519_key
+      check "SSH listening (service or socket)" ssh_ready
+      if ! ssh_up; then
+        systemctl status --no-pager ssh.service ssh.socket sdr-ssh-hostkeys.service 2>&1 \
+          | sed 's/^/  ssh: /' | tee "$out" || true
+      fi
       check "no password hash for $user" no_hash "$user"
       check "root locked" locked root
       check "first-boot wizard enabled" systemctl is-enabled --quiet sdrbox-firstboot.service

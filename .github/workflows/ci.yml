@@ -139,7 +139,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-pytest python3-pytest-cov python3-hypothesis python3-numpy python3-pyqt5 python3-yaml make \
+            gnuradio python3-pytest python3-pytest-cov python3-hypothesis python3-numpy python3-scipy python3-pyqt5 python3-yaml make \
             multimon-ng direwolf gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
       - name: Require grcc so the flowgraph tests cannot silently skip
         run: command -v grcc
