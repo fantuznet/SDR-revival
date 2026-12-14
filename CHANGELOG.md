@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.7.0] - 2026-12-14
+
 ### Added
 
 - Weak signals in heavy noise ([docs/weak-signals.md](docs/weak-signals.md)):
