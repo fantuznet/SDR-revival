@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.8.0] - 2026-12-14
+
 ### Added
 
 - Touch kiosk ([docs/kiosk.md](docs/kiosk.md)): `/kiosk`, a full-screen
@@ -32,6 +36,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 ### Changed
 
 - The demo ADS-B decoder reports a position, so the maps have an aircraft.
+- The README opens with a download guide (which file for a PC, a live USB
+  stick, a Raspberry Pi or an existing system) and previews of the tuner
+  and the experiments.
+
+### Fixed
+
+- Kiosk: the dashboard token no longer shows in the process list or the
+  journal. `sdr-kiosk-web` takes the address from `SDR_KIOSK_URL`, and logs
+  addresses without the `#token=` part.
+- Kiosk: when `url` shows another box, this box's own token is not sent
+  there (point `token_file` at that box's token instead).
+  `sdr-kiosk --status` says whether the token is passed and why.
+- Kiosk: with `kiosk=auto`, a USB touch panel that appears a few seconds
+  after the display still starts the kiosk (up to 20 s wait).
+- Demo website links use the repository's exact spelling (`SDR-revival`);
+  the lowercase address returned 404.
 
 ## [0.7.0] - 2026-12-14
 

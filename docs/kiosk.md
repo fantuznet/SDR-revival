@@ -60,7 +60,7 @@ directly. Each value is checked; a bad one is ignored and logged
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `kiosk` | `auto` | `auto`: start when a display and a touch screen are connected; `on`: always; `off`: never (the text console stays) |
+| `kiosk` | `auto` | `auto`: start when a display and a touch screen are connected (a USB touch panel gets 20 s to appear); `on`: always; `off`: never (the text console stays) |
 | `panel` | `auto` | `auto`, `dsi7`, `dsi7-v2`, `dsi5-v2`, `hdmi`, `spi` (see above) |
 | `rotate` | `0` | `90`, `180`, `270`: the picture and the touch turn together |
 | `touch_params` | | options for the `dsi*` overlays, such as `invx,invy` or `swapxy` |
@@ -117,8 +117,14 @@ sudo scripts/07-kiosk.sh remove             # take it off (settings kept)
 When the dashboard has a token (`sudo sdrbox token`), the kiosk service
 reads it from `token_file` and passes it to the page once, in the address
 fragment; the page swaps it for the login cookie and drops it from the
-address. The token is visible to local users in the process list while the
-browser runs, as it is in the file for group `plugdev`. Without a readable
+address. The built-in web view gets the address in its environment, so the
+token never shows in the process list or the journal (the file itself is
+readable by group `plugdev`). With `browser=chromium` or `cog` the address
+is on the browser's command line, where local users can see it.
+
+When `url` points at another box, this box's own token is not sent there:
+copy that box's token into a file and point `token_file` at it.
+`sdr-kiosk --status` says whether the token is passed and why. Without a
 token the page shows a login form (with a USB keyboard).
 
 ## Tested

@@ -53,6 +53,12 @@ should_run() {
   esac
   local out touch
   out="$(outputs)"; touch="$(touchscreens)"
+  # A USB touch panel can still be on its way when the service starts:
+  # give it SDR_KIOSK_WAIT seconds (default 20) once a display is there.
+  local waited=0 wait="${SDR_KIOSK_WAIT:-20}"
+  while [[ -n "$out" && -z "$touch" ]] && (( waited < wait )); do
+    sleep 2; waited=$((waited + 2)); touch="$(touchscreens)"
+  done
   if [[ -z "$out" ]]; then echo "kiosk=auto: no display connected"; return 1; fi
   if [[ -z "$touch" ]]; then echo "kiosk=auto: no touch screen found (kiosk=on starts it anyway)"; return 1; fi
   echo "kiosk=auto: display $(echo "$out" | paste -sd, -), touch $(echo "$touch" | paste -sd, -)"
@@ -67,9 +73,25 @@ page_url() {
   [[ "${K[cursor]}" == 1 ]] || q+="&cursor=0"
   echo "$u?$q"
 }
+# Is the page on this box? (url= may show another box's dashboard.)
+url_is_local() {
+  [[ "${K[url]}" =~ ^https?://(127\.[0-9.]+|localhost|\[::1\])(:[0-9]+)?(/|$) ]]
+}
+# Why the token is or is not passed; exit 0 when it is.
+token_policy() {
+  local f="${K[token_file]}"
+  if [[ -z "$f" ]]; then echo "not passed (token_file is empty)"; return 1; fi
+  if ! url_is_local && [[ "$f" == "${KIOSK_DEFAULT[token_file]}" ]]; then
+    echo "not passed: url is another box, and this box's own token stays here (set token_file to a copy of that box's token)"
+    return 1
+  fi
+  if [[ ! -r "$f" ]]; then echo "not passed ($f not readable)"; return 1; fi
+  echo "passed from $f"
+}
 token() {
   local f="${K[token_file]}" t=""
-  [[ -n "$f" && -r "$f" ]] && IFS= read -r t < "$f" || true
+  token_policy >/dev/null || return 0
+  IFS= read -r t < "$f" || true
   [[ "$t" =~ ^[A-Za-z0-9_-]{8,256}$ ]] && echo "$t"
   return 0
 }
@@ -107,6 +129,7 @@ case "${1:-}" in
     echo "touch screens: $(touchscreens | paste -sd',' - || true)"
     echo "browser: $(browser || echo 'none installed (sudo scripts/07-kiosk.sh install)')"
     echo "opens: $(page_url)"
+    echo "token: $(token_policy || true)"
     if why=$(should_run); then echo "runs: yes ($why)"; else echo "runs: no ($why)"; fi
     exit 0 ;;
   --inside) ;;   # below: inside cage
@@ -127,14 +150,19 @@ if [[ "${1:-}" == --inside ]]; then
     kiosk_log "rotate/video_mode need wlr-randr (apt install wlr-randr)"
   fi
   url="$(page_url)"
+  why="$(token_policy || true)"; kiosk_log "token: $why"
   tok="$(token)"; [[ -n "$tok" ]] && url+="#token=$tok"
   b="$(browser)" || { kiosk_log "no browser: sudo scripts/07-kiosk.sh install"; exit 1; }
   state="${XDG_STATE_HOME:-$HOME/.local/state}/sdr-kiosk"
   mkdir -p "$state"
   case $b in
-    webkit) exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web" "$url" ;;
+    # The address goes in the environment, not the command line: with the
+    # token in it, the process list would show it to every local user.
+    webkit) SDR_KIOSK_URL="$url" exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web" ;;
     cog) exec cog --platform=wl "$url" ;;
   esac
+  # chromium and cog take the address only on the command line, so a local
+  # user can see the token in the process list while it runs (docs/kiosk.md).
   # Small boards: a little memory for caches, no prompts, no gestures that
   # leave the page (swipe back, pinch).
   exec "$b" --kiosk --ozone-platform=wayland --user-data-dir="$state/chromium" \
