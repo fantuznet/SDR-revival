@@ -58,9 +58,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
   antenna.
 - Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
   stub) and references for every experiment, both checked by the tests.
+- Five more inventions (24 in all), for professional radio and physics:
+  `trunk-id` names the system on a channel from its waveform alone
+  (analogue FM with CTCSS, DMR, P25, NXDN/dPMR, TETRA, TETRAPOL, MPT1327),
+  without decoding anything; `trunk-stats` turns trunk-recorder or
+  SDRTrunk call metadata into talkgroup activity, Erlangs per hour and the
+  Erlang B chance of "system busy" (radio IDs only counted, hashed);
+  `pmr446` finds busy and quiet PMR446 channels, analogue or digital, and
+  the CTCSS code in use; `sidereal` measures the sidereal day and the
+  length of the year from drift scans; `refraction` fits the atmosphere's
+  k-factor (inversions, ducting) from the furthest aircraft heard per
+  altitude.
+- Workflow **Inventions soak** (weekly, on pushes to main and on demand):
+  every invention's demo on 300 random scenes on x86-64 and ARM64 runners,
+  Python 3.11 and 3.13, with a pass-rate table in the run summary
+  (`scripts/ci/invent_soak.py`), and a read-only fetch from each keyless
+  online platform of `sdrdsp hub` to catch API changes. Not part of the CI
+  gate.
 
 ### Fixed
 
+- Inventions that passed only on lucky scenes, found by the soak run:
+  `spectrum-watch` now sorts emitters by their width in one sweep, so a
+  frequency hopper is no longer mistaken for WiFi; `hydrogen` averages
+  longer in its demo; the `wspr` and `trunk-stats` demos check what the
+  scene guarantees; `trunk-id` no longer needs clean GMSK levels to name
+  TETRAPOL, and ignores sub-audible noise when reading CTCSS.
 - The dashboard could stay on "connecting" for minutes after a start: the
   first status poll planned satellite passes while holding the scheduler
   lock, and fetching the orbital elements from CelesTrak can take 30 s per

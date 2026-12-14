@@ -452,3 +452,144 @@ def test_every_reference_is_in_the_docs():
         assert refs, f"{name} has no references"
         for _title, url in refs:
             assert url in text, f"{name}: {url} missing from docs/inventions.md"
+
+
+# ------------------------------------------------------------------ wave 3: radio systems, physics
+
+
+def test_trunk_id_run_from_a_recording(tmp):
+    from sdrdsp.inventions import trunk_id
+
+    iq, rate = trunk_id.simulate("dmr", 4)
+    shift = 10e3  # recorded off-centre, then moved back with offset=
+    iq = iq * np.exp(2j * np.pi * shift * np.arange(len(iq)) / rate)
+    res = trunk_id.run(_sigmf(tmp, "dmr", iq, rate, 460.5e6), {"offset": shift, "bw": 25e3})
+    assert res["system"].startswith("DMR")
+    assert res["frequency_hz"] == pytest.approx(460.51e6)
+    with pytest.raises(ValueError):
+        trunk_id.simulate("gsm")
+
+
+def test_trunk_stats_erlang_and_inputs(tmp):
+    from sdrdsp.inventions import trunk_stats
+
+    assert trunk_stats.erlang_b(2.0, 2) == pytest.approx(0.4)
+    assert trunk_stats.erlang_b(0.0, 3) == 0.0
+    assert trunk_stats.channels_for(0.01) == 1
+    recs = trunk_stats.simulate(5, hours=2)
+    simple = [
+        {
+            "talkgroup": "ops",
+            "start": 1_765_670_400 + 60 * k,
+            "stop": 1_765_670_430 + 60 * k,
+            "source": 7,
+        }
+        for k in range(30)
+    ]
+    p = tmp / "calls.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in recs + simple) + "\nnot json\n{}\n")
+    res = trunk_stats.run(str(p), {"channels": 2})
+    assert res["calls"] == len(recs) + 30
+    assert res["voice_channels"] == 2
+    assert "ops" in {row["talkgroup"] for row in res["table"]}
+    text = json.dumps(res)
+    assert '"src"' not in text and "srcList" not in text  # radio IDs only as a count
+    assert res["radios_seen"] >= 1
+    assert trunk_stats.normalise({"talkgroup": 1}) is None
+
+
+def test_pmr446_channels_csv_and_audio(tmp):
+    from sdrdsp.inventions import pmr446
+
+    assert pmr446.channel_of(446.00625e6) == 1
+    assert pmr446.channel_of(446.19375e6) == 16
+    assert pmr446.channel_of(446.3e6) is None
+    freqs, grid, _users = pmr446.simulate(3, sweeps=200)
+    p = tmp / "pmr.csv"
+    p.write_text(spectrum_watch.sweep_csv(freqs, grid, float(freqs[1] - freqs[0])))
+    rate = 8000
+    t = np.arange(2 * rate) / rate
+    audio = 0.5 * np.sin(2 * np.pi * 600 * t) + 0.2 * np.sin(2 * np.pi * 67.0 * t)
+    w = tmp / "ch.wav"
+    with wave.open(str(w), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes((audio * 20000).astype(np.int16).tobytes())
+    res = pmr446.run(str(p), {"audio": str(w)})
+    assert res["sweeps"] == 200 and len(res["channels"]) == 16
+    assert res["ctcss"] == {"tone_hz": 67.0, "code": 1}
+    assert 1 not in res["quietest"]
+    silent = tmp / "silent.wav"
+    with wave.open(str(silent), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes((np.sin(2 * np.pi * 900 * t) * 20000).astype(np.int16).tobytes())
+    assert pmr446.run(str(p), {"audio": str(silent)})["ctcss"] is None
+
+
+def test_sidereal_run_and_short_log(tmp):
+    from sdrdsp.inventions import sidereal
+
+    t, pw = sidereal.simulate(2)
+    p = tmp / "drift.csv"
+    p.write_text("t,power\n" + "\n".join(f"{a:.1f},{b:.6f}" for a, b in zip(t, pw, strict=True)))
+    res = sidereal.run(str(p), {})
+    assert abs(res["sidereal_day_s"] - sidereal.SIDEREAL) < 6
+    assert res["sidereal_day"].startswith("23h 56m")
+    assert {pair["kind"] for pair in res["pairs"]} >= {"sky", "sun"}
+    one_day = t < t[0] + 86400
+    short = sidereal.analyse(t[one_day], pw[one_day])
+    assert "sidereal_day_s" not in short  # nothing to pair within a single day
+
+
+def test_refraction_run_and_needs_home(tmp):
+    from sdrdsp.inventions import refraction
+
+    assert refraction.horizon_km(10000, 0, 4 / 3) == pytest.approx(412.2, abs=0.5)
+    assert refraction.condition(1.33).startswith("standard")
+    assert refraction.condition(5).startswith("ducting")
+    ac, home, rx_alt, mast = refraction.simulate(4)
+    p = tmp / "snaps.jsonl"
+    snaps: dict[int, list] = {}
+    for a in ac:
+        snaps.setdefault(int(a["now"]) // 60, []).append({k: v for k, v in a.items() if k != "now"})
+    p.write_text("\n".join(json.dumps({"now": k * 60, "aircraft": v}) for k, v in snaps.items()))
+    res = refraction.run(str(p), {"home": f"{home[0]}:{home[1]}", "alt": rx_alt, "mast": mast})
+    assert res["by_hours"]["00-06Z"]["k"] == pytest.approx(2.0, abs=0.2)
+    assert res["by_hours"]["12-18Z"]["k"] == pytest.approx(4 / 3, abs=0.15)
+    assert refraction.fit_k([], 10)["k"] is None
+    with pytest.raises(SystemExit):
+        refraction.run(str(p), {})
+
+
+def test_soak_script(tmp, capsys):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "invent_soak", ROOT / "scripts" / "ci" / "invent_soak.py"
+    )
+    soak = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(soak)
+    summary, out = tmp / "summary.md", tmp / "soak.json"
+    assert (
+        soak.main(
+            ["--seeds", "2", "--only", "pmr446,aprs", "--summary", str(summary), "--json", str(out)]
+        )
+        == 0
+    )
+    assert "| pmr446 | 2 | 2 | 100.0%" in summary.read_text()
+    assert [r["name"] for r in json.loads(out.read_text())] == ["pmr446", "aprs"]
+    assert soak.main(["--only", "nope"]) == 2
+
+    class Flaky:
+        @staticmethod
+        def demo(seed):
+            if seed == 2:
+                raise RuntimeError("boom")
+            return {"ok": seed != 3}
+
+    r = soak.soak("flaky", Flaky, 4, 1)
+    assert r["passed"] == 2 and r["failed_seeds"] == [3] and r["errors"][0]["seed"] == 2
+    assert "crash at seed 2" in soak.table([r], 0.97)
