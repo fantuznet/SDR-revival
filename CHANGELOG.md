@@ -13,6 +13,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- SD-card low-write mode (`sdr-sd-card`, `scripts/09-sd-card.sh`), built into
+  the Raspberry Pi images: journal and `/tmp` in RAM, root filesystem
+  `noatime,commit=60`, dirty pages written after 60 s, no swap file on the
+  card, rsyslog off, apt lists refreshed weekly
+  ([docs/raspberry-pi.md](docs/raspberry-pi.md#the-sd-card-fewer-writes-and-a-usb-disk)).
+- The USB data disk (`sdrbox storage`) takes the busy writers when the
+  system runs from an SD card, eMMC or a live session: the decoded-message
+  database (`state/<host>/messages.db`) and the system journal follow the
+  disk, `SDR_OFFLOAD=auto|1|0` in `/etc/sdr-box.conf`
+  ([docs/storage-and-profiles.md](docs/storage-and-profiles.md#what-moves-to-the-data-disk)).
+- "Attach a USB disk" hint in the dashboard and kiosk health table,
+  `sdrbox doctor` and `sdrbox storage status` on an SD card, eMMC or live
+  session without one (`SDR_DISK_HINT=0` silences it).
 - NVIDIA Maxwell support, checked end to end for the GTX 745 and GTX 750
   ([docs/nvidia.md](docs/nvidia.md)). `scripts/08-nvidia.sh` (also
   `01-install.sh --nvidia`) installs the driver branch that supports the
@@ -50,6 +63,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- readsb and dump1090 rewrite `aircraft.json` in RAM
+  (`/run/sdrbox-jobs/decoded/<station>`, `RuntimeDirectory=` of
+  `sdrbox.service`) instead of on the data disk every second.
+- Backups take the decoded-message database from where it is now (the data
+  disk when it moved there), and honour the stations file's `store: path:`.
 - The sdrbox package raises the socket buffer ceilings to 100 MiB on the PC
   too (`/usr/lib/sysctl.d/60-sdr-box.conf`), for SoapyRemote streams from
   Pi edge nodes; before only the Pi had them. `sdrbox.service` gets

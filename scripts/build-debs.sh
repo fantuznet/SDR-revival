@@ -156,13 +156,14 @@ sys.exit(main())
 EOF
 chmod 0755 "$R/usr/bin/sdrbox"
 install -d "$R/usr/lib/sdr-box/scripts"
-for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh 08-nvidia.sh; do
+for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh 08-nvidia.sh 09-sd-card.sh; do
   install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
 done
 chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"
 install -m 0644 "$REPO/scripts/direwolf-rx.conf" "$R/usr/lib/sdr-box/scripts/direwolf-rx.conf"
 ln -s ../lib/sdr-box/scripts/record-iq.sh "$R/usr/bin/sdr-record"
 ln -s ../lib/sdr-box/scripts/02-check-devices.sh "$R/usr/bin/sdr-check"
+ln -s ../lib/sdr-box/scripts/09-sd-card.sh "$R/usr/bin/sdr-sd-card"
 install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdrbox.service"
 install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/system/sdrbox-firstboot.service"
 # Profiles applied at boot, and the external data disk (docs/storage-and-profiles.md).
