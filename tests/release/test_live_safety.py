@@ -187,6 +187,51 @@ class LiveSafety(unittest.TestCase):
             ok=True,
         )
 
+    def test_data_and_persistence_disks_are_never_targets(self):
+        for label in ("SDRBOX-DATA", "persistence", "SDRBOX_LIVE", "SDRBOXCFG"):
+            self.shell(
+                'lsblk() { if [[ "$3" == LABEL ]]; then printf "\\n' + label + '\\n"; '
+                'else printf "disk \\npart "; fi; }\n'
+                'check_install_disk /dev/fake ""'
+            )
+
+    def test_target_size_fails_closed(self):
+        size = 'min_install_bytes() { echo 8589934592; }\n'
+        self.shell(size + "check_install_size /dev/does-not-exist")
+        for bytes_ in ("", "x", "1000"):
+            self.shell(
+                size + 'cat() { echo 0; }; blockdev() { echo "' + bytes_ + '"; }\n'
+                "check_install_size /dev/fake"
+            )
+        self.shell(size + "cat() { echo 1; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake")
+        self.shell(
+            size + "cat() { echo 0; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake",
+            ok=True,
+        )
+
+    def test_installer_never_offers_the_boot_stick(self):
+        logs = self.shell(
+            """
+            live_media_disks() { echo /dev/sdb; }
+            min_install_bytes() { echo 100; }
+            lsblk() {
+              case "$*" in
+                "-dpno NAME,TYPE -e 1,7,11") printf '/dev/sda disk\\n/dev/sdb disk\\n/dev/zram0 disk\\n' ;;
+                *LABEL*) ;;
+                *) echo x ;;
+              esac
+            }
+            cat() { echo 0; }
+            blockdev() { echo 1000; }
+            wipefs() { :; }
+            install_candidates
+            """,
+            ok=True,
+        )
+        self.assertIn("/dev/sda|", logs)
+        self.assertNotIn("/dev/sdb", logs)
+        self.assertNotIn("zram", logs)
+
     def test_persistence_requires_live_markers_and_exact_new_partition(self):
         self.shell("""
             blockdev() { echo 512; }

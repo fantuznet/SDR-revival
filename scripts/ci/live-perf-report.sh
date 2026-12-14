@@ -57,12 +57,16 @@ if command -v unmkinitramfs >/dev/null 2>&1 && unmkinitramfs "$W/initrd.img" "$W
   echo "|---|---:|"
   {
     find "$W/ird" -type f -printf '%s %P\n' | awk '{
-      p = $2; sub(/^(early[0-9]*|main)\//, "", p); sub(/^usr\//, "", p)
-      n = split(p, a, "/")
-      if (a[1] == "lib" && a[2] == "modules") d = "kernel modules: " (n > 5 ? a[5] "/" a[6] : "other")
-      else if (a[1] == "lib" && a[2] == "firmware") d = "firmware: " (n > 3 ? a[3] : "other")
-      else if (a[1] == "kernel") d = "CPU microcode"
-      else d = "programs and scripts"
+      p = $2
+      if (match(p, /kernel\/x86\/microcode\//)) d = "CPU microcode"
+      else if (match(p, /lib\/modules\/[^\/]+\/kernel\//)) {
+        rest = substr(p, RSTART + RLENGTH); n = split(rest, a, "/")
+        d = "kernel modules: " (n > 2 ? a[1] "/" a[2] : a[1])
+      } else if (match(p, /lib\/firmware\//)) {
+        rest = substr(p, RSTART + RLENGTH); n = split(rest, a, "/")
+        d = "firmware: " (n > 1 ? a[1] : "(top level)")
+      } else if (p ~ /udev\/hwdb\.bin$/) d = "udev hardware database"
+      else d = "programs, libraries, scripts"
       s[d] += $1 }
       END { for (d in s) printf "%d\t%s\n", s[d], d }'
   } | sort -rn | head -n 15 | while IFS=$'\t' read -r b d; do echo "| $d | $(mib "$b") |"; done
@@ -92,6 +96,14 @@ echo "<details><summary>Slowest units (normal boot)</summary>"
 echo
 echo "| Unit | s |"
 echo "|---|---:|"
-tr -d '\r' < "$BOOT_LOG" | sed -n 's/^.*SDRBOX-METRIC slow:\([^=]*\)=\(.*\)$/| \1 | \2 |/p'
+tr -d '\r' < "$BOOT_LOG" | sed -n 's/^.*SDRBOX-METRIC slow:\([^=]*\)=\(.*\)$/| \1 | \2 |/p' | awk '!seen[$0]++'
+echo
+echo "</details>"
+echo
+echo "<details><summary>Last units before multi-user.target (normal boot): what the boot waited for</summary>"
+echo
+echo "| Unit | active at, s |"
+echo "|---|---:|"
+tr -d '\r' < "$BOOT_LOG" | sed -n 's/^.*SDRBOX-METRIC late:\([^=]*\)=\(.*\)$/| \1 | \2 |/p' | awk '!seen[$0]++'
 echo
 echo "</details>"

@@ -181,7 +181,7 @@ if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
 else
   tar -c -C "$REPO" --exclude=./dist --exclude=./.git . | tar -x -C "$ROOT/opt/sdr-box/src"
 fi
-cp "$HERE/live/chroot-setup.sh" "$HERE/live/sdrbox-live.sh" "$MEDIA/"
+cp "$HERE/live/chroot-setup.sh" "$HERE/live/sdrbox-live.sh" "$HERE/live/slim-initrd.sh" "$MEDIA/"
 cp -r "$HERE/live/files" "$MEDIA/files"
 cat > "$MEDIA/image.env" <<EOF
 SDRBOX_IMAGE_USER=$USERNAME
@@ -208,6 +208,18 @@ for v in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
   [[ -n "${!v:-}" ]] && CHROOT_ENV+=("$v=${!v}")
 done
 "${CHROOT_ENV[@]}" chroot "$ROOT" /bin/bash /opt/sdr-box/media/chroot-setup.sh
+
+# The ISO's own lean initramfs (image/live/slim-initrd.sh, run with the
+# image's tools). The root filesystem keeps none: the ISO has it, and the
+# installer makes the usual one for the installed system.
+KVER="$(find "$ROOT/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n1)"
+[[ -n "$KVER" && -f "$ROOT/boot/initrd.img-$KVER" ]] || die "No kernel or initrd in the image"
+cp "$HERE/live/slim-initrd.sh" "$ROOT/tmp/slim-initrd.sh"
+say "Making the live initramfs lean"
+"${CHROOT_ENV[@]}" chroot "$ROOT" /bin/bash /tmp/slim-initrd.sh "/boot/initrd.img-$KVER" /tmp/initrd.live
+mkdir -p "$WORK/boot"
+mv "$ROOT/tmp/initrd.live" "$WORK/boot/initrd.img"
+rm -f "$ROOT/boot/initrd.img-"* "$ROOT/boot/initrd.img" "$ROOT/boot/initrd.img.old"
 
 # Unsigned GRUB images, built with the GRUB of the image itself.
 GRUB_MODS="part_msdos part_gpt iso9660 fat ext2 normal search search_label search_fs_file configfile linux echo test ls cat all_video gfxterm font serial terminal sleep reboot halt"
@@ -238,10 +250,8 @@ for m in tmp run sys proc dev/pts dev; do umount -l "$ROOT/$m"; done
 # ------------------------------------------------------------------ ISO tree
 say "Assembling the ISO tree"
 mkdir -p "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/.disk" "$ISO_DIR/EFI/BOOT"
-KVER="$(find "$ROOT/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n1)"
-[[ -n "$KVER" && -f "$ROOT/boot/initrd.img-$KVER" ]] || die "No kernel or initrd in the image"
 cp "$ROOT/boot/vmlinuz-$KVER" "$ISO_DIR/live/vmlinuz"
-cp "$ROOT/boot/initrd.img-$KVER" "$ISO_DIR/live/initrd.img"
+cp "$WORK/boot/initrd.img" "$ISO_DIR/live/initrd.img"
 printf '%s\n' "SDR box ${REPO_VERSION:-dev} live - $PRETTY $ARCH - $(date -u +%Y%m%d)" > "$ISO_DIR/.disk/info"
 "${CHROOT_ENV[@]}" chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$ISO_DIR/live/filesystem.packages"
 cp "$ISO_DIR/live/filesystem.packages" "$OUT_DIR/$NAME.packages.txt"

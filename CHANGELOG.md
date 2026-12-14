@@ -11,7 +11,33 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- Live images, faster and slimmer ([image/README.md](image/README.md#live-usb-image)):
+  a lean initramfs for the ISO (no graphics, network or server storage
+  drivers and no firmware; they load from the system a moment later), no
+  second initramfs inside the root filesystem, no leftover C compiler, no
+  documentation, translations only for English, German, French and Italian,
+  no wallpaper collection; hardware database and library caches built with
+  the image instead of at every boot; on live sessions only, no apt,
+  man-db, fstrim or e2scrub timers and a journal capped at 64 MB; the boot
+  menu waits 5 s instead of 10.
+- `sdrbox-live install` picks the target from a numbered list with size,
+  model, serial, bus and what is on each disk. It never offers or accepts
+  the boot stick (also after a toram boot), an `SDRBOX-DATA` or persistence
+  disk, a read-only disk or one too small; unattended installs refuse a
+  disk that is not empty unless `--erase-existing` is given.
+
+### Added
+
+- `sdrbox-live data-disk` and a desktop icon: use a USB disk (label
+  `SDRBOX-DATA`) for recordings, decoded messages, logs and settings in a
+  live session, keeping its files; the console and `sdrbox-live status`
+  suggest it.
+- CI performance report for the live images in the job summary
+  (`scripts/ci/live-perf-report.sh`): sizes, initramfs content, boot time
+  to the live root and to multi-user, RAM in use, slowest units, for a
+  normal and a toram boot (new boot test step `toram`).
 
 ## [0.8.0] - 2026-12-14
 
