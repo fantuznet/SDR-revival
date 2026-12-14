@@ -236,14 +236,16 @@ def demo(seed: int = 1) -> dict:
     spots = [s for s in (parse_all_wspr(ln, "N0CALL", "JN18") for ln in lines) if s]
     res = summary(spots)
     b = res["bands"]
-    day20 = b["20m"]["light"].get("day", 0) / b["20m"]["spots"]
-    night40 = b["40m"]["light"].get("night", 0) / b["40m"]["spots"]
+    l20, l40 = b["20m"]["light"], b["40m"]["light"]
     res["truth"] = truth
+    # the scene puts 20 m on sunlit paths and 40 m on dark ones; greyline paths can be either
     res["ok"] = bool(
         b["20m"]["spots"] == truth["20m"]
         and b["40m"]["spots"] == truth["40m"]
-        and day20 > 0.6
-        and night40 > 0.6
+        and l20.get("night", 0) == 0
+        and l40.get("day", 0) == 0
+        and l20.get("day", 0) > 0
+        and l40.get("night", 0) > 0
     )
     return res
 
