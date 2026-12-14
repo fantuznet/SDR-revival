@@ -31,6 +31,21 @@ web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
 
 Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
 
+![Architecture: radios on USB, sdrbox gives each one a job, one dashboard controls them](docs/img/architecture.svg)
+
+## See it working, no radio needed
+
+The [demo website](https://fantuznet.github.io/sdr-revival/) replays the
+box on synthetic signals in your browser: the real dashboard, a TDOA hunt
+on a map, ADS-B aircraft, a waterfall and every invention. All places are
+made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
+
+| [Dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/sdr-revival/tdoa.html) |
+| --- | --- |
+| ![Dashboard replay](docs/img/demo-dashboard.png) | ![TDOA hunt](docs/img/demo-tdoa.png) |
+| [**ADS-B aircraft**](https://fantuznet.github.io/sdr-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/sdr-revival/signals.html) |
+| ![ADS-B](docs/img/demo-adsb.png) | ![Waterfall](docs/img/demo-signals.png) |
+
 ## Try it from a USB stick
 
 Every [release](https://github.com/fantuznet/sdr-revival/releases/latest) carries live USB images of the whole
@@ -128,6 +143,7 @@ make -C gnuradio check                                          # compile + 56 o
 | Page | What is in it |
 | --- | --- |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
+| [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: live view, job logs, editing stations, login token, API |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |

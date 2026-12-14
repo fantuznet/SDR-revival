@@ -11,6 +11,8 @@ OpenWebRX+", "free for SDR++/TX"), and one web page shows and changes who
 does what, whether each device is healthy, and what has been decoded or
 recorded.
 
+![Architecture: radios on USB, sdrbox gives each one a job, one dashboard controls them](img/architecture.svg)
+
 ## Principle: orchestrate, don't reinvent
 
 Good receivers and decoders already exist. sdrbox does not do DSP itself. It
