@@ -35,15 +35,15 @@ Plan, device comparison and what each device can decode: see the project plan do
 
 ## See it working, no radio needed
 
-The [demo website](https://fantuznet.github.io/sdr-revival/) replays the
+The [demo website](https://fantuznet.github.io/SDR-revival/) replays the
 box on synthetic signals in your browser: the real dashboard, a TDOA hunt
 on a map, ADS-B aircraft, a waterfall and every invention. All places are
 made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
 
-| [Dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/sdr-revival/tdoa.html) |
+| [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
 | --- | --- |
 | ![Dashboard replay](docs/img/demo-dashboard.png) | ![TDOA hunt](docs/img/demo-tdoa.png) |
-| [**ADS-B aircraft**](https://fantuznet.github.io/sdr-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/sdr-revival/signals.html) |
+| [**ADS-B aircraft**](https://fantuznet.github.io/SDR-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/SDR-revival/signals.html) |
 | ![ADS-B](docs/img/demo-adsb.png) | ![Waterfall](docs/img/demo-signals.png) |
 
 ## Try it from a USB stick
