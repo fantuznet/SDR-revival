@@ -148,6 +148,16 @@
         <span style="flex:1"></span><button id="owrx-toggle" class="primary">Show</button></div>
       <iframe id="owrx-frame" title="OpenWebRX+" hidden></iframe>
     </div>
+    <div class="card" id="live-card" hidden style="margin-bottom:12px">
+      <div class="head"><b>Live</b><span class="muted small" id="lv-info"></span></div>
+      <div class="chips" id="lv-radios"></div>
+      <div class="wf" style="height:12vh;border-radius:14px 14px 0 0"><canvas id="lv-trace" width="512" height="120"></canvas></div>
+      <div class="wf" style="height:26vh;border-radius:0 0 14px 14px;border-top:0"><canvas id="lv-wf" width="512" height="200"></canvas>
+        <div class="axis" id="lv-axis"></div></div>
+      <div class="chips" style="margin:10px 0 0">
+        <button id="lv-down" disabled>&minus; ¼ span</button><button id="lv-up" disabled>+ ¼ span</button>
+        <span style="flex:1"></span><button id="lv-stop" class="stop" disabled>Stop</button></div>
+    </div>
     <div class="card">
       <div class="head"><b>Latest capture</b><span class="muted small" id="wf-name"></span></div>
       <div class="wf" style="height:46vh"><canvas id="wf-canvas" width="512" height="200"></canvas>
@@ -453,10 +463,72 @@ $("health-run").addEventListener("click", async () => {
   toast("Health checks done"); load();
 });
 
+// ---------------------------------------------------------------- live spectrum
+// A radio no station uses (or the simulated band of `--simulate demo`), as
+// rows from /api/spectrum/stream. It runs only while the Spectrum tab is
+// open and the screen is awake, so it never keeps a radio for nothing.
+const LV = {sources: null, es: null, head: null, pick: null, freq: null};
+async function liveSources() {
+  try { LV.sources = await getJSON("/api/spectrum/sources"); } catch (e) { LV.sources = null; }
+  const radios = LV.sources ? LV.sources.devices.filter((d) => d.ok && (OPT.control || LV.sources.simulated)) : [];
+  $("live-card").hidden = !radios.length;
+  $("lv-radios").innerHTML = radios.map((d) => `<button data-radio="${esc(d.name)}" class="${LV.pick === d.name ? "on" : ""}">${esc(d.name)} · ${esc(hz(d.freq))}</button>`).join("");
+}
+function liveStop(why) {
+  if (LV.es) { LV.es.close(); LV.es = null; }
+  LV.head = null;
+  for (const id of ["lv-stop", "lv-up", "lv-down"]) $(id).disabled = true;
+  for (const b of $("lv-radios").querySelectorAll("button")) b.classList.remove("on");
+  if (why) $("lv-info").textContent = why;
+}
+function liveStart(name, freq) {
+  liveStop();
+  const d = LV.sources && LV.sources.devices.find((x) => x.name === name); if (!d) return;
+  LV.pick = name; LV.freq = freq || d.freq;
+  for (const b of $("lv-radios").querySelectorAll("button")) b.classList.toggle("on", b.dataset.radio === name);
+  const q = new URLSearchParams({source: "device:" + name, freq: String(Math.round(LV.freq)), rate: String(d.rate), bins: "512", fps: "8"});
+  $("lv-info").textContent = "starting…";
+  const es = LV.es = new EventSource("/api/spectrum/stream?" + q);
+  es.addEventListener("start", (e) => {
+    LV.head = JSON.parse(e.data);
+    const wf = $("lv-wf"), tr = $("lv-trace"); wf.width = tr.width = LV.head.bins;
+    const c = wf.getContext("2d"); c.fillStyle = "#000"; c.fillRect(0, 0, wf.width, wf.height);
+    const h = LV.head, lo = h.frequency - h.sample_rate / 2, hi = h.frequency + h.sample_rate / 2;
+    $("lv-axis").innerHTML = `<span>${(lo / 1e6).toFixed(3)}</span><span>${esc(hz(h.frequency))}</span><span>${(hi / 1e6).toFixed(3)} MHz</span>`;
+    $("lv-info").textContent = `${h.label} · ${(h.sample_rate / 1e6).toFixed(2)} MS/s${h.source === "simulated" ? " · simulated" : ""}`;
+    for (const id of ["lv-stop", "lv-up", "lv-down"]) $(id).disabled = false;
+  });
+  es.addEventListener("row", (e) => { if (LV.head) liveRow(JSON.parse(e.data)); });
+  es.addEventListener("end", (e) => { liveStop("stopped: " + JSON.parse(e.data).reason); liveSources(); });
+  es.addEventListener("error", (e) => {
+    if (e.data) { liveStop(JSON.parse(e.data).error); return; }
+    if (es.readyState === EventSource.CLOSED) { liveStop("not available now"); liveSources(); }
+  });
+}
+function liveRow(row) {
+  const bytes = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0)), n = bytes.length;
+  const wf = $("lv-wf"), c = wf.getContext("2d");
+  c.drawImage(wf, 0, 0, n, wf.height - 1, 0, 1, n, wf.height - 1);
+  const img = c.createImageData(n, 1);
+  for (let i = 0; i < n; i++) { const [R, G, B] = RAMP[bytes[i]]; img.data.set([R, G, B, 255], 4 * i); }
+  c.putImageData(img, 0, 0);
+  const tr = $("lv-trace"), t = tr.getContext("2d"), H = tr.height;
+  t.fillStyle = "#000"; t.fillRect(0, 0, n, H);
+  t.strokeStyle = "#7aa2ff"; t.lineWidth = 1.5; t.beginPath();
+  for (let i = 0; i < n; i++) { const y = H - bytes[i] / 255 * H; i ? t.lineTo(i, y) : t.moveTo(i, y); }
+  t.stroke();
+}
+$("lv-radios").addEventListener("click", (e) => { const b = e.target.closest("button[data-radio]"); if (b) liveStart(b.dataset.radio); });
+$("lv-stop").addEventListener("click", () => liveStop("stopped"));
+$("lv-up").addEventListener("click", () => { if (LV.head) liveStart(LV.pick, LV.head.frequency + LV.head.sample_rate / 4); });
+$("lv-down").addEventListener("click", () => { if (LV.head) liveStart(LV.pick, LV.head.frequency - LV.head.sample_rate / 4); });
+
 // ---------------------------------------------------------------- tabs
 let tab = "receivers";
 function showTab(name) {
   tab = name;
+  if (name !== "spectrum") liveStop();
+  else liveSources();
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === name);
   for (const s of document.querySelectorAll("main section")) s.classList.toggle("on", s.id === "tab-" + name);
   renderTab();
@@ -561,6 +633,7 @@ function refreshSlide() {
 function startSaver() {
   if (saverOn || OPT.mode === "ui-only") return;
   saverOn = true; slideIdx = -1;
+  liveStop();
   $("saver").hidden = false;
   nextSlide();
   saverTimer = setInterval(nextSlide, OPT.slide * 1000);

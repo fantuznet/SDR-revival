@@ -1,0 +1,301 @@
+"""Live spectrum view: sdrdsp spectrum feeds shared between pages, leases, API."""
+
+import json
+import subprocess
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from helpers import PY, wait_for
+from sdrbox.commands import Settings
+from sdrbox.inventory import SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.supervisor import Supervisor
+
+from sdrbox import config as cfg
+from sdrbox import spectrum as sp
+
+STATIONS = {
+    "devices": {
+        "rtl": {"match": {"driver": "rtlsdr", "serial": "1"}, "options": {"biastee": True}},
+        "far": {"match": {"driver": "rtlsdr", "serial": "2"}},
+        "blade": {"match": {"driver": "bladerf", "serial": "b"}},
+        "gone": {"match": {"driver": "airspy", "serial": "x"}},
+    },
+    "stations": {
+        "aprs": {"device": "rtl", "run": "decoder", "decoder": "direwolf", "freq": "144.8M",
+                 "autostart": False},
+        "ism": {"device": "far", "run": "decoder", "decoder": "rtl_433", "freq": "433.92M",
+                "rate": "1M", "autostart": False},
+    },
+}  # fmt: skip
+DEVICES = [
+    {"driver": "rtlsdr", "serial": "1"},
+    {"driver": "rtlsdr", "serial": "2", "remote": "tcp://pi:55132"},
+    {"driver": "bladerf", "serial": "b"},
+]
+
+# Stands in for `sdrdsp spectrum`: a start line with its own argv, then rows.
+FAKE = r"""
+import json, sys, time
+argv = sys.argv[1:]
+if "--fail" in argv:
+    print("sdrdsp: the radio sends no samples", file=sys.stderr); sys.exit(1)
+print(json.dumps({"type": "start", "frequency": 1e8, "sample_rate": 2.4e6, "bins": 4,
+                  "fps": 10, "source": "x", "argv": argv}), flush=True)
+n = int(argv[argv.index("--rows") + 1]) if "--rows" in argv else 10**9
+for i in range(n):
+    print(json.dumps({"type": "row", "t": i, "min_db": -90, "max_db": -20, "data": "AAAA"}),
+          flush=True)
+    time.sleep(0.02)
+print(json.dumps({"type": "end", "reason": "end of recording"}), flush=True)
+"""
+
+
+def fake_popen(argv, **kw):
+    return subprocess.Popen([PY, "-c", FAKE, *argv], **kw)
+
+
+@pytest.fixture
+def setup(tmp_path):
+    rec = tmp_path / "data" / "recordings"
+    rec.mkdir(parents=True)
+    meta = {"global": {"core:datatype": "cf32_le", "core:sample_rate": 1e6, "core:version": "1.0.0"},
+            "captures": [{"core:sample_start": 0, "core:frequency": 144.6e6}], "annotations": []}  # fmt: skip
+    (rec / "cap.sigmf-meta").write_text(json.dumps(meta))
+    (rec / "cap.sigmf-data").write_bytes(bytes(8 * 1000))
+    settings = Settings(data_dir=tmp_path / "data", sdrdsp_dir=Path("/opt/box"),
+                        sdrdsp_python="python3")  # fmt: skip
+    m = Manager(cfg.parse(STATIONS), SimulatedBackend(DEVICES), settings,
+                supervisor=Supervisor(LeaseManager(), backoff=(0.05,)))  # fmt: skip
+    ext = sp.SpectrumExtension(m, popen=fake_popen, linger=0.2, simulate=False, max_feeds=3)
+    ext.attach(m)
+    yield m, ext
+    ext.stop()
+    m.shutdown()
+
+
+def drain(viewer, until="row", timeout=5.0):
+    end = time.time() + timeout
+    seen = []
+    while time.time() < end:
+        item = viewer.get(0.1)
+        if item:
+            seen.append(item)
+            if item[0] == until:
+                return seen
+    raise AssertionError(f"no {until} event; got {seen}")
+
+
+def test_plan_for_radios_recordings_and_simulation(setup):
+    _m, ext = setup
+    _, argv, params = ext.plan("device:rtl", {})
+    assert argv[:6] == ["env", "PYTHONPATH=/opt/box", "python3", "-m", "sdrdsp", "spectrum"]
+    assert argv[6:] == ["--source", "rtlsdr:serial=1", "--freq", "144800000", "--rate",
+                        "2400000", "--bins", "1024", "--fps", "10", "--setting", "biastee=true"]  # fmt: skip
+    assert params["device_key"] == "rtlsdr:1" and not params["simulated"]
+    _, argv, _ = ext.plan("device:far", {"freq": "145.5M", "gain": "20", "bins": "512"})
+    assert "rtlsdr:serial=2,remote=tcp://pi:55132" in argv
+    assert argv[argv.index("--rate") + 1] == "1000000"  # the station's rate
+    assert argv[-6:] == ["--bins", "512", "--fps", "10", "--gain", "20"]
+    cid = ext.catalog.scan()[0]["id"]
+    key, argv, params = ext.plan(f"capture:{cid}", {"fps": "5"})
+    assert key == f"capture:{cid}" and "--loop" in argv and params["label"] == "cap"
+    assert argv[argv.index("--source") + 1].startswith("file:") and "device_key" not in params
+    ext._simulate = True
+    _, argv, params = ext.plan("device:blade", {})
+    assert "--simulate" in argv and "--source" not in argv and params["simulated"]
+    assert argv[argv.index("--freq") + 1] == "433920000"
+
+
+@pytest.mark.parametrize(
+    "source,q,match,status",
+    [
+        ("device:nope", {}, "unknown device", 404),
+        ("device:gone", {}, "gone", 409),
+        ("capture:nope", {}, "no capture", 404),
+        ("thing:x", {}, "source must be", 400),
+        ("device:blade", {"freq": "100M"}, "outside the bladerf range", 400),
+        ("device:rtl", {"rate": "50M"}, "rate must be", 400),
+        ("device:rtl", {"bins": "1000"}, "bins must be", 400),
+        ("device:rtl", {"fps": "100"}, "fps must be", 400),
+        ("device:rtl", {"freq": "abc"}, "frequency", 400),
+        ("device:rtl", {"gain": "loud"}, "gain", 400),
+    ],
+)
+def test_plan_rejects(setup, source, q, match, status):
+    _, ext = setup
+    with pytest.raises(sp.SpectrumError, match=match) as e:
+        ext.plan(source, q)
+    assert e.value.status == status
+
+
+def test_feed_is_shared_takes_the_lease_and_stops_after_the_last_page(setup):
+    m, ext = setup
+    feed, a = ext.open("device:rtl", {})
+    assert m.leases.holder("rtlsdr:1") == sp.OWNER
+    kinds = [k for k, _ in drain(a)]
+    assert kinds[0] == "start"
+    feed2, b = ext.open("device:rtl", {})
+    assert feed2 is feed
+    start = drain(b, "start")
+    assert json.loads(start[0][1])["label"] == "rtl"  # late pages get the header first
+    assert ext.status()["feeds"][0]["viewers"] == 2
+    ext.close(feed, a)
+    time.sleep(0.4)
+    assert feed.proc.poll() is None  # one page still watches
+    ext.close(feed, b)
+    assert wait_for(lambda: feed.proc.poll() is not None and not ext.feeds, 5)
+    assert m.leases.holder("rtlsdr:1") is None
+
+
+def test_page_coming_back_within_linger_keeps_the_feed(setup):
+    _, ext = setup
+    feed, a = ext.open("device:rtl", {})
+    drain(a)
+    ext.close(feed, a)
+    feed2, b = ext.open("device:rtl", {})
+    time.sleep(0.4)
+    assert feed2 is feed and feed.proc.poll() is None
+    ext.close(feed, b)
+
+
+def test_retune_restarts_for_everyone(setup):
+    _, ext = setup
+    feed, a = ext.open("device:rtl", {})
+    drain(a)
+    feed2, b = ext.open("device:rtl", {"freq": "145M"})
+    assert feed2 is not feed
+    kinds = [k for k, _ in drain(a, "end")]
+    assert "end" in kinds
+    assert "--freq" in feed2.argv and "145000000" in feed2.argv
+    ext.close(feed2, b)
+
+
+def test_station_start_preempts_the_view(setup):
+    m, ext = setup
+    _feed, a = ext.open("device:rtl", {})
+    drain(a)
+    m.settings = replace(m.settings, demo=True)  # stand-in decoders, no real direwolf
+    m.start_station("aprs")
+    seen = drain(a, "end")
+    assert json.loads(seen[-1][1])["reason"] == "station aprs started on this radio"
+    assert m.leases.holder("rtlsdr:1") == "aprs"
+    with pytest.raises(sp.SpectrumError, match="in use by station aprs") as e:
+        ext.open("device:rtl", {})
+    assert e.value.status == 409
+    src = {d["name"]: d for d in ext.sources()["devices"]}
+    assert not src["rtl"]["ok"] and "aprs" in src["rtl"]["why"] and src["rtl"]["station"] == "aprs"
+
+
+def test_free_preempts_and_other_holders_block(setup):
+    m, ext = setup
+    _feed, a = ext.open("device:far", {})
+    drain(a)
+    m.free_device("far")
+    assert json.loads(drain(a, "end")[-1][1])["reason"] == "the radio was freed"
+    m.leases.acquire("bladerf:b", "tdoa")
+    with pytest.raises(sp.SpectrumError, match="held by tdoa"):
+        ext.open("device:blade", {})
+    assert {d["name"]: d for d in ext.sources()["devices"]}["blade"]["why"] == "held by tdoa"
+
+
+def test_simulated_views_never_take_radios(setup):
+    m, ext = setup
+    ext._simulate = True
+    m.settings = replace(m.settings, demo=True)  # stand-in decoders, no real direwolf
+    m.start_station("aprs")
+    feed, a = ext.open("device:rtl", {})  # the stand-in station keeps running
+    drain(a)
+    assert m.leases.holder("rtlsdr:1") == "aprs"
+    m.start_station("aprs")  # restart: the simulated view is left alone
+    assert feed.proc.poll() is None
+    ext.close(feed, a)
+
+
+def test_errors_reach_the_page_and_limits(setup):
+    m, ext = setup
+    ext.popen = lambda argv, **kw: fake_popen([*argv, "--fail"], **kw)
+    _feed, a = ext.open("device:rtl", {})
+    seen = drain(a, "error")
+    assert "no samples" in json.loads(seen[-1][1])["error"]
+    assert wait_for(lambda: m.leases.holder("rtlsdr:1") is None, 5)
+    ext.popen = fake_popen
+    opened = [ext.open(s, {}) for s in ("device:rtl", "device:far", "device:blade")]
+    with pytest.raises(sp.SpectrumError, match="already run") as e:
+        ext.open(f"capture:{ext.catalog.scan()[0]['id']}", {})
+    assert e.value.status == 429
+    for f, v in opened:
+        ext.close(f, v)
+
+    def broken(argv, **kw):
+        raise OSError("no such file")
+
+    ext.stop()
+    assert wait_for(lambda: not ext.feeds, 5)
+    ext.popen = broken
+    with pytest.raises(sp.SpectrumError, match="cannot run sdrdsp"):
+        ext.open("device:rtl", {})
+    assert m.leases.holder("rtlsdr:1") is None
+
+
+def test_recording_end_is_passed_on(setup):
+    _, ext = setup
+    ext.popen = lambda argv, **kw: fake_popen([*argv, "--rows", "2"], **kw)
+    cid = ext.catalog.scan()[0]["id"]
+    _feed, a = ext.open(f"capture:{cid}", {})
+    seen = drain(a, "end")
+    assert [k for k, _ in seen].count("row") == 2
+    assert json.loads(seen[-1][1])["reason"] == "end of recording"
+    assert wait_for(lambda: not ext.feeds, 5)
+
+
+def test_slow_page_loses_old_rows_only():
+    v = sp.Viewer()
+    for i in range(sp.QUEUE_ROWS + 10):
+        v.put("row", str(i))
+    first = v.get(0.1)
+    assert first == ("row", "10")
+
+
+def test_sources_lists_radios_and_recordings(setup):
+    _, ext = setup
+    res = ext.sources()
+    devs = {d["name"]: d for d in res["devices"]}
+    assert devs["rtl"]["ok"] and devs["rtl"]["freq"] == 144.8e6
+    assert devs["rtl"]["stations"] == [{"name": "aprs", "freq": 144800000}]
+    assert devs["far"]["rate"] == 1e6 and devs["blade"]["freq"] == 433.92e6
+    assert not devs["gone"]["ok"] and not devs["gone"]["present"]
+    assert res["captures"][0]["name"] == "cap" and res["captures"][0]["sample_rate"] == 1e6
+    assert res["simulated"] is False and 1024 in res["bins"]
+
+
+def test_api(setup):
+    _m, ext = setup
+    app = FastAPI()
+    ext.routes(app)
+    c = TestClient(app)
+    assert c.get("/api/spectrum/sources").json()["devices"]
+    r = c.get("/api/spectrum/stream", params={"source": "device:nope"})
+    assert r.status_code == 404 and "unknown device" in r.json()["detail"]
+    with c.stream("GET", "/api/spectrum/stream", params={"source": "device:rtl", "once": 1}) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        body = "".join(r.iter_text())
+    assert "event: start" in body and "event: row" in body
+    assert '"label": "rtl"' in body
+    assert c.get("/api/spectrum").json() == ext.status()
+    assert wait_for(lambda: not ext.feeds, 5)
+
+
+def test_extension_wiring():
+    args = type("A", (), {"no_spectrum": True})()
+    assert sp.make_extension(args, None, None) is None
+    import argparse
+
+    p = argparse.ArgumentParser()
+    sp.add_serve_args(p)
+    assert p.parse_args(["--no-spectrum"]).no_spectrum

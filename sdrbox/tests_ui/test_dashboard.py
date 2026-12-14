@@ -231,6 +231,27 @@ def test_captures_replay_and_compare(page, server):
     expect(page.locator("#perf-host")).to_contain_text("This machine")
 
 
+def test_live_spectrum(page):
+    log_in(page)
+    expect(page.locator("#sp-source option[value='device:rtl-3']")).to_be_attached(timeout=15000)
+    page.select_option("#sp-source", "device:rtl-3")
+    expect(page.locator("#sp-freq")).to_have_value("144.800")
+    page.click("#sp-go")
+    expect(page.locator("#sp-info")).to_contain_text("simulated band", timeout=15000)
+    expect(page.locator("#sp-axis")).to_contain_text("144.800 MHz")
+    # Rows arrive and are drawn: the waterfall's top row is no longer black.
+    page.wait_for_function(
+        """() => { const c = document.getElementById("sp-wf").getContext("2d");
+                  return c.getImageData(0, 0, c.canvas.width, 1).data.some((v, i) => i % 4 < 3 && v > 0); }""",
+        timeout=15000,
+    )
+    page.fill("#sp-freq", "145.5")
+    page.press("#sp-freq", "Enter")
+    expect(page.locator("#sp-info")).to_contain_text("145.500 MHz", timeout=15000)
+    page.click("#sp-stop")
+    expect(page.locator("#sp-info")).to_have_text("Stopped.")
+
+
 # -- the touch kiosk (/kiosk, docs/kiosk.md) -----------------------------
 
 
@@ -258,6 +279,20 @@ def test_kiosk_tabs(page, server):
     page.click("#tabs button[data-tab=system]")
     expect(page.locator("#sys")).to_contain_text("Host")
     expect(page.locator("#health tr").first).to_be_visible()
+
+
+def test_kiosk_live_spectrum(page, server):
+    open_kiosk(page, server)
+    page.click("#tabs button[data-tab=spectrum]")
+    expect(page.locator("#live-card")).to_be_visible(timeout=15000)
+    page.locator("#lv-radios button", has_text="rtl-3").click()
+    expect(page.locator("#lv-info")).to_contain_text("simulated", timeout=15000)
+    expect(page.locator("#lv-axis")).to_contain_text("144.8 MHz")
+    page.click("#lv-up")
+    expect(page.locator("#lv-axis")).to_contain_text("145.4 MHz", timeout=15000)
+    # Leaving the tab lets go of the radio.
+    page.click("#tabs button[data-tab=receivers]")
+    expect(page.locator("#lv-stop")).to_be_disabled()
 
 
 def test_kiosk_start_stop_by_touch(page, server):

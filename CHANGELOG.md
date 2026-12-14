@@ -17,6 +17,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Live spectrum in the dashboard and the touch kiosk
+  ([docs/dashboard.md](docs/dashboard.md#live-spectrum)): the power spectrum
+  of a free radio with a scrolling waterfall, peak hold, station markers,
+  retune and double-click to centre; recordings play the same way. Rows come
+  from the new `sdrdsp spectrum` (JSON lines; simulated band, SigMF
+  recording or a radio through SoapySDR) over `/api/spectrum/stream`. One
+  process per radio for all pages; the view holds the radio's lease and
+  gives way at once when a station starts on it or the radio is freed.
+  Works with `--simulate demo`; `--no-spectrum` turns it off.
 - Touch kiosk, many screens ([docs/kiosk.md](docs/kiosk.md)): a panel
   catalogue (`image/kiosk/panels.txt`, `sdr-kiosk --list-panels`) with the
   official DSI panels, Waveshare DSI panels, Pimoroni HyperPixel, HDMI
