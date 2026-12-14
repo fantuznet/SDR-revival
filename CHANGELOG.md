@@ -83,9 +83,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   no wallpaper collection; hardware database and library caches built with
   the image instead of at every boot; on live sessions only, no apt,
   man-db, fstrim or e2scrub timers and a journal capped at 64 MB; the boot
-  menu waits 5 s instead of 10. In CI: ISOs 14-15 % smaller (Debian amd64
-  1009 -> 865 MiB), initramfs about half (Ubuntu 84 -> 35 MiB), RAM in use
-  after a toram boot 250 MiB lower.
+  menu waits 5 s instead of 10. In CI (QEMU/KVM): ISOs 14-15 % smaller (Debian amd64
+  1009 -> 865 MiB), initramfs about half (Ubuntu 84 -> 36 MiB), boot to
+  multi-user.target 13.6 -> 6.2 s (Debian) and 12.9 -> 5.4 s (Ubuntu), RAM
+  after a toram boot 120-250 MiB lower.
 
 - `sdrbox-live install` picks the target from a numbered list with size,
   model, serial, bus and what is on each disk. It never offers or accepts
