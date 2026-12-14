@@ -196,6 +196,31 @@ matches x86 on the receive chains.
 
 The more samples a second, the bigger the gain. Each buffer costs at most
 256 k × 8 bytes = 2 MB of RAM per block, a few MB per job.
+### Shared CPU channelizer (sdrdsp 0.8.0)
+
+Many NBFM channels from one 10 MS/s stream, real-time factor on the four
+CI machines (full Benchmarks run on the change): GNU Radio's per-channel
+filters against the shared FFT channelizer on the CPU (`--accel cpu`,
+scipy FFTs in single precision on up to 4 threads).
+
+| Channels | Debian x86 | Ubuntu x86 | Debian ARM | Ubuntu ARM |
+| --- | --- | --- | --- | --- |
+| 8, per-channel | 4.41× | 6.23× | 7.70× | 7.83× |
+| 8, CPU channelizer | 5.01× | 8.47× | 7.62× | 6.91× |
+| 16, per-channel | 2.60× | 3.16× | 4.03× | 4.23× |
+| 16, CPU channelizer | 4.05× | 5.59× | 5.37× | 4.38× |
+| 32, per-channel | 1.26× | 1.54× | 2.09× | 2.20× |
+| 32, CPU channelizer | 2.06× | 3.03× | 3.16× | 2.95× |
+
+Before this change the CPU channelizer was 3.7–5.1× at 8 channels and
+1.3–2.2× at 32. Per-channel filters cost a full-rate filter per channel;
+the shared FFT costs the same for 1 or 100 channels, so it pulls ahead as
+channels grow: from about 8 on x86 and 16 on ARM. Without a GPU, `auto`
+switches to it from 12 channels (`SDRDSP_FASTCONV_MIN`). At 32 channels the
+32 demodulators after the channelizer are the limit, not the filtering.
+The "GPU" rows of these runs are lavapipe (Vulkan on the CPU) and say
+nothing about a real GPU's speed.
+
 <!-- /perf-results -->
 
 ## Suggestions
