@@ -9,6 +9,7 @@ ARM64, and this page explains the numbers and what to do about them.
 sudo sdrbox perf run                 # about two minutes; saved under /var/lib/sdrbox/perf
 sudo sdrbox perf run --quick         # a fifth of the work
 sdrbox perf compare a.json b.json    # Markdown table, the first file is the baseline
+sdrbox perf show a.json              # one saved report as a table
 ```
 
 The dashboard's **Benchmarks** panel lists saved reports and compares them.

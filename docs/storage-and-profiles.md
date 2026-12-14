@@ -39,7 +39,7 @@ runs `sdrbox storage mount`. The desktop does not also mount it under
 `/media`. At the first mount the disk gets this layout:
 
 ```text
-iq/ decoded/ audio/ satellites/ projects/   what sdrbox and its jobs write
+iq/ decoded/ audio/ satellites/ projects/   what the stations and their jobs write
 captures/                                   workbench captures (sdrbox captures list)
 validation/<host>/                          bench reports and calibration logs
 backups/                                    sdrbox backup archives
@@ -53,6 +53,7 @@ Everyday commands:
 sdrbox storage status        # which disk, mounted where, how full, boot profile or not
 sudo sdrbox storage save     # backup + profile + validation results onto the disk
 sudo sdrbox storage eject    # flush and unmount: safe to unplug
+sudo sdrbox storage umount   # unmount only (what the unit runs when the disk goes away)
 ```
 
 `sdrbox storage save` writes a backup (`backups/`, newest 8 kept), exports
@@ -115,6 +116,10 @@ is kept in `/var/lib/sdrbox/profile.applied`):
 | data disk: `profiles/sdrbox-profile.tar.gz` | live sessions; installed boxes only with `SDRBOX_PROFILE_FROM_DISK=1` in `/etc/default/sdrbox` |
 | live stick, SDRBOXCFG partition: `sdrbox-profile.tar.gz` | live sessions |
 | `/boot/firmware/sdrbox-profile.tar.gz` | a box not yet configured (a fresh Raspberry Pi card) |
+
+The units run `sdrbox profile autoapply` at boot and
+`sdrbox profile packages` for the queued extra packages, once online; you
+can run both by hand.
 
 An installed box ignores profiles on removable disks by default: whoever can
 plug in a disk could otherwise change its stations and SSH keys at the next

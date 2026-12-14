@@ -93,7 +93,7 @@ def test_export_leaves_secrets_out(box):
     assert prof["name"] == "shack" and prof["packages"] == ["htop"]
     assert prof["features"]["gpu"] is True and prof["features"]["docker"] is False
     assert prof["system"]["timezone"] == "Europe/Zurich"
-    assert manifest["kind"] == "profile"
+    assert manifest["kind"] == "profile" and manifest["problems"] == []
     assert out.stat().st_mode & 0o777 == 0o600
 
 

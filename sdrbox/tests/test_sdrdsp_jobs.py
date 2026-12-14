@@ -230,6 +230,7 @@ def test_restart_policy():
     assert commands.restarts(station(run="decoder", decoder="readsb", freq="1M")[0]) is True
 
 
+@pytest.mark.checkout
 def test_settings_from_environment(monkeypatch):
     monkeypatch.setenv("SDRBOX_SDRDSP_DIR", "/usr/share/sdr-revival")
     monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", "/usr/bin/python3.12")

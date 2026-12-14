@@ -67,7 +67,10 @@ def validate(raw: dict[str, Any]) -> None:
         )
     if command not in COMMANDS:
         raise ValueError(f"run 'sdrdsp' needs command: one of {', '.join(COMMANDS)}")
-    bad = [a for a in raw.get("args", []) or [] if _is_tx_word(a)]
+    args = raw.get("args", []) or []
+    if not isinstance(args, list):
+        raise ValueError("args must be a list of command-line words")
+    bad = [a for a in args if _is_tx_word(str(a))]
     if bad:
         raise NeverTransmit(f"args {bad} would transmit; sdrbox never transmits")
     source = raw.get("source")

@@ -50,6 +50,7 @@ Add your own with `--meta key=value` on `sdrdsp record` (saved as
 
 ```sh
 sdrbox captures list                                # id, start, frequency, rate, length
+sdrbox captures show <capture>.sigmf-meta           # one capture's metadata and annotations
 sdrbox replay /srv/sdr/recordings/meteor-iq/2026…sigmf-meta --station aprs
 sdrbox replay <capture> --station watch-2m --realtime
 ```

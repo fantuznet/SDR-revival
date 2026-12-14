@@ -66,9 +66,18 @@ database. Recordings are left out; they have their own retention.
 ```bash
 sudo sdrbox backup                                  # into the current folder
 sudo systemctl enable --now sdrbox-backup.timer     # Sundays 03:30, /var/backups/sdrbox, newest 8
+sudo sdrbox restore FILE --verify                   # is it whole? (checksums, database check)
 sudo sdrbox restore FILE --dry-run                  # what would go where
 sudo sdrbox restore FILE                            # replaced files are kept as *.before-restore-*
 ```
+
+Each archive records a SHA-256 for every file and the result of SQLite's
+integrity check on the database copy; `sdrbox backup` reads the archive back
+before it reports success (and exits 1 if anything is wrong, so the timer's
+status shows it). `restore` refuses a damaged or edited archive before it
+writes anything, and writes each file through a temporary name. Symlinks
+and other non-regular files in the backed-up folders are skipped and listed.
+Run `--verify` on the copy you keep off the box, too.
 
 `04-workstation.sh` enables the timer. Copy `/var/backups/sdrbox` off the
 box now and then: a backup on the same disk does not survive the disk.

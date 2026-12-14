@@ -156,6 +156,8 @@ def read_samples(base, start: int = 0, count: int | None = None):
     total = meta["data"].stat().st_size // bps
     start = max(0, min(int(start), total))
     stop = total if count is None else min(total, start + int(count))
+    if stop <= start:  # an empty recording (stopped at once) or window: mmap refuses 0 bytes
+        return np.zeros(0, np.complex64)
     if meta["datatype"] == "cf32_le":
         return np.array(np.memmap(meta["data"], dtype=np.complex64, mode="r")[start:stop])
     raw = np.memmap(meta["data"], dtype=comp, mode="r")[2 * start : 2 * stop].astype(np.float32)
