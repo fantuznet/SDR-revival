@@ -59,7 +59,13 @@ Both images contain the same software, installed by `scripts/01-install.sh
   screensaver of live data; `sdrbox-kiosk.txt` on the boot partition turns
   it on or off and picks the panel ([kiosk.md](kiosk.md));
 - no GNU Radio, desktop tools or Docker: they do not fit a Pi 3 and are not
-  needed on a node.
+  needed on a node;
+- no firmware a Pi cannot load: PC graphics cards, PCIe Wi-Fi cards, laptop
+  audio and server network cards (about 600 MB on Ubuntu, whose kernel pulls
+  in all of linux-firmware). The Pi's own Wi-Fi and Bluetooth and every USB
+  Wi-Fi, Bluetooth, Ethernet and DVB stick keep theirs. dpkg leaves those
+  files out on upgrades too; the list and how to undo it are in
+  [image/pi/sdr-box-pi-firmware.conf](../image/pi/sdr-box-pi-firmware.conf).
 
 ### Get an image
 
