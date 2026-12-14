@@ -1,30 +1,53 @@
 # SDR box
 
-<!-- Status -->
-[![CI](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain)
-[![Live USB image](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml)
-[![Raspberry Pi image](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml)
-[![Latest release](https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&logo=github)](https://github.com/fantuznet/sdr-revival/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&label=downloads)](https://github.com/fantuznet/sdr-revival/releases)
-[![License: MIT](https://img.shields.io/github/license/fantuznet/sdr-revival)](LICENSE)
-[![Dependabot](https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
-[![Last commit](https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main)](https://github.com/fantuznet/sdr-revival/commits/main)
+<!-- project-badges:start -->
+<p align="center">
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg" alt="Live USB image" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg" alt="Raspberry Pi image" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/releases/latest"><img src="https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&amp;logo=github" alt="Latest release" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/releases"><img src="https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&amp;label=downloads" alt="Downloads" height="20"></a>
+  <br>
+  <a href="docs/install.md"><img src="https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&amp;logoColor=white" alt="Debian 13" height="20"></a>
+  <a href="docs/install.md"><img src="https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&amp;logoColor=white" alt="Ubuntu 26.04" height="20"></a>
+  <a href="docs/raspberry-pi.md"><img src="https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&amp;logoColor=white" alt="Raspberry Pi OS" height="20"></a>
+  <a href="image/README.md#live-usb-image"><img src="https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB" alt="amd64" height="20"></a>
+  <a href="docs/raspberry-pi.md"><img src="https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB" alt="arm64" height="20"></a>
+  <br>
+  <a href="sdrbox/pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11+" height="20"></a>
+  <a href="docs/diagrams.md"><img src="https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7" alt="GNU Radio 3.10" height="20"></a>
+  <a href="docs/gpu.md"><img src="https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&amp;logoColor=white" alt="Vulkan optional" height="20"></a>
+  <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
+  <br>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/RTL--SDR-supported-2E7D32" alt="RTL-SDR" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/Airspy_R2-supported-2E7D32" alt="Airspy" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/HackRF_One-supported-2E7D32" alt="HackRF" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/bladeRF_x115-supported-2E7D32" alt="bladeRF" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
+</p>
+<!-- project-badges:end -->
 
-<!-- Supported systems and platforms -->
-[![Debian 13](https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&logoColor=white)](docs/install.md)
-[![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&logoColor=white)](docs/install.md)
-[![Raspberry Pi OS](https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&logoColor=white)](docs/raspberry-pi.md)
-[![amd64](https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB)](image/README.md#live-usb-image)
-[![arm64](https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB)](docs/raspberry-pi.md)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](sdrbox/pyproject.toml)
-[![GNU Radio 3.10](https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7)](docs/diagrams.md)
-[![Vulkan optional](https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&logoColor=white)](docs/gpu.md)
+<p align="center">
+  <a href="https://github.com/fantuznet/SDR-revival/releases"><img src="https://img.shields.io/badge/Download-Releases-16794b?style=for-the-badge&amp;logo=github" alt="Download from GitHub Releases"></a>
+</p>
 
-<!-- Radios -->
-[![RTL-SDR](https://img.shields.io/badge/RTL--SDR-supported-2E7D32)](docs/hardware.md)
-[![Airspy](https://img.shields.io/badge/Airspy_R2-supported-2E7D32)](docs/hardware.md)
-[![HackRF](https://img.shields.io/badge/HackRF_One-supported-2E7D32)](docs/hardware.md)
-[![bladeRF](https://img.shields.io/badge/bladeRF_x115-supported-2E7D32)](docs/hardware.md)
+In [Releases](https://github.com/fantuznet/SDR-revival/releases), open **Assets** on the latest stable version. Choose the file for your machine and download its matching checksum.
+
+| I want to | Choose |
+| --- | --- |
+| Try the desktop from a USB stick | [Debian or Ubuntu live ISO](image/README.md#live-usb-image) ending in `amd64.iso` for Intel/AMD PCs or `arm64.iso` for ARM UEFI machines |
+| Set up a Raspberry Pi | [Raspberry Pi OS or Ubuntu](docs/raspberry-pi.md) with `-pi-` in the name and the extension `.img.xz` |
+| Add SDR box to an existing Linux system | [Debian packages](docs/install.md) ending in `_all.deb` for Debian 13 or Ubuntu 26.04 |
+
+Use the image's `.sha256` file for a USB stick or SD card and `SHA256SUMS` for packages. **Writing an image erases the selected drive.** GitHub's **Source code** archives are for building the software yourself.
+
+<p align="center">
+  <a href="https://fantuz.github.io/SDR-revival/#waterfall"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
+  <br>
+  <a href="https://fantuz.github.io/SDR-revival/#waterfall">Try the tuner</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
+</p>
 
 One Intel i5 PC running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
