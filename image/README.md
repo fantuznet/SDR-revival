@@ -380,6 +380,7 @@ What the script does:
 | `--first-boot-credentials` | off | for published images: no password or key inside; the owner fills in `sdrbox-credentials.txt` on the boot partition before the first boot (else a random password is made and shown) |
 | `--no-packages` | off | leave the software out; the Pi installs it at first boot over the network |
 | `--no-adsb` | off | do not build readsb into the image |
+| `--no-kiosk` | off | leave the touch kiosk out (cage, WebKitGTK, `sdr-kiosk.service`); with it, `sdrbox-kiosk.txt` on the boot partition sets it up ([docs/kiosk.md](../docs/kiosk.md)) |
 | `--grow MIB` | 2048 | extra space for the software |
 | `--img FILE` | download | use an upstream `.img.xz` you already have (still verified) |
 | `--no-compress` | off | keep the plain `.img` |

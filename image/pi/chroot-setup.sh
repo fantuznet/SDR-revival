@@ -68,6 +68,11 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   if [[ "$SDRBOX_IMAGE_ADSB" == 1 ]]; then
     "$SRC/scripts/06-adsb.sh" --no-map
   fi
+  # Touch kiosk: starts by itself when a touch screen is connected
+  # (kiosk=auto); sdrbox-kiosk.txt on the boot partition changes that.
+  if [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]]; then
+    "$SRC/scripts/07-kiosk.sh" install --user "$USERNAME"
+  fi
   # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
   # found (edge profile on a Pi) and starts sdrbox.
   systemctl enable sdrbox-firstboot.service
@@ -91,6 +96,7 @@ ConditionPathExists=!/var/lib/sdr-box/image-firstboot.done
 Type=oneshot
 Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
 ExecStart=$SRC/scripts/01-install.sh --edge --with-debs
+$( [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]] && echo "ExecStart=$SRC/scripts/07-kiosk.sh install --user $USERNAME" || true )
 ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/image-firstboot.done'
 ExecStartPost=/bin/systemctl --no-block start sdrbox-firstboot.service
 StandardOutput=append:/var/log/sdr-box/firstboot.log

@@ -39,6 +39,9 @@
 #   --no-packages          leave the software out: the Pi installs it over the
 #                          network at its first boot (smaller, faster build)
 #   --no-adsb              do not build readsb into the image
+#   --no-kiosk             leave the touch kiosk out (cage, browser, sdr-kiosk.service;
+#                          see docs/kiosk.md). With it, sdrbox-kiosk.txt on the boot
+#                          partition turns it on, off or picks the panel
 #   --grow MIB             extra space for the software (default: 2048)
 #   --no-compress          keep the .img (no .xz)
 #   --render-only DIR      write user-data, network-config and meta-data to DIR and stop
@@ -85,7 +88,7 @@ esac
 LOCAL_IMG=""; OUT_DIR="$REPO/dist/image"; CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/sdr-box-iso"
 HOSTNAME_="sdrbox-pi"; USERNAME="sdr"; PASSWORD_HASH=""; SSH_KEY_FILES=()
 TIMEZONE="Etc/UTC"; KEYMAP="us"; COUNTRY="CH"; WIFI_SSID=""; WIFI_PASSWORD_FILE=""
-PACKAGES=1; ADSB=1; GROW_MIB=2048; COMPRESS=1; RENDER_ONLY=""; FIRST_BOOT_CREDENTIALS=0
+PACKAGES=1; ADSB=1; KIOSK=1; GROW_MIB=2048; COMPRESS=1; RENDER_ONLY=""; FIRST_BOOT_CREDENTIALS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --img) LOCAL_IMG="${2:?}"; shift ;;
@@ -103,6 +106,7 @@ while [[ $# -gt 0 ]]; do
     --first-boot-credentials) FIRST_BOOT_CREDENTIALS=1 ;;
     --no-packages) PACKAGES=0 ;;
     --no-adsb) ADSB=0 ;;
+    --no-kiosk) KIOSK=0 ;;
     --grow) GROW_MIB="${2:?}"; shift ;;
     --no-compress) COMPRESS=0 ;;
     --render-only) RENDER_ONLY="${2:?}"; shift ;;
@@ -203,6 +207,9 @@ render_cloud_init() { # render_cloud_init <dir>
   render "$HERE/pi/meta-data.in" "$1/meta-data"
   if [[ $FIRST_BOOT_CREDENTIALS == 1 ]]; then
     render "$HERE/pi/sdrbox-credentials.txt" "$1/sdrbox-credentials.txt"
+  fi
+  if [[ $KIOSK == 1 ]]; then
+    install -m 0644 "$HERE/kiosk/sdrbox-kiosk.txt" "$1/sdrbox-kiosk.txt"
   fi
 }
 
@@ -331,6 +338,7 @@ chmod 0600 "$MNT/opt/sdr-box/media/authorized_keys"
   printf 'SDRBOX_IMAGE_EXPIRE_PASSWORD=%q\n' "$EXPIRE_PASSWORD"
   printf 'SDRBOX_IMAGE_PACKAGES=%q\n' "$PACKAGES"
   printf 'SDRBOX_IMAGE_ADSB=%q\n' "$ADSB"
+  printf 'SDRBOX_IMAGE_KIOSK=%q\n' "$KIOSK"
   printf 'SDRBOX_IMAGE_FIRST_BOOT_CREDENTIALS=%q\n' "$FIRST_BOOT_CREDENTIALS"
   printf 'SDRBOX_IMAGE_UPSTREAM=%q\n' "$IMG_NAME"
 } > "$MNT/opt/sdr-box/media/image.env"
@@ -350,6 +358,7 @@ if [[ $PACKAGES == 1 ]]; then
   chroot "$MNT" sdrbox --version
   chroot "$MNT" SoapySDRUtil --info | grep -iE 'module|version' | head -n 20 || true
   [[ $ADSB == 0 ]] || chroot "$MNT" /usr/local/bin/readsb --version 2>&1 | head -n1 || true
+  [[ $KIOSK == 0 ]] || chroot "$MNT" /usr/lib/sdr-box/kiosk/sdr-kiosk --status || true
 fi
 df -h "$MNT" | tail -n1
 

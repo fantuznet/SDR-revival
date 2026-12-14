@@ -1,0 +1,15 @@
+# SDR box touch kiosk: at every boot, take the settings from sdrbox-kiosk.txt
+# on the boot partition and, on a Raspberry Pi, write the display lines for
+# the panel into config.txt (one reboot when they change). See docs/kiosk.md.
+[Unit]
+Description=SDR box kiosk settings from the boot partition
+After=local-fs.target boot-firmware.mount
+Before=sdr-kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/sdr-box/kiosk/sdr-kiosk-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

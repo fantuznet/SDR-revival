@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""sdr-kiosk-web: one full-screen web view for the sdrbox kiosk.
+
+The kiosk's default browser on Debian, Raspberry Pi OS and Ubuntu alike:
+WebKitGTK through GTK 3 (python3-gi, gir1.2-webkit2-4.1), native on Wayland,
+so it runs in cage with touch and no X server. No address bar, menus, context
+menu or new windows; it retries when the box is not up yet and reloads when
+the page's process dies.
+
+    sdr-kiosk-web URL [--zoom 1.25]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
+
+RETRY_S = 5
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="sdr-kiosk-web")
+    ap.add_argument("url")
+    ap.add_argument("--zoom", type=float, default=1.0, help="page zoom (1.0 = 100 %%)")
+    args = ap.parse_args(argv)
+
+    win = Gtk.Window(title="sdrbox kiosk")
+    win.set_decorated(False)
+    win.connect("destroy", Gtk.main_quit)
+
+    ctx = WebKit2.WebContext.get_default()
+    ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)  # little memory on a Pi
+    view = WebKit2.WebView.new_with_context(ctx)
+    s = view.get_settings()
+    s.set_enable_developer_extras(False)
+    s.set_enable_javascript(True)
+    s.set_javascript_can_open_windows_automatically(False)
+    s.set_enable_back_forward_navigation_gestures(False)
+    s.set_enable_smooth_scrolling(True)
+    view.set_zoom_level(args.zoom)
+
+    # A long press must not open a menu of browser actions.
+    view.connect("context-menu", lambda *_: True)
+
+    def retry() -> bool:
+        view.load_uri(args.url)
+        return False
+
+    def on_failed(_view, _event, uri, error) -> bool:
+        print(f"sdr-kiosk-web: {uri}: {error.message}; retrying in {RETRY_S} s", file=sys.stderr)
+        GLib.timeout_add_seconds(RETRY_S, retry)
+        return False
+
+    def on_crash(_view, reason) -> None:
+        print(
+            f"sdr-kiosk-web: page process ended ({reason.value_nick}); reloading", file=sys.stderr
+        )
+        GLib.timeout_add_seconds(1, retry)
+
+    view.connect("load-failed", on_failed)
+    view.connect("web-process-terminated", on_crash)
+
+    win.add(view)
+    win.fullscreen()
+    win.show_all()
+    view.load_uri(args.url)
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

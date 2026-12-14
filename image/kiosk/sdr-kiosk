@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# sdr-kiosk: the sdrbox kiosk page full screen on the local display.
+#
+# Runs as the box's user from sdr-kiosk.service on tty7: cage (a one-window
+# Wayland compositor) with a full-screen web view inside it (sdr-kiosk-web). Touch works
+# with no extra setup; cage turns it with the screen when rotate= is set.
+#
+#   sdr-kiosk                 start (what the service runs)
+#   sdr-kiosk --check         exit 0 when the kiosk should run now (kiosk=on,
+#                             or kiosk=auto and a display and a touch screen
+#                             are connected), 1 otherwise; says why
+#   sdr-kiosk --print-url     the address the browser opens (token left out)
+#   sdr-kiosk --status        settings, screens and touch devices found
+#
+# Settings: /etc/sdr-box/kiosk.conf (on a Pi, from sdrbox-kiosk.txt on the
+# boot partition). See docs/kiosk.md.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=kiosk-common.sh
+source "$HERE/kiosk-common.sh"
+SYS="${SDR_KIOSK_SYS:-/sys}"
+kiosk_load
+
+# ---------------------------------------------------------------- hardware
+# Connected outputs, as DRM names (DSI-1, HDMI-A-1, SPI-1...).
+outputs() {
+  local s n
+  for s in "$SYS"/class/drm/card*-*/status; do
+    [[ -r "$s" ]] || continue
+    n=$(basename "$(dirname "$s")"); n=${n#card*-}
+    [[ "$n" == Writeback* ]] && continue
+    [[ "$(cat "$s" 2>/dev/null)" == connected ]] && echo "$n"
+  done
+  return 0
+}
+# Touch screens, by name (udev marks them ID_INPUT_TOUCHSCREEN=1).
+touchscreens() {
+  local e
+  for e in "$SYS"/class/input/event*; do
+    [[ -e "$e" ]] || continue
+    if command -v udevadm >/dev/null 2>&1 \
+       && udevadm info -q property -p "$e" 2>/dev/null | grep -qx 'ID_INPUT_TOUCHSCREEN=1'; then
+      cat "$e/device/name" 2>/dev/null || basename "$e"
+    fi
+  done
+  return 0
+}
+
+should_run() {
+  case "${K[kiosk]}" in
+    off) echo "kiosk=off in $KIOSK_CONF"; return 1 ;;
+    on) echo "kiosk=on"; return 0 ;;
+  esac
+  local out touch
+  out="$(outputs)"; touch="$(touchscreens)"
+  if [[ -z "$out" ]]; then echo "kiosk=auto: no display connected"; return 1; fi
+  if [[ -z "$touch" ]]; then echo "kiosk=auto: no touch screen found (kiosk=on starts it anyway)"; return 1; fi
+  echo "kiosk=auto: display $(echo "$out" | paste -sd, -), touch $(echo "$touch" | paste -sd, -)"
+  return 0
+}
+
+# ---------------------------------------------------------------- address
+page_url() {
+  local u="${K[url]}" q
+  q="mode=${K[mode]}&idle=${K[idle]}&slide=${K[slide_seconds]}&slides=${K[slides]}&control=${K[control]}"
+  [[ -n "${K[dim]}" ]] && q+="&dim=${K[dim]}"
+  [[ "${K[cursor]}" == 1 ]] || q+="&cursor=0"
+  echo "$u?$q"
+}
+token() {
+  local f="${K[token_file]}" t=""
+  [[ -n "$f" && -r "$f" ]] && IFS= read -r t < "$f" || true
+  [[ "$t" =~ ^[A-Za-z0-9_-]{8,256}$ ]] && echo "$t"
+  return 0
+}
+
+# The web view: sdr-kiosk-web (WebKitGTK, the same on every system) unless
+# browser= picks chromium or cog.
+browser() {
+  local want="${K[browser]}" b
+  if [[ $want == auto || $want == webkit ]] \
+     && "$KIOSK_PYTHON" -c 'import gi; gi.require_version("WebKit2", "4.1"); gi.require_version("Gtk", "3.0")' 2>/dev/null; then
+    echo webkit; return 0
+  fi
+  if [[ $want == auto || $want == chromium ]]; then
+    for b in chromium chromium-browser; do
+      # Ubuntu's chromium-browser is only a stub for the snap: not used.
+      if command -v "$b" >/dev/null 2>&1 && ! grep -qs snap "$(command -v "$b")"; then
+        echo "$b"; return 0
+      fi
+    done
+  fi
+  if [[ $want == auto || $want == cog ]] && command -v cog >/dev/null 2>&1; then
+    echo cog; return 0
+  fi
+  return 1
+}
+
+case "${1:-}" in
+  --check)
+    if why=$(should_run); then kiosk_log "$why"; exit 0; else kiosk_log "not starting: $why"; exit 1; fi ;;
+  --print-url) page_url; exit 0 ;;
+  --status)
+    echo "settings: $KIOSK_CONF"
+    for k in "${KIOSK_KEYS[@]}"; do printf '  %-14s %s\n' "$k" "${K[$k]}"; done
+    echo "displays connected: $(outputs | paste -sd' ' - || true)"
+    echo "touch screens: $(touchscreens | paste -sd',' - || true)"
+    echo "browser: $(browser || echo 'none installed (sudo scripts/07-kiosk.sh install)')"
+    echo "opens: $(page_url)"
+    if why=$(should_run); then echo "runs: yes ($why)"; else echo "runs: no ($why)"; fi
+    exit 0 ;;
+  --inside) ;;   # below: inside cage
+  "") ;;
+  *) kiosk_log "unknown option $1 (see the top of $0)"; exit 2 ;;
+esac
+
+# ---------------------------------------------------------------- inside cage
+if [[ "${1:-}" == --inside ]]; then
+  if command -v wlr-randr >/dev/null 2>&1; then
+    for o in $(wlr-randr 2>/dev/null | awk '/^[^ ]/{print $1}'); do
+      args=()
+      [[ "${K[rotate]}" != 0 ]] && args+=(--transform "${K[rotate]}")
+      [[ -n "${K[video_mode]}" ]] && args+=(--custom-mode "${K[video_mode]}")
+      [[ ${#args[@]} -gt 0 ]] && { wlr-randr --output "$o" "${args[@]}" || kiosk_log "wlr-randr $o ${args[*]} failed"; }
+    done
+  elif [[ "${K[rotate]}" != 0 || -n "${K[video_mode]}" ]]; then
+    kiosk_log "rotate/video_mode need wlr-randr (apt install wlr-randr)"
+  fi
+  url="$(page_url)"
+  tok="$(token)"; [[ -n "$tok" ]] && url+="#token=$tok"
+  b="$(browser)" || { kiosk_log "no browser: sudo scripts/07-kiosk.sh install"; exit 1; }
+  state="${XDG_STATE_HOME:-$HOME/.local/state}/sdr-kiosk"
+  mkdir -p "$state"
+  case $b in
+    webkit) exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web" "$url" ;;
+    cog) exec cog --platform=wl "$url" ;;
+  esac
+  # Small boards: a little memory for caches, no prompts, no gestures that
+  # leave the page (swipe back, pinch).
+  exec "$b" --kiosk --ozone-platform=wayland --user-data-dir="$state/chromium" \
+    --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble \
+    --password-store=basic --disable-pinch --overscroll-history-navigation=0 \
+    --disable-features=Translate,TouchpadOverscrollHistoryNavigation,MediaRouter \
+    --check-for-update-interval=31536000 --disk-cache-size=33554432 \
+    --renderer-process-limit=2 --touch-events=enabled "$url"
+fi
+
+# ---------------------------------------------------------------- start
+command -v cage >/dev/null 2>&1 || { kiosk_log "cage is not installed (sudo scripts/07-kiosk.sh install)"; exit 1; }
+browser >/dev/null || { kiosk_log "no browser: sudo scripts/07-kiosk.sh install"; exit 1; }
+# Wait for the dashboard (sdrbox starts at the same time, or the kiosk shows
+# another box that may still be booting).
+url="$(page_url)"; waited=0
+until curl -fsS -o /dev/null --max-time 4 "$url"; do
+  (( waited % 60 == 0 )) && kiosk_log "waiting for $url"
+  sleep 5; waited=$((waited + 5))
+done
+kiosk_log "opening $url with $(browser)"
+exec cage -s -- "$HERE/sdr-kiosk" --inside

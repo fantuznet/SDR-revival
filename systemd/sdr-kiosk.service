@@ -1,0 +1,34 @@
+# SDR box touch kiosk: the sdrbox kiosk page full screen on the local display
+# (cage + a browser on tty7). Installed by scripts/07-kiosk.sh, which puts the
+# box's user in User=. Settings: /etc/sdr-box/kiosk.conf; see docs/kiosk.md.
+# The console stays on tty1 (Ctrl+Alt+F1; back with Ctrl+Alt+F7).
+[Unit]
+Description=SDR box touch kiosk on the local screen
+After=systemd-user-sessions.service plymouth-quit-wait.service sdr-kiosk-setup.service sdrbox.service
+Wants=sdr-kiosk-setup.service
+Conflicts=getty@tty7.service
+After=getty@tty7.service
+
+[Service]
+Type=simple
+User=@USER@
+# A logind session on the seat, so cage may open the screen and the touch device.
+PAMName=login
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty7
+UtmpMode=user
+# kiosk=off, or kiosk=auto without a touch screen: skipped, the console stays.
+ExecCondition=/usr/lib/sdr-box/kiosk/sdr-kiosk --check
+ExecStartPre=+/usr/bin/chvt 7
+ExecStart=/usr/lib/sdr-box/kiosk/sdr-kiosk
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# sdr-kiosk-setup: runs at every boot before the kiosk (sdr-kiosk-setup.service).
+#
+# 1. Copies the settings from sdrbox-kiosk.txt on the boot partition (if
+#    there is one) into /etc/sdr-box/kiosk.conf; the boot file wins, so the
+#    kiosk can be set up from any computer that reads the SD card.
+# 2. On a Raspberry Pi, writes the display lines for the chosen panel into a
+#    marked block at the end of config.txt and reboots once when that block
+#    changed (the firmware reads config.txt only at power-on).
+#
+#   sdr-kiosk-setup [--no-reboot] [--dry-run]
+# SDR_KIOSK_BOOT (default /boot/firmware) and SDR_KIOSK_STATE (default
+# /var/lib/sdr-box) point elsewhere for tests.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=kiosk-common.sh
+source "$HERE/kiosk-common.sh"
+BOOT="${SDR_KIOSK_BOOT:-/boot/firmware}"
+STATE="${SDR_KIOSK_STATE:-/var/lib/sdr-box}"
+REBOOT=1; DRY=0
+for a in "$@"; do
+  case "$a" in
+    --no-reboot) REBOOT=0 ;;
+    --dry-run) DRY=1; REBOOT=0 ;;
+    -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+    *) kiosk_log "unknown option $a"; exit 2 ;;
+  esac
+done
+BEGIN="# >>> sdr-box kiosk"
+END="# <<< sdr-box kiosk"
+
+# ---------------------------------------------------------------- settings
+kiosk_load
+if [[ -f "$BOOT/sdrbox-kiosk.txt" ]]; then
+  kiosk_read "$BOOT/sdrbox-kiosk.txt"
+fi
+new_conf() {
+  local k
+  echo "# Written by sdr-kiosk-setup at boot from $BOOT/sdrbox-kiosk.txt and the"
+  echo "# previous settings. Edit the boot file on a Pi; elsewhere edit here."
+  echo "# All settings: /usr/lib/sdr-box/kiosk/kiosk.conf and docs/kiosk.md."
+  for k in "${KIOSK_KEYS[@]}"; do printf '%s=%s\n' "$k" "${K[$k]}"; done
+}
+if [[ -f "$BOOT/sdrbox-kiosk.txt" ]]; then
+  if [[ $DRY == 1 ]]; then
+    new_conf
+  elif ! new_conf | cmp -s - "$KIOSK_CONF"; then
+    install -d "$(dirname "$KIOSK_CONF")"
+    new_conf > "$KIOSK_CONF.new" && chmod 0644 "$KIOSK_CONF.new" && mv -f "$KIOSK_CONF.new" "$KIOSK_CONF"
+    kiosk_log "settings updated from $BOOT/sdrbox-kiosk.txt"
+  fi
+fi
+
+# ---------------------------------------------------------------- config.txt
+CONFIG="$BOOT/config.txt"
+[[ -f "$CONFIG" ]] || exit 0   # not a Raspberry Pi (or no boot partition)
+
+block_lines() {
+  local params=""
+  [[ -n "${K[touch_params]}" ]] && params=",${K[touch_params]}"
+  [[ "${K[kiosk]}" == off ]] && return 0
+  case "${K[panel]}" in
+    # Raspberry Pi OS and Ubuntu both ship display_auto_detect=1, which finds
+    # the official DSI panels; HDMI needs nothing. Only options need lines.
+    auto)    [[ -z "$params" ]] || kiosk_log "touch_params needs panel=dsi7, dsi7-v2 or dsi5-v2; ignored" ;;
+    dsi7)    echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-7inch$params" ;;
+    dsi7-v2) echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-ili9881-7inch$params" ;;
+    dsi5-v2) echo "display_auto_detect=0"; echo "dtoverlay=vc4-kms-dsi-ili9881-5inch$params" ;;
+    hdmi)    echo "hdmi_force_hotplug=1" ;;
+    spi)
+      if [[ -z "${K[spi_overlay]}" ]]; then
+        kiosk_log "panel=spi needs spi_overlay=<overlay>; no display lines written"
+        return 0
+      fi
+      echo "dtparam=spi=on"; echo "dtoverlay=${K[spi_overlay]}" ;;
+  esac
+}
+
+render_block() {
+  local lines
+  lines="$(block_lines)"
+  [[ -n "$lines" ]] || return 0
+  echo "$BEGIN (sdr-kiosk-setup writes this from sdrbox-kiosk.txt; edit that file)"
+  echo "[all]"
+  echo "$lines"
+  echo "$END"
+}
+
+# config.txt without our block, then the new block at the end.
+new_config() {
+  awk -v b="$BEGIN" -v e="$END" '
+    index($0, b) == 1 { skip = 1; next }
+    skip && index($0, e) == 1 { skip = 0; next }
+    !skip { print }' "$CONFIG" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+  local blk
+  blk="$(render_block)"
+  if [[ -n "$blk" ]]; then echo; echo "$blk"; fi
+}
+
+if [[ $DRY == 1 ]]; then
+  echo "--- $CONFIG would end with:"
+  render_block
+  exit 0
+fi
+
+# Nothing to write and no block from before: leave config.txt alone.
+if [[ -z "$(render_block)" ]] && ! grep -qF "$BEGIN" "$CONFIG"; then
+  rm -f "$STATE/kiosk-reboot"
+  exit 0
+fi
+tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+new_config > "$tmp"
+if cmp -s "$tmp" "$CONFIG"; then
+  rm -f "$STATE/kiosk-reboot"
+  exit 0
+fi
+sum="$(sha256sum "$tmp" | cut -d' ' -f1)"
+cp "$CONFIG" "$CONFIG.sdr-kiosk.bak"
+cat "$tmp" > "$CONFIG"
+sync
+kiosk_log "display settings written to $CONFIG (backup: config.txt.sdr-kiosk.bak)"
+if [[ $REBOOT == 1 ]]; then
+  # One reboot per change: if config.txt did not keep what was written (a
+  # read-only card, say), never loop.
+  install -d "$STATE"
+  if [[ "$(cat "$STATE/kiosk-reboot" 2>/dev/null)" == "$sum" ]]; then
+    kiosk_log "already rebooted once for these settings; not again"
+    exit 0
+  fi
+  echo "$sum" > "$STATE/kiosk-reboot"
+  kiosk_log "rebooting once so the firmware reads the new display settings"
+  systemctl --no-block reboot
+fi

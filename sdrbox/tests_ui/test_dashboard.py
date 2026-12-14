@@ -225,3 +225,74 @@ def test_captures_replay_and_compare(page, server):
     page.click("#wb-compare")
     expect(page.locator("#wb-out")).to_contain_text("Decodes")
     expect(page.locator("#perf-host")).to_contain_text("This machine")
+
+
+# -- the touch kiosk (/kiosk, docs/kiosk.md) -----------------------------
+
+
+def open_kiosk(page, server, query="idle=0", cards=True):
+    # The kiosk service passes the token in the fragment; the page logs in
+    # with it and drops it from the address.
+    page.set_viewport_size({"width": 800, "height": 480})
+    page.goto(f"{server['url']}/kiosk?{query}#token={TOKEN}")
+    if cards:
+        expect(page.locator("#receivers .card")).to_have_count(6, timeout=15000)
+    expect(page.locator("#login")).to_be_hidden()
+    page.wait_for_function("() => !location.hash")
+
+
+def test_kiosk_tabs(page, server):
+    open_kiosk(page, server)
+    expect(page.locator("#login")).to_be_hidden()
+    expect(page.locator("#summary")).to_contain_text("6/6 receivers")
+    page.click("#tabs button[data-tab=decodes]")
+    expect(page.locator("#decodes .msg").first).to_be_visible(timeout=15000)
+    page.click("#tabs button[data-tab=map]")
+    # The demo ADS-B decoder reports a position; the antenna is in the stations file.
+    expect(page.locator("#map path[fill='var(--k-adsb)']").first).to_be_attached(timeout=15000)
+    expect(page.locator("#map-legend")).to_contain_text("adsb")
+    page.click("#tabs button[data-tab=system]")
+    expect(page.locator("#sys")).to_contain_text("Host")
+    expect(page.locator("#health tr").first).to_be_visible()
+
+
+def test_kiosk_start_stop_by_touch(page, server):
+    open_kiosk(page, server)
+    card = page.locator("#receivers .card", has_text="nesdr")
+    row = card.locator(".st", has_text="airband")
+    row.get_by_role("button", name="Start").click()
+    expect(row).to_contain_text("held")
+    row.get_by_role("button", name="Stop").click()
+    expect(row).to_contain_text("stopped")
+
+
+def test_kiosk_look_only(page, server):
+    open_kiosk(page, server, "idle=0&control=0")
+    expect(page.locator("#receivers .st").first).to_be_visible()
+    expect(page.locator("#receivers button")).to_have_count(0)
+
+
+def test_kiosk_screensaver_cycles_and_wakes(page, server):
+    open_kiosk(page, server, "idle=2&slide=3&slides=overview,decodes,system")
+    saver = page.locator("#saver")
+    expect(saver).to_be_visible(timeout=10000)
+    first = page.locator("#stage .slide.on").get_attribute("data-slide")
+    page.wait_for_function(
+        "(s) => { const e = document.querySelector('#stage .slide.on'); return e && e.dataset.slide !== s; }",
+        arg=first,
+        timeout=10000,
+    )
+    expect(page.locator("#pips span")).to_have_count(3)
+    # The tap that wakes the screen only wakes it.
+    saver.click()
+    expect(saver).to_be_hidden()
+    expect(page.locator("#receivers .card")).to_have_count(6)
+
+
+def test_kiosk_screensaver_only(page, server):
+    open_kiosk(page, server, "mode=screensaver&slide=3", cards=False)
+    saver = page.locator("#saver")
+    expect(saver).to_be_visible()
+    expect(page.locator("#stage .slide.on .big-clock")).to_be_visible()
+    saver.click()
+    expect(saver).to_be_visible()  # a display, not a control panel

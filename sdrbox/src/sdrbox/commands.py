@@ -187,7 +187,14 @@ def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
 
 
 _DEMO_OUTPUT = {
-    "readsb": {"hex": "4b1805", "flight": "SWR123", "alt_baro": 37000, "gs": 451},
+    "readsb": {
+        "hex": "4b1805",
+        "flight": "SWR123",
+        "alt_baro": 37000,
+        "gs": 451,
+        "lat": 47.52,
+        "lon": 8.61,
+    },
     "dump1090": {"hex": "4b1a2e", "flight": "EZS45KP", "alt_baro": 12500, "gs": 288},
     "rtl_433": {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5, "humidity": 81},
     "direwolf": {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"},
@@ -213,6 +220,7 @@ def demo_command(st: Station) -> list[str]:
         "while True:\n"
         "    d=dict(m)\n"
         "    for k,v in d.items():\n"
+        "        if k in ('lat','lon'): d[k]=round(v+random.uniform(-.08,.08),4); continue\n"
         "        if k not in ('id','address') and isinstance(v,(int,float)) and not isinstance(v,bool):\n"
         "            x=v*random.uniform(.97,1.03); d[k]=round(x,1) if isinstance(v,float) else int(x)\n"
         "    print(json.dumps(d),flush=True); time.sleep(random.uniform(1,4))\n"
