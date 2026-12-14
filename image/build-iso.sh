@@ -10,8 +10,8 @@
 # can be written to a USB stick with dd. See image/README.md.
 #
 # THE RESULTING STICK ERASES THE DISK OF THE PC IT INSTALLS ON. Building needs
-# --erase-disk-ok. By default the installer still stops once and asks before
-# it writes to the disk; --no-confirm removes that last question.
+# --erase-disk-ok. By default the installer asks before writing to the disk.
+# --no-confirm pre-answers the disk confirmation questions.
 #
 # Options:
 #   --erase-disk-ok        required to build an ISO: you understand what it does
@@ -143,9 +143,15 @@ render() {
 
 prepare_values() {
   if [[ $NO_CONFIRM == 1 ]]; then
-    PARTMAN_CONFIRM=$'d-i partman/confirm boolean true\nd-i partman/confirm_nooverwrite boolean true'
+    PARTMAN_CONFIRM='d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-md/device_remove_md boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true
+d-i partman-partitioning/confirm_write_new_label boolean true
+d-i partman/confirm boolean true
+d-i partman/confirm_nooverwrite boolean true'
   else
-    PARTMAN_CONFIRM=$'# Confirm build: "Write the changes to disks?" is asked once at install time.\nd-i partman/confirm_nooverwrite boolean true'
+    PARTMAN_CONFIRM='# Keep all partitioning confirmations interactive.'
   fi
   local k
   SSH_KEYS_YAML="["
@@ -316,7 +322,7 @@ add_grub_entry() {
   awk -v e="$entry" 'BEGIN{done=0} !done && /^menuentry/ {printf "%s\n", e; done=1} {print}' "$cfg" > "$cfg.new"
   grep -vE '^\s*set (default|timeout)=' "$cfg.new" > "$cfg"
   rm "$cfg.new"
-  { echo "set default=0"; [[ -n "$timeout" ]] && echo "set timeout=$timeout"; cat "$cfg"; } > "$cfg.new"
+  { echo "set default=0"; echo "set timeout=${timeout:--1}"; cat "$cfg"; } > "$cfg.new"
   mv "$cfg.new" "$cfg"
 }
 
@@ -366,7 +372,10 @@ EOF
         # Ours is the highlighted entry and the timeout target, not "Graphical install".
         [[ -f "$STAGE/isolinux/$f" ]] && sed -i -E '/^\s*(menu default|default )/d' "$STAGE/isolinux/$f"
       done
-      [[ -n "$TIMEOUT" && -f "$STAGE/isolinux/isolinux.cfg" ]] && sed -i "s/^timeout .*/timeout $((TIMEOUT * 10))/" "$STAGE/isolinux/isolinux.cfg"
+      if [[ -f "$STAGE/isolinux/isolinux.cfg" ]]; then
+        sed -i -E '/^[[:space:]]*(timeout|totaltimeout)[[:space:]]/Id' "$STAGE/isolinux/isolinux.cfg"
+        printf '\ntimeout %s\n' "$(( ${TIMEOUT:-0} * 10 ))" >> "$STAGE/isolinux/isolinux.cfg"
+      fi
       for f in "$STAGE"/isolinux/*.cfg; do
         MAPS+=(-map "$f" "/isolinux/$(basename "$f")"); CHANGED+=("isolinux/$(basename "$f")")
       done

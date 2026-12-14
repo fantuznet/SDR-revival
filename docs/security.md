@@ -66,9 +66,34 @@ database. Recordings are left out; they have their own retention.
 ```bash
 sudo sdrbox backup                                  # into the current folder
 sudo systemctl enable --now sdrbox-backup.timer     # Sundays 03:30, /var/backups/sdrbox, newest 8
+sudo sdrbox restore FILE --verify                   # is it whole? (checksums, database check)
 sudo sdrbox restore FILE --dry-run                  # what would go where
 sudo sdrbox restore FILE                            # replaced files are kept as *.before-restore-*
 ```
 
+Each archive records a SHA-256 for every file and the result of SQLite's
+integrity check on the database copy; `sdrbox backup` reads the archive back
+before it reports success (and exits 1 if anything is wrong, so the timer's
+status shows it). `restore` refuses a damaged or edited archive before it
+writes anything, and writes each file through a temporary name. Symlinks
+and other non-regular files in the backed-up folders are skipped and listed.
+Run `--verify` on the copy you keep off the box, too.
+
 `04-workstation.sh` enables the timer. Copy `/var/backups/sdrbox` off the
 box now and then: a backup on the same disk does not survive the disk.
+
+## Profiles and data disks
+
+A profile (`sdrbox profile export`) carries no password or password hash;
+the dashboard token, other `*token*`/`*.key`/`*secret*` files under
+`/etc/sdrbox` and OpenWebRX+'s users file are left out unless you add
+`--with-secrets`. It does carry SSH public keys, which grant logins: only
+apply profiles you made. A profile is applied as root and can change
+stations (which start programs), so an installed box applies profiles from
+removable disks only when `SDRBOX_PROFILE_FROM_DISK=1` is set in
+`/etc/default/sdrbox`. Live sessions require explicit opt-in to import a
+data disk profile. They can use a unique SDRBOXCFG partition on their own
+boot stick. When a RAM copy leaves no identifiable boot device, the system
+skips automatic credential and profile imports from SDRBOXCFG. A fresh
+Raspberry Pi card uses its boot partition. See
+[storage-and-profiles.md](storage-and-profiles.md).

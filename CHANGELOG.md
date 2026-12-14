@@ -13,6 +13,64 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Touch kiosk ([docs/kiosk.md](docs/kiosk.md)): `/kiosk`, a full-screen
+  touch view of the dashboard (receivers with Start and Stop, decodes, a
+  local map of ADS-B, APRS and AIS positions, the latest capture's
+  waterfall, OpenWebRX+, health) with an idle screensaver that cycles live
+  data, dims at night and shifts against burn-in; `/api/kiosk` (host,
+  temperature, load, memory, disk, addresses). `scripts/07-kiosk.sh`
+  installs it on a local screen: cage with `sdr-kiosk-web` (WebKitGTK), the
+  same on Debian, Raspberry Pi OS and Ubuntu, on tty7 as the box's user.
+- The Raspberry Pi images carry the kiosk (`build-pi.sh --no-kiosk` leaves
+  it out). It starts by itself when a touch screen is connected;
+  `sdrbox-kiosk.txt` on the boot partition turns it on or off, picks the
+  panel (official 7" and Touch Display 2, HDMI, SPI), rotation, mode and
+  slides, and writes the display lines into `config.txt` (one reboot).
+- CI job "Touch kiosk" on Debian and Ubuntu, amd64 and arm64: settings,
+  install, and cage (headless) opening the page.
+
+### Changed
+
+- The demo ADS-B decoder reports a position, so the maps have an aircraft.
+
+## [0.7.0] - 2026-12-14
+
+### Added
+
+- Weak signals in heavy noise ([docs/weak-signals.md](docs/weak-signals.md)):
+  `sdrdsp weak demo|scan|match|fold|coherence|combine|coincide` with a
+  matched filter, CA-CFAR, coherent and incoherent folding, long-FFT
+  carrier search, cyclostationary (cycle frequency) detection, spectral
+  kurtosis with time-frequency excision, a noise blanker, two-receiver
+  coherence with an exact threshold, multi-receiver alignment and
+  maximal-ratio combining (the TDOA correlator), and coincidence between
+  channels or nodes with a chance-rate p-value. Each method has a
+  simulated scene that checks its own answer, on noise alone too.
+- Environment context ([docs/environment.md](docs/environment.md)):
+  `sdrdsp context fetch|show|import-strikes|correlate` for earthquakes
+  (USGS, EMSC), Kp and its forecast, 10.7 cm flux and X-ray flares (NOAA
+  SWPC), thunderstorms, CAPE and pressure-level soundings (Open-Meteo) and
+  ionosondes (KC2G); lightning only from your own export (Blitzortung
+  terms) or the sferics counter. Lagged correlation with circular-shift
+  p-values, superposed-epoch analysis and coincidence-after-event tests.
+- Propagation ([docs/propagation.md](docs/propagation.md)):
+  `sdrdsp prop profile|horizon|viewshed|reflectors|tropo|windows|dem-fetch|demo`
+  with Copernicus GLO-30 and SRTM terrain (numpy GeoTIFF reader, no GDAL),
+  Fresnel clearance, Deygout knife-edge diffraction (ITU-R P.526),
+  two-ray reflection, troposcatter (ITU-R P.452), terrain echoes, ducting
+  and k-factor from the weather (ITU-R P.453), an HF MUF/LUF planning
+  model, and an advice-only TX-window planner for the HB9 bands (F2,
+  sporadic E, meteor showers, aurora, tropo).
+- RF-pollution map ([docs/rf-map.md](docs/rf-map.md)):
+  `sdrdsp rfmap fetch|import|wigle-api|map|sites|tdoa|demo` estimates
+  noise per map cell from OpenStreetMap land use (ITU-R P.372), power
+  lines and electrified railways, transmitters (OSM, transmitter lists,
+  OpenCelliD) with terrain shadowing and front-end overload, and WiFi
+  counts (no MAC addresses kept); suggests quiet sites and TDOA node
+  layouts with the `tdoa plan` error model.
+- Workflow "Live data sources" (weekly and on demand): the context
+  fetchers, Overpass and a Copernicus tile against the real services.
+
 - Demo website on GitHub Pages ([docs/demo-site.md](docs/demo-site.md)):
   the real dashboard replaying a recorded `--simulate demo` session, a TDOA
   hunt on a Leaflet map (hyperbolas, ellipses, expected-error map), ADS-B
@@ -37,6 +95,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
   WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
   passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
   privacy-preserving WiFi client counter.
+- A single external partition labelled `SDRBOX-DATA`
+  (ext4, exFAT, FAT, NTFS) is mounted on the data folder when plugged in
+  (udev rule + `sdr-box-storage@.service`), with folders for recordings,
+  captures, validation results, backups and profiles. `sdrbox storage
+  status|prepare|mount|umount|save|eject`.
+- Box profiles: `sdrbox profile export|show|apply|find` write and apply one
+  file with a box's stations, settings, SSH public keys, time zone,
+  keyboard, locale and extra packages, never a password (the dashboard
+  token and OpenWebRX+ users only with `--with-secrets`).
+  `sdrbox-profile.service` applies one at boot from the boot stick or a
+  trusted data disk (opt-in), on a fresh Raspberry Pi card from the boot
+  partition, on any box from `/var/lib/sdrbox/pending-profile.tar.gz`;
+  extra packages follow once online (`sdrbox-profile-packages.service`).
+  [docs/storage-and-profiles.md](docs/storage-and-profiles.md).
+- Live images: the Vulkan GPU accelerator (`sdrdsp-vulkan`, Mesa drivers)
+  is built in; the installer carries the live session's settings over as a
+  profile (`sdrbox-live install --profile auto|none|FILE`); `sdrbox-live
+  persistence --file DIR` keeps changes in a file on another disk;
+  `sdrbox-live status` shows data disk, memory, swap and compression.
+- Compressed swap in RAM (zram, zstd, half the RAM up to 4 GiB) on every
+  box that has `systemd-zram-generator` (now recommended by `sdrbox`;
+  installed in the live and Raspberry Pi images).
+
 - Five more inventions (19 in all): `wspr` (propagation panel from your
   decodes and the wspr.live archive: bands, farthest path, km per watt,
   day/night/greyline), `aprs` (plain, compressed, Mic-E and object
@@ -58,9 +139,89 @@ cut one: [docs/releasing.md](docs/releasing.md).
   antenna.
 - Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
   stub) and references for every experiment, both checked by the tests.
+- Five more inventions (24 in all), for professional radio and physics:
+  `trunk-id` names the system on a channel from its waveform alone
+  (analogue FM with CTCSS, DMR, P25, NXDN/dPMR, TETRA, TETRAPOL, MPT1327),
+  without decoding anything; `trunk-stats` turns trunk-recorder or
+  SDRTrunk call metadata into talkgroup activity, Erlangs per hour and the
+  Erlang B chance of "system busy" (radio IDs only counted, hashed);
+  `pmr446` finds busy and quiet PMR446 channels, analogue or digital, and
+  the CTCSS code in use; `sidereal` measures the sidereal day and the
+  length of the year from drift scans; `refraction` fits the atmosphere's
+  k-factor (inversions, ducting) from the furthest aircraft heard per
+  altitude.
+- Workflow **Inventions soak** (weekly, on pushes to main and on demand):
+  every invention's demo on 300 random scenes on x86-64 and ARM64 runners,
+  Python 3.11 and 3.13, with a pass-rate table in the run summary
+  (`scripts/ci/invent_soak.py`), and a read-only fetch from each keyless
+  online platform of `sdrdsp hub` to catch API changes. Not part of the CI
+  gate.
+
+- Stronger test harnesses ([docs/testing.md](docs/testing.md)): property-based
+  tests (Hypothesis) for the stations file, frequencies, the message store,
+  CSV export, captures and geodesy; supervisor fault injection; database and
+  backup integrity tests; docs-versus-command-line checks for every
+  `sdrbox` and `sdrdsp` command; a soak test of the real server; coverage
+  tables in each CI run's summary; registered pytest markers.
+- Nightly workflow on GitHub's runners (`nightly.yml`): both suites on
+  Debian and Ubuntu, x86-64 and ARM64, in random order with thousands of
+  property examples and Vulkan parity; a flake hunt; a 30-minute soak;
+  mutation testing per module. A failed night opens an issue.
+- `sdrbox restore FILE --verify`: checks a backup without writing anything.
+  Backups now record a SHA-256 for every file and SQLite's integrity check of
+  the database copy, and `sdrbox backup` reads back what it wrote.
+
+### Changed
+
+- Live images compress the root filesystem with zstd (several times faster
+  to unpack: boot, program starts, "copied to RAM") unless the image would
+  come near GitHub's 2 GiB limit, then xz (`build-live.sh --comp auto`, the
+  new default).
+- `sdrbox restore` (and `profile apply`) leaves files that are already
+  identical alone instead of keeping a `.before-restore` copy of each.
 
 ### Fixed
 
+- Unattended installer checks now use disposable credentials and discard
+  their test ISOs. All Pi workflow builds take credentials at first boot.
+- The live installer stops on disk or copy failures and checks credentials
+  before erasing a target. Persistence checks the boot medium and partition
+  geometry. Data disk operations reject busy and ambiguous devices. Private
+  backups require Linux file permissions. An interrupted profile copy keeps
+  the previous file, and failed unmounts leave the partition contents intact.
+- Live and Raspberry Pi images: the unit that makes SSH host keys at the
+  first boot was ordered after basic.target and before ssh.socket, which
+  starts earlier on Ubuntu; systemd could break that cycle by dropping
+  ssh.socket, leaving SSH closed.
+- A decoder that printed bytes that are not UTF-8 stopped its job's output
+  reader: the job showed "running" forever, its decodes were lost and its
+  pipe filled up. Output is now decoded with replacement characters.
+- A job that crashed five times over its whole life (say once a week) was
+  given up for good. Only five crashes in a row without a healthy run of
+  five minutes give up now; `restarts` still counts them all.
+- The stations file: odd values (`freq: .inf`, `gain: high`, `devices` as a
+  list, a list as a station's `device`, `profiles: 5`, `autostart: "no"`)
+  crashed `sdrbox check` with a traceback instead of a message; `autostart`
+  must now be true or false.
+- Backups: a symlink in a backed-up folder made the whole archive
+  unrestorable (restore takes regular files only); now it is skipped and
+  listed. A truncated archive could pass, because nothing read to the gzip
+  trailer; restore now checks it and refuses damaged archives before writing
+  anything, and writes each file through a temporary name.
+- Two processes opening a new message database at once (the service and a
+  `sdrbox messages` export) could fail with "database is locked".
+- `sdrdsp`: an empty recording crashed the capture reader (waterfall,
+  replay); altitudes south of 89° S were 12,700 km off; `inf` and `nan`
+  were accepted as frequencies.
+- docs/architecture.md listed `sdrbox assign` and `sdrbox free`, which never
+  existed; `sdrbox runs list|show` had no help text.
+- A flaky TDOA node-health test (an exact match on a measured clock offset).
+- Inventions that passed only on lucky scenes, found by the soak run:
+  `spectrum-watch` now sorts emitters by their width in one sweep, so a
+  frequency hopper is no longer mistaken for WiFi; `hydrogen` averages
+  longer in its demo; the `wspr` and `trunk-stats` demos check what the
+  scene guarantees; `trunk-id` no longer needs clean GMSK levels to name
+  TETRAPOL, and ignores sub-audible noise when reading CTCSS.
 - The dashboard could stay on "connecting" for minutes after a start: the
   first status poll planned satellite passes while holding the scheduler
   lock, and fetching the orbital elements from CelesTrak can take 30 s per

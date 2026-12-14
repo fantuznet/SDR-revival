@@ -44,7 +44,7 @@ def from_ecef(xyz) -> tuple[float, float, float]:
     alt = (
         p / math.cos(lat) - n
         if abs(lat) < math.radians(89)
-        else abs(z) / math.sin(lat) - n * (1 - E2)
+        else z / math.sin(lat) - n * (1 - E2)  # z and lat share their sign at both poles
     )
     return math.degrees(lat), math.degrees(lon), alt
 

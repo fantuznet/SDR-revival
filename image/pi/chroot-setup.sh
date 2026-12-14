@@ -68,9 +68,18 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   if [[ "$SDRBOX_IMAGE_ADSB" == 1 ]]; then
     "$SRC/scripts/06-adsb.sh" --no-map
   fi
+  # Touch kiosk: starts by itself when a touch screen is connected
+  # (kiosk=auto); sdrbox-kiosk.txt on the boot partition changes that.
+  if [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]]; then
+    "$SRC/scripts/07-kiosk.sh" install --user "$USERNAME"
+  fi
   # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
   # found (edge profile on a Pi) and starts sdrbox.
   systemctl enable sdrbox-firstboot.service
+  # A profile on the boot partition (sdrbox-profile.tar.gz) is applied at the
+  # first boot; compressed swap in RAM for the Pi's 1-4 GB.
+  systemctl enable sdrbox-profile.service sdrbox-profile-packages.service
+  apt-get install -y -q systemd-zram-generator || echo "WARN: no systemd-zram-generator"
   # SoapyRemote has no login: dashboard and radio ports answer only to
   # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
   systemctl enable sdr-box-firewall.service
@@ -87,6 +96,7 @@ ConditionPathExists=!/var/lib/sdr-box/image-firstboot.done
 Type=oneshot
 Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
 ExecStart=$SRC/scripts/01-install.sh --edge --with-debs
+$( [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]] && echo "ExecStart=$SRC/scripts/07-kiosk.sh install --user $USERNAME" || true )
 ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/image-firstboot.done'
 ExecStartPost=/bin/systemctl --no-block start sdrbox-firstboot.service
 StandardOutput=append:/var/log/sdr-box/firstboot.log
@@ -105,7 +115,13 @@ cat > /etc/systemd/system/sdr-ssh-hostkeys.service <<'UNIT'
 [Unit]
 Description=Create SSH host keys on the first boot of an SDR box image
 ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
-Before=ssh.service ssh.socket
+# No default dependencies: ssh.socket (Ubuntu) starts before basic.target,
+# so ordering this after basic.target as well made a cycle that systemd
+# broke by dropping ssh.socket.
+DefaultDependencies=no
+After=local-fs.target
+Before=ssh.service ssh.socket sockets.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot

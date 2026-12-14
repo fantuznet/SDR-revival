@@ -1,0 +1,5 @@
+name,lat,lon,freq_mhz,erp_kw,kind
+Made-up FM 1,46.56,7.06,99.1,10,fm
+Made-up DAB,46.56,7.06,,5,dab
+bad,x,y,1,1,fm
+Unknown kind,46.49,7.01,446.0,0.01,walkie

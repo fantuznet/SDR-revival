@@ -122,6 +122,9 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \
          /usr/lib/systemd/system/sdr-box-firewall.service /usr/lib/sdr-box/scripts/firewall.sh \
          /usr/lib/systemd/system/sdrbox-backup.service /usr/lib/systemd/system/sdrbox-backup.timer \
+         /usr/lib/systemd/system/sdrbox-profile.service /usr/lib/systemd/system/sdrbox-profile-packages.service \
+         /usr/lib/systemd/system/sdr-box-storage@.service /usr/lib/udev/rules.d/61-sdr-box-storage.rules \
+         /usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf \
          /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
          /usr/lib/udev/rules.d/60-sdr-box.rules /usr/lib/modprobe.d/sdr-box-blacklist.conf \
          /etc/sdrbox/stations.yaml /etc/logrotate.d/sdr-box /usr/share/sdrdsp/flowgraphs/record_sigmf.grc; do
@@ -142,6 +145,13 @@ else
     bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service &&
              ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
 fi
+check "boot-time profile units enabled" \
+  bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile.service &&
+           test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile-packages.service'
+check "sdrbox profile export + show (no secrets inside)" bash -c \
+  'sdrbox profile export /tmp/p.tar.gz >/dev/null && sdrbox profile show /tmp/p.tar.gz | grep -q "^name:" &&
+   ! tar tzf /tmp/p.tar.gz | grep -q "/token$"'
+check "sdrbox storage status" sdrbox storage status
 check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
 
 info "Commands"

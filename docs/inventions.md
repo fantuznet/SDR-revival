@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Nineteen experiments for the radios on the desk (three RTL sticks,
+Twenty-four experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what
@@ -44,18 +44,26 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | 8 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
 | 9 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
 | 10 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
-| 11 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
-| 12 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
-| 13 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
-| 14 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
-| 15 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
-| 16 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
-| 17 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
-| 18 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
-| 19 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 11 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
+| 12 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
+| 13 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
+| 14 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
+| 15 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
+| 16 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
+| 17 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
+| 18 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
+| 19 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
+| 20 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
+| 21 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
+| 22 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
+| 23 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 24 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
 
 The table and the references are checked against the code by the test
-suite (`tests/test_inventions.py`), so they cannot drift apart. The
+suite (`tests/test_inventions.py`), so they cannot drift apart. Every
+Monday the **Inventions soak** workflow runs each demo on 300 random
+scenes on GitHub's x86-64 and ARM64 runners and fails if one passes fewer
+than 97 % of them. The
 dashboard's **WSPR and APRS** panel shows two of them live.
 
 ### Top picks
@@ -747,6 +755,213 @@ python3 -m sdrdsp invent run crystal-tempco warmup.csv     # t, ppm, °C
 
 **References.** [Crystal oscillator temperature behaviour (Wikipedia)](https://en.wikipedia.org/wiki/Crystal_oscillator#Temperature_effects) · [Allan deviation (NIST)](https://tf.nist.gov/general/pdf/2220.pdf)
 
+<a id="trunk-id"></a>
+
+## PMR and trunked-radio signal identifier
+
+**Idea.** Professional radio near an airport and a border is a zoo of
+systems. Which one is on a channel can be told from the waveform alone,
+without decoding a single word: each standard leaves a fingerprint in its
+bandwidth, modulation, symbol rate and timing.
+
+| System | Where you meet it | Fingerprint |
+| --- | --- | --- |
+| Analogue FM | PMR446, taxis, building sites, older services | voice spectrum, often a CTCSS sub-tone (67-254 Hz) |
+| DMR (Tier II, III) | companies, airports, amateur repeaters | 4FSK at 4800 symbols/s, 30 ms time slots (bursts every 60 ms with one slot on) |
+| P25 Phase 1 | rare in Europe | C4FM, 4800 symbols/s, continuous |
+| NXDN48, dPMR | hire radios, dPMR446 | 4FSK at 2400 symbols/s, 6.25 kHz |
+| TETRA | airports, public transport, French and other national networks | pi/4-DQPSK, 25 kHz, envelope not constant, 14.17 ms slots |
+| TETRAPOL | Swiss Polycom, French police and gendarmerie | GMSK 8000 bit/s, 12.5 kHz |
+| MPT1327 | old trunked systems' control channels | FFSK data, 1200 baud, tones 1200 and 1800 Hz |
+
+```mermaid
+flowchart TD
+    iq["IQ around one channel"] --> bw["occupied bandwidth<br/>envelope variation"]
+    bw -->|"varies, 25 kHz"| tetra["TETRA"]
+    bw -->|"constant"| fm["FM demodulator"]
+    fm --> ffsk{"1200/1800 Hz tones?"}
+    ffsk -->|yes| mpt["MPT1327 / FFSK"]
+    ffsk -->|no| sr["symbol rate line<br/>2400 · 4800 · 8000"]
+    sr -->|"8000, 2 levels"| tp["TETRAPOL"]
+    sr -->|"4800, 4 levels"| burst{"60 ms bursts?"}
+    burst -->|yes| dmr["DMR"]
+    burst -->|no| p25["P25 (or a DMR repeater, both slots)"]
+    sr -->|"2400"| nx["NXDN / dPMR"]
+    sr -->|"none"| ana["analogue FM + CTCSS"]
+```
+
+**Analysis.** The occupied bandwidth (99 % of the power) and the spread
+of the envelope separate TETRA's linear modulation from the FM family.
+After an FM demodulator, the square of the derivative shows a spectral
+line at the symbol rate; the demodulated levels at the symbol centres
+cluster in 2 (GMSK) or 4 (4FSK) groups; the power envelope shows DMR's
+60 ms burst rhythm. MPT1327's FFSK puts its energy on two audio tones, and
+an analogue channel's CTCSS tone is read to the nearest standard value.
+The demo simulates all seven kinds at 20 dB SNR and names each correctly.
+
+**Use cases.** Map who uses what around the house ("that 460 MHz channel
+is a DMR repeater, that one a TETRA base"), find the right decoder before
+spending an evening with the wrong one, and feed `trunk-stats` once a
+trunked system is found. A label, the measurements and a confidence are
+all that is kept; the same code works on encrypted systems because it
+never looks inside.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo trunk-id
+python3 -m sdrdsp record rtlsdr 460.5M --rate 240k --seconds 5 --out /srv/sdr/ch1
+python3 -m sdrdsp invent run trunk-id /srv/sdr/ch1.sigmf-meta --set offset=12500 --set bw=25000
+```
+
+**References.** [ETSI TS 102 361 (DMR air interface)](https://www.etsi.org/deliver/etsi_ts/102300_102399/10236101/) · [ETSI EN 300 392 (TETRA)](https://www.etsi.org/technologies/tetra) · [Signal Identification Wiki](https://www.sigidwiki.com/)
+
+<a id="trunk-stats"></a>
+
+## Trunked-radio traffic: talkgroups, Erlangs and blocking
+
+**Idea.** A trunked system (DMR Tier III, P25, NXDN, MPT1327) shares a
+few voice channels among many talkgroups, steered by a control channel
+that announces every call: system, site, talkgroup, channel, flags.
+Decoders such as trunk-recorder and SDRTrunk log that metadata. Without
+listening to anyone, it tells how busy the system is, and whether it has
+enough channels.
+
+```mermaid
+flowchart LR
+    cc["control channel"] --> dec["trunk-recorder / SDRTrunk<br/>(audio recording off)"]
+    dec --> log["call metadata JSON lines<br/>talkgroup · start · stop · flags"]
+    log --> st["trunk-stats"]
+    st --> out["talkgroup table · Erlangs per hour<br/>Erlang B blocking · channels needed"]
+```
+
+**Analysis.** Calls are grouped per talkgroup (count, airtime, mean
+length, busiest hour) and summed per hour into offered traffic in Erlangs
+(1 E = one channel busy all the time). With the number of voice channels
+N, the Erlang B formula gives the probability that a new call finds all
+channels busy, and the smallest N that keeps it under 2 %: queueing
+theory on real radio traffic. The share of encrypted calls and the
+emergency flags are counted; radio IDs are only counted through salted
+hashes, never listed. The demo simulates three hours of Poisson traffic
+on four channels (0.6 E) and recovers the offered traffic and a blocking
+probability of about 0.3 %.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo trunk-stats
+python3 -m sdrdsp invent run trunk-stats calls.jsonl --set channels=4
+```
+
+The simple input form is one JSON object per line with `talkgroup`,
+`start` and `stop` (unix seconds), optionally `system`, `encrypted`,
+`emergency` and `source` (radio ID); trunk-recorder's call JSON (`start_time`,
+`stop_time`, `srcList`) is read as is. Keep the decoder's audio recording
+off: only the metadata is needed.
+
+**References.** [trunk-recorder](https://github.com/robotastic/trunk-recorder) · [SDRTrunk](https://github.com/DSheirer/sdrtrunk) · [Erlang B formula (Wikipedia)](https://en.wikipedia.org/wiki/Erlang_(unit)#Erlang_B_formula)
+
+<a id="pmr446"></a>
+
+## PMR446 walkie-talkie channel census
+
+**Idea.** PMR446 is the licence-free walkie-talkie band in Europe:
+446.0-446.2 MHz, 500 mW. Analogue radios use 16 channels 12.5 kHz apart
+(446.00625 MHz + 12.5 kHz per channel), digital ones dPMR446 (6.25 kHz)
+or DMR446. Hunters, ski schools, building sites, events and families all
+share them, so before a field day it pays to know which channels are
+quiet.
+
+**Analysis.** An `rtl_power` or `hackrf_sweep` log over the band gives,
+per channel, the share of sweeps with a carrier 10 dB over the floor, the
+number of key-ups and the occupied width: about 11 kHz means analogue FM
+or DMR446, about 5 kHz dPMR446 (or NXDN) on a 6.25 kHz sub-channel. The
+three quietest channels are suggested. An FM-demodulated recording of one
+channel gives the CTCSS code the group uses ("channel 8, code 10"),
+numbered as on consumer radios. The demo puts an analogue group on
+channel 1, a family on 8 and a dPMR user on 13, and finds all three with
+the right kind and the CTCSS code.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo pmr446
+rtl_power -f 446.0M:446.2M:1k -i 1 -e 1h pmr.csv
+python3 -m sdrdsp invent run pmr446 pmr.csv --set audio=channel8.wav
+```
+
+**References.** [PMR446 (Wikipedia)](https://en.wikipedia.org/wiki/PMR446) · [rtl_power (rtl-sdr)](https://osmocom.org/projects/rtl-sdr/wiki)
+
+<a id="sidereal"></a>
+
+## The sidereal day and the length of the year from drift scans
+
+**Idea.** Point the hydrogen-line horn (or the satellite dish with its
+LNB on a power logger) at a fixed spot and log the total power for a few
+days. The Earth turns the sky through the beam. Radio sources transit
+once per *sidereal* day, 23 h 56 min 4 s, so they come back about
+3 min 56 s earlier every day; the Sun transits once per solar day and
+comes back at the same clock time (give or take the equation of time).
+
+```mermaid
+flowchart LR
+    log["total power, 3-4 days"] --> b["find bumps<br/>(running baseline)"]
+    b --> m["pair each bump with the one a day later<br/>cross-correlate the shapes"]
+    m -->|"about -236 s/day"| sky["sky sources<br/>-> sidereal day"]
+    m -->|"about 0 s/day"| sun["the Sun"]
+    sky --> yr["year = T_sid / (86400 - T_sid)"]
+```
+
+**Analysis.** Bumps are found over a 4-hour running baseline that follows
+gain drift, each one is matched with the bump a day later, and the
+daily shift is refined by cross-correlating the two shapes (which also
+copes with a lopsided beam). Shifts near -236 s are sky sources, shifts
+near zero the Sun. The mean sky shift gives the sidereal day, and because
+a year holds exactly one more sidereal day than solar days, it also gives
+the length of the year. The demo (four days, two sources and the Sun)
+finds the sidereal day to a few seconds and the year to within a few days.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo sidereal
+python3 -m sdrdsp invent run sidereal drift.csv     # unix time, power
+```
+
+**References.** [Sidereal time (Wikipedia)](https://en.wikipedia.org/wiki/Sidereal_time) · [Equation of time (Wikipedia)](https://en.wikipedia.org/wiki/Equation_of_time)
+
+<a id="refraction"></a>
+
+## Atmospheric refraction: the k-factor from ADS-B range
+
+**Idea.** The refractive index of air falls with height, so VHF and
+microwave rays bend down and reach beyond the optical horizon.
+Engineers fold this into an effective Earth radius k x 6371 km: k = 4/3
+in the standard atmosphere, more under a temperature inversion, and past
+about 4 the waves duct along the ground. Every aircraft on 1090 MHz is a
+free probe: from height h it can be heard at most
+d = sqrt(2 k R h) + sqrt(2 k R h_antenna) away.
+
+**Analysis.** Positions are grouped by altitude above the antenna; the
+furthest aircraft of each band traces the horizon, and a least-squares
+fit of d against sqrt(h) gives k (sectors blocked by hills do not matter,
+since only the furthest aircraft counts). Fitted per 6-hour block, the
+same log shows the night-time inversion lifting k, and flags ducting days.
+The demo simulates a standard day (k = 4/3) and an inversion night
+(k = 2) with hills in one sector, and recovers both within 0.1.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo refraction
+python3 -m sdrdsp invent run refraction /srv/sdr/adsb/ --set home=46.5:7.0 --set alt=400 --set mast=10
+```
+
+`home`, `alt` (antenna ground height above sea level, m) and `mast`
+(antenna height above ground, m) are your own and stay on the box.
+
+**References.** [ITU-R P.453: radio refractive index](https://www.itu.int/rec/R-REC-P.453/en) · [Radio horizon (Wikipedia)](https://en.wikipedia.org/wiki/Radio_horizon)
+
 ## More ideas, not coded yet
 
 | Idea | Why it is fun | Inv | Use | Diff | What it needs |
@@ -777,7 +992,11 @@ communications code). So here:
 - from other people's devices (ISM sensors, WiFi) only metadata is used:
   type, timing, level; identifiers are hashed with a daily salt and only
   counts are kept, on the box;
+- professional and trunked radio (DMR, TETRA, TETRAPOL, P25, NXDN, PMR446)
+  is only identified from its waveform and counted from control-channel
+  metadata: no voice is decoded or recorded, encrypted traffic stays
+  encrypted, radio IDs are hashed;
 - nothing is decrypted, jammed, spoofed or retransmitted, and nothing here
-  transmits. Pagers, phones, DECT and private radio are out of scope.
+  transmits. Pagers, phones and DECT are out of scope.
 
 This is a description of what the code does, not legal advice.

@@ -1,0 +1,11 @@
+# Touch kiosk (scripts/07-kiosk.sh): cage shows one window full screen on the
+# local display and wlr-randr turns it; the window is sdr-kiosk-web, a web
+# view on WebKitGTK (GTK 3 through Python), the same on Debian, Raspberry Pi
+# OS and Ubuntu (whose chromium is a snap, which cannot go into an image).
+cage
+wlr-randr
+curl
+python3-gi
+gir1.2-gtk-3.0
+gir1.2-webkit2-4.1
+fonts-dejavu-core

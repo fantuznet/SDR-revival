@@ -75,6 +75,7 @@ def test_unknown_decoder():
         commands.build(st, RTL, spec, S)
 
 
+@pytest.mark.checkout
 def test_default_scripts_dir_is_repo_scripts():
     assert (commands.Settings().scripts_dir / "record-iq.sh").exists()
 

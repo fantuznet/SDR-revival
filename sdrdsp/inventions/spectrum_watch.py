@@ -67,7 +67,7 @@ def emitters(freqs: np.ndarray, grid: np.ndarray, above_db: float = 10.0) -> lis
     floor = np.nanmedian(grid)
     busy = grid > floor + above_db
     duty = np.nanmean(busy, axis=0)
-    occupied = duty > 0.05
+    occupied = duty > 0.02  # a hopper visits each bin rarely: a few sweeps out of a hundred
     step = float(np.median(np.diff(freqs)))
     out, start = [], None
     for i in range(len(freqs) + 1):
@@ -77,13 +77,18 @@ def emitters(freqs: np.ndarray, grid: np.ndarray, above_db: float = 10.0) -> lis
             seg = slice(start, i)
             width = (i - start) * step
             d = float(duty[seg].mean())
+            # how wide the signal is in one sweep: a hopper is narrow at any instant even
+            # when, over many sweeps, it paints a wide band
+            per_sweep = busy[:, seg].sum(axis=1)
+            inst = float(np.median(per_sweep[per_sweep > 0])) * step if per_sweep.any() else 0.0
             out.append(
                 {
                     "centre_mhz": float(freqs[seg].mean() / 1e6),
                     "width_mhz": width / 1e6,
+                    "burst_width_mhz": inst / 1e6,
                     "duty": d,
                     "peak_db": float(np.nanmax(grid[:, seg])),
-                    "label": label(width, d),
+                    "label": label(inst, d),
                 }
             )
             start = None
@@ -171,6 +176,7 @@ def demo(seed: int = 1) -> dict:
         "drone" in labels.get(2460, "")
         and "WiFi" in labels.get(2412, "")
         and res["by_kind"].get("narrow, intermittent", 0) == 1
+        and any(e["label"].startswith("narrow") and e["width_mhz"] >= 12 for e in found)
     )
     return res
 

@@ -5,8 +5,12 @@
 #      DVD, UEFI with Secure Boot from the stick (when OVMF has the MS keys)
 #   2. live boot: SDR box, SSH, dashboard, no password hash   (sdrbox.selftest=boot)
 #   3. persistence: create the partition, write, reboot, read back
-#   4. installer: install to an empty disk (BIOS, then UEFI) and boot the
-#      installed system to its login prompt
+#   3b. data disk (FAT, label SDRBOX-DATA): mounted on /srv/sdr, profile and
+#      a persistence file saved on it; a fresh RAM-only boot gets the profile
+#      back; a boot with persistence uses the file on the disk
+#   4. installer: install to an empty disk (BIOS, then UEFI), check that the
+#      live session's settings came along (profile), and boot the installed
+#      system to its login prompt
 #
 #   sudo scripts/ci/live-boot-test.sh <image.iso> [workdir]
 #
@@ -101,10 +105,35 @@ sfdisk -d "$W/stick.img" 2>/dev/null | sed 's/^/    /'
 selftest persist-write persistence "${DISK[@]}"
 selftest persist-check persistence "${DISK[@]}"
 
+# ------------------------------------------------------------------ 3b. data disk + profile
+# A 2 GiB disk with one FAT partition labelled SDRBOX-DATA, as from a shop.
+stick
+truncate -s 2G "$W/data.img"
+echo 'start=2048, type=c' | sfdisk -q "$W/data.img"
+mkfs.vfat -F 32 -n SDRBOX-DATA --offset 2048 "$W/data.img" $(( (2048 - 1) * 1024 )) >/dev/null
+DATA=(-drive "file=$W/data.img,format=raw,if=virtio")
+selftest data-save "" "${DISK[@]}" "${DATA[@]}"
+selftest data-check sdrbox.profile-from-disk=1 "${DISK[@]}" "${DATA[@]}"
+selftest data-persist persistence "${DISK[@]}" "${DATA[@]}"
+rm -f "$W/data.img"
+
+# installed_has <disk image> <text>: /etc/sdrbox/stations.yaml of the installed
+# system (root = partition 3) contains the text.
+installed_has() {
+  local loop rc=0
+  loop=$(losetup -P -f --show "$1")
+  udevadm settle 2>/dev/null || true
+  debugfs -R "cat /etc/sdrbox/stations.yaml" "${loop}p3" 2>/dev/null | grep -q "$2" || rc=1
+  losetup -d "$loop"
+  return $rc
+}
+
 # ------------------------------------------------------------------ 4. installer
 stick
 truncate -s 16G "$W/target-bios.img"
 selftest install-bios "" "${DISK[@]}" -drive "file=$W/target-bios.img,format=raw,if=virtio"
+if installed_has "$W/target-bios.img" install-profile-marker; then ok "live session's stations carried to the install (profile)"
+else bad "installed system lacks the live session's stations (profile)"; fi
 say "boot the BIOS install"
 if until_seen installed-bios 300 'sdrbox-ci login:' -drive "file=$W/target-bios.img,format=raw,if=virtio"; then
   ok "installed system (BIOS) reaches its login prompt"

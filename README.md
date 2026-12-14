@@ -1,30 +1,53 @@
 # SDR box
 
-<!-- Status -->
-[![CI](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain)
-[![Live USB image](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml)
-[![Raspberry Pi image](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml)
-[![Latest release](https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&logo=github)](https://github.com/fantuznet/sdr-revival/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&label=downloads)](https://github.com/fantuznet/sdr-revival/releases)
-[![License: MIT](https://img.shields.io/github/license/fantuznet/sdr-revival)](LICENSE)
-[![Dependabot](https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
-[![Last commit](https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main)](https://github.com/fantuznet/sdr-revival/commits/main)
+<!-- project-badges:start -->
+<p align="center">
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg" alt="Live USB image" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg" alt="Raspberry Pi image" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/releases/latest"><img src="https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&amp;logo=github" alt="Latest release" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/releases"><img src="https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&amp;label=downloads" alt="Downloads" height="20"></a>
+  <br>
+  <a href="docs/install.md"><img src="https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&amp;logoColor=white" alt="Debian 13" height="20"></a>
+  <a href="docs/install.md"><img src="https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&amp;logoColor=white" alt="Ubuntu 26.04" height="20"></a>
+  <a href="docs/raspberry-pi.md"><img src="https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&amp;logoColor=white" alt="Raspberry Pi OS" height="20"></a>
+  <a href="image/README.md#live-usb-image"><img src="https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB" alt="amd64" height="20"></a>
+  <a href="docs/raspberry-pi.md"><img src="https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB" alt="arm64" height="20"></a>
+  <br>
+  <a href="sdrbox/pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11+" height="20"></a>
+  <a href="docs/diagrams.md"><img src="https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7" alt="GNU Radio 3.10" height="20"></a>
+  <a href="docs/gpu.md"><img src="https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&amp;logoColor=white" alt="Vulkan optional" height="20"></a>
+  <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
+  <br>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/RTL--SDR-supported-2E7D32" alt="RTL-SDR" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/Airspy_R2-supported-2E7D32" alt="Airspy" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/HackRF_One-supported-2E7D32" alt="HackRF" height="20"></a>
+  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/bladeRF_x115-supported-2E7D32" alt="bladeRF" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
+</p>
+<!-- project-badges:end -->
 
-<!-- Supported systems and platforms -->
-[![Debian 13](https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&logoColor=white)](docs/install.md)
-[![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&logoColor=white)](docs/install.md)
-[![Raspberry Pi OS](https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&logoColor=white)](docs/raspberry-pi.md)
-[![amd64](https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB)](image/README.md#live-usb-image)
-[![arm64](https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB)](docs/raspberry-pi.md)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](sdrbox/pyproject.toml)
-[![GNU Radio 3.10](https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7)](docs/diagrams.md)
-[![Vulkan optional](https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&logoColor=white)](docs/gpu.md)
+<p align="center">
+  <a href="https://github.com/fantuznet/SDR-revival/releases"><img src="https://img.shields.io/badge/Download-Releases-16794b?style=for-the-badge&amp;logo=github" alt="Download from GitHub Releases"></a>
+</p>
 
-<!-- Radios -->
-[![RTL-SDR](https://img.shields.io/badge/RTL--SDR-supported-2E7D32)](docs/hardware.md)
-[![Airspy](https://img.shields.io/badge/Airspy_R2-supported-2E7D32)](docs/hardware.md)
-[![HackRF](https://img.shields.io/badge/HackRF_One-supported-2E7D32)](docs/hardware.md)
-[![bladeRF](https://img.shields.io/badge/bladeRF_x115-supported-2E7D32)](docs/hardware.md)
+In [Releases](https://github.com/fantuznet/SDR-revival/releases), open **Assets** on the latest stable version. Choose the file for your machine and download its matching checksum.
+
+| I want to | Choose |
+| --- | --- |
+| Try the desktop from a USB stick | [Debian or Ubuntu live ISO](image/README.md#live-usb-image) ending in `amd64.iso` for Intel/AMD PCs or `arm64.iso` for ARM UEFI machines |
+| Set up a Raspberry Pi | [Raspberry Pi OS or Ubuntu](docs/raspberry-pi.md) with `-pi-` in the name and the extension `.img.xz` |
+| Add SDR box to an existing Linux system | [Debian packages](docs/install.md) ending in `_all.deb` for Debian 13 or Ubuntu 26.04 |
+
+Use the image's `.sha256` file for a USB stick or SD card and `SHA256SUMS` for packages. **Writing an image erases the selected drive.** GitHub's **Source code** archives are for building the software yourself.
+
+<p align="center">
+  <a href="https://fantuz.github.io/SDR-revival/#waterfall"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
+  <br>
+  <a href="https://fantuz.github.io/SDR-revival/#waterfall">Try the tuner</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
+</p>
 
 One Intel i5 PC running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
@@ -53,6 +76,11 @@ box for Debian 13 and Ubuntu 26.04 (amd64 and arm64): write one to a stick,
 boot, plug in the radios and open the dashboard. Keep changes on the stick
 if you like, and install to a disk from the boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
+The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
+`SDRBOX-DATA` and recordings and captures go there instead of RAM; save a
+**profile** to bring your stations and settings to a fresh RAM-only boot,
+permanent install or Raspberry Pi card. Import from a data disk is opt-in
+([docs/storage-and-profiles.md](docs/storage-and-profiles.md)).
 
 ## Quick start
 
@@ -144,6 +172,7 @@ make -C gnuradio check                                          # compile + 56 o
 | --- | --- |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
+| [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: live view, job logs, editing stations, login token, API |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
@@ -151,6 +180,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver, TX sequence, roadmap (Mermaid) |
 | [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
+| [docs/kiosk.md](docs/kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |
@@ -158,8 +188,12 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and token setup |
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
-| [docs/inventions.md](docs/inventions.md) | **Inventions**: 19 receive-only experiments with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, presence, solar flares, passive radar and more |
+| [docs/inventions.md](docs/inventions.md) | **Inventions**: 24 receive-only experiments with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
+| [docs/weak-signals.md](docs/weak-signals.md) | **Weak signals in heavy noise** (`sdrdsp weak`): matched filter, folding, carrier search, cyclostationary detection, spectral kurtosis, noise blanker, cross-receiver coherence and combining, coincidence between nodes |
+| [docs/environment.md](docs/environment.md) | **Environment context** (`sdrdsp context`): earthquakes, lightning, storms, Kp, solar flux, flares, ionosondes, and honest correlation tests against what the radios hear |
+| [docs/propagation.md](docs/propagation.md) | **Propagation** (`sdrdsp prop`): terrain from Copernicus/SRTM, line of sight, diffraction, reflections, troposcatter, ducting from the weather, HF model, and an advice-only TX-window planner for the ham bands |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |

@@ -59,7 +59,7 @@ check "login user $USERNAME, in groups sudo and plugdev" \
 check "no build secrets left in the image" \
   bash -c "! test -e '$R/opt/sdr-box/media/image.env' && ! test -e '$R/opt/sdr-box/media/authorized_keys'"
 check "no SSH host keys baked in (made at first boot)" bash -c "! ls '$R'/etc/ssh/ssh_host_* 2>/dev/null"
-for u in ssh sdr-ssh-hostkeys sdr-soapyremote sdrbox-firstboot sdr-box-firewall; do
+for u in ssh sdr-ssh-hostkeys sdr-soapyremote sdrbox-firstboot sdrbox-profile sdr-box-firewall; do
   check "$u.service enabled" bash -c "ls '$R'/etc/systemd/system/*.wants/$u.service '$R'/etc/systemd/system/*.wants/$u.socket 2>/dev/null | grep -q ."
 done
 check "health-check timer enabled" test -L "$R/etc/systemd/system/timers.target.wants/sdr-healthcheck.timer"
@@ -67,6 +67,8 @@ check "no policy-rc.d left behind" test ! -e "$R/usr/sbin/policy-rc.d"
 check "resolv.conf restored" bash -c "! test -e '$R/etc/resolv.conf.sdrbox' && ! test -L '$R/etc/resolv.conf.sdrbox'"
 check "repository source in /opt/sdr-box/src" test -x "$R/opt/sdr-box/src/scripts/01-install.sh"
 check "usbfs limit lifted at boot" test -f "$R/etc/tmpfiles.d/sdr-edge.conf"
+check "zram swap (generator + config)" bash -c "test -f '$R/usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf' && ls '$R'/usr/lib/systemd/system-generators/zram-generator >/dev/null"
+check "data disk rule" test -f "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules"
 check "readsb built into the image" test -x "$R/usr/local/bin/readsb"
 check "no GNU Radio (edge node)" bash -c "! chroot '$R' dpkg -l gnuradio 2>/dev/null | grep -q '^ii'"
 
@@ -77,6 +79,22 @@ check "SoapySDR has all four radio modules" bash -c \
 check "edge wizard on a Pi 3 (simulated radios)" bash -c \
   "chroot '$R' env SDRBOX_BOARD=pi3 sdrbox --config /tmp/s.yaml setup --yes --dry-run --simulate demo | grep -q 'Edge-node profile'"
 check "readsb --version" bash -c "chroot '$R' /usr/local/bin/readsb --version 2>&1 | grep -qi readsb"
+
+info "Touch kiosk (docs/kiosk.md)"
+check "sdrbox-kiosk.txt template on the boot partition" grep -q '^#kiosk=auto' "$R/boot/firmware/sdrbox-kiosk.txt"
+for u in sdr-kiosk sdr-kiosk-setup; do
+  check "$u.service enabled" test -L "$R/etc/systemd/system/multi-user.target.wants/$u.service"
+done
+check "kiosk runs as $USERNAME on tty7" bash -c "grep -qx 'User=$USERNAME' '$R/etc/systemd/system/sdr-kiosk.service'"
+check "cage, wlr-randr and WebKitGTK in the image" bash -c \
+  "chroot '$R' sh -c 'command -v cage && command -v wlr-randr' && chroot '$R' /usr/bin/python3 -c 'import gi; gi.require_version(\"WebKit2\", \"4.1\"); from gi.repository import WebKit2'"
+check "kiosk waits for a touch screen by default (none in a chroot)" bash -c \
+  "! chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --check"
+check "kiosk address is the local dashboard" bash -c \
+  "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --print-url | grep -q '^http://127.0.0.1:8080/kiosk?mode=ui'"
+check "the boot file leaves config.txt alone by default" bash -c \
+  "cp '$R/boot/firmware/config.txt' /tmp/config.before && chroot '$R' env SDR_KIOSK_STATE=/tmp /usr/lib/sdr-box/kiosk/sdr-kiosk-setup --dry-run >/dev/null && cmp /tmp/config.before '$R/boot/firmware/config.txt'"
+check "the Pi firmware turns display auto-detection on (official DSI panels)" grep -q '^display_auto_detect=1' "$R/boot/firmware/config.txt"
 
 if [[ "$MODE" == first-boot ]]; then
   info "Published image: no login inside, set at the first boot"

@@ -15,6 +15,8 @@ case "$1" in
     if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/udev ] && command -v udevadm >/dev/null 2>&1; then
       udevadm control --reload-rules >/dev/null 2>&1 || true
       udevadm trigger --subsystem-match=usb --action=add >/dev/null 2>&1 || true
+      # A data disk (label SDRBOX-DATA) already plugged in gets mounted now.
+      udevadm trigger --subsystem-match=block --property-match=ID_FS_LABEL=SDRBOX-DATA --action=add >/dev/null 2>&1 || true
     fi
 
     if command -v py3compile >/dev/null 2>&1; then
@@ -29,6 +31,15 @@ case "$1" in
     else
       deb-systemd-helper update-state 'sdrbox-firstboot.service' >/dev/null || true
     fi
+    # Profiles found at boot (sdrbox profile) and the packages they ask for.
+    for unit in sdrbox-profile.service sdrbox-profile-packages.service; do
+      deb-systemd-helper unmask "$unit" >/dev/null || true
+      if deb-systemd-helper --quiet was-enabled "$unit"; then
+        deb-systemd-helper enable "$unit" >/dev/null || true
+      else
+        deb-systemd-helper update-state "$unit" >/dev/null || true
+      fi
+    done
     if deb-systemd-helper debian-installed 'sdrbox.service'; then
       deb-systemd-helper unmask 'sdrbox.service' >/dev/null || true
       if deb-systemd-helper --quiet was-enabled 'sdrbox.service'; then

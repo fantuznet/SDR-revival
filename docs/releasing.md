@@ -3,17 +3,18 @@
 Releases are Git tags `vX.Y.Z` ([Semantic Versioning](https://semver.org/)).
 Pushing a tag runs the [release workflow](../.github/workflows/release.yml),
 which publishes a GitHub release with the packages, checksums and notes taken
-from [CHANGELOG.md](../CHANGELOG.md). Nothing is published unless every check
-passes.
+from [CHANGELOG.md](../CHANGELOG.md). The package checks and full CI must
+pass before publication. The image jobs run separately.
 
 ## What a release contains
 
 | File | What it is |
 | --- | --- |
 | `sdr-box_X.Y.Z_all.deb`, `sdrbox_…deb`, `sdrdsp_…deb` | Debian packages from `scripts/build-debs.sh` (Debian 13 and Ubuntu 26.04) |
+| `sdrdsp-vulkan_…deb` | Optional acceleration packages for amd64 and arm64 |
 | `sdrbox-X.Y.Z-py3-none-any.whl`, `sdrbox-X.Y.Z.tar.gz` | the sdrbox controller as a wheel and source distribution |
-| `SHA256SUMS` | SHA-256 of every file above |
 | `COMMIT-LOG.txt` | every commit since the previous tag |
+| `SHA256SUMS` | SHA-256 of every file above |
 
 The notes start with the introduction of the CHANGELOG section, then a
 **Downloads** table linking each file, then the Added / Changed / Fixed lists,
@@ -28,13 +29,16 @@ once the release is published. It builds them on arm64 without any password
 or key inside (`--first-boot-credentials`), attaches them, and refreshes
 the notes so the Downloads table lists them. This takes about 15 minutes
 after the packages. To attach images to an existing release, run
-**Actions → Raspberry Pi image → Run workflow** with *release_tag*; it builds
-from the branch you run it on.
+**Actions → Raspberry Pi image → Run workflow** with *release_tag*. For both
+Pi and live images, select the matching tag as the workflow ref. Uploads
+require the build commit to match the tag.
 
-The USB installer images are not release files (the Ubuntu one is over
-GitHub's 2 GiB limit): the [image workflow](../.github/workflows/image.yml)
-builds them for each tag as workflow artifacts. See
-[image/README.md](../image/README.md).
+The release also includes four live USB ISOs with checksum files for Debian
+13 and Ubuntu 26.04 on amd64 and arm64. The two separate unattended installer
+ISOs contain installation answers. The [installer workflow](../.github/workflows/image.yml)
+builds and checks them with disposable credentials and discards them. Use
+[the local installer instructions](../image/README.md#usb-installer) for a
+personal build.
 
 ## Cut a release
 
@@ -42,8 +46,8 @@ builds them for each tag as workflow artifacts. See
 2. On a branch, pick the version: patch for fixes only, minor for new
    features, major for changes that break existing configs (while the version
    is 0.x, minor may break).
-3. Update the version in `sdrbox/pyproject.toml` and, if the packaging keeps
-   its own version, in the Debian changelog that `scripts/build-debs.sh` reads.
+3. Update the version in `sdrbox/pyproject.toml`, `sdrbox/src/sdrbox/__init__.py`
+   and `sdrdsp/__init__.py`. The package builder reads the project version.
 4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    (today's date), tidy the entries, and add a new empty `## [Unreleased]`
    above it with a placeholder line such as `- Nothing yet.`

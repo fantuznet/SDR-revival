@@ -30,6 +30,8 @@ FEATURES: list[str] = [
     "sdrbox.power",
     "sdrbox.txguard",
     "sdrbox.backup",
+    "sdrbox.storage",
+    "sdrbox.profile",
     "sdrbox.regions",
     "sdrbox.adsb",
     "sdrbox.rtlserial",
@@ -40,6 +42,7 @@ FEATURES: list[str] = [
     "sdrbox.tdoa",
     "sdrbox.tdoa_node",
     "sdrbox.radiolog",
+    "sdrbox.kiosk",
 ]
 
 
