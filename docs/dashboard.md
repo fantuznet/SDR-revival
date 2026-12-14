@@ -14,6 +14,23 @@ decode arrives. The header shows **live**. When a proxy or browser cannot keep
 the stream open, the page falls back to asking every 2 seconds and the
 header shows **polling**.
 
+## WSPR and APRS panel
+
+The **WSPR and APRS** panel reads the decoders' logs: WSPR spots per band
+(farthest path, best km per watt, day/night/greyline paths) and the latest
+spots from wsprd or WSJT-X, and the APRS stations Dire Wolf heard, with
+distance, direct or digipeated, weather, and a polar plot around the
+antenna. Point it at the logs and your position at start-up (kept in the
+service's settings, never in the repository):
+
+```sh
+sdrbox serve --wspr-log /var/lib/sdrbox/wspr/ALL_WSPR.TXT --wspr-locator AA00aa \
+  --aprs-log /var/lib/sdrbox/aprs/packets.log --radio-home 46.5:7.0
+```
+
+The same data is at `GET /api/radiolog`. Decoding uses the sdrdsp package;
+details in [inventions.md](inventions.md#wspr).
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last

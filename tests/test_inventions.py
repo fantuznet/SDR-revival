@@ -313,3 +313,142 @@ def test_cli_entry_through_main(capsys, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         main(["invent", "demo", "meteors"])
     assert exc.value.code == 1
+
+
+# ------------------------------------------------------------- wave 2 inventions
+
+
+def test_geo_radio_locators_and_sun():
+    from sdrdsp.inventions import geo_radio as g
+
+    lat, lon = g.locator_to_latlon("JN18du")
+    assert g.latlon_to_locator(lat, lon, 6) == "JN18du"
+    assert g.latlon_to_locator(lat, lon, 8)[:6] == "JN18du"
+    assert g.locator_to_latlon("JN18du45")[0] == pytest.approx(lat, abs=0.03)
+    km, brg = g.path("JN18", "FN42")
+    assert 5000 < km < 6000 and 270 < brg < 310
+    for bad in ("J", "JN1", "ZZ99"):
+        with pytest.raises(ValueError):
+            g.locator_to_latlon(bad)
+    noon = 1781870400.0  # 2026-06-19 12:00 UTC
+    assert g.sun_elevation(48.85, 2.35, noon) > 60
+    assert g.sun_elevation(48.85, 2.35, noon + 12 * 3600) < -15
+    assert g.midpoint(0, 0, 0, 90) == pytest.approx((0, 45))
+
+
+def test_wspr_parse_variants_and_files(tmp):
+    from sdrdsp.inventions import wspr
+
+    s = wspr.parse_all_wspr("261214 0102  -12  0.2   14.097104  0  K1ABC FN42 37  0  1  0")
+    assert s["tx_call"] == "K1ABC" and s["snr"] == -12 and s["mhz"] == pytest.approx(14.097104)
+    assert wspr.parse_all_wspr("261214 0102 nothing here at all") is None
+    assert wspr.parse_all_wspr("too short") is None
+    assert wspr.band(50.2935) == "6m" and wspr.band(1000) == "other"
+    csvf = tmp / "wspr.csv"
+    csvf.write_text(
+        "time,band,rx_sign,rx_loc,tx_sign,tx_loc,distance,frequency,power,snr\n"
+        "2026-12-14 01:02:00,14,N0CALL,JN18,K1ABC,FN42,5600,14097104,37,-12\n"
+        "bad,row\n"
+    )
+    res = wspr.run(str(csvf), {})
+    assert res["bands"]["20m"]["spots"] == 1
+    jl = tmp / "wspr.jsonl"
+    jl.write_text(
+        json.dumps(
+            {
+                "time": 1765674120,
+                "rx_sign": "N0CALL",
+                "rx_loc": "JN18",
+                "tx_sign": "VK2XYZ",
+                "tx_loc": "QF56",
+                "frequency": 7040100,
+                "power": 30,
+                "snr": -20,
+            }
+        )
+        + "\n{broken\n"
+    )
+    assert wspr.run(str(jl), {})["bands"]["40m"]["farthest"]["km"] > 15000
+    lines, _ = wspr.simulate(2, hours=3)
+    txt = tmp / "ALL_WSPR.TXT"
+    txt.write_text("\n".join(lines))
+    assert wspr.run(str(txt), {"rx_loc": "JN18"})["spots"] == len(lines)
+    assert wspr.run(str(txt), {})["bands"] == {}  # no receiver locator, no paths
+
+
+def test_aprs_formats(tmp):
+    from sdrdsp.inventions import aprs
+
+    p = aprs.decode("N0X>APRS:!4630.00S/00700.00W-")
+    assert p["lat"] == pytest.approx(-46.5) and p["lon"] == pytest.approx(-7.0)
+    assert aprs.decode("N0X>APRS:!garbage")["kind"] == "unknown"
+    assert aprs.decode("N0X>APRS:")["kind"] == "empty"
+    assert aprs.decode("N0X>APRS:T#001,1,2,3")["kind"] == "telemetry"
+    assert aprs.decode("N0X>APRS:{whatever")["kind"] == "other"
+    wx = aprs.decode("N0X>APRS:_12141200c180s005g010t050h00b10150")
+    assert wx["weather"]["humidity"] == 100 and wx["weather"]["temp_c"] == 10.0
+    assert aprs.weather("c...s...t...") == {}
+    c = aprs.decode("N0X>APRS:!" + aprs.enc_compressed(46.5, 7.0, "/>") + "hello")
+    assert c["lat"] == pytest.approx(46.5, abs=1e-4) and c["comment"] == "hello"
+    cs = "/" + aprs.enc_compressed(46.5, 7.0)[1:10] + "7P!"
+    assert "course" in aprs.decode("N0X>APRS:!" + cs)
+    assert aprs._mic_e("SHORT", "`abc") is None
+    assert aprs._mic_e("AB!DEF", "`" + "x" * 8) is None
+    log = tmp / "dw.log"
+    lines, _ = aprs.simulate()
+    log.write_text("\n".join(lines + lines[:1]))
+    res = aprs.run(str(log), {"home": "46.5:7.0"})
+    first = next(s for s in res["table"] if s["call"] == "N0CALL-9")
+    assert first["packets"] == 2 and first["moved_m"] == pytest.approx(0, abs=1)
+    assert aprs.run(str(log), {})["temperatures_c"] == {"N0WX": 5.0}
+
+
+def test_inmarsat_runs(tmp):
+    from sdrdsp.inventions import inmarsat
+
+    t, f, truth = inmarsat.simulate_doppler(3)
+    csv = tmp / "carrier.csv"
+    csv.write_text("\n".join(f"{a},{b}" for a, b in zip(t, f, strict=True)))
+    res = inmarsat.run(str(csv), {})
+    assert res["los_speed_amplitude_ms"] == pytest.approx(truth["los_speed_amplitude_ms"], abs=0.5)
+    jl = tmp / "egc.jsonl"
+    jl.write_text("\n".join(json.dumps(r) for r in inmarsat.simulate_egc()))
+    egc = inmarsat.run(str(jl), {})
+    assert egc["private_dropped"] == 2 and len(egc["egc"]) == 3
+    assert egc["egc"][0]["area"].upper().startswith("NAVAREA")
+    assert inmarsat.topic("piracy attack reported") == "piracy"
+    assert inmarsat.topic("hello") == "other"
+
+
+def test_coax_light_run_and_errors(tmp):
+    from sdrdsp.inventions import coax_light
+
+    p = tmp / "stub.csv"
+    p.write_text(coax_light.simulate(2, length_m=2.0, vf=0.83))
+    res = coax_light.run(str(p), {"length": 2.0, "vf": 0.83})
+    assert res["velocity_factor"] == pytest.approx(0.83, abs=0.01)
+    assert "speed_of_light_ms" not in coax_light.run(str(p), {"length": 2.0})
+    with pytest.raises(ValueError):
+        coax_light.fit(np.array([50e6]), 1.0)
+
+
+def test_crystal_tempco_run(tmp):
+    from sdrdsp.inventions import crystal_tempco
+
+    t, ppm, temp = crystal_tempco.simulate(2, kind="tcxo")
+    p = tmp / "warm.csv"
+    p.write_text(
+        "t,ppm,temp\n" + "\n".join(f"{a},{b},{c}" for a, b, c in zip(t, ppm, temp, strict=True))
+    )
+    res = crystal_tempco.run(str(p), {})
+    assert abs(res["tempco"]["ppm_per_c_at_25"]) < 0.01  # a TCXO barely moves
+    assert res["warmup"]["tau_s"] > 0
+
+
+def test_every_reference_is_in_the_docs():
+    text = (ROOT / "docs" / "inventions.md").read_text()
+    for name, mod in REG.items():
+        refs = mod.META.get("references", [])
+        assert refs, f"{name} has no references"
+        for _title, url in refs:
+            assert url in text, f"{name}: {url} missing from docs/inventions.md"

@@ -29,6 +29,10 @@ META = {
     "usefulness": 3,
     "difficulty": 2,
     "summary": "Catch solar flares as sudden jumps in a distant VLF transmitter's strength",
+    "references": [
+        ("Stanford SuperSID", "http://solar-center.stanford.edu/SID/"),
+        ("NOAA SWPC GOES X-ray flux", "https://www.swpc.noaa.gov/products/goes-x-ray-flux"),
+    ],
 }
 
 
