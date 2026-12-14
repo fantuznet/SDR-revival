@@ -71,6 +71,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Live and Raspberry Pi images: the unit that makes SSH host keys at the
+  first boot was ordered after basic.target and before ssh.socket, which
+  starts earlier on Ubuntu; systemd could break that cycle by dropping
+  ssh.socket, leaving SSH closed.
 - The dashboard could stay on "connecting" for minutes after a start: the
   first status poll planned satellite passes while holding the scheduler
   lock, and fetching the orbital elements from CelesTrak can take 30 s per

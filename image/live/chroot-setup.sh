@@ -175,7 +175,13 @@ cat > /etc/systemd/system/sdr-ssh-hostkeys.service <<'UNIT'
 [Unit]
 Description=Create SSH host keys on the first boot of an SDR box image
 ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
-Before=ssh.service ssh.socket
+# No default dependencies: ssh.socket (Ubuntu) starts before basic.target,
+# so ordering this after basic.target as well made a cycle that systemd
+# broke by dropping ssh.socket.
+DefaultDependencies=no
+After=local-fs.target
+Before=ssh.service ssh.socket sockets.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
