@@ -309,6 +309,7 @@ class Scheduler:
         self._orbits: dict[str, satpass.Orbit] | None = None
         self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
         self._lock = threading.RLock()
+        self._fetch_lock = threading.Lock()  # one orbital-element fetch at a time
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -338,23 +339,37 @@ class Scheduler:
         return out
 
     def orbits(self) -> dict[str, satpass.Orbit]:
+        """Orbital elements of every scheduled satellite, fetched on first use.
+
+        The fetch may go to CelesTrak (up to 30 s per request): callers must
+        not hold self._lock, or every dashboard status poll waits on it."""
         if self._orbits is None:
-            names = sorted({n for s in self.schedules for n in s.satellites})
-            if not names:
-                self._orbits = {}
-                return self._orbits
-            src = self.elements or element_source(self.config)
-            try:
-                self._orbits = src.orbits(names)
-            except (satpass.SatError, OSError, ValueError) as exc:
-                self.errors.append(str(exc))
-                self._orbits = {}
-            self.errors += src.errors
-            src.errors.clear()
-            missing = [n for n in names if n not in self._orbits]
-            if missing and self._orbits is not None:
-                self.errors.append(f"no orbital elements for {', '.join(missing)}")
+            with self._fetch_lock:
+                if self._orbits is None:
+                    self._orbits = self._fetch_orbits()
         return self._orbits
+
+    def _fetch_orbits(self) -> dict[str, satpass.Orbit]:
+        names = sorted({n for s in self.schedules for n in s.satellites})
+        if not names:
+            return {}
+        src = self.elements or element_source(self.config)
+        try:
+            found = src.orbits(names)
+        except (satpass.SatError, OSError, ValueError) as exc:
+            self.errors.append(str(exc))
+            found = {}
+        self.errors += src.errors
+        src.errors.clear()
+        missing = [n for n in names if n not in found]
+        if missing:
+            self.errors.append(f"no orbital elements for {', '.join(missing)}")
+        return found
+
+    def _load_orbits_in_background(self) -> None:
+        if self._orbits is not None or self._fetch_lock.locked():
+            return
+        threading.Thread(target=self.orbits, name="orbital-elements", daemon=True).start()
 
     def reload_elements(self) -> None:
         with self._lock:
@@ -362,14 +377,22 @@ class Scheduler:
             self._pass_cache.clear()
             self.errors = []
 
-    def _sat_runs(self, s: Schedule, start: datetime, end: datetime) -> list[Run]:
+    def _sat_runs(
+        self, s: Schedule, start: datetime, end: datetime, wait: bool = True
+    ) -> list[Run]:
         assert s.location is not None
         cached = self._pass_cache.get(s.name)
         if cached is None or cached[0] > start - timedelta(hours=2) or cached[1] < end:
+            if self._orbits is None and not wait:
+                # Not fetched yet: plan without these passes for now (and
+                # cache nothing) while the elements load in the background.
+                self._load_orbits_in_background()
+                return []
+            orbits = self.orbits()
             c0, c1 = start - timedelta(hours=2), end + timedelta(hours=12)
             found: list[satpass.Pass] = []
             for sat in s.satellites:
-                orbit = self.orbits().get(sat)
+                orbit = orbits.get(sat)
                 if orbit is None:
                     continue
                 try:
@@ -394,20 +417,30 @@ class Scheduler:
             if p.los > start and p.aos < end
         ]
 
-    def candidates(self, start: datetime, end: datetime) -> list[Run]:
+    def candidates(self, start: datetime, end: datetime, wait: bool = True) -> list[Run]:
         out: list[Run] = []
         for s in self.schedules:
             if not s.enabled:
                 continue
-            out += self._sat_runs(s, start, end) if s.satellites else self._cron_runs(s, start, end)
+            if s.satellites:
+                out += self._sat_runs(s, start, end, wait)
+            else:
+                out += self._cron_runs(s, start, end)
         return out
 
     # -- planning --------------------------------------------------------
-    def plan(self, now: datetime | None = None, window: timedelta = WINDOW) -> list[Run]:
-        """Active and upcoming runs until now + window, conflicts resolved."""
+    def plan(
+        self, now: datetime | None = None, window: timedelta = WINDOW, wait: bool = True
+    ) -> list[Run]:
+        """Active and upcoming runs until now + window, conflicts resolved.
+
+        wait=False never waits for orbital elements: satellite passes are left
+        out until they have loaded (the dashboard's status)."""
         now = now or self.now()
         with self._lock:
-            runs = [r for r in self.candidates(now, now + window) if r.id not in self.finished]
+            runs = [
+                r for r in self.candidates(now, now + window, wait) if r.id not in self.finished
+            ]
             active_ids = {r.id for r in self.active.values()}
             runs = [r for r in runs if r.id not in active_ids]
             accepted: list[Run] = list(self.active.values())
@@ -487,6 +520,7 @@ class Scheduler:
 
     def tick(self, now: datetime | None = None) -> None:
         now = now or self.now()
+        self.orbits()  # any network fetch happens here, outside the lock
         with self._lock:
             for run in list(self.active.values()):
                 if run.end <= now:
@@ -532,6 +566,7 @@ class Scheduler:
     # -- views -----------------------------------------------------------
     def upcoming(self, hours: float = 24) -> dict:
         now = self.now()
+        self.orbits()  # outside the lock
         with self._lock:
             runs = self.plan(now, timedelta(hours=hours))
             recent = sorted(self.finished.values(), key=lambda r: r.start)
@@ -595,7 +630,7 @@ class SchedulerExtension(Extension):
     def status(self) -> dict:
         sch = self.scheduler
         with sch._lock:
-            nxt = next((r for r in sch.plan() if r.status == "planned"), None)
+            nxt = next((r for r in sch.plan(wait=False) if r.status == "planned"), None)
             active = [r.to_dict() for r in sch.active.values()]
         return {"active": active, "next": nxt.to_dict() if nxt else None}
 
