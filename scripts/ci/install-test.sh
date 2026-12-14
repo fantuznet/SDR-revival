@@ -125,6 +125,7 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/systemd/system/sdrbox-profile.service /usr/lib/systemd/system/sdrbox-profile-packages.service \
          /usr/lib/systemd/system/sdr-box-storage@.service /usr/lib/udev/rules.d/61-sdr-box-storage.rules \
          /usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf \
+         /usr/lib/systemd/system/sdrbox-gpu.service /usr/lib/sysctl.d/60-sdr-box.conf /etc/default/sdrbox-gpu \
          /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
          /usr/lib/udev/rules.d/60-sdr-box.rules /usr/lib/modprobe.d/sdr-box-blacklist.conf \
          /etc/sdrbox/stations.yaml /etc/logrotate.d/sdr-box /usr/share/sdrdsp/flowgraphs/record_sigmf.grc; do
@@ -152,6 +153,12 @@ check "sdrbox profile export + show (no secrets inside)" bash -c \
   'sdrbox profile export /tmp/p.tar.gz >/dev/null && sdrbox profile show /tmp/p.tar.gz | grep -q "^name:" &&
    ! tar tzf /tmp/p.tar.gz | grep -q "/token$"'
 check "sdrbox storage status" sdrbox storage status
+check "GPU unit enabled, inert without NVIDIA's driver" bash -c \
+  'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-gpu.service &&
+   grep -q "^ConditionPathExists=/usr/bin/nvidia-smi" /usr/lib/systemd/system/sdrbox-gpu.service'
+check "sdrbox gpu status without a GPU" bash -c 'sdrbox gpu status | grep -q "No NVIDIA GPU"'
+check "sdrbox tune lists the limits" bash -c 'sdrbox tune | grep -q usbfs && sdrbox tune --json | python3 -c "import json,sys; assert len(json.load(sys.stdin)) >= 10"'
+check "sdrbox.service limits" grep -q '^LimitNOFILE=65536' /usr/lib/systemd/system/sdrbox.service
 check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
 
 info "Commands"

@@ -4,7 +4,7 @@
 # kernel-module blacklists, udev access and Docker for OpenWebRX+.
 # Safe to re-run. Touches no device firmware.
 #
-# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--gpu] [--edge]
+# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--gpu] [--nvidia] [--edge]
 #        ./01-install.sh --dry-run | --check   [same options]
 #   --edge       Raspberry Pi edge node (Pi 3 / Pi 4, Raspberry Pi OS or Ubuntu
 #                arm64): the slim config/packages/edge.list, no desktop tools or
@@ -19,6 +19,10 @@
 #                (config/packages/gpu.list); with --with-debs also builds and
 #                installs sdrdsp-vulkan. NVIDIA cards need NVIDIA's driver too
 #                (docs/gpu.md). Check afterwards with: sdrdsp accel
+#   --nvidia     implies --gpu; also NVIDIA's own driver on the branch that
+#                supports the card (580 for a GTX 745/750 and other Maxwell,
+#                Pascal, Volta cards), pinned below 590 (08-nvidia.sh,
+#                docs/nvidia.md). Does nothing without an NVIDIA card.
 #   --dry-run    show what an install would add or change; changes nothing,
 #                needs no sudo
 #   --check      the same comparison, exit 1 if anything is missing (for after
@@ -30,7 +34,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 
-WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; MODE=install
+WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; WANT_NVIDIA=0; MODE=install
 for a in "$@"; do
   case "$a" in
     --no-docker) WANT_DOCKER=0 ;;
@@ -38,6 +42,7 @@ for a in "$@"; do
     --with-debs) WANT_DEBS=1 ;;
     --edge)      WANT_EDGE=1 ;;
     --gpu)       WANT_GPU=1 ;;
+    --nvidia)    WANT_GPU=1; WANT_NVIDIA=1 ;;
     --dry-run)   MODE=dry-run ;;
     --check)     MODE=check ;;
     -h|--help)   sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
@@ -97,6 +102,10 @@ if [[ $MODE != install ]]; then
     chk "SoapyRemote server unit (edge node)" have_file /etc/systemd/system/sdr-soapyremote.service
     chk "usbfs limit lifted at boot (edge node)" have_file /etc/tmpfiles.d/sdr-edge.conf
   fi
+  if [[ $WANT_NVIDIA == 1 ]]; then
+    if [[ $MODE == check ]]; then chk "NVIDIA driver (08-nvidia.sh --check)" ./08-nvidia.sh --check
+    else ./08-nvidia.sh --dry-run || true; fi
+  fi
   # The install only warns about this one too (the image comes from nuand.com).
   FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
   if [[ -n $FPGA ]]; then ok "bladeRF x115 FPGA image"
@@ -138,8 +147,13 @@ if [[ $WANT_GPU == 1 ]]; then
   info "Installing Vulkan for GPU acceleration (gpu.list)"
   mapfile -t GPU_PKGS < <(pkglist gpu)
   install_each "${GPU_PKGS[@]}"
-  if have lspci && lspci -nn | grep -Eiq '(vga|3d).*nvidia' && ! [[ -e /proc/driver/nvidia/version ]]; then
-    warn "NVIDIA card without NVIDIA's driver: Vulkan uses nouveau/NVK (slow on old cards) or none. See docs/gpu.md."
+  if [[ $WANT_NVIDIA == 1 ]]; then
+    info "NVIDIA driver for the card (08-nvidia.sh)"
+    NV_ARGS=(); [[ $WANT_GUI == 1 ]] || NV_ARGS=(--headless)
+    ./08-nvidia.sh "${NV_ARGS[@]}"
+  elif have lspci && lspci -nn | grep -Eiq '(vga|3d).*nvidia' && ! [[ -e /proc/driver/nvidia/version ]]; then
+    warn "NVIDIA card without NVIDIA's driver: Vulkan uses nouveau/NVK (slow, or none on Debian 13 for Maxwell-Volta)."
+    warn "Add it with: sudo $0 --nvidia (or scripts/08-nvidia.sh). See docs/nvidia.md."
   fi
 fi
 

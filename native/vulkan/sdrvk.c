@@ -22,7 +22,9 @@
 
 #include "shaders.h"
 
-#define SDRVK_ABI 1
+/* ABI 2: sdrvk_list and sdrvk_info also give the PCI vendor and device ids
+ * and the device-local memory (VRAM) size. */
+#define SDRVK_ABI 2
 #define LOCAL 64u
 #define NSETS 8
 
@@ -132,7 +134,20 @@ static int compute_family(VkPhysicalDevice pd, uint32_t *fam) {
     return 0;
 }
 
-/* One line per device: index, type, name, API version, driver version. */
+/* Bytes in the largest device-local heap: the card's VRAM on a discrete GPU,
+ * the share of system RAM the driver offers on an integrated one. */
+static unsigned long long vram_bytes(VkPhysicalDevice pd) {
+    VkPhysicalDeviceMemoryProperties m;
+    vkGetPhysicalDeviceMemoryProperties(pd, &m);
+    unsigned long long best = 0;
+    for (uint32_t i = 0; i < m.memoryHeapCount; i++)
+        if ((m.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && m.memoryHeaps[i].size > best)
+            best = m.memoryHeaps[i].size;
+    return best;
+}
+
+/* One line per device: index, type, name, API version, driver version,
+ * compute or no-compute, PCI vendor id, PCI device id (hex), VRAM bytes. */
 int sdrvk_list(char *out, int len) {
     if (len > 0) out[0] = 0;
     VkInstance inst = make_instance();
@@ -148,10 +163,11 @@ int sdrvk_list(char *out, int len) {
         vkGetPhysicalDeviceProperties(pd[i], &p);
         uint32_t fam;
         int w = snprintf(out + used, len > used ? (size_t)(len - used) : 0,
-                         "%u\t%s\t%s\t%u.%u.%u\t%u\t%s\n", i, type_name(p.deviceType),
+                         "%u\t%s\t%s\t%u.%u.%u\t%u\t%s\t%04x\t%04x\t%llu\n", i, type_name(p.deviceType),
                          p.deviceName, VK_VERSION_MAJOR(p.apiVersion), VK_VERSION_MINOR(p.apiVersion),
                          VK_VERSION_PATCH(p.apiVersion), p.driverVersion,
-                         compute_family(pd[i], &fam) ? "compute" : "no-compute");
+                         compute_family(pd[i], &fam) ? "compute" : "no-compute", p.vendorID, p.deviceID,
+                         vram_bytes(pd[i]));
         if (w > 0) used += w;
     }
     vkDestroyInstance(inst, NULL);
@@ -283,12 +299,14 @@ bad:
     return NULL;
 }
 
-/* type, name, API version, driver version, max storage buffer bytes */
+/* type, name, API version, driver version, max storage buffer bytes, PCI
+ * vendor id, PCI device id (hex), VRAM bytes */
 int sdrvk_info(sdrvk *vk, char *out, int len) {
     const VkPhysicalDeviceProperties *p = &vk->props;
-    return snprintf(out, (size_t)len, "%s\t%s\t%u.%u.%u\t%u\t%u", type_name(p->deviceType), p->deviceName,
-                    VK_VERSION_MAJOR(p->apiVersion), VK_VERSION_MINOR(p->apiVersion),
-                    VK_VERSION_PATCH(p->apiVersion), p->driverVersion, p->limits.maxStorageBufferRange);
+    return snprintf(out, (size_t)len, "%s\t%s\t%u.%u.%u\t%u\t%u\t%04x\t%04x\t%llu", type_name(p->deviceType),
+                    p->deviceName, VK_VERSION_MAJOR(p->apiVersion), VK_VERSION_MINOR(p->apiVersion),
+                    VK_VERSION_PATCH(p->apiVersion), p->driverVersion, p->limits.maxStorageBufferRange,
+                    p->vendorID, p->deviceID, vram_bytes(vk->phys));
 }
 
 void sdrvk_close(sdrvk *vk) {

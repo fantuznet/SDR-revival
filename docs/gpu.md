@@ -59,18 +59,23 @@ it for `amd64` (Intel/AMD PCs) and `arm64` (Pi 4 and other 64-bit ARM
 boards), built on Debian 13 so it also installs on Ubuntu 26.04 and
 Raspberry Pi OS.
 
-### NVIDIA GTX 750 (and other Maxwell, Pascal, Volta cards)
+### NVIDIA GTX 745, GTX 750 (and other Maxwell, Pascal, Volta cards)
+
+The full guide is [nvidia.md](nvidia.md): driver, monitoring, limits and
+what to expect from each card. In short:
 
 - **NVIDIA's driver is the fast option.** The 580 series is the last
-  branch that supports these cards: 590 and later drop them. On Debian 13,
-  enable `non-free` and run `apt install nvidia-driver nvidia-vulkan-icd`
-  (550 series). On Ubuntu 26.04, install `nvidia-driver-580`, not a newer
-  branch. Reboot, then `vulkaninfo --summary` should list the card as a
-  `DISCRETE_GPU`.
-- **Mesa's open driver (nouveau + NVK) also works** with no extra
-  packages, but on Maxwell it stays at low boot clocks. Expect it to be
-  slower than NVIDIA's driver, possibly slower than the CPU path. Compare
-  both with `sdrdsp accel`.
+  branch that supports these cards: 590 and later drop them.
+  `sudo scripts/01-install.sh --with-debs --nvidia` (or
+  `scripts/08-nvidia.sh` on its own) installs the right one: 550 from
+  Debian 13's `non-free`, `nvidia:580` through `ubuntu-drivers` on Ubuntu
+  26.04, never the `-open` kernel modules (Turing and newer only), and pins
+  apt below 590 so an upgrade cannot take the card away.
+- **Mesa's open driver (nouveau + NVK)** needs no extra packages, but on
+  these cards it stays at low boot clocks: often slower than the CPU path.
+  Ubuntu 26.04's Mesa lists the card; Debian 13's Mesa 25.0 does not (NVK
+  enables Maxwell to Volta from Mesa 25.1), so on Debian 13 there is no GPU
+  path without NVIDIA's driver. `sdrdsp accel` says which case you are in.
 - **CUDA is not used.** Current CUDA releases have dropped Maxwell, so
   CUDA would mean pinning an old toolkit. Vulkan reaches the same card with
   the normal driver, and also Intel, AMD and the Pi.
@@ -90,13 +95,13 @@ They carry neither NVIDIA's own driver nor CUDA, on purpose:
 - NVIDIA's driver is non-free and builds a kernel module (DKMS) for the
   running kernel, which then has to be signed for Secure Boot; neither fits
   an image that boots any PC.
-- For a GTX 750 the NVK path in the live image already works (slowly, see
-  above). For full speed, install to a disk and add the driver there:
-  `sudo apt install nvidia-driver nvidia-vulkan-icd` on Debian 13 (with
-  `non-free` enabled), `sudo apt install nvidia-driver-580` on Ubuntu
-  26.04. Add the package to your profile (`sdrbox profile export --package
-  nvidia-driver-580`) and every box set up from it gets it too
-  ([storage-and-profiles.md](storage-and-profiles.md)).
+- For a GTX 745 or 750, the Ubuntu 26.04 live image reaches the card
+  through NVK (slowly, see above); the Debian 13 live image does not (its
+  Mesa hides Maxwell from NVK) and runs on the CPU. For full speed, install
+  to a disk and run `sudo /usr/lib/sdr-box/scripts/08-nvidia.sh` there
+  ([nvidia.md](nvidia.md)). Add the package to your profile (`sdrbox profile
+  export --package nvidia-driver-580` on Ubuntu) and every box set up from it
+  gets it too ([storage-and-profiles.md](storage-and-profiles.md)).
 
 ### Raspberry Pi 4
 
