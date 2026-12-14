@@ -7,7 +7,6 @@ SDRBOX_CHROMIUM=/path/to/chromium uses an installed browser instead.
 
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -35,7 +34,12 @@ def free_port() -> int:
 def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("ui")
     stations = tmp / "stations.yaml"
-    shutil.copy(EXAMPLE, stations)
+    # Without the example's schedules: "evening-airband" holds the airband
+    # station on weekdays 18:00-20:00, and these tests start and stop it by
+    # hand, so they failed whenever CI ran in that window.
+    config = yaml.safe_load(EXAMPLE.read_text())
+    config.pop("schedules", None)
+    stations.write_text(yaml.safe_dump(config, sort_keys=False))
     (tmp / "backups").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
     port = free_port()
