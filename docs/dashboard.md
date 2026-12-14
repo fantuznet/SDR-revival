@@ -7,7 +7,7 @@ the OpenWebRX+ bridge.
 ![dashboard](img/sdrbox-dashboard.png)
 
 Try it in a browser without installing anything: the
-[dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) on
+[dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) on
 the demo website is this page fed a recording of
 `sdrbox serve --simulate demo` ([how it is built](demo-site.md)).
 

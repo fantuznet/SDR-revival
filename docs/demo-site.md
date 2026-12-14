@@ -1,7 +1,7 @@
 # The demo website
 
 A small website shows what the box does without a radio or an install:
-**<https://fantuznet.github.io/sdr-revival/>**. Every page replays the
+**<https://fantuznet.github.io/SDR-revival/>**. Every page replays the
 repository's own code run on synthetic signals; every place on it is made
 up (the example nodes file and the inventions' scenes).
 

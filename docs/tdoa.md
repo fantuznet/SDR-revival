@@ -65,7 +65,7 @@ reference, as with real recordings. In the example (four nodes 3 to 5 km
 apart, 2.4 MS/s) the fix lands within a few metres; real recordings will
 do worse, see "What limits accuracy".
 
-The [demo website](https://fantuznet.github.io/sdr-revival/tdoa.html)
+The [demo website](https://fantuznet.github.io/SDR-revival/tdoa.html)
 replays a whole hunt made this way, on a map: a car drives a loop around
 the example nodes, one fix a minute, with the hyperbolas, error ellipses,
 measured delays, clock offsets and the expected-error map
