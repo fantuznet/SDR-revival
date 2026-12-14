@@ -22,9 +22,9 @@ recording with two settings.
 
 ![A synthetic 2 m scene as the waterfall shows it: CW, APRS, a tone, a carrier, a wideband burst](img/demo-signals.png)
 
-The [demo website](https://fantuznet.github.io/sdr-revival/signals.html)
+The [demo website](https://fantuznet.github.io/SDR-revival/signals.html)
 scrolls this scene live, and its
-[dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) has
+[dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) has
 the Captures and Runs panels ([how it is built](demo-site.md)).
 
 ## Metadata in each recording
