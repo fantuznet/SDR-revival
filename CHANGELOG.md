@@ -77,6 +77,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Live spectrum: a `bins` or `fps` that is not a number gets a 400 with
+  the allowed values instead of a server error.
 - Kiosk: the dashboard token no longer shows in the process list or the
   journal. `sdr-kiosk-web` takes the address from `SDR_KIOSK_URL`, and logs
   addresses without the `#token=` part.

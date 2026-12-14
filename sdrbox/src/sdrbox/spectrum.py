@@ -348,10 +348,16 @@ class SpectrumExtension(Extension):
 
     def plan(self, source: str, q: dict) -> tuple[str, list[str], dict]:
         """(feed key, argv, params) for a request; raises SpectrumError."""
-        bins = int(q.get("bins") or 1024)
+        try:
+            bins = int(q.get("bins") or 1024)
+        except ValueError:
+            bins = 0
         if bins not in BINS:
             raise SpectrumError(f"bins must be one of {', '.join(map(str, BINS))}")
-        fps = float(q.get("fps") or 10)
+        try:
+            fps = float(q.get("fps") or 10)
+        except ValueError:
+            fps = float("nan")
         if not 0.5 <= fps <= 25:
             raise SpectrumError("fps must be 0.5..25")
         common = ["--bins", str(bins), "--fps", f"{fps:g}"]
