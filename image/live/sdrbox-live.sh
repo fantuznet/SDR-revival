@@ -718,6 +718,12 @@ EOF
   rm -f "$TARGET"/home/*/Desktop/sdr-box-live-*.desktop \
         "$TARGET/usr/lib/systemd/system-generators/sdr-box-live-generator"
   chroot "$TARGET" dpkg --purge live-boot live-boot-initramfs-tools >/dev/null 2>&1 || warn "could not remove live-boot"
+  # The live journal follows the data disk (sdr-sd-card journal-link); an
+  # installed system keeps its journal on its own disk.
+  if [[ -L "$TARGET/var/log/journal" ]]; then
+    rm -f "$TARGET/var/log/journal"
+    install -d -m 2755 -g systemd-journal "$TARGET/var/log/journal" 2>/dev/null || install -d -m 2755 "$TARGET/var/log/journal"
+  fi
   install_profile
   : > "$TARGET/etc/machine-id"
   rm -f "$TARGET"/etc/ssh/ssh_host_*
@@ -898,6 +904,7 @@ cmd_selftest() {
       check "data-disk helper does not offer the boot stick" sh -c '! sdrbox-live data-disk --list | grep -q "^/dev/vda"'
       check "live-only boot tuning active (apt timers masked)" sh -c 'systemctl show -P LoadState apt-daily.timer | grep -qxE "masked|not-found"'
       check "journal capped for the live session" test -f /run/systemd/journald.conf.d/zz-sdr-box-live.conf
+      check "journal follows the data disk (link to /run/sdr-box-journal)" test -L /var/log/journal
       check "no hwdb/ldconfig rebuild at boot" sh -c '! systemctl is-active --quiet systemd-hwdb-update.service && ! systemctl is-active --quiet ldconfig.service'
       sdrbox --simulate demo serve --host 127.0.0.1 --port 18080 --no-autostart >/tmp/serve.log 2>&1 &
       local pid=$! ok=1

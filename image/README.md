@@ -216,7 +216,8 @@ memory for the radios:
 - **Live session only** (a systemd generator, never on an installed
   system): no package-list, man-db, fstrim or e2scrub timers, and the
   journal capped at 64 MB, since it lives in RAM (or on the stick). Boot
-  with `sdrbox.live-tune=0` to turn this off.
+  with `sdrbox.live-tune=0` to turn this off. With a data disk plugged in,
+  the journal is kept on it (`sdr-sd-card journal-link`, as on the Pi).
 
 **Use a USB disk for data.** A live session writes into RAM, or into the
 stick with persistence; sticks are slow and wear out. A USB disk (an SSD is

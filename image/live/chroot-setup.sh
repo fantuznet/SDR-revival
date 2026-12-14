@@ -168,6 +168,10 @@ mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/
 echo "-- recommended by the SDR box packages"
 try_install "${RECS[@]}"
 systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-packages.service
+# The journal: in RAM, and on the USB data disk (SDRBOX-DATA) while one is
+# mounted, instead of growing in the RAM overlay or wearing the stick
+# (scripts/09-sd-card.sh; the installer gives an installed system a normal one).
+if command -v sdr-sd-card >/dev/null; then sdr-sd-card journal-link; else echo "WARN: no sdr-sd-card"; fi
 systemctl enable sdr-box-firewall.service 2>/dev/null || echo "WARN: no sdr-box-firewall.service"
 
 # 5. Desktop: Xfce, logged in automatically in the live session.
