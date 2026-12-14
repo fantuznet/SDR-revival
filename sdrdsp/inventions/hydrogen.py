@@ -35,6 +35,10 @@ META = {
     "usefulness": 3,
     "difficulty": 3,
     "summary": "Detect galactic hydrogen, measure its velocity, count photons, measure the dish on the Sun",
+    "references": [
+        ("Hydrogen line (Wikipedia)", "https://en.wikipedia.org/wiki/Hydrogen_line"),
+        ("Society of Amateur Radio Astronomers", "https://www.radio-astronomy.org/"),
+    ],
 }
 
 

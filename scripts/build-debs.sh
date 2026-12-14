@@ -214,7 +214,8 @@ EOF
 chmod 0755 "$R/usr/bin/sdrdsp"
 install -d "$R/usr/share/sdrdsp/flowgraphs" "$R/usr/share/sdrdsp/examples"
 install -m 0644 "$REPO"/gnuradio/flowgraphs/*.grc "$R/usr/share/sdrdsp/flowgraphs/"
-install -m 0644 "$REPO/config/receivers.example.toml" "$REPO/config/tx-bands.example.toml" "$R/usr/share/sdrdsp/examples/"
+install -m 0644 "$REPO/config/receivers.example.toml" "$REPO/config/tx-bands.example.toml" \
+  "$REPO/config/sharing.example.toml" "$R/usr/share/sdrdsp/examples/"
 stage_doc "$R" sdrdsp
 install -m 0644 "$REPO/gnuradio/README.md" "$R/usr/share/doc/sdrdsp/README.md"
 build sdrdsp "$R"

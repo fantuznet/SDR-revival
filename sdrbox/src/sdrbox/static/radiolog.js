@@ -1,0 +1,65 @@
+// Radio log panel: WSPR spots per band and recent decodes, APRS stations with
+// distance, path and weather, and a small polar plot of where the APRS stations are.
+(() => {
+  const {esc, api} = sdrbox;
+  const box = document.createElement("div");
+  box.innerHTML = `<h2 style="margin-top:22px">WSPR and APRS</h2>
+    <div class="card">
+      <div class="muted small" id="rl-note"></div>
+      <h3 style="margin:8px 0 4px">WSPR bands</h3><table id="rl-bands"></table>
+      <h3 style="margin:10px 0 4px">Latest WSPR spots</h3><table id="rl-spots"></table>
+      <h3 style="margin:10px 0 4px">APRS stations</h3>
+      <div style="display:flex;gap:16px;flex-wrap:wrap"><div id="rl-polar"></div><table id="rl-aprs"></table></div>
+    </div>`;
+  document.getElementById("panels-main").appendChild(box);
+  const $ = (id) => document.getElementById(id);
+  let last = 0;
+  const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16);
+
+  // Stations as dots around the antenna: bearing is the angle, distance the radius.
+  function polar(rows) {
+    const pts = rows.filter((s) => s.km !== undefined && s.bearing !== undefined);
+    if (!pts.length) return "";
+    const size = 180, c = size / 2, max = Math.max(...pts.map((s) => s.km), 1);
+    const dots = pts.map((s) => {
+      const r = (s.km / max) * (c - 8), a = (s.bearing - 90) * Math.PI / 180;
+      return `<circle cx="${(c + r * Math.cos(a)).toFixed(1)}" cy="${(c + r * Math.sin(a)).toFixed(1)}" r="3"><title>${esc(s.call)} ${s.km.toFixed(0)} km</title></circle>`;
+    }).join("");
+    return `<svg width="${size}" height="${size}" role="img" aria-label="APRS stations around the antenna">
+      <circle cx="${c}" cy="${c}" r="${c - 8}" fill="none" stroke="#bbb"/><circle cx="${c}" cy="${c}" r="${(c - 8) / 2}" fill="none" stroke="#ddd"/>
+      <text x="${c}" y="10" font-size="9" text-anchor="middle">N</text><text x="${size - 4}" y="${c + 3}" font-size="9" text-anchor="end">${max.toFixed(0)} km</text>${dots}</svg>`;
+  }
+
+  async function load() {
+    last = Date.now();
+    const r = await api("/api/radiolog");
+    if (!r.ok) return;
+    const res = await r.json();
+    if (!res.available) { $("rl-note").textContent = res.why; return; }
+    const w = res.wspr, a = res.aprs;
+    $("rl-note").innerHTML = `WSPR from <code>${esc(res.wspr_log)}</code>, APRS from <code>${esc(res.aprs_log)}</code>.`;
+    const bands = w ? Object.entries(w.bands) : [];
+    $("rl-bands").innerHTML = bands.length
+      ? "<tr><th>Band</th><th>Spots</th><th>Stations</th><th>Farthest</th><th>Best km/W</th><th>Day / night / greyline</th></tr>" +
+        bands.map(([b, s]) => `<tr><td>${esc(b)}</td><td>${s.spots}</td><td>${s.stations}</td>
+          <td>${esc(s.farthest.tx_call)} ${s.farthest.km.toFixed(0)} km</td><td>${s.best_km_per_w.km_per_w.toFixed(0)}</td>
+          <td class="small">${s.light.day || 0} / ${s.light.night || 0} / ${s.light.greyline || 0}</td></tr>`).join("")
+      : `<tr><td class="muted">${w ? "Set --wspr-locator for distances." : "No WSPR log yet."}</td></tr>`;
+    $("rl-spots").innerHTML = w && w.recent.length
+      ? "<tr><th>UTC</th><th>Band</th><th>Call</th><th>Locator</th><th>SNR</th><th>dBm</th><th>km</th></tr>" +
+        w.recent.map((s) => `<tr><td>${utc(s.time)}</td><td>${esc(s.band)}</td><td>${esc(s.call)}</td><td>${esc(s.locator)}</td>
+          <td>${s.snr ?? ""}</td><td>${s.dbm}</td><td>${s.km ?? ""}</td></tr>`).join("")
+      : "";
+    $("rl-aprs").innerHTML = a && a.table.length
+      ? "<tr><th>Station</th><th>Packets</th><th>Heard</th><th>km</th><th>Weather</th></tr>" +
+        a.table.map((s) => {
+          const wx = s.weather ? [s.weather.temp_c !== undefined ? `${s.weather.temp_c} °C` : "", s.weather.pressure_hpa ? `${s.weather.pressure_hpa} hPa` : "", s.weather.wind_kmh !== undefined ? `${s.weather.wind_kmh} km/h` : ""].filter(Boolean).join(", ") : "";
+          return `<tr><td>${esc(s.call)}</td><td>${s.packets}</td><td class="small">${s.direct} direct, ${s.digipeated} digi</td>
+            <td>${s.km !== undefined ? s.km.toFixed(1) : ""}</td><td class="small">${esc(wx)}</td></tr>`;
+        }).join("")
+      : `<tr><td class="muted">${a ? "No APRS stations yet." : "No APRS log yet."}</td></tr>`;
+    $("rl-polar").innerHTML = a ? polar(a.table) : "";
+  }
+
+  sdrbox.panels.push({ render() { if (Date.now() - last > 30000) return load(); } });
+})();

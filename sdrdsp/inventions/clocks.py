@@ -26,6 +26,9 @@ META = {
     "usefulness": 4,
     "difficulty": 2,
     "summary": "Which radio's oscillator is best, for how long, and how much it drifts",
+    "references": [
+        ("Allan variance (Wikipedia)", "https://en.wikipedia.org/wiki/Allan_variance"),
+    ],
 }
 
 

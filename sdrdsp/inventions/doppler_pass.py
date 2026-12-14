@@ -31,6 +31,10 @@ META = {
     "usefulness": 3,
     "difficulty": 3,
     "summary": "Time and distance of closest approach and your receiver's ppm error from one satellite pass",
+    "references": [
+        ("SatNOGS", "https://satnogs.org/"),
+        ("CelesTrak orbital elements", "https://celestrak.org/"),
+    ],
 }
 
 

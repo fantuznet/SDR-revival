@@ -35,6 +35,9 @@ META = {
     "usefulness": 5,
     "difficulty": 2,
     "summary": "Count weather stations, door bells, tyre sensors and meters by band and type; place them roughly",
+    "references": [
+        ("rtl_433", "https://github.com/merbanan/rtl_433"),
+    ],
 }
 
 BANDS = [

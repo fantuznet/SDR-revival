@@ -27,6 +27,10 @@ META = {
     "usefulness": 4,
     "difficulty": 2,
     "summary": "Count meteors day and night; watch the Geminids and Perseids rise and fall",
+    "references": [
+        ("GRAVES (Wikipedia)", "https://en.wikipedia.org/wiki/Graves_(system)"),
+        ("International Meteor Organization", "https://www.imo.net/"),
+    ],
 }
 
 

@@ -60,6 +60,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
   box that has `systemd-zram-generator` (now recommended by `sdrbox`;
   installed in the live and Raspberry Pi images).
 
+- Five more inventions (19 in all): `wspr` (propagation panel from your
+  decodes and the wspr.live archive: bands, farthest path, km per watt,
+  day/night/greyline), `aprs` (plain, compressed, Mic-E and object
+  positions, weather, direct vs digipeated), `inmarsat` (geostationary
+  wobble from L-band Doppler; EGC SafetyNET bulletins kept, private traffic
+  counted and dropped), `coax-light` (speed of light and velocity factor
+  from stub notches in a hackrf_sweep) and `crystal-tempco` (oscillator
+  warm-up and ppm per degree).
+- `sdrdsp hub`: fetch NOAA SWPC X-ray flux and Kp, wspr.live, OpenSky,
+  SatNOGS DB, SondeHub, aprs.fi and APRS-IS (listen-only) into one record
+  shape; export as JSON lines, GeoJSON or CSV; share WSPR spots with
+  WSPRnet and RF-heard APRS with APRS-IS (receive-only igate). Sharing is
+  off by default: it needs a switch in `/etc/sdrbox/sharing.toml`
+  (example in `config/sharing.example.toml`) and `--send`; the locator is
+  cut to 4 characters. Guide: [docs/data-sharing.md](docs/data-sharing.md).
+- Dashboard panel **WSPR and APRS** (`sdrbox serve --wspr-log --aprs-log
+  --wspr-locator --radio-home`): spots per band, latest spots, APRS
+  stations with distance, path and weather, and a polar plot around the
+  antenna.
+- Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
+  stub) and references for every experiment, both checked by the tests.
+
 ### Changed
 
 - Live images compress the root filesystem with zstd (several times faster

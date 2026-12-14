@@ -33,6 +33,10 @@ META = {
     "usefulness": 4,
     "difficulty": 2,
     "summary": "Live wind and temperature profile overhead from aircraft data, plus a range-by-bearing coverage plot",
+    "references": [
+        ("The 1090 MHz Riddle (Mode S decoding, Junzi Sun)", "https://mode-s.org/decode/"),
+        ("readsb", "https://github.com/wiedehopf/readsb"),
+    ],
 }
 
 KT = 0.514444  # m/s per knot

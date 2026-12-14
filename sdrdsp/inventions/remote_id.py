@@ -30,6 +30,10 @@ META = {
     "usefulness": 5,
     "difficulty": 2,
     "summary": "Serial, position, height, speed and pilot position of drones nearby, from their public broadcast",
+    "references": [
+        ("opendroneid-core-c", "https://github.com/opendroneid/opendroneid-core-c"),
+        ("EASA: civil drones", "https://www.easa.europa.eu/en/domains/civil-drones"),
+    ],
 }
 
 MSG_LEN = 25
