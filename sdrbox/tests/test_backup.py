@@ -144,7 +144,7 @@ def test_cli_backup_and_restore(box, tmp_path, monkeypatch):
     assert "Wrote" in out.getvalue() and "not present" in out.getvalue()
     arc = next((tmp_path / "bk").glob("sdrbox-backup-*.tar.gz"))
     out = io.StringIO()
-    r = SimpleNamespace(archive=str(arc), dry_run=True, root=str(tmp_path / "r"))
+    r = SimpleNamespace(archive=str(arc), dry_run=True, verify=False, root=str(tmp_path / "r"))
     assert backup.cmd_restore(r, out) == 0 and "would write" in out.getvalue()
     r.dry_run = False
     assert backup.cmd_restore(r, io.StringIO()) == 0

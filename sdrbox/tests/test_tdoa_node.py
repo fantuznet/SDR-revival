@@ -1,6 +1,7 @@
 """Remote TDOA nodes: the node agent and the PC that coordinates a run."""
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -424,11 +425,14 @@ def test_nodes_health(nodes, tmp_path):
 
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
-    srv.listen(1)
+    srv.listen(8)
     nodes.write_text(NODES.format(port=srv.getsockname()[1], token=tmp_path / "token"))
     client, ext = node_app(tmp_path / "node")
     hc = tdoa.HuntConfig(nodes=nodes, freq=1e8, seconds=0.2, every=10)
     h = tdoa.Hunter(hc, data_dir=tmp_path, http=Bridge(client))
+    # Warm-up: the first in-process request pays for app start-up, which on a
+    # loaded runner skews the measured clock offset past the 25 ms limit.
+    h.nodes_health()
     rows = {r["name"]: r for r in h.nodes_health()}
     srv.close()
     assert rows["pc"] == {"name": "pc", "mode": "local", "ok": True}
@@ -441,7 +445,12 @@ def test_nodes_health(nodes, tmp_path):
     key = ext.agent.manager.resolved["rtl"].device.key
     ext.agent.manager.leases.acquire(key, "adsb")
     east = {r["name"]: r for r in h.nodes_health()}["east"]
-    assert not east["ok"] and "clock +8" in east["error"] and "radio busy (adsb)" in east["error"]
+    assert not east["ok"] and "radio busy (adsb)" in east["error"]
+    # The offset is measured over a round trip, so it is 80 ms give or take
+    # half the trip; on a loaded runner that has been 78 ms (seen in a
+    # random-order run), so read the number instead of matching "+8".
+    offset = int(re.search(r"clock \+(\d+) ms", east["error"])[1])
+    assert 60 <= offset <= 100, east["error"]
     h.http = lambda *a: (0, b"connection refused")
     rows = {r["name"]: r for r in h.nodes_health()}
     assert rows["east"]["error"] == "connection refused" and not rows["pi"]["ok"]
@@ -546,6 +555,7 @@ np = pytest.importorskip("numpy")
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.checkout
 def test_end_to_end_remote_node_over_http_with_real_sdrdsp(tmp_path):
     """The PC records two nodes, a far node records on its own clock 25 ms
     late, the PC downloads its file over HTTP and real `sdrdsp tdoa locate`

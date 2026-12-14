@@ -24,7 +24,7 @@ info "Vulkan package test on $PRETTY_NAME ($(dpkg --print-architecture))"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   make gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-tools \
-  python3-pytest python3-numpy >/tmp/apt.log 2>&1 || { tail -n 30 /tmp/apt.log; die "build tools"; }
+  python3-pytest python3-hypothesis python3-numpy >/tmp/apt.log 2>&1 || { tail -n 30 /tmp/apt.log; die "build tools"; }
 
 info "Build: library self-test, then the packages"
 check "C self-test on the first Vulkan device (lavapipe)" make -C "$REPO/native/vulkan" test

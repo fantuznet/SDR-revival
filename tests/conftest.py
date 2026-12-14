@@ -1,11 +1,32 @@
+import os
 import sys
 import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
+from hypothesis import HealthCheck, settings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# Property tests: fixed examples in pull requests, many random ones nightly
+# (HYPOTHESIS_PROFILE=nightly). Same profiles as sdrbox/tests/conftest.py.
+settings.register_profile(
+    "ci",
+    max_examples=100,
+    derandomize=True,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
+    print_blob=True,
+)
+settings.register_profile(
+    "nightly",
+    parent=settings.get_profile("ci"),
+    max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "3000")),
+    derandomize=False,
+)
+settings.register_profile("dev", parent=settings.get_profile("ci"), max_examples=20)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 
 def read_wav(path):
