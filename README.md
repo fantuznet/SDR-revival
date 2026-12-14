@@ -53,6 +53,11 @@ box for Debian 13 and Ubuntu 26.04 (amd64 and arm64): write one to a stick,
 boot, plug in the radios and open the dashboard. Keep changes on the stick
 if you like, and install to a disk from the boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
+The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
+`SDRBOX-DATA` and recordings and captures go there instead of RAM; save a
+**profile** and every fresh RAM-only boot, permanent install or Raspberry Pi
+card comes up with your stations and settings
+([docs/storage-and-profiles.md](docs/storage-and-profiles.md)).
 
 ## Quick start
 
@@ -144,6 +149,7 @@ make -C gnuradio check                                          # compile + 56 o
 | --- | --- |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
+| [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: live view, job logs, editing stations, login token, API |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |

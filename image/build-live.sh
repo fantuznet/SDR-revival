@@ -33,7 +33,10 @@
 #   --work DIR             scratch directory, needs ~12 GB (default: a temp dir)
 #   --hostname NAME        default: sdrbox
 #   --user NAME            default: sdr
-#   --comp xz|zstd         squashfs compression (default: xz, smallest)
+#   --comp auto|xz|zstd    squashfs compression. auto (default): zstd, which
+#                          unpacks several times faster (boot, toram, every
+#                          program start), unless the image would come near
+#                          GitHub's 2 GiB file limit; then xz, the smallest
 #   --keep-work            keep the scratch directory (rootfs, ISO tree)
 #   -h, --help
 set -euo pipefail
@@ -56,7 +59,7 @@ esac
 
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 DESKTOP=1; MIRROR=""; OUT_DIR="$REPO/dist/image"; WORK=""; KEEP_WORK=0
-HOSTNAME_="sdrbox"; USERNAME="sdr"; COMP=xz
+HOSTNAME_="sdrbox"; USERNAME="sdr"; COMP=auto
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --arch) ARCH="${2:?}"; shift ;;
@@ -77,7 +80,7 @@ done
 [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || die "Bad --arch: $ARCH (amd64 or arm64)"
 [[ "$HOSTNAME_" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "Bad --hostname: $HOSTNAME_"
 [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Bad --user: $USERNAME"
-[[ "$COMP" == xz || "$COMP" == zstd ]] || die "Bad --comp: $COMP"
+[[ "$COMP" == auto || "$COMP" == xz || "$COMP" == zstd ]] || die "Bad --comp: $COMP"
 [[ -z "$MIRROR" || "$MIRROR" =~ ^https?://[A-Za-z0-9./_-]+$ ]] || die "Bad --mirror: $MIRROR"
 
 # ------------------------------------------------------------------ distro
@@ -284,16 +287,35 @@ sed 's/$/\r/' "$HERE/live/README.txt" > "$WORK/README.txt"
 mcopy -i "$CFG_IMG" "$WORK/sdrbox-credentials.txt" "$WORK/README.txt" ::/
 
 # ------------------------------------------------------------------ squashfs
-say "Compressing the root filesystem ($COMP)"
-comp=(-comp "$COMP")
-if [[ $COMP == xz ]]; then
-  comp+=(-b 1M)
-  [[ $ARCH == amd64 ]] && comp+=(-Xbcj x86)
+# zstd unpacks 3-5x faster than xz (boot, toram copy, every first program
+# start) for ~10 % more size; auto keeps zstd while the ISO stays well under
+# GitHub's 2 GiB limit for release files.
+ZSTD_MAX_MIB=1700
+squash() {  # squash xz|zstd
+  local comp=(-comp "$1")
+  if [[ $1 == xz ]]; then
+    comp+=(-b 1M)
+    [[ $ARCH == amd64 ]] && comp+=(-Xbcj x86)
+  else
+    comp+=(-Xcompression-level 19 -b 1M)
+  fi
+  say "Compressing the root filesystem ($1)"
+  mksquashfs "$ROOT" "$ISO_DIR/live/filesystem.squashfs" -noappend "${comp[@]}" \
+    -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/cache/apt/archives/*.deb'
+}
+if [[ $COMP == auto ]]; then
+  squash zstd
+  COMP=zstd
+  sq_mib=$(( $(stat -c %s "$ISO_DIR/live/filesystem.squashfs") / 1048576 ))
+  if (( sq_mib > ZSTD_MAX_MIB )); then
+    say "zstd root filesystem is $sq_mib MiB (> $ZSTD_MAX_MIB): using xz instead"
+    squash xz
+    COMP=xz
+  fi
 else
-  comp+=(-Xcompression-level 19 -b 1M)
+  squash "$COMP"
 fi
-mksquashfs "$ROOT" "$ISO_DIR/live/filesystem.squashfs" -noappend "${comp[@]}" \
-  -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/cache/apt/archives/*.deb'
+echo "$COMP" > "$ISO_DIR/live/filesystem.comp"
 du -sx --block-size=1 "$ROOT" | cut -f1 > "$ISO_DIR/live/filesystem.size"
 
 # ------------------------------------------------------------------ ISO

@@ -24,6 +24,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -82,10 +83,29 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes, mode: int = 0o600) 
     tar.addfile(info, io.BytesIO(data))
 
 
-def create(items: list[Item], out: Path) -> dict:
-    """Write the archive. Returns the manifest (items found and missing)."""
+# Top-level members a backup or profile may carry besides items/ (written by
+# the caller through `extra`, ignored by restore).
+EXTRA_MEMBERS = ("manifest.json", "profile.yaml")
+
+TarFilter = Callable[[tarfile.TarInfo], "tarfile.TarInfo | None"]
+
+
+def create(
+    items: list[Item],
+    out: Path,
+    *,
+    tar_filter: TarFilter | None = None,
+    extra: dict[str, bytes] | None = None,
+    kind: str = "backup",
+) -> dict:
+    """Write the archive. Returns the manifest (items found and missing).
+
+    `tar_filter` may drop members of dir items (return None) and `extra`
+    adds top-level files such as a profile's profile.yaml.
+    """
     manifest = {
         "format": FORMAT,
+        "kind": kind,
         "sdrbox": __version__,
         "host": platform.node(),
         "created": time.time(),
@@ -113,10 +133,12 @@ def create(items: list[Item], out: Path) -> dict:
                             src.close()
                         tar.add(copy, arcname=arc)
                 else:
-                    tar.add(item.path, arcname=arc)
+                    tar.add(item.path, arcname=arc, filter=tar_filter)
                 manifest["items"].append(
                     {"name": item.name, "path": str(item.path), "kind": item.kind}
                 )
+            for name, data in (extra or {}).items():
+                _add_bytes(tar, name, data)
             _add_bytes(tar, "manifest.json", json.dumps(manifest, indent=2).encode())
     finally:
         os.umask(old_umask)
@@ -153,7 +175,7 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
         dest = {f"items/{i['name']}": Path(i["path"]) for i in manifest["items"]}
         out = []
         for m in tar.getmembers():
-            if m.name == "manifest.json" or m.isdir():
+            if m.name in EXTRA_MEMBERS or m.isdir():
                 continue
             if not _safe_member(m.name) or not (m.isfile()):
                 raise RestoreError(f"{archive}: refusing member {m.name!r}")
@@ -169,6 +191,7 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
 
 
 def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
+    """Write every file; one that already has the same content is left alone."""
     written = []
     steps = plan_restore(archive, root)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -177,6 +200,8 @@ def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
             member = tar.getmember(name)
             data = tar.extractfile(member).read()  # type: ignore[union-attr]
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file() and target.read_bytes() == data:
+                continue
             if target.exists():
                 target.rename(target.with_name(f"{target.name}.before-restore-{stamp}"))
             target.write_bytes(data)

@@ -1,0 +1,17 @@
+# SDR box data disk: mount a filesystem labelled SDRBOX-DATA on the data
+# folder (SDR_DATA in /etc/sdr-box.conf, /srv/sdr by default). Started by
+# the udev rule 61-sdr-box-storage.rules when such a disk appears (%I is its
+# kernel name, e.g. sdb1); stopped, and the folder unmounted, when it goes.
+# Unplug safely with: sudo sdrbox storage eject
+[Unit]
+Description=SDR box data disk /dev/%I
+Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/storage-and-profiles.md
+BindsTo=dev-%i.device
+After=dev-%i.device local-fs.target
+Before=sdrbox.service sdrbox-profile.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sdrbox storage mount --device /dev/%I
+ExecStop=/usr/bin/sdrbox storage umount --device /dev/%I --lazy

@@ -1,0 +1,5 @@
+# SDR box data disk: a filesystem labelled SDRBOX-DATA is mounted on the data
+# folder by sdr-box-storage@<name>.service (not by the desktop's automounter).
+# Label a disk with: sudo sdrbox storage prepare /dev/sdX1
+SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="SDRBOX-DATA", ENV{UDISKS_IGNORE}="1"
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="SDRBOX-DATA", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sdr-box-storage@%k.service"

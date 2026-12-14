@@ -71,6 +71,10 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
   # found (edge profile on a Pi) and starts sdrbox.
   systemctl enable sdrbox-firstboot.service
+  # A profile on the boot partition (sdrbox-profile.tar.gz) is applied at the
+  # first boot; compressed swap in RAM for the Pi's 1-4 GB.
+  systemctl enable sdrbox-profile.service sdrbox-profile-packages.service
+  apt-get install -y -q systemd-zram-generator || echo "WARN: no systemd-zram-generator"
   # SoapyRemote has no login: dashboard and radio ports answer only to
   # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
   systemctl enable sdr-box-firewall.service

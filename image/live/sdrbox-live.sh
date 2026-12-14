@@ -5,6 +5,10 @@
 #   sudo sdrbox-live persistence [--yes] [--device DISK]
 #                                       add a "persistence" partition in the free
 #                                       space behind the image on the stick
+#   sudo sdrbox-live persistence --file DIR [--size MIB] [--yes]
+#                                       or a "persistence" file on another disk
+#                                       (ext4, FAT up to 4 GiB, NTFS), e.g. the
+#                                       data disk: --file /srv/sdr
 #   sudo sdrbox-live install [--disk DISK] [--yes-erase] [options]
 #                                       install the live system to a disk
 #   sudo sdrbox-live credentials        apply sdrbox-credentials.txt (at boot)
@@ -18,6 +22,11 @@
 #                         sdrbox-credentials.txt, else asked, else random)
 #   --ssh-key FILE        public key(s) for the user (repeatable)
 #   --serial-console      also log in on the first serial port (headless PCs)
+#   --profile auto|none|FILE
+#                         settings for the installed system (sdrbox profile):
+#                         auto (default) carries this live session's stations,
+#                         keys, time zone, keyboard and extra packages over;
+#                         FILE uses a saved profile; none installs it plain
 #   --no-reboot           stop when done instead of offering a reboot
 #
 # Nothing here transmits.
@@ -122,6 +131,8 @@ cmd_credentials() {
   return 0
 }
 
+sdrbox_data_disk() { findmnt -rn -o SOURCE /srv/sdr 2>/dev/null | head -n1 || true; }
+
 # ------------------------------------------------------------------ status
 cmd_status() {
   local disk
@@ -135,6 +146,13 @@ cmd_status() {
   else
     echo "persistence:   off (sudo sdrbox-live persistence)"
   fi
+  if [[ -n "$(sdrbox_data_disk)" ]]; then
+    echo "data disk:     $(sdrbox_data_disk) on /srv/sdr (recordings and profiles survive power-off)"
+  else
+    echo "data disk:     none (recordings stay in RAM; see sudo sdrbox storage prepare)"
+  fi
+  echo "memory:        $(free -m | awk '/^Mem:/ {print $2 " MiB RAM, " $7 " MiB available"}'), swap: $(awk 'NR > 1 {print $1}' /proc/swaps | xargs -r -n1 basename | paste -sd, - | sed 's/^$/none/')"
+  echo "root fs:       $(cat "$MEDIUM/live/filesystem.comp" 2>/dev/null || echo xz) squashfs$(grep -qw toram /proc/cmdline && echo ', copied to RAM')"
   echo "dashboard:     http://$(hostname -I 2>/dev/null | awk '{print $1}'):8080"
   systemctl is-active --quiet sdrbox.service && echo "sdrbox:        running" \
     || echo "sdrbox:        waiting for radios (sdrbox-firstboot runs 'sdrbox setup' at boot)"
@@ -143,15 +161,18 @@ cmd_status() {
 # ------------------------------------------------------------------ persistence
 cmd_persistence() {
   need_root persistence
-  local yes=0 disk="" pttype free_start free_sectors before after n dev mnt
+  local yes=0 disk="" pttype free_start free_sectors before after n dev mnt file="" size=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --yes) yes=1 ;;
       --device) disk="${2:?}"; shift ;;
+      --file) file="${2:?}"; shift ;;
+      --size) size="${2:?}"; shift ;;
       *) die "Unknown option: $1" ;;
     esac
     shift
   done
+  if [[ -n "$file" ]]; then persistence_file "$file" "$size" "$yes"; return; fi
   [[ -n "$disk" ]] || disk="$(medium_disk)"
   [[ -b "$disk" ]] || die "Cannot tell which stick this is (booted with toram?). Name it: --device /dev/sdX"
   [[ "$(lsblk -dno TYPE "$disk")" == disk ]] || die "$disk is not a whole disk"
@@ -195,16 +216,57 @@ cmd_persistence() {
   say "Persistence ready on $dev. Reboot and pick \"Try with persistence\" in the boot menu."
 }
 
+# persistence_file <folder on the disk> <MiB or ""> <yes>: a file called
+# "persistence" at the top of that disk's filesystem, which live-boot finds
+# at boot ("Try with persistence") like a partition. No repartitioning.
+persistence_file() {
+  local dir=$1 size=$2 yes=$3 src fstype top free_mib max img mnt
+  [[ -d "$dir" ]] || die "$dir is not a folder"
+  read -r src fstype top < <(findmnt -n -o SOURCE,FSTYPE,TARGET -T "$dir") || die "Cannot tell which disk holds $dir"
+  [[ -b "$src" ]] || die "$dir is not on a disk ($src)"
+  [[ "$top" != / && "$top" != /run/live/* ]] || die "$dir is in the live system's RAM: name a folder on a disk"
+  case "$fstype" in
+    ext2|ext3|ext4|xfs|btrfs) max=$((64 * 1024)) ;;
+    vfat) max=4095 ;;
+    ntfs|ntfs3|fuseblk) max=$((64 * 1024)) ;;
+    *) die "live-boot cannot use a persistence file on $fstype (use ext4, FAT or NTFS)" ;;
+  esac
+  img="$top/persistence"
+  [[ ! -e "$img" ]] || die "$img exists already. Reboot and pick \"Try with persistence\"."
+  free_mib=$(( $(df --output=avail -B1M "$top" | tail -n1) - 256 ))
+  if [[ -z "$size" ]]; then size=$(( free_mib < 8192 ? free_mib : 8192 )); fi
+  [[ "$size" =~ ^[0-9]+$ ]] || die "Bad --size: $size (MiB)"
+  (( size > max )) && size=$max
+  if (( size < 256 )); then die "Need at least 256 MiB for persistence (free: $free_mib MiB)"; fi
+  (( size <= free_mib )) || die "Only $free_mib MiB free on $src"
+  echo "Disk:   $src ($fstype) mounted on $top"
+  echo "Makes $img: $size MiB, an ext4 image that keeps this live system's changes."
+  if [[ $yes != 1 ]]; then
+    read -r -p "Go ahead? [y/N] " reply
+    [[ "$reply" =~ ^[yY] ]] || die "Nothing changed."
+  fi
+  fallocate -l "${size}M" "$img" 2>/dev/null || dd if=/dev/zero of="$img" bs=1M count="$size" status=none
+  mkfs.ext4 -F -q -L "$PERSIST_LABEL" "$img"
+  mnt="$(mktemp -d)"
+  mount -o loop "$img" "$mnt"
+  echo "/ union" > "$mnt/persistence.conf"
+  umount "$mnt"; rmdir "$mnt"
+  sync
+  say "Persistence file ready on $src. Keep the disk plugged in, reboot and pick \"Try with persistence\"."
+}
+
 # ------------------------------------------------------------------ install
 cmd_install() {
   need_root install
   local disk="" yes=0 hostname_ password_file="" serial=0 reboot=1 from_menu=0 keys=() f line
   hostname_="$(cat /etc/hostname 2>/dev/null || echo sdrbox)"
+  PROFILE=auto; KEEP_HOSTNAME=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --disk) disk="${2:?}"; shift ;;
       --yes-erase) yes=1 ;;
-      --hostname) hostname_="${2:?}"; shift ;;
+      --hostname) hostname_="${2:?}"; KEEP_HOSTNAME=1; shift ;;
+      --profile) PROFILE="${2:?}"; shift ;;
       --password-file) password_file="${2:?}"; shift ;;
       --ssh-key) f="${2:?}"; shift
         [[ -r "$f" ]] || die "Cannot read $f"
@@ -219,6 +281,9 @@ cmd_install() {
   done
   [[ "$hostname_" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "Bad --hostname: $hostname_"
   [[ $yes == 0 || -n "$disk" ]] || die "--yes-erase needs --disk"
+  if [[ "$PROFILE" != auto && "$PROFILE" != none ]]; then
+    sdrbox profile show "$PROFILE" >/dev/null || die "--profile $PROFILE: not a readable sdrbox profile"
+  fi
   if [[ $from_menu == 1 ]]; then
     clear 2>/dev/null || true
     echo "SDR box installer ($(cat /etc/sdr-box-live-release 2>/dev/null || echo live))"
@@ -236,6 +301,23 @@ cmd_install() {
     read -r -p "Remove the stick, then press Enter to reboot into the installed system. " _ || true
     systemctl reboot
   fi
+}
+
+# The settings of this live session (or a saved profile) for the installed
+# system: stations, SSH public keys, time zone, keyboard, extra packages
+# (installed at its first boot, once online). Never a password.
+install_profile() {
+  local prof=/tmp/sdrbox-install-profile.tar.gz args=(--no-packages)
+  [[ $KEEP_HOSTNAME == 1 ]] && args+=(--keep-hostname)
+  case "$PROFILE" in
+    none) return 0 ;;
+    auto) sdrbox profile export "$prof" --name "$(hostname)" >/dev/null || { warn "could not export this session's profile"; return 0; } ;;
+    *) prof="$PROFILE" ;;
+  esac
+  say "Settings from profile ($PROFILE)"
+  sdrbox profile apply "$prof" --root "$TARGET" "${args[@]}" | sed 's/^/  /' || warn "profile not applied"
+  [[ "$PROFILE" == auto ]] && rm -f "$prof"
+  return 0
 }
 
 install_main() {
@@ -342,6 +424,7 @@ EOF
   done
   rm -f "$TARGET"/home/*/Desktop/sdr-box-live-*.desktop
   chroot "$TARGET" dpkg --purge live-boot live-boot-initramfs-tools >/dev/null 2>&1 || warn "could not remove live-boot"
+  install_profile
   : > "$TARGET/etc/machine-id"
   rm -f "$TARGET"/etc/ssh/ssh_host_*
 
@@ -419,6 +502,13 @@ no_hash() { ! getent shadow "$1" | cut -d: -f2 | grep -q '[$]'; }
 locked() { getent shadow "$1" | cut -d: -f2 | grep -q '^[!*]'; }
 ssh_up() { systemctl is-active --quiet ssh.service || systemctl is-active --quiet ssh.socket; }
 persistence_on() { findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; }
+profile_unit_ok() {
+  systemctl is-enabled --quiet sdrbox-profile.service && ! systemctl is-failed --quiet sdrbox-profile.service
+}
+wait_mounted() {  # wait_mounted <dir>: up to 60 s for a data disk on it
+  for _ in $(seq 1 60); do [[ -f "$1/.sdrbox-data" ]] && mountpoint -q "$1" && return 0; sleep 1; done
+  return 1
+}
 cmd_selftest() {
   local step out=/dev/console rc=0 msg=""
   step="$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^sdrbox\.selftest=//p' | tail -n1)"
@@ -447,6 +537,11 @@ cmd_selftest() {
       check "firewall on (LAN only)" systemctl is-active --quiet sdr-box-firewall.service
       check "GRUB packages for the installer" compgen -G "$DEBS/*/*.deb"
       check "sdrbox-live status" sdrbox-live status
+      check "Vulkan GPU accelerator installed" test -f /usr/lib/sdrdsp/libsdrdsp-vk.so
+      check "sdrdsp accel works (GPU or CPU fallback)" timeout 120 sdrdsp accel
+      check "zram swap on" grep -q '^/dev/zram' /proc/swaps
+      check "boot-time profile unit enabled, not failed" profile_unit_ok
+      check "data disk udev rule" test -f /usr/lib/udev/rules.d/61-sdr-box-storage.rules
       sdrbox --simulate demo serve --host 127.0.0.1 --port 18080 --no-autostart >/tmp/serve.log 2>&1 &
       local pid=$! ok=1
       for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:18080/ && { ok=0; break; }; sleep 1; done
@@ -466,7 +561,34 @@ cmd_selftest() {
     persist-check)
       check "marker survived a reboot" grep -q persist-write /var/lib/sdr-box-selftest-marker
       ;;
+    data-save)
+      # A FAT disk labelled SDRBOX-DATA (/dev/vdc) holds recordings and the profile.
+      check "data disk mounted on /srv/sdr" wait_mounted /srv/sdr
+      check "data disk layout" test -d /srv/sdr/captures -a -d /srv/sdr/profiles -a -f /srv/sdr/.sdrbox-data
+      check "sdr may write to it" runuser -u "$(live_user)" -- touch /srv/sdr/captures/selftest-capture.marker
+      echo "# selftest-profile-marker" >> /etc/sdrbox/stations.yaml
+      ln -sf /usr/share/zoneinfo/Europe/Zurich /etc/localtime; echo Europe/Zurich > /etc/timezone
+      check "sdrbox storage save" sdrbox storage save
+      check "boot profile on the disk" test -s /srv/sdr/profiles/sdrbox-profile.tar.gz
+      check "persistence file on the data disk" sdrbox-live persistence --file /srv/sdr --size 512 --yes
+      check "sdrbox storage eject" sdrbox storage eject
+      ;;
+    data-check)
+      # A fresh RAM-only boot with the same disk: the profile comes back.
+      check "data disk mounted on /srv/sdr" wait_mounted /srv/sdr
+      check "recording from the last session still there" test -f /srv/sdr/captures/selftest-capture.marker
+      check "profile applied at boot (stations)" grep -q selftest-profile-marker /etc/sdrbox/stations.yaml
+      check "profile applied at boot (time zone)" grep -qx Europe/Zurich /etc/timezone
+      check "profile marked applied" test -s /var/lib/sdrbox/profile.applied
+      check "persistence not used (RAM-only boot)" sh -c '! findmnt -rn -o TARGET | grep -q "^/run/live/persistence/"'
+      ;;
+    data-persist)
+      check "persistence from the file on the data disk" persistence_on
+      check "data disk mounted on /srv/sdr as well" wait_mounted /srv/sdr
+      ;;
     install-bios|install-efi)
+      # The live session's settings go to the installed system (--profile auto).
+      echo "# install-profile-marker" >> /etc/sdrbox/stations.yaml
       printf 'ci-only-password\n' > /tmp/pw
       check "installed to /dev/vdb" sdrbox-live install --disk /dev/vdb --yes-erase --serial-console \
         --no-reboot --password-file /tmp/pw --hostname sdrbox-ci

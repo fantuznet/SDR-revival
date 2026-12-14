@@ -37,6 +37,37 @@ cut one: [docs/releasing.md](docs/releasing.md).
   WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
   passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
   privacy-preserving WiFi client counter.
+- External data disk: any disk whose filesystem is labelled `SDRBOX-DATA`
+  (ext4, exFAT, FAT, NTFS) is mounted on the data folder when plugged in
+  (udev rule + `sdr-box-storage@.service`), with folders for recordings,
+  captures, validation results, backups and profiles. `sdrbox storage
+  status|prepare|mount|umount|save|eject`.
+- Box profiles: `sdrbox profile export|show|apply|find` write and apply one
+  file with a box's stations, settings, SSH public keys, time zone,
+  keyboard, locale and extra packages, never a password (the dashboard
+  token and OpenWebRX+ users only with `--with-secrets`).
+  `sdrbox-profile.service` applies one at boot: on live sessions from the
+  data disk or the stick, on a fresh Raspberry Pi card from the boot
+  partition, on any box from `/var/lib/sdrbox/pending-profile.tar.gz`;
+  extra packages follow once online (`sdrbox-profile-packages.service`).
+  [docs/storage-and-profiles.md](docs/storage-and-profiles.md).
+- Live images: the Vulkan GPU accelerator (`sdrdsp-vulkan`, Mesa drivers)
+  is built in; the installer carries the live session's settings over as a
+  profile (`sdrbox-live install --profile auto|none|FILE`); `sdrbox-live
+  persistence --file DIR` keeps changes in a file on another disk;
+  `sdrbox-live status` shows data disk, memory, swap and compression.
+- Compressed swap in RAM (zram, zstd, half the RAM up to 4 GiB) on every
+  box that has `systemd-zram-generator` (now recommended by `sdrbox`;
+  installed in the live and Raspberry Pi images).
+
+### Changed
+
+- Live images compress the root filesystem with zstd (several times faster
+  to unpack: boot, program starts, "copied to RAM") unless the image would
+  come near GitHub's 2 GiB limit, then xz (`build-live.sh --comp auto`, the
+  new default).
+- `sdrbox restore` (and `profile apply`) leaves files that are already
+  identical alone instead of keeping a `.before-restore` copy of each.
 
 ### Fixed
 

@@ -96,8 +96,17 @@ chmod 0440 /etc/sudoers.d/010-sdr-box-live
 # 4. The SDR box software from the copy of this repository.
 echo "-- SDR box software"
 gui=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || gui=(--no-gui)
-SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs "${gui[@]}"
+# --gpu: the Vulkan loader, Mesa's Vulkan drivers (Intel, AMD, nouveau/NVK,
+# lavapipe on the CPU) and sdrdsp-vulkan, built here from source.
+SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs --gpu "${gui[@]}"
 command -v sdrbox >/dev/null || { echo "FAIL: sdrbox did not install"; exit 1; }
+dpkg -s sdrdsp-vulkan >/dev/null 2>&1 || { echo "FAIL: sdrdsp-vulkan did not install"; exit 1; }
+# The compilers were only needed to build sdrdsp-vulkan: mark them as
+# automatically installed, so autoremove takes them unless something needs them.
+apt-get purge -y -qq glslang-tools libvulkan-dev >/dev/null || true
+apt-mark auto gcc make libc6-dev >/dev/null 2>&1 || true
+apt-get autoremove --purge -y -qq >/dev/null || true
+dpkg -s libvulkan1 mesa-vulkan-drivers >/dev/null || { echo "FAIL: Vulkan runtime went with the build tools"; exit 1; }
 # The image installs without recommends (size); add what our packages
 # recommend, as apt does on a normal install (decoders, firmware loaders,
 # satellite passes, chrony, nftables, uhubctl).
@@ -105,7 +114,7 @@ mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/
   | sed -E 's/\(.*\)//; s/\|.*//; s/^ +//; s/ +$//' | grep . | sort -u)
 echo "-- recommended by the SDR box packages"
 try_install "${RECS[@]}"
-systemctl enable sdrbox-firstboot.service
+systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-packages.service
 systemctl enable sdr-box-firewall.service 2>/dev/null || echo "WARN: no sdr-box-firewall.service"
 
 # 5. Desktop: Xfce, logged in automatically in the live session.

@@ -46,6 +46,9 @@ check "kernel driver blacklist" test -f /etc/modprobe.d/sdr-box-blacklist.conf
 check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
 check "user sdr in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev'
 check "first-boot unit present" test -f /usr/lib/systemd/system/sdrbox-firstboot.service
+check "boot-time profile unit present" test -f /usr/lib/systemd/system/sdrbox-profile.service
+check "data disk rule present" test -f /usr/lib/udev/rules.d/61-sdr-box-storage.rules
+check "zram swap configured" test -f /usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf
 if have systemd-analyze; then
   check "systemd-analyze verify sdr-soapyremote.service" \
     systemd-analyze verify /etc/systemd/system/sdr-soapyremote.service

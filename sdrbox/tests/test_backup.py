@@ -73,9 +73,13 @@ def test_create_restore_round_trip(box):
     assert con.execute("select x from m").fetchall() == [("hello",)]
     con.close()
     assert (target / box.etc.relative_to("/") / "token").read_text() == "secret\n"
-    # Restoring again keeps the files it replaces.
-    backup.restore(archive, target)
-    assert list((target / box.owrx.relative_to("/")).glob("settings.json.before-restore-*"))
+    # Restoring again leaves identical files alone and keeps the ones it replaces.
+    owrx_settings = target / box.owrx.relative_to("/") / "settings.json"
+    assert backup.restore(archive, target) == []
+    assert not list(owrx_settings.parent.glob("settings.json.before-restore-*"))
+    owrx_settings.write_text("changed")
+    assert backup.restore(archive, target) == [owrx_settings]
+    assert list(owrx_settings.parent.glob("settings.json.before-restore-*"))
 
 
 def evil_archive(path: Path, member: str, manifest: dict | None = None):
