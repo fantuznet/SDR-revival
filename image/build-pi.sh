@@ -327,7 +327,7 @@ else
   tar -c -C "$REPO" --exclude=./dist --exclude=./.git . | tar -x -C "$MNT/opt/sdr-box/src"
 fi
 install -m 0755 "$HERE/pi/chroot-setup.sh" "$HERE/pi/first-boot-credentials.sh" "$MNT/opt/sdr-box/media/"
-install -m 0644 "$HERE/pi/sdr-image-credentials.service" "$MNT/opt/sdr-box/media/"
+install -m 0644 "$HERE/pi/sdr-image-credentials.service" "$HERE/pi/sdr-box-pi-firmware.conf" "$MNT/opt/sdr-box/media/"
 printf '%s\n' "${SSH_KEYS[@]}" > "$MNT/opt/sdr-box/media/authorized_keys"
 chmod 0600 "$MNT/opt/sdr-box/media/authorized_keys"
 {
@@ -348,7 +348,8 @@ say "Setting up inside the image (this takes a while)"
 chroot "$MNT" /bin/bash /opt/sdr-box/media/chroot-setup.sh
 # The hash is in /etc/shadow now; keep no second copy.
 rm -f "$MNT/opt/sdr-box/media/image.env" "$MNT/opt/sdr-box/media/authorized_keys" \
-  "$MNT/opt/sdr-box/media/first-boot-credentials.sh" "$MNT/opt/sdr-box/media/sdr-image-credentials.service"
+  "$MNT/opt/sdr-box/media/first-boot-credentials.sh" "$MNT/opt/sdr-box/media/sdr-image-credentials.service" \
+  "$MNT/opt/sdr-box/media/sdr-box-pi-firmware.conf"
 
 say "Writing the cloud-init files to the boot partition"
 render_cloud_init "$MNT/boot/firmware"
