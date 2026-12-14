@@ -55,6 +55,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- Raspberry Pi images are smaller: firmware no Pi 3 or 4 can load (PC
+  graphics cards, PCIe Wi-Fi, laptop audio, server network cards) is left
+  out, and dpkg keeps it out on upgrades
+  (`/etc/dpkg/dpkg.cfg.d/sdr-box-pi-firmware`). On Ubuntu, whose kernel
+  pulls in all of linux-firmware, that is about 600 MB of the root file
+  system and about 550 MB of the download; the Pi's own Wi-Fi and Bluetooth
+  and USB Wi-Fi, Bluetooth, Ethernet and DVB sticks keep their firmware. The
+  Pi image check verifies the size stays under GitHub's 2 GiB release limit.
 - The demo ADS-B decoder reports a position, so the maps have an aircraft.
 - The README opens with a download guide (which file for a PC, a live USB
   stick, a Raspberry Pi or an existing system) and previews of the tuner

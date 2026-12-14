@@ -72,6 +72,21 @@ check "data disk rule" test -f "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules
 check "readsb built into the image" test -x "$R/usr/local/bin/readsb"
 check "no GNU Radio (edge node)" bash -c "! chroot '$R' dpkg -l gnuradio 2>/dev/null | grep -q '^ii'"
 
+info "Size (image/pi/sdr-box-pi-firmware.conf)"
+if [[ "$IMG" == *.xz ]]; then
+  size=$(stat -c %s "$IMG")
+  echo "    $(basename "$IMG"): $(( size / 1024 / 1024 )) MiB"
+  check "smaller than 2 GiB (GitHub release file limit)" test "$size" -lt 2147483648
+fi
+echo "    /usr/lib/firmware: $(du -sm "$R/usr/lib/firmware" | cut -f1) MB"
+check "dpkg keeps PC-only firmware out on upgrades" test -f "$R/etc/dpkg/dpkg.cfg.d/sdr-box-pi-firmware"
+check "no PC graphics, PCIe Wi-Fi or server NIC firmware" bash -c \
+  "! ls -d '$R'/usr/lib/firmware/{nvidia,amdgpu,i915,qcom,mellanox}/* '$R'/usr/lib/firmware/iwlwifi-* 2>/dev/null | grep -q ."
+check "the Pi's own Wi-Fi firmware is there (Pi 3 B+ and 4)" \
+  chroot "$R" sh -c 'for f in /usr/lib/firmware/brcm/brcmfmac43455-sdio.bin*; do test -e "$f" && exit 0; done; exit 1'
+check "USB Wi-Fi and Ethernet firmware is there (Realtek, MediaTek)" bash -c \
+  "ls '$R'/usr/lib/firmware/rtl_nic/* >/dev/null 2>&1 && { ls '$R'/usr/lib/firmware/rtlwifi/* || ls '$R'/usr/lib/firmware/mediatek/*; } >/dev/null 2>&1"
+
 info "Software, run from the image"
 check "sdrbox --version" chroot "$R" sdrbox --version
 check "SoapySDR has all four radio modules" bash -c \

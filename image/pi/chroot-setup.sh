@@ -62,7 +62,40 @@ if [[ "$SDRBOX_IMAGE_DISTRO" == raspios ]]; then
 fi
 chown -R "$USERNAME:$USERNAME" "$SRC"
 
-# 3. Software: the edge node install, from the copy of this repository.
+# 3. Firmware no Pi can load (PC graphics, PCIe Wi-Fi, server network
+#    cards): about 600 MB on Ubuntu, whose kernel pulls in all of
+#    linux-firmware. dpkg skips these files from now on, upgrades included
+#    (image/pi/sdr-box-pi-firmware.conf); the ones already here go now.
+install -D -m 0644 "$MEDIA/sdr-box-pi-firmware.conf" /etc/dpkg/dpkg.cfg.d/sdr-box-pi-firmware
+drop_excluded_firmware() {
+  local conf=/etc/dpkg/dpkg.cfg.d/sdr-box-pi-firmware f p q keep n=0 before
+  local -a ex=() in=()
+  while IFS= read -r p; do
+    case "$p" in
+      path-exclude=*) ex+=("${p#path-exclude=}") ;;
+      path-include=*) in+=("${p#path-include=}") ;;
+    esac
+  done < "$conf"
+  before=$(du -sm /usr/lib/firmware 2>/dev/null | cut -f1)
+  while IFS= read -r -d '' f; do
+    for p in "${ex[@]}"; do
+      # shellcheck disable=SC2053  # glob match, as dpkg does (* spans /)
+      [[ "$f" == $p ]] || continue
+      keep=""
+      for q in "${in[@]}"; do
+        # shellcheck disable=SC2053
+        [[ "$f" == $q ]] && keep=1
+      done
+      [[ -n "$keep" ]] || { rm -f "$f"; n=$((n + 1)); }
+      break
+    done
+  done < <(find /usr/lib/firmware \( -type f -o -type l \) -print0 2>/dev/null)
+  find /usr/lib/firmware -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  echo "firmware: $n files no Pi can load removed, /usr/lib/firmware ${before:-?} MB -> $(du -sm /usr/lib/firmware 2>/dev/null | cut -f1) MB"
+}
+drop_excluded_firmware
+
+# 4. Software: the edge node install, from the copy of this repository.
 if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --edge --with-debs
   if [[ "$SDRBOX_IMAGE_ADSB" == 1 ]]; then
@@ -109,7 +142,7 @@ UNIT
   systemctl enable sdr-box-image-firstboot.service
 fi
 
-# 4. SSH on, with host keys made on the Pi at first boot (never shared
+# 5. SSH on, with host keys made on the Pi at first boot (never shared
 #    between images).
 cat > /etc/systemd/system/sdr-ssh-hostkeys.service <<'UNIT'
 [Unit]
@@ -134,7 +167,7 @@ systemctl enable sdr-ssh-hostkeys.service
 systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket
 rm -f /etc/ssh/ssh_host_*
 
-# 5. Leave a clean image.
+# 6. Leave a clean image.
 apt-get clean
 rm -rf /var/lib/apt/lists/* "$SRC/dist" /tmp/* 2>/dev/null || true
 echo "== done"
