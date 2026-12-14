@@ -8,6 +8,7 @@ the same sample with no gap: the GPU result for that batch is recomputed.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 
 import numpy as np
@@ -17,23 +18,67 @@ from .plan import FastConvPlan
 log = logging.getLogger("sdrdsp.accel")
 
 
+def _fft_module():
+    """scipy.fft when installed (complex64 maths, threads), else numpy.fft."""
+    try:
+        import scipy.fft as sfft
+    except ImportError:
+        return np.fft, {}
+    return sfft, {"workers": fft_threads(), "overwrite_x": True}
+
+
+def fft_threads() -> int:
+    """Threads for the shared forward FFT: $SDRDSP_FFT_THREADS, else up to 4.
+
+    The receive chains after the channelizer run in their own GNU Radio
+    threads, so the FFT leaves them some cores.
+    """
+    env = os.environ.get("SDRDSP_FFT_THREADS", "").strip()
+    if env:
+        return max(1, int(env))
+    return max(1, min(4, os.cpu_count() or 1))
+
+
 class CpuBackend:
+    """The plan on the CPU: copy the batch's windows into a reused buffer,
+    one forward FFT, then for every group of channels sharing a decimation
+    one gather, one multiply and one batched inverse FFT (no Python loop
+    per channel)."""
+
     name = "cpu"
 
     def __init__(self, plan: FastConvPlan):
         self.plan = plan
-        self.idx = [
-            (c.k + np.fft.fftfreq(c.m, 1 / c.m).astype(np.int64)) % plan.n for c in plan.channels
-        ]
+        self.fft, self.kw = _fft_module()
+        groups: dict[int, list[int]] = {}
+        for i, c in enumerate(plan.channels):
+            groups.setdefault(c.m, []).append(i)
+        self.groups = []
+        for m, members in groups.items():
+            off = np.fft.fftfreq(m, 1 / m).astype(np.int64)
+            idx = np.stack([(plan.channels[i].k + off) % plan.n for i in members])
+            # Unnormalised inverse, as on the GPU: h carries the 1/n, so * m here.
+            h = np.stack([plan.channels[i].h for i in members]).astype(np.complex64) * m
+            self.groups.append((members, idx, h))
+        self.work = np.empty((plan.blocks, plan.n), dtype=np.complex64)
 
     def run(self, stream: np.ndarray, nb: int) -> list[np.ndarray]:
         p = self.plan
         win = np.lib.stride_tricks.sliding_window_view(stream, p.n)[:: p.hop][:nb]
-        spec = np.fft.fft(win, axis=1)
-        out = []
-        for c, idx in zip(p.channels, self.idx, strict=True):
-            # Unnormalised inverse, as on the GPU: h carries the 1/n.
-            out.append(np.fft.ifft(spec[:, idx] * c.h, axis=1) * c.m)
+        work = self.work[:nb]
+        np.copyto(work, win)
+        spec = self.fft.fft(work, axis=1, **self.kw)
+        if spec.dtype != np.complex64:  # numpy < 2 computes in double
+            spec = spec.astype(np.complex64)
+        out: list = [None] * len(p.channels)
+        for members, idx, h in self.groups:
+            sub = spec[:, idx]  # (blocks, channels, m)
+            sub *= h
+            y = self.fft.ifft(sub, axis=2, **self.kw)
+            if y.dtype != np.complex64:
+                y = y.astype(np.complex64)
+            for j, i in enumerate(members):
+                out[i] = y[:, j, :]
         return out
 
     def close(self) -> None:
@@ -50,15 +95,16 @@ class Engine:
         self.plan = plan
         self.backend = backend
         self.fallback = fallback
-        self.hist = np.zeros(plan.overlap, dtype=np.complex64)
+        # [overlap samples kept from the last call | this call's input]
+        self.buf = np.zeros(plan.overlap + plan.batch_samples, dtype=np.complex64)
         self.block = 0
         self.failure: str | None = None
         # Block b starts at input sample b*hop - overlap; its bins are mixed
         # relative to that start, so multiply by exp(-2πi k (b*hop - overlap) / n)
         # (kept as exact integers mod n) to make one continuous mixer.
-        self._kh = [
-            ((c.k * plan.hop) % plan.n, (c.k * plan.overlap) % plan.n) for c in plan.channels
-        ]
+        self._kh = np.array([(c.k * plan.hop) % plan.n for c in plan.channels], dtype=np.int64)
+        self._kv = np.array([(c.k * plan.overlap) % plan.n for c in plan.channels], dtype=np.int64)
+        self._cut = [(plan.overlap // c.decim, plan.hop // c.decim) for c in plan.channels]
 
     @property
     def name(self) -> str:
@@ -69,7 +115,9 @@ class Engine:
         nb = len(x) // p.hop
         if nb * p.hop != len(x) or nb > p.blocks:
             raise ValueError(f"input must be 1..{p.blocks} hops of {p.hop} samples, got {len(x)}")
-        stream = np.concatenate([self.hist, np.asarray(x, dtype=np.complex64)])
+        ov = p.overlap
+        self.buf[ov : ov + len(x)] = x
+        stream = self.buf[: ov + len(x)]
         try:
             raw = self.backend.run(stream, nb)
         except Exception as e:
@@ -81,15 +129,15 @@ class Engine:
             self.backend.close()
             self.backend = CpuBackend(p)
             raw = self.backend.run(stream, nb)
-        self.hist = stream[-p.overlap :].copy()
-        b = self.block + np.arange(nb, dtype=np.int64)
+        self.buf[:ov] = stream[-ov:]  # copies: the slices do not overlap (len(x) >= hop > ov)
+        b = (self.block + np.arange(nb, dtype=np.int64)) % p.n  # exact, and no overflow
         self.block += nb
+        # One exp for every channel and block: (nb, channels) mixer phases.
+        turns = (b[:, None] * self._kh[None, :] - self._kv[None, :]) % p.n
+        ph = np.exp((-2j * np.pi / p.n) * turns).astype(np.complex64)
         outs = []
-        for c, y, (kh, kv) in zip(p.channels, raw, self._kh, strict=True):
-            disc = p.overlap // c.decim
-            keep = p.hop // c.decim
-            ph = np.exp(-2j * np.pi * ((b * kh - kv) % p.n) / p.n).astype(np.complex64)
-            outs.append((y[:, disc : disc + keep] * ph[:, None]).astype(np.complex64).reshape(-1))
+        for i, (y, (disc, keep)) in enumerate(zip(raw, self._cut, strict=True)):
+            outs.append((y[:, disc : disc + keep] * ph[:, i, None]).reshape(-1))
         return outs
 
     def close(self) -> None:

@@ -1,7 +1,9 @@
 """Optional GPU acceleration for sdrdsp, with automatic CPU fallback.
 
     mode     where the multi-channel channelizer runs
-    auto     Vulkan GPU if one works, else GNU Radio's per-channel filters (default)
+    auto     Vulkan GPU if one works; else the numpy channelizer for receivers
+             with many channels (AUTO_CPU_CHANNELS), per-channel filters for
+             the rest (default)
     vulkan   Vulkan GPU, else the numpy channelizer (says why)
     cpu      numpy fast-convolution channelizer (no GPU)
     off      GNU Radio's per-channel filters, as before
@@ -22,10 +24,17 @@ from .engine import CpuBackend, Engine
 from .plan import ChannelSpec, FastConvPlan
 
 MODES = ("auto", "vulkan", "cpu", "off")
+# Without a GPU, `auto` shares one CPU channelizer from this many channels on
+# a receiver: below it GNU Radio's per-channel filters (one core each, in
+# parallel) are as fast or faster; above it they fall behind, because every
+# channel filters the full rate and the FFT costs the same for 1 or 100
+# channels (docs/benchmarks.md). $SDRDSP_FASTCONV_MIN overrides it.
+AUTO_CPU_CHANNELS = 12
 PROBE_TIMEOUT = 20
 _probe_cache: dict | None = None
 
 __all__ = [
+    "AUTO_CPU_CHANNELS",
     "MODES",
     "ChannelSpec",
     "Engine",
@@ -101,7 +110,14 @@ def use_fastconv(mode: str, nchannels: int) -> bool:
         return False
     if mode in ("cpu", "vulkan"):
         return True
-    return nchannels >= 2 and gpu_available()
+    if nchannels < 2:
+        return False
+    return nchannels >= auto_cpu_channels() or gpu_available()
+
+
+def auto_cpu_channels() -> int:
+    env = os.environ.get("SDRDSP_FASTCONV_MIN", "").strip()
+    return max(2, int(env)) if env else AUTO_CPU_CHANNELS
 
 
 def make_engine(plan: FastConvPlan, mode: str = "auto") -> Engine:
