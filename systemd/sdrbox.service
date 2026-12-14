@@ -16,6 +16,9 @@ SupplementaryGroups=systemd-journal
 # (see docs/dashboard.md). A login token is used when /etc/sdrbox/token exists
 # (create it with: sudo sdrbox token).
 Environment=SDRBOX_ARGS=
+# /run/sdrbox-jobs (in RAM, RUNTIME_DIRECTORY): files decoders rewrite every
+# second, such as readsb's aircraft.json, never touch the SD card or disk.
+RuntimeDirectory=sdrbox-jobs
 EnvironmentFile=-/etc/default/sdrbox
 ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073 $SDRBOX_ARGS
 Restart=on-failure

@@ -125,8 +125,8 @@ off). Each message gets a kind (`adsb`, `ais`, `aprs`, `pager`, `ism`,
 and ship name, callsign, pager address, sensor model and id); the whole
 message is kept as JSON. Search is full text (SQLite FTS5, LIKE where the
 library lacks it). readsb and dump1090 write `aircraft.json` instead of
-printing lines, so sdrbox reads `<data-dir>/decoded/<station>/aircraft.json`
-every few seconds and stores an aircraft when it first appears, when its
+printing lines, so sdrbox reads `/run/sdrbox-jobs/decoded/<station>/aircraft.json`
+(in RAM; `<data-dir>/decoded/<station>/` outside the systemd service) every few seconds and stores an aircraft when it first appears, when its
 flight or squawk changes, and at most once a minute otherwise.
 
 ```yaml

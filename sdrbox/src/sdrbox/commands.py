@@ -46,6 +46,26 @@ class Settings:
     location: tuple[float, float] | None = None
 
 
+def live_json_dir(s: Settings, station: str, env: dict | None = None) -> Path:
+    """Where readsb / dump1090 rewrite aircraft.json every second.
+
+    Under systemd (RuntimeDirectory=sdrbox-jobs) that is
+    /run/sdrbox-jobs/decoded/<station>,
+    in RAM: rewriting a file every second wears an SD card and keeps a disk
+    awake, and the file is live state that nothing needs after a reboot.
+    Without it (a source checkout, tests) the data folder, as before.
+    """
+    runtime = (os.environ if env is None else env).get("RUNTIME_DIRECTORY", "")
+    if runtime and not s.demo:
+        path = Path(runtime.split(":")[0]) / "decoded" / station
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+        except OSError:
+            pass
+    return s.data_dir / "decoded" / station
+
+
 def location_of(sections: dict) -> tuple[float, float] | None:
     """(lat, lon) from the stations file's `location:` section, or None."""
     raw = sections.get("location")
@@ -108,7 +128,7 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         "--net-bo-port",
         str(int(st.extra.get("beast_port", BEAST_PORT))),
         "--write-json",
-        str(s.data_dir / "decoded" / st.name),
+        str(live_json_dir(s, st.name)),
     ]
 
 
@@ -123,7 +143,7 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
         "--net",
         "--quiet",
         "--write-json",
-        str(s.data_dir / "decoded" / st.name),
+        str(live_json_dir(s, st.name)),
     ]
 
 
