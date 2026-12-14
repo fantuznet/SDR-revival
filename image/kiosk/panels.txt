@@ -1,0 +1,39 @@
+# Touch panels the kiosk knows by name: panel=<name> in sdrbox-kiosk.txt or
+# /etc/sdr-box/kiosk.conf. sdr-kiosk-setup writes the config.txt lines of the
+# chosen panel into its block (" ; " between lines); touch_params= goes on the
+# end of the panel's dtoverlay line. Overlay names and options are those of
+# the Raspberry Pi kernel (arch/arm/boot/dts/overlays/README). A panel that is
+# not here: panel=custom with overlays=, or panel=spi with spi_overlay=.
+# List them on a box with: /usr/lib/sdr-box/kiosk/sdr-kiosk --list-panels
+#
+# name | connection | config.txt lines | video mode (HDMI) | what it is
+auto | auto | | | found by the Pi firmware: official DSI panels and HDMI screens (default)
+dsi7 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-7inch | | Raspberry Pi Touch Display, 7" 800x480 (first model)
+dsi7-v2 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-ili9881-7inch | | Raspberry Pi Touch Display 2, 7" 720x1280
+dsi5-v2 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-ili9881-5inch | | Raspberry Pi Touch Display 2, 5" 720x1280
+dsi10 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-ili79600-10-1inch | | Raspberry Pi 10" touch display (ILI79600) 1200x1920
+waveshare-dsi-4.3 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-800x480 | | Waveshare 4.3" DSI 800x480
+waveshare-dsi-5 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,5_0_inch | | Waveshare 5" DSI 720x1280
+waveshare-dsi-7c | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,7_0_inchC | | Waveshare 7" DSI (C) 1024x600
+waveshare-dsi-7h | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,7_0_inchH | | Waveshare 7" DSI (H) 1280x720
+waveshare-dsi-7.9 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,7_9_inch | | Waveshare 7.9" DSI 400x1280
+waveshare-dsi-8 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,8_0_inch | | Waveshare 8" DSI 1280x800
+waveshare-dsi-10.1 | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel,10_1_inch | | Waveshare 10.1" DSI 1280x800
+waveshare-touch-5a | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,5_0_inch_a | | Waveshare DSI-TOUCH 5" (A) 720x1280
+waveshare-touch-7a | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,7_0_inch_a | | Waveshare DSI-TOUCH 7" (A) 720x1280
+waveshare-touch-7b | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,7_0_inch_b | | Waveshare DSI-TOUCH 7" (B) 720x1280
+waveshare-touch-7c | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,7_0_inch_c | | Waveshare DSI-TOUCH 7" (C) 1024x600
+waveshare-touch-8a | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,8_0_inch_a | | Waveshare DSI-TOUCH 8" (A) 800x1280
+waveshare-touch-10.1a | dsi | display_auto_detect=0 ; dtoverlay=vc4-kms-dsi-waveshare-panel-v2,10_1_inch_a | | Waveshare DSI-TOUCH 10.1" (A) 800x1280
+hyperpixel4 | dpi | dtoverlay=vc4-kms-dpi-hyperpixel4 | | Pimoroni HyperPixel 4.0, 800x480 on the GPIO header
+hyperpixel4sq | dpi | dtoverlay=vc4-kms-dpi-hyperpixel4sq | | Pimoroni HyperPixel 4.0 Square, 720x720
+hyperpixel2r | dpi | dtoverlay=vc4-kms-dpi-hyperpixel2r | | Pimoroni HyperPixel 2.1 Round, 480x480
+hdmi | hdmi | hdmi_force_hotplug=1 | | HDMI screen, touch over USB (its own resolution)
+hdmi-800x480 | hdmi | hdmi_force_hotplug=1 | 800x480@60 | HDMI screen 800x480 (4.3" to 5" panels), touch over USB
+hdmi-1024x600 | hdmi | hdmi_force_hotplug=1 | 1024x600@60 | HDMI screen 1024x600 (most 7" panels), touch over USB
+hdmi-1280x800 | hdmi | hdmi_force_hotplug=1 | 1280x800@60 | HDMI screen 1280x800 (8" to 10" panels), touch over USB
+spi-piscreen | spi | dtparam=spi=on ; dtoverlay=piscreen,drm | | OzzMaker PiScreen 3.5" 480x320 (SPI, resistive)
+spi-pitft35 | spi | dtparam=spi=on ; dtoverlay=pitft35-resistive,drm | | Adafruit PiTFT 3.5" 480x320 (SPI, resistive)
+spi-pitft28c | spi | dtparam=spi=on ; dtoverlay=pitft28-capacitive,drm | | Adafruit PiTFT 2.8" 320x240 (SPI, capacitive)
+spi | spi | dtparam=spi=on ; dtoverlay=@SPI_OVERLAY@ | | any SPI panel with a DRM overlay: spi_overlay=<overlay,options>
+custom | custom | @OVERLAYS@ | | any other panel: overlays=<overlay,options>;<overlay,options>

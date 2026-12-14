@@ -95,6 +95,15 @@ check "kiosk address is the local dashboard" bash -c \
 check "the boot file leaves config.txt alone by default" bash -c \
   "cp '$R/boot/firmware/config.txt' /tmp/config.before && chroot '$R' env SDR_KIOSK_STATE=/tmp /usr/lib/sdr-box/kiosk/sdr-kiosk-setup --dry-run >/dev/null && cmp /tmp/config.before '$R/boot/firmware/config.txt'"
 check "the Pi firmware turns display auto-detection on (official DSI panels)" grep -q '^display_auto_detect=1' "$R/boot/firmware/config.txt"
+# Every overlay a named panel uses must exist on this image's boot partition.
+missing=""
+for ov in $(sed -n 's/.*dtoverlay=\([a-z0-9-]*\).*/\1/p' "$R/usr/lib/sdr-box/kiosk/panels.txt" | sort -u); do
+  test -f "$R/boot/firmware/overlays/$ov.dtbo" || missing+=" $ov"
+done
+check "every overlay in the panel catalogue is on the boot partition" test -z "$missing"
+[[ -z "$missing" ]] || echo "    missing overlays:$missing"
+check "udev starts the kiosk when a touch screen appears" test -f "$R/etc/udev/rules.d/70-sdr-kiosk.rules"
+check "panel catalogue lists the official 7\" panel" bash -c "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --list-panels | grep -q '^dsi7 '"
 
 if [[ "$MODE" == first-boot ]]; then
   info "Published image: no login inside, set at the first boot"

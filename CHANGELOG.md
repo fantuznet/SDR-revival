@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Touch kiosk, many screens ([docs/kiosk.md](docs/kiosk.md)): a panel
+  catalogue (`image/kiosk/panels.txt`, `sdr-kiosk --list-panels`) with the
+  official DSI panels, Waveshare DSI panels, Pimoroni HyperPixel, HDMI
+  sizes and SPI screens, and `panel=custom` with `overlays=` for any other
+  model. HDMI panels without good EDID get their mode forced on the kernel
+  command line (`hdmi-1024x600` and so on, or `video_mode=`). The kiosk
+  starts when a touch screen or display appears after boot (udev), counts
+  USB touch controllers that report as tablets, picks the touch panel when
+  two screens are connected (`output=`), and takes a touch calibration
+  (`touch_matrix=`). The Pi image check verifies every overlay in the
+  catalogue is on both images.
 - Touch kiosk ([docs/kiosk.md](docs/kiosk.md)): `/kiosk`, a full-screen
   touch view of the dashboard (receivers with Start and Stop, decodes, a
   local map of ADS-B, APRS and AIS positions, the latest capture's

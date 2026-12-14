@@ -7,16 +7,22 @@ KIOSK_CONF="${SDR_KIOSK_CONF:-/etc/sdr-box/kiosk.conf}"
 # The distribution's Python, which python3-gi belongs to.
 # shellcheck disable=SC2034  # used by sdr-kiosk
 KIOSK_PYTHON="${SDR_KIOSK_PYTHON:-/usr/bin/python3}"
-KIOSK_KEYS=(kiosk panel rotate touch_params spi_overlay video_mode url token_file
-            mode idle slide_seconds slides control dim cursor browser)
+KIOSK_KEYS=(kiosk panel rotate touch_params spi_overlay overlays video_mode output touch_matrix
+            url token_file mode idle slide_seconds slides control dim cursor browser)
+KIOSK_PANELS="${SDR_KIOSK_PANELS:-$(dirname "${BASH_SOURCE[0]}")/panels.txt}"
+# One overlay with its options, as config.txt takes it after dtoverlay=.
+OVERLAY_RE='[a-z0-9][a-z0-9_-]*(,[a-z0-9_.-]+(=[A-Za-z0-9_.-]+)?)*'
 
 declare -gA KIOSK_PATTERN=(
   [kiosk]='^(on|off|auto)$'
-  [panel]='^(auto|dsi7|dsi7-v2|dsi5-v2|hdmi|spi)$'
+  [panel]='^[a-z0-9][a-z0-9.-]{0,40}$'
   [rotate]='^(0|90|180|270)$'
-  [touch_params]='^([a-z_]+(=[0-9]+)?(,[a-z_]+(=[0-9]+)?)*)?$'
-  [spi_overlay]='^([a-z0-9][a-z0-9_-]*(,[a-z0-9_]+(=[A-Za-z0-9_.-]+)?)*)?$'
+  [touch_params]='^([a-z0-9_-]+(=[0-9]+)?(,[a-z0-9_-]+(=[0-9]+)?)*)?$'
+  [spi_overlay]="^($OVERLAY_RE)?\$"
+  [overlays]="^($OVERLAY_RE(;$OVERLAY_RE)*)?\$"
   [video_mode]='^([0-9]{3,4}x[0-9]{3,4}(@[0-9]{2,3})?)?$'
+  [output]='^(auto|[A-Z]+(-[A-Z0-9]+)*)$'
+  [touch_matrix]='^(-?[0-9]+(\.[0-9]+)?( -?[0-9]+(\.[0-9]+)?){5})?$'
   [url]='^https?://[][A-Za-z0-9.:_-]+(/[A-Za-z0-9._~/%-]*)?$'
   [token_file]='^(/[A-Za-z0-9._/-]+)?$'
   [mode]='^(ui|screensaver|ui-only)$'
@@ -30,7 +36,8 @@ declare -gA KIOSK_PATTERN=(
 )
 
 declare -gA KIOSK_DEFAULT=(
-  [kiosk]=auto [panel]=auto [rotate]=0 [touch_params]="" [spi_overlay]="" [video_mode]=""
+  [kiosk]=auto [panel]=auto [rotate]=0 [touch_params]="" [spi_overlay]="" [overlays]=""
+  [video_mode]="" [output]=auto [touch_matrix]=""
   [url]="http://127.0.0.1:8080/kiosk" [token_file]=/etc/sdrbox/token
   [mode]=ui [idle]=120 [slide_seconds]=12 [slides]="overview,decodes,map,waterfall,activity,system"
   [control]=1 [dim]="" [cursor]=0 [browser]=auto
@@ -65,4 +72,39 @@ kiosk_load() {
   # shellcheck disable=SC2034
   for k in "${KIOSK_KEYS[@]}"; do K[$k]=${KIOSK_DEFAULT[$k]}; done
   kiosk_read "$KIOSK_CONF"
+}
+
+trim() { local s=$1; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+# kiosk_panel NAME: the panel's catalogue entry into P_KIND, P_LINES (one
+# config.txt line each), P_MODE and P_DESC; returns 1 for an unknown name.
+kiosk_panel() {
+  local name=$1 n kind lines mode desc l
+  P_KIND=""; P_LINES=(); P_MODE=""; P_DESC=""
+  [[ -r "$KIOSK_PANELS" ]] || return 1
+  while IFS='|' read -r n kind lines mode desc; do
+    n=$(trim "$n"); [[ -z "$n" || "$n" == \#* ]] && continue
+    [[ "$n" == "$name" ]] || continue
+    # (read by the scripts that source this file)
+    # shellcheck disable=SC2034
+    P_KIND=$(trim "$kind")
+    # shellcheck disable=SC2034
+    P_MODE=$(trim "$mode")
+    # shellcheck disable=SC2034
+    P_DESC=$(trim "$desc")
+    while IFS= read -r l; do
+      l=$(trim "$l"); [[ -n "$l" ]] && P_LINES+=("$l")
+    done < <(echo "$lines" | sed 's/ ; /\n/g')
+    return 0
+  done < "$KIOSK_PANELS"
+  return 1
+}
+
+# kiosk_panel_names: every name in the catalogue, with what it is.
+kiosk_panel_names() {
+  local n kind lines mode desc
+  while IFS='|' read -r n kind lines mode desc; do
+    n=$(trim "$n"); [[ -z "$n" || "$n" == \#* ]] && continue
+    printf '%-22s %-7s %s\n' "$n" "$(trim "$kind")" "$(trim "$desc")"
+  done < "$KIOSK_PANELS"
 }

@@ -1,0 +1,10 @@
+# SDR box touch kiosk: start it when a touch screen or a display appears
+# after boot (a USB touch panel powered late or plugged in, an HDMI cable
+# connected). sdr-kiosk --check still decides from kiosk= in
+# /etc/sdr-box/kiosk.conf; starting a kiosk that already runs does nothing.
+# Installed by scripts/07-kiosk.sh; see docs/kiosk.md.
+ACTION!="add|change", GOTO="sdr_kiosk_end"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sdr-kiosk.service"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET}=="1", ENV{ID_BUS}=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sdr-kiosk.service"
+SUBSYSTEM=="drm", ACTION=="change", ENV{HOTPLUG}=="1", RUN+="/usr/bin/systemctl --no-block start sdr-kiosk.service"
+LABEL="sdr_kiosk_end"
