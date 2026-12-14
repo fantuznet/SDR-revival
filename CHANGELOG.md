@@ -67,6 +67,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The README opens with a download guide (which file for a PC, a live USB
   stick, a Raspberry Pi or an existing system) and previews of the tuner
   and the experiments.
+- Faster multi-channel decoding ([docs/gpu.md](docs/gpu.md)): the shared
+  CPU channelizer (`--accel cpu`) runs its FFTs in single precision on
+  several threads (scipy, now a dependency of sdrdsp) and handles all
+  channels of one width in one step: the channelizer itself is about twice
+  as fast. Without a GPU, `auto` now uses it for receivers with 12 or more
+  channels, where per-channel filters fall behind (`SDRDSP_FASTCONV_MIN`,
+  `SDRDSP_FFT_THREADS`). `sdrdsp perf` adds a 16-channel row.
 
 ### Fixed
 

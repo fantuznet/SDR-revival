@@ -68,7 +68,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            gnuradio python3-numpy python3-venv multimon-ng direwolf git \
+            gnuradio python3-numpy python3-scipy python3-venv multimon-ng direwolf git \
             make gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
       - name: Build the Vulkan accelerator and check it on lavapipe
         run: make -C native/vulkan test
