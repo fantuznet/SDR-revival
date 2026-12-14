@@ -213,8 +213,10 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
         rows += [f"| {link(a)} | {label_for(a)} |" for a in files]
         rows.append("")
     rows += [
-        f"Verify downloads against {link('SHA256SUMS')} with "
+        f"Verify packages and the commit log against {link('SHA256SUMS')} with "
         "`sha256sum --check --ignore-missing SHA256SUMS`.",
+        "For each disk image, download its matching `.sha256` file and run "
+        "`sha256sum --check IMAGE.sha256` in the same directory, replacing IMAGE with the full filename.",
         f"{link('COMMIT-LOG.txt')} lists every commit in this release. Install the packages with",
         "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`, plus",
         "`./sdrdsp-vulkan_*_$(dpkg --print-architecture).deb` for a GPU; see",

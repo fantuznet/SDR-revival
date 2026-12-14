@@ -75,6 +75,29 @@ Raspberry Pi OS.
   CUDA would mean pinning an old toolkit. Vulkan reaches the same card with
   the normal driver, and also Intel, AMD and the Pi.
 
+### Live images and CUDA
+
+The live USB images (Debian 13 and Ubuntu 26.04, amd64 and arm64) ship
+`sdrdsp-vulkan` built in, with the Vulkan loader and Mesa's drivers: Intel
+(anv), AMD (radv), NVIDIA through nouveau/NVK, and lavapipe as a CPU
+stand-in. An Intel or AMD GPU is used straight away; `sdrdsp accel` shows
+what was found.
+
+They carry neither NVIDIA's own driver nor CUDA, on purpose:
+
+- sdrdsp does not use CUDA, so the toolkit (several GB) would add nothing
+  but size, and the images must stay under GitHub's 2 GiB limit per file.
+- NVIDIA's driver is non-free and builds a kernel module (DKMS) for the
+  running kernel, which then has to be signed for Secure Boot; neither fits
+  an image that boots any PC.
+- For a GTX 750 the NVK path in the live image already works (slowly, see
+  above). For full speed, install to a disk and add the driver there:
+  `sudo apt install nvidia-driver nvidia-vulkan-icd` on Debian 13 (with
+  `non-free` enabled), `sudo apt install nvidia-driver-580` on Ubuntu
+  26.04. Add the package to your profile (`sdrbox profile export --package
+  nvidia-driver-580`) and every box set up from it gets it too
+  ([storage-and-profiles.md](storage-and-profiles.md)).
+
 ### Raspberry Pi 4
 
 Mesa's v3dv driver gives the Pi 4 Vulkan 1.2 with compute, and the `arm64`

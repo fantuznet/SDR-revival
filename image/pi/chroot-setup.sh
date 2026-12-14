@@ -71,6 +71,10 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
   # found (edge profile on a Pi) and starts sdrbox.
   systemctl enable sdrbox-firstboot.service
+  # A profile on the boot partition (sdrbox-profile.tar.gz) is applied at the
+  # first boot; compressed swap in RAM for the Pi's 1-4 GB.
+  systemctl enable sdrbox-profile.service sdrbox-profile-packages.service
+  apt-get install -y -q systemd-zram-generator || echo "WARN: no systemd-zram-generator"
   # SoapyRemote has no login: dashboard and radio ports answer only to
   # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
   systemctl enable sdr-box-firewall.service
@@ -105,7 +109,13 @@ cat > /etc/systemd/system/sdr-ssh-hostkeys.service <<'UNIT'
 [Unit]
 Description=Create SSH host keys on the first boot of an SDR box image
 ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
-Before=ssh.service ssh.socket
+# No default dependencies: ssh.socket (Ubuntu) starts before basic.target,
+# so ordering this after basic.target as well made a cycle that systemd
+# broke by dropping ssh.socket.
+DefaultDependencies=no
+After=local-fs.target
+Before=ssh.service ssh.socket sockets.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot

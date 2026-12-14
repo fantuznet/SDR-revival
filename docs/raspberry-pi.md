@@ -65,14 +65,13 @@ with its `.sha256`. Release images carry **no password and no SSH key**,
 because the repository is public: you set the login on the card before the
 first boot (step 2 below).
 
-A personal image with your login inside: **Actions → Raspberry Pi image →
-Run workflow**, leave *release_tag* empty, and download it from the run's
-artifacts (kept 14 days). It uses the repository secret
-`SDRBOX_IMAGE_PASSWORD_HASH` and, if set, the variable `SDRBOX_IMAGE_SSH_KEY`,
-like the USB installer.
+For a test build, choose **Actions → Raspberry Pi image → Run workflow**
+and leave *release_tag* empty. The artifacts are kept for 14 days and
+use the same first-boot login setup as the release images.
 
-Or build it yourself, on a Pi 4, another arm64 machine or an x86 PC with
-`qemu-user-static`. The x86 route is much slower:
+To include your login or WiFi settings, build the image locally on a Pi 4,
+another arm64 machine or an x86 PC with `qemu-user-static`. Keep this image
+private. The x86 route is much slower.
 
 ```sh
 sudo apt install curl xz-utils fdisk e2fsprogs git openssl
@@ -101,6 +100,10 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
      at the first login.
    - Optional for any image: `user-data` (hostname, time zone) and
      `network-config` (Wi-Fi).
+   - Optional: `sdrbox-profile.tar.gz`, a profile exported from another box
+     (`sdrbox profile export`). The first boot applies it before the setup
+     wizard: stations, SSH public keys, time zone, keyboard, extra packages
+     ([storage-and-profiles.md](storage-and-profiles.md)).
 3. Plug in Ethernet, the powered hub and the radios, then power the Pi. The
    first boot takes a few minutes: it grows the file system, makes the SSH
    host keys and runs the setup wizard, which writes
@@ -109,6 +112,11 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
    untouched, or a local build without `--password-hash`) must be changed at
    the first login. Then run
    `sdrbox board` and `sdrbox status`, and open `http://sdrbox-pi.local:8080`.
+
+A USB disk labelled `SDRBOX-DATA` plugged into the Pi takes the
+recordings (mounted on `/srv/sdr`), so the SD card is spared the writes,
+and every image has compressed swap in RAM (zram), which helps a 1 GB Pi 3.
+See [storage-and-profiles.md](storage-and-profiles.md).
 
 ### What the wizard proposes on a Pi
 

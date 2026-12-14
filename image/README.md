@@ -25,10 +25,10 @@ comes out of storage.
 > 2. Nothing installs unless you pick the boot entry named
 >    **SDR box: automatic install (ERASES DISK)**. The menu waits for Enter;
 >    it has no countdown.
-> 3. The installer stops once before it writes to the disk: Debian asks
->    *Write the changes to disks?* (it shows which disk), Ubuntu asks
->    *Continue with autoinstall? (yes/no)*. Answer no, or pull the stick, to
->    stop.
+> 3. Review the disk before confirming. Debian asks *Write the changes to
+>    disks?* and can ask separately about RAID, LVM or a new partition
+>    table. Ubuntu asks *Continue with autoinstall? (yes/no)*. Decline
+>    if you are unsure which disk will be erased.
 >
 > A `--no-confirm` build removes guards 2 and 3 (5-second countdown, no
 > question). Use it only for a stick that stays in a drawer labelled as such.
@@ -106,7 +106,7 @@ Windows, or if you prefer a GUI: balenaEtcher, Raspberry Pi Imager
 2. Boot from the stick (F12, F11 or Esc for the boot menu on most i5 boards).
    Secure Boot can stay on: the upstream signed boot loaders are kept.
 3. Pick **SDR box: automatic install (ERASES DISK)** and press Enter.
-4. Confirm the disk once (see the caution above). The rest runs alone:
+4. Review each disk prompt (see the caution above). The rest runs unattended.
    about 10 to 20 minutes, then the PC reboots. Remove the stick.
 5. `ssh sdr@sdrbox.local` (or the address your router shows). With a
    generated password you must change it at the first login.
@@ -154,11 +154,11 @@ Every pull request renders both configs and checks them
 YAML, required keys and Subiquity's JSON schema for the autoinstall file),
 and shellchecks the scripts. Building the ISOs downloads about 4 GB, so it is
 not done on every pull request: the [image workflow](../.github/workflows/image.yml)
-builds both on demand (**Actions → USB installer image → Run workflow**) and
-for each `v*` tag, and keeps them as workflow artifacts for 14 days. The
-Ubuntu ISO is larger than the 2 GiB limit for GitHub release assets, so the
-images are not attached to releases; build your own with your SSH key for
-real use.
+builds both on installer changes, on demand (**Actions → USB installer image →
+Run workflow**) and for each release tag. These builds use a disposable hash.
+CI checks the checksums, boot records and confirmation menu, then discards
+the ISOs. Build a personal installer locally and keep its answer file and
+ISO private. The public live images below are ready to download.
 
 ## Live USB image
 
@@ -178,10 +178,23 @@ boot-tested by the [live image workflow](../.github/workflows/live-image.yml):
 Inside: the packages of `scripts/01-install.sh --with-debs` (drivers,
 SoapySDR, GNU Radio, decoders, `sdrbox`, `sdrdsp`, the dashboard and the
 first-boot wizard), SDR++ and Gqrx on a light Xfce desktop with a browser
-for the dashboard, the firewall, SSH, and the `sdrbox-live` tool. Not
-inside: Docker and OpenWebRX+ (run `sudo ./scripts/01-install.sh` from
-`/opt/sdr-box/src` on the installed system to add them) and the optional
-GPU package (install `sdrdsp-vulkan_*.deb` from the release).
+for the dashboard, the firewall, SSH, the `sdrbox-live` tool, and the GPU
+accelerator: `sdrdsp-vulkan` with the Vulkan loader and Mesa's drivers
+(Intel, AMD, NVIDIA through nouveau/NVK, and lavapipe on the CPU), so
+`sdrdsp accel` and `sdrdsp multi --accel auto` work out of the box
+([docs/gpu.md](../docs/gpu.md)). Not inside: Docker and OpenWebRX+ (run
+`sudo ./scripts/01-install.sh` from `/opt/sdr-box/src` on the installed
+system to add them), NVIDIA's own driver and CUDA (see
+[docs/gpu.md](../docs/gpu.md#live-images-and-cuda)).
+
+Live sessions are built for running from RAM: the root filesystem is
+zstd-compressed (several times faster to unpack than xz), compressed swap
+in RAM (zram) stretches the memory, a data disk labelled `SDRBOX-DATA`
+takes recordings and validation results, and a **profile** brings your
+stations, keys and settings into a fresh RAM-only boot or a permanent install.
+To use a trusted data disk profile on a live boot, add
+`sdrbox.profile-from-disk=1` to the kernel command line. See
+[docs/storage-and-profiles.md](../docs/storage-and-profiles.md).
 
 ### Write it to a stick
 
@@ -220,7 +233,7 @@ key if others may borrow it. The console shows the dashboard address
 | --- | --- |
 | Try SDR box | the live system; nothing is kept at power-off |
 | Try with persistence | the same, with changes kept on the stick (see below) |
-| Try, copied to RAM | loads the whole system into memory (needs 6 GB of RAM or more), so the stick can be pulled and its USB bandwidth goes to the radios |
+| Try, copied to RAM | loads the whole system into memory (needs the image size plus about 2 GB of RAM, so 4 GB or more), so the stick can be pulled and its USB bandwidth goes to the radios |
 | Try, safe graphics | `nomodeset`, for graphics cards that show a black screen |
 | Install SDR box to a disk | starts the text installer on the first console |
 | Try, console only | no desktop; also logs to the serial port |
@@ -241,6 +254,12 @@ Then reboot and pick **Try with persistence**: stations, recordings,
 installed packages and settings survive reboots. `sdrbox-live status` shows
 whether persistence is on. Rewriting the image with `dd` removes it.
 
+No room on the stick, or want it elsewhere? `sudo sdrbox-live persistence
+--file /srv/sdr` puts a persistence file on the data disk (or any disk
+with ext4, FAT or NTFS) instead. For the lighter option, a profile that
+rebuilds your settings at each RAM-only boot, see
+[docs/storage-and-profiles.md](../docs/storage-and-profiles.md).
+
 ### Install to a disk
 
 Pick **Install SDR box to a disk** in the boot menu, double-click the
@@ -253,14 +272,17 @@ desktop icon, or run `sudo sdrbox-live install`. The installer:
    password; with neither, it makes a random one, shows it once and
    requires a change at the first login;
 4. partitions the disk (GPT: BIOS boot, 512 MB EFI system partition, ext4
-   root), copies the system exactly as shipped on the stick (not the live
-   session's changes), removes the live-only parts (password-less sudo,
-   desktop auto-login, live-boot), and installs GRUB for UEFI (signed shim
-   for Secure Boot, plus the fallback path `EFI/BOOT`) or BIOS, with no
-   network needed.
+   root), copies the system exactly as shipped on the stick, removes the
+   live-only parts (password-less sudo, desktop auto-login, live-boot), and
+   installs GRUB for UEFI (signed shim for Secure Boot, plus the fallback
+   path `EFI/BOOT`) or BIOS, with no network needed;
+5. carries the live session's settings over as a profile: stations, SSH
+   public keys, time zone, keyboard, extra packages (installed at the first
+   boot). `--profile FILE` uses a saved profile, `--profile none` skips it.
 
 Options for scripted installs: `--disk /dev/nvme0n1 --yes-erase
---password-file FILE --ssh-key FILE --hostname NAME --serial-console`.
+--password-file FILE --ssh-key FILE --hostname NAME --serial-console
+--profile auto|none|FILE`.
 The installed system keeps hostname `sdrbox`, user `sdr`, SSH, the firewall
 and the first-boot wizard, like a box set up with `01-install.sh`.
 
@@ -278,7 +300,8 @@ sudo image/build-live.sh ubuntu --arch arm64 --no-desktop
 
 Results land in `dist/image/`: the ISO, its `.sha256` and the package list
 (`.packages.txt`). Options: `--no-desktop` (console only, smaller),
-`--mirror URL`, `--comp zstd` (faster build, larger ISO), `--hostname`,
+`--mirror URL`, `--comp xz|zstd` (default `auto`: zstd unless the ISO
+would come near 2 GiB, then xz), `--hostname`,
 `--user`, `--work DIR`, `--keep-work`.
 
 How it is put together: `mmdebstrap` builds the root filesystem with
@@ -298,9 +321,13 @@ SSH host keys, no token, root locked, size under GitHub's 2 GiB limit for
 release files). On amd64 the [boot test](../scripts/ci/live-boot-test.sh)
 runs the image in QEMU with KVM: the GRUB menu from DVD and stick under BIOS,
 UEFI and UEFI with Secure Boot; the live session (SDR box, SSH, dashboard
-on simulated radios); persistence created, written and read back across
-reboots; and installs to an empty disk under BIOS and UEFI, each booted to
-its login prompt.
+on simulated radios, Vulkan accelerator, zram swap); persistence created,
+written and read back across reboots; a FAT data disk labelled
+`SDRBOX-DATA` mounted on `/srv/sdr`, a profile and a persistence file saved
+on it, a fresh RAM-only boot that gets the profile back, and a boot that
+uses the persistence file; and installs to an empty disk under BIOS and
+UEFI that carry the live session's settings over, each booted to its login
+prompt.
 
 ## Raspberry Pi SD-card images
 
@@ -367,9 +394,9 @@ an arm64 runner and checks what is inside them
 for pull requests that touch them (test build of the release variant,
 nothing kept), for every release (called by release.yml, built with
 `--first-boot-credentials` and attached to the release), and on demand
-(**Actions → Raspberry Pi image → Run workflow**: with *release_tag* it
-attaches to that release, without it a personal image with the
-`SDRBOX_IMAGE_PASSWORD_HASH` secret is kept as an artifact for 14 days).
+(**Actions → Raspberry Pi image → Run workflow**). With *release_tag* the
+images attach to that release. Without it, the same first-boot variant
+is kept as an artifact for 14 days. Build personal images locally.
 
 ## Updating the pins
 

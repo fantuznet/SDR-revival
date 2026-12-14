@@ -252,6 +252,8 @@ class LiveImageAssets(unittest.TestCase):
         self.assertIn("Ubuntu 26.04, 64-bit ARM", release.label_for(assets[0]))
         self.assertIn("SHA-256", release.label_for(assets[1]))
         block = release.downloads_block("o/r", "v0.6.0", assets)
+        self.assertIn("Verify packages and the commit log", block)
+        self.assertIn("sha256sum --check IMAGE.sha256", block)
         rows = [r.split("`")[1] for r in block.splitlines() if r.startswith("| [")]
         self.assertEqual(rows, [assets[4], assets[2], assets[3], assets[0], assets[1]])
 

@@ -1,9 +1,11 @@
 import io
 import json
 import sqlite3
+import sys
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -51,7 +53,7 @@ def test_default_items_skip_duplicate_stations_in_etc_sdrbox():
     assert "stations" not in names and "sdrbox-etc" in names
 
 
-def test_create_restore_round_trip(box):
+def test_create_restore_round_trip(box, monkeypatch):
     items = [
         backup.Item("sdrbox-etc", box.etc, "dir"),
         backup.Item("messages", box.db, "sqlite"),
@@ -73,9 +75,71 @@ def test_create_restore_round_trip(box):
     assert con.execute("select x from m").fetchall() == [("hello",)]
     con.close()
     assert (target / box.etc.relative_to("/") / "token").read_text() == "secret\n"
-    # Restoring again keeps the files it replaces.
-    backup.restore(archive, target)
-    assert list((target / box.owrx.relative_to("/")).glob("settings.json.before-restore-*"))
+    # Restoring again leaves identical files alone and keeps the ones it replaces.
+    owrx_settings = target / box.owrx.relative_to("/") / "settings.json"
+    assert backup.restore(archive, target) == []
+    assert not list(owrx_settings.parent.glob("settings.json.before-restore-*"))
+    owrx_settings.write_text("changed")
+    existing = owrx_settings.stat()
+    chown = Mock()
+    monkeypatch.setattr(backup.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(backup.os, "fchown", chown)
+    assert backup.restore(archive, target) == [owrx_settings]
+    chown.assert_called_once_with(ANY, existing.st_uid, existing.st_gid)
+    assert list(owrx_settings.parent.glob("settings.json.before-restore-*"))
+
+
+def test_restore_ownership_uses_local_service_accounts(tmp_path, monkeypatch):
+    token = tmp_path / "etc/sdrbox/token"
+    db = tmp_path / "var/lib/sdrbox/messages.db"
+    monkeypatch.setattr(backup, "_TOKEN", token)
+    monkeypatch.setattr(backup, "_MESSAGES", db)
+    groups = {"plugdev": SimpleNamespace(gr_gid=89)}
+    users = {"sdr": SimpleNamespace(pw_uid=987)}
+    monkeypatch.setitem(sys.modules, "grp", SimpleNamespace(getgrnam=groups.__getitem__))
+    monkeypatch.setitem(sys.modules, "pwd", SimpleNamespace(getpwnam=users.__getitem__))
+    ops = Mock()
+    ops.geteuid.return_value = 0
+    monkeypatch.setattr(backup, "os", ops)
+
+    backup._restore_permissions(12, token, 0o777)
+    ops.fchown.assert_called_once_with(12, 0, 89)
+    ops.fchmod.assert_called_once_with(12, 0o640)
+    ops.reset_mock()
+    backup._restore_permissions(13, db, 0o777)
+    ops.fchown.assert_called_once_with(13, 987, 89)
+    ops.fchmod.assert_called_once_with(13, 0o600)
+
+    ops.reset_mock()
+    backup._restore_permissions(14, tmp_path / "offline/etc/sdrbox/token", 0o4600)
+    ops.fchmod.assert_called_once_with(14, 0o600)
+    users.clear()
+    backup._restore_permissions(15, db, 0o777)
+    ops.fchmod.assert_called_with(15, 0o600)
+    ops.geteuid.return_value = 1000
+    backup._restore_permissions(16, token, 0o640)
+    ops.fchown.assert_not_called()
+
+
+def test_restore_ownership_preserves_existing_file(tmp_path, monkeypatch):
+    target = tmp_path / "custom.db"
+    target.write_bytes(b"original")
+    existing = target.stat()
+    ops = Mock()
+    ops.geteuid.return_value = 0
+    monkeypatch.setattr(backup, "os", ops)
+    backup._restore_permissions(17, target, 0o600)
+    ops.fchown.assert_called_once_with(17, existing.st_uid, existing.st_gid)
+    monkeypatch.setattr(backup, "_MESSAGES", target)
+    backup._restore_permissions(18, target, 0o777)
+    ops.fchmod.assert_called_with(18, 0o600)
+    monkeypatch.setattr(backup, "_TOKEN", target)
+    backup._restore_permissions(19, target, 0o777)
+    ops.fchmod.assert_called_with(19, 0o600 | (existing.st_mode & 0o040))
+    ops.reset_mock()
+    ops.geteuid.return_value = 1000
+    backup._restore_permissions(17, target, 0o600)
+    ops.fchown.assert_not_called()
 
 
 def evil_archive(path: Path, member: str, manifest: dict | None = None):
@@ -107,6 +171,21 @@ def test_restore_refuses_bad_archives(tmp_path, member, manifest, msg):
     evil_archive(arc, member, manifest)
     with pytest.raises(backup.RestoreError, match=msg):
         backup.plan_restore(arc, tmp_path / "root")
+
+
+def test_restore_confines_manifest_to_destination(tmp_path):
+    arc = tmp_path / "bad.tar.gz"
+    root = tmp_path / "root"
+    root.mkdir()
+    item = {"name": "x", "path": "/../outside", "kind": "file"}
+    evil_archive(arc, "items/x", {"format": 1, "items": [item]})
+    with pytest.raises(backup.RestoreError, match="unsafe"):
+        backup.plan_restore(arc, root)
+    (root / "etc").symlink_to(tmp_path, target_is_directory=True)
+    evil_archive(arc, "items/x")
+    with pytest.raises(backup.RestoreError, match="symlink"):
+        backup.restore(arc, root)
+    assert not (tmp_path / "x").exists()
 
 
 def test_restore_refuses_archives_without_manifest(tmp_path):

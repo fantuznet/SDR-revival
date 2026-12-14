@@ -4,7 +4,7 @@ Architecture: all
 Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
 Depends: python3 (>= 3.11), python3-yaml, python3-fastapi, python3-uvicorn, python3-soapysdr, systemd | systemd-standalone-sysusers | systemd-sysusers
-Recommends: python3-sgp4, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf, rtl-sdr, rtl-433, multimon-ng, direwolf
+Recommends: python3-sgp4, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf, rtl-sdr, rtl-433, multimon-ng, direwolf, systemd-zram-generator, exfatprogs, dosfstools
 Suggests: sdr-box, docker.io
 Section: hamradio
 Priority: optional
@@ -17,4 +17,7 @@ Description: assign several SDRs to jobs, supervise them, one web dashboard
  .
  Includes sdrbox.service (runs as the system user "sdr", group plugdev),
  sdrbox-firstboot.service (runs "sdrbox setup" once radios are plugged in),
- udev access for the supported radios and the sdr-record / sdr-check tools.
+ udev access for the supported radios and the sdr-record / sdr-check tools,
+ sdrbox-profile.service (applies a box profile found at boot) and the
+ external data disk (a filesystem labelled SDRBOX-DATA is mounted on the
+ data folder when plugged in).

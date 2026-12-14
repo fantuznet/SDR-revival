@@ -38,6 +38,8 @@ fi
 unit_exists() { [ -f "/lib/systemd/system/$1" ] || [ -f "/usr/lib/systemd/system/$1" ] || [ -f "/etc/systemd/system/$1" ]; }
 if unit_exists sdrbox-firstboot.service; then
   systemctl enable sdrbox-firstboot.service && echo "enabled sdrbox-firstboot.service"
+  systemctl enable sdrbox-profile.service sdrbox-profile-packages.service 2>/dev/null \
+    && echo "enabled sdrbox-profile.service"
 elif [ -x /opt/sdr-box/src/scripts/01-install.sh ]; then
   cat > /etc/systemd/system/sdr-box-image-firstboot.service <<UNIT
 [Unit]

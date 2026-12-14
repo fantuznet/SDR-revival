@@ -71,6 +71,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
   WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
   passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
   privacy-preserving WiFi client counter.
+- A single external partition labelled `SDRBOX-DATA`
+  (ext4, exFAT, FAT, NTFS) is mounted on the data folder when plugged in
+  (udev rule + `sdr-box-storage@.service`), with folders for recordings,
+  captures, validation results, backups and profiles. `sdrbox storage
+  status|prepare|mount|umount|save|eject`.
+- Box profiles: `sdrbox profile export|show|apply|find` write and apply one
+  file with a box's stations, settings, SSH public keys, time zone,
+  keyboard, locale and extra packages, never a password (the dashboard
+  token and OpenWebRX+ users only with `--with-secrets`).
+  `sdrbox-profile.service` applies one at boot from the boot stick or a
+  trusted data disk (opt-in), on a fresh Raspberry Pi card from the boot
+  partition, on any box from `/var/lib/sdrbox/pending-profile.tar.gz`;
+  extra packages follow once online (`sdrbox-profile-packages.service`).
+  [docs/storage-and-profiles.md](docs/storage-and-profiles.md).
+- Live images: the Vulkan GPU accelerator (`sdrdsp-vulkan`, Mesa drivers)
+  is built in; the installer carries the live session's settings over as a
+  profile (`sdrbox-live install --profile auto|none|FILE`); `sdrbox-live
+  persistence --file DIR` keeps changes in a file on another disk;
+  `sdrbox-live status` shows data disk, memory, swap and compression.
+- Compressed swap in RAM (zram, zstd, half the RAM up to 4 GiB) on every
+  box that has `systemd-zram-generator` (now recommended by `sdrbox`;
+  installed in the live and Raspberry Pi images).
+
 - Five more inventions (19 in all): `wspr` (propagation panel from your
   decodes and the wspr.live archive: bands, farthest path, km per watt,
   day/night/greyline), `aprs` (plain, compressed, Mic-E and object
@@ -124,8 +147,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Backups now record a SHA-256 for every file and SQLite's integrity check of
   the database copy, and `sdrbox backup` reads back what it wrote.
 
+### Changed
+
+- Live images compress the root filesystem with zstd (several times faster
+  to unpack: boot, program starts, "copied to RAM") unless the image would
+  come near GitHub's 2 GiB limit, then xz (`build-live.sh --comp auto`, the
+  new default).
+- `sdrbox restore` (and `profile apply`) leaves files that are already
+  identical alone instead of keeping a `.before-restore` copy of each.
+
 ### Fixed
 
+- Unattended installer checks now use disposable credentials and discard
+  their test ISOs. All Pi workflow builds take credentials at first boot.
+- The live installer stops on disk or copy failures and checks credentials
+  before erasing a target. Persistence checks the boot medium and partition
+  geometry. Data disk operations reject busy and ambiguous devices. Private
+  backups require Linux file permissions. An interrupted profile copy keeps
+  the previous file, and failed unmounts leave the partition contents intact.
+- Live and Raspberry Pi images: the unit that makes SSH host keys at the
+  first boot was ordered after basic.target and before ssh.socket, which
+  starts earlier on Ubuntu; systemd could break that cycle by dropping
+  ssh.socket, leaving SSH closed.
 - A decoder that printed bytes that are not UTF-8 stopped its job's output
   reader: the job showed "running" forever, its decodes were lost and its
   pipe filled up. Output is now decoded with replacement characters.

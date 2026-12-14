@@ -35,6 +35,7 @@ import tarfile
 import tempfile
 import time
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -44,6 +45,8 @@ from . import __version__
 from . import config as cfg
 
 FORMAT = 1
+_TOKEN = Path("/etc/sdrbox/token")
+_MESSAGES = Path("/var/lib/sdrbox/messages.db")
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,7 @@ def default_items(config_path: Path) -> list[Item]:
         Item("sdrbox-defaults", Path("/etc/default/sdrbox"), "file"),
         Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
     ]
-    db = Path("/var/lib/sdrbox/messages.db")
+    db = _MESSAGES
     owrx: Path | None = Path("/var/lib/openwebrx")
     try:
         conf = cfg.load(config_path)
@@ -126,11 +129,30 @@ def _sqlite_check(path: Path) -> str:
     return "; ".join(str(r[0]) for r in rows)
 
 
-def create(items: list[Item], out: Path) -> dict:
+# Top-level members a backup or profile may carry besides items/ (written by
+# the caller through `extra`, ignored by restore).
+EXTRA_MEMBERS = ("manifest.json", "profile.yaml")
+
+TarFilter = Callable[[tarfile.TarInfo], "tarfile.TarInfo | None"]
+
+
+def create(
+    items: list[Item],
+    out: Path,
+    *,
+    tar_filter: TarFilter | None = None,
+    extra: dict[str, bytes] | None = None,
+    kind: str = "backup",
+) -> dict:
     """Write the archive, then read it back. Returns the manifest (items found
-    and missing, checksums, and "problems": empty when the archive is whole)."""
+    and missing, checksums, and "problems": empty when the archive is whole).
+
+    `tar_filter` may drop files of dir items (return None) and `extra` adds
+    top-level files such as a profile's profile.yaml.
+    """
     manifest = {
         "format": FORMAT,
+        "kind": kind,
         "sdrbox": __version__,
         "host": platform.node(),
         "created": time.time(),
@@ -169,10 +191,15 @@ def create(items: list[Item], out: Path) -> dict:
                     for path, name in files:
                         data = path.read_bytes()
                         info = tar.gettarinfo(str(path), arcname=name)
+                        if tar_filter is not None and tar_filter(info) is None:
+                            continue
                         info.size = len(data)  # the file may have grown since stat
                         tar.addfile(info, io.BytesIO(data))
                         manifest["checksums"][name] = _sha256(data)
                 manifest["items"].append(entry)
+            for name, data in (extra or {}).items():
+                _add_bytes(tar, name, data)
+                manifest["checksums"][name] = _sha256(data)
             _add_bytes(tar, "manifest.json", json.dumps(manifest, indent=2).encode())
     finally:
         os.umask(old_umask)
@@ -263,10 +290,23 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
     """(member name, destination) for every file in the archive."""
     with tarfile.open(archive, "r:gz") as tar:
         manifest = _read_manifest(tar, archive)
-        dest = {f"items/{i['name']}": Path(i["path"]) for i in manifest["items"]}
+        dest = {}
+        for item in manifest.get("items", []):
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(k), str) and item[k] for k in ("name", "path", "kind")
+            ):
+                raise RestoreError(f"{archive}: malformed restore item")
+            prefix = f"items/{item['name']}"
+            if prefix in dest or "/" in item["name"]:
+                raise RestoreError(f"{archive}: ambiguous restore item {prefix}")
+            dest[prefix] = Path(item["path"])
+        seen = set()
         out = []
         for m in tar.getmembers():
-            if m.name == "manifest.json" or m.isdir():
+            if m.name in seen:
+                raise RestoreError(f"{archive}: duplicate member {m.name!r}")
+            seen.add(m.name)
+            if m.name in EXTRA_MEMBERS or m.isdir():
                 continue
             if not _safe_member(m.name) or not (m.isfile()):
                 raise RestoreError(f"{archive}: refusing member {m.name!r}")
@@ -277,11 +317,44 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
             target = dest[prefix] / rel if rel else dest[prefix]
             if not target.is_absolute():
                 raise RestoreError(f"{archive}: {target} is not an absolute path")
-            out.append((m.name, root / target.relative_to("/")))
+            if ".." in target.parts or target.anchor != "/":
+                raise RestoreError(f"{archive}: unsafe restore path {target}")
+            path = root.resolve() / target.relative_to("/")
+            if path.resolve() != path or path.is_symlink():
+                raise RestoreError(f"{archive}: refusing a symlink in {path}")
+            out.append((m.name, path))
         return out
 
 
+def _restore_permissions(fd: int, target: Path, mode: int) -> None:
+    """Use the destination's owners, never numeric IDs from another box."""
+    if target in (_TOKEN, _MESSAGES):
+        mode = 0o600
+    if os.geteuid() == 0:
+        if target.is_file():
+            existing = target.stat(follow_symlinks=False)
+            os.fchown(fd, existing.st_uid, existing.st_gid)
+            if target == _TOKEN:
+                mode |= existing.st_mode & 0o040
+        elif target in (_TOKEN, _MESSAGES):
+            # Only the installed paths use this host's service accounts. A
+            # staging tree (--root) may have an entirely different passwd file.
+            import grp
+            import pwd
+
+            try:
+                gid = grp.getgrnam("plugdev").gr_gid
+                uid = 0 if target == _TOKEN else pwd.getpwnam("sdr").pw_uid
+            except KeyError:
+                pass  # No installed service account: leave the caller as owner.
+            else:
+                os.fchown(fd, uid, gid)
+                mode = 0o640 if target == _TOKEN else 0o600
+    os.fchmod(fd, mode & 0o777)
+
+
 def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
+    """Write every file; one that already has the same content is left alone."""
     written = []
     steps = plan_restore(archive, root)
     problems = verify(archive)
@@ -293,17 +366,26 @@ def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
             member = tar.getmember(name)
             data = tar.extractfile(member).read()  # type: ignore[union-attr]
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file() and not target.is_symlink() and target.read_bytes() == data:
+                continue  # already the same: no copy, no .before-restore file
             # Through a temporary name: a crash leaves the old file or the new
             # one, never half of either.
-            tmp = target.with_name(f".{target.name}.restoring")
-            with open(tmp, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, member.mode & 0o777)
-            if target.exists():
-                target.rename(target.with_name(f"{target.name}.before-restore-{stamp}"))
-            tmp.rename(target)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+                tmp = Path(f.name)
+                try:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    _restore_permissions(f.fileno(), target, member.mode)
+                    if target.exists():
+                        # Keep the old file in place until the atomic replacement.
+                        before = target.with_name(f"{target.name}.before-restore-{stamp}")
+                        if before.exists():
+                            before = before.with_name(f"{before.name}-{tmp.name}")
+                        os.link(target, before)
+                    tmp.replace(target)
+                finally:
+                    tmp.unlink(missing_ok=True)
             written.append(target)
     return written
 

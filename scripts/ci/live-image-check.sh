@@ -66,9 +66,17 @@ for f in usr/bin/sdrbox usr/bin/rtl_433 usr/bin/multimon-ng usr/sbin/sdrbox-live
          etc/systemd/system/sdr-live-credentials.service etc/systemd/system/sdr-live-installer.service \
          etc/systemd/system/sdr-ssh-hostkeys.service var/lib/sdr-box-live/debs/efi \
          etc/systemd/system/sysinit.target.wants/sdr-live-credentials.service \
-         etc/sudoers.d/010-sdr-box-live usr/sbin/sshd usr/sbin/nft; do
+         etc/sudoers.d/010-sdr-box-live usr/sbin/sshd usr/sbin/nft \
+         usr/lib/sdrdsp/libsdrdsp-vk.so usr/bin/vulkaninfo \
+         etc/systemd/system/multi-user.target.wants/sdrbox-profile.service \
+         etc/systemd/system/multi-user.target.wants/sdrbox-profile-packages.service \
+         usr/lib/systemd/system/sdr-box-storage@.service usr/lib/udev/rules.d/61-sdr-box-storage.rules \
+         usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf usr/lib/systemd/system-generators/zram-generator; do
   chk "rootfs has /$f" grep -qx "squashfs-root/$f" "$W/list"
 done
+chk "no Vulkan build tools left (glslang)" sh -c "! grep -qx 'squashfs-root/usr/bin/glslangValidator' '$W/list'"
+x /live/filesystem.comp "$W/comp" 2>/dev/null || true
+echo "   squashfs compression: $(cat "$W/comp" 2>/dev/null || echo unknown)"
 chk "rootfs has a live-boot initramfs hook" grep -q 'squashfs-root/usr/share/initramfs-tools/scripts/live' "$W/list"
 chk "rootfs has no SSH host keys" sh -c "! grep -q 'squashfs-root/etc/ssh/ssh_host_' '$W/list'"
 chk "rootfs has no dashboard token" sh -c "! grep -qx 'squashfs-root/etc/sdrbox/token' '$W/list'"

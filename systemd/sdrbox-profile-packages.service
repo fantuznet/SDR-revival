@@ -1,0 +1,18 @@
+# sdrbox: install the extra packages an applied profile asks for, once the
+# network is up (list in /var/lib/sdrbox/profile-packages.pending; names that
+# fail stay in it for the next boot).
+[Unit]
+Description=sdrbox: install the packages a profile asks for
+Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/storage-and-profiles.md
+ConditionPathExists=/var/lib/sdrbox/profile-packages.pending
+Wants=network-online.target
+After=network-online.target sdrbox-profile.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sdrbox profile packages
+TimeoutStartSec=30min
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
