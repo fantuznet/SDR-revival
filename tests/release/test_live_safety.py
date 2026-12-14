@@ -196,16 +196,20 @@ class LiveSafety(unittest.TestCase):
             )
 
     def test_target_size_fails_closed(self):
-        size = 'min_install_bytes() { echo 8589934592; }\n'
+        size = "min_install_bytes() { echo 8589934592; }\n"
         self.shell(size + "check_install_size /dev/does-not-exist")
         for bytes_ in ("", "x", "1000"):
             self.shell(
                 size + 'cat() { echo 0; }; blockdev() { echo "' + bytes_ + '"; }\n'
                 "check_install_size /dev/fake"
             )
-        self.shell(size + "cat() { echo 1; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake")
         self.shell(
-            size + "cat() { echo 0; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake",
+            size
+            + "cat() { echo 1; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake"
+        )
+        self.shell(
+            size
+            + "cat() { echo 0; }; blockdev() { echo 9999999999; }\ncheck_install_size /dev/fake",
             ok=True,
         )
 
