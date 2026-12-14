@@ -37,7 +37,7 @@ jobs:
       - name: Ruff format is applied
         run: ruff format --check --diff .
       - name: Shellcheck every tracked shell script
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck -x -S warning
+        run: git ls-files -z '*.sh' image/kiosk/sdr-kiosk image/kiosk/sdr-kiosk-setup | xargs -0 shellcheck -x -S warning
       - name: Validate GNU Radio flowgraph structure
         run: python scripts/ci/check_grc.py
       - name: Lint Markdown with pinned markdownlint-cli2
@@ -427,6 +427,30 @@ jobs:
           PY
           done
 
+  kiosk:
+    # The touch kiosk (07-kiosk.sh) as the Pi images install it, on both
+    # systems and both architectures: boot-file settings and config.txt per
+    # panel, the install, and cage (headless) opening the kiosk page in
+    # sdr-kiosk-web (WebKitGTK).
+    name: Touch kiosk (${{ matrix.image }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every kiosk package resolves
+        run: scripts/ci-check-packages.sh kiosk
+      - name: Settings, install and the page in cage
+        run: scripts/ci/kiosk-test.sh
+
   edge:
     # The Raspberry Pi edge-node install (01-install.sh --edge) natively on
     # arm64, on both systems the Pi images are built from.
@@ -486,7 +510,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, edge, vulkan, perf]
+    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, kiosk, edge, vulkan, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

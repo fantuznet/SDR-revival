@@ -29,8 +29,8 @@ STATIC = Path(__file__).parent / "static"
 CSRF_HEADER = "X-Sdrbox"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
-# Reachable without the token: the page itself (it shows the login form).
-OPEN_PATHS = ("/", "/api/auth", "/api/login", "/api/logout")
+# Reachable without the token: the pages themselves (they show the login form).
+OPEN_PATHS = ("/", "/kiosk", "/api/auth", "/api/login", "/api/logout")
 FEED_ON_PAGE = 60
 
 
@@ -122,6 +122,11 @@ def create_app(
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/kiosk", include_in_schema=False)
+    def kiosk():
+        """Full-screen touch view with an idle screensaver (docs/kiosk.md)."""
+        return FileResponse(STATIC / "kiosk.html")
 
     @app.get("/api/auth")
     def auth(request: Request):

@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>sdrbox kiosk</title>
+<link rel="icon" href="data:,">
+<!--
+  Touch kiosk for a small screen next to the box (Raspberry Pi 7" panel,
+  HDMI or SPI touch screens). Same API as the dashboard. After `idle`
+  seconds without a touch, a screensaver cycles live data; a tap wakes it.
+  URL options (the kiosk service builds them from /etc/sdr-box/kiosk.conf):
+    mode=ui | screensaver | ui-only    idle=120 (seconds)   slide=12 (seconds)
+    slides=overview,decodes,map,waterfall,activity,system   control=1|0
+    dim=23-7 (hours the screensaver dims)   cursor=0 (hide the pointer)
+    #token=...  (logs in once)
+  See docs/kiosk.md. Nothing here loads from outside the box.
+-->
+<style>
+  :root {
+    --bg: #0d1016; --card: #171c25; --card2: #1f2632; --text: #e8ebf1; --muted: #8e99ab; --line: #2a3240;
+    --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #5d6778; --accent: #7aa2ff;
+    --k-adsb: #7aa2ff; --k-aprs: #3ccb8f; --k-ism: #f5a524; --k-pager: #d38cff; --k-ais: #4fd1e8; --k-other: #a8b3c4;
+    --bar: 56px; --nav: 72px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+         font: 17px/1.4 system-ui, -apple-system, "DejaVu Sans", sans-serif;
+         user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  body.nocursor, body.nocursor * { cursor: none !important; }
+  button { font: inherit; color: inherit; background: var(--card2); border: 1px solid var(--line);
+           border-radius: 12px; min-height: 48px; padding: 8px 16px; touch-action: manipulation; }
+  button:active { filter: brightness(1.4); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  button.stop { background: #3a1f1f; border-color: #6a2b2b; }
+  button:disabled { opacity: .4; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--fail); }
+  .tag { display: inline-block; font-size: 13px; padding: 1px 8px; border-radius: 6px; background: var(--card2); color: var(--muted); }
+
+  #bar { height: var(--bar); display: flex; align-items: center; gap: 14px; padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  #bar b { font-size: 19px; }
+  #bar .sp { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #clock { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
+  #live::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--idle); }
+  #live.on::before { background: var(--ok); }
+  #saver-btn { min-height: 40px; padding: 4px 12px; }
+
+  main { position: absolute; top: var(--bar); bottom: var(--nav); left: 0; right: 0; overflow-y: auto; padding: 14px 16px; -webkit-overflow-scrolling: touch; }
+  section { display: none; } section.on { display: block; }
+  nav { position: absolute; bottom: 0; left: 0; right: 0; height: var(--nav); display: flex; background: var(--card); border-top: 1px solid var(--line); }
+  nav button { flex: 1; border: 0; border-radius: 0; background: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 14px; min-height: var(--nav); }
+  nav button svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  nav button.on { color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .head b { font-size: 19px; }
+  .st { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .st .what { flex: 1; min-width: 0; }
+  .st .what b { display: block; }
+  .st .what span { display: block; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chips button { min-height: 44px; border-radius: 22px; }
+  .chips button.on { background: var(--accent); color: #0b1020; border-color: var(--accent); }
+  .msg { display: flex; gap: 12px; align-items: baseline; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  .msg time { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; flex: none; }
+  .msg .k { flex: none; width: 12px; height: 12px; border-radius: 3px; align-self: center; }
+  .msg .body { min-width: 0; word-break: break-word; }
+  .msg .body b { margin-right: 8px; }
+
+  .map-wrap { position: relative; height: calc(100vh - var(--bar) - var(--nav) - 28px); min-height: 240px; background: var(--card); border-radius: 14px; border: 1px solid var(--line); overflow: hidden; }
+  .map-wrap svg { width: 100%; height: 100%; display: block; }
+  .legend { position: absolute; left: 12px; bottom: 10px; font-size: 14px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; }
+
+  .wf { position: relative; background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
+  .wf canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .wf .axis { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; padding: 4px 10px; font-size: 13px; background: rgb(0 0 0 / .55); }
+  #owrx-frame { width: 100%; height: calc(100vh - var(--bar) - var(--nav) - 100px); border: 0; border-radius: 14px; background: #000; }
+
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+  /* Screensaver: full screen, dark, slides cross-fade; it moves a little at
+     every slide so no pixel stays lit the same way for hours. */
+  #saver { position: fixed; inset: 0; z-index: 10; background: #000; color: #dfe5ee; overflow: hidden; transition: opacity 1s; }
+  #saver.dim { opacity: .35; }
+  #saver .stage { position: absolute; inset: 28px 36px 64px; transition: transform 1.2s ease; }
+  #saver .slide { position: absolute; inset: 0; opacity: 0; transition: opacity .9s; display: flex; flex-direction: column; overflow: hidden; }
+  #saver .slide.on { opacity: 1; }
+  #saver h2 { margin: 0 0 14px; font-size: 22px; letter-spacing: .5px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+  #saver .foot { position: absolute; left: 36px; right: 36px; bottom: 18px; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 16px; }
+  #saver .foot .sp { flex: 1; }
+  #saver .pips span { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #333b48; margin-left: 6px; }
+  #saver .pips span.on { background: var(--accent); }
+  .big-clock { font-size: clamp(64px, 17vw, 190px); font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; }
+  .big-date { font-size: clamp(18px, 3.4vw, 34px); color: var(--muted); margin-top: 6px; }
+  .stats { display: flex; gap: clamp(16px, 4vw, 48px); margin-top: auto; flex-wrap: wrap; }
+  .stats div b { display: block; font-size: clamp(28px, 6vw, 64px); font-weight: 300; }
+  .stats div span { color: var(--muted); font-size: clamp(13px, 2vw, 18px); }
+  .ss-msgs .msg { font-size: clamp(16px, 3vw, 28px); border-color: #1a2029; }
+  .ss-msgs .msg time { font-size: clamp(13px, 2.2vw, 20px); }
+  .bars { display: grid; gap: 10px; }
+  .bars .row { display: grid; grid-template-columns: minmax(80px, 22%) 1fr 70px; align-items: center; gap: 12px; font-size: clamp(16px, 2.6vw, 24px); }
+  .bars .row i { display: block; height: clamp(14px, 3vw, 28px); border-radius: 6px; }
+  .bars .row em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+  .spark { width: 100%; height: 30%; margin-top: auto; }
+
+  #login { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; justify-content: center; }
+  #login form { width: min(460px, 92vw); display: grid; gap: 14px; }
+  #login input { font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  #toast { position: fixed; left: 50%; bottom: calc(var(--nav) + 16px); transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 18px; z-index: 5; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b id="host">sdrbox</b>
+  <span class="sp muted" id="summary">connecting…</span>
+  <span id="live" class="small muted">offline</span>
+  <span id="clock"></span>
+  <button id="saver-btn" title="Screensaver now" aria-label="Screensaver now">&#9681;</button>
+</div>
+
+<main>
+  <section id="tab-receivers" class="on">
+    <div id="receivers" class="grid"></div>
+  </section>
+  <section id="tab-decodes">
+    <div class="chips" id="kinds"></div>
+    <div id="decodes"></div>
+  </section>
+  <section id="tab-map">
+    <div class="map-wrap"><svg id="map" viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="legend" id="map-legend"></div></div>
+  </section>
+  <section id="tab-spectrum">
+    <div id="owrx-box" class="card" hidden style="margin-bottom:12px">
+      <div class="head"><b>OpenWebRX+</b><span class="muted small">live waterfall in the browser</span>
+        <span style="flex:1"></span><button id="owrx-toggle" class="primary">Show</button></div>
+      <iframe id="owrx-frame" title="OpenWebRX+" hidden></iframe>
+    </div>
+    <div class="card">
+      <div class="head"><b>Latest capture</b><span class="muted small" id="wf-name"></span></div>
+      <div class="wf" style="height:46vh"><canvas id="wf-canvas" width="512" height="200"></canvas>
+        <div class="axis" id="wf-axis"><span class="muted">no captures yet</span></div></div>
+    </div>
+  </section>
+  <section id="tab-system">
+    <div class="grid">
+      <div class="card"><div class="head"><b>This box</b></div><dl class="kv" id="sys"></dl></div>
+      <div class="card"><div class="head"><b>Health</b><span style="flex:1"></span><button id="health-run">Check now</button></div><table id="health"></table></div>
+    </div>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-tab="receivers" class="on"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 18V9l6-5 6 5v9M10 18v-5h4v5"/></svg>Receivers</button>
+  <button data-tab="decodes"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Decodes</button>
+  <button data-tab="map"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Map</button>
+  <button data-tab="spectrum"><svg viewBox="0 0 24 24"><path d="M3 18l3-6 3 3 3-9 3 7 3-3 3 8"/></svg>Spectrum</button>
+  <button data-tab="system"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>System</button>
+</nav>
+
+<div id="saver" hidden>
+  <div class="stage" id="stage"></div>
+  <div class="foot"><span id="ss-clock"></span><span class="sp" id="ss-title"></span><span class="small">tap to wake</span><span class="pips" id="pips"></span></div>
+</div>
+
+<div id="login" hidden>
+  <form id="login-form">
+    <b style="font-size:22px">sdrbox kiosk</b>
+    <span class="muted">This box needs its dashboard token. The kiosk service passes it by itself when it can read /etc/sdrbox/token (docs/kiosk.md).</span>
+    <input id="login-token" type="password" autocomplete="current-password" placeholder="token">
+    <button class="primary" type="submit">Log in</button>
+    <span id="login-err" style="color:var(--fail)"></span>
+  </form>
+</div>
+<div id="toast" hidden></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+// ---------------------------------------------------------------- options
+const Q = new URLSearchParams(location.search);
+const num = (k, d, lo, hi) => { const v = Number(Q.get(k)); return Q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+const ALL_SLIDES = ["overview", "decodes", "map", "waterfall", "activity", "system"];
+const OPT = {
+  mode: ["ui", "screensaver", "ui-only"].includes(Q.get("mode")) ? Q.get("mode") : "ui",
+  idle: num("idle", 120, 0, 86400),
+  slide: num("slide", 12, 3, 600),
+  slides: (Q.get("slides") || ALL_SLIDES.join(",")).split(",").map((s) => s.trim()).filter((s) => ALL_SLIDES.includes(s)),
+  control: Q.get("control") !== "0",
+  dim: /^\d{1,2}-\d{1,2}$/.test(Q.get("dim") || "") ? Q.get("dim").split("-").map(Number) : null,
+};
+if (!OPT.slides.length) OPT.slides = ALL_SLIDES.slice();
+if (Q.get("cursor") === "0") document.body.classList.add("nocursor");
+
+// ---------------------------------------------------------------- API
+async function api(url, opts = {}) {
+  const method = opts.method || "GET";
+  const headers = method === "GET" ? {} : {"X-Sdrbox": "1", "Content-Type": "application/json"};
+  const r = await fetch(url, {method, headers, body: opts.body, credentials: "same-origin"});
+  if (r.status === 401) { showLogin(); throw new Error("login required"); }
+  return r;
+}
+async function getJSON(url) { const r = await api(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); }
+function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500); }
+async function post(url) {
+  try {
+    const r = await api(url, {method: "POST"});
+    if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) { /* not JSON */ } toast(d); }
+    load();
+  } catch (e) { toast(String(e.message || e)); }
+}
+
+// ---------------------------------------------------------------- state
+const S = {status: null, feed: [], kiosk: null, messages: [], stats: null, wf: null, wfMeta: null, kindFilter: null};
+
+// ---------------------------------------------------------------- formatting
+const hz = (f) => !f ? "" : f >= 1e9 ? (f / 1e9).toFixed(3).replace(/\.?0+$/, "") + " GHz" : f >= 1e6 ? (f / 1e6).toFixed(3).replace(/\.?0+$/, "") + " MHz" : f >= 1e3 ? (f / 1e3).toFixed(1) + " kHz" : f + " Hz";
+const two = (n) => String(n).padStart(2, "0");
+const hm = (d) => two(d.getHours()) + ":" + two(d.getMinutes());
+const hms = (t) => { const d = new Date(t * 1000); return hm(d) + ":" + two(d.getSeconds()); };
+const bytes = (n) => n == null ? "?" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
+const ACTIVE = ["running", "held", "restarting", "starting"];
+
+function dotFor(state) { return state === "running" || state === "held" ? "ok" : state === "failed" ? "fail" : ACTIVE.includes(state) ? "warn" : ""; }
+function describe(st) {
+  if (!st) return "";
+  if (st.run === "free") return "free for other software";
+  if (st.run === "openwebrx") return "OpenWebRX+ " + (st.profiles || []).join(", ");
+  if (st.run === "recorder") return "recording " + hz(st.freq);
+  if (st.run === "sdrdsp") return "sdrdsp " + String((st.extra || {}).mode || (st.extra || {}).command || "").toUpperCase() + " " + hz(st.freq);
+  return (st.decoder || st.run) + " " + hz(st.freq);
+}
+
+// What a decode is, for colour and filters. Mirrors the store's kinds.
+function kindOf(m) {
+  const d = m.data || {};
+  if (m.kind) return String(m.kind);
+  if (d.hex || d.icao || d.flight) return "adsb";
+  if (d.mmsi) return "ais";
+  if (d.src && d.dst) return "aprs";
+  if (d.protocol && /POCSAG|FLEX/i.test(d.protocol)) return "pager";
+  if (d.model) return "ism";
+  if (d.error) return "error";
+  return m.station || "other";
+}
+const KCOL = {adsb: "var(--k-adsb)", aprs: "var(--k-aprs)", ism: "var(--k-ism)", pager: "var(--k-pager)", ais: "var(--k-ais)", error: "var(--fail)"};
+const kcol = (k) => KCOL[k] || "var(--k-other)";
+function summary(m) {
+  const d = m.data || {};
+  const k = kindOf(m);
+  if (k === "adsb") return `<b>${esc(d.flight || d.hex || d.icao)}</b>${d.alt_baro != null ? esc(d.alt_baro) + " ft " : ""}${d.gs != null ? esc(Math.round(d.gs)) + " kt" : ""}${d.squawk ? " sq " + esc(d.squawk) : ""}`;
+  if (k === "aprs") return `<b>${esc(d.src)}</b>${esc(d.info || "")}`;
+  if (k === "ism") return `<b>${esc(d.model)}</b>${d.temperature_C != null ? esc(d.temperature_C) + " °C " : ""}${d.humidity != null ? esc(d.humidity) + " % " : ""}${d.id != null ? "<span class='muted'>id " + esc(d.id) + "</span>" : ""}`;
+  if (k === "ais") return `<b>${esc(d.shipname || d.mmsi)}</b>${d.speed != null ? esc(d.speed) + " kn " : ""}<span class="muted">${esc(d.mmsi)}</span>`;
+  if (k === "pager") return `<b>${esc(d.address)}</b>${esc(d.message || "")}`;
+  return Object.entries(d).slice(0, 6).map(([a, v]) => `<span class="muted">${esc(a)}</span> ${esc(typeof v === "object" ? JSON.stringify(v) : v)}`).join("  ");
+}
+function msgRow(m) {
+  const k = kindOf(m);
+  return `<div class="msg"><time>${hms(m.received)}</time><span class="k" style="background:${kcol(k)}"></span><div class="body">${summary(m)} <span class="tag">${esc(m.station)}</span></div></div>`;
+}
+
+// Positions for the map: readsb and APRS decodes that carry one.
+const APRS_POS = /^[!=/@](?:\d{6}[hz/])?(\d{2})(\d{2}\.\d{2})([NS]).(\d{3})(\d{2}\.\d{2})([EW])/;
+function position(d) {
+  if (Number.isFinite(d.lat) && Number.isFinite(d.lon)) return [d.lat, d.lon];
+  const p = typeof d.info === "string" && APRS_POS.exec(d.info);
+  if (!p) return null;
+  const lat = (+p[1] + p[2] / 60) * (p[3] === "S" ? -1 : 1), lon = (+p[4] + p[5] / 60) * (p[6] === "W" ? -1 : 1);
+  return [lat, lon];
+}
+
+// ---------------------------------------------------------------- receivers
+function renderReceivers() {
+  const s = S.status; if (!s) return;
+  const stations = Object.fromEntries(s.stations.map((x) => [x.name, x]));
+  const present = s.devices.filter((d) => d.present).length;
+  const active = s.stations.filter((x) => ACTIVE.includes(x.state)).length;
+  $("summary").textContent = `${present}/${s.devices.length} receivers · ${active} active`;
+  $("receivers").innerHTML = s.devices.map((d) => {
+    const cur = d.active ? stations[d.active] : null;
+    const dot = !d.present ? "fail" : cur ? dotFor(cur.state) : "";
+    const rows = d.stations.map((n) => {
+      const st = stations[n]; if (!st) return "";
+      const on = ACTIVE.includes(st.state);
+      const btn = !OPT.control ? "" : on
+        ? `<button class="stop" data-act="stop" data-name="${esc(n)}">Stop</button>`
+        : `<button class="primary" data-act="start" data-name="${esc(n)}" ${d.present ? "" : "disabled"}>Start</button>`;
+      return `<div class="st"><span class="dot ${dotFor(st.state)}"></span><div class="what"><b>${esc(n)}</b><span>${esc(describe(st))} · ${esc(st.state)}</span></div>${btn}</div>`;
+    }).join("");
+    return `<div class="card"><div class="head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
+      <div class="muted small" style="margin-bottom:6px">${d.present ? esc(d.label || d.key) : esc(d.problem || "not found")}</div>${rows || '<div class="muted small">no stations</div>'}</div>`;
+  }).join("") || '<div class="muted">No receivers in the stations file.</div>';
+}
+$("receivers").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  b.disabled = true;
+  post(`/api/stations/${encodeURIComponent(b.dataset.name)}/${b.dataset.act}`);
+});
+
+// ---------------------------------------------------------------- decodes
+function renderDecodes() {
+  const kinds = [...new Set(S.feed.map(kindOf))].sort();
+  $("kinds").innerHTML = [`<button data-k="" class="${S.kindFilter ? "" : "on"}">All</button>`]
+    .concat(kinds.map((k) => `<button data-k="${esc(k)}" class="${S.kindFilter === k ? "on" : ""}"><span class="k" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${kcol(k)}"></span> ${esc(k)}</button>`)).join("");
+  const items = S.feed.filter((m) => !S.kindFilter || kindOf(m) === S.kindFilter).slice(0, 80);
+  $("decodes").innerHTML = items.map(msgRow).join("") || '<div class="muted">No decodes yet.</div>';
+}
+$("kinds").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.kindFilter = b.dataset.k || null; renderDecodes(); });
+
+// ---------------------------------------------------------------- map
+// Drawn locally in SVG around the antenna (or the points' middle): no map
+// tiles, so it works without internet and nothing leaves the LAN.
+function mapPoints() {
+  const latest = new Map();
+  const add = (m, t) => {
+    const p = position(m.data || {}); if (!p) return;
+    const k = kindOf(m);
+    const id = k + ":" + ((m.data || {}).hex || (m.data || {}).src || (m.data || {}).mmsi || m.ident || p.join(","));
+    const prev = latest.get(id);
+    if (!prev || prev.t < t) latest.set(id, {lat: p[0], lon: p[1], t, k, label: (m.data || {}).flight || (m.data || {}).src || (m.data || {}).shipname || m.label || m.ident || ""});
+  };
+  for (const m of S.messages) add(m, m.time);
+  for (const m of S.feed) add(m, m.received);
+  const horizon = Date.now() / 1000 - 3 * 3600;
+  return [...latest.values()].filter((p) => p.t >= horizon);
+}
+function drawMap(svg, legend) {
+  const W = 800, H = 480;
+  const pts = mapPoints();
+  const home = S.kiosk && S.kiosk.location;
+  const all = home ? pts.concat([{lat: home.lat, lon: home.lon}]) : pts;
+  if (!all.length) {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" fill="#8e99ab" font-size="22" text-anchor="middle">No positions yet: ADS-B and APRS decodes with a position appear here.</text>`;
+    if (legend) legend.innerHTML = "";
+    return false;
+  }
+  const c = home || {lat: all.reduce((a, p) => a + p.lat, 0) / all.length, lon: all.reduce((a, p) => a + p.lon, 0) / all.length};
+  const k = Math.cos(c.lat * Math.PI / 180);
+  const km = (p) => [(p.lon - c.lon) * 111.32 * k, (p.lat - c.lat) * 111.32];
+  const far = Math.max(5, ...all.map((p) => Math.hypot(...km(p))));
+  const ring = [5, 10, 25, 50, 100, 200, 400, 800].find((r) => r >= far / 1.0) || 800;
+  const scale = (Math.min(W, H) / 2 - 24) / ring;
+  const xy = (p) => { const [x, y] = km(p); return [W / 2 + x * scale, H / 2 - y * scale]; };
+  const now = Date.now() / 1000;
+  const out = [];
+  for (const r of [ring / 4, ring / 2, ring]) {
+    out.push(`<circle cx="${W / 2}" cy="${H / 2}" r="${(r * scale).toFixed(1)}" fill="none" stroke="#2a3240" stroke-width="1.5"/>`);
+    out.push(`<text x="${(W / 2 + r * scale * 0.71 + 4).toFixed(1)}" y="${(H / 2 - r * scale * 0.71).toFixed(1)}" fill="#5d6778" font-size="14">${r} km</text>`);
+  }
+  out.push(`<path d="M${W / 2} ${H / 2 - ring * scale - 14} l-7 14 h14z" fill="#5d6778"/><text x="${W / 2 + 12}" y="${H / 2 - ring * scale - 2}" fill="#5d6778" font-size="14">N</text>`);
+  if (home) out.push(`<rect x="${W / 2 - 6}" y="${H / 2 - 6}" width="12" height="12" fill="#e8ebf1" transform="rotate(45 ${W / 2} ${H / 2})"><title>antenna</title></rect>`);
+  for (const p of pts.sort((a, b) => a.t - b.t)) {
+    const [x, y] = xy(p);
+    const age = Math.min(1, (now - p.t) / 3600);
+    const op = (1 - 0.7 * age).toFixed(2);
+    const col = kcol(p.k);
+    out.push(p.k === "adsb"
+      ? `<path d="M${x.toFixed(1)} ${(y - 9).toFixed(1)} l7 15 h-14z" fill="${col}" fill-opacity="${op}"/>`
+      : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${col}" fill-opacity="${op}"/>`);
+    if (p.label) out.push(`<text x="${(x + 11).toFixed(1)}" y="${(y + 5).toFixed(1)}" fill="#e8ebf1" fill-opacity="${op}" font-size="15">${esc(p.label)}</text>`);
+  }
+  svg.innerHTML = out.join("");
+  if (legend) {
+    const kinds = [...new Set(pts.map((p) => p.k))];
+    legend.innerHTML = `${pts.length} position${pts.length === 1 ? "" : "s"}, last 3 h` + kinds.map((x) => `<i style="background:${kcol(x)}"></i>${esc(x)}`).join("");
+  }
+  return pts.length > 0;
+}
+
+// ---------------------------------------------------------------- waterfall
+const RAMP = Array.from({length: 256}, (_, i) => {
+  const x = i / 255;
+  return [Math.round(255 * Math.min(1, Math.max(0, 1.6 * x - 0.4))),
+          Math.round(255 * Math.min(1, Math.max(0, 1.3 * x - 0.05))),
+          Math.round(255 * Math.min(1, Math.max(0, x < 0.5 ? 0.25 + x : 1.4 - 1.4 * x)))];
+});
+function wfImage(ctx, rows) {
+  const wf = S.wf, img = ctx.createImageData(wf.bins, rows);
+  for (let i = 0; i < wf.bins * rows; i++) {
+    const [R, G, B] = RAMP[wf.bytes[i]];
+    img.data[4 * i] = R; img.data[4 * i + 1] = G; img.data[4 * i + 2] = B; img.data[4 * i + 3] = 255;
+  }
+  return img;
+}
+function wfAxis() {
+  const wf = S.wf; const lo = wf.frequency - wf.sample_rate / 2, hi = wf.frequency + wf.sample_rate / 2;
+  return `<span>${(lo / 1e6).toFixed(3)} MHz</span><span>${esc(S.wfMeta.name)} · ${wf.seconds.toFixed(1)} s</span><span>${(hi / 1e6).toFixed(3)} MHz</span>`;
+}
+function drawWaterfall(canvas, axis) {
+  if (!S.wf) return false;
+  canvas.width = S.wf.bins; canvas.height = S.wf.rows;
+  canvas.getContext("2d").putImageData(wfImage(canvas.getContext("2d"), S.wf.rows), 0, 0);
+  if (axis) axis.innerHTML = wfAxis();
+  return true;
+}
+// In the screensaver the capture plays back as if live: rows roll in from the top.
+function animateWaterfall(canvas, stopAt) {
+  const wf = S.wf; if (!wf) return;
+  canvas.width = wf.bins; canvas.height = wf.rows;
+  const ctx = canvas.getContext("2d"); const full = wfImage(ctx, wf.rows);
+  const tmp = document.createElement("canvas"); tmp.width = wf.bins; tmp.height = wf.rows;
+  tmp.getContext("2d").putImageData(full, 0, 0);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, wf.bins, wf.rows);
+  const t0 = performance.now(), dur = Math.max(2000, stopAt - t0 - 400);
+  const step = (now) => {
+    if (!canvas.isConnected) return;
+    const n = Math.min(wf.rows, Math.ceil((now - t0) / dur * wf.rows));
+    // newest row on top: rows 0..n-1 of the capture, drawn upside down in time
+    ctx.drawImage(tmp, 0, wf.rows - n, wf.bins, n, 0, 0, wf.bins, n);
+    if (n < wf.rows) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------- system
+const fmtUp = (s) => { if (s == null) return "?"; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + " d " : "") + h + " h " + two(m) + " min"; };
+function sysRows() {
+  const k = S.kiosk; if (!k) return [];
+  const y = k.system || {};
+  const rows = [["Host", k.host], ["Board", k.board ? k.board.model : "?"], ["sdrbox", k.version]];
+  if (y.addresses && y.addresses.length) rows.push(["Address", y.addresses.join(", ")]);
+  if (y.temp_c != null) rows.push(["CPU temperature", y.temp_c + " °C"]);
+  if (y.load) rows.push(["Load", y.load.map((x) => x.toFixed(2)).join("  ") + (y.cpus ? ` (${y.cpus} CPUs)` : "")]);
+  if (y.memory) rows.push(["Memory free", `${bytes(y.memory.available)} of ${bytes(y.memory.total)}`]);
+  if (y.disk) rows.push(["Disk free", `${bytes(y.disk.free)} of ${bytes(y.disk.total)}`]);
+  rows.push(["Up", fmtUp(y.uptime_s)]);
+  if (y.throttled) rows.push(["Power", y.throttled]);
+  return rows;
+}
+function renderSystem() {
+  $("sys").innerHTML = sysRows().map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("");
+  const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
+  const h = (S.status && S.status.health) || [];
+  $("health").innerHTML = h.map((r) => `<tr><td><span class="dot ${cls[r.status] || ""}"></span></td><td>${esc(r.device)}</td><td>${esc(r.check)}<br><span class="muted small">${esc(r.detail)}</span></td></tr>`).join("") || '<tr><td class="muted">No checks yet.</td></tr>';
+}
+$("health-run").addEventListener("click", async () => {
+  try { await api("/api/health", {method: "POST"}); } catch (e) { /* toast below */ }
+  toast("Health checks done"); load();
+});
+
+// ---------------------------------------------------------------- tabs
+let tab = "receivers";
+function showTab(name) {
+  tab = name;
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const s of document.querySelectorAll("main section")) s.classList.toggle("on", s.id === "tab-" + name);
+  renderTab();
+}
+function renderTab() {
+  if (tab === "receivers") renderReceivers();
+  else if (tab === "decodes") renderDecodes();
+  else if (tab === "map") drawMap($("map"), $("map-legend"));
+  else if (tab === "spectrum") drawWaterfall($("wf-canvas"), $("wf-axis"));
+  else if (tab === "system") renderSystem();
+}
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
+$("owrx-toggle").addEventListener("click", () => {
+  const f = $("owrx-frame");
+  if (f.hidden) { f.src = S.status.openwebrx_url; f.hidden = false; $("owrx-toggle").textContent = "Hide"; }
+  else { f.src = "about:blank"; f.hidden = true; $("owrx-toggle").textContent = "Show"; }
+});
+
+// ---------------------------------------------------------------- screensaver
+const SLIDES = {
+  overview: {title: "Overview", ok: () => true, html: () => {
+    const now = new Date(), s = S.status;
+    const active = s ? s.stations.filter((x) => ACTIVE.includes(x.state)).length : 0;
+    const present = s ? s.devices.filter((d) => d.present).length : 0;
+    const hour = Date.now() / 1000 - 3600;
+    const lastHour = S.messages.filter((m) => m.time >= hour).length || S.feed.filter((m) => m.received >= hour).length;
+    const temp = S.kiosk && S.kiosk.system && S.kiosk.system.temp_c;
+    return `<div class="big-clock" data-clock>${hm(now)}</div>
+      <div class="big-date">${esc(now.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", year: "numeric"}))} · ${esc(S.kiosk ? S.kiosk.host : "sdrbox")}</div>
+      <div class="stats">
+        <div><b>${present}${s ? "/" + s.devices.length : ""}</b><span>receivers</span></div>
+        <div><b>${active}</b><span>stations active</span></div>
+        <div><b>${lastHour}${S.messages.length >= 1000 ? "+" : ""}</b><span>decodes last hour</span></div>
+        ${temp != null ? `<div><b>${Math.round(temp)}°</b><span>CPU</span></div>` : ""}
+      </div>`;
+  }},
+  decodes: {title: "Latest decodes", ok: () => S.feed.length > 0, html: () =>
+    `<h2>Latest decodes</h2><div class="ss-msgs">${S.feed.slice(0, 7).map(msgRow).join("")}</div>`},
+  map: {title: "Positions", ok: () => mapPoints().length > 0, html: () =>
+    `<h2>Positions, last 3 hours</h2><svg data-map viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet" style="flex:1;width:100%;min-height:0"></svg>`,
+    after: (el) => drawMap(el.querySelector("[data-map]"), null)},
+  waterfall: {title: "Spectrum", ok: () => !!S.wf, html: () =>
+    `<h2>Spectrum · latest capture</h2><div class="wf" style="flex:1"><canvas data-wf></canvas><div class="axis">${wfAxis()}</div></div>`,
+    after: (el, until) => animateWaterfall(el.querySelector("[data-wf]"), until)},
+  activity: {title: "Activity", ok: () => S.messages.length > 0 || S.feed.length > 0, html: () => {
+    const src = S.messages.length ? S.messages.map((m) => ({t: m.time, k: kindOf(m)})) : S.feed.map((m) => ({t: m.received, k: kindOf(m)}));
+    const now = Date.now() / 1000, counts = {};
+    for (const m of src) if (m.t >= now - 3600) counts[m.k] = (counts[m.k] || 0) + 1;
+    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    // decodes per 5 minutes over the last 2 hours
+    const bins = new Array(24).fill(0);
+    for (const m of src) { const i = Math.floor((now - m.t) / 300); if (i >= 0 && i < 24) bins[23 - i]++; }
+    const bmax = Math.max(1, ...bins);
+    const path = bins.map((v, i) => `${i ? "L" : "M"}${(i / 23 * 1000).toFixed(1)} ${(100 - v / bmax * 92).toFixed(1)}`).join(" ");
+    return `<h2>Decodes in the last hour</h2>
+      <div class="bars">${rows.map(([k, n]) => `<div class="row"><span>${esc(k)}</span><i style="width:${(n / max * 100).toFixed(1)}%;background:${kcol(k)}"></i><em>${n}</em></div>`).join("") || '<span class="muted">none in the last hour</span>'}</div>
+      <svg class="spark" viewBox="0 0 1000 100" preserveAspectRatio="none"><path d="${path} L1000 100 L0 100Z" fill="#7aa2ff" fill-opacity=".18"/><path d="${path}" fill="none" stroke="#7aa2ff" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
+      <div class="muted small" style="display:flex;justify-content:space-between"><span>2 h ago</span><span>per 5 minutes</span><span>now</span></div>`;
+  }},
+  system: {title: "System", ok: () => !!S.kiosk, html: () =>
+    `<h2>This box</h2><dl class="kv" style="font-size:clamp(16px,3vw,28px)">${sysRows().map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>`},
+};
+let saverOn = false, saverTimer = null, slideIdx = -1, idleTimer = null, fallback = false;
+function isDim() {
+  if (!OPT.dim) return false;
+  const [a, b] = OPT.dim, h = new Date().getHours();
+  return a <= b ? h >= a && h < b : h >= a || h < b;
+}
+function nextSlide() {
+  const list = OPT.slides.filter((n) => SLIDES[n].ok());
+  fallback = !list.length;
+  if (fallback) list.push("overview");
+  slideIdx = (slideIdx + 1) % list.length;
+  const name = list[slideIdx], def = SLIDES[name];
+  const stage = $("stage");
+  const el = document.createElement("div");
+  el.className = "slide"; el.dataset.slide = name; el.innerHTML = def.html();
+  for (const old of stage.querySelectorAll(".slide")) { old.classList.remove("on"); setTimeout(() => old.remove(), 1000); }
+  stage.appendChild(el);
+  const until = performance.now() + OPT.slide * 1000;
+  requestAnimationFrame(() => { el.classList.add("on"); if (def.after) def.after(el, until); });
+  // A small shift each slide against burn-in.
+  stage.style.transform = `translate(${Math.round(Math.random() * 24 - 12)}px, ${Math.round(Math.random() * 16 - 8)}px)`;
+  $("ss-title").textContent = def.title;
+  $("pips").innerHTML = list.map((n, i) => `<span class="${i === slideIdx ? "on" : ""}"></span>`).join("");
+  $("saver").classList.toggle("dim", isDim());
+}
+// New data while a slide shows: redraw it in place (the clock, counts and
+// lists stay live); the first data after a fallback slide starts the real ones.
+function refreshSlide() {
+  const el = $("stage").querySelector(".slide.on"); if (!el) return;
+  if (fallback && OPT.slides.some((n) => SLIDES[n].ok())) {
+    clearInterval(saverTimer); slideIdx = -1; nextSlide();
+    saverTimer = setInterval(nextSlide, OPT.slide * 1000);
+    return;
+  }
+  const name = el.dataset.slide;
+  if (name === "map") drawMap(el.querySelector("[data-map]"), null);
+  else if (name !== "waterfall") el.innerHTML = SLIDES[name].html();
+}
+function startSaver() {
+  if (saverOn || OPT.mode === "ui-only") return;
+  saverOn = true; slideIdx = -1;
+  $("saver").hidden = false;
+  nextSlide();
+  saverTimer = setInterval(nextSlide, OPT.slide * 1000);
+}
+function stopSaver() {
+  if (!saverOn) return;
+  saverOn = false; clearInterval(saverTimer);
+  $("saver").hidden = true; $("stage").innerHTML = "";
+  renderTab();
+}
+function armIdle() {
+  clearTimeout(idleTimer);
+  if (OPT.mode === "ui" && OPT.idle > 0) idleTimer = setTimeout(startSaver, OPT.idle * 1000);
+}
+// The touch that wakes the screen does nothing else.
+$("saver").addEventListener("pointerdown", (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (OPT.mode === "screensaver") return;
+  stopSaver(); armIdle();
+});
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) document.addEventListener(ev, () => { if (!saverOn) armIdle(); }, {passive: true});
+$("saver-btn").addEventListener("click", () => { if (OPT.mode !== "ui-only") startSaver(); });
+if (OPT.mode === "ui-only") $("saver-btn").hidden = true;
+
+// ---------------------------------------------------------------- loading
+function render() {
+  if (S.status && S.status.openwebrx_url) $("owrx-box").hidden = false;
+  if (S.kiosk) $("host").textContent = S.kiosk.host;
+  // The waterfall is redrawn only when a new capture arrives or the tab opens.
+  if (saverOn) refreshSlide();
+  else if (tab !== "spectrum") renderTab();
+}
+let live = null, poller = null;
+function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); }
+async function load() {
+  try {
+    const [status, feed] = await Promise.all([getJSON("/api/status"), getJSON("/api/feed?limit=120")]);
+    S.status = status; S.feed = feed; render();
+  } catch (e) { setLive("offline", false); }
+}
+function startLive() {
+  if (live) return;
+  if (!window.EventSource) { poller = setInterval(load, 5000); return; }
+  live = new EventSource("/api/events");
+  live.addEventListener("status", (e) => {
+    const d = JSON.parse(e.data);
+    S.status = d.status;
+    // The stream carries the newest 60; keep older ones we already have.
+    const seen = new Set(d.feed.map((m) => m.station + m.received));
+    S.feed = d.feed.concat(S.feed.filter((m) => !seen.has(m.station + m.received))).slice(0, 300);
+    setLive("live", true); render();
+  });
+  live.onerror = () => {
+    setLive("reconnecting", false);
+    if (live && live.readyState === EventSource.CLOSED) { live = null; setTimeout(startLive, 5000); }
+  };
+}
+async function loadSlow() {
+  try { S.kiosk = await getJSON("/api/kiosk"); } catch (e) { /* older sdrbox: no /api/kiosk */ }
+  try {
+    const since = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    const r = await api("/api/messages?limit=1000&since=" + encodeURIComponent(since));
+    if (r.ok) S.messages = (await r.json()).items || [];
+  } catch (e) { /* the store may be off */ }
+  render();
+}
+async function loadWaterfall() {
+  try {
+    const r = await api("/api/captures"); if (!r.ok) return;
+    const cap = ((await r.json()).items || []).find((c) => c.seconds);
+    if (!cap || (S.wfMeta && S.wfMeta.id === cap.id && S.wfMeta.modified === cap.modified)) return;
+    const w = await api(`/api/captures/${encodeURIComponent(cap.id)}/waterfall?rows=240&bins=512`);
+    if (!w.ok) return;
+    const wf = await w.json();
+    wf.bytes = Uint8Array.from(atob(wf.data), (ch) => ch.charCodeAt(0));
+    S.wf = wf; S.wfMeta = cap;
+    $("wf-name").textContent = cap.name;
+    if (tab === "spectrum" && !saverOn) drawWaterfall($("wf-canvas"), $("wf-axis"));
+  } catch (e) { /* workbench off or sdrdsp missing */ }
+}
+
+function tick() {
+  const now = new Date();
+  $("clock").textContent = hm(now);
+  $("ss-clock").textContent = hm(now);
+  for (const el of document.querySelectorAll("[data-clock]")) el.textContent = hm(now);
+}
+
+function showLogin() {
+  $("login").hidden = false; document.body.classList.remove("nocursor");
+  if (live) { live.close(); live = null; }
+}
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const ok = await login($("login-token").value);
+  if (!ok) { $("login-err").textContent = "wrong token"; return; }
+  $("login").hidden = true; begin();
+});
+async function login(token) {
+  const r = await fetch("/api/login", {method: "POST", headers: {"X-Sdrbox": "1", "Content-Type": "application/json"}, body: JSON.stringify({token})});
+  return r.ok;
+}
+
+let begun = false;
+function begin() {
+  if (begun) return; begun = true;
+  load(); startLive(); loadSlow(); loadWaterfall();
+  setInterval(loadSlow, 30000);
+  setInterval(loadWaterfall, 300000);
+  if (OPT.mode === "screensaver") startSaver(); else armIdle();
+}
+
+(async function main() {
+  tick(); setInterval(tick, 1000);
+  // The kiosk service passes the token once in the address fragment; it is
+  // swapped for the login cookie and dropped from the address bar.
+  const m = /(?:^|[#&])token=([^&]+)/.exec(location.hash);
+  if (m) {
+    await login(decodeURIComponent(m[1])).catch(() => false);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  if (auth.required && !auth.ok) { showLogin(); return; }
+  begin();
+})();
+</script>
+</body>
+</html>

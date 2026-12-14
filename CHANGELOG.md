@@ -11,7 +11,27 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Touch kiosk ([docs/kiosk.md](docs/kiosk.md)): `/kiosk`, a full-screen
+  touch view of the dashboard (receivers with Start and Stop, decodes, a
+  local map of ADS-B, APRS and AIS positions, the latest capture's
+  waterfall, OpenWebRX+, health) with an idle screensaver that cycles live
+  data, dims at night and shifts against burn-in; `/api/kiosk` (host,
+  temperature, load, memory, disk, addresses). `scripts/07-kiosk.sh`
+  installs it on a local screen: cage with `sdr-kiosk-web` (WebKitGTK), the
+  same on Debian, Raspberry Pi OS and Ubuntu, on tty7 as the box's user.
+- The Raspberry Pi images carry the kiosk (`build-pi.sh --no-kiosk` leaves
+  it out). It starts by itself when a touch screen is connected;
+  `sdrbox-kiosk.txt` on the boot partition turns it on or off, picks the
+  panel (official 7" and Touch Display 2, HDMI, SPI), rotation, mode and
+  slides, and writes the display lines into `config.txt` (one reboot).
+- CI job "Touch kiosk" on Debian and Ubuntu, amd64 and arm64: settings,
+  install, and cage (headless) opening the page.
+
+### Changed
+
+- The demo ADS-B decoder reports a position, so the maps have an aircraft.
 
 ## [0.7.0] - 2026-12-14
 

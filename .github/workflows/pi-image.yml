@@ -17,7 +17,11 @@ on:
     paths:
       - image/build-pi.sh
       - image/pi/**
+      - image/kiosk/**
       - config/packages/edge.list
+      - config/packages/kiosk.list
+      - scripts/07-kiosk.sh
+      - systemd/sdr-kiosk*.service
       - scripts/01-install.sh
       - scripts/06-adsb.sh
       - scripts/build-debs.sh

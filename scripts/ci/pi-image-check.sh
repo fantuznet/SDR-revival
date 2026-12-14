@@ -80,6 +80,22 @@ check "edge wizard on a Pi 3 (simulated radios)" bash -c \
   "chroot '$R' env SDRBOX_BOARD=pi3 sdrbox --config /tmp/s.yaml setup --yes --dry-run --simulate demo | grep -q 'Edge-node profile'"
 check "readsb --version" bash -c "chroot '$R' /usr/local/bin/readsb --version 2>&1 | grep -qi readsb"
 
+info "Touch kiosk (docs/kiosk.md)"
+check "sdrbox-kiosk.txt template on the boot partition" grep -q '^#kiosk=auto' "$R/boot/firmware/sdrbox-kiosk.txt"
+for u in sdr-kiosk sdr-kiosk-setup; do
+  check "$u.service enabled" test -L "$R/etc/systemd/system/multi-user.target.wants/$u.service"
+done
+check "kiosk runs as $USERNAME on tty7" bash -c "grep -qx 'User=$USERNAME' '$R/etc/systemd/system/sdr-kiosk.service'"
+check "cage, wlr-randr and WebKitGTK in the image" bash -c \
+  "chroot '$R' sh -c 'command -v cage && command -v wlr-randr' && chroot '$R' /usr/bin/python3 -c 'import gi; gi.require_version(\"WebKit2\", \"4.1\"); from gi.repository import WebKit2'"
+check "kiosk waits for a touch screen by default (none in a chroot)" bash -c \
+  "! chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --check"
+check "kiosk address is the local dashboard" bash -c \
+  "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --print-url | grep -q '^http://127.0.0.1:8080/kiosk?mode=ui'"
+check "the boot file leaves config.txt alone by default" bash -c \
+  "cp '$R/boot/firmware/config.txt' /tmp/config.before && chroot '$R' env SDR_KIOSK_STATE=/tmp /usr/lib/sdr-box/kiosk/sdr-kiosk-setup --dry-run >/dev/null && cmp /tmp/config.before '$R/boot/firmware/config.txt'"
+check "the Pi firmware turns display auto-detection on (official DSI panels)" grep -q '^display_auto_detect=1' "$R/boot/firmware/config.txt"
+
 if [[ "$MODE" == first-boot ]]; then
   info "Published image: no login inside, set at the first boot"
   check "password locked in the image" bash -c "chroot '$R' passwd -S '$USERNAME' | awk '{print \$2}' | grep -qx L"

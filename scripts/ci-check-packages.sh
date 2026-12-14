@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI: check that every package in config/packages/*.list resolves on this
 # distribution (run inside a ubuntu:26.04 or debian:trixie container as root).
-# Fails if a name from base.list or edge.list is missing; reports the rest.
+# Fails if a name from base.list, edge.list or kiosk.list is missing; reports the rest.
 # Usage: scripts/ci-check-packages.sh [LIST...]   (default: every list)
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
@@ -24,7 +24,7 @@ for name in "${lists[@]}"; do
     fi
     if [[ -z "$cand" || "$cand" == "(none)" ]]; then
       printf '%-12s %-28s MISSING\n' "$name" "$p"
-      [[ $name == base || $name == edge ]] && fail=1
+      [[ $name == base || $name == edge || $name == kiosk ]] && fail=1
     else
       printf '%-12s %-28s %s\n' "$name" "$p" "$cand"
     fi

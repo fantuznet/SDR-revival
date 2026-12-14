@@ -1,0 +1,43 @@
+# SDR box touch kiosk settings, read at every boot of the Raspberry Pi.
+# Edit this file on the SD card's boot partition from any computer; the
+# Pi copies these lines to /etc/sdr-box/kiosk.conf and, when the display
+# lines changed, writes config.txt and reboots once. Lines are key=value;
+# remove the "#" in front of a line to use it. See docs/kiosk.md.
+
+# on | off | auto (auto: only when a touch screen and a display are connected)
+#kiosk=auto
+
+# Raspberry Pi display. auto suits the official 7" panels and HDMI screens.
+#   auto | dsi7 (official 7", first model) | dsi7-v2 | dsi5-v2 (Touch Display 2)
+#   | hdmi | spi (needs spi_overlay)
+#panel=auto
+# Screen rotation in degrees: 0 | 90 | 180 | 270 (touch turns with it)
+#rotate=0
+# Extra touch options for the dsi* overlays, e.g. invx,invy or swapxy
+#touch_params=
+# For panel=spi: the device-tree overlay with its options, e.g. piscreen,speed=24000000
+#spi_overlay=
+# Force a video mode, e.g. 1024x600@60 for HDMI panels that report it wrongly
+#video_mode=
+
+# What to show: this box, or another box's dashboard (e.g. http://sdrbox.local:8080/kiosk)
+#url=http://127.0.0.1:8080/kiosk
+# Dashboard login token, if the dashboard has one (sdrbox token)
+#token_file=/etc/sdrbox/token
+
+# ui: touch screens, screensaver after `idle` seconds without a touch
+# screensaver: show only the rolling data (a display, not a control panel)
+# ui-only: never start the screensaver
+#mode=ui
+#idle=120
+#slide_seconds=12
+# Slides in order: overview, decodes, map, waterfall, activity, system
+#slides=overview,decodes,map,waterfall,activity,system
+# 1: start and stop stations from the screen; 0: look only
+#control=1
+# Hours the screensaver dims, e.g. 23-7 (empty: never)
+#dim=
+# 1: show the mouse pointer (a mouse is plugged in)
+#cursor=0
+# auto (sdr-kiosk-web, WebKitGTK) | webkit | chromium | cog
+#browser=auto

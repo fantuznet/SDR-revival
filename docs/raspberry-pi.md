@@ -54,6 +54,10 @@ Both images contain the same software, installed by `scripts/01-install.sh
   (with the x115 FPGA image), and the **SoapyRemote server**;
 - the sdrbox controller and dashboard (port 8080), and readsb, rtl_433,
   direwolf and multimon-ng;
+- the **touch kiosk**: on a Pi with a touch screen (the official 7" panel,
+  an HDMI or SPI touch screen) the dashboard shows full screen, with an idle
+  screensaver of live data; `sdrbox-kiosk.txt` on the boot partition turns
+  it on or off and picks the panel ([kiosk.md](kiosk.md));
 - no GNU Radio, desktop tools or Docker: they do not fit a Pi 3 and are not
   needed on a node.
 
@@ -104,6 +108,10 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
      (`sdrbox profile export`). The first boot applies it before the setup
      wizard: stations, SSH public keys, time zone, keyboard, extra packages
      ([storage-and-profiles.md](storage-and-profiles.md)).
+   - Optional: `sdrbox-kiosk.txt`, the touch screen: on, off, panel,
+     rotation, screensaver ([kiosk.md](kiosk.md)). With a touch screen
+     connected the kiosk takes the screen by itself, so a random password
+     is then only in `sdrbox-password.txt` (Ctrl+Alt+F1 shows the console).
 3. Plug in Ethernet, the powered hub and the radios, then power the Pi. The
    first boot takes a few minutes: it grows the file system, makes the SSH
    host keys and runs the setup wizard, which writes
