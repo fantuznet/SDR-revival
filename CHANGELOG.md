@@ -11,6 +11,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Inventions catalogue ([docs/inventions.md](docs/inventions.md)) and
+  `sdrdsp invent list|show|demo|run`: 14 receive-only experiments, each
+  with physics, use cases, ratings (inventiveness, usefulness, difficulty)
+  and numpy code that simulates its scene, checks its own answer and then
+  runs on real recordings or decoder logs: winds and temperature aloft
+  from Mode S EHS, drone Remote ID (BLE/WiFi) decoder, GRAVES meteor
+  counter, rtl_433 ISM census with RSSI placement, 21 cm hydrogen line and
+  Sun drift scans, presence and breathing from a carrier's level, VLF
+  solar flares (SID) and lightning sferics, hackrf_sweep drone video /
+  WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
+  passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
+  privacy-preserving WiFi client counter.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

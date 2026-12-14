@@ -2,7 +2,8 @@
 
 Techniques and features seen in other SDR projects and write-ups (December
 2026), what this box took from them, and what is still open. A backlog, not
-a promise: each open item says what it would need.
+a promise: each open item says what it would need. Experiments of our own,
+with code you can run today, are in [inventions.md](inventions.md).
 
 ## Taken
 
