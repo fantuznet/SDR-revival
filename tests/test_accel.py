@@ -18,6 +18,7 @@ import pytest
 
 from sdrdsp import accel
 from sdrdsp.accel import ChannelSpec, FastConvPlan
+from sdrdsp.accel import engine as engine_mod
 from sdrdsp.accel.engine import CpuBackend, Engine
 from sdrdsp.accel.plan import choose_decimation, lowpass
 
@@ -112,6 +113,38 @@ def test_any_batch_size_gives_the_same_stream():
         Engine(p, CpuBackend(p)).process(x[: p.hop + 1])
 
 
+def test_numpy_fft_fallback_matches_scipy(monkeypatch):
+    """Without scipy the CPU engine uses numpy.fft (double precision) and
+    gives the same stream; channels of every decimation are grouped."""
+    p = FastConvPlan(10e6, SPECS)
+    assert len({c.m for c in p.channels}) > 1  # several groups
+    x = noise(p.batch_samples * 2, seed=11)
+    fast = run(Engine(p, CpuBackend(p)), x, p.batch_samples)
+    monkeypatch.setattr(engine_mod, "_fft_module", lambda: (np.fft, {}))
+    slow = run(Engine(p, CpuBackend(p)), x, p.batch_samples)
+    for a, b in zip(fast, slow, strict=True):
+        assert a.dtype == b.dtype == np.complex64
+        np.testing.assert_allclose(a, b, atol=2e-5)
+
+
+def test_outputs_survive_the_next_call_and_the_block_counter_wraps():
+    """Buffers are reused between calls: earlier outputs must not change. The
+    mixer phase only depends on the block number mod n, so a counter far
+    along (days of streaming) gives the same samples."""
+    p = FastConvPlan(2.4e6, SPECS[1:3])
+    x = noise(p.batch_samples * 2, seed=5)
+    eng = Engine(p, CpuBackend(p))
+    kept = eng.process(x[: p.batch_samples])
+    first = [y.copy() for y in kept]
+    eng.process(x[p.batch_samples :])
+    for a, b in zip(first, kept, strict=True):
+        np.testing.assert_array_equal(a, b)
+    later = Engine(p, CpuBackend(p))
+    later.block = 7 * p.n * 1_000_003
+    for a, b in zip(first, later.process(x[: p.batch_samples]), strict=True):
+        np.testing.assert_allclose(a, b, atol=1e-6)
+
+
 def test_tone_lands_at_its_residual_offset():
     p = FastConvPlan(2.4e6, [ChannelSpec(-400e3, 48000, 10.4e3)])
     c = p.channels[0]
@@ -162,7 +195,15 @@ def test_modes(monkeypatch):
     with pytest.raises(ValueError, match="one of"):
         accel.resolve_mode("cuda")
     monkeypatch.setattr(accel, "_probe_cache", {"selected": None, "error": "none"})
+    monkeypatch.delenv("SDRDSP_FASTCONV_MIN", raising=False)
+    # No GPU: per-channel filters for a few channels, the CPU channelizer for many.
     assert accel.use_fastconv("auto", 8) is False
+    assert accel.use_fastconv("auto", accel.AUTO_CPU_CHANNELS) is True
+    monkeypatch.setenv("SDRDSP_FASTCONV_MIN", "4")
+    assert accel.use_fastconv("auto", 4) is True and accel.use_fastconv("auto", 3) is False
+    monkeypatch.setenv("SDRDSP_FASTCONV_MIN", "1")
+    assert accel.use_fastconv("auto", 1) is False  # one channel never needs it
+    monkeypatch.delenv("SDRDSP_FASTCONV_MIN")
     assert accel.use_fastconv("cpu", 1) is True and accel.use_fastconv("off", 8) is False
     eng = accel.make_engine(FastConvPlan(2.4e6, SPECS[1:2]), "vulkan")
     assert eng.name == "cpu" and eng.failure == "none"

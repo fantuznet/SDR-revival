@@ -111,7 +111,7 @@ Vulkan compute.
 
 | Mode | Multi-channel receivers use |
 | --- | --- |
-| `auto` (default) | the GPU if one passes the probe, else GNU Radio's per-channel filters, as before |
+| `auto` (default) | the GPU if one passes the probe; without one, the numpy channelizer for receivers with 12 or more channels and GNU Radio's per-channel filters for fewer |
 | `vulkan` | the GPU, else the numpy channelizer (and it says why) |
 | `cpu` | the numpy channelizer: no GPU, and it beats per-channel filters with many channels |
 | `off` | GNU Radio's per-channel filters, as before this feature |
@@ -119,7 +119,12 @@ Vulkan compute.
 Set it with `sdrdsp multi --accel MODE`, with `accel = "MODE"` at the top
 of `receivers.toml` or in one `[[receiver]]`, or with `SDRDSP_ACCEL=MODE`.
 `auto` uses the shared channelizer only for receivers with two or more
-channels.
+channels, and without a GPU only from 12 channels: below that, the
+per-channel filters run on several cores at once and keep up as well or
+better; above it they fall behind, because each channel filters the full
+rate while the shared FFT costs the same for 1 or 100 channels.
+`SDRDSP_FASTCONV_MIN=N` moves that line (`sdrdsp perf --areas dsp` shows
+where it lies on your machine: compare the 8, 16 and 32 channel rows).
 
 Other settings, all environment variables:
 
@@ -128,6 +133,11 @@ Other settings, all environment variables:
 - `SDRDSP_VULKAN_SOFTWARE=1` also accepts software Vulkan (lavapipe, which
   runs on the CPU). It is for tests: on a real box it is slower than numpy.
 - `SDRDSP_VK_LIB=/path/libsdrdsp-vk.so` uses another build of the library.
+- `SDRDSP_FASTCONV_MIN=N`: without a GPU, `auto` shares the CPU
+  channelizer from N channels on one receiver (default 12).
+- `SDRDSP_FFT_THREADS=N`: threads for the CPU channelizer's FFT (default:
+  up to 4). It uses scipy's FFT (single precision) when python3-scipy is
+  installed, else numpy's.
 
 ## When the GPU fails
 
@@ -180,7 +190,7 @@ correct on every system and architecture. It says nothing about GPU speed.
   arm64).** Builds `sdrdsp-vulkan` with `scripts/ci/vulkan-test.sh`,
   installs it with apt, checks `sdrdsp accel`, runs the tests against the
   installed package and a multi-channel receiver on Vulkan, then purges.
-- **`perf.yml`.** Adds "8/32 NBFM channels from 10 MS/s" rows for
+- **`perf.yml`.** Adds "8/16/32 NBFM channels from 10 MS/s" rows for
   per-channel filters, the CPU channelizer and the Vulkan channelizer
   (lavapipe) on all four runners.
 

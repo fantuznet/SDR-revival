@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
-Depends: python3 (>= 3.11), python3-numpy, gnuradio (>= 3.10)
+Depends: python3 (>= 3.11), python3-numpy, python3-scipy, gnuradio (>= 3.10)
 Recommends: gr-osmosdr, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf
 Suggests: sdr-box, sdrdsp-vulkan
 Section: hamradio
