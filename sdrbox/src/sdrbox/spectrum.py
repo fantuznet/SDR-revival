@@ -112,7 +112,10 @@ class Feed:
             text=True,
             bufsize=1,
         )
-        threading.Thread(target=self._read_err, name=f"spectrum-err {key}", daemon=True).start()
+        self._err_reader = threading.Thread(
+            target=self._read_err, name=f"spectrum-err {key}", daemon=True
+        )
+        self._err_reader.start()
         self._reader = threading.Thread(target=self._read, name=f"spectrum {key}", daemon=True)
         self._reader.start()
 
@@ -147,6 +150,8 @@ class Feed:
                 last = (kind, line)
         with contextlib.suppress(Exception):
             self.proc.wait(timeout=5)
+        # The reason is on stderr, which may still be on its way in.
+        self._err_reader.join(timeout=2)
         if self.stopping:
             last = ("end", json.dumps({"type": "end", "reason": self.stopping}))
         elif last is None or (last[0] != "error" and self.proc.returncode not in (0, None)):
