@@ -154,7 +154,7 @@ check "not a Pi (no config.txt): settings only, no error" bash -c \
 
 # ------------------------------------------------------------------ 2. launcher
 info "sdr-kiosk --check / --print-url"
-export SDR_KIOSK_SYS="$W/sys"
+export SDR_KIOSK_SYS="$W/sys" SDR_KIOSK_WAIT=2
 mkdir -p "$SDR_KIOSK_SYS/class/drm/card0-DSI-1" "$SDR_KIOSK_SYS/class/drm/card0-HDMI-A-1" "$SDR_KIOSK_SYS/class/input"
 echo connected > "$SDR_KIOSK_SYS/class/drm/card0-DSI-1/status"
 echo disconnected > "$SDR_KIOSK_SYS/class/drm/card0-HDMI-A-1/status"
@@ -184,6 +184,14 @@ rm -rf "$SDR_KIOSK_SYS/class/input/event3" "$SDR_KIOSK_SYS/class/drm/card1-HDMI-
 printf 'kiosk=on\nmode=screensaver\nslides=map,decodes\ncontrol=0\ndim=22-6\n' > "$SDR_KIOSK_CONF"
 check "address carries the settings, never the token" bash -c \
   "[[ \$('$K/sdr-kiosk' --print-url) == 'http://127.0.0.1:8080/kiosk?mode=screensaver&idle=120&slide=12&slides=map,decodes&control=0&dim=22-6&cursor=0' ]]"
+echo 'abcdefgh12345678' > "$W/token"; chmod 0644 "$W/token"
+printf 'kiosk=on\ntoken_file=%s\n' "$W/token" > "$SDR_KIOSK_CONF"
+check "token passed to this box's page" bash -c "'$K/sdr-kiosk' --status | grep -qx 'token: passed from $W/token'"
+printf 'kiosk=on\nurl=http://sdrbox2.local:8080/kiosk\n' > "$SDR_KIOSK_CONF"
+check "this box's own token is not sent to another box" bash -c "'$K/sdr-kiosk' --status | grep -q '^token: not passed: url is another box'"
+printf 'kiosk=on\nurl=http://sdrbox2.local:8080/kiosk\ntoken_file=%s\n' "$W/token" > "$SDR_KIOSK_CONF"
+check "another box's token, when token_file names it" bash -c "'$K/sdr-kiosk' --status | grep -qx 'token: passed from $W/token'"
+unset SDR_KIOSK_WAIT
 
 # ------------------------------------------------------------------ 3. install
 info "07-kiosk.sh install"
@@ -225,13 +233,17 @@ echo '{"required": false, "ok": true}' > "$SITE/api/auth"
 port=18081
 (cd "$SITE" && exec python3 -m http.server "$port" --bind 127.0.0.1) > "$W/http.log" 2>&1 &
 http=$!
-printf 'kiosk=on\nurl=http://127.0.0.1:%s/kiosk.html\n' "$port" > /etc/sdr-box/kiosk.conf
+TOKEN=kiosktoken0123456789; echo "$TOKEN" > "$W/token"; chmod 0644 "$W/token"
+printf 'kiosk=on\nurl=http://127.0.0.1:%s/kiosk.html\ntoken_file=%s\n' "$port" "$W/token" > /etc/sdr-box/kiosk.conf
 run="$W/xdg"; install -d -m 0700 -o sdr "$run"
 su sdr -s /bin/bash -c "export HOME=/home/sdr XDG_RUNTIME_DIR=$run WLR_BACKENDS=headless WLR_RENDERER=pixman \
   WLR_LIBINPUT_NO_DEVICES=1 LIBGL_ALWAYS_SOFTWARE=1; timeout 60 /usr/lib/sdr-box/kiosk/sdr-kiosk" > "$W/kiosk.log" 2>&1 &
 kiosk=$!
 for _ in $(seq 60); do grep -q 'GET /api/auth' "$W/http.log" && break; sleep 1; done
 check "the page loaded and its script called /api/auth" grep -q 'GET /api/auth' "$W/http.log"
+check "the page swapped the token for a login" grep -q 'POST /api/login' "$W/http.log"
+check "the token is not on any command line" bash -c \
+  "! grep -qsF -f '$W/token' /proc/[0-9]*/cmdline && pgrep -u sdr -f sdr-kiosk-web >/dev/null"
 check "it went on to the status API" bash -c "sleep 3; grep -qE 'GET /api/(status|events|feed)' '$W/http.log'"
 kill "$kiosk" 2>/dev/null || true; pkill -u sdr cage 2>/dev/null || true; kill "$http" 2>/dev/null || true
 wait 2>/dev/null || true
