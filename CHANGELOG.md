@@ -89,6 +89,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   after the display still starts the kiosk (up to 20 s wait).
 - Demo website links use the repository's exact spelling (`SDR-revival`);
   the lowercase address returned 404.
+- Live image self-test: the SSH check waits up to 90 s for host keys, the
+  SSH service or socket, and a listener on port 22, instead of checking
+  once right after boot (Ubuntu's socket-activated SSH could still be
+  starting). On failure it logs the SSH units' status.
 
 ## [0.7.0] - 2026-12-14
 

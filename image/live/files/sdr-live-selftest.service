@@ -4,7 +4,7 @@
 [Unit]
 Description=SDR box live self-test
 ConditionKernelCommandLine=sdrbox.selftest
-After=multi-user.target sdr-live-credentials.service
+After=multi-user.target sdr-live-credentials.service sdr-ssh-hostkeys.service ssh.service ssh.socket
 
 [Service]
 Type=oneshot
