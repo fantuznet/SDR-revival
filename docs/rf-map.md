@@ -1,0 +1,63 @@
+# RF-pollution map: where is it quiet?
+
+`sdrdsp rfmap` estimates how noisy each spot around the site is from open
+data, then suggests quiet receive sites and TDOA node layouts. It is a way
+to decide where to look: a measurement at the spot (`sdrdsp noisemap`,
+[calibration.md](calibration.md)) settles it.
+
+```sh
+python3 -m sdrdsp rfmap demo                         # made-up town, self-checked
+python3 -m sdrdsp rfmap fetch --radius 15k           # OpenStreetMap via Overpass
+python3 -m sdrdsp rfmap map --freq 7.1M --svg hf.svg
+python3 -m sdrdsp rfmap sites --freq 145M --count 5
+python3 -m sdrdsp rfmap tdoa --freq 1090M --nodes 3 --toml nodes.toml
+```
+
+## Data
+
+| Source | What it adds | Terms |
+| --- | --- | --- |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area |
+| Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind` with real powers, for example from the regulator's open data on transmitter sites | As published |
+| [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
+| [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | WiFi density as a sign of built-up areas and 2.4/5 GHz occupancy | Your account, non-commercial |
+| `sdrdsp invent run wifi-census` | This box's own WiFi count | Yours |
+
+WiFi data is reduced to counts per map cell on import: MAC addresses and
+network names are dropped and never stored. `rfmap wigle-api` asks the API
+only for the number of networks per tile (`$WIGLE_API_NAME`,
+`$WIGLE_API_TOKEN`, a few calls per map).
+
+Everything is stored under the context store (`rfmap/` next to the
+environment data, [environment.md](environment.md)), never in the
+repository. Tests use made-up places in `tests/fixtures/rfmap/`.
+
+## Layers
+
+All layers are for one receive frequency (`--freq`):
+
+| Layer | How |
+| --- | --- |
+| `manmade_db` | ITU-R P.372 man-made noise for the environment category (city, residential, rural, quiet rural) derived from land use around each cell, in dB above thermal noise |
+| `lines_db` | Corona noise near power lines (by voltage) and arcing near electrified railways and substations, falling about 20 dB per decade of frequency and with distance (CISPR 18 trends); fair weather, rain adds more |
+| `noise_db` | Power sum of man-made, line and galactic noise |
+| `inband_dbm` | Strongest transmitter whose band covers the frequency, at an isotropic antenna; with `--terrain` the DEM shadows it |
+| `overload_dbm` | Total power of strong transmitters in any band a wideband SDR sees (FM, DAB, TV, mobile): above about -30 dBm an RTL-SDR or HackRF starts making intermodulation products |
+| `wifi_per_km2` | WiFi networks per km² |
+| `score` | 0 (bad) to 1 (quiet), from the noise above the quietest possible at this frequency, overload and in-band occupancy |
+
+At HF, man-made noise and power lines dominate: a quiet rural site is
+about 20-25 dB quieter than a town at 7 MHz. At VHF and up, galactic and
+receiver noise take over and strong nearby transmitters (overload) matter
+more. `rfmap map --layer overload_dbm` shows where a broadcast filter is
+needed ([rf-frontend.md](rf-frontend.md)).
+
+## Sites and TDOA nodes
+
+`rfmap sites` lists the quietest cells at least `--min-sep` metres apart
+inside the radius, with why each scores as it does. `rfmap tdoa` picks
+node sites for locating transmitters ([tdoa.md](tdoa.md)): it starts at
+the quietest candidate and adds the one that most lowers the median
+position error over the area (the same expected-error model as
+`sdrdsp tdoa plan`), penalising noisy sites. `--toml` writes a nodes-file
+skeleton; check access, power and network at each site before using it.

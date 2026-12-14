@@ -1,0 +1,269 @@
+"""Open data about what makes radio noise, normalised to emitters, lines and areas.
+
+    emitter  {"kind", "lat", "lon", "name", "eirp_dbm"?, "bands": [[lo_hz, hi_hz], ...], "source"}
+    line     {"kind": "power_line" | "railway", "points": [[lat, lon], ...], "kv"?, "source"}
+    area     {"kind": "industrial" | "commercial" | "residential" | ..., "ring": [[lat, lon], ...]}
+
+Sources and their terms:
+
+    OpenStreetMap via Overpass   masts and towers (with their communication tags),
+                                 airports, navaids and radars, power lines,
+                                 electrified railways, land use. ODbL: credit
+                                 "(c) OpenStreetMap contributors"; keep queries small.
+    OpenCelliD CSV export        mobile cells (CC BY-SA 4.0; download with your token)
+    Transmitter list CSV         name,lat,lon,freq_mhz,erp_kw,kind - e.g. from the
+                                 regulator's open data (OFCOM publishes Swiss sites)
+    WiGLE                        WiFi density only. Your own WiGLE CSV export, or the
+                                 API with your account (non-commercial). Only counts
+                                 per map cell are kept: no MAC addresses, no names.
+    sdrdsp invent wifi-census    this box's own census (already counts only)
+"""
+
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import math
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+
+USER_AGENT = "sdrdsp-rfmap/1 (+https://github.com/fantuznet/sdr-revival)"
+OVERPASS = "https://overpass-api.de/api/interpreter"
+
+MHZ = 1e6
+BANDS = {
+    "fm": [[87.5 * MHZ, 108 * MHZ]],
+    "dab": [[174 * MHZ, 240 * MHZ]],
+    "tv": [[470 * MHZ, 694 * MHZ]],
+    "mobile": [[703 * MHZ, 960 * MHZ], [1710 * MHZ, 2690 * MHZ], [3400 * MHZ, 3800 * MHZ]],
+    "airport": [[108 * MHZ, 137 * MHZ], [960 * MHZ, 1215 * MHZ]],
+    "navaid": [[108 * MHZ, 118 * MHZ], [960 * MHZ, 1215 * MHZ]],
+    "radar": [[1215 * MHZ, 1400 * MHZ], [2700 * MHZ, 2900 * MHZ], [5600 * MHZ, 5650 * MHZ]],
+    "paging": [[146 * MHZ, 174 * MHZ]],
+    "wifi": [[2400 * MHZ, 2500 * MHZ], [5150 * MHZ, 5850 * MHZ]],
+    "comms": [[30 * MHZ, 1000 * MHZ]],  # unknown communication mast: assume wide
+}
+# Typical EIRP (dBm) when the data does not say: big broadcast sites are
+# tens of kW ERP; a mobile sector a few hundred W; an unknown mast ~100 W.
+EIRP_DBM = {
+    "fm": 70.0, "dab": 67.0, "tv": 70.0, "mobile": 53.0, "airport": 60.0, "navaid": 50.0,
+    "radar": 90.0, "paging": 50.0, "wifi": 20.0, "comms": 50.0,
+}  # fmt: skip
+
+
+def overpass_query(south: float, west: float, north: float, east: float) -> str:
+    b = f"({south:.5f},{west:.5f},{north:.5f},{east:.5f})"
+    return f"""[out:json][timeout:90];
+(
+  nwr["man_made"~"^(mast|tower|antenna|communications_tower)$"]{b};
+  nwr["tower:type"="communication"]{b};
+  nwr["aeroway"~"^(aerodrome|heliport)$"]{b};
+  nwr["navigationaid"]{b};
+  nwr["airmark"="beacon"]{b};
+  nwr["man_made"="monitoring_station"]["monitoring:radar"]{b};
+  way["power"~"^(line|minor_line|cable)$"]{b};
+  nwr["power"="substation"]{b};
+  way["railway"="rail"]["electrified"~"^(contact_line|rail|yes)$"]{b};
+  way["landuse"~"^(industrial|commercial|retail|residential)$"]{b};
+);
+out tags geom;"""
+
+
+MASTS = {"mast", "tower", "antenna", "communications_tower"}
+
+
+def _kv(tags: dict) -> float | None:
+    v = str(tags.get("voltage", "")).split(";")[0]
+    try:
+        return float(v) / 1000
+    except ValueError:
+        return None
+
+
+def _centre(el: dict) -> tuple[float, float] | None:
+    if "lat" in el:
+        return float(el["lat"]), float(el["lon"])
+    if "center" in el:
+        return float(el["center"]["lat"]), float(el["center"]["lon"])
+    g = el.get("geometry")
+    if g:
+        return sum(p["lat"] for p in g) / len(g), sum(p["lon"] for p in g) / len(g)
+    b = el.get("bounds")
+    if b:
+        return (b["minlat"] + b["maxlat"]) / 2, (b["minlon"] + b["maxlon"]) / 2
+    return None
+
+
+def _mast_kind(tags: dict) -> str:
+    if (
+        tags.get("communication:radio") in ("fm", "yes")
+        or tags.get("communication:radio:fm") == "yes"
+    ):
+        return "fm"
+    if tags.get("communication:radio") == "dab" or tags.get("communication:dab") == "yes":
+        return "dab"
+    if tags.get("communication:television") == "yes":
+        return "tv"
+    if tags.get("communication:mobile_phone") in (
+        "yes",
+        "gsm;umts;lte",
+        "lte",
+    ) or "mobile" in tags.get("communication", ""):
+        return "mobile"
+    if tags.get("communication:paging") == "yes":
+        return "paging"
+    return "comms"
+
+
+def parse_overpass(data: dict) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {"emitters": [], "lines": [], "areas": []}
+    for el in data.get("elements", []):
+        tags = el.get("tags", {})
+        name = tags.get("name", "")
+        if tags.get("power") in ("line", "minor_line", "cable") and el.get("geometry"):
+            if tags.get("power") == "cable":
+                continue  # underground: no corona noise
+            out["lines"].append(
+                {"kind": "power_line", "kv": _kv(tags) or (20.0 if tags["power"] == "minor_line" else 110.0),
+                 "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
+            )  # fmt: skip
+            continue
+        if tags.get("railway") == "rail" and el.get("geometry"):
+            out["lines"].append(
+                {"kind": "railway", "kv": _kv(tags) or 15.0,
+                 "points": [[p["lat"], p["lon"]] for p in el["geometry"]], "source": "osm"}
+            )  # fmt: skip
+            continue
+        if tags.get("landuse") and el.get("geometry"):
+            out["areas"].append(
+                {
+                    "kind": tags["landuse"],
+                    "ring": [[p["lat"], p["lon"]] for p in el["geometry"]],
+                    "source": "osm",
+                }
+            )
+            continue
+        c = _centre(el)
+        if c is None:
+            continue
+        if tags.get("aeroway") in ("aerodrome", "heliport"):
+            kind = "airport"
+        elif tags.get("navigationaid") or tags.get("airmark") == "beacon":
+            kind = "navaid"
+        elif tags.get("monitoring:radar") or tags.get("man_made") == "monitoring_station":
+            kind = "radar"
+        elif tags.get("power") == "substation":
+            out["lines"].append(
+                {
+                    "kind": "substation",
+                    "kv": _kv(tags) or 110.0,
+                    "points": [list(c)],
+                    "source": "osm",
+                }
+            )
+            continue
+        elif tags.get("man_made") in MASTS or tags.get("tower:type") == "communication":
+            kind = _mast_kind(tags)
+        else:
+            continue  # nothing that radiates
+        out["emitters"].append(
+            {"kind": kind, "lat": c[0], "lon": c[1], "name": name, "eirp_dbm": EIRP_DBM[kind],
+             "bands": BANDS[kind], "source": "osm"}
+        )  # fmt: skip
+    return out
+
+
+def parse_transmitters(text: str) -> list[dict]:
+    """CSV with a header: name,lat,lon,freq_mhz,erp_kw,kind (extra columns ignored)."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            lat, lon = float(row["lat"]), float(row["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        kind = (row.get("kind") or "comms").strip().lower()
+        kind = kind if kind in BANDS else "comms"
+        bands = BANDS[kind]
+        try:
+            f = float(row.get("freq_mhz") or "nan") * MHZ
+            if math.isfinite(f):
+                bands = [[f - 0.15 * MHZ, f + 0.15 * MHZ]]
+        except ValueError:
+            pass
+        try:
+            # ERP (kW, dipole) to EIRP (dBm): +2.15 dB.
+            eirp = 10 * math.log10(float(row["erp_kw"]) * 1e6) + 2.15
+        except (KeyError, TypeError, ValueError):
+            eirp = EIRP_DBM[kind]
+        out.append({"kind": kind, "lat": lat, "lon": lon, "name": row.get("name", ""), "eirp_dbm": eirp,
+                    "bands": bands, "source": "list"})  # fmt: skip
+    return out
+
+
+def parse_opencellid(text: str) -> list[dict]:
+    """OpenCelliD CSV export (radio,mcc,net,area,cell,unit,lon,lat,range,...); one emitter per site."""
+    sites: dict[tuple[float, float], dict] = {}
+    for row in csv.reader(io.StringIO(text)):
+        if not row or row[0] == "radio":
+            continue
+        try:
+            lon, lat = float(row[6]), float(row[7])
+        except (IndexError, ValueError):
+            continue
+        key = (round(lat, 4), round(lon, 4))  # cells of one site share a mast
+        site = sites.setdefault(key, {"kind": "mobile", "lat": lat, "lon": lon, "name": "", "cells": 0,
+                                      "eirp_dbm": EIRP_DBM["mobile"], "bands": BANDS["mobile"],
+                                      "source": "opencellid"})  # fmt: skip
+        site["cells"] += 1
+    return list(sites.values())
+
+
+def parse_wigle_csv(text: str) -> list[tuple[float, float]]:
+    """Positions only (lat, lon) of WiFi networks in a WiGLE CSV export; identities are dropped."""
+    lines = text.splitlines()
+    if lines and lines[0].startswith("WigleWifi"):
+        lines = lines[1:]
+    out = []
+    for row in csv.DictReader(lines):
+        if (row.get("Type") or "WIFI").upper() != "WIFI":
+            continue
+        try:
+            out.append((float(row["CurrentLatitude"]), float(row["CurrentLongitude"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str, token: str,
+                 opener: Callable | None = None) -> list[dict]:  # fmt: skip
+    """Network counts per tile from the WiGLE API (totalResults only; no records kept)."""
+    south, west, north, east = bbox
+    auth = base64.b64encode(f"{name}:{token}".encode()).decode()
+    out = []
+    for i in range(tiles):
+        for j in range(tiles):
+            s = south + (north - south) * i / tiles
+            n = south + (north - south) * (i + 1) / tiles
+            w = west + (east - west) * j / tiles
+            e = west + (east - west) * (j + 1) / tiles
+            q = urllib.parse.urlencode({"latrange1": s, "latrange2": n, "longrange1": w, "longrange2": e,
+                                        "resultsPerPage": 1})  # fmt: skip
+            req = urllib.request.Request(
+                "https://api.wigle.net/api/v2/network/search?" + q,
+                headers={"Authorization": f"Basic {auth}", "User-Agent": USER_AGENT},
+            )
+            with (opener or urllib.request.urlopen)(req, timeout=30) as r:
+                total = int(json.loads(r.read().decode()).get("totalResults", 0))
+            out.append({"lat": (s + n) / 2, "lon": (w + e) / 2, "count": total,
+                        "area_km2": (n - s) * 111.2 * (e - w) * 111.2 * math.cos(math.radians((s + n) / 2))})  # fmt: skip
+    return out
+
+
+def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None) -> dict:
+    body = urllib.parse.urlencode({"data": overpass_query(*bbox)}).encode()
+    req = urllib.request.Request(OVERPASS, data=body, headers={"User-Agent": USER_AGENT})
+    with (opener or urllib.request.urlopen)(req, timeout=120) as r:
+        return json.loads(r.read().decode("utf-8"))

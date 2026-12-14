@@ -159,6 +159,10 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/inventions.md](docs/inventions.md) | **Inventions**: 14 receive-only experiments with ratings and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, meteor counting, ISM census, hydrogen line, presence and breathing, solar flares, passive radar and more |
+| [docs/weak-signals.md](docs/weak-signals.md) | **Weak signals in heavy noise** (`sdrdsp weak`): matched filter, folding, carrier search, cyclostationary detection, spectral kurtosis, noise blanker, cross-receiver coherence and combining, coincidence between nodes |
+| [docs/environment.md](docs/environment.md) | **Environment context** (`sdrdsp context`): earthquakes, lightning, storms, Kp, solar flux, flares, ionosondes, and honest correlation tests against what the radios hear |
+| [docs/propagation.md](docs/propagation.md) | **Propagation** (`sdrdsp prop`): terrain from Copernicus/SRTM, line of sight, diffraction, reflections, troposcatter, ducting from the weather, HF model, and an advice-only TX-window planner for the ham bands |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |

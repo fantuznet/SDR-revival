@@ -1,0 +1,94 @@
+# Amateur bands the TX-window planner advises on (IARU Region 1 edges).
+#
+# This list only drives advice: what is likely open, when, by which mode.
+# It never enables transmitting; sdrdsp's TX check uses config/tx-bands.toml
+# or /etc/sdrdsp/tx-bands.toml, and the operator's licence is what counts.
+# Swiss (HB9) allocations follow the CEPT licence; check the current OFCOM
+# (BAKOM) table before relying on any edge here, especially 60 m.
+#
+# kind: hf (ionospheric, F2 and sporadic E), vhf (6 m and up: Es, tropo,
+# meteor scatter, aurora, line of sight).
+
+[[band]]
+name = "160 m"
+low = "1.810M"
+high = "2.000M"
+kind = "hf"
+
+[[band]]
+name = "80 m"
+low = "3.500M"
+high = "3.800M"
+kind = "hf"
+
+[[band]]
+name = "60 m"
+low = "5.3515M"
+high = "5.3665M"
+kind = "hf"
+
+[[band]]
+name = "40 m"
+low = "7.000M"
+high = "7.200M"
+kind = "hf"
+
+[[band]]
+name = "30 m"
+low = "10.100M"
+high = "10.150M"
+kind = "hf"
+
+[[band]]
+name = "20 m"
+low = "14.000M"
+high = "14.350M"
+kind = "hf"
+
+[[band]]
+name = "17 m"
+low = "18.068M"
+high = "18.168M"
+kind = "hf"
+
+[[band]]
+name = "15 m"
+low = "21.000M"
+high = "21.450M"
+kind = "hf"
+
+[[band]]
+name = "12 m"
+low = "24.890M"
+high = "24.990M"
+kind = "hf"
+
+[[band]]
+name = "10 m"
+low = "28.000M"
+high = "29.700M"
+kind = "hf"
+
+[[band]]
+name = "6 m"
+low = "50.000M"
+high = "52.000M"
+kind = "vhf"
+
+[[band]]
+name = "2 m"
+low = "144.000M"
+high = "146.000M"
+kind = "vhf"
+
+[[band]]
+name = "70 cm"
+low = "430.000M"
+high = "440.000M"
+kind = "vhf"
+
+[[band]]
+name = "23 cm"
+low = "1240M"
+high = "1300M"
+kind = "vhf"

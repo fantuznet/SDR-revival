@@ -1,0 +1,5 @@
+radio,mcc,net,area,cell,unit,lon,lat,range,samples,changeable,created,updated,averageSignal
+LTE,999,1,100,1,0,6.975,46.532,1000,10,1,0,0,0
+LTE,999,1,100,2,0,6.975,46.532,1000,10,1,0,0,0
+NR,999,1,100,3,0,7.02,46.47,2000,3,1,0,0,0
+broken

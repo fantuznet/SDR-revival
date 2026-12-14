@@ -17,6 +17,10 @@
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
+    python3 -m sdrdsp weak    scan rec.sigmf-meta        # signals below the noise floor
+    python3 -m sdrdsp context fetch                      # quakes, storms, Kp, flares, ionosondes
+    python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
+    python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
 With --events, rx, multi and record print one JSON object per line on stdout
@@ -539,6 +543,16 @@ def main(argv=None):
     from .inventions.cli import add_parser as add_invent
 
     add_invent(sub)
+
+    from .context.cli import add_parser as add_context
+    from .propagation.cli import add_parser as add_prop
+    from .rfmap.cli import add_parser as add_rfmap
+    from .weak.cli import add_parser as add_weak
+
+    add_weak(sub)
+    add_context(sub)
+    add_prop(sub)
+    add_rfmap(sub)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])
