@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Fourteen experiments for the radios on the desk (three RTL sticks,
+Nineteen experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what
@@ -36,21 +36,27 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | [Winds and temperature aloft from airliners](#aircraft-weather) `aircraft-weather` | 5 | 4 | 2 | 16 | ADS-B antenna + RTL (readsb, already running) |
 | 2 | [Drone Remote ID decoder](#remote-id) `remote-id` | 4 | 5 | 2 | 16 | BLE sniffer or Pi Bluetooth, monitor-mode WiFi |
-| 3 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
+| 3 | [Speed of light and coax velocity factor](#coax-light) `coax-light` | 4 | 4 | 1 | 15 | HackRF sweep, a T, a cable stub |
 | 4 | [ISM census of 315/433/868 MHz transmitters](#ism-census) `ism-census` | 3 | 5 | 2 | 14 | RTL sticks + rtl_433, Pi nodes for location |
-| 5 | [Photon detector: 21 cm hydrogen line, Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
-| 6 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
-| 7 | [Solar flare detector (VLF)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
-| 8 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
-| 9 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
-| 10 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
-| 11 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
-| 12 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
-| 13 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
-| 14 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 5 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
+| 6 | [WSPR propagation panel](#wspr) `wspr` | 3 | 5 | 2 | 14 | HF wire + Airspy/SpyVerter or bladeRF/XB-200 |
+| 7 | [APRS station, track and weather map](#aprs) `aprs` | 2 | 5 | 1 | 13 | RTL on 144.800 MHz (Dire Wolf) |
+| 8 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
+| 9 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
+| 10 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
+| 11 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
+| 12 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
+| 13 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
+| 14 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
+| 15 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
+| 16 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
+| 17 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
+| 18 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
+| 19 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
 
-The table is checked against the code's ratings by the test suite
-(`tests/test_inventions.py`), so the two cannot drift apart.
+The table and the references are checked against the code by the test
+suite (`tests/test_inventions.py`), so they cannot drift apart. The
+dashboard's **WSPR and APRS** panel shows two of them live.
 
 ### Top picks
 
@@ -68,6 +74,10 @@ The table is checked against the code's ratings by the test suite
    and tyre sensors of passing cars as a traffic counter.
 5. **The hydrogen line** is the "photon detector": detect our galaxy's gas
    and measure how fast it moves, with the Airspy and a small dish.
+6. **The speed of light from a T-piece**: a cable stub and a HackRF sweep
+   measure c (or your coax's velocity factor) on the kitchen table.
+7. **WSPR** shows which bands are open where, day and night, from your own
+   receiver and the worldwide archive.
 
 ```mermaid
 flowchart LR
@@ -84,7 +94,15 @@ flowchart LR
     files --> inv["sdrdsp invent run NAME FILE"]
     sim["sdrdsp invent demo NAME<br/>simulated scene"] --> inv
     inv --> out["JSON results<br/>counts · profiles · positions"]
+    hub["sdrdsp hub<br/>archives and live platforms"] --> inv
+    out -. "export, opt-in share" .-> hub
 ```
+
+Archives and online platforms plug in through `sdrdsp hub`: space weather
+for the flare detector, the WSPR archive, OpenSky aircraft, SatNOGS
+frequencies, SondeHub radiosondes (temperature aloft to compare with the
+airliners), aprs.fi and APRS-IS. Sharing your own decodes (WSPRnet, APRS-IS)
+is opt-in and off by default. See [data-sharing.md](data-sharing.md).
 
 Every invention is a module in [`sdrdsp/inventions/`](../sdrdsp/inventions/)
 with the same three parts: `META` (ratings, hardware, input), `demo(seed)`
@@ -94,7 +112,7 @@ as `--set key=value`.
 
 <a id="aircraft-weather"></a>
 
-## 1. Winds and temperature aloft from airliners
+## Winds and temperature aloft from airliners
 
 **Idea.** Aircraft overhead answer the radar with Mode S Enhanced
 Surveillance registers that readsb decodes: ground speed and track (BDS
@@ -103,6 +121,16 @@ magnetic heading (BDS 5,0 and 6,0: how they move through the air). The
 difference between the two vectors is the wind at that height. And Mach
 plus TAS give the speed of sound, hence the temperature: a = TAS / M,
 T = a² / (γR). Each aircraft is a weather balloon.
+
+```mermaid
+flowchart LR
+    gs["ground vector<br/>ground speed + track<br/>(ADS-B velocity / BDS 5,0)"] --> w["wind = ground - air<br/>speed, from-direction"]
+    air["air vector<br/>true airspeed + heading<br/>(BDS 5,0 / 6,0)"] --> w
+    mach["Mach (BDS 6,0)"] --> a["speed of sound a = TAS / M"]
+    air --> a
+    a --> t["temperature T = a² / (γR)"]
+    w & t --> prof["profile per 4000 ft layer<br/>vs ISA"]
+```
 
 **Analysis.** TAS comes in 2 kt steps and Mach in 0.004 steps, so one
 aircraft gives the temperature to a few degrees; averaging the dozens of
@@ -127,9 +155,11 @@ python3 -m sdrdsp invent run aircraft-weather /srv/sdr/aircraft-snaps \
   --set home=46.5:7.0 --set layer=4000
 ```
 
+**References.** [The 1090 MHz Riddle (Mode S decoding, Junzi Sun)](https://mode-s.org/decode/) · [readsb](https://github.com/wiedehopf/readsb)
+
 <a id="remote-id"></a>
 
-## 2. Drone Remote ID decoder
+## Drone Remote ID decoder
 
 **Idea.** EU class-marked drones (C1 to C3, and drones flown in the
 Specific category) must broadcast Direct Remote ID: serial number,
@@ -160,9 +190,11 @@ python3 -m sdrdsp invent demo remote-id
 python3 -m sdrdsp invent run remote-id rid-hex.txt --set home=46.5:7.0
 ```
 
+**References.** [opendroneid-core-c](https://github.com/opendroneid/opendroneid-core-c) · [EASA: civil drones](https://www.easa.europa.eu/en/domains/civil-drones)
+
 <a id="meteors"></a>
 
-## 3. Meteor scatter counter (GRAVES radar)
+## Meteor scatter counter (GRAVES radar)
 
 **Idea.** The French GRAVES space-surveillance radar near Dijon, a few
 hundred km from western Switzerland, transmits a continuous carrier on 143.050 MHz towards
@@ -191,9 +223,11 @@ python3 -m sdrdsp record rtlsdr 143.049M --rate 250k --channel 8k --seconds 3600
 python3 -m sdrdsp invent run meteors /srv/sdr/graves.sigmf-meta --set t0=$(date -d '1 hour ago' +%s)
 ```
 
+**References.** [GRAVES (Wikipedia)](https://en.wikipedia.org/wiki/Graves_(system)) · [International Meteor Organization](https://www.imo.net/)
+
 <a id="ism-census"></a>
 
-## 4. ISM census of 315/433/868 MHz transmitters
+## ISM census of 315/433/868 MHz transmitters
 
 **Idea.** rtl_433 decodes about 250 kinds of unencrypted broadcast
 telemetry: weather stations, thermometers, door bells, smoke and door
@@ -227,9 +261,11 @@ python3 -m sdrdsp invent run ism-census ism.jsonl \
 Records need a `node` field per receiver for placement (add it with `jq`
 on each node before merging).
 
+**References.** [rtl_433](https://github.com/merbanan/rtl_433)
+
 <a id="hydrogen"></a>
 
-## 5. Photon detector: 21 cm hydrogen line and Sun scans
+## Photon detector: 21 cm hydrogen line and Sun scans
 
 **Idea.** Neutral hydrogen in the Milky Way emits at 1420.405751768 MHz.
 With a dish or a horn, an LNA, a 1420 MHz filter and the Airspy R2, the
@@ -262,9 +298,11 @@ python3 -m sdrdsp invent run hydrogen /srv/sdr/hi.sigmf-meta --set nfft=256
 python3 -m sdrdsp invent run hydrogen sun-drift.csv --set dec=-23.2   # t, power
 ```
 
+**References.** [Hydrogen line (Wikipedia)](https://en.wikipedia.org/wiki/Hydrogen_line) · [Society of Amateur Radio Astronomers](https://www.radio-astronomy.org/)
+
 <a id="presence"></a>
 
-## 6. Human presence and breathing detector
+## Human presence and breathing detector
 
 **Idea.** A body is mostly salt water. Someone walking between a
 transmitter and a receiver changes the multipath, and a steady carrier's
@@ -293,9 +331,11 @@ python3 -m sdrdsp invent run presence /srv/sdr/room.sigmf-meta --set offset=12k
 python3 -m sdrdsp invent run presence level.csv   # t, dB at 10 per second
 ```
 
+**References.** [Vital-Radio (MIT): breathing from radio reflections](http://witrack.csail.mit.edu/vitalradio/)
+
 <a id="sid"></a>
 
-## 7. Solar flare detector (VLF sudden ionospheric disturbances)
+## Solar flare detector (VLF sudden ionospheric disturbances)
 
 **Idea.** Military VLF transmitters (DHO38 in Germany on 23.4 kHz, ICV in
 Sardinia on 20.27 kHz) reach Switzerland by bouncing off the ionosphere's D
@@ -319,9 +359,11 @@ python3 -m sdrdsp invent demo sid
 python3 -m sdrdsp invent run sid /srv/sdr/vlf.sigmf-meta --set offset=23.4k --set step=10
 ```
 
+**References.** [Stanford SuperSID](http://solar-center.stanford.edu/SID/) · [NOAA SWPC GOES X-ray flux](https://www.swpc.noaa.gov/products/goes-x-ray-flux)
+
 <a id="sferics"></a>
 
-## 8. Lightning sferics counter (VLF)
+## Lightning sferics counter (VLF)
 
 **Idea.** A lightning stroke radiates a huge impulse that travels
 thousands of kilometres in the Earth-ionosphere waveguide below 30 kHz.
@@ -344,9 +386,11 @@ python3 -m sdrdsp invent demo sferics
 python3 -m sdrdsp invent run sferics vlf.wav --set k=12
 ```
 
+**References.** [Blitzortung](https://www.blitzortung.org/) · [Radio atmospheric signal (Wikipedia)](https://en.wikipedia.org/wiki/Radio_atmospheric_signal)
+
 <a id="spectrum-watch"></a>
 
-## 9. Drone video link and WiFi load watch
+## Drone video link and WiFi load watch
 
 **Idea.** `hackrf_sweep` covers 2.4 and 5.8 GHz many times a second. Over
 a minute each frequency gets a duty cycle, busy neighbours form emitters
@@ -370,9 +414,11 @@ hackrf_sweep -f 2400:2500 -w 500000 -l 32 -g 20 -N 120 > sweep.csv
 python3 -m sdrdsp invent run spectrum-watch sweep.csv --set above=10
 ```
 
+**References.** [hackrf_sweep](https://hackrf.readthedocs.io/en/latest/hackrf_tools.html)
+
 <a id="clocks"></a>
 
-## 10. Allan deviation of every radio vs the GPSDO
+## Allan deviation of every radio vs the GPSDO
 
 **Idea.** Feed a GPSDO-derived carrier (a harmonic of the 10 MHz) to each
 radio in turn and track its frequency once a second. The Allan deviation
@@ -393,15 +439,27 @@ python3 -m sdrdsp invent run clocks /srv/sdr/rtl-vs-gpsdo.sigmf-meta --set nomin
 python3 -m sdrdsp invent run clocks freq.csv --set nominal=100M   # t, Hz
 ```
 
+**References.** [Allan variance (Wikipedia)](https://en.wikipedia.org/wiki/Allan_variance)
+
 <a id="passive-radar"></a>
 
-## 11. Passive radar on DAB+/DVB-T
+## Passive radar on DAB+/DVB-T
 
 **Idea.** A broadcast transmitter (for example a mountain-top DAB+
 site) is a free, powerful illuminator. One channel listens to the
 transmitter, a second to the airport. Aircraft show up as weak, delayed,
 Doppler-shifted copies of the broadcast: the cross-ambiguity function over
 delay and Doppler turns them into peaks.
+
+```mermaid
+flowchart LR
+    tx(("DAB+ / DVB-T<br/>transmitter")) -->|direct path| ref["reference antenna<br/>channel 1"]
+    tx --> ac(("aircraft"))
+    ac -->|"echo: delayed,<br/>Doppler-shifted"| surv["surveillance antenna<br/>channel 2"]
+    tx -. "direct leak<br/>(cancelled)" .-> surv
+    ref & surv --> caf["cross-ambiguity<br/>delay x Doppler"]
+    caf --> out["bistatic range<br/>and speed"]
+```
 
 **Analysis.** The direct signal and static clutter are removed by least
 squares over a few delay taps, then the batched cross-ambiguity function
@@ -422,9 +480,11 @@ python3 -m sdrdsp invent run passive-radar ref.sigmf-meta --set surv=surv.sigmf-
   --set max_delay=128 --set max_doppler=300
 ```
 
+**References.** [Passive radar (Wikipedia)](https://en.wikipedia.org/wiki/Passive_radar) · [KrakenSDR documentation](https://github.com/krakenrf/krakensdr_docs/wiki)
+
 <a id="navaids"></a>
 
-## 12. VOR radial and ILS localizer decoder
+## VOR radial and ILS localizer decoder
 
 **Idea.** A VOR beacon sends two 30 Hz tones: AM whose phase turns with
 direction, and FM on a 9960 Hz subcarrier that is the same everywhere.
@@ -449,9 +509,11 @@ python3 -m sdrdsp invent run navaids vor.sigmf-meta
 python3 -m sdrdsp invent run navaids loc.sigmf-meta --set kind=ils
 ```
 
+**References.** [VOR (Wikipedia)](https://en.wikipedia.org/wiki/VHF_omnidirectional_range) · [ILS (Wikipedia)](https://en.wikipedia.org/wiki/Instrument_landing_system)
+
 <a id="doppler-pass"></a>
 
-## 13. Satellite closest approach from Doppler
+## Satellite closest approach from Doppler
 
 **Idea.** A satellite's beacon slides from above to below its frequency
 during a pass. Fitting a straight-line pass gives the time of closest
@@ -473,9 +535,11 @@ python3 -m sdrdsp invent run doppler-pass pass.sigmf-meta --set nominal=437.8M
 python3 -m sdrdsp invent run doppler-pass track.csv          # t, Hz
 ```
 
+**References.** [SatNOGS](https://satnogs.org/) · [CelesTrak orbital elements](https://celestrak.org/)
+
 <a id="wifi-census"></a>
 
-## 14. WiFi client counter with distance rings
+## WiFi client counter with distance rings
 
 **Idea.** Phones probing for networks send their address and are heard
 with a level; a log-distance model turns the level into a ring (room,
@@ -497,6 +561,192 @@ tshark -i wlan0mon -l -Y 'wlan.fc.type_subtype == 4' -T fields \
 python3 -m sdrdsp invent run wifi-census probes.tsv --set window=300
 ```
 
+**References.** [MAC address randomization (Wikipedia)](https://en.wikipedia.org/wiki/MAC_address#Randomization)
+
+<a id="wspr"></a>
+
+## WSPR propagation panel
+
+**Idea.** WSPR ("whisper") beacons send a callsign, a 4-character locator
+and their power in a two-minute, 6 Hz wide transmission that decodes 28 dB
+below the noise. Thousands of receivers report what they hear to WSPRnet,
+so a receiver on an HF wire turns the box into a 24-hour propagation lab:
+which bands are open to which continents, when, how far per watt, and how
+the greyline (dawn and dusk) stretches paths.
+
+```mermaid
+flowchart LR
+    rx["HF wire<br/>Airspy + SpyVerter<br/>or bladeRF + XB-200"] --> dec["wsprd / WSJT-X<br/>ALL_WSPR.TXT"]
+    dec --> panel["sdrdsp invent run wspr<br/>dashboard WSPR panel"]
+    arch[("wspr.live archive<br/>sdrdsp hub fetch wspr")] --> panel
+    dec -. "opt-in<br/>sdrdsp hub share wsprnet" .-> net[("WSPRnet")]
+    panel --> out["per band: spots, stations,<br/>farthest, km per watt,<br/>open hours, day/night/greyline"]
+```
+
+**Analysis.** The parser reads the decode files of wsprd and WSJT-X
+(their columns differ; it looks for the frequency, then callsign, locator
+and power) and archive rows from wspr.live. Each path gets its distance
+and bearing from the locators, its km per watt, and a light label: the
+Sun at both ends and the midpoint decides day, night or greyline (Sun
+between -12° and +6° at either end). The simulated day puts 20 m spots on
+sunlit paths and 40 m on dark ones, and the summary finds that split.
+
+**Use cases.** Choose the band for a contact tonight; see the grey line
+open the long path to Australia at dawn; compare antennas (two days, same
+band, compare median SNR per station); watch a geomagnetic storm (Kp from
+`sdrdsp hub fetch swpc-kp`) close the polar paths.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo wspr
+python3 -m sdrdsp invent run wspr ~/.local/share/WSJT-X/ALL_WSPR.TXT --set rx_loc=AA00aa
+python3 -m sdrdsp hub fetch wspr --set call=N0CALL --set hours=24 --out archive.jsonl
+python3 -m sdrdsp invent run wspr archive.jsonl
+```
+
+The dashboard shows the same summary in its **WSPR and APRS** panel
+(`sdrbox serve --wspr-log ... --wspr-locator ...`).
+
+**References.** [WSPR protocol (K1JT)](https://wsjt.sourceforge.io/wsjtx.html) · [wspr.live archive](https://wspr.live/) · [WSPRnet](https://www.wsprnet.org/)
+
+<a id="aprs"></a>
+
+## APRS station, track and weather map
+
+**Idea.** APRS is the amateur packet network on 144.800 MHz in Europe:
+cars, hikers, balloons, weather stations and digipeaters send position,
+course, altitude and weather. Dire Wolf already decodes it on the box;
+this turns its log into a station table and a map.
+
+**Analysis.** All four position formats are decoded: plain
+(`4630.00N/00700.00E`), compressed (base-91, with course and speed or
+altitude), Mic-E (latitude hidden in the destination callsign) and
+objects; weather reports give temperature, wind, gusts, rain, humidity and
+pressure in metric units. Each station records whether it was heard
+directly or through a digipeater (a `*` in the path), how far it is and
+how far it moved. Messages between stations are counted, not kept.
+
+**Use cases.** Which digipeaters cover the house; a live weather map from
+the amateur weather stations around; balloon flights (altitude and
+drift); the coverage of your own VHF antenna (how far direct packets come
+from).
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo aprs
+python3 -m sdrdsp invent run aprs /var/lib/sdrbox/aprs/packets.log --set home=46.5:7.0
+python3 -m sdrdsp hub fetch aprs-is --set near=46.5:7.0 --set km=50 --set count=100  # listen-only
+```
+
+The dashboard's **WSPR and APRS** panel draws the stations around the
+antenna (`sdrbox serve --aprs-log ... --radio-home lat:lon`).
+
+**References.** [APRS Protocol Reference 1.0.1](http://www.aprs.org/doc/APRS101.PDF) · [Dire Wolf](https://github.com/wb2osz/direwolf) · [APRS-IS](https://www.aprs-is.net/)
+
+<a id="inmarsat"></a>
+
+## Inmarsat: geostationary wobble and safety broadcasts
+
+**Idea.** Two experiments on the L-band (about 1.54 GHz) signals of the
+Inmarsat satellite over Europe, with the Airspy or HackRF and a small
+patch or helix antenna pointed at it.
+
+1. A "geostationary" satellite is never quite still: a small inclination
+   and eccentricity make it trace a figure of eight once per sidereal day
+   (23 h 56 min). Its carrier's Doppler shift follows that sine. With the
+   GPSDO locking the receiver, two days of carrier frequency give the
+   wobble's line-of-sight speed and an inclination-equivalent angle.
+2. The STD-C network broadcasts **EGC SafetyNET** bulletins:
+   navigational warnings, weather and search-and-rescue alerts for ships
+   (NAVAREA and METAREA). These are public safety broadcasts.
+
+**Analysis.** The wobble fit is linear least squares at the sidereal
+period plus its second harmonic (eccentricity) and a drift term; 48 hours
+at one point a minute recover a 45 m/s line-of-sight amplitude to better
+than 0.5 m/s in the simulation. The inclination is a lower bound because
+only part of the motion is along the line of sight. For EGC, the module
+reads a decoder's JSON lines (stdcdec or Scytale-C), **keeps only
+`type: egc` records** and counts and drops everything else: private
+ship-to-shore messages are never stored or shown, as Swiss and French law
+require.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo inmarsat
+python3 -m sdrdsp invent run clocks carrier.sigmf-meta     # or any carrier tracker, as t,Hz CSV
+python3 -m sdrdsp invent run inmarsat carrier.csv          # wobble from 2 days of t,Hz
+python3 -m sdrdsp invent run inmarsat egc.jsonl            # SafetyNET bulletins only
+```
+
+**References.** [GMDSS and SafetyNET (IMO)](https://www.imo.org/en/OurWork/Safety/Pages/GMDSS.aspx) · [Inmarsat (Wikipedia)](https://en.wikipedia.org/wiki/Inmarsat)
+
+<a id="coax-light"></a>
+
+## Speed of light and coax velocity factor
+
+**Idea.** A T connector on the receiver input, a noise source (or just
+the antenna) on one arm, an open cable of length L on the other. The wave
+reflected at the open end returns in antiphase whenever the stub is an odd
+number of quarter wavelengths, and a sweep shows notches at
+f_n = (2n - 1) · v / (4 L). Their spacing is the wave speed v.
+
+```mermaid
+flowchart LR
+    ns["noise source<br/>(or antenna)"] --> t{"T"}
+    t --> hk["HackRF<br/>hackrf_sweep 1-1000 MHz"]
+    t --> stub["open stub, length L"]
+    hk --> fit["notches at (2n-1) v / 4L<br/>-> v, velocity factor, c"]
+```
+
+**Analysis.** Minima at least 6 dB below their surroundings are the
+notches; their median spacing gives the harmonic numbers, then a least
+squares fit gives v. With a known velocity factor (0.66 for solid PE coax
+such as RG-58, about 0.83 for foam) it measures c; with c known it
+measures your cable, which is what you need to cut a phasing line or a
+stub filter (for example a quarter-wave stub that notches FM broadcast in
+front of the ADS-B receiver). The simulation of 1 m of RG-58 finds c to 0.1 %.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo coax-light
+hackrf_sweep -f 1:1000 -w 1000000 -N 20 > stub.csv
+python3 -m sdrdsp invent run coax-light stub.csv --set length=1.00 --set vf=0.66
+```
+
+**References.** [Quarter-wave stub (Wikipedia)](https://en.wikipedia.org/wiki/Stub_(electronics)) · [Velocity factor (Wikipedia)](https://en.wikipedia.org/wiki/Velocity_factor)
+
+<a id="crystal-tempco"></a>
+
+## Quartz crystal warm-up and temperature coefficient
+
+**Idea.** Every radio's frequency comes from a quartz crystal or a TCXO.
+Quartz is piezoelectric and its resonance moves with temperature: an
+AT-cut crystal follows a cubic with turnover points around room
+temperature, a cheap crystal drifts tens of ppm, a TCXO a few tenths.
+Log each radio's error against the GPSDO together with a temperature from
+a cold start (a USB thermometer taped on, then a hair dryer).
+
+**Analysis.** The warm-up curve is fitted with an exponential (time
+constant, final error, time to settle within 0.1 ppm); error against
+temperature with a cubic, giving the coefficient at 25 °C and the
+turnover temperatures. The simulated AT-cut crystal (inflection at 28 °C)
+gives back -0.032 ppm/°C and the 17 °C turnover. The numbers decide which
+radio does TDOA and hydrogen-line work, and how long to wait after
+switching on.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo crystal-tempco
+python3 -m sdrdsp invent run crystal-tempco warmup.csv     # t, ppm, °C
+```
+
+**References.** [Crystal oscillator temperature behaviour (Wikipedia)](https://en.wikipedia.org/wiki/Crystal_oscillator#Temperature_effects) · [Allan deviation (NIST)](https://tf.nist.gov/general/pdf/2220.pdf)
+
 ## More ideas, not coded yet
 
 | Idea | Why it is fun | Inv | Use | Diff | What it needs |
@@ -504,7 +754,7 @@ python3 -m sdrdsp invent run wifi-census probes.tsv --set window=300
 | Radiosondes from Payerne | MeteoSwiss launches twice a day; follow and find them | 3 | 4 | 2 | radiosonde_auto_rx as a decoder station ([ideas.md](ideas.md)) |
 | AIS on the lake | Passenger steamers and other boats on a map | 2 | 3 | 1 | AIS-catcher on a free RTL, 162 MHz |
 | GNSS interference watch | Jamming near the airport shows as a raised L1 noise floor | 4 | 4 | 3 | Airspy or HackRF at 1575.42 MHz with an active GPS antenna, `noisemap` over time |
-| Aircraft position integrity | Compare an aircraft's claimed position with its multilateration fix | 4 | 3 | 4 | `sdrdsp adsb-sync` with three nodes already does the timing |
+| Aircraft position integrity | Compare an aircraft's claimed position with its multilateration fix | 4 | 3 | 4 | `sdrdsp adsb-sync` with three nodes already does the timing; OpenSky (`sdrdsp hub fetch opensky`) as a second opinion |
 | Jupiter decametric bursts | Io-controlled storms at 18-24 MHz | 5 | 2 | 4 | HF dipole pair, Airspy + SpyVerter, Radio JOVE predictions |
 | Moon bounce reception | Hear 2 m and 23 cm stations off the Moon | 4 | 2 | 5 | A big Yagi or the dish, GPSDO, WSJT-X JT65/Q65 |
 | DCF77 phase vs GPSDO | Ionospheric path changes, sunrise in phase | 4 | 2 | 3 | XB-200 at 77.5 kHz, the `clocks` carrier tracker |
@@ -518,7 +768,12 @@ not** (Swiss telecommunications law, French postal and electronic
 communications code). So here:
 
 - only public broadcasts (Remote ID, ADS-B and Mode S, navigation
-  beacons, radars, time and VLF carriers, satellites) are decoded fully;
+  beacons, radars, time and VLF carriers, satellites, amateur radio such
+  as WSPR and APRS, maritime safety broadcasts) are decoded fully;
+- Inmarsat traffic addressed to ships or companies is counted and
+  dropped, never stored;
+- uploads to public platforms are off by default and need both a switch in
+  `/etc/sdrbox/sharing.toml` and `--send` ([data-sharing.md](data-sharing.md));
 - from other people's devices (ISM sensors, WiFi) only metadata is used:
   type, timing, level; identifiers are hashed with a daily salt and only
   counts are kept, on the box;

@@ -110,6 +110,7 @@ meteor counter or the sferics counter in [inventions.md](inventions.md).
 
 ```python
 from sdrdsp.weak import detect
+
 stat, dets = detect.matched_filter(x, template)
 k = detect.spectral_kurtosis(x, rate, nfft=256)
 clean, frac = detect.blank_impulses(x, k=6)

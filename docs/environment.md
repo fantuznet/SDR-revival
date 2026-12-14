@@ -43,6 +43,11 @@ network. `context fetch --from-dir DIR` reads such saved files instead of
 the services. The weekly "Live data sources" workflow on GitHub calls the
 real services to catch format changes early.
 
+The data hub, `sdrdsp hub` ([data-sharing.md](data-sharing.md)), also pulls
+NOAA space weather together with radio networks (WSPR, SondeHub, SatNOGS)
+for export and sharing; `sdrdsp context` keeps what the correlation tests
+and the TX-window planner need, in its own store.
+
 To refresh on a schedule, add an sdrbox job that runs
 `sdrdsp context fetch` every few hours; the planner and the correlations
 read whatever is in the store.

@@ -1,0 +1,21 @@
+# Sharing settings for `sdrdsp hub` and the dashboard (docs/data-sharing.md).
+# Copy to /etc/sdrbox/sharing.toml and edit there. Never commit your copy:
+# it holds your callsign, your locator and keys.
+#
+# Nothing is uploaded unless a switch below is true AND the command says --send.
+
+[station]
+callsign = "N0CALL"        # your licence callsign (uploads need a real one)
+locator = "AA00aa"         # Maidenhead locator of the antenna
+share_precision = 4        # characters of the locator that may leave the box (4 = ~100 km)
+
+[enabled]                  # opt-in, one switch per platform
+wsprnet = false            # WSPR spots you decode -> wsprnet.org
+aprs_is = false            # APRS packets heard on RF -> APRS-IS (receive-only igate)
+
+[aprs_is]
+server = "rotate.aprs2.net:14580"
+passcode = ""              # empty: computed from the callsign
+
+[aprs_fi]
+api_key = ""               # for `sdrdsp hub fetch aprs-fi` (free account at aprs.fi)
