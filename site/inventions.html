@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: inventions</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <h1>Inventions: what else the radios can do</h1>
+  <p class="lead">Receive-only experiments, each with a simulated scene that
+    checks its own answer. Every card below is the output of
+    <code>python3 -m sdrdsp invent demo NAME</code>, run when this site was
+    built. Ratings: inventive, useful, difficulty (1-5).</p>
+  <p class="note">Simulated scenes, made-up places. Nothing here decrypts, jams or transmits.</p>
+  <h2>On a map</h2>
+  <div class="split">
+    <div><div id="map" class="map" role="img" aria-label="ISM census and Remote ID map"></div>
+      <div class="legend" id="map-legend"></div></div>
+    <div class="card" id="map-side"></div>
+  </div>
+  <h2>All experiments</h2>
+  <div id="cards" class="grid"></div>
+  <p class="small">The physics, the hardware and the legal limits of each are in
+    <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/inventions.md">docs/inventions.md</a>.</p>
+</main>
+<script src="assets/inventions.js"></script>
+</body>
+</html>

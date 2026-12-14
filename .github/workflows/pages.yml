@@ -1,0 +1,72 @@
+name: Demo website
+
+# Builds the demo website (site/ plus data from tools/make_site.py: the repo's
+# own code run on synthetic signals, made-up places), opens every page in a
+# browser, and publishes it on GitHub Pages from main.
+#
+# One-time setting (repository admin): Settings > Pages > Build and
+# deployment > Source: "GitHub Actions". Until then the deploy job fails and
+# the build job still checks the site. Pull requests check the site in CI
+# ("Dashboard in a browser"), with a quicker build.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Python and pip download cache
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: .github/ui-requirements.txt
+      - name: Install sdrbox and the pinned browser driver
+        run: |
+          python -m pip install -q -e './sdrbox[web,sat]' -r .github/ui-requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Build the site with its data
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: python tools/make_site.py --out _site
+      - name: Every page in a browser
+        working-directory: sdrbox
+        env:
+          SDRBOX_SITE: ${{ github.workspace }}/_site
+        run: python -m pytest -q tests_ui/test_site.py
+      - name: Upload the site for Pages
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    name: Publish on GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

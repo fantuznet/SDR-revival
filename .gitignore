@@ -11,3 +11,4 @@ dist/
 .coverage
 adsb/.env
 adsb/data/
+_site/

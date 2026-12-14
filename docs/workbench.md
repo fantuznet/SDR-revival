@@ -20,6 +20,13 @@ recording with two settings.
 | run | One session of a station and everything it decoded. *Live*: each start of a station on its radio. *Replay*: the station fed from a capture. |
 | annotation | A decode written back into the capture's SigMF file, with its time and frequency, so Inspectrum, SigMF tools and the dashboard show it in place. |
 
+![A synthetic 2 m scene as the waterfall shows it: CW, APRS, a tone, a carrier, a wideband burst](img/demo-signals.png)
+
+The [demo website](https://fantuznet.github.io/sdr-revival/signals.html)
+scrolls this scene live, and its
+[dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) has
+the Captures and Runs panels ([how it is built](demo-site.md)).
+
 ## Metadata in each recording
 
 `sdrdsp record` (and every `run: sdrdsp, command: record` station) writes the

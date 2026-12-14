@@ -1,0 +1,123 @@
+// Shared bits of the demo pages: header and footer, JSON loading, a replay
+// player (play, pause, speed, scrub) and a Leaflet map with a tile fallback.
+"use strict";
+
+const REPO = "https://github.com/fantuznet/sdr-revival";
+const PAGES = [
+  ["index.html", "Overview"],
+  ["dashboard/", "Dashboard replay"],
+  ["tdoa.html", "TDOA hunt"],
+  ["adsb.html", "ADS-B"],
+  ["signals.html", "Signals"],
+  ["inventions.html", "Inventions"],
+];
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const $ = (id) => document.getElementById(id);
+
+function chrome() {
+  const here = location.pathname.split("/").pop() || "index.html";
+  const top = document.createElement("div");
+  top.className = "top";
+  top.innerHTML = `<b>SDR box</b><nav>${PAGES.map(([href, name]) =>
+    `<a href="${href}" class="${href === here ? "here" : ""}">${name}</a>`).join("")}</nav>
+    <span class="sp"></span><a href="${REPO}">Source on GitHub</a>`;
+  document.body.prepend(top);
+  const foot = document.createElement("footer");
+  foot.innerHTML = `Every number here comes from this repository's code run on synthetic signals.
+    All places are made up. <span id="build"></span>`;
+  document.body.append(foot);
+  loadJSON("data/build.json").then((b) => {
+    $("build").innerHTML = b.commit === "local" ? "Built locally." :
+      `Built ${esc(b.built)} from <a href="${REPO}/commit/${esc(b.commit)}">${esc(b.commit.slice(0, 7))}</a>.`;
+  }).catch(() => {});
+}
+
+async function loadJSON(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json();
+}
+
+// A replay clock over [0, duration] seconds of recorded time. onFrame(t) is
+// called on every animation frame while playing and on every scrub.
+class Player {
+  constructor(el, duration, onFrame, opts = {}) {
+    this.duration = duration;
+    this.onFrame = onFrame;
+    this.speed = opts.speed || 1;
+    this.t = 0;
+    this.playing = false;
+    this.loop = opts.loop !== false;
+    el.classList.add("player");
+    el.innerHTML = `<button class="primary" data-act="play">Play</button>
+      <input type="range" min="0" max="1000" value="0" aria-label="Replay position">
+      <span class="small muted" data-act="clock"></span>
+      <select aria-label="Replay speed">${(opts.speeds || [1, 2, 5, 10]).map((s) =>
+        `<option value="${s}" ${s === this.speed ? "selected" : ""}>${s}×</option>`).join("")}</select>`;
+    this.btn = el.querySelector("button");
+    this.range = el.querySelector("input");
+    this.clock = el.querySelector("[data-act=clock]");
+    this.fmt = opts.format || ((t) => `${t.toFixed(1)} s / ${duration.toFixed(1)} s`);
+    this.btn.onclick = () => (this.playing ? this.pause() : this.play());
+    this.range.oninput = () => this.seek((this.range.value / 1000) * this.duration);
+    el.querySelector("select").onchange = (e) => { this.speed = Number(e.target.value); };
+    this.seek(0);
+  }
+  play() {
+    if (this.t >= this.duration) this.t = 0;
+    this.playing = true;
+    this.btn.textContent = "Pause";
+    let last = performance.now();
+    const step = (now) => {
+      if (!this.playing) return;
+      this.t += (Math.max(0, now - last) / 1000) * this.speed;
+      last = now;
+      if (this.t >= this.duration) {
+        if (this.loop) this.t = 0; else { this.t = this.duration; this.pause(); }
+      }
+      this.show();
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  pause() { this.playing = false; this.btn.textContent = "Play"; }
+  seek(t) { this.t = Math.max(0, Math.min(this.duration, t)); this.show(); }
+  show() {
+    this.range.value = String(Math.round((this.t / this.duration) * 1000));
+    this.clock.textContent = this.fmt(this.t);
+    this.onFrame(this.t);
+  }
+}
+
+// OpenStreetMap tiles, with a plain background as the fallback (offline, or
+// tiles refused): the overlays carry the information, the tiles only context.
+function makeMap(el, centre, zoom) {
+  const map = L.map(el, {scrollWheelZoom: false}).setView(centre, zoom);
+  const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  });
+  // Plain: a faint grid of tile edges, so distances still read without tiles.
+  const Grid = L.GridLayer.extend({
+    createTile() {
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d");
+      g.strokeStyle = "rgba(128,128,128,.25)";
+      g.strokeRect(0.5, 0.5, 255, 255);
+      return c;
+    },
+  });
+  const plain = new Grid({attribution: "No map tiles"});
+  osm.addTo(map);
+  L.control.layers({"OpenStreetMap": osm, "Plain (no tiles)": plain}, null, {position: "topright"}).addTo(map);
+  L.control.scale({imperial: false}).addTo(map);
+  let errors = 0;
+  osm.on("tileerror", () => { if (++errors === 4) { map.removeLayer(osm); plain.addTo(map); } });
+  return map;
+}
+
+function stars(n) { return "★".repeat(n) + "☆".repeat(Math.max(0, 5 - n)); }
+
+document.addEventListener("DOMContentLoaded", chrome);

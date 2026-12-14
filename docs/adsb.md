@@ -14,6 +14,12 @@ flowchart LR
     readsb -- "aircraft.json" --> store["sdrbox message store<br/>dashboard feed"]
 ```
 
+![Synthetic flights decoded by the box's Mode S decoder, as on the demo website](img/demo-adsb.png)
+
+The [demo website](https://fantuznet.github.io/sdr-revival/adsb.html)
+replays made-up flights encoded into real Mode S frames and decoded back,
+with the node clocks fitted from them ([how it is built](demo-site.md)).
+
 ## Set up
 
 1. **Give the stick its own serial**, with only that stick plugged in:
