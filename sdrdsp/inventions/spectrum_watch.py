@@ -34,6 +34,9 @@ META = {
     "usefulness": 4,
     "difficulty": 2,
     "summary": "Busy channels at 2.4/5.8 GHz sorted into WiFi, continuous video downlinks (drones) and hoppers",
+    "references": [
+        ("hackrf_sweep", "https://hackrf.readthedocs.io/en/latest/hackrf_tools.html"),
+    ],
 }
 
 
@@ -64,7 +67,7 @@ def emitters(freqs: np.ndarray, grid: np.ndarray, above_db: float = 10.0) -> lis
     floor = np.nanmedian(grid)
     busy = grid > floor + above_db
     duty = np.nanmean(busy, axis=0)
-    occupied = duty > 0.05
+    occupied = duty > 0.02  # a hopper visits each bin rarely: a few sweeps out of a hundred
     step = float(np.median(np.diff(freqs)))
     out, start = [], None
     for i in range(len(freqs) + 1):
@@ -74,13 +77,18 @@ def emitters(freqs: np.ndarray, grid: np.ndarray, above_db: float = 10.0) -> lis
             seg = slice(start, i)
             width = (i - start) * step
             d = float(duty[seg].mean())
+            # how wide the signal is in one sweep: a hopper is narrow at any instant even
+            # when, over many sweeps, it paints a wide band
+            per_sweep = busy[:, seg].sum(axis=1)
+            inst = float(np.median(per_sweep[per_sweep > 0])) * step if per_sweep.any() else 0.0
             out.append(
                 {
                     "centre_mhz": float(freqs[seg].mean() / 1e6),
                     "width_mhz": width / 1e6,
+                    "burst_width_mhz": inst / 1e6,
                     "duty": d,
                     "peak_db": float(np.nanmax(grid[:, seg])),
-                    "label": label(width, d),
+                    "label": label(inst, d),
                 }
             )
             start = None
@@ -130,25 +138,34 @@ def summary(found: list[dict]) -> dict:
     return {"emitters": found, "by_kind": dict(kinds)}
 
 
+def sweep_csv(freqs: np.ndarray, sweeps, bin_hz: float) -> str:
+    """Write sweeps (dB arrays over `freqs`) as hackrf_sweep prints them: 5 MHz pieces."""
+    lines = []
+    per = max(1, round(5e6 / bin_hz))
+    for s, p in enumerate(sweeps):
+        for k in range(0, len(freqs), per):
+            lo = freqs[k] - bin_hz / 2
+            vals = ", ".join(f"{v:.2f}" for v in p[k : k + per])
+            lines.append(
+                f"2026-12-14, 01:00:{s % 60:02d}.0, {lo:.0f}, {lo + per * bin_hz:.0f}, {bin_hz:.2f}, 20, {vals}"
+            )
+    return "\n".join(lines)
+
+
 def simulate(seed=1, sweeps=120, low=2400e6, high=2500e6, bin_hz=500e3) -> str:
     """WiFi channel 1 (bursty), a 10 MHz continuous downlink at 2460, a 1 MHz hopper."""
     r = rng(seed)
     freqs = np.arange(low, high, bin_hz) + bin_hz / 2
-    lines = []
-    for s in range(sweeps):
+    out = []
+    for _ in range(sweeps):
         p = r.normal(-75, 1.5, len(freqs))
         if r.random() < 0.4:
             p[np.abs(freqs - 2412e6) < 9e6] += 30
         p[np.abs(freqs - 2460e6) < 5e6] += 25
         hop = r.uniform(2475e6, 2495e6)
         p[np.abs(freqs - hop) < 0.6e6] += 25
-        for k in range(0, len(freqs), 10):  # hackrf_sweep prints 5 MHz pieces
-            lo = freqs[k] - bin_hz / 2
-            vals = ", ".join(f"{v:.2f}" for v in p[k : k + 10])
-            lines.append(
-                f"2026-12-14, 01:00:{s % 60:02d}.0, {lo:.0f}, {lo + 5e6:.0f}, {bin_hz:.2f}, 20, {vals}"
-            )
-    return "\n".join(lines)
+        out.append(p)
+    return sweep_csv(freqs, out, bin_hz)
 
 
 def demo(seed: int = 1) -> dict:
@@ -159,6 +176,7 @@ def demo(seed: int = 1) -> dict:
         "drone" in labels.get(2460, "")
         and "WiFi" in labels.get(2412, "")
         and res["by_kind"].get("narrow, intermittent", 0) == 1
+        and any(e["label"].startswith("narrow") and e["width_mhz"] >= 12 for e in found)
     )
     return res
 

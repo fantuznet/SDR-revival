@@ -27,6 +27,13 @@ META = {
     "usefulness": 3,
     "difficulty": 2,
     "summary": "Count lightning strokes from storms across Europe; clock them with the GPSDO for location",
+    "references": [
+        ("Blitzortung", "https://www.blitzortung.org/"),
+        (
+            "Radio atmospheric signal (Wikipedia)",
+            "https://en.wikipedia.org/wiki/Radio_atmospheric_signal",
+        ),
+    ],
 }
 
 

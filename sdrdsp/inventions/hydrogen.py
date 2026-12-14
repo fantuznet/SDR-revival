@@ -35,6 +35,10 @@ META = {
     "usefulness": 3,
     "difficulty": 3,
     "summary": "Detect galactic hydrogen, measure its velocity, count photons, measure the dish on the Sun",
+    "references": [
+        ("Hydrogen line (Wikipedia)", "https://en.wikipedia.org/wiki/Hydrogen_line"),
+        ("Society of Amateur Radio Astronomers", "https://www.radio-astronomy.org/"),
+    ],
 }
 
 
@@ -112,7 +116,7 @@ def drift_beamwidth(t_s: np.ndarray, power: np.ndarray, dec_deg: float) -> dict:
     return {"transit_s": float(t_s[k]), "fwhm_s": fwhm_s, "beamwidth_deg": fwhm_s * deg_per_s}
 
 
-def simulate(seed=1, rate=2.4e6, centre=F_HI + 200e3, nfft=256, frames=12000, v_kms=25.0):
+def simulate(seed=1, rate=2.4e6, centre=F_HI + 200e3, nfft=256, frames=30000, v_kms=25.0):
     """Band-shaped noise with a 5 % hydrogen bump (galactic plane, 1-2 m dish) receding at `v_kms`."""
     r = rng(seed)
     f = centre + (np.arange(nfft) - nfft // 2) * rate / nfft

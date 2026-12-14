@@ -37,6 +37,44 @@ cut one: [docs/releasing.md](docs/releasing.md).
   WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
   passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
   privacy-preserving WiFi client counter.
+- Five more inventions (19 in all): `wspr` (propagation panel from your
+  decodes and the wspr.live archive: bands, farthest path, km per watt,
+  day/night/greyline), `aprs` (plain, compressed, Mic-E and object
+  positions, weather, direct vs digipeated), `inmarsat` (geostationary
+  wobble from L-band Doppler; EGC SafetyNET bulletins kept, private traffic
+  counted and dropped), `coax-light` (speed of light and velocity factor
+  from stub notches in a hackrf_sweep) and `crystal-tempco` (oscillator
+  warm-up and ppm per degree).
+- `sdrdsp hub`: fetch NOAA SWPC X-ray flux and Kp, wspr.live, OpenSky,
+  SatNOGS DB, SondeHub, aprs.fi and APRS-IS (listen-only) into one record
+  shape; export as JSON lines, GeoJSON or CSV; share WSPR spots with
+  WSPRnet and RF-heard APRS with APRS-IS (receive-only igate). Sharing is
+  off by default: it needs a switch in `/etc/sdrbox/sharing.toml`
+  (example in `config/sharing.example.toml`) and `--send`; the locator is
+  cut to 4 characters. Guide: [docs/data-sharing.md](docs/data-sharing.md).
+- Dashboard panel **WSPR and APRS** (`sdrbox serve --wspr-log --aprs-log
+  --wspr-locator --radio-home`): spots per band, latest spots, APRS
+  stations with distance, path and weather, and a polar plot around the
+  antenna.
+- Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
+  stub) and references for every experiment, both checked by the tests.
+- Five more inventions (24 in all), for professional radio and physics:
+  `trunk-id` names the system on a channel from its waveform alone
+  (analogue FM with CTCSS, DMR, P25, NXDN/dPMR, TETRA, TETRAPOL, MPT1327),
+  without decoding anything; `trunk-stats` turns trunk-recorder or
+  SDRTrunk call metadata into talkgroup activity, Erlangs per hour and the
+  Erlang B chance of "system busy" (radio IDs only counted, hashed);
+  `pmr446` finds busy and quiet PMR446 channels, analogue or digital, and
+  the CTCSS code in use; `sidereal` measures the sidereal day and the
+  length of the year from drift scans; `refraction` fits the atmosphere's
+  k-factor (inversions, ducting) from the furthest aircraft heard per
+  altitude.
+- Workflow **Inventions soak** (weekly, on pushes to main and on demand):
+  every invention's demo on 300 random scenes on x86-64 and ARM64 runners,
+  Python 3.11 and 3.13, with a pass-rate table in the run summary
+  (`scripts/ci/invent_soak.py`), and a read-only fetch from each keyless
+  online platform of `sdrdsp hub` to catch API changes. Not part of the CI
+  gate.
 
 - Stronger test harnesses ([docs/testing.md](docs/testing.md)): property-based
   tests (Hypothesis) for the stations file, frequencies, the message store,
@@ -77,6 +115,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - docs/architecture.md listed `sdrbox assign` and `sdrbox free`, which never
   existed; `sdrbox runs list|show` had no help text.
 - A flaky TDOA node-health test (an exact match on a measured clock offset).
+- Inventions that passed only on lucky scenes, found by the soak run:
+  `spectrum-watch` now sorts emitters by their width in one sweep, so a
+  frequency hopper is no longer mistaken for WiFi; `hydrogen` averages
+  longer in its demo; the `wspr` and `trunk-stats` demos check what the
+  scene guarantees; `trunk-id` no longer needs clean GMSK levels to name
+  TETRAPOL, and ignores sub-audible noise when reading CTCSS.
 - The dashboard could stay on "connecting" for minutes after a start: the
   first status poll planned satellite passes while holding the scheduler
   lock, and fetching the orbital elements from CelesTrak can take 30 s per
