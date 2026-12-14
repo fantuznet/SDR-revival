@@ -1,0 +1,518 @@
+"""Live spectrum and waterfall in the dashboard (docs/dashboard.md).
+
+A viewer picks a source: a radio that no station is using, or a recording
+from the capture workbench. sdrbox runs `sdrdsp spectrum` for it and sends
+its rows to every open page as server-sent events:
+
+    GET /api/spectrum/sources                    radios and recordings to show
+    GET /api/spectrum/stream?source=device:rtl&freq=144.8M&rate=2.4M
+    GET /api/spectrum/stream?source=capture:<id>
+    GET /api/spectrum                            what runs now
+
+One `sdrdsp spectrum` per source, however many pages watch it; it stops a
+few seconds after the last page closes. A radio's view takes the device's
+lease ("spectrum view"), so nothing else opens it meanwhile, and gives way
+at once when a station starts on that radio (or `Free` is pressed): the
+station always wins and the page says why the view stopped.
+
+With simulated radios (`--simulate demo`) the view shows a made-up busy band
+at the tuned frequency, also on radios whose (stand-in) station runs, so the
+dashboard and the touch kiosk can be tried without hardware. Recordings play
+at their own speed, in a loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import contextlib
+import json
+import queue
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .extensions import Extension
+from .inventory import SimulatedBackend
+from .leases import DeviceBusy
+from .sdrdsp_jobs import DRIVERS
+from .units import parse_hz
+
+OWNER = "spectrum view"
+# Tuning range without converters (Hz) and a sample rate that suits a view.
+RANGE = {
+    "rtlsdr": (24e6, 1766e6),
+    "airspy": (24e6, 1800e6),
+    "hackrf": (1e6, 6000e6),
+    "bladerf": (300e6, 3800e6),
+}
+DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 8e6, "bladerf": 5e6}
+DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
+MAX_RATE = 20e6
+BINS = (256, 512, 1024, 2048, 4096)
+MAX_FEEDS = 4  # a Pi 3 copes with this many at 10 rows/s
+LINGER_S = 5.0  # keep a source running this long after its last page left
+QUEUE_ROWS = 40  # rows a slow page may fall behind before it loses old ones
+
+Popen = Callable[..., Any]
+
+
+class SpectrumError(ValueError):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+class Viewer:
+    """One open page: a bounded queue; a slow page loses its oldest rows."""
+
+    def __init__(self) -> None:
+        self.q: queue.Queue = queue.Queue(maxsize=QUEUE_ROWS)
+
+    def put(self, event: str, data: str) -> None:
+        while True:
+            try:
+                self.q.put_nowait((event, data))
+                return
+            except queue.Full:
+                with contextlib.suppress(queue.Empty):
+                    self.q.get_nowait()
+
+    def get(self, timeout: float) -> tuple[str, str] | None:
+        try:
+            return self.q.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+
+class Feed:
+    """One running `sdrdsp spectrum` and the pages that watch it."""
+
+    def __init__(self, key: str, argv: list[str], params: dict, popen: Popen, on_exit):
+        self.key = key
+        self.argv = argv
+        self.params = params
+        self.on_exit = on_exit
+        self.header: str | None = None
+        self.rows = 0
+        self.started = time.time()
+        self.viewers: set[Viewer] = set()
+        self.done: tuple[str, str] | None = None
+        self.stopping: str | None = None
+        self.linger: threading.Timer | None = None
+        self._lock = threading.Lock()
+        self._err: collections.deque = collections.deque(maxlen=5)
+        self.proc = popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        threading.Thread(target=self._read_err, name=f"spectrum-err {key}", daemon=True).start()
+        self._reader = threading.Thread(target=self._read, name=f"spectrum {key}", daemon=True)
+        self._reader.start()
+
+    def _read_err(self) -> None:
+        for line in self.proc.stderr:
+            if line.strip():
+                self._err.append(line.strip())
+
+    def _send(self, event: str, data: str) -> None:
+        with self._lock:
+            viewers = list(self.viewers)
+        for v in viewers:
+            v.put(event, data)
+
+    def _read(self) -> None:
+        last: tuple[str, str] | None = None
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                kind = json.loads(line).get("type")
+            except (ValueError, AttributeError):
+                continue
+            if kind == "start":
+                self.header = json.dumps({**json.loads(line), **self.params})
+                self._send("start", self.header)
+            elif kind == "row":
+                self.rows += 1
+                self._send("row", line)
+            elif kind in ("end", "error"):
+                last = (kind, line)
+        with contextlib.suppress(Exception):
+            self.proc.wait(timeout=5)
+        if self.stopping:
+            last = ("end", json.dumps({"type": "end", "reason": self.stopping}))
+        elif last is None or (last[0] != "error" and self.proc.returncode not in (0, None)):
+            why = self._err[-1] if self._err else f"sdrdsp exited with {self.proc.returncode}"
+            last = ("error", json.dumps({"type": "error", "error": why[:300]}))
+        self.done = last
+        self._send(*last)
+        self.on_exit(self)
+
+    def add(self) -> Viewer:
+        v = Viewer()
+        with self._lock:
+            if self.linger:
+                self.linger.cancel()
+                self.linger = None
+            self.viewers.add(v)
+            if self.header:
+                v.put("start", self.header)
+            if self.done:
+                v.put(*self.done)
+        return v
+
+    def remove(self, v: Viewer, linger: float, stop: Callable[[], None]) -> None:
+        with self._lock:
+            self.viewers.discard(v)
+            if self.viewers or self.done:
+                return
+            if self.linger:
+                self.linger.cancel()
+            self.linger = threading.Timer(linger, stop)
+            self.linger.daemon = True
+            self.linger.start()
+
+    def stop(self, reason: str = "closed") -> None:
+        if self.stopping or self.done:
+            return
+        self.stopping = reason
+        if self.linger:
+            self.linger.cancel()
+        with contextlib.suppress(OSError):
+            self.proc.terminate()
+        try:
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            with contextlib.suppress(Exception):
+                self.proc.wait(timeout=3)
+        self._reader.join(timeout=3)
+
+    def summary(self) -> dict:
+        return {
+            "source": self.key,
+            "viewers": len(self.viewers),
+            "rows": self.rows,
+            "since": self.started,
+            **self.params,
+        }
+
+
+class SpectrumExtension(Extension):
+    name = "spectrum"
+    script = "spectrum.js"
+
+    def __init__(
+        self,
+        manager: Any,
+        popen: Popen = subprocess.Popen,
+        max_feeds: int = MAX_FEEDS,
+        linger: float = LINGER_S,
+        catalog: Any = None,
+        simulate: bool | None = None,
+    ):
+        """simulate: show made-up bands instead of opening radios (default:
+        when the radios are simulated, `--simulate` or `--demo-jobs`)."""
+        self.manager = manager
+        self._simulate = simulate
+        self.popen = popen
+        self.max_feeds = max_feeds
+        self.linger = linger
+        self._catalog = catalog
+        self.feeds: dict[str, Feed] = {}
+        self._lock = threading.RLock()
+
+    # -- wiring ------------------------------------------------------------
+    def attach(self, manager: Any) -> None:
+        self.manager = manager
+        preempt = getattr(manager, "preempt", None)
+        if preempt is not None:
+            preempt.append(self.give_way)
+
+    def stop(self) -> None:
+        with self._lock:
+            feeds = list(self.feeds.values())
+        for f in feeds:
+            f.stop("sdrbox stopped")
+
+    def status(self) -> dict:
+        with self._lock:
+            return {"feeds": [f.summary() for f in self.feeds.values()]}
+
+    @property
+    def simulated(self) -> bool:
+        if self._simulate is not None:
+            return self._simulate
+        return bool(self.manager.settings.demo) or isinstance(
+            self.manager.backend, SimulatedBackend
+        )
+
+    @property
+    def catalog(self):
+        if self._catalog is None:
+            from .workbench import Catalog, capture_dirs
+
+            self._catalog = Catalog(capture_dirs(self.manager))
+        return self._catalog
+
+    def give_way(self, device_key: str, why: str = "") -> None:
+        """A station is about to start on this radio (or Free was pressed)."""
+        with self._lock:
+            feeds = [f for f in self.feeds.values() if f.params.get("device_key") == device_key]
+        for f in feeds:
+            if not f.params.get("simulated"):
+                f.stop(why or "a station started on this radio")
+
+    def _exited(self, feed: Feed) -> None:
+        with self._lock:
+            if self.feeds.get(feed.key) is feed:
+                del self.feeds[feed.key]
+        dk = feed.params.get("device_key")
+        if dk and not feed.params.get("simulated"):
+            self.manager.leases.release(dk, OWNER)
+
+    # -- sources -----------------------------------------------------------
+    def _device_defaults(self, name: str, driver: str) -> tuple[float, float]:
+        active = None
+        stations = self.manager.config.stations_for(name)
+        key = self.manager.resolved[name].device.key if self.manager.resolved[name].device else None
+        if key:
+            jobs = self.manager.supervisor.active_on(key)
+            active = next((s for s in stations if jobs and s.name == jobs[0].name), None)
+        pick = active if active and active.freq else next((s for s in stations if s.freq), None)
+        freq = float(pick.freq) if pick and pick.freq else DEFAULT_FREQ.get(driver, 100e6)
+        rate = float(pick.rate) if pick and pick.rate else DEFAULT_RATE.get(driver, 2.4e6)
+        return freq, rate
+
+    def sources(self) -> dict:
+        sim = self.simulated
+        devices = []
+        for name, r in self.manager.resolved.items():
+            dev = r.device
+            driver = r.spec.match.get("driver") or (dev.driver if dev else "")
+            item: dict[str, Any] = {"name": name, "driver": driver, "present": dev is not None}
+            jobs = self.manager.supervisor.active_on(dev.key) if dev else []
+            item["station"] = jobs[0].name if jobs else None
+            holder = self.manager.leases.holder(dev.key) if dev else None
+            if dev is None:
+                item["why"] = r.problem or "not connected"
+            elif driver not in DRIVERS and not sim:
+                item["why"] = f"sdrdsp has no source for {driver}"
+            elif jobs and not sim:
+                item["why"] = f"in use by station {jobs[0].name}; stop it, or use OpenWebRX+"
+            elif holder and holder != OWNER and not sim:
+                item["why"] = f"held by {holder}"
+            item["ok"] = "why" not in item
+            freq, rate = self._device_defaults(name, driver)
+            lo, hi = RANGE.get(driver, (1e6, 6000e6))
+            item.update(freq=freq, rate=rate, min_freq=lo, max_freq=hi)
+            item["stations"] = [
+                {"name": s.name, "freq": s.freq}
+                for s in self.manager.config.stations_for(name)
+                if s.freq
+            ]
+            devices.append(item)
+        try:
+            caps = [
+                {
+                    "id": c["id"],
+                    "name": c["name"],
+                    "frequency": c.get("frequency"),
+                    "sample_rate": c.get("sample_rate"),
+                    "seconds": c.get("seconds"),
+                }
+                for c in self.catalog.scan()
+                if c.get("sample_rate")
+            ]
+        except OSError:
+            caps = []
+        return {"simulated": sim, "devices": devices, "captures": caps, "bins": list(BINS)}
+
+    # -- feeds -------------------------------------------------------------
+    def _base(self) -> list[str]:
+        s = self.manager.settings
+        return ["env", f"PYTHONPATH={s.sdrdsp_dir}", s.sdrdsp_python, "-m", "sdrdsp", "spectrum"]
+
+    def plan(self, source: str, q: dict) -> tuple[str, list[str], dict]:
+        """(feed key, argv, params) for a request; raises SpectrumError."""
+        bins = int(q.get("bins") or 1024)
+        if bins not in BINS:
+            raise SpectrumError(f"bins must be one of {', '.join(map(str, BINS))}")
+        fps = float(q.get("fps") or 10)
+        if not 0.5 <= fps <= 25:
+            raise SpectrumError("fps must be 0.5..25")
+        common = ["--bins", str(bins), "--fps", f"{fps:g}"]
+        kind, _, ref = source.partition(":")
+        if kind == "capture":
+            c = self.catalog.get(ref)
+            if c is None:
+                raise SpectrumError(f"no capture {ref}", 404)
+            argv = [*self._base(), "--source", f"file:{c['path']}", "--loop", *common]
+            return source, argv, {"label": c["name"], "bins": bins, "fps": fps}
+        if kind != "device":
+            raise SpectrumError("source must be device:<name> or capture:<id>")
+        r = self.manager.resolved.get(ref)
+        if r is None:
+            raise SpectrumError(f"unknown device {ref!r}", 404)
+        dev = r.device
+        if dev is None:
+            raise SpectrumError(f"device {ref!r}: {r.problem or 'not connected'}", 409)
+        driver = dev.driver
+        dfreq, drate = self._device_defaults(ref, driver)
+        try:
+            freq = float(parse_hz(q["freq"])) if q.get("freq") else dfreq
+            rate = float(parse_hz(q["rate"])) if q.get("rate") else drate
+        except (TypeError, ValueError) as exc:
+            raise SpectrumError(f"frequency: {exc}") from None
+        lo, hi = RANGE.get(driver, (1e6, 6000e6))
+        if not lo <= freq <= hi:
+            raise SpectrumError(
+                f"{freq / 1e6:g} MHz is outside the {driver} range "
+                f"({lo / 1e6:g}-{hi / 1e6:g} MHz without a converter)"
+            )
+        if not 100e3 <= rate <= MAX_RATE:
+            raise SpectrumError(f"rate must be 0.1-{MAX_RATE / 1e6:g} MS/s")
+        params: dict[str, Any] = {
+            "label": ref,
+            "device_key": dev.key,
+            "bins": bins,
+            "fps": fps,
+            "simulated": self.simulated,
+        }
+        tune = ["--freq", f"{freq:.0f}", "--rate", f"{rate:.0f}"]
+        if self.simulated:
+            return source, [*self._base(), "--simulate", *tune, *common], params
+        if driver not in DRIVERS:
+            raise SpectrumError(f"sdrdsp has no source for {driver}", 409)
+        args = [f"serial={dev.serial}"] if dev.serial else []
+        if dev.remote:
+            args.append(f"remote={dev.remote}")
+        spec = f"{driver}:{','.join(args)}" if args else driver
+        argv = [*self._base(), "--source", spec, *tune, *common]
+        gain = q.get("gain")
+        if gain not in (None, "", "auto"):
+            try:
+                argv += ["--gain", f"{float(gain):g}"]
+            except ValueError:
+                raise SpectrumError("gain must be a number of dB or auto") from None
+        for k, v in (getattr(r.spec, "options", {}) or {}).items():
+            v = str(v).lower() if str(v).lower() in ("true", "false") else v
+            argv += ["--setting", f"{k}={v}"]
+        return source, argv, params
+
+    def open(self, source: str, q: dict) -> tuple[Feed, Viewer]:
+        key, argv, params = self.plan(source, q)
+        with self._lock:
+            old = self.feeds.get(key)
+            if old is not None and old.argv == argv and not (old.done or old.stopping):
+                return old, old.add()
+            if old is not None:
+                self.feeds.pop(key, None)
+        if old is not None:
+            # Retuned: everyone watching this radio follows the new setting.
+            old.stop("retuned")
+        with self._lock:
+            feed = self.feeds.get(key)
+            if feed is not None and not (feed.done or feed.stopping):
+                return feed, feed.add()  # another page opened it meanwhile
+            if len(self.feeds) >= self.max_feeds:
+                raise SpectrumError(
+                    f"{self.max_feeds} spectrum views already run; close one first", 429
+                )
+            dk = params.get("device_key")
+            hold = bool(dk) and not params["simulated"]
+            if hold:
+                jobs = self.manager.supervisor.active_on(dk)
+                if jobs:
+                    raise SpectrumError(
+                        f"{params['label']} is in use by station {jobs[0].name}; stop it "
+                        "first, or use OpenWebRX+",
+                        409,
+                    )
+                try:
+                    self.manager.leases.acquire(dk, OWNER)
+                except DeviceBusy as exc:
+                    raise SpectrumError(str(exc), 409) from None
+            try:
+                feed = Feed(key, argv, params, self.popen, self._exited)
+            except OSError as exc:
+                if hold:
+                    self.manager.leases.release(dk, OWNER)
+                raise SpectrumError(f"cannot run sdrdsp: {exc}", 500) from None
+            self.feeds[key] = feed
+            return feed, feed.add()
+
+    def close(self, feed: Feed, viewer: Viewer) -> None:
+        feed.remove(viewer, self.linger, lambda: feed.stop("no viewers"))
+
+    # -- API ---------------------------------------------------------------
+    def routes(self, app: Any) -> None:
+        from fastapi import HTTPException, Request
+        from fastapi.responses import StreamingResponse
+
+        @app.get("/api/spectrum")
+        def spectrum_status():
+            return self.status()
+
+        @app.get("/api/spectrum/sources")
+        def spectrum_sources():
+            return self.sources()
+
+        async def spectrum_stream(request: Request, source: str, once: bool = False):
+            q = dict(request.query_params)
+            try:
+                feed, viewer = await asyncio.to_thread(self.open, source, q)
+            except SpectrumError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+
+            async def events():
+                yield "retry: 5000\n\n"
+                quiet = 0.0
+                try:
+                    while True:
+                        item = await asyncio.to_thread(viewer.get, 1.0)
+                        if item is None:
+                            quiet += 1.0
+                            if await request.is_disconnected():
+                                return
+                            if quiet >= 15:
+                                quiet = 0.0
+                                yield ": keep-alive\n\n"
+                            continue
+                        quiet = 0.0
+                        event, data = item
+                        yield f"event: {event}\ndata: {data}\n\n"
+                        if event in ("end", "error") or (once and event == "row"):
+                            return
+                finally:
+                    self.close(feed, viewer)
+
+            return StreamingResponse(
+                events(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+
+        # This module postpones annotations (strings); FastAPI must see the class.
+        spectrum_stream.__annotations__.update(request=Request, source=str, once=bool)
+        app.get("/api/spectrum/stream")(spectrum_stream)
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--no-spectrum", action="store_true", help="no live spectrum view in the dashboard"
+    )
+
+
+def make_extension(args, config, manager) -> SpectrumExtension | None:
+    if getattr(args, "no_spectrum", False):
+        return None
+    return SpectrumExtension(manager)
