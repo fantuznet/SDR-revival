@@ -1,6 +1,6 @@
 # Pinned browser driver for the dashboard test (CI job "Dashboard in a browser").
 # Dependabot keeps it current.
 playwright==1.66.0
-pytest==9.1.1
+pytest==9.2.0
 # The capture browser's waterfall (sdrdsp waterfall) runs with numpy alone.
 numpy==2.5.5
