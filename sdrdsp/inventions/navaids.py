@@ -31,6 +31,10 @@ META = {
     "usefulness": 3,
     "difficulty": 3,
     "summary": "Your magnetic bearing from a VOR and your offset from an ILS centreline, decoded from the beacons",
+    "references": [
+        ("VOR (Wikipedia)", "https://en.wikipedia.org/wiki/VHF_omnidirectional_range"),
+        ("ILS (Wikipedia)", "https://en.wikipedia.org/wiki/Instrument_landing_system"),
+    ],
 }
 
 

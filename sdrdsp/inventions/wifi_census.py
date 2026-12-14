@@ -36,6 +36,12 @@ META = {
     "usefulness": 3,
     "difficulty": 2,
     "summary": "Occupancy curve of phones nearby in rings (room, house, street), privacy-preserving",
+    "references": [
+        (
+            "MAC address randomization (Wikipedia)",
+            "https://en.wikipedia.org/wiki/MAC_address#Randomization",
+        ),
+    ],
 }
 
 RINGS = [(3, "room"), (10, "house"), (30, "garden"), (math.inf, "street")]

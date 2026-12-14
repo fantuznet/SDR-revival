@@ -28,6 +28,11 @@ MODULES = (
     "spectrum_watch",
     "clocks",
     "wifi_census",
+    "wspr",
+    "aprs",
+    "inmarsat",
+    "coax_light",
+    "crystal_tempco",
 )
 
 

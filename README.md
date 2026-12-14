@@ -158,7 +158,8 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and token setup |
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
-| [docs/inventions.md](docs/inventions.md) | **Inventions**: 14 receive-only experiments with ratings and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, meteor counting, ISM census, hydrogen line, presence and breathing, solar flares, passive radar and more |
+| [docs/inventions.md](docs/inventions.md) | **Inventions**: 19 receive-only experiments with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, presence, solar flares, passive radar and more |
+| [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |

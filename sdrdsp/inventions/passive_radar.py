@@ -27,6 +27,10 @@ META = {
     "usefulness": 3,
     "difficulty": 5,
     "summary": "Range and speed of aircraft on approach from the echoes of a DAB+ transmitter",
+    "references": [
+        ("Passive radar (Wikipedia)", "https://en.wikipedia.org/wiki/Passive_radar"),
+        ("KrakenSDR documentation", "https://github.com/krakenrf/krakensdr_docs/wiki"),
+    ],
 }
 
 

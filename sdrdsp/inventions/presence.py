@@ -27,6 +27,12 @@ META = {
     "usefulness": 4,
     "difficulty": 3,
     "summary": "Empty, someone moving, or someone still and breathing, from one carrier's level",
+    "references": [
+        (
+            "Vital-Radio (MIT): breathing from radio reflections",
+            "http://witrack.csail.mit.edu/vitalradio/",
+        ),
+    ],
 }
 
 ENV_RATE = 10.0  # level samples per second
