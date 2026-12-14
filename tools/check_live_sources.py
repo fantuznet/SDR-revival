@@ -79,8 +79,9 @@ def main() -> int:
             rows.append(("overpass", len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
                          ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
         except Exception as exc:
-            rows.append(("overpass", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
-            failed += 1
+            # The public Overpass server is often busy (502/504) even after
+            # retries; report it without failing the run.
+            rows.append(("overpass", 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
     if not args.skip_dem:
         t = time.monotonic()
         try:

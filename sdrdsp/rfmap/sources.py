@@ -262,8 +262,25 @@ def wigle_counts(bbox: tuple[float, float, float, float], tiles: int, name: str,
     return out
 
 
-def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None) -> dict:
+def fetch_overpass(bbox: tuple[float, float, float, float], opener: Callable | None = None,
+                   tries: int = 3, pause: float = 10.0) -> dict:  # fmt: skip
+    """POST the query; the public server answers 429/502/504 when busy, so retry with a pause.
+
+    $SDRDSP_OVERPASS points at another Overpass instance (your own, or a mirror).
+    """
+    import os
+    import time
+    import urllib.error
+
+    url = os.environ.get("SDRDSP_OVERPASS", OVERPASS)
     body = urllib.parse.urlencode({"data": overpass_query(*bbox)}).encode()
-    req = urllib.request.Request(OVERPASS, data=body, headers={"User-Agent": USER_AGENT})
-    with (opener or urllib.request.urlopen)(req, timeout=120) as r:
-        return json.loads(r.read().decode("utf-8"))
+    for attempt in range(tries):
+        req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
+        try:
+            with (opener or urllib.request.urlopen)(req, timeout=120) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 502, 503, 504) or attempt == tries - 1:
+                raise
+            time.sleep(pause * (attempt + 1))
+    raise RuntimeError("unreachable")

@@ -225,3 +225,32 @@ def test_cli_fetch_and_wigle_api(tmp_path, capsys, monkeypatch):
     assert cli.cmd_rfmap(Args(action="wigle-api", dir=d)) == 0
     assert json.loads(capsys.readouterr().out)["networks"] == 9
     assert cli.cmd_rfmap(Args(action="demo")) == 0
+
+
+def test_overpass_retries_when_busy(monkeypatch):
+    import urllib.error
+
+    calls = []
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout=0):
+        calls.append(req.full_url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
+        return R(b'{"elements": [1]}')
+
+    monkeypatch.setenv("SDRDSP_OVERPASS", "https://overpass.example/api/interpreter")
+    assert sources.fetch_overpass((0, 0, 1, 1), opener, pause=0)["elements"] == [1]
+    assert calls == ["https://overpass.example/api/interpreter"] * 2
+
+    def forbidden(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        sources.fetch_overpass((0, 0, 1, 1), forbidden, pause=0)

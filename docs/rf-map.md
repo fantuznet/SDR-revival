@@ -17,7 +17,7 @@ python3 -m sdrdsp rfmap tdoa --freq 1090M --nodes 3 --toml nodes.toml
 
 | Source | What it adds | Terms |
 | --- | --- | --- |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) via [Overpass](https://overpass-api.de/) (`rfmap fetch`) | Masts and towers with their communication tags (FM, DAB, TV, mobile), airports, navaids, radars, power lines with voltage, substations, electrified railways, industrial, commercial and residential land use | ODbL, credit "© OpenStreetMap contributors"; keep queries to your area; `$SDRDSP_OVERPASS` selects another instance |
 | Transmitter list CSV (`rfmap import transmitters`) | `name,lat,lon,freq_mhz,erp_kw,kind` with real powers, for example from the regulator's open data on transmitter sites | As published |
 | [OpenCelliD](https://opencellid.org/) CSV (`rfmap import opencellid`) | Mobile cell sites | CC BY-SA 4.0, download with your token |
 | [WiGLE](https://wigle.net/) (`rfmap import wigle` or `rfmap wigle-api`) | WiFi density as a sign of built-up areas and 2.4/5 GHz occupancy | Your account, non-commercial |
