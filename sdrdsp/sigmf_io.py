@@ -145,3 +145,50 @@ def read_meta(base) -> dict:
         "frequency": float(caps[0].get("core:frequency", 0.0)),
         "raw": raw,
     }
+
+
+def read_samples(base, start: int = 0, count: int | None = None):
+    """Complex64 numpy array of `count` samples from `start`, whatever the datatype."""
+    import numpy as np
+
+    meta = read_meta(base)
+    bps, comp = DATATYPES[meta["datatype"]]
+    total = meta["data"].stat().st_size // bps
+    start = max(0, min(int(start), total))
+    stop = total if count is None else min(total, start + int(count))
+    if stop <= start:  # an empty recording (stopped at once) or window: mmap refuses 0 bytes
+        return np.zeros(0, np.complex64)
+    if meta["datatype"] == "cf32_le":
+        return np.array(np.memmap(meta["data"], dtype=np.complex64, mode="r")[start:stop])
+    raw = np.memmap(meta["data"], dtype=comp, mode="r")[2 * start : 2 * stop].astype(np.float32)
+    if meta["datatype"] == "cu8":
+        raw = (raw - 127.5) / 127.5
+    elif meta["datatype"] == "ci8":
+        raw /= 128.0
+    else:
+        raw /= 32768.0
+    return (raw[0::2] + 1j * raw[1::2]).astype(np.complex64)
+
+
+def write_samples(base, samples, sample_rate, frequency, datatype="cf32_le", **meta) -> Path:
+    """Write complex samples with metadata; returns the meta path.
+
+    datatype cf32_le keeps everything; ci16_le (half the size) and ci8 (a
+    quarter) scale full scale (+-1.0) to the integer range and clip above it,
+    which is what an 8-bit RTL-SDR delivers anyway.
+    """
+    import numpy as np
+
+    if datatype not in ("cf32_le", "ci16_le", "ci8"):
+        raise ValueError(f"cannot write SigMF datatype {datatype} (cf32_le, ci16_le or ci8)")
+    data_path, _ = paths(base)
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    x = np.asarray(samples, dtype=np.complex64)
+    if datatype == "cf32_le":
+        x.tofile(data_path)
+    else:
+        full, dtype = (32767, "<i2") if datatype == "ci16_le" else (127, "i1")
+        inter = np.empty(2 * len(x), np.float32)
+        inter[0::2], inter[1::2] = x.real, x.imag
+        np.clip(np.rint(inter * full), -full, full).astype(dtype).tofile(data_path)
+    return write_meta(base, datatype, sample_rate, frequency, **meta)

@@ -10,6 +10,7 @@ the last small exact step with a rational resampler. Several channels can
 share one source: that is how one Airspy covers the whole 2 m band.
 """
 
+import contextlib
 import math
 from fractions import Fraction
 
@@ -18,6 +19,37 @@ from gnuradio.fft import window
 from gnuradio import analog, blocks, filter, gr
 
 AUDIO_RATE = 48000
+
+# GNU Radio's default buffer between two blocks holds 32 KiB: 4096 complex
+# samples, 0.4 ms at 10 MS/s. At radio rates the scheduler then spends its
+# time waking threads for tiny chunks, and every extra reader of a wide
+# stream (one per channel) makes it worse. Buffers of about 20 ms of samples
+# made 8 NBFM channels from a 10 MS/s stream run 3x faster, and a single
+# channel at 10 MS/s 3x faster too (docs/benchmarks.md).
+BUFFER_SECONDS = 0.02
+BUFFER_MIN = 1 << 14
+BUFFER_MAX = 1 << 18
+
+
+def buffer_items(rate: float) -> int:
+    """Items for an output buffer holding about BUFFER_SECONDS of samples (power of 2)."""
+    want = max(1, int(rate * BUFFER_SECONDS))
+    return max(BUFFER_MIN, min(BUFFER_MAX, 1 << (want - 1).bit_length()))
+
+
+def widen(block, rate: float):
+    """Give a high-rate block an output buffer sized for its sample rate."""
+    block.set_min_output_buffer(buffer_items(rate))
+    return block
+
+
+def quiet_buffer_logs() -> None:
+    """set_min_output_buffer logs one INFO line per block: keep job logs readable."""
+    with contextlib.suppress(AttributeError):  # other GNU Radio versions
+        gr.logging().set_default_level(gr.log_levels.warn)
+
+
+quiet_buffer_logs()
 
 # mode -> (channel rate, channel filter cutoff Hz, description)
 MODES = {
@@ -85,6 +117,7 @@ class Channelizer(gr.hier_block2):
             taps = filter.firdes.low_pass(1.0, rate, out / 2, trans, window.WIN_BLACKMAN_HARRIS)
             if i == 0:
                 self.xlate = filter.freq_xlating_fir_filter_ccf(d, taps, offset, rate)
+                widen(self.xlate, out)
                 blocks_.append(self.xlate)
             else:
                 blocks_.append(filter.fir_filter_ccf(d, taps))

@@ -12,6 +12,16 @@
     python3 -m sdrdsp perf    --quick                     # benchmarks, no radio needed
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
+    python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
+    python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
+    python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
+    python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
+    python3 -m sdrdsp weak    scan rec.sigmf-meta        # signals below the noise floor
+    python3 -m sdrdsp context fetch                      # quakes, storms, Kp, flares, ionosondes
+    python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
+    python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
+    python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
 With --events, rx, multi and record print one JSON object per line on stdout
@@ -147,7 +157,10 @@ def cmd_multi(args):
     from .multi import build, load_config
 
     cfg = load_config(args.config)
-    tb, receivers = build(cfg, events=args.events)
+    tb, receivers = build(cfg, events=args.events, accel_mode=args.accel)
+    for name, engine, _ in tb.accel:
+        why = f" ({engine.failure})" if engine.failure else ""
+        print(f"{name}: shared channelizer on {engine.name}{why}", file=sys.stderr)
     for r in receivers:
         print(
             f"{r['name']:16} {r['mode']:5} {fmt_hz(r['freq']):>14}  -> {r['out']}", file=sys.stderr
@@ -392,7 +405,8 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 # ------------------------------------------------------------------ parser
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line (tests compare it with the docs)."""
     p = argparse.ArgumentParser(
         prog="sdrdsp", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -463,6 +477,11 @@ def main(argv=None):
         choices=["signal", "morse"],
         help="JSON events for every channel (a channel can set events = ... itself)",
     )
+    mu.add_argument(
+        "--accel",
+        choices=["auto", "vulkan", "cpu", "off"],
+        help="shared FFT channelizer: auto (GPU if any, default), vulkan, cpu, off (docs/gpu.md)",
+    )
     mu.set_defaults(fn=cmd_multi)
 
     rec = sub.add_parser("record", help="record IQ to SigMF, optionally only a narrow slice")
@@ -506,9 +525,40 @@ def main(argv=None):
 
     add_perf(sub)
 
+    from .accel.cli import add_parser as add_accel
+
+    add_accel(sub)
     from .waterfall import add_parser as add_waterfall
 
     add_waterfall(sub)
+
+    from .dabcal import add_parser as add_calibrate
+    from .mlat import add_parser as add_adsb_sync
+    from .noisemap import add_parser as add_noisemap
+    from .tdoa import add_parser as add_tdoa
+
+    add_calibrate(sub)
+    add_noisemap(sub)
+    add_tdoa(sub)
+    add_adsb_sync(sub)
+
+    from .inventions.cli import add_parser as add_invent
+
+    add_invent(sub)
+
+    from .context.cli import add_parser as add_context
+    from .propagation.cli import add_parser as add_prop
+    from .rfmap.cli import add_parser as add_rfmap
+    from .weak.cli import add_parser as add_weak
+
+    add_weak(sub)
+    add_context(sub)
+    add_prop(sub)
+    add_rfmap(sub)
+
+    from .hub.cli import add_parser as add_hub
+
+    add_hub(sub)
 
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])
@@ -548,8 +598,11 @@ def main(argv=None):
         help="transmit without asking sdrbox (no receiver near the antenna)",
     )
     tx.set_defaults(fn=cmd_tx_test)
+    return p
 
-    args = p.parse_args(argv)
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     try:
         args.fn(args)
     except ValueError as exc:

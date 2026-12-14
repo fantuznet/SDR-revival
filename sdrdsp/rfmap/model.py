@@ -1,0 +1,350 @@
+"""Estimate how noisy each spot around the site is, and suggest quiet receive sites.
+
+The map has a cell grid around a centre and four layers, all at one
+receive frequency:
+
+    man-made noise   ITU-R P.372 environment categories (city, residential,
+                     rural, quiet rural) from OpenStreetMap land use, as dB
+                     above thermal noise (Fam)
+    lines            power lines and electrified railways: corona and arcing
+                     noise, falling with distance and frequency (CISPR 18 trend)
+    in-band signals  transmitters whose band covers the frequency, received
+                     power with terrain shadowing when a DEM is given
+    overload         total power of strong transmitters in any band an SDR
+                     front end sees (FM, DAB, TV, mobile): what pushes an
+                     RTL-SDR or HackRF into intermodulation
+
+and a quietness score from them. WiFi density (counts only) adds to the
+2.4 / 5 GHz in-band layer and marks built-up areas.
+
+These are estimates to choose where to look. A spectrum measurement at the
+spot (`sdrdsp noisemap`) is what settles it.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..propagation.terrain import grid_around, visible_from
+
+# ITU-R P.372 Table 2: Fam = c - d log10(f / MHz), dB above kT0b.
+P372 = {
+    "city": (76.8, 27.7),
+    "residential": (72.5, 27.7),
+    "rural": (67.2, 27.7),
+    "quiet rural": (53.6, 28.6),
+}
+GALACTIC = (52.0, 23.0)
+CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
+CITY_LANDUSE = {"industrial", "commercial", "retail"}
+
+
+def fam_db(category: str, freq: float) -> float:
+    c, d = P372[category]
+    return max(0.0, c - d * math.log10(max(freq, 0.3e6) / 1e6))
+
+
+def galactic_db(freq: float) -> float:
+    c, d = GALACTIC
+    return max(0.0, c - d * math.log10(max(freq, 30e6) / 1e6))
+
+
+@dataclass
+class Scene:
+    emitters: list[dict] = field(default_factory=list)
+    lines: list[dict] = field(default_factory=list)
+    areas: list[dict] = field(default_factory=list)
+    wifi: list[dict] = field(default_factory=list)  # {"lat", "lon", "count", "area_km2"?}
+
+    def merge(self, other: dict) -> Scene:
+        for k in ("emitters", "lines", "areas", "wifi"):
+            getattr(self, k).extend(other.get(k, []))
+        return self
+
+
+@dataclass
+class RFMap:
+    lat: np.ndarray
+    lon: np.ndarray
+    freq: float
+    category: np.ndarray  # 0 quiet rural .. 3 city
+    manmade_db: np.ndarray  # dB above thermal
+    lines_db: np.ndarray
+    noise_db: np.ndarray  # power sum of man-made, lines and galactic
+    inband_dbm: np.ndarray  # strongest in-band transmitter, isotropic antenna
+    overload_dbm: np.ndarray  # total strong-signal power
+    wifi_per_km2: np.ndarray
+    score: np.ndarray  # 0 (bad) .. 1 (quiet)
+    cell_m: float
+    centre: tuple[float, float]
+
+
+def _local(lat0: float, lon0: float):
+    kx = 111_320.0 * math.cos(math.radians(lat0))
+    ky = 110_574.0
+
+    def xy(lat, lon):
+        return (np.asarray(lon, float) - lon0) * kx, (np.asarray(lat, float) - lat0) * ky
+
+    return xy
+
+
+def _inside(px: np.ndarray, py: np.ndarray, ring: np.ndarray) -> np.ndarray:
+    """Even-odd point-in-polygon for many points (ring as (n, 2) x/y)."""
+    inside = np.zeros(px.shape, bool)
+    x, y = ring[:, 0], ring[:, 1]
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        cross = (y[i] > py) != (y[j] > py)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xint = (x[j] - x[i]) * (py - y[i]) / (y[j] - y[i]) + x[i]
+        inside ^= cross & (px < xint)
+        j = i
+    return inside
+
+
+def _blur(a: np.ndarray, cells: int) -> np.ndarray:
+    """Box blur of (2 cells + 1) width, edges handled by normalising."""
+    if cells <= 0:
+        return a
+    k = 2 * cells + 1
+    pad = np.pad(a, cells)
+    ones = np.pad(np.ones_like(a), cells)
+    cs = np.cumsum(np.cumsum(pad, 0), 1)
+    co = np.cumsum(np.cumsum(ones, 0), 1)
+    cs = np.pad(cs, ((1, 0), (1, 0)))
+    co = np.pad(co, ((1, 0), (1, 0)))
+    h, w = a.shape
+    s = cs[k : k + h, k : k + w] - cs[:h, k : k + w] - cs[k : k + h, :w] + cs[:h, :w]
+    n = co[k : k + h, k : k + w] - co[:h, k : k + w] - co[k : k + h, :w] + co[:h, :w]
+    return s / np.maximum(n, 1)
+
+
+def _seg_dist(px, py, ax, ay, bx, by) -> np.ndarray:
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = np.clip(((px - ax) * dx + (py - ay) * dy) / L2, 0, 1) if L2 > 0 else 0.0
+    return np.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def line_noise_db(kind: str, kv: float, dist_m, freq: float) -> np.ndarray:
+    """Excess noise (dB above thermal) near a power line or electrified railway.
+
+    Corona and gap discharges radiate an impulsive spectrum falling about
+    20 dB per decade of frequency and roughly with distance^1.6 (CISPR 18
+    trends). Levels are typical fair-weather values; rain raises them.
+    """
+    d = np.maximum(np.asarray(dist_m, float), 15.0)
+    if kind == "railway":
+        k, slope = 32.0, 15.0  # pantograph arcing reaches higher in frequency
+    elif kind == "substation":
+        k, slope = 30.0, 20.0
+    else:
+        k = 42.0 if kv >= 220 else (34.0 if kv >= 100 else 24.0)
+        slope = 20.0
+    lv = k - 16 * np.log10(d / 30.0) - slope * math.log10(max(freq, 0.5e6) / 1e6)
+    return np.where(lv > 0, lv, -200.0)  # -200 dB: nothing to add
+
+
+def _psum(*dbs) -> np.ndarray:
+    return 10 * np.log10(sum(10 ** (np.asarray(x, float) / 10) for x in dbs))
+
+
+def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 15_000.0,
+          cells: int = 61, dem=None, emitter_agl: float = 30.0, rx_agl: float = 5.0) -> RFMap:  # fmt: skip
+    LA, LO = grid_around(lat0, lon0, radius, cells)
+    xy = _local(lat0, lon0)
+    px, py = xy(LA, LO)
+    cell = 2 * radius / (cells - 1)
+
+    # Land use -> P.372 category.
+    city = np.zeros(LA.shape)
+    res = np.zeros(LA.shape)
+    for a in scene.areas:
+        ring = np.array(a["ring"], float)
+        if len(ring) < 3:
+            continue
+        rx, ry = xy(ring[:, 0], ring[:, 1])
+        m = _inside(px, py, np.stack([rx, ry], 1))
+        if not m.any():
+            # Smaller than a cell: mark the cell holding its centre.
+            cx, cy = float(np.mean(rx)), float(np.mean(ry))
+            i = int(np.argmin(np.abs(py[:, 0] - cy)))
+            j = int(np.argmin(np.abs(px[0, :] - cx)))
+            if abs(py[i, 0] - cy) <= cell and abs(px[0, j] - cx) <= cell:
+                m = np.zeros(LA.shape, bool)
+                m[i, j] = True
+        if a["kind"] in CITY_LANDUSE:
+            city[m] = 1
+        else:
+            res[m] = 1
+    blur = max(1, round(800 / cell))
+    cf, rf = _blur(city, blur), _blur(res, blur)
+    near_any = _blur(np.maximum(city, res), max(1, round(3000 / cell)))
+    cat = np.where(
+        cf > 0.25, 3, np.where((rf > 0.2) | (cf > 0.05), 2, np.where(near_any > 0.005, 1, 0))
+    )
+    names = {v: k for k, v in CATEGORY_CODE.items()}
+    manmade = np.vectorize(lambda c: fam_db(names[int(c)], freq))(cat).astype(float)
+
+    # Power lines and railways.
+    lines = np.full(LA.shape, -200.0)
+    for ln in scene.lines:
+        pts = np.array(ln["points"], float)
+        lx, ly = xy(pts[:, 0], pts[:, 1])
+        if len(pts) == 1:
+            d = np.hypot(px - lx[0], py - ly[0])
+        else:
+            d = np.min(
+                [
+                    _seg_dist(px, py, lx[i], ly[i], lx[i + 1], ly[i + 1])
+                    for i in range(len(pts) - 1)
+                ],
+                axis=0,
+            )
+        lines = _psum(lines, line_noise_db(ln["kind"], float(ln.get("kv") or 110), d, freq))
+    lines = np.where(lines < 0.5, 0.0, lines)
+
+    # Transmitters: in-band power and front-end overload.
+    inband = np.full(LA.shape, -200.0)
+    overload = np.full(LA.shape, -200.0)
+    for e in scene.emitters:
+        ex, ey = xy(e["lat"], e["lon"])
+        d = np.maximum(np.hypot(px - ex, py - ey), 30.0)
+        f_e = float(np.mean(e["bands"][0])) if e.get("bands") else freq
+        p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f_e / 299_792_458.0)
+        if dem is not None:
+            vis = visible_from(dem, (e["lat"], e["lon"], emitter_agl), LA, LO, rx_agl)
+            p = np.where(vis, p, p - 25.0)  # rough diffraction shadow
+        if any(lo <= freq <= hi for lo, hi in e.get("bands", [])):
+            pf = p + 20 * math.log10(f_e / freq)  # same EIRP at the receive frequency
+            inband = np.maximum(inband, pf)
+        if any(lo < 1.8e9 and hi > 24e6 for lo, hi in e.get("bands", [])) and e["kind"] != "wifi":
+            overload = _psum(overload, p)
+
+    # WiFi density (networks per km^2).
+    wifi = np.zeros(LA.shape)
+    for w in scene.wifi:
+        wx, wy = xy(w["lat"], w["lon"])
+        i = round((float(py[0, 0]) - float(wy)) / cell)
+        j = round((float(wx) - float(px[0, 0])) / cell)
+        if 0 <= i < cells and 0 <= j < cells:
+            wifi[i, j] += (
+                w.get("count", 1)
+                / max(w.get("area_km2", (cell / 1000) ** 2), 1e-6)
+                * (cell / 1000) ** 2
+            )
+    wifi = _blur(wifi, 1) / (cell / 1000) ** 2
+    if any(lo <= freq <= hi for lo, hi in [(2.4e9, 2.5e9), (5.15e9, 5.85e9)]):
+        inband = np.maximum(
+            inband, np.where(wifi > 0, -90 + 10 * np.log10(np.maximum(wifi, 1e-3)), -200)
+        )
+
+    noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
+    # Judge noise against the quietest place possible at this frequency.
+    floor = float(_psum(fam_db("quiet rural", freq), galactic_db(freq)))
+    penalty = (
+        np.clip((noise - floor) / 20, 0, 1.5)
+        + np.clip((overload + 45) / 30, 0, 1)
+        + np.where(inband > -85, 0.3, 0.0)
+    )
+    score = np.clip(1 - penalty / 2, 0, 1)
+    return RFMap(
+        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, score, cell, (lat0, lon0)
+    )
+
+
+def suggest(
+    m: RFMap, n: int = 5, min_spacing_m: float = 2000.0, mask: np.ndarray | None = None
+) -> list[dict]:
+    """The n quietest cells, at least min_spacing_m apart, with why they score as they do."""
+    xy = _local(*m.centre)
+    px, py = xy(m.lat, m.lon)
+    if mask is None:
+        # Inside the circle, not the square's corners.
+        mask = np.hypot(px, py) <= m.cell_m * (m.lat.shape[0] - 1) / 2
+    score = np.where(mask, m.score, -1)
+    order = np.argsort(score, axis=None)[::-1]
+    picked: list[tuple[int, int]] = []
+    names = {v: k for k, v in CATEGORY_CODE.items()}
+    out = []
+    for flat in order:
+        i, j = np.unravel_index(flat, score.shape)
+        if score[i, j] < 0:
+            break
+        if all(
+            math.hypot(px[i, j] - px[a, b], py[i, j] - py[a, b]) >= min_spacing_m for a, b in picked
+        ):
+            picked.append((i, j))
+            out.append(
+                {
+                    "lat": float(m.lat[i, j]), "lon": float(m.lon[i, j]), "score": float(m.score[i, j]),
+                    "environment": names[int(m.category[i, j])], "noise_db": float(m.noise_db[i, j]),
+                    "lines_db": float(m.lines_db[i, j]), "overload_dbm": float(m.overload_dbm[i, j]),
+                    "inband_dbm": float(m.inband_dbm[i, j]) if m.inband_dbm[i, j] > -199 else None,
+                }
+            )  # fmt: skip
+            if len(out) >= n:
+                break
+    return out
+
+
+def tdoa_layout(m: RFMap, nodes: int = 3, min_sep_m: float = 2000.0, sigma_ns: float = 30.0,
+                candidates: int = 25, area_m: float | None = None, mask: np.ndarray | None = None) -> dict:  # fmt: skip
+    """Pick TDOA node sites: quiet cells that also give a good position geometry.
+
+    Greedy: start at the quietest cell, then add the candidate that most
+    lowers the median position error over the area (sdrdsp.tdoa
+    expected_error), with a penalty for noise. Returns the sites and the
+    predicted median error.
+    """
+    from .. import geo, tdoa
+
+    cand = suggest(m, candidates, min_sep_m, mask)
+    if len(cand) < nodes:
+        raise ValueError(
+            f"only {len(cand)} candidate sites {min_sep_m:.0f} m apart; lower --min-sep"
+        )
+    frame = geo.Frame(m.centre[0], m.centre[1], 0.0)
+    enu = np.array([frame.enu(c["lat"], c["lon"], 0.0) for c in cand])
+    area = area_m or (m.cell_m * (m.lat.shape[0] - 1) / 2) * 0.7
+    g = np.linspace(-area, area, 13)
+    gx, gy = np.meshgrid(g, g)
+    pts = np.stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)], 1)
+    sigma_m = sigma_ns * 1e-9 * geo.C
+
+    def cost(idx):
+        if len(idx) < 3:
+            return math.inf
+        err = tdoa.expected_error(enu[list(idx)], pts, sigma_m)
+        med = float(np.median(err[np.isfinite(err)])) if np.isfinite(err).any() else math.inf
+        noise = float(np.mean([1 - cand[i]["score"] for i in idx]))
+        return med * (1 + noise)
+
+    chosen = [0]
+    while len(chosen) < nodes:
+        best, best_c = None, math.inf
+        for i in range(len(cand)):
+            if i in chosen:
+                continue
+            trial = [*chosen, i]
+            if len(trial) < 3:
+                # Two nodes say nothing yet: prefer spread.
+                c = -float(np.linalg.norm(enu[i] - enu[chosen[0]])) * cand[i]["score"]
+            else:
+                c = cost(trial)
+            if c < best_c:
+                best, best_c = i, c
+        chosen.append(best)
+    err = tdoa.expected_error(enu[chosen], pts, sigma_m)
+    fin = err[np.isfinite(err)]
+    return {
+        "nodes": [cand[i] for i in chosen],
+        "median_error_m": float(np.median(fin)) if fin.size else None,
+        "p90_error_m": float(np.percentile(fin, 90)) if fin.size else None,
+        "sigma_ns": sigma_ns,
+        "area_half_width_m": area,
+    }

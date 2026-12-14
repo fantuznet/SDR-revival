@@ -83,7 +83,7 @@ if [[ "$MODE" == first-boot ]]; then
   check "password locked in the image" bash -c "chroot '$R' passwd -S '$USERNAME' | awk '{print \$2}' | grep -qx L"
   check "no authorized_keys in the image" bash -c "! test -s '$R/home/$USERNAME/.ssh/authorized_keys'"
   check "sdrbox-credentials.txt template on the boot partition" grep -q '^#password=' "$R/boot/firmware/sdrbox-credentials.txt"
-  check "sdr-image-credentials.service enabled" test -L "$R/etc/systemd/system/multi-user.target.wants/sdr-image-credentials.service"
+  check "sdr-image-credentials.service enabled" test -L "$R/etc/systemd/system/sysinit.target.wants/sdr-image-credentials.service"
   first_boot() { chroot "$R" /usr/lib/sdr-box/image/first-boot-credentials.sh; }
   # 1. The owner filled in a password and a key.
   key=$(cat "$REPO/.github/ci-fixtures/example.pub")

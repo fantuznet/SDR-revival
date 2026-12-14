@@ -1,0 +1,64 @@
+# Nodes for `sdrdsp tdoa` and `sdrdsp adsb-sync` (docs/tdoa.md).
+#
+# These positions are made up. Copy this file to /etc/sdrbox/tdoa-nodes.toml
+# and put in your own: it then holds real locations, so keep it out of git.
+# Positions to a few metres matter (3 m of position error = 10 ns of timing).
+
+# One table per node. The first node is the time reference for the others.
+[nodes.pc]
+lat = 47.0000
+lon = 8.0000
+alt = 450                                   # metres above the ellipsoid
+device = "rtlsdr:serial=00000001"           # radio used by `tdoa capture`
+beast = "127.0.0.1:30005"                   # readsb Beast port, for `adsb-sync record`
+
+[nodes.pi-north]
+lat = 47.0300
+lon = 8.0100
+alt = 460
+# An edge node's radio over SoapyRemote (docs/raspberry-pi.md).
+device = "driver=remote,remote=tcp://192.0.2.21:55132,remote:driver=rtlsdr"
+beast = "192.0.2.21:30005"
+
+[nodes.pi-east]
+lat = 47.0050
+lon = 8.0500
+alt = 455
+device = "driver=remote,remote=tcp://192.0.2.22:55132,remote:driver=rtlsdr"
+beast = "192.0.2.22:30005"
+
+[nodes.pi-west]
+lat = 46.9900
+lon = 7.9600
+alt = 440
+device = "driver=remote,remote=tcp://192.0.2.23:55132,remote:driver=rtlsdr"
+# A node far away (over WireGuard, docs/wireguard.md) records on its own
+# instead of streaming: sdrbox asks its agent and downloads the file.
+# agent = "http://10.8.0.4:8080"
+# token_file = "/etc/sdrbox/tokens/pi-west"
+beast = "192.0.2.23:30005"
+
+# A transmitter at a known place inside the same recording: its known time
+# differences give each node's start offset. A DAB+ site is ideal.
+[references.dab]
+lat = 47.0600
+lon = 8.0800
+alt = 900
+offset = "-600k"      # where it sits relative to the centre frequency
+bandwidth = "1.5M"
+
+# What to locate. lat/lon/alt are only for `tdoa simulate` (the truth) and,
+# when alt is set, the height the solver assumes.
+[target]
+lat = 47.0120
+lon = 8.0210
+alt = 450
+offset = "+700k"
+bandwidth = "200k"
+
+# Only for `tdoa simulate`.
+[simulate]
+rate = "2.4M"
+seconds = 0.3
+snr_db = 10
+offset_us = {pi-north = 12.5, pi-east = -30, pi-west = 4}

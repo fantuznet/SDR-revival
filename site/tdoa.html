@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR box: TDOA hunt replay</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <h1>TDOA hunt: following a transmitter</h1>
+  <p class="lead">Four receivers (one PC and three Raspberry Pi nodes) record
+    the same 0.3 s of band at the same moment. The transmitter's signal
+    reaches each of them a few microseconds apart; every pair's time
+    difference puts it on a hyperbola, and where the hyperbolas cross is the
+    fix. A DAB+ transmitter at a known place removes the nodes' start
+    offsets. Here a car with a transmitter drives a loop, one fix a minute.</p>
+  <p class="note">Synthetic: <code>sdrdsp tdoa simulate</code> writes each
+    node's recording and <code>sdrdsp tdoa locate</code> solves it, exactly
+    as on real recordings. Node and transmitter positions are made up.</p>
+  <div id="player"></div>
+  <div class="split">
+    <div>
+      <div id="map" class="map" role="img" aria-label="TDOA map"></div>
+      <div class="legend">
+        <span><i style="background:#1d2330"></i>node</span>
+        <span><i style="background:var(--ref)"></i>reference (DAB+)</span>
+        <span><i style="background:var(--fix)"></i>fix with 1-sigma ellipse</span>
+        <span><i style="background:#2ca02c"></i>true position</span>
+        <span><i style="background:#9467bd"></i>hyperbolas</span>
+        <label><input type="checkbox" id="show-plan"> expected-error map</label>
+      </div>
+    </div>
+    <div>
+      <div class="card"><h2 style="margin-top:0">This fix</h2><div id="fix" class="kv"></div></div>
+      <div class="card" style="margin-top:14px"><h2 style="margin-top:0">Time differences against pc</h2>
+        <table id="delays"></table>
+        <p class="small muted">Each node starts recording a few µs off; the DAB+ reference's known
+          position reveals that offset, and what is left is the transmitter's time difference.
+          One microsecond is 300 m of path difference.</p></div>
+      <div class="card" style="margin-top:14px"><h2 style="margin-top:0">Whole run</h2><div id="summary" class="kv"></div></div>
+      <div class="card" style="margin-top:14px"><h2 style="margin-top:0">Expected error</h2>
+        <div id="plan" class="small"></div></div>
+    </div>
+  </div>
+  <h2>Do it yourself</h2>
+  <pre>python3 -m sdrdsp tdoa simulate config/tdoa-nodes.example.toml /tmp/tdoa
+python3 -m sdrdsp tdoa locate config/tdoa-nodes.example.toml /tmp/tdoa   # writes tdoa.svg + tdoa.geojson
+python3 -m sdrdsp tdoa plan config/tdoa-nodes.example.toml --out /tmp/plan # expected-error map</pre>
+  <p class="small">More in <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/tdoa.md">docs/tdoa.md</a>.</p>
+</main>
+<script src="assets/tdoa.js"></script>
+</body>
+</html>

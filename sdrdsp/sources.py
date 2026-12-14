@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from gnuradio import blocks, gr
 
 from . import sigmf_io
+from .chains import widen
 from .devices import DeviceSpec
 
 
@@ -63,6 +64,7 @@ class _SigmfFileSource(gr.hier_block2):
             thr = blocks.throttle(gr.sizeof_gr_complex, meta["sample_rate"])
             self.connect(last, thr)
             last = thr
+        widen(last, meta["sample_rate"])
         self.connect(last, self)
 
 
@@ -113,6 +115,7 @@ def open_source(
         )
 
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
+    widen(src, rate)
     for key, value in merged.items():
         src.write_setting(key, str(value))
     src.set_sample_rate(0, rate)

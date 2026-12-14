@@ -1,0 +1,20 @@
+# SDR box live: the text installer on the first console, when the boot menu
+# entry "Install SDR box to a disk" was picked (sdrbox.install=1).
+[Unit]
+Description=SDR box installer
+ConditionKernelCommandLine=sdrbox.install=1
+After=multi-user.target sdr-live-credentials.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/sdrbox-live install --from-boot-menu
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target

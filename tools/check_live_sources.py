@@ -1,0 +1,115 @@
+"""Call every live data source once and check that its parser still understands it.
+
+Run by .github/workflows/live-data.yml (weekly, on demand, and on pull
+requests that touch the fetchers). Uses the project's made-up example point,
+writes a Markdown summary to $GITHUB_STEP_SUMMARY when set, and exits 1 if
+a source that should always return data returned nothing or failed.
+
+    python3 tools/check_live_sources.py [--skip-dem] [--skip-overpass]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sdrdsp.context import sources
+from sdrdsp.propagation import dem, loss, terrain, tropo, windows
+from sdrdsp.rfmap import sources as rf
+
+LAT, LON = 46.5, 7.0  # the project's made-up example point
+MUST_HAVE = {"kp", "f107", "xray", "weather"}  # quakes and ionosondes may be quiet
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skip-dem", action="store_true")
+    ap.add_argument("--skip-overpass", action="store_true")
+    args = ap.parse_args()
+    rows, failed = [], 0
+    raw_weather = None
+    recs: dict[str, list[dict]] = {}
+    for src in sources.SOURCES:
+        t = time.monotonic()
+        try:
+            if src == "weather":
+                raw_weather = sources.get_json(sources.url_weather(LAT, LON, 3))
+                got = sources.parse_weather(raw_weather)
+            else:
+                got = sources.fetch(src, LAT, LON, days=7, radius_km=1500)
+            recs[src] = got
+            ok = bool(got) or src not in MUST_HAVE
+            rows.append((src, len(got), f"{time.monotonic() - t:.1f} s", "ok" if ok else "EMPTY"))
+            failed += not ok
+        except Exception as exc:  # report every source, then fail
+            rows.append((src, 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
+            failed += src in MUST_HAVE
+    if raw_weather:
+        tr = tropo.from_open_meteo(raw_weather)
+        states = sorted({r["state"] for r in tr})
+        rows.append(("tropo analysis", len(tr), "", ", ".join(states) or "EMPTY"))
+        failed += not tr
+        cond = windows.Conditions(
+            f107=next((r["value"] for r in reversed(recs.get("f107", []))), 120.0),
+            kp=sorted((windows._parse_time(r["t"]), r["value"]) for r in recs.get("kp", [])),
+            tropo=tr,
+        )
+        best = windows.best(windows.plan(LAT, LON, datetime.now(UTC), 24, cond), 0.6)[:8]
+        rows.append(
+            (
+                "TX windows (next 24 h)",
+                len(best),
+                "",
+                "; ".join(f"{b['band']} {'+'.join(b['modes'])}" for b in best),
+            )
+        )
+    if not args.skip_overpass:
+        t = time.monotonic()
+        try:
+            data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04))
+            parsed = rf.parse_overpass(data)
+            rows.append(("overpass", len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
+                         ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
+        except Exception as exc:
+            # The public Overpass server is often busy (502/504) even after
+            # retries; report it without failing the run.
+            rows.append(("overpass", 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+    if not args.skip_dem:
+        t = time.monotonic()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                model = dem.DEM(d, fetch=True, res=90)
+                h = model.height([LAT, LAT + 0.2], [LON, LON + 0.3])
+                p = terrain.profile(model, (LAT, LON, 10), (LAT + 0.2, LON + 0.3, 10), 90)
+                pl = loss.path_loss(p, 145e6)
+            sane = bool(all(100 < x < 4900 for x in h))
+            rows.append(("copernicus GLO-90", 1, f"{time.monotonic() - t:.1f} s",
+                         f"heights {h[0]:.0f} m, {h[1]:.0f} m; 2 m path {pl.total_db:.0f} dB ({pl.mode})"
+                         + ("" if sane else " IMPLAUSIBLE")))  # fmt: skip
+            failed += not sane
+        except Exception as exc:
+            rows.append(("copernicus GLO-90", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
+            failed += 1
+    table = ["| Source | Records | Time | Result |", "| --- | --- | --- | --- |"]
+    table += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in rows]
+    text = "\n".join(table)
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write("## Live data sources\n\n" + text + "\n")
+    if recs.get("kp"):
+        print(json.dumps(recs["kp"][-1]))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

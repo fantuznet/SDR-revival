@@ -6,6 +6,11 @@ the OpenWebRX+ bridge.
 
 ![dashboard](img/sdrbox-dashboard.png)
 
+Try it in a browser without installing anything: the
+[dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) on
+the demo website is this page fed a recording of
+`sdrbox serve --simulate demo` ([how it is built](demo-site.md)).
+
 ## Live updates
 
 The page keeps one connection open to `/api/events` (server-sent events) and
@@ -13,6 +18,23 @@ redraws when something changes: a station starts or stops, a job restarts, a
 decode arrives. The header shows **live**. When a proxy or browser cannot keep
 the stream open, the page falls back to asking every 2 seconds and the
 header shows **polling**.
+
+## WSPR and APRS panel
+
+The **WSPR and APRS** panel reads the decoders' logs: WSPR spots per band
+(farthest path, best km per watt, day/night/greyline paths) and the latest
+spots from wsprd or WSJT-X, and the APRS stations Dire Wolf heard, with
+distance, direct or digipeated, weather, and a polar plot around the
+antenna. Point it at the logs and your position at start-up (kept in the
+service's settings, never in the repository):
+
+```sh
+sdrbox serve --wspr-log /var/lib/sdrbox/wspr/ALL_WSPR.TXT --wspr-locator AA00aa \
+  --aprs-log /var/lib/sdrbox/aprs/packets.log --radio-home 46.5:7.0
+```
+
+The same data is at `GET /api/radiolog`. Decoding uses the sdrdsp package;
+details in [inventions.md](inventions.md#wspr).
 
 ## Job logs
 
@@ -89,6 +111,11 @@ pages open in a LAN browser cannot drive the dashboard.
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
+| `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
+| `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
+| `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
+| `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |
+| `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
 [sdrbox/README.md](../sdrbox/README.md#api). Interactive docs at `/docs`.

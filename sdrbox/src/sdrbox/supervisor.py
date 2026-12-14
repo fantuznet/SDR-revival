@@ -21,6 +21,10 @@ from dataclasses import dataclass, field
 from .leases import LeaseManager
 
 BACKOFF = (1, 2, 5, 10, 30)
+# A run at least this long counts as healthy: the crash streak starts again,
+# so a decoder that dies once a day is restarted every time, while one that
+# dies on start is given up after max_restarts.
+STABLE_AFTER = 300.0
 
 
 @dataclass
@@ -30,7 +34,8 @@ class Job:
     argv: list[str] | None
     restart: bool = True
     state: str = "starting"  # starting running restarting held finished failed stopped
-    restarts: int = 0
+    restarts: int = 0  # all restarts since the job was started
+    streak: int = 0  # restarts since the last healthy run
     pid: int | None = None
     exit_code: int | None = None
     started_at: float = field(default_factory=time.time)
@@ -58,9 +63,11 @@ class Supervisor:
         max_restarts: int = 5,
         backoff: tuple[float, ...] = BACKOFF,
         on_message: Callable[[Job, dict], None] | None = None,
+        stable_after: float = STABLE_AFTER,
     ):
         self.leases = leases
         self.max_restarts = max_restarts
+        self.stable_after = stable_after
         self.backoff = backoff
         self.on_message = on_message
         self.on_line: Callable[[Job, str], None] | None = None  # lines that are not JSON
@@ -144,6 +151,11 @@ class Supervisor:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    # Decoders print raw bytes now and then (a corrupt frame,
+                    # a Latin-1 name): a strict decoder would kill this reader
+                    # and leave the job "running" with nobody reading its pipe.
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
                     start_new_session=True,
                 )
@@ -156,23 +168,27 @@ class Supervisor:
                     if stop.is_set():  # stopped while starting
                         _signal_group(proc, signal.SIGTERM)
                 job.pid, job.state = proc.pid, "running"
+                began = time.monotonic()
                 for line in proc.stdout:  # type: ignore[union-attr]
                     self._line(job, line.rstrip("\n"))
                 code = proc.wait()
                 with self._lock:
                     self._procs.pop(job.name, None)
+                if time.monotonic() - began >= self.stable_after:
+                    job.streak = 0
             job.exit_code, job.pid = code, None
             if stop.is_set():
                 return
             if not job.restart:
                 job.state = "finished" if code == 0 else "failed"
                 break
-            if job.restarts >= self.max_restarts:
+            if job.streak >= self.max_restarts:
                 job.state = "failed"
-                job.log.append(f"gave up after {job.restarts} restarts")
+                job.log.append(f"gave up after {job.streak} restarts")
                 break
-            delay = self.backoff[min(job.restarts, len(self.backoff) - 1)]
+            delay = self.backoff[min(job.streak, len(self.backoff) - 1)]
             job.restarts += 1
+            job.streak += 1
             job.state = "restarting"
             job.log.append(f"exited with {code}; restart {job.restarts} in {delay:g}s")
             if stop.wait(delay):

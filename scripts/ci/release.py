@@ -37,8 +37,32 @@ ASSET_LABELS = [
     ),
     (re.compile(r"^sdrbox_.*\.deb$"), "sdrbox controller and dashboard (Debian package)"),
     (re.compile(r"^sdrdsp_.*\.deb$"), "sdrdsp GNU Radio tools (Debian package)"),
+    (
+        re.compile(r"^sdrdsp-vulkan_.*_amd64\.deb$"),
+        "Optional GPU accelerator for sdrdsp, Intel/AMD 64-bit PCs (Vulkan; docs/gpu.md)",
+    ),
+    (
+        re.compile(r"^sdrdsp-vulkan_.*_arm64\.deb$"),
+        "Optional GPU accelerator for sdrdsp, 64-bit ARM such as the Pi 4 (Vulkan; docs/gpu.md)",
+    ),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
+    (
+        re.compile(r"-live-debian-.*-amd64\.iso$"),
+        "Live USB image, Debian 13, Intel/AMD 64-bit PCs: try, keep changes, install (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-ubuntu-.*-amd64\.iso$"),
+        "Live USB image, Ubuntu 26.04, Intel/AMD 64-bit PCs: try, keep changes, install (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-debian-.*-arm64\.iso$"),
+        "Live USB image, Debian 13, 64-bit ARM UEFI PCs (image/README.md)",
+    ),
+    (
+        re.compile(r"-live-ubuntu-.*-arm64\.iso$"),
+        "Live USB image, Ubuntu 26.04, 64-bit ARM UEFI PCs (image/README.md)",
+    ),
     (re.compile(r"\.iso$"), "USB installer image"),
     (
         re.compile(r"-pi-raspios-.*\.img\.xz$"),
@@ -49,6 +73,7 @@ ASSET_LABELS = [
         "Raspberry Pi 3 / 4 SD-card image, Ubuntu Server 26.04 (docs/raspberry-pi.md)",
     ),
     (re.compile(r"\.img\.xz\.sha256$"), "SHA-256 of the SD-card image above"),
+    (re.compile(r"\.iso\.sha256$"), "SHA-256 of the live USB image above"),
 ]
 
 
@@ -191,7 +216,8 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
         f"Verify downloads against {link('SHA256SUMS')} with "
         "`sha256sum --check --ignore-missing SHA256SUMS`.",
         f"{link('COMMIT-LOG.txt')} lists every commit in this release. Install the packages with",
-        "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`; see",
+        "`sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`, plus",
+        "`./sdrdsp-vulkan_*_$(dpkg --print-architecture).deb` for a GPU; see",
         f"[docs/releasing.md](https://github.com/{repo}/blob/{quote(tag, safe='')}/docs/releasing.md).",
         DOWNLOADS_END,
     ]

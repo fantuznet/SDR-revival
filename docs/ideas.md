@@ -1,0 +1,30 @@
+# Ideas from the community
+
+Techniques and features seen in other SDR projects and write-ups (December
+2026), what this box took from them, and what is still open. A backlog, not
+a promise: each open item says what it would need. Experiments of our own,
+with code you can run today, are in [inventions.md](inventions.md).
+
+## Taken
+
+| Idea | Seen in | Here |
+| --- | --- | --- |
+| TDOA with unmodified RTL sticks and a reference transmitter for clock offsets | [TDoA thesis with RTL-SDRs](https://www.rtl-sdr.com/thesis-on-locating-transmitters-with-tdoa-and-rtl-sdrs/) | `sdrdsp tdoa` ([tdoa.md](tdoa.md)) |
+| Aircraft positions as reference beacons to model receiver clocks | [mlat-server](https://github.com/mutability/mlat-server) (AGPL; ideas only, no code taken) | `sdrdsp adsb-sync` |
+| GPS timestamps for TDoA across distant receivers | [KiwiSDR TDoA](https://www.rtl-sdr.com/kiwisdr-tdoa-direction-finding-now-freely-available-for-public-use/) | The GPSDO; the DAB+ reference covers nodes without GPS |
+| DAB+ as a calibration source where GSM is gone | [CalibrateSDR](https://www.rtl-sdr.com/?p=49349) | `sdrdsp calibrate dab`, timing and carrier cross-checked |
+| Hyperbola and heat-map views of a fix | KrakenSDR's [web interface](https://github.com/krakenrf/krakensdr_docs/wiki/05.-KrakenSDR-Web-Interface-Controls) | `tdoa.svg`, `tdoa.geojson` |
+| Live map of fixes, repeated fixes on a schedule ("hunt mode") | [Kraken Pro Cloud Mapper](https://github.com/krakenrf/krakensdr_docs/wiki/11.-Kraken-Pro-Cloud-Mapper), KrakenSDR | The dashboard's TDOA panel, `sdrbox tdoa hunt` ([tdoa.md](tdoa.md#hunt-mode-and-the-live-map)) |
+
+## Open
+
+| Idea | Seen in | What it would take |
+| --- | --- | --- |
+| PPS injected into each radio's input to time-stamp recordings at distant nodes | [DART](https://www.rtl-sdr.com/dart-low-cost-rtl-sdr-tdoa-direction-finding-synced-via-gps-pps-injection/) (about 300 ns RMS between two nodes) | A GPS module per node, a resistive combiner, and pulse detection in `tdoa locate`; removes the need for a reference transmitter in band |
+| Coherent direction finding (bearing) with several RTL sticks on one clock | [KrakenSDR](https://www.crowdsupply.com/krakenrf/krakensdr) | Board modification to share one 28.8 MHz clock, a noise source for phase calibration, MUSIC or Bartlett DoA; a different method from TDOA |
+| Map tiles under the TDOA track | Kraken Pro Cloud Mapper | A local tile cache (tiles from the internet would leave the LAN); the panel draws on a plain background today |
+| Distributed collection from many small nodes into one database | [GammaRF](https://www.rtl-sdr.com/gammarf-distributed-radio-signal-collection-and-analysis-with-rtl-sdr-and-hackrf/) | Edge nodes already stream radios; they could also push decodes to the main box's store |
+| Alerts when a known signal appears; signal fingerprint library | Spectrum loggers on DragonOS | Fingerprints from workbench captures (bandwidth, modulation, burst timing); a matcher on `sdrdsp rx --events`; notifications |
+| Radiosonde tracking with positions on the map | [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx) | The CH region already adds an OpenWebRX+ radiosonde profile; auto_rx as a decoder station on a free RTL stick would add tracks and landing predictions |
+| DAB+ audio and ensemble listing | welle.io (already installed), dablin | A decoder station type; the calibration scan already finds the ensembles |
+| Weather satellite automation | SatNOGS, SatDump | Already partly here (scheduler + satellite passes); SatNOGS network client as an option |

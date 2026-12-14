@@ -248,3 +248,32 @@ def test_tx_refuses_when_the_tx_guard_cannot_pause_receivers():
     )  # fmt: skip
     assert r.returncode != 0
     assert "TX guard" in r.stderr and "--no-guard" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "rate,items",
+    [
+        (48_000, 1 << 14),  # small rates keep the floor
+        (2_400_000, 1 << 16),  # 20 ms = 48k samples, rounded up to a power of two
+        (10_000_000, 1 << 18),  # 200k samples, capped
+        (20_000_000, 1 << 18),
+    ],
+)
+def test_buffer_items(rate, items):
+    from sdrdsp.chains import buffer_items
+
+    assert buffer_items(rate) == items
+
+
+def test_widen_sets_min_output_buffer():
+    from sdrdsp.chains import buffer_items, widen
+
+    class Block:
+        size = None
+
+        def set_min_output_buffer(self, items):
+            self.size = items
+
+    block = Block()
+    assert widen(block, 10e6) is block
+    assert block.size == buffer_items(10e6)

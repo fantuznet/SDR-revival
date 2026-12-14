@@ -1,9 +1,58 @@
 # SDR box
 
+<!-- Status -->
+[![CI](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fantuznet/sdr-revival/actions/workflows/ci.yml?query=branch%3Amain)
+[![Live USB image](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/live-image.yml)
+[![Raspberry Pi image](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml/badge.svg)](https://github.com/fantuznet/sdr-revival/actions/workflows/pi-image.yml)
+[![Latest release](https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&logo=github)](https://github.com/fantuznet/sdr-revival/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&label=downloads)](https://github.com/fantuznet/sdr-revival/releases)
+[![License: MIT](https://img.shields.io/github/license/fantuznet/sdr-revival)](LICENSE)
+[![Dependabot](https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
+[![Last commit](https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main)](https://github.com/fantuznet/sdr-revival/commits/main)
+
+<!-- Supported systems and platforms -->
+[![Debian 13](https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&logoColor=white)](docs/install.md)
+[![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&logoColor=white)](docs/install.md)
+[![Raspberry Pi OS](https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&logoColor=white)](docs/raspberry-pi.md)
+[![amd64](https://img.shields.io/badge/amd64-PC_%C2%B7_live_USB-0A7BBB)](image/README.md#live-usb-image)
+[![arm64](https://img.shields.io/badge/arm64-Pi_3%2F4_%C2%B7_UEFI-0A7BBB)](docs/raspberry-pi.md)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](sdrbox/pyproject.toml)
+[![GNU Radio 3.10](https://img.shields.io/badge/GNU_Radio-3.10-6C2DC7)](docs/diagrams.md)
+[![Vulkan optional](https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&logoColor=white)](docs/gpu.md)
+
+<!-- Radios -->
+[![RTL-SDR](https://img.shields.io/badge/RTL--SDR-supported-2E7D32)](docs/hardware.md)
+[![Airspy](https://img.shields.io/badge/Airspy_R2-supported-2E7D32)](docs/hardware.md)
+[![HackRF](https://img.shields.io/badge/HackRF_One-supported-2E7D32)](docs/hardware.md)
+[![bladeRF](https://img.shields.io/badge/bladeRF_x115-supported-2E7D32)](docs/hardware.md)
+
 One Intel i5 PC running five receivers at once, with one
 web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
 
 Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
+
+![Architecture: radios on USB, sdrbox gives each one a job, one dashboard controls them](docs/img/architecture.svg)
+
+## See it working, no radio needed
+
+The [demo website](https://fantuznet.github.io/sdr-revival/) replays the
+box on synthetic signals in your browser: the real dashboard, a TDOA hunt
+on a map, ADS-B aircraft, a waterfall and every invention. All places are
+made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
+
+| [Dashboard replay](https://fantuznet.github.io/sdr-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/sdr-revival/tdoa.html) |
+| --- | --- |
+| ![Dashboard replay](docs/img/demo-dashboard.png) | ![TDOA hunt](docs/img/demo-tdoa.png) |
+| [**ADS-B aircraft**](https://fantuznet.github.io/sdr-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/sdr-revival/signals.html) |
+| ![ADS-B](docs/img/demo-adsb.png) | ![Waterfall](docs/img/demo-signals.png) |
+
+## Try it from a USB stick
+
+Every [release](https://github.com/fantuznet/sdr-revival/releases/latest) carries live USB images of the whole
+box for Debian 13 and Ubuntu 26.04 (amd64 and arm64): write one to a stick,
+boot, plug in the radios and open the dashboard. Keep changes on the stick
+if you like, and install to a disk from the boot menu when you are happy.
+No password is baked in; see [image/README.md](image/README.md#live-usb-image).
 
 ## Quick start
 
@@ -32,7 +81,9 @@ Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
 Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
 
 `sudo ./scripts/01-install.sh --with-debs` does the same after the base
-install ([docs/install.md](docs/install.md)). The packages are architecture-independent; the build is plain
+install ([docs/install.md](docs/install.md)). The packages are architecture-independent, except
+the optional GPU accelerator `sdrdsp-vulkan` (amd64 and arm64, add `--gpu`;
+[docs/gpu.md](docs/gpu.md)). The build is plain
 `dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in
 clean Debian and Ubuntu containers on every pull request.
 
@@ -92,6 +143,7 @@ make -C gnuradio check                                          # compile + 56 o
 | Page | What is in it |
 | --- | --- |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
+| [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: live view, job logs, editing stations, login token, API |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
@@ -102,6 +154,19 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |
+| [docs/tdoa.md](docs/tdoa.md) | **Locating transmitters (TDOA)** from the PC and edge nodes: a DAB+ reference removes clock offsets; aircraft (ADS-B) measure node clocks and check the accuracy |
+| [docs/wireguard.md](docs/wireguard.md) | **Remote TDOA nodes over WireGuard**: nodes record at an agreed time and send the file; WireGuard, chrony and token setup |
+| [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
+| [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
+| [docs/inventions.md](docs/inventions.md) | **Inventions**: 24 receive-only experiments with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
+| [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
+| [docs/weak-signals.md](docs/weak-signals.md) | **Weak signals in heavy noise** (`sdrdsp weak`): matched filter, folding, carrier search, cyclostationary detection, spectral kurtosis, noise blanker, cross-receiver coherence and combining, coincidence between nodes |
+| [docs/environment.md](docs/environment.md) | **Environment context** (`sdrdsp context`): earthquakes, lightning, storms, Kp, solar flux, flares, ionosondes, and honest correlation tests against what the radios hear |
+| [docs/propagation.md](docs/propagation.md) | **Propagation** (`sdrdsp prop`): terrain from Copernicus/SRTM, line of sight, diffraction, reflections, troposcatter, ducting from the weather, HF model, and an advice-only TX-window planner for the ham bands |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts; quiet sites and TDOA node layouts |
+| [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
+| [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
+| [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |

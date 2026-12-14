@@ -14,7 +14,9 @@ stdout (`sdrbox perf` merges it with the controller's own benchmarks):
                style), and the GNU Radio scheduler on its own
     dsp        FFTs (spectrum and waterfall) and the real receive chains of
                sdrdsp.chains at RTL, Airspy and HackRF rates, alone and as
-               several channels sharing one wide stream
+               several channels sharing one wide stream; then the shared FFT
+               channelizer (sdrdsp.accel) on the CPU and, when there is one,
+               a Vulkan GPU, for 8 and 32 channels
     decoders   the built-in signal and Morse decoders, and multimon-ng and
                Dire Wolf (atest) on synthetic APRS packets when installed
 
@@ -222,23 +224,41 @@ def bench_fft(scale: float) -> list[dict]:
     return out
 
 
-def _run_receivers(in_rate: float, channels: list[tuple[float, str]], seconds: float) -> float:
-    """Wall time for `channels` receivers (offset, mode) on `seconds` of one stream."""
+def _run_receivers(
+    in_rate: float, channels: list[tuple[float, str]], seconds: float, engine=None
+) -> float:
+    """Wall time for `channels` receivers (offset, mode) on `seconds` of one stream.
+
+    engine: an accel Engine whose plan matches `channels`; the receivers then
+    share its FFT channelizer instead of each filtering the full stream.
+    """
     from gnuradio import blocks, gr
 
-    from .chains import Receiver
+    from .chains import Receiver, widen
 
     n = int(in_rate * seconds)
     rng = np.random.default_rng(5)
     buf = (rng.standard_normal(1 << 16) + 1j * rng.standard_normal(1 << 16)).astype(np.complex64)
     buf *= 0.1
     tb = gr.top_block()
-    src = blocks.vector_source_c(buf, True)
-    head = blocks.head(gr.sizeof_gr_complex, n)
+    # Widened like a real source (sdrdsp.sources): the head block stands in for it.
+    src = widen(blocks.vector_source_c(buf, True), in_rate)
+    head = widen(blocks.head(gr.sizeof_gr_complex, n), in_rate)
     tb.connect(src, head)
-    for offset, mode in channels:
-        rx = Receiver(in_rate, offset, mode)
-        tb.connect(head, rx, blocks.null_sink(gr.sizeof_float))
+    shared = None
+    if engine is not None:
+        from .accel.block import FastConvChannelizer
+
+        shared = FastConvChannelizer(engine)
+        tb.connect(head, shared)
+    for i, (offset, mode) in enumerate(channels):
+        if shared is None:
+            rx = Receiver(in_rate, offset, mode)
+            tb.connect(head, rx, blocks.null_sink(gr.sizeof_float))
+        else:
+            c = engine.plan.channels[i]
+            rx = Receiver(c.out_rate, c.residual, mode)
+            tb.connect((shared, i), rx, blocks.null_sink(gr.sizeof_float))
     t0 = time.perf_counter()
     tb.run()
     return max(time.perf_counter() - t0, 1e-9)
@@ -279,6 +299,54 @@ def bench_receivers(scale: float) -> list[dict]:
             realtime_x=rt,
         )
     )
+    return out
+
+
+def bench_accel(scale: float) -> list[dict]:
+    """8 and 32 NBFM channels from 10 MS/s: per-channel filters vs the shared
+    FFT channelizer on the CPU and on the GPU (Vulkan, when one works)."""
+    from . import accel
+    from .accel.engine import CpuBackend, Engine
+
+    seconds = 2.0 * scale
+    out = []
+    info = accel.probe()
+    gpu = info.get("selected")
+    note = f"GPU: {gpu['name']} ({gpu['type']})" if gpu else f"no GPU: {info.get('error')}"
+    for count in (8, 32):
+        offs = [(-4.6e6 + i * 9.2e6 / (count - 1), "nbfm") for i in range(count)]
+        plan = accel.FastConvPlan(10e6, [accel.ChannelSpec(o, 48000, 10.4e3) for o, _ in offs])
+        backends = [("off", None), ("cpu", lambda p=plan: CpuBackend(p))]
+        if gpu:
+            from .accel.vulkan import VulkanBackend
+
+            backends.append(("vulkan", lambda p=plan: VulkanBackend(p)))
+        if count == 8:
+            backends = backends[1:]  # bench_receivers already ran the per-channel filters
+        for name, make in backends:
+            engine = None if make is None else Engine(plan, make(), fallback=False)
+            secs = _run_receivers(10e6, offs, seconds, engine)
+            if engine is not None:
+                engine.close()
+            rt = seconds / secs
+            label = {
+                "off": "per-channel filters",
+                "cpu": "FFT channelizer, CPU",
+                "vulkan": "FFT channelizer, GPU",
+            }[name]
+            out.append(
+                _result(
+                    "dsp",
+                    f"{count} NBFM channels from 10 MS/s, {label}",
+                    10 * rt,
+                    "MS/s",
+                    realtime_x=rt,
+                    note=note if name == "vulkan" else "",
+                    accel=name,
+                )
+            )
+    if not gpu:
+        out.append(_result("dsp", "FFT channelizer, GPU", 0, "MS/s", skipped=True, note=note))
     return out
 
 
@@ -428,7 +496,7 @@ def run(areas=AREAS, quick=False, log=None) -> dict:
         work = Path(tmp)
         steps = {
             "stream": [bench_convert, bench_pipe, bench_gr_scheduler],
-            "dsp": [bench_fft, bench_receivers],
+            "dsp": [bench_fft, bench_receivers, bench_accel],
             "decoders": [
                 bench_events,
                 lambda s: bench_multimon(s, work),

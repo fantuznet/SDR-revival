@@ -4,7 +4,7 @@
 # kernel-module blacklists, udev access and Docker for OpenWebRX+.
 # Safe to re-run. Touches no device firmware.
 #
-# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--edge]
+# Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--gpu] [--edge]
 #        ./01-install.sh --dry-run | --check   [same options]
 #   --edge       Raspberry Pi edge node (Pi 3 / Pi 4, Raspberry Pi OS or Ubuntu
 #                arm64): the slim config/packages/edge.list, no desktop tools or
@@ -15,6 +15,10 @@
 #   --with-debs  also build and install the sdr-box, sdrbox and sdrdsp packages
 #                (scripts/build-debs.sh): controller, dashboard, first-boot setup;
 #                the packages then own the blacklist, udev rule and health timer.
+#   --gpu        optional GPU acceleration: Vulkan loader and Mesa drivers
+#                (config/packages/gpu.list); with --with-debs also builds and
+#                installs sdrdsp-vulkan. NVIDIA cards need NVIDIA's driver too
+#                (docs/gpu.md). Check afterwards with: sdrdsp accel
 #   --dry-run    show what an install would add or change; changes nothing,
 #                needs no sudo
 #   --check      the same comparison, exit 1 if anything is missing (for after
@@ -26,13 +30,14 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 
-WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; MODE=install
+WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; MODE=install
 for a in "$@"; do
   case "$a" in
     --no-docker) WANT_DOCKER=0 ;;
     --no-gui)    WANT_GUI=0 ;;
     --with-debs) WANT_DEBS=1 ;;
     --edge)      WANT_EDGE=1 ;;
+    --gpu)       WANT_GPU=1 ;;
     --dry-run)   MODE=dry-run ;;
     --check)     MODE=check ;;
     -h|--help)   sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
@@ -63,7 +68,7 @@ if [[ $MODE != install ]]; then
   }
   in_plugdev() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx plugdev; }
   installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
-  lists=("$LIST"); [[ $WANT_GUI == 1 ]] && lists+=(desktop)
+  lists=("$LIST"); [[ $WANT_GUI == 1 ]] && lists+=(desktop); [[ $WANT_GPU == 1 ]] && lists+=(gpu)
   for l in "${lists[@]}"; do
     mapfile -t PKGS < <(pkglist "$l")
     absent=(); for p in "${PKGS[@]}"; do installed "$p" || absent+=("$p"); done
@@ -84,6 +89,7 @@ if [[ $MODE != install ]]; then
   fi
   if [[ $FULL_DEBS == 1 ]]; then
     for p in sdr-box sdrbox sdrdsp; do chk "package $p" installed "$p"; done
+    [[ $WANT_GPU == 1 ]] && chk "package sdrdsp-vulkan" installed sdrdsp-vulkan
   elif [[ $WANT_DEBS == 1 ]]; then
     chk "package sdrbox" installed sdrbox
   fi
@@ -127,6 +133,14 @@ if [[ $WANT_GUI == 1 ]]; then
       else install_sdrpp_upstream; fi
     else install_each "$p"; fi
   done
+fi
+if [[ $WANT_GPU == 1 ]]; then
+  info "Installing Vulkan for GPU acceleration (gpu.list)"
+  mapfile -t GPU_PKGS < <(pkglist gpu)
+  install_each "${GPU_PKGS[@]}"
+  if have lspci && lspci -nn | grep -Eiq '(vga|3d).*nvidia' && ! [[ -e /proc/driver/nvidia/version ]]; then
+    warn "NVIDIA card without NVIDIA's driver: Vulkan uses nouveau/NVK (slow on old cards) or none. See docs/gpu.md."
+  fi
 fi
 
 # Containers and chroots have no running systemd or udev: skip the live steps there.
@@ -189,8 +203,10 @@ fi
 
 if [[ $WANT_DEBS == 1 ]]; then
   info "Building and installing the sdr-box packages"
-  ./build-debs.sh --out ../dist
+  if [[ $WANT_GPU == 1 && $FULL_DEBS == 1 ]]; then ./build-debs.sh --out ../dist --vulkan
+  else ./build-debs.sh --out ../dist --no-vulkan; fi
   if [[ $FULL_DEBS == 1 ]]; then DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
+    [[ $WANT_GPU == 1 ]] && DEBS+=(../dist/sdrdsp-vulkan_*_"$(dpkg --print-architecture)".deb)
   else DEBS=(../dist/sdrbox_*.deb); fi
   if ! apt-get install -y -qq "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:

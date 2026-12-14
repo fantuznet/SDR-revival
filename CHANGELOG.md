@@ -13,6 +13,269 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Weak signals in heavy noise ([docs/weak-signals.md](docs/weak-signals.md)):
+  `sdrdsp weak demo|scan|match|fold|coherence|combine|coincide` with a
+  matched filter, CA-CFAR, coherent and incoherent folding, long-FFT
+  carrier search, cyclostationary (cycle frequency) detection, spectral
+  kurtosis with time-frequency excision, a noise blanker, two-receiver
+  coherence with an exact threshold, multi-receiver alignment and
+  maximal-ratio combining (the TDOA correlator), and coincidence between
+  channels or nodes with a chance-rate p-value. Each method has a
+  simulated scene that checks its own answer, on noise alone too.
+- Environment context ([docs/environment.md](docs/environment.md)):
+  `sdrdsp context fetch|show|import-strikes|correlate` for earthquakes
+  (USGS, EMSC), Kp and its forecast, 10.7 cm flux and X-ray flares (NOAA
+  SWPC), thunderstorms, CAPE and pressure-level soundings (Open-Meteo) and
+  ionosondes (KC2G); lightning only from your own export (Blitzortung
+  terms) or the sferics counter. Lagged correlation with circular-shift
+  p-values, superposed-epoch analysis and coincidence-after-event tests.
+- Propagation ([docs/propagation.md](docs/propagation.md)):
+  `sdrdsp prop profile|horizon|viewshed|reflectors|tropo|windows|dem-fetch|demo`
+  with Copernicus GLO-30 and SRTM terrain (numpy GeoTIFF reader, no GDAL),
+  Fresnel clearance, Deygout knife-edge diffraction (ITU-R P.526),
+  two-ray reflection, troposcatter (ITU-R P.452), terrain echoes, ducting
+  and k-factor from the weather (ITU-R P.453), an HF MUF/LUF planning
+  model, and an advice-only TX-window planner for the HB9 bands (F2,
+  sporadic E, meteor showers, aurora, tropo).
+- RF-pollution map ([docs/rf-map.md](docs/rf-map.md)):
+  `sdrdsp rfmap fetch|import|wigle-api|map|sites|tdoa|demo` estimates
+  noise per map cell from OpenStreetMap land use (ITU-R P.372), power
+  lines and electrified railways, transmitters (OSM, transmitter lists,
+  OpenCelliD) with terrain shadowing and front-end overload, and WiFi
+  counts (no MAC addresses kept); suggests quiet sites and TDOA node
+  layouts with the `tdoa plan` error model.
+- Workflow "Live data sources" (weekly and on demand): the context
+  fetchers, Overpass and a Copernicus tile against the real services.
+
+- Demo website on GitHub Pages ([docs/demo-site.md](docs/demo-site.md)):
+  the real dashboard replaying a recorded `--simulate demo` session, a TDOA
+  hunt on a Leaflet map (hyperbolas, ellipses, expected-error map), ADS-B
+  aircraft decoded from synthetic Mode S frames with node clock sync, a
+  scrolling 2 m waterfall, and every `sdrdsp invent demo` with charts and an
+  ISM census / Remote ID map. Built from the repo's own code by
+  `tools/make_site.py`, checked in a browser (`tests_ui/test_site.py`),
+  published by `pages.yml`. All places made up.
+- Diagrams (`tools/make_diagrams.py`: architecture, TDOA principle, site
+  build) and demo screenshots (`tools/site_screenshots.py`) in the README,
+  architecture, TDOA, ADS-B, workbench and dashboard docs.
+
+- Inventions catalogue ([docs/inventions.md](docs/inventions.md)) and
+  `sdrdsp invent list|show|demo|run`: 14 receive-only experiments, each
+  with physics, use cases, ratings (inventiveness, usefulness, difficulty)
+  and numpy code that simulates its scene, checks its own answer and then
+  runs on real recordings or decoder logs: winds and temperature aloft
+  from Mode S EHS, drone Remote ID (BLE/WiFi) decoder, GRAVES meteor
+  counter, rtl_433 ISM census with RSSI placement, 21 cm hydrogen line and
+  Sun drift scans, presence and breathing from a carrier's level, VLF
+  solar flares (SID) and lightning sferics, hackrf_sweep drone video /
+  WiFi / hopper sorting, Allan deviation against the GPSDO, DAB+/DVB-T
+  passive radar, VOR radial and ILS DDM, satellite Doppler pass fit, and a
+  privacy-preserving WiFi client counter.
+- Five more inventions (19 in all): `wspr` (propagation panel from your
+  decodes and the wspr.live archive: bands, farthest path, km per watt,
+  day/night/greyline), `aprs` (plain, compressed, Mic-E and object
+  positions, weather, direct vs digipeated), `inmarsat` (geostationary
+  wobble from L-band Doppler; EGC SafetyNET bulletins kept, private traffic
+  counted and dropped), `coax-light` (speed of light and velocity factor
+  from stub notches in a hackrf_sweep) and `crystal-tempco` (oscillator
+  warm-up and ppm per degree).
+- `sdrdsp hub`: fetch NOAA SWPC X-ray flux and Kp, wspr.live, OpenSky,
+  SatNOGS DB, SondeHub, aprs.fi and APRS-IS (listen-only) into one record
+  shape; export as JSON lines, GeoJSON or CSV; share WSPR spots with
+  WSPRnet and RF-heard APRS with APRS-IS (receive-only igate). Sharing is
+  off by default: it needs a switch in `/etc/sdrbox/sharing.toml`
+  (example in `config/sharing.example.toml`) and `--send`; the locator is
+  cut to 4 characters. Guide: [docs/data-sharing.md](docs/data-sharing.md).
+- Dashboard panel **WSPR and APRS** (`sdrbox serve --wspr-log --aprs-log
+  --wspr-locator --radio-home`): spots per band, latest spots, APRS
+  stations with distance, path and weather, and a polar plot around the
+  antenna.
+- Inventions page: diagrams (wind triangle, passive radar, WSPR flow, coax
+  stub) and references for every experiment, both checked by the tests.
+- Five more inventions (24 in all), for professional radio and physics:
+  `trunk-id` names the system on a channel from its waveform alone
+  (analogue FM with CTCSS, DMR, P25, NXDN/dPMR, TETRA, TETRAPOL, MPT1327),
+  without decoding anything; `trunk-stats` turns trunk-recorder or
+  SDRTrunk call metadata into talkgroup activity, Erlangs per hour and the
+  Erlang B chance of "system busy" (radio IDs only counted, hashed);
+  `pmr446` finds busy and quiet PMR446 channels, analogue or digital, and
+  the CTCSS code in use; `sidereal` measures the sidereal day and the
+  length of the year from drift scans; `refraction` fits the atmosphere's
+  k-factor (inversions, ducting) from the furthest aircraft heard per
+  altitude.
+- Workflow **Inventions soak** (weekly, on pushes to main and on demand):
+  every invention's demo on 300 random scenes on x86-64 and ARM64 runners,
+  Python 3.11 and 3.13, with a pass-rate table in the run summary
+  (`scripts/ci/invent_soak.py`), and a read-only fetch from each keyless
+  online platform of `sdrdsp hub` to catch API changes. Not part of the CI
+  gate.
+
+- Stronger test harnesses ([docs/testing.md](docs/testing.md)): property-based
+  tests (Hypothesis) for the stations file, frequencies, the message store,
+  CSV export, captures and geodesy; supervisor fault injection; database and
+  backup integrity tests; docs-versus-command-line checks for every
+  `sdrbox` and `sdrdsp` command; a soak test of the real server; coverage
+  tables in each CI run's summary; registered pytest markers.
+- Nightly workflow on GitHub's runners (`nightly.yml`): both suites on
+  Debian and Ubuntu, x86-64 and ARM64, in random order with thousands of
+  property examples and Vulkan parity; a flake hunt; a 30-minute soak;
+  mutation testing per module. A failed night opens an issue.
+- `sdrbox restore FILE --verify`: checks a backup without writing anything.
+  Backups now record a SHA-256 for every file and SQLite's integrity check of
+  the database copy, and `sdrbox backup` reads back what it wrote.
+
+### Fixed
+
+- A decoder that printed bytes that are not UTF-8 stopped its job's output
+  reader: the job showed "running" forever, its decodes were lost and its
+  pipe filled up. Output is now decoded with replacement characters.
+- A job that crashed five times over its whole life (say once a week) was
+  given up for good. Only five crashes in a row without a healthy run of
+  five minutes give up now; `restarts` still counts them all.
+- The stations file: odd values (`freq: .inf`, `gain: high`, `devices` as a
+  list, a list as a station's `device`, `profiles: 5`, `autostart: "no"`)
+  crashed `sdrbox check` with a traceback instead of a message; `autostart`
+  must now be true or false.
+- Backups: a symlink in a backed-up folder made the whole archive
+  unrestorable (restore takes regular files only); now it is skipped and
+  listed. A truncated archive could pass, because nothing read to the gzip
+  trailer; restore now checks it and refuses damaged archives before writing
+  anything, and writes each file through a temporary name.
+- Two processes opening a new message database at once (the service and a
+  `sdrbox messages` export) could fail with "database is locked".
+- `sdrdsp`: an empty recording crashed the capture reader (waterfall,
+  replay); altitudes south of 89° S were 12,700 km off; `inf` and `nan`
+  were accepted as frequencies.
+- docs/architecture.md listed `sdrbox assign` and `sdrbox free`, which never
+  existed; `sdrbox runs list|show` had no help text.
+- A flaky TDOA node-health test (an exact match on a measured clock offset).
+- Inventions that passed only on lucky scenes, found by the soak run:
+  `spectrum-watch` now sorts emitters by their width in one sweep, so a
+  frequency hopper is no longer mistaken for WiFi; `hydrogen` averages
+  longer in its demo; the `wspr` and `trunk-stats` demos check what the
+  scene guarantees; `trunk-id` no longer needs clean GMSK levels to name
+  TETRAPOL, and ignores sub-audible noise when reading CTCSS.
+- The dashboard could stay on "connecting" for minutes after a start: the
+  first status poll planned satellite passes while holding the scheduler
+  lock, and fetching the orbital elements from CelesTrak can take 30 s per
+  request (or time out offline). The status now plans without passes until
+  the elements have loaded in the background, and the scheduler fetches
+  them outside its lock. This was the intermittent "Dashboard in a browser"
+  CI failure.
+
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- Live USB images (`image/build-live.sh`) for Debian 13 and Ubuntu 26.04,
+  amd64 and arm64: boot to try the whole box without installing (Xfce,
+  SDR++, Gqrx, dashboard, all drivers and decoders), keep changes on the
+  stick (`sudo sdrbox-live persistence` adds a persistence partition behind
+  the image; boot "Try with persistence"), copy to RAM to free the stick's
+  USB bandwidth, and install to a disk (`sudo sdrbox-live install` or the
+  boot menu: GPT, BIOS and UEFI with the signed shim, no network needed).
+  Built from scratch with mmdebstrap and live-boot on both distributions;
+  hybrid MBR ISO for BIOS, UEFI and Secure Boot. No password, key or host
+  key inside: the live user logs in on the console and desktop only, and
+  `sdrbox-credentials.txt` on the stick's small SDRBOXCFG drive sets the
+  password and SSH keys (live and installed), as on the Pi images. Workflow
+  `live-image.yml` builds all four in Debian/Ubuntu containers, checks them
+  (`scripts/ci/live-image-check.sh`) and boots the amd64 ones in QEMU/KVM
+  (`scripts/ci/live-boot-test.sh`: GRUB menu under BIOS, UEFI and Secure
+  Boot; live session; persistence across reboots; BIOS and UEFI installs
+  booted to the login prompt). Releases attach them (`release.yml` job
+  "Live USB images"). image/README.md "Live USB image".
+- README badges: CI and image workflows, latest release, downloads,
+  licence, Dependabot, supported systems (Debian 13, Ubuntu 26.04,
+  Raspberry Pi OS), architectures, Python, GNU Radio, Vulkan and radios.
+- Remote TDOA nodes (LAN or WireGuard): a node with a `tdoa_node:` section
+  records its own radio at a time the PC picks (`/api/tdoa-node`, token
+  and X-Sdrbox header, radio leased, files dropped once fetched), and the
+  PC's hunt mode asks every `agent =` node in the nodes file, records its
+  own radios at the same moment, downloads the files and runs
+  `locate --max-offset`. `sdrbox tdoa nodes`, `GET /api/tdoa/nodes` and a
+  **Check nodes** button show each node's round trip, clock offset, chrony
+  state and radio. New `tdoa:` options `lead`, `max_offset`, `format`.
+  docs/wireguard.md (WireGuard hub, chrony, tokens, data volumes).
+- `sdrdsp tdoa locate --max-offset S` lines up recordings that started up
+  to S seconds apart (nodes on their own clocks) on the reference before
+  the fine measurement; `sdrdsp tdoa record` records one radio at
+  `--start-at EPOCH`; `capture` gained `--start-at`, `--only` and
+  `--format ci8|ci16|cf32` (SigMF ci8/ci16_le writing); `simulate
+  --offset-ms`.
+- `sdrdsp tdoa plan` maps the expected position error of a node layout and
+  compares it with one PC with three antennas (`--single-site M`): the
+  single site gives a bearing at best, so a fix needs nodes kilometres
+  apart. docs/tdoa.md "One PC or several sites?".
+- GPU acceleration (optional, Vulkan): the channels of a `sdrdsp multi`
+  receiver share one FFT channelizer (overlap-save fast-convolution filter
+  bank) instead of each filtering the full-rate stream, on a GPU (GTX 750
+  with NVIDIA's 580-or-older driver, Intel/AMD through Mesa, Raspberry Pi 4
+  v3dv) or with numpy on the CPU. `--accel auto|vulkan|cpu|off`,
+  `accel = ...` in receivers.toml or `$SDRDSP_ACCEL`; `auto` falls back to
+  the old path without a GPU. Waterfall FFTs also run on the GPU. A GPU
+  timeout or device loss switches to the CPU mid-stream without a gap.
+  `sdrdsp accel` lists devices and checks the GPU against the CPU. New
+  package `sdrdsp-vulkan` per architecture (amd64, arm64) in releases,
+  `01-install.sh --gpu`, CI on lavapipe for Debian/Ubuntu × amd64/arm64,
+  CPU-vs-GPU rows in `sdrdsp perf`. docs/gpu.md.
+- TDOA: `python3 -m sdrdsp tdoa simulate|capture|locate` locates a
+  transmitter from recordings made at three or more nodes (PC and Raspberry
+  Pi edge nodes through SoapyRemote). A reference transmitter in the same
+  recording (a DAB+ site) removes each node's start offset; the fix comes
+  with a 1-sigma error ellipse, an SVG map and GeoJSON. docs/tdoa.md,
+  config/tdoa-nodes.example.toml.
+- ADS-B clock sync: `python3 -m sdrdsp adsb-sync record|analyse|simulate`
+  reads each node's readsb Beast port, pairs the position frames several
+  nodes heard, and fits every node's clock offset, drift (ppm) and timing
+  noise from where the aircraft said they were; held-out aircraft are then
+  located by TDOA alone and compared with their broadcast position. Mode S
+  CRC, CPR position decoding and a Beast reader in sdrdsp/modes.py.
+- DAB+ clock measurement: `python3 -m sdrdsp calibrate dab` gives a radio's
+  ppm from any DAB+ ensemble twice (frame timing and carrier) and flags
+  disagreement; `--scan` picks the strongest ensemble. No generator needed,
+  and it works where 2G is gone.
+- `python3 -m sdrdsp noisemap`: noise floor, strongest signal, signal
+  count and clipping per band and gain, with a suggested gain.
+- `sdrbox calibrate ppm|log|noise|antennas|report`: runs those on every
+  radio, keeps a calibration log (/var/lib/sdrbox/calibration, in
+  `sdrbox backup`), drift per day, antenna ranking per band, a Markdown
+  report; `/api/calibration` and a Calibration panel on the dashboard.
+- TDOA hunt mode and live map: a `tdoa:` section in the stations file makes
+  sdrbox locate the target every `every` seconds (or once, on demand), log
+  each fix (/var/lib/sdrbox/tdoa, in `sdrbox backup`), post it to the live
+  feed, and draw nodes, references and the track on the dashboard's TDOA
+  panel (no map tiles; a link opens the latest fix in OpenStreetMap). The
+  nodes' radios are leased like a station's. `sdrbox tdoa run|hunt|fixes`,
+  `/api/tdoa`, `/api/tdoa/hunt`, `/api/tdoa/run`. With `--simulate` the
+  target circles the nodes. `sdrdsp tdoa simulate --target --seed`; simulated
+  recordings carry their true position, and fixes report the frequency and
+  recording time.
+- Docs: calibration, RF chain and clock distribution diagrams, inventory
+  and still-to-get list, calibration report template and issue form.
+
+### Fixed
+
+- Raspberry Pi Ubuntu image: the first-boot credentials unit was ordered
+  before `ssh.socket` but after `basic.target`, an ordering cycle systemd
+  can break by skipping it (it did in the live image, which has Ubuntu's
+  socket-activated SSH too), leaving `sdrbox-credentials.txt` unapplied. It
+  now runs early in boot without default dependencies (found by the live
+  image's boot test).
+- The OpenWebRX+ bridge could report "not pending" before its debounced
+  sync had written the settings file, so a reader right after could see the
+  old settings.
+
+## [0.5.0] - 2026-12-13
+
+Measure, record, replay: benchmarks of the whole box on Debian and Ubuntu,
+x86 and ARM; a capture workbench that replays recordings through the real
+decoders and compares runs; Raspberry Pi 3 and 4 as edge nodes lending their
+radios to the main box; and sdrdsp twice as fast with many channels. Still
+not run on the real radios.
+
+### Added
+
 - `sdrbox perf` (and `python3 -m sdrdsp perf`): benchmarks of sample
   conversion, pipes, the GNU Radio scheduler, FFTs, the real receive chains
   at RTL/Airspy/HackRF rates, the built-in decoders, multimon-ng and Dire
@@ -72,6 +335,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - CI: "Pi image configs" (cloud-init schema on Debian 13 and Ubuntu 26.04),
   "Pi edge install" (`01-install.sh --edge` on arm64 runners) and the
   "Raspberry Pi image" workflow (builds and inspects both images on arm64).
+
+### Changed
+
+- sdrdsp sizes the output buffers of radio sources, file sources and
+  first-stage channel filters to about 20 ms of samples instead of GNU
+  Radio's 32 KiB default. The scheduler was the bottleneck at MS/s rates:
+  8 NBFM channels from one 10 MS/s stream now run about 2.1× faster
+  (3.3× to 6.9× real time on the test machine), a single NBFM receiver at
+  10 MS/s 2.9× faster. Numbers in [docs/benchmarks.md](docs/benchmarks.md).
 
 ### Fixed
 

@@ -1,0 +1,54 @@
+/* Shared look for the demo pages: the same palette as the sdrbox dashboard. */
+:root {
+  --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+  --ok: #12805c; --warn: #b54708; --fail: #c4321b; --accent: #2457c5; --fix: #d62728; --ref: #ff7f0e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+          --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --accent: #7aa2ff; --fix: #ff6b6b; --ref: #ffa94d; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+a { color: var(--accent); }
+.top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+.top b { font-size: 17px; }
+.top nav { display: flex; gap: 14px; flex-wrap: wrap; }
+.top nav a { text-decoration: none; color: var(--muted); }
+.top nav a.here { color: var(--text); font-weight: 600; }
+.top .sp { flex: 1; }
+main { max-width: 1240px; margin: 0 auto; padding: 22px 24px 48px; }
+h1 { font-size: 26px; margin: 4px 0 6px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 26px 0 10px; }
+.lead { color: var(--muted); max-width: 820px; margin: 0 0 14px; }
+.note { font-size: 13px; color: var(--muted); border-left: 3px solid var(--warn); padding: 4px 10px; margin: 10px 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.split { display: grid; gap: 18px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.map { height: 560px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.ok { color: var(--ok); } .bad { color: var(--fail); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+td, th { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; }
+.player { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.player input[type=range] { flex: 1; min-width: 160px; }
+button, select { font: inherit; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.demo-card { display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; }
+.demo-card:hover { border-color: var(--accent); }
+.demo-card img { width: 100%; border-radius: 6px; border: 1px solid var(--line); aspect-ratio: 16 / 10; object-fit: cover; background: var(--bg); }
+.demo-card b { font-size: 16px; }
+.stars { color: var(--warn); letter-spacing: 1px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.kv span:nth-child(odd) { color: var(--muted); }
+canvas.wf { width: 100%; image-rendering: pixelated; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+footer { color: var(--muted); font-size: 13px; text-align: center; padding: 24px; border-top: 1px solid var(--line); }
+.leaflet-container { font: inherit; }
+.plane { font-size: 18px; line-height: 18px; text-align: center; color: var(--accent); text-shadow: 0 0 2px var(--card); }

@@ -11,3 +11,6 @@ dist/
 .coverage
 adsb/.env
 adsb/data/
+_site/
+sdrbox/mutants/
+.hypothesis/

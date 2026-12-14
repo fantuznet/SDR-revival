@@ -1,0 +1,20 @@
+#version 450
+// Fast-convolution channel select: take the m bins around bin k of every
+// block's spectrum and apply the channel filter (already scaled by 1/m).
+// Bins are in FFT order, so the inverse transform gives baseband samples.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(std430, binding = 0) readonly buffer Src { vec2 s[]; };
+layout(std430, binding = 1) writeonly buffer Dst { vec2 d[]; };
+layout(std430, binding = 3) readonly buffer Filt { vec2 h[]; };
+
+void main() {
+    uint i = gid();
+    if (i >= p.count) return;
+    uint b = i / p.m;
+    uint j = i - b * p.m;
+    int f = (j < (p.m >> 1)) ? int(j) : int(j) - int(p.m);
+    uint bin = uint(int(p.k) + f) & (p.n - 1u);
+    d[p.dst_off + i] = cmul(s[p.src_off + b * p.n + bin], h[p.aux_off + j]);
+}

@@ -3,19 +3,29 @@
 One .tar.gz holds the stations file and the rest of /etc/sdrbox (the login
 token included, so the archive is written readable by its owner only), the
 box settings, the TX band limits, OpenWebRX+'s web-configured settings and
-users, and a consistent copy of the decoded-message database (SQLite's own
+users, the calibration and TDOA fixes logs, and a consistent copy of the decoded-message database (SQLite's own
 backup, safe while sdrbox writes to it). Recordings are not included:
 they are large and have their own retention (/etc/sdr-box.conf).
 
     sudo sdrbox backup                          ./sdrbox-backup-<host>-<time>.tar.gz
     sudo sdrbox backup --dir /var/backups/sdrbox --keep 8     what the weekly timer runs
+    sudo sdrbox restore FILE --verify           check it is whole (checksums, database)
     sudo sdrbox restore FILE --dry-run          list what would be written where
     sudo sdrbox restore FILE                    put it back (existing files are kept
                                                 as <name>.before-restore)
+
+Integrity: the manifest records a SHA-256 for every file and the result of
+SQLite's integrity check on the database copy. `backup` reads back what it
+wrote before it reports success; `restore` refuses an archive whose files do
+not match their checksums, and writes each file through a temporary name so
+a crash never leaves half a file. Archives from sdrbox 0.6 and older have no
+checksums; they still restore.
 """
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -24,6 +34,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -64,6 +75,8 @@ def default_items(config_path: Path) -> list[Item]:
     except (cfg.ConfigError, yaml.YAMLError):
         pass  # a broken stations file still gets backed up, with the default paths
     items.append(Item("messages", db, "sqlite"))
+    items.append(Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"))
+    items.append(Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.
@@ -80,8 +93,42 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes, mode: int = 0o600) 
     tar.addfile(info, io.BytesIO(data))
 
 
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _files(item: Item, arc: str) -> tuple[list[tuple[Path, str]], list[str]]:
+    """(path, member name) of every regular file of an item, and what was
+    skipped. Restore accepts regular files only, so a symlink or a socket in
+    a backed-up folder must not make the whole archive unrestorable."""
+    if item.path.is_file() and not item.path.is_symlink():
+        return [(item.path, arc)], []
+    if not item.path.is_dir() or item.path.is_symlink():
+        return [], [str(item.path)]
+    files, skipped = [], []
+    for dirpath, dirnames, filenames in os.walk(item.path):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            p = Path(dirpath) / fn
+            if p.is_symlink() or not p.is_file():
+                skipped.append(str(p))
+                continue
+            files.append((p, f"{arc}/{p.relative_to(item.path).as_posix()}"))
+    return files, skipped
+
+
+def _sqlite_check(path: Path) -> str:
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        rows = con.execute("PRAGMA integrity_check").fetchall()
+    finally:
+        con.close()
+    return "; ".join(str(r[0]) for r in rows)
+
+
 def create(items: list[Item], out: Path) -> dict:
-    """Write the archive. Returns the manifest (items found and missing)."""
+    """Write the archive, then read it back. Returns the manifest (items found
+    and missing, checksums, and "problems": empty when the archive is whole)."""
     manifest = {
         "format": FORMAT,
         "sdrbox": __version__,
@@ -89,6 +136,8 @@ def create(items: list[Item], out: Path) -> dict:
         "created": time.time(),
         "items": [],
         "missing": [],
+        "skipped": [],
+        "checksums": {},
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     old_umask = os.umask(0o077)  # the token is inside: owner only
@@ -99,6 +148,7 @@ def create(items: list[Item], out: Path) -> dict:
                     manifest["missing"].append(str(item.path))
                     continue
                 arc = f"items/{item.name}"
+                entry = {"name": item.name, "path": str(item.path), "kind": item.kind}
                 if item.kind == "sqlite":
                     with tempfile.TemporaryDirectory() as tmp:
                         copy = Path(tmp) / "db"
@@ -109,17 +159,87 @@ def create(items: list[Item], out: Path) -> dict:
                         finally:
                             dst.close()
                             src.close()
-                        tar.add(copy, arcname=arc)
+                        entry["integrity"] = _sqlite_check(copy)
+                        data = copy.read_bytes()
+                    _add_bytes(tar, arc, data)
+                    manifest["checksums"][arc] = _sha256(data)
                 else:
-                    tar.add(item.path, arcname=arc)
-                manifest["items"].append(
-                    {"name": item.name, "path": str(item.path), "kind": item.kind}
-                )
+                    files, skipped = _files(item, arc)
+                    manifest["skipped"] += skipped
+                    for path, name in files:
+                        data = path.read_bytes()
+                        info = tar.gettarinfo(str(path), arcname=name)
+                        info.size = len(data)  # the file may have grown since stat
+                        tar.addfile(info, io.BytesIO(data))
+                        manifest["checksums"][name] = _sha256(data)
+                manifest["items"].append(entry)
             _add_bytes(tar, "manifest.json", json.dumps(manifest, indent=2).encode())
     finally:
         os.umask(old_umask)
     os.chmod(out, 0o600)
+    manifest["problems"] = verify(out)
     return manifest
+
+
+def _read_manifest(tar: tarfile.TarFile, archive: Path) -> dict:
+    try:
+        manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
+    except (KeyError, AttributeError, ValueError):
+        raise RestoreError(f"{archive}: not an sdrbox backup (no manifest.json)") from None
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+        fmt = manifest.get("format") if isinstance(manifest, dict) else None
+        raise RestoreError(f"{archive}: backup format {fmt} not supported")
+    return manifest
+
+
+def verify(archive: Path) -> list[str]:
+    """Everything wrong with an archive; an empty list means it is whole.
+
+    Checks that it reads to the end (a truncated download fails here), that
+    every file matches the checksum in the manifest and none is missing or
+    extra, and that each database copy passes SQLite's integrity check."""
+    problems = []
+    try:
+        # tarfile stops at the end-of-archive blocks and never reaches the
+        # gzip trailer, so a cut-off tail or a flipped bit there would pass:
+        # read the whole stream once, which checks its CRC and length.
+        with gzip.open(archive, "rb") as gz:
+            while gz.read(1 << 20):
+                pass
+        with tarfile.open(archive, "r:gz") as tar:
+            manifest = _read_manifest(tar, archive)
+            sums = manifest.get("checksums")
+            kinds = {f"items/{i['name']}": i["kind"] for i in manifest.get("items", [])}
+            seen = set()
+            for m in tar.getmembers():
+                if m.name == "manifest.json" or m.isdir():
+                    continue
+                if not m.isfile():
+                    problems.append(f"{m.name}: not a regular file")
+                    continue
+                data = tar.extractfile(m).read()  # type: ignore[union-attr]
+                seen.add(m.name)
+                if sums is None:
+                    continue
+                if m.name not in sums:
+                    problems.append(f"{m.name}: not in the manifest's checksums")
+                elif _sha256(data) != sums[m.name]:
+                    problems.append(f"{m.name}: checksum mismatch")
+                if kinds.get(m.name) == "sqlite":
+                    with tempfile.TemporaryDirectory() as tmp:
+                        db = Path(tmp) / "db"
+                        db.write_bytes(data)
+                        try:
+                            check = _sqlite_check(db)
+                        except sqlite3.DatabaseError as exc:
+                            check = str(exc)
+                    if check != "ok":
+                        problems.append(f"{m.name}: database check: {check}")
+            for name in sorted(set(sums or {}) - seen):
+                problems.append(f"{name}: missing from the archive")
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+        problems.append(f"{archive}: cannot read: {exc}")
+    return problems
 
 
 def prune(directory: Path, keep: int) -> list[Path]:
@@ -142,12 +262,7 @@ def _safe_member(name: str) -> bool:
 def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]]:
     """(member name, destination) for every file in the archive."""
     with tarfile.open(archive, "r:gz") as tar:
-        try:
-            manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
-        except (KeyError, AttributeError, ValueError):
-            raise RestoreError(f"{archive}: not an sdrbox backup (no manifest.json)") from None
-        if manifest.get("format") != FORMAT:
-            raise RestoreError(f"{archive}: backup format {manifest.get('format')} not supported")
+        manifest = _read_manifest(tar, archive)
         dest = {f"items/{i['name']}": Path(i["path"]) for i in manifest["items"]}
         out = []
         for m in tar.getmembers():
@@ -169,16 +284,26 @@ def plan_restore(archive: Path, root: Path = Path("/")) -> list[tuple[str, Path]
 def restore(archive: Path, root: Path = Path("/")) -> list[Path]:
     written = []
     steps = plan_restore(archive, root)
+    problems = verify(archive)
+    if problems:
+        raise RestoreError(f"{archive}: damaged, nothing restored: " + "; ".join(problems[:5]))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     with tarfile.open(archive, "r:gz") as tar:
         for name, target in steps:
             member = tar.getmember(name)
             data = tar.extractfile(member).read()  # type: ignore[union-attr]
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Through a temporary name: a crash leaves the old file or the new
+            # one, never half of either.
+            tmp = target.with_name(f".{target.name}.restoring")
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, member.mode & 0o777)
             if target.exists():
                 target.rename(target.with_name(f"{target.name}.before-restore-{stamp}"))
-            target.write_bytes(data)
-            os.chmod(target, member.mode & 0o777)
+            tmp.rename(target)
             written.append(target)
     return written
 
@@ -199,6 +324,12 @@ def cmd_backup(args, out) -> int:
     out.write(f"Wrote {path}: {names}\n")
     if manifest["missing"]:
         out.write(f"  not present (skipped): {', '.join(manifest['missing'])}\n")
+    if manifest["skipped"]:
+        out.write(f"  not regular files (skipped): {', '.join(manifest['skipped'])}\n")
+    if manifest["problems"]:
+        for p in manifest["problems"]:
+            out.write(f"  PROBLEM: {p}\n")
+        return 1
     if args.dir and args.keep:
         for p in prune(Path(args.dir), args.keep):
             out.write(f"  removed old {p.name}\n")
@@ -209,9 +340,16 @@ def cmd_restore(args, out) -> int:
     root = Path(args.root)
     try:
         steps = plan_restore(Path(args.archive), root)
-    except (RestoreError, OSError, tarfile.TarError) as exc:
+    except (RestoreError, OSError, tarfile.TarError, EOFError) as exc:
         out.write(f"error: {exc}\n")
         return 2
+    problems = verify(Path(args.archive))
+    if args.verify or problems:
+        for p in problems:
+            out.write(f"PROBLEM: {p}\n")
+        if not problems:
+            out.write(f"{args.archive}: whole ({len(steps)} files)\n")
+        return 2 if problems else 0
     if args.dry_run:
         for _, target in steps:
             out.write(f"would write {target}\n")
@@ -231,5 +369,6 @@ def add_commands(sub) -> None:
     r = sub.add_parser("restore", help="put a backup back in place")
     r.add_argument("archive")
     r.add_argument("--dry-run", action="store_true", help="only list what would be written")
+    r.add_argument("--verify", action="store_true", help="only check checksums and the database")
     r.add_argument("--root", default="/", help="restore under this folder instead of /")
     r.set_defaults(func=cmd_restore)

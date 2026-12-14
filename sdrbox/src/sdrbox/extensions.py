@@ -36,6 +36,10 @@ FEATURES: list[str] = [
     "sdrbox.board",
     "sdrbox.remotes",
     "sdrbox.perf",
+    "sdrbox.calibration",
+    "sdrbox.tdoa",
+    "sdrbox.tdoa_node",
+    "sdrbox.radiolog",
 ]
 
 

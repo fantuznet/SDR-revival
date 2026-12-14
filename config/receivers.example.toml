@@ -11,6 +11,12 @@
 # Radios used here are not available to OpenWebRX+ at the same time: stop it
 # (docker compose stop) or give it different devices. Set enabled = false to
 # keep a section without using it.
+#
+# GPU acceleration (docs/gpu.md): the channels of a receiver can share one
+# FFT channelizer, on a Vulkan GPU or the CPU. "auto" (the default) uses a
+# GPU when `sdrdsp accel` finds one; also "vulkan", "cpu", "off". A
+# [[receiver]] can set its own accel = "...".
+# accel = "auto"
 
 [[receiver]]
 name = "2m-airspy"

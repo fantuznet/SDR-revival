@@ -11,6 +11,8 @@ OpenWebRX+", "free for SDR++/TX"), and one web page shows and changes who
 does what, whether each device is healthy, and what has been decoded or
 recorded.
 
+![Architecture: radios on USB, sdrbox gives each one a job, one dashboard controls them](img/architecture.svg)
+
 ## Principle: orchestrate, don't reinvent
 
 Good receivers and decoders already exist. sdrbox does not do DSP itself. It
@@ -78,8 +80,9 @@ flowchart LR
 7. **API and dashboard.** FastAPI (Python). One page: a card per device
    with its job, status, health and a band dropdown; a decoded-messages
    feed; recordings list; link to OpenWebRX+.
-8. **CLI.** `sdrbox status`, `sdrbox assign <serial> <station>`,
-   `sdrbox free <serial>`, for SSH use.
+8. **CLI.** `sdrbox status`, `sdrbox check`, `sdrbox doctor` and the other
+   subcommands for SSH use; stations start and stop from the dashboard or
+   its API (`POST /api/stations/<name>/start`).
 9. **Message store** (`store.py`, a feature in `extensions.FEATURES`).
    Listens to the manager's `message` events (and `line` events, which
    small parsers turn into messages for Direwolf and multimon-ng) and

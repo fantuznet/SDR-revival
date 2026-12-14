@@ -61,6 +61,11 @@ python3 scripts/ci/check_grc.py
 docker run --rm -v "$PWD:/src" -w /src debian:trixie scripts/ci/install-test.sh   # package install test
 ```
 
+Heavier suites run every night on GitHub's runners: ARM64, random test
+order, thousands of property-test examples, a flake hunt, a 30-minute soak
+and mutation testing ([nightly.yml](.github/workflows/nightly.yml)). How the
+tests are laid out, the markers, and how to add one: [docs/testing.md](docs/testing.md).
+
 External links are checked weekly ([links.yml](.github/workflows/links.yml)),
 and Dependabot proposes GitHub Actions and Python updates every Monday.
 
