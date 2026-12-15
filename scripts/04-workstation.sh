@@ -34,13 +34,9 @@ mapfile -t L < <(pkglist monitoring); install_each "${L[@]}"
 
 info "Python environment at /opt/sdr-box/venv"
 mapfile -t L < <(pkglist python); install_each "${L[@]}"
-if [[ ! -x /opt/sdr-box/venv/bin/python ]]; then
-  # System site packages give the venv the apt-installed SoapySDR and GNU Radio bindings.
-  python3 -m venv --system-site-packages /opt/sdr-box/venv
-fi
-/opt/sdr-box/venv/bin/pip install -q --upgrade pip
-/opt/sdr-box/venv/bin/pip install -q sigmf jupyterlab pandas \
-  || warn "pip packages failed; retry later: /opt/sdr-box/venv/bin/pip install sigmf jupyterlab pandas"
+# System site packages give the venv the apt-installed SoapySDR and GNU Radio
+# bindings; pip keeps their versions (lib.sh, setup_python_venv).
+setup_python_venv /opt/sdr-box/venv sigmf jupyterlab pandas
 chgrp -R plugdev /opt/sdr-box/venv && chmod -R g+w /opt/sdr-box/venv
 
 info "Data folders, retention and USB tuning (systemd-tmpfiles)"
