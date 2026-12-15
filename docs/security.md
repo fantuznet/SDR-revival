@@ -41,8 +41,8 @@ it: `sudo systemctl enable --now sdr-box-firewall`.
   the dashboard asks for it and scripts send it as a bearer token
   ([dashboard.md](dashboard.md)). Without a token anyone on the LAN can stop
   and start stations, so create one, and always with `--allow-edit`.
-- OpenWebRX+: its own users (`docker exec -it openwebrx python3 openwebrx.py
-  admin adduser <name>`).
+- OpenWebRX+: its own users (`docker exec -it openwebrx openwebrx admin adduser
+  <name>`).
 - Remote access: a VPN (WireGuard, Tailscale) rather than a port forward.
 
 ## Updates

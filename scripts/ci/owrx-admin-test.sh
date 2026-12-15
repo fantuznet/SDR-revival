@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# CI: the documented OpenWebRX+ user command works in the pinned container.
+#   docker exec -it openwebrx openwebrx admin adduser <name>   (docs/install.md)
+# Runs openwebrx/docker-compose.yml on a runner with Docker, adds a user
+# without prompts (same command, --noninteractive) and lists it back.
+set -euo pipefail
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+cd "$REPO/openwebrx"
+data=$(mktemp -d)
+cleanup() {
+  docker compose logs --no-color --tail 30 openwebrx >&2 || true
+  docker compose down -v >/dev/null 2>&1 || true
+  sudo rm -rf "$data" ./data 2>/dev/null || rm -rf "$data" ./data
+}
+trap cleanup EXIT
+# The runner has no SDRs: drop the USB passthrough for the test.
+sed '/devices:/,/\/dev\/bus\/usb/d' docker-compose.yml > "$data/compose.yml"
+docker compose -f "$data/compose.yml" --project-directory . up -d --quiet-pull
+# The docs' command, as written.
+grep -q 'docker exec -it openwebrx openwebrx admin adduser <name>' "$REPO/docs/install.md"
+for _ in $(seq 30); do docker exec openwebrx sh -c 'command -v openwebrx' && break; sleep 2; done
+docker exec openwebrx sh -c 'command -v openwebrx' >/dev/null
+docker exec -e OWRX_PASSWORD=ci-test-password openwebrx openwebrx admin --noninteractive adduser ci-user
+docker exec openwebrx openwebrx admin listusers | tee /dev/stderr | grep -qw ci-user
+docker exec openwebrx openwebrx admin hasuser ci-user
+echo "OK: openwebrx admin adduser works in the pinned image"
