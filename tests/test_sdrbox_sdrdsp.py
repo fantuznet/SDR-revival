@@ -224,3 +224,55 @@ def test_fm_decoder_station_on_a_non_rtl_radio_decodes(
     else:
         got = {line.split(":>")[-1] for line in p.stdout.splitlines() if needle in line}
         assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]
+
+
+def _station_command(driver, extra, options=None):
+    from sdrbox.inventory import Device
+
+    from sdrbox import commands
+
+    conf = cfg.parse(
+        {
+            "devices": {"r": {"match": {"driver": driver}, "options": options or {}}},
+            "stations": {"s": {"device": "r", "run": "decoder", "autostart": False, **extra}},
+        }
+    )
+    s = Settings(scripts_dir=ROOT / "scripts", sdrdsp_dir=ROOT, sdrdsp_python=sys.executable)
+    return commands.build(conf.stations["s"], Device(driver, "a7"), conf.devices["r"], s)
+
+
+def test_ais_station_through_sdrdsp_iq_decodes(tmp_path):
+    """A bladeRF (or a radio on an edge node) has no AIS-catcher driver: the
+    exact command sdrbox runs slices 162 MHz out with sdrdsp iq and pipes it
+    to AIS-catcher. Fed from a recording here."""
+    import shutil
+
+    from sdrdsp import aisgen
+
+    if not shutil.which("AIS-catcher"):
+        pytest.skip("AIS-catcher not installed (scripts/10-ais-acars.sh)")
+    meta = aisgen.write_recording(tmp_path / "ais", 6, rate=1.2e6)
+    extra = {"decoder": "ais-catcher", "freq": "162M", "map_port": 0, "source": f"file:{meta}"}
+    argv = _station_command("bladerf", extra)
+    assert argv[0] == "sh" and "sdrdsp iq" in argv[2]
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    mmsi = sorted(json.loads(x)["mmsi"] for x in p.stdout.splitlines() if '"mmsi"' in x)
+    assert mmsi == [aisgen.TEST_MMSI + i for i in range(6)], p.stdout[-2000:] + p.stderr[-2000:]
+
+
+def test_acars_station_through_sdrdsp_iq_runs(tmp_path):
+    """acarsdec reads the sdrdsp slice on stdin and ends cleanly with it."""
+    import shutil
+
+    from sdrdsp.sigmf_io import write_samples
+
+    if not shutil.which("acarsdec"):
+        pytest.skip("acarsdec not installed (scripts/10-ais-acars.sh)")
+    rng = __import__("numpy").random.default_rng(1)
+    noise = (rng.standard_normal(600_000) + 1j * rng.standard_normal(600_000)) * 0.01
+    meta = write_samples(tmp_path / "acars", noise, 1.2e6, 131_675_000, datatype="ci16_le")
+    argv = _station_command(
+        "bladerf", {"decoder": "acarsdec", "freq": "131.725M", "source": f"file:{meta}"}
+    )
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0 and "decoding 3 channels" in p.stderr, p.stderr[-2000:]

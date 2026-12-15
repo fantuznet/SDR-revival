@@ -186,6 +186,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
 | [docs/kiosk.md](docs/kiosk.md) | **Touch kiosk**: the dashboard full screen on a Pi touch screen (official 7", HDMI or SPI panels) or any monitor, with an idle screensaver of live data; settings from the SD card |
 | [docs/adsb.md](docs/adsb.md) | ADS-B on its own RTL stick and the aircraft map (readsb + tar1090), serials per stick |
+| [docs/ais-acars.md](docs/ais-acars.md) | Ships (AIS-catcher) and aircraft messages (acarsdec) on any of the four radios |
 | [docs/rf-frontend.md](docs/rf-frontend.md) | Antennas and which radio gets which, filters, LNAs and bias tee, input limits, ADS-B near an airport, dish converters, scope and logic analyzer, TX guard, 10 MHz reference, grounding, interference, heat |
 | [docs/workbench.md](docs/workbench.md) | **Capture workbench** ("Wireshark for radio"): recordings with rich SigMF metadata, replay through any station's decoder, live and replay runs side by side, waterfall with decodes |
 | [docs/tdoa.md](docs/tdoa.md) | **Locating transmitters (TDOA)** from the PC and edge nodes: a DAB+ reference removes clock offsets; aircraft (ADS-B) measure node clocks and check the accuracy |

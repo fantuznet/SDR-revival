@@ -13,6 +13,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Ships and aircraft messages: `decoder: ais-catcher` (AIS, 162 MHz, with
+  AIS-catcher's ship map on port 8100) and `decoder: acarsdec` (ACARS,
+  131 MHz, Europe's channels by default, `channels:` for others), on all
+  four radios and on edge-node radios. AIS-catcher drives an RTL-SDR, Airspy
+  or HackRF itself and acarsdec an RTL-SDR or Airspy; the other cases get a
+  slice of IQ from the new `sdrdsp iq`. `scripts/10-ais-acars.sh` builds
+  AIS-catcher v0.71, libacars v2.2.3 and acarsdec v4.7 at pinned commits
+  (also in the live and Pi images); new message kind `acars`;
+  `sdrdsp testsignal --ais N`; CI job "AIS and ACARS build";
+  docs/ais-acars.md.
+- The dashboard's station editor refuses a decoder the radio cannot run when
+  you save (with the reason), offers the decoder names, and takes the names
+  people type (`multimon-ng`, `ais`, `acars`, `dire wolf`). The "only one
+  station may autostart" error says how to fix it.
 - APRS (`decoder: direwolf`) and pager (`decoder: multimon`) stations run on
   an Airspy, HackRF or bladeRF, and on a radio on an edge node: `sdrdsp rx`
   demodulates NBFM and feeds the decoder the audio rtl_fm would. HackRF,

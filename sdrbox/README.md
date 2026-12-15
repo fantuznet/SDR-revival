@@ -121,8 +121,9 @@ text lines are parsed into the same kind of message.
 Every decode is kept in SQLite (`/var/lib/sdrbox/messages.db`, WAL mode;
 `--db PATH` or `store: {path: ...}` to move it, `--no-store` to turn it
 off). Each message gets a kind (`adsb`, `ais`, `aprs`, `pager`, `ism`,
-`other`) and its key fields in indexed columns (ICAO hex and flight, MMSI
-and ship name, callsign, pager address, sensor model and id); the whole
+`acars`, `other`) and its key fields in indexed columns (ICAO hex and flight, MMSI
+and ship name, callsign, pager address, sensor model and id, ACARS
+registration and text); the whole
 message is kept as JSON. Search is full text (SQLite FTS5, LIKE where the
 library lacks it). readsb and dump1090 write `aircraft.json` instead of
 printing lines, so sdrbox reads `/run/sdrbox-jobs/decoded/<station>/aircraft.json`

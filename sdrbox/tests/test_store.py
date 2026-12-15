@@ -421,3 +421,12 @@ def test_csv_cells_never_start_a_formula():
     assert Store._csv_cell("@SUM") == "'@SUM"
     assert Store._csv_cell("DLH4AB") == "DLH4AB"
     assert Store._csv_cell("") == ""
+
+
+def test_classify_acars():
+    from sdrbox.store import classify
+
+    msg = {"label": "H1", "tail": ".HB-JXA", "flight": "EZS45KP", "text": "HELLO"}
+    assert classify(msg, "acarsdec") == ("acars", "HB-JXA", "HELLO")
+    assert classify(msg) == ("acars", "HB-JXA", "HELLO")
+    assert classify({"label": "_d", "flight": "SWR12"}, "acarsdec") == ("acars", "SWR12", "SWR12")

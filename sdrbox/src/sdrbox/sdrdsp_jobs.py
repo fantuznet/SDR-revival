@@ -30,6 +30,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from .inventory import Device
 
 COMMANDS = ("rx", "record", "multi")
+# Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
+PIPE_COMMANDS = ("rx", "iq")
 MODES = ("wbfm", "nbfm", "am")
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
@@ -234,7 +236,7 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         sub = argv[i + 1]
     except (ValueError, IndexError):
         raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
-    if bad or sub not in COMMANDS:
+    if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
         raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
     return argv
 
