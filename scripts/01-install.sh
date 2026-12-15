@@ -81,7 +81,8 @@ if [[ $MODE != install ]]; then
   done
   case "$DISTRO" in
     debian) chk "Debian contrib component (bladeRF FPGA/FX3)" grep -rqs contrib /etc/apt/sources.list /etc/apt/sources.list.d/
-            chk "${CODENAME:-trixie}-backports source (SDR++)" have_file /etc/apt/sources.list.d/sdr-box-backports.sources ;;
+            [[ $DISTRO_SUPPORTED == 1 ]] && \
+              chk "${CODENAME:-trixie}-backports source (SDR++)" have_file /etc/apt/sources.list.d/sdr-box-backports.sources ;;
     ubuntu) chk "Ubuntu universe component" grep -rqsE '(^|\s)universe' /etc/apt/sources.list /etc/apt/sources.list.d/ ;;
   esac
   chk "kernel driver blacklist" have_file /etc/modprobe.d/sdr-box-blacklist.conf /usr/lib/modprobe.d/sdr-box-blacklist.conf
@@ -91,6 +92,7 @@ if [[ $MODE != install ]]; then
   chk "daily health check timer" have_file /etc/systemd/system/sdr-healthcheck.timer /usr/lib/systemd/system/sdr-healthcheck.timer
   if [[ $WANT_DOCKER == 1 ]]; then
     chk "Docker (for OpenWebRX+)" have docker
+    chk "docker compose (Compose v2)" bash -c 'docker compose version >/dev/null 2>&1'
   fi
   if [[ $FULL_DEBS == 1 ]]; then
     for p in sdr-box sdrbox sdrdsp; do chk "package $p" installed "$p"; done
@@ -190,11 +192,13 @@ fi
 
 if [[ $WANT_DOCKER == 1 ]]; then
   info "Installing Docker for OpenWebRX+"
-  # Compose v2 is packaged as docker-compose-v2 on Ubuntu and docker-compose on Debian.
-  install_each docker.io
-  install_each docker-compose-v2 2>/dev/null; docker compose version >/dev/null 2>&1 || install_each docker-compose
-  systemctl enable --now docker
-  usermod -aG docker "$TARGET_USER"
+  # Compose v2 is docker-compose-v2 on Ubuntu and docker-compose on Debian (lib.sh).
+  install_docker
+  if have docker; then
+    if booted; then systemctl enable --now docker || warn "Could not start docker.service"
+    else systemctl enable docker >/dev/null 2>&1 || true; fi
+    if getent group docker >/dev/null && user_exists "$TARGET_USER"; then usermod -aG docker "$TARGET_USER"; fi
+  fi
 fi
 
 if [[ $WANT_EDGE == 1 ]]; then

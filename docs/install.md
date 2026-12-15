@@ -42,6 +42,29 @@ sudo ./scripts/01-install.sh
 `--check` takes the same options as the install (`--no-docker`, `--no-gui`,
 `--with-debs`), so it compares against what you asked for.
 
+### Docker and Compose
+
+OpenWebRX+ and the aircraft map run with `docker compose` (Compose v2). The
+install takes both from the distribution's main archive, never from
+backports:
+
+| | Ubuntu 26.04 | Debian 13 |
+| --- | --- | --- |
+| Engine | docker.io | docker.io |
+| Compose v2 | docker-compose-v2 | docker-compose (2.x, installs the `docker compose` plugin) |
+
+An engine that is already there (Docker's own `docker-ce`) is kept, and if
+Docker's apt repository is configured its `docker-compose-plugin` is used.
+To use Docker's packages instead of the distribution's, add their
+repository first ([Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/)), then run
+`01-install.sh`. When no Compose v2 package is found the install warns and
+goes on; `--check` lists it. Skip all of it with `--no-docker`.
+
+On Debian the install also adds `<codename>-backports` for a newer SDR++.
+If that suite cannot be fetched (a mirror without it, or Debian testing),
+the install drops the source, says so, and continues.
+
 ## Workstation layer (04-workstation.sh)
 
 | Area | What it sets up |
