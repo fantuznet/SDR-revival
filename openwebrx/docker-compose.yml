@@ -1,6 +1,6 @@
 # OpenWebRX+ : the always-on unified web receiver.
 # Start:  cd openwebrx && docker compose up -d
-# Then:   docker exec -it openwebrx python3 openwebrx.py admin adduser <name>
+# Then:   docker exec -it openwebrx openwebrx admin adduser <name>
 #         and open http://<box-ip>:8073 , log in, Settings > SDR devices.
 services:
   openwebrx:

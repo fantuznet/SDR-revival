@@ -27,7 +27,7 @@ sudo reboot
 sudo ./scripts/04-workstation.sh      # build tools, decoders, Python, data folders, logging, USB tuning
 
 cd openwebrx && docker compose up -d
-docker exec -it openwebrx python3 openwebrx.py admin adduser <name>
+docker exec -it openwebrx openwebrx admin adduser <name>
 # then http://<box-ip>:8073 and docs/openwebrx-devices.md
 ```
 
