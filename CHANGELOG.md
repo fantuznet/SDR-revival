@@ -14,7 +14,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
 ### Added
 
 - `sdrbox firmware` grows a HackRF firmware catalogue: stock (any release),
-  Mayhem stable, Mayhem nightly and the archived Havoc, with images per board
+  Mayhem stable and Mayhem nightly, with images per board
   (`--board one|pro|portarf`). `sdrbox firmware list` shows each one's
   releases and how each is verified; `backups` and `restore` put the
   previous flash back (backups now carry a `.json` note with the SHA-256).
@@ -22,8 +22,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and host tools version, Airspy model and board ID, USB port, hubs and link
   speed, and which program holds a radio open. It refuses images for another
   board, stock releases older than the board revision supports, host tools
-  too old for r9/r10 boards, Havoc on anything but a PortaPack H1, old Mayhem
-  on an H4M (`--portapack`), and radios in use; it warns about hubs, slow
+  too old for r9/r10 boards, old Mayhem on an H4M (`--portapack`), and
+  radios in use; it warns about hubs, slow
   links and PortaPack batteries
   ([docs/firmware.md](docs/firmware.md#what-it-checks-before-writing)).
 - ADS-B on a HackRF: a `decoder: readsb` station on a HackRF uses readsb's

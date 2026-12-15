@@ -38,11 +38,15 @@ sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmwa
 | `hackrf` | Stock HackRF firmware (Great Scott Gadgets), HackRF One and Pro | [greatscottgadgets/hackrf](https://github.com/greatscottgadgets/hackrf/releases) | Newest by default; any older one with `--tag` |
 | `mayhem` | PortaPack Mayhem, stable | [portapack-mayhem/mayhem-firmware](https://github.com/portapack-mayhem/mayhem-firmware/releases) | Newest stable by default; older ones with `--tag` |
 | `mayhem-nightly` | PortaPack Mayhem daily build | same | Newest `nightly-tag-YYYY-MM-DD`; untested, so it carries a warning |
-| `havoc` | PortaPack Havoc (furrtek), Mayhem's archived ancestor | [furrtek/portapack-havoc](https://github.com/furrtek/portapack-havoc) | Only with `--portapack H1`; no checksums, so `--sha256` too |
 | `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
 
+Havoc, Mayhem's predecessor by furrtek, is not in the catalogue: its archived
+repository publishes no releases. If you have a Havoc image, write it with
+`sdrbox firmware flash mayhem --file havoc.bin --sha256 <its SHA-256>` (same
+steps, same guards).
+
 Switching between them is one `flash` each way: `flash mayhem` puts Mayhem
-on (over stock, over a nightly, or over Havoc), `flash mayhem-nightly` tries
+on (over stock or a nightly), `flash mayhem-nightly` tries
 a daily build, and `flash hackrf --replace-mayhem` goes back to stock on a
 bare HackRF. Every write keeps a backup, and `restore` puts it back.
 
@@ -62,8 +66,7 @@ PortaPack models (H1, H2, H2+, H4M) run the same Mayhem image.
    on a One, or the reverse); boards other than the HackRF One and Pro
    (Jawbreaker, rad1o: do those by hand); an Airspy that is not board ID 0;
    stock releases older than the board revision supports (r9 needs 2023.01.1,
-   r10 is held to 2024.02.1); Havoc on anything but a PortaPack H1; Mayhem
-   older than v2.0.0 on a PortaPack H4M. The PortaPack model cannot be seen
+   r10 is held to 2024.02.1); Mayhem older than v2.0.0 on a PortaPack H4M. The PortaPack model cannot be seen
    over USB: give it with `--portapack` to get the PortaPack checks.
 3. **Host tools.** Refused when the HackRF tools are older than the board
    revision needs (r9: 2023.01.1); a warning when they predate 2021.03.1.
@@ -80,12 +83,12 @@ PortaPack models (H1, H2, H2+, H4M) run the same Mayhem image.
    recognise, is refused unless you pass `--replace-mayhem`.
 7. **The file.** From the vendor's GitHub releases only. The download must
    match the SHA-256 GitHub publishes for the asset and/or the pin kept in
-   `sdrbox/src/sdrbox/firmware.py`; a release with neither (old releases,
-   Havoc) needs `--sha256` with a value you checked yourself. A local image
+   `sdrbox/src/sdrbox/firmware.py`; a release with neither (older releases
+   uploaded before GitHub kept digests) needs `--sha256` with a value you checked yourself. A local image
    (`--file`) always needs `--sha256`. The weekly
    [Firmware pins](../.github/workflows/firmware-pins.yml) run downloads
-   every pinned file again, unpacks the newest nightly, and warns when a
-   newer release is out.
+   every pinned file again, unpacks the newest nightly and the previous
+   stable release, and warns when a newer release is out.
 8. **A backup.** The current flash is read into
    `~/.cache/sdrbox/firmware/backups/` first, with a `.json` note (radio,
    serial, firmware, SHA-256); `--no-backup` skips it. `restore` checks the

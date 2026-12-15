@@ -87,8 +87,20 @@ def main() -> int:
                 print(f"::error::{exc}")
                 failures += 1
             failures += check_images(target, latest.asset, data)
-        elif (target.repo, latest.tag) not in pinned and target.name != "havoc":
-            print(f"::warning::{target.name} {latest.tag} is out and not pinned in sdrbox")
+        else:
+            if (target.repo, latest.tag) not in pinned:
+                print(f"::warning::{target.name} {latest.tag} is out and not pinned in sdrbox")
+            # Older releases may be laid out differently: the previous one
+            # must still give a HackRF One / Airspy image.
+            older = [r for r in found[1:] if not isinstance(r, str)][:1]
+            for r in older:
+                data = fw.fetch(r.url)
+                try:
+                    member, blob = fw.extract(data, r.asset, fw.patterns_for(target, "one"))
+                    print(f"  {r.tag} image one: {member} ({len(blob)} bytes)")
+                except fw.FirmwareError as exc:
+                    print(f"::error::{r.tag}: {exc}")
+                    failures += 1
     return 1 if failures else 0
 
 

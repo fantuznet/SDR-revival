@@ -12,7 +12,6 @@ Each target follows its maker's own support page, with the maker's own tool
                     image serves PortaPack H1, H2, H2+ and H4M on a HackRF One
                     (https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware)
     mayhem-nightly  Mayhem's daily builds (nightly-tag-YYYY-MM-DD), same steps
-    havoc           PortaPack Havoc (furrtek), Mayhem's unmaintained ancestor
     airspy          Airspy R2 / Mini, `airspy_spiflash -w airspy_rom_to_ram.bin`
                     from the airspyone_firmware release zip (the zip's
                     airspy_spiflash.bat runs the same tool on Windows)
@@ -74,7 +73,9 @@ class Target:
     name: str
     title: str
     repo: str
-    # Release asset name regexes, the first that matches wins.
+    # Release asset name regexes, the first that matches wins. (furrtek's Havoc,
+    # Mayhem's ancestor, is not listed: its archived repository publishes no
+    # releases. A Havoc image of your own goes through `flash mayhem --file`.)
     assets: tuple[str, ...]
     # Board -> regexes on the member path inside the archive, tried in order
     # (older releases named the image differently).
@@ -138,19 +139,6 @@ TARGETS: dict[str, Target] = {
         channel="nightly",
         portapack=True,
         legacy="Nightly: an untested daily build. Mayhem recommends the stable release.",
-    ),
-    "havoc": Target(
-        name="havoc",
-        title="HackRF + PortaPack H1, Havoc firmware (furrtek, unmaintained)",
-        repo="furrtek/portapack-havoc",
-        assets=(r"\.bin$", r"\.zip$"),
-        images={"one": (r"(^|/)portapack-h1-havoc\.bin$", r"\.bin$")},
-        guide="https://github.com/furrtek/portapack-havoc/wiki",
-        portapack=True,
-        legacy=(
-            "Havoc is archived (last change 2020) and was written for the PortaPack H1; "
-            "Mayhem is its maintained successor. Its old releases carry no checksum."
-        ),
     ),
     "airspy": Target(
         name="airspy",
@@ -806,18 +794,9 @@ def hardware_guard(
                 "image fits the board before writing."
             )
         if target.portapack and portapack:
-            if target.name == "havoc" and portapack != "H1":
-                raise FirmwareError(
-                    f"Havoc was written for the PortaPack H1, not the {portapack}; use Mayhem"
-                )
             need = MIN_MAYHEM.get(portapack)
             if need and target.name.startswith("mayhem") and tag and _older(tag, need):
                 raise FirmwareError(f"the PortaPack {portapack} needs Mayhem {need} or newer")
-        if target.name == "havoc" and portapack != "H1":
-            raise FirmwareError(
-                "Havoc only runs on the PortaPack H1; pass --portapack H1 if that is yours "
-                "(sdrbox cannot see the PortaPack model over USB)"
-            )
         if target.portapack and portapack in ("H2+", "H4M"):
             warnings.append(
                 f"PortaPack {portapack}: charge its battery or keep it on USB power while "

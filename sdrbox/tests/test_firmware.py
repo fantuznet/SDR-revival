@@ -293,10 +293,7 @@ def test_extract_picks_one_image_and_excludes_other_boards():
     assert fw.extract(MAYHEM_ZIP, "m.zip", fw.patterns_for(t, "portarf"))[1] == b"PORTARF"
     old = zip_of({"portapack-h1_h2-mayhem.bin": b"OLD", "hackrf_one_usb.dfu": b""})
     assert fw.extract(old, "m.zip", fw.patterns_for(t, "one"))[1] == b"OLD"
-    assert fw.extract(b"RAW", "havoc.bin", fw.patterns_for(fw.TARGETS["havoc"], "one")) == (
-        "havoc.bin",
-        b"RAW",
-    )
+    assert fw.extract(b"RAW", "image.bin", (r"\.bin$",)) == ("image.bin", b"RAW")
     with pytest.raises(fw.FirmwareError, match="no image for board 'portarf'"):
         fw.patterns_for(hackrf, "portarf")
     two = zip_of({"a.bin": b"1", "b.bin": b"2"})
@@ -578,16 +575,16 @@ def test_list_command(monkeypatch):
     text = out.getvalue()
     for name in fw.TARGETS:
         assert f"{name}: " in text
-    assert "archived" in text  # Havoc's note
+    assert "nightly" in text.lower()
 
     def broken(url):
         raise OSError("404 Not Found")
 
     out = io.StringIO()
-    fw.cmd_list(args(target="havoc"), out, broken)
+    fw.cmd_list(args(target="airspy"), out, broken)
     assert "releases unknown: 404" in out.getvalue()
     out = io.StringIO()
-    fw.cmd_list(args(target="havoc"), out, lambda url: b"[]")
+    fw.cmd_list(args(target="airspy"), out, lambda url: b"[]")
     assert "no releases" in out.getvalue()
 
 
@@ -602,7 +599,7 @@ def hackrf(**kw):
 
 
 def test_guard_refuses_wrong_hardware_and_old_tools():
-    stock, mayhem, havoc = fw.TARGETS["hackrf"], fw.TARGETS["mayhem"], fw.TARGETS["havoc"]
+    stock, mayhem = fw.TARGETS["hackrf"], fw.TARGETS["mayhem"]
     with pytest.raises(fw.FirmwareError, match="in use by sdrbox"):
         fw.guard(stock, hackrf(users=["sdrbox (pid 12)"]), False)
     with pytest.raises(fw.FirmwareError, match=r"board ID 1 .Jawbreaker"):
@@ -614,11 +611,6 @@ def test_guard_refuses_wrong_hardware_and_old_tools():
     with pytest.raises(fw.FirmwareError, match=r"needs Mayhem v2\.0\.0"):
         fw.guard(mayhem, hackrf(mayhem=True), False, tag="v1.9.1", portapack="H4M")
     assert fw.guard(mayhem, hackrf(mayhem=True), False, tag="v2.4.0", portapack="H4M")
-    with pytest.raises(fw.FirmwareError, match="only runs on the PortaPack H1"):
-        fw.guard(havoc, hackrf(mayhem=True), False)
-    with pytest.raises(fw.FirmwareError, match="not the H2"):
-        fw.guard(havoc, hackrf(mayhem=True), False, portapack="H2")
-    assert any("archived" in w for w in fw.guard(havoc, hackrf(), False, portapack="H1"))
     with pytest.raises(fw.FirmwareError, match="use --board pro"):
         fw.guard(stock, hackrf(board="HackRF Pro", board_id=5), False, board="one")
     assert fw.guard(stock, hackrf(board="HackRF Pro", board_id=5), False, board="pro") == []
