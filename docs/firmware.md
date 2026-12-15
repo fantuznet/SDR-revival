@@ -58,7 +58,9 @@ the Airspy. Unplug and replug the radio afterwards and run
 
 Notes per radio:
 
-- **Mayhem**: after flashing, copy the matching `COPY_TO_SDCARD_hackrf_…`
+- **Mayhem**: the image is `firmware/firmware_hackrf.bin` from the release's
+  `FIRMWARE_mayhem_<version>.zip` (the zip also holds the HackRF Pro and
+  PortaRF builds, which are never picked). After flashing, copy the matching `COPY_TO_SDCARD_hackrf_…`
   zip of the same release to the PortaPack's SD card: external apps only run
   with firmware of the same version. Mayhem includes the HackRF firmware, so
   nothing else needs flashing.

@@ -7,9 +7,9 @@ import zipfile
 from types import SimpleNamespace
 
 import pytest
+from sdrbox.cli import main
 
 from sdrbox import firmware as fw
-from sdrbox.cli import main
 
 HACKRF_STOCK = """hackrf_info version: 2024.02.1
 libhackrf version: 2024.02.1 (0.9)
@@ -88,6 +88,9 @@ def github(repo, releases, blobs):
         if url.startswith(base + "/tags/"):
             tag = url.rsplit("/", 1)[1]
             return json.dumps(next(r for r in releases if r["tag_name"] == tag)).encode()
+        if url == base + "/latest":
+            # GitHub: newest release that is neither a draft nor a prerelease.
+            return json.dumps(next(r for r in releases if not r["prerelease"])).encode()
         if url.startswith(base):
             return json.dumps(releases).encode()
         return blobs[url]
@@ -123,8 +126,24 @@ HACKRF_TAR = tar_xz(
 )
 
 
+# Layout of FIRMWARE_mayhem_v2.4.0.zip (as listed by the firmware-pins run).
+MAYHEM_ZIP = zip_of(
+    {
+        "README.txt": b"",
+        "mayhem_flasher.bat": b"",
+        "firmware/firmware_hackrf.bin": b"MAYHEM",
+        "firmware/firmware_hpro.bin": b"PRO",
+        "firmware/firmware_portarf.bin": b"PORTARF",
+        "firmware/hackrf_hpro_usb.bin": b"PRO-STOCK",
+        "firmware/hackrf_usb.bin": b"STOCK",
+        "firmware/hackrf_usb.dfu": b"DFU",
+        "utils/hackrf_spiflash.exe": b"",
+    }
+)
+
+
 def hackrf_fetcher(blob=HACKRF_TAR, digest=True):
-    nightly, _ = rel("nightly-tag-2031-01-01", "hackrf-2031.01.1.tar.xz", b"x")
+    nightly, _ = rel("nightly-tag-2031-01-01", "hackrf-2031.01.1.tar.xz", b"x", prerelease=True)
     pre, _ = rel("v2031.01.1", "hackrf-2031.01.1.tar.xz", b"x", prerelease=True)
     good, url = rel("v2030.01.1", "hackrf-2030.01.1.tar.xz", blob, digest=digest)
     return github("greatscottgadgets/hackrf", [nightly, pre, good], {url: blob})
@@ -199,6 +218,13 @@ def test_release_skips_nightly_and_prerelease():
     assert r2.tag == "v2030.01.1"
 
 
+def test_release_refuses_an_unstable_latest():
+    n, _ = rel("nightly-tag-2031-01-01", "FIRMWARE_mayhem_v9.zip", b"x")
+    fetch = github("portapack-mayhem/mayhem-firmware", [n], {})
+    with pytest.raises(fw.FirmwareError, match="not stable"):
+        fw.release(fw.TARGETS["mayhem"], fetcher=fetch)
+
+
 def test_release_refuses_foreign_download_host():
     bad, _ = rel("v1", "hackrf-1.tar.xz", b"x")
     bad["assets"][1]["browser_download_url"] = "https://evil.example/hackrf-1.tar.xz"
@@ -241,22 +267,14 @@ def test_extract_picks_one_image_and_excludes_other_boards():
     assert name.endswith("hackrf_one_usb.bin") and data == b"STOCK-BIN"
     _, dfu = fw.extract(HACKRF_TAR, "h.tar.xz", fw.TARGETS["hackrf"].dfu_member)
     assert dfu == b"STOCK-DFU"
-    mayhem = zip_of(
-        {
-            "portapack-mayhem-firmware.bin": b"MAYHEM",
-            "hpro_mayhem_v9.bin": b"PRO",
-            "portarf_mayhem_v9.bin": b"PORTARF",
-            "README.txt": b"",
-        }
-    )
     t = fw.TARGETS["mayhem"]
-    assert fw.extract(mayhem, "m.zip", t.member, t.exclude) == (
-        "portapack-mayhem-firmware.bin",
+    assert fw.extract(MAYHEM_ZIP, "m.zip", t.member, t.exclude) == (
+        "firmware/firmware_hackrf.bin",
         b"MAYHEM",
     )
     two = zip_of({"a.bin": b"1", "b.bin": b"2"})
     with pytest.raises(fw.FirmwareError, match=r"found 2 .*a\.bin, b\.bin"):
-        fw.extract(two, "m.zip", t.member, t.exclude)
+        fw.extract(two, "m.zip", r"\.bin$")
     with pytest.raises(fw.FirmwareError, match="unknown archive"):
         fw.extract(b"", "m.rar", t.member)
 
@@ -347,14 +365,14 @@ def test_flash_mayhem_device_refuses_stock_then_takes_mayhem(tmp_path, monkeypat
     assert "Update Mayhem instead" in out.getvalue()
     assert not any(c[0] == "hackrf_spiflash" for c in run.calls)
 
-    blob = zip_of({"portapack-mayhem-firmware.bin": b"MAYHEM", "hpro_mayhem.bin": b"P"})
+    blob = MAYHEM_ZIP
     r, url = rel("v9.9.9", "FIRMWARE_mayhem_v9.9.9.zip", blob)
     fetch = github("portapack-mayhem/mayhem-firmware", [r], {url: blob})
     out = io.StringIO()
     code = fw.cmd_flash(args(target="mayhem", confirm="4e4f", no_backup=True), out, run, fetch)
     assert code == 0, out.getvalue()
     writes = [c for c in run.calls if "-w" in c]
-    assert writes[0][-1].endswith("portapack-mayhem-firmware.bin")
+    assert writes[0][-1].endswith("firmware_hackrf.bin")
     assert "HackRF mode" in out.getvalue()
 
 
@@ -403,9 +421,8 @@ def test_status_reports_updates_and_hf_plus():
     ar, _ = rel("v1.0.0-rc10-6", "airspy_fw_v1.0.0-rc10-6-g4008185.zip", b"z", digest=False)
 
     def fetch(url):
-        if "mayhem" in url:
-            return json.dumps([mr]).encode()
-        return json.dumps([ar]).encode()
+        assert url.endswith("/latest")
+        return json.dumps(mr if "mayhem" in url else ar).encode()
 
     out = io.StringIO()
     assert fw.cmd_status(args(), out, run, fetch) == 0

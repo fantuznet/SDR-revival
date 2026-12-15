@@ -90,9 +90,11 @@ TARGETS: dict[str, Target] = {
         title="HackRF One + PortaPack, Mayhem firmware",
         repo="portapack-mayhem/mayhem-firmware",
         asset=r"^FIRMWARE_mayhem_v[\d.]+\.zip$",
-        member=r"\.bin$",
-        # The same zip carries the HackRF Pro (hpro / praline) and PortaRF builds.
-        exclude=r"hpro|praline|portarf|_pro[_.]",
+        # FIRMWARE_mayhem_*.zip holds firmware/firmware_hackrf.bin (Mayhem for
+        # HackRF One + PortaPack), next to the
+        # HackRF Pro and PortaRF builds and the plain HackRF hackrf_usb.bin.
+        member=r"(^|/)firmware_hackrf\.bin$",
+        exclude=r"hpro|praline|portarf",
         tool="hackrf_spiflash",
         guide="https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware",
     ),
@@ -112,7 +114,8 @@ TARGETS: dict[str, Target] = {
 # page (GitHub's own asset digest) and re-checked weekly by
 # .github/workflows/firmware-pins.yml (scripts/ci/firmware_pins.py), which
 # downloads each one. Airspy's 2020 release predates GitHub asset digests, so
-# its pin is the only check besides the size.
+# its pin is the only check besides the size.  An empty digest means "not
+# pinned yet": the download then needs GitHub's digest or --sha256.
 PINS: dict[tuple[str, str, str], tuple[int, str]] = {
     ("greatscottgadgets/hackrf", "v2026.01.3", "hackrf-2026.01.3.tar.xz"): (
         25945024,
@@ -124,7 +127,8 @@ PINS: dict[tuple[str, str, str], tuple[int, str]] = {
     ),
     ("airspy/airspyone_firmware", "v1.0.0-rc10-6", "airspy_fw_v1.0.0-rc10-6-g4008185.zip"): (
         513217,
-        "",  # filled from the first firmware-pins run; until then: --sha256
+        # No GitHub digest (2020 upload): measured by the firmware-pins run.
+        "72c4b9a0d7281a9f721f216341644e7de6051ec8e934bdf3d6f39800d60109b3",
     ),
 }
 
@@ -356,11 +360,14 @@ def release(target: Target, tag: str | None = None, fetcher: Fetcher = fetch) ->
     if tag:
         rel = json.loads(fetcher(f"{base}/tags/{tag}"))
     else:
-        rels = json.loads(fetcher(f"{base}?per_page=30"))
-        stable = [r for r in rels if _stable(r)]
-        if not stable:
-            raise FirmwareError(f"{target.repo}: no stable release found")
-        rel = stable[0]
+        # GitHub's "latest" is the newest release not marked draft or
+        # prerelease. Mayhem publishes a nightly every day, so a plain list
+        # can hold no stable release at all.
+        rel = json.loads(fetcher(f"{base}/latest"))
+        if not _stable(rel):
+            raise FirmwareError(
+                f"{target.repo}: latest release {rel.get('tag_name')} is not stable"
+            )
     for a in rel.get("assets", []):
         if re.match(target.asset, a.get("name", "")):
             url = a.get("browser_download_url", "")
