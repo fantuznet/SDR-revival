@@ -1,4 +1,4 @@
-"""`sdrbox firmware`: check and update HackRF and Airspy firmware the vendors' way.
+"""`sdrbox firmware`: check and update HackRF, Airspy and bladeRF firmware the vendors' way.
 
 Each target follows its maker's own support page, with the maker's own tool
 (`sdrbox firmware list` shows the catalogue and every release):
@@ -15,6 +15,10 @@ Each target follows its maker's own support page, with the maker's own tool
     airspy          Airspy R2 / Mini, `airspy_spiflash -w airspy_rom_to_ram.bin`
                     from the airspyone_firmware release zip (the zip's
                     airspy_spiflash.bat runs the same tool on Windows)
+
+bladeRF FX3 firmware and FPGA images (hosted, ADS-B, wiphy) come from
+Nuand's own pages and are handled in firmware_bladerf.py, with the same
+guards; FPGA images are loaded into RAM (`load`) rather than written.
 
 The Airspy HF+ family is only reported: Airspy ships its flasher for Windows,
 from airspy.com, and asks owners to update through support.
@@ -258,6 +262,11 @@ class Radio:
     tools: str = ""  # version of the vendor's host tools that saw it
     usb: dict | None = None  # from sysfs: speed, hub depth, bus/dev numbers
     users: list[str] = field(default_factory=list)  # processes holding it open
+    # bladeRF only (firmware_bladerf.py): FPGA version, where it came from
+    # ("flash" autoload or "host"), and bladeRF-cli's USB speed.
+    fpga: str = ""
+    fpga_source: str = ""
+    usb_speed: str = ""
 
     @property
     def target(self) -> str | None:
@@ -375,7 +384,13 @@ def parse_lsusb(text: str) -> list[Radio]:
     return out
 
 
-USB_IDS = {("1d50", "6089"): "hackrf", ("1d50", "60a1"): "airspy"}
+USB_IDS = {
+    ("1d50", "6089"): "hackrf",
+    ("1d50", "60a1"): "airspy",
+    ("2cf0", "5246"): "bladerf",  # bladeRF 1
+    ("2cf0", "5250"): "bladerf",  # bladeRF 2.0 micro
+    ("1d50", "6066"): "bladerf",  # bladeRF 1, FX3 firmware older than v2.0.0
+}
 SYSFS_USB = Path("/sys/bus/usb/devices")
 PROC = Path("/proc")
 
@@ -388,7 +403,7 @@ def _read(path: Path) -> str:
 
 
 def usb_devices(sysfs: Path = SYSFS_USB) -> list[dict]:
-    """HackRF and Airspy boards in sysfs: speed, hub depth, serial, bus/dev."""
+    """HackRF, Airspy and bladeRF boards in sysfs: speed, hub depth, serial, bus/dev."""
     out = []
     for dev in sorted(sysfs.glob("*")) if sysfs.is_dir() else []:
         kind = USB_IDS.get((_read(dev / "idVendor"), _read(dev / "idProduct")))
@@ -465,9 +480,14 @@ def detect(
                 "and other SDR programs, then try again."
             )
         radios.extend(parser(text))
+        if argv[0] == "lsusb":
+            radios.extend(bladerf.parse_lsusb(text))
+    blade, blade_notes = bladerf.detect(runner)
+    radios.extend(blade)
+    notes.extend(blade_notes)
     devices = usb_devices(sysfs)
     for r in radios:
-        if r.kind in ("hackrf", "airspy"):
+        if r.kind in ("hackrf", "airspy", "bladerf"):
             r.usb = _match_usb(r, devices)
             if r.usb:
                 r.users = holders(r.usb["busnum"], r.usb["devnum"], proc)
@@ -905,9 +925,15 @@ def cmd_status(
                 notes.append(f"latest {name} release unknown: {exc}")
     rows = []
     for r in radios:
+        if r.kind == "bladerf":
+            continue
         new = latest.get(r.target or "", "")
         if r.kind == "hackrf-dfu":
             action = "recover (sdrbox firmware recover)"
+        elif r.kind == "bladerf-boot":
+            action = "recover (sdrbox firmware recover bladerf)"
+        elif r.kind == "bladerf-old":
+            action = "see the bladeRF line" if any(b.kind == "bladerf" for b in radios) else ""
         elif r.target is None:
             action = "report only"
         elif not new:
@@ -934,11 +960,13 @@ def cmd_status(
                 "notes": r.notes,
             }
         )
+    # bladeRF versions come from sdrbox's catalogue of Nuand's pages: no lookup.
+    rows += bladerf.status_rows(radios)
     if args.json:
         out.write(json.dumps({"radios": rows, "notes": notes}, indent=2) + "\n")
         return 0
     if not rows:
-        out.write("No HackRF or Airspy found.\n")
+        out.write("No HackRF, Airspy or bladeRF found.\n")
     for row in rows:
         out.write(
             f"{row['board'] or row['kind']}  serial {row['serial'] or '-'}"
@@ -948,6 +976,13 @@ def cmd_status(
             f"{'  latest ' + row['latest'] if row['latest'] else ''}"
             f"  -> {row['action'] or 'offline'}\n"
         )
+        if row["kind"] == "bladerf":
+            src = {"flash": " (autoloaded from flash)", "host": " (loaded by the PC)"}
+            out.write(
+                f"  FPGA {row['fpga']}{src.get(row['fpga_source'], '')}"
+                f"  newest hosted for this libbladeRF {row['fpga_latest']}"
+                f"{'  -> ' + row['fpga_action'] if row['fpga_action'] else ''}\n"
+            )
         usb = row["usb"] or {}
         if usb or row["tools"]:
             out.write(
@@ -964,7 +999,9 @@ def cmd_status(
     return 0
 
 
-def cmd_fetch(args, out, fetcher: Fetcher = fetch) -> int:
+def cmd_fetch(args, out, fetcher: Fetcher = fetch, runner: Runner = run) -> int:
+    if args.target in bladerf.TARGETS:
+        return bladerf.cmd_fetch(args, out, runner, fetcher)
     target = TARGETS[args.target]
     try:
         img = get_image(target, args.tag, args.sha256, fetcher, member_re=args.member)
@@ -1074,9 +1111,11 @@ def cmd_flash(
     sysfs: Path = SYSFS_USB,
     proc: Path = PROC,
 ) -> int:
-    target = TARGETS[args.target]
     if ask is None and sys.stdin.isatty():
         ask = _tty_ask
+    if args.target in bladerf.TARGETS:
+        return bladerf.cmd_flash(args, out, runner, fetcher, ask, sysfs, proc)
+    target = TARGETS[args.target]
     try:
         radios, notes = detect(runner, sysfs, proc)
         radio = pick_radio(radios, target, args.serial, notes)
@@ -1100,6 +1139,30 @@ def cmd_flash(
         out.write(f"error: {exc}\n")
         return 1
     return _write(args, out, runner, ask, target, radio, img, warnings, target.title)
+
+
+def cmd_load(
+    args,
+    out,
+    runner: Runner = run,
+    fetcher: Fetcher = fetch,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    return bladerf.cmd_load(args, out, runner, fetcher, sysfs, proc)
+
+
+def cmd_erase_autoload(
+    args,
+    out,
+    runner: Runner = run,
+    ask: Ask | None = None,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    if ask is None and sys.stdin.isatty():
+        ask = _tty_ask
+    return bladerf.cmd_erase_autoload(args, out, runner, ask, sysfs, proc)
 
 
 def list_backups(directory: Path) -> list[tuple[Path, dict]]:
@@ -1156,11 +1219,15 @@ def cmd_restore(
         if got != expected:
             raise FirmwareError(f"{path}: SHA-256 {got} differs from the expected {expected}")
         kind = note.get("kind") or args.kind
-        if kind not in ("hackrf", "airspy"):
-            raise FirmwareError(f"{path}: unknown radio kind; pass --kind hackrf|airspy")
-        target = TARGETS["hackrf" if kind == "hackrf" else "airspy"]
+        if kind not in ("hackrf", "airspy", "bladerf"):
+            raise FirmwareError(f"{path}: unknown radio kind; pass --kind hackrf|airspy|bladerf")
         radios, notes = detect(runner, sysfs, proc)
-        radio = pick_radio(radios, target, args.serial, notes)
+        if kind == "bladerf":
+            radio = bladerf.pick(radios, args.serial, notes)
+            target = None
+        else:
+            target = TARGETS["hackrf" if kind == "hackrf" else "airspy"]
+            radio = pick_radio(radios, target, args.serial, notes)
         if radio.users:
             raise FirmwareError(f"the radio is in use by {', '.join(radio.users)}; stop it first")
         if note.get("serial") and note["serial"] != radio.serial and not args.any_radio:
@@ -1173,6 +1240,20 @@ def cmd_restore(
         return 1
     checks = ["backup note" if not args.sha256 else "--sha256"]
     source = f"backup {path}" + (f" (was {note['firmware']})" if note.get("firmware") else "")
+    if target is None:
+        region = note.get("region") or "?"
+        return bladerf._flash(
+            args,
+            out,
+            runner,
+            ask,
+            radio,
+            f"Restore the bladeRF {region} flash region",
+            bladerf.restore_steps(radio, path),
+            {},
+            f"{source} SHA-256 {got} ({checks[0]})",
+            ["flash_restore writes the region named inside the backup file"],
+        )
     img = Image(target, path, got, source, checks)
     warnings = []
     if kind == "hackrf" and STOCK_HACKRF.match(note.get("firmware", "")) and radio.mayhem:
@@ -1181,7 +1262,9 @@ def cmd_restore(
 
 
 def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
-    names = [args.target] if args.target else list(TARGETS)
+    names = [args.target] if args.target else [*TARGETS, *bladerf.TARGETS]
+    blade = [n for n in names if n in bladerf.TARGETS]
+    names = [n for n in names if n in TARGETS]
     for name in names:
         t = TARGETS[name]
         boards = ", ".join(t.images)
@@ -1211,6 +1294,7 @@ def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
             )
             latest = "  <- default" if i == 0 else ""
             out.write(f"  {r.tag:<24} {r.published[:10]:<10}  {r.asset}  [{check}]{latest}\n")
+    bladerf.cmd_list(blade, out)
     return 0
 
 
@@ -1234,6 +1318,10 @@ https://hackrf.readthedocs.io/en/latest/updating_firmware.html):
 def cmd_recover(
     args, out, runner: Runner = run, fetcher: Fetcher = fetch, ask: Ask | None = None
 ) -> int:
+    if getattr(args, "radio", "hackrf") == "bladerf":
+        if ask is None and sys.stdin.isatty():
+            ask = _tty_ask
+        return bladerf.cmd_recover(args, out, runner, fetcher, ask)
     if not args.run:
         out.write(RECOVER_TEXT)
         return 0
@@ -1269,7 +1357,8 @@ def cmd_recover(
 def add_commands(sub) -> None:
     fw = sub.add_parser(
         "firmware",
-        help="check, switch and update HackRF (stock, Mayhem, ...) and Airspy firmware",
+        help="check, switch and update HackRF (stock, Mayhem, ...), Airspy and bladeRF "
+        "firmware and FPGA images",
         description=__doc__.split("\n\n")[0],
     )
     fsub = fw.add_subparsers(dest="firmware_command", required=True)
@@ -1280,7 +1369,7 @@ def add_commands(sub) -> None:
     st.set_defaults(func=cmd_status)
 
     ls = fsub.add_parser("list", help="the firmware catalogue and each one's releases")
-    ls.add_argument("target", nargs="?", choices=sorted(TARGETS))
+    ls.add_argument("target", nargs="?", choices=sorted([*TARGETS, *bladerf.TARGETS]))
     ls.add_argument("--limit", type=int, default=8, help="releases per firmware (default 8)")
     ls.add_argument("--offline", action="store_true", help="only the catalogue")
     ls.set_defaults(func=cmd_list)
@@ -1296,6 +1385,19 @@ def add_commands(sub) -> None:
             "any PortaPack)",
         )
         p.add_argument("--member", help=argparse.SUPPRESS)
+        blade_opts(p)
+
+    def blade_opts(p):
+        p.add_argument(
+            "--size",
+            choices=bladerf.SIZES,
+            help="bladeRF FPGA size (default: from bladeRF-cli; x40/x115 = bladeRF 1)",
+        )
+        p.add_argument(
+            "--ignore-bundle",
+            action="store_true",
+            help="bladeRF: allow an image newer than the installed libbladeRF's Nuand release",
+        )
 
     def writing(p):
         p.add_argument(
@@ -1310,12 +1412,14 @@ def add_commands(sub) -> None:
         p.add_argument("--no-backup", action="store_true", help="do not read the old flash first")
         p.add_argument("--backup-dir", help="where flash backups go")
 
+    every = sorted([*TARGETS, *bladerf.TARGETS])
     fe = fsub.add_parser("fetch", help="download and verify the official image, write nothing")
-    common(fe, sorted(TARGETS))
+    common(fe, every)
+    fe.add_argument("--dest", help="bladeRF: put the image in this folder (default: the cache)")
     fe.set_defaults(func=cmd_fetch)
 
     fl = fsub.add_parser("flash", help="write the official image after you confirm")
-    common(fl, sorted(TARGETS))
+    common(fl, every)
     fl.add_argument("--file", help="flash this local image instead (needs --sha256)")
     fl.add_argument(
         "--portapack",
@@ -1330,6 +1434,24 @@ def add_commands(sub) -> None:
     )
     fl.set_defaults(func=cmd_flash)
 
+    ld = fsub.add_parser(
+        "load", help="bladeRF: load an FPGA image into RAM now (gone at power-off; no flash write)"
+    )
+    ld.add_argument("target", choices=[n for n, t in bladerf.TARGETS.items() if t.can_load])
+    ld.add_argument("--tag", help="version from `sdrbox firmware list` (default: newest that fits)")
+    ld.add_argument("--sha256", help="expected SHA-256 of the image (or of --file)")
+    ld.add_argument("--file", help="load this local .rbf instead (needs --sha256)")
+    ld.add_argument("--serial", help="which bladeRF, when several are connected")
+    ld.add_argument("--dry-run", action="store_true", help="show the step, load nothing")
+    blade_opts(ld)
+    ld.set_defaults(func=cmd_load)
+
+    ea = fsub.add_parser(
+        "erase-autoload", help="bladeRF: erase the FPGA image stored in flash (bladeRF-cli -L X)"
+    )
+    writing(ea)
+    ea.set_defaults(func=cmd_erase_autoload)
+
     bk = fsub.add_parser("backups", help="flash backups taken before each write")
     bk.add_argument("--backup-dir", help="where flash backups go")
     bk.set_defaults(func=cmd_backups)
@@ -1337,17 +1459,29 @@ def add_commands(sub) -> None:
     rs = fsub.add_parser("restore", help="write a flash backup back, after you confirm")
     rs.add_argument("backup", help="a .bin from `sdrbox firmware backups`")
     rs.add_argument("--sha256", help="expected SHA-256, for a backup without its .json note")
-    rs.add_argument("--kind", choices=["hackrf", "airspy"], help="radio, without a .json note")
+    rs.add_argument(
+        "--kind", choices=["hackrf", "airspy", "bladerf"], help="radio, without a .json note"
+    )
     rs.add_argument(
         "--any-radio", action="store_true", help="allow a backup taken from another serial"
     )
     writing(rs)
     rs.set_defaults(func=cmd_restore)
 
-    rc = fsub.add_parser("recover", help="HackRF DFU recovery steps (--run loads stock into RAM)")
-    rc.add_argument("--run", action="store_true", help="run dfu-util with the verified .dfu")
+    rc = fsub.add_parser(
+        "recover",
+        help="HackRF DFU or bladeRF FX3 bootloader recovery steps (--run loads firmware into RAM)",
+    )
+    rc.add_argument("radio", nargs="?", choices=["hackrf", "bladerf"], default="hackrf")
+    rc.add_argument("--run", action="store_true", help="load the verified firmware into RAM")
     rc.add_argument("--tag", help="stock release tag (default: latest)")
     rc.add_argument("--sha256", help="expected SHA-256 of the release asset")
-    rc.add_argument("--confirm", metavar="DFU", help="type DFU here instead of at the prompt")
+    rc.add_argument(
+        "--confirm", metavar="WORD", help="DFU (HackRF) or BOOT (bladeRF), instead of the prompt"
+    )
     rc.add_argument("--board", choices=["one", "pro"], default="one", help="HackRF model")
     rc.set_defaults(func=cmd_recover)
+
+
+# At the end: firmware_bladerf imports this module's helpers.
+from . import firmware_bladerf as bladerf  # noqa: E402

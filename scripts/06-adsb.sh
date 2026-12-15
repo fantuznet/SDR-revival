@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ADS-B on its own RTL stick (or an Airspy or a HackRF): builds readsb from source at a pinned release
+# ADS-B on its own RTL stick (or an Airspy, a HackRF or a bladeRF): builds readsb from source at a pinned release
 # (the same version on Debian and Ubuntu, no distro package relied on) and
 # starts the aircraft map (tar1090 container).
 # sdrbox runs readsb as the `adsb` station; this script only installs it.
@@ -8,10 +8,16 @@
 # With an Airspy as the ADS-B radio it also installs airspy_adsb (Airspy's
 # free, closed-source decoder; sdrbox pipes it into readsb).
 #
-# Usage: sudo ./06-adsb.sh [--no-map] [--airspy|--no-airspy] [--dry-run]
+# With a bladeRF it builds Nuand's bladeRF_adsb (pinned commit) and puts the
+# verified ADS-B FPGA image in /var/lib/sdrbox/bladerf-adsb: the FPGA decodes,
+# bladeRF_adsb feeds readsb (docs/adsb.md, "bladeRF").
+#
+# Usage: sudo ./06-adsb.sh [--no-map] [--airspy|--no-airspy] [--bladerf|--no-bladerf] [--dry-run]
 #   --no-map      build readsb only, do not start the tar1090 container
 #   --airspy      install airspy_adsb even if no Airspy is plugged in
 #   --no-airspy   never install airspy_adsb (default: when an Airspy is plugged in)
+#   --bladerf     install bladeRF_adsb and its FPGA image even if no bladeRF is plugged in
+#   --no-bladerf  never (default: when a bladeRF is plugged in)
 #   --dry-run     print what would be done and change nothing
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
@@ -37,13 +43,20 @@ declare -A AIRSPY_SHA=(
   [arm64]=97314755c8e34157184e4ce939b776b5349217c5a91bf3b7874e0e87083a3192
 )
 STATIONS="${SDRBOX_STATIONS:-/etc/sdrbox/stations.yaml}"
+# Nuand's bladeRF_adsb (host side of the ADS-B FPGA), pinned commit.
+BLADERF_ADSB_URL="https://github.com/Nuand/bladeRF-adsb"
+BLADERF_ADSB_COMMIT="40b759926e03b29471707a8cced16196ac823fdb"
+BLADERF_ADSB_SRC=/opt/sdr-box/src/bladeRF-adsb
+BLADERF_ADSB_DIR=/var/lib/sdrbox/bladerf-adsb
 
-map=1; dry=0; airspy=auto
+map=1; dry=0; airspy=auto; blade=auto
 for a in "$@"; do
   case "$a" in
     --no-map) map=0 ;;
     --airspy) airspy=1 ;;
     --no-airspy) airspy=0 ;;
+    --bladerf) blade=1 ;;
+    --no-bladerf) blade=0 ;;
     --dry-run) dry=1 ;;
     -h|--help) sed -n '2,/^set -euo/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option $a (see --help)" ;;
@@ -56,6 +69,8 @@ if [[ $dry == 1 ]]; then
   echo "git clone $READSB_URL $SRC; check out $READSB_TAG ($READSB_COMMIT)"
   echo "make ${READSB_MAKE[*]}; install readsb to /usr/local/bin/readsb"
   echo "airspy_adsb: $airspy (auto = when an Airspy is plugged in) -> /usr/local/bin/airspy_adsb"
+  echo "bladeRF_adsb: $blade (auto = when a bladeRF is plugged in): $BLADERF_ADSB_URL @ $BLADERF_ADSB_COMMIT -> /usr/local/bin/bladeRF_adsb;"
+  echo "  sdrbox firmware fetch bladerf-adsb --dest $BLADERF_ADSB_DIR"
   [[ $map == 1 ]] && echo "sdrbox --config $STATIONS adsb env --write $REPO/adsb/.env; docker compose up -d (in $REPO/adsb)"
   exit 0
 fi
@@ -111,6 +126,36 @@ if [[ $airspy == 1 ]]; then
     rm -rf "$tmp"
     ok "airspy_adsb installed ($arch); a station with decoder: readsb on the Airspy uses it"
   fi
+fi
+
+if [[ $blade == auto ]]; then
+  # bladeRF 1, bladeRF 1 with old FX3 firmware, bladeRF 2.0 micro.
+  if lsusb 2>/dev/null | grep -qiE '2cf0:5246|1d50:6066|2cf0:5250'; then blade=1; else blade=0; fi
+fi
+if [[ $blade == 1 ]]; then
+  info "bladeRF_adsb (ADS-B decoded in the bladeRF's FPGA)"
+  apt-get update -qq
+  install_each git build-essential pkg-config libbladerf-dev
+  install -d -m 2775 -g plugdev /opt/sdr-box/src
+  [[ -d "$BLADERF_ADSB_SRC/.git" ]] || git clone -q "$BLADERF_ADSB_URL" "$BLADERF_ADSB_SRC"
+  git -C "$BLADERF_ADSB_SRC" fetch -q origin
+  git -C "$BLADERF_ADSB_SRC" checkout -q "$BLADERF_ADSB_COMMIT"
+  got=$(git -C "$BLADERF_ADSB_SRC" rev-parse HEAD)
+  [[ $got == "$BLADERF_ADSB_COMMIT" ]] || die "bladeRF-adsb is at $got, expected $BLADERF_ADSB_COMMIT; not building"
+  make -C "$BLADERF_ADSB_SRC/bladeRF_adsb" -s clean >/dev/null 2>&1 || true
+  make -C "$BLADERF_ADSB_SRC/bladeRF_adsb" -s
+  install -m 0755 "$BLADERF_ADSB_SRC/bladeRF_adsb/bladeRF_adsb" /usr/local/bin/bladeRF_adsb
+  install -d -m 2775 -g plugdev "$BLADERF_ADSB_DIR"
+  if have sdrbox; then
+    # The FPGA image for the plugged-in board (or --size from SDRBOX_BLADERF_SIZE).
+    size=()
+    [[ -n ${SDRBOX_BLADERF_SIZE:-} ]] && size=(--size "$SDRBOX_BLADERF_SIZE")
+    sdrbox firmware fetch bladerf-adsb "${size[@]}" --dest "$BLADERF_ADSB_DIR" \
+      || warn "Fetch the FPGA image later: sudo sdrbox firmware fetch bladerf-adsb --size x115 --dest $BLADERF_ADSB_DIR"
+  else
+    warn "sdrbox is not installed: fetch the FPGA image with sdrbox firmware fetch bladerf-adsb --dest $BLADERF_ADSB_DIR"
+  fi
+  ok "bladeRF_adsb installed; a station with decoder: readsb on the bladeRF uses it"
 fi
 
 [[ $map == 1 ]] || { ok "Map skipped (--no-map)"; exit 0; }

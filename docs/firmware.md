@@ -4,8 +4,9 @@
 | --- | --- | --- | --- |
 | Airspy R2 / Mini | v1.0.0-rc10-6 ([releases](https://github.com/airspy/airspyone_firmware/releases)) | `sdrbox firmware flash airspy` (or `scripts/03-update-firmware.sh airspy <file.bin>`) | Unplug while writing |
 | Airspy HF+ family | Airspy's changelog ([hfplus_changelog.txt](https://airspy.com/downloads/hfplus_changelog.txt)) | Report only (`sdrbox firmware status`); Airspy's Windows flasher, through Airspy support | Flash from this box |
-| bladeRF x115 FX3 | from package `bladerf-firmware-fx3` | `scripts/03-update-firmware.sh bladerf-fx3` | Flash FX3 with an FPGA image stored in flash (erase with `bladeRF-cli -L X` first) |
-| bladeRF x115 FPGA | `hostedx115.rbf` from package `bladerf-fpga-hostedx115` | Loaded by libbladeRF from `/usr/share/Nuand/bladeRF/` on open; optional flash storage via `03-update-firmware.sh bladerf-fpga-flash` | Use an x40 or xA4/xA9 image |
+| bladeRF FX3 (x40, x115, 2.0 micro) | v2.4.0 with libbladeRF 2.5 (Debian 13, Ubuntu 26.04), v2.6.0 with libbladeRF 2.6 ([FX3 images](https://www.nuand.com/fx3_images/)) | `sdrbox firmware flash bladerf-fx3` | Flash FX3 with an FPGA image stored in flash (`sdrbox firmware erase-autoload` first; `flash` refuses otherwise) |
+| bladeRF FPGA, hosted | `hosted<size>.rbf` v0.15.3 / v0.16.0, same rule ([FPGA images](https://www.nuand.com/fpga_images/)) | libbladeRF loads it from `/usr/share/Nuand/bladeRF/` at every open; `sdrbox firmware load bladerf-hosted` loads another version now (RAM) | Use an image of another size (`sdrbox firmware` refuses) |
+| bladeRF FPGA, ADS-B | Nuand's `adsb<size>.rbf` (2021) | Loaded at runtime by the ADS-B station ([adsb.md](adsb.md#with-a-bladerf)), or `sdrbox firmware load bladerf-adsb` | Store it in flash (refused: every program would find a non-standard FPGA) |
 | HackRF One + PortaPack | Mayhem latest stable, v2.4.0 at the time of writing ([releases](https://github.com/portapack-mayhem/mayhem-firmware/releases)) | `sdrbox firmware flash mayhem`, following Mayhem's [update guide](https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware) | Flash stock HackRF firmware: it removes the PortaPack UI (`sdrbox firmware` refuses without `--replace-mayhem`) |
 | HackRF One, bare | Stock v2026.01.3 ([releases](https://github.com/greatscottgadgets/hackrf/releases)) | `sdrbox firmware flash hackrf`, following the [HackRF guide](https://hackrf.readthedocs.io/en/latest/updating_firmware.html) | Use a `.dfu` file with `hackrf_spiflash`, or a `.bin` with `dfu-util` |
 | RTL-SDR V3, NESDR | No firmware; EEPROM only | `rtl_eeprom -d <index> -s <serial>` to set unique serials | Write a full EEPROM image from another stick |
@@ -29,6 +30,11 @@ sdrbox firmware flash airspy
 sdrbox firmware backups             # flash backups taken before each write
 sdrbox firmware restore ~/.cache/sdrbox/firmware/backups/hackrf-213a4e4f-20261215-061500.bin
 sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmware into RAM
+sdrbox firmware list bladerf-hosted # bladeRF: catalogue of Nuand's FX3 and FPGA images
+sdrbox firmware load bladerf-adsb   # bladeRF: FPGA image into RAM now (gone at power-off)
+sdrbox firmware flash bladerf-fx3   # bladeRF: FX3 firmware to flash, after the serial is typed
+sdrbox firmware erase-autoload      # bladeRF: remove an FPGA stored in flash (bladeRF-cli -L X)
+sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads FX3 into RAM
 ```
 
 ### The catalogue
@@ -39,6 +45,11 @@ sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmwa
 | `mayhem` | PortaPack Mayhem, stable | [portapack-mayhem/mayhem-firmware](https://github.com/portapack-mayhem/mayhem-firmware/releases) | Newest stable by default; older ones with `--tag` |
 | `mayhem-nightly` | PortaPack Mayhem daily build | same | Newest `nightly-tag-YYYY-MM-DD`; untested, so it carries a warning |
 | `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
+
+| `bladerf-fx3` | bladeRF FX3 USB firmware, every model (v2.2.0+) | [Nuand FX3 images](https://www.nuand.com/fx3_images/) | v2.6.0, v2.4.0, v2.3.2 (v2.2.0 left out: Nuand's file and its published SHA-256 differ); default follows libbladeRF (below) |
+| `bladerf-hosted` | bladeRF standard FPGA, x40, x115, xA4, xA5, xA9 | [Nuand FPGA images](https://www.nuand.com/fpga_images/) | v0.16.0, v0.15.3, v0.15.0, v0.14.0; `load` (RAM) or `flash` (autoload) |
+| `bladerf-adsb` | Nuand's ADS-B decoder FPGA, all five sizes | [Nuand/bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb), files on nuand.com | One build (2021); `load` only |
+| `bladerf-wiphy` | Nuand's bladeRF-wiphy 802.11 modem FPGA | [bladeRF-wiphy](https://www.nuand.com/bladeRF-wiphy/) | v0.15.3, v0.14.0; **2.0 micro xA9 only**, refused elsewhere; `load` only |
 
 Havoc, Mayhem's predecessor by furrtek, is not in the catalogue: its archived
 repository publishes no releases. If you have a Havoc image, write it with
@@ -121,12 +132,71 @@ run `sdrbox firmware status` again.
 - **Airspy HF+ / Discovery / Dual**: shown by `status`, never flashed. Airspy
   ships the flasher for Windows and asks owners to update through support.
 
+## bladeRF: FX3 firmware and FPGA images
+
+A bladeRF has two layers. The **FX3 firmware** runs the USB controller and
+lives in SPI flash; one image fits every bladeRF since v2.2.0. The **FPGA
+image** (bitstream) is not stored by default: libbladeRF sends
+`hosted<size>.rbf` from the PC each time a program opens the board, and it
+is gone at power-off. So switching FPGA images is cheap and safe, and
+`sdrbox firmware` prefers loading into RAM over writing flash.
+
+What exists, as of December 2026 (Nuand publishes a SHA-256 for each
+versioned file; sdrbox carries them):
+
+- **hosted**, the standard image every SDR program expects. Five sizes:
+  x40 and x115 (bladeRF 1), xA4, xA5, xA9 (bladeRF 2.0 micro).
+- **adsb**, Nuand's ADS-B decoder: the FPGA demodulates 1090 MHz and
+  corrects bit errors itself, and the small `bladeRF_adsb` program passes
+  the decoded frames to readsb. Built for all five sizes; one 2021 build,
+  unversioned, so sdrbox pins the files as downloaded on 2026-12-15.
+- **wiphy**, Nuand's 802.11 (Wi-Fi) modem, for the 2.0 micro xA9 only. It
+  needs Nuand's own Linux driver and transmits; sdrbox only lists and loads
+  it, on an xA9.
+
+Nothing else is published as a ready image. Nuand's repository can build
+other variants (a "foxhunt" headless example for the 2.0 micro, your own
+HDL), and those go through `--file` with `--sha256`. On a bladeRF 1 x115 the
+real choices are hosted (pick a version) and ADS-B.
+
+**Versions go together.** Nuand ships FX3, FPGA and libbladeRF as one
+release: 2023.02 (libbladeRF 2.5, FPGA v0.15.x, FX3 v2.4.0) and 2025.10
+(libbladeRF 2.6, FPGA v0.16.0, FX3 v2.6.0). Debian 13 and Ubuntu 26.04
+package libbladeRF 2.5.0 (Nuand's 2024.05 snapshot), so by default sdrbox picks FPGA v0.15.3 and FX3
+v2.4.0 there and says that newer ones exist. An image from a newer release
+than the installed libbladeRF is refused unless you pass `--ignore-bundle`.
+
+**Checks before anything runs**, on top of the general ones above:
+`bladeRF-cli -p` and `-e info -e version` give the serial, the FPGA size
+(which image fits), the FX3 and FPGA versions, whether the FPGA came from
+flash, the USB speed and the libbladeRF version. Refused: an FPGA image of
+another size, wiphy on anything but an xA9, ADS-B or wiphy into flash, an
+FX3 older than v2.2.0 on a 2.0 micro (it would enumerate as a bladeRF 1),
+an FX3 update over firmware older than v1.5.3 (Nuand says to use the
+bootloader then), an FX3 update while an FPGA is stored in flash (Nuand
+recommends erasing it first: `sdrbox firmware erase-autoload`), and a
+board a program holds open.
+
+**Flash writes** (`flash bladerf-fx3`, `flash bladerf-hosted` for autoload,
+`erase-autoload`) need the serial typed, like every other write. Before
+each, sdrbox reads the calibration region and the region it is about to
+replace into backups (`bladeRF-cli -e "flash_backup <file> cal|fw|fpga115"`),
+with a `.json` note; `sdrbox firmware restore <backup>` writes one back with
+`flash_restore`. The calibration region (FPGA size, VCTCXO trim) is never
+written. A stored FPGA makes the board configure itself at power-up (about
+12 s for an x115); only a bladeRF without a PC needs that.
+
 ## bladeRF recovery
 
-If the bladeRF stops enumerating after an FX3 update, Nuand documents a
-recovery boot (jumper J64 on bladeRF 1) followed by `bladeRF-cli --recover`.
-Follow the current [FX3 upgrade guide](https://github.com/Nuand/bladeRF/wiki/Upgrading-bladeRF-FX3-Firmware)
-rather than this summary.
+A bladeRF is hard to brick: if the FX3 firmware in flash is bad, the FX3
+falls back to its USB bootloader (`04b4:00f3`). `sdrbox firmware recover
+bladerf` prints Nuand's steps: short J64 pins 1-2 (bladeRF 1) or J6 pins 1-2
+(2.0 micro), plug in, remove the jumper, then `sdrbox firmware recover
+bladerf --run` loads the verified FX3 image into RAM (`bladeRF-cli -e
+"recover <bus> <address> <image>"`, after you type `BOOT`), and `sdrbox
+firmware flash bladerf-fx3` writes it to flash. Nuand's
+[FX3 upgrade guide](https://github.com/Nuand/bladeRF/wiki/Upgrading-bladeRF-FX3-Firmware)
+has photos of the jumpers.
 
 ## HackRF recovery
 

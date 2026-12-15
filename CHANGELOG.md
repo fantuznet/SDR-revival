@@ -13,6 +13,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- bladeRF in `sdrbox firmware`: FX3 firmware (`bladerf-fx3`) and FPGA images
+  from Nuand's pages, checked against Nuand's published SHA-256: the
+  standard hosted image (`bladerf-hosted`, v0.14.0 to v0.16.0), the ADS-B
+  decoder (`bladerf-adsb`) and bladeRF-wiphy (`bladerf-wiphy`, xA9 only).
+  New `load` (FPGA into RAM, no flash write) and `erase-autoload`; `flash`,
+  `restore` and `recover bladerf` (FX3 bootloader) cover the bladeRF too.
+  It detects the model and FPGA size, picks versions from the same Nuand
+  release as the installed libbladeRF, refuses images of another size, the
+  ADS-B or wiphy image into flash, and FX3 updates over a stored FPGA, and
+  backs up the flash regions it replaces
+  ([docs/firmware.md](docs/firmware.md#bladerf-fx3-firmware-and-fpga-images)).
+- ADS-B on a bladeRF: a `decoder: readsb` station on a bladeRF runs Nuand's
+  ADS-B FPGA through `bladeRF_adsb` into readsb (`lna:`, `vga1:`, `vga2:`);
+  `06-adsb.sh` builds `bladeRF_adsb` at a pinned commit and fetches the
+  verified FPGA image ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).
+
 - `sdrbox firmware` grows a HackRF firmware catalogue: stock (any release),
   Mayhem stable and Mayhem nightly, with images per board
   (`--board one|pro|portarf`). `sdrbox firmware list` shows each one's

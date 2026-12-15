@@ -108,6 +108,35 @@ stations:
   a lot, and an RTL stick or the Airspy usually decodes more aircraft.
 - readsb's `ppm` correction only applies to RTL sticks.
 
+## With a bladeRF
+
+Nuand's [bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb) decodes ADS-B
+inside the bladeRF's FPGA (error correction included) and the small
+`bladeRF_adsb` program hands the decoded frames to readsb on port 30001,
+which feeds the map as usual. `06-adsb.sh` builds `bladeRF_adsb` (pinned
+commit) when a bladeRF is plugged in, or with `--bladerf`, and puts the
+verified FPGA image for your board in `/var/lib/sdrbox/bladerf-adsb`
+(`sdrbox firmware fetch bladerf-adsb --dest /var/lib/sdrbox/bladerf-adsb`).
+
+```yaml
+devices:
+  blade: {match: {driver: bladerf}}
+stations:
+  adsb: {device: blade, run: decoder, decoder: readsb, freq: 1090M, lna: max, vga1: 10, vga2: 6}
+```
+
+- bladeRF 1 (x40, x115): `lna:` is `min`, `mid` or `max` (default), `vga1:`
+  5 to 30 dB (default 10), `vga2:` 0 to 30 dB (default 6). Near an airport,
+  start with `lna: mid`. bladeRF 2.0 micro: `lna: unified` (a fixed 35 dB).
+- The station loads the ADS-B FPGA image each time it starts, into the
+  FPGA's RAM. While it runs, the bladeRF does nothing else; after it stops,
+  unplug the bladeRF or run `sdrbox firmware load bladerf-hosted` before
+  another program uses it. Nothing is written to its flash.
+- `bladeRF_adsb` opens the first bladeRF on USB: keep one bladeRF on a box
+  that runs this station.
+- An XB-300 (Nuand's LNA and PA board) or a 1090 MHz filter and LNA helps,
+  as with any radio.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit

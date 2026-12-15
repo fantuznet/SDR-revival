@@ -2,7 +2,7 @@ name: Firmware pins
 
 # `sdrbox firmware` checks downloaded firmware against SHA-256 pins
 # (sdrbox/src/sdrbox/firmware.py, PINS). This downloads each pinned release
-# asset from the vendor (Great Scott Gadgets, PortaPack Mayhem, Airspy),
+# asset from the vendor (Great Scott Gadgets, PortaPack Mayhem, Airspy, Nuand),
 # checks it still matches, checks the image to flash is found inside, and
 # warns when a newer stable release is out and not pinned yet. Weekly and
 # when the pins change, not in the CI gate: a vendor outage must not block
@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - sdrbox/src/sdrbox/firmware.py
+      - sdrbox/src/sdrbox/firmware_bladerf.py
       - scripts/ci/firmware_pins.py
       - .github/workflows/firmware-pins.yml
   schedule:
@@ -28,7 +29,7 @@ jobs:
   pins:
     name: Firmware pins
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

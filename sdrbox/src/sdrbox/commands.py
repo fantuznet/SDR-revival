@@ -113,6 +113,11 @@ BEAST_PORT = 30005
 # airspy_adsb pushes Beast frames into readsb on this local port.
 AIRSPY_BEAST_IN = 30104
 
+# Nuand's bladeRF_adsb sends AVR ("*hex;") frames to 127.0.0.1:30001, fixed
+# in its source, and loads ./adsb<size>.rbf from its working directory.
+BLADERF_AVR_IN = 30001
+BLADERF_ADSB_DIR = Path("/var/lib/sdrbox/bladerf-adsb")
+
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
@@ -120,10 +125,12 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         return _readsb_airspy(st, dev, spec, s, where)
     if dev.driver == "hackrf":
         return _readsb_hackrf(st, dev, s, where)
+    if dev.driver == "bladerf":
+        return _readsb_bladerf(st, dev, s, where)
     if dev.driver != "rtlsdr":
         _local_only(st, dev, "readsb")
         raise CommandError(
-            f"station {st.name!r}: readsb needs an RTL-SDR, an Airspy or a HackRF, "
+            f"station {st.name!r}: readsb needs an RTL-SDR, an Airspy, a HackRF or a bladeRF, "
             f"device is {dev.driver}; point the station at one of those (sdrbox devices)"
         )
     _rtl_only(st, dev)
@@ -236,6 +243,60 @@ def _readsb_airspy(
     ]
     script = (
         f"{shlex.join(readsb)} & r=$!; sleep 1; {shlex.join(airspy)} & a=$!; "
+        'trap \'kill "$r" "$a" 2>/dev/null\' EXIT INT TERM; wait -n; exit 1'
+    )
+    return ["bash", "-c", script]
+
+
+def _readsb_bladerf(st: Station, dev: Device, s: Settings, where: list[str]) -> list[str]:
+    """bladeRF: Nuand's ADS-B FPGA decodes 1090 MHz in hardware; bladeRF_adsb
+    (github.com/Nuand/bladeRF-adsb, scripts/build-bladerf-adsb.sh) loads that
+    FPGA image, reads the decoded frames and sends them to readsb's AVR input,
+    which serves the map's Beast port and aircraft.json.
+
+    bladeRF 1 (x40/x115): lna: min|mid|max (default max), vga1 5-30 (default
+    10), vga2 0-30 (default 6). bladeRF 2.0 micro: lna: unified (one 35 dB
+    gain, set by bladeRF_adsb). fpga_dir: where `sdrbox firmware fetch
+    bladerf-adsb --dest` put the verified adsb<size>.rbf. bladeRF_adsb opens
+    the first bladeRF on USB, so keep one bladeRF on a box running this."""
+    _local_only(st, dev, "bladeRF_adsb")
+    if st.gain is not None:
+        raise CommandError(
+            f"station {st.name!r}: on a bladeRF set lna (min|mid|max) and vga1/vga2, not gain"
+        )
+    lna = str(st.extra.get("lna", "max"))
+    if lna not in ("min", "mid", "max", "unified"):
+        raise CommandError(f"station {st.name!r}: lna is min, mid, max or unified, not {lna!r}")
+    adsb = ["bladeRF_adsb", lna]
+    if lna != "unified":
+        vga1, vga2 = int(st.extra.get("vga1", 10)), int(st.extra.get("vga2", 6))
+        if not 5 <= vga1 <= 30 or not 0 <= vga2 <= 30:
+            raise CommandError(
+                f"station {st.name!r}: vga1 is 5 to 30 dB and vga2 0 to 30 dB "
+                f"(bladeRF 1), not {vga1}/{vga2}"
+            )
+        adsb += [str(vga1), str(vga2)]
+    fpga_dir = Path(str(st.extra.get("fpga_dir", BLADERF_ADSB_DIR)))
+    readsb = [
+        "readsb",
+        "--net-only",
+        *where,
+        "--net",
+        "--net-ri-port",
+        str(BLADERF_AVR_IN),
+        "--net-bo-port",
+        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        "--write-json",
+        str(live_json_dir(s, st.name)),
+    ]
+    missing = (
+        f"no adsb*.rbf in {fpga_dir}; run: sudo sdrbox firmware fetch bladerf-adsb "
+        f"--dest {fpga_dir}"
+    )
+    script = (
+        f"cd {shlex.quote(str(fpga_dir))} || exit 1; "
+        f"ls adsb*.rbf >/dev/null 2>&1 || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
+        f"{shlex.join(readsb)} & r=$!; sleep 1; {shlex.join(adsb)} & a=$!; "
         'trap \'kill "$r" "$a" 2>/dev/null\' EXIT INT TERM; wait -n; exit 1'
     )
     return ["bash", "-c", script]

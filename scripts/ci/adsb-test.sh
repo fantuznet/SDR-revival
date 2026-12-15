@@ -27,7 +27,15 @@ build() {
   airspy_adsb -h 2>&1 | grep -q -- "-m <mlat_freq>" || { echo "FAIL: airspy_adsb does not run" >&2; exit 1; }
   [[ $(scripts/06-adsb.sh --no-map --airspy) == *"airspy_adsb already installed"* ]] \
     || { echo "FAIL: second run reinstalled airspy_adsb" >&2; exit 1; }
-  echo "readsb builds and installs; airspy_adsb installs and runs"
+  # bladeRF_adsb: Nuand's host program, pinned commit, built against this
+  # system's libbladeRF. Without a radio it stops at "Could not connect"
+  # (no readsb here) or "Couldn't open device".
+  scripts/06-adsb.sh --no-map --bladerf
+  out=$(timeout 10 bladeRF_adsb 2>&1 || true)
+  echo "$out"
+  [[ $out == *"Could not connect"* || $out == *"Couldn't open device"* ]] \
+    || { echo "FAIL: bladeRF_adsb does not run" >&2; exit 1; }
+  echo "readsb builds and installs; airspy_adsb installs and runs; bladeRF_adsb builds"
 }
 
 map() {
@@ -41,6 +49,7 @@ stations:
   adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 38.6, bias_tee: true}
   adsb-airspy: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 17, bias_tee: true, autostart: false}
   adsb-hackrf: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 24, vga_gain: 40, amp: true, bias_tee: true, autostart: false}
+  adsb-bladerf: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, lna: max, vga1: 12, vga2: 6, fpga_dir: /tmp/adsb-ci/bladerf, autostart: false}
 location: {lat: 45.0, lon: 7.0, alt: 400}
 EOF
   # 1. sdrbox's readsb command line, run by the real readsb: every option
@@ -103,6 +112,31 @@ EOF
   if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Display this help screen"; then
     echo "FAIL: readsb or airspy_adsb rejected an option sdrbox passes" >&2; exit 1
   fi
+  # 1c. The bladeRF pair: readsb listens for AVR frames on 30001, and
+  #     bladeRF_adsb connects to it before it looks for a bladeRF (so
+  #     "Couldn't open device", not "Could not connect", proves the wiring).
+  $SUDO scripts/06-adsb.sh --no-map --bladerf
+  mkdir -p /tmp/adsb-ci/bladerf /tmp/adsb-ci/decoded/adsb-bladerf
+  : > /tmp/adsb-ci/bladerf/adsbx115.rbf
+  script=$(python3 - "$tmp/stations.yaml" <<'EOF'
+import sys
+from pathlib import Path
+from sdrbox import commands, config
+from sdrbox.inventory import Device
+conf = config.load(sys.argv[1])
+st = conf.stations["adsb-bladerf"]
+s = commands.Settings(data_dir=Path("/tmp/adsb-ci"), location=commands.location_of(conf.sections))
+print(commands.build(st, Device("bladerf", "f12ce1037830a1b27f3ceeba1f521413"), conf.devices["rtl-adsb"], s)[2])
+EOF
+)
+  echo "sdrbox runs (bladeRF): $script"
+  out=$(timeout 20 bash -c "$script" 2>&1 || true)
+  echo "$out" | tail -n 8
+  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Could not connect"; then
+    echo "FAIL: readsb rejected an option, or bladeRF_adsb could not reach readsb on 30001" >&2; exit 1
+  fi
+  echo "$out" | grep -q "Couldn't open device" \
+    || { echo "FAIL: bladeRF_adsb did not get as far as opening the radio" >&2; exit 1; }
   # 2. The map: readsb without a radio (network only) on the Beast port, the
   #    pinned tar1090 container reading it, the page served on 8078.
   readsb --net-only --net-bo-port 30005 --quiet & rpid=$!
