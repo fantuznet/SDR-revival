@@ -343,6 +343,20 @@ jobs:
       - name: readsb command line and the map
         run: scripts/ci/adsb-test.sh map
 
+  owrx-admin:
+    # The documented "docker exec ... openwebrx admin adduser" works in the
+    # pinned OpenWebRX+ image (the old python3 openwebrx.py form did not).
+    name: OpenWebRX+ user command
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the pinned container and add a user
+        run: scripts/ci/owrx-admin-test.sh
+
   image-configs:
     # The USB installer configs, rendered as build-iso.sh renders them. The
     # ISOs themselves are built by image.yml (on demand and for tags).
@@ -528,7 +542,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, kiosk, edge, vulkan, perf]
+    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

@@ -96,6 +96,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The OpenWebRX+ user command in the docs failed with "python3: can't open
+  file '//openwebrx.py'": the pinned image installs OpenWebRX+ from .deb
+  packages, so the command is `docker exec -it openwebrx openwebrx admin
+  adduser <name>`. New CI job "OpenWebRX+ user command" runs it in the
+  pinned container.
 - `04-workstation.sh`: pip no longer upgrades packages that apt installed
   (h11, httpcore and friends) inside `/opt/sdr-box/venv`, which made pip's
   dependency resolver report httpcore/httpx incompatibilities on Debian. The
