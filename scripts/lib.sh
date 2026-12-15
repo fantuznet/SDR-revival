@@ -245,3 +245,18 @@ PY
   rm -f "$cons" "$log" "$base"
   return 0
 }
+
+# apt downloads local .deb files as user _apt. A file under a home folder
+# that is not world-readable (Debian's default 0700) makes apt print
+# "Download is performed unsandboxed as root ... couldn't be accessed by
+# user '_apt'". Copy the files to a fresh /tmp folder _apt can read and print
+# the new paths, one per line. Remove the folder afterwards: rm -rf "${path%/*}".
+stage_debs() {
+  local d f
+  d=$(mktemp -d /tmp/sdr-box-debs.XXXXXX)
+  chmod 0755 "$d"
+  for f in "$@"; do
+    install -m 0644 "$f" "$d/"
+    echo "$d/${f##*/}"
+  done
+}

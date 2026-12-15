@@ -226,6 +226,9 @@ if [[ $WANT_DEBS == 1 ]]; then
   if [[ $FULL_DEBS == 1 ]]; then DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
     [[ $WANT_GPU == 1 ]] && DEBS+=(../dist/sdrdsp-vulkan_*_"$(dpkg --print-architecture)".deb)
   else DEBS=(../dist/sdrbox_*.deb); fi
+  # From a folder apt's _apt user can read (no "unsandboxed" notice).
+  mapfile -t DEBS < <(stage_debs "${DEBS[@]}")
+  trap 'rm -rf "${DEBS[0]%/*}"' EXIT
   if ! apt-get install -y -qq "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:
     # drop it and install without it (re-run later: dpkg-reconfigure <package>).

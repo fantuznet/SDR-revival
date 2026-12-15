@@ -96,6 +96,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Installing the locally built packages no longer triggers apt's "Download
+  is performed unsandboxed as root ... couldn't be accessed by user '_apt'"
+  notice when the checkout is in a private home folder: `01-install.sh
+  --with-debs` and the new `build-debs.sh --install` install from a copy in
+  `/tmp` that `_apt` can read.
 - The OpenWebRX+ user command in the docs failed with "python3: can't open
   file '//openwebrx.py'": the pinned image installs OpenWebRX+ from .deb
   packages, so the command is `docker exec -it openwebrx openwebrx admin
