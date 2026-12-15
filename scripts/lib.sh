@@ -198,10 +198,13 @@ install_sdrpp_upstream() {
 # to the versions apt already has; only packages the system lacks come from PyPI.
 # Usage: setup_python_venv VENV PACKAGE...
 setup_python_venv() {
-  local venv=$1 cons log rc=0; shift
+  local venv=$1 cons log base new rc=0; shift
   [[ -x $venv/bin/python ]] || python3 -m venv --system-site-packages "$venv"
   "$venv/bin/python" -m pip install -q --disable-pip-version-check --upgrade pip
-  cons=$(mktemp); log=$(mktemp)
+  cons=$(mktemp); log=$(mktemp); base=$(mktemp)
+  # Conflicts the distribution already ships with (seen before pip adds anything);
+  # only new ones are worth a warning.
+  "$venv/bin/python" -m pip check 2>/dev/null | grep -v '^No broken' | sort >"$base" || true
   python3 -I - > "$cons" <<'PY'
 # One "name==version" line per distribution installed outside the venv.
 import importlib.metadata as md
@@ -223,15 +226,22 @@ PY
     # A package needs something newer than apt has: let pip add it to the
     # venv, which shadows the system copy only inside the venv.
     warn "pip: $* need newer versions than apt has; installing those inside the venv"
+    grep -E '^ *(The conflict is caused by|.* depends on )' "$log" | head -n 6 | sed 's/^ */    /' >&2 || true
     "$venv/bin/python" -m pip install -q --disable-pip-version-check "$@" >"$log" 2>&1 || rc=$?
   fi
   if [[ $rc != 0 ]]; then
     warn "pip packages failed; retry later: $venv/bin/pip install $*"
     tail -n 5 "$log" >&2
-  elif ! "$venv/bin/python" -m pip check >"$log" 2>&1; then
-    warn "pip check reports conflicts in $venv (the system packages are unchanged):"
-    sed 's/^/    /' "$log" >&2
+  else
+    "$venv/bin/python" -m pip check 2>/dev/null | grep -v '^No broken' | sort >"$log" || true
+    new=$(comm -13 "$base" "$log")
+    if [[ -n "$new" ]]; then
+      warn "pip check: the venv added conflicts (the system packages are unchanged):"
+      sed 's/^/    /' <<<"$new" >&2
+    elif [[ -s "$base" ]]; then
+      info "pip check: only conflicts the distribution itself ships with ($(wc -l <"$base") line(s)); none added"
+    fi
   fi
-  rm -f "$cons" "$log"
+  rm -f "$cons" "$log" "$base"
   return 0
 }
