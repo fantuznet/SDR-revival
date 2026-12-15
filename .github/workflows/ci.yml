@@ -77,6 +77,24 @@ jobs:
       - name: Every package list resolves on this distro
         run: scripts/ci-check-packages.sh
 
+  venv:
+    # 04-workstation.sh's pip step must leave the apt-installed packages intact.
+    name: Workstation venv (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: pip installs sigmf, JupyterLab and pandas without breaking apt's packages
+        run: scripts/ci/venv-test.sh
+
   sdrbox:
     # The controller runs against simulated devices; no radios in CI.
     name: sdrbox tests (${{ matrix.image }})
@@ -510,7 +528,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, kiosk, edge, vulkan, perf]
+    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, image-configs, pi-configs, kiosk, edge, vulkan, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

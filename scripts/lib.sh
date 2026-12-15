@@ -189,3 +189,59 @@ install_sdrpp_upstream() {
   warn "SDR++ not installed. Build it: sdr-build https://github.com/AlexandreRouma/SDRPlusPlus"
   return 0
 }
+
+# The workstation's Python venv (04-workstation.sh). It sees the system site
+# packages, so the apt-installed SoapySDR, GNU Radio and numpy bindings work in
+# it. pip must not replace those: a newer h11 or httpcore in the venv breaks
+# the apt-installed httpx/httpcore that sdrbox's web stack pulls in, and pip
+# prints "dependency resolver ... incompatible". So the install is constrained
+# to the versions apt already has; only packages the system lacks come from PyPI.
+# Usage: setup_python_venv VENV PACKAGE...
+setup_python_venv() {
+  local venv=$1 cons log base new rc=0; shift
+  [[ -x $venv/bin/python ]] || python3 -m venv --system-site-packages "$venv"
+  "$venv/bin/python" -m pip install -q --disable-pip-version-check --upgrade pip
+  cons=$(mktemp); log=$(mktemp); base=$(mktemp)
+  # Conflicts the distribution already ships with (seen before pip adds anything);
+  # only new ones are worth a warning.
+  "$venv/bin/python" -m pip check 2>/dev/null | grep -v '^No broken' | sort >"$base" || true
+  python3 -I - > "$cons" <<'PY'
+# One "name==version" line per distribution installed outside the venv.
+import importlib.metadata as md
+import re
+seen = set()
+for d in md.distributions():
+    name = (d.metadata["Name"] or "").strip()
+    ver = (d.version or "").strip()
+    key = re.sub(r"[-_.]+", "-", name).lower()
+    if not name or key in seen or key in ("pip", "setuptools", "wheel"):
+        continue
+    if re.fullmatch(r"\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?", ver):
+        seen.add(key)
+        print(f"{key}=={ver}")
+PY
+  if "$venv/bin/python" -m pip install -q --disable-pip-version-check --constraint "$cons" "$@" >"$log" 2>&1; then
+    ok "pip: $* (system packages left as apt installed them)"
+  else
+    # A package needs something newer than apt has: let pip add it to the
+    # venv, which shadows the system copy only inside the venv.
+    warn "pip: $* need newer versions than apt has; installing those inside the venv"
+    grep -E '^ *(The conflict is caused by|.* depends on )' "$log" | head -n 6 | sed 's/^ */    /' >&2 || true
+    "$venv/bin/python" -m pip install -q --disable-pip-version-check "$@" >"$log" 2>&1 || rc=$?
+  fi
+  if [[ $rc != 0 ]]; then
+    warn "pip packages failed; retry later: $venv/bin/pip install $*"
+    tail -n 5 "$log" >&2
+  else
+    "$venv/bin/python" -m pip check 2>/dev/null | grep -v '^No broken' | sort >"$log" || true
+    new=$(comm -13 "$base" "$log")
+    if [[ -n "$new" ]]; then
+      warn "pip check: the venv added conflicts (the system packages are unchanged):"
+      sed 's/^/    /' <<<"$new" >&2
+    elif [[ -s "$base" ]]; then
+      info "pip check: only conflicts the distribution itself ships with ($(wc -l <"$base") line(s)); none added"
+    fi
+  fi
+  rm -f "$cons" "$log" "$base"
+  return 0
+}

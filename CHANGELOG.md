@@ -96,6 +96,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `04-workstation.sh`: pip no longer upgrades packages that apt installed
+  (h11, httpcore and friends) inside `/opt/sdr-box/venv`, which made pip's
+  dependency resolver report httpcore/httpx incompatibilities on Debian. The
+  venv install is constrained to the system's versions and falls back, with
+  a warning, only when a package truly needs something newer; `pip check`
+  runs at the end. New CI job "Workstation venv" covers it on both
+  distributions.
 - Debian: `01-install.sh` no longer reports `docker-compose-v2` as
   unavailable before falling back. It picks the Compose v2 package that the
   main archive has (`docker-compose-v2` on Ubuntu, `docker-compose` on
