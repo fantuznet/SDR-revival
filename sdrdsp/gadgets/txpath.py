@@ -1,0 +1,172 @@
+"""The one way a gadget goes on air (paint, pocsag, chat).
+
+1. The band check (sdrdsp.bands.check_tx): the signal and the radio's LO
+   (which leaks) must both sit inside one allowed amateur band.
+2. A callsign is required, and a Morse ID (FM tone for FM signals, keyed
+   carrier otherwise) follows every transmission.
+3. Without --tx the baseband goes to a SigMF file and nothing is keyed.
+4. With --tx: --dummy-load must confirm a dummy load or a filtered antenna,
+   sdrbox's TX guard pauses nearby receive stations (unless --no-guard),
+   and the gain starts at the radio's lowest useful value.
+
+Baseband arrives at 48 kS/s centred on the signal; GNU Radio resamples it
+to the radio rate and shifts it `lo_offset` above the LO.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+
+import numpy as np
+
+from .. import morse, sigmf_io
+from ..bands import TxNotAllowed, check_tx
+from ..units import fmt_hz
+from .common import GadgetError
+
+RATE = 48000
+ID_TONE = 800.0
+ID_DEV = 2500.0
+
+
+@dataclass
+class Plan:
+    freq: float
+    lo: float
+    band: str
+    seconds: float
+
+
+def with_id(iq: np.ndarray, callsign: str, fm: bool, wpm: float = 20.0) -> np.ndarray:
+    """The signal, a short pause, then "DE <CALL>" in Morse."""
+    if not callsign or not callsign.strip():
+        raise GadgetError("--callsign is required: every transmission ends with a Morse ID")
+    env = morse.envelope(f"DE {callsign.upper()}", wpm, RATE)
+    if fm:
+        t = np.arange(env.size) / RATE
+        audio = env * np.sin(2 * np.pi * ID_TONE * t)
+        ident = np.exp(1j * 2 * np.pi * ID_DEV * np.cumsum(audio) / RATE)
+    else:
+        ident = env.astype(np.complex64)
+    gap = np.zeros(int(0.3 * RATE), np.complex64)
+    return np.concatenate((iq, gap, 0.7 * ident, gap)).astype(np.complex64)
+
+
+def plan(freq: float, bw: float, seconds: float, lo_offset: float = 100e3) -> Plan:
+    lo = freq - lo_offset
+    try:
+        band = check_tx(freq, lo, bw)
+    except TxNotAllowed as exc:
+        raise GadgetError(f"refused: {exc}") from None
+    return Plan(freq, lo, band.name, seconds)
+
+
+def dry_run(base: str, iq: np.ndarray, p: Plan, what: str) -> str:
+    sigmf_io.write_samples(
+        base,
+        iq,
+        RATE,
+        p.freq,
+        datatype="cf32_le",
+        description=f"{what}: what --tx would send ({p.band}), nothing transmitted",
+        recorder="sdrdsp gadget (dry run)",
+    )
+    return (
+        f"{base}.sigmf-meta: {p.seconds:.1f} s at {fmt_hz(p.freq)} ({p.band}); nothing transmitted"
+    )
+
+
+def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs a radio
+    """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx."""
+    from gnuradio import analog, blocks, filter, gr, soapy
+
+    from .. import txguard
+    from ..devices import parse_spec
+
+    spec = parse_spec(args.tx)
+    dev = spec.device
+    if not dev.tx:
+        raise GadgetError(f"{dev.label} cannot transmit")
+    if not args.dummy_load:
+        raise GadgetError(
+            "add --dummy-load to confirm a dummy load (or filtered antenna) is connected"
+        )
+    gmin, gmax = dev.tx_gain_range
+    gain = dev.tx_default_gain if args.gain is None else args.gain
+    if not gmin <= gain <= gmax:
+        raise GadgetError(f"TX gain for {spec.kind} must be {gmin}..{gmax} dB")
+    tx_rate = 2e6
+    tb = gr.top_block("sdrdsp gadget tx")
+    src = blocks.vector_source_c(iq.tolist(), False)
+    up1 = filter.rational_resampler_ccc(5, 1, [], 0.4)
+    up2 = filter.rational_resampler_ccc(25, 3, [], 0.4)  # 240k -> 2M
+    shift = analog.sig_source_c(tx_rate, analog.GR_COS_WAVE, p.freq - p.lo, 1.0, 0)
+    mixer = blocks.multiply_cc()
+    sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
+    sink.set_sample_rate(0, tx_rate)
+    sink.set_frequency(0, p.lo)
+    if spec.kind == "hackrf":
+        sink.set_gain(0, "AMP", 0.0)
+        sink.set_gain(0, "VGA", float(gain))
+    else:
+        sink.set_gain(0, float(gain))
+    tb.connect(src, up1, up2, (mixer, 0))
+    tb.connect(shift, (mixer, 1))
+    tb.connect(mixer, sink)
+    guarded = False
+    if not args.no_guard:
+        try:
+            got = txguard.begin(args.sdrbox, p.freq, spec.kind, p.seconds + 30)
+        except txguard.GuardUnavailable as exc:
+            raise GadgetError(
+                f"{exc}. Start sdrbox (its TX guard pauses receivers near {fmt_hz(p.freq)}), "
+                "or add --no-guard if no receiver can be hit"
+            ) from None
+        guarded = True
+        print(
+            "TX guard: paused " + (", ".join(sorted(got.get("paused") or {})) or "none"),
+            file=sys.stderr,
+        )
+    try:
+        print(f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})", file=sys.stderr)
+        tb.run()
+    finally:
+        if guarded:
+            try:
+                txguard.end(args.sdrbox)
+            except txguard.GuardUnavailable as exc:
+                print(f"TX guard: {exc}; stations resume after max_seconds", file=sys.stderr)
+
+
+def send(args, iq: np.ndarray, bw: float, fm: bool, what: str) -> str:
+    """Add the ID, check the band, then dry-run (default) or transmit (--tx)."""
+    full = with_id(iq, args.callsign, fm)
+    p = plan(args.freq_hz, bw, full.size / RATE)
+    if not getattr(args, "tx", None):
+        return dry_run(args.out, full, p, what)
+    transmit(args, full, p)
+    return f"sent {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})"
+
+
+def add_tx_args(p, default_out: str) -> None:
+    p.add_argument(
+        "--freq", required=True, help="where the signal goes, e.g. 433.4M (amateur band)"
+    )
+    p.add_argument("--callsign", required=True, help="your callsign, sent as a Morse ID at the end")
+    p.add_argument("--out", default=default_out, help="SigMF file written without --tx")
+    p.add_argument(
+        "--tx", metavar="RADIO", help="transmit with hackrf or bladerf instead of writing a file"
+    )
+    p.add_argument(
+        "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"
+    )
+    p.add_argument("--gain", type=float, help="TX gain (default: the radio's lowest useful)")
+    import os
+
+    p.add_argument(
+        "--sdrbox",
+        default=os.environ.get("SDRBOX_URL", "http://127.0.0.1:8080"),
+        help="sdrbox whose TX guard pauses nearby receivers",
+    )
+    p.add_argument("--no-guard", action="store_true", help="transmit without asking sdrbox")

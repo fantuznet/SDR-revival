@@ -162,7 +162,8 @@ the station's decoder.
 ## sdrdsp jobs
 
 `run: sdrdsp` stations run this repository's GNU Radio receiver as a
-supervised job, `python3 -m sdrdsp rx|record|multi`
+supervised job, `python3 -m sdrdsp rx|record|multi`, or the signal hunter
+`python3 -m sdrdsp gadget hunt` ([gadgets.md](gadgets.md#signal-hunter))
 (`sdrbox/sdrdsp_jobs.py` builds the command line):
 
 ```yaml
@@ -172,6 +173,7 @@ meteor-iq: {device: airspy, run: sdrdsp, command: record, freq: 137.9M, rate: 2.
             channel: 200k, seconds: 900}
 replay:    {device: nesdr, run: sdrdsp, command: rx, freq: 145.25M, mode: nbfm,
             events: morse, source: file:recordings/cw.sigmf-meta}
+hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
 ```
 
 - The device spec (`rtlsdr:serial=...`), rate, gain, the converter `offset`

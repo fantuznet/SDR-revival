@@ -1,0 +1,268 @@
+# Gadgets: Flipper Zero and Mayhem style toys
+
+Eight small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
+PortaPack Mayhem firmware, for the radios in the box: move captures between
+a Flipper, the PortaPack and the PC, find out what a burst on 433 MHz is,
+catch everything that keys up, collect the sensors in the neighbourhood,
+hunt a fox, and, for licensed amateurs, paint the waterfall, page your own
+pager and chat between your own radios.
+
+```sh
+python3 -m sdrdsp gadget --help
+```
+
+| Gadget | Inspired by | What it does | Hardware |
+| --- | --- | --- | --- |
+| [`convert`](#capture-swap) | Flipper Sub-GHz files, Mayhem Capture/Replay | `.sub`, `.C16`/`.C8` and SigMF, either way | none (files) |
+| [`pulses`](#pulse-analyzer) | ProtoView, Mayhem SubGhzD | bursts, line code, bits, chip family | none (files) |
+| [`hunt`](#signal-hunter) | Mayhem Signal Hunter, Flipper Frequency Analyzer | a recording of every burst, with its analysis | any receiver |
+| [`bestiary`](#sensor-bestiary) | Flipper Weather Station | every rtl_433 device type heard, with achievements | RTL stick + rtl_433 |
+| [`fox`](#fox-hunt-meter) | Mayhem Fox Hunt / Level | level bar and a beep that rises | any receiver, directional antenna |
+| [`paint`](#waterfall-painter) | Mayhem Spectrum Painter | text or a picture on a waterfall | file; HackRF/bladeRF with a licence |
+| [`pocsag`](#pocsag-pages) | Mayhem POCSAG TX/RX | make and read pager messages | file; HackRF/bladeRF with a licence |
+| [`chat`](#ham-chat) | Flipper Sub-GHz Chat | text messages between your own radios | file; HackRF/bladeRF with a licence |
+
+Only numpy is needed. A live radio needs python3-soapysdr; transmitting
+needs GNU Radio (the sdrdsp package). Like the rest of the repository, all
+of this is built and tested against simulated signals and files.
+
+## What is not here, on purpose
+
+Nothing replays, clones or brute-forces other people's remotes, garage
+doors or car keys, nothing touches rolling codes beyond naming them, and
+nothing jams. The pulse analyzer recognises a KeeLoq-style rolling-code
+burst only to tell you that is what it is. A `.sub` converted to SigMF is a
+recording to look at; this tool has no command to play it back on air.
+
+## Transmitting: the rules
+
+`paint`, `pocsag send` and `chat send` write a SigMF file by default
+(`--out`, 48 kS/s centred on `--freq`) and key nothing. They transmit only
+with `--tx hackrf` or `--tx bladerf`, and then:
+
+1. **Band check.** The signal and the radio's LO (100 kHz below it, which
+   leaks) must sit inside one band of `config/tx-bands.toml` (default
+   2 m, 70 cm, 23 cm; see [hardware.md](hardware.md)). Anything else is
+   refused before the radio is opened.
+2. **Identification.** `--callsign` is required; every transmission ends
+   with `DE <CALL>` in Morse (an FM tone for FM signals). Chat messages
+   also carry the callsign as their AX.25 source.
+3. **Dummy load first.** `--dummy-load` confirms a dummy load or a
+   filtered antenna; the HackRF and bladeRF put out strong harmonics.
+4. **TX guard.** sdrbox pauses the receive stations near the frequency for
+   the length of the transmission (`--no-guard` only when no receiver can be
+   hit), exactly like `sdrdsp tx-test`.
+
+Pick a frequency your national band plan sets aside for the mode (digital
+or experimental segments) and keep the power at the lowest gain.
+
+## Capture swap
+
+```sh
+python3 -m sdrdsp gadget convert remote.sub remote.sigmf-meta          # Flipper -> SigMF
+python3 -m sdrdsp gadget convert CAPTURE_0001.C16 capture.sigmf-meta    # Mayhem -> SigMF
+python3 -m sdrdsp gadget convert capture.sigmf-meta burst.sub --mode ook
+python3 -m sdrdsp gadget convert burst.sub BURST.C16 --rate 500k        # for the PortaPack
+```
+
+- **Flipper `.sub`** (`Flipper SubGhz RAW File`, version 1): `RAW_Data`
+  lines are signed durations in µs (positive = carrier, negative = off),
+  at most 512 per line. `BinRAW` files (`Bit_RAW`/`Data_RAW` at one `TE`
+  per bit) are read too. Key files (`Protocol: Princeton` and the like)
+  hold a decoded code but no timings, so they cannot become IQ.
+- **Mayhem `.C16` / `.C8`**: interleaved signed I/Q (16 bit little-endian,
+  or 8 bit) with a `.TXT` of the same name holding `center_frequency=` and
+  `sample_rate=` (and `latitude=`/`longitude=` with a GPS fix, kept as
+  SigMF metadata).
+- **`.sub` to IQ** keys a carrier with the durations (OOK presets) or
+  switches between two tones (2-FSK presets, deviation from the preset
+  name); `--rate` sets the sample rate (1 MS/s default).
+- **IQ to `.sub`** finds the strongest signal (or `--offset`), filters it,
+  and slices the envelope (OOK) or the sign of the frequency (FSK, `--mode
+  fsk`) halfway between noise and signal, at most 12 dB under the signal,
+  with hysteresis. Glitches under 20 µs are merged away.
+
+Mayhem can also open `.sub` files itself (the Flipper `.sub` support in its
+file browser), so a `.sub` is often the easiest way between the three.
+
+## Pulse analyzer
+
+```sh
+python3 -m sdrdsp gadget pulses remote.sub --diagram
+python3 -m sdrdsp gadget pulses hunt/hunt-20261215T120000-0001-433.920M.sigmf-meta --json
+```
+
+The analyzer cuts the pulses into frames at long silences, clusters mark and
+space lengths (30 % tolerance), takes the shortest as TE, and tries line
+codes in turn: **Manchester** (every duration 1 or 2 TE), **PWM** (the mark
+length carries the bit, the period stays the same: the EV1527/PT2262 family),
+**pulse distance** (fixed mark, the space carries the bit: many weather
+sensors), else **NRZ** at one bit per TE. Identical frames are counted as
+repeats. Then it names the families the frame looks like:
+
+| Family | Clue |
+| --- | --- |
+| EV1527-style learning-code remote | PWM, 24 bits, TE 180-600 µs |
+| PT2262/SC5262-style fixed-code remote | the same, and the pairs are valid tri-state digits |
+| KeeLoq-style rolling-code remote | PWM, 64-67 bits (identified only) |
+| Nexus/Rubicson-style weather sensor | pulse distance, 32-40 bits, mark 350-700 µs |
+| Oregon Scientific v2.1/v3-style sensor | Manchester, TE 400-1100 µs |
+| TPMS-style tyre sensor | Manchester, TE 35-110 µs, 48-128 bits |
+| Doorbell or simple button | short PWM code repeated 8 or more times |
+
+A family is a hint from timing alone; `rtl_433 -r file` is the real decoder
+for the ~250 protocols it knows. `--diagram` draws the first pulses as text
+(`█` carrier, `_` silence, `/` a shortened long gap).
+
+## Signal hunter
+
+```sh
+python3 -m sdrdsp gadget hunt --simulate                         # a made-up busy band
+python3 -m sdrdsp gadget hunt --source rtlsdr --band 433 --out /srv/sdr/hunt
+python3 -m sdrdsp gadget hunt --source file:/srv/sdr/band.sigmf-meta --threshold 10
+```
+
+The band is watched in 1 ms frames (four averaged 512-point FFTs at 2 MS/s,
+three neighbouring bins together). Every bin keeps its own noise floor,
+following over about 4 s, so a steady carrier fades into it while a burst
+stands out. A catch starts when a bin is `--threshold` dB (12) over its
+floor, with 5 ms from before the trigger, and ends after `--hold` ms (30)
+of quiet or at `--max` ms (3000; then whatever kept it on joins the floor).
+The DC spike of cheap radios is ignored.
+
+Each catch becomes a small SigMF recording (ci16, band centre as its
+frequency) and a line in `hunt.jsonl`:
+
+```json
+{"time": 1797300000.0, "freq": 434119219, "offset": 199219, "duration_ms": 215.2,
+ "peak_db": 31.6, "snr_db": 56.5, "cut": false, "modulation": "ook",
+ "summary": "pwm 24 bits TE 344 µs x4: 05A3C1 (EV1527-style learning-code remote ...)",
+ "families": ["EV1527-style learning-code remote (20-bit ID + 4 buttons)"],
+ "encoding": "pwm", "hex": "05A3C1", "file": "hunt-20261215T120000-0001-434.119M.sigmf-meta"}
+```
+
+`--band` picks 433 (433.92 MHz), 868 (868.5 MHz), 315 or 915 (other
+regions) at 2 MS/s; `--freq` and `--rate` override. `--no-save` keeps only
+the log. As an sdrbox station (`run: sdrdsp`, `command: hunt`) the hunter
+gets its radio like any other job and writes to `<data dir>/hunt`
+(`/srv/sdr/hunt`), where the **Gadgets** dashboard panel shows the latest
+catches (`sdrbox serve --hunt-dir` for another folder):
+
+```yaml
+stations:
+  hunter-868: {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
+```
+
+`band`, `freq`, `rate`, `gain`, `settings`, `threshold`, `out` and
+`seconds` are passed on; the hunter only listens, and sdrbox still refuses
+any other gadget as a station.
+
+Catches of other people's devices are metadata (time, frequency, timing,
+family): keep them on the box.
+
+## Sensor bestiary
+
+```sh
+rtl_433 -F json | tee -a ism.jsonl | python3 -m sdrdsp gadget bestiary
+python3 -m sdrdsp gadget bestiary ism.jsonl
+python3 -m sdrdsp gadget bestiary --db /var/lib/sdrbox/messages.db --days 30
+```
+
+Every rtl_433 model heard is a species: weather (☂), tyre (◎), doorbells
+and buttons (♪), meters (▤), security (⚑) or other. Each gets a count, the
+number of different individuals (a salted hash of model, ID and channel:
+IDs are never shown) and a rarity: **common** (50 a day or more),
+**uncommon**, **rare** (under 2 a day) or **shiny** (heard once). Then the
+achievements: First catch, Collector (10 species), Naturalist (25),
+Weather watcher, Tyre whisperer, Ding dong, Meter reader, Shiny hunter,
+Crowd (one species with 10 individuals), Night owl (a catch between 01:00
+and 05:00) and Two bands (433 and 868 MHz).
+
+The **Gadgets** dashboard panel builds the same list from the message store
+(rtl_433 stations, last 30 days) with a random salt kept in
+`/var/lib/sdrbox/bestiary.salt` (`--bestiary-salt`). The
+[ISM census](inventions.md#ism-census) counts and locates the same
+transmitters; the bestiary is its playful side.
+
+## Fox-hunt meter
+
+```sh
+python3 -m sdrdsp gadget fox --simulate --audio - | aplay -f S16_LE -r 8000
+python3 -m sdrdsp gadget fox --source airspy --freq 145.5M --audio - | aplay -f S16_LE -r 8000
+python3 -m sdrdsp gadget fox --source file:/srv/sdr/walk.sigmf-meta --freq 145.5M --audio walk.wav
+```
+
+Ten times a second the channel level (`--bw`, 12 kHz) becomes a bar with a
+slowly falling peak marker, and a beep whose pitch climbs from 300 Hz to
+2 kHz over 40 dB above the quietest level of the last minute, beeping faster
+as it climbs. Walk with a directional antenna and follow the pitch. A radio
+is tuned 100 kHz below the fox so the DC spike stays out of the channel.
+In the last metres the meter saturates: add an attenuator, or turn so your
+body shields the antenna and listen for the dip.
+
+## Waterfall painter
+
+```sh
+python3 -m sdrdsp gadget paint --text "N0CALL ~" --freq 432.3M --callsign N0CALL
+python3 -m sdrdsp gadget paint --image logo.pgm --width 10k --freq 432.3M --callsign N0CALL \
+  --tx hackrf --dummy-load
+```
+
+Each picture row is `--row-seconds` (0.08 s) of signal: one tone
+per column across `--width` (8 kHz), as loud as the pixel is bright, with
+random phases so the peak power stays low. The bottom row goes first, so a
+waterfall that scrolls down (SDR++, OpenWebRX, GQRX) shows it upright;
+`--top-first` for the other kind. Text uses a built-in 5x7 font (`~` is a
+heart), `--scale` 2 by default. Pictures: PGM/PBM out of the box, PNG/JPEG
+with python3-pil, shrunk to `--max-columns` (120). Check the result before
+going on air: open `paint.sigmf-meta` in the dashboard's capture workbench
+(`sdrbox replay`, [workbench.md](workbench.md)), Inspectrum or SDR++.
+
+## POCSAG pages
+
+```sh
+python3 -m sdrdsp gadget pocsag send --ric 1234 --text "dinner at 7" --freq 439.9875M \
+  --callsign N0CALL
+python3 -m sdrdsp gadget pocsag decode pocsag.sigmf-meta
+python3 -m sdrdsp gadget pocsag send --ric 1234 --kind numeric --text "0123 456" \
+  --freq 439.9875M --callsign N0CALL --tx hackrf --dummy-load
+```
+
+Full POCSAG: 576-bit preamble, batches of a sync word and 16 codewords,
+BCH(31,21) plus parity, alphanumeric (7-bit), numeric (BCD) or tone-only
+pages, 512/1200/2400 baud, 2-FSK at ±4.5 kHz (a 1 is the lower tone). The
+decoder fixes one wrong bit per codeword and reads either polarity. Use it
+to make known-good pages for the `decoder: multimon` stations without a
+transmitter, or to page your own pager on a 70 cm amateur pager channel
+(the ham paging network in many countries uses 439.9875 MHz). Only page
+addresses (RICs) that are yours.
+
+## Ham chat
+
+```sh
+python3 -m sdrdsp gadget chat send "anyone on?" "testing the box" --freq 432.6M --callsign N0CALL
+python3 -m sdrdsp gadget chat listen --source file:chat.sigmf-meta
+python3 -m sdrdsp gadget chat listen --source rtlsdr --freq 432.6M
+```
+
+A message is an AX.25 UI frame from your callsign to `SDRCHT`, sent as
+AFSK 1200 on narrow FM (3 kHz deviation): the same signal as packet radio
+and APRS, so Dire Wolf or any TNC reads it too. `listen` decodes it in
+Python (mark/space tone energy, NRZI, HDLC with bit unstuffing, CRC) from a
+recording or live, two-second blocks overlapping so no message is cut;
+`--all` prints every AX.25 UI frame, not only chat. Two boxes, or the box and
+a handheld with a TNC, can talk this way; keep it to an amateur band and
+identify, as above.
+
+## Code and tests
+
+- `sdrdsp/gadgets/`: `captures.py` (formats, pulses to and from IQ),
+  `pulses.py` (analyzer), `hunt.py`, `bestiary.py`, `fox.py`, `paint.py`,
+  `pocsag.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
+  `samples.py` (made-up example signals), `cli.py`.
+- `sdrbox/src/sdrbox/gadgets.py` and `static/gadgets.js`: the dashboard
+  panel and `GET /api/gadgets`.
+- `tests/test_gadgets.py`: round trips through every format and modulation,
+  the analyzer on each family, the hunter on a busy simulated band, POCSAG
+  BCH and one-bit repair, chat through a 960 kS/s recording, the band check
+  and the callsign rule. `sdrbox/tests/test_gadgets_panel.py`: the panel.
