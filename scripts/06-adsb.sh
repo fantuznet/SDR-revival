@@ -98,6 +98,7 @@ if [[ $airspy == 1 ]]; then
        && [[ $(cat /usr/local/share/sdr-box/airspy_adsb.sha256) == "${AIRSPY_SHA[$arch]}" ]]; then
     ok "airspy_adsb already installed ($arch)"
   else
+    have curl || { apt-get update -qq; install_each curl ca-certificates; }
     tmp=$(mktemp -d)
     curl -fsSL -o "$tmp/a.tgz" "$AIRSPY_URL/airspy_adsb-linux-$arch.tgz"
     echo "${AIRSPY_SHA[$arch]}  $tmp/a.tgz" | sha256sum -c --quiet || die "airspy_adsb download does not match its checksum; not installing"
