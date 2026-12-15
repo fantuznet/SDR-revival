@@ -13,6 +13,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- ADS-B on an Airspy: a `decoder: readsb` station on an Airspy runs
+  `airspy_adsb` (12 MHz on an R2) into readsb, which still feeds the map.
+  `06-adsb.sh` installs `airspy_adsb` (pinned, sha256-checked) when an
+  Airspy is plugged in or with `--airspy`. Other radios get a clear "needs an
+  RTL-SDR or an Airspy" error ([docs/adsb.md](docs/adsb.md#with-an-airspy-instead)).
 - `sdrbox firmware` (`status`, `fetch`, `flash`, `recover`): firmware
   updates for HackRF (stock and PortaPack Mayhem) and Airspy R2 / Mini,
   following the vendors' own update guides and tools. It detects the

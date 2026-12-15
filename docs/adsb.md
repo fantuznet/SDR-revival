@@ -61,6 +61,31 @@ with the node clocks fitted from them ([how it is built](demo-site.md)).
    adsb env --write adsb/.env` and `docker compose up -d` in `adsb/` again.
    `sdrbox adsb` alone checks the station and prints the settings.
 
+## With an Airspy instead
+
+readsb can't drive an Airspy, so on an Airspy (R2 or Mini) the `adsb`
+station runs Airspy's own decoder, `airspy_adsb`, and pipes its Beast frames
+into readsb. readsb still serves the map's Beast port and `aircraft.json`, so
+the map and the dashboard work the same way. On an R2 it samples at 12 MHz,
+which decodes more weak and overlapping replies than an 8-bit stick.
+
+```yaml
+devices:
+  airspy: {match: {driver: airspy}}
+stations:
+  adsb: {device: airspy, run: decoder, decoder: readsb, freq: 1090M}
+```
+
+- `gain:` is a step from 0 to 21 (about 3 dB each), or leave it out for
+  automatic gain. `bias_tee: true` powers a mast LNA (50 mA at most).
+  `mlat_freq:` is 12 (default), 20 or 24 on an R2.
+- `sudo scripts/06-adsb.sh` installs `airspy_adsb` when an Airspy is plugged
+  in (or with `--airspy`). It is free but closed source, from Airspy, and
+  is downloaded from [wiedehopf/airspy-conf](https://github.com/wiedehopf/airspy-conf)
+  at a fixed commit and checked by sha256. Builds exist for x86-64 and arm64.
+- The Airspy is then busy with ADS-B around the clock. To keep it for
+  OpenWebRX+ HF, put ADS-B on an RTL stick as above.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit
