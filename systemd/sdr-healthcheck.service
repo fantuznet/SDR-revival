@@ -9,3 +9,5 @@ ExecStartPre=-/usr/bin/docker stop openwebrx
 ExecStart=/usr/lib/sdr-box/scripts/02-check-devices.sh all --quick
 ExecStartPost=-/usr/bin/docker start openwebrx
 Environment=SDRBOX_LOG_DIR=/var/log/sdr-box
+# health.log stays writable by group plugdev (sdrbox, manual checks).
+UMask=0002

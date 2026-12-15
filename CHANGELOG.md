@@ -96,6 +96,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `/var/log/sdr-box` logs are readable by everyone and writable by group
+  plugdev, whoever created them: `health.log` was created 0644 by the root
+  health timer, so `sdrbox` (user sdr) and manual `02-check-devices.sh` runs
+  could not append to it. tmpfiles now sets existing logs to 0664 group
+  plugdev, the timer runs with `UMask=0002`, sdrbox creates the log 0664,
+  logrotate uses `su root plugdev` (it refused the group-writable folder),
+  and `02-check-devices.sh` falls back to `~/.local/state/sdr-box` with a
+  warning instead of failing when it has no write access.
 - Installing the locally built packages no longer triggers apt's "Download
   is performed unsandboxed as root ... couldn't be accessed by user '_apt'"
   notice when the checkout is in a private home folder: `01-install.sh

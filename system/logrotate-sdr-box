@@ -6,4 +6,6 @@
     missingok
     notifempty
     create 0664 root plugdev
+    # The folder is group-writable (2775), which logrotate refuses without su.
+    su root plugdev
 }

@@ -136,6 +136,10 @@ check "user sdr exists, in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev
 check "/var/lib/sdrbox owned by sdr" bash -c '[[ $(stat -c %U /var/lib/sdrbox) == sdr ]]'
 check "/var/log/sdr-box and /srv/sdr/decoded writable by group plugdev" \
   bash -c '[[ $(stat -c %G:%a /var/log/sdr-box) == plugdev:2775 && $(stat -c %G /srv/sdr/decoded) == plugdev ]]'
+check "a root-only health.log becomes 0664 group plugdev (tmpfiles z)" \
+  bash -c 'install -m 0600 /dev/null /var/log/sdr-box/health.log && systemd-tmpfiles --create sdr-box.conf >/dev/null 2>&1; [[ $(stat -c %G:%a /var/log/sdr-box/health.log) == plugdev:664 ]]'
+check "logrotate accepts the group-writable log folder" \
+  bash -c '! command -v logrotate >/dev/null || ! logrotate -d /etc/logrotate.d/sdr-box 2>&1 | grep -q "insecure permissions"'
 if [[ "$MODE" == upgrade ]]; then
   # Configured before the upgrade: the first-boot unit stays inert because
   # /etc/sdrbox/.configured exists (checked above).

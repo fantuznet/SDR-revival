@@ -7,6 +7,7 @@ health.log.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,5 +70,11 @@ def check(manager: Manager) -> list[Result]:
 
 def append_log(results: list[Result], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
     with path.open("a") as fh:
         fh.writelines(r.line() for r in results)
+    if new:
+        # Shared with the root health timer and manual checks (group plugdev):
+        # readable by all, writable by the group, whatever the umask.
+        with contextlib.suppress(OSError):
+            path.chmod(0o664)

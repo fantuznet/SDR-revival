@@ -22,6 +22,7 @@ with a summary of every probe that failed or is missing.
 | HackRF shows as `1fc9:000c` | DFU recovery mode | See [firmware.md](firmware.md#hackrf-recovery), then flash Mayhem again (never stock HackRF firmware) |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
+| "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 
 ## Several RTL sticks, one serial
 

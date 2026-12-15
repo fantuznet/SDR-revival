@@ -242,7 +242,8 @@ fi
 if [[ $FULL_DEBS == 0 ]]; then
   info "Installing the daily health check"
   # Same path as the sdrbox package, so the unit file is shared.
-  install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts "$SDRBOX_LOG_DIR"
+  install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts
+  install -d -m 2775 -g plugdev "$SDRBOX_LOG_DIR"
   # The sdrbox package (edge node with --with-debs) already ships these scripts.
   [[ $WANT_DEBS == 1 ]] || install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
   install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/
