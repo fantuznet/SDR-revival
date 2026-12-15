@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart the OpenWebRX+ container for sdrbox
+After=docker.service
+
+[Service]
+Type=oneshot
+# Nothing to do when Docker or the container is not there.
+ExecStart=-/usr/bin/docker restart openwebrx

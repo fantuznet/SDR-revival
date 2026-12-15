@@ -1,0 +1,11 @@
+[Unit]
+Description=Restart OpenWebRX+ when sdrbox asks (new device settings)
+Documentation=file:///usr/share/doc/sdrbox/README.md
+
+[Path]
+# sdrbox runs as user sdr without Docker rights; it writes this file after
+# changing OpenWebRX+'s settings.json (stations.yaml: openwebrx: restart: request).
+PathChanged=/var/lib/sdrbox/openwebrx-restart
+
+[Install]
+WantedBy=multi-user.target

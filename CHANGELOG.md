@@ -96,6 +96,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ showed "No SDR devices available" on a fresh package install:
+  sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
+  `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,
+  and sdrbox (user sdr) could neither write there nor run `docker restart`.
+  The compose file now mounts `/var/lib/openwebrx`, the sdrbox package
+  creates it as group plugdev (2775), and the new default `restart: request`
+  has the root unit `sdrbox-openwebrx-restart.path` restart the container
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#how-it-works)).
 - `/var/log/sdr-box` logs are readable by everyone and writable by group
   plugdev, whoever created them: `health.log` was created 0644 by the root
   health timer, so `sdrbox` (user sdr) and manual `02-check-devices.sh` runs

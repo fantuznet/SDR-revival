@@ -48,10 +48,12 @@ stations:
   explore: {device: hackrf, run: free}
 
 openwebrx:
-  # With openwebrx/docker-compose.yml from this repository the file is
-  # openwebrx/data/settings.json in the checkout.
+  # openwebrx/docker-compose.yml from this repository keeps its data here.
   settings: /var/lib/openwebrx/settings.json
-  restart: docker restart openwebrx
+  # request: sdrbox asks sdrbox-openwebrx-restart.path to restart the
+  # container (sdrbox has no Docker rights). Or a command, e.g.
+  # docker restart openwebrx, if the sdr user may use Docker.
+  restart: request
   profiles:
     # Built in: 160m 80m 60m 40m 30m 20m 17m 15m 12m cb 10m 6m fm airband 2m
     # aprs marine 70cm ism433 pmr446 ism868 23cm. Change one field of one:

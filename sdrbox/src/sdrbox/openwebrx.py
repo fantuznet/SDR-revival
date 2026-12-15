@@ -47,7 +47,20 @@ from .units import format_hz, parse_hz
 
 ID_PREFIX = "sdrbox-"
 DEFAULT_SETTINGS = Path("/var/lib/openwebrx/settings.json")
-DEFAULT_RESTART = ("docker", "restart", "openwebrx")
+DOCKER_RESTART = ("docker", "restart", "openwebrx")
+# `restart: request`: sdrbox (user sdr, no Docker rights) writes REQUEST_FILE
+# and sdrbox-openwebrx-restart.path, installed by the sdrbox package, restarts
+# the container as root. The default wherever that unit is installed.
+RESTART_REQUEST = ("request",)
+REQUEST_FILE = Path("/var/lib/sdrbox/openwebrx-restart")
+REQUEST_UNIT = Path("/usr/lib/systemd/system/sdrbox-openwebrx-restart.path")
+
+
+def default_restart() -> tuple[str, ...]:
+    return RESTART_REQUEST if REQUEST_UNIT.exists() else DOCKER_RESTART
+
+
+DEFAULT_RESTART = DOCKER_RESTART  # kept for callers; see default_restart()
 SETTINGS_VERSION = 8  # OpenWebRX+ config version; a new file must carry it
 BACKUP_SUFFIX = ".sdrbox-orig"
 
@@ -171,6 +184,7 @@ class BridgeConfig:
     settings: Path = DEFAULT_SETTINGS
     restart: tuple[str, ...] | None = DEFAULT_RESTART
     debounce: float = 2.0
+    request_file: Path = REQUEST_FILE
     profiles: dict[str, Profile] = field(default_factory=lambda: dict(CATALOGUE))
 
     @property
@@ -241,17 +255,19 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
     for pid, praw in (extra_profiles or {}).items():
         base[str(pid)] = _profile(str(pid), praw, base.get(str(pid)))
     if raw is None:
-        return BridgeConfig(profiles=base)
+        return BridgeConfig(restart=default_restart(), profiles=base)
     if not isinstance(raw, dict):
         raise ConfigError("openwebrx: expected a mapping")
     unknown = set(raw) - {"settings", "restart", "debounce", "profiles"}
     if unknown:
         raise ConfigError(f"openwebrx: unknown keys {', '.join(sorted(unknown))}")
-    restart: tuple[str, ...] | None = DEFAULT_RESTART
+    restart: tuple[str, ...] | None = default_restart()
     if "restart" in raw:
         value = raw["restart"]
         if not value:
             restart = None
+        elif isinstance(value, str) and value.strip() == "request":
+            restart = RESTART_REQUEST
         elif isinstance(value, str):
             restart = tuple(shlex.split(value))
         elif isinstance(value, list):
@@ -575,6 +591,20 @@ class Bridge(Extension):
         argv = self.bridge.restart
         if not argv:
             self.last_restart = {"time": time.time(), "ok": None, "detail": "no restart command"}
+            return
+        if tuple(argv) == RESTART_REQUEST:
+            path = self.bridge.request_file
+            try:
+                path.write_text(f"{time.time():.0f}\n")
+            except OSError as exc:
+                ok, detail = False, f"cannot request a restart ({exc})"
+            else:
+                ok, detail = True, f"requested via {path}"
+            self.last_restart = {"time": time.time(), "ok": ok, "detail": detail}
+            if not ok:
+                self.manager.feed.append(
+                    {"station": "openwebrx", "received": time.time(), "data": {"error": detail}}
+                )
             return
         try:
             proc = self.runner(list(argv), capture_output=True, text=True, timeout=120)

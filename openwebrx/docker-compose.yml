@@ -15,6 +15,8 @@ services:
     devices:
       - /dev/bus/usb:/dev/bus/usb
     volumes:
-      - ./data:/var/lib/openwebrx   # web-configured settings, survives updates
+      # Web-configured settings, survive updates. sdrbox writes the device list
+      # into settings.json here (stations.yaml, openwebrx: settings:).
+      - /var/lib/openwebrx:/var/lib/openwebrx
     tmpfs:
       - /tmp/openwebrx              # keeps decoder scratch files off the disk
