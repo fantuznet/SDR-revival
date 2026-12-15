@@ -60,9 +60,10 @@ Notes per radio:
 
 - **Mayhem**: the image is `firmware/firmware_hackrf.bin` from the release's
   `FIRMWARE_mayhem_<version>.zip` (the zip also holds the HackRF Pro and
-  PortaRF builds, which are never picked). After flashing, copy the matching `COPY_TO_SDCARD_hackrf_…`
-  zip of the same release to the PortaPack's SD card: external apps only run
-  with firmware of the same version. Mayhem includes the HackRF firmware, so
+  PortaRF builds, which are never picked). After flashing, copy the
+  matching `COPY_TO_SDCARD_hackrf_…` zip of the same release to the
+  PortaPack's SD card: external apps only run with firmware of the same
+  version. Mayhem includes the HackRF firmware, so
   nothing else needs flashing.
 - **HackRF CPLD**: only firmware older than 2021.03.1 needs a separate CPLD
   update (`hackrf_cpldjtag`). Current firmware, stock or Mayhem, loads the
