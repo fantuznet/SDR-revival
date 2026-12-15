@@ -1,16 +1,21 @@
 """`sdrbox firmware`: check and update HackRF and Airspy firmware the vendors' way.
 
-Each target follows its maker's own support page, with the maker's own tool:
+Each target follows its maker's own support page, with the maker's own tool
+(`sdrbox firmware list` shows the catalogue and every release):
 
-    hackrf   Great Scott Gadgets stock firmware, `hackrf_spiflash -w
-             hackrf_one_usb.bin` from the release archive's firmware-bin/
-             (https://hackrf.readthedocs.io/en/latest/updating_firmware.html)
-    mayhem   PortaPack Mayhem, `hackrf_spiflash -w` with the Mayhem .bin while
-             the PortaPack is in HackRF mode
-             (https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware)
-    airspy   Airspy R2 / Mini, `airspy_spiflash -w airspy_rom_to_ram.bin` from
-             the airspyone_firmware release zip (the zip's airspy_spiflash.bat
-             runs the same tool on Windows)
+    hackrf          Great Scott Gadgets stock firmware, `hackrf_spiflash -w
+                    hackrf_one_usb.bin` (hackrf_pro_usb.bin on a HackRF Pro) from
+                    the release archive's firmware-bin/, any release
+                    (https://hackrf.readthedocs.io/en/latest/updating_firmware.html)
+    mayhem          PortaPack Mayhem stable releases, `hackrf_spiflash -w` with
+                    the Mayhem .bin while the PortaPack is in HackRF mode; one
+                    image serves PortaPack H1, H2, H2+ and H4M on a HackRF One
+                    (https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware)
+    mayhem-nightly  Mayhem's daily builds (nightly-tag-YYYY-MM-DD), same steps
+    havoc           PortaPack Havoc (furrtek), Mayhem's unmaintained ancestor
+    airspy          Airspy R2 / Mini, `airspy_spiflash -w airspy_rom_to_ram.bin`
+                    from the airspyone_firmware release zip (the zip's
+                    airspy_spiflash.bat runs the same tool on Windows)
 
 The Airspy HF+ family is only reported: Airspy ships its flasher for Windows,
 from airspy.com, and asks owners to update through support.
@@ -27,6 +32,9 @@ as --confirm SERIAL in a script). Before writing:
   the Airspy flash for the same length as the new image;
 - stock HackRF firmware is never written over Mayhem unless --replace-mayhem
   is given: it removes the PortaPack screen and its apps.
+
+Backups carry a .json note (radio, firmware, SHA-256), so `sdrbox firmware
+restore` can put the previous firmware back with the same checks.
 """
 
 from __future__ import annotations
@@ -56,57 +64,102 @@ API = "https://api.github.com/repos/{repo}/releases"
 MAX_DOWNLOAD = 64 * 1024 * 1024  # Mayhem's firmware zip is 8 MB, HackRF's tarball 26 MB
 
 
+# Boards an image is built for. "one" is the HackRF One, with or without a
+# PortaPack (H1, H2, H2+ and H4M all run the same Mayhem image).
+BOARDS = ("one", "pro", "portarf")
+
+
 @dataclass(frozen=True)
 class Target:
     name: str
     title: str
     repo: str
-    # Release asset (regex on the asset name) holding the image to flash.
-    asset: str
-    # Regex on the member path inside the archive: the image to flash.
-    member: str
-    # Member paths matching this are never chosen (other boards' images).
-    exclude: str | None
-    tool: str
+    # Release asset name regexes, the first that matches wins.
+    assets: tuple[str, ...]
+    # Board -> regexes on the member path inside the archive, tried in order
+    # (older releases named the image differently).
+    images: dict[str, tuple[str, ...]]
     guide: str
-    # Regex on the member path of the DFU recovery image, if the archive has one.
-    dfu_member: str | None = None
+    family: str = "hackrf"  # the radio it is for: hackrf | airspy
+    dfu: dict[str, str] = field(default_factory=dict)  # board -> DFU image regex
+    channel: str = "stable"  # stable | nightly
+    portapack: bool = False
+    legacy: str = ""  # shown as a warning before flashing, when set
 
+    @property
+    def tool(self) -> str:
+        return "airspy_spiflash" if self.family == "airspy" else "hackrf_spiflash"
+
+
+MAYHEM_IMAGES = {
+    # FIRMWARE_mayhem_*.zip holds firmware/firmware_hackrf.bin next to the
+    # HackRF Pro and PortaRF builds and the plain HackRF hackrf_usb.bin.
+    "one": (
+        r"(^|/)firmware_hackrf\.bin$",
+        r"(^|/)portapack-h1_h2-mayhem\.bin$",
+        r"(^|/)portapack-mayhem-firmware\.bin$",
+    ),
+    "pro": (r"(^|/)firmware_hpro\.bin$",),
+    "portarf": (r"(^|/)firmware_portarf\.bin$",),
+}
 
 TARGETS: dict[str, Target] = {
     "hackrf": Target(
         name="hackrf",
-        title="HackRF One, stock firmware (Great Scott Gadgets)",
+        title="HackRF, stock firmware (Great Scott Gadgets)",
         repo="greatscottgadgets/hackrf",
-        asset=r"^hackrf-[\d.]+\.tar\.xz$",
-        member=r"(^|/)firmware-bin/hackrf_one_usb\.bin$",
-        exclude=None,
-        tool="hackrf_spiflash",
+        assets=(r"^hackrf-[\d.]+\.tar\.xz$", r"^hackrf-[\d.]+\.zip$"),
+        images={
+            "one": (r"(^|/)firmware-bin/hackrf_one_usb\.bin$",),
+            "pro": (r"(^|/)firmware-bin/hackrf_pro_usb\.bin$",),
+        },
+        dfu={
+            "one": r"(^|/)firmware-bin/hackrf_one_usb\.dfu$",
+            "pro": r"(^|/)firmware-bin/hackrf_pro_usb\.dfu$",
+        },
         guide="https://hackrf.readthedocs.io/en/latest/updating_firmware.html",
-        dfu_member=r"(^|/)firmware-bin/hackrf_one_usb\.dfu$",
     ),
     "mayhem": Target(
         name="mayhem",
-        title="HackRF One + PortaPack, Mayhem firmware",
+        title="HackRF + PortaPack, Mayhem firmware (stable)",
         repo="portapack-mayhem/mayhem-firmware",
-        asset=r"^FIRMWARE_mayhem_v[\d.]+\.zip$",
-        # FIRMWARE_mayhem_*.zip holds firmware/firmware_hackrf.bin (Mayhem for
-        # HackRF One + PortaPack), next to the
-        # HackRF Pro and PortaRF builds and the plain HackRF hackrf_usb.bin.
-        member=r"(^|/)firmware_hackrf\.bin$",
-        exclude=r"hpro|praline|portarf",
-        tool="hackrf_spiflash",
+        assets=(r"^FIRMWARE_mayhem_v[\d.]+\.zip$", r"^mayhem_v[\d.]+_FIRMWARE\.zip$"),
+        images=MAYHEM_IMAGES,
         guide="https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware",
+        portapack=True,
+    ),
+    "mayhem-nightly": Target(
+        name="mayhem-nightly",
+        title="HackRF + PortaPack, Mayhem nightly build",
+        repo="portapack-mayhem/mayhem-firmware",
+        assets=(r"^FIRMWARE_mayhem_.*\.zip$", r"^mayhem_.*_FIRMWARE\.zip$"),
+        images=MAYHEM_IMAGES,
+        guide="https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware",
+        channel="nightly",
+        portapack=True,
+        legacy="Nightly: an untested daily build. Mayhem recommends the stable release.",
+    ),
+    "havoc": Target(
+        name="havoc",
+        title="HackRF + PortaPack H1, Havoc firmware (furrtek, unmaintained)",
+        repo="furrtek/portapack-havoc",
+        assets=(r"\.bin$", r"\.zip$"),
+        images={"one": (r"(^|/)portapack-h1-havoc\.bin$", r"\.bin$")},
+        guide="https://github.com/furrtek/portapack-havoc/wiki",
+        portapack=True,
+        legacy=(
+            "Havoc is archived (last change 2020) and was written for the PortaPack H1; "
+            "Mayhem is its maintained successor. Its old releases carry no checksum."
+        ),
     ),
     "airspy": Target(
         name="airspy",
         title="Airspy R2 / Mini",
         repo="airspy/airspyone_firmware",
-        asset=r"^airspy_fw_v[\w.\-]+\.zip$",
-        member=r"(^|/)airspy_rom_to_ram\.bin$",
-        exclude=None,
-        tool="airspy_spiflash",
+        assets=(r"^airspy_fw_v[\w.\-]+\.zip$",),
+        images={"one": (r"(^|/)airspy_rom_to_ram\.bin$",)},
         guide="https://github.com/airspy/airspyone_firmware/releases",
+        family="airspy",
     ),
 }
 
@@ -213,12 +266,24 @@ class Radio:
     revision: str = ""
     mayhem: bool | None = None  # HackRF only: None = cannot tell
     notes: list[str] = field(default_factory=list)
+    board_id: int | None = None  # hackrf_info / airspy_info "Board ID Number"
+    tools: str = ""  # version of the vendor's host tools that saw it
+    usb: dict | None = None  # from sysfs: speed, hub depth, bus/dev numbers
+    users: list[str] = field(default_factory=list)  # processes holding it open
 
     @property
     def target(self) -> str | None:
+        """The catalogue entry that matches what the radio runs now."""
         if self.kind == "hackrf":
-            return "hackrf" if self.mayhem is False else "mayhem"
+            if self.mayhem is False:
+                return "hackrf"
+            return "mayhem-nightly" if self.firmware.startswith("n_") else "mayhem"
         return "airspy" if self.kind == "airspy" else None
+
+    @property
+    def board_key(self) -> str:
+        """one | pro, from hackrf_info's board name."""
+        return "pro" if re.search(r"\bpro\b|praline", self.board, re.I) else "one"
 
 
 STOCK_HACKRF = re.compile(r"^\d{4}\.\d{2}\.\d+$")
@@ -237,6 +302,7 @@ def _field(block: str, name: str) -> str:
 def parse_hackrf_info(text: str) -> list[Radio]:
     """Radios from `hackrf_info` (one "Found HackRF" block per board)."""
     radios = []
+    tools = _field(text, "hackrf_info version")
     for b in _blocks(text, "Found HackRF"):
         fw = _field(b, "Firmware Version")
         fw = re.sub(r"\s*\(API.*\)$", "", fw)
@@ -246,6 +312,8 @@ def parse_hackrf_info(text: str) -> list[Radio]:
             firmware=fw,
             board=re.sub(r"^\d+\s*", "", _field(b, "Board ID Number")).strip("() "),
             revision=_field(b, "Hardware Revision"),
+            board_id=_board_id(b),
+            tools=tools,
         )
         # Stock releases are YYYY.MM.N. Mayhem's HackRF mode reports its own
         # version (v2.x.y, n_YYMMDD nightlies); git builds say git-<hash>.
@@ -260,9 +328,15 @@ def parse_hackrf_info(text: str) -> list[Radio]:
     return radios
 
 
+def _board_id(block: str) -> int | None:
+    m = re.match(r"\s*(\d+)", _field(block, "Board ID Number"))
+    return int(m.group(1)) if m else None
+
+
 def parse_airspy_info(text: str) -> list[Radio]:
     """Radios from `airspy_info` (Airspy R0/R2/Mini)."""
     radios = []
+    tools = _field(text, "airspy_lib_version")
     for b in _blocks(text, "Found AirSpy board"):
         fw = _field(b, "Firmware Version")
         m = re.search(r"(v\d[\w.\-]*)", fw)
@@ -273,6 +347,8 @@ def parse_airspy_info(text: str) -> list[Radio]:
                 serial=_field(b, "Serial Number").split()[0] if _field(b, "Serial Number") else "",
                 firmware=m.group(1) if m else fw,
                 board=board,
+                board_id=_board_id(b),
+                tools=tools,
             )
         )
     return radios
@@ -311,7 +387,76 @@ def parse_lsusb(text: str) -> list[Radio]:
     return out
 
 
-def detect(runner: Runner = run) -> tuple[list[Radio], list[str]]:
+USB_IDS = {("1d50", "6089"): "hackrf", ("1d50", "60a1"): "airspy"}
+SYSFS_USB = Path("/sys/bus/usb/devices")
+PROC = Path("/proc")
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def usb_devices(sysfs: Path = SYSFS_USB) -> list[dict]:
+    """HackRF and Airspy boards in sysfs: speed, hub depth, serial, bus/dev."""
+    out = []
+    for dev in sorted(sysfs.glob("*")) if sysfs.is_dir() else []:
+        kind = USB_IDS.get((_read(dev / "idVendor"), _read(dev / "idProduct")))
+        if not kind:
+            continue
+        name = dev.name  # 1-4 is on a root port, 1-4.2 behind one hub, ...
+        out.append(
+            {
+                "kind": kind,
+                "port": name,
+                "hubs": name.split("-", 1)[-1].count("."),
+                "speed": _read(dev / "speed"),  # Mbit/s: 480 = USB 2 high speed
+                "serial": _read(dev / "serial"),
+                "busnum": _read(dev / "busnum"),
+                "devnum": _read(dev / "devnum"),
+            }
+        )
+    return out
+
+
+def holders(busnum: str, devnum: str, proc: Path = PROC) -> list[str]:
+    """`name (pid N)` of every process holding /dev/bus/usb/BBB/DDD open."""
+    try:
+        node = f"/dev/bus/usb/{int(busnum):03d}/{int(devnum):03d}"
+    except ValueError:
+        return []
+    found = []
+    for piddir in proc.glob("[0-9]*"):
+        try:
+            fds = list((piddir / "fd").iterdir())
+        except OSError:
+            continue  # gone, or another user's without root
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target == node:
+                found.append(f"{_read(piddir / 'comm') or '?'} (pid {piddir.name})")
+                break
+    return found
+
+
+def _match_usb(radio: Radio, devices: list[dict]) -> dict | None:
+    mine = [d for d in devices if d["kind"] == radio.kind]
+    if radio.serial:
+        tail = radio.serial.lower().removeprefix("0x").lstrip("0")
+        by_serial = [d for d in mine if tail and d["serial"].lower().endswith(tail)]
+        if by_serial:
+            return by_serial[0]
+    return mine[0] if len(mine) == 1 else None
+
+
+def detect(
+    runner: Runner = run, sysfs: Path = SYSFS_USB, proc: Path = PROC
+) -> tuple[list[Radio], list[str]]:
     """Radios found by the vendors' read-only tools, and notes on missing tools."""
     radios: list[Radio] = []
     notes: list[str] = []
@@ -325,7 +470,19 @@ def detect(runner: Runner = run) -> tuple[list[Radio], list[str]]:
         if code == 127:
             notes.append(f"{argv[0]} is not installed")
             continue
+        if re.search(r"busy|LIBUSB_ERROR_ACCESS|-1000", text, re.I) and argv[0] != "lsusb":
+            notes.append(
+                f"{argv[0]}: a radio is in use or not accessible ({text.splitlines()[-1]}). "
+                "Stop the sdrbox stations using it (dashboard, or sudo systemctl stop sdrbox) "
+                "and other SDR programs, then try again."
+            )
         radios.extend(parser(text))
+    devices = usb_devices(sysfs)
+    for r in radios:
+        if r.kind in ("hackrf", "airspy"):
+            r.usb = _match_usb(r, devices)
+            if r.usb:
+                r.users = holders(r.usb["busnum"], r.usb["devnum"], proc)
     return radios, notes
 
 
@@ -340,6 +497,7 @@ class Release:
     url: str
     size: int
     digest: str  # hex sha256 from GitHub, "" when GitHub has none
+    published: str = ""
 
     @property
     def pin(self) -> tuple[int, str] | None:
@@ -354,28 +512,75 @@ def _stable(rel: dict) -> bool:
     )
 
 
+def _asset(target: Target, rel: dict) -> Release:
+    assets = rel.get("assets", [])
+    for pattern in target.assets:
+        for a in assets:
+            if re.search(pattern, a.get("name", "")):
+                url = a.get("browser_download_url", "")
+                if not url.startswith("https://github.com/"):
+                    raise FirmwareError(f"unexpected download host in {url!r}")
+                digest = (a.get("digest") or "").removeprefix("sha256:")
+                return Release(
+                    target,
+                    rel["tag_name"],
+                    a["name"],
+                    url,
+                    int(a.get("size", 0)),
+                    digest,
+                    rel.get("published_at") or "",
+                )
+    raise FirmwareError(
+        f"{target.repo} {rel.get('tag_name')}: no asset matching {' or '.join(target.assets)}"
+    )
+
+
+def _in_channel(target: Target, rel: dict) -> bool:
+    if rel.get("draft"):
+        return False
+    return _stable(rel) if target.channel == "stable" else not _stable(rel)
+
+
 def release(target: Target, tag: str | None = None, fetcher: Fetcher = fetch) -> Release:
-    """The latest stable release (or `tag`) and its firmware asset."""
+    """The newest release of the target's channel (or `tag`) and its firmware asset."""
     base = API.format(repo=target.repo)
     if tag:
-        rel = json.loads(fetcher(f"{base}/tags/{tag}"))
-    else:
-        # GitHub's "latest" is the newest release not marked draft or
-        # prerelease. Mayhem publishes a nightly every day, so a plain list
-        # can hold no stable release at all.
-        rel = json.loads(fetcher(f"{base}/latest"))
-        if not _stable(rel):
-            raise FirmwareError(
-                f"{target.repo}: latest release {rel.get('tag_name')} is not stable"
-            )
-    for a in rel.get("assets", []):
-        if re.match(target.asset, a.get("name", "")):
-            url = a.get("browser_download_url", "")
-            if not url.startswith("https://github.com/"):
-                raise FirmwareError(f"unexpected download host in {url!r}")
-            digest = (a.get("digest") or "").removeprefix("sha256:")
-            return Release(target, rel["tag_name"], a["name"], url, int(a.get("size", 0)), digest)
-    raise FirmwareError(f"{target.repo} {rel.get('tag_name')}: no asset matching {target.asset}")
+        return _asset(target, json.loads(fetcher(f"{base}/tags/{tag}")))
+    if target.channel == "nightly":
+        for rel in json.loads(fetcher(f"{base}?per_page=30")):
+            if _in_channel(target, rel):
+                return _asset(target, rel)
+        raise FirmwareError(f"{target.repo}: no nightly build found")
+    # GitHub's "latest" is the newest release not marked draft or
+    # prerelease. Mayhem publishes a nightly every day, so a plain list
+    # can hold no stable release at all.
+    rel = json.loads(fetcher(f"{base}/latest"))
+    if not _stable(rel):
+        raise FirmwareError(f"{target.repo}: latest release {rel.get('tag_name')} is not stable")
+    return _asset(target, rel)
+
+
+def releases(
+    target: Target, limit: int = 10, fetcher: Fetcher = fetch, pages: int = 3
+) -> list[Release | str]:
+    """Up to `limit` releases of the target's channel, newest first. A release
+    without a usable asset is listed as a string saying so."""
+    base = API.format(repo=target.repo)
+    out: list[Release | str] = []
+    for page in range(1, pages + 1):
+        batch = json.loads(fetcher(f"{base}?per_page=100&page={page}"))
+        for rel in batch:
+            if not _in_channel(target, rel):
+                continue
+            try:
+                out.append(_asset(target, rel))
+            except FirmwareError as exc:
+                out.append(str(exc))
+            if len(out) >= limit:
+                return out
+        if len(batch) < 100:
+            break
+    return out
 
 
 def verify(rel: Release, data: bytes, expected: str | None = None) -> list[str]:
@@ -405,41 +610,56 @@ def verify(rel: Release, data: bytes, expected: str | None = None) -> list[str]:
     return checks
 
 
-def _pick(names: list[str], name: str, pattern: str, exclude: str | None) -> str:
-    hits = [
-        m
-        for m in names
-        if re.search(pattern, m, re.I)
-        and not (exclude and re.search(exclude, PurePosixPath(m).name, re.I))
-    ]
-    if len(hits) != 1:
-        listing = ", ".join(sorted(names)) or "(empty)"
-        raise FirmwareError(
-            f"{name}: expected one image matching {pattern}, found {len(hits)} "
-            f"({', '.join(hits) or 'none'}). Contents: {listing}. Use --file to pick one."
-        )
-    return hits[0]
+def _pick(names: list[str], name: str, patterns: Sequence[str]) -> str:
+    """The one member matching the first pattern that matches anything."""
+    for pattern in patterns:
+        hits = [m for m in names if re.search(pattern, m, re.I)]
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            raise FirmwareError(
+                f"{name}: expected one image matching {pattern}, found {len(hits)} "
+                f"({', '.join(hits)}). Use --file to pick one."
+            )
+    listing = ", ".join(sorted(names)) or "(empty)"
+    raise FirmwareError(
+        f"{name}: no image matching {' or '.join(patterns)}. Contents: {listing}. "
+        "Use --file to pick one."
+    )
 
 
-def extract(
-    archive: bytes, name: str, pattern: str, exclude: str | None = None
-) -> tuple[str, bytes]:
-    """(member path, content) of the one member matching `pattern`. Nothing is
-    written to disk here, so paths inside the archive cannot escape anywhere."""
+def extract(archive: bytes, name: str, patterns: str | Sequence[str]) -> tuple[str, bytes]:
+    """(member path, content) of the image in a release asset. A bare .bin or
+    .dfu asset is the image itself. Nothing is written to disk here, so paths
+    inside the archive cannot escape anywhere."""
+    pats = (patterns,) if isinstance(patterns, str) else tuple(patterns)
+    if name.endswith((".bin", ".dfu")):
+        _pick([name], name, pats)
+        return name, archive
     if name.endswith(".zip"):
         with zipfile.ZipFile(io.BytesIO(archive)) as zf:
             names = [i.filename for i in zf.infolist() if not i.is_dir()]
-            hit = _pick(names, name, pattern, exclude)
+            hit = _pick(names, name, pats)
             return hit, zf.read(hit)
     if name.endswith((".tar.xz", ".tar.gz", ".tar")):
         with tarfile.open(fileobj=io.BytesIO(archive)) as tf:
             files = {i.name: i for i in tf.getmembers() if i.isfile()}
-            hit = _pick(list(files), name, pattern, exclude)
+            hit = _pick(list(files), name, pats)
             fh = tf.extractfile(files[hit])
             if fh is None:
                 raise FirmwareError(f"{name}: cannot read {hit}")
             return hit, fh.read()
     raise FirmwareError(f"{name}: unknown archive type")
+
+
+def patterns_for(target: Target, board: str, dfu: bool = False) -> tuple[str, ...]:
+    table = {k: (v,) for k, v in target.dfu.items()} if dfu else target.images
+    if board not in table:
+        kind = "DFU image" if dfu else "image"
+        raise FirmwareError(
+            f"{target.name} has no {kind} for board {board!r} (has: {', '.join(table) or 'none'})"
+        )
+    return table[board]
 
 
 @dataclass
@@ -458,17 +678,21 @@ def get_image(
     fetcher: Fetcher = fetch,
     dest: Path | None = None,
     member_re: str | None = None,
+    board: str = "one",
+    dfu: bool = False,
 ) -> Image:
     """Download, verify and unpack the official image into the cache."""
+    patterns = (member_re,) if member_re else patterns_for(target, board, dfu)
     rel = release(target, tag, fetcher)
     data = fetcher(rel.url)
     checks = verify(rel, data, expected)
-    member, blob = extract(data, rel.asset, member_re or target.member, target.exclude)
+    member, blob = extract(data, rel.asset, patterns)
     dest = (dest or cache_dir()) / target.name / rel.tag
     dest.mkdir(parents=True, exist_ok=True)
     (dest / rel.asset).write_bytes(data)
     out = dest / PurePosixPath(member).name
-    out.write_bytes(blob)
+    if out.name != rel.asset:  # a bare .bin asset is already written
+        out.write_bytes(blob)
     return Image(target, out, sha256(blob), f"{target.repo} {rel.tag} {rel.asset}!{member}", checks)
 
 
@@ -493,8 +717,10 @@ def plan(target: Target, image: Path, radio: Radio, backup: Path | None) -> list
     return steps
 
 
-def pick_radio(radios: list[Radio], target: Target, serial: str | None) -> Radio:
-    kind = "airspy" if target.name == "airspy" else "hackrf"
+def pick_radio(
+    radios: list[Radio], target: Target, serial: str | None, notes: Sequence[str] = ()
+) -> Radio:
+    kind = target.family
     found = [r for r in radios if r.kind == kind]
     if serial:
         found = [r for r in found if r.serial.lower().endswith(serial.lower())]
@@ -504,7 +730,11 @@ def pick_radio(radios: list[Radio], target: Target, serial: str | None) -> Radio
             if any(r.kind == "hackrf-dfu" for r in radios)
             else ""
         )
-        raise FirmwareError(f"no {kind} found{' with serial ' + serial if serial else ''}{hint}")
+        busy = next((n for n in notes if "in use" in n), "")
+        raise FirmwareError(
+            f"no {kind} found{' with serial ' + serial if serial else ''}{hint}"
+            + (f". {busy}" if busy else "")
+        )
     if len(found) > 1:
         raise FirmwareError(
             f"{len(found)} {kind} radios found; choose one with --serial "
@@ -513,9 +743,110 @@ def pick_radio(radios: list[Radio], target: Target, serial: str | None) -> Radio
     return found[0]
 
 
-def guard(target: Target, radio: Radio, replace_mayhem: bool) -> list[str]:
-    """Refusals and warnings for this image on this radio."""
-    warnings = []
+# Board IDs reported by hackrf_info (libhackrf hackrf_board_id).
+HACKRF_BOARDS = {0: "Jellybean", 1: "Jawbreaker", 2: "HackRF One", 3: "rad1o", 4: "HackRF One"}
+# Lowest stock release, and lowest host tools, for a HackRF One revision.
+# r9 support came with 2023.01.1 (Mayhem's guide warns about older packages);
+# r10 is held to 2024.02.1 as a conservative floor.
+MIN_FOR_REVISION = {"r9": "2023.01.1", "r10": "2024.02.1"}
+PORTAPACKS = ("H1", "H2", "H2+", "H4M")
+# Lowest Mayhem release for a PortaPack model (H4M came out with Mayhem 2.0).
+MIN_MAYHEM = {"H4M": "v2.0.0"}
+
+
+def _older(version: str, floor: str) -> bool:
+    v, f = version_key(version), version_key(floor)
+    return bool(v) and bool(f) and v < f
+
+
+def hardware_guard(
+    target: Target,
+    radio: Radio,
+    board: str,
+    tag: str | None,
+    portapack: str | None,
+) -> list[str]:
+    """Refuse firmware that does not fit the detected hardware or host tools;
+    return the softer warnings (USB speed, hubs, battery)."""
+    warnings: list[str] = []
+    if radio.users:
+        raise FirmwareError(
+            f"the radio is in use by {', '.join(radio.users)}. Stop that first (sdrbox "
+            "stations: dashboard, or sudo systemctl stop sdrbox); flashing a radio that a "
+            "program is streaming from fails half-way."
+        )
+    if target.family == "airspy":
+        if radio.board_id not in (None, 0):
+            raise FirmwareError(
+                f"airspy_info reports board ID {radio.board_id}, not 0 (AIRSPY): this image is "
+                "for the Airspy R0/R2/Mini only"
+            )
+    else:
+        name = HACKRF_BOARDS.get(radio.board_id or -1, radio.board)
+        if radio.board_id is not None and radio.board_id not in (2, 4) and radio.board_key != "pro":
+            raise FirmwareError(
+                f"hackrf_info reports board ID {radio.board_id} ({name}); sdrbox only flashes "
+                "the HackRF One and HackRF Pro. Follow the vendor guide by hand."
+            )
+        floor = MIN_FOR_REVISION.get(radio.revision.lower())
+        if floor and radio.tools and _older(radio.tools, floor):
+            raise FirmwareError(
+                f"hardware {radio.revision} needs HackRF host tools {floor} or newer; these are "
+                f"{radio.tools}. Install a newer hackrf package (or build it from "
+                "greatscottgadgets/hackrf) first."
+            )
+        if floor and target.name == "hackrf" and tag and _older(tag, floor):
+            raise FirmwareError(
+                f"stock {tag} predates support for hardware {radio.revision} (needs {floor} or "
+                "newer): the radio would not work afterwards"
+            )
+        if radio.tools and _older(radio.tools, "2021.03.1"):
+            warnings.append(
+                f"HackRF host tools {radio.tools} are old; 2023.01.1 or newer check that an "
+                "image fits the board before writing."
+            )
+        if target.portapack and portapack:
+            if target.name == "havoc" and portapack != "H1":
+                raise FirmwareError(
+                    f"Havoc was written for the PortaPack H1, not the {portapack}; use Mayhem"
+                )
+            need = MIN_MAYHEM.get(portapack)
+            if need and target.name.startswith("mayhem") and tag and _older(tag, need):
+                raise FirmwareError(f"the PortaPack {portapack} needs Mayhem {need} or newer")
+        if target.name == "havoc" and portapack != "H1":
+            raise FirmwareError(
+                "Havoc only runs on the PortaPack H1; pass --portapack H1 if that is yours "
+                "(sdrbox cannot see the PortaPack model over USB)"
+            )
+        if target.portapack and portapack in ("H2+", "H4M"):
+            warnings.append(
+                f"PortaPack {portapack}: charge its battery or keep it on USB power while "
+                "flashing; a power cut mid-write needs DFU recovery."
+            )
+    if radio.usb:
+        if radio.usb.get("speed") and radio.usb["speed"] != "480":
+            warnings.append(
+                f"the radio runs at {radio.usb['speed']} Mbit/s, not USB 2 high speed (480): "
+                "check the cable and port."
+            )
+        if radio.usb.get("hubs"):
+            warnings.append(
+                f"the radio is behind {radio.usb['hubs']} USB hub(s) (port {radio.usb['port']}); "
+                "for flashing, a port on the PC itself or a powered hub is safer."
+            )
+    return warnings
+
+
+def guard(
+    target: Target,
+    radio: Radio,
+    replace_mayhem: bool,
+    board: str = "one",
+    tag: str | None = None,
+    portapack: str | None = None,
+) -> list[str]:
+    """Refusals (raised) and warnings for this image on this radio."""
+    warnings = hardware_guard(target, radio, board, tag, portapack)
     if target.name == "hackrf" and radio.mayhem is not False and not replace_mayhem:
         what = "runs Mayhem" if radio.mayhem else "may run Mayhem (version not recognised)"
         raise FirmwareError(
@@ -523,19 +854,32 @@ def guard(target: Target, radio: Radio, replace_mayhem: bool) -> list[str]:
             "screen and apps. Update Mayhem instead (`sdrbox firmware flash mayhem`), or pass "
             "--replace-mayhem if you really want stock firmware."
         )
-    if target.name == "mayhem":
+    if target.family == "hackrf" and (radio.board_key == "pro") != (board == "pro"):
+        raise FirmwareError(
+            f"image for board {board!r} but this radio reports {radio.board or '?'!r}; "
+            f"use --board {radio.board_key}"
+        )
+    if target.legacy:
+        warnings.append(target.legacy)
+    if target.portapack:
         warnings.append(
             "Put the PortaPack in HackRF mode first (HackRF icon on its main menu); the PC "
             "then sees a normal HackRF."
         )
+        if target.name.startswith("mayhem"):
+            warnings.append(
+                "Update the SD card to the same release afterwards (COPY_TO_SDCARD zip from "
+                "the release page): external apps only run with matching firmware."
+            )
+    if (
+        target.name == "hackrf"
+        and tag
+        and version_key(tag)
+        and version_key(tag) < version_key("2021.03.1")
+    ):
         warnings.append(
-            "Update the SD card to the same release afterwards (COPY_TO_SDCARD zip from the "
-            "release page): external apps only run with matching firmware."
-        )
-    if target.tool == "hackrf_spiflash" and radio.revision.lower() in {"r9", "r10"}:
-        warnings.append(
-            f"Hardware {radio.revision}: needs hackrf tools of 2023.01.1 or newer; Mayhem's "
-            "guide reports broken older distribution packages for r9."
+            f"{tag} predates 2021.03.1: after flashing, program the CPLD with the same "
+            "release's tools: hackrf_cpldjtag -x firmware/cpld/sgpio_if/default.xsvf"
         )
     return warnings
 
@@ -564,8 +908,15 @@ def _tty_ask(prompt: str) -> str:
 # ---------------------------------------------------------------- commands
 
 
-def cmd_status(args, out, runner: Runner = run, fetcher: Fetcher = fetch) -> int:
-    radios, notes = detect(runner)
+def cmd_status(
+    args,
+    out,
+    runner: Runner = run,
+    fetcher: Fetcher = fetch,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    radios, notes = detect(runner, sysfs, proc)
     latest: dict[str, str] = {}
     if not args.offline:
         for name in {r.target for r in radios if r.target}:
@@ -598,6 +949,9 @@ def cmd_status(args, out, runner: Runner = run, fetcher: Fetcher = fetch) -> int
                 else "",
                 "latest": new,
                 "action": action,
+                "tools": r.tools,
+                "usb": r.usb,
+                "in_use_by": r.users,
                 "notes": r.notes,
             }
         )
@@ -615,6 +969,15 @@ def cmd_status(args, out, runner: Runner = run, fetcher: Fetcher = fetch) -> int
             f"{'  latest ' + row['latest'] if row['latest'] else ''}"
             f"  -> {row['action'] or 'offline'}\n"
         )
+        usb = row["usb"] or {}
+        if usb or row["tools"]:
+            out.write(
+                f"  host tools {row['tools'] or '?'}"
+                + (f"  USB {usb.get('speed') or '?'} Mbit/s port {usb.get('port')}" if usb else "")
+                + "\n"
+            )
+        if row["in_use_by"]:
+            out.write(f"  in use by {', '.join(row['in_use_by'])}\n")
         for n in row["notes"]:
             out.write(f"  note: {n}\n")
     for n in notes:
@@ -636,46 +999,51 @@ def cmd_fetch(args, out, fetcher: Fetcher = fetch) -> int:
     return 0
 
 
-def cmd_flash(
+def _backup_path(args, radio: Radio) -> Path | None:
+    if args.no_backup:
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return backup_dir(args) / f"{radio.kind}-{radio.serial[-8:] or 'unknown'}-{stamp}.bin"
+
+
+def backup_dir(args) -> Path:
+    return Path(getattr(args, "backup_dir", None) or cache_dir() / "backups")
+
+
+def write_note(backup: Path, radio: Radio, replaced_by: str) -> dict:
+    """The .json next to a backup: what it is, so restore can check it."""
+    data = backup.read_bytes()
+    note = {
+        "kind": radio.kind,
+        "serial": radio.serial,
+        "board": radio.board,
+        "revision": radio.revision,
+        "firmware": radio.firmware,
+        "size": len(data),
+        "sha256": sha256(data),
+        "taken": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "replaced_by": replaced_by,
+    }
+    backup.with_suffix(".json").write_text(json.dumps(note, indent=2) + "\n")
+    return note
+
+
+def _write(
     args,
     out,
-    runner: Runner = run,
-    fetcher: Fetcher = fetch,
-    ask: Ask | None = None,
+    runner: Runner,
+    ask: Ask | None,
+    target: Target,
+    radio: Radio,
+    img: Image,
+    warnings: list[str],
+    title: str,
 ) -> int:
-    target = TARGETS[args.target]
-    if ask is None and sys.stdin.isatty():
-        ask = _tty_ask
-    try:
-        radios, _ = detect(runner)
-        radio = pick_radio(radios, target, args.serial)
-        warnings = guard(target, radio, args.replace_mayhem)
-        if args.file:
-            path = Path(args.file)
-            blob = path.read_bytes()
-            got = sha256(blob)
-            if not args.sha256 or got != args.sha256.lower():
-                raise FirmwareError(
-                    f"{path}: SHA-256 is {got}; a local file needs --sha256 with the value "
-                    "from the vendor's release page"
-                )
-            img = Image(target, path, got, str(path), ["--sha256"])
-        else:
-            img = get_image(target, args.tag, args.sha256, fetcher, member_re=args.member)
-    except (FirmwareError, OSError, ValueError, KeyError) as exc:
-        out.write(f"error: {exc}\n")
-        return 1
-
-    backup = None
-    if not args.no_backup:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        backup = Path(args.backup_dir or cache_dir() / "backups") / (
-            f"{radio.kind}-{radio.serial[-8:] or 'unknown'}-{stamp}.bin"
-        )
+    """Show the plan, get the serial typed, run the vendor's steps."""
+    backup = _backup_path(args, radio)
     steps = plan(target, img.path, radio, backup)
-
     out.write(
-        f"{target.title}\n"
+        f"{title}\n"
         f"  radio    {radio.board} serial {radio.serial} {radio.revision}\n"
         f"  now      {radio.firmware or '?'}\n"
         f"  image    {img.source}\n"
@@ -710,9 +1078,160 @@ def cmd_flash(
                     f"Airspy: replug and retry, then see {target.guide}.\n"
                 )
             return 1
+        if backup and "-r" in step and backup.exists():
+            write_note(backup, radio, img.source)
     out.write("Written. Unplug and replug the radio, then run: sdrbox firmware status\n")
     if backup:
-        out.write(f"Previous flash content: {backup}\n")
+        out.write(f"Previous flash content: {backup} (sdrbox firmware restore puts it back)\n")
+    return 0
+
+
+def cmd_flash(
+    args,
+    out,
+    runner: Runner = run,
+    fetcher: Fetcher = fetch,
+    ask: Ask | None = None,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    target = TARGETS[args.target]
+    if ask is None and sys.stdin.isatty():
+        ask = _tty_ask
+    try:
+        radios, notes = detect(runner, sysfs, proc)
+        radio = pick_radio(radios, target, args.serial, notes)
+        board = args.board or radio.board_key
+        warnings = guard(target, radio, args.replace_mayhem, board, args.tag, args.portapack)
+        if args.file:
+            path = Path(args.file)
+            blob = path.read_bytes()
+            got = sha256(blob)
+            if not args.sha256 or got != args.sha256.lower():
+                raise FirmwareError(
+                    f"{path}: SHA-256 is {got}; a local file needs --sha256 with the value "
+                    "from the vendor's release page"
+                )
+            img = Image(target, path, got, str(path), ["--sha256"])
+        else:
+            img = get_image(
+                target, args.tag, args.sha256, fetcher, member_re=args.member, board=board
+            )
+    except (FirmwareError, OSError, ValueError, KeyError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    return _write(args, out, runner, ask, target, radio, img, warnings, target.title)
+
+
+def list_backups(directory: Path) -> list[tuple[Path, dict]]:
+    found = []
+    for path in sorted(directory.glob("*.bin")):
+        note_path = path.with_suffix(".json")
+        try:
+            note = json.loads(note_path.read_text())
+        except (OSError, ValueError):
+            note = {}
+        found.append((path, note))
+    return found
+
+
+def cmd_backups(args, out) -> int:
+    directory = backup_dir(args)
+    found = list_backups(directory)
+    if not found:
+        out.write(f"No backups in {directory}\n")
+        return 0
+    for path, note in found:
+        what = (
+            f"{note.get('kind', '?')} serial {note.get('serial', '?')}, "
+            f"firmware {note.get('firmware') or '?'}, taken {note.get('taken', '?')}"
+            if note
+            else "no .json note: restore needs --sha256"
+        )
+        out.write(f"{path}\n  {what}\n")
+    return 0
+
+
+def cmd_restore(
+    args,
+    out,
+    runner: Runner = run,
+    ask: Ask | None = None,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    """Write a backup taken by `flash` back, with the same checks."""
+    if ask is None and sys.stdin.isatty():
+        ask = _tty_ask
+    path = Path(args.backup)
+    try:
+        blob = path.read_bytes()
+        got = sha256(blob)
+        try:
+            note = json.loads(path.with_suffix(".json").read_text())
+        except (OSError, ValueError):
+            note = {}
+        expected = (args.sha256 or note.get("sha256") or "").lower()
+        if not expected:
+            raise FirmwareError(f"{path}: no .json note next to it; pass --sha256")
+        if got != expected:
+            raise FirmwareError(f"{path}: SHA-256 {got} differs from the expected {expected}")
+        kind = note.get("kind") or args.kind
+        if kind not in ("hackrf", "airspy"):
+            raise FirmwareError(f"{path}: unknown radio kind; pass --kind hackrf|airspy")
+        target = TARGETS["hackrf" if kind == "hackrf" else "airspy"]
+        radios, notes = detect(runner, sysfs, proc)
+        radio = pick_radio(radios, target, args.serial, notes)
+        if radio.users:
+            raise FirmwareError(f"the radio is in use by {', '.join(radio.users)}; stop it first")
+        if note.get("serial") and note["serial"] != radio.serial and not args.any_radio:
+            raise FirmwareError(
+                f"this backup is from serial {note['serial']}, the radio is {radio.serial}; "
+                "pass --any-radio to write it anyway"
+            )
+    except (FirmwareError, OSError, ValueError, KeyError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    checks = ["backup note" if not args.sha256 else "--sha256"]
+    source = f"backup {path}" + (f" (was {note['firmware']})" if note.get("firmware") else "")
+    img = Image(target, path, got, source, checks)
+    warnings = []
+    if kind == "hackrf" and STOCK_HACKRF.match(note.get("firmware", "")) and radio.mayhem:
+        warnings.append("This backup holds stock firmware: the PortaPack UI goes away.")
+    return _write(args, out, runner, ask, target, radio, img, warnings, "Restore a flash backup")
+
+
+def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
+    names = [args.target] if args.target else list(TARGETS)
+    for name in names:
+        t = TARGETS[name]
+        boards = ", ".join(t.images)
+        out.write(f"{name}: {t.title}\n  {t.repo} ({t.channel}; boards: {boards})\n")
+        if t.legacy:
+            out.write(f"  note: {t.legacy}\n")
+        if args.offline:
+            continue
+        try:
+            found = releases(t, args.limit, fetcher)
+        except Exception as exc:  # network, rate limit, archived repo without releases
+            out.write(f"  releases unknown: {exc}\n")
+            continue
+        if not found:
+            out.write("  no releases\n")
+        for i, r in enumerate(found):
+            if isinstance(r, str):
+                out.write(f"  - {r}\n")
+                continue
+            pin = r.pin
+            check = (
+                "GitHub digest"
+                if r.digest
+                else "sdrbox pin"
+                if pin and pin[1]
+                else "no checksum: needs --sha256"
+            )
+            latest = "  <- default" if i == 0 else ""
+            out.write(f"  {r.tag:<24} {r.published[:10]:<10}  {r.asset}  [{check}]{latest}\n")
     return 0
 
 
@@ -747,7 +1266,7 @@ def cmd_recover(
         return 1
     target = TARGETS["hackrf"]
     try:
-        img = get_image(target, args.tag, args.sha256, fetcher, member_re=target.dfu_member)
+        img = get_image(target, args.tag, args.sha256, fetcher, board=args.board or "one", dfu=True)
     except (FirmwareError, OSError, ValueError, KeyError) as exc:
         out.write(f"error: {exc}\n")
         return 1
@@ -771,7 +1290,7 @@ def cmd_recover(
 def add_commands(sub) -> None:
     fw = sub.add_parser(
         "firmware",
-        help="check and update HackRF (stock or Mayhem) and Airspy firmware",
+        help="check, switch and update HackRF (stock, Mayhem, ...) and Airspy firmware",
         description=__doc__.split("\n\n")[0],
     )
     fsub = fw.add_subparsers(dest="firmware_command", required=True)
@@ -781,11 +1300,36 @@ def add_commands(sub) -> None:
     st.add_argument("--json", action="store_true")
     st.set_defaults(func=cmd_status)
 
+    ls = fsub.add_parser("list", help="the firmware catalogue and each one's releases")
+    ls.add_argument("target", nargs="?", choices=sorted(TARGETS))
+    ls.add_argument("--limit", type=int, default=8, help="releases per firmware (default 8)")
+    ls.add_argument("--offline", action="store_true", help="only the catalogue")
+    ls.set_defaults(func=cmd_list)
+
     def common(p, targets):
         p.add_argument("target", choices=targets)
-        p.add_argument("--tag", help="release tag (default: latest stable release)")
+        p.add_argument("--tag", help="release tag from `sdrbox firmware list` (default: newest)")
         p.add_argument("--sha256", help="expected SHA-256 of the release asset (or of --file)")
+        p.add_argument(
+            "--board",
+            choices=BOARDS,
+            help="image for this board (default: from hackrf_info; one = HackRF One, "
+            "any PortaPack)",
+        )
         p.add_argument("--member", help=argparse.SUPPRESS)
+
+    def writing(p):
+        p.add_argument(
+            "--serial", help="which radio, when several are connected (suffix is enough)"
+        )
+        p.add_argument(
+            "--confirm",
+            metavar="SERIAL",
+            help="last 4+ characters of the serial, instead of the prompt",
+        )
+        p.add_argument("--dry-run", action="store_true", help="show the steps, write nothing")
+        p.add_argument("--no-backup", action="store_true", help="do not read the old flash first")
+        p.add_argument("--backup-dir", help="where flash backups go")
 
     fe = fsub.add_parser("fetch", help="download and verify the official image, write nothing")
     common(fe, sorted(TARGETS))
@@ -794,25 +1338,37 @@ def add_commands(sub) -> None:
     fl = fsub.add_parser("flash", help="write the official image after you confirm")
     common(fl, sorted(TARGETS))
     fl.add_argument("--file", help="flash this local image instead (needs --sha256)")
-    fl.add_argument("--serial", help="which radio, when several are connected (suffix is enough)")
     fl.add_argument(
-        "--confirm",
-        metavar="SERIAL",
-        help="last 4+ characters of the serial, instead of the prompt",
+        "--portapack",
+        choices=PORTAPACKS,
+        help="your PortaPack model (USB cannot tell); checked against the firmware",
     )
+    writing(fl)
     fl.add_argument(
         "--replace-mayhem",
         action="store_true",
         help="allow stock HackRF firmware over Mayhem (removes the PortaPack UI)",
     )
-    fl.add_argument("--dry-run", action="store_true", help="show the steps, write nothing")
-    fl.add_argument("--no-backup", action="store_true", help="do not read the old flash first")
-    fl.add_argument("--backup-dir", help="where the old flash content goes")
     fl.set_defaults(func=cmd_flash)
+
+    bk = fsub.add_parser("backups", help="flash backups taken before each write")
+    bk.add_argument("--backup-dir", help="where flash backups go")
+    bk.set_defaults(func=cmd_backups)
+
+    rs = fsub.add_parser("restore", help="write a flash backup back, after you confirm")
+    rs.add_argument("backup", help="a .bin from `sdrbox firmware backups`")
+    rs.add_argument("--sha256", help="expected SHA-256, for a backup without its .json note")
+    rs.add_argument("--kind", choices=["hackrf", "airspy"], help="radio, without a .json note")
+    rs.add_argument(
+        "--any-radio", action="store_true", help="allow a backup taken from another serial"
+    )
+    writing(rs)
+    rs.set_defaults(func=cmd_restore)
 
     rc = fsub.add_parser("recover", help="HackRF DFU recovery steps (--run loads stock into RAM)")
     rc.add_argument("--run", action="store_true", help="run dfu-util with the verified .dfu")
     rc.add_argument("--tag", help="stock release tag (default: latest)")
     rc.add_argument("--sha256", help="expected SHA-256 of the release asset")
     rc.add_argument("--confirm", metavar="DFU", help="type DFU here instead of at the prompt")
+    rc.add_argument("--board", choices=["one", "pro"], default="one", help="HackRF model")
     rc.set_defaults(func=cmd_recover)

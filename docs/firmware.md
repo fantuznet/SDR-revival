@@ -19,57 +19,99 @@ adds the checks a box full of old radios needs. It never flashes on its own:
 the radio's serial number first.
 
 ```sh
-sdrbox firmware status              # installed versions, Mayhem or stock, latest releases
+sdrbox firmware status              # model, revision, host tools, USB, installed firmware, latest release
+sdrbox firmware list                # the catalogue below and each firmware's recent releases
+sdrbox firmware list hackrf --limit 20   # older stock releases, to pick one with --tag
 sdrbox firmware fetch mayhem        # download and verify only; prints the image path and SHA-256
-sdrbox firmware flash mayhem --dry-run   # the exact commands, nothing written
-sdrbox firmware flash mayhem        # PortaPack in HackRF mode first
+sdrbox firmware flash mayhem --dry-run   # the exact commands and every warning, nothing written
+sdrbox firmware flash mayhem --portapack H2   # PortaPack in HackRF mode first
 sdrbox firmware flash airspy
+sdrbox firmware backups             # flash backups taken before each write
+sdrbox firmware restore ~/.cache/sdrbox/firmware/backups/hackrf-213a4e4f-20261215-061500.bin
 sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmware into RAM
 ```
 
-What it checks before writing:
+### The catalogue
 
-1. **The radio.** It reads `hackrf_info`, `airspy_info`, `airspyhf_info` and
-   `lsusb`. With several radios of one kind connected, pick one with
-   `--serial` (the end of the serial is enough).
-2. **Mayhem or stock.** Stock HackRF releases report a `YYYY.MM.N`
+| Name | Firmware | Source | Releases |
+| --- | --- | --- | --- |
+| `hackrf` | Stock HackRF firmware (Great Scott Gadgets), HackRF One and Pro | [greatscottgadgets/hackrf](https://github.com/greatscottgadgets/hackrf/releases) | Newest by default; any older one with `--tag` |
+| `mayhem` | PortaPack Mayhem, stable | [portapack-mayhem/mayhem-firmware](https://github.com/portapack-mayhem/mayhem-firmware/releases) | Newest stable by default; older ones with `--tag` |
+| `mayhem-nightly` | PortaPack Mayhem daily build | same | Newest `nightly-tag-YYYY-MM-DD`; untested, so it carries a warning |
+| `havoc` | PortaPack Havoc (furrtek), Mayhem's archived ancestor | [furrtek/portapack-havoc](https://github.com/furrtek/portapack-havoc) | Only with `--portapack H1`; no checksums, so `--sha256` too |
+| `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
+
+Switching between them is one `flash` each way: `flash mayhem` puts Mayhem
+on (over stock, over a nightly, or over Havoc), `flash mayhem-nightly` tries
+a daily build, and `flash hackrf --replace-mayhem` goes back to stock on a
+bare HackRF. Every write keeps a backup, and `restore` puts it back.
+
+Each archive holds images for several boards; `--board` picks one, and its
+default comes from `hackrf_info`: `one` (HackRF One, with or without a
+PortaPack), `pro` (HackRF Pro), `portarf` (PortaRF, Mayhem only). All
+PortaPack models (H1, H2, H2+, H4M) run the same Mayhem image.
+
+### What it checks before writing
+
+1. **The radio and its model.** It reads `hackrf_info` (board ID, hardware
+   revision r1 to r10, host tools version), `airspy_info` (board ID, R0/R2 or
+   Mini, library version), `airspyhf_info`, `lsusb`, and sysfs (USB port,
+   hubs in between, link speed). With several radios of one kind connected,
+   pick one with `--serial` (the end of the serial is enough).
+2. **Hardware fit.** Refused: images for another board (a HackRF Pro image
+   on a One, or the reverse); boards other than the HackRF One and Pro
+   (Jawbreaker, rad1o: do those by hand); an Airspy that is not board ID 0;
+   stock releases older than the board revision supports (r9 needs 2023.01.1,
+   r10 is held to 2024.02.1); Havoc on anything but a PortaPack H1; Mayhem
+   older than v2.0.0 on a PortaPack H4M. The PortaPack model cannot be seen
+   over USB: give it with `--portapack` to get the PortaPack checks.
+3. **Host tools.** Refused when the HackRF tools are older than the board
+   revision needs (r9: 2023.01.1); a warning when they predate 2021.03.1.
+4. **Not in use.** Refused when any program holds the radio open (sdrbox
+   stations, OpenWebRX+, a decoder): `status` shows who. Stop them first, from
+   the dashboard or with `sudo systemctl stop sdrbox`.
+5. **Power and link.** A warning when the radio is not on USB 2 high speed
+   (480 Mbit/s) or sits behind a hub, and, for a PortaPack H2+ or H4M, to
+   charge the battery or keep USB power on: a power cut mid-write needs DFU
+   recovery.
+6. **Mayhem or stock.** Stock HackRF releases report a `YYYY.MM.N`
    version; Mayhem's HackRF mode reports its own (`v2.x.y`, or `n_YYMMDD`
    for nightlies). Stock firmware over Mayhem, or over a version it cannot
    recognise, is refused unless you pass `--replace-mayhem`.
-3. **The file.** Only the latest stable release (or `--tag`) from the
-   vendor's GitHub releases, never a nightly. The download must match the
-   SHA-256 GitHub publishes for the asset and the pin kept in
-   `sdrbox/src/sdrbox/firmware.py`; a release with neither (such as an Airspy
-   release not pinned yet) needs `--sha256` with a value you checked
-   yourself. A local image (`--file`) always needs `--sha256`. The weekly
+7. **The file.** From the vendor's GitHub releases only. The download must
+   match the SHA-256 GitHub publishes for the asset and/or the pin kept in
+   `sdrbox/src/sdrbox/firmware.py`; a release with neither (old releases,
+   Havoc) needs `--sha256` with a value you checked yourself. A local image
+   (`--file`) always needs `--sha256`. The weekly
    [Firmware pins](../.github/workflows/firmware-pins.yml) run downloads
-   every pinned file again and warns when a newer release is out.
-4. **A backup.** The current flash is read into
-   `~/.cache/sdrbox/firmware/backups/` first (`--no-backup` skips it). The
-   downloads stay in `~/.cache/sdrbox/firmware/<target>/<tag>/`.
-5. **Your go-ahead.** Type the last 4 characters of the serial at the
+   every pinned file again, unpacks the newest nightly, and warns when a
+   newer release is out.
+8. **A backup.** The current flash is read into
+   `~/.cache/sdrbox/firmware/backups/` first, with a `.json` note (radio,
+   serial, firmware, SHA-256); `--no-backup` skips it. `restore` checks the
+   note's SHA-256 and that the serial matches (`--any-radio` to override).
+9. **Your go-ahead.** Type the last 4 characters of the serial at the
    prompt, or pass `--confirm <serial end>` in a script. There is no
    `--yes`.
 
 Then it runs the vendor's steps: `hackrf_spiflash -r` (backup), `-w`, `-R`
-(reset) for HackRF and Mayhem; `airspy_spiflash -r … -l <size>` and `-w` for
-the Airspy. Unplug and replug the radio afterwards and run
-`sdrbox firmware status` again.
+(reset) for HackRF and the PortaPack firmwares; `airspy_spiflash -r … -l
+<size>` and `-w` for the Airspy. Unplug and replug the radio afterwards and
+run `sdrbox firmware status` again.
 
-Notes per radio:
+### Notes per radio
 
 - **Mayhem**: the image is `firmware/firmware_hackrf.bin` from the release's
-  `FIRMWARE_mayhem_<version>.zip` (the zip also holds the HackRF Pro and
-  PortaRF builds, which are never picked). After flashing, copy the
-  matching `COPY_TO_SDCARD_hackrf_…` zip of the same release to the
+  `FIRMWARE_mayhem_<version>.zip` (`firmware_hpro.bin` and
+  `firmware_portarf.bin` with `--board pro` / `portarf`). After flashing,
+  copy the matching `COPY_TO_SDCARD_hackrf_…` zip of the same release to the
   PortaPack's SD card: external apps only run with firmware of the same
-  version. Mayhem includes the HackRF firmware, so
-  nothing else needs flashing.
+  version. Mayhem includes the HackRF firmware, so nothing else needs
+  flashing.
 - **HackRF CPLD**: only firmware older than 2021.03.1 needs a separate CPLD
-  update (`hackrf_cpldjtag`). Current firmware, stock or Mayhem, loads the
-  CPLD itself at every power-up.
-- **HackRF r9 and newer** need HackRF tools of 2023.01.1 or later; Mayhem's
-  guide reports broken older distribution packages for r9.
+  update; `flash hackrf --tag <older>` prints the `hackrf_cpldjtag` step.
+  Current firmware, stock or Mayhem, loads the CPLD itself at every
+  power-up.
 - **Airspy R2 and Mini** use the same image (`airspy_rom_to_ram.bin` from the
   release zip, the one `airspy_spiflash.bat` writes on Windows). The Mini
   runs it, but gains less from rc10-6's clock changes (no Si5351).
