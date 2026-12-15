@@ -79,6 +79,16 @@ tx_guard:
   pause: []           # stations to pause during any transmission
   max_seconds: 900    # they come back by themselves after this long at most
 
+# The dashboard's TX page (docs/transmit.md): off unless `serve --allow-tx`,
+# a token and licence: callsign above. These are the defaults.
+# tx_console:
+#   max_seconds: 120                      # longest transmission
+#   max_gain: {hackrf: 10, bladerf: -10}  # TX gain ceilings in dB
+#   allow_amp: false                      # HackRF 14 dB amplifier
+#   arm_seconds: 60                       # armed request waits this long for Transmit
+#   audit_log: /var/lib/sdrbox/tx-audit.jsonl
+#   modes: [cw, nbfm, aprs, playback]
+
 # Where the antennas are: satellite passes are predicted for this point and
 # the ADS-B map is centred on it. Put your real position only in
 # /etc/sdrbox/stations.yaml (never in a public repository).

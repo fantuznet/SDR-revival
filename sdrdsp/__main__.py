@@ -29,6 +29,7 @@ With --events, rx, multi and record print one JSON object per line on stdout
 """
 
 import argparse
+import json
 import os
 import signal
 import sys
@@ -305,28 +306,75 @@ def cmd_testsignal(args):
     print(meta)
 
 
+def _tx_spec(text):
+    """hackrf or bladerf, optionally with Soapy args (hackrf:serial=...)."""
+    try:
+        spec = parse_spec(text)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if spec.kind == "file" or not spec.device.tx:
+        raise SystemExit(f"{text}: only hackrf and bladerf can transmit")
+    return spec
+
+
+def _tx_summary(args, freq):
+    from .bands import TxNotAllowed
+    from .txplan import PlanError, summary
+
+    try:
+        return summary(
+            args.device,
+            freq,
+            args.mode,
+            args.callsign,
+            lo_offset=parse_hz(args.lo_offset),
+            carrier_s=args.carrier_seconds,
+            wpm=args.wpm,
+            text=args.text,
+            aprs_text=args.aprs_text,
+            packets=args.packets,
+            recording=args.file,
+            max_seconds=args.max_seconds,
+        )
+    except (PlanError, TxNotAllowed) as exc:
+        if args.check:
+            print(json.dumps({"ok": False, "refused": str(exc)}))
+            raise SystemExit(3) from exc
+        raise SystemExit(f"refused: {exc}") from exc
+
+
 def cmd_tx_test(args):
+    freq = parse_hz(args.freq)
+    spec = _tx_spec(args.device)
+    plan = _tx_summary(args, freq)
+    if args.check:  # no GNU Radio, no radio: what would happen
+        print(json.dumps({"ok": True, **plan}))
+        return
+
     from gnuradio import blocks, gr
 
     from . import sigmf_io
-    from .bands import TxNotAllowed
-    from .tx import AUDIO_RATE, TxBaseband, baseband_message, plan
+    from .tx import APRS_DEVIATION, TxBaseband, aprs_message, baseband_message
 
-    if not args.callsign:
-        raise SystemExit("--callsign is required: the test identifies itself in Morse")
-    freq = parse_hz(args.freq)
-    try:
-        lo, band = plan(freq, args.mode, parse_hz(args.lo_offset))
-    except TxNotAllowed as exc:
-        raise SystemExit(f"refused: {exc}") from exc
-    msg = baseband_message(args.mode, args.callsign, args.carrier_seconds, args.wpm)
-    tx_rate = parse_hz(args.rate)
-    bb = TxBaseband(args.mode, msg, tx_rate, freq - lo)
+    lo = plan["lo"]
+    call = plan["callsign"]
+    if args.mode == "playback":
+        from .tx import PlaybackSource
+
+        bb = PlaybackSource(args.file, call, args.wpm)
+        tx_rate = bb.rate
+    else:
+        tx_rate = parse_hz(args.rate)
+        if args.mode == "aprs":
+            msg = aprs_message(call, args.aprs_text, args.packets)
+            bb = TxBaseband("aprs", msg, tx_rate, freq - lo, deviation=APRS_DEVIATION)
+        else:
+            msg = baseband_message(args.mode, call, args.carrier_seconds, args.wpm, args.text)
+            bb = TxBaseband(args.mode, msg, tx_rate, freq - lo)
     tb = gr.top_block("sdrdsp tx-test")
-    secs = msg.size / AUDIO_RATE
+    secs = plan["seconds"]
     print(
-        f"{args.mode.upper()} test on {fmt_hz(freq)} ({band.name}), LO {fmt_hz(lo)}, "
-        f"{secs:.1f} s, ID {args.callsign.upper()}",
+        f"{plan['what']} on {fmt_hz(freq)} ({plan['band']}), LO {fmt_hz(lo)}, {secs:.1f} s",
         file=sys.stderr,
     )
 
@@ -345,10 +393,7 @@ def cmd_tx_test(args):
         print(f"dry run written to {data} (nothing transmitted)", file=sys.stderr)
         return
 
-    spec = parse_spec(args.device)
     dev = spec.device
-    if not dev.tx:
-        raise SystemExit(f"{dev.label} cannot transmit")
     if not args.dummy_load:
         raise SystemExit(
             "add --dummy-load to confirm a dummy load (or filtered antenna) is connected"
@@ -399,7 +444,15 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
         sink.write_setting(k, v)
     tb.connect(bb, sink)
     print("transmitting; Ctrl-C stops", file=sys.stderr)
-    _run(tb, secs + 1.0)
+    # Never longer than the plan said (plus the radio's start-up), whatever happens.
+    _run(tb, min(secs + 1.0, args.max_seconds + 1.0))
+
+
+def cmd_tx_bands(args):
+    from .bands import load_tx_bands
+
+    bands = [{"name": b.name, "low": b.low, "high": b.high} for b in load_tx_bands()]
+    print(json.dumps({"bands": bands}))
 
 
 # ------------------------------------------------------------------ parser
@@ -563,10 +616,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_hub(sub)
 
-    tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
-    tx.add_argument("device", choices=["hackrf", "bladerf"])
+    tx = sub.add_parser(
+        "tx-test", help="low-power CW/NBFM/APRS/playback test with ID (licensed hams)"
+    )
+    tx.add_argument("device", help="hackrf or bladerf, optionally hackrf:serial=...")
     tx.add_argument("freq")
-    tx.add_argument("mode", choices=["cw", "nbfm"])
+    tx.add_argument("mode", choices=["cw", "nbfm", "aprs", "playback"])
     tx.add_argument("--callsign", required=True)
     tx.add_argument(
         "--dummy-load", action="store_true", help="confirm a dummy load or filtered antenna"
@@ -581,6 +636,21 @@ def build_parser() -> argparse.ArgumentParser:
     tx.add_argument("--lo-offset", default="100k", help="LO sits this far below the signal")
     tx.add_argument("--carrier-seconds", type=float, default=5.0)
     tx.add_argument("--wpm", type=float, default=18)
+    tx.add_argument("--text", default="", help="cw/nbfm: sent before 'DE <call>' (default VVV)")
+    tx.add_argument("--aprs-text", default="", help="aprs: the packet's info field")
+    tx.add_argument("--packets", type=int, default=1, help="aprs: how many packets (1-5)")
+    tx.add_argument("--file", help="playback: your own recording (x.sigmf-meta)")
+    tx.add_argument(
+        "--max-seconds",
+        type=float,
+        default=300.0,
+        help="refuse anything longer, and stop by then whatever happens",
+    )
+    tx.add_argument(
+        "--check",
+        action="store_true",
+        help="print the plan as JSON and exit (no radio, no GNU Radio)",
+    )
     tx.add_argument(
         "--setting",
         action="append",
@@ -601,6 +671,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="transmit without asking sdrbox (no receiver near the antenna)",
     )
     tx.set_defaults(fn=cmd_tx_test)
+
+    sub.add_parser("tx-bands", help="the TX band allowlist as JSON").set_defaults(fn=cmd_tx_bands)
     return p
 
 

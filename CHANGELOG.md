@@ -13,6 +13,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- TX page in the dashboard (`/tx`, the **Transmit** link) for licensed
+  amateurs: CW beacon, NBFM test tone, APRS packets with your callsign, or
+  playback of one of your own IQ recordings, from the HackRF or the bladeRF.
+  Off unless `sdrbox serve --allow-tx`, a dashboard token and `licence:
+  callsign` are all set. Arm (power limits, `sdrdsp tx-test --check` against
+  the TX band allowlist), confirm by typing the callsign, a big STOP button,
+  a hard time limit, the TX guard pauses nearby receivers and sdrbox holds
+  the radio meanwhile; every step goes to `/var/lib/sdrbox/tx-audit.jsonl`
+  (`tx_console:` section, docs/transmit.md). OpenWebRX+ stays receive-only.
+- `sdrdsp tx-test` modes `aprs` (AX.25 via AFSK1200, `--aprs-text`,
+  `--packets`) and `playback` (`--file`, CW ID before and after), `--text`
+  for the CW/MCW message, `--max-seconds`, `--check` (the plan as JSON, no
+  GNU Radio needed), a device with Soapy args (`hackrf:serial=...`), and
+  `sdrdsp tx-bands` (the allowlist as JSON).
+
 - APRS (`decoder: direwolf`) and pager (`decoder: multimon`) stations run on
   an Airspy, HackRF or bladeRF, and on a radio on an edge node: `sdrdsp rx`
   demodulates NBFM and feeds the decoder the audio rtl_fm would. HackRF,

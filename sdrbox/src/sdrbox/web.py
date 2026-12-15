@@ -30,7 +30,7 @@ CSRF_HEADER = "X-Sdrbox"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
-OPEN_PATHS = ("/", "/kiosk", "/api/auth", "/api/login", "/api/logout")
+OPEN_PATHS = ("/", "/kiosk", "/tx", "/api/auth", "/api/login", "/api/logout")
 FEED_ON_PAGE = 60
 
 
