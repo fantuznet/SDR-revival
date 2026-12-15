@@ -25,8 +25,39 @@ def test_readsb():
     assert argv[-1] == "/srv/sdr/decoded/s"
 
 
-def test_readsb_needs_rtl():
+def test_readsb_needs_rtl_or_airspy():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    with pytest.raises(commands.CommandError, match="needs an RTL-SDR or an Airspy"):
+        commands.build(st, Device("hackrf", "0000000000000000457863c8"), spec, S)
+
+
+def test_readsb_on_an_airspy_runs_airspy_adsb_into_readsb():
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", gain=17, bias_tee=True)
+    here = commands.Settings(data_dir=Path("/srv/sdr"), location=(46.2, 6.1))
+    argv = commands.build(st, Device("airspy", "a74068c82f531693"), spec, here)
+    assert argv[:2] == ["bash", "-c"]
+    script = argv[2]
+    assert "airspy_adsb -v" in script and "-s 0xa74068c82f531693" in script
+    assert "-g 17" in script and " -b " in script and "-m 12" in script
+    assert "-c 127.0.0.1:30104:beast" in script
+    assert "readsb --net-only --lat 46.20000 --lon 6.10000" in script
+    assert "--net-bi-port 30104 --net-bo-port 30005" in script
+    assert "--write-json /srv/sdr/decoded/s" in script
+    assert script.endswith("wait -n; exit 1")
+    # Defaults: automatic gain, no bias tee.
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    script = commands.build(st, AIR, spec, S)[2]
+    assert "-g auto" in script and " -b " not in script and "-s 0xa7" in script
+
+
+def test_readsb_airspy_gain_is_a_step():
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", gain=38.6)
+    with pytest.raises(commands.CommandError, match="0 to 21"):
+        commands.build(st, AIR, spec, S)
+
+
+def test_dump1090_still_needs_rtl():
+    st, spec = station(run="decoder", decoder="dump1090", freq="1090M")
     with pytest.raises(commands.CommandError, match="needs an RTL-SDR"):
         commands.build(st, AIR, spec, S)
 

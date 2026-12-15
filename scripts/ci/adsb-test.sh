@@ -21,7 +21,12 @@ build() {
   again=$(scripts/06-adsb.sh --no-map)
   echo "$again"
   [[ $again == *"already installed"* ]] || { echo "FAIL: second run rebuilt readsb" >&2; exit 1; }
-  echo "readsb builds and installs"
+  # airspy_adsb: pinned download, checksum, runs on this system's glibc.
+  scripts/06-adsb.sh --no-map --airspy
+  airspy_adsb -h 2>&1 | grep -q -- "-m <mlat_freq>" || { echo "FAIL: airspy_adsb does not run" >&2; exit 1; }
+  [[ $(scripts/06-adsb.sh --no-map --airspy) == *"airspy_adsb already installed"* ]] \
+    || { echo "FAIL: second run reinstalled airspy_adsb" >&2; exit 1; }
+  echo "readsb builds and installs; airspy_adsb installs and runs"
 }
 
 map() {
@@ -33,6 +38,7 @@ devices:
   rtl-adsb: {match: {driver: rtlsdr, serial: "00001090"}, ppm: 1.5}
 stations:
   adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 38.6, bias_tee: true}
+  adsb-airspy: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 17, bias_tee: true, autostart: false}
 location: {lat: 45.0, lon: 7.0, alt: 400}
 EOF
   # 1. sdrbox's readsb command line, run by the real readsb: every option
@@ -55,6 +61,26 @@ EOF
   echo "$out" | tail -n 5
   if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help"; then
     echo "FAIL: readsb rejected an option sdrbox passes" >&2; exit 1
+  fi
+  # 1b. The Airspy pair (airspy_adsb into readsb): both accept every option
+  #     (airspy_adsb then stops because no Airspy is plugged in).
+  $SUDO scripts/06-adsb.sh --no-map --airspy
+  script=$(python3 - "$tmp/stations.yaml" <<'EOF'
+import sys
+from pathlib import Path
+from sdrbox import commands, config
+from sdrbox.inventory import Device
+conf = config.load(sys.argv[1])
+st = conf.stations["adsb-airspy"]
+s = commands.Settings(data_dir=Path("/tmp/adsb-ci"), location=commands.location_of(conf.sections))
+print(commands.build(st, Device("airspy", "a74068c82f531693"), conf.devices["rtl-adsb"], s)[2])
+EOF
+)
+  echo "sdrbox runs (Airspy): $script"
+  out=$(timeout 20 bash -c "$script" 2>&1 || true)
+  echo "$out" | tail -n 8
+  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Display this help screen"; then
+    echo "FAIL: readsb or airspy_adsb rejected an option sdrbox passes" >&2; exit 1
   fi
   # 2. The map: readsb without a radio (network only) on the Beast port, the
   #    pinned tar1090 container reading it, the page served on 8078.

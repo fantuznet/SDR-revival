@@ -110,9 +110,21 @@ def _ppm(spec: DeviceSpec, flag: str) -> list[str]:
 BEAST_PORT = 30005
 
 
+# airspy_adsb pushes Beast frames into readsb on this local port.
+AIRSPY_BEAST_IN = 30104
+
+
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    _rtl_only(st, dev)
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
+    if dev.driver == "airspy":
+        return _readsb_airspy(st, dev, spec, s, where)
+    if dev.driver != "rtlsdr":
+        _local_only(st, dev, "readsb")
+        raise CommandError(
+            f"station {st.name!r}: readsb needs an RTL-SDR or an Airspy, "
+            f"device is {dev.driver}; point the station at one of those (sdrbox devices)"
+        )
+    _rtl_only(st, dev)
     return [
         "readsb",
         "--device-type",
@@ -130,6 +142,64 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
+
+
+def _readsb_airspy(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
+) -> list[str]:
+    """Airspy: airspy_adsb demodulates (12 MHz oversampling on an R2) and pushes
+    Beast frames to readsb, which serves the map's Beast port and aircraft.json.
+    Either one exiting stops both, so the supervisor restarts the pair."""
+    _local_only(st, dev, "airspy_adsb")
+    serial = dev.serial if dev.serial.lower().startswith("0x") else f"0x{dev.serial}"
+    if st.gain is not None and not 0 <= st.gain <= 21:
+        raise CommandError(
+            f"station {st.name!r}: on an Airspy, gain is a step from 0 to 21 "
+            f"(airspy_adsb), not {st.gain:g}; leave it out for automatic gain"
+        )
+    gain = f"{int(st.gain)}" if st.gain is not None else "auto"
+    airspy = [
+        "airspy_adsb",
+        "-v",
+        "-t",
+        "90",
+        "-f",
+        "1",
+        "-w",
+        "5",
+        "-P",
+        "5",
+        "-C",
+        "60",
+        "-E",
+        "20",
+        "-s",
+        serial,
+        "-g",
+        gain,
+        "-m",
+        str(int(st.extra.get("mlat_freq", 12))),
+        *(["-b"] if st.extra.get("bias_tee") else []),
+        "-c",
+        f"127.0.0.1:{AIRSPY_BEAST_IN}:beast",
+    ]
+    readsb = [
+        "readsb",
+        "--net-only",
+        *where,
+        "--net",
+        "--net-bi-port",
+        str(AIRSPY_BEAST_IN),
+        "--net-bo-port",
+        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        "--write-json",
+        str(live_json_dir(s, st.name)),
+    ]
+    script = (
+        f"{shlex.join(readsb)} & r=$!; sleep 1; {shlex.join(airspy)} & a=$!; "
+        'trap \'kill "$r" "$a" 2>/dev/null\' EXIT INT TERM; wait -n; exit 1'
+    )
+    return ["bash", "-c", script]
 
 
 def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
