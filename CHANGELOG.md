@@ -13,6 +13,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- ADS-B on a HackRF: a `decoder: readsb` station on a HackRF uses readsb's
+  own HackRF driver (`06-adsb.sh` now builds readsb with `HACKRF=yes` and
+  rebuilds an older build without it). `gain:` is the LNA (0-40 dB),
+  `vga_gain:`, `amp:` and `bias_tee:` are optional
+  ([docs/adsb.md](docs/adsb.md#with-a-hackrf)).
 - ADS-B on an Airspy: a `decoder: readsb` station on an Airspy runs
   `airspy_adsb` (12 MHz on an R2) into readsb, which still feeds the map.
   `06-adsb.sh` installs `airspy_adsb` (pinned, sha256-checked) when an

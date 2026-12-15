@@ -25,10 +25,32 @@ def test_readsb():
     assert argv[-1] == "/srv/sdr/decoded/s"
 
 
-def test_readsb_needs_rtl_or_airspy():
+def test_readsb_needs_a_supported_radio():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
-    with pytest.raises(commands.CommandError, match="needs an RTL-SDR or an Airspy"):
-        commands.build(st, Device("hackrf", "0000000000000000457863c8"), spec, S)
+    with pytest.raises(commands.CommandError, match="needs an RTL-SDR, an Airspy or a HackRF"):
+        commands.build(st, Device("bladerf", "f00d"), spec, S)
+
+
+def test_readsb_on_a_hackrf_uses_its_own_driver():
+    hackrf = Device("hackrf", "0000000000000000457863c8")
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    argv = commands.build(st, hackrf, spec, S)
+    assert argv[:5] == ["readsb", "--device-type", "hackrf", "--device", hackrf.serial]
+    assert argv[argv.index("--gain") + 1] == "32"
+    assert argv[argv.index("--hackrf-vgagain") + 1] == "48"
+    assert "--hackrf-enable-ampgain" not in argv and "--enable-biastee" not in argv
+    assert "--ppm" not in argv  # readsb applies ppm to RTL sticks only
+    assert argv[argv.index("--net-bo-port") + 1] == "30005"
+    st, spec = station(
+        run="decoder", decoder="readsb", freq="1090M", gain=27, vga_gain=31, amp=True, bias_tee=True
+    )
+    argv = commands.build(st, hackrf, spec, S)
+    assert argv[argv.index("--gain") + 1] == "24"  # LNA steps of 8 dB
+    assert argv[argv.index("--hackrf-vgagain") + 1] == "30"  # 2 dB steps
+    assert "--hackrf-enable-ampgain" in argv and "--enable-biastee" in argv
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", gain=45)
+    with pytest.raises(commands.CommandError, match="0 to 40 dB"):
+        commands.build(st, hackrf, spec, S)
 
 
 def test_readsb_on_an_airspy_runs_airspy_adsb_into_readsb():

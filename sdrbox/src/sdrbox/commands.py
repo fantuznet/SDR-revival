@@ -118,10 +118,12 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
     where = ["--lat", f"{s.location[0]:.5f}", "--lon", f"{s.location[1]:.5f}"] if s.location else []
     if dev.driver == "airspy":
         return _readsb_airspy(st, dev, spec, s, where)
+    if dev.driver == "hackrf":
+        return _readsb_hackrf(st, dev, s, where)
     if dev.driver != "rtlsdr":
         _local_only(st, dev, "readsb")
         raise CommandError(
-            f"station {st.name!r}: readsb needs an RTL-SDR or an Airspy, "
+            f"station {st.name!r}: readsb needs an RTL-SDR, an Airspy or a HackRF, "
             f"device is {dev.driver}; point the station at one of those (sdrbox devices)"
         )
     _rtl_only(st, dev)
@@ -134,6 +136,43 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         *_gain(st, "--gain"),
         *_ppm(spec, "--ppm"),
         # Powers an LNA or filtered preamp on the coax (RTL-SDR Blog V3 only).
+        *(["--enable-biastee"] if st.extra.get("bias_tee") else []),
+        *where,
+        "--net",
+        "--net-bo-port",
+        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        "--write-json",
+        str(live_json_dir(s, st.name)),
+    ]
+
+
+def _readsb_hackrf(st: Station, dev: Device, s: Settings, where: list[str]) -> list[str]:
+    """HackRF (in HackRF mode, not PortaPack/Mayhem): readsb's own HackRF
+    driver, receive only. gain: the LNA, 0-40 dB in 8 dB steps (default 32);
+    vga_gain: baseband 0-62 dB in 2 dB steps (default 48); amp: true adds the
+    ~11 dB RF amplifier (keep it off near an airport)."""
+    _local_only(st, dev, "readsb")
+    lna = 32.0 if st.gain is None else st.gain
+    if not 0 <= lna <= 40:
+        raise CommandError(
+            f"station {st.name!r}: on a HackRF, gain is the LNA, 0 to 40 dB "
+            f"(8 dB steps), not {lna:g}"
+        )
+    vga = int(st.extra.get("vga_gain", 48))
+    if not 0 <= vga <= 62:
+        raise CommandError(f"station {st.name!r}: vga_gain is 0 to 62 dB, not {vga}")
+    return [
+        "readsb",
+        "--device-type",
+        "hackrf",
+        "--device",
+        dev.serial,
+        "--gain",
+        f"{int(lna) // 8 * 8}",
+        "--hackrf-vgagain",
+        str(vga // 2 * 2),
+        *(["--hackrf-enable-ampgain"] if st.extra.get("amp") else []),
+        # Antenna port power (3.3 V, 50 mA) for a mast LNA.
         *(["--enable-biastee"] if st.extra.get("bias_tee") else []),
         *where,
         "--net",
