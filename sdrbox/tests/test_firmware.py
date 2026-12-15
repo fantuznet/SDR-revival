@@ -357,7 +357,13 @@ def test_flash_dry_run_shows_vendor_steps(tmp_path, monkeypatch):
     assert code == 0 and "Dry run: nothing written" in text
     assert "hackrf_spiflash -d 0000000000000000457863c8213a4e4f -w " in text
     assert " -r " in text and "hackrf_spiflash -d 0000000000000000457863c8213a4e4f -R" in text
-    assert [c[0] for c in run.calls] == ["hackrf_info", "airspy_info", "airspyhf_info", "lsusb"]
+    assert [c[0] for c in run.calls] == [
+        "hackrf_info",
+        "airspy_info",
+        "airspyhf_info",
+        "lsusb",
+        "bladeRF-cli",
+    ]
 
 
 def test_flash_refuses_without_confirmation(tmp_path, monkeypatch):

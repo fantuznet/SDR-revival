@@ -27,8 +27,38 @@ def test_readsb():
 
 def test_readsb_needs_a_supported_radio():
     st, spec = station(run="decoder", decoder="readsb", freq="1090M")
-    with pytest.raises(commands.CommandError, match="needs an RTL-SDR, an Airspy or a HackRF"):
-        commands.build(st, Device("bladerf", "f00d"), spec, S)
+    with pytest.raises(commands.CommandError, match="an Airspy, a HackRF or a bladeRF"):
+        commands.build(st, Device("limesdr", "f00d"), spec, S)
+
+
+def test_readsb_on_a_bladerf_runs_the_adsb_fpga_into_readsb():
+    blade = Device("bladerf", "f12ce1037830a1b27f3ceeba1f521413")
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M")
+    here = commands.Settings(data_dir=Path("/srv/sdr"), location=(46.2, 6.1))
+    argv = commands.build(st, blade, spec, here)
+    assert argv[:2] == ["bash", "-c"]
+    script = argv[2]
+    assert script.startswith("cd /var/lib/sdrbox/bladerf-adsb || exit 1;")
+    assert "sdrbox firmware fetch bladerf-adsb --dest /var/lib/sdrbox/bladerf-adsb" in script
+    assert "readsb --net-only --lat 46.20000 --lon 6.10000" in script
+    assert "--net-ri-port 30001 --net-bo-port 30005" in script
+    assert "bladeRF_adsb max 10 6 &" in script
+    assert script.endswith("wait -n; exit 1")
+    st, spec = station(
+        run="decoder", decoder="readsb", freq="1090M", lna="mid", vga1=20, vga2=3, fpga_dir="/x y"
+    )
+    script = commands.build(st, blade, spec, S)[2]
+    assert "bladeRF_adsb mid 20 3 &" in script and script.startswith("cd '/x y'")
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", lna="unified")
+    assert "bladeRF_adsb unified &" in commands.build(st, blade, spec, S)[2]
+    for bad, match in (
+        ({"gain": 30}, "not gain"),
+        ({"lna": "loud"}, "min, mid, max or unified"),
+        ({"vga1": 2}, "vga1 is 5 to 30"),
+    ):
+        st, spec = station(run="decoder", decoder="readsb", freq="1090M", **bad)
+        with pytest.raises(commands.CommandError, match=match):
+            commands.build(st, blade, spec, S)
 
 
 def test_readsb_on_a_hackrf_uses_its_own_driver():

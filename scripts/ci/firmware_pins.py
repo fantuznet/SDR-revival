@@ -6,6 +6,12 @@ its size and SHA-256 (and GitHub's own digest when it has one), and check
 that `sdrbox firmware` finds exactly one image to flash in it. Then list each
 target's latest stable release and say whether it is pinned yet.
 
+bladeRF images come from Nuand's own pages (not GitHub releases): every
+file of each target's newest version is downloaded and compared with the
+SHA-256 Nuand publishes (copied into sdrbox.firmware_bladerf), older
+versions are spot-checked with their x40 file, and the pages are read for a
+version newer than the catalogue.
+
 An empty pin prints the measured SHA-256 as a warning (to copy into PINS)
 instead of failing. Run weekly by .github/workflows/firmware-pins.yml, or by
 hand:
@@ -15,12 +21,56 @@ hand:
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdrbox" / "src"))
 
 from sdrbox import firmware as fw
+from sdrbox import firmware_bladerf as blade
+
+NUAND_PAGES = {
+    "bladerf-fx3": "https://www.nuand.com/fx3_images/",
+    "bladerf-hosted": "https://www.nuand.com/fpga_images/",
+}
+
+
+def check_bladerf() -> int:
+    failures = 0
+    for target in blade.TARGETS.values():
+        for i, version in enumerate(target.versions):
+            keys = (
+                list(version.files) if i == 0 else [k for k in version.files if k in ("x40", "fx3")]
+            )
+            for key in keys:
+                size = "x40" if key == "fx3" else key
+                length, pin = version.files[key]
+                url = blade.url_of(version, size)
+                try:
+                    data = fw.fetch(url)
+                except Exception as exc:
+                    print(f"::error::{url}: {exc}")
+                    failures += 1
+                    continue
+                got = fw.sha256(data)
+                print(f"{target.name} {version.tag} {key}: {len(data)} bytes sha256 {got}")
+                if got != pin or (length and len(data) != length):
+                    print(f"::error::{url}: pinned {pin} ({length or '?'} B), got {got}")
+                    failures += 1
+    for name, page in NUAND_PAGES.items():
+        try:
+            text = fw.fetch(page).decode("utf-8", "replace")
+        except Exception as exc:
+            print(f"::warning::{page}: {exc}")
+            continue
+        found = re.findall(r"\d{4}-\d{2}-\d{2}\s*-\s*(?:fpga_)?(v\d+\.\d+\.\d+)", text)
+        newest = max(found, key=fw.version_key, default="")
+        known = blade.TARGETS[name].versions[0].tag
+        print(f"{name}: Nuand's newest {newest or '?'}, catalogue {known}")
+        if newest and fw.version_key(newest) > fw.version_key(known):
+            print(f"::warning::{name} {newest} is out on {page} and not in sdrbox's catalogue")
+    return failures
 
 
 def check_images(target: fw.Target, asset: str, data: bytes) -> int:
@@ -101,6 +151,7 @@ def main() -> int:
                 except fw.FirmwareError as exc:
                     print(f"::error::{r.tag}: {exc}")
                     failures += 1
+    failures += check_bladerf()
     return 1 if failures else 0
 
 

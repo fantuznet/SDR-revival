@@ -5,7 +5,9 @@
 #
 # For HackRF (stock or Mayhem) and Airspy, prefer `sdrbox firmware`: it
 # downloads the vendor's release, checks its SHA-256, backs up the flash and
-# refuses stock HackRF firmware over Mayhem (docs/firmware.md).
+# refuses stock HackRF firmware over Mayhem (docs/firmware.md). For bladeRF,
+# `sdrbox firmware flash bladerf-fx3` / `load bladerf-hosted` add Nuand's
+# checksums, model checks and flash backups.
 #
 # Usage:
 #   ./03-update-firmware.sh airspy  <airspy-firmware.bin>
