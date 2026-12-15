@@ -17,6 +17,7 @@ build() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git >/dev/null
   scripts/06-adsb.sh --no-map
   readsb --version
+  readsb --help 2>&1 | grep -q -- '--hackrf-vgagain' || { echo "FAIL: readsb built without HackRF support" >&2; exit 1; }
   # A second run finds it installed and builds nothing.
   again=$(scripts/06-adsb.sh --no-map)
   echo "$again"
@@ -39,6 +40,7 @@ devices:
 stations:
   adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 38.6, bias_tee: true}
   adsb-airspy: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 17, bias_tee: true, autostart: false}
+  adsb-hackrf: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M, gain: 24, vga_gain: 40, amp: true, bias_tee: true, autostart: false}
 location: {lat: 45.0, lon: 7.0, alt: 400}
 EOF
   # 1. sdrbox's readsb command line, run by the real readsb: every option
@@ -61,6 +63,25 @@ EOF
   echo "$out" | tail -n 5
   if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help"; then
     echo "FAIL: readsb rejected an option sdrbox passes" >&2; exit 1
+  fi
+  # 1a. On a HackRF: readsb's own driver, every option known (then it fails
+  #     only because no HackRF is plugged in).
+  mapfile -t argv < <(python3 - "$tmp/stations.yaml" <<'EOF'
+import sys
+from pathlib import Path
+from sdrbox import commands, config
+from sdrbox.inventory import Device
+conf = config.load(sys.argv[1])
+st = conf.stations["adsb-hackrf"]
+s = commands.Settings(data_dir=Path("/tmp/adsb-ci"), location=commands.location_of(conf.sections))
+print("\n".join(commands.build(st, Device("hackrf", "0000000000000000457863c8"), conf.devices["rtl-adsb"], s)))
+EOF
+)
+  echo "sdrbox runs (HackRF): ${argv[*]}"
+  out=$(timeout 20 "${argv[@]}" 2>&1 || true)
+  echo "$out" | tail -n 5
+  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help|not supported|unknown device type"; then
+    echo "FAIL: readsb rejected the HackRF options sdrbox passes" >&2; exit 1
   fi
   # 1b. The Airspy pair (airspy_adsb into readsb): both accept every option
   #     (airspy_adsb then stops because no Airspy is plugged in).

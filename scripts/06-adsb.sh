@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ADS-B on its own RTL stick (or an Airspy): builds readsb from source at a pinned release
+# ADS-B on its own RTL stick (or an Airspy or a HackRF): builds readsb from source at a pinned release
 # (the same version on Debian and Ubuntu, no distro package relied on) and
 # starts the aircraft map (tar1090 container).
 # sdrbox runs readsb as the `adsb` station; this script only installs it.
@@ -23,8 +23,10 @@ REPO="$(cd .. && pwd)"
 READSB_URL="https://github.com/wiedehopf/readsb"
 READSB_TAG="v3.16.22"
 READSB_COMMIT="a56e7979b9adbecff1a28954da7618c639ead2ac"
-READSB_DEPS=(git build-essential pkg-config libusb-1.0-0-dev librtlsdr-dev
+READSB_DEPS=(git build-essential pkg-config libusb-1.0-0-dev librtlsdr-dev libhackrf-dev
              libncurses-dev zlib1g-dev libzstd-dev)
+# RTL-SDR and HackRF drivers built in (an Airspy goes through airspy_adsb).
+READSB_MAKE=(RTLSDR=yes HACKRF=yes)
 SRC=/opt/sdr-box/src/readsb
 # airspy_adsb binaries for glibc >= 2.36, from wiedehopf/airspy-conf at a
 # fixed commit, each checked by sha256.
@@ -52,7 +54,7 @@ if [[ $dry == 1 ]]; then
   info "Dry run: nothing is changed"
   echo "apt-get install ${READSB_DEPS[*]}"
   echo "git clone $READSB_URL $SRC; check out $READSB_TAG ($READSB_COMMIT)"
-  echo "make RTLSDR=yes; install readsb to /usr/local/bin/readsb"
+  echo "make ${READSB_MAKE[*]}; install readsb to /usr/local/bin/readsb"
   echo "airspy_adsb: $airspy (auto = when an Airspy is plugged in) -> /usr/local/bin/airspy_adsb"
   [[ $map == 1 ]] && echo "sdrbox --config $STATIONS adsb env --write $REPO/adsb/.env; docker compose up -d (in $REPO/adsb)"
   exit 0
@@ -61,7 +63,8 @@ need_root
 
 info "readsb $READSB_TAG"
 have readsb && current=$(readsb --version 2>&1 || true) || current=""
-if [[ $current == *"version: ${READSB_TAG#v} "* ]]; then
+# Rebuild a readsb from before HackRF support was added (same version).
+if [[ $current == *"version: ${READSB_TAG#v} "* ]] && readsb --help 2>&1 | grep -q -- '--hackrf-vgagain'; then
   ok "readsb ${READSB_TAG#v} is already installed"
 else
   apt-get update -qq
@@ -73,7 +76,7 @@ else
   got=$(git -C "$SRC" rev-parse HEAD)
   [[ $got == "$READSB_COMMIT" ]] || die "readsb $READSB_TAG is $got, expected $READSB_COMMIT; not building"
   make -C "$SRC" -s clean >/dev/null 2>&1 || true
-  make -C "$SRC" -s -j"$(nproc)" RTLSDR=yes OPTIMIZE="-O2"
+  make -C "$SRC" -s -j"$(nproc)" "${READSB_MAKE[@]}" OPTIMIZE="-O2"
   install -m 0755 "$SRC/readsb" /usr/local/bin/readsb
   ok "$(/usr/local/bin/readsb --version 2>&1 | head -n1)"
 fi

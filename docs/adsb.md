@@ -86,6 +86,28 @@ stations:
 - The Airspy is then busy with ADS-B around the clock. To keep it for
   OpenWebRX+ HF, put ADS-B on an RTL stick as above.
 
+## With a HackRF
+
+readsb drives a HackRF with its own driver (built in by `06-adsb.sh`),
+receive only. With a PortaPack, switch it to HackRF mode first (Mayhem:
+"HackRF" on the main menu); in PortaPack mode the PC can't open it.
+
+```yaml
+devices:
+  hackrf: {match: {driver: hackrf}}
+stations:
+  adsb: {device: hackrf, run: decoder, decoder: readsb, freq: 1090M}
+```
+
+- `gain:` is the LNA, 0 to 40 dB in 8 dB steps (default 32).
+  `vga_gain:` is the baseband gain, 0 to 62 dB in 2 dB steps (default 48).
+  `amp: true` adds the ~11 dB RF amplifier: leave it off near an airport,
+  strong replies overload it. `bias_tee: true` powers a mast LNA from the
+  antenna port (3.3 V, 50 mA).
+- A HackRF is 8-bit with no front-end filter. A 1090 MHz filter in line helps
+  a lot, and an RTL stick or the Airspy usually decodes more aircraft.
+- readsb's `ppm` correction only applies to RTL sticks.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit
