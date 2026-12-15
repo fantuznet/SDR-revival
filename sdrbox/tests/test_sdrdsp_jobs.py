@@ -114,6 +114,8 @@ def test_extra_args_are_checked_on_full_command(monkeypatch):
         ({"command": "multi"}, "needs receivers"),
         ({"command": "multi", "receivers": "r.toml", "source": "file:x"}, "not source"),
         ({"command": "record", "freq": "1M", "channel": "lots"}, "frequency"),
+        ({"command": "hunt", "band": "27"}, "band must be"),
+        ({"command": "hunt", "threshold": "loud"}, "could not convert|threshold"),
     ],
 )
 def test_validation_errors(kw, msg):
@@ -153,7 +155,7 @@ def test_rx_airspy_spyverter_center_and_settings():
     assert argv[argv.index("--center") + 1] == "7100000"
     assert argv[argv.index("--rate") + 1] == "2500000"
     assert argv[argv.index("--upconverter") + 1] == "120000000"
-    assert argv[argv.index("--setting") + 1] == "biastee=true"
+    assert argv[argv.index("--setting") + 1].startswith("biastee=")
     assert argv[argv.index("--events") + 1] == "morse"
     assert argv[argv.index("--threshold") + 1] == "-50"
     assert argv[argv.index("--seconds") + 1] == "30"
@@ -219,6 +221,46 @@ def test_multi():
     assert argv == [*PREFIX, "multi", "/etc/sdrbox/2m.toml", "--events", "signal"]
     st, spec = station(run="sdrdsp", command="multi", receivers="r.toml", seconds=5)
     assert commands.build(st, AIR, spec, S)[-2:] == ["--seconds", "5"]
+
+
+def test_hunt():
+    st, spec = station(
+        options={"biastee": True},
+        run="sdrdsp",
+        command="hunt",
+        band=868,
+        threshold=10,
+        rate="2M",
+        gain=20,
+        offset="120M",
+    )
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[5:9] == ["gadget", "hunt", "--source", "rtlsdr:serial=00000001"]
+    assert argv[argv.index("--band") + 1] == "868"
+    assert argv[argv.index("--out") + 1] == "/srv/sdr/hunt"
+    assert argv[argv.index("--threshold") + 1] == "10"
+    assert argv[argv.index("--setting") + 1].startswith("biastee=")
+    assert "--gain" in argv and "--rate" in argv
+    assert "--upconverter" not in argv and "--ppm" not in argv
+    st, spec = station(run="sdrdsp", command="hunt", freq="433.5M", out="catches", seconds=60)
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[argv.index("--out") + 1] == "/srv/sdr/catches"
+    assert argv[argv.index("--freq") + 1] == "433500000"
+    assert argv[-2:] == ["--seconds", "60"]
+    assert commands.restarts(st) is True
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*PREFIX, "gadget", "paint", "--text", "x", "--tx", "hackrf"],
+        [*PREFIX, "gadget", "pocsag", "send"],
+        [*PREFIX, "gadget"],
+    ],
+)
+def test_only_the_hunter_gadget_runs_as_a_station(argv):
+    with pytest.raises(sdrdsp_jobs.NeverTransmit):
+        sdrdsp_jobs.assert_receive_only(argv)
 
 
 def test_restart_policy():

@@ -626,6 +626,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_hub(sub)
 
+    from .gadgets.cli import add_parser as add_gadget
+
+    add_gadget(sub)
+
     tx = sub.add_parser("tx-test", help="low-power CW/NBFM test with Morse ID (licensed hams)")
     tx.add_argument("device", choices=["hackrf", "bladerf"])
     tx.add_argument("freq")

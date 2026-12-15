@@ -81,6 +81,17 @@ sdrbox serve --wspr-log /var/lib/sdrbox/wspr/ALL_WSPR.TXT --wspr-locator AA00aa 
 The same data is at `GET /api/radiolog`. Decoding uses the sdrdsp package;
 details in [inventions.md](inventions.md#wspr).
 
+## Gadgets panel
+
+The **Gadgets** panel is the playful side of the box
+([gadgets.md](gadgets.md)): the **sensor bestiary**, every rtl_433 device
+type heard in the last 30 days with its class, count, number of
+individuals (salted hashes, never IDs) and rarity, plus achievements; and
+the **signal hunter**'s latest catches (time, frequency, length, strength
+and what the pulse analyzer thinks it is) from `<data dir>/hunt/hunt.jsonl`
+(`sdrbox serve --hunt-dir` for another folder). The same data is at
+`GET /api/gadgets`.
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last

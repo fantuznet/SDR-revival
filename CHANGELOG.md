@@ -27,6 +27,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   you save (with the reason), offers the decoder names, and takes the names
   people type (`multimon-ng`, `ais`, `acars`, `dire wolf`). The "only one
   station may autostart" error says how to fix it.
+- Gadgets in the spirit of the Flipper Zero and PortaPack Mayhem,
+  `sdrdsp gadget ...` ([docs/gadgets.md](docs/gadgets.md)): `convert`
+  (Flipper `.sub` RAW/BinRAW and Mayhem `.C16`/`.C8` to and from SigMF),
+  `pulses` (ProtoView-style analyzer: frames, PWM/pulse-distance/Manchester,
+  bits, chip family), `hunt` (signal hunter: a SigMF snippet and a
+  `hunt.jsonl` line for every burst; also a `run: sdrdsp`, `command: hunt`
+  station), `bestiary` (every rtl_433 device type heard, rarity and
+  achievements, IDs hashed), `fox` (fox-hunt level bar and rising beep),
+  and for licensed amateurs `paint` (text or pictures on a waterfall),
+  `pocsag` (make and decode pages) and `chat` (AX.25 AFSK 1200 messages).
+  The three that can transmit write a SigMF file by default and go on air
+  only with `--tx`, inside an allowed band, with a callsign and Morse ID,
+  through the TX guard. No replay of others' remotes, no rolling-code
+  attacks, no jamming.
+- Dashboard **Gadgets** panel and `GET /api/gadgets`: the bestiary from
+  the message store and the hunter's latest catches.
+
 - APRS (`decoder: direwolf`) and pager (`decoder: multimon`) stations run on
   an Airspy, HackRF or bladeRF, and on a radio on an edge node: `sdrdsp rx`
   demodulates NBFM and feeds the decoder the audio rtl_fm would. HackRF,

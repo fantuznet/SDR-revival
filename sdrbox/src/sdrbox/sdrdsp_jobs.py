@@ -5,6 +5,8 @@
     record: {device: airspy, run: sdrdsp, command: record, freq: 137.9M,
              rate: 2.5M, channel: 200k, seconds: 900}
     multi:  {device: airspy, run: sdrdsp, command: multi, receivers: /etc/sdrbox/2m.toml}
+    hunt:   {device: rtl-2, run: sdrdsp, command: hunt, band: 868, threshold: 12}
+            (`sdrdsp gadget hunt`: a recording of every burst in <data dir>/hunt)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.
@@ -29,7 +31,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi")
+COMMANDS = ("rx", "record", "multi", "hunt")
+HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
 # Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
 PIPE_COMMANDS = ("rx", "iq")
 MODES = ("wbfm", "nbfm", "am")
@@ -93,6 +96,11 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError("sdrdsp multi needs receivers: <path to receivers.toml>")
         if source is not None:
             raise ValueError("sdrdsp multi takes its devices from the receivers file, not source")
+    if command == "hunt":
+        if str(raw.get("band", "433")) not in HUNT_BANDS:
+            raise ValueError(f"sdrdsp hunt band must be one of {', '.join(HUNT_BANDS)}")
+        if raw.get("threshold") is not None:
+            float(raw["threshold"])
     for key in ("center", "channel"):
         if key in raw:
             parse_hz(raw[key])
@@ -192,6 +200,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             argv += ["--seconds", str(x["seconds"])]
         return assert_receive_only(argv)
     target = device_spec(st, dev, spec, s)
+    if command == "hunt":
+        return assert_receive_only(_hunt_argv(prefix, target, st, spec, s))
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":
         argv.append(x["mode"])
@@ -227,6 +237,30 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     return assert_receive_only(argv)
 
 
+def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s: Settings):
+    x = st.extra
+    out = Path(str(x.get("out") or s.data_dir / "hunt")).expanduser()
+    if not out.is_absolute():
+        out = s.data_dir / out
+    argv = [*prefix, "gadget", "hunt", "--source", target, "--band", str(x.get("band", "433"))]
+    argv += ["--out", str(out)]
+    if st.freq:
+        argv += ["--freq", str(st.freq)]
+    if x.get("threshold") is not None:
+        argv += ["--threshold", f"{float(x['threshold']):g}"]
+    # hunt takes rate, gain and Soapy settings; no upconverter or ppm.
+    flags = hardware_flags(st, spec)
+    keep, i = [], 0
+    while i < len(flags):
+        if flags[i] in ("--rate", "--gain", "--setting"):
+            keep += flags[i : i + 2]
+        i += 2
+    argv += keep
+    if x.get("seconds"):
+        argv += ["--seconds", str(x["seconds"])]
+    return argv
+
+
 def assert_receive_only(argv: Iterable[str]) -> list[str]:
     """Last check before a command runs: an sdrdsp receive job, nothing that sends."""
     argv = [str(a) for a in argv]
@@ -236,6 +270,8 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         sub = argv[i + 1]
     except (ValueError, IndexError):
         raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
+    if sub == "gadget":  # of the gadgets only the hunter, which only listens
+        sub = argv[i + 2] if len(argv) > i + 2 else ""
     if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
         raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
     return argv
