@@ -46,6 +46,7 @@ FEATURES: list[str] = [
     "sdrbox.tdoa_node",
     "sdrbox.radiolog",
     "sdrbox.kiosk",
+    "sdrbox.firmware",
 ]
 
 
