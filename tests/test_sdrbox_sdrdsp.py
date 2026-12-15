@@ -170,3 +170,57 @@ def test_record_job_writes_sigmf_and_reports_it(tmp, recording):
         assert done[0]["seconds"] > 3
     finally:
         mgr.shutdown()
+
+
+@pytest.fixture(scope="module")
+def aprs_meta(tmp_path_factory):
+    base = tmp_path_factory.mktemp("aprs-station") / "aprs"
+    write_test_recording(base, "nbfm", rate=1.2e6, center=144.6e6, offset=200e3, snr_db=25, aprs=8)
+    return f"{base}.sigmf-meta"
+
+
+@pytest.mark.parametrize(
+    ("decoder", "tool", "extra", "needle"),
+    [
+        ("direwolf", "direwolf", {}, "N0CALL-9>APRS"),
+        ("multimon", "multimon-ng", {"modes": ["AFSK1200"]}, "sdrbox perf test packet"),
+    ],
+)
+@pytest.mark.parametrize("driver", ["airspy", "hackrf"])
+def test_fm_decoder_station_on_a_non_rtl_radio_decodes(
+    aprs_meta, decoder, tool, extra, needle, driver
+):
+    """The exact command sdrbox runs for an APRS / pager station on an Airspy or
+    HackRF (sdrdsp rx nbfm -> fd 3 -> the decoder), fed from a recording."""
+    import shutil
+
+    from sdrbox.inventory import Device
+
+    from sdrbox import commands
+
+    if not shutil.which(tool):
+        pytest.skip(f"{tool} not installed")
+    conf = cfg.parse(
+        {
+            "devices": {"r": {"match": {"driver": driver}}},
+            "stations": {
+                "aprs": {
+                    "device": "r",
+                    "run": "decoder",
+                    "decoder": decoder,
+                    "freq": "144.8M",
+                    "source": f"file:{aprs_meta}",
+                    **extra,
+                }
+            },
+        }
+    )
+    s = Settings(scripts_dir=ROOT / "scripts", sdrdsp_dir=ROOT, sdrdsp_python=sys.executable)
+    argv = commands.build(conf.stations["aprs"], Device(driver, "a7"), conf.devices["r"], s)
+    assert argv[0] == "sh" and "rtl_fm" not in argv[2]
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    if decoder == "multimon":
+        assert p.stdout.count(needle) == 8, p.stderr[-2000:]
+    else:
+        got = {line.split(":>")[-1] for line in p.stdout.splitlines() if needle in line}
+        assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]

@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- APRS (`decoder: direwolf`) and pager (`decoder: multimon`) stations run on
+  an Airspy, HackRF or bladeRF, and on a radio on an edge node: `sdrdsp rx`
+  demodulates NBFM and feeds the decoder the audio rtl_fm would. HackRF,
+  bladeRF and remote RTL sticks tune 250 kHz off the channel (DC spike);
+  `offset:` (upconverter) now works for these stations on an RTL stick too.
+  The job log says when the sdrdsp package (GNU Radio) is missing. The setup
+  wizard offers APRS on the Airspy when no RTL stick is left for it.
+- rtl_433 stations on an Airspy or HackRF ask for a rate the radio can do
+  (2.5 and 2 MS/s) instead of rtl_433's 250 kS/s, and refuse an Airspy rate
+  it cannot sample at. dump1090 on a non-RTL radio points to `decoder: readsb`.
+
 - bladeRF in `sdrbox firmware`: FX3 firmware (`bladerf-fx3`) and FPGA images
   from Nuand's pages, checked against Nuand's published SHA-256: the
   standard hosted image (`bladerf-hosted`, v0.14.0 to v0.16.0), the ADS-B

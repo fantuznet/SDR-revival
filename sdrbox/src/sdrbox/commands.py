@@ -9,12 +9,13 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import sdrdsp_jobs
 from .config import DeviceSpec, Station
 from .inventory import Device
+from .units import parse_hz
 
 
 class CommandError(ValueError):
@@ -303,6 +304,11 @@ def _readsb_bladerf(st: Station, dev: Device, s: Settings, where: list[str]) -> 
 
 
 def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if dev.driver in ("airspy", "hackrf", "bladerf") and not dev.remote:
+        raise CommandError(
+            f"station {st.name!r}: dump1090 needs an RTL-SDR, device is {dev.driver}; "
+            "use decoder: readsb, which runs on an Airspy, a HackRF or a bladeRF too"
+        )
     _rtl_only(st, dev)
     return [
         "dump1090-fa",
@@ -317,23 +323,111 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
     ]
 
 
+# rtl_433 asks for 250 kS/s, which only an RTL-SDR (and a bladeRF) can do:
+# the slowest rate each other radio runs at. Airspy R2 2.5M (Mini: 3M), HackRF
+# 2M (its lowest with the baseband filter), set `rate:` to change it.
+RTL433_RATE = {"airspy": 2_500_000, "hackrf": 2_000_000}
+RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
+
+
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
     local_rtl = dev.driver == "rtlsdr" and not dev.remote
     target = f":{dev.serial}" if local_rtl else dev.soapy_args()
     cmd = ["rtl_433", "-d", target, "-f", str(st.freq), "-M", "time:iso", "-F", "json"]
-    if st.rate:
-        cmd += ["-s", str(st.rate)]
+    rate = st.rate or RTL433_RATE.get(dev.driver)
+    allowed = RTL433_RATES.get(dev.driver)
+    if st.rate and allowed and st.rate not in allowed:
+        raise CommandError(
+            f"station {st.name!r}: an {dev.driver} samples at "
+            f"{' or '.join(f'{r / 1e6:g}M' for r in allowed)}, not {st.rate}"
+        )
+    if rate:
+        cmd += ["-s", str(rate)]
     return cmd + _gain(st, "-g") + _ppm(spec, "-p")
 
 
-def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, consumer: str) -> list[str]:
-    _rtl_only(st, dev)
-    rate = st.rate or 22050
-    gain = f" -g {st.gain:g}" if st.gain is not None else ""
-    ppm = f" -p {spec.ppm:g}" if spec.ppm else ""
-    fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain}{ppm} -"
-    return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
+# Audio rate each FM decoder reads when sdrdsp demodulates (workbench replay
+# uses the same): Dire Wolf takes 48 kHz as is, multimon-ng wants 22050 Hz.
+SDRDSP_AUDIO_RATE = {"direwolf": 48000, "multimon": 22050}
+
+# Zero-IF radios (RTL-SDR, HackRF, bladeRF) have a spike at the tuned
+# frequency: sdrdsp tunes this far off and picks the channel out of the band.
+# The Airspy samples a real IF and has no such spike.
+DC_OFFSET_HZ = 250_000
+
+# One 12.5 kHz channel needs little bandwidth: run the wideband radios at a
+# low rate they do well instead of sdrdsp's defaults (8 and 5 MS/s).
+FM_PIPE_RATE = {"hackrf": 2_000_000, "bladerf": 2_000_000}
+
+
+def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: str) -> list[str]:
+    """FM audio into a decoder (Dire Wolf, multimon-ng).
+
+    A local RTL-SDR uses rtl_fm, as before. Any other radio sdrdsp knows
+    (Airspy, HackRF, bladeRF), and any radio on an edge node (SoapyRemote),
+    goes through `sdrdsp rx ... nbfm`, which writes the same 16-bit audio.
+    """
+    if dev.driver == "rtlsdr" and not dev.remote and not st.offset:
+        rate = st.rate or 22050
+        gain = f" -g {st.gain:g}" if st.gain is not None else ""
+        ppm = f" -p {spec.ppm:g}" if spec.ppm else ""
+        fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain}{ppm} -"
+        return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
+    return _sdrdsp_fm_pipe(st, dev, spec, s, consumer)
+
+
+def _sdrdsp_fm_pipe(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: str
+) -> list[str]:
+    decoder = st.decoder or ""
+    if dev.driver not in sdrdsp_jobs.DRIVERS:
+        raise CommandError(
+            f"station {st.name!r}: {decoder} needs an RTL-SDR, an Airspy, a HackRF or a "
+            f"bladeRF, device is {dev.driver}"
+        )
+    # Here `rate` is the radio's sample rate (rtl_fm took it as the audio rate).
+    if st.rate is not None and st.rate < 200_000:
+        raise CommandError(
+            f"station {st.name!r}: on {dev.driver}, rate is the radio's sample rate "
+            f"(e.g. 2.5M on an Airspy), not {st.rate}; leave it out for the default"
+        )
+    audio = SDRDSP_AUDIO_RATE[decoder]
+    if st.rate is None and dev.driver in FM_PIPE_RATE:
+        st = replace(st, rate=FM_PIPE_RATE[dev.driver])
+    center = st.extra.get("center")
+    live = st.extra.get("source") is None  # `source: file:` replays a recording
+    if center is None and live and dev.driver != "airspy" and st.freq:
+        center = st.freq + DC_OFFSET_HZ
+    rx = [
+        "env",
+        f"PYTHONPATH={s.sdrdsp_dir}",
+        s.sdrdsp_python,
+        "-m",
+        "sdrdsp",
+        "rx",
+        sdrdsp_jobs.device_spec(st, dev, spec, s),
+        str(st.freq),
+        "nbfm",
+        *(["--center", str(parse_hz(center))] if center is not None else []),
+        *sdrdsp_jobs.hardware_flags(st, spec),
+        "--out",
+        f"fd:3:{audio}",
+    ]
+    sdrdsp_jobs.assert_receive_only(rx)
+    py = shlex.quote(s.sdrdsp_python)
+    missing = (
+        f"{decoder} on {dev.driver} needs sdrdsp with GNU Radio (package sdrdsp); "
+        "an edge node without it can lend the radio to the main box instead"
+    )
+    # fd 3 carries the audio; sdrdsp's own messages on stdout go to stderr.
+    # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
+    script = (
+        f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
+        f"{shlex.join(rx)} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | "
+        f"{consumer.format(rate=audio)}"
+    )
+    return ["sh", "-c", script]
 
 
 def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
@@ -343,13 +437,13 @@ def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
 
 
 def _direwolf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    return _fm_pipe(st, dev, spec, direwolf_cmd(s))
+    return _fm_pipe(st, dev, spec, s, direwolf_cmd(s))
 
 
 def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
     flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
-    return _fm_pipe(st, dev, spec, f"multimon-ng -t raw {flags} -")
+    return _fm_pipe(st, dev, spec, s, f"multimon-ng -t raw {flags} -")
 
 
 DECODERS = {

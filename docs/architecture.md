@@ -24,8 +24,8 @@ watches health, and shows it all on one page.
 | Listening, waterfall, many demodulators in a browser | OpenWebRX+ (Docker) |
 | ADS-B | readsb / dump1090-fa |
 | ISM sensors 433/868 MHz | rtl_433 |
-| APRS, packet | Direwolf (fed by rtl_fm or a Soapy pipe) |
-| Pagers, misc | multimon-ng |
+| APRS, packet | Direwolf (fed by rtl_fm, or by `sdrdsp rx` on any other radio) |
+| Pagers, misc | multimon-ng (fed the same way) |
 | Satellites | SatDump (on recordings sdrbox schedules per pass) |
 | Raw capture | `scripts/record-iq.sh` (SigMF) |
 | Own receive chains, many channels per radio, slices of IQ | `sdrdsp` (GNU Radio, this repository) |
@@ -135,6 +135,29 @@ flowchart LR
     RTL stick serials. readsb itself is an ordinary decoder station that
     serves Beast on 30005 ([adsb.md](adsb.md)). Devices may be marked
     `clock: external` (10 MHz reference); `bench` then checks the lock.
+
+### Which radio runs which decoder
+
+| Decoder | RTL-SDR | Airspy | HackRF | bladeRF | Radio on an edge node |
+| --- | --- | --- | --- | --- | --- |
+| readsb (ADS-B) | readsb's RTL driver | airspy_adsb into readsb | readsb's HackRF driver | Nuand's ADS-B FPGA into readsb | no: run it on the node |
+| dump1090 | yes | no (use readsb) | no (use readsb) | no (use readsb) | no |
+| rtl_433 | its RTL driver | SoapySDR, 2.5 MS/s | SoapySDR, 2 MS/s | SoapySDR | SoapyRemote |
+| direwolf (APRS) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
+| multimon (pagers) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
+| recorder | record-iq.sh | record-iq.sh | record-iq.sh | record-iq.sh | no: use `run: sdrdsp`, `command: record` |
+
+For Dire Wolf and multimon-ng on anything but a local RTL stick (or an RTL
+stick behind an upconverter, `offset:`), sdrbox runs
+`sdrdsp rx <radio> <freq> nbfm --out fd:3:<rate> | decoder`: the same audio
+rtl_fm would give, 48 kHz for Dire Wolf and 22050 Hz for multimon-ng. This
+needs the `sdrdsp` package (GNU Radio); the job says so in its log when it is
+missing. On those radios `rate:` is the radio's sample rate (default
+2.5 MS/s on an Airspy R2, 2 MS/s on a HackRF or bladeRF), `gain:` its gain, and
+HackRF, bladeRF and remote RTL sticks tune 250 kHz off the channel so their
+DC spike stays out of it (`center:` to choose another tuning). The same
+`sdrdsp rx` reads `source: file:<rec>.sigmf-meta` to replay a recording into
+the station's decoder.
 
 ## sdrdsp jobs
 

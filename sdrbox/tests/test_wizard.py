@@ -348,3 +348,16 @@ def test_profile_option(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRBOX_BOARD", "pi4")
     assert wizard.run_setup(args(tmp_path, yes=True, profile="full"), io.StringIO()) == 0
     assert "run: openwebrx" in (tmp_path / "stations.yaml").read_text()
+
+
+def test_airspy_offers_aprs_when_no_rtl_stick_is_left_for_it():
+    found = [Device.from_kwargs(d) for d in EDGE_RADIOS[:2] + EDGE_RADIOS[3:4]]
+    p = wizard.propose(found, wizard.Prompter(io.StringIO(), assume_yes=True), spyverter=False)
+    aprs = cfg.parse(p.as_dict()).stations["aprs"]
+    assert (aprs.device, aprs.decoder, aprs.autostart) == ("airspy", "direwolf", False)
+    # With a third RTL stick, APRS stays on it and the Airspy gets none.
+    found = [Device.from_kwargs(d) for d in EDGE_RADIOS[:4]]
+    p = wizard.propose(found, wizard.Prompter(io.StringIO(), assume_yes=True), spyverter=False)
+    conf = cfg.parse(p.as_dict())
+    assert [s.device for s in conf.stations.values() if s.decoder == "direwolf"] != ["airspy"]
+    assert sum(s.decoder == "direwolf" for s in conf.stations.values()) == 1

@@ -165,8 +165,10 @@ stations:
 - What works with a remote radio: OpenWebRX+ (sdrbox writes its
   `soapy_remote` device type), `run: sdrdsp`, rtl_433, and SDR++ or GNU
   Radio on a free station (device string `driver=remote,remote=tcp://sdrbox-pi.local:55132,remote:driver=airspy`).
-- What does not: readsb, direwolf, multimon and recordings with
-  `record-iq.sh` open the USB device themselves. Run those on the Pi.
+- direwolf and multimon stations on the main box also work with a remote
+  radio: `sdrdsp rx` demodulates it over SoapyRemote.
+- What does not: readsb and recordings with `record-iq.sh` open the USB
+  device themselves. Run those on the Pi.
 - The main box needs the SoapyRemote client module (`soapysdr-module-remote`,
   in the base package list) and mDNS (`libnss-mdns`) for `.local` names, or
   use the Pi's IP address.

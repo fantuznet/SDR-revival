@@ -104,7 +104,6 @@ S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/
     "kw",
     [
         {"run": "decoder", "decoder": "readsb", "freq": "1090M"},
-        {"run": "decoder", "decoder": "direwolf", "freq": "144.8M"},
         {"run": "recorder", "freq": "100M"},
     ],
 )
@@ -112,6 +111,13 @@ def test_usb_tools_refuse_remote_radios(kw):
     st, spec = station(**kw)
     with pytest.raises(commands.CommandError, match="edge node"):
         commands.build(st, FAR_RTL, spec, S)
+
+
+def test_direwolf_on_a_remote_radio_demodulates_with_sdrdsp():
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M")
+    script = commands.build(st, FAR_RTL, spec, S)[2]
+    assert "rtl_fm" not in script
+    assert f"rtlsdr:serial={FAR_RTL.serial},remote={URL}" in script
 
 
 def test_rtl_433_uses_soapyremote_for_remote_rtl():
