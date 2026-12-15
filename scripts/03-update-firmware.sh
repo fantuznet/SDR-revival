@@ -3,6 +3,10 @@
 # anything is written. Run 02-check-devices.sh <device> first to see the
 # current versions.
 #
+# For HackRF (stock or Mayhem) and Airspy, prefer `sdrbox firmware`: it
+# downloads the vendor's release, checks its SHA-256, backs up the flash and
+# refuses stock HackRF firmware over Mayhem (docs/firmware.md).
+#
 # Usage:
 #   ./03-update-firmware.sh airspy  <airspy-firmware.bin>
 #   ./03-update-firmware.sh bladerf-fx3   [bladeRF_fw.img]   (default: packaged image)
@@ -17,7 +21,7 @@ what="${1:-}"; file="${2:-}"
 
 case "$what" in
   airspy)
-    [[ -f "$file" ]] || die "Give the firmware .bin from https://github.com/airspy/airspyone_firmware/releases (current: v1.0.0-rc10-6)"
+    [[ -f "$file" ]] || die "Give the firmware .bin from https://github.com/airspy/airspyone_firmware/releases (current: v1.0.0-rc10-6), or run: sdrbox firmware flash airspy"
     usb_present "$USB_AIRSPY" || die "Airspy not found on USB"
     airspy_info | grep -E 'Firmware|Serial' || true
     confirm "Write $(basename "$file") to the Airspy SPI flash?" || exit 1
@@ -53,7 +57,10 @@ HackRF One with PortaPack: keep the Mayhem firmware.
 Flashing stock HackRF firmware (hackrf_spiflash) would remove the PortaPack
 screen and apps, so this script never does it.
 
-To update Mayhem:
+To update Mayhem with checks (SHA-256, flash backup, confirmation):
+  sdrbox firmware flash mayhem
+
+Or by hand:
   1. Download the latest stable release (not nightly) from
      https://github.com/portapack-mayhem/mayhem-firmware/releases
   2. Follow the project's guide:

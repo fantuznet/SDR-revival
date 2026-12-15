@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrbox firmware` (`status`, `fetch`, `flash`, `recover`): firmware
+  updates for HackRF (stock and PortaPack Mayhem) and Airspy R2 / Mini,
+  following the vendors' own update guides and tools. It detects the
+  installed version and whether a HackRF runs Mayhem, offers the latest
+  stable release only, checks its SHA-256 against GitHub's asset digest and
+  a pin in sdrbox, reads the old flash into a backup, and writes only after
+  you type the radio's serial. Stock firmware is never written over Mayhem
+  without `--replace-mayhem`. Airspy HF+ is reported, not flashed. Weekly
+  "Firmware pins" workflow re-downloads the pinned releases
+  ([docs/firmware.md](docs/firmware.md#sdrbox-firmware-check-and-update)).
 - SD-card low-write mode (`sdr-sd-card`, `scripts/09-sd-card.sh`), built into
   the Raspberry Pi images: journal and `/tmp` in RAM, root filesystem
   `noatime,commit=60`, dirty pages written after 60 s, no swap file on the

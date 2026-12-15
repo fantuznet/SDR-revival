@@ -17,7 +17,7 @@ sudo reboot
 
 ./scripts/02-check-devices.sh rtlsdr   # both RTL sticks; warns on duplicate serials
 ./scripts/02-check-devices.sh airspy
-./scripts/03-update-firmware.sh hackrf # read first: keeps Mayhem on the PortaPack
+sdrbox firmware status               # firmware versions; updates: docs/firmware.md
 ./scripts/02-check-devices.sh hackrf   # PortaPack in HackRF mode
 ./scripts/02-check-devices.sh bladerf  # x115, FPGA autoloaded from the package
 
