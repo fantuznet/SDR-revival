@@ -144,13 +144,9 @@ FX3 = BladeTarget(
             "2.0.0",
             "/fx3/bladeRF_fw_v2.3.2.img",
         ),
-        Version(
-            "v2.2.0",
-            "2018-06-28",
-            {"fx3": (0, "1864efba7302c36e24d62565e0e8aed9877e7abd3fd34193a28785f865917a0f")},
-            "2.0.0",
-            "/fx3/bladeRF_fw_v2.2.0.img",
-        ),
+        # v2.2.0 is left out: the file Nuand serves (sha256 10c9936f...)
+        # differs from the SHA-256 on Nuand's page (1864efba...), so neither
+        # can be trusted. It is superseded by v2.3.2 for every board anyway.
     ),
     guide=GUIDE_FX3,
     can_flash=True,
