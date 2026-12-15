@@ -140,25 +140,19 @@ gui=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || gui=(--no-gui)
 SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs --gpu "${gui[@]}"
 command -v sdrbox >/dev/null || { echo "FAIL: sdrbox did not install"; exit 1; }
 dpkg -s sdrdsp-vulkan >/dev/null 2>&1 || { echo "FAIL: sdrdsp-vulkan did not install"; exit 1; }
-# The compilers were only needed to build sdrdsp-vulkan: mark them as
-# automatically installed, so autoremove takes them unless something needs them.
-apt-get purge -y -qq glslang-tools libvulkan-dev >/dev/null || true
+# ADS-B: readsb (RTL-SDR and HackRF built in), airspy_adsb for an Airspy and
+# bladeRF_adsb with the ADS-B FPGA for a bladeRF 1 (x40, x115). No radio is
+# plugged in at build time, so ask for each; the generic x86_64 airspy_adsb
+# runs on any PC. No map here (tar1090 is a container; the live image has no
+# Docker): the dashboard's aircraft list still works.
+SDRBOX_BLADERF_SIZE="x40 x115" SDRBOX_AIRSPY_ARCH="$([[ $ARCH == amd64 ]] && echo x86_64 || echo arm64)" \
+  "$SRC/scripts/06-adsb.sh" --no-map --airspy --bladerf
+command -v readsb >/dev/null || { echo "FAIL: readsb did not build"; exit 1; }
+# The compilers and headers were only needed to build sdrdsp-vulkan, readsb
+# and bladeRF_adsb: mark them as automatically installed, then remove them
+# (image/purge-build-tools.sh keeps the libraries the built programs use).
 apt-mark auto gcc make libc6-dev >/dev/null 2>&1 || true
-apt-get autoremove --purge -y -qq >/dev/null || true
-# autoremove keeps what another package merely recommends or suggests, which
-# kept the whole C compiler (about 130 MB). Remove the toolchain explicitly,
-# but only if nothing else would go with it.
-TOOLCHAIN_RE='^(gcc(-[0-9]+)?(-[a-z0-9_-]+-linux-gnu)?|libgcc-[0-9]+-dev|libstdc\+\+-[0-9]+-dev|binutils(-[a-z0-9_-]+-linux-gnu)?(-common)?|libbinutils|libctf(-nobfd)?[0-9]*|libsframe[0-9]*|libgprofng[0-9]*|libcc1-[0-9]+|make|libc6-dev|libc-dev-bin|linux-libc-dev|libcrypt-dev|rpcsvc-proto|libtirpc-dev|libnsl-dev|manpages-dev)(:[a-z0-9]+)?$'
-mapfile -t TOOLCHAIN < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}' | grep -E "$TOOLCHAIN_RE" || true)
-if (( ${#TOOLCHAIN[@]} > 0 )); then
-  extra="$(apt-get -s purge "${TOOLCHAIN[@]}" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -vE "$TOOLCHAIN_RE" || true)"
-  if [[ -z "$extra" ]]; then
-    apt-get purge -y -qq "${TOOLCHAIN[@]}" >/dev/null && echo "  C toolchain removed (${#TOOLCHAIN[@]} packages)"
-    apt-get autoremove --purge -y -qq >/dev/null || true
-  else
-    echo "WARN: C toolchain kept; removing it would also remove: $(echo "$extra" | tr '\n' ' ')"
-  fi
-fi
+bash "$SRC/image/purge-build-tools.sh" || { echo "FAIL: a program in /usr/local/bin lost a library"; exit 1; }
 dpkg -s libvulkan1 mesa-vulkan-drivers >/dev/null || { echo "FAIL: Vulkan runtime went with the build tools"; exit 1; }
 # The image installs without recommends (size); add what our packages
 # recommend, as apt does on a normal install (decoders, firmware loaders,

@@ -137,6 +137,18 @@ stations:
 - An XB-300 (Nuand's LNA and PA board) or a 1090 MHz filter and LNA helps,
   as with any radio.
 
+## In the images
+
+The Raspberry Pi SD-card images and the live USB images (and systems
+installed from them) already carry readsb, `airspy_adsb`, `bladeRF_adsb` and
+the verified ADS-B FPGA images for the bladeRF 1 (`adsbx40.rbf`,
+`adsbx115.rbf` in `/var/lib/sdrbox/bladerf-adsb`): a station works offline
+with any of the four radios. For a bladeRF 2.0 micro, fetch its image once:
+`sudo sdrbox firmware fetch bladerf-adsb --size xA4 --dest /var/lib/sdrbox/bladerf-adsb`.
+The live images install the generic x86_64 `airspy_adsb`; on your own PC,
+`sudo scripts/06-adsb.sh --airspy` swaps in the faster build for the CPU.
+The images have no compiler: re-running `06-adsb.sh` installs what it needs.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit

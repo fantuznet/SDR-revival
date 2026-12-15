@@ -17,7 +17,12 @@ on:
     paths:
       - image/build-live.sh
       - image/live/**
+      - image/purge-build-tools.sh
+      - config/packages/base.list
       - scripts/01-install.sh
+      - scripts/06-adsb.sh
+      - scripts/09-sd-card.sh
+      - scripts/lib.sh
       - scripts/build-debs.sh
       - scripts/ci/live-image-check.sh
       - scripts/ci/live-boot-test.sh
