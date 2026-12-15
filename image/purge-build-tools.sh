@@ -49,6 +49,11 @@ purge_set() {
     echo "WARN: part of the $label kept; removing all of it would also remove: $(echo "$extra" | tr '\n' ' ')"
     (( ${#ok[@]} > 0 )) || return 0
     set=("${ok[@]}")
+    # Each one alone was safe; make sure they are together too (alternatives).
+    if apt-get -s purge "${set[@]}" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -qvE "$re"; then
+      echo "WARN: $label kept: its safe members together would still remove something else"
+      return 0
+    fi
   fi
   apt-get purge -y -qq "${set[@]}" >/dev/null && echo "  $label removed (${#set[@]} packages)"
 }
