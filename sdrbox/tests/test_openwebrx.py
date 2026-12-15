@@ -617,3 +617,88 @@ def test_cli_render_without_soapy_uses_stations_file(example_config_path, monkey
     got = json.loads(text)["sdrs"]
     assert code == 0
     assert "device" not in got["sdrbox-airspy"]  # serial unknown without the hardware
+
+
+# -- restart: request (sdrbox-openwebrx-restart.path) -------------------------
+
+
+def test_section_restart_request():
+    assert ow.parse_section({"restart": "request"}).restart == ow.RESTART_REQUEST
+
+
+def test_default_restart_follows_the_installed_unit(monkeypatch, tmp_path):
+    unit = tmp_path / "sdrbox-openwebrx-restart.path"
+    monkeypatch.setattr(ow, "REQUEST_UNIT", unit)
+    assert ow.parse_section(None).restart == ow.DOCKER_RESTART
+    unit.write_text("[Path]\n")
+    assert ow.parse_section(None).restart == ow.RESTART_REQUEST
+    assert ow.parse_section({"settings": "/x/settings.json"}).restart == ow.RESTART_REQUEST
+
+
+def test_bridge_restart_request_writes_the_file(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(USER_FILE))
+    request = tmp_path / "openwebrx-restart"
+    runner = FakeRunner()
+    bridge = ow.Bridge(
+        conf,
+        manager,
+        ow.BridgeConfig(
+            settings=settings,
+            restart=ow.RESTART_REQUEST,
+            request_file=request,
+            debounce=0.05,
+            profiles=ow.CATALOGUE,
+        ),
+        runner=runner,
+    )
+    try:
+        manager.start_station("hf")
+        bridge.sync()
+        assert request.exists() and runner.calls == []
+        assert bridge.last_restart["ok"] is True
+        bad = ow.BridgeConfig(
+            settings=settings, restart=ow.RESTART_REQUEST, request_file=tmp_path / "missing" / "x"
+        )
+        bridge.bridge = bad
+        bridge._restart()
+        assert bridge.last_restart["ok"] is False
+        assert any("cannot request" in m["data"].get("error", "") for m in manager.feed)
+    finally:
+        bridge.stop()
+        manager.shutdown()
+
+
+def test_bridge_without_openwebrx_folder_and_no_devices_is_quiet(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    settings = tmp_path / "absent" / "settings.json"
+    bridge = ow.Bridge(
+        conf,
+        manager,
+        ow.BridgeConfig(settings=settings, debounce=0.05, profiles=ow.CATALOGUE),
+        runner=FakeRunner(),
+    )
+    try:
+        st = bridge.sync()
+        assert st["errors"] == [] and any("not set up" in w for w in st["warnings"])
+        manager.start_station("hf")  # now there is a device to give: a real error
+        st = bridge.sync()
+        assert any("does not exist" in e for e in st["errors"])
+    finally:
+        bridge.stop()
+        manager.shutdown()
+
+
+def test_bridge_permission_error_says_how_to_fix(setup, monkeypatch):
+    manager, bridge, _runner, _settings = setup
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(ow, "write_settings", denied)
+    manager.start_station("hf")
+    st = bridge.sync()
+    assert any("chmod 2775" in e for e in st["errors"])

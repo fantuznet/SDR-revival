@@ -90,10 +90,14 @@ step on Debian 13 or Ubuntu 26.04 (enable universe on Ubuntu first:
 
 ```bash
 git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
-./scripts/build-debs.sh                 # needs only dpkg-deb; writes dist/*.deb
-sudo apt install ./dist/*.deb           # sdr-box (metapackage), sdrbox, sdrdsp
+./scripts/build-debs.sh --install       # writes dist/*.deb, then apt installs sdr-box, sdrbox, sdrdsp
 sudo reboot                             # applies the kernel blacklist
 ```
+
+`--install` asks for sudo and installs from a copy in `/tmp`. Installing
+straight from `dist/` with `sudo apt install ./dist/*.deb` works too; from a
+private home folder apt adds "Download is performed unsandboxed as root ...
+couldn't be accessed by user '_apt'", which is harmless.
 
 | Package | What it installs |
 | --- | --- |

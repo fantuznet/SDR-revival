@@ -9,12 +9,14 @@
 #                         optional GPU accelerator (native/vulkan), for this
 #                         machine's architecture (amd64, arm64...)
 #
-# Usage: scripts/build-debs.sh [--out DIR] [--version-suffix SUFFIX] [--vulkan|--no-vulkan|--vulkan-only]
+# Usage: scripts/build-debs.sh [--out DIR] [--version-suffix SUFFIX] [--vulkan|--no-vulkan|--vulkan-only] [--install]
 #   --out DIR              where the .deb files go (default: dist/ in the repo)
 #   --version-suffix S     appended to the version, e.g. "~git20261212.abc1234"
 #   --vulkan               sdrdsp-vulkan is required (fail without its build tools)
 #   --no-vulkan            only the architecture-independent packages
 #   --vulkan-only          only sdrdsp-vulkan (release builds, one per architecture)
+#   --install              then apt install what was built (asks for sudo), from
+#                          a copy in /tmp that apt's _apt user can read
 #   By default sdrdsp-vulkan is built when its tools are installed:
 #   make, cc, glslangValidator and the Vulkan headers
 #   (apt install build-essential glslang-tools libvulkan-dev).
@@ -25,13 +27,16 @@
 # SOURCE_DATE_EPOCH (default: the last commit time), owners are root:root and
 # file order is fixed, so two builds of one commit give identical files.
 #
-# Install: sudo apt install ./dist/sdr-box_*.deb ./dist/sdrbox_*.deb ./dist/sdrdsp_*.deb
+# Install: scripts/build-debs.sh --install, or
+#   sudo apt install ./dist/sdr-box_*.deb ./dist/sdrbox_*.deb ./dist/sdrdsp_*.deb
+#   (from a home folder apt notes "Download is performed unsandboxed as root";
+#   harmless, --install avoids it)
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck source=lib.sh
 source "$REPO/scripts/lib.sh"
 
-OUT="$REPO/dist"; SUFFIX=""; VULKAN=auto
+OUT="$REPO/dist"; SUFFIX=""; VULKAN=auto; INSTALL=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
@@ -39,7 +44,8 @@ while [[ $# -gt 0 ]]; do
     --vulkan) VULKAN=yes; shift ;;
     --no-vulkan) VULKAN=no; shift ;;
     --vulkan-only) VULKAN=only; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --install) INSTALL=1; shift ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $1" ;;
   esac
 done
@@ -167,7 +173,8 @@ ln -s ../lib/sdr-box/scripts/09-sd-card.sh "$R/usr/bin/sdr-sd-card"
 install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdrbox.service"
 install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/system/sdrbox-firstboot.service"
 # Profiles applied at boot, and the external data disk (docs/storage-and-profiles.md).
-for u in sdrbox-profile.service sdrbox-profile-packages.service sdr-box-storage@.service sdrbox-gpu.service; do
+for u in sdrbox-profile.service sdrbox-profile-packages.service sdr-box-storage@.service sdrbox-gpu.service \
+         sdrbox-openwebrx-restart.path sdrbox-openwebrx-restart.service; do
   install -D -m 0644 "$REPO/systemd/$u" "$R/usr/lib/systemd/system/$u"
 done
 install -D -m 0644 "$REPO/system/udev-61-sdr-box-storage.rules" "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules"
@@ -233,4 +240,18 @@ install -D -m 0644 "$REPO/systemd/sdr-healthcheck.timer" "$R/usr/lib/systemd/sys
 stage_doc "$R" sdr-box
 build sdr-box "$R"
 
-info "Install with: sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb (GPU: add $OUT/sdrdsp-vulkan_${VERSION}_*.deb)"
+if [[ $INSTALL == 1 ]]; then
+  DEBS=()
+  for f in "$OUT/sdr-box_${VERSION}_all.deb" "$OUT/sdrbox_${VERSION}_all.deb" "$OUT/sdrdsp_${VERSION}_all.deb" \
+           "$OUT/sdrdsp-vulkan_${VERSION}_$(dpkg --print-architecture).deb"; do
+    [[ -f "$f" ]] && DEBS+=("$f")
+  done
+  [[ ${#DEBS[@]} -gt 0 ]] || die "Nothing to install in $OUT"
+  SUDO=(); [[ $EUID == 0 ]] || SUDO=(sudo)
+  mapfile -t STAGED < <(stage_debs "${DEBS[@]}")
+  info "Installing ${DEBS[*]##*/}"
+  rc=0; "${SUDO[@]}" apt-get install -y "${STAGED[@]}" || rc=$?
+  rm -rf "${STAGED[0]%/*}"
+  exit "$rc"
+fi
+info "Install with: $0 --install (or sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb; GPU: add $OUT/sdrdsp-vulkan_${VERSION}_*.deb)"

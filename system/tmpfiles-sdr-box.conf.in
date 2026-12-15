@@ -11,3 +11,6 @@ d @SDR_DATA@/audio       2775 root plugdev @DECODED_RETENTION_DAYS@d
 d @SDR_DATA@/satellites  2775 root plugdev @DECODED_RETENTION_DAYS@d
 d @SDR_DATA@/projects    2775 root plugdev -
 d /var/log/sdr-box       2775 root plugdev -
+# Logs readable by all and writable by group plugdev, whoever created them
+# (the root health timer, sdrbox as user sdr, or you running a script).
+z /var/log/sdr-box/*.log 0664 - plugdev -

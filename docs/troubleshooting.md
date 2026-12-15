@@ -22,6 +22,7 @@ with a summary of every probe that failed or is missing.
 | HackRF shows as `1fc9:000c` | DFU recovery mode | `sdrbox firmware recover` ([firmware.md](firmware.md#hackrf-recovery)), then flash Mayhem again (never stock HackRF firmware) |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
+| "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 
 ## Several RTL sticks, one serial
 
@@ -87,7 +88,8 @@ errors", or OpenWebRX+ shows gaps ([monitoring.md](monitoring.md)).
 
 | Symptom | Fix |
 | --- | --- |
-| Bridge panel: "cannot write .../settings.json: ... does not exist" | sdrbox writes where `openwebrx: settings:` points. With this repository's `openwebrx/docker-compose.yml` that is `openwebrx/data/settings.json` in the checkout, not `/var/lib/openwebrx` |
+| Bridge panel: "cannot write .../settings.json: ... does not exist" | sdrbox writes where `openwebrx: settings:` points, `/var/lib/openwebrx/settings.json` by default, the folder this repository's `openwebrx/docker-compose.yml` mounts. An older compose file mounted `openwebrx/data/`: see [openwebrx-devices.md](openwebrx-devices.md#how-it-works) to move it |
+| OpenWebRX+ says "No SDR devices available": no `run: openwebrx` station is running, sdrbox writes a file the container does not read, or a decoder holds the radio | `sdrbox status` (an openwebrx station must be running), `sdrbox openwebrx render` (what it would write), the dashboard's "OpenWebRX+ bridge" panel for errors; `docker inspect openwebrx` must show `/var/lib/openwebrx` mounted |
 | OpenWebRX+ shows no devices | the container needs `/dev/bus/usb` (in the compose file) and the host must not hold the radio: stop the sdrbox station or press **Free** on that device |
 | A radio works in OpenWebRX+ or in sdrbox, never both | only one program can open a radio. Give it to OpenWebRX+ with a `run: openwebrx` station, or keep it in sdrbox |
 

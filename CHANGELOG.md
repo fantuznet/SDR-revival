@@ -106,6 +106,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ showed "No SDR devices available" on a fresh package install:
+  sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
+  `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,
+  and sdrbox (user sdr) could neither write there nor run `docker restart`.
+  The compose file now mounts `/var/lib/openwebrx`, the sdrbox package
+  creates it as group plugdev (2775), and the new default `restart: request`
+  has the root unit `sdrbox-openwebrx-restart.path` restart the container
+  (the folder's group and mode are reset at boot; a missing folder with no
+  device to give is a warning, not an error; a permission error names the fix)
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#how-it-works)).
+- `/var/log/sdr-box` logs are readable by everyone and writable by group
+  plugdev, whoever created them: `health.log` was created 0644 by the root
+  health timer, so `sdrbox` (user sdr) and manual `02-check-devices.sh` runs
+  could not append to it. tmpfiles now sets existing logs to 0664 group
+  plugdev, the timer runs with `UMask=0002`, sdrbox creates the log 0664,
+  logrotate uses `su root plugdev` (it refused the group-writable folder),
+  and `02-check-devices.sh` falls back to `~/.local/state/sdr-box` with a
+  warning instead of failing when it has no write access.
+- Installing the locally built packages no longer triggers apt's "Download
+  is performed unsandboxed as root ... couldn't be accessed by user '_apt'"
+  notice when the checkout is in a private home folder: `01-install.sh
+  --with-debs` and the new `build-debs.sh --install` install from a copy in
+  `/tmp` that `_apt` can read.
 - The OpenWebRX+ user command in the docs failed with "python3: can't open
   file '//openwebrx.py'": the pinned image installs OpenWebRX+ from .deb
   packages, so the command is `docker exec -it openwebrx openwebrx admin

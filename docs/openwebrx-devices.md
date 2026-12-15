@@ -10,8 +10,20 @@ restarts the container. You can still add devices by hand in the web UI
 ## How it works
 
 OpenWebRX+ keeps everything set in its web UI in `settings.json` in its data
-folder: `/var/lib/openwebrx` in the container, which is `openwebrx/data/` on
-the host with this repository's [docker-compose.yml](../openwebrx/docker-compose.yml).
+folder: `/var/lib/openwebrx`, the same path in the container and on the host
+with this repository's [docker-compose.yml](../openwebrx/docker-compose.yml).
+The sdrbox package creates it as group plugdev (mode 2775), so sdrbox, which
+runs as user `sdr`, can write the device list there.
+
+Coming from an older checkout that kept it in `openwebrx/data/`? Move it once:
+
+```bash
+cd openwebrx && docker compose down
+sudo install -d -m 2775 -g plugdev /var/lib/openwebrx
+sudo cp -r --preserve=timestamps data/. /var/lib/openwebrx/
+sudo chgrp -R plugdev /var/lib/openwebrx && sudo chmod -R g+rw /var/lib/openwebrx
+docker compose up -d
+```
 
 1. A `run: openwebrx` station starts or stops (dashboard, CLI, autostart).
 2. After 2 s of quiet (so switching three devices causes one restart), sdrbox
@@ -22,8 +34,12 @@ the host with this repository's [docker-compose.yml](../openwebrx/docker-compose
    keeps a copy of the original as `settings.json.sdrbox-orig`. The new file
    is written to a temporary file and renamed, so OpenWebRX+ never reads half
    of it. A file that is not valid JSON is left alone and reported.
-4. If the file changed, it runs the restart command (`docker restart
-   openwebrx` by default). Nothing changed, no restart.
+4. If the file changed, it restarts OpenWebRX+. sdrbox has no Docker rights,
+   so by default (`restart: request`) it writes
+   `/var/lib/sdrbox/openwebrx-restart` and the root unit
+   `sdrbox-openwebrx-restart.path` runs `docker restart openwebrx`. Without
+   that unit the default is to run `docker restart openwebrx` directly.
+   Nothing changed, no restart.
 
 The dashboard's "OpenWebRX+ bridge" panel shows the devices given to
 OpenWebRX+, the last write and restart, and any errors (also posted to the
@@ -51,8 +67,8 @@ stations:
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
 
 openwebrx:
-  settings: /opt/sdr-revival/openwebrx/data/settings.json   # default /var/lib/openwebrx/settings.json
-  restart: docker restart openwebrx                         # a list works too; "" never restarts
+  settings: /var/lib/openwebrx/settings.json   # the default
+  restart: request                             # or a command (string or list); "" never restarts
   debounce: 2                                               # seconds of quiet before writing
   profiles:
     2m: {start_freq: 145.6M}                                # change one field of a built-in profile

@@ -10,7 +10,7 @@ data=$(mktemp -d)
 cleanup() {
   docker compose logs --no-color --tail 30 openwebrx >&2 || true
   docker compose down -v >/dev/null 2>&1 || true
-  sudo rm -rf "$data" ./data 2>/dev/null || rm -rf "$data" ./data
+  sudo rm -rf "$data" /var/lib/openwebrx 2>/dev/null || rm -rf "$data"
 }
 trap cleanup EXIT
 # The runner has no SDRs: drop the USB passthrough for the test.

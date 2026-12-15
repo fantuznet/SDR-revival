@@ -31,8 +31,16 @@ HACKRF_RATE="${SDRBOX_HACKRF_RATE:-20000000}"
 BLADERF_RATE="${SDRBOX_BLADERF_RATE:-10000000}"
 TEST_FREQ_HZ="${SDRBOX_TEST_FREQ_HZ:-100000000}"   # 100 MHz, receive only
 
-LOG_DIR="$SDRBOX_LOG_DIR"; mkdir -p "$LOG_DIR" 2>/dev/null; [[ -w "$LOG_DIR" ]] || LOG_DIR="$HOME/.local/state/sdr-box"
-mkdir -p "$LOG_DIR"; LOG="$LOG_DIR/health.log"
+# The shared log is group plugdev, mode 0664 (tmpfiles-sdr-box.conf). Without
+# write access to it, keep a personal log instead of failing every check.
+umask 002
+LOG_DIR="$SDRBOX_LOG_DIR"; mkdir -p "$LOG_DIR" 2>/dev/null || true
+LOG="$LOG_DIR/health.log"
+if ! { [[ -w "$LOG" ]] || { [[ ! -e "$LOG" && -w "$LOG_DIR" ]]; }; }; then
+  LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sdr-box"; LOG="$LOG_DIR/health.log"
+  warn "No write access to $SDRBOX_LOG_DIR/health.log (are you in group plugdev? log out and in after the install); logging to $LOG"
+fi
+mkdir -p "$LOG_DIR"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
 record() { # record <device> <check> <PASS|FAIL|WARN> <detail>

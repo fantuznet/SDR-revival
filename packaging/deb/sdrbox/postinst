@@ -38,7 +38,8 @@ case "$1" in
     fi
     # Profiles found at boot (sdrbox profile) and the packages they ask for.
     # sdrbox-gpu.service only acts where NVIDIA's driver is installed.
-    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service; do
+    # sdrbox-openwebrx-restart.path restarts OpenWebRX+ when sdrbox asks.
+    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service sdrbox-openwebrx-restart.path; do
       deb-systemd-helper unmask "$unit" >/dev/null || true
       if deb-systemd-helper --quiet was-enabled "$unit"; then
         deb-systemd-helper enable "$unit" >/dev/null || true

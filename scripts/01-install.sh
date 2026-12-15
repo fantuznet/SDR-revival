@@ -226,6 +226,9 @@ if [[ $WANT_DEBS == 1 ]]; then
   if [[ $FULL_DEBS == 1 ]]; then DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
     [[ $WANT_GPU == 1 ]] && DEBS+=(../dist/sdrdsp-vulkan_*_"$(dpkg --print-architecture)".deb)
   else DEBS=(../dist/sdrbox_*.deb); fi
+  # From a folder apt's _apt user can read (no "unsandboxed" notice).
+  mapfile -t DEBS < <(stage_debs "${DEBS[@]}")
+  trap 'rm -rf "${DEBS[0]%/*}"' EXIT
   if ! apt-get install -y -qq "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:
     # drop it and install without it (re-run later: dpkg-reconfigure <package>).
@@ -239,7 +242,8 @@ fi
 if [[ $FULL_DEBS == 0 ]]; then
   info "Installing the daily health check"
   # Same path as the sdrbox package, so the unit file is shared.
-  install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts "$SDRBOX_LOG_DIR"
+  install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts
+  install -d -m 2775 -g plugdev "$SDRBOX_LOG_DIR"
   # The sdrbox package (edge node with --with-debs) already ships these scripts.
   [[ $WANT_DEBS == 1 ]] || install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
   install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/

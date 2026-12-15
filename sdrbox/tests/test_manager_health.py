@@ -107,5 +107,7 @@ def test_health(mgr, tmp_path):
         health.append_log(list(results.values()), log)
         fields = log.read_text().splitlines()[0].split("\t")
         assert len(fields) == 5 and fields[3] in {"PASS", "WARN", "FAIL"}
+        # Shared with the root timer and manual checks: group-writable.
+        assert log.stat().st_mode & 0o777 == 0o664
     finally:
         m.shutdown()
