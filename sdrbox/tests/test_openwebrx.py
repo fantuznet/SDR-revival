@@ -669,3 +669,36 @@ def test_bridge_restart_request_writes_the_file(example_config_path, tmp_path):
     finally:
         bridge.stop()
         manager.shutdown()
+
+
+def test_bridge_without_openwebrx_folder_and_no_devices_is_quiet(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    settings = tmp_path / "absent" / "settings.json"
+    bridge = ow.Bridge(
+        conf,
+        manager,
+        ow.BridgeConfig(settings=settings, debounce=0.05, profiles=ow.CATALOGUE),
+        runner=FakeRunner(),
+    )
+    try:
+        st = bridge.sync()
+        assert st["errors"] == [] and any("not set up" in w for w in st["warnings"])
+        manager.start_station("hf")  # now there is a device to give: a real error
+        st = bridge.sync()
+        assert any("does not exist" in e for e in st["errors"])
+    finally:
+        bridge.stop()
+        manager.shutdown()
+
+
+def test_bridge_permission_error_says_how_to_fix(setup, monkeypatch):
+    manager, bridge, _runner, _settings = setup
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(ow, "write_settings", denied)
+    manager.start_station("hf")
+    st = bridge.sync()
+    assert any("chmod 2775" in e for e in st["errors"])

@@ -152,7 +152,7 @@ else
              ! test -e /etc/systemd/system/multi-user.target.wants/sdrbox.service'
 fi
 check "OpenWebRX+ folder writable by group plugdev, restart unit enabled" \
-  bash -c '[[ $(stat -c %G:%a /var/lib/openwebrx) == plugdev:2775 ]] &&
+  bash -c 'install -d -m 0755 /var/lib/openwebrx && chown root:root /var/lib/openwebrx && systemd-tmpfiles --create sdrbox.conf >/dev/null 2>&1; [[ $(stat -c %G:%a /var/lib/openwebrx) == plugdev:2775 ]] &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-openwebrx-restart.path'
 check "boot-time profile units enabled" \
   bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile.service &&

@@ -458,7 +458,10 @@ def write_settings(path: Path, data: dict[str, Any]) -> bool:
     except FileNotFoundError:
         old = None
     if not path.parent.is_dir():
-        raise RenderError(f"{path.parent} does not exist (is OpenWebRX+ installed there?)")
+        raise RenderError(
+            f"{path.parent} does not exist: start OpenWebRX+ with openwebrx/docker-compose.yml "
+            "(it uses /var/lib/openwebrx) or point openwebrx: settings: at its data folder"
+        )
     backup = path.with_name(path.name + BACKUP_SUFFIX)
     if old is not None and not backup.exists():
         shutil.copy2(path, backup)
@@ -560,11 +563,25 @@ class Bridge(Extension):
             assigned = self.assigned()
             sdrs, errors, warnings = render(assigned, self.bridge)
             changed = False
-            try:
-                data = merge(read_settings(self.bridge.settings), sdrs)
-                changed = write_settings(self.bridge.settings, data)
-            except (RenderError, OSError) as exc:
-                errors.append(f"cannot write {self.bridge.settings}: {exc}")
+            folder = self.bridge.settings.parent
+            if not folder.is_dir() and not sdrs:
+                # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
+                warnings.append(
+                    f"{folder} does not exist: OpenWebRX+ is not set up here "
+                    "(openwebrx/docker-compose.yml creates it)"
+                )
+            else:
+                try:
+                    data = merge(read_settings(self.bridge.settings), sdrs)
+                    changed = write_settings(self.bridge.settings, data)
+                except PermissionError as exc:
+                    errors.append(
+                        f"cannot write {self.bridge.settings}: {exc}. The folder must be "
+                        "writable by group plugdev: sudo chgrp plugdev "
+                        f"{folder} && sudo chmod 2775 {folder}"
+                    )
+                except (RenderError, OSError) as exc:
+                    errors.append(f"cannot write {self.bridge.settings}: {exc}")
             now = time.time()
             self.last_sync = now
             if changed:

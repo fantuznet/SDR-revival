@@ -103,6 +103,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The compose file now mounts `/var/lib/openwebrx`, the sdrbox package
   creates it as group plugdev (2775), and the new default `restart: request`
   has the root unit `sdrbox-openwebrx-restart.path` restart the container
+  (the folder's group and mode are reset at boot; a missing folder with no
+  device to give is a warning, not an error; a permission error names the fix)
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#how-it-works)).
 - `/var/log/sdr-box` logs are readable by everyone and writable by group
   plugdev, whoever created them: `health.log` was created 0644 by the root

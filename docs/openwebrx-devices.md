@@ -19,7 +19,10 @@ Coming from an older checkout that kept it in `openwebrx/data/`? Move it once:
 
 ```bash
 cd openwebrx && docker compose down
-sudo cp -a data/. /var/lib/openwebrx/ && docker compose up -d
+sudo install -d -m 2775 -g plugdev /var/lib/openwebrx
+sudo cp -r --preserve=timestamps data/. /var/lib/openwebrx/
+sudo chgrp -R plugdev /var/lib/openwebrx && sudo chmod -R g+rw /var/lib/openwebrx
+docker compose up -d
 ```
 
 1. A `run: openwebrx` station starts or stops (dashboard, CLI, autostart).
