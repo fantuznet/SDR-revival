@@ -131,7 +131,7 @@ Two first-class targets, kept in step and both tested:
 | SDR++ | not in the archive: upstream nightly .deb, or `sdr-build` | trixie-backports |
 | HackRF tools | 2026.01.3 | 2024.02.1 (fine: the HackRF runs Mayhem) |
 | bladeRF | 2024.05 | 2024.05 |
-| Compose package | docker-compose-v2 | docker-compose |
+| Compose v2 package (main archive) | docker-compose-v2 | docker-compose |
 | Admin rights | sudo is installed | install sudo, or run as root with `SDRBOX_USER=<you>` |
 
 Package names live in `config/packages/*.list`, shared by both. CI resolves

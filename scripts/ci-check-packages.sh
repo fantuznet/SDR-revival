@@ -30,4 +30,9 @@ for name in "${lists[@]}"; do
     fi
   done < <(pkglist "$name")
 done
+# Docker for OpenWebRX+: an engine and a Compose v2 package from the main archive.
+if apt_has docker.io; then printf '%-12s %-28s ok\n' docker docker.io
+else printf '%-12s %-28s MISSING\n' docker docker.io; fail=1; fi
+if c=$(compose_package); then printf '%-12s %-28s ok (Compose v2)\n' docker "$c"
+else printf '%-12s %-28s MISSING\n' docker "compose v2 package"; fail=1; fi
 exit $fail

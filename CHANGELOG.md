@@ -96,6 +96,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Debian: `01-install.sh` no longer reports `docker-compose-v2` as
+  unavailable before falling back. It picks the Compose v2 package that the
+  main archive has (`docker-compose-v2` on Ubuntu, `docker-compose` on
+  Debian 13, `docker-compose-plugin` from Docker's repository), keeps an
+  existing `docker-ce`, and only warns when none is found. `--check` now
+  checks `docker compose` too, and the CI package check resolves the Docker
+  packages on both distributions
+  ([docs/install.md](docs/install.md#docker-and-compose)).
+- Debian: a backports suite that cannot be fetched (mirror without it,
+  Debian testing) no longer stops the install; the source is dropped with a
+  warning and SDR++ falls back to the upstream .deb.
 - Live boots no longer wait 6 s for a data disk profile that is not opted
   in (`sdrbox-profile.service` held up SSH, sdrbox and the desktop on every
   live boot without a data disk).

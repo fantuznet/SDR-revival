@@ -95,18 +95,82 @@ setup_repos() {
         sed -i -E '/^Components:/{/contrib/! s/$/ contrib/}' /etc/apt/sources.list.d/debian.sources
       [[ -f /etc/apt/sources.list ]] && \
         sed -i -E '/^deb .*debian/{/contrib/! s/ main/ main contrib/}' /etc/apt/sources.list
-      info "Enabling ${CODENAME}-backports (newer SDR++)"
-      cat > /etc/apt/sources.list.d/sdr-box-backports.sources <<EOT
+      BACKPORTS=""
+      # Only stable releases have a backports suite (testing and sid do not).
+      if [[ -n "$CODENAME" && $CODENAME != sid && ${DISTRO_SUPPORTED:-0} == 1 ]]; then
+        info "Enabling ${CODENAME}-backports (newer SDR++)"
+        cat > /etc/apt/sources.list.d/sdr-box-backports.sources <<EOT
 Types: deb
 URIs: http://deb.debian.org/debian
 Suites: ${CODENAME}-backports
 Components: main contrib
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOT
-      BACKPORTS="-t ${CODENAME}-backports" ;;
+        BACKPORTS="-t ${CODENAME}-backports"
+      fi ;;
     *) BACKPORTS="" ;;
   esac
-  apt-get update -qq
+  if ! apt-get update -qq; then
+    # A missing backports suite (mirror without it, unreleased codename) must
+    # not stop the install: drop our source and carry on without it.
+    if [[ -f /etc/apt/sources.list.d/sdr-box-backports.sources ]]; then
+      warn "${CODENAME}-backports is not reachable here; continuing without it (SDR++ falls back to the upstream .deb)"
+      rm -f /etc/apt/sources.list.d/sdr-box-backports.sources
+      BACKPORTS=""
+      apt-get update -qq
+    else
+      return 1
+    fi
+  fi
+}
+
+# Has apt a candidate for this package (from any enabled source)?
+apt_has() {
+  local cand
+  cand=$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/{print $2; exit}')
+  [[ -n "$cand" && "$cand" != "(none)" ]]
+}
+
+# The package that provides `docker compose` (Compose v2) on this system,
+# from the main archive, never backports:
+#   docker-compose-plugin  Docker's own apt repository, if it is configured
+#   docker-compose-v2      Ubuntu (universe)
+#   docker-compose         Debian 13 (2.x, installs the CLI plugin)
+# Prints nothing when none of them is available.
+compose_package() {
+  local p
+  for p in docker-compose-plugin docker-compose-v2 docker-compose; do
+    if apt_has "$p"; then echo "$p"; return 0; fi
+  done
+  return 1
+}
+
+# Docker Engine plus Compose v2, for OpenWebRX+ and the map. Keeps an engine
+# that is already there (docker-ce from Docker's repository, or docker.io), so
+# the two never fight over the same files. Only warns when something is missing.
+install_docker() {
+  local compose
+  if have docker; then
+    ok "Docker already installed ($(docker --version 2>/dev/null | head -n1))"
+  elif apt_has docker-ce && ! apt_has docker.io; then
+    install_each docker-ce docker-ce-cli containerd.io
+  else
+    install_each docker.io
+  fi
+  if docker compose version >/dev/null 2>&1; then
+    ok "Compose already works ($(docker compose version --short 2>/dev/null))"
+    return 0
+  fi
+  if compose=$(compose_package); then
+    install_each "$compose"
+  fi
+  if docker compose version >/dev/null 2>&1; then
+    ok "docker compose $(docker compose version --short 2>/dev/null) ready"
+  else
+    warn "No Compose v2 package found (docker-compose-v2 / docker-compose / docker-compose-plugin)."
+    warn "OpenWebRX+ and the map need 'docker compose'. See docs/install.md, \"Docker and Compose\"."
+  fi
+  return 0
 }
 
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
