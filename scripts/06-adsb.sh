@@ -97,7 +97,12 @@ else
 fi
 
 # The build for this CPU: arm64, or x86_64 (nehalem when SSE4.2 and POPCNT exist).
+# SDRBOX_AIRSPY_ARCH picks one (the images take x86_64, which runs on any PC).
 airspy_arch() {
+  if [[ -n ${SDRBOX_AIRSPY_ARCH:-} ]]; then
+    [[ -n ${AIRSPY_SHA[$SDRBOX_AIRSPY_ARCH]:-} ]] || return 1
+    echo "$SDRBOX_AIRSPY_ARCH"; return 0
+  fi
   case "$(uname -m)" in
     aarch64|arm64) echo arm64 ;;
     x86_64) if grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo; then echo nehalem; else echo x86_64; fi ;;
@@ -147,11 +152,16 @@ if [[ $blade == 1 ]]; then
   install -m 0755 "$BLADERF_ADSB_SRC/bladeRF_adsb/bladeRF_adsb" /usr/local/bin/bladeRF_adsb
   install -d -m 2775 -g plugdev "$BLADERF_ADSB_DIR"
   if have sdrbox; then
-    # The FPGA image for the plugged-in board (or --size from SDRBOX_BLADERF_SIZE).
-    size=()
-    [[ -n ${SDRBOX_BLADERF_SIZE:-} ]] && size=(--size "$SDRBOX_BLADERF_SIZE")
-    sdrbox firmware fetch bladerf-adsb "${size[@]}" --dest "$BLADERF_ADSB_DIR" \
-      || warn "Fetch the FPGA image later: sudo sdrbox firmware fetch bladerf-adsb --size x115 --dest $BLADERF_ADSB_DIR"
+    # The FPGA image for the plugged-in board, or for each size in
+    # SDRBOX_BLADERF_SIZE (space-separated, e.g. "x40 x115" for the images).
+    read -r -a sizes <<<"${SDRBOX_BLADERF_SIZE:-}"
+    [[ ${#sizes[@]} -gt 0 ]] || sizes=("")
+    for sz in "${sizes[@]}"; do
+      size=()
+      [[ -n $sz ]] && size=(--size "$sz")
+      sdrbox firmware fetch bladerf-adsb "${size[@]}" --dest "$BLADERF_ADSB_DIR" \
+        || warn "Fetch the FPGA image later: sudo sdrbox firmware fetch bladerf-adsb --size ${sz:-x115} --dest $BLADERF_ADSB_DIR"
+    done
   else
     warn "sdrbox is not installed: fetch the FPGA image with sdrbox firmware fetch bladerf-adsb --dest $BLADERF_ADSB_DIR"
   fi

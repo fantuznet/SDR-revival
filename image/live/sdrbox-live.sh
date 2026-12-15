@@ -879,6 +879,12 @@ cmd_selftest() {
       check "sdrdsp imports" python3 -c 'import sdrdsp'
       check "rtl_433 installed" command -v rtl_433
       check "multimon-ng installed" command -v multimon-ng
+      check "readsb runs (ADS-B)" sh -c 'readsb --version 2>&1 | grep -qi readsb'
+      check "ADS-B helpers find their libraries (airspy_adsb, bladeRF_adsb)" \
+        sh -c '! ldd /usr/local/bin/airspy_adsb /usr/local/bin/bladeRF_adsb | grep -q "not found"'
+      check "firmware tools (hackrf, airspy, bladeRF, dfu-util)" \
+        sh -c 'command -v hackrf_spiflash && command -v airspy_spiflash && command -v bladeRF-cli && command -v dfu-util'
+      check "sdrbox firmware list --offline" sh -c 'sdrbox firmware list --offline | grep -q bladerf-adsb'
       check "live medium mounted" mountpoint -q "$MEDIUM"
       check "live root filesystem" test -d "$LIVE_ROOT/etc"
       # SSH may still be starting when this runs (Ubuntu: socket activation),

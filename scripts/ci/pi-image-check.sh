@@ -77,6 +77,11 @@ check "page cache writes batched" test -f "$R/etc/sysctl.d/60-sdr-box-sd-card.co
 check "sdr-sd-card command" test -L "$R/usr/bin/sdr-sd-card"
 check "sdrbox writes live aircraft JSON to RAM" grep -q '^RuntimeDirectory=sdrbox-jobs' "$R/usr/lib/systemd/system/sdrbox.service"
 check "readsb built into the image" test -x "$R/usr/local/bin/readsb"
+check "airspy_adsb (ADS-B on an Airspy)" test -x "$R/usr/local/bin/airspy_adsb"
+check "bladeRF_adsb and its ADS-B FPGA images (x40, x115)" bash -c \
+  "test -x '$R/usr/local/bin/bladeRF_adsb' && test -s '$R/var/lib/sdrbox/bladerf-adsb/adsbx40.rbf' && test -s '$R/var/lib/sdrbox/bladerf-adsb/adsbx115.rbf'"
+check "no C compiler or build headers left (image/purge-build-tools.sh)" bash -c \
+  "! chroot '$R' dpkg -l build-essential gcc make libc6-dev librtlsdr-dev libbladerf-dev 2>/dev/null | grep -q '^ii'"
 check "no GNU Radio (edge node)" bash -c "! chroot '$R' dpkg -l gnuradio 2>/dev/null | grep -q '^ii'"
 
 info "Size (image/pi/sdr-box-pi-firmware.conf)"
@@ -101,6 +106,11 @@ check "SoapySDR has all four radio modules" bash -c \
 check "edge wizard on a Pi 3 (simulated radios)" bash -c \
   "chroot '$R' env SDRBOX_BOARD=pi3 sdrbox --config /tmp/s.yaml setup --yes --dry-run --simulate demo | grep -q 'Edge-node profile'"
 check "readsb --version" bash -c "chroot '$R' /usr/local/bin/readsb --version 2>&1 | grep -qi readsb"
+check "ADS-B programs find all their libraries" bash -c \
+  "for b in readsb airspy_adsb bladeRF_adsb; do chroot '$R' ldd /usr/local/bin/\$b | grep -q 'not found' && exit 1; done; exit 0"
+check "firmware tools: hackrf_spiflash, airspy_spiflash, bladeRF-cli, dfu-util" \
+  chroot "$R" sh -c 'command -v hackrf_spiflash && command -v airspy_spiflash && command -v bladeRF-cli && command -v dfu-util'
+check "sdrbox firmware list --offline" bash -c "chroot '$R' sdrbox firmware list --offline | grep -q bladerf-adsb"
 
 info "Touch kiosk (docs/kiosk.md)"
 check "sdrbox-kiosk.txt template on the boot partition" grep -q '^#kiosk=auto' "$R/boot/firmware/sdrbox-kiosk.txt"

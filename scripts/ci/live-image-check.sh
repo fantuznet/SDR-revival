@@ -71,10 +71,15 @@ for f in usr/bin/sdrbox usr/bin/rtl_433 usr/bin/multimon-ng usr/sbin/sdrbox-live
          etc/systemd/system/multi-user.target.wants/sdrbox-profile.service \
          etc/systemd/system/multi-user.target.wants/sdrbox-profile-packages.service \
          usr/lib/systemd/system/sdr-box-storage@.service usr/lib/udev/rules.d/61-sdr-box-storage.rules \
-         usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf usr/lib/systemd/system-generators/zram-generator; do
+         usr/lib/systemd/zram-generator.conf.d/50-sdr-box.conf usr/lib/systemd/system-generators/zram-generator \
+         usr/local/bin/readsb usr/local/bin/airspy_adsb usr/local/bin/bladeRF_adsb \
+         var/lib/sdrbox/bladerf-adsb/adsbx40.rbf var/lib/sdrbox/bladerf-adsb/adsbx115.rbf \
+         usr/bin/hackrf_spiflash usr/bin/airspy_spiflash usr/bin/bladeRF-cli usr/bin/dfu-util; do
   chk "rootfs has /$f" grep -qx "squashfs-root/$f" "$W/list"
 done
 chk "no Vulkan build tools left (glslang)" sh -c "! grep -qx 'squashfs-root/usr/bin/glslangValidator' '$W/list'"
+chk "no C compiler left (image/purge-build-tools.sh)" sh -c "! grep -qE '^squashfs-root/usr/bin/(gcc|make|x86_64-linux-gnu-gcc|aarch64-linux-gnu-gcc)\$' '$W/list'"
+chk "no build headers left (librtlsdr, libbladeRF)" sh -c "! grep -qE '^squashfs-root/usr/include/(rtl-sdr|libbladeRF)\.h\$' '$W/list'"
 x /live/filesystem.comp "$W/comp" 2>/dev/null || true
 echo "   squashfs compression: $(cat "$W/comp" 2>/dev/null || echo unknown)"
 chk "rootfs has a live-boot initramfs hook" grep -q 'squashfs-root/usr/share/initramfs-tools/scripts/live' "$W/list"

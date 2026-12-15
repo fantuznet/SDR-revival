@@ -3,6 +3,8 @@
 rtl-sdr
 airspy
 hackrf
+# HackRF recovery from its DFU bootloader (sdrbox firmware recover hackrf)
+dfu-util
 bladerf
 bladerf-firmware-fx3
 bladerf-fpga-hostedx115

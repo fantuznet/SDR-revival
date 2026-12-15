@@ -112,6 +112,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- Raspberry Pi and live images: ADS-B works with all four radios out of the
+  box. Besides readsb they now carry `airspy_adsb` (Airspy), `bladeRF_adsb`
+  and the verified ADS-B FPGA images for the bladeRF 1 x40/x115; the live
+  images gain readsb itself (before, none of it). `dfu-util` is installed
+  everywhere for `sdrbox firmware recover hackrf`
+  ([docs/adsb.md](docs/adsb.md#in-the-images)).
+- Raspberry Pi images no longer carry the C compiler and build headers that
+  readsb's build left behind; the live images also drop the ADS-B build
+  headers. Libraries the built programs use are kept and checked
+  (`image/purge-build-tools.sh`).
+- The Pi and live image builds now run on pull requests that change
+  `scripts/lib.sh`, `scripts/09-sd-card.sh` or `config/packages/base.list`
+  (live) too; a change there alone used to skip them.
 - readsb and dump1090 rewrite `aircraft.json` in RAM
   (`/run/sdrbox-jobs/decoded/<station>`, `RuntimeDirectory=` of
   `sdrbox.service`) instead of on the data disk every second.

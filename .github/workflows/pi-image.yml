@@ -17,6 +17,7 @@ on:
     paths:
       - image/build-pi.sh
       - image/pi/**
+      - image/purge-build-tools.sh
       - image/kiosk/**
       - config/packages/edge.list
       - config/packages/kiosk.list
@@ -24,6 +25,8 @@ on:
       - systemd/sdr-kiosk*.service
       - scripts/01-install.sh
       - scripts/06-adsb.sh
+      - scripts/09-sd-card.sh
+      - scripts/lib.sh
       - scripts/build-debs.sh
       - scripts/ci/pi-image-check.sh
       - scripts/ci/release.py

@@ -206,8 +206,10 @@ memory for the radios:
   the PC's firmware to read from a slow stick.
 - **No duplicate or build-only files**: the root filesystem carries no second
   initramfs (the installer makes one for the installed system), no C
-  compiler when nothing else needs it (it built the GPU accelerator; today
-  the SDR++ package depends on it, so it stays), no documentation
+  compiler or build headers when nothing else needs them (they built the
+  GPU accelerator, readsb and `bladeRF_adsb`; today the SDR++ package
+  depends on the compiler, so it stays;
+  [purge-build-tools.sh](purge-build-tools.sh)), no documentation
   (copyright notices stay), translations only for English, German, French
   and Italian, no wallpaper collection. Manual pages stay. dpkg keeps these
   paths out on upgrades too (`/etc/dpkg/dpkg.cfg.d/sdr-box-slim`; delete it
@@ -414,7 +416,10 @@ What the script does:
 2. Grows the root partition by `--grow` MiB, loop-mounts the image and,
    in a chroot, runs [pi/chroot-setup.sh](pi/chroot-setup.sh): creates the
    login user (password hash, SSH key), then `scripts/01-install.sh --edge
-   --with-debs` and `scripts/06-adsb.sh --no-map`. It also enables the
+   --with-debs` and `scripts/06-adsb.sh --no-map --airspy --bladerf`
+   (readsb, `airspy_adsb`, `bladeRF_adsb` and the bladeRF 1 ADS-B FPGA
+   images), then removes the compiler and headers that only the build needed
+   ([purge-build-tools.sh](purge-build-tools.sh)). It also enables the
    first-boot wizard, the SoapyRemote server and the firewall, and removes
    the SSH host keys (the Pi makes its own at first boot).
 3. Writes `user-data`, `network-config` and `meta-data` for cloud-init to the
