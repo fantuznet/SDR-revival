@@ -23,6 +23,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdrbox" / "src"))
 from sdrbox import firmware as fw
 
 
+def check_images(target: fw.Target, asset: str, data: bytes) -> int:
+    """Every board image (and DFU image) sdrbox would pick is found, exactly once."""
+    failures = 0
+    jobs = [(f"image {b}", fw.patterns_for(target, b)) for b in target.images]
+    jobs += [(f"dfu {b}", fw.patterns_for(target, b, dfu=True)) for b in target.dfu]
+    for label, patterns in jobs:
+        try:
+            member, blob = fw.extract(data, asset, patterns)
+            print(f"  {label}: {member} ({len(blob)} bytes, sha256 {fw.sha256(blob)})")
+        except fw.FirmwareError as exc:
+            print(f"::error::{label}: {exc}")
+            failures += 1
+    return failures
+
+
 def main() -> int:
     failures = 0
     for (repo, tag, asset), (size, digest) in fw.PINS.items():
@@ -46,22 +61,46 @@ def main() -> int:
         elif digest != got:
             print(f"::error::{asset}: pinned {digest}, downloaded {got}")
             failures += 1
-        for label, pattern in (("image", target.member), ("dfu", target.dfu_member)):
-            if pattern is None:
+        failures += check_images(target, asset, data)
+    pinned = {(r, t) for r, t, _ in fw.PINS}
+    for target in fw.TARGETS.values():
+        try:
+            found = fw.releases(target, 5)
+        except Exception as exc:  # an archived repository may have none
+            print(f"::warning::{target.name}: releases unknown: {exc}")
+            continue
+        print(f"{target.name}: {len(found)} recent release(s) in channel {target.channel}")
+        for r in found:
+            if isinstance(r, str):
+                print(f"  - {r}")
                 continue
+            print(f"  {r.tag} {r.asset} {r.size} B digest {r.digest or 'none'}")
+        latest = next((r for r in found if not isinstance(r, str)), None)
+        if latest is None:
+            continue
+        if target.channel == "nightly":
+            # Daily builds are never pinned; check the newest still unpacks.
+            data = fw.fetch(latest.url)
             try:
-                member, blob = fw.extract(data, asset, pattern, target.exclude)
-                print(f"  {label}: {member} ({len(blob)} bytes, sha256 {fw.sha256(blob)})")
+                fw.verify(latest, data)
             except fw.FirmwareError as exc:
                 print(f"::error::{exc}")
                 failures += 1
-    pinned = {(r, t) for r, t, _ in fw.PINS}
-    for target in fw.TARGETS.values():
-        latest = fw.release(target)
-        mark = "pinned" if (target.repo, latest.tag) in pinned else "NOT pinned"
-        print(f"latest {target.name}: {latest.tag} {latest.asset} ({mark})")
-        if mark != "pinned":
-            print(f"::warning::{target.name} {latest.tag} is out and not pinned in sdrbox")
+            failures += check_images(target, latest.asset, data)
+        else:
+            if (target.repo, latest.tag) not in pinned:
+                print(f"::warning::{target.name} {latest.tag} is out and not pinned in sdrbox")
+            # Older releases may be laid out differently: the previous one
+            # must still give a HackRF One / Airspy image.
+            older = [r for r in found[1:] if not isinstance(r, str)][:1]
+            for r in older:
+                data = fw.fetch(r.url)
+                try:
+                    member, blob = fw.extract(data, r.asset, fw.patterns_for(target, "one"))
+                    print(f"  {r.tag} image one: {member} ({len(blob)} bytes)")
+                except fw.FirmwareError as exc:
+                    print(f"::error::{r.tag}: {exc}")
+                    failures += 1
     return 1 if failures else 0
 
 

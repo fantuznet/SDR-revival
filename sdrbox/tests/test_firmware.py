@@ -149,6 +149,15 @@ def hackrf_fetcher(blob=HACKRF_TAR, digest=True):
     return github("greatscottgadgets/hackrf", [nightly, pre, good], {url: blob})
 
 
+REAL_USB_DEVICES = fw.usb_devices
+
+
+@pytest.fixture(autouse=True)
+def no_real_usb(monkeypatch):
+    """Tests see no USB devices in sysfs unless they build their own tree."""
+    monkeypatch.setattr(fw, "usb_devices", lambda sysfs=None: [])
+
+
 def args(**kw):
     base = dict(
         target="hackrf",
@@ -165,6 +174,11 @@ def args(**kw):
         offline=False,
         json=False,
         run=False,
+        board=None,
+        portapack=None,
+        kind=None,
+        any_radio=False,
+        limit=8,
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -257,26 +271,36 @@ def test_verify_digest_pin_and_expected(monkeypatch):
 def test_pins_are_well_formed():
     for (repo, tag, asset), (size, digest) in fw.PINS.items():
         target = next(t for t in fw.TARGETS.values() if t.repo == repo)
-        assert re.match(target.asset, asset), asset
+        assert any(re.search(p, asset) for p in target.assets), asset
         assert size > 0 and (digest == "" or re.fullmatch(r"[0-9a-f]{64}", digest))
         assert tag.startswith("v")
 
 
 def test_extract_picks_one_image_and_excludes_other_boards():
-    name, data = fw.extract(HACKRF_TAR, "h.tar.xz", fw.TARGETS["hackrf"].member)
+    hackrf = fw.TARGETS["hackrf"]
+    name, data = fw.extract(HACKRF_TAR, "h.tar.xz", fw.patterns_for(hackrf, "one"))
     assert name.endswith("hackrf_one_usb.bin") and data == b"STOCK-BIN"
-    _, dfu = fw.extract(HACKRF_TAR, "h.tar.xz", fw.TARGETS["hackrf"].dfu_member)
+    _, pro = fw.extract(HACKRF_TAR, "h.tar.xz", fw.patterns_for(hackrf, "pro"))
+    assert pro == b"PRO-BIN"
+    _, dfu = fw.extract(HACKRF_TAR, "h.tar.xz", fw.patterns_for(hackrf, "one", dfu=True))
     assert dfu == b"STOCK-DFU"
     t = fw.TARGETS["mayhem"]
-    assert fw.extract(MAYHEM_ZIP, "m.zip", t.member, t.exclude) == (
+    assert fw.extract(MAYHEM_ZIP, "m.zip", fw.patterns_for(t, "one")) == (
         "firmware/firmware_hackrf.bin",
         b"MAYHEM",
     )
+    assert fw.extract(MAYHEM_ZIP, "m.zip", fw.patterns_for(t, "pro"))[1] == b"PRO"
+    assert fw.extract(MAYHEM_ZIP, "m.zip", fw.patterns_for(t, "portarf"))[1] == b"PORTARF"
+    old = zip_of({"portapack-h1_h2-mayhem.bin": b"OLD", "hackrf_one_usb.dfu": b""})
+    assert fw.extract(old, "m.zip", fw.patterns_for(t, "one"))[1] == b"OLD"
+    assert fw.extract(b"RAW", "image.bin", (r"\.bin$",)) == ("image.bin", b"RAW")
+    with pytest.raises(fw.FirmwareError, match="no image for board 'portarf'"):
+        fw.patterns_for(hackrf, "portarf")
     two = zip_of({"a.bin": b"1", "b.bin": b"2"})
     with pytest.raises(fw.FirmwareError, match=r"found 2 .*a\.bin, b\.bin"):
         fw.extract(two, "m.zip", r"\.bin$")
     with pytest.raises(fw.FirmwareError, match="unknown archive"):
-        fw.extract(b"", "m.rar", t.member)
+        fw.extract(b"", "m.rar", r"\.bin$")
 
 
 def test_get_image_writes_cache(tmp_path):
@@ -476,3 +500,289 @@ def test_cli_wiring(capsys):
 
 def test_run_reports_missing_tool():
     assert fw.run(["no-such-tool-sdrbox"], 1)[0] == 127
+
+
+# ------------------------------------------------------------ catalogue
+
+
+def test_radio_targets_and_boards():
+    (m,) = fw.parse_hackrf_info(HACKRF_STOCK.replace("2018.01.1", "n_261029"))
+    assert m.mayhem is True and m.target == "mayhem-nightly"
+    (r,) = fw.parse_hackrf_info(HACKRF_STOCK)
+    assert r.board_id == 2 and r.tools == "2024.02.1" and r.board_key == "one"
+    (p,) = fw.parse_hackrf_info(HACKRF_STOCK.replace("2 (HackRF One)", "5 (HackRF Pro)"))
+    assert p.board_key == "pro" and p.board_id == 5
+    (a,) = fw.parse_airspy_info(AIRSPY)
+    assert a.board_id == 0 and a.tools == "1.0.11"
+
+
+def test_nightly_release_and_listing():
+    stable, _ = rel("v2.4.0", "FIRMWARE_mayhem_v2.4.0.zip", b"s")
+    n1, _ = rel("nightly-tag-2026-12-14", "FIRMWARE_mayhem_n_261214.zip", b"n", prerelease=True)
+    n2, _ = rel("nightly-tag-2026-12-13", "FIRMWARE_mayhem_n_261213.zip", b"m", prerelease=True)
+    n3, _ = rel("nightly-tag-2026-12-12", "README.md", b"x", prerelease=True)
+    n3["assets"] = [n3["assets"][0]]  # no firmware asset at all
+    fetch = github("portapack-mayhem/mayhem-firmware", [n1, n2, n3, stable], {})
+    night = fw.release(fw.TARGETS["mayhem-nightly"], fetcher=fetch)
+    assert night.tag == "nightly-tag-2026-12-14" and night.asset.endswith("n_261214.zip")
+    assert fw.release(fw.TARGETS["mayhem"], fetcher=fetch).tag == "v2.4.0"
+    listed = fw.releases(fw.TARGETS["mayhem-nightly"], 5, fetch)
+    assert [r.tag for r in listed[:2]] == ["nightly-tag-2026-12-14", "nightly-tag-2026-12-13"]
+    assert isinstance(listed[2], str) and "no asset" in listed[2]
+    assert [r.tag for r in fw.releases(fw.TARGETS["mayhem"], 5, fetch)] == ["v2.4.0"]
+    assert len(fw.releases(fw.TARGETS["mayhem-nightly"], 1, fetch)) == 1
+
+
+def test_releases_pages_through_a_long_list():
+    nightlies = [
+        rel(f"nightly-tag-{i}", f"FIRMWARE_mayhem_n_{i}.zip", b"n", prerelease=True)[0]
+        for i in range(150)
+    ]
+    stable, _ = rel("v2.4.0", "FIRMWARE_mayhem_v2.4.0.zip", b"s")
+    everything = [*nightlies, stable]
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        page = int(url.rsplit("page=", 1)[1])
+        return json.dumps(everything[(page - 1) * 100 : page * 100]).encode()
+
+    found = fw.releases(fw.TARGETS["mayhem"], 3, fetch)
+    assert [r.tag for r in found] == ["v2.4.0"] and len(seen) == 2
+
+
+def test_list_command(monkeypatch):
+    blob = b"tarball"
+    good, _ = rel("v2030.01.1", "hackrf-2030.01.1.tar.xz", blob)
+    old, _ = rel("v2018.01.1", "hackrf-2018.01.1.tar.xz", b"old", digest=False)
+    fetch = github("greatscottgadgets/hackrf", [good, old], {})
+    monkeypatch.setitem(
+        fw.PINS, ("greatscottgadgets/hackrf", "v2018.01.1", old["assets"][1]["name"]), (3, "a" * 64)
+    )
+    out = io.StringIO()
+    assert fw.cmd_list(args(target="hackrf"), out, fetch) == 0
+    text = out.getvalue()
+    assert "v2030.01.1" in text and "[GitHub digest]  <- default" in text
+    assert "v2018.01.1" in text and "[sdrbox pin]" in text
+    monkeypatch.delitem(
+        fw.PINS, ("greatscottgadgets/hackrf", "v2018.01.1", "hackrf-2018.01.1.tar.xz")
+    )
+    out = io.StringIO()
+    fw.cmd_list(args(target="hackrf"), out, fetch)
+    assert "[no checksum: needs --sha256]" in out.getvalue()
+    out = io.StringIO()
+    fw.cmd_list(args(target=None, offline=True), out, fetch)
+    text = out.getvalue()
+    for name in fw.TARGETS:
+        assert f"{name}: " in text
+    assert "nightly" in text.lower()
+
+    def broken(url):
+        raise OSError("404 Not Found")
+
+    out = io.StringIO()
+    fw.cmd_list(args(target="airspy"), out, broken)
+    assert "releases unknown: 404" in out.getvalue()
+    out = io.StringIO()
+    fw.cmd_list(args(target="airspy"), out, lambda url: b"[]")
+    assert "no releases" in out.getvalue()
+
+
+# ------------------------------------------------------------ model detection and guards
+
+
+def hackrf(**kw):
+    (r,) = fw.parse_hackrf_info(HACKRF_STOCK)
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
+
+def test_guard_refuses_wrong_hardware_and_old_tools():
+    stock, mayhem = fw.TARGETS["hackrf"], fw.TARGETS["mayhem"]
+    with pytest.raises(fw.FirmwareError, match="in use by sdrbox"):
+        fw.guard(stock, hackrf(users=["sdrbox (pid 12)"]), False)
+    with pytest.raises(fw.FirmwareError, match=r"board ID 1 .Jawbreaker"):
+        fw.guard(stock, hackrf(board_id=1, board="Jawbreaker"), False)
+    with pytest.raises(fw.FirmwareError, match=r"host tools 2023\.01\.1 or newer"):
+        fw.guard(stock, hackrf(revision="r9", tools="2022.09.1"), False)
+    with pytest.raises(fw.FirmwareError, match="predates support for hardware r9"):
+        fw.guard(stock, hackrf(revision="r9"), False, tag="v2021.03.1")
+    with pytest.raises(fw.FirmwareError, match=r"needs Mayhem v2\.0\.0"):
+        fw.guard(mayhem, hackrf(mayhem=True), False, tag="v1.9.1", portapack="H4M")
+    assert fw.guard(mayhem, hackrf(mayhem=True), False, tag="v2.4.0", portapack="H4M")
+    with pytest.raises(fw.FirmwareError, match="use --board pro"):
+        fw.guard(stock, hackrf(board="HackRF Pro", board_id=5), False, board="one")
+    assert fw.guard(stock, hackrf(board="HackRF Pro", board_id=5), False, board="pro") == []
+    with pytest.raises(fw.FirmwareError, match="use --board one"):
+        fw.guard(stock, hackrf(), False, board="pro")
+    air = fw.TARGETS["airspy"]
+    (a,) = fw.parse_airspy_info(AIRSPY.replace("0 (AIRSPY)", "2 (OTHER)"))
+    with pytest.raises(fw.FirmwareError, match="board ID 2"):
+        fw.guard(air, a, False)
+
+
+def test_guard_warnings():
+    stock, mayhem = fw.TARGETS["hackrf"], fw.TARGETS["mayhem"]
+    w = fw.guard(stock, hackrf(tools="2018.01.1"), False, tag="v2018.01.1")
+    assert any("hackrf_cpldjtag" in x for x in w) and any("tools 2018.01.1 are old" in x for x in w)
+    w = fw.guard(stock, hackrf(usb={"speed": "12", "hubs": 2, "port": "1-4.2.1"}), False)
+    assert any("12 Mbit/s" in x for x in w) and any("2 USB hub" in x for x in w)
+    w = fw.guard(mayhem, hackrf(mayhem=True), False, portapack="H2+")
+    assert any("battery" in x for x in w)
+    assert any(
+        "nightly" in x.lower() for x in fw.guard(fw.TARGETS["mayhem-nightly"], hackrf(), False)
+    )
+
+
+def fake_sysfs(root, devices):
+    for name, attrs in devices.items():
+        d = root / name
+        d.mkdir(parents=True)
+        for k, v in attrs.items():
+            (d / k).write_text(v + "\n")
+    return root
+
+
+SYSFS = {
+    "1-4": {"idVendor": "1d50", "idProduct": "6089", "speed": "480",
+            "serial": "0000000000000000457863c8213a4e4f", "busnum": "1", "devnum": "7"},
+    "1-5.3": {"idVendor": "1d50", "idProduct": "60a1", "speed": "12",
+              "serial": "AIRSPY SN:644064DC2354AACD", "busnum": "1", "devnum": "9"},
+    "1-6": {"idVendor": "0bda", "idProduct": "2838"},
+}  # fmt: skip
+
+
+def fake_proc(root, holders):
+    for pid, (comm, node) in holders.items():
+        (root / pid / "fd").mkdir(parents=True)
+        (root / pid / "comm").write_text(comm + "\n")
+        (root / pid / "fd" / "5").symlink_to(node)
+    return root
+
+
+def test_usb_devices_and_holders(tmp_path):
+    sysfs = fake_sysfs(tmp_path / "sys", SYSFS)
+    devs = REAL_USB_DEVICES(sysfs)
+    assert [(d["kind"], d["port"], d["hubs"]) for d in devs] == [
+        ("hackrf", "1-4", 0),
+        ("airspy", "1-5.3", 1),
+    ]
+    assert REAL_USB_DEVICES(tmp_path / "missing") == []
+    proc = fake_proc(
+        tmp_path / "proc",
+        {"321": ("rx_sdr", "/dev/bus/usb/001/007"), "400": ("cat", "/dev/null")},
+    )
+    assert fw.holders("1", "7", proc) == ["rx_sdr (pid 321)"]
+    assert fw.holders("1", "9", proc) == [] and fw.holders("x", "1", proc) == []
+
+
+def test_detect_reads_sysfs_and_proc(tmp_path, monkeypatch):
+    monkeypatch.setattr(fw, "usb_devices", REAL_USB_DEVICES)
+    sysfs = fake_sysfs(tmp_path / "sys", SYSFS)
+    proc = fake_proc(tmp_path / "proc", {"321": ("sdrbox", "/dev/bus/usb/001/007")})
+    run = runner_for(hackrf_info=HACKRF_STOCK, airspy_info=AIRSPY)
+    radios, _ = fw.detect(run, sysfs, proc)
+    h = next(r for r in radios if r.kind == "hackrf")
+    a = next(r for r in radios if r.kind == "airspy")
+    assert h.usb["port"] == "1-4" and h.usb["hubs"] == 0 and h.users == ["sdrbox (pid 321)"]
+    assert a.usb["port"] == "1-5.3" and a.usb["speed"] == "12" and a.users == []
+
+    out = io.StringIO()
+    fw.cmd_status(args(offline=True), out, run, sysfs=sysfs, proc=proc)
+    text = out.getvalue()
+    assert "host tools 2024.02.1  USB 480 Mbit/s port 1-4" in text
+    assert "in use by sdrbox (pid 321)" in text
+
+    out = io.StringIO()
+    code = fw.cmd_flash(args(confirm="4e4f"), out, run, hackrf_fetcher(), sysfs=sysfs, proc=proc)
+    assert code == 1 and "in use by sdrbox" in out.getvalue()
+
+
+def test_busy_radio_is_explained():
+    busy = runner_for(hackrf_info=(1, "hackrf_open() failed: Resource busy (-1000)"))
+    radios, notes = fw.detect(busy)
+    assert radios == [] and any("in use" in n for n in notes)
+    with pytest.raises(fw.FirmwareError, match=r"no hackrf found.*systemctl stop sdrbox"):
+        fw.pick_radio(radios, fw.TARGETS["hackrf"], None, notes)
+
+
+# ------------------------------------------------------------ backups and restore
+
+
+def spiflash_runner(hackrf_text=HACKRF_STOCK, flash=b"OLD-FLASH"):
+    """hackrf_spiflash -r writes `flash` to the backup path, like the real tool."""
+    calls = []
+
+    def run(argv, timeout):
+        calls.append(list(argv))
+        if argv[0] == "hackrf_info":
+            return 0, hackrf_text
+        if argv[0] == "hackrf_spiflash":
+            if "-r" in argv:
+                from pathlib import Path
+
+                Path(argv[argv.index("-r") + 1]).write_bytes(flash)
+            return 0, ""
+        return 127, ""
+
+    run.calls = calls
+    return run
+
+
+def test_flash_backup_note_then_restore(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    run = spiflash_runner(HACKRF_MAYHEM)
+    blob = MAYHEM_ZIP
+    r, url = rel("v9.9.9", "FIRMWARE_mayhem_v9.9.9.zip", blob)
+    fetch = github("portapack-mayhem/mayhem-firmware", [r], {url: blob})
+    out = io.StringIO()
+    assert fw.cmd_flash(args(target="mayhem", confirm="4e4f"), out, run, fetch) == 0, out.getvalue()
+    ((path, note),) = fw.list_backups(tmp_path / "sdrbox" / "firmware" / "backups")
+    assert path.read_bytes() == b"OLD-FLASH"
+    assert note["firmware"] == "v2.0.1" and note["sha256"] == sha(b"OLD-FLASH")
+    assert note["replaced_by"].endswith("firmware/firmware_hackrf.bin")
+
+    out = io.StringIO()
+    fw.cmd_backups(args(), out)
+    assert "firmware v2.0.1" in out.getvalue()
+
+    # restore: same checks, the backup goes back with -w (after a new backup)
+    run2 = spiflash_runner(HACKRF_MAYHEM.replace("v2.0.1", "v9.9.9"), flash=b"NEWER")
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(path), confirm="4e4f"), out, run2) == 0, out.getvalue()
+    writes = [c for c in run2.calls if "-w" in c]
+    assert writes[0][-1] == str(path)
+    assert "(was v2.0.1)" in out.getvalue()
+
+
+def test_restore_refuses_bad_backups(tmp_path):
+    b = tmp_path / "hackrf-213a4e4f-1.bin"
+    b.write_bytes(b"IMAGE")
+    run = spiflash_runner()
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(b), confirm="4e4f"), out, run) == 1
+    assert "pass --sha256" in out.getvalue()
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(b), sha256=sha(b"IMAGE")), out, run) == 1
+    assert "--kind" in out.getvalue()
+    out = io.StringIO()
+    a = args(backup=str(b), sha256=sha(b"IMAGE"), kind="hackrf", dry_run=True)
+    assert fw.cmd_restore(a, out, run) == 0
+    b.with_suffix(".json").write_text(
+        json.dumps(
+            {"kind": "hackrf", "serial": "other", "sha256": sha(b"IMAGE"), "firmware": "2018.01.1"}
+        )
+    )
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(b), dry_run=True), out, run) == 1
+    assert "--any-radio" in out.getvalue()
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(b), dry_run=True, any_radio=True), out, run) == 0
+    b.write_bytes(b"TAMPERED")
+    out = io.StringIO()
+    assert fw.cmd_restore(args(backup=str(b), any_radio=True), out, run) == 1
+    assert "differs" in out.getvalue()
+    out = io.StringIO()
+    fw.cmd_backups(args(backup_dir=str(tmp_path / "none")), out)
+    assert "No backups" in out.getvalue()
