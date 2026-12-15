@@ -86,7 +86,7 @@ airspy_identify() {
   if grep -q 'Firmware Version' <<<"$out"; then
     local fw; fw=$(sed -n 's/.*Firmware Version[^:]*: *//p' <<<"$out" | head -n1)
     if grep -q 'rc10' <<<"$fw"; then record airspy identify PASS "firmware $fw"
-    else record airspy identify WARN "firmware $fw; current is v1.0.0-rc10-6 (see 03-update-firmware.sh airspy)"; fi
+    else record airspy identify WARN "firmware $fw; current is v1.0.0-rc10-6 (see: sdrbox firmware flash airspy)"; fi
   else
     record airspy identify FAIL "airspy_info could not open the device"
   fi

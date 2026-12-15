@@ -19,7 +19,7 @@ with a summary of every probe that failed or is missing.
 | `lsusb` does not list it | cable, hub or power | Plug it straight into a rear port, try another cable. HackRF and bladeRF draw more than a passive hub gives |
 | RTL stick in `lsusb`, but `rtl_test` says "usb_claim_interface error -6" | the kernel DVB-T driver took it | The blacklist is missing or not loaded yet: `./scripts/01-install.sh --check`, then reboot. `lsmod \| grep dvb` must be empty |
 | HackRF missing, PortaPack screen on | the PortaPack runs its own apps | On the PortaPack, open the **HackRF** mode app; only then does the PC see `1d50:6089` |
-| HackRF shows as `1fc9:000c` | DFU recovery mode | See [firmware.md](firmware.md#hackrf-recovery), then flash Mayhem again (never stock HackRF firmware) |
+| HackRF shows as `1fc9:000c` | DFU recovery mode | `sdrbox firmware recover` ([firmware.md](firmware.md#hackrf-recovery)), then flash Mayhem again (never stock HackRF firmware) |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 
