@@ -126,7 +126,7 @@ def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
     return f"{dev.driver}:{','.join(args)}" if args else dev.driver
 
 
-def _hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
+def hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
     if st.extra.get("source") is not None:
         return []  # a recording has no gain, settings or converter
     out: list[str] = []
@@ -195,7 +195,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         argv.append(x["mode"])
         if "center" in x:
             argv += ["--center", str(parse_hz(x["center"]))]
-        argv += _hardware_flags(st, spec)
+        argv += hardware_flags(st, spec)
         if x.get("squelch") is not None:
             argv += ["--squelch", f"{float(x['squelch']):g}"]
         argv += ["--out", _rx_out(st, s)]
@@ -205,7 +205,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             if x.get("threshold") is not None:
                 argv += ["--threshold", f"{float(x['threshold']):g}"]
     else:  # record
-        argv += _hardware_flags(st, spec)
+        argv += hardware_flags(st, spec)
         if "channel" in x:
             argv += ["--channel", str(parse_hz(x["channel"]))]
         argv += [

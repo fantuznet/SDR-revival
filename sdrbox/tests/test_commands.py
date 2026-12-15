@@ -110,7 +110,7 @@ def test_readsb_airspy_gain_is_a_step():
 
 def test_dump1090_still_needs_rtl():
     st, spec = station(run="decoder", decoder="dump1090", freq="1090M")
-    with pytest.raises(commands.CommandError, match="needs an RTL-SDR"):
+    with pytest.raises(commands.CommandError, match="use decoder: readsb"):
         commands.build(st, AIR, spec, S)
 
 
@@ -128,6 +128,80 @@ def test_direwolf_pipe():
         argv[2]
         == "rtl_fm -d 00000001 -f 144800000 -s 22050 - | direwolf -c /opt/box/scripts/direwolf-rx.conf -r 22050 -t 0 -"
     )
+
+
+HACKRF = Device("hackrf", "0000000000000000457863c82b3b4c1f")
+BLADE = Device("bladerf", "f12ce1037830a1b27f3ceeba1f521413")
+
+
+def test_direwolf_on_an_airspy_goes_through_sdrdsp():
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M", gain=15)
+    argv = commands.build(st, AIR, spec, S)
+    assert argv[:2] == ["sh", "-c"]
+    script = argv[2]
+    assert "rtl_fm" not in script
+    assert "import gnuradio" in script and "needs sdrdsp with GNU Radio" in script
+    assert " -m sdrdsp rx airspy:serial=a7 144800000 nbfm --gain 15 --out fd:3:48000 " in script
+    # Airspy samples a real IF: no DC spike, so no centre offset.
+    assert "--center" not in script
+    assert script.endswith(
+        "3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | "
+        "direwolf -c /opt/box/scripts/direwolf-rx.conf -r 48000 -t 0 -"
+    )
+
+
+def test_multimon_on_hackrf_and_bladerf_tunes_off_the_dc_spike():
+    st, spec = station(run="decoder", decoder="multimon", freq="439.9875M", modes=["POCSAG1200"])
+    for dev in (HACKRF, BLADE):
+        script = commands.build(st, dev, spec, S)[2]
+        assert f"sdrdsp rx {dev.driver}:serial={dev.serial} 439987500 nbfm" in script
+        assert "--center 440237500 --rate 2000000 --out fd:3:22050" in script
+        assert script.endswith("multimon-ng -t raw -a POCSAG1200 -")
+
+
+def test_fm_decoders_on_sdrdsp_honour_rate_center_offset_and_ppm():
+    data = {
+        "devices": {"d": {"match": {"driver": "x"}, "ppm": 1.5}},
+        "stations": {
+            "s": {
+                "device": "d",
+                "run": "decoder",
+                "decoder": "direwolf",
+                "freq": "10.1476M",
+                "rate": "10M",
+                "offset": "120M",
+                "center": "10.2M",
+            }
+        },
+    }
+    conf = cfg.parse(data)
+    script = commands.build(conf.stations["s"], AIR, conf.devices["d"], S)[2]
+    assert "--center 10200000 --rate 10000000 --upconverter 120000000 --ppm 1.5" in script
+    # An RTL-SDR behind an upconverter also needs sdrdsp: rtl_fm has no offset.
+    script = commands.build(conf.stations["s"], RTL, conf.devices["d"], S)[2]
+    assert "rtl_fm" not in script and "rtlsdr:serial=00000001" in script
+
+
+def test_fm_decoders_refuse_audio_rate_and_unknown_radios():
+    st, spec = station(run="decoder", decoder="direwolf", freq="144.8M", rate=22050)
+    with pytest.raises(commands.CommandError, match="radio's sample rate"):
+        commands.build(st, AIR, spec, S)
+    st, spec = station(run="decoder", decoder="multimon", freq="439.9875M")
+    with pytest.raises(commands.CommandError, match="an Airspy, a HackRF or a bladeRF"):
+        commands.build(st, Device("limesdr", "1"), spec, S)
+
+
+def test_rtl_433_picks_a_rate_each_radio_can_do():
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M")
+    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "2500000"]
+    assert commands.build(st, HACKRF, spec, S)[-2:] == ["-s", "2000000"]
+    assert "-s" not in commands.build(st, RTL, spec, S)
+    assert "-s" not in commands.build(st, BLADE, spec, S)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="433.92M", rate="1M")
+    with pytest.raises(commands.CommandError, match=r"2\.5M or 3M"):
+        commands.build(st, AIR, spec, S)
+    st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", rate="10M")
+    assert commands.build(st, AIR, spec, S)[-2:] == ["-s", "10000000"]
 
 
 def test_recorder_and_extra_args():

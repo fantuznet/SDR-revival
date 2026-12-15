@@ -34,6 +34,9 @@ stations:
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
   aprs:    {device: rtl-3, run: decoder, decoder: direwolf, freq: 144.8M}
+  # The same on the Airspy, HackRF or bladeRF: sdrdsp demodulates and feeds
+  # Dire Wolf (or multimon-ng). Here rate: is the radio's sample rate.
+  aprs-airspy: {device: airspy, run: decoder, decoder: direwolf, freq: 144.8M, autostart: false}
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
   hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}

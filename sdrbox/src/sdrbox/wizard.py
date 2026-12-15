@@ -230,6 +230,17 @@ def _airspy(
         _add_station(
             p, "meteor", device=name, run="recorder", freq="137.9M", rate="2.5M", autostart=False
         )
+        if not any(st.get("decoder") == "direwolf" for st in p.stations.values()):
+            # No RTL stick left for APRS: the Airspy can do it, from the dashboard.
+            _add_station(
+                p,
+                "aprs",
+                device=name,
+                run="decoder",
+                decoder="direwolf",
+                freq="144.8M",
+                autostart=False,
+            )
 
 
 def _bladerf(
