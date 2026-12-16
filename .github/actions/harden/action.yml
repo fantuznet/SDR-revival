@@ -1,0 +1,22 @@
+name: Harden against outside outages
+description: >-
+  Run scripts/ci/harden.sh after checkout: apt retries a whole run that failed
+  on a mirror or network error and switches to a second official mirror, and
+  (with docker) Docker Hub pulls go through mirror.gcr.io first. Real
+  failures (missing packages, conflicts, failing tests) are not retried.
+inputs:
+  docker:
+    description: Also send the runner's Docker Hub pulls through mirror.gcr.io (jobs without a job container only).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Retries and fallback mirrors for apt (and Docker Hub)
+      shell: bash
+      env:
+        HARDEN_DOCKER: ${{ inputs.docker }}
+      run: |
+        args=()
+        [[ "$HARDEN_DOCKER" == true ]] && args+=(--docker)
+        "$GITHUB_WORKSPACE/scripts/ci/harden.sh" "${args[@]}"

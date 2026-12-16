@@ -179,7 +179,7 @@ EOF
   #    Beast port, the page served on 8078.
   sdrbox --config "$tmp/stations.yaml" adsb env --write "$REPO/adsb/.env" --tz UTC
   grep -q '^LAT=45.00000$' "$REPO/adsb/.env"
-  (cd "$REPO/adsb" && docker compose up -d --quiet-pull)
+  (cd "$REPO/adsb" && "$REPO/scripts/ci/retry.sh" docker compose pull --quiet && docker compose up -d --quiet-pull)
   for _ in $(seq 1 60); do
     curl -fsS -o /dev/null http://127.0.0.1:8078/ && \
       curl -fsS http://127.0.0.1:8078/data/aircraft.json | grep -q '"aircraft"' && break

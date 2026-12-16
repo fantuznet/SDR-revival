@@ -11,7 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- CI rides out outages of outside services
+  ([docs/testing.md](docs/testing.md#outside-outages)): job containers come
+  from Amazon's copy of the official Docker images instead of Docker Hub
+  (repository variable `CI_REGISTRY` switches registry), `apt-get` repeats a
+  run that failed on a mirror or network error and then moves to a second
+  official mirror, Docker Hub pulls on runners go through `mirror.gcr.io`
+  first, and pinned downloads retry. Real failures (a missing package, a
+  conflict, a failing test) still fail at once.
 
 ## [0.10.0] - 2026-12-16
 

@@ -15,6 +15,8 @@ cleanup() {
 trap cleanup EXIT
 # The runner has no SDRs: drop the USB passthrough for the test.
 sed '/devices:/,/\/dev\/bus\/usb/d' docker-compose.yml > "$data/compose.yml"
+# Pull first, with retries: a Docker Hub hiccup is not a failure of the command.
+"$REPO/scripts/ci/retry.sh" docker compose -f "$data/compose.yml" --project-directory . pull --quiet
 docker compose -f "$data/compose.yml" --project-directory . up -d --quiet-pull
 # The docs' command, as written.
 grep -q 'docker exec -it openwebrx openwebrx admin adduser <name>' "$REPO/docs/install.md"

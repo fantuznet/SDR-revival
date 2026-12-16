@@ -74,6 +74,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+        with:
+          docker: true
       - name: Free disk space (the build needs about 15 GB)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -89,16 +93,19 @@ jobs:
         env:
           DISTRO: ${{ matrix.distro }}
           ARCH: ${{ matrix.arch }}
+          REGISTRY: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}
         run: |
           case "$DISTRO" in
-            debian) image=debian:trixie; keyring=debian-archive-keyring ;;
-            ubuntu) image=ubuntu:26.04; keyring=ubuntu-keyring ;;
+            debian) image=$REGISTRY/debian:trixie; keyring=debian-archive-keyring ;;
+            ubuntu) image=$REGISTRY/ubuntu:26.04; keyring=ubuntu-keyring ;;
           esac
+          scripts/ci/retry.sh docker pull --quiet "$image"
           # /mnt is the runner's large scratch disk, where there is one.
           work=/mnt/sdr-box-live; sudo mkdir -p "$work" 2>/dev/null || { work="$RUNNER_TEMP/sdr-box-live"; mkdir -p "$work"; }
           sudo chmod 0777 "$work"
           docker run --rm --privileged -v "$PWD:/src" -v "$work:/work" -w /src \
             -e DISTRO -e ARCH -e KEYRING="$keyring" "$image" bash -euo pipefail -c '
+              scripts/ci/harden.sh
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
                 mmdebstrap squashfs-tools xorriso mtools dosfstools git ca-certificates "$KEYRING" >/dev/null
