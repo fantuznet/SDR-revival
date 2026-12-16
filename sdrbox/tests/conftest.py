@@ -99,6 +99,10 @@ WINDOWS_SKIP_TESTS = {
     "test_workbench.py::test_replay_plans": "POSIX path strings",
     "test_store.py::test_make_extension": "HOME vs USERPROFILE",
     "test_perf.py::test_save_load_list": "an unwritable /proc folder",
+    # the Linux installer (bash scripts/components.sh); Windows refuses installs
+    "test_components.py::test_shell_and_python_read_the_same_table": "bash installer",
+    "test_components.py::test_install_defaults_dry_run_skips_and_lists": "bash installer",
+    "test_components.py::test_extras_install_refuses_unknown_and_dry_runs": "no installs",
     # file modes (0640, 0600) and Linux health sources
     "test_doctor.py::test_token_command_and_reading": "file modes",
     "test_gadgets_panel.py::test_panel_shows_bestiary_and_catches": "file modes",
