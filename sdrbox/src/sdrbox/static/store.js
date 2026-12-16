@@ -28,10 +28,10 @@
     if (!r.ok) { $("msg-info").textContent = (await r.json()).detail || r.statusText; return; }
     const res = await r.json();
     $("msg-info").textContent = `${res.items.length} of ${res.total} messages`;
-    $("msg-table").innerHTML = "<tr><th>Time</th><th>Station</th><th>Kind</th><th>Ident</th><th>Label</th></tr>" +
+    sdrbox.patch($("msg-table"), "<tr><th>Time</th><th>Station</th><th>Kind</th><th>Ident</th><th>Label</th></tr>" +
       res.items.map((m) => `<tr title="${esc(JSON.stringify(m.data))}">
         <td class="small">${new Date(m.time * 1000).toLocaleString()}</td><td>${esc(m.station)}</td>
-        <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(m.label)}</td></tr>`).join("");
+        <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(m.label)}</td></tr>`).join(""));
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(search, 300); };
   $("msg-q").addEventListener("input", soon);

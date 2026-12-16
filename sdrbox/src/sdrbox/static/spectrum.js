@@ -51,8 +51,8 @@
     const dev = sources.devices.map((d) => `<option value="device:${esc(d.name)}" ${d.ok ? "" : "disabled"} title="${esc(d.why || "")}">` +
       `${esc(d.name)} (${esc(d.driver)})${d.ok ? (d.station ? " · " + esc(d.station) : "") : " · " + esc(d.why)}</option>`).join("");
     const caps = sources.captures.map((c) => `<option value="capture:${esc(c.id)}">${esc(c.name)} · ${mhz(c.frequency || 0)} MHz</option>`).join("");
-    $("sp-source").innerHTML = (dev ? `<optgroup label="Radios${sources.simulated ? " (simulated)" : ""}">${dev}</optgroup>` : "") +
-      (caps ? `<optgroup label="Recordings">${caps}</optgroup>` : "");
+    sdrbox.patch($("sp-source"), (dev ? `<optgroup label="Radios${sources.simulated ? " (simulated)" : ""}">${dev}</optgroup>` : "") +
+      (caps ? `<optgroup label="Recordings">${caps}</optgroup>` : ""));
     if (keep && [...$("sp-source").options].some((o) => o.value === keep && !o.disabled)) $("sp-source").value = keep;
     else {
       const first = [...$("sp-source").options].find((o) => !o.disabled);

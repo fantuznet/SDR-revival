@@ -186,6 +186,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
+  every live update (about once a second) rebuilt the receiver cards, station
+  table and panels with `innerHTML`, so an open menu closed, its pick snapped
+  back, and a click or tap held across an update landed on a node that was
+  gone. The pages now update in place (`static/dom.js`) and leave a dropdown
+  alone while it is in use.
 - OpenWebRX+ showed "No SDR devices available" on a fresh package install:
   sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
   `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,
