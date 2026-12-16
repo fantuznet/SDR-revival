@@ -1,0 +1,125 @@
+"""RF map panel: where around the box it is noisy and where it is quiet.
+
+Shows `sdrdsp rfmap` in the dashboard: the noise layers (man-made noise from
+land use, power lines and railways, in-band transmitters, front-end
+overload, WiFi density) and the quietness score on a grid around the
+station's `location:`, for a chosen frequency, with the suggested quiet
+sites, the transmitters and lines on top, and a strip of the same spot
+across the bands. The data is whatever `sdrdsp rfmap fetch` / `import` put
+in the store (default <context store>/rfmap); without it, or without a
+location, the panel shows sdrdsp's made-up demo town and says so.
+
+    GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from .invent import PanelError, sdrdsp_json
+
+CACHE_S = 120.0
+CACHE_MAX = 16
+RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
+
+
+def make_extension(args, config, manager):
+    from .extensions import Extension
+
+    settings = getattr(manager, "settings", None)
+    location = getattr(settings, "location", None)
+    store = getattr(args, "rfmap_dir", None)
+
+    class RFMapPanel(Extension):
+        name = "rfmap"
+        script = "rfmap.js"
+
+        def __init__(self):
+            self._cache: dict[tuple, tuple[float, dict]] = {}
+
+        def _store_stamp(self) -> float:
+            """Newest change in the store, so an import shows up at once."""
+            if not store:
+                return 0.0
+            try:
+                return max((p.stat().st_mtime for p in Path(store).glob("*.json")), default=0.0)
+            except OSError:
+                return 0.0
+
+        def compute(
+            self, freq: str, radius: str, cells: int, count: int, demo: bool, terrain: bool
+        ) -> dict:
+            key = (freq, radius, cells, count, demo, terrain, self._store_stamp())
+            now = time.time()
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < CACHE_S:
+                return hit[1]
+            argv = [
+                "rfmap",
+                "--freq",
+                freq,
+                "--radius",
+                radius,
+                "--cells",
+                str(cells),
+                "--count",
+                str(count),
+            ]
+            if demo:
+                argv.append("--demo")
+            elif location:
+                argv += ["--lat", str(location[0]), "--lon", str(location[1])]
+            if store:
+                argv += ["--dir", str(store)]
+            if terrain:
+                argv.append("--terrain")
+            res = sdrdsp_json(argv)
+            res["time"] = now
+            if len(self._cache) >= CACHE_MAX:
+                self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]))
+            self._cache[key] = (now, res)
+            return res
+
+        def routes(self, app):
+            from fastapi import HTTPException
+
+            @app.get("/api/rfmap")
+            async def rfmap(
+                freq: str = "145M",
+                radius: str = "15k",
+                cells: int = 61,
+                count: int = 5,
+                demo: bool = False,
+                terrain: bool = False,
+            ):
+                import asyncio
+
+                from .units import parse_hz
+
+                try:
+                    hz = parse_hz(freq)
+                except (TypeError, ValueError):
+                    raise HTTPException(422, f"cannot read frequency {freq!r}") from None
+                if not 9e3 <= hz <= 6e9:
+                    raise HTTPException(422, "frequency must be between 9 kHz and 6 GHz")
+                if radius not in RADII:
+                    raise HTTPException(422, f"radius must be one of {', '.join(RADII)}")
+                cells = max(21, min(int(cells), 101)) | 1
+                count = max(1, min(int(count), 10))
+                try:
+                    res = await asyncio.to_thread(
+                        self.compute, str(int(hz)), radius, cells, count, demo, terrain
+                    )
+                except PanelError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                return {**res, "has_location": location is not None}
+
+    return RFMapPanel()
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--rfmap-dir",
+        help="RF map store of `sdrdsp rfmap fetch/import` (default <context store>/rfmap)",
+    )

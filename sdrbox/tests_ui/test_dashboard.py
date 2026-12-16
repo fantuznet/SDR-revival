@@ -341,6 +341,88 @@ def test_kiosk_screensaver_only(page, server):
     expect(saver).to_be_visible()  # a display, not a control panel
 
 
+def _noise_recording(folder: Path, name: str, rate: float = 8000.0, seconds: float = 4.0) -> None:
+    import json
+
+    import numpy as np
+
+    folder.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "global": {"core:datatype": "ci16_le", "core:sample_rate": rate, "core:version": "1.0.0"},
+        "captures": [{"core:sample_start": 0, "core:frequency": 143.049e6}],
+        "annotations": [],
+    }
+    (folder / f"{name}.sigmf-meta").write_text(json.dumps(meta))
+    noise = np.random.default_rng(1).normal(0, 300, int(2 * rate * seconds)).astype("<i2")
+    (folder / f"{name}.sigmf-data").write_bytes(noise.tobytes())
+
+
+def test_invent_catalogue_demo_and_run(page, server):
+    _noise_recording(server["data"] / "recordings" / "invent", "night")
+    log_in(page)
+    rows = page.locator("#iv-list tr[data-name]")
+    expect(rows.first).to_be_attached(timeout=20000)
+    assert rows.count() >= 20
+    page.fill("#iv-filter", "meteor")
+    expect(rows).to_have_count(1)
+    rows.first.click()
+    expect(page.locator("#iv-title")).to_contain_text("Meteor scatter")
+    expect(page.locator("#iv-meta")).to_contain_text("inventive 4/5")
+    # Demo: the simulated scene checks its own answer; the result is plotted.
+    page.click("#iv-demo")
+    expect(page.locator("#iv-result")).to_contain_text("demo: ok", timeout=30000)
+    expect(page.locator("#iv-chart svg")).to_be_visible()
+    page.locator("#iv-chart select").select_option(index=1)
+    expect(page.locator("#iv-chart svg")).to_be_visible()
+    # Run on a recording from the data folder (noise: no pings, still a result).
+    expect(page.locator("#iv-file option", has_text="night.sigmf-meta")).to_be_attached(
+        timeout=15000
+    )
+    page.select_option(
+        "#iv-file", label=page.locator("#iv-file option", has_text="night.sigmf-meta").inner_text()
+    )
+    page.fill("#iv-opts", "snr=20")
+    page.click("#iv-run")
+    expect(page.locator("#iv-result")).to_contain_text(
+        "on recordings/invent/night.sigmf-meta", timeout=30000
+    )
+    expect(page.locator("#iv-result pre")).to_contain_text('"count"', use_inner_text=False)
+    # A bad option is refused before it is sent.
+    page.fill("#iv-opts", "nonsense")
+    page.click("#iv-run")
+    expect(page.locator("#iv-err")).to_contain_text("expected key=value")
+    # Sorting and the live-only filter keep the list usable while updates arrive.
+    page.fill("#iv-filter", "")
+    page.select_option("#iv-sort", "name")
+    expect(rows.first).to_have_attribute("data-name", "aircraft-weather")
+    page.wait_for_timeout(2500)  # live updates run; the picks stay
+    expect(page.locator("#iv-sort")).to_have_value("name")
+
+
+def test_rfmap_panel(page):
+    log_in(page)
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    # No open data and no fetch in the test: the made-up demo town, said plainly.
+    expect(page.locator("#rm-note")).to_contain_text("demo")
+    expect(page.locator("#rm-summary")).to_contain_text("145 MHz")
+    expect(page.locator("#rm-strip")).to_contain_text("ADS-B")
+    expect(page.locator("#rm-legend")).to_contain_text("Quietness")
+    page.select_option("#rm-layer", "category")
+    expect(page.locator("#rm-legend")).to_contain_text("quiet rural")
+    page.select_option("#rm-layer", "noise_db")
+    expect(page.locator("#rm-legend")).to_contain_text("dB")
+    # Hover: every layer at that spot.
+    page.locator("#rm-canvas").hover()
+    expect(page.locator("#rm-tip")).to_contain_text("Score")
+    # Another band recomputes the map.
+    page.select_option("#rm-band", "7.1M")
+    expect(page.locator("#rm-summary")).to_contain_text("7.1 MHz", timeout=30000)
+    page.locator("#rm-sites tr[data-site]").first.click()
+    page.fill("#rm-freq", "99G")
+    page.click("#rm-go")
+    expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+
+
 def test_transmit_page_arm_confirm_stop(page, server):
     """TX page with the --simulate stand-in: refused outside the bands, then
     arm, confirm with the callsign, on air (the dashboard shows it), STOP."""
@@ -484,3 +566,39 @@ def test_kiosk_tap_survives_live_update(page, server):
     expect(card).to_contain_text("held", timeout=10000)
     card.get_by_role("button", name="Stop").click()
     expect(card).to_contain_text("stopped", timeout=10000)
+
+
+def test_invent_live_on_a_radio(page):
+    log_in(page)
+    rows = page.locator("#iv-list tr[data-name]")
+    expect(rows.first).to_be_attached(timeout=20000)
+    page.check("#iv-liveonly")
+    page.locator("#iv-list tr[data-name='meteors']").click()
+    # The guide: where to listen and how to get input, also for the CLI.
+    expect(page.locator("#iv-guide")).to_contain_text("143.049 MHz")
+    expect(page.locator("#iv-guide")).to_contain_text("sdrdsp record")
+    expect(page.locator("#iv-livehint")).to_contain_text("60 s blocks")
+    # A radio that cannot do it is greyed out with the reason.
+    expect(page.locator("#iv-radio option[value='airspy']")).to_be_enabled(timeout=15000)
+    page.select_option("#iv-radio", "airspy")
+    # With the hf station running on the Airspy, the first click only warns.
+    page.evaluate("sdrbox.post('/api/stations/hf/start')")
+    expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text(
+        "hf", timeout=10000
+    )
+    expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it")
+    page.click("#iv-start")
+    expect(page.locator("#iv-start")).to_have_text("Replace and start")
+    page.click("#iv-start")
+    expect(page.locator("#iv-live")).to_contain_text("invent-meteors@airspy", timeout=15000)
+    # The stand-in job prints a result every 5 s: table and plot fill in.
+    expect(page.locator("#iv-livetable tr")).to_have_count(2, timeout=20000)
+    expect(page.locator("#iv-livechart svg")).to_be_visible()
+    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
+        "running"
+    )
+    page.click("#iv-stop")
+    expect(page.locator("#iv-stop")).to_be_disabled(timeout=10000)
+    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
+        "stopped"
+    )

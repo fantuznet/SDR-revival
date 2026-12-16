@@ -399,26 +399,88 @@ def run_lines(
 # -- command line --------------------------------------------------------------
 
 
+def verbose_emit(obj: dict, out=None) -> None:
+    """-v: the JSON line on stdout, and one line a person reads on stderr."""
+    _emit(obj)
+    out = out or sys.stderr
+    n = obj.get("block", obj.get("update"))
+    what = "block" if "block" in obj else "update"
+    if obj.get("state") == "paused":
+        print(f"{obj['name']} {what} {n}: paused, {obj.get('why')}", file=out)
+        return
+    if "error" in obj:
+        print(f"{obj['name']} {what} {n}: failed: {obj['error']}", file=out)
+        return
+    res = obj.get("result") or {}
+    bits = []
+    for k, v in res.items():
+        if isinstance(v, float):
+            bits.append(f"{k}={v:.4g}")
+        elif isinstance(v, bool | int):
+            bits.append(f"{k}={v}")
+        elif isinstance(v, list):
+            bits.append(f"{k}: {len(v)}")
+    took = f" ({obj['seconds']:.0f} s of IQ)" if obj.get("seconds") else ""
+    print(f"{obj['name']} {what} {n}{took}: {', '.join(bits[:10]) or 'no numbers'}", file=out)
+
+
 def cmd_live(args, reg: dict, opts: dict) -> int:
+    from . import guide
+
     name = args.name
     if name not in reg:
-        print(f"unknown invention {name!r}; try: {', '.join(reg)}", file=sys.stderr)
+        print(guide.unknown(name, reg), file=sys.stderr)
         return 2
     lv = plan(name)
     if lv.kind is None:
-        print(f"{name} has no live input: {lv.why}; record, then use `invent run`", file=sys.stderr)
+        print(f"{name} has no live input: {lv.why}.", file=sys.stderr)
+        how = guide.GET.get(name)
+        print(
+            f"  record first{f' ({how})' if how else ''}, then: sdrdsp invent run {name} <file>",
+            file=sys.stderr,
+        )
         return 2
     source = args.input
     url = args.sdrbox or os.environ.get("SDRBOX_URL") or DEFAULT_SDRBOX
     module = reg[name]
+    verbose = getattr(args, "verbose", False)
+    emit = verbose_emit if verbose else _emit
     if lv.kind == "lines":
         if not source or source == "-":
+            if sys.stdin.isatty():
+                print(
+                    f"{name} live reads text lines ({lv.hint}), and nothing is piped in.",
+                    file=sys.stderr,
+                )
+                ex = [e for e in guide.examples(name) if " live " in e]
+                if ex:
+                    print(f"  e.g. {ex[0]}", file=sys.stderr)
+                print(
+                    "  or a growing log file, or station:NAME for an sdrbox station's decodes",
+                    file=sys.stderr,
+                )
+                if hint := guide.tool_hint(name):
+                    print(f"  {hint}", file=sys.stderr)
+                return 2
             lines = stdin_lines()
         elif source.startswith("station:"):
             lines = station_lines(url, source.split(":", 1)[1])
         else:
+            if not Path(source).exists():
+                print(
+                    f"{source}: no such file. {name} live follows a growing log, reads - (stdin) "
+                    "or station:NAME",
+                    file=sys.stderr,
+                )
+                return 2
             lines = follow_lines(source)
-        run_lines(name, module, lines, opts, args.every, lv, args.updates)
+        if verbose:
+            print(
+                f"{name}: reading {source or 'stdin'}, an update every {args.every:g} s "
+                f"over the last {lv.window} lines",
+                file=sys.stderr,
+            )
+        run_lines(name, module, lines, opts, args.every, lv, args.updates, emit=emit)
         return 0
     # IQ
     from ..devices import parse_spec
@@ -429,6 +491,10 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
             f"{name} live needs a radio (e.g. airspy, rtlsdr:serial=...) or file:<rec>",
             file=sys.stderr,
         )
+        ex = [e for e in guide.examples(name) if " live " in e]
+        if ex:
+            print(f"  e.g. {ex[0]}", file=sys.stderr)
+        print("  radios attached here: sdrdsp devices", file=sys.stderr)
         return 2
     spec = parse_spec(source)
     seconds = args.seconds or lv.seconds
@@ -438,13 +504,15 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     else:
         freq = parse_hz(args.freq) if args.freq else lv.freq
         if freq is None:
-            print(f"{name} live needs --freq ({lv.hint})", file=sys.stderr)
+            print(f"{name} live needs --freq: {lv.hint}", file=sys.stderr)
+            for f, what in guide.FREQS.get(name, []):
+                print(f"  --freq {guide._mhz(f)}   {what}", file=sys.stderr)
             return 2
         if not args.leased:
             try:
                 check_lease(spec.kind, spec.args, _get(url, "/api/status"))
             except Busy as exc:
-                print(f"refusing: {exc}", file=sys.stderr)
+                print(f"refusing, the radio is busy: {exc}", file=sys.stderr)
                 return 3
         rate = parse_hz(args.rate) if args.rate else lv.rate
         hw = {
@@ -460,7 +528,44 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
         def tx_check(f, kind=spec.kind):
             return tx_blocks(_get(url, "/api/tx"), kind, f)
 
-    n = run_iq(name, module, blocks, opts, args.blocks, tx_check)
+    if spec.kind == "file":
+        try:
+            info, warns = guide.check_input(name, spec.args)
+        except guide.InputError as exc:
+            print(f"cannot replay: {exc}", file=sys.stderr)
+            return 2
+        for w in warns:
+            print(f"warning: {w}", file=sys.stderr)
+        if verbose:
+            print(
+                f"{name}: replaying {info['seconds']:.0f} s at {info['rate']:g} S/s in "
+                f"{seconds:g} s blocks",
+                file=sys.stderr,
+            )
+    elif verbose:
+        print(f"{name}: {seconds:g} s blocks; one line per block below", file=sys.stderr)
+    try:
+        n = run_iq(name, module, blocks, opts, args.blocks, tx_check, emit=emit)
+    except ImportError as exc:  # pragma: no cover - depends on the machine
+        print(
+            f"cannot open the radio: {exc}. Live radio input needs GNU Radio and SoapySDR "
+            "(scripts/01-install.sh); a recording works without them: file:<rec>.sigmf-meta",
+            file=sys.stderr,
+        )
+        return 2
+    except (RuntimeError, OSError) as exc:  # pragma: no cover - needs a radio
+        print(
+            f"cannot open the radio {source}: {exc}\n  is it plugged in and free? "
+            "`sdrdsp devices` lists what is attached; the dashboard shows what holds it",
+            file=sys.stderr,
+        )
+        return 3
+    if not n:
+        print(
+            f"{name}: no block was analysed (a recording shorter than one {seconds:g} s block? "
+            "try --seconds)",
+            file=sys.stderr,
+        )
     return 0 if n else 1
 
 

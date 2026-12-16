@@ -18,9 +18,11 @@ stations", `<feature>@<device>`): same supervisor, same lease, same TX guard.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import components
 from .config import Station
 from .extensions import Extension
 from .sdrdsp_jobs import DRIVERS, INVENT_LIVE
@@ -120,6 +122,10 @@ class Feature:
     sdrdsp: bool = False  # needs an sdrdsp source for the driver
     drivers: tuple[str, ...] = ()  # only these (empty: any)
     hint: str = ""
+    needs: str = ""  # component (components.txt) whose programs it runs; sdrdsp implied
+
+    def component(self) -> str:
+        return self.needs or ("sdrdsp" if self.sdrdsp else "")
 
 
 FEATURES: tuple[Feature, ...] = (
@@ -139,6 +145,7 @@ FEATURES: tuple[Feature, ...] = (
         1090e6,
         {"decoder": "readsb"},
         local_only=True,
+        needs="adsb",
     ),
     Feature(
         "ism",
@@ -147,6 +154,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         433.92e6,
         {"decoder": "rtl_433"},
+        needs="decoders",
     ),
     Feature(
         "ism868",
@@ -155,6 +163,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         868.3e6,
         {"decoder": "rtl_433"},
+        needs="decoders",
     ),
     Feature(
         "aprs",
@@ -163,6 +172,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         144.8e6,
         {"decoder": "direwolf"},
+        needs="decoders",
     ),
     Feature(
         "ais",
@@ -171,6 +181,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         162e6,
         {"decoder": "ais-catcher"},
+        needs="ais-acars",
     ),
     Feature(
         "acars",
@@ -179,6 +190,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         131.725e6,
         {"decoder": "acarsdec"},
+        needs="ais-acars",
     ),
     Feature(
         "pager",
@@ -187,6 +199,7 @@ FEATURES: tuple[Feature, ...] = (
         "decoder",
         439.9875e6,
         {"decoder": "multimon"},
+        needs="decoders",
     ),
     Feature(
         "watch-2m",
@@ -255,11 +268,63 @@ FEATURES: tuple[Feature, ...] = (
         )
         for name, (freq, _rate, _secs) in INVENT_LIVE.items()
     ),
+    # Try it: the radio is handed to a desktop or command-line program (the
+    # radio is freed, like "explore"), tuned for something worth hearing.
+    *(
+        Feature(
+            fid,
+            label,
+            "Try it with another program (frees the radio)",
+            "free",
+            freq,
+            needs="more-decoders",
+            hint=hint,
+        )
+        for fid, label, freq, hint in (
+            (
+                "try-ft8",
+                "FT8 on 20 m, 14.074 MHz USB (WSJT-X)",
+                14.074e6,
+                "radio freed: tune SDR++ to 14.074 MHz USB, audio into WSJT-X",
+            ),
+            (
+                "try-dab",
+                "DAB+ digital radio, Band III (welle.io)",
+                202.928e6,
+                "radio freed: run welle-io and scan",
+            ),
+            (
+                "try-weather-sat",
+                "Weather satellite images, Meteor-M 137.9 MHz (SatDump)",
+                137.9e6,
+                "radio freed: run satdump-ui during a pass (sdrbox passes)",
+            ),
+            (
+                "try-cubesats",
+                "Amateur cubesats, 435-438 MHz (gr-satellites)",
+                436e6,
+                "radio freed: gr_satellites --list_satellites, then record a pass",
+            ),
+            (
+                "try-gnss",
+                "GPS L1 1575.42 MHz (gnss-sdr)",
+                1575.42e6,
+                "radio freed: needs an active GPS antenna (bias tee); run gnss-sdr",
+            ),
+        )
+    ),
     Feature("tx", "Transmit", "Transmit", "info"),
 )
 
 
-def _why(f: Feature, driver: str, rs: list, remote: str, present: bool) -> str | None:
+def _why(
+    f: Feature,
+    driver: str,
+    rs: list,
+    remote: str,
+    present: bool,
+    have: Callable[[str], bool] = lambda _c: True,
+) -> str | None:
     """Why this radio cannot do the feature, or None when it can."""
     caps = CAPS.get(driver)
     if f.id == "tx":
@@ -280,7 +345,24 @@ def _why(f: Feature, driver: str, rs: list, remote: str, present: bool) -> str |
         return f"{format_hz(int(f.freq))} is outside this radio's range {span}{board}"
     if f.run == "sdrdsp" and f.freq is None and f.fields.get("command") == "invent":
         return f.hint
+    comp = f.component()
+    if comp and not have(comp):
+        return f"not installed on this box: {components.add_hint(comp)}"
     return None
+
+
+def installed_checker(manager: Any) -> Callable[[str], bool]:
+    """Whether a component's programs are here; everything is in demo mode."""
+    if getattr(getattr(manager, "settings", None), "demo", False):
+        return lambda _c: True
+    seen: dict[str, bool] = {}
+
+    def have(cid: str) -> bool:
+        if cid not in seen:
+            seen[cid] = components.installed(cid)
+        return seen[cid]
+
+    return have
 
 
 def hardware_lines(driver: str, rs: list, upconverter: int = 0) -> list[str]:
@@ -302,6 +384,7 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0) -> list[str]:
 def menu(manager: Any) -> dict[str, dict]:
     """Every configured radio: its hardware facts and its full feature list."""
     out: dict[str, dict] = {}
+    have = installed_checker(manager)
     for name, r in manager.resolved.items():
         dev = r.device
         driver = r.spec.match.get("driver") or (dev.driver if dev else "")
@@ -309,7 +392,7 @@ def menu(manager: Any) -> dict[str, dict]:
         rs = ranges(driver, dict(r.spec.options), up)
         items = []
         for f in FEATURES:
-            why = _why(f, driver, rs, dev.remote if dev else "", dev is not None)
+            why = _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
             item = {"id": f.id, "label": f.label, "group": f.group, "run": f.run, "ok": why is None}
             if why:
                 item["why"] = why
@@ -410,7 +493,15 @@ class FeaturesExtension(Extension):
 
         @app.post("/api/devices/{device}/features/{feature}/start")
         def start_feature(device: str, feature: str):
-            if feature == "explore":
+            f = next((x for x in FEATURES if x.id == feature), None)
+            if f is not None and f.run == "free" and feature != "explore":
+                entry = menu(self.manager).get(device)
+                item = entry and next(x for x in entry["features"] if x["id"] == feature)
+                if not item:
+                    raise HTTPException(404, f"unknown device {device!r}")
+                if not item["ok"]:
+                    raise HTTPException(409, f"{device}: {item['why']}")
+            if f is not None and f.run == "free":
                 try:
                     return {"stopped": self.manager.free_device(device)}
                 except StationError as exc:
@@ -429,3 +520,37 @@ class FeaturesExtension(Extension):
 
 def make_extension(args, config, manager) -> FeaturesExtension:
     return FeaturesExtension(manager)
+
+
+# --- the tables in docs/platforms.md (tools/make_platform_matrix.py) --------
+
+_BOARDS = {  # the converter option that widens each radio, for the table
+    "rtlsdr": ({"direct_samp": "2"}, 0, "direct sampling"),
+    "airspy": ({}, 120_000_000, "SpyVerter"),
+    "hackrf": ({}, 0, ""),
+    "bladerf": ({"xb200": "auto"}, 0, "XB-200"),
+}
+
+
+def radio_matrix() -> list[list[str]]:
+    """Feature x radio: yes / with <board> / no, from the same rules as the menus."""
+    drivers = list(CAPS)
+    head = ["Feature", *(CAPS[d].label for d in drivers)]
+    rows = [head]
+    for f in FEATURES:
+        if f.run == "info" and f.id != "tx":
+            continue
+        cells = [f.label]
+        for d in drivers:
+            plain = _why(f, d, ranges(d, {}), "", True)
+            if plain is None or (f.id != "tx" and plain == f.hint and f.hint):
+                cells.append("yes")
+                continue
+            if f.id == "tx":
+                cells.append("yes (TX guard)" if CAPS[d].tx else "no, receive only")
+                continue
+            opts, up, board = _BOARDS[d]
+            widened = _why(f, d, ranges(d, opts, up), "", True) if board else plain
+            cells.append(f"with {board}" if widened is None else "no")
+        rows.append(cells)
+    return rows

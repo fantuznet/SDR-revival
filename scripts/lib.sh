@@ -197,6 +197,20 @@ install_docker() {
 
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
 # Fallback: the upstream nightly .deb for this release, then the previous LTS.
+# The desktop SDR apps (config/packages/desktop.list). SDR++ is only in
+# backports on Debian 13 (else upstream's .deb); the rest is in the main archive.
+# Needs setup_repos first (BACKPORTS).
+install_desktop() {
+  local p desk=()
+  mapfile -t desk < <(pkglist desktop)
+  for p in "${desk[@]}"; do
+    if [[ $p == sdrpp ]]; then
+      if apt-cache policy sdrpp 2>/dev/null | grep -q 'Candidate: [0-9]'; then APT_EXTRA="${BACKPORTS:-}" install_each sdrpp
+      else install_sdrpp_upstream; fi
+    else install_each "$p"; fi
+  done
+}
+
 install_sdrpp_upstream() {
   local base=https://github.com/AlexandreRouma/SDRPlusPlus/releases/download/nightly
   local tmp rel; tmp=$(mktemp -d)

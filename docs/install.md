@@ -12,8 +12,10 @@ Plug devices in one at a time; each step ends with a check.
 ```bash
 git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 ./scripts/00-host-report.sh           # CPU class, memory, USB 2/3 controllers, disks
-sudo ./scripts/01-install.sh          # packages, blacklists, udev, Docker, health timer
+sudo ./scripts/01-install.sh          # packages, blacklists, udev, Docker, health timer,
+                                      # then the default components (docs/platforms.md)
 sudo reboot
+sdrbox extras                         # what the box has, and what it could add
 
 ./scripts/02-check-devices.sh rtlsdr   # both RTL sticks; warns on duplicate serials
 ./scripts/02-check-devices.sh airspy
