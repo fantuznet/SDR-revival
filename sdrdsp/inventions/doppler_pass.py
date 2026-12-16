@@ -41,6 +41,8 @@ META = {
 def track_peak(iq: np.ndarray, rate: float, frame_s: float = 1.0, centre: float = 0.0):
     """Strongest frequency (Hz, absolute if `centre` given) once per frame."""
     nfft = int(rate * frame_s)
+    if nfft < 16:
+        raise ValueError(f"frame={frame_s:g} s is too short at {rate:g} S/s")
     frames = len(iq) // nfft
     x = iq[: frames * nfft].reshape(frames, nfft) * np.hanning(nfft)
     p = np.abs(np.fft.fft(x, axis=1)) ** 2
@@ -58,6 +60,10 @@ def model(p: np.ndarray, t: np.ndarray) -> np.ndarray:
 
 def fit(t: np.ndarray, f: np.ndarray, iters: int = 50) -> dict:
     """Gauss-Newton fit of the straight-line pass; robust starting point from the curve."""
+    ok = np.isfinite(t) & np.isfinite(f)
+    t, f = np.asarray(t)[ok], np.asarray(f)[ok]
+    if len(t) < 8 or np.ptp(t) <= 0:
+        raise ValueError(f"only {len(t)} frequency points: record the whole pass (minutes)")
     f0 = (f.max() + f.min()) / 2
     v = (f.max() - f.min()) / 2 / f0 * C
     k = int(np.argmin(np.abs(f - f0)))

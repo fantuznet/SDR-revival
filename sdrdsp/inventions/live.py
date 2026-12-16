@@ -107,6 +107,15 @@ LIVE: dict[str, Live] = {
         window=5000,
         hint="a WSPR dial frequency, decoded by wsprd every 2 minutes",
     ),
+    "gps-tof": Live("iq", 1575.42e6, 2.048e6, 1, hint="GPS L1, active antenna on the bias tee"),
+    "echo-tof": Live("iq", 227.36e6, 2.048e6, 2, hint="a DAB+ block (12C 227.360 MHz) centred"),
+    "moon-echo": Live("iq", 143.049e6, 8000, 120, hint="GRAVES 143.050 MHz, tuned 1 kHz below"),
+    "faraday": Live(
+        "iq", 145.9e6, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
+    ),
+    "radio-check": Live("iq", 100e6, 2.5e6, 2, hint="a clean carrier off-centre (GPSDO harmonic)"),
+    "talk-o-meter": Live("iq", 98e6, 250e3, 30, hint="an FM broadcast station centred"),
+    "band-music": Live("iq", 98e6, 2.5e6, 10, hint="a 2.5 MHz slice of a busy band"),
     # -- text lines from a decoder or a sweep --------------------------------
     "ism-census": Live(
         "lines", 433.92e6, suffix=".jsonl", feed="rtl_433", hint="rtl_433 -F json -M level"
@@ -162,6 +171,14 @@ LIVE: dict[str, Live] = {
     "coax-light": Live(
         "lines", suffix=".csv", feed="sweep", span=(1e6, 500e6, 100e3), hint="sweep over the stub"
     ),
+    "sky-bingo": Live(
+        "lines",
+        suffix=".jsonl",
+        window=5000,
+        hint="aircraft.json snapshots",
+        radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
+        "radio, then sdrdsp invent live sky-bingo json:<dir>/aircraft.json",
+    ),
     # -- not live ---------------------------------------------------------
     "passive-radar": Live(
         None,
@@ -172,6 +189,13 @@ LIVE: dict[str, Live] = {
     "crystal-tempco": Live(None, why="needs a thermometer log next to the error log"),
     "sidereal": Live(None, why="needs two or more days of drift scans"),
     "refraction": Live(None, why="needs hours of aircraft.json; use run on a folder"),
+    "johnson-noise": Live(
+        None, why="needs a resistor at several temperatures; record each, then run"
+    ),
+    "gain-linearity": Live(
+        None, why="needs level steps from an attenuator; write them in a CSV, then run"
+    ),
+    "fuzz": Live(None, why="it makes its own inputs: sdrdsp invent run fuzz all"),
 }
 
 

@@ -116,5 +116,7 @@ def run(path: str, opts: dict) -> dict:
             rows.append((a, b, c))
         except ValueError:
             continue
-    arr = np.array(rows)
+    arr = np.array([r for r in rows if all(np.isfinite(r))]).reshape(-1, 3)
+    if len(arr) < 10:
+        raise ValueError(f"only {len(arr)} rows of t,ppm,temp: log for an hour or more")
     return analyse(arr[:, 0], arr[:, 1], arr[:, 2])

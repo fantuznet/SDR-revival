@@ -79,6 +79,30 @@ FREQS: dict[str, list[tuple[float, str]]] = {
     "sidereal": [(1420.405751e6, "hydrogen line drift scans, two days or more")],
     "refraction": [(1090e6, "ADS-B positions from readsb, hours of aircraft.json")],
     "trunk-stats": [],
+    "gps-tof": [(1575.42e6, "GPS L1 C/A: active GPS antenna, bias tee on (biastee=true)")],
+    "echo-tof": [
+        (227.36e6, "DAB+ block 12C 227.360 MHz (use your strongest DAB block)"),
+        (174.928e6, "DAB+ block 5A 174.928 MHz"),
+    ],
+    "moon-echo": [(143.049e6, "GRAVES radar 143.050 MHz, tuned 1 kHz below (as for meteors)")],
+    "faraday": [
+        (145.9e6, "2 m amateur satellite sub-band 145.8-146.0 MHz: cubesat beacons"),
+        (437.0e6, "70 cm cubesat beacons (435-438 MHz): fewer fades, rotation falls as 1/f^2"),
+    ],
+    "johnson-noise": [(100e6, "any frequency: a 50 ohm terminator on the input, nothing else")],
+    "radio-check": [
+        (100e6, "the 10th harmonic of the 10 MHz GPSDO, recorded 200 kHz off-centre"),
+        (144.3e6, "or the HackRF transmitting into the Airspy through 60 dB of attenuators"),
+    ],
+    "gain-linearity": [(144.3e6, "a carrier stepped by an attenuator, e.g. 144.3 MHz")],
+    "talk-o-meter": [(98.0e6, "any FM broadcast station (87.5-108 MHz): give its frequency")],
+    "sky-bingo": [(1090e6, "ADS-B / Mode S (readsb)")],
+    "band-music": [
+        (98.0e6, "the FM broadcast band, a 2.5 MHz slice"),
+        (145.0e6, "the 2 m band (repeaters play staccato)"),
+        (2.45e9, "2.4 GHz WiFi with hackrf_sweep (HackRF only)"),
+    ],
+    "fuzz": [],
 }
 
 # How to get the input for `run` (and for `live`, a source to pipe in).
@@ -108,6 +132,17 @@ GET: dict[str, str] = {
     "crystal-tempco": "an error log (sdrbox bench --carrier) and a thermometer CSV",
     "sidereal": "drift-scan results from hydrogen runs over two or more days",
     "refraction": "a folder of readsb aircraft.json snapshots over hours",
+    "gps-tof": "python3 -m sdrdsp record airspy 1575.42M --rate 2.5M --setting biastee=true --seconds 2",
+    "echo-tof": "python3 -m sdrdsp record airspy 227.36M --rate 2.5M --seconds 2",
+    "moon-echo": "python3 -m sdrdsp record airspy 143.049M --rate 2.5M --channel 8k --seconds 600",
+    "faraday": "python3 -m sdrdsp record hackrf 145.9M --rate 2M --channel 48k --seconds 600  (one pass)",
+    "johnson-noise": "record a terminator at each temperature (sdrdsp record airspy 100M --rate 2.5M --seconds 5), then a CSV: temp_c,recording.sigmf-meta",
+    "radio-check": "python3 -m sdrdsp record airspy 99.8M --rate 2.5M --seconds 2  (carrier at 100 MHz, 200 kHz off-centre)",
+    "gain-linearity": "a CSV you write while stepping the attenuator: input_db,output_dbfs,gain",
+    "talk-o-meter": "python3 -m sdrdsp record hackrf 98.0M --rate 2M --channel 250k --seconds 600",
+    "sky-bingo": "readsb's aircraft.json snapshots (the sdrbox adsb station writes them)",
+    "band-music": "python3 -m sdrdsp record airspy 98M --rate 2.5M --seconds 30, or hackrf_sweep -f 2400:2500 -w 500000 -N 120 > sweep.csv",
+    "fuzz": "nothing: it makes its own inputs (sdrdsp invent run fuzz all)",
 }
 
 TIPS: dict[str, str] = {
@@ -131,6 +166,21 @@ TIPS: dict[str, str] = {
     "clocks": "The Airspy R2 starts at 24 MHz: measure a harmonic of the 10 MHz reference "
     "(e.g. --freq 30M), or use the HackRF.",
     "passive-radar": "Both channels must share one clock (GPSDO or a common crystal).",
+    "gps-tof": "Turn the bias tee on for the active antenna. A HackRF without TCXO can be 20 ppm "
+    "off (30 kHz at L1): add --set search=40000.",
+    "echo-tof": "Pick the strongest DAB block; echoes from mountains show 20-200 us later.",
+    "moon-echo": "Give your position (--set home=LAT:LON). The Moon must be in GRAVES' southern sky "
+    "and above your horizon; aim the Yagi at it.",
+    "faraday": "Use a linear antenna held still; circularly polarised satellites do not fade.",
+    "johnson-noise": "Seal the terminator in a bag before it goes in water; wait for it to settle.",
+    "radio-check": "Never on the air: a generator or the HackRF through 60 dB+ of attenuators "
+    "into a dummy load path, TX guard on.",
+    "gain-linearity": "HackRF as the source only behind the TX guard, through attenuators, "
+    "never into an antenna.",
+    "talk-o-meter": "Any station works; news and talk shows score high, music stations low.",
+    "sky-bingo": "A new card every day (--set card=YYYYMMDD for another).",
+    "band-music": "A sweep with many rows makes a longer song; --set beat=0.15 plays faster.",
+    "fuzz": "--set cases=500 digs deeper; --set out=DIR keeps the inputs that crashed.",
 }
 
 # Decoders and tools the text inventions read from, and their package.
@@ -364,6 +414,13 @@ def check_input(name: str, path: str) -> tuple[dict, list[str]]:
     p = Path(path)
     how = GET.get(name, "")
     get = f"\n  get one with: {how}" if how else ""
+    if name == "fuzz":  # a target name, not a file
+        from .fuzz import targets
+
+        try:
+            return {"kind": "target", "targets": len(targets(path))}, []
+        except ValueError as exc:
+            raise InputError(str(exc)) from None
     if not p.exists():
         raise InputError(f"{path}: no such file or folder{get}")
     if p.is_dir():

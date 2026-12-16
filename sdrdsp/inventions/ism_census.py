@@ -94,8 +94,15 @@ def census(records: list[dict], nodes: dict | None = None, secret: str = "sdrbox
     """Aggregate rtl_433 records; `nodes` maps node name to (lat, lon) for placement."""
     devs: dict[str, dict] = {}
     for rec in records:
-        t = float(rec.get("time", 0) or 0)
-        key = device_key(rec, _day_salt(t, secret))
+        # rtl_433 prints flat objects: anything nested or unreadable is a damaged line.
+        rec = {k: v for k, v in rec.items() if v is None or isinstance(v, str | int | float)}
+        try:
+            t = float(rec.get("time", 0) or 0)
+            key = device_key(rec, _day_salt(t, secret))
+            rssi = float(rec["rssi"]) if rec.get("rssi") is not None else None
+            band(rec)
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
         d = devs.setdefault(
             key,
             {
@@ -110,8 +117,8 @@ def census(records: list[dict], nodes: dict | None = None, secret: str = "sdrbox
         )
         d["count"] += 1
         d["first"], d["last"] = min(d["first"], t), max(d["last"], t)
-        if rec.get("rssi") is not None:
-            d["rssi"][rec.get("node", "local")].append(float(rec["rssi"]))
+        if rssi is not None and -200 < rssi < 100:  # dB; anything else is a damaged line
+            d["rssi"][rec.get("node", "local")].append(rssi)
     by_band: dict[str, int] = defaultdict(int)
     by_cat: dict[str, int] = defaultdict(int)
     table = []

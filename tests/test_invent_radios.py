@@ -30,12 +30,16 @@ RADIOS = {"airspy": (2.5e6, "ci16_le"), "hackrf": (2e6, "ci8")}
 BOTH = {
     "meteors", "hydrogen", "presence", "navaids", "trunk-id", "doppler-pass",
     "aprs", "ism-census", "pmr446", "coax-light",
+    "gps-tof", "echo-tof", "moon-echo", "faraday", "radio-check", "talk-o-meter", "band-music",
 }  # fmt: skip
 HACKRF_ONLY = {"clocks", "wspr", "spectrum-watch"}  # HF / 2.4 GHz
 NEITHER = {
     "sid", "sferics",  # VLF: an upconverter is needed
     "passive-radar", "remote-id", "wifi-census", "inmarsat", "trunk-stats",
     "aircraft-weather", "crystal-tempco", "sidereal", "refraction",
+    "sky-bingo",  # reads the ADS-B decoder's aircraft.json
+    "johnson-noise", "gain-linearity",  # a table of runs at several settings
+    "fuzz",  # tests the box's own software, no radio
 }  # fmt: skip
 
 
