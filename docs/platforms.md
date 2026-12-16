@@ -31,7 +31,7 @@ the live and Pi image builds), else from the board (`sdrbox board`); set
 
 <!-- platforms:start -->
 | Component | What it gives you | PC | Live USB | Raspberry Pi |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `sdrdsp` | DSP toolkit: live spectrum, listen and watch, burst hunter, gadgets, live experiments, transmit (GNU Radio) | default | default | default |
 | `decoders` | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf) | default | default | default |
 | `adsb` | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb) | default | default | default |
@@ -72,7 +72,7 @@ needs that converter board declared on the device in the stations file
 
 <!-- radios:start -->
 | Feature | RTL-SDR | Airspy R2 / Mini | HackRF One | bladeRF x115 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Free for SDR++ / GNU Radio (explore) | yes | yes | yes | yes |
 | Live spectrum and waterfall | yes | yes | yes | yes |
 | Aircraft (ADS-B, readsb) | yes | yes | yes | yes |
