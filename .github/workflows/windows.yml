@@ -31,22 +31,33 @@ jobs:
         run: python -m pip install -q -e "./sdrbox[web,test,sat]" numpy
       - name: Run sdrbox tests
         working-directory: sdrbox
-        run: python -m pytest -q -p no:cacheprovider -rf --tb=line
-      - name: Run sdrdsp pure tests
-        if: ${{ !cancelled() }}
-        run: python -m pytest -q -p no:cacheprovider -rf --tb=line tests
+        run: python -m pytest -q -p no:cacheprovider -rf --tb=short
 
-  probe:
-    name: conda-forge packages for Windows (probe)
+  bundle:
+    name: Windows bundle (build and smoke test)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
-      - name: List what conda-forge offers on win-64
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decoder releases with Windows builds (discovery, informational)
+        continue-on-error: true
         shell: pwsh
-        run: |
-          & "$env:CONDA\Scripts\conda.exe" --version
-          $pkgs = 'gnuradio','soapysdr','soapysdr-module-rtlsdr','soapysdr-module-airspy','soapysdr-module-hackrf','soapysdr-module-bladerf','rtl-sdr','hackrf','airspy','bladerf','rtl_433','multimon-ng','direwolf','ais-catcher','acarsdec','dump1090','readsb','satdump','sox','numpy','scipy','fastapi','uvicorn','sgp4','pyyaml','conda-pack','constructor'
-          foreach ($p in $pkgs) {
-            $out = & "$env:CONDA\Scripts\conda.exe" search -c conda-forge --override-channels --platform win-64 $p 2>&1 | Select-Object -Last 1
-            Write-Output ("{0,-26} {1}" -f $p, $out)
-          }
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./packaging/windows/discover.ps1
+      - name: Build the portable bundle
+        shell: pwsh
+        run: ./packaging/windows/build.ps1 -Out dist
+      - name: Smoke test the unpacked zip
+        shell: pwsh
+        run: ./packaging/windows/smoke.ps1 -Zip (Get-ChildItem dist/*.zip).FullName
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdrbox-windows-x64
+          path: dist/
+          retention-days: 14
+          compression-level: 0

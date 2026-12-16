@@ -498,21 +498,20 @@ def test_adsb_record_reads_beast_sockets():
             pass
 
         def fileno(self):
-            import os
+            import socket
 
+            # A socket pair, not os.pipe(): select() on Windows takes sockets only.
             if not hasattr(self, "_r"):
-                self._r, self._w = os.pipe()
-                os.write(self._w, b"x")
-            return self._r
+                self._r, self._w = socket.socketpair()
+                self._w.send(b"x")
+            return self._r.fileno()
 
         def recv(self, n):
             return self.chunks.pop(0) if self.chunks else b"x" * 0
 
         def close(self):
-            import os
-
-            os.close(self._r)
-            os.close(self._w)
+            self._r.close()
+            self._w.close()
 
     socks = {}
 

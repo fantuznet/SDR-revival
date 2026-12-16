@@ -1,0 +1,4 @@
+{
+  "_comment": "Decoders with official Windows builds, copied into bin\\decoders\\<name> of the bundle. Each asset is pinned by name and sha256; build.ps1 refuses a download whose hash differs.",
+  "decoders": []
+}
