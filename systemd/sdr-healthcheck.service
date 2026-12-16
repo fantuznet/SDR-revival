@@ -4,10 +4,14 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# Devices held by OpenWebRX+ fail to open; stop it during the check.
-ExecStartPre=-/usr/bin/docker stop openwebrx
+# Devices held by OpenWebRX+ fail to open; stop it during the check, but
+# only if it runs, and start it again afterwards in every case: ExecStartPost
+# is skipped when the check fails (a radio missing), which left OpenWebRX+
+# down until something else restarted it.
+RuntimeDirectory=sdr-healthcheck
+ExecStartPre=-/bin/sh -c 'docker ps -q --filter name=^openwebrx$$ | grep -q . && touch /run/sdr-healthcheck/owrx && docker stop openwebrx'
 ExecStart=/usr/lib/sdr-box/scripts/02-check-devices.sh all --quick
-ExecStartPost=-/usr/bin/docker start openwebrx
+ExecStopPost=-/bin/sh -c '[ -e /run/sdr-healthcheck/owrx ] || exit 0; rm -f /run/sdr-healthcheck/owrx; docker start openwebrx'
 Environment=SDRBOX_LOG_DIR=/var/log/sdr-box
 # health.log stays writable by group plugdev (sdrbox, manual checks).
 UMask=0002

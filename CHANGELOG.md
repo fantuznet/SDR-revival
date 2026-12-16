@@ -386,6 +386,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   of five restarts with a bare exit code. The radio menus grey out ADS-B on
   an Airspy or bladeRF when `airspy_adsb` / `bladeRF_adsb` is missing, even
   if `readsb` is there. Found on a real Debian 13 box.
+- The daily health check (`sdr-healthcheck.service`) left OpenWebRX+
+  stopped whenever a check failed (a radio not plugged in): it stopped the
+  container first and only started it again after a successful check. It
+  now restarts it in every case, and only if it was running. A radio that
+  an sdrbox station, OpenWebRX+ or SDR++ is streaming from is reported as
+  "in use by another program (pid, command): not tested" (WARN) instead of
+  a FAIL every day.
 - The dashboard's and kiosk's OpenWebRX+ link used the box's bare host name
   (`http://<hostname>:8073`, from the service file), which other computers
   on the LAN often cannot resolve; it now uses the address the page was
