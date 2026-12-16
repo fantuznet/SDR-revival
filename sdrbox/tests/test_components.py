@@ -271,9 +271,10 @@ def test_try_it_entries_free_the_radio_and_respect_its_range(example_config_path
 
 @pytest.mark.checkout
 def test_platforms_page_is_up_to_date():
-    r = subprocess.run(
-        ["python3", str(ROOT / "tools/make_platform_matrix.py"), "--check"],
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, r.stdout
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("mpm", ROOT / "tools/make_platform_matrix.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    text = mod.DOC.read_text()
+    assert mod.render(text) == text, "run: python3 tools/make_platform_matrix.py"
