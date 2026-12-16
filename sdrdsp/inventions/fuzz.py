@@ -672,7 +672,7 @@ def _toy_case(r: random.Random, tmp: Path, k: int):
 
 
 def demo(seed: int = 1) -> dict:
-    res = fuzz(cases=400, seed=seed, case_fn=_toy_case)
+    res = fuzz(cases=1500, seed=seed, case_fn=_toy_case)
     kinds = {c["error"].split(":")[0] for c in res["crashes"]}
     res["planted"] = ["IndexError", "ZeroDivisionError"]
     res["ok"] = bool({"IndexError", "ZeroDivisionError"} <= kinds and res["counts"]["refused"] > 0)
