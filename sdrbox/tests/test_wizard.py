@@ -104,9 +104,9 @@ def test_interactive_answers(tmp_path):
     conf = cfg.load(tmp_path / "stations.yaml")
     assert conf.stations["adsb"].device == "nesdr"
     assert conf.stations["ism"].device == "rtl-v3"
-    assert conf.stations["vhf"].profiles == ("2m", "70cm")
+    assert conf.stations["vhf"].profiles == ("all",)
     assert conf.stations["meteor"].autostart is False
-    assert conf.stations["uhf"].profiles == ("70cm", "23cm")
+    assert conf.stations["uhf"].profiles == ("all",)
     assert "biastee" not in conf.devices["airspy"].options
     assert len(ask.asked) == 4
 
@@ -121,7 +121,8 @@ def test_invalid_replies_reprompt_then_default(tmp_path):
     assert conf.stations["adsb"].device == "rtl-v3"
     assert "hf" in conf.stations  # "y": a SpyVerter is fitted
     assert conf.devices["airspy"].upconverter == 120_000_000
-    assert conf.stations["hf"].offset == 120_000_000
+    # The LO lives on the device; the bridge adds it to the HF bands only.
+    assert conf.stations["hf"].offset == 0 and conf.stations["hf"].profiles == ("all",)
 
 
 def test_three_bad_replies_fall_back_to_default():
@@ -220,7 +221,8 @@ def test_two_of_a_kind_get_unique_names(tmp_path):
     assert wizard.run_setup(args(tmp_path, simulate=devs, yes=True), out) == 0
     conf = cfg.load(tmp_path / "stations.yaml")
     assert set(conf.devices) == {"hackrf", "hackrf-2"}
-    assert set(conf.stations) == {"explore", "explore-2"}
+    assert set(conf.stations) == {"explore", "explore-2", "hackrf-web", "hackrf-web-2"}
+    assert conf.stations["hackrf-web"].autostart is False
 
 
 class Runner:

@@ -172,14 +172,94 @@ def test_render_rtl_by_serial():
     assert prof["start_mod"] == "am" and prof["tuning_step"] == 8330
 
 
+def spyverter_station(profiles, **kw):
+    conf = cfg.parse(
+        {
+            "devices": {"dev": {"match": {"driver": "airspy"}, "upconverter": "spyverter"}},
+            "stations": {"s": {"device": "dev", **owrx(profiles, **kw)}},
+        }
+    )
+    return conf.stations["s"], conf.devices["dev"]
+
+
 def test_render_airspy_spyverter():
-    st, spec = station({"driver": "airspy"}, **owrx(["40m", "20m"], offset="120M", bias_tee=True))
-    entry, _ = ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+    st, spec = spyverter_station(["40m", "20m", "2m"])
+    entry, warnings = ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+    assert warnings == []
     assert entry["type"] == "airspy"
     assert entry["device"] == "serial=a74068c82f531693"
-    assert entry["lfo_offset"] == 120_000_000
-    assert entry["bias_tee"] is True
-    assert entry["profiles"]["20m"]["samp_rate"] == 2_500_000
+    assert "lfo_offset" not in entry  # per band: HF through the converter, VHF direct
+    hf, vhf = entry["profiles"]["20m"], entry["profiles"]["2m"]
+    assert hf["lfo_offset"] == 120_000_000 and hf["bias_tee"] is True
+    assert vhf["lfo_offset"] == 0 and vhf["bias_tee"] is False
+    assert hf["samp_rate"] == 2_500_000
+
+
+def test_render_station_offset_without_declared_upconverter_is_ignored():
+    # The old example file: offset: 120M on the station, nothing on the device.
+    st, spec = station({"driver": "airspy"}, **owrx(["40m", "2m"], offset="120M"))
+    entry, warnings = ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+    assert list(entry["profiles"]) == ["2m"] and "lfo_offset" not in entry
+    assert any("offset 120 MHz ignored" in w for w in warnings)
+    assert any("'40m'" in w and "left out" in w for w in warnings)
+
+
+def test_render_downconverter_offset_applies_to_every_band():
+    bridge = ow.parse_section(
+        {
+            "profiles": {
+                "s-band": {"low": "2.2G", "high": "2.3G", "start_freq": "2.25G", "start_mod": "nfm"}
+            }
+        }
+    )
+    st, spec = station({"driver": "airspy"}, **owrx(["s-band"], offset="-1.8G"))
+    entry, _ = ow.render_device(st, spec, AIRSPY, bridge)
+    assert entry["lfo_offset"] == -1_800_000_000 and "s-band" in entry["profiles"]
+
+
+def test_all_and_groups_keep_only_reachable_bands():
+    bridge = ow.BridgeConfig()
+    st, spec = station({"driver": "airspy"}, **owrx(["all"]))
+    entry, warnings = ow.render_device(st, spec, AIRSPY, bridge)
+    got = list(entry["profiles"])
+    assert warnings == []
+    assert not {"160m", "80m", "40m", "20m", "15m", "mw", "13cm", "ism2400"} & set(got)
+    assert {"12m", "cb", "10m"} <= set(got)  # 24-30 MHz is inside the R2's own range
+    assert {"6m", "fm", "airband", "2m", "marine", "70cm", "pmr446", "adsb", "23cm"} <= set(got)
+    lows = [bridge.profiles[p].low for p in got]
+    assert lows == sorted(lows)  # by frequency
+    st, spec = spyverter_station(["all"])
+    entry, _ = ow.render_device(st, spec, AIRSPY, bridge)
+    assert {"160m", "40m", "20m", "10m", "2m", "23cm"} <= set(entry["profiles"])
+    assert entry["profiles"]["40m"]["lfo_offset"] == 120_000_000
+    st, spec = station({"driver": "hackrf"}, **owrx(["ham", "aviation"]))
+    entry, _ = ow.render_device(st, spec, Device("hackrf", "1"), bridge)
+    assert {"40m", "2m", "13cm", "6cm", "airband", "adsb"} <= set(entry["profiles"])
+    assert "fm" not in entry["profiles"]
+    st, spec = station({"driver": "bladerf"}, **owrx(["all"]))
+    entry, _ = ow.render_device(st, spec, BLADE, bridge)
+    assert min(bridge.profiles[p].low for p in entry["profiles"]) >= 300_000_000
+
+
+def test_expand_order_and_repeats():
+    got = ow.expand(["2m", "ham", "2m"], ow.CATALOGUE)
+    assert got[0] == ("2m", True) and ("40m", False) in got
+    assert len(got) == len({p for p, _ in got})
+
+
+def test_named_out_of_range_is_left_out_with_a_warning():
+    st, spec = station({"driver": "airspy"}, **owrx(["40m", "70cm"]))
+    entry, warnings = ow.render_device(st, spec, AIRSPY, ow.BridgeConfig())
+    assert list(entry["profiles"]) == ["70cm"]
+    assert "SpyVerter" in warnings[0]
+
+
+def test_cli_bands(example_config_path):
+    code, text = run("--config", str(example_config_path), "openwebrx", "bands", "airspy", "hackrf")
+    assert code == 0
+    lines = {ln.split()[0]: ln for ln in text.splitlines() if ln.strip()}
+    assert "hackrf" in lines["40m"] and "airspy" not in lines["40m"]
+    assert "airspy" in lines["2m"] and "hackrf" in lines["2m"]
 
 
 def test_render_airspy_hf_without_converter_fails():
@@ -388,25 +468,27 @@ def sdrs(path):
 
 def test_bridge_writes_on_start_and_stop(setup):
     manager, bridge, runner, settings = setup
-    manager.start_station("hf")
+    manager.start_station("wide")
     assert wait_for(lambda: runner.calls)
     assert runner.calls == [["docker", "restart", "openwebrx"]]
     got = sdrs(settings)
     assert set(got) == {"my-rtl", "sdrbox-airspy"}  # the stale sdrbox entry is gone
-    assert got["sdrbox-airspy"]["lfo_offset"] == 120_000_000
+    # No upconverter declared: no HF, no LO, only what 24 MHz-1.8 GHz reaches.
+    airspy = got["sdrbox-airspy"]
+    assert "lfo_offset" not in airspy
+    assert "40m" not in airspy["profiles"] and "fm" in airspy["profiles"]
     st = bridge.status()
-    assert st["devices"] == [
-        {"id": "sdrbox-airspy", "device": "airspy", "station": "hf", "profiles": ["40m", "20m"]}
-    ]
+    assert [(d["device"], d["station"]) for d in st["devices"]] == [("airspy", "wide")]
+    assert st["devices"][0]["profiles"][:4] == ["12m", "cb", "10m", "6m"]
     assert st["last_restart"]["ok"] is True and st["errors"] == []
-    manager.stop_station("hf")
+    manager.stop_station("wide")
     assert wait_for(lambda: len(runner.calls) == 2)
     assert set(sdrs(settings)) == {"my-rtl"}
 
 
 def test_bridge_debounces_bursts(setup):
     manager, bridge, runner, settings = setup
-    manager.start_station("hf")
+    manager.start_station("wide")
     manager.start_station("vhf-uhf")
     manager.start_station("airband")
     assert wait_for(lambda: runner.calls and not bridge.pending)
@@ -425,7 +507,7 @@ def test_bridge_ignores_other_stations(setup):
 
 def test_bridge_no_restart_when_nothing_changed(setup):
     manager, bridge, runner, _ = setup
-    manager.start_station("hf")
+    manager.start_station("wide")
     assert wait_for(lambda: runner.calls)
     result = bridge.sync()
     assert result["changed"] is False and len(runner.calls) == 1
@@ -434,7 +516,7 @@ def test_bridge_no_restart_when_nothing_changed(setup):
 def test_bridge_restart_failure_is_reported(setup):
     manager, bridge, runner, _ = setup
     runner.returncode = 1
-    manager.start_station("hf")
+    manager.start_station("wide")
     assert wait_for(lambda: bridge.last_restart is not None)
     assert bridge.last_restart["ok"] is False
     assert "no such container" in bridge.last_restart["detail"]
@@ -445,7 +527,7 @@ def test_bridge_restart_command_missing(setup):
     manager, bridge, runner, _ = setup
     runner.raises = FileNotFoundError("docker")
     bridge.sync()
-    manager.start_station("hf")
+    manager.start_station("wide")
     bridge.sync()
     assert bridge.last_restart["ok"] is False and "docker" in bridge.last_restart["detail"]
 
@@ -453,7 +535,7 @@ def test_bridge_restart_command_missing(setup):
 def test_bridge_without_restart_command(setup):
     manager, bridge, runner, settings = setup
     bridge.bridge = ow.BridgeConfig(settings=settings, restart=None, debounce=0.05)
-    manager.start_station("hf")
+    manager.start_station("wide")
     bridge.sync()
     assert runner.calls == []
     assert bridge.last_restart["detail"] == "no restart command"
@@ -462,7 +544,7 @@ def test_bridge_without_restart_command(setup):
 def test_bridge_refuses_to_overwrite_broken_settings(setup):
     manager, bridge, runner, settings = setup
     settings.write_text("{broken")
-    manager.start_station("hf")
+    manager.start_station("wide")
     result = bridge.sync()
     assert result["changed"] is False and runner.calls == []
     assert "not valid JSON" in result["errors"][0]
@@ -474,7 +556,7 @@ def test_bridge_render_errors_reach_status_and_feed(example_config_path, tmp_pat
     conf = cfg.parse(
         {
             "devices": {"air": {"match": {"driver": "airspy"}}},
-            "stations": {"hf": {"device": "air", **owrx(["40m"])}},  # no SpyVerter offset
+            "stations": {"hf": {"device": "air", **owrx(["40m"])}},  # no SpyVerter declared
         }
     )
     manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
@@ -535,11 +617,11 @@ def test_api_and_panel(setup):
         status = client.get("/api/status").json()
         assert "/static/openwebrx.js" in status["panels"]
         assert status["openwebrx"]["settings"] == str(settings)
-        assert client.post("/api/stations/hf/start").status_code == 200
+        assert client.post("/api/stations/wide/start").status_code == 200
         preview = client.get("/api/openwebrx/render").json()
         assert list(preview["sdrs"]) == ["sdrbox-airspy"]
         result = client.post("/api/openwebrx/sync").json()
-        assert result["devices"][0]["station"] == "hf"
+        assert result["devices"][0]["station"] == "wide"
         js = client.get("/static/openwebrx.js")
         assert js.status_code == 200 and "panels-side" in js.text
 
@@ -655,7 +737,7 @@ def test_bridge_restart_request_writes_the_file(example_config_path, tmp_path):
         runner=runner,
     )
     try:
-        manager.start_station("hf")
+        manager.start_station("wide")
         bridge.sync()
         assert request.exists() and runner.calls == []
         assert bridge.last_restart["ok"] is True
@@ -684,7 +766,7 @@ def test_bridge_without_openwebrx_folder_and_no_devices_is_quiet(example_config_
     try:
         st = bridge.sync()
         assert st["errors"] == [] and any("not set up" in w for w in st["warnings"])
-        manager.start_station("hf")  # now there is a device to give: a real error
+        manager.start_station("wide")  # now there is a device to give: a real error
         st = bridge.sync()
         assert any("does not exist" in e for e in st["errors"])
     finally:
@@ -699,6 +781,6 @@ def test_bridge_permission_error_says_how_to_fix(setup, monkeypatch):
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(ow, "write_settings", denied)
-    manager.start_station("hf")
+    manager.start_station("wide")
     st = bridge.sync()
     assert any("chmod 2775" in e for e in st["errors"])

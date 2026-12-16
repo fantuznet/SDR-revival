@@ -1,8 +1,9 @@
 """`sdrbox setup`: find the radios, propose a stations file, write it.
 
 The wizard knows the radios this box is built around and what each is good
-at: two RTL sticks share ADS-B and ISM/airband, the Airspy does HF through a
-SpyVerter (120 MHz offset) or VHF/UHF without one, the bladeRF reaches 6 m
+at: two RTL sticks share ADS-B and ISM/airband, the Airspy gets every band
+it reaches in OpenWebRX+ (24 MHz-1.8 GHz, plus HF only when a SpyVerter is
+declared), the bladeRF reaches 6 m
 and 2 m only with an XB-200, and the HackRF stays free because it is the TX
 device. Anything else it finds is listed and left free.
 
@@ -222,13 +223,14 @@ def _airspy(
     ):
         # The SpyVerter is powered from the Airspy bias tee and shifts HF up by 120 MHz.
         # Only when the user says so: an Airspy without one hears nothing below 24 MHz.
-        name = _add_device(p, "airspy", dev, found, biastee="true")
+        # OpenWebRX+ powers it (bias tee) and adds the 120 MHz LO on the HF bands only.
+        name = _add_device(p, "airspy", dev, found)
         p.devices[name]["upconverter"] = "spyverter"
-        _add_station(p, "hf", device=name, run="openwebrx", profiles=["40m", "20m"], offset="120M")
-        p.notes.append("Airspy: HF through the SpyVerter, 120 MHz offset, bias tee on")
+        _add_station(p, "hf", device=name, run="openwebrx", profiles=["all"])
+        p.notes.append("Airspy: HF through the SpyVerter (120 MHz LO on HF bands) and VHF/UHF")
     else:
         name = _add_device(p, "airspy", dev, found)
-        _add_station(p, "vhf", device=name, run="openwebrx", profiles=["2m", "70cm"])
+        _add_station(p, "vhf", device=name, run="openwebrx", profiles=["all"])
         _add_station(
             p, "meteor", device=name, run="recorder", freq="137.9M", rate="2.5M", autostart=False
         )
@@ -261,11 +263,11 @@ def _bladerf(
         f"bladeRF {dev.serial}: is an XB-200 transverter board attached?", True, xb200
     ):
         name = _add_device(p, "bladerf", dev, found, xb200="auto")
-        _add_station(p, "vhf-uhf", device=name, run="openwebrx", profiles=["6m", "2m", "70cm"])
+        _add_station(p, "vhf-uhf", device=name, run="openwebrx", profiles=["all"])
     else:
         # Without the XB-200 the x115 starts at 300 MHz: no 6 m or 2 m.
         name = _add_device(p, "bladerf", dev, found)
-        _add_station(p, "uhf", device=name, run="openwebrx", profiles=["70cm", "23cm"])
+        _add_station(p, "uhf", device=name, run="openwebrx", profiles=["all"])
         p.notes.append("bladeRF without XB-200: 300 MHz and up only (70 cm, 23 cm)")
 
 
@@ -302,6 +304,12 @@ def propose(
         elif kind == "hackrf":
             name = _add_device(p, "hackrf", dev, found)
             _add_station(p, "explore", device=name, run="free")
+            if not board.edge:
+                # 1 MHz-6 GHz in OpenWebRX+, started from the dashboard when wanted.
+                _add_station(
+                    p, "hackrf-web", device=name, run="openwebrx", profiles=["all"],
+                    autostart=False,
+                )  # fmt: skip
             p.notes.append(
                 "HackRF: left free (run: free), it is the TX device for GNU Radio, "
                 "SDR++ and the PortaPack"

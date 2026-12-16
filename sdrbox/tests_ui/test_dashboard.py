@@ -781,10 +781,10 @@ def test_invent_live_on_a_radio(page):
     # A radio that cannot do it is greyed out with the reason.
     expect(page.locator("#iv-radio option[value='airspy']")).to_be_enabled(timeout=15000)
     page.select_option("#iv-radio", "airspy")
-    # With the hf station running on the Airspy, the first click only warns.
-    page.evaluate("sdrbox.post('/api/stations/hf/start')")
+    # With the wide station running on the Airspy, the first click only warns.
+    page.evaluate("sdrbox.post('/api/stations/wide/start')")
     expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text(
-        "hf", timeout=10000
+        "wide", timeout=10000
     )
     expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it")
     page.click("#iv-start")
