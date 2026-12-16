@@ -137,6 +137,56 @@ and what the pulse analyzer thinks it is) from `<data dir>/hunt/hunt.jsonl`
 (`sdrbox serve --hunt-dir` for another folder). The same data is at
 `GET /api/gadgets`.
 
+## Invent panel
+
+The **Invent** panel puts the receive-only experiments of
+`sdrdsp invent` ([inventions.md](inventions.md)) in the browser. The
+catalogue lists every invention with its inventiveness, usefulness and
+difficulty ratings (filter by word, sort by best pick, rating or name, or
+show only the ones that run live on a radio). Pick one to see what it needs
+and how it works, then:
+
+- **Run demo**: the invention's simulated scene, which checks its own answer
+  (pass or fail, with the seed you choose);
+- **Run** on a recording or log from the data folder (`<data dir>`,
+  newest first: SigMF recordings, decoder JSON lines, CSV tables), with
+  options as `key=value; key=value` (the `--set` of `sdrdsp invent run`);
+- **Start live** on a radio: the same quick station as the radio's feature
+  menu (`invent-<name>@<radio>`, `sdrdsp invent live`), so the lease and the
+  TX guard apply as for any station. A radio the TX guard holds is greyed
+  out; a radio that runs another station asks for a second click before that
+  station is stopped. Results arrive with the live updates, as a table and a
+  plot of each number per block. **Stop** ends the run.
+
+Results are plotted: every list of numbers or records in a result can be
+picked as a chart, and the whole result is there as JSON. The analysis runs
+in sdrdsp with the distro's python3 (`python3 -m sdrdsp.panel`), one at a
+time. `GET /api/invent`, `GET /api/invent/files`,
+`POST /api/invent/{name}/demo` (`{"seed": 1}`) and
+`POST /api/invent/{name}/run` (`{"path": "recordings/...", "set": {}}`).
+
+## RF map panel
+
+The **RF map** panel shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
+estimated noise around the box for one frequency, on a grid around the
+stations file's `location:`. Pick a band (80 m to 2.4 GHz) or type a
+frequency, a radius (2 to 40 km) and the detail, then a layer: the
+quietness score, total noise, man-made noise from land use, power lines and
+railways, the strongest transmitter in the band, front-end overload from all
+strong signals, WiFi density, or the ITU-R P.372 environment. Hover a cell
+for every layer at that spot. On top: the box (cross), the suggested quiet
+sites (numbered, also listed with a map link), transmitters (triangles,
+filled when they are in the band) and lines. A strip shows the box's spot
+across all the bands.
+
+The data is what `sdrdsp rfmap fetch` and `sdrdsp rfmap import` stored
+(`sdrbox serve --rfmap-dir` for another folder than
+`<context store>/rfmap`). Without data or without a location the panel
+shows sdrdsp's made-up demo town and says so; **demo scene** shows it on
+purpose, **terrain** shadows transmitters with the terrain tiles. These are
+estimates from open data: a measurement at the spot settles it.
+`GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`.
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last
@@ -222,6 +272,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 | `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |
 | `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
+| `GET /api/invent`, `GET /api/invent/files` | the inventions catalogue; recordings and logs to run them on ([Invent panel](#invent-panel)) |
+| `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
+| `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
 [sdrbox/README.md](../sdrbox/README.md#api). Interactive docs at `/docs`.

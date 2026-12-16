@@ -183,6 +183,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
   (`scripts/ci/live-perf-report.sh`): sizes, initramfs content, boot time
   to the live root and to multi-user, RAM in use, slowest units, for a
   normal and a toram boot (new boot test step `toram`).
+- Dashboard panels for the inventions and the RF map. **Invent**: the
+  `sdrdsp invent` catalogue with ratings, filter and sort; run an
+  invention's self-checked demo or run it on a recording or log from the
+  data folder, with the result plotted; start the live ones on a radio
+  (the radio's menu station, same lease and TX guard) and watch the results
+  per block. **RF map**: the `sdrdsp rfmap` layers per band on a grid around
+  the box, quiet sites, transmitters and lines on top, hover for every
+  layer, and the box's spot across the bands; the made-up demo town until
+  `sdrdsp rfmap fetch` has data. `GET /api/invent`, `/api/rfmap`
+  ([docs/dashboard.md](docs/dashboard.md#invent-panel)).
+- `sdrdsp invent` is easier on the command line: `list` shows live or not
+  and where to listen; `show` prints frequencies to try, how to get the
+  input, options with defaults, tips and example commands (`--json`);
+  `run` checks the input first and explains what is wrong (missing data
+  file, wrong kind of input, low sample rate, far-off frequency, unknown
+  option); `-v` on `run`, `demo` and `live` says what is read and found;
+  `live` without a pipe, a frequency or a radio says what to give it. The
+  Invent panel shows the same guide and warnings
+  ([docs/inventions.md](docs/inventions.md)).
 
 ### Changed
 
