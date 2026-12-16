@@ -765,6 +765,10 @@ def main(argv=None):
 
     apply_env()
     args = build_parser().parse_args(argv)
+    # `sudo sdrdsp ...`: what it caches in /var/lib/sdrbox goes back to sdrbox.
+    from .boxdirs import at_exit
+
+    at_exit()
     out = str(getattr(args, "out", "") or "")
     if out == "fd:1" or out.startswith("fd:1:"):
         # Samples on stdout (Windows pipes): move stdout to stderr before
