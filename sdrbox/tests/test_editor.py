@@ -148,3 +148,35 @@ def test_editing_off_by_default(client):
     assert client.get("/api/config").json()["editable"] is False
     r = client.put("/api/stations/ism", json={"station": {"device": "nesdr", "run": "free"}})
     assert r.status_code == 403 and "--allow-edit" in r.json()["detail"]
+
+
+def test_api_adds_aprs_ais_and_acars_on_airspy_and_bladerf(edit_client):
+    c = edit_client
+    conf = c.get("/api/config").json()
+    assert {"direwolf", "multimon", "ais-catcher", "acarsdec"} <= set(conf["decoders"])
+    for name, device, decoder, freq in (
+        ("aprs-airspy", "airspy", "direwolf", "144.8M"),
+        ("aprs-blade", "bladerf", "dire wolf", "144.8M"),
+        ("pager-blade", "bladerf", "multimon-ng", "439.9875M"),
+        ("ships", "airspy", "ais", "162M"),
+        ("acars-blade", "bladerf", "acars", "131.725M"),
+    ):
+        st = {"device": device, "run": "decoder", "decoder": decoder, "freq": freq}
+        r = c.put(f"/api/stations/{name}", json={"station": {**st, "autostart": False}})
+        assert r.status_code == 200, r.text
+        start = c.post(f"/api/stations/{name}/start")
+        assert start.status_code == 200, start.text
+
+
+def test_api_refuses_a_decoder_the_radio_cannot_run_before_saving(edit_client, sf):
+    c = edit_client
+    text = sf.path.read_text()
+    st = {"device": "airspy", "run": "decoder", "decoder": "dump1090", "freq": "1090M"}
+    r = c.put("/api/stations/x", json={"station": {**st, "autostart": False}})
+    assert r.status_code == 422 and "use decoder: readsb" in r.json()["detail"]
+    st = {"device": "airspy", "run": "decoder", "decoder": "nope", "freq": "1M"}
+    r = c.put("/api/stations/x", json={"station": {**st, "autostart": False}})
+    assert r.status_code == 422 and "unknown decoder" in r.json()["detail"]
+    r = c.put("/api/stations/x", json={"station": {**st, "decoder": "direwolf"}})
+    assert r.status_code == 422 and "untick Start at boot" in r.json()["detail"]
+    assert sf.path.read_text() == text

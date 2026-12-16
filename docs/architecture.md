@@ -26,6 +26,8 @@ watches health, and shows it all on one page.
 | ISM sensors 433/868 MHz | rtl_433 |
 | APRS, packet | Direwolf (fed by rtl_fm, or by `sdrdsp rx` on any other radio) |
 | Pagers, misc | multimon-ng (fed the same way) |
+| Ships (AIS) | AIS-catcher ([ais-acars.md](ais-acars.md)) |
+| Aircraft messages (ACARS) | acarsdec with libacars |
 | Satellites | SatDump (on recordings sdrbox schedules per pass) |
 | Raw capture | `scripts/record-iq.sh` (SigMF) |
 | Own receive chains, many channels per radio, slices of IQ | `sdrdsp` (GNU Radio, this repository) |
@@ -145,6 +147,8 @@ flowchart LR
 | rtl_433 | its RTL driver | SoapySDR, 2.5 MS/s | SoapySDR, 2 MS/s | SoapySDR | SoapyRemote |
 | direwolf (APRS) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
 | multimon (pagers) | rtl_fm | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` NBFM | `sdrdsp rx` over SoapyRemote |
+| ais-catcher (AIS) | its RTL driver | its Airspy driver | its HackRF driver | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
+| acarsdec (ACARS) | its RTL driver | its Airspy driver | `sdrdsp iq` slice | `sdrdsp iq` slice | `sdrdsp iq` over SoapyRemote |
 | recorder | record-iq.sh | record-iq.sh | record-iq.sh | record-iq.sh | no: use `run: sdrdsp`, `command: record` |
 
 For Dire Wolf and multimon-ng on anything but a local RTL stick (or an RTL
@@ -157,7 +161,12 @@ missing. On those radios `rate:` is the radio's sample rate (default
 HackRF, bladeRF and remote RTL sticks tune 250 kHz off the channel so their
 DC spike stays out of it (`center:` to choose another tuning). The same
 `sdrdsp rx` reads `source: file:<rec>.sigmf-meta` to replay a recording into
-the station's decoder.
+the station's decoder. AIS-catcher and acarsdec get raw IQ instead, a slice
+of the band from `sdrdsp iq` ([ais-acars.md](ais-acars.md)).
+
+The dashboard's station editor checks this table when a station is saved:
+a decoder the radio cannot run is refused with the reason, before the file
+changes.
 
 ## sdrdsp jobs
 

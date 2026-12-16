@@ -69,7 +69,7 @@ install -D -m 0644 "$REPO/systemd/sdr-box-firewall.service" /etc/systemd/system/
 systemctl daemon-reload
 if [[ "${SDR_FIREWALL:-1}" == 1 ]] && have nft; then
   systemctl enable --now sdr-box-firewall.service >/dev/null && systemctl restart sdr-box-firewall.service
-  ok "Ports ${SDR_FIREWALL_PORTS:-8073 8080 8078 30005 55132} open to ${SDR_ALLOWED_NETS:-private networks} only"
+  ok "Ports ${SDR_FIREWALL_PORTS:-8073 8080 8078 8100 30005 55132} open to ${SDR_ALLOWED_NETS:-private networks} only"
 else
   systemctl disable --now sdr-box-firewall.service >/dev/null 2>&1 || true
   warn "Firewall off (SDR_FIREWALL=${SDR_FIREWALL:-} or nft missing): web ports open to every network"

@@ -8,7 +8,7 @@
         <input id="msg-q" type="search" placeholder="Search callsign, hex, MMSI, text…"
           style="flex:2;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
         <select id="msg-kind"><option value="">All kinds</option>
-          ${["adsb", "ais", "aprs", "pager", "ism", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
+          ${["adsb", "ais", "aprs", "pager", "ism", "acars", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
         <a id="msg-csv" class="small" href="/api/messages/export.csv" style="align-self:center;color:var(--accent)">CSV</a>
       </div>
       <div class="muted small" id="msg-info" style="margin:6px 0"></div>

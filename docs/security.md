@@ -10,6 +10,7 @@ change if it ever faces anything else.
 | 8080 | sdrbox dashboard and API |
 | 8073 | OpenWebRX+ |
 | 8078 | Aircraft map, tar1090 ([adsb.md](adsb.md)) |
+| 8100 | Ship map, AIS-catcher's web server ([ais-acars.md](ais-acars.md)) |
 | 30005 | readsb Beast output (the map reads it; feeders may too) |
 | 55132 | SoapyRemote (only if you run it) |
 

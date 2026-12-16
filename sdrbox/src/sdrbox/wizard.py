@@ -241,6 +241,15 @@ def _airspy(
                 freq="144.8M",
                 autostart=False,
             )
+        # Ships and aircraft messages, from the dashboard (docs/ais-acars.md).
+        _add_station(
+            p, "ships", device=name, run="decoder", decoder="ais-catcher", freq="162M",
+            autostart=False,
+        )  # fmt: skip
+        _add_station(
+            p, "acars", device=name, run="decoder", decoder="acarsdec", freq="131.725M",
+            autostart=False,
+        )  # fmt: skip
 
 
 def _bladerf(
