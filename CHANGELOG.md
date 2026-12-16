@@ -337,6 +337,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A HackRF in use no longer looks unplugged. SoapyHackRF opens each HackRF to
+  list it, so one that OpenWebRX+, a station's sdrdsp or SDR++ was streaming
+  from vanished from sdrbox's radio scan: the dashboard said "not plugged
+  in" next to its running job, every menu item was off ("radio not
+  connected"), another station could not take the radio over, the health
+  check logged FAIL every 5 minutes and `--auto-power-cycle` would cut its
+  power. sdrbox now also looks for HackRFs on the USB bus (sysfs, nothing is
+  opened) and keeps a busy one under the same key; health says "in use by
+  another program" when it is not sdrbox's own job.
+- The udev rule keeps every radio out of USB autosuspend
+  (`power/control` = on), also when the global setting came after the radio
+  was plugged in.
+
 - Invent and RF map panels no longer look stuck: runs show their elapsed
   time and can be cancelled (`POST /api/invent/cancel`,
   `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a

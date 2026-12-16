@@ -1,0 +1,111 @@
+"""A HackRF that another program streams from is still plugged in.
+
+SoapyHackRF claims each HackRF to list it, so a busy one is missing from
+SoapySDR's list. sdrbox used to take that as "not plugged in": stations on
+it could not start, health said FAIL, and --auto-power-cycle cut its power.
+"""
+
+from pathlib import Path
+
+import yaml
+from sdrbox.config import parse
+from sdrbox.inventory import Device, SimulatedBackend, UsbRadio, add_busy, usb_radios
+from sdrbox.manager import Manager
+
+SERIAL = "0000000000000000909864c8338c31cf"
+
+
+def fake_sysfs(root: Path, name: str, vid: str, pid: str, serial: str | None) -> None:
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "idVendor").write_text(vid + "\n")
+    (d / "idProduct").write_text(pid + "\n")
+    if serial is not None:
+        (d / "serial").write_text(serial + "\n")
+
+
+def test_usb_radios_reads_hackrfs_only(tmp_path):
+    fake_sysfs(tmp_path, "1-4", "1d50", "6089", SERIAL.upper())
+    fake_sysfs(tmp_path, "1-5", "1d50", "60a1", "AIRSPY")  # Airspy: Soapy lists it busy or not
+    fake_sysfs(tmp_path, "1-6", "1fc9", "000c", None)  # HackRF in DFU: not a radio yet
+    (tmp_path / "usb1").mkdir()  # a hub without the files
+    assert usb_radios(tmp_path) == [UsbRadio("hackrf", SERIAL, "1-4")]
+    assert usb_radios(tmp_path / "missing") == []
+
+
+def test_busy_hackrf_comes_back_as_it_was_seen():
+    free = Device.from_kwargs(
+        {
+            "driver": "hackrf",
+            "serial": SERIAL,
+            "label": "HackRF One #0 909864c8338c31cf",
+            "device": "HackRF One",
+            "version": "2024.02.1",
+        }
+    )
+    seen: dict = {}
+    usb = [UsbRadio("hackrf", SERIAL, "1-4")]
+    assert add_busy([free], usb, seen) == [free]  # listed: nothing added
+    busy = add_busy([], usb, seen)
+    assert [d.key for d in busy] == [free.key]
+    assert busy[0].label == free.label and busy[0].get("device") == "HackRF One"
+    assert busy[0].get("in_use") == "1"
+
+
+def test_busy_hackrf_never_seen_free_gets_its_usb_serial():
+    (dev,) = add_busy([], [UsbRadio("hackrf", SERIAL, "1-4")], {})
+    assert dev.key == f"hackrf:{SERIAL}"
+    assert dev.soapy_args() == f"driver=hackrf,serial={SERIAL}"
+
+
+def test_old_firmware_without_usb_serial():
+    a = Device("hackrf", "a" * 32, "A")
+    b = Device("hackrf", "b" * 32, "B")
+    seen: dict = {}
+    add_busy([a], [UsbRadio("hackrf", "", "1-4")], seen)
+    # One HackRF on the bus, the one seen before is missing: it is that one.
+    assert [d.key for d in add_busy([], [UsbRadio("hackrf", "", "1-4")], seen)] == [a.key]
+    # Two seen, one listed, one serial-less on the bus and missing: still one choice.
+    add_busy([a, b], [], seen)
+    usb = [UsbRadio("hackrf", "", "1-4"), UsbRadio("hackrf", "", "1-5")]
+    assert [d.key for d in add_busy([b], usb, seen)] == [b.key, a.key]
+    # Two missing and nothing to tell them apart: add neither, rather than guess.
+    assert add_busy([], usb, seen) == []
+    # Never seen and no serial: nothing to name it by.
+    assert add_busy([], [UsbRadio("hackrf", "", "1-4")], {}) == []
+
+
+STATIONS = """
+devices:
+  hackrf: {match: {driver: hackrf}}
+stations:
+  explore: {device: hackrf, run: free}
+"""
+
+
+class BusyAwareBackend(SimulatedBackend):
+    """SoapySDR's view (drops the HackRF while busy) plus the USB bus."""
+
+    def __init__(self):
+        super().__init__([{"driver": "hackrf", "serial": SERIAL, "label": "HackRF One"}])
+        self.busy = False
+        self.seen: dict = {}
+
+    def enumerate(self):
+        listed = [] if self.busy else super().enumerate()
+        return add_busy(listed, [UsbRadio("hackrf", SERIAL, "1-4")], self.seen)
+
+
+def test_manager_keeps_a_busy_hackrf(tmp_path):
+    from sdrbox import health
+
+    backend = BusyAwareBackend()
+    m = Manager(parse(yaml.safe_load(STATIONS)), backend)
+    key = m.device_key("hackrf")
+    backend.busy = True  # OpenWebRX+ (or a station's sdrdsp) opened it
+    m.refresh()
+    assert m.device_key("hackrf") == key
+    (dev,) = m.snapshot()["devices"]
+    assert dev["present"] and dev["in_use"]
+    (present,) = [r for r in health.check(m) if r.check == "present"]
+    assert present.status == "PASS" and "in use by another program" in present.detail

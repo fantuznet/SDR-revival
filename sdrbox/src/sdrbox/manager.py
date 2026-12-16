@@ -275,6 +275,9 @@ class Manager:
                     "label": r.device.label if r.device else "",
                     "driver": r.spec.match.get("driver") or (r.device.driver if r.device else ""),
                     "present": r.device is not None,
+                    # Open in some program, so SoapySDR could not list it;
+                    # found on the USB bus instead (inventory.add_busy).
+                    "in_use": bool(r.device and r.device.get("in_use")),
                     "problem": r.problem,
                     "active": active[0].name if active else None,
                     "stations": [s.name for s in self.config.stations_for(name)],
