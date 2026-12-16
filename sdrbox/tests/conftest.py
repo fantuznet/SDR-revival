@@ -33,6 +33,10 @@ settings.register_profile(
 settings.register_profile("dev", parent=settings.get_profile("ci"), max_examples=20)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
+# The position set from the dashboard (/var/lib/sdrbox/location.yaml) must not
+# leak into tests run on a real box; tests that set one point this elsewhere.
+os.environ["SDRBOX_LOCATION_FILE"] = "/nonexistent/sdrbox-tests/location.yaml"
+
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
 
 

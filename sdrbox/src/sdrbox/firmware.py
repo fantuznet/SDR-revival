@@ -59,6 +59,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from . import airspy_cal
+
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 Fetcher = Callable[[str], bytes]
 Ask = Callable[[str], str]
@@ -267,6 +269,10 @@ class Radio:
     fpga: str = ""
     fpga_source: str = ""
     usb_speed: str = ""
+    # Filled by `status`: clock source (Airspy R2, HackRF) and the Airspy's
+    # stored clock correction (airspy_cal.py).
+    clock: str = ""
+    calibration: str = ""
 
     @property
     def target(self) -> str | None:
@@ -904,6 +910,79 @@ def _tty_ask(prompt: str) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- clocks
+
+
+HACKRF_CLKIN = re.compile(r"CLKIN status:\s*(.+)", re.I)
+
+
+def probe_clocks(radios: list[Radio], runner: Runner) -> None:
+    """Clock source of each Airspy R2 and HackRF, and each Airspy's stored correction.
+
+    Read-only: airspy_si5351c and airspy_spiflash -r on an Airspy, hackrf_clock -i
+    on a HackRF. A radio another program holds is skipped (the tools could not
+    open it).
+    """
+    for r in radios:
+        if r.users:
+            continue
+        if r.kind == "airspy":
+            if r.board != "Airspy Mini":  # the Mini has no clock input
+                r.clock = airspy_cal.clock_state(r.serial, runner).describe()
+            cal, why = airspy_cal.read(r.serial, runner)
+            if cal or "not installed" not in why:
+                r.calibration = cal.describe() if cal else f"unknown ({why})"
+        elif r.kind == "hackrf":
+            code, text = runner(
+                ["hackrf_clock", "-i", *(["-d", r.serial] if r.serial else [])], 15.0
+            )
+            m = HACKRF_CLKIN.search(text) if code == 0 else None
+            if m and "no clock" in m.group(1).lower():
+                r.clock = "no reference on CLKIN: own crystal"
+            elif m:
+                r.clock = "10 MHz reference detected on CLKIN (used from the next stream start)"
+            elif code != 127:
+                r.clock = "CLKIN status unknown (hackrf_clock -i failed)"
+
+
+def _same_serial(a: str, b: str) -> bool:
+    a = a.lower().removeprefix("0x").lstrip("0")
+    b = b.lower().removeprefix("0x").lstrip("0")
+    return bool(a) and bool(b) and (a.endswith(b) or b.endswith(a))
+
+
+def clock_config_notes(radios: list[Radio], config_path: str | None) -> list[str]:
+    """Stations file says `clock: external`, but the radio is not on the reference."""
+    from . import config as cfg
+
+    path = Path(config_path) if config_path else Path(cfg.DEFAULT_PATH)
+    try:
+        conf = cfg.load(path) if path.exists() else None
+    except Exception:  # a broken stations file is reported by `sdrbox check`
+        return []
+    if conf is None:
+        return []
+    notes = []
+    for name, spec in conf.devices.items():
+        driver = spec.match.get("driver", "")
+        serial = spec.match.get("serial", "")
+        for r in radios:
+            if r.kind != driver or not r.clock or (serial and not _same_serial(serial, r.serial)):
+                continue
+            locked = r.clock.startswith(("locked", "10 MHz reference detected"))
+            if spec.clock == "external" and not locked:
+                notes.append(
+                    f"devices: {name} is set to `clock: external`, but {r.board or r.kind} "
+                    f"{r.serial} is {r.clock.split(':')[0].split(';')[0]}"
+                )
+            if r.kind == "airspy" and spec.ppm and r.calibration[:1] in "+-":
+                notes.append(
+                    f"devices: {name} sets ppm: {spec.ppm:g} and the Airspy also stores a "
+                    "correction: remove the ppm line, or it is corrected twice"
+                )
+    return notes
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -916,6 +995,8 @@ def cmd_status(
     proc: Path = PROC,
 ) -> int:
     radios, notes = detect(runner, sysfs, proc)
+    probe_clocks(radios, runner)
+    notes.extend(clock_config_notes(radios, getattr(args, "config", None)))
     latest: dict[str, str] = {}
     if not args.offline:
         for name in {r.target for r in radios if r.target}:
@@ -957,6 +1038,8 @@ def cmd_status(
                 "tools": r.tools,
                 "usb": r.usb,
                 "in_use_by": r.users,
+                "clock": r.clock,
+                "calibration": r.calibration,
                 "notes": r.notes,
             }
         )
@@ -990,6 +1073,10 @@ def cmd_status(
                 + (f"  USB {usb.get('speed') or '?'} Mbit/s port {usb.get('port')}" if usb else "")
                 + "\n"
             )
+        if row.get("clock"):
+            out.write(f"  clock: {row['clock']}\n")
+        if row.get("calibration"):
+            out.write(f"  stored correction: {row['calibration']}\n")
         if row["in_use_by"]:
             out.write(f"  in use by {', '.join(row['in_use_by'])}\n")
         for n in row["notes"]:
@@ -1026,7 +1113,7 @@ def backup_dir(args) -> Path:
     return Path(getattr(args, "backup_dir", None) or cache_dir() / "backups")
 
 
-def write_note(backup: Path, radio: Radio, replaced_by: str) -> dict:
+def write_note(backup: Path, radio: Radio, replaced_by: str, extra: dict | None = None) -> dict:
     """The .json next to a backup: what it is, so restore can check it."""
     data = backup.read_bytes()
     note = {
@@ -1039,6 +1126,7 @@ def write_note(backup: Path, radio: Radio, replaced_by: str) -> dict:
         "sha256": sha256(data),
         "taken": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "replaced_by": replaced_by,
+        **(extra or {}),
     }
     backup.with_suffix(".json").write_text(json.dumps(note, indent=2) + "\n")
     return note
@@ -1069,6 +1157,16 @@ def _write(
     for w in warnings:
         out.write(f"  warning: {w}\n")
     out.write("  steps:\n" + "".join(f"    {' '.join(s)}\n" for s in steps))
+    cal_before = None
+    if target.family == "airspy":
+        # The stored clock correction lives at 0x20000, outside what -w erases;
+        # read it anyway, so a surprise shows and can be written back.
+        cal_before, why = airspy_cal.read(radio.serial, runner)
+        out.write(
+            "  stored clock correction: "
+            + (cal_before.describe() if cal_before else f"unknown ({why})")
+            + " (kept: only the first 64 KB are erased)\n"
+        )
     if args.dry_run:
         out.write("Dry run: nothing written.\n")
         return 0
@@ -1095,7 +1193,23 @@ def _write(
                 )
             return 1
         if backup and "-r" in step and backup.exists():
-            write_note(backup, radio, img.source)
+            extra = {}
+            if cal_before is not None:
+                extra["calibration_ppb"] = cal_before.ppb if cal_before.valid else None
+            write_note(backup, radio, img.source, extra)
+    if cal_before is not None:
+        after, _ = airspy_cal.read(radio.serial, runner)
+        if after is not None and after.raw != cal_before.raw:
+            out.write(
+                "warning: the stored clock correction changed during the write "
+                f"(now {after.describe()}). Put it back with: sdrbox firmware calibrate "
+                + (
+                    f"airspy --serial {radio.serial} --ppb {cal_before.ppb}"
+                    if cal_before.valid
+                    else f"airspy --serial {radio.serial} --clear"
+                )
+                + "\n"
+            )
     out.write("Written. Unplug and replug the radio, then run: sdrbox firmware status\n")
     if backup:
         out.write(f"Previous flash content: {backup} (sdrbox firmware restore puts it back)\n")
@@ -1259,6 +1373,152 @@ def cmd_restore(
     if kind == "hackrf" and STOCK_HACKRF.match(note.get("firmware", "")) and radio.mayhem:
         warnings.append("This backup holds stock firmware: the PortaPack UI goes away.")
     return _write(args, out, runner, ask, target, radio, img, warnings, "Restore a flash backup")
+
+
+def _latest_measurement(log: Path, device: str) -> dict | None:
+    from . import calibration
+
+    rows = [
+        e
+        for e in calibration.read(log)
+        if e.get("kind") == "ppm" and e.get("device") == device and e.get("ppm") is not None
+    ]
+    return max(rows, key=lambda e: float(e.get("time", 0))) if rows else None
+
+
+def cmd_calibrate(
+    args,
+    out,
+    runner: Runner = run,
+    ask: Ask | None = None,
+    writer: Callable[[str, bytes | None], airspy_cal.Calibration] | None = None,
+    sysfs: Path = SYSFS_USB,
+    proc: Path = PROC,
+) -> int:
+    """Show or store the Airspy's own clock correction (flash offset 0x20000)."""
+    if ask is None and sys.stdin.isatty():
+        ask = _tty_ask
+    writer = writer or airspy_cal.write
+    try:
+        radios, notes = detect(runner, sysfs, proc)
+        radio = pick_radio(radios, TARGETS["airspy"], args.serial, notes)
+        if radio.users:
+            raise FirmwareError(f"the Airspy is in use by {', '.join(radio.users)}; stop it first")
+        current, why = airspy_cal.read(radio.serial, runner)
+        if current is None:
+            raise FirmwareError(f"cannot read the stored correction: {why}")
+    except (FirmwareError, OSError, ValueError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    clock = (
+        airspy_cal.clock_state(radio.serial, runner)
+        if radio.board != "Airspy Mini"
+        else airspy_cal.ClockState(
+            "crystal", None, "on its own crystal (the Mini has no clock input)"
+        )
+    )
+    out.write(
+        f"{radio.board} serial {radio.serial}\n"
+        f"  stored correction: {current.describe()}\n"
+        + (f"  clock: {clock.describe()}\n" if clock.detail else "")
+    )
+    if args.ppm is None and args.ppb is None and not args.from_log and not args.clear:
+        if current.valid:
+            out.write(
+                "  Every program that opens this Airspy gets this correction; keep `ppm:` "
+                "out of the stations file for it.\n"
+            )
+        return 0
+
+    # The new value.
+    try:
+        if args.clear:
+            new_ppb = None
+            how = "erase the stored correction"
+        elif args.from_log:
+            entry = _latest_measurement(Path(args.log), args.from_log)
+            if entry is None:
+                raise FirmwareError(
+                    f"no ppm measurement of {args.from_log!r} in {args.log}: run "
+                    f"`sdrbox calibrate ppm {args.from_log} --carrier <freq>` first"
+                )
+            when = float(entry.get("time", 0))
+            if current.valid and when < current.timestamp:
+                raise FirmwareError(
+                    f"the latest measurement of {args.from_log} ({time.ctime(when)}) is older "
+                    "than the stored correction: measure again, then retry"
+                )
+            measured = airspy_cal.ppm_to_ppb(float(entry["ppm"]))
+            base = current.ppb if current.valid else 0
+            new_ppb = base + measured
+            how = (
+                f"stored {base:+d} ppb + measured {measured:+d} ppb "
+                f"({args.from_log}, {time.ctime(when)})"
+            )
+        else:
+            new_ppb = args.ppb if args.ppb is not None else airspy_cal.ppm_to_ppb(args.ppm)
+            how = "the crystal's whole error, as given"
+        record = None if new_ppb is None else airspy_cal.pack(new_ppb)
+    except (FirmwareError, ValueError, KeyError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+
+    target = "none" if new_ppb is None else f"{new_ppb / 1000:+.3f} ppm ({new_ppb:+d} ppb)"
+    out.write(f"  new correction:    {target}\n    ({how})\n")
+    if clock.source == "external":
+        out.write(
+            "  note: on the external reference the firmware ignores the stored correction; "
+            "it applies when the Airspy runs on its crystal.\n"
+        )
+    out.write(
+        f"  steps: erase flash sector {airspy_cal.CALIB_SECTOR} (0x{airspy_cal.CALIB_OFFSET:x}, "
+        "the correction only; the firmware is in sectors 0-1), write 12 bytes, read back\n"
+    )
+    if args.dry_run:
+        out.write("Dry run: nothing written.\n")
+        return 0
+    if not confirm(radio, args.confirm, ask):
+        out.write(
+            "Not confirmed: nothing written. Type the serial at the prompt, or pass "
+            "--confirm <last 4+ characters of the serial>.\n"
+        )
+        return 3
+    # Keep the old value, so it can be written back.
+    folder = backup_dir(args)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    saved = folder / f"airspy-{radio.serial[-8:] or 'unknown'}-correction-{stamp}.json"
+    saved.write_text(
+        json.dumps(
+            {
+                "kind": "airspy-correction",
+                "serial": radio.serial,
+                "valid": current.valid,
+                "ppb": current.ppb if current.valid else None,
+                "written": current.timestamp if current.valid else None,
+                "raw": current.raw.hex(),
+                "taken": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    try:
+        got = writer(radio.serial, record)
+    except (airspy_cal.AirspyError, OSError, ValueError) as exc:
+        out.write(f"error: {exc}\nThe previous value is saved in {saved}.\n")
+        return 1
+    undo = f"--ppb {current.ppb}" if current.valid else "--clear"
+    out.write(
+        f"Written: {got.describe()}. Unplug and replug the Airspy so the firmware reads it.\n"
+        f"Previous value saved in {saved} (undo: sdrbox firmware calibrate airspy "
+        f"--serial {radio.serial} {undo}).\n"
+    )
+    if new_ppb is not None:
+        out.write(
+            "Remove any `ppm:` for this Airspy from the stations file, or it is corrected twice.\n"
+        )
+    return 0
 
 
 def cmd_list(args, out, fetcher: Fetcher = fetch) -> int:
@@ -1451,6 +1711,33 @@ def add_commands(sub) -> None:
     )
     writing(ea)
     ea.set_defaults(func=cmd_erase_autoload)
+
+    from .calibration import DEFAULT_LOG
+
+    ca = fsub.add_parser(
+        "calibrate",
+        help="Airspy: show or store the clock correction kept in the radio's own flash",
+    )
+    ca.add_argument("target", choices=["airspy"])
+    val = ca.add_mutually_exclusive_group()
+    val.add_argument("--ppm", type=float, help="the crystal's error in ppm (rtl_sdr sign)")
+    val.add_argument("--ppb", type=int, help="the same in ppb (parts per billion)")
+    val.add_argument(
+        "--from-log",
+        metavar="DEVICE",
+        help="add the latest `sdrbox calibrate ppm DEVICE` result to what is stored",
+    )
+    val.add_argument("--clear", action="store_true", help="erase the stored correction")
+    ca.add_argument("--log", default=str(DEFAULT_LOG), help="calibration log (for --from-log)")
+    ca.add_argument("--serial", help="which Airspy, when several are connected (suffix is enough)")
+    ca.add_argument(
+        "--confirm",
+        metavar="SERIAL",
+        help="last 4+ characters of the serial, instead of the prompt",
+    )
+    ca.add_argument("--dry-run", action="store_true", help="show the change, write nothing")
+    ca.add_argument("--backup-dir", help="where the previous value is saved")
+    ca.set_defaults(func=cmd_calibrate)
 
     bk = fsub.add_parser("backups", help="flash backups taken before each write")
     bk.add_argument("--backup-dir", help="where flash backups go")

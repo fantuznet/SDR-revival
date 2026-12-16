@@ -10,9 +10,13 @@ container that only reads readsb's network output: it never opens a radio.
 flowchart LR
     ant["ADS-B antenna<br/>1090 MHz filter"] --> rtl["RTL-SDR Blog V3<br/>serial 00001090"]
     rtl --> readsb["readsb<br/>(sdrbox station adsb)"]
-    readsb -- "Beast, port 30005" --> map["tar1090 container<br/>map on :8078"]
+    readsb -- "Beast, port 30200" --> hub["merged readsb<br/>(started by sdrbox)"]
+    hub -- "Beast, port 30005" --> map["tar1090 container<br/>map on :8078"]
     readsb -- "aircraft.json" --> store["sdrbox message store<br/>dashboard feed"]
 ```
+
+More radios on more antennas feed the same map: see
+[Several receivers on one map](#several-receivers-on-one-map).
 
 ![Synthetic flights decoded by the box's Mode S decoder, as on the demo website](img/demo-adsb.png)
 
@@ -45,7 +49,8 @@ with the node clocks fitted from them ([how it is built](demo-site.md)).
    ```
 
    Optional on the station: `bias_tee: true` (RTL-SDR Blog V3 only, powers a
-   mast LNA) and `beast_port:` (default 30005). `location:` lets readsb place
+   mast LNA) and `beast_port:` (the station's own Beast port, by default
+   30200 plus the radio's place in `devices:`). `location:` lets readsb place
    an aircraft from a single position message and centres the map. It stays
    on the box: the stations file in `/etc` and `adsb/.env` are not in git.
 
@@ -149,6 +154,89 @@ The live images install the generic x86_64 `airspy_adsb`; on your own PC,
 `sudo scripts/06-adsb.sh --airspy` swaps in the faster build for the CPU.
 The images have no compiler: re-running `06-adsb.sh` installs what it needs.
 
+## Several receivers on one map
+
+Every ADS-B station decodes on its own radio and serves Beast on its own
+port. `sdrbox serve` runs one more readsb, the merged readsb, which reads
+all of them and serves the merged traffic on port 30005, where the map
+reads it. So an RTL stick on the roof antenna and the Airspy on a second
+antenna (or a HackRF, or the bladeRF) all add aircraft to the same map, and
+an aircraft only one of them hears still shows up.
+
+```mermaid
+flowchart LR
+    a1["antenna 1"] --> rtl["RTL-SDR<br/>readsb"]
+    a2["antenna 2"] --> air["Airspy<br/>airspy_adsb + readsb"]
+    a3["antenna 3"] --> hack["HackRF<br/>readsb"]
+    rtl -- "Beast :30200" --> hub["merged readsb<br/>Beast :30005"]
+    air -- "Beast :30201" --> hub
+    hack -- "Beast :30202" --> hub
+    pi["a Pi or another box"] -. "Beast into :30004" .-> hub
+    hub --> map["map :8078"]
+    rtl & air & hack -- "aircraft.json each" --> cmp["dashboard: ADS-B receivers"]
+```
+
+```yaml
+stations:
+  adsb:        {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M}
+  adsb-airspy: {device: airspy, run: decoder, decoder: readsb, freq: 1090M}
+```
+
+Start the second station from the dashboard (or give it the radio's
+autostart). Aircraft (ADS-B) from a radio's menu works too. `sdrbox adsb`
+lists each station's own port: point a second tar1090, Virtual Radar
+Server or `viewadsb --net-connector 127.0.0.1,30201,beast_in` at one port
+to look at that receiver alone. Before this, two ADS-B stations both wanted
+port 30005: the second one could not start, so only the first radio ever
+reached the map.
+
+The merged readsb starts with the first ADS-B station and stops a minute
+after the last one. Settings, all optional, in the stations file:
+
+```yaml
+adsb:
+  merge: true          # false: the old layout, one ADS-B station serves 30005 itself
+  beast_port: 30005    # merged output, the map's BEASTPORT
+  beast_in: 30004      # Beast input for feeders elsewhere (readsb --net-connector <box>,30004,beast_out)
+  window: 900          # seconds the comparison looks back
+```
+
+### Comparing the receivers
+
+The dashboard's **ADS-B receivers** panel puts the running receivers side
+by side over the window (15 minutes by default):
+
+| Column | What it tells you |
+| --- | --- |
+| msg/s | Mode S messages per second: the first sign of a better antenna, cable or gain |
+| Now | aircraft heard in the last minute (with a position) |
+| Seen | different aircraft in the window, and the share of all aircraft any receiver heard |
+| Only here | aircraft no other receiver heard: what this receiver adds to the map |
+| Max km | furthest position heard |
+| Signal | median signal on the same aircraft at the same moment, against the other receivers' average: sensitivity of radio, cable and antenna together, with the aircraft as the test source |
+
+The polar plot draws, per receiver, the furthest position in each 15°
+direction, with all receivers merged shaded under them: which way each
+antenna sees far, and where a directional antenna or a hill shadow shows.
+Press **Reset comparison** after changing an antenna, a cable or a gain,
+so the numbers only cover the new setup. With `--simulate demo` the panel
+shows made-up aircraft so you can see what it looks like.
+
+The same from the command line, e.g. over 5 minutes, or on aircraft.json
+files from elsewhere (another box, an older recording):
+
+```bash
+sdrbox adsb compare --seconds 300
+sdrbox adsb compare --seconds 0 --source roof=/srv/a/aircraft.json --source attic=/srv/b
+sdrbox adsb compare --json
+```
+
+Tips for a fair test: same aircraft, same time, so run the receivers
+together rather than one after the other; give each the same filter and
+LNA except the thing you test; and let it run for a busy hour. A signal
+difference of a few dB on dozens of aircraft (n in the panel) is real, a
+difference on three aircraft is noise.
+
 ## Versions
 
 readsb is built from source at a pinned tag, checked against its commit
@@ -167,8 +255,8 @@ filter in line ([rf-frontend.md](rf-frontend.md#ads-b-next-to-an-airport)).
 ## Privacy and the network
 
 The map shows your antenna position and the range outline, which reveal
-where you live. Ports 8078 (map) and 30005 (Beast) answer the local network
-only ([security.md](security.md)); round the position before sharing
+where you live. Ports 8078 (map), 30003 to 30005 (merged readsb) and each
+receiver's own ports (30200 to 30399) answer the local network only ([security.md](security.md)); round the position before sharing
 screenshots. Feeding the data to community networks (MLAT and others) is
 possible with readsb's net connectors and a feeder container, and is left
 out on purpose: it publishes the position too.

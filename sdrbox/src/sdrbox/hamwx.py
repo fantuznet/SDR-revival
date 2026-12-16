@@ -25,6 +25,11 @@ Settings in the stations file (all optional):
     ham:
       satellites: [ISS, SO-50]   # passes to show (default ISS + scheduled satellites)
       min_elevation: 10          # degrees
+      observatory: FUR           # INTERMAGNET magnetometer (default: the nearest)
+
+The position comes from the stations file's `location:` or, set from the
+dashboard, /var/lib/sdrbox/location.yaml (sdrbox.location); after a change the
+panel fetches the weather and the observatory for the new place at once.
 """
 
 from __future__ import annotations
@@ -172,7 +177,6 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    location = getattr(settings, "location", None)
     sections = getattr(config, "sections", None) or {}
     ham = sections.get("ham") if isinstance(sections.get("ham"), dict) else {}
     explicit = getattr(args, "spacewx_dir", None)
@@ -186,6 +190,9 @@ def make_extension(args, config, manager):
     offline = bool(getattr(args, "spacewx_offline", False))
     wspr_log = Path(getattr(args, "wspr_log", None) or "/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
     aprs_log = Path(getattr(args, "aprs_log", None) or "/var/lib/sdrbox/aprs/packets.log")
+    observatory = getattr(args, "magnetic_observatory", None) or (
+        ham.get("observatory") if ham else None
+    )
 
     class HamInfo(Extension):
         name = "hamwx"
@@ -204,17 +211,31 @@ def make_extension(args, config, manager):
             self.passes_at = 0.0
             self.last_force = 0.0
             self._force = threading.Event()
+            self._moved = threading.Event()
             self._stop = threading.Event()
             self._thread: threading.Thread | None = None
             self.busy = False
 
         # -- work (background thread only) ---------------------------------
+        def location(self) -> tuple[float, float] | None:
+            # Read each time: the position can change from the dashboard.
+            loc = getattr(getattr(manager, "settings", None), "location", None)
+            return tuple(loc) if loc else None
+
         def point(self) -> tuple[float, float]:
-            return tuple(location) if location else EXAMPLE_POINT
+            return self.location() or EXAMPLE_POINT
+
+        def moved(self, _where) -> None:
+            """New position: weather, observatory and passes for the new place."""
+            self.passes_at = 0.0
+            self._moved.set()
+            self._force.set()
 
         def update_spacewx(self, offline_now: bool = False, force: bool = False) -> None:
             lat, lon = self.point()
             argv = ["hamwx", "--lat", str(lat), "--lon", str(lon), "--cache", str(cache_dir)]
+            if observatory:
+                argv += ["--observatory", observatory]
             if offline or offline_now:
                 argv.append("--offline")
             if force:
@@ -251,13 +272,15 @@ def make_extension(args, config, manager):
 
         def update_passes(self) -> None:
             now = time.time()
+            location = self.location()
             if not location:
                 with self.lock:
                     self.passes, self.passes_at = [], now
                     self.passes_note = "add `location: {lat, lon}` to the stations file"
                 return
             try:
-                passes, note = predict_passes(config, location, ham, now)
+                conf = getattr(manager, "config", None) or config
+                passes, note = predict_passes(conf, location, ham, now)
             except Exception as exc:
                 passes, note = [], f"pass prediction failed: {exc}"
             with self.lock:
@@ -273,6 +296,12 @@ def make_extension(args, config, manager):
             while not self._stop.is_set():
                 now = time.time()
                 force = self._force.is_set()
+                if self._moved.is_set():
+                    # Only the new place's sources are due; the global ones stay cached.
+                    self._moved.clear()
+                    self._force.clear()
+                    force = False
+                    next_wx = next_passes = 0.0
                 if force or now >= next_wx:
                     self._force.clear()
                     self.update_spacewx(force=force)
@@ -285,6 +314,11 @@ def make_extension(args, config, manager):
                     next_passes = time.time() + PASSES_EVERY_S
                 wait = max(1.0, min(next_wx, next_stats, next_passes) - time.time())
                 self._force.wait(wait)
+
+        def attach(self, manager) -> None:
+            from .location import listeners
+
+            listeners(manager).append(self.moved)
 
         def start(self) -> None:
             self._thread = threading.Thread(target=self._loop, name="hamwx", daemon=True)
@@ -301,7 +335,7 @@ def make_extension(args, config, manager):
             with self.lock:
                 return {
                     "now": time.time(),
-                    "has_location": location is not None,
+                    "has_location": self.location() is not None,
                     "point": list(self.point()),
                     "spacewx": self.spacewx,
                     "spacewx_error": self.spacewx_error,
@@ -385,6 +419,11 @@ def add_serve_args(parser) -> None:
         "--spacewx-offline",
         action="store_true",
         help="Ham info panel: never fetch space weather, show the cached copy",
+    )
+    parser.add_argument(
+        "--magnetic-observatory",
+        metavar="CODE",
+        help="Ham info panel: INTERMAGNET observatory for the local magnetometer (default nearest)",
     )
     parser.add_argument(
         "--spacewx-from-dir",

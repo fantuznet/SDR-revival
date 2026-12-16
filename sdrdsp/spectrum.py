@@ -155,6 +155,12 @@ def radio(spec_text: str, freq: float, rate: float, gain, n: int, fps: float, se
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
     else:
         dev.setGain(SOAPY_SDR_RX, 0, float(gain))
+        from . import gainenv
+
+        gainenv.apply(
+            lambda name, db: dev.setGain(SOAPY_SDR_RX, 0, name, db),
+            known=lambda: dev.listGains(SOAPY_SDR_RX, 0),
+        )
     stream = dev.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CF32)
     dev.activateStream(stream)
     per_row = max(n, int(rate / fps))

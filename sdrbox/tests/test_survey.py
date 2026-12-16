@@ -1,0 +1,615 @@
+"""Antenna survey: coverage per antenna from positioned decodes (coverage.py)
+and the on-demand survey that collects them (survey.py)."""
+
+import dataclasses
+import io
+import json
+import math
+import time
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sdrbox.commands import Settings
+from sdrbox.invent import PanelError
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.store import Store
+from sdrbox.supervisor import Supervisor
+
+from sdrbox import config as cfg
+from sdrbox import coverage, survey
+
+HOME = (47.37, 8.54)
+
+
+# ---------------------------------------------------------------- geometry
+
+
+def test_destination_and_bearing_round_trip():
+    for brg in (0, 45, 133, 270, 359):
+        lat, lon = coverage.destination(*HOME, brg, 120.0)
+        assert abs(coverage.distance_km(*HOME, lat, lon) - 120.0) < 0.05
+        assert abs(coverage.angle_diff(coverage.bearing_deg(*HOME, lat, lon), brg)) < 0.1
+
+
+def test_radio_horizon_reference_values():
+    # 4/3 earth: 4.12 km * sqrt(h in m) per end.
+    assert coverage.horizon_km(10, 0) == pytest.approx(4.12 * math.sqrt(10), rel=0.01)
+    assert coverage.horizon_km(10, 10_000) == pytest.approx(4.12 * (math.sqrt(10) + 100), rel=0.01)
+    # Over a skyline at the smooth-earth dip the reach is the smooth-earth horizon.
+    agl, target = 10.0, 10_000.0
+    dip = -math.degrees(math.sqrt(2 * agl / coverage.KR_M))
+    assert coverage.reach_km(dip, target - agl) == pytest.approx(
+        coverage.horizon_km(agl, target), rel=1e-3
+    )
+    # A hill 1° up shortens it a lot; a target below a raised skyline is never seen.
+    assert coverage.reach_km(1.0, target - agl) < 0.75 * coverage.horizon_km(agl, target)
+    assert coverage.reach_km(1.0, -50) == 0.0
+
+
+def test_compass_and_sector():
+    assert (
+        coverage.compass(0) == "N"
+        and coverage.compass(134) == "SE"
+        and coverage.compass(359) == "N"
+    )
+    assert coverage.sector_of(359.9) == 35 and coverage.sector_of(0) == 0
+
+
+# ---------------------------------------------------------------- answers
+
+
+def test_antenna_answers_checked_and_completed():
+    a = coverage.antenna({"type": "yagi", "heading": 370 - 10, "height_m": "8"})
+    assert a["pattern"] == "directional" and a["beamwidth"] == 50 and a["heading"] == 0
+    o = coverage.antenna({"type": "collinear", "heading": 90})
+    assert o["heading"] is None and o["beamwidth"] is None and o["height_m"] == 5.0
+    with pytest.raises(ValueError, match="heading"):
+        coverage.antenna({"type": "lpda"})
+    with pytest.raises(ValueError, match="antenna type"):
+        coverage.antenna({"type": "slinky"})
+    with pytest.raises(ValueError, match="height_m"):
+        coverage.antenna({"type": "whip", "height_m": -3})
+    assert coverage.antenna(None)["type"] == "other-omni"
+
+
+def test_setup_answers_checked():
+    devs = ["rtl-v3", "airspy"]
+    ok = survey.parse_setup({"receivers": [{"device": "rtl-v3", "job": "adsb"}]}, devs)
+    assert ok["duration_s"] == 900 and ok["compare"] == "auto" and ok["noise"]
+    bad = [
+        ({"receivers": []}, "at least one"),
+        ({"receivers": [{"device": "nope"}]}, "unknown radio"),
+        ({"receivers": [{"device": "airspy", "job": "tx"}]}, "job must be"),
+        ({"receivers": [{"device": "airspy"}, {"device": "airspy"}]}, "twice"),
+        ({"receivers": [{"device": "airspy"}], "duration_s": 3}, "listen between"),
+        ({"receivers": [{"device": "airspy"}], "noise_bands": "144M"}, "start:stop"),
+        ({"receivers": [{"device": "airspy", "antenna": {"type": "yagi"}}]}, "heading"),
+        ({"receivers": [{"device": "airspy"}], "compare": "../etc"}, "compare"),
+    ]
+    for raw, msg in bad:
+        with pytest.raises(survey.SurveyError, match=msg):
+            survey.parse_setup(raw, devs)
+    assert survey.parse_bands("144M:146M, 430M:440M") == [(144e6, 146e6), (430e6, 440e6)]
+
+
+# ---------------------------------------------------------------- observations
+
+
+def _item(station, kind, data, ident="x", t=0.0):
+    return {"station": station, "kind": kind, "ident": ident, "time": t, "data": data}
+
+
+def test_positions_from_stored_decodes():
+    items = [
+        _item(
+            "adsb",
+            "adsb",
+            {"hex": "4b1", "lat": 47.9, "lon": 8.5, "alt_baro": 35000, "rssi": -20.5},
+        ),
+        _item("adsb", "adsb", {"hex": "4b2", "lat": 47.4, "lon": 8.5, "alt_baro": "ground"}),
+        _item("adsb", "adsb", {"hex": "4b3"}),  # no position yet
+        _item("ships", "ais", {"mmsi": 1, "lat": 91, "lon": 181}),  # AIS "not available"
+        _item("ships", "ais", {"mmsi": 2, "lat": 47.2, "lon": 8.3}),
+        _item(
+            "aprs", "aprs", {"src": "HB9X", "lat": 47.0, "lon": 8.0, "path": ["HB9Y*", "WIDE2-1"]}
+        ),
+        _item("aprs", "aprs", {"src": "HB9Z", "lat": 47.1, "lon": 8.1, "path": ["WIDE1-1"]}),
+        _item("ism", "ism", {"lat": 47.0, "lon": 8.0}),  # not a survey kind
+    ]
+    obs = coverage.observations(items)
+    assert [o["kind"] for o in obs] == ["adsb", "adsb", "ais", "aprs", "aprs"]
+    assert obs[0]["alt_m"] == pytest.approx(35000 * 0.3048) and obs[0]["rssi"] == -20.5
+    assert obs[1]["alt_m"] == 0.0
+    assert [o["direct"] for o in obs[3:]] == [False, True]
+
+
+def _ring(station, kind, ranges, alt_ft=35000, per=5, skip=()):
+    """Targets at range r(bearing) in every 10° sector except those in skip."""
+    out = []
+    for sec in range(36):
+        if sec in skip:
+            continue
+        for k in range(per):
+            brg = sec * 10 + 1 + k * 1.7
+            lat, lon = coverage.destination(*HOME, brg, ranges(brg) * (0.6 + 0.1 * k))
+            data = {"lat": lat, "lon": lon, "alt_baro": alt_ft}
+            out.append(_item(station, kind, data, ident=f"{sec}-{k}"))
+    return coverage.observations(out)
+
+
+def test_omni_antenna_with_a_blocked_sector_and_a_silent_one():
+    ant = coverage.antenna({"type": "collinear", "height_m": 4})
+
+    def ranges(b):
+        return 60.0 if 120 <= b < 170 else 300.0
+
+    obs = _ring("adsb", "adsb", ranges, skip=(30, 31))  # nothing heard 300-320°
+    r = coverage.analyse_receiver("rtl-v3", obs, HOME, ant, ground_m=410)
+    st = [s["status"] for s in r["sectors"]]
+    assert st[12:17] == ["weak"] * 5 and st[30:32] == ["silent"] * 2 and st[0] == "good"
+    labels = [g["label"] for g in r["gaps"]]
+    assert labels == ["120-170°", "300-320°"]
+    assert r["gaps"][0]["toward"] == "SE"
+    text = " ".join(r["advice"])
+    assert "120-170° (SE): much shorter" in text and "300-320° (NW): nothing heard" in text
+    assert "building" in text
+    assert r["verdict"] == "fair"
+    # Every sector knows how far the horizon is for aircraft at 35000 ft.
+    s0 = r["sectors"][0]
+    assert s0["expected_km"] == pytest.approx(coverage.horizon_km(4, 35000 * 0.3048 - 410), abs=0.2)
+    assert 0 < s0["horizon_pct"] < 100
+    assert r["area_km2"] > 0 and r["targets"] == 34 * 5
+
+
+def test_directional_antenna_pointing_elsewhere():
+    ant = coverage.antenna({"type": "yagi", "heading": 90, "height_m": 10})
+
+    def ranges(b):
+        off = abs(coverage.angle_diff(b, 130))  # really points 130°
+        return 20 + 280 * max(0.0, math.cos(math.radians(min(off, 90)))) ** 4
+
+    r = coverage.analyse_receiver("airspy", _ring("ab", "adsb", ranges), HOME, ant)
+    assert abs(coverage.angle_diff(r["pattern"]["heading_deg"], 130)) <= 10
+    assert r["pattern"]["offset_deg"] > 25 and r["pattern"]["front_back"] > 3
+    assert any("right (clockwise) of the 90°" in t for t in r["advice"])
+    # Behind the beam short range is expected: not reported as a gap.
+    assert all(abs(coverage.angle_diff(g["from_deg"], 90)) <= 60 for g in r["gaps"])
+
+
+def test_ships_only_over_water_are_not_a_blocked_antenna():
+    ant = coverage.antenna({"type": "discone", "height_m": 12})
+
+    def ranges(b):
+        return 25.0
+
+    obs = _ring("ships", "ais", ranges, skip=[s for s in range(36) if not 22 <= s <= 30])
+    r = coverage.analyse_receiver("airspy", obs, HOME, ant)
+    assert {s["status"] for s in r["sectors"]} <= {"good", "none"}
+    assert not r["gaps"]
+    text = " ".join(r["advice"])
+    assert "directional" not in text and "For AIS, height is range" in text
+
+
+def test_digipeated_aprs_left_out():
+    items = [
+        _item("aprs", "aprs", {"lat": 46.0, "lon": 7.0, "path": ["HB9W*"]}),
+        _item("aprs", "aprs", {"lat": 47.4, "lon": 8.6, "path": []}),
+    ]
+    r = coverage.analyse_receiver(
+        "rtl-3", coverage.observations(items), HOME, coverage.antenna(None)
+    )
+    assert r["decodes"] == 1 and r["relayed_skipped"] == 1
+    assert any("digipeater" in t for t in r["advice"])
+    assert all(s["expected_km"] is None for s in r["sectors"])
+
+
+def test_nothing_heard_says_what_to_check():
+    r = coverage.analyse_receiver("x", [], HOME, coverage.antenna(None))
+    assert r["verdict"] == "no data" and "Nothing with a position" in r["advice"][0]
+
+
+def test_terrain_skyline_names_the_hills():
+    ant = coverage.antenna({"type": "collinear", "height_m": 5})
+
+    def ranges(b):
+        return 40.0 if 180 <= b < 220 else 280.0
+
+    sky = [2.0 if 18 <= i < 22 else -0.1 for i in range(36)]
+    r = coverage.analyse_receiver(
+        "rtl-v3", _ring("a", "adsb", ranges), HOME, ant, ground_m=400, skyline=sky
+    )
+    assert r["sectors"][19]["skyline_deg"] == 2.0
+    assert r["sectors"][19]["expected_km"] < r["sectors"][0]["expected_km"]
+    assert any("terrain rises to 2.0°" in t for t in r["advice"])
+
+
+# ---------------------------------------------------------------- composite
+
+
+def test_two_antennas_cover_more_than_either():
+    a = coverage.antenna({"type": "collinear"})
+    north = _ring("adsb", "adsb", lambda b: 250.0 if b < 90 or b >= 270 else 50.0)
+    south = _ring("adsb2", "adsb", lambda b: 250.0 if 90 <= b < 270 else 50.0)
+    res = coverage.analyse(
+        north + south, HOME, {"rtl-v3": a, "airspy": a}, {"adsb": "rtl-v3", "adsb2": "airspy"}
+    )
+    comp = res["composite"]
+    assert comp["wins"] == {"rtl-v3": 18, "airspy": 18}
+    assert comp["area_km2"] > 1.5 * max(r["area_km2"] for r in res["receivers"])
+    assert "Together the radios cover" in comp["advice"][0]
+    assert any("airspy reaches furthest toward 90-270°" in t for t in comp["advice"])
+    layer = coverage.layer({**res, "id": "20261216-120000", "name": "t", "finished": 1.0})
+    assert (
+        len(layer["receivers"][0]["ranges_km"]) == 36
+        and layer["composite"]["polygon"][0] == layer["composite"]["polygon"][-1]
+    )
+    assert set(layer["status_colours"]) >= {s["status"] for s in layer["composite"]["sectors"]}
+    json.dumps(layer, allow_nan=False)
+
+
+def test_compare_with_an_earlier_survey():
+    a, b = (
+        coverage.antenna({"type": "collinear", "height_m": 3}),
+        coverage.antenna({"type": "collinear", "height_m": 9}),
+    )
+    before = coverage.analyse(
+        _ring("adsb", "adsb", lambda x: 80.0), HOME, {"rtl-v3": a}, {"adsb": "rtl-v3"}
+    )
+    now = coverage.analyse(
+        _ring("adsb", "adsb", lambda x: 200.0), HOME, {"rtl-v3": b}, {"adsb": "rtl-v3"}
+    )
+    c = coverage.compare(now, {**before, "id": "old"})
+    row = c["receivers"][0]
+    assert c["with"] == "old" and row["change_pct"] > 400 and row["sectors_better"] == 36
+    assert row["antenna_changed"] == ["height_m"]
+
+
+def test_noise_advice_overload_and_same_radio_two_antennas():
+    band = [144e6, 146e6]
+    tips = coverage.noise_advice(
+        {
+            "rtl-v3": [
+                {"band": band, "gain": 30, "floor_db": -60, "clip_pct": 0.5, "driver": "rtlsdr"}
+            ],
+            "rtl-3": [
+                {"band": band, "gain": 30, "floor_db": -72, "clip_pct": 0, "driver": "rtlsdr"}
+            ],
+            "airspy": [{"error": "radio busy"}],
+        }
+    )
+    assert any("clip" in t and "rtl-v3" in t for t in tips)
+    assert any("12 dB more noise than rtl-3" in t for t in tips)
+
+
+def test_demo_traffic_shows_the_made_up_faults():
+    rx = {
+        "rtl-v3": coverage.antenna({"type": "collinear", "height_m": 6}),
+        "airspy": coverage.antenna({"type": "yagi", "heading": 90, "height_m": 6}),
+    }
+    obs = coverage.demo_observations(HOME, rx, {"rtl-v3": "adsb", "airspy": "adsb"}, 0.0, 900)
+    res = coverage.analyse(obs, HOME, rx, {"adsb@rtl-v3": "rtl-v3", "adsb@airspy": "airspy"})
+    omni, yagi = res["receivers"]
+    assert any(110 <= g["from_deg"] <= 130 for g in omni["gaps"])
+    assert 15 <= yagi["pattern"]["offset_deg"] <= 35
+
+
+# ---------------------------------------------------------------- the survey run
+
+
+class FakeRunner:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, timeout):
+        self.calls.append(list(argv))
+        bands = argv[argv.index("--bands") + 1].split(",")
+        rows = [
+            json.dumps(
+                {
+                    "event": "noisemap",
+                    "band": [float(x) for x in b.split(":")],
+                    "gain": 30.0,
+                    "floor_db": -70.0,
+                    "peak_db": -40.0,
+                    "signals": 2,
+                    "clip_pct": 0.0,
+                    "top_dbfs": -10.0,
+                }
+            )
+            for b in bands
+        ]
+        return 0, "\n".join(rows) + "\n"
+
+
+@pytest.fixture
+def box(example_config_path, tmp_path):
+    def make(demo=True, panel=None):
+        conf = cfg.load(example_config_path)
+        m = Manager(
+            conf,
+            SimulatedBackend(DEMO_DEVICES),
+            Settings(demo=demo, data_dir=tmp_path / "data", location=HOME),
+            supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+        )
+        m.message_store = Store(tmp_path / "messages.db")
+        made.append(m)
+        runner = FakeRunner()
+        eng = survey.Survey(m, survey.Folder(tmp_path / "survey"), runner=runner, panel=panel)
+        eng.fake_runner = runner
+        return m, eng
+
+    made = []
+    yield make
+    for m in made:
+        m.shutdown()
+
+
+def _wait(eng, state="done", timeout=20.0):
+    eng.join(timeout)
+    assert eng.run["state"] == state, eng.run["notes"]
+
+
+def test_demo_survey_starts_listens_and_analyses(box):
+    m, eng = box()
+    run = eng.start(
+        {
+            "name": "roof",
+            "duration_s": 600,
+            "noise_bands": "144M:146M",
+            "receivers": [
+                {
+                    "device": "airspy",
+                    "job": "adsb",
+                    "antenna": {"type": "collinear", "height_m": 8},
+                },
+                {"device": "hackrf", "job": "ais", "antenna": {"type": "discone", "height_m": 8}},
+                {"device": "rtl-3", "job": "noise"},
+            ],
+        }
+    )
+    assert run["state"] == "listening" and set(run["started_here"]) == {"adsb@airspy", "ais@hackrf"}
+    assert m.supervisor.jobs()["adsb@airspy"].state in ("starting", "running", "restarting")
+    cur = eng.current()
+    assert cur["preview"]["receivers"][0]["device"] == "airspy"
+    with pytest.raises(survey.SurveyError, match="already running"):
+        eng.start({"receivers": [{"device": "rtl-v3"}]})
+    eng.finish()
+    _wait(eng)
+    run = eng.run
+    res = run["result"]
+    assert [r["device"] for r in res["receivers"]] == ["airspy", "hackrf"]
+    assert res["receivers"][0]["decodes"] > 50 and res["composite"]["area_km2"] > 0
+    # Noise: the noise-only radio at once, the others after they were stopped.
+    swept = [c[c.index("noisemap") + 1] for c in eng.fake_runner.calls]
+    assert swept == ["simulate"] * 3
+    assert run["noise"]["rtl-3"][0]["band"] == [144e6, 146e6]
+    assert len(run["noise"]["airspy"]) == 2  # 1090 MHz and the extra band
+    # What the survey started is stopped again.
+    assert all(m.supervisor.jobs()[n].state == "stopped" for n in run["started_here"])
+    assert "adsb@airspy" not in m.quick
+    # Saved, listed, remembered.
+    assert eng.folder.load(run["id"])["state"] == "done"
+    assert eng.folder.last_setup()["name"] == "roof"
+    assert survey.summary(run)["verdicts"]["airspy"] in ("good", "fair", "poor")
+
+
+def test_second_survey_compares_with_the_first(box):
+    _m, eng = box()
+    one = {"duration_s": 600, "receivers": [{"device": "airspy", "job": "adsb"}], "noise": False}
+    eng.start(one)
+    eng.finish()
+    _wait(eng)
+    first = eng.run["id"]
+    eng.start(
+        {**one, "receivers": [{"device": "airspy", "job": "adsb", "antenna": {"height_m": 12}}]}
+    )
+    eng.finish()
+    _wait(eng)
+    comp = eng.run["result"]["compare"]
+    assert comp["with"] == first and comp["receivers"][0]["antenna_changed"] == ["height_m"]
+
+
+def test_busy_radio_left_alone_unless_taken_over(box):
+    m, eng = box()
+    m.start_station("adsb")  # rtl-v3 decodes ADS-B already
+    m.start_station("aprs")  # rtl-3 decodes APRS
+    run = eng.start(
+        {
+            "duration_s": 600,
+            "noise": False,
+            "receivers": [
+                {"device": "rtl-v3", "job": "adsb"},  # uses the running station
+                {"device": "rtl-3", "job": "ais"},  # busy: left alone
+            ],
+        }
+    )
+    assert run["stations"] == {"adsb": "rtl-v3"} and not run["started_here"]
+    assert any("rtl-3: left alone, it is busy with aprs" in n for n in run["notes"])
+    eng.abandon()
+    _wait(eng, "abandoned")
+    assert eng.run["result"] is None
+    run = eng.start(
+        {
+            "duration_s": 600,
+            "noise": False,
+            "receivers": [{"device": "rtl-3", "job": "ais", "take_over": True}],
+        }
+    )
+    assert run["started_here"] == ["ais@rtl-3"] and run["replaced"] == ["aprs"]
+    eng.finish()
+    _wait(eng)
+    # The station it took the radio from runs again.
+    assert m.supervisor.jobs()["aprs"].state in ("starting", "running", "restarting")
+
+
+def test_real_survey_reads_the_store_and_terrain(box):
+    calls = []
+
+    def panel(argv, timeout):
+        calls.append(argv)
+        return {"ground_m": 410.0, "step_deg": 10, "skylines": {"6": [0.2] * 36}}
+
+    m, eng = box(demo=False, panel=panel)
+    now = time.time()
+    run = {
+        "id": "20261216-120000",
+        "name": "store",
+        "state": "analysing",
+        "demo": False,
+        "setup": survey.parse_setup(
+            {
+                "receivers": [{"device": "rtl-v3", "job": "running", "antenna": {"height_m": 6}}],
+                "noise": False,
+            },
+            list(m.resolved),
+        ),
+        "started": now - 600,
+        "ends": now,
+        "stations": {},
+        "started_here": [],
+        "replaced": [],
+        "noise": {},
+        "notes": [],
+    }
+    for i, brg in enumerate(range(0, 360, 3)):
+        lat, lon = coverage.destination(*HOME, brg, 150)
+        m.message_store.add(
+            "adsb", {"hex": f"a{i}", "lat": lat, "lon": lon, "alt_baro": 30000}, now - 100, "readsb"
+        )
+    m.message_store.add(
+        "aprs", {"src": "X", "lat": 47.4, "lon": 8.6, "path": []}, now - 50, "direwolf"
+    )
+    res = eng.analyse(run)
+    r = res["receivers"][0]
+    assert r["decodes"] == 120 and r["kinds"] == {
+        "adsb": 120
+    }  # aprs ran on rtl-3, not in the survey
+    assert res["terrain"] and r["sectors"][0]["skyline_deg"] == 0.2 and res["ground_m"] == 410.0
+    assert calls[0][:1] == ["horizon"] and "--agl" in calls[0]
+
+
+def test_terrain_missing_is_a_note(box):
+    def panel(argv, timeout):
+        raise PanelError("No terrain tiles for this place: run `sdrdsp prop dem-fetch`")
+
+    _m, eng = box(demo=False, panel=panel)
+    run = {
+        "setup": {"terrain": True, "receivers": [{"antenna": {"height_m": 5}}]},
+        "demo": False,
+        "notes": [],
+    }
+    ground, sky = eng._terrain(run, HOME)
+    assert ground == 410 and sky is None and "dem-fetch" in run["notes"][0]
+
+
+def test_no_position_or_store_refused(box):
+    m, eng = box(demo=False)
+    m.settings = dataclasses.replace(m.settings, location=None)
+    with pytest.raises(survey.SurveyError, match="no position"):
+        eng.start({"receivers": [{"device": "rtl-v3"}]})
+    m.settings = dataclasses.replace(m.settings, location=HOME)
+    m.message_store = None
+    with pytest.raises(survey.SurveyError, match="store is off"):
+        eng.start({"receivers": [{"device": "rtl-v3"}]})
+
+
+def test_restart_during_a_survey_analyses_what_was_heard(box):
+    _m, eng = box()
+    eng.start(
+        {"duration_s": 600, "noise": False, "receivers": [{"device": "airspy", "job": "adsb"}]}
+    )
+    run = dict(eng.run, state="listening")
+    eng.abandon()
+    eng.join(10)
+    eng.folder.save(run)  # as if sdrbox died while listening
+    _m2, eng2 = box()
+    eng2.folder = eng.folder
+    eng2.recover()
+    again = eng.folder.load(run["id"])
+    assert again["state"] == "done" and any("restarted" in n for n in again["notes"])
+
+
+# ---------------------------------------------------------------- API and CLI
+
+
+def test_api_round_trip(box, tmp_path):
+    m, _ = box()
+    args = SimpleNamespace(survey_dir=str(tmp_path / "api"))
+    ext = survey.make_extension(args, m.config, m)
+    ext.engine.runner = FakeRunner()
+    app = FastAPI()
+    ext.routes(app)
+    c = TestClient(app)
+    ov = c.get("/api/survey").json()
+    assert ov["demo"] and {r["device"] for r in ov["radios"]} >= {"airspy", "rtl-v3"}
+    airspy = next(r for r in ov["radios"] if r["device"] == "airspy")
+    assert airspy["can"]["adsb"]["ok"] in (True, False) and "yagi" in ov["antenna_types"]
+    assert c.get("/api/survey/layer").status_code == 204
+    assert c.post("/api/survey/start", json={"receivers": [{"device": "nope"}]}).status_code == 422
+    r = c.post(
+        "/api/survey/start",
+        json={
+            "duration_s": 600,
+            "noise": False,
+            "receivers": [{"device": "airspy", "job": "adsb"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert ext.status()["state"] == "listening"
+    assert c.get("/api/survey").json()["current"]["preview"]["receivers"]
+    assert c.delete(f"/api/survey/{sid}").status_code == 409
+    assert c.post("/api/survey/finish").status_code == 200
+    ext.engine.join(20)
+    assert c.post("/api/survey/finish").status_code == 409
+    layer = c.get("/api/survey/layer").json()
+    assert layer["id"] == sid and layer["receivers"][0]["device"] == "airspy"
+    assert c.get(f"/api/survey/layer?id={sid}").status_code == 200
+    assert c.get(f"/api/survey/{sid}").json()["result"]["receivers"]
+    assert c.get("/api/survey/../../etc").status_code == 404
+    assert c.delete(f"/api/survey/{sid}").json() == {"deleted": sid}
+    assert c.get(f"/api/survey/{sid}").status_code == 404
+
+
+def test_cli_list_show_analyse(box, tmp_path, example_config_path):
+    m, eng = box()
+    eng.start(
+        {
+            "name": "cli",
+            "duration_s": 600,
+            "noise": False,
+            "receivers": [{"device": "airspy", "job": "adsb"}],
+        }
+    )
+    eng.finish()
+    _wait(eng)
+    out = io.StringIO()
+    base = {
+        "survey_dir": str(eng.folder.path),
+        "json": False,
+        "hours": 24.0,
+        "config": str(example_config_path),
+    }
+    assert survey.cmd_survey(SimpleNamespace(action="list", id=None, db=None, **base), out) == 0
+    assert "cli" in out.getvalue()
+    out = io.StringIO()
+    assert (
+        survey.cmd_survey(SimpleNamespace(action="show", id=eng.run["id"], db=None, **base), out)
+        == 0
+    )
+    assert "All radios together" in out.getvalue()
+    # analyse: straight from the message store, no wizard.
+    now = time.time()
+    for i, brg in enumerate(range(0, 360, 5)):
+        lat, lon = coverage.destination(47.37, 8.54, brg, 100)
+        m.message_store.add(
+            "adsb", {"hex": f"b{i}", "lat": lat, "lon": lon, "alt_baro": 30000}, now - 60, "readsb"
+        )
+    out = io.StringIO()
+    db = str(tmp_path / "messages.db")
+    assert survey.cmd_survey(SimpleNamespace(action="analyse", id=None, db=db, **base), out) == 0
+    assert out.getvalue().startswith("rtl-v3: ") and "72 decodes" in out.getvalue()

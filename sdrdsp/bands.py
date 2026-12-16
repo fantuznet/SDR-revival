@@ -31,6 +31,16 @@ DEFAULT_TX_BANDS = (
 )
 
 REPO_BANDS_FILE = Path(__file__).resolve().parent.parent / "config" / "tx-bands.toml"
+# The box's own list (the sdrdsp package's wrapper and sdrbox's TX page read it too).
+SYSTEM_BANDS_FILE = Path("/etc/sdrdsp/tx-bands.toml")
+
+
+def bands_file():
+    """$SDRDSP_TX_BANDS, else /etc/sdrdsp/tx-bands.toml, else config/tx-bands.toml."""
+    env = os.environ.get("SDRDSP_TX_BANDS")
+    if env:
+        return Path(env)
+    return SYSTEM_BANDS_FILE if SYSTEM_BANDS_FILE.is_file() else REPO_BANDS_FILE
 
 
 class TxNotAllowed(Exception):
@@ -38,8 +48,8 @@ class TxNotAllowed(Exception):
 
 
 def load_tx_bands(path=None):
-    """Bands from config/tx-bands.toml (or $SDRDSP_TX_BANDS), else the defaults."""
-    path = Path(path or os.environ.get("SDRDSP_TX_BANDS") or REPO_BANDS_FILE)
+    """Bands from bands_file() (or `path`), else the defaults."""
+    path = Path(path or bands_file())
     if not path.is_file():
         return DEFAULT_TX_BANDS
     with path.open("rb") as fh:

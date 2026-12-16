@@ -13,6 +13,81 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Ham info panel: the magnetic field at the station. Declination, inclination
+  and field strength from the built-in World Magnetic Model WMM2025; the
+  nearest INTERMAGNET observatory with a local K estimate per 3 hours, H
+  deviation and rate of change; Hp30 (GFZ), Dst and the solar wind at L1 (Bz,
+  Bt, speed, density) with a storm outlook and warnings
+  (`sdrdsp/geomag.py`, `sdrdsp spacewx --observatory`).
+- Ham info panel: local weather from Open-Meteo (now, 24 h, 3 days, pressure
+  tendency) with radio hints: thunderstorms, gusts, icing, heavy rain, fog and
+  a 24-hour tropo ducting strip (`sdrdsp/localwx.py`).
+- Change the station position from the dashboard without `--allow-edit`
+  (latitude/longitude, Maidenhead locator or the browser's position): saved in
+  `/var/lib/sdrbox/location.yaml`, which wins over the stations file's
+  `location:` in sdrbox and sdrdsp; `--lock-location` turns it off.
+- **Restart SDR box suite** button: `sdrbox-suite-restart.path` (root) updates
+  the ADS-B map, restarts OpenWebRX+ and sdrbox (`POST /api/suite/restart`).
+- GPS on every radio that reaches L1 (Airspy, HackRF, bladeRF, RTL-SDR),
+  receive only ([docs/gps.md](docs/gps.md)). `sdrdsp gps` records 1575.42
+  MHz, finds the satellites and their Doppler to a fraction of a hertz, and
+  measures the radio's clock error against the Doppler the broadcast
+  ephemeris predicts: a few parts per billion from one second of signal,
+  without a 10 MHz input. `sdrdsp gps fix` gets a position from a 60 s
+  recording with GNSS-SDR and keeps the ephemeris it decoded. Checked on
+  GNSS-SDR's public CTTC recording (fix within 10 m, satellites agreeing to
+  0.03 Hz).
+- GPS panel and background snapshots: `sdrbox serve` borrows idle radios
+  (lease `gps capture`, giving way to any station) for a snapshot every
+  30 min and a fix every 12 h once 4+ satellites are heard; sky plot, clock
+  per radio next to its `ppm:`, **Apply** (writes `ppm:`), **Use as
+  station location**. Precise clock readings go to the calibration log.
+  `gps:` section in the stations file; the bias tee stays off unless a
+  radio is listed under `gps: bias_tee:`. `sdrbox gps status`,
+  `sdrbox serve --no-gps`, `GET /api/gps`.
+- Gain and sensitivity per radio and band ([docs/gain.md](docs/gain.md)):
+  sdrbox knows each radio's real gain stages (RTL tuner table, Airspy
+  LNA/MIX/VGA and linearity/sensitivity presets, HackRF AMP/LNA/VGA,
+  bladeRF lna/rxvga1/rxvga2) and passes one setting to every program.
+  Stations without a gain of their own are auto-tuned right before they
+  start when the radio has no fresh setting for the band (`sdrdsp
+  autotune`: noise-floor knee, ADC headroom, clipping and intermodulation
+  detection), stored per radio serial and band, re-tuned when a station
+  moves to another band, and refined from decoded traffic (`refine:
+  observe|explore`). Stations file: `autotune:` section, `gain: tune`,
+  `gain: agc`, `gain_stages:`. Dashboard panel "Gain & sensitivity" (stage
+  sliders, pin per band, Tune now with a floor/SNR chart, policy, TX stage
+  caps), `sdrbox gain show|stages|tune|pin|unpin|forget`, `GET /api/gain`.
+  The gain store is in backups.
+- rtl_433 stations print `rssi`/`snr`/`noise` per message (`-M level`).
+- Several ADS-B receivers on one map: each ADS-B station (RTL-SDR, Airspy,
+  HackRF, bladeRF; readsb or dump1090) now serves Beast on its own port
+  (30200 + the radio's place in `devices:`), and `sdrbox serve` runs a
+  merged readsb that reads them all and serves port 30005 for the map
+  (and takes Beast from other feeders on 30004). Before, a second ADS-B
+  station could not open port 30005 and kept restarting, so only one radio
+  reached the map. Optional `adsb:` section: `merge`, `beast_port`,
+  `beast_in`, `window` ([docs/adsb.md](docs/adsb.md#several-receivers-on-one-map)).
+- ADS-B receivers panel on the dashboard and `sdrbox adsb compare`: per
+  receiver message rate, aircraft, aircraft only it heard, furthest range,
+  range per 15° direction (polar plot) and median signal against the other
+  receivers on the same aircraft, to compare antennas, directions and
+  radios. `GET /api/adsb/compare`, `POST /api/adsb/compare/reset`.
+- Antenna survey panel on the dashboard: on demand, a wizard asks per radio
+  what to listen to (ADS-B, AIS, APRS, what already runs, or only noise) and
+  about its antenna (all-round or directional, heading, beamwidth, height,
+  place), listens for a chosen time and measures coverage from the decodes
+  with a position: per antenna the furthest target per 10° sector, gaps
+  (short or silent directions) with their likely cause, the measured
+  pattern against the declared heading, the radio horizon (and the terrain
+  skyline with DEM tiles), a noise check per band, the composite of all
+  radios, a comparison with the previous survey, and advice. Starts and
+  stops the decoders it needs; a busy radio is only taken over when asked
+  and its station restarted afterwards. `sdrbox survey list|show|analyse`,
+  `GET /api/survey/layer` for maps, and an "antenna survey" overlay in the
+  RF map ([docs/antenna-survey.md](docs/antenna-survey.md)).
+- `python3 -m sdrdsp.panel horizon`: the terrain skyline per sector around
+  the antenna, for one or more antenna heights.
 - Traffic map page (`/map`, **Map** in the dashboard's header): everything
   decoded with a position on one map, a layer per kind (APRS with plain,
   compressed and Mic-E positions, objects and digipeated/direct; aircraft;
@@ -34,6 +109,64 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrdsp gadget pocsag decode` reads every speed (`--baud auto`, the
   default), splits a recording into transmissions, reads long recordings
   in blocks (`--max-seconds`) and gives each page its speed and time.
+- `sdrbox firmware calibrate airspy`: show, store or erase the clock
+  correction an Airspy keeps in its own flash (0x20000), so every program
+  gets it without a `ppm:` line; `--from-log` adds the latest
+  `sdrbox calibrate ppm` result. Same guards as `flash` (serial typed,
+  previous value saved). Written through libairspy, since Debian and Ubuntu
+  ship no `airspy_calibrate`
+  ([docs/firmware.md](docs/firmware.md#sdrbox-firmware-calibrate-airspy)).
+- `sdrbox firmware status` shows each Airspy R2's and HackRF's clock source
+  (locked to the 10 MHz reference, or on its crystal, or "replug: the
+  reference came after power-up") and the Airspy's stored correction, and
+  warns when the stations file says `clock: external` but the radio is not
+  on it, or when a `ppm:` line would correct an Airspy twice.
+- `sdrbox rtl-eeprom`: every RTL-SDR stick's EEPROM (strings, serial, tuner,
+  flags), `backup`, `restore`, and `bias on|off` for the RTL-SDR Blog
+  driver's bias-tee-always-on bit, with a backup first, the serial typed,
+  and a warning for Blog V4 sticks whose strings were changed
+  ([docs/firmware.md](docs/firmware.md#rtl-sdr-the-eeprom)).
+- `sudo sdrbox tx on|off|status`: an administrator turns the TX page on
+  or off without restarting sdrbox (`/etc/sdrbox/tx-enabled`), and sees what
+  it still needs. `serve --allow-tx` keeps working.
+- Dashboard **Sensors** panel and `sdrbox sensors`: every ISM sensor rtl_433
+  hears as a card with temperature, humidity, pressure, wind, rain, UV,
+  light, power, energy, air quality, battery and signal in common units,
+  min/max, the trend over the last hour and a chart; name or hide sensors;
+  passers-by and tyre sensors filtered out by default
+  ([docs/dashboard.md](docs/dashboard.md#sensors-panel)).
+- **Callsign log** panel and `sdrbox calls list|show`: every callsign heard on
+  APRS and WSPR with country, first/last heard, count, distance, last message
+  and path, per-callsign history, notes and stars, CSV export
+  ([docs/dashboard.md](docs/dashboard.md#callsign-log)).
+- **Clean up recordings** panel and `sdrbox recordings list|clean|keep`: disk
+  use per recordings folder, delete by age, size or pick after a preview,
+  Keep mark for SigMF recordings; `recordings: {allow_delete: false}` turns
+  deleting off ([docs/dashboard.md](docs/dashboard.md#clean-up-recordings)).
+
+### Changed
+
+- `sdrbox firmware flash airspy` reads the Airspy's stored clock
+  correction before and after the write, keeps it in the backup note, and
+  prints the command that puts it back if the write changed it.
+- Message log: time window, "Show more", click a sender to search for it.
+- The firewall's default ports add 30003, 30004 (merged readsb) and the
+  range 30200-30399 (each ADS-B receiver's own ports); `SDR_FIREWALL_PORTS`
+  now takes ranges. An existing `/etc/sdr-box.conf` keeps its own list: add
+  `30003 30004 30200-30399` there.
+- `sdrbox adsb env` writes the merged readsb's port (30005, or
+  `adsb: beast_port:`) as the map's `BEASTPORT`.
+
+### Fixed
+
+- TX page: on an installed box it now uses `/etc/sdrdsp/tx-bands.toml` (it
+  read only the built-in bands) and runs sdrdsp like every other feature;
+  a plain number is MHz (`432.5`) with a live band hint; editing the form
+  after Arm drops the armed request; Transmit stays grey until the callsign
+  matches and cannot fire twice; the radio's own station is listed under
+  "Pauses"; only TX options (`xb200`) reach sdrdsp; a failing sdrdsp is
+  shown instead of retried every second; "sdrbox not reachable" when the
+  page loses the box; the audit view reads only the end of the log.
 
 ## [0.9.0] - 2026-12-16
 

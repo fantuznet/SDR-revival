@@ -366,6 +366,10 @@ ONCE = [
     "/api/invent",
     "/api/invent/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
+    # Sensors, callsign log and cleanup panels, as their scripts ask first.
+    "/api/sensors?window=24h",
+    "/api/callsigns?window=7d",
+    "/api/recordings",
 ]
 
 

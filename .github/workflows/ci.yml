@@ -347,6 +347,28 @@ jobs:
       - name: Build AIS-catcher and acarsdec, decode a synthetic recording
         run: scripts/ci/ais-acars-test.sh
 
+  gps-fix:
+    # GPS on a real recording (docs/gps.md): the packaged GNSS-SDR fixes
+    # GNSS-SDR's public CTTC test file through `sdrdsp gps fix`, and
+    # `sdrdsp gps satellites` measures the recorder's clock error with the
+    # ephemeris that fix decoded. Not part of the CI gate: it downloads 1.1 GB
+    # from SourceForge, and an outage there must not block merges.
+    name: GPS fix on a real recording (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fix and clock from GNSS-SDR's CTTC recording
+        run: scripts/ci/gps-fix-test.sh
+
   adsb-map:
     # The real readsb accepts the command line sdrbox gives it, and the pinned
     # tar1090 container reads readsb's Beast port and serves the map.

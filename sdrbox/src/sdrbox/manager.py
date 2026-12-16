@@ -47,6 +47,9 @@ class Manager:
         # Free is pressed: views that borrowed the radio (the live spectrum)
         # let go, so stations always win.
         self.preempt: list[Callable[[str, str], None]] = []
+        # Called with (station, resolved device, argv) once the command is
+        # built; each returns the argv to run (the gain launcher wraps it).
+        self.launch_hooks: list[Callable[..., list[str] | None]] = []
         self.refresh()
 
     # -- events ----------------------------------------------------------
@@ -139,6 +142,11 @@ class Manager:
             argv = commands.build(run_as, r.device, r.spec, self.settings)
         except commands.CommandError as exc:
             raise StationError(str(exc)) from None
+        for hook in self.launch_hooks:
+            try:
+                argv = hook(run_as, r, argv)
+            except ValueError as exc:
+                raise StationError(str(exc)) from None
         borrowed = self.leases.holder(key)
         self._preempt(key, f"station {st.name} started on this radio")
         took_over = False

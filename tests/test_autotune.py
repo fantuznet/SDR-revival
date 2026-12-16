@@ -1,0 +1,119 @@
+"""sdrdsp autotune: measuring a gain ladder and picking the step (docs/gain.md),
+and the per-stage gains sdrbox hands to sdrdsp ($SDRDSP_GAIN_ELEMENTS)."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from sdrdsp import autotune, gainenv
+
+ROOT = Path(__file__).resolve().parents[1]
+LADDER = autotune.default_ladder("simulate")  # 0..60 dB in 3 dB steps
+
+
+def _run(scenario, mode="full", **kw):
+    radio = autotune.SimRadio(1e6, scenario, seed=3)
+    return autotune.run(radio, LADDER, [144.8e6], mode=mode, dwell=0.05, **kw)
+
+
+def test_quiet_band_stops_just_past_the_knee():
+    res = _run("quiet")
+    steps = {s["index"]: s for s in res["steps"]}
+    best = res["best_index"]
+    # past the knee: the antenna noise lifts the floor at least knee_db over the ADC floor ...
+    assert res["rise_db"] >= 4.0
+    # ... and stays well under the overload that starts at the top of the ladder
+    assert steps[best]["usable"] and res["headroom_db"] >= 3
+    assert any(not s["usable"] for s in res["steps"][best + 1 :])
+    assert 30 <= LADDER[best]["total"] <= 48
+
+
+def test_strong_neighbours_cap_the_gain_before_anything_clips():
+    quiet, busy = _run("quiet"), _run("busy")
+    assert busy["best"]["total"] < quiet["best"]["total"] - 10
+    first_bad = next(s for s in busy["steps"] if not s["usable"])
+    assert first_bad["why"] == "intermodulation" and first_bad["clip_pct"] == 0
+    assert busy["best_index"] < first_bad["index"]
+
+
+def test_quick_mode_agrees_with_the_full_sweep_and_measures_less():
+    for scenario in ("quiet", "busy"):
+        full, quick = _run(scenario), _run(scenario, mode="quick")
+        assert len(quick["steps"]) < len(full["steps"]) / 1.5
+        assert abs(quick["best"]["total"] - full["best"]["total"]) <= 6
+
+
+def test_quick_mode_rechecks_around_an_old_best():
+    res = _run("quiet", mode="quick", around=12)
+    measured = [s["index"] for s in res["steps"]]
+    assert 0 in measured  # the floor reference
+    assert set(range(9, 16)) <= set(measured)
+
+
+def test_everything_overloaded_picks_the_lowest_step_with_a_warning():
+    steps = [
+        {"index": i, "floor_db": -90 + i, "top_dbfs": 0.0, "clip_pct": 5.0, "snr_db": 20}
+        for i in range(4)
+    ]
+    pos, reason, warnings, rows = autotune.decide(steps)
+    assert pos == 0 and "overload" in reason and warnings
+    assert not any(r["usable"] for r in rows)
+
+
+def test_no_signals_and_no_knee_takes_the_highest_usable_step():
+    steps = [
+        {"index": i, "floor_db": -110.0, "top_dbfs": -50 + 3 * i, "clip_pct": 0.0, "snr_db": None}
+        for i in range(6)
+    ]
+    pos, reason, _, _ = autotune.decide(steps)
+    assert pos == 5 and "ADC" in reason
+
+
+def test_measure_reads_floor_clipping_and_ignores_bursts():
+    rng = np.random.default_rng(1)
+    n = 1 << 16
+    x = (rng.normal(0, 1e-3, n) + 1j * rng.normal(0, 1e-3, n)).astype(np.complex64)
+    quiet = autotune.measure(x)
+    burst = x.copy()
+    burst[: n // 5] += 0.5  # on for a fifth of the capture
+    m = autotune.measure(burst)
+    assert abs(m["floor_db"] - quiet["floor_db"]) < 1.0  # the median ignores it
+    clipped = np.clip(x * 2000, -1, 1)
+    assert autotune.measure(clipped.astype(np.complex64))["clip_pct"] > 1
+
+
+def test_coarse_plan():
+    assert autotune.coarse_plan(5) == [0, 1, 2, 3, 4]
+    plan = autotune.coarse_plan(29)
+    assert plan[0] == 0 and plan[-1] == 28 and len(plan) == 7
+    assert autotune.coarse_plan(29, around=20) == [0, 17, 18, 19, 20, 21, 22, 23]
+
+
+def test_cli_on_the_simulator_prints_steps_and_a_result():
+    cands = [{"setting": {"stages": {"TUNER": g}}, "label": f"{g} dB", "total": g,
+              "elements": {"TUNER": g}} for g in (0, 10, 20, 30, 40, 50)]  # fmt: skip
+    out = subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "autotune", "simulate", "433.92M", "--rate", "1M",
+         "--candidates", json.dumps(cands), "--steps", "--dwell", "0.05"],
+        capture_output=True, text=True, cwd=ROOT, timeout=120, check=True,
+    ).stdout.splitlines()  # fmt: skip
+    events = [json.loads(ln) for ln in out]
+    assert {e["event"] for e in events} == {"autotune-step", "autotune"}
+    final = events[-1]
+    assert final["best"]["setting"]["stages"]["TUNER"] in (20, 30, 40)
+    assert final["freq"] == 433_920_000
+
+
+def test_gain_elements_from_the_environment():
+    assert gainenv.parse("LNA=32, VGA=24,AMP=0,bad,X=y") == {"LNA": 32.0, "VGA": 24.0, "AMP": 0.0}
+    seen = []
+    done = gainenv.apply(
+        lambda n, v: seen.append((n, v)), {"lna": 8, "IF": 3}, known=lambda: ["LNA", "VGA"]
+    )
+    assert seen == [("LNA", 8.0)] and done == {"LNA": 8.0}
+    assert gainenv.apply(lambda n, v: pytest.fail("nothing to set"), {}, known=lambda: 1 / 0) == {}
+    assert gainenv.from_env({"SDRDSP_GAIN_ELEMENTS": "TUNER=33.8"}) == {"TUNER": 33.8}

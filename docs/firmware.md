@@ -9,7 +9,7 @@
 | bladeRF FPGA, ADS-B | Nuand's `adsb<size>.rbf` (2021) | Loaded at runtime by the ADS-B station ([adsb.md](adsb.md#with-a-bladerf)), or `sdrbox firmware load bladerf-adsb` | Store it in flash (refused: every program would find a non-standard FPGA) |
 | HackRF One + PortaPack | Mayhem latest stable, v2.4.0 at the time of writing ([releases](https://github.com/portapack-mayhem/mayhem-firmware/releases)) | `sdrbox firmware flash mayhem`, following Mayhem's [update guide](https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware) | Flash stock HackRF firmware: it removes the PortaPack UI (`sdrbox firmware` refuses without `--replace-mayhem`) |
 | HackRF One, bare | Stock v2026.01.3 ([releases](https://github.com/greatscottgadgets/hackrf/releases)) | `sdrbox firmware flash hackrf`, following the [HackRF guide](https://hackrf.readthedocs.io/en/latest/updating_firmware.html) | Use a `.dfu` file with `hackrf_spiflash`, or a `.bin` with `dfu-util` |
-| RTL-SDR V3, NESDR | No firmware; EEPROM only | `rtl_eeprom -d <index> -s <serial>` to set unique serials | Write a full EEPROM image from another stick |
+| RTL-SDR V3, V4, NESDR | No firmware (the RTL2832U runs from ROM); EEPROM only | `sdrbox rtl-serial` for unique serials, `sdrbox rtl-eeprom` for the rest ([below](#rtl-sdr-the-eeprom)) | Write a full EEPROM image from another stick |
 
 ## `sdrbox firmware`: check and update
 
@@ -27,6 +27,7 @@ sdrbox firmware fetch mayhem        # download and verify only; prints the image
 sdrbox firmware flash mayhem --dry-run   # the exact commands and every warning, nothing written
 sdrbox firmware flash mayhem --portapack H2   # PortaPack in HackRF mode first
 sdrbox firmware flash airspy
+sdrbox firmware calibrate airspy    # the clock correction stored in the Airspy, its clock source
 sdrbox firmware backups             # flash backups taken before each write
 sdrbox firmware restore ~/.cache/sdrbox/firmware/backups/hackrf-213a4e4f-20261215-061500.bin
 sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmware into RAM
@@ -131,6 +132,92 @@ run `sdrbox firmware status` again.
   runs it, but gains less from rc10-6's clock changes (no Si5351).
 - **Airspy HF+ / Discovery / Dual**: shown by `status`, never flashed. Airspy
   ships the flasher for Windows and asks owners to update through support.
+- **Airspy clock correction**: the Airspy keeps its own clock correction in
+  flash, outside the firmware (below). `flash` reads it before and after the
+  write and prints the command that puts it back if it ever changed; it is
+  also kept in the backup's `.json` note (`calibration_ppb`).
+
+## Clock: reference lock and the Airspy's stored correction
+
+`sdrbox firmware status` also says, per radio, which clock it runs on:
+
+- **Airspy R2**: from its Si5351C clock chip (`airspy_si5351c`, read only).
+  The firmware picks the clock input or its own 25 MHz crystal **once, at
+  power-up**, and only for exactly 10 MHz. So a GPSDO connected after the
+  Airspy was plugged in is not used: `status` says "a signal is on the clock
+  input now, but it was not there at power-up: unplug and replug". "Booted on
+  the external reference, but no signal now" means the GPSDO or cable went
+  away since.
+- **HackRF**: `hackrf_clock -i` (CLKIN signal present or not). The HackRF
+  switches to CLKIN by itself when a stream starts.
+- **bladeRF 1**: not shown. Its VCTCXO tamer is set by the program that
+  opens it, so there is nothing stored to read.
+
+When the stations file marks a radio `clock: external` and `status` finds it
+on its crystal, a note says so (the same check `sdrbox calibrate ppm` makes by
+measurement).
+
+### `sdrbox firmware calibrate airspy`
+
+An Airspy R2 or Mini can store a clock correction in its own flash (12 bytes
+at 0x20000, sector 2). At power-up the firmware applies it to the tuner's
+reference, so **every program** that opens the Airspy (OpenWebRX+, SDR++,
+readsb, airspy_adsb) gets a corrected frequency, with no ppm setting of its
+own. It is ignored while the R2 runs on the external 10 MHz reference.
+
+```sh
+sdrbox firmware calibrate airspy                    # stored correction and clock source
+sdrbox firmware calibrate airspy --ppm -1.25        # store the crystal's whole error
+sudo sdrbox calibrate ppm airspy --carrier 145.000M # measure (radio opened directly)
+sdrbox firmware calibrate airspy --from-log airspy  # stored value + latest measurement
+sdrbox firmware calibrate airspy --clear            # erase it
+```
+
+The sign is the rtl_sdr one used everywhere in sdrbox (the stations file's
+`ppm:`): positive when the crystal runs fast. `--from-log` adds the latest
+`sdrbox calibrate ppm` result to what is stored, because a measurement of
+an Airspy that already corrects itself shows only what is left; it refuses
+a measurement older than the stored value. Then **remove `ppm:` for that
+Airspy from the stations file**, or it is corrected twice (`status` warns).
+
+Writing has the same guards as `flash`: the radio must be free, you type the
+serial (or `--confirm`), `--dry-run` shows the change, and the previous value
+is saved under the backups folder with the command that puts it back. Only
+sector 2 is erased; the firmware refuses sectors 0 and 1, where it lives.
+Debian and Ubuntu's airspy package (1.0.10) has no `airspy_calibrate`, so
+sdrbox makes the same libairspy calls itself; reading uses
+`airspy_spiflash -a 0x20000 -l 12`. Replug the Airspy afterwards.
+
+## RTL-SDR: the EEPROM
+
+RTL-SDR sticks have no firmware to update. What they keep is a 256-byte
+EEPROM: USB IDs, the manufacturer, product and serial strings, and a byte
+of flags. `sdrbox rtl-serial` sets serials; `sdrbox rtl-eeprom` does the rest:
+
+```sh
+sdrbox rtl-eeprom                         # every stick: strings, serial, tuner, flags
+sdrbox rtl-eeprom backup                  # save every EEPROM (image + .json note)
+sdrbox rtl-eeprom bias on 0               # bias-tee always on at plug-in (Blog driver)
+sdrbox rtl-eeprom bias off 0
+sdrbox rtl-eeprom restore ~/.cache/sdrbox/firmware/backups/rtlsdr-00001090-20261216-153000.eeprom 0
+```
+
+- **Bias-tee always on** is the RTL-SDR Blog driver's use of the "IR
+  endpoint" bit (byte 7, 0x02, cleared = on). With the
+  [Blog librtlsdr](https://github.com/rtlsdrblog/rtl-sdr-blog) the stick
+  powers its antenna input (4.5 V) whenever it is open and no program can
+  switch it off. Debian's and Ubuntu's osmocom librtlsdr ignore the bit; then
+  `rtl_biast -b 1` works per session. sdrbox writes the bit with whichever
+  `rtl_eeprom` is installed (`-b` in the Blog build, `-i 0` in osmocom's).
+  **Never** with an antenna that is a DC short (loop, folded dipole, many
+  ADS-B antennas) on the stick itself: an LNA or filter that takes the power
+  goes in between.
+- **RTL-SDR Blog V4**: its driver checks the strings `RTLSDRBlog` /
+  `Blog V4`; `rtl-eeprom` warns when an R828D stick carries other strings
+  and prints the `rtl_eeprom -m … -p …` that puts them back.
+- Every write saves the EEPROM first, asks for the stick's serial, and
+  refuses with several sticks plugged in unless `--several` is given
+  (indexes follow USB order). A failed write prints the `restore` command.
 
 ## bladeRF: FX3 firmware and FPGA images
 
