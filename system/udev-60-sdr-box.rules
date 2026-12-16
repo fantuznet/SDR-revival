@@ -1,6 +1,9 @@
 # sdr-box: the five radios in this box are readable and writable by group plugdev.
 # The driver packages add seat (uaccess) access for desktop users; this rule is
 # for service users without a seat, such as `sdr` running sdrbox.service.
+# power/control "on" keeps each radio out of USB autosuspend even when the
+# global usbcore.autosuspend setting (tmpfiles-sdr-box.conf) came after the
+# radio was plugged in: a suspended radio wakes with a reset.
 # IDs as in scripts/lib.sh.
 SUBSYSTEM!="usb", GOTO="sdr_box_end"
 ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
@@ -14,6 +17,11 @@ ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
 # bladeRF 1 (x40 / x115), and with very old FX3 firmware
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
+# Keep the radios awake (no autosuspend); its own rule, so a device without
+# power/control still gets the permissions above.
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1|6089|6066", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", TEST=="power/control", ATTR{power/control}="on"
 # USB hubs: let group plugdev switch port power, so `sdrbox power-cycle` and
 # `sdrbox serve --auto-power-cycle` work without root (rule from uhubctl's README).
 DRIVER=="hub|usb", RUN+="/bin/sh -c \"chown -f root:plugdev $sys$devpath/*port*/disable || true\""

@@ -33,6 +33,12 @@ NOT_FOUND = re.compile(
     r"(?:: line \d+)?:(?: \d+:)? [\u2018'\"]?((?:\S*/)?[\w.+-]+)[\u2019'\"]?: "
     r"(?:command not found|not found|No such file or directory)$"
 )
+# A radio just handed over from another job (or from OpenWebRX+, which lets
+# go only when the bridge restarts it) can still be open for a few seconds.
+# A job that exits during this window is retried every HANDOVER_RETRY
+# seconds without counting towards giving up.
+HANDOVER = 45.0
+HANDOVER_RETRY = 2.0
 
 
 @dataclass
@@ -47,6 +53,7 @@ class Job:
     pid: int | None = None
     exit_code: int | None = None
     started_at: float = field(default_factory=time.time)
+    handover_until: float = 0.0  # time.monotonic() until which exits are free retries
     log: deque = field(default_factory=lambda: deque(maxlen=200))
     messages: deque = field(default_factory=lambda: deque(maxlen=500))
     missing: str | None = None  # a program the job needs that is not installed
@@ -74,8 +81,10 @@ class Supervisor:
         backoff: tuple[float, ...] = BACKOFF,
         on_message: Callable[[Job, dict], None] | None = None,
         stable_after: float = STABLE_AFTER,
+        handover_retry: float = HANDOVER_RETRY,
     ):
         self.leases = leases
+        self.handover_retry = handover_retry
         self.max_restarts = max_restarts
         self.stable_after = stable_after
         self.backoff = backoff
@@ -88,13 +97,25 @@ class Supervisor:
         self._lock = threading.Lock()
 
     # -- public -----------------------------------------------------------
-    def start(self, name: str, device: str, argv: list[str] | None, restart: bool = True) -> Job:
+    def start(
+        self,
+        name: str,
+        device: str,
+        argv: list[str] | None,
+        restart: bool = True,
+        handover: float = 0.0,
+    ) -> Job:
+        """Start a job. `handover` > 0: the radio was just taken from someone
+        else, so exits in the first `handover` seconds are retried quickly and
+        do not count towards giving up (the radio is likely still busy)."""
         with self._lock:
             old = self._jobs.get(name)
             if old and old.state in ("starting", "running", "restarting", "held"):
                 return old
         self.leases.acquire(device, name)  # raises DeviceBusy
         job = Job(name=name, device=device, argv=argv, restart=restart)
+        if handover > 0:
+            job.handover_until = time.monotonic() + handover
         with self._lock:
             self._jobs[name] = job
         if argv is None:
@@ -192,9 +213,6 @@ class Supervisor:
             job.exit_code, job.pid = code, None
             if stop.is_set():
                 return
-            if not job.restart:
-                job.state = "finished" if code == 0 else "failed"
-                break
             if code != 0 and (job.missing or code == 127):
                 job.state = "failed"
                 what = job.missing or (os.path.basename(job.argv[0]) if job.argv else "?")
@@ -203,6 +221,19 @@ class Supervisor:
                     f"{what} is not installed: not restarting "
                     "(see `sdrbox extras` for what to install)"
                 )
+                break
+            if code != 0 and time.monotonic() < job.handover_until:
+                job.restarts += 1
+                job.state = "restarting"
+                job.log.append(
+                    f"exited with {code} right after taking over the radio "
+                    f"(still busy?); retry in {self.handover_retry:g}s"
+                )
+                if stop.wait(self.handover_retry):
+                    return
+                continue
+            if not job.restart:
+                job.state = "finished" if code == 0 else "failed"
                 break
             if job.streak >= self.max_restarts:
                 job.state = "failed"

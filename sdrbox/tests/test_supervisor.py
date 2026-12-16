@@ -107,3 +107,38 @@ def test_stop_right_after_start_kills_the_process():
         sup.start(f"j{i}", "dev", py("import time; time.sleep(30)"))
         job = sup.stop(f"j{i}")
         assert _time.time() - t0 < 3 and job.state == "stopped"
+
+
+def test_handover_retries_while_the_radio_is_still_busy(tmp_path):
+    """A radio taken from another job can stay open a moment (or until
+    OpenWebRX+ restarts): exits in that window do not use up restarts."""
+    s = Supervisor(LeaseManager(), max_restarts=1, backoff=(0.05,), handover_retry=0.05)
+    busy = tmp_path / "busy"
+    busy.write_text("")
+    script = (
+        "import os, sys, time\n"
+        f"if os.path.exists({str(busy)!r}): sys.exit(1)\n"
+        "print('streaming', flush=True)\n"
+        "time.sleep(30)"
+    )
+    try:
+        job = s.start("acars", "hackrf:1", py(script), handover=30)
+        assert wait_for(lambda: job.restarts >= 3)  # more than max_restarts, still trying
+        assert job.state in ("restarting", "running")
+        assert any("right after taking over the radio" in line for line in job.log)
+        busy.unlink()  # the previous owner let go
+        assert wait_for(lambda: "streaming" in job.log)
+        assert job.state == "running" and job.streak == 0
+    finally:
+        s.stop_all()
+
+
+def test_handover_does_not_rerun_a_finished_job(sup):
+    job = sup.start("once", "hackrf:1", py("pass"), restart=False, handover=30)
+    assert wait_for(lambda: job.state == "finished")
+    assert job.restarts == 0
+
+
+def test_without_handover_a_crash_still_gives_up(sup):
+    job = sup.start("crash", "hackrf:1", py("import sys; sys.exit(1)"), handover=0)
+    assert wait_for(lambda: job.state == "failed")
