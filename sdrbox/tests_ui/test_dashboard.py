@@ -86,6 +86,8 @@ def server(tmp_path_factory):
             str(tmp / "data"),
             "--db",
             str(tmp / "messages.db"),
+            "--survey-dir",
+            str(tmp / "survey"),
             "--spacewx-dir",
             str(tmp / "spacewx"),
             "--spacewx-from-dir",
@@ -1092,7 +1094,7 @@ def test_antenna_survey_panel(page):
         use = row.locator(".sv-use")
         if dev in ("hackrf", "bladerf"):
             use.check()
-            row.locator(".sv-job").select_option("adsb")
+            row.locator(".sv-job").select_option("adsb" if dev == "hackrf" else "gps")
             if row.locator(".sv-take").count():
                 row.locator(".sv-take").check()
         else:
@@ -1105,13 +1107,20 @@ def test_antenna_survey_panel(page):
     expect(page.locator("#sv-err")).to_contain_text("heading")
     hack.locator(".sv-heading").fill("90")
     page.fill("#sv-name", "UI survey")
+    # Noise check: a preset band and extra bands typed in plain MHz.
+    page.click("#sv-presets-box summary")
+    page.check('.sv-preset[value="wx137"]')
+    expect(page.locator("#sv-presets-count")).to_have_text("(1 picked)")
+    page.fill("#sv-bands", "144:146, 430-440")
     page.click("#sv-start")
     expect(page.locator("#sv-progress")).to_contain_text("listening", timeout=15000)
     expect(page.locator("#sv-legend")).to_contain_text("hackrf", timeout=15000)
     page.click("#sv-finish")
     expect(page.locator("#sv-list")).to_contain_text("km²", timeout=30000)
     expect(page.locator("#sv-title")).to_have_text("UI survey", timeout=15000)
-    expect(page.locator("#sv-result")).to_contain_text("bladerf")
+    expect(page.locator("#sv-result")).to_contain_text("bladerf · GPS sky view")
+    expect(page.locator("#sv-result")).to_contain_text("noise 137.0-138.0 MHz")
+    expect(page.locator("#sv-result")).to_contain_text("noise 430.0-440.0 MHz")
     # The made-up yagi points 25° off what the answers say.
     expect(page.locator("#sv-result")).to_contain_text("right (clockwise) of the 90°")
     page.locator("#sv-canvas").hover()

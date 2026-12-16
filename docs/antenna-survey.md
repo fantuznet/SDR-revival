@@ -28,8 +28,9 @@ building, roof or hill next to the antenna.
 Dashboard, **Antenna survey**, **New survey**. For each radio:
 
 - **Listens to**: aircraft (ADS-B 1090 MHz), ships (AIS 162 MHz), APRS
-  (144.800 MHz), whatever already runs on it (a station from the stations
-  file that decodes one of those), or only a noise check. Choices a radio
+  (144.800 MHz), GPS satellites (the sky view, below), whatever already runs
+  on it (a station from the stations file that decodes one of those), or
+  only a noise check. Choices a radio
   cannot do are greyed out with the reason (the same rules as its menu).
 - **take over**: a radio busy with another station is left alone unless
   this is ticked; then that station is stopped for the survey and started
@@ -41,9 +42,26 @@ Dashboard, **Antenna survey**, **New survey**. For each radio:
   and where it sits (above the roof line, below it, attic, window, indoors).
 
 Then the time to listen (1 minute to 2 hours; aircraft need about 15 minutes
-for a full ring), the **noise check** with extra bands, **terrain** and what
-to **compare with** (by default the last survey with the same radios).
-The answers are kept for next time.
+for a full ring), the **noise check**, **terrain** and what to **compare
+with** (by default the last survey with the same radios). The answers are
+kept for next time, and a refresh of the radio list keeps what is typed.
+
+### Bands for the noise check
+
+Each radio always checks the band of its own job. **Bands for the noise
+check** adds any of 26 presets, in groups: broadcast (FM, DAB+), aviation
+and marine (airband, ACARS/VDL2, marine VHF, AIS, ADS-B), amateur (6 m,
+4 m, 2 m, 70 cm, 23 cm, 13 cm), utility and ISM (PMR446, 433 MHz, 868 MHz,
+pagers, 2.4 GHz) and satellites (Meteor/NOAA weather 137 MHz, amateur
+satellites and the ISS on 2 m and 70 cm, GPS L1, GLONASS L1, Inmarsat,
+Iridium, HRPT). A radio skips the bands it cannot reach and says which.
+
+**extra bands** takes more, separated by commas or semicolons, as people
+write them: `144:146` or `144-146` (plain numbers are MHz), `430M..440M`,
+`137 to 138`, `144-146 MHz`, one frequency (`1090`, checked ±100 kHz), or a
+preset's name (`2m`, `gps`). A band can be up to 100 MHz wide; a mistake
+says what is wrong (stop under start, too wide, outside 9 kHz to 6 GHz, not
+a frequency).
 
 While it listens the map fills in every few seconds. **Finish now and
 analyse** ends it early; **Abandon** stops without a result. Either way the
@@ -54,6 +72,27 @@ over water and APRS stations only where people are, so an empty direction
 there is "no traffic", not a gap. APRS positions that came through a
 digipeater or the internet are left out (they say where the sender is, not
 how far this antenna reaches).
+
+## GPS sky view
+
+For antennas meant for satellites, aircraft and ships say little: what
+matters is how much of the sky the antenna sees. A radio with the job **GPS
+satellites** takes a GPS snapshot every 90 s while the survey listens
+(through the GPS feature, [gps.md](gps.md)). Each snapshot lists the
+satellites above the horizon, from their orbits, with azimuth, elevation
+and whether this radio heard them. Over the survey that gives, per 30° of
+azimuth, the share of satellites heard and the lowest one heard. A side of
+the sky where satellites keep going unheard is a blocked view (a wall, the
+roof, a window frame, a hill); low satellites unheard all round mean the
+antenna sees only a narrow patch of sky. The panel draws a sky plot: centre
+straight up, edge the horizon, filled dots heard, hollow dots not heard.
+
+The orbits come with the first position fix (GPS panel, **Fix**, needs
+GNSS-SDR); without them the survey says so. An active GPS antenna needs its
+bias tee (`gps: bias_tee:` in the stations file). What it shows at
+1575 MHz is a good guide for other satellite bands on the same antenna
+mount (weather satellites, Inmarsat, Iridium), though not a measurement of
+them.
 
 ## What it shows
 
@@ -68,6 +107,8 @@ how far this antenna reaches).
   pattern, advice, and the noise check (floor in dBFS, signals, clipping).
 - **All radios together**: the area they cover, how much the others add to
   the best one, and which radio reaches furthest where.
+- **GPS sky view** per sky-view radio: sky plot, satellites heard, blocked
+  directions, advice.
 - **Compared with** an earlier survey: area before and now, directions
   better and worse, and what changed in the antenna answers.
 - **Every direction**: the table behind the map.

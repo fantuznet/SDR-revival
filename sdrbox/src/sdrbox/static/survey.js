@@ -25,13 +25,16 @@
           <label>Name <input id="sv-name" placeholder="e.g. collinear on the roof" style="width:200px;${field}"></label>
           <label>Listen for <select id="sv-dur" aria-label="How long to listen"></select></label>
           <label title="Short noise check per band on each radio the survey frees (sdrdsp noisemap)"><input type="checkbox" id="sv-noise" checked> noise check</label>
-          <label>extra bands <input id="sv-bands" placeholder="144M:146M,430M:440M" style="width:170px;${field}" aria-label="Extra bands for the noise check"></label>
+          <label title="Start:stop in MHz (144:146, 430-440), one frequency (1090), or a band name (2m, gps); several with commas">extra bands <input id="sv-bands" placeholder="144:146, 430-440, 1090" style="width:170px;${field}" aria-label="Extra bands for the noise check"></label>
           <label title="Terrain skyline from the tiles on the box (sdrdsp prop dem-fetch)"><input type="checkbox" id="sv-terrain" checked> terrain</label>
           <label>compare with <select id="sv-compare" aria-label="Survey to compare with"></select></label>
           <button class="primary" id="sv-start">Start survey</button>
         </div>
+        <details id="sv-presets-box" style="margin-top:6px"><summary class="small">Bands for the noise check <span class="muted" id="sv-presets-count"></span></summary>
+          <div id="sv-presets" class="small" style="display:grid;gap:4px 14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:4px"></div>
+          <div class="muted small">Each radio checks the bands it reaches; the band of its own job is always checked.</div></details>
         <div class="muted small" style="margin-top:6px">Aircraft (ADS-B) show the antenna best: they are in every direction. Ships only show where there is water,
-          APRS only where there are stations. A radio busy with another station is left alone unless you tick "take over"; that station is started again afterwards.</div>
+          APRS only where there are stations. GPS satellites show which part of the sky an antenna sees (for satellite antennas). A radio busy with another station is left alone unless you tick "take over"; that station is started again afterwards.</div>
       </details>
       <div class="err small" id="sv-err" role="alert" style="white-space:pre-wrap"></div>
       <div id="sv-progress"></div>
@@ -67,7 +70,11 @@
   async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
 
   // ---- the wizard ----
+  // What the form holds now: a rebuild (a station started or stopped on a
+  // radio) keeps the answers being typed instead of going back to the last ones.
+  let draft = null;
   function remembered(dev) {
+    if (draft && draft.has(dev)) return draft.get(dev);
     const rows = (ov.last_setup && ov.last_setup.receivers) || [];
     return rows.find((r) => r.device === dev);
   }
@@ -87,7 +94,7 @@
     const places = Object.entries(ov.places).map(([id, l]) => `<option value="${id}" ${(ant.place || "outdoor-high") === id ? "selected" : ""}>${esc(l)}</option>`).join("");
     const val = (v) => (v == null ? "" : esc(String(v)));
     return `<tr data-dev="${esc(r.device)}">
-      <td><label><input type="checkbox" class="sv-use" ${prev.device || !ov.last_setup ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
+      <td><label><input type="checkbox" class="sv-use" ${!prev.off && (prev.device || !ov.last_setup) ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
         <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div></td>
       <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
@@ -113,6 +120,11 @@
     if (key === radiosKey) return;
     const first = !radiosKey;
     radiosKey = key;
+    if (!first) {
+      draft = new Map();
+      $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => draft.set(tr.dataset.dev, {off: true}));
+      for (const r of answers(true).receivers) draft.set(r.device, r);
+    }
     $("sv-radios").innerHTML = ov.radios.length
       ? `<tr><th>Radio</th><th>Listens to</th><th>Antenna</th><th>Direction</th><th>Height</th><th>Where</th></tr>` + ov.radios.map(radioRow).join("")
       : `<tr><td class="muted">No radios in the stations file.</td></tr>`;
@@ -125,26 +137,37 @@
       const durs = ov.durations.map((s) => `<option value="${s}" ${(ls.duration_s || (ov.demo ? 60 : 900)) === s ? "selected" : ""}>${mins(s)}</option>`).join("");
       $("sv-dur").innerHTML = durs;
       if (ls.noise_bands) $("sv-bands").value = ls.noise_bands;
+      const picked = new Set(ls.noise_presets || []);
+      const groups = {};
+      for (const [id, b] of Object.entries(ov.noise_bands)) (groups[b.group] = groups[b.group] || []).push([id, b]);
+      $("sv-presets").innerHTML = Object.entries(groups).map(([g, list]) => `<div><b>${esc(g)}</b>${list.map(([id, b]) =>
+        `<div><label><input type="checkbox" class="sv-preset" value="${esc(id)}" ${picked.has(id) ? "checked" : ""}> ${esc(b.label)}</label></div>`).join("")}</div>`).join("");
+      const count = () => { const n = $("sv-presets").querySelectorAll(".sv-preset:checked").length; $("sv-presets-count").textContent = n ? `(${n} picked)` : ""; };
+      $("sv-presets").addEventListener("change", count);
+      count();
       if (ls.noise === false) $("sv-noise").checked = false;
       if (ls.terrain === false) $("sv-terrain").checked = false;
     }
   }
 
-  function answers() {
+  // all: also the unticked radios (to keep what was typed for them).
+  function answers(all = false) {
     const receivers = [];
     $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
-      if (!tr.querySelector(".sv-use").checked) return;
+      const off = !tr.querySelector(".sv-use").checked;
+      if (off && !all) return;
       const q = (c) => tr.querySelector(c);
       const t = q(".sv-type").value, dir = ov.antenna_types[t].pattern === "directional";
       receivers.push({
+        ...(off ? {off: true} : {}),
         device: tr.dataset.dev,
         job: q(".sv-job").value,
         take_over: !!(q(".sv-take") && q(".sv-take").checked),
         antenna: {
           type: t,
           label: q(".sv-label").value.trim() || undefined,
-          heading: dir ? q(".sv-heading").value.trim() : undefined,
-          beamwidth: dir ? q(".sv-beam").value.trim() || undefined : undefined,
+          heading: dir || all ? q(".sv-heading").value.trim() : undefined,
+          beamwidth: dir || all ? q(".sv-beam").value.trim() || undefined : undefined,
           height_m: q(".sv-height").value.trim(),
           place: q(".sv-place").value,
         },
@@ -155,6 +178,7 @@
       duration_s: +$("sv-dur").value,
       noise: $("sv-noise").checked,
       noise_bands: $("sv-bands").value.trim(),
+      noise_presets: [...$("sv-presets").querySelectorAll(".sv-preset:checked")].map((c) => c.value),
       terrain: $("sv-terrain").checked,
       compare: $("sv-compare").value || "auto",
       receivers,
@@ -236,7 +260,7 @@
     const cv = $("sv-canvas"), ctx = cv.getContext("2d");
     ctx.clearRect(0, 0, cv.width, cv.height);
     const res = shown;
-    if (!res || !res.receivers) return;
+    if (!res || !res.receivers || !res.receivers.length) { $("sv-legend").innerHTML = ""; return; }
     const step = res.step_deg;
     let reach = 10;
     for (const r of res.receivers) for (const s of r.sectors) reach = Math.max(reach, s.range_km || 0);
@@ -300,7 +324,7 @@
 
   $("sv-canvas").addEventListener("mousemove", (ev) => {
     const tip = $("sv-tip");
-    if (!shown || !shown.receivers) { tip.hidden = true; return; }
+    if (!shown || !shown.receivers || !shown.receivers.length) { tip.hidden = true; return; }
     const cv = $("sv-canvas"), rect = cv.getBoundingClientRect(), k = cv.width / rect.width;
     const x = (ev.clientX - rect.left) * k - cv.width / 2, y = cv.height / 2 - (ev.clientY - rect.top) * k;
     const brg = (Math.atan2(x, y) * 180 / Math.PI + 360) % 360, i = Math.floor(brg / shown.step_deg) % shown.receivers[0].sectors.length;
@@ -341,7 +365,9 @@
     </div>`;
   }
 
+  let shownNoise = null;
   function showResult(run) {
+    shownNoise = run.noise || {};
     const res = run.result || run.preview;
     shown = res && !res.error ? {...res, demo: run.demo} : null;
     $("sv-view").hidden = !shown;
@@ -367,18 +393,60 @@
       ${shown.receivers.length > 1 ? `<div><b>All radios together:</b> ${(comp.area_km2 || 0).toLocaleString()} km²</div>` : ""}
       ${tips.length ? `<ul style="margin:4px 0 6px 18px;padding:0">${tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
       ${shown.receivers.map((r) => receiverCard(r, (run.noise || {})[r.device])).join("")}
-      ${Object.entries(run.noise || {}).filter(([d]) => !shown.receivers.some((r) => r.device === d)).map(([d, rows]) =>
+      ${(shown.sky || []).map(skyCard).join("")}
+      ${Object.entries(run.noise || {}).filter(([d]) => ![...shown.receivers, ...(shown.sky || [])].some((r) => r.device === d)).map(([d, rows]) =>
         `<div class="job" style="margin:6px 0"><b>${esc(d)}</b> <span class="muted">noise check only</span>${noiseRows(rows)}</div>`).join("")}
       ${cmpRows}
       ${(run.notes || []).length ? `<div class="muted" style="margin-top:6px">${run.notes.map((n) => `<div>${esc(n)}</div>`).join("")}</div>` : ""}
-      <details style="margin-top:6px"><summary>Every direction</summary><div style="overflow:auto"><table>
+      ${!shown.receivers.length ? "" : `<details style="margin-top:6px"><summary>Every direction</summary><div style="overflow:auto"><table>
         <tr><th>Sector</th>${shown.receivers.map((r) => `<th style="color:${r.colour}">${esc(r.device)}</th>`).join("")}</tr>
         ${shown.receivers[0].sectors.map((s0, i) => `<tr><td>${s0.from_deg}-${s0.to_deg}°</td>${shown.receivers.map((r) => {
           const s = r.sectors[i];
           return `<td style="border-left:3px solid ${ov.status_colours[s.status]}">${km(s.range_km)}${s.horizon_pct != null ? ` <span class="muted">${s.horizon_pct} %</span>` : ""} · ${s.targets}</td>`;
         }).join("")}</tr>`).join("")}
-      </table></div><div class="muted">Furthest target · share of the radio horizon · targets heard.</div></details>`);
+      </table></div><div class="muted">Furthest target · share of the radio horizon · targets heard.</div></details>`}`);
     draw();
+    (shown.sky || []).forEach((v, k) => drawSky($(`sv-sky-${k}`), v));
+    $("sv-canvas").parentElement.hidden = !shown.receivers.length;
+  }
+
+  function skyCard(v, k) {
+    const ant = v.antenna;
+    return `<div class="job" style="margin:6px 0;border-left:4px solid ${v.colour}">
+      <div><span class="dot ${VERDICT[v.verdict] || ""}" style="display:inline-block"></span> <b>${esc(v.device)}</b> · GPS sky view · ${esc(v.verdict)}
+        <span class="muted">· ${esc(ant.label)}, ${ant.height_m} m, ${esc((ov.places[ant.place] || "").toLowerCase())}</span></div>
+      <div>${v.heard} of ${v.sightings} satellite sightings heard${v.heard_pct != null ? ` (${v.heard_pct} %)` : ""} in ${v.snapshots} snapshots</div>
+      <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
+        <canvas id="sv-sky-${k}" width="220" height="220" style="width:180px;height:180px;flex:none" aria-label="Sky plot: satellites heard (filled) and not heard (hollow)"></canvas>
+        <div style="flex:1;min-width:160px">
+          ${v.gaps.length ? `<div>Blocked: ${v.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)}`).join(", ")}</div>` : ""}
+          ${v.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${v.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+          <div class="muted">Centre: straight up; edge: the horizon. Filled: heard, hollow: not heard.</div>
+          ${noiseRows((shownNoise || {})[v.device])}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function drawSky(cv, v) {
+    if (!cv) return;
+    const ctx = cv.getContext("2d"), c = cv.width / 2, R = c - 14;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.lineWidth = 1;
+    for (const s of v.sky_sectors) {
+      const a0 = (s.from_deg - 90) * Math.PI / 180, a1 = (s.to_deg - 90) * Math.PI / 180;
+      ctx.beginPath(); ctx.arc(c, c, R + 8, a0, a1); ctx.arc(c, c, R + 2, a1, a0, true); ctx.closePath();
+      ctx.fillStyle = ov.status_colours[s.status] || "#999"; ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(128,128,128,.5)";
+    for (const el of [0, 30, 60]) { ctx.beginPath(); ctx.arc(c, c, R * (90 - el) / 90, 0, 2 * Math.PI); ctx.stroke(); }
+    ctx.fillStyle = "rgba(128,128,128,.9)"; ctx.font = "10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const [l, b] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) ctx.fillText(l, c + Math.sin(b * Math.PI / 180) * (R - 8), c - Math.cos(b * Math.PI / 180) * (R - 8));
+    for (const p of v.sky) {
+      const r = R * (90 - p.el) / 90, x = c + Math.sin(p.az * Math.PI / 180) * r, y = c - Math.cos(p.az * Math.PI / 180) * r;
+      ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI);
+      if (p.heard) { ctx.fillStyle = "#1a9850"; ctx.fill(); } else { ctx.strokeStyle = "#d73027"; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
   }
 
   function dest(home, brg, d) {

@@ -49,15 +49,22 @@ from .paths import native
 OWNER = "antenna survey"
 DEFAULT_DIR = native("/var/lib/sdrbox/survey")
 JOBS = ("adsb", "ais", "aprs")
-CHOICES = (*JOBS, "running", "noise")
+CHOICES = (*JOBS, "gps", "running", "noise")
 JOB_LABELS = {
     "adsb": "Aircraft (ADS-B 1090 MHz)",
     "ais": "Ships (AIS 162 MHz)",
     "aprs": "APRS (144.800 MHz)",
+    "gps": "GPS satellites: which part of the sky it sees (L1)",
     "running": "Whatever already runs on it",
     "noise": "Only a noise check",
 }
-JOB_BAND = {"adsb": (1088e6, 1092e6), "ais": (161.9e6, 162.1e6), "aprs": (144.7e6, 144.9e6)}
+JOB_BAND = {
+    "adsb": (1088e6, 1092e6),
+    "ais": (161.9e6, 162.1e6),
+    "aprs": (144.7e6, 144.9e6),
+    "gps": (1573.42e6, 1577.42e6),
+}
+GPS_EVERY_S = 90.0  # a GPS snapshot per sky-view radio this often while listening
 NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "hackrf": 30.0, "bladerf": 30.0}
 DURATIONS = (60, 300, 900, 1800, 3600, 7200)
 MIN_S, MAX_S = 10, 86_400
@@ -74,24 +81,117 @@ class SurveyError(ValueError):
 # ---------------------------------------------------------------- answers
 
 
-def parse_bands(text: str) -> list[tuple[float, float]]:
+# Bands the noise check offers, by group: (label, start Hz, stop Hz).
+# Satellites: what can be heard from the ground with these radios (all
+# under 6 GHz). A radio only checks the ones it reaches.
+NOISE_BANDS: dict[str, tuple[str, str, float, float]] = {
+    "fm": ("Broadcast", "FM broadcast 87.5-108 MHz", 87.5e6, 108e6),
+    "dab": ("Broadcast", "DAB+ band III 174-240 MHz", 174e6, 240e6),
+    "airband": ("Aviation and marine", "Airband 118-137 MHz", 118e6, 137e6),
+    "acars": ("Aviation and marine", "ACARS / VDL2 131-137 MHz", 131e6, 137e6),
+    "marine": ("Aviation and marine", "Marine VHF 156-162.1 MHz", 156e6, 162.1e6),
+    "ais": ("Aviation and marine", "AIS 161.9-162.1 MHz", 161.9e6, 162.1e6),
+    "adsb": ("Aviation and marine", "ADS-B / Mode S 1088-1092 MHz", 1088e6, 1092e6),
+    "6m": ("Amateur", "6 m 50-52 MHz", 50e6, 52e6),
+    "4m": ("Amateur", "4 m 70-70.5 MHz", 70e6, 70.5e6),
+    "2m": ("Amateur", "2 m 144-146 MHz", 144e6, 146e6),
+    "70cm": ("Amateur", "70 cm 430-440 MHz", 430e6, 440e6),
+    "23cm": ("Amateur", "23 cm 1240-1300 MHz", 1240e6, 1300e6),
+    "13cm": ("Amateur", "13 cm 2300-2450 MHz", 2300e6, 2450e6),
+    "pmr446": ("Utility and ISM", "PMR446 446.0-446.2 MHz", 446e6, 446.2e6),
+    "ism433": ("Utility and ISM", "ISM 433.05-434.79 MHz", 433.05e6, 434.79e6),
+    "ism868": ("Utility and ISM", "SRD 863-870 MHz", 863e6, 870e6),
+    "pocsag": ("Utility and ISM", "DAPNET / pagers 439.9-440 MHz", 439.9e6, 440e6),
+    "wifi24": ("Utility and ISM", "WiFi / ISM 2.4 GHz 2400-2483.5 MHz", 2400e6, 2483.5e6),
+    "wx137": (
+        "Satellites",
+        "Weather satellites (Meteor LRPT, old NOAA APT) 137-138 MHz",
+        137e6,
+        138e6,
+    ),
+    "amsat2m": ("Satellites", "Amateur satellites and ISS 145.8-146 MHz", 145.8e6, 146e6),
+    "amsat70": ("Satellites", "Amateur satellites 435-438 MHz", 435e6, 438e6),
+    "gps": ("Satellites", "GPS L1 / Galileo E1 1573.4-1577.4 MHz", 1573.42e6, 1577.42e6),
+    "glonass": ("Satellites", "GLONASS L1 1598-1606 MHz", 1598e6, 1606e6),
+    "inmarsat": ("Satellites", "Inmarsat L-band 1525-1559 MHz", 1525e6, 1559e6),
+    "iridium": ("Satellites", "Iridium 1616-1626.5 MHz", 1616e6, 1626.5e6),
+    "hrpt": ("Satellites", "HRPT weather (Metop, Meteor, FengYun) 1690-1710 MHz", 1690e6, 1710e6),
+}
+MAX_BAND_HZ = 100e6
+ONE_FREQ_HZ = 200e3  # a single frequency is checked +-100 kHz
+_RANGE = re.compile(r"\s*(?::|\.\.|\bto\b|(?<=[0-9a-zA-Z])\s*[-–]\s*)\s*")
+
+
+def _freq(text: str, unit_hint: str = "") -> float:
+    """A frequency as people type it: 144M, 144 MHz, 144.5m, 1.09G, 433920k,
+    or a plain number, which here means MHz (nobody checks noise at 144 Hz)."""
     from .units import parse_hz
 
+    t = text.strip().replace(" ", "")
+    if not t:
+        raise ValueError("empty")
+    low = t.lower().removesuffix("hz")
+    if low and low[-1] in "kmg":
+        t = low[:-1] + low[-1].upper().replace("K", "k")
+    elif re.fullmatch(r"[0-9]+(\.[0-9]+)?", t):
+        t += unit_hint or "M"
+    return float(parse_hz(t))
+
+
+def parse_bands(text: str) -> list[tuple[float, float]]:
+    """Extra bands for the noise check: '144:146', '144-146 MHz', '430M..440M',
+    '1090' (one frequency), or a name from NOISE_BANDS ('2m', 'gps').
+    Separate several with commas or semicolons."""
     out = []
-    for part in [p.strip() for p in str(text or "").split(",") if p.strip()]:
-        lo, sep, hi = part.partition(":")
+    parts = [p.strip() for p in re.split(r"[,;\n]", str(text or "")) if p.strip()]
+    for part in parts:
+        key = part.lower().replace(" ", "")
+        if key in NOISE_BANDS:
+            out.append(NOISE_BANDS[key][2:])
+            continue
+        pieces = _RANGE.split(part, maxsplit=1)
+        # The unit written after the stop frequency applies to the start too: 144-146 MHz.
+        unit = re.search(r"([kKmMgG])(?:hz|Hz|HZ)?\s*$", pieces[-1])
         try:
-            a, b = (parse_hz(lo), parse_hz(hi)) if sep else (None, None)
-        except (TypeError, ValueError):
-            a = b = None
-        if a is None or b is None or b <= a or b - a > 50e6 or not 9e3 <= a <= 6e9:
+            if len(pieces) == 2:
+                lo = _freq(pieces[0], unit.group(1).upper().replace("K", "k") if unit else "")
+                hi = _freq(pieces[1])
+            else:
+                f = _freq(part)
+                lo, hi = f - ONE_FREQ_HZ / 2, f + ONE_FREQ_HZ / 2
+        except ValueError:
             raise SurveyError(
-                f"band {part!r}: write start:stop, e.g. 144M:146M (at most 50 MHz wide)"
+                f"band {part!r}: not a frequency range. Write start:stop like 144:146 "
+                f"(MHz), 430M-440M, one frequency like 1090, or a band name "
+                f"({', '.join(list(NOISE_BANDS)[:6])}, ...)"
+            ) from None
+        if hi <= lo:
+            raise SurveyError(f"band {part!r}: the stop frequency must be above the start")
+        if hi - lo > MAX_BAND_HZ:
+            raise SurveyError(
+                f"band {part!r} is {(hi - lo) / 1e6:g} MHz wide; at most "
+                f"{MAX_BAND_HZ / 1e6:g} MHz per band (split it in two)"
             )
-        out.append((float(a), float(b)))
-    if len(out) > 8:
-        raise SurveyError("at most 8 extra bands")
+        if lo < 9e3 or hi > 6e9:
+            raise SurveyError(f"band {part!r}: outside 9 kHz to 6 GHz")
+        out.append((lo, hi))
+    if len(out) > 12:
+        raise SurveyError("at most 12 extra bands")
     return out
+
+
+def _skipped(bands: list[tuple[float, float]]) -> dict:
+    names = ", ".join(f"{a / 1e6:g}-{b / 1e6:g} MHz" for a, b in bands)
+    return {"error": f"not checked, outside what this radio reaches: {names}"}
+
+
+def band_names(ids: Any) -> list[str]:
+    if ids in (None, ""):
+        return []
+    if not isinstance(ids, list) or any(i not in NOISE_BANDS for i in ids):
+        bad = [i for i in (ids if isinstance(ids, list) else [ids]) if i not in NOISE_BANDS]
+        raise SurveyError(f"unknown band {bad[0]!r}" if bad else "noise_presets must be a list")
+    return list(dict.fromkeys(ids))
 
 
 def parse_setup(raw: Any, devices: list[str]) -> dict:
@@ -128,6 +228,7 @@ def parse_setup(raw: Any, devices: list[str]) -> dict:
             {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
         )
     parse_bands(raw.get("noise_bands", ""))
+    presets = band_names(raw.get("noise_presets"))
     compare = str(raw.get("compare") or "auto")
     if compare not in ("auto", "none") and not ID_RE.match(compare):
         raise SurveyError("compare: auto, none or a survey id")
@@ -137,6 +238,7 @@ def parse_setup(raw: Any, devices: list[str]) -> dict:
         "receivers": receivers,
         "noise": bool(raw.get("noise", True)),
         "noise_bands": str(raw.get("noise_bands") or "").strip(),
+        "noise_presets": presets,
         "terrain": bool(raw.get("terrain", True)),
         "compare": compare,
     }
@@ -221,7 +323,9 @@ def summary(run: dict) -> dict:
         "duration_s": run["setup"]["duration_s"],
         "radios": [r["device"] for r in run["setup"]["receivers"]],
         "area_km2": (res.get("composite") or {}).get("area_km2"),
-        "verdicts": {r["device"]: r["verdict"] for r in res.get("receivers", [])},
+        "verdicts": {
+            r["device"]: r["verdict"] for r in [*res.get("receivers", []), *res.get("sky", [])]
+        },
     }
 
 
@@ -282,6 +386,25 @@ class Survey:
             out.append({"station": job.name, "kind": self._kind_of(st), "state": job.state})
         return out
 
+    def gps(self):
+        return getattr(self.manager, "gps", None)
+
+    def _gps_can(self, device: str) -> dict:
+        if self.demo:
+            return {"ok": True, "why": ""}
+        g = self.gps()
+        if g is None:
+            return {"ok": False, "why": "the GPS feature is off"}
+        from .gps import GpsError
+
+        try:
+            g.plan(device, False)
+        except GpsError as exc:
+            return {"ok": False, "why": str(exc)}
+        except Exception as exc:  # an unplugged radio and the like
+            return {"ok": False, "why": str(exc)}
+        return {"ok": True, "why": ""}
+
     def radios(self) -> list[dict]:
         """Every configured radio, what runs on it and which survey jobs it can do."""
         from .capabilities import menu
@@ -298,6 +421,7 @@ class Survey:
             for job in JOBS:
                 f = feats.get(job)
                 can[job] = {"ok": bool(f and f["ok"]), "why": (f or {}).get("why", "not available")}
+            can["gps"] = self._gps_can(name)
             out.append(
                 {
                     "device": name,
@@ -338,6 +462,7 @@ class Survey:
                 "started_here": [],  # quick stations this survey started (and stops)
                 "replaced": [],  # stations it stopped by taking a radio over
                 "noise": {},
+                "gps": [],  # radios taking GPS snapshots for the sky view
                 "notes": [],
                 "result": None,
             }
@@ -358,6 +483,23 @@ class Survey:
         for rx in run["setup"]["receivers"]:
             dev, job = rx["device"], rx["job"]
             running = self._running_on(dev)
+            if job == "gps":
+                if not self._gps_can(dev)["ok"]:
+                    run["notes"].append(f"{dev}: no GPS sky view: {self._gps_can(dev)['why']}")
+                    continue
+                if running and not rx["take_over"]:
+                    run["notes"].append(
+                        f"{dev}: no GPS sky view, it is busy with "
+                        f"{', '.join(j['station'] for j in running)}. Tick 'take it over' to use it."
+                    )
+                    continue
+                for j in running:
+                    with contextlib.suppress(Exception):
+                        self.manager.stop_station(j["station"])
+                    if self.manager.config.stations.get(j["station"]):
+                        run["replaced"].append(j["station"])
+                run["gps"].append(dev)
+                continue
             if job in ("running", "noise"):
                 for j in running:
                     if j["kind"] in JOBS:
@@ -399,7 +541,11 @@ class Survey:
             noise_only = [rx for rx in run["setup"]["receivers"] if rx["job"] == "noise"]
             if run["setup"]["noise"] and noise_only:
                 self._noise(run, noise_only)
-            while not self._wake.wait(max(0.0, min(5.0, run["ends"] - self.clock()))):
+            asked: dict[str, float] = {}
+            while True:
+                self._ask_gps(run, asked)
+                if self._wake.wait(max(0.0, min(5.0, run["ends"] - self.clock()))):
+                    break
                 if self.clock() >= run["ends"]:
                     break
             with self._lock:
@@ -413,7 +559,9 @@ class Survey:
             if run["state"] == "analysing":
                 if run["setup"]["noise"]:
                     # Only radios this survey freed: the others still run their stations.
-                    freed = {run["stations"][n] for n in run["started_here"]}
+                    freed = {run["stations"][n] for n in run["started_here"]} | set(
+                        run.get("gps", [])
+                    )
                     after = [
                         rx
                         for rx in run["setup"]["receivers"]
@@ -431,6 +579,42 @@ class Survey:
             with self._lock:
                 self.folder.save(run)
                 self.folder.prune()
+
+    def _ask_gps(self, run: dict, asked: dict[str, float]) -> None:
+        """A snapshot on each sky-view radio every GPS_EVERY_S (the GPS
+        feature runs it, one radio at a time)."""
+        g = self.gps()
+        if run["demo"] or g is None:
+            return
+        from .gps import GpsError
+
+        for dev in run.get("gps", []):
+            if self.clock() - asked.get(dev, -1e9) < GPS_EVERY_S:
+                continue
+            asked[dev] = self.clock()
+            try:
+                g.request(dev, False)
+            except GpsError as exc:
+                note = f"{dev}: a GPS snapshot was refused: {exc}"
+                if note not in run["notes"]:
+                    run["notes"].append(note)
+
+    def _gps_snapshots(self, run: dict, dev: str, until: float) -> list[dict]:
+        if run["demo"]:
+            ant = next(r["antenna"] for r in run["setup"]["receivers"] if r["device"] == dev)
+            snaps = coverage.demo_sky(ant, run["started"], max(1.0, until - run["started"]))
+            return snaps
+        g = self.gps()
+        if g is None:
+            return []
+        out = []
+        with contextlib.suppress(OSError):
+            for line in Path(g.results).read_text().splitlines():
+                with contextlib.suppress(ValueError):
+                    e = json.loads(line)
+                    if e.get("device") == dev and run["started"] <= e.get("time", 0) <= until + 120:
+                        out.append(e)
+        return out
 
     def _stop_jobs(self, run: dict) -> None:
         for name in run["started_here"]:
@@ -469,15 +653,25 @@ class Survey:
     # -- noise ----------------------------------------------------------------
     def _noise(self, run: dict, rows: list[dict]) -> None:
         from .calibration import _prefix
+        from .capabilities import ranges
 
-        extra = parse_bands(run["setup"]["noise_bands"])
+        extra = [NOISE_BANDS[k][2:] for k in run["setup"].get("noise_presets", [])]
+        extra += parse_bands(run["setup"]["noise_bands"])
         for rx in rows:
             dev = rx["device"]
-            bands = ([JOB_BAND[rx["job"]]] if rx["job"] in JOB_BAND else []) + extra
-            if not bands:
-                continue
+            wanted = ([JOB_BAND[rx["job"]]] if rx["job"] in JOB_BAND else []) + extra
+            wanted = list(dict.fromkeys(wanted))
             r = self.manager.resolved.get(dev)
             driver = r.spec.match.get("driver", "") if r else ""
+            reach = ranges(driver, dict(r.spec.options), r.spec.upconverter) if r else []
+            bands = [
+                b for b in wanted if not reach or any(lo <= b[0] and b[1] <= hi for lo, hi in reach)
+            ]
+            skipped = [b for b in wanted if b not in bands]
+            if not bands:
+                if skipped:
+                    run["noise"][dev] = [_skipped(skipped)]
+                continue
             text = ",".join(f"{a:.0f}:{b:.0f}" for a, b in bands)
             gain = NOISE_GAIN.get(driver, 20.0)
             if run["demo"]:
@@ -537,6 +731,8 @@ class Survey:
             if not got:
                 tail = (out.strip().splitlines() or [f"exit {code}"])[-1]
                 got = [{"error": f"noise check failed: {tail}"}]
+            if skipped:
+                got.append(_skipped(skipped))
             run["noise"][dev] = got
 
     # -- analysis -------------------------------------------------------------
@@ -611,7 +807,14 @@ class Survey:
         until = run.get("listened_until") or until or self.clock()
         obs = self.observations(run, until)
         receivers = {
-            r["device"]: r["antenna"] for r in run["setup"]["receivers"] if r["job"] != "noise"
+            r["device"]: r["antenna"]
+            for r in run["setup"]["receivers"]
+            if r["job"] not in ("noise", "gps")
+        }
+        skies = {
+            r["device"]: (r["antenna"], self._gps_snapshots(run, r["device"], until))
+            for r in run["setup"]["receivers"]
+            if r["job"] == "gps" and (run["demo"] or r["device"] in run.get("gps", []))
         }
         mapping = self._station_map(run, obs)
         if live:
@@ -623,7 +826,9 @@ class Survey:
                     "Ground height unknown (no terrain tiles, no location: alt:): aircraft "
                     "horizons assume the antenna stands at sea level."
                 )
-        res = coverage.analyse(obs, home, receivers, mapping, coverage.STEP_DEG, ground, sky)
+        res = coverage.analyse(
+            obs, home, receivers, mapping, coverage.STEP_DEG, ground, sky, skies=skies
+        )
         if live:
             return res
         res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
@@ -750,6 +955,10 @@ def make_extension(args, config, manager):
                 },
                 "places": coverage.PLACES,
                 "durations": DURATIONS,
+                "noise_bands": {
+                    k: {"group": v[0], "label": v[1], "start": v[2], "stop": v[3]}
+                    for k, v in NOISE_BANDS.items()
+                },
                 "status_colours": coverage.STATUS_COLOURS,
             }
 
@@ -856,9 +1065,17 @@ def _print(res: dict, out) -> None:
             out.write(f"  gap {g['label']} ({g['toward']}): {g['status']}\n")
         for tip in r["advice"]:
             out.write(f"  - {tip}\n")
-    comp = res["composite"]
-    out.write(f"All radios together: {comp['area_km2']:,} km²\n")
-    for tip in comp["advice"] + res.get("noise_advice", []):
+    for r in res.get("sky", []):
+        out.write(
+            f"{r['device']} (GPS sky view): {r['verdict']}, {r['heard']} of {r['sightings']} "
+            f"satellite sightings heard in {r['snapshots']} snapshots\n"
+        )
+        for tip in r["advice"]:
+            out.write(f"  - {tip}\n")
+    comp = res.get("composite")
+    if comp:
+        out.write(f"All radios together: {comp['area_km2']:,} km²\n")
+    for tip in (comp["advice"] if comp else []) + res.get("noise_advice", []):
         out.write(f"- {tip}\n")
 
 
