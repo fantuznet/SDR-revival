@@ -83,13 +83,36 @@ def offset_latlon(lat, lon, east_m, north_m) -> tuple[float, float]:
     return lat + math.degrees(dlat), lon + math.degrees(dlon)
 
 
-def read_iq(path: str | Path, count: int | None = None) -> tuple[np.ndarray, float, float]:
-    """Samples, sample rate and centre frequency of a SigMF recording."""
+MIN_RATE, MAX_RATE = 1000.0, 250e6  # S/s any SDR here can produce
+MIN_SAMPLES = 64
+
+
+def read_iq(
+    path: str | Path, count: int | None = None, min_samples: int = MIN_SAMPLES
+) -> tuple[np.ndarray, float, float]:
+    """Samples, sample rate and centre frequency of a SigMF recording.
+
+    Refuses (ValueError, which the CLI turns into a sentence) what no radio
+    records: an impossible sample rate, an empty recording, NaN samples.
+    """
     from .. import sigmf_io
 
     meta = sigmf_io.read_meta(path)
+    rate = float(meta["sample_rate"])
+    if not math.isfinite(rate) or not MIN_RATE <= rate <= MAX_RATE:
+        raise ValueError(
+            f"sample rate {rate:g} S/s is not a radio's (1 kS/s to 250 MS/s): check core:sample_rate"
+        )
+    if count is not None:
+        count = max(int(count), min_samples)
     samples = sigmf_io.read_samples(path, 0, count).astype(np.complex128)
-    return samples, float(meta["sample_rate"]), float(meta.get("frequency") or 0.0)
+    if len(samples) < min_samples:
+        raise ValueError(
+            f"only {len(samples)} samples in the recording: it is empty or stopped at once"
+        )
+    if not np.isfinite(samples).all():
+        raise ValueError("the recording holds NaN or infinite samples: a damaged file?")
+    return samples, rate, float(meta.get("frequency") or 0.0)
 
 
 def read_jsonl(path: str | Path) -> list[dict]:
@@ -98,9 +121,11 @@ def read_jsonl(path: str | Path) -> list[dict]:
         line = line.strip()
         if line.startswith("{"):
             try:
-                out.append(json.loads(line))
+                obj = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(obj, dict):
+                out.append(obj)
     return out
 
 
@@ -110,8 +135,12 @@ def rounded(obj, digits: int = 3):
         return {k: rounded(v, digits) for k, v in obj.items()}
     if isinstance(obj, list | tuple):
         return [rounded(v, digits) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return rounded(obj.tolist(), digits)
     if isinstance(obj, np.generic):
         obj = obj.item()
+    if isinstance(obj, complex):
+        return [rounded(obj.real, digits), rounded(obj.imag, digits)]
     if isinstance(obj, float):
         return round(obj, digits) if math.isfinite(obj) else None
     return obj
@@ -127,4 +156,5 @@ def read_csv2(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
         except (ValueError, IndexError):
             continue
     a = np.array(rows, float).reshape(-1, 2)
+    a = a[np.isfinite(a).all(axis=1)]  # "nan" and "inf" parse as floats; they are not readings
     return a[:, 0], a[:, 1]

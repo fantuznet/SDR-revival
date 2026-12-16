@@ -21,6 +21,7 @@ Input: JSON lines, one call per line, in trunk-recorder's call format
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import defaultdict
 from datetime import UTC, datetime
 
@@ -71,6 +72,9 @@ def normalise(rec: dict) -> dict | None:
         )
     except (TypeError, ValueError):
         return None
+    if not (0 <= start < 1e11 and math.isfinite(stop)):  # a damaged timestamp
+        return None
+    freq = rec.get("freq")
     srcs = (
         rec.get("srcList")
         or rec.get("sources")
@@ -82,10 +86,14 @@ def normalise(rec: dict) -> dict | None:
         "talkgroup": str(rec.get("talkgroup_tag") or rec.get("talkgroup") or "?"),
         "start": start,
         "stop": max(stop, start),
-        "freq": rec.get("freq"),
+        "freq": freq
+        if isinstance(freq, int | float | str) and not isinstance(freq, bool)
+        else None,
         "encrypted": bool(rec.get("encrypted", False)),
         "emergency": bool(rec.get("emergency", False)),
-        "sources": [str(s.get("src", s)) if isinstance(s, dict) else str(s) for s in srcs],
+        "sources": [str(s.get("src", s)) if isinstance(s, dict) else str(s) for s in srcs]
+        if isinstance(srcs, list)
+        else [],
     }
 
 
@@ -191,5 +199,7 @@ def demo(seed: int = 1) -> dict:
 def run(path: str, opts: dict) -> dict:
     from ._common import read_jsonl
 
-    ch = int(opts["channels"]) if opts.get("channels") else None
+    ch = int(float(opts["channels"])) if opts.get("channels") else None
+    if ch is not None and not 1 <= ch <= 1000:
+        raise ValueError(f"channels={ch}: a trunked site has 1 to 1000 voice channels")
     return analyse(read_jsonl(path), ch, str(opts.get("secret", "sdrbox")))

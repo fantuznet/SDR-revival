@@ -105,6 +105,13 @@ needs that converter board declared on the device in the stations file
 | Experiment: sferics (live) | no | with SpyVerter | no | no |
 | Experiment: clocks (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
 | Experiment: wspr (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
+| Experiment: gps-tof (live) | yes | yes | yes | yes |
+| Experiment: echo-tof (live) | yes | yes | yes | with XB-200 |
+| Experiment: moon-echo (live) | yes | yes | yes | with XB-200 |
+| Experiment: faraday (live) | yes | yes | yes | with XB-200 |
+| Experiment: radio-check (live) | yes | yes | yes | with XB-200 |
+| Experiment: talk-o-meter (live) | yes | yes | yes | with XB-200 |
+| Experiment: band-music (live) | yes | yes | yes | with XB-200 |
 | Experiment: ism-census (live) | yes | yes | yes | yes |
 | Experiment: aprs (live) | yes | yes | yes | with XB-200 |
 | Experiment: spectrum-watch (live) | no | no | yes | yes |

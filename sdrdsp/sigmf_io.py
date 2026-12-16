@@ -131,6 +131,8 @@ def read_meta(base) -> dict:
     """Return {'data': Path, 'datatype', 'sample_rate', 'frequency', 'raw': dict}."""
     data_path, meta_path = paths(base)
     raw = json.loads(meta_path.read_text())
+    if not isinstance(raw, dict) or not isinstance(raw.get("global"), dict):
+        raise ValueError(f"{meta_path}: not SigMF metadata (no 'global' object)")
     g = raw["global"]
     caps = raw.get("captures") or [{}]
     datatype = g["core:datatype"]
@@ -138,11 +140,20 @@ def read_meta(base) -> dict:
         raise ValueError(
             f"{meta_path}: datatype {datatype} not supported (use one of {', '.join(DATATYPES)})"
         )
+    if not isinstance(caps, list) or not isinstance(caps[0], dict):
+        raise ValueError(f"{meta_path}: captures must be a list of objects")
+    try:
+        rate = float(g["core:sample_rate"])
+        freq = float(caps[0].get("core:frequency") or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{meta_path}: core:sample_rate and core:frequency must be numbers"
+        ) from None
     return {
         "data": data_path,
         "datatype": datatype,
-        "sample_rate": float(g["core:sample_rate"]),
-        "frequency": float(caps[0].get("core:frequency", 0.0)),
+        "sample_rate": rate,
+        "frequency": freq,
         "raw": raw,
     }
 

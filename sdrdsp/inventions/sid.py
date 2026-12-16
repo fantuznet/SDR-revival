@@ -40,6 +40,8 @@ def carrier_level(iq: np.ndarray, rate: float, offset: float, step_s: float = 10
     """Carrier amplitude (dB) at `offset` Hz every `step_s` seconds."""
     x = fft_filter(iq, rate, offset - 50, offset + 50)
     n = int(rate * step_s)
+    if n < 1:
+        raise ValueError(f"step={step_s:g} s is shorter than one sample")
     k = len(x) // n
     p = (np.abs(x[: k * n]) ** 2).reshape(k, n).mean(axis=1)
     return np.arange(k) * step_s, 10 * np.log10(p + 1e-30)

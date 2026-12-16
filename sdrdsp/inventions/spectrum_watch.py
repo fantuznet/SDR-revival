@@ -19,6 +19,7 @@ A label is a hint, not a proof: confirm a "possible drone" with Remote ID
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 import numpy as np
@@ -49,15 +50,25 @@ def parse(text: str) -> tuple[np.ndarray, np.ndarray]:
         p = [x.strip() for x in line.split(",")]
         if len(p) < 7:
             continue
-        low, width = float(p[2]), float(p[4])
+        try:
+            low, width = float(p[2]), float(p[4])
+            vals = [float(v) for v in p[6:]]
+        except ValueError:
+            continue  # a header, or a line cut while it was written
+        if not (math.isfinite(low) and math.isfinite(width) and width > 0):
+            continue
         if last_low is not None and low <= last_low and current:
             sweeps.append(current)
             current = {}
         last_low = low
-        for i, v in enumerate(p[6:]):
-            current[low + (i + 0.5) * width] = float(v)
+        for i, v in enumerate(vals):
+            current[low + (i + 0.5) * width] = v
     if current:
         sweeps.append(current)
+    if not sweeps:
+        raise ValueError(
+            "no sweep lines (hackrf_sweep / rtl_power CSV: date, time, low, high, step, n, dB...)"
+        )
     freqs = np.array(sorted(set().union(*sweeps)))
     grid = np.array([[s.get(f, np.nan) for f in freqs] for s in sweeps])
     return freqs, grid

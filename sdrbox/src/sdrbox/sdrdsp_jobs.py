@@ -53,6 +53,13 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "sferics": (10e3, 96000, 60),
     "clocks": (10e6, 8000, 1800),
     "wspr": (14.0956e6, 12000, 120),
+    "gps-tof": (1575.42e6, 2.048e6, 1),
+    "echo-tof": (227.36e6, 2.048e6, 2),
+    "moon-echo": (143.049e6, 8000, 120),
+    "faraday": (145.9e6, 48000, 600),
+    "radio-check": (100e6, 2.5e6, 2),
+    "talk-o-meter": (98e6, 250e3, 30),
+    "band-music": (98e6, 2.5e6, 10),
 }
 # Text inventions sdrdsp feeds from a radio itself (LIVE kind "lines" with a
 # feed): the RF range they need (lo, hi; equal for one frequency) and the
