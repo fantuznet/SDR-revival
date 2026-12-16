@@ -1,4 +1,4 @@
-"""sdrdsp.panel: the JSON behind the dashboard's Invent and RF map panels."""
+"""sdrdsp.panel: the JSON behind the dashboard's Invent, RF map and Pagers panels."""
 
 import json
 
@@ -35,3 +35,17 @@ def test_cli_prints_one_document(capsys):
     assert panel.main(["rfmap", "--demo", "--cells", "12", "--radius", "5k"]) == 0
     m = json.loads(capsys.readouterr().out)
     assert m["cells"] == 13  # odd, so the box is the centre cell
+
+
+def test_pocsag_demo_reads_back_every_page(capsys):
+    assert panel.main(["pocsag-demo"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["ok"] and len(res["sent"]) == len(panel.DEMO_PAGES)
+    assert {(p["ric"], p["text"], p["baud"]) for p in res["pages"]} == {
+        (ric, text, baud) for ric, _kind, text, baud in panel.DEMO_PAGES
+    }
+
+
+def test_pocsag_file_errors_are_json(tmp_path, capsys):
+    assert panel.main(["pocsag", str(tmp_path / "missing.sigmf-meta")]) == 1
+    assert "error" in json.loads(capsys.readouterr().out)
