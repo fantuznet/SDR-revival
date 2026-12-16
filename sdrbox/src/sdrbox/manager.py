@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from . import commands
-from .config import Config, Resolved, resolve, unconfigured
+from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend
 from .leases import LeaseManager
 from .supervisor import Job, Supervisor
@@ -35,6 +35,9 @@ class Manager:
         self.supervisor.on_message = self._on_message
         self.supervisor.on_line = self._on_line
         self.feed: deque = deque(maxlen=1000)
+        # Stations started from a radio's feature menu, not in the stations
+        # file ("<feature>@<device>"): one per radio, gone when it is freed.
+        self.quick: dict[str, Station] = {}
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
@@ -81,6 +84,10 @@ class Manager:
         return r.device.key
 
     # -- stations --------------------------------------------------------
+    def station(self, name: str) -> Station | None:
+        """A station from the stations file, or a quick station from a feature menu."""
+        return self.config.stations.get(name) or self.quick.get(name)
+
     def start_station(
         self, name: str, *, label: str | None = None, extra: dict | None = None
     ) -> Job:
@@ -91,26 +98,53 @@ class Manager:
         scheduler uses both for timed recordings).
         """
         with self._lock:
-            st = self.config.stations.get(name)
+            st = self.station(name)
             if st is None:
                 raise StationError(f"unknown station {name!r}")
-            key = self.device_key(st.device)
-            r = self.resolved[st.device]
             run_as = st
             if label or extra:
                 run_as = replace(st, name=label or st.name, extra={**st.extra, **(extra or {})})
-            try:
-                argv = commands.build(run_as, r.device, r.spec, self.settings)
-            except commands.CommandError as exc:
-                raise StationError(str(exc)) from None
-            self._preempt(key, f"station {name} started on this radio")
-            for job in self.supervisor.active_on(key):
-                if job.name != name:
-                    self.supervisor.stop(job.name)
-                    self.emit("stopped", station=job.name)
-            job = self.supervisor.start(name, key, argv, restart=commands.restarts(st))
+            job = self._start(st, run_as)
         self.emit("started", station=name, job=job)
         return job
+
+    def start_quick(self, st: Station) -> Job:
+        """Start a job from a radio's feature menu (capabilities.station_for)."""
+        if st.device not in self.config.devices:
+            raise StationError(f"unknown device {st.device!r}")
+        if st.name in self.config.stations:
+            raise StationError(f"{st.name!r} is a station in the stations file; start that")
+        with self._lock:
+            old = self.quick.get(st.name)
+            self.quick[st.name] = st
+            try:
+                job = self._start(st, st)
+            except StationError:
+                if old is None:
+                    self.quick.pop(st.name, None)
+                else:
+                    self.quick[st.name] = old
+                raise
+            # One quick station per radio: the one it replaced is forgotten.
+            for n, q in list(self.quick.items()):
+                if q.device == st.device and n != st.name:
+                    del self.quick[n]
+        self.emit("started", station=st.name, job=job)
+        return job
+
+    def _start(self, st: Station, run_as: Station) -> Job:
+        key = self.device_key(st.device)
+        r = self.resolved[st.device]
+        try:
+            argv = commands.build(run_as, r.device, r.spec, self.settings)
+        except commands.CommandError as exc:
+            raise StationError(str(exc)) from None
+        self._preempt(key, f"station {st.name} started on this radio")
+        for job in self.supervisor.active_on(key):
+            if job.name != st.name:
+                self.supervisor.stop(job.name)
+                self.emit("stopped", station=job.name)
+        return self.supervisor.start(st.name, key, argv, restart=commands.restarts(st))
 
     def check_command(self, conf: Config, name: str) -> None:
         """Raise commands.CommandError (a ValueError) when station `name` of
@@ -124,7 +158,7 @@ class Manager:
 
     def stop_station(self, name: str) -> Job | None:
         with self._lock:
-            if name not in self.config.stations:
+            if self.station(name) is None:
                 raise StationError(f"unknown station {name!r}")
             job = self.supervisor.stop(name)
         if job is not None:
@@ -139,6 +173,9 @@ class Manager:
             stopped = [j.name for j in self.supervisor.active_on(key)]
             for n in stopped:
                 self.supervisor.stop(n)
+            for n, q in list(self.quick.items()):
+                if q.device == device_name:
+                    del self.quick[n]
         for n in stopped:
             self.emit("stopped", station=n)
         return stopped
@@ -194,6 +231,10 @@ class Manager:
                 else:
                     restart.append(name)
             self.config = config
+            for n, q in list(self.quick.items()):
+                if n in config.stations or q.device not in config.devices:
+                    self.supervisor.stop(n)
+                    del self.quick[n]
             self.refresh()
         for name in restart:
             try:
@@ -240,7 +281,8 @@ class Manager:
                 }
             )
         stations = []
-        for st in self.config.stations.values():
+        quick = [q for n, q in self.quick.items() if n not in self.config.stations]
+        for st in [*self.config.stations.values(), *quick]:
             job = jobs.get(st.name)
             stations.append(
                 {
@@ -253,6 +295,7 @@ class Manager:
                     "profiles": list(st.profiles),
                     "extra": st.extra,
                     "autostart": st.autostart,
+                    "quick": st.name in self.quick and st.name not in self.config.stations,
                     "state": job.state if job else "stopped",
                     "job": job.summary() if job else None,
                 }

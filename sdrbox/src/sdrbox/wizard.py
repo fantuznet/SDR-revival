@@ -218,10 +218,12 @@ def _airspy(
     p: Proposal, dev: Device, found: list[Device], prompter: Prompter, spyverter: bool | None
 ) -> None:
     if prompter.yes_no(
-        f"Airspy {dev.serial}: is a SpyVerter (HF upconverter) attached?", True, spyverter
+        f"Airspy {dev.serial}: is a SpyVerter (HF upconverter) attached?", False, spyverter
     ):
         # The SpyVerter is powered from the Airspy bias tee and shifts HF up by 120 MHz.
+        # Only when the user says so: an Airspy without one hears nothing below 24 MHz.
         name = _add_device(p, "airspy", dev, found, biastee="true")
+        p.devices[name]["upconverter"] = "spyverter"
         _add_station(p, "hf", device=name, run="openwebrx", profiles=["40m", "20m"], offset="120M")
         p.notes.append("Airspy: HF through the SpyVerter, 120 MHz offset, bias tee on")
     else:
@@ -473,7 +475,7 @@ def add_commands(sub) -> None:
         "--spyverter",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Airspy has a SpyVerter attached (default: ask; yes with --yes)",
+        help="Airspy has a SpyVerter attached (default: ask; no with --yes)",
     )
     p.add_argument(
         "--xb200",
