@@ -28,6 +28,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `location:` in sdrbox and sdrdsp; `--lock-location` turns it off.
 - **Restart SDR box suite** button: `sdrbox-suite-restart.path` (root) updates
   the ADS-B map, restarts OpenWebRX+ and sdrbox (`POST /api/suite/restart`).
+- Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
+  on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
+  channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the
+  latest pages and most-paged RICs from the message store, decoding a SigMF
+  recording with sdrdsp's own decoder, and a self-test. Shows the region's
+  note when paging is protected (Switzerland). `GET /api/pagers` and friends
+  ([docs/dashboard.md](docs/dashboard.md#pagers-panel)).
+- `sdrdsp gadget pocsag decode` reads every speed (`--baud auto`, the
+  default), splits a recording into transmissions, reads long recordings
+  in blocks (`--max-seconds`) and gives each page its speed and time.
 
 ## [0.9.0] - 2026-12-16
 

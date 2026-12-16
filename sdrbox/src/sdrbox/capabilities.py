@@ -19,7 +19,7 @@ stations", `<feature>@<device>`): same supervisor, same lease, same TX guard.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import components
@@ -469,17 +469,51 @@ def menu(manager: Any) -> dict[str, dict]:
     return out
 
 
-def station_for(device: str, feature_id: str, manager: Any) -> Station:
-    """The quick station a menu choice runs; raises ValueError when it cannot run."""
+def why_not(manager: Any, device: str, f: Feature) -> str | None:
+    """Why `device` cannot run feature `f` (None when it can); ValueError for
+    an unknown device. The same rules as the menus, for a feature changed on
+    the fly (a pager channel other than the menu's)."""
+    r = manager.resolved.get(device)
+    if r is None:
+        raise ValueError(f"unknown device {device!r}")
+    dev = r.device
+    driver = r.spec.match.get("driver") or (dev.driver if dev else "")
+    rs = ranges(driver, dict(r.spec.options), r.spec.upconverter)
+    have = installed_checker(manager)
+    return _why(f, driver, rs, dev.remote if dev else "", dev is not None, have)
+
+
+def station_for(
+    device: str,
+    feature_id: str,
+    manager: Any,
+    freq: float | None = None,
+    fields: dict[str, Any] | None = None,
+) -> Station:
+    """The quick station a menu choice runs; raises ValueError when it cannot run.
+
+    freq / fields: run the feature on another frequency or with other
+    station fields (the Pagers panel's channel and speeds); the radio's
+    range is checked as for the menu."""
     f = next((x for x in FEATURES if x.id == feature_id), None)
     if f is None:
         raise ValueError(f"unknown feature {feature_id!r}")
-    entry = menu(manager).get(device)
-    if entry is None:
-        raise ValueError(f"unknown device {device!r}")
-    item = next(x for x in entry["features"] if x["id"] == feature_id)
-    if not item["ok"]:
-        raise ValueError(f"{device}: {item['why']}")
+    if freq is not None or fields:
+        f = replace(
+            f,
+            freq=float(freq) if freq is not None else f.freq,
+            fields={**f.fields, **(fields or {})},
+        )
+        why = why_not(manager, device, f)
+        if why:
+            raise ValueError(f"{device}: {why}")
+    else:
+        entry = menu(manager).get(device)
+        if entry is None:
+            raise ValueError(f"unknown device {device!r}")
+        item = next(x for x in entry["features"] if x["id"] == feature_id)
+        if not item["ok"]:
+            raise ValueError(f"{device}: {item['why']}")
     if f.run not in ("decoder", "sdrdsp", "recorder"):
         raise ValueError(f"{feature_id} is not a job to start ({f.run})")
     extra = {k: v for k, v in f.fields.items() if k != "decoder"}
