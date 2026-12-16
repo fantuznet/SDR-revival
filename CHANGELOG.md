@@ -410,6 +410,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   If your /etc/sdrbox/stations.yaml came from the old example, remove
   `upconverter: spyverter` from the Airspy unless one is fitted and change its
   station to `profiles: [all]` without `offset:`.
+- The dashboard's Schedule panel fetched `/api/schedule` on every live
+  update (about once a second) while a scheduled run, such as a Meteor pass,
+  was in progress. It now reloads when a run starts or ends, and otherwise
+  every 30 s.
 - Packages built between releases (`scripts/build-debs.sh`) now carry a
   `+gitN.gHASH` version suffix, so `dpkg -l` and the dashboard show which
   commit is installed instead of the last tag's plain `0.8.0`; the commit is
