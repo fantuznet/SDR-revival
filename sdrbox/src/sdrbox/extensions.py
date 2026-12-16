@@ -38,6 +38,7 @@ FEATURES: list[str] = [
     "sdrbox.regions",
     "sdrbox.adsb",
     "sdrbox.rtlserial",
+    "sdrbox.rtleeprom",
     "sdrbox.board",
     "sdrbox.remotes",
     "sdrbox.perf",
