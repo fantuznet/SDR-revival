@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Unattended running ([docs/maintenance.md](docs/maintenance.md)):
+  `sdrbox clean` (hourly `sdrbox-clean.timer`, enabled by the package) frees
+  space when the data or system disk drops below `MIN_FREE_GB` (apt cache,
+  dangling Docker layers, journal to 256 MB, then the oldest unprotected
+  recordings) and hands files that `sudo` runs left in `/var/lib/sdrbox`
+  back to the service user; `sdrbox doctor` shows the last run. Alerts
+  (`alerts:` in the stations file: ntfy, a JSON webhook or e-mail) on new,
+  lasting and resolved health problems; `sdrbox alerts test`. sdrbox pings
+  the systemd watchdog (`WatchdogSec=180`) so a hung service restarts; the
+  Raspberry Pi images turn on the hardware watchdog.
 - Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
   HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
   Doppler and the sub-millisecond time of flight from C/A correlation),
@@ -428,6 +438,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The udev rule keeps every radio out of USB autosuspend
   (`power/control` = on), also when the global setting came after the radio
   was plugged in.
+- `sudo sdrdsp ...` (rfmap, context, prop, spacewx) no longer leaves root-owned
+  caches in `/var/lib/sdrbox` that the service then can't update: sdrdsp
+  hands them back to the folder's owner when it ends.
+- Workbench: Compare showed one run's view instead when opened within 1.5 s
+  of starting a replay. Nightly: the flake hunt's two failures (a test that
+  assumed root, a browser test that could not run twice).
 - About forty crashes the new fuzzer found, now clean refusals or handled:
   NaN or empty recordings, a SigMF file with no frequency or an impossible
   sample rate, empty or damaged sweep CSVs, aircraft.json values of the

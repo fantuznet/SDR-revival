@@ -33,6 +33,8 @@ FEATURES: list[str] = [
     "sdrbox.power",
     "sdrbox.txguard",
     "sdrbox.backup",
+    "sdrbox.clean",
+    "sdrbox.alerts",
     "sdrbox.storage",
     "sdrbox.profile",
     "sdrbox.regions",

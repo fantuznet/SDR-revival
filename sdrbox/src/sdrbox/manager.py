@@ -55,6 +55,7 @@ class Manager:
     # "stopped"  (station: str)
     # "line"     (station: str, received: float, line: str)  non-JSON output
     # "reloaded" (config: Config)  the stations file changed (reload())
+    # "health"   (results: list[dict])  after each health check (web.py)
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 
