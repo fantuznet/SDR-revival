@@ -67,8 +67,13 @@
   }
 
   // Replaces el's content with html, keeping every node that did not change.
+  // The same markup as last time is a no-op: parsing and comparing it was most
+  // of the page's work on each live update.
+  const lastHtml = new WeakMap();
   function patch(el, html) {
     if (el.tagName === "SELECT" && inUse(el)) return;
+    if (lastHtml.get(el) === html && el.childNodes.length) return;
+    lastHtml.set(el, html);
     // A detached element of the same kind parses <tr>, <option> etc. in context.
     const tmp = document.createElement(el.tagName);
     tmp.innerHTML = html;

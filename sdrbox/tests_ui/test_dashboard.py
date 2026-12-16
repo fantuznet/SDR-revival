@@ -132,6 +132,11 @@ def log_in(page):
     expect(page.locator("#login")).to_be_hidden()
 
 
+def show(page, selector):
+    """Panels render only near the viewport (and fetch their data then): scroll there."""
+    page.locator(selector).first.scroll_into_view_if_needed()
+
+
 def test_login_then_live_dashboard(page):
     log_in(page)
     # The event stream opens after the first status poll; on a busy CI runner
@@ -232,6 +237,7 @@ def test_captures_replay_and_compare(page, server):
     runs.nth(1).check()
     page.click("#wb-compare")
     expect(page.locator("#wb-out")).to_contain_text("Decodes")
+    show(page, "#perf-host")
     expect(page.locator("#perf-host")).to_contain_text("This machine")
 
 
@@ -360,6 +366,7 @@ def _noise_recording(folder: Path, name: str, rate: float = 8000.0, seconds: flo
 def test_invent_catalogue_demo_and_run(page, server):
     _noise_recording(server["data"] / "recordings" / "invent", "night")
     log_in(page)
+    show(page, "#iv-card")
     rows = page.locator("#iv-list tr[data-name]")
     expect(rows.first).to_be_attached(timeout=20000)
     assert rows.count() >= 20
@@ -401,6 +408,7 @@ def test_invent_catalogue_demo_and_run(page, server):
 
 def test_rfmap_panel(page):
     log_in(page)
+    show(page, "#rm-card")
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
     # No open data and no fetch in the test: the made-up demo town, said plainly.
     expect(page.locator("#rm-note")).to_contain_text("demo")
@@ -581,7 +589,10 @@ CHURN = """
   window.EventSource = class extends ES {
     constructor(...a) {
       super(...a);
-      if (String(a[0]).includes("/api/events")) super.addEventListener("status", () => { window.__updates++; });
+      if (String(a[0]).includes("/api/events")) {
+        super.addEventListener("status", () => { window.__updates++; });
+        super.addEventListener("delta", () => { window.__updates++; });
+      }
     }
   };
   const size = (n) => n.nodeType === 1 ? 1 + n.getElementsByTagName("*").length : 0;
@@ -627,6 +638,7 @@ def test_live_updates_patch_only_what_changed(server):
 
 def test_invent_live_on_a_radio(page):
     log_in(page)
+    show(page, "#iv-card")
     rows = page.locator("#iv-list tr[data-name]")
     expect(rows.first).to_be_attached(timeout=20000)
     page.check("#iv-liveonly")
@@ -659,3 +671,98 @@ def test_invent_live_on_a_radio(page):
     expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
         "stopped"
     )
+
+
+# -- page budget ---------------------------------------------------------------
+# What the page costs a browser on a busy box, against perf/dashboard-budget.json:
+# the first load (transferred, gzip), the live events, the requests panels make
+# on their own, the time each update takes to draw, main-thread time per second,
+# DOM size and memory growth. The numbers go to the CI job summary.
+BUDGET = Path(__file__).resolve().parents[2] / "perf" / "dashboard-budget.json"
+MEASURE = """
+(() => {
+  window.__ev = {status: [], delta: []};
+  const ES = window.EventSource;
+  window.EventSource = class extends ES {
+    constructor(...a) {
+      super(...a);
+      if (String(a[0]).includes("/api/events")) for (const k of ["status", "delta"])
+        super.addEventListener(k, (e) => window.__ev[k].push(e.data.length));
+    }
+  };
+  window.__draws = [];
+  const hook = () => {
+    if (typeof window.flush !== "function" || window.flush.__timed) return setTimeout(hook, 50);
+    const orig = window.flush;
+    window.flush = async function () { const t = performance.now(); await orig(); window.__draws.push(performance.now() - t); };
+    window.flush.__timed = true;
+  };
+  document.addEventListener("DOMContentLoaded", hook);
+})();
+"""
+
+
+def test_page_budget(server):
+    import json
+
+    budget = json.loads(BUDGET.read_text())
+    secs = 30
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        pg = browser.new_page(viewport={"width": 1400, "height": 900})
+        pg.add_init_script(MEASURE)
+        loads = []
+        pg.on("requestfinished", lambda r: loads.append((time.monotonic(), r)))
+        pg.goto(server["url"])
+        log_in(pg)
+        expect(pg.locator("#live")).to_have_text("live", timeout=15000)
+        wait_for_updates(pg, 3)  # first renders and panel loads are done
+        first = [r for _, r in loads if "/api/events" not in r.url]
+        first_kb = sum(r.sizes()["responseBodySize"] for r in first) / 1024
+        cdp = pg.context.new_cdp_session(pg)
+        cdp.send("Performance.enable")
+
+        def metrics():
+            cdp.send("HeapProfiler.collectGarbage")
+            return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
+
+        m0, t0 = metrics(), time.monotonic()
+        pg.evaluate("() => { window.__draws = []; window.__ev.delta = []; }")
+        pg.wait_for_timeout(secs * 1000)
+        m1 = metrics()
+        draws, ev = pg.evaluate("() => [window.__draws, window.__ev]")
+        later = [r for t, r in loads if t >= t0 and "/api/events" not in r.url]
+        browser.close()
+    busy = (m1["TaskDuration"] - m0["TaskDuration"]) * 1000 / secs
+    got = {
+        "first_load_kb": round(first_kb, 1),
+        "first_load_requests": len(first),
+        "status_event_kb": round(max(ev["status"] or [0]) / 1024, 1),
+        "delta_event_kb": round(sum(ev["delta"]) / max(1, len(ev["delta"])) / 1024, 2),
+        "requests_per_minute": round(len(later) * 60 / secs, 1),
+        "update_ms_mean": round(sum(draws) / max(1, len(draws)), 1),
+        "busy_ms_per_s": round(busy, 1),
+        "dom_nodes": int(m1["Nodes"]),
+        "heap_growth_mb": round((m1["JSHeapUsedSize"] - m0["JSHeapUsedSize"]) / 2**20, 2),
+    }
+    rows = [
+        f"| {k} | {v} | {budget[k]} | {'ok' if v <= budget[k] else 'OVER'} |"
+        for k, v in got.items()
+    ]
+    report = "\n".join(
+        [
+            "### Dashboard page budget",
+            "",
+            "| Measure | Now | Budget | |",
+            "| --- | --- | --- | --- |",
+            *rows,
+        ]
+    )
+    print(report)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+            fh.write(report + "\n")
+    assert ev["delta"], "no change events arrived"
+    assert draws, "the page drew no updates"
+    over = {k: (v, budget[k]) for k, v in got.items() if v > budget[k]}
+    assert not over, f"over the page budget (now, budget): {over}\n{report}"

@@ -10,6 +10,7 @@ sdrdsp package the panel says so.
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,11 @@ from typing import Any
 HUNT_DIR = Path("/srv/sdr/hunt")
 SALT_FILE = Path("/var/lib/sdrbox/bestiary.salt")
 CACHE_S = 30.0
+# The live status asks every second. Building the bestiary reads and parses
+# every rtl_433 message of the last 30 days (seconds of CPU on a busy box),
+# so the status only ever shows the last result and refreshes it in the
+# background at most this often.
+STATUS_REFRESH_S = 300.0
 
 
 def _modules():
@@ -62,6 +68,7 @@ def make_extension(args, config, manager):
         def __init__(self):
             self._cache: tuple[float, dict] | None = None
             self._salt: str | None = None
+            self._building = threading.Lock()
 
         def _db(self) -> Path:
             from .store import default_path
@@ -72,9 +79,15 @@ def make_extension(args, config, manager):
             mods = _modules()
             if mods is None:
                 return {"available": False, "why": "install the sdrdsp package for the gadgets"}
-            now = time.time()
-            if self._cache and now - self._cache[0] < CACHE_S:
+            if self._cache and time.time() - self._cache[0] < CACHE_S:
                 return self._cache[1]
+            with self._building:  # one build at a time; the others take its result
+                if self._cache and time.time() - self._cache[0] < CACHE_S:
+                    return self._cache[1]
+                return self._build(mods)
+
+        def _build(self, mods) -> dict:
+            now = time.time()
             bestiary, hunt = mods
             if self._salt is None:
                 self._salt = salt(salt_file)
@@ -113,8 +126,19 @@ def make_extension(args, config, manager):
             def gadgets():
                 return self.snapshot()
 
+        def _refresh(self) -> None:
+            if self._building.locked():
+                return
+            threading.Thread(target=self.snapshot, name="bestiary", daemon=True).start()
+
         def status(self) -> dict[str, Any] | None:
-            snap = self.snapshot()
+            if _modules() is None:
+                return None
+            if self._cache is None or time.time() - self._cache[0] > STATUS_REFRESH_S:
+                self._refresh()
+            if self._cache is None:
+                return None
+            snap = self._cache[1]
             if not snap.get("available"):
                 return None
             done = sum(1 for a in snap["bestiary"]["achievements"] if a["done"])
