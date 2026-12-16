@@ -351,7 +351,7 @@ def cmd_check(args, out) -> int:
         )
     out.write(text)
     if args.summary:
-        with open(args.summary, "a") as fh:
+        with open(args.summary, "a", encoding="utf-8") as fh:
             fh.write(text)
     for r in rows:
         if r["status"] == "fail":

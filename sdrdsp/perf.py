@@ -606,10 +606,39 @@ def speed_index(repeat: int = 5) -> float:
 
 def peak_rss_mb() -> float:
     """Highest resident memory of this process so far (MB)."""
+    if sys.platform == "win32":
+        return _peak_working_set_mb()
     import resource
 
     kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return kb / 1024 if sys.platform != "darwin" else kb / 2**20
+
+
+def _peak_working_set_mb() -> float:
+    """Windows: PeakWorkingSetSize of this process (no resource module there)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    c = Counters()
+    c.cb = ctypes.sizeof(c)
+    process = ctypes.windll.kernel32.GetCurrentProcess()
+    if not ctypes.windll.psapi.GetProcessMemoryInfo(process, ctypes.byref(c), c.cb):
+        return 0.0
+    return c.PeakWorkingSetSize / 2**20
 
 
 def run(areas=AREAS, quick=False, log=None) -> dict:
