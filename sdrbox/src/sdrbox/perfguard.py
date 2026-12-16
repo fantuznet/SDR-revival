@@ -5,7 +5,8 @@
     sdrbox perf baseline report.json --baseline perf/baselines.json
 
 A baseline file keeps, per machine key (the report label in lowercase with
-dashes, plus "-quick" for quick runs, e.g. "debian-trixie-x86-64-quick"),
+dashes, the CPU feature level and "volk" when VOLK was profiled, as sdrdsp
+reports them, then "quick" or "full", e.g. "debian-trixie-x86-64-v3-quick"),
 the value of every guarded number. Results say themselves how each number
 may move (their `guard` field, written by sdrdsp; see
 sdrdsp.txtiming.guard):
@@ -64,9 +65,22 @@ FIELD_UNITS = {
 }
 
 
+def _slug(text: object) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+
+
 def machine_key(report: dict) -> str:
-    key = re.sub(r"[^a-z0-9]+", "-", str(report.get("label", "")).lower()).strip("-")
-    return f"{key}-{'quick' if report.get('quick') else 'full'}"
+    """label, CPU feature level and VOLK profile (when sdrdsp reports them),
+    mode: numbers from a machine with AVX-512 or a tuned VOLK never become
+    the yardstick of one without."""
+    env = report.get("sdrdsp") or {}
+    parts = [_slug(report.get("label", ""))]
+    if env.get("cpu_level"):
+        parts.append(_slug(env["cpu_level"]))
+    if env.get("volk_profiled"):
+        parts.append("volk")
+    parts.append("quick" if report.get("quick") else "full")
+    return "-".join(p for p in parts if p)
 
 
 def guards_of(result: dict) -> dict[str, dict]:

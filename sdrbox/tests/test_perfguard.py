@@ -53,6 +53,9 @@ def test_machine_key():
         "debian-trixie-x86-64-quick"
     )
     assert perfguard.machine_key(report(quick=False)) == "ci-x86-full"
+    rep = report()
+    rep["sdrdsp"].update(cpu_level="x86-64-v4", volk_profiled=True)
+    assert perfguard.machine_key(rep) == "ci-x86-x86-64-v4-volk-quick"
 
 
 def test_metrics_scale_speeds_by_the_speed_index():

@@ -266,7 +266,8 @@ These hold whatever the numbers say, from most to least effect:
 
 Every pull request runs the quick benchmarks on all four runners and holds
 the signal side to [`perf/baselines.json`](../perf/baselines.json): one
-entry per distro, processor and mode (`debian-trixie-x86-64-quick`, ...).
+entry per distro, processor, CPU feature level, VOLK profile and mode
+(`debian-trixie-x86-64-x86-64-v3-quick`, ...).
 Each sdrdsp result says how it may move (its `guard` field):
 
 | Kind | Numbers | Fails when |
