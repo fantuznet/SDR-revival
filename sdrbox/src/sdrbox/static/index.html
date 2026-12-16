@@ -277,6 +277,17 @@ function startChoice(dev) {
   post("/api/stations/" + encodeURIComponent(v) + "/start");
 }
 
+// The service file gives OpenWebRX+ as http://%H:8073, the box's bare host
+// name, which other computers often cannot resolve (no local DNS). This page
+// was reached somehow: use the same host for the link.
+function sameHost(u) {
+  try {
+    const x = new URL(u, location.href);
+    if (!x.hostname.includes(".") && !x.hostname.includes(":") && x.hostname !== location.hostname) x.hostname = location.hostname;
+    return x.href;
+  } catch (e) { return u; }
+}
+
 function describe(st) {
   if (!st) return "";
   if (st.run === "free") return "Free for SDR++ / GNU Radio";
@@ -300,7 +311,7 @@ function render(s) {
   const present = s.devices.filter((d) => d.present).length;
   const running = s.stations.filter((x) => ["running", "held"].includes(x.state)).length;
   $("summary").textContent = `${present}/${s.devices.length} receivers present · ${running} stations active`;
-  if (s.openwebrx_url) { $("owrx").href = s.openwebrx_url; $("owrx").hidden = false; }
+  if (s.openwebrx_url) { $("owrx").href = sameHost(s.openwebrx_url); $("owrx").hidden = false; }
   const txc = s.tx_guard && s.tx_guard.console;
   $("tx-link").hidden = !txc;
   if (txc) {
@@ -332,7 +343,7 @@ function render(s) {
     s.stations.map((x) => `<tr>
       <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
-      <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}</td>
+      <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
       <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
             : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}

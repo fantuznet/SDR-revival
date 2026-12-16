@@ -198,6 +198,15 @@
 
 <script src="/static/dom.js"></script>
 <script>
+// OpenWebRX+ is given as http://<box host name>:8073; other computers often
+// cannot resolve a bare host name, so use the host this page came from.
+function sameHost(u) {
+  try {
+    const x = new URL(u, location.href);
+    if (!x.hostname.includes(".") && !x.hostname.includes(":") && x.hostname !== location.hostname) x.hostname = location.hostname;
+    return x.href;
+  } catch (e) { return u; }
+}
 "use strict";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -544,7 +553,7 @@ function renderTab() {
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
 $("owrx-toggle").addEventListener("click", () => {
   const f = $("owrx-frame");
-  if (f.hidden) { f.src = S.status.openwebrx_url; f.hidden = false; $("owrx-toggle").textContent = "Hide"; }
+  if (f.hidden) { f.src = sameHost(S.status.openwebrx_url); f.hidden = false; $("owrx-toggle").textContent = "Hide"; }
   else { f.src = "about:blank"; f.hidden = true; $("owrx-toggle").textContent = "Show"; }
 });
 

@@ -46,6 +46,22 @@ usb_holder() {
   done
 }
 
+# usb_user <vid:pid>: "PID command" of a process that has the first such device
+# open (from /proc; as root this sees every process), or nothing.
+usb_user() {
+  local vid=${1%%:*} pid=${1##*:} d node f p
+  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
+    [[ -r $d/idVendor && $(<"$d/idVendor") == "$vid" && $(<"$d/idProduct") == "$pid" ]] || continue
+    node=$(printf '/dev/bus/usb/%03d/%03d' "$(<"$d/busnum")" "$(<"$d/devnum")") || return 0
+    for f in /proc/[0-9]*/fd/*; do
+      [[ $(readlink "$f" 2>/dev/null) == "$node" ]] || continue
+      p=${f#/proc/}; p=${p%%/*}
+      echo "$p $(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | cut -c1-80)"; return 0
+    done
+    return 0
+  done
+}
+
 # holder_hint <vid:pid>: one sentence on why a radio's tool cannot open it, or nothing.
 holder_hint() {
   local h; h=$(usb_holder "$1")

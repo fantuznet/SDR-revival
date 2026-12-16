@@ -410,6 +410,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
   If your /etc/sdrbox/stations.yaml came from the old example, remove
   `upconverter: spyverter` from the Airspy unless one is fitted and change its
   station to `profiles: [all]` without `offset:`.
+- Packages built between releases (`scripts/build-debs.sh`) now carry a
+  `+gitN.gHASH` version suffix, so `dpkg -l` and the dashboard show which
+  commit is installed instead of the last tag's plain `0.8.0`; the commit is
+  also written to `sdrbox/BUILD_COMMIT` for `sdrbox perf` reports.
+- A station whose program is not installed (exit 127, or a shell saying
+  `command not found`, e.g. `AIS-catcher`, or `airspy_adsb` inside the
+  Airspy ADS-B pipeline) now fails at once with "<program> is not
+  installed" in its log, the health check and the station table, instead
+  of five restarts with a bare exit code. The radio menus grey out ADS-B on
+  an Airspy or bladeRF when `airspy_adsb` / `bladeRF_adsb` is missing, even
+  if `readsb` is there. Found on a real Debian 13 box.
+- The daily health check (`sdr-healthcheck.service`) left OpenWebRX+
+  stopped whenever a check failed (a radio not plugged in): it stopped the
+  container first and only started it again after a successful check. It
+  now restarts it in every case, and only if it was running. A radio that
+  an sdrbox station, OpenWebRX+ or SDR++ is streaming from is reported as
+  "in use by another program (pid, command): not tested" (WARN) instead of
+  a FAIL every day.
+- The dashboard's and kiosk's OpenWebRX+ link used the box's bare host name
+  (`http://<hostname>:8073`, from the service file), which other computers
+  on the LAN often cannot resolve; it now uses the address the page was
+  opened with.
 - A HackRF in use no longer looks unplugged. SoapyHackRF opens each HackRF to
   list it, so one that OpenWebRX+, a station's sdrdsp or SDR++ was streaming
   from vanished from sdrbox's radio scan: the dashboard said "not plugged
