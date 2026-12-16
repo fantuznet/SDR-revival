@@ -242,9 +242,17 @@ class MetricsExtension(Extension):
         if disk is not None:
             free_gb = disk[0] / 1e9
             if free_gb < self.min_free_gb / 4:
-                out.append(Result("disk", "free space", "FAIL", f"{free_gb:.1f} GB left"))
+                out.append(
+                    Result(
+                        "disk", "free space", "FAIL", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
+                    )
+                )
             elif free_gb < self.min_free_gb:
-                out.append(Result("disk", "free space", "WARN", f"{free_gb:.1f} GB left"))
+                out.append(
+                    Result(
+                        "disk", "free space", "WARN", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
+                    )
+                )
         out += [Result(*r) for r in self.gpu.health()]
         if self.media is None:
             self.media = wear.system_media()

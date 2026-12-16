@@ -1,0 +1,173 @@
+import io
+import json
+import os
+import subprocess
+import time
+
+import pytest
+
+from sdrbox import clean, cli, storage
+
+GB = 10**9
+
+
+def old(path, hours=5, size=0, text=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        path.write_text(text)
+    else:
+        path.write_bytes(b"\0" * size)
+    t = time.time() - hours * 3600
+    os.utime(path, (t, t))
+    return path
+
+
+def recorder():
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    run.calls = calls
+    return run
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    data = tmp_path / "srv"
+    data.mkdir()
+    conf = tmp_path / "sdr-box.conf"
+    conf.write_text(f"SDR_DATA={data}\nMIN_FREE_GB=20\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    # Every path is on one test filesystem; "/" counts as the same disk.
+    monkeypatch.setattr(clean, "_fs_id", lambda p: 1)
+    monkeypatch.setattr(clean.shutil, "which", lambda name: f"/usr/bin/{name}")
+    return data, conf, state
+
+
+def disk(free_gb, total_gb=1000, deleted_frees=None):
+    """A fake disk whose free space grows with every deleted byte under ``deleted_frees``."""
+    state = {"free": free_gb * GB}
+
+    def free(path):
+        extra = 0
+        if deleted_frees is not None:
+            extra = deleted_frees[0] - sum(
+                f.stat().st_size for f in deleted_frees[1].rglob("*") if f.is_file()
+            )
+        return state["free"] + extra, total_gb * GB
+
+    return free
+
+
+def test_min_free_is_capped_on_a_small_disk(tmp_path):
+    conf = tmp_path / "c"
+    conf.write_text("MIN_FREE_GB=20\n")
+    assert clean.min_free_bytes(500 * GB, conf) == 20 * GB
+    assert clean.min_free_bytes(32 * GB, conf) == int(32 * GB * 0.15)
+    conf.write_text("MIN_FREE_GB=oops\n")
+    assert clean.min_free_bytes(500 * GB, conf) == 20 * GB
+
+
+def test_enough_space_touches_nothing(box):
+    data, conf, state = box
+    rec = old(data / "recordings" / "a.cs16", size=10)
+    run = recorder()
+    rep = clean.run_clean(data, state, conf, run=run, free=disk(50))
+    assert run.calls == [] and rec.exists() and not rep.still_low
+    assert json.loads((state / clean.REPORT).read_text())["disks"][0]["min_free"] == 20 * GB
+
+
+def test_cheap_steps_first_and_stop_when_enough(box):
+    data, conf, state = box
+    rec = old(data / "recordings" / "a.cs16", size=10)
+    calls = {"n": 0}
+
+    def free(path):  # apt-get clean already frees enough
+        calls["n"] += 1
+        return (5 if calls["n"] == 1 else 30) * GB, 1000 * GB
+
+    run = recorder()
+    rep = clean.run_clean(data, state, conf, run=run, free=free)
+    assert [c[0] for c in run.calls] == ["apt-get", "docker", "journalctl"]
+    assert ["docker", "image", "prune", "-f"] in run.calls  # dangling layers only, never -a
+    assert rec.exists() and not rep.still_low
+
+
+def test_oldest_recordings_go_first_and_protected_ones_stay(box):
+    data, conf, state = box
+    rec = data / "recordings"
+    oldest = old(rec / "st" / "old.sigmf-data", hours=50, size=3000)
+    old(rec / "st" / "old.sigmf-meta", hours=50, text=json.dumps({"global": {}}))
+    middle = old(data / "iq" / "mid.cs16", hours=20, size=3000)
+    newest = old(rec / "st" / "new.cs16", hours=2, size=3000)
+    fresh = old(rec / "st" / "now.cs16", hours=0.1, size=3000)  # under an hour: never
+    kept = old(rec / "st" / "mark.sigmf-data", hours=90, size=3000)
+    old(rec / "st" / "mark.sigmf-meta", hours=90, text=json.dumps({"annotations": [{"x": 1}]}))
+    pinned = old(rec / "pin" / "p.sigmf-data", hours=90, size=3000)
+    old(rec / "pin" / "p.sigmf-meta", hours=90, text=json.dumps({"global": {"sdrbox:keep": True}}))
+    folder_keep = old(rec / "keepme" / "k.cs16", hours=99, size=3000)
+    old(rec / "keepme" / ".keep", text="")
+    # Need 20 GB, have 20 GB minus 5000 bytes: two oldest deletable groups do it.
+    total = sum(f.stat().st_size for f in data.rglob("*") if f.is_file())
+    free = disk(20 - 5000 / GB, deleted_frees=(total, data))
+    rep = clean.run_clean(data, state, conf, run=recorder(), free=free)
+    assert not oldest.exists() and not (rec / "st" / "old.sigmf-meta").exists()
+    assert not middle.exists()
+    assert newest.exists() and fresh.exists() and kept.exists() and pinned.exists()
+    assert folder_keep.exists()
+    assert not rep.still_low and rep.freed_bytes >= 5000
+    assert any("deleted 3 old recording files" in n for n in rep.notes)
+
+
+def test_dry_run_deletes_nothing_and_reports_still_low(box):
+    data, conf, state = box
+    rec = old(data / "recordings" / "a.cs16", hours=9, size=10)
+    run = recorder()
+    rep = clean.run_clean(data, state, conf, dry_run=True, run=run, free=disk(1))
+    assert run.calls == [] and rec.exists()
+    assert rep.deleted == [str(rec)] and rep.still_low
+    assert not (state / clean.REPORT).exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root")
+def test_root_owned_files_go_back_to_sdr(box, monkeypatch):
+    data, conf, state = box
+    monkeypatch.setattr(storage, "owner_ids", lambda: (4242, 4343))
+    (state / "context").mkdir()
+    (state / "context" / "log.jsonl").write_text("x")
+    (data / "tiles").mkdir()
+    (data / "tiles" / "1.tile").write_text("x")
+    (data / "projects").mkdir()
+    (data / "projects" / "mine").write_text("x")  # not sdrbox's folder: left alone
+    rep = clean.run_clean(data, state, conf, run=recorder(), free=disk(50))
+    for p in (state / "context" / "log.jsonl", data / "tiles" / "1.tile"):
+        assert os.stat(p).st_uid == 4242
+    assert os.stat(data / "projects" / "mine").st_uid == 0
+    assert rep.owners_fixed >= 4
+
+
+def test_cli_needs_root_unless_dry_run(box, monkeypatch):
+    data, _conf, state = box
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    out = io.StringIO()
+    assert cli.main(["clean", "--data", str(data)], out) == 2
+    assert "sudo" in out.getvalue()
+    monkeypatch.setattr(clean, "STATE", state)
+    out = io.StringIO()
+    assert cli.main(["clean", "--last"], out) == 0 and "no clean run yet" in out.getvalue()
+    clean.save(clean.Report(notes=["hello"]), state)
+    out = io.StringIO()
+    cli.main(["clean", "--last"], out)
+    assert "hello" in out.getvalue()
+
+
+def test_doctor_text_mentions_the_last_run(box, monkeypatch):
+    data, _conf, state = box
+    monkeypatch.setattr(storage, "data_dir", lambda conf=None: data)
+    assert "no `sdrbox clean` run yet" in clean.doctor_text(state)
+    clean.save(clean.Report(notes=["journal trimmed"], still_low=["/"]), state)
+    text = clean.doctor_text(state)
+    assert "journal trimmed" in text and "WARN still low" in text
