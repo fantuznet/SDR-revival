@@ -117,12 +117,16 @@ flowchart LR
     port}`; with `--auto-power-cycle` a watcher cycles a radio whose station
     failed or that vanished while in use, then restarts the station, within a
     cooldown and a daily cap.
-13. **TX guard** (`txguard.py`). sdrbox still never transmits; `sdrdsp
+13. **TX guard** (`txguard.py`). Stations never transmit; `sdrdsp
     tx-test` calls `POST /api/tx/begin` before keying up. The guard works out
     each station's RF range (decoder frequency and rate, OpenWebRX+ profile
     bands), stops the running ones within `guard` of the TX frequency plus
     those listed, frees the transmitting radio, and restarts them on `POST
-    /api/tx/end` or after `max_seconds`.
+    /api/tx/end` or after `max_seconds`. The TX page (`txconsole.py`, off
+    unless `serve --allow-tx`, a token and `licence: callsign`) runs `sdrdsp
+    tx-test` as a separate supervised process through the same guard, holds
+    the radio's lease meanwhile, and logs every step
+    ([transmit.md](transmit.md)).
 14. **Regions** (`regions.py`, data in `sdrbox/regions/*.yaml` and
     `/etc/sdrbox/regions/`). Adds region profiles to the OpenWebRX+
     catalogue (`openwebrx.section_for`), and serves notes and presets. It
@@ -244,6 +248,8 @@ stations:
 
 ## Not in scope
 
-- sdrbox never transmits. TX stays manual (SDR++, GNU Radio, PortaPack) on
-  a device marked `free`. `sdrdsp tx-test` is refused as a station command.
+- Stations never transmit: `sdrdsp tx-test` is refused as a station
+  command. TX is by hand (SDR++, GNU Radio, PortaPack, `sdrdsp tx-test`) or
+  from the TX page, one supervised transmission at a time
+  ([transmit.md](transmit.md)).
 - No DSP inside sdrbox. Receive chains run in separate sdrdsp processes.

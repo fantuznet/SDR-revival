@@ -41,6 +41,7 @@ def server(tmp_path_factory):
     data["schedules"] = {
         k: v for k, v in data["schedules"].items() if v.get("station") != "airband"
     }
+    data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
     stations.write_text(yaml.safe_dump(data, sort_keys=False))
     (tmp / "backups").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
@@ -65,6 +66,7 @@ def server(tmp_path_factory):
             "--port",
             str(port),
             "--allow-edit",
+            "--allow-tx",
             "--backup-dir",
             str(tmp / "backups"),
             "--token-file",
@@ -419,6 +421,49 @@ def test_rfmap_panel(page):
     page.fill("#rm-freq", "99G")
     page.click("#rm-go")
     expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+
+
+def test_transmit_page_arm_confirm_stop(page, server):
+    """TX page with the --simulate stand-in: refused outside the bands, then
+    arm, confirm with the callsign, on air (the dashboard shows it), STOP."""
+    log_in(page)
+    expect(page.locator("#tx-link")).to_be_visible(timeout=15000)
+    page.click("#tx-link")
+    expect(page).to_have_url(re.compile(r"/tx$"))
+    expect(page.locator("#who")).to_contain_text("HB9GUS")
+    expect(page.locator("#sim")).to_be_visible()
+    expect(page.locator("#off")).to_be_hidden()
+    expect(page.locator("#t-bands")).to_contain_text("70 cm")
+    page.select_option("#t-device", "hackrf")
+    page.select_option("#t-mode", "cw")
+    page.fill("#t-freq", "98.5M")
+    page.check("#t-dummy")
+    page.click("#arm")
+    expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
+
+    page.fill("#t-freq", "432.5M")
+    page.fill("#t-text", "test")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=15000)
+    expect(page.locator("#plan")).to_contain_text("70 cm")
+    page.fill("#t-confirm", "HB9XXX")
+    page.click("#fire")
+    expect(page.locator("#fire-err")).to_contain_text("callsign exactly")
+    page.fill("#t-confirm", "HB9GUS")
+    page.click("#fire")
+    expect(page.locator("#onair-text")).to_contain_text("ON AIR", timeout=10000)
+    expect(page.locator("#stop")).to_be_enabled()
+
+    # The main dashboard shows it too; back on the TX page, STOP ends it.
+    page.goto(server["url"])
+    expect(page.locator("#tx-link")).to_contain_text("ON AIR", timeout=15000)
+    page.click("#tx-link")
+    expect(page.locator("#stop")).to_be_enabled(timeout=10000)
+    page.click("#stop")
+    expect(page.locator("#onair-text")).to_contain_text("stopped by hand", timeout=10000)
+    expect(page.locator("#stop")).to_be_disabled()
+    expect(page.locator("#audit")).to_contain_text("ended")
+    expect(page.locator("#audit")).to_contain_text("fire")
 
 
 def test_device_menu_lists_every_feature(page):

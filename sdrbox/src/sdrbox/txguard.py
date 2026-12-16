@@ -18,6 +18,9 @@ API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60},
 POST /api/tx/end, GET /api/tx. Stations whose frequency sdrbox cannot
 know (sdrdsp multi) are paused to be safe. Filters and attenuators are
 still needed: see docs/rf-frontend.md.
+
+The dashboard's TX page (sdrbox/txconsole.py, `serve --allow-tx`) lives here
+too: it transmits through the same guard.
 """
 
 from __future__ import annotations
@@ -164,6 +167,7 @@ class TxGuard(Extension):
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.console: Any = None  # txconsole.TxConsole, set by make_extension
 
     # -- the two calls --------------------------------------------------
     def _tx_device(self, device: str | None) -> str | None:
@@ -246,6 +250,8 @@ class TxGuard(Extension):
 
     def stop(self) -> None:
         self._stop.set()
+        if self.console is not None:
+            self.console.shutdown()
         if self.session is not None:
             self.end("sdrbox stopping")
 
@@ -279,9 +285,35 @@ class TxGuard(Extension):
         def tx_end():
             return self.end()
 
+        if self.console is not None:
+            self.console.routes(app)
+
     def status(self) -> dict:
-        return {"active": self.session.view() if self.session else None}
+        out: dict = {"active": self.session.view() if self.session else None}
+        if self.console is not None:
+            out["console"] = self.console.summary()
+        return out
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--allow-tx",
+        action="store_true",
+        help="turn on the dashboard's TX page (needs a token and licence: callsign; "
+        "HackRF/bladeRF, TX band allowlist only)",
+    )
 
 
 def make_extension(args, config: Config, manager) -> TxGuard:
-    return TxGuard(manager, parse_section(config.sections.get("tx_guard"), config.stations))
+    from .txconsole import TxConsole
+    from .txconsole import parse_section as console_section
+
+    guard = TxGuard(manager, parse_section(config.sections.get("tx_guard"), config.stations))
+    guard.console = TxConsole(
+        manager,
+        guard,
+        console_section(config.sections.get("tx_console")),
+        allow_tx=bool(getattr(args, "allow_tx", False)),
+        token_set=bool(getattr(args, "token_set", False)),
+    )
+    return guard
