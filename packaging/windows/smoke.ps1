@@ -15,7 +15,7 @@ function Check($what, [scriptblock]$test) {
     $out = & $test 2>&1 | Out-String
     if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE`n$out" }
     Write-Output "ok   $what"
-    if ($out.Trim()) { $out.Trim() -split "`n" | Select-Object -First 8 | ForEach-Object { "       $_" } }
+    if ($out.Trim()) { $out.Trim() -split "`n" | Select-Object -First 30 | ForEach-Object { "       $_" } }
   } catch {
     Write-Output "FAIL $what`n$_"
     $failures.Add($what)
@@ -58,6 +58,9 @@ Check 'POSIX pipeline (sh, env, dd)' {
 $pins = Get-Content -Raw "$PSScriptRoot\decoders.json" | ConvertFrom-Json
 foreach ($d in $pins.decoders) {
   Check "decoder $($d.name) is on PATH" { InEnv "where $($d.exe)" }
+}
+Check 'direwolf starts on audio from a pipe (first lines shown)' {
+  InEnv "sh -c `"head -c 96000 /dev/zero | direwolf -c '$($Home_ -replace '\\','/')/app/scripts/direwolf-rx.conf' -r 48000 -t 0 - 2>&1 | head -n 25`""
 }
 Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" --simulate demo status" }
 Check 'sdrbox stores its files under data\' {

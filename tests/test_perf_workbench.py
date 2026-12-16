@@ -185,7 +185,9 @@ def test_replay_into_multimon(aprs_recording):
 
 @pytest.mark.skipif(not shutil.which("direwolf"), reason="direwolf not installed")
 def test_replay_into_direwolf(aprs_recording):
-    p = _replay(aprs_recording, None, f"direwolf -c {DIREWOLF_CONF} -r 48000 -t 0 -")
+    p = _replay(
+        aprs_recording, None, f"direwolf -c {shlex.quote(DIREWOLF_CONF.as_posix())} -r 48000 -t 0 -"
+    )
     got = {line.split(":>")[-1] for line in p.stdout.splitlines() if "N0CALL-9>APRS" in line}
     assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]
 
