@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.10.0] - 2026-12-16
+
 ### Added
 
 - Unattended running ([docs/maintenance.md](docs/maintenance.md)):
@@ -183,6 +187,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Workbench: Compare showed one run's view instead when opened within 1.5 s
   of starting a replay. Nightly: the flake hunt's two failures (a test that
   assumed root, a browser test that could not run twice).
+- `sdrdsp invent gps-tof --live` (and `echo-tof`) on an RTL-SDR or HackRF
+  tuned a quarter of the sample rate off the signal (512 kHz at 2.048 MS/s)
+  and then refused its own recording; spread signals are now tuned right on
+  the frequency, and recordings slightly off L1 are shifted instead of
+  refused (found on a real RTL-SDR).
 
 ## [0.9.0] - 2026-12-16
 
