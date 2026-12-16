@@ -1,0 +1,15 @@
+:Product: Daily Geomagnetic Data          DGD.txt
+:Issued: 1530 UT 14 Dec 2026
+#
+#  Prepared by the U.S. Dept. of Commerce, NOAA, Space Weather Prediction Center
+#  Please send comment and suggestions to SWPC.Webmaster@noaa.gov
+#
+#               Last 30 Days Daily Geomagnetic Data
+#
+#
+#                Middle Latitude        High Latitude            Estimated
+#              - Fredericksburg -     ---- College ----      --- Planetary ---
+#  Date        A     K-indices        A     K-indices        A     K-indices
+2026 12 12     5  1 1 2 2 1 1 1 2     3  0 0 1 2 1 0 0 1     6   1.33  1.00  2.00  2.00  1.33  1.00  1.33  2.00
+2026 12 13     2  0 0 0 0 0 1 1 2     0  0 0 0 0 0 0 0 1     2   0.67  0.33  0.00  0.00  0.00  0.67  0.67  2.00
+2026 12 14    -1  2 2 3 2 2-1-1-1    -1  0 1 1 4 4-1-1-1     8   2.67  2.67  2.33  2.33  2.00 -1.00 -1.00 -1.00

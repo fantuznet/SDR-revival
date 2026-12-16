@@ -527,6 +527,17 @@ class Store:
             "fts": self.fts,
         }
 
+    def hourly(self, since: float) -> list[dict]:
+        """Decodes per hour, kind and station since `since`, with distinct senders."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT CAST(ts / 3600 AS INTEGER) * 3600 hour, kind, station,"
+                " count(*) n, count(DISTINCT ident) idents"
+                " FROM messages WHERE ts >= ? GROUP BY hour, kind, station ORDER BY hour",
+                (since,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def count(self) -> int:
         with self._lock:
             return self._db.execute("SELECT count(*) FROM messages").fetchone()[0]
