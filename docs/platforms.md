@@ -110,8 +110,10 @@ so nothing is hidden: everything the radio could do is listed, with the
 one command that adds it.
 
 Transmitting (HackRF and bladeRF) always goes through the TX guard, your
-`tx-bands` file and a callsign: [gadgets.md](gadgets.md), and
-`sdrdsp tx-test --help`.
+`tx-bands` file and a callsign: the dashboard's Transmit page
+([transmit.md](transmit.md)), the gadgets ([gadgets.md](gadgets.md)) and
+`sdrdsp tx-test --help`. It works the same on the PC, the live USB and the
+Pi, which all carry sdrdsp.
 
 ## Adding a component
 

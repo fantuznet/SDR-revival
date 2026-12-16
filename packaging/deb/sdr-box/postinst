@@ -5,7 +5,7 @@ case "$1" in
   configure|abort-upgrade|abort-deconfigure|abort-remove)
     # The blacklist applies from the next boot; unload the drivers now if they are idle.
     if [ -z "${DPKG_ROOT:-}" ] && [ -z "$2" ] && command -v modprobe >/dev/null 2>&1; then
-      for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf; do
+      for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf airspy; do
         modprobe -r "$m" >/dev/null 2>&1 || true
       done
     fi

@@ -64,6 +64,8 @@ case "$MODE" in
     SDRBOX_YES=1 "$REPO/scripts/01-install.sh" --no-docker --no-gui --with-debs --skip-extras adsb,ais-acars
     VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
     check "blacklist installed by the sdr-box package" test -f /usr/lib/modprobe.d/sdr-box-blacklist.conf
+    check "blacklist keeps the kernel Airspy and HackRF drivers off" \
+      bash -c 'grep -qx "blacklist airspy" /usr/lib/modprobe.d/sdr-box-blacklist.conf && grep -qx "blacklist hackrf" /usr/lib/modprobe.d/sdr-box-blacklist.conf'
     check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
     check "rtl_test, hackrf_info, airspy_info, bladeRF-cli on PATH" \
       bash -c 'command -v rtl_test && command -v hackrf_info && command -v airspy_info && command -v bladeRF-cli'

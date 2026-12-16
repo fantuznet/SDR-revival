@@ -104,6 +104,9 @@ if [[ $MODE != install ]]; then
     ubuntu) chk "Ubuntu universe component" grep -rqsE '(^|\s)universe' /etc/apt/sources.list /etc/apt/sources.list.d/ ;;
   esac
   chk "kernel driver blacklist" have_file /etc/modprobe.d/sdr-box-blacklist.conf /usr/lib/modprobe.d/sdr-box-blacklist.conf
+  chk "blacklist covers the Airspy V4L2 driver" grep -qs '^blacklist airspy' /etc/modprobe.d/sdr-box-blacklist.conf /usr/lib/modprobe.d/sdr-box-blacklist.conf
+  chk "no kernel SDR driver loaded (airspy, hackrf, dvb_usb_rtl28xxu)" \
+    bash -c '! grep -qE "^(airspy|hackrf|dvb_usb_rtl28xxu|rtl2832_sdr) " /proc/modules'
   chk "udev rule (radios for group plugdev)" have_file /etc/udev/rules.d/60-sdr-box.rules /usr/lib/udev/rules.d/60-sdr-box.rules
   TARGET_USER="$(target_user)"
   chk "$TARGET_USER in group plugdev" in_plugdev "$TARGET_USER"
@@ -185,7 +188,7 @@ if [[ $FULL_DEBS == 0 ]]; then
   # With --with-debs the sdr-box package installs it to /usr/lib/modprobe.d.
   install -m 0644 ../system/modprobe-sdr-box-blacklist.conf /etc/modprobe.d/sdr-box-blacklist.conf
 fi
-for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf; do
+for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf airspy; do
   modprobe -r "$m" 2>/dev/null || true
 done
 

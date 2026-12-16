@@ -37,7 +37,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
   GPS (gnss-sdr), within each radio's range.
 - docs/platforms.md: components x platforms and features x radios, generated
   from the code (`tools/make_platform_matrix.py`, checked in CI).
-
+- TX page in the dashboard (`/tx`, the **Transmit** link) for licensed
+  amateurs: CW beacon, NBFM test tone, APRS packets with your callsign, or
+  playback of one of your own IQ recordings, from the HackRF or the bladeRF.
+  Off unless `sdrbox serve --allow-tx`, a dashboard token and `licence:
+  callsign` are all set. Arm (power limits, `sdrdsp tx-test --check` against
+  the TX band allowlist), confirm by typing the callsign, a big STOP button,
+  a hard time limit, the TX guard pauses nearby receivers and sdrbox holds
+  the radio meanwhile; every step goes to `/var/lib/sdrbox/tx-audit.jsonl`
+  (`tx_console:` section, docs/transmit.md). OpenWebRX+ stays receive-only.
+- `sdrdsp tx-test` modes `aprs` (AX.25 via AFSK1200, `--aprs-text`,
+  `--packets`) and `playback` (`--file`, CW ID before and after), `--text`
+  for the CW/MCW message, `--max-seconds`, `--check` (the plan as JSON, no
+  GNU Radio needed), a device with Soapy args (`hackrf:serial=...`), and
+  `sdrdsp tx-bands` (the allowlist as JSON).
 - Every receiver's dropdown in the dashboard now lists everything that radio
   can do, from one capability table (`sdrbox/src/sdrbox/capabilities.py`):
   explore (free for SDR++ / GNU Radio), live spectrum, decoders, watches,
@@ -246,6 +259,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Airspy is no longer grabbed by the kernel's V4L2 SDR driver (`airspy`,
+  seen as `Registered as swradio0` in `dmesg`), which kept `airspy_info`,
+  SoapyAirspy and OpenWebRX+ from opening it. The sdr-box blacklist now has
+  `blacklist airspy` on the PC, live and Raspberry Pi images; `01-install.sh`
+  and the `sdr-box` package unload it right away. `01-install.sh --check`
+  checks it, and `02-check-devices.sh`, `05-smoke-test.sh` and `sdrbox doctor`
+  say which kernel driver or program holds a radio that cannot be opened.
 - Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
   every live update (about once a second) rebuilt the receiver cards, station
   table and panels with `innerHTML`, so an open menu closed, its pick snapped

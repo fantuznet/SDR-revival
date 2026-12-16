@@ -1,0 +1,774 @@
+"""TX page: transmit from the dashboard with the HackRF or the bladeRF.
+
+Licensed amateurs only. sdrbox's stations stay receive-only; this page runs
+`sdrdsp tx-test` as a separate, supervised process, one transmission at a
+time, and only when every one of these holds:
+
+- `sdrbox serve --allow-tx` (off by default)
+- a dashboard token exists (`sudo sdrbox token`): the page and its API need
+  the login, the dashboard is otherwise open to the whole LAN
+- `licence: {country: CH, callsign: HB9GUS}` in the stations file: every
+  transmission identifies with that callsign, which nobody can type over
+
+A transmission is two steps. Arm sends the request (radio, frequency, mode,
+gain, length); sdrbox checks the power limits below and asks `sdrdsp tx-test
+--check` whether the signal and the LO sit inside one band of the TX
+allowlist (config/tx-bands.toml or /etc/sdrdsp/tx-bands.toml). Fire, within
+`arm_seconds`, needs the callsign typed again. The TX guard then pauses the
+receive stations near the frequency and the radio's own station, sdrbox
+holds the radio's lease, and sdrdsp transmits. Stop (or `max_seconds`, or
+sdrbox stopping) sends Ctrl-C, then kills it. Every step goes to the audit
+log, one JSON object per line; if the log cannot be written nothing is sent.
+
+    tx_console:
+      max_seconds: 120              # longest transmission (the guard's max_seconds caps it too)
+      max_gain: {hackrf: 10, bladerf: -10}   # TX gain ceilings in dB
+      allow_amp: false              # HackRF 14 dB amplifier
+      arm_seconds: 60               # how long an armed request waits for Fire
+      audit_log: /var/lib/sdrbox/tx-audit.jsonl
+      modes: [cw, nbfm, aprs, playback]
+
+With simulated radios (`--simulate demo`) Fire runs a stand-in that sends
+nothing, so the page can be tried (and tested) anywhere.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .config import ConfigError
+from .units import format_hz, parse_hz
+
+OWNER = "TX console"
+DEFAULT_AUDIT = Path("/var/lib/sdrbox/tx-audit.jsonl")
+MODES = {
+    "cw": "CW beacon",
+    "nbfm": "Test tone (NBFM)",
+    "aprs": "APRS packet",
+    "playback": "Playback of a recording",
+}
+# Same as sdrdsp/devices.py (tests/test_consistency.py compares them).
+TX_GAIN = {"hackrf": (0.0, 47.0), "bladerf": (-35.0, 25.0)}
+TX_DEFAULT_GAIN = {"hackrf": 0.0, "bladerf": -20.0}
+DEFAULT_MAX_GAIN = {"hackrf": 10.0, "bladerf": -10.0}
+TEXT_MAX = 40
+BEACON_TEXT = re.compile(r"[A-Za-z0-9 /?.,=-]*")
+STOP_GRACE = 3.0  # seconds between Ctrl-C and kill
+START_SLACK = 15.0  # radio start-up on top of the planned length
+
+# Stand-in for sdrdsp under --simulate: says what it would do, sends nothing.
+SIMULATED = r"""
+import signal, sys, time
+stop = []
+signal.signal(signal.SIGINT, lambda *a: stop.append(1))
+signal.signal(signal.SIGTERM, lambda *a: stop.append(1))
+secs = float(sys.argv[1])
+print("simulated radio: nothing is transmitted", flush=True)
+t0 = time.monotonic()
+while not stop and time.monotonic() - t0 < secs:
+    time.sleep(0.05)
+print("stopped" if stop else "done", flush=True)
+"""
+
+
+class ConsoleError(Exception):
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class ConsoleConfig:
+    max_seconds: float = 120.0
+    max_gain: dict = field(default_factory=lambda: dict(DEFAULT_MAX_GAIN))
+    allow_amp: bool = False
+    arm_seconds: float = 60.0
+    audit_log: Path | None = None  # None: DEFAULT_AUDIT (simulated: in the data directory)
+    modes: tuple[str, ...] = tuple(MODES)
+
+
+def parse_section(raw: Any) -> ConsoleConfig:
+    if raw is None:
+        return ConsoleConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("tx_console: expected a mapping")
+    known = {"max_seconds", "max_gain", "allow_amp", "arm_seconds", "audit_log", "modes"}
+    if unknown := set(raw) - known:
+        raise ConfigError(f"tx_console: unknown keys {', '.join(sorted(unknown))}")
+    try:
+        max_seconds = float(raw.get("max_seconds", 120))
+        arm_seconds = float(raw.get("arm_seconds", 60))
+        gains = dict(DEFAULT_MAX_GAIN)
+        for k, v in (raw.get("max_gain") or {}).items():
+            if k not in TX_GAIN:
+                raise ConfigError(f"tx_console: max_gain: {k} cannot transmit (hackrf, bladerf)")
+            lo, hi = TX_GAIN[k]
+            if not lo <= float(v) <= hi:
+                raise ConfigError(f"tx_console: max_gain: {k} must be {lo:g}..{hi:g} dB")
+            gains[k] = float(v)
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise ConfigError(f"tx_console: {exc}") from None
+    if not 0 < max_seconds <= 900:
+        raise ConfigError("tx_console: max_seconds must be 1..900")
+    if not 5 <= arm_seconds <= 600:
+        raise ConfigError("tx_console: arm_seconds must be 5..600")
+    modes = tuple(str(m) for m in (raw.get("modes") or MODES))
+    if bad := [m for m in modes if m not in MODES]:
+        raise ConfigError(f"tx_console: unknown modes {', '.join(bad)} ({', '.join(MODES)})")
+    return ConsoleConfig(
+        max_seconds=max_seconds,
+        max_gain=gains,
+        allow_amp=bool(raw.get("allow_amp", False)),
+        arm_seconds=arm_seconds,
+        audit_log=Path(str(raw["audit_log"])) if raw.get("audit_log") else None,
+        modes=modes,
+    )
+
+
+def _now_iso(t: float) -> str:
+    return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+
+
+@dataclass
+class Armed:
+    id: str
+    request: dict
+    plan: dict
+    argv: list[str]
+    device: str  # configured device name
+    device_key: str
+    client: str
+    expires: float
+
+
+@dataclass
+class Transmission:
+    armed: Armed
+    proc: Any
+    started: float
+    until: float
+    lines: deque = field(default_factory=lambda: deque(maxlen=200))
+    stop_reason: str | None = None
+    ended: float | None = None
+    exit_code: int | None = None
+
+    def view(self, now: float) -> dict:
+        r = self.armed.request
+        return {
+            "id": self.armed.id,
+            "device": self.armed.device,
+            "mode": r["mode"],
+            "freq": r["freq"],
+            "gain": r["gain"],
+            "amp": r["amp"],
+            "band": self.armed.plan.get("band"),
+            "what": self.armed.plan.get("what"),
+            "started": self.started,
+            "until": self.until,
+            "elapsed": round((self.ended or now) - self.started, 1),
+            "on_air": self.ended is None,
+            "stop_reason": self.stop_reason,
+            "exit_code": self.exit_code,
+            "lines": list(self.lines)[-20:],
+        }
+
+
+class TxConsole:
+    def __init__(
+        self,
+        manager: Any,
+        guard: Any,
+        conf: ConsoleConfig,
+        *,
+        allow_tx: bool,
+        token_set: bool,
+        popen: Callable[..., Any] = subprocess.Popen,
+        run: Callable[..., Any] = subprocess.run,
+        clock: Callable[[], float] = time.time,
+        simulate: bool | None = None,
+    ):
+        self.manager = manager
+        self.guard = guard
+        self.conf = conf
+        self.allow_tx = allow_tx
+        self.token_set = token_set
+        self.popen = popen
+        self.run = run
+        self.clock = clock
+        self._simulate = simulate
+        self.armed: dict[str, Armed] = {}
+        self.current: Transmission | None = None
+        self.last: Transmission | None = None
+        self._lock = threading.RLock()
+        self._bands: list | None = None
+
+    # -- what is allowed ----------------------------------------------------
+    @property
+    def simulated(self) -> bool:
+        if self._simulate is not None:
+            return self._simulate
+        from .inventory import SimulatedBackend
+
+        return bool(self.manager.settings.demo) or isinstance(
+            self.manager.backend, SimulatedBackend
+        )
+
+    def licence(self) -> dict | None:
+        from .regions import licence
+
+        try:
+            return licence(self.manager.config)
+        except ConfigError:
+            return None
+
+    def callsign(self) -> str | None:
+        lic = self.licence() or {}
+        return str(lic.get("callsign") or "").upper() or None
+
+    def reasons(self) -> list[str]:
+        """Why the page cannot transmit; empty when it can."""
+        out = []
+        if not self.allow_tx:
+            out.append("TX is off: start sdrbox serve with --allow-tx")
+        if not self.token_set:
+            out.append("no dashboard token: create one with `sudo sdrbox token` first")
+        if not self.callsign():
+            out.append(
+                "no callsign: add licence: {country: CH, callsign: <yours>} to the stations file"
+            )
+        return out
+
+    def _driver(self, r: Any) -> str:
+        return r.spec.match.get("driver") or (r.device.driver if r.device else "")
+
+    def devices(self) -> list[dict]:
+        out = []
+        for name, r in self.manager.resolved.items():
+            driver = self._driver(r)
+            if driver not in TX_GAIN:
+                continue
+            lo, hi = TX_GAIN[driver]
+            item = {
+                "name": name,
+                "driver": driver,
+                "present": r.device is not None,
+                "gain_min": lo,
+                "gain_max": min(hi, self.conf.max_gain.get(driver, hi)),
+                "gain_default": TX_DEFAULT_GAIN[driver],
+                "amp": driver == "hackrf" and self.conf.allow_amp,
+                "options": dict(r.spec.options),
+            }
+            if r.device is None:
+                item["why"] = r.problem or "not connected"
+            elif getattr(r.device, "remote", None):
+                item["why"] = "a remote radio: transmit only from radios plugged into this box"
+            else:
+                holder = self.manager.leases.holder(r.device.key)
+                jobs = self.manager.supervisor.active_on(r.device.key)
+                if jobs:
+                    item["station"] = jobs[0].name  # the guard pauses it during TX
+                if holder and holder != OWNER and not jobs:
+                    item["why"] = f"held by {holder}"
+            item["ok"] = "why" not in item
+            out.append(item)
+        return out
+
+    def recordings(self) -> list[dict]:
+        from .workbench import Catalog, capture_dirs
+
+        try:
+            caps = Catalog(capture_dirs(self.manager)).scan()
+        except Exception:  # an unreadable folder must not take the page down
+            return []
+        keep = ("id", "name", "sample_rate", "frequency", "seconds", "datatype", "station")
+        return [{k: c.get(k) for k in keep} for c in caps if c.get("seconds")]
+
+    # -- sdrdsp -------------------------------------------------------------------
+    def _sdrdsp(self) -> tuple[list[str], Path]:
+        from .sdrdsp_jobs import default_python, default_repo_dir
+
+        return [default_python(), "-m", "sdrdsp"], default_repo_dir()
+
+    def bands(self) -> list[dict]:
+        if self._bands is None:
+            base, cwd = self._sdrdsp()
+            try:
+                res = self.run(
+                    [*base, "tx-bands"], cwd=cwd, capture_output=True, text=True, timeout=30
+                )
+                self._bands = json.loads(res.stdout)["bands"] if res.returncode == 0 else []
+            except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                return []
+        return self._bands
+
+    def _check(self, argv: list[str]) -> dict:
+        base, cwd = self._sdrdsp()
+        try:
+            res = self.run(
+                [*base, *argv, "--check"], cwd=cwd, capture_output=True, text=True, timeout=60
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ConsoleError(f"cannot run sdrdsp to check the request: {exc}", 503) from None
+        try:
+            plan = json.loads(res.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            tail = (res.stderr or res.stdout or "").strip().splitlines()[-1:] or ["no output"]
+            raise ConsoleError(f"sdrdsp refused: {tail[0]}", 422) from None
+        if not plan.get("ok"):
+            raise ConsoleError(f"refused: {plan.get('refused', 'unknown reason')}", 422)
+        return plan
+
+    # -- the request -----------------------------------------------------------
+    def _validate(self, body: Any) -> tuple[dict, list[str], Any]:
+        if not isinstance(body, dict):
+            raise ConsoleError("body must be a JSON object", 400)
+        if reasons := self.reasons():
+            raise ConsoleError("; ".join(reasons), 403)
+        if body.get("dummy_load") is not True:
+            raise ConsoleError("confirm that a dummy load or a filtered antenna is connected", 422)
+        devices = {d["name"]: d for d in self.devices()}
+        name = str(body.get("device", ""))
+        dev = devices.get(name)
+        if dev is None:
+            raise ConsoleError(f"{name!r} is not a HackRF or bladeRF of this box", 422)
+        if not dev["ok"]:
+            raise ConsoleError(f"{name}: {dev['why']}", 409)
+        mode = str(body.get("mode", ""))
+        if mode not in self.conf.modes:
+            raise ConsoleError(f"mode must be one of {', '.join(self.conf.modes)}", 422)
+        try:
+            freq = int(parse_hz(body.get("freq")))
+            gain = float(body.get("gain", dev["gain_default"]))
+            packets = int(body.get("packets", 1))
+        except (TypeError, ValueError) as exc:
+            raise ConsoleError(str(exc), 422) from None
+        if not dev["gain_min"] <= gain <= dev["gain_max"]:
+            raise ConsoleError(
+                f"TX gain for {name} must be {dev['gain_min']:g}..{dev['gain_max']:g} dB "
+                "(tx_console: max_gain)",
+                422,
+            )
+        amp = bool(body.get("amp", False))
+        if amp and not dev["amp"]:
+            raise ConsoleError("the HackRF amplifier is off (tx_console: allow_amp)", 422)
+        text = str(body.get("text", "") or "").strip()
+        aprs_text = str(body.get("aprs_text", "") or "").strip()
+        if len(text) > TEXT_MAX or not BEACON_TEXT.fullmatch(text):
+            raise ConsoleError(
+                f"beacon text: letters, digits, spaces and / ? . , = -, {TEXT_MAX} at most", 422
+            )
+        if len(aprs_text) > 200 or not aprs_text.isprintable():
+            raise ConsoleError("APRS text: printable, 200 characters at most", 422)
+        r = self.manager.resolved[name]
+        driver = dev["driver"]
+        call = self.callsign()
+        max_s = min(self.conf.max_seconds, float(self.guard.guard.max_seconds))
+        spec = f"{driver}:serial={r.device.serial}" if r.device.serial else driver
+        argv = ["tx-test", spec, str(freq), mode, "--callsign", call, "--max-seconds", f"{max_s:g}"]
+        if mode in ("cw", "nbfm") and text:
+            argv += ["--text", text]
+        if mode == "aprs":
+            argv += ["--packets", str(packets)]
+            if aprs_text:
+                argv += ["--aprs-text", aprs_text]
+        recording = None
+        if mode == "playback":
+            from .workbench import Catalog, capture_dirs
+
+            cid = str(body.get("recording", ""))
+            recording = Catalog(capture_dirs(self.manager)).get(cid) if cid else None
+            if recording is None:
+                raise ConsoleError("pick one of your recordings for playback", 422)
+            argv += ["--file", recording["path"]]
+        request = {
+            "device": name,
+            "driver": driver,
+            "freq": freq,
+            "mode": mode,
+            "gain": gain,
+            "amp": amp,
+            "text": text,
+            "aprs_text": aprs_text,
+            "packets": packets,
+            "recording": recording["name"] if recording else None,
+            "callsign": call,
+        }
+        return request, argv, r
+
+    def _run_argv(self, argv: list[str], request: dict, r: Any, seconds: float) -> list[str]:
+        if self.simulated:
+            return [sys.executable, "-c", SIMULATED, f"{seconds:g}"]
+        base, _ = self._sdrdsp()
+        out = [*base, *argv, "--dummy-load", "--gain", f"{request['gain']:g}", "--no-guard"]
+        if request["amp"]:
+            out.append("--allow-amp")
+        for k, v in r.spec.options.items():  # e.g. xb200=auto for the bladeRF on 2 m
+            out += ["--setting", f"{k}={v}"]
+        return out
+
+    # -- audit ------------------------------------------------------------------
+    @property
+    def audit_path(self) -> Path:
+        if self.conf.audit_log is not None:
+            return self.conf.audit_log
+        if self.simulated:  # a demo or test run never writes the real station log
+            return Path(self.manager.settings.data_dir) / "tx-audit.jsonl"
+        return DEFAULT_AUDIT
+
+    def audit(self, event: str, **data) -> None:
+        """Append one line; raises ConsoleError when the log cannot be written."""
+        entry = {"time": _now_iso(self.clock()), "event": event, **data}
+        path = self.audit_path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, default=str) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError as exc:
+            raise ConsoleError(f"cannot write the TX audit log {path}: {exc}", 503) from None
+
+    def audit_tail(self, limit: int = 50) -> list[dict]:
+        try:
+            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines[-max(1, min(limit, 500)) :]:
+            with contextlib.suppress(ValueError):
+                out.append(json.loads(line))
+        return list(reversed(out))
+
+    # -- arm, fire, stop -----------------------------------------------------------
+    def _expire(self) -> None:
+        now = self.clock()
+        for aid in [a for a, x in self.armed.items() if x.expires <= now]:
+            del self.armed[aid]
+
+    def arm(self, body: Any, client: str) -> dict:
+        try:
+            request, argv, r = self._validate(body)
+            plan = self._check(argv)
+        except ConsoleError as exc:
+            self._audit_refusal("refused", client, body, str(exc))
+            raise
+        armed = Armed(
+            id=secrets.token_hex(8),
+            request=request,
+            plan=plan,
+            argv=argv,
+            device=request["device"],
+            device_key=r.device.key,
+            client=client,
+            expires=self.clock() + self.conf.arm_seconds,
+        )
+        self.audit("armed", client=client, arm_id=armed.id, **request, plan=plan)
+        with self._lock:
+            self._expire()
+            self.armed = {armed.id: armed}  # one armed request at a time
+        pause = self._will_pause(request["freq"])
+        return {
+            "arm_id": armed.id,
+            "expires_in": self.conf.arm_seconds,
+            "confirm": request["callsign"],
+            "plan": plan,
+            "request": request,
+            "will_pause": pause,
+        }
+
+    def _will_pause(self, freq: int) -> dict[str, str]:
+        """Running stations the guard will pause (the radio's own one too)."""
+        from .txguard import RUNNING, affected
+
+        jobs = self.manager.supervisor.jobs()
+        running = {n for n, j in jobs.items() if j.state in RUNNING}
+        out = {
+            n: why
+            for n, why in affected(self.manager.config, self.guard.guard, freq).items()
+            if n in running
+        }
+        return out
+
+    def _audit_refusal(self, event: str, client: str, body: Any, reason: str) -> None:
+        keep = ("device", "freq", "mode", "gain", "amp")
+        req = {k: body.get(k) for k in keep} if isinstance(body, dict) else {}
+        with contextlib.suppress(TypeError, ValueError):  # else logged as typed
+            req["freq"] = int(parse_hz(req["freq"])) if req.get("freq") is not None else None
+        with contextlib.suppress(ConsoleError):
+            self.audit(event, client=client, reason=reason, **req)
+
+    def disarm(self, client: str) -> dict:
+        with self._lock:
+            ids = list(self.armed)
+            self.armed.clear()
+        if ids:
+            with contextlib.suppress(ConsoleError):
+                self.audit("disarmed", client=client, arm_id=ids[0])
+        return {"disarmed": ids}
+
+    def fire(self, body: Any, client: str) -> dict:
+        if not isinstance(body, dict):
+            raise ConsoleError("body must be a JSON object", 400)
+        with self._lock:
+            self._expire()
+            armed = self.armed.get(str(body.get("arm_id", "")))
+            if armed is None:
+                self._audit_refusal("refused", client, {}, "not armed, or the arm expired")
+                raise ConsoleError("not armed, or the arm expired: arm again", 409)
+            if str(body.get("confirm", "")).strip().upper() != armed.request["callsign"]:
+                self._audit_refusal("refused", client, armed.request, "confirmation mismatch")
+                raise ConsoleError("type your callsign exactly to confirm", 422)
+            if reasons := self.reasons():
+                raise ConsoleError("; ".join(reasons), 403)
+            if self.current is not None:
+                raise ConsoleError("a transmission is already on air; stop it first", 409)
+            if self.guard.session is not None:
+                raise ConsoleError("another transmission (sdrdsp tx-test) holds the TX guard", 409)
+            del self.armed[armed.id]
+            return self._start(armed, client)
+
+    def _start(self, armed: Armed, client: str) -> dict:
+        req = armed.request
+        seconds = float(armed.plan.get("seconds") or self.conf.max_seconds)
+        r = self.manager.resolved[armed.device]
+        argv = self._run_argv(armed.argv, req, r, seconds)
+        # The audit line comes first: if it cannot be written, nothing is sent.
+        self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
+        guard_view = self.guard.begin(req["freq"], armed.device, seconds + START_SLACK + 30)
+        leased = False
+        try:
+            if not self.simulated:
+                self.manager.leases.acquire(armed.device_key, OWNER)
+                leased = True
+            proc = self.popen(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,  # Ctrl-C from Stop reaches sdrdsp only
+            )
+        except Exception as exc:
+            if leased:
+                self.manager.leases.release(armed.device_key, OWNER)
+            self.guard.end("TX console: the transmitter did not start")
+            with contextlib.suppress(ConsoleError):
+                self.audit("failed", client=client, arm_id=armed.id, reason=str(exc))
+            raise ConsoleError(f"cannot start sdrdsp: {exc}", 500) from None
+        now = self.clock()
+        tx = Transmission(armed, proc, now, now + seconds + START_SLACK)
+        self.current = tx
+        threading.Thread(target=self._read, args=(tx,), name="tx-out", daemon=True).start()
+        threading.Thread(
+            target=self._watch, args=(tx, leased), name="tx-watch", daemon=True
+        ).start()
+        self.manager.publish(
+            "sdrbox",
+            {
+                "event": "tx",
+                "state": "on air",
+                "device": armed.device,
+                "freq": req["freq"],
+                "mode": req["mode"],
+            },
+        )
+        return {**tx.view(now), "paused": guard_view.get("paused", {})}
+
+    def _read(self, tx: Transmission) -> None:
+        out = getattr(tx.proc, "stdout", None)
+        if out is None:
+            return
+        with contextlib.suppress(Exception):
+            for line in out:
+                if line := line.rstrip():
+                    tx.lines.append(line)
+
+    def _signal(self, tx: Transmission, sig: int) -> None:
+        with contextlib.suppress(OSError, ProcessLookupError):
+            pid = getattr(tx.proc, "pid", None)
+            if isinstance(pid, int):  # its own session: sdrdsp and anything it started
+                os.killpg(pid, sig)
+            else:
+                tx.proc.send_signal(sig)
+
+    def _watch(self, tx: Transmission, leased: bool, tick: float = 0.2) -> None:
+        interrupted_at = None
+        while tx.proc.poll() is None:
+            now = self.clock()
+            if tx.stop_reason is None and now >= tx.until:
+                tx.stop_reason = "max_seconds"
+            if tx.stop_reason is not None:
+                if interrupted_at is None:
+                    interrupted_at = now
+                    self._signal(tx, signal.SIGINT)
+                elif now - interrupted_at >= STOP_GRACE:
+                    self._signal(tx, signal.SIGKILL)
+            time.sleep(tick)
+        self._finish(tx, leased)
+
+    def _finish(self, tx: Transmission, leased: bool) -> None:
+        tx.ended = self.clock()
+        tx.exit_code = tx.proc.poll()
+        if leased:
+            self.manager.leases.release(tx.armed.device_key, OWNER)
+        resumed = self.guard.end(f"TX console: {tx.stop_reason or 'transmission ended'}")
+        with self._lock:
+            if self.current is tx:
+                self.current = None
+            self.last = tx
+        with contextlib.suppress(ConsoleError):
+            self.audit(
+                "ended",
+                arm_id=tx.armed.id,
+                device=tx.armed.device,
+                freq=tx.armed.request["freq"],
+                mode=tx.armed.request["mode"],
+                seconds=round(tx.ended - tx.started, 1),
+                exit_code=tx.exit_code,
+                stopped=tx.stop_reason,
+                resumed=resumed.get("resumed", []),
+                output=list(tx.lines)[-5:],
+            )
+        self.manager.publish(
+            "sdrbox",
+            {"event": "tx", "state": "off air", "exit_code": tx.exit_code, "why": tx.stop_reason},
+        )
+
+    def stop(self, client: str, reason: str = "stopped by hand") -> dict:
+        with self._lock:
+            tx = self.current
+            self.armed.clear()
+        if tx is None:
+            return {"on_air": False}
+        if tx.stop_reason is None:
+            tx.stop_reason = reason
+            self._signal(tx, signal.SIGINT)
+        with contextlib.suppress(ConsoleError):
+            self.audit("stop", client=client, arm_id=tx.armed.id, reason=reason)
+        return tx.view(self.clock())
+
+    def shutdown(self) -> None:
+        tx = self.current
+        if tx is None:
+            return
+        self.stop("sdrbox", "sdrbox stopping")
+        deadline = time.monotonic() + STOP_GRACE + 1
+        while tx.proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if tx.proc.poll() is None:
+            self._signal(tx, signal.SIGKILL)
+
+    # -- views -------------------------------------------------------------------
+    def state(self) -> dict:
+        now = self.clock()
+        with self._lock:
+            self._expire()
+            armed = next(iter(self.armed.values()), None)
+            cur, last = self.current, self.last
+        guard = self.guard.guard
+        return {
+            "enabled": not self.reasons(),
+            "reasons": self.reasons(),
+            "simulated": self.simulated,
+            "callsign": self.callsign(),
+            "licence": self.licence(),
+            "modes": {m: MODES[m] for m in self.conf.modes},
+            "max_seconds": min(self.conf.max_seconds, guard.max_seconds),
+            "guard": {"guard": guard.guard, "pause": list(guard.pause)},
+            "devices": self.devices(),
+            "bands": self.bands(),
+            "recordings": self.recordings() if "playback" in self.conf.modes else [],
+            "armed": (
+                {
+                    "arm_id": armed.id,
+                    "expires_in": round(max(0.0, armed.expires - now), 1),
+                    "request": armed.request,
+                    "plan": armed.plan,
+                    "will_pause": self._will_pause(armed.request["freq"]),
+                }
+                if armed
+                else None
+            ),
+            "on_air": cur.view(now) if cur else None,
+            "last": last.view(now) if last else None,
+            "external": (
+                self.guard.session.view()
+                if self.guard.session is not None and cur is None
+                else None
+            ),
+        }
+
+    def summary(self) -> dict:
+        cur = self.current
+        return {
+            "enabled": not self.reasons(),
+            "on_air": bool(cur),
+            "freq": format_hz(cur.armed.request["freq"]) if cur else None,
+        }
+
+    # -- API ---------------------------------------------------------------------
+    def routes(self, app: Any) -> None:
+        from fastapi import Body, HTTPException, Request
+        from fastapi.responses import FileResponse
+
+        from .web import STATIC
+
+        def call(fn, *args):
+            try:
+                return fn(*args)
+            except ConsoleError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+
+        def client(request: Request) -> str:
+            return request.client.host if request.client else "?"
+
+        @app.get("/tx", include_in_schema=False)
+        def tx_page():
+            return FileResponse(STATIC / "tx.html")
+
+        @app.get("/api/tx/console")
+        def console_state():
+            return self.state()
+
+        @app.get("/api/tx/audit")
+        def tx_audit(limit: int = 50):
+            return self.audit_tail(limit)
+
+        def tx_arm(request, body=Body(None)):  # noqa: B008
+            return call(self.arm, body, client(request))
+
+        def tx_fire(request, body=Body(None)):  # noqa: B008
+            return call(self.fire, body, client(request))
+
+        def tx_disarm(request):
+            return self.disarm(client(request))
+
+        def tx_stop(request):
+            return self.stop(client(request))
+
+        # This module postpones annotations (strings); FastAPI must see the
+        # classes, so they are set here and the routes added afterwards.
+        for path, fn in (
+            ("/api/tx/arm", tx_arm),
+            ("/api/tx/fire", tx_fire),
+            ("/api/tx/disarm", tx_disarm),
+            ("/api/tx/stop", tx_stop),
+        ):
+            fn.__annotations__["request"] = Request
+            if "body" in fn.__code__.co_varnames[: fn.__code__.co_argcount]:
+                fn.__annotations__["body"] = Any
+            app.post(path)(fn)

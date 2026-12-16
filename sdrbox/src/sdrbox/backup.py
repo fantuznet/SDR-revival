@@ -82,6 +82,7 @@ def default_items(config_path: Path) -> list[Item]:
     items.append(Item("messages", db, "sqlite"))
     items.append(Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"))
     items.append(Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"))
+    items.append(Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.

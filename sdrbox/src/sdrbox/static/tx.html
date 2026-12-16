@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sdrbox · Transmit</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sp { flex: 1; }
+  header a { color: var(--accent); text-decoration: none; }
+  main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); max-width: 1300px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 20px; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .form { display: grid; grid-template-columns: 170px 1fr; gap: 10px 14px; align-items: center; }
+  .form input, .form select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); width: 100%; }
+  .form input[type=checkbox] { width: auto; justify-self: start; }
+  .form input[type=range] { padding: 0; }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .err { color: var(--fail); min-height: 1.2em; margin-top: 8px; }
+  .notice { border-left: 4px solid var(--warn); }
+  .notice ul { margin: 6px 0 0 18px; padding: 0; }
+  #stop { width: 100%; font-size: 28px; padding: 22px; letter-spacing: 2px; border-radius: 12px; }
+  #stop:not(:disabled) { animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { filter: brightness(1.25); } }
+  #onair-card.on { border: 2px solid var(--fail); }
+  .onair { color: var(--fail); font-weight: 700; font-size: 18px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 8px 0; }
+  .bar > div { height: 100%; background: var(--fail); width: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 12px; }
+  th { color: var(--muted); font-weight: 600; }
+  pre { background: var(--bg); border-radius: 8px; padding: 8px; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 8px 0 0; }
+  dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
+  #login .card { width: min(360px, 92vw); }
+  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>sdrbox · Transmit</h1>
+  <span class="muted small" id="who"></span>
+  <span class="sp"></span>
+  <span id="sim" class="tag" hidden title="Radios are simulated: nothing is transmitted">simulated</span>
+  <a href="/">← Dashboard</a>
+  <button id="logout" onclick="logout()" hidden>Log out</button>
+</header>
+<main>
+  <section>
+    <div class="card notice" id="off" hidden>
+      <b>Transmitting is off.</b>
+      <ul id="off-why"></ul>
+      <div class="muted small" style="margin-top:8px">See docs/transmit.md. Receiving is not affected.</div>
+    </div>
+
+    <div class="card" id="onair-card">
+      <div id="onair-text" class="muted">Not transmitting.</div>
+      <div class="bar"><div id="onair-bar"></div></div>
+      <button id="stop" class="danger" onclick="stopTx()" disabled>STOP</button>
+      <pre id="onair-log" hidden></pre>
+    </div>
+
+    <h2>New transmission</h2>
+    <div class="card">
+      <form id="tx-form" class="form" onsubmit="event.preventDefault(); arm()">
+        <label for="t-device">Radio</label><select id="t-device"></select>
+        <label for="t-mode">Mode</label><select id="t-mode"></select>
+        <label for="t-freq">Frequency</label><input id="t-freq" placeholder="e.g. 432.5M" required>
+        <span></span><span class="muted small" id="t-bands"></span>
+        <label for="t-gain">TX gain</label>
+        <div style="display:flex;gap:10px;align-items:center"><input id="t-gain" type="range" step="1"><b id="t-gain-v" style="min-width:60px"></b></div>
+        <label for="t-amp" class="amp-row">HackRF amplifier (+14 dB)</label><input id="t-amp" class="amp-row" type="checkbox">
+        <label for="t-text" class="m-cw">Beacon text</label><input id="t-text" class="m-cw" maxlength="40" placeholder="VVV (sent before DE <callsign>)">
+        <label for="t-aprs" class="m-aprs">APRS text</label><input id="t-aprs" class="m-aprs" maxlength="200" placeholder=">sdrbox TX test">
+        <label for="t-packets" class="m-aprs">Packets</label><input id="t-packets" class="m-aprs" type="number" min="1" max="5" value="1">
+        <label for="t-rec" class="m-playback">Recording</label><select id="t-rec" class="m-playback"></select>
+        <label for="t-dummy">Dummy load or filtered antenna connected</label><input id="t-dummy" type="checkbox">
+      </form>
+      <div class="err" id="arm-err" role="alert"></div>
+      <div class="actions"><button class="primary" id="arm" onclick="arm()">Arm</button></div>
+    </div>
+
+    <div class="card" id="armed" hidden>
+      <h2 style="margin:0 0 10px">Armed: check, then confirm</h2>
+      <dl id="plan"></dl>
+      <form class="form" style="margin-top:14px" onsubmit="event.preventDefault(); fire()">
+        <label for="t-confirm">Type <b id="confirm-call"></b> to transmit</label>
+        <input id="t-confirm" autocomplete="off" spellcheck="false">
+      </form>
+      <div class="err" id="fire-err" role="alert"></div>
+      <div class="actions">
+        <span class="muted small" id="armed-left" style="margin-right:auto"></span>
+        <button onclick="disarm()">Disarm</button>
+        <button class="danger" id="fire" onclick="fire()">Transmit</button>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2>Limits</h2>
+    <div class="card small" id="limits"></div>
+    <h2>Audit log</h2>
+    <div class="card"><table id="audit"></table></div>
+  </section>
+</main>
+<div id="login" hidden>
+  <form class="card" onsubmit="event.preventDefault(); login()">
+    <h3 style="margin:0">sdrbox</h3>
+    <div class="muted small">The TX page needs the dashboard token (on the box: <code>sudo cat /etc/sdrbox/token</code>).</div>
+    <input id="login-token" type="password" autocomplete="current-password" aria-label="Token" required>
+    <div class="err" id="login-err" role="alert"></div>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mhz = (v) => v ? (v / 1e6).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " MHz" : "";
+let state = null, filled = false, timer = null;
+
+async function api(url, opts = {}) {
+  const method = opts.method || "GET";
+  const headers = {};
+  if (method !== "GET") headers["X-Sdrbox"] = "1";
+  let body;
+  if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
+  const r = await fetch(url, {method, headers, body});
+  if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
+  return r;
+}
+async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
+function showLogin() { $("login").hidden = false; $("login-token").focus(); clearInterval(timer); timer = null; }
+async function login() {
+  const r = await api("/api/login", {method: "POST", json: {token: $("login-token").value}});
+  if (!r.ok) { $("login-err").textContent = await detail(r); return; }
+  $("login").hidden = true; $("login-token").value = ""; $("login-err").textContent = "";
+  begin();
+}
+async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
+
+function device() { return (state?.devices || []).find((d) => d.name === $("t-device").value); }
+function syncForm() {
+  const d = device();
+  if (d) {
+    const g = $("t-gain");
+    g.min = d.gain_min; g.max = d.gain_max;
+    if (+g.value < d.gain_min || +g.value > d.gain_max || g.dataset.dev !== d.name) g.value = d.gain_default;
+    g.dataset.dev = d.name;
+  }
+  $("t-gain-v").textContent = $("t-gain").value + " dB";
+  for (const el of document.querySelectorAll(".amp-row")) el.hidden = !(d && d.amp);
+  const m = $("t-mode").value;
+  for (const k of ["cw", "aprs", "playback"]) {
+    const show = k === "cw" ? (m === "cw" || m === "nbfm") : m === k;
+    for (const el of document.querySelectorAll(".m-" + k)) el.hidden = !show;
+  }
+}
+
+function fill(s) {
+  // Fill the pickers once (and when the radios change); keep what the user typed.
+  const devKey = s.devices.map((d) => d.name + d.ok).join() + Object.keys(s.modes).join() + s.recordings.map((r) => r.id).join();
+  if (filled === devKey) return;
+  filled = devKey;
+  const keep = {dev: $("t-device").value, mode: $("t-mode").value, rec: $("t-rec").value};
+  $("t-device").innerHTML = s.devices.map((d) => `<option value="${esc(d.name)}" ${d.ok ? "" : "disabled"}>${esc(d.name)} (${esc(d.driver)})${d.ok ? (d.station ? " · pauses " + esc(d.station) : "") : " · " + esc(d.why)}</option>`).join("")
+    || `<option value="">No HackRF or bladeRF configured</option>`;
+  $("t-mode").innerHTML = Object.entries(s.modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+  $("t-rec").innerHTML = s.recordings.map((r) => `<option value="${esc(r.id)}">${esc(r.name)} · ${(r.sample_rate / 1e6).toFixed(3)} MS/s · ${r.seconds} s</option>`).join("")
+    || `<option value="">No recordings in the capture folders</option>`;
+  if (keep.dev && s.devices.some((d) => d.name === keep.dev)) $("t-device").value = keep.dev;
+  else { const ok = s.devices.find((d) => d.ok); if (ok) $("t-device").value = ok.name; }
+  if (keep.mode) $("t-mode").value = keep.mode;
+  if (keep.rec) $("t-rec").value = keep.rec;
+  syncForm();
+}
+
+function render(s) {
+  state = s;
+  $("sim").hidden = !s.simulated;
+  $("who").textContent = s.callsign ? `ID ${s.callsign}${s.licence && s.licence.country ? " · licence " + s.licence.country : ""}` : "";
+  $("off").hidden = s.enabled;
+  $("off-why").innerHTML = s.reasons.map((r) => `<li>${esc(r)}</li>`).join("");
+  $("arm").disabled = !s.enabled || !!s.on_air;
+  fill(s);
+  $("t-bands").textContent = s.bands.length ? "Allowed: " + s.bands.map((b) => `${b.name} ${mhz(b.low)}–${mhz(b.high)}`).join(" · ") : "";
+  $("limits").innerHTML = `<dl>
+    <dt>Longest</dt><dd>${s.max_seconds} s, then stopped</dd>
+    <dt>Gain ceilings</dt><dd>${s.devices.map((d) => `${esc(d.name)} ${d.gain_max} dB${d.amp ? " + amp" : ""}`).join(" · ") || "–"}</dd>
+    <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
+    <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd></dl>`;
+
+  const a = s.on_air || null, ext = s.external;
+  $("stop").disabled = !a;
+  $("onair-card").classList.toggle("on", !!a);
+  if (a) {
+    const total = a.until - a.started;
+    $("onair-text").innerHTML = `<span class="onair">ON AIR</span> · ${esc(a.device)} · ${mhz(a.freq)} (${esc(a.band)}) · ${esc(a.what)} · ${a.elapsed.toFixed(0)} s`;
+    $("onair-bar").style.width = Math.min(100, 100 * a.elapsed / total) + "%";
+    $("onair-log").hidden = !a.lines.length; $("onair-log").textContent = a.lines.join("\n");
+  } else if (ext) {
+    $("onair-text").innerHTML = `<b>sdrdsp tx-test is transmitting</b> on ${mhz(ext.freq)} (from the command line). Stop it there.`;
+    $("onair-bar").style.width = "0";
+  } else {
+    const l = s.last;
+    $("onair-text").innerHTML = l ? `Not transmitting. Last: ${mhz(l.freq)} ${esc(l.mode)}, ${l.elapsed} s, ${l.stop_reason ? esc(l.stop_reason) : "ended"} (exit ${l.exit_code}).` : "Not transmitting.";
+    $("onair-bar").style.width = "0";
+    $("onair-log").hidden = !(l && l.lines.length); if (l) $("onair-log").textContent = l.lines.join("\n");
+  }
+
+  const armed = s.armed;
+  $("armed").hidden = !armed;
+  if (armed) {
+    const p = armed.plan, r = armed.request;
+    $("confirm-call").textContent = r.callsign;
+    $("armed-left").textContent = `expires in ${Math.ceil(armed.expires_in)} s`;
+    if ($("plan").dataset.id !== armed.arm_id) {
+      $("plan").dataset.id = armed.arm_id;
+      $("t-confirm").value = ""; $("fire-err").textContent = "";
+      $("plan").innerHTML = `
+        <dt>Radio</dt><dd>${esc(r.device)} · gain ${r.gain} dB${r.amp ? " + amp" : ""}</dd>
+        <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
+        <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
+        <dt>Length</dt><dd>${p.seconds} s</dd>
+        <dt>Pauses</dt><dd>${Object.keys(armed.will_pause || {}).length ? esc(Object.keys(armed.will_pause).join(", ")) : "no receive station"}</dd>`;
+    }
+    $("fire").disabled = !!s.on_air;
+  } else { $("plan").dataset.id = ""; }
+}
+
+function renderAudit(rows) {
+  $("audit").innerHTML = "<tr><th>Time (UTC)</th><th>Event</th><th>Details</th></tr>" + rows.slice(0, 25).map((e) => {
+    const bits = [e.device, e.freq ? mhz(e.freq) : "", e.mode, e.gain !== undefined && e.gain !== null ? e.gain + " dB" : "",
+      e.seconds !== undefined ? e.seconds + " s" : "", e.stopped || "", e.reason || "", e.client ? "from " + e.client : ""].filter(Boolean);
+    return `<tr><td>${esc((e.time || "").replace("T", " ").replace("+00:00", ""))}</td><td><b>${esc(e.event)}</b></td><td>${esc(bits.join(" · "))}</td></tr>`;
+  }).join("");
+}
+
+async function load() {
+  try {
+    const s = await (await api("/api/tx/console")).json();
+    render(s);
+    renderAudit(await (await api("/api/tx/audit?limit=25")).json());
+  } catch (e) { /* login shown */ }
+}
+
+function requestBody() {
+  return {
+    device: $("t-device").value, mode: $("t-mode").value, freq: $("t-freq").value.trim(),
+    gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").hidden,
+    text: $("t-text").value, aprs_text: $("t-aprs").value, packets: +$("t-packets").value || 1,
+    recording: $("t-rec").value, dummy_load: $("t-dummy").checked,
+  };
+}
+async function arm() {
+  $("arm-err").textContent = "";
+  $("arm").disabled = true;
+  try {
+    const r = await api("/api/tx/arm", {method: "POST", json: requestBody()});
+    if (!r.ok) { $("arm-err").textContent = await detail(r); return; }
+    await load();
+    $("t-confirm").focus();
+  } catch (e) { /* login */ } finally { if (state) $("arm").disabled = !state.enabled || !!state.on_air; }
+}
+async function fire() {
+  $("fire-err").textContent = "";
+  const id = state && state.armed ? state.armed.arm_id : "";
+  const r = await api("/api/tx/fire", {method: "POST", json: {arm_id: id, confirm: $("t-confirm").value}});
+  if (!r.ok) { $("fire-err").textContent = await detail(r); }
+  await load();
+}
+async function disarm() { await api("/api/tx/disarm", {method: "POST"}); await load(); }
+async function stopTx() { await api("/api/tx/stop", {method: "POST"}); await load(); }
+// Escape stops a transmission from anywhere on the page.
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state && state.on_air) stopTx(); });
+$("t-device").addEventListener("change", syncForm);
+$("t-mode").addEventListener("change", syncForm);
+$("t-gain").addEventListener("input", syncForm);
+
+function begin() { load(); clearInterval(timer); timer = setInterval(load, 1000); }
+(async () => {
+  const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
+  $("logout").hidden = !auth.required;
+  if (auth.required && !auth.ok) showLogin(); else begin();
+})();
+</script>
+</body>
+</html>

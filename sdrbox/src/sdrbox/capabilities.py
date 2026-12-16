@@ -329,7 +329,7 @@ def _why(
     caps = CAPS.get(driver)
     if f.id == "tx":
         if caps and caps.tx:
-            return "TX-capable: use sdrdsp tx-test (TX guard); sdrbox menus only receive"
+            return "TX-capable: use the Transmit page (/tx) or sdrdsp tx-test; menus only receive"
         return f"{caps.label if caps else driver} is receive-only hardware"
     if not present:
         return "radio not connected"
