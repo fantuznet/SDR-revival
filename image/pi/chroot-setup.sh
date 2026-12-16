@@ -105,6 +105,11 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
     # so ask for them instead of letting 06-adsb.sh look for one.
     SDRBOX_BLADERF_SIZE="x40 x115" "$SRC/scripts/06-adsb.sh" --no-map --airspy --bladerf
   fi
+  # AIS-catcher and acarsdec drive the node's RTL sticks and Airspy
+  # themselves (docs/ais-acars.md).
+  if [[ "${SDRBOX_IMAGE_AIS_ACARS:-1}" == 1 ]]; then
+    "$SRC/scripts/10-ais-acars.sh"
+  fi
   # Touch kiosk: starts by itself when a touch screen is connected
   # (kiosk=auto); sdrbox-kiosk.txt on the boot partition changes that.
   if [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]]; then
@@ -120,8 +125,9 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # SoapyRemote has no login: dashboard and radio ports answer only to
   # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
   systemctl enable sdr-box-firewall.service
-  # The compiler and headers were only needed to build readsb and
-  # bladeRF_adsb: about 200 MB less on the card (06-adsb.sh reinstalls them).
+  # The compiler and headers were only needed to build readsb, bladeRF_adsb,
+  # AIS-catcher and acarsdec: about 200 MB less on the card (06-adsb.sh and
+  # 10-ais-acars.sh reinstall them).
   bash "$SRC/image/purge-build-tools.sh"
 fi
 # SD-card low-write mode: journal and /tmp in RAM, commit=60, no swap file

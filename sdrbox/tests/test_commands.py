@@ -141,7 +141,7 @@ def test_direwolf_on_an_airspy_goes_through_sdrdsp():
     script = argv[2]
     assert "rtl_fm" not in script
     assert "import gnuradio" in script and "needs sdrdsp with GNU Radio" in script
-    assert " -m sdrdsp rx airspy:serial=a7 144800000 nbfm --gain 15 --out fd:3:48000 " in script
+    assert " -m sdrdsp rx airspy:serial=a7 144800000 nbfm --out fd:3:48000 --gain 15 " in script
     # Airspy samples a real IF: no DC spike, so no centre offset.
     assert "--center" not in script
     assert script.endswith(
@@ -155,7 +155,7 @@ def test_multimon_on_hackrf_and_bladerf_tunes_off_the_dc_spike():
     for dev in (HACKRF, BLADE):
         script = commands.build(st, dev, spec, S)[2]
         assert f"sdrdsp rx {dev.driver}:serial={dev.serial} 439987500 nbfm" in script
-        assert "--center 440237500 --rate 2000000 --out fd:3:22050" in script
+        assert "--out fd:3:22050 --center 440237500 --rate 2000000" in script
         assert script.endswith("multimon-ng -t raw -a POCSAG1200 -")
 
 
@@ -307,3 +307,87 @@ def test_location_of():
     assert commands.location_of({"location": {"lat": "x", "lon": 1}}) is None
     assert commands.location_of({"location": {"lat": 95, "lon": 1}}) is None
     assert commands.location_of({"location": "somewhere"}) is None
+
+
+def test_decoder_aliases():
+    for typed, real in (("multimon-ng", "multimon"), ("AIS", "ais-catcher"), ("acars", "acarsdec")):
+        st, _ = station(run="decoder", decoder=typed, freq="162M")
+        assert st.decoder == real
+
+
+def test_ais_catcher_drives_rtl_airspy_and_hackrf_itself():
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M", gain=38.6)
+    here = commands.Settings(location=(46.2, 6.1))
+    assert commands.build(st, RTL, spec, here) == [
+        "AIS-catcher", "-d", "00000001", "-gr", "TUNER", "38.6",
+        "-o", "5", "-N", "8100", "-Z", "46.20000", "6.10000",
+    ]  # fmt: skip
+    st, spec = station(
+        run="decoder", decoder="ais", freq="162M", gain=12, bias_tee=True, map_port=0
+    )
+    assert commands.build(st, AIR, spec, S) == [
+        "AIS-catcher", "-d", "00000000000000A7", "-gm", "LINEARITY", "12", "BIASTEE", "on",
+        "-o", "5",
+    ]  # fmt: skip
+    st, spec = station(run="decoder", decoder="ais", freq="162M", vga_gain=21, amp=True)
+    argv = commands.build(st, HACKRF, spec, S)
+    assert argv[:3] == ["AIS-catcher", "-d", HACKRF.serial]
+    assert argv[3:11] == ["-gf", "LNA", "32", "VGA", "20", "PREAMP", "on", "-o"]
+
+
+def test_ais_catcher_on_a_bladerf_reads_an_sdrdsp_slice():
+    data = {
+        "devices": {"b": {"match": {"driver": "bladerf"}, "options": {"xb200": "auto"}}},
+        "stations": {
+            "s": {"device": "b", "run": "decoder", "decoder": "ais-catcher", "freq": "162M"}
+        },
+    }
+    conf = cfg.parse(data)
+    script = commands.build(conf.stations["s"], BLADE, conf.devices["b"], S)[2]
+    assert (
+        f"sdrdsp iq bladerf:serial={BLADE.serial} 162000000 --channel 288000 --out fd:3 "
+        "--center 162250000 --rate 2000000 --setting xb200=auto 3>&1 1>&2 | "
+        "AIS-catcher -r CS16 . -s 288000 -o 5 -N 8100"
+    ) in script
+    assert "dd bs" not in script
+
+
+def test_ais_wrong_frequency_and_airspy_gain():
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="156.8M")
+    with pytest.raises(commands.CommandError, match="162M"):
+        commands.build(st, RTL, spec, S)
+    st, spec = station(run="decoder", decoder="ais-catcher", freq="162M", gain=30)
+    with pytest.raises(commands.CommandError, match="0 to 21"):
+        commands.build(st, AIR, spec, S)
+
+
+def test_acarsdec_native_and_through_sdrdsp():
+    st, spec = station(run="decoder", decoder="acarsdec", freq="131.725M", gain=40)
+    assert commands.build(st, RTL, spec, S) == [
+        "acarsdec", "--output", "json:file", "-i", "s", "-g", "40",
+        "--rtlsdr", "00000001", "131.525", "131.725", "131.825",
+    ]  # fmt: skip
+    st, spec = station(run="decoder", decoder="acars", freq="131.725M", station_id="HB-ACARS")
+    assert commands.build(st, AIR, spec, S) == [
+        "acarsdec", "--output", "json:file", "-i", "HB-ACARS",
+        "--airspy", "00000000000000A7", "131.525", "131.725", "131.825",
+    ]  # fmt: skip
+    script = commands.build(st, HACKRF, spec, S)[2]
+    # 131.525-131.825 plus edges: a 576 kS/s slice (48 x 12 kS/s) centred on 131.675 MHz,
+    # tuned far enough off that the DC spike stays outside it.
+    assert "sdrdsp iq hackrf:serial=" in script
+    assert "131675000 --channel 576000 --out fd:3 --center 132063000 --rate 2000000" in script
+    assert script.endswith(
+        "acarsdec --output json:file -i HB-ACARS --iqfile file=/dev/stdin,sr=576000,format=S16 "
+        "-c 131.675 131.525 131.725 131.825"
+    )
+
+
+def test_acarsdec_channels():
+    st, spec = station(
+        run="decoder", decoder="acarsdec", freq="131.55M", channels=["131.55M", "130.025M"]
+    )
+    assert commands.build(st, RTL, spec, S)[-2:] == ["130.025", "131.550"]
+    st, spec = station(run="decoder", decoder="acarsdec", freq="131M", channels=["129M", "136M"])
+    with pytest.raises(commands.CommandError, match="within 2 MHz"):
+        commands.build(st, RTL, spec, S)

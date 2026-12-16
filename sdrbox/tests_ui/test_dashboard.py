@@ -337,3 +337,80 @@ def test_kiosk_screensaver_only(page, server):
     expect(page.locator("#stage .slide.on .big-clock")).to_be_visible()
     saver.click()
     expect(saver).to_be_visible()  # a display, not a control panel
+
+
+# -- live updates must not tear down what the user is holding --------------
+# Every status event (about once a second in the demo) used to rebuild the
+# device cards and station table with innerHTML: an open <select> closed, its
+# value snapped back, and a click whose press and release straddled an update
+# landed on a node that no longer existed.
+
+
+def wait_for_updates(page, n=3):
+    """Let at least n live status events reach the page."""
+    page.evaluate(
+        """(n) => new Promise((done) => {
+            let seen = 0;
+            const tick = () => (++seen >= n ? done() : setTimeout(tick, 1100));
+            setTimeout(tick, 1100);
+        })""",
+        n,
+    )
+
+
+def press_slowly(page, button):
+    """Press, hold across two live updates (a slow click, or a touch), release."""
+    button.scroll_into_view_if_needed()
+    button.evaluate("(el) => { el.__probe = true; }")
+    box = button.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    wait_for_updates(page, 2)
+    assert button.evaluate("(el) => el.__probe === true"), "a live update replaced the button"
+    page.mouse.up()
+
+
+def test_device_select_survives_live_updates(page):
+    log_in(page)
+    expect(page.locator("#live")).to_have_text("live", timeout=15000)
+    # The NESDR card offers two stations (airband, ism).
+    sel = page.locator("#devices .card", has_text="nesdr").locator("select")
+    expect(sel).to_be_visible()
+    sel.focus()  # what clicking it to open the menu does
+    sel.evaluate("(el) => { el.__probe = true; }")
+    feed_before = page.locator("#feed").inner_text()
+    wait_for_updates(page)
+    assert page.locator("#feed").inner_text() != feed_before, "no live update arrived"
+    # Same element, still focused, so a native menu would still be open.
+    assert sel.evaluate(
+        "(el) => el.isConnected && el.__probe === true && document.activeElement === el"
+    )
+    # A value picked while updates keep coming stays picked.
+    values = sel.evaluate("(el) => [...el.options].filter((o) => !o.disabled).map((o) => o.value)")
+    assert len(values) > 1
+    sel.select_option(values[-1])
+    sel.blur()
+    wait_for_updates(page, 2)
+    assert sel.input_value() == values[-1]
+
+
+def test_click_survives_live_update_between_press_and_release(page):
+    log_in(page)
+    expect(page.locator("#live")).to_have_text("live", timeout=15000)
+    row = page.locator("#stations tr", has_text="airband")
+    button = row.get_by_role("button", name="Start")
+    press_slowly(page, button)
+    expect(row).to_contain_text("held")
+    row.get_by_role("button", name="Stop").click()
+    expect(row).to_contain_text("stopped")
+
+
+def test_kiosk_tap_survives_live_update(page, server):
+    open_kiosk(page, server)
+    card = page.locator("#receivers .card", has_text="nesdr").locator(".st", has_text="airband")
+    button = card.get_by_role("button", name="Start")
+    expect(button).to_be_visible()
+    press_slowly(page, button)
+    expect(card).to_contain_text("held", timeout=10000)
+    card.get_by_role("button", name="Stop").click()
+    expect(card).to_contain_text("stopped", timeout=10000)
