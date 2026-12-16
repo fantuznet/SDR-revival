@@ -345,6 +345,7 @@ class Replays:
         self.settings = settings
         self.popen = popen
         self._procs: dict[int, subprocess.Popen] = {}
+        self._stopping: set[int] = set()  # stop() asked: any exit code means "stopped"
         self._threads: dict[int, threading.Thread] = {}
         self._lock = threading.Lock()
 
@@ -406,6 +407,8 @@ class Replays:
             proc = self._procs.get(run_id)
         if proc is None or proc.poll() is not None:
             return False
+        with self._lock:
+            self._stopping.add(run_id)
         oscompat.signal_group(proc.pid, oscompat.SIGTERM)
         return True
 
@@ -449,7 +452,17 @@ class Replays:
                     batch = []
             code = proc.wait()
             err_t.join(5)
-            state = "done" if code == 0 else ("stopped" if code in (-15, 143) else "failed")
+            with self._lock:
+                asked = run_id in self._stopping
+                self._stopping.discard(run_id)
+            # Killed by stop(): SIGTERM on Linux (-15, or 143 through sh); on
+            # Windows Ctrl-Break leaves 0xC000013A, so stop() itself is the record.
+            if code == 0:
+                state = "done"
+            elif asked or code in (-15, 143):
+                state = "stopped"
+            else:
+                state = "failed"
         finally:
             if batch:
                 self.store.add_many(batch, run_id=run_id)

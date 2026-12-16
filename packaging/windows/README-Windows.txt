@@ -26,7 +26,7 @@ What is in it
   python\   Python with GNU Radio 3.10, SoapySDR and the RTL-SDR, Airspy,
             HackRF and bladeRF drivers and tools (conda-forge)
   app\      sdrdsp, GNU Radio flowgraphs, example configs
-  bin\      BusyBox (sh, dd, ...) and decoders with official Windows builds
+  bin\      decoders with official Windows builds
 
 Not in the Windows bundle: OpenWebRX+ (Linux/Docker), firmware flashing,
 the kiosk, data-disk and system tuning commands, readsb and acarsdec.

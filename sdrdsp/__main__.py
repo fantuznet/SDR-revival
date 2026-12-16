@@ -58,6 +58,8 @@ def _run(tb, seconds=None, meter=None):
     stop = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
+    if hasattr(signal, "SIGBREAK"):  # Windows: sdrbox stops a job with Ctrl-Break
+        signal.signal(signal.SIGBREAK, lambda *_: stop.update(now=True))
     t0 = time.monotonic()
     done = {"flag": False}
 

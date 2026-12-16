@@ -7,9 +7,10 @@
      SoapySDR and the RTL-SDR, Airspy, HackRF and bladeRF drivers, conda-forge).
   2. pip-installs sdrbox into it and packs it relocatable with conda-pack
      (the launchers run conda-unpack on first start).
-  3. Copies sdrdsp, the flowgraphs and examples to app\, BusyBox applets
-     (sh, env, dd, ...) to bin\, and the decoders pinned in decoders.json to
-     bin\decoders\.
+  3. Copies sdrdsp, the flowgraphs and examples to app\ and the decoders
+     pinned in decoders.json to bin\decoders\. The POSIX shell and tools
+     for decoder pipelines (sh, env, dd) come with the environment (MSYS2
+     builds from conda-forge, in python\Library\usr\bin).
   4. Zips it as dist\sdrbox-windows-x64-<version>.zip with a .sha256 file.
 
   Every download is pinned by sha256. Runs on the GitHub windows runner
@@ -73,13 +74,8 @@ Copy-Item "$Here\launchers\*.cmd" "$Stage\"
 
 $Pins = Get-Content -Raw "$Here\decoders.json" | ConvertFrom-Json
 
-Step "BusyBox applets (sh, env, dd, ...) for decoder pipelines"
 $Bin = Join-Path $Stage 'bin'
 New-Item -ItemType Directory -Force $Bin | Out-Null
-$bb = $Pins.busybox
-if (-not $bb) { throw "decoders.json has no busybox pin" }
-Get-Pinned $bb.url $bb.sha256 "$Bin\busybox.exe"
-foreach ($applet in $bb.applets) { Copy-Item "$Bin\busybox.exe" "$Bin\$applet.exe" }
 
 Step "decoders with official Windows builds"
 $Dec = Join-Path $Bin 'decoders'

@@ -7,8 +7,9 @@ sessions and no ``SIGKILL``: a child gets its own console process group, a
 gentle stop is a Ctrl-Break to that group, and a hard stop ends the process
 tree with ``taskkill /T /F``.
 
-Decoder pipelines are POSIX shell lines. The Windows bundle ships BusyBox
-(``sh``, ``dd``), so :func:`shell_argv` runs the same line there.
+Decoder pipelines are POSIX shell lines. The Windows bundle ships a POSIX
+shell and tools (MSYS2 ``sh``, ``env``, ``dd`` from conda-forge), so
+:func:`shell_argv` runs the same line there; BusyBox works too.
 """
 
 from __future__ import annotations

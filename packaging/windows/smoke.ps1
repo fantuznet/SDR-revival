@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Unzips the Windows bundle somewhere else and checks it works from there:
-  launchers, GNU Radio, SoapySDR modules, driver tools, BusyBox pipelines,
+  launchers, GNU Radio, SoapySDR modules, driver tools, a shell pipeline,
   decoders, the dashboard in demo mode, and the sdrdsp test suite.
 #>
 param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'sdrbox-smoke'))
@@ -48,7 +48,7 @@ Check 'driver tools on PATH' {
     Write-Output "$t -> $p"
   }
 }
-Check 'BusyBox pipeline (sh, env, dd)' {
+Check 'POSIX pipeline (sh, env, dd)' {
   $o = InEnv 'sh -c "printf abcdef | env X=1 dd bs=4096 iflag=fullblock 2>/dev/null"' | Out-String
   if ($o.Trim() -ne 'abcdef') { throw "got '$o'" }
 }

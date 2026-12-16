@@ -2,7 +2,7 @@
 
 A portable zip for Windows 10 and 11 (x64): sdrbox, the dashboard, sdrdsp,
 GNU Radio 3.10, SoapySDR and the drivers and tools for the RTL-SDR, Airspy,
-HackRF and bladeRF, BusyBox for the decoder pipelines, and the decoders that
+HackRF and bladeRF, a POSIX shell (MSYS2 sh, dd) for the decoder pipelines, and the decoders that
 publish official Windows builds. Unzip it anywhere and run; nothing is
 installed and nothing outside the folder changes.
 
@@ -68,11 +68,11 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | sdrdsp (rx, record, multi, spectrum, invent, gadgets, weak, TDOA) | yes | GNU Radio 3.10 from conda-forge |
 | SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB through Zadig |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
-| Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled BusyBox `sh` |
-| Decoders with official Windows builds | yes | listed in `packaging/windows/decoders.json` |
+| Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
+| Decoders with official Windows builds | yes | rtl_433, multimon-ng, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
-| readsb, acarsdec | no | no Windows builds; ADS-B and ACARS menu entries stay disabled |
+| readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
 | Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration |
 | Starting at boot | by hand | a shortcut to `sdrbox-dashboard.cmd` in `shell:startup` |
@@ -85,14 +85,14 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 1. A conda environment from `packaging/windows/environment.yml`, all from
    conda-forge (the same packages radioconda uses).
 2. sdrbox pip-installed into it, then packed relocatable with conda-pack.
-3. sdrdsp, the flowgraphs and the examples into `app\`; BusyBox applets and
-   the decoders into `bin\`, every download checked against its pinned
+3. sdrdsp, the flowgraphs and the examples into `app\`; the decoders into
+   `bin\`, every download checked against its pinned
    sha256.
 4. Zipped with 7-Zip.
 
 `packaging/windows/smoke.ps1` then unzips it elsewhere and checks it from
 there: the launchers, GNU Radio imports, the four SoapySDR modules, the
-driver tools, a BusyBox pipeline, every decoder, the dashboard in demo mode,
+driver tools, a shell pipeline, every decoder, the dashboard in demo mode,
 and the sdrdsp test suite with the bundled Python. The `sdrbox tests
 (Windows)` job runs the sdrbox suite on plain Windows Python.
 

@@ -1,4 +1,33 @@
 {
-  "_comment": "Decoders with official Windows builds, copied into bin\\decoders\\<name> of the bundle. Each asset is pinned by name and sha256; build.ps1 refuses a download whose hash differs.",
-  "decoders": []
+  "_comment": "Decoders with official Windows builds, unpacked into bin\\\\decoders\\\\<name> of the bundle (on PATH in the launchers). Each download is pinned by URL and sha256 (GitHub's release digest); build.ps1 refuses a file whose hash differs. discover.ps1 lists newer releases.",
+  "decoders": [
+    {
+      "name": "rtl_433",
+      "version": "25.12",
+      "url": "https://github.com/merbanan/rtl_433/releases/download/25.12/rtl_433-win-x64-25.12.zip",
+      "sha256": "ed42651d2a2a94f6419f7675955bd65449d8247e27822c65c363595b715b7de6",
+      "exe": "rtl_433.exe"
+    },
+    {
+      "name": "multimon-ng",
+      "version": "1.6.1",
+      "url": "https://github.com/EliasOenal/multimon-ng/releases/download/1.6.1/multimon-ng-win64.zip",
+      "sha256": "115946771798e110c76b9dc40eedf285692c5ac0a37386509586d904d92244a0",
+      "exe": "multimon-ng.exe"
+    },
+    {
+      "name": "ais-catcher",
+      "version": "0.71",
+      "url": "https://github.com/jvde-github/AIS-catcher/releases/download/v0.71/AIS-catcher.x64.zip",
+      "sha256": "204f1902a352e7badbbdb72e7ee4ca331d322dcfe2bacf0ccb20c87db1a88b5b",
+      "exe": "AIS-catcher.exe"
+    },
+    {
+      "name": "dump1090",
+      "version": "1.0.1",
+      "url": "https://github.com/gvanem/Dump1090/releases/download/v1.0.1/Dump1090-for-Windows-1.0.1-x64.zip",
+      "sha256": "d4ebc85c9f55a15026645d44438286cb88ab3fb962d44a8e627e906017e736cf",
+      "exe": "dump1090.exe"
+    }
+  ]
 }

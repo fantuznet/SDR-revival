@@ -79,6 +79,8 @@ import signal, sys, time
 stop = []
 signal.signal(signal.SIGINT, lambda *a: stop.append(1))
 signal.signal(signal.SIGTERM, lambda *a: stop.append(1))
+if hasattr(signal, "SIGBREAK"):  # Windows: Stop arrives as Ctrl-Break
+    signal.signal(signal.SIGBREAK, lambda *a: stop.append(1))
 secs = float(sys.argv[1])
 print("simulated radio: nothing is transmitted", flush=True)
 t0 = time.monotonic()

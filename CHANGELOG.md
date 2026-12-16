@@ -16,7 +16,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Windows: a portable zip, `sdrbox-windows-x64-<version>.zip` (docs/windows.md),
   built and smoke-tested on a Windows CI runner: sdrbox, the dashboard,
   sdrdsp, GNU Radio 3.10, SoapySDR with the RTL-SDR, Airspy, HackRF and
-  bladeRF drivers and tools (conda-forge), BusyBox for decoder pipelines and
+  bladeRF drivers and tools (conda-forge), a POSIX shell (MSYS2) for decoder pipelines and
   the decoders that ship Windows builds. Launchers `sdrbox-dashboard.cmd`,
   `sdr-shell.cmd`, `sdrbox.cmd`, `sdrdsp.cmd`; settings and data in `data\`
   next to them (`SDRBOX_ROOT`). No OpenWebRX+, readsb, acarsdec, firmware

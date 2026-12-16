@@ -16,11 +16,6 @@ foreach ($r in $repos) {
   }
   Write-Output "$r  tag=$($rel.tag_name)"
   foreach ($a in $rel.assets) {
-    if ($a.name -match '(?i)win|w64|x64|\.exe$|msvc|mingw') {
-      Write-Output ("    {0}  {1}  {2}" -f $a.name, $a.size, $a.digest)
-    }
+    Write-Output ("    {0}  {1}  {2}" -f $a.name, $a.size, $a.digest)
   }
 }
-Write-Output "busybox-w32 (frippery.org/files/busybox/SHA256SUM, 64-bit Unicode builds):"
-(Invoke-WebRequest -UseBasicParsing https://frippery.org/files/busybox/SHA256SUM).Content -split "`n" |
-  Where-Object { $_ -match 'w64u|64u' } | Select-Object -Last 6 | ForEach-Object { "    $_" }

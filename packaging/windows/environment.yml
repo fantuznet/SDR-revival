@@ -19,6 +19,10 @@ dependencies:
   - airspy
   - bladerf
   - sox
+  # POSIX shell and tools for decoder pipelines (rtl_fm | dd | multimon-ng),
+  # MSYS2 builds packaged by conda-forge; they land in Library\usr\bin
+  - m2-bash
+  - m2-coreutils
   # sdrbox and sdrdsp Python dependencies (sdrbox itself is pip-installed)
   - numpy
   - scipy
@@ -26,4 +30,5 @@ dependencies:
   - fastapi >=0.110
   - uvicorn >=0.29
   - sgp4 >=2.23
+  - python-tzdata  # zoneinfo on Windows (no system time zone database)
   - conda-pack
