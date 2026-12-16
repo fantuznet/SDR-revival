@@ -14,6 +14,7 @@
   box.innerHTML = `<h2 style="margin-top:22px">Invent <span class="muted small" style="text-transform:none;letter-spacing:0">receive-only experiments</span></h2>
     <div class="card" id="iv-card">
       <div class="muted small" id="iv-note"></div>
+      <div class="small" id="iv-busy" hidden><span class="busy-note" id="iv-busytext"></span> <button id="iv-cancel" class="small">Cancel</button></div>
       <div class="row" style="margin:0 0 8px">
         <input id="iv-filter" placeholder="Filter: meteors, aircraft, WiFi…" aria-label="Filter inventions"
           style="flex:1;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
@@ -68,12 +69,19 @@
   const stars = (n) => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
   const quickName = (name, dev) => `invent-${name}@${dev}`;
 
+  let catalogueState = "loading";  // loading | ok | failed
   async function loadCatalogue() {
-    const r = await api("/api/invent");
-    if (!r.ok) { $("iv-note").textContent = "Catalogue not available."; return; }
-    const res = await r.json();
-    items = res.inventions || [];
-    $("iv-note").textContent = res.available ? "" : res.why;
+    catalogueState = "loading"; renderList();
+    try {
+      const r = await api("/api/invent", {signal: AbortSignal.timeout(90000)});
+      const res = r.ok ? await r.json() : {available: false, why: `Catalogue not available (${r.status} ${r.statusText}).`};
+      items = res.inventions || [];
+      catalogueState = res.available ? "ok" : "failed";
+      $("iv-note").textContent = res.available ? "" : res.why;
+    } catch (e) {
+      catalogueState = "failed";
+      $("iv-note").textContent = e.name === "TimeoutError" ? "The catalogue took too long to load (is sdrdsp installed and working?)." : "Catalogue not available: " + e.message;
+    }
     renderList();
   }
 
@@ -103,7 +111,9 @@
           <td class="small" style="white-space:nowrap">${stars(it.usefulness)}</td>
           <td class="small" style="white-space:nowrap">${stars(it.difficulty)}</td>
           <td class="small">${liveKind(it) === "iq" ? '<span class="tag">radio</span>' : liveKind(it) ? '<span class="tag">feed</span>' : ""}</td></tr>`).join("")
-      : `<tr><td class="muted">${items.length ? "Nothing matches." : "Loading…"}</td></tr>`;
+      : `<tr><td class="muted">${items.length ? "Nothing matches." : catalogueState === "loading" ? "Loading the catalogue…" : 'No experiments to show. <button id="iv-retry" class="small">Try again</button>'}</td></tr>`;
+    const retry = $("iv-retry");
+    if (retry) retry.addEventListener("click", loadCatalogue);
   }
 
   function choose(name) {
@@ -209,16 +219,45 @@
     chartBlock($("iv-chart"), chartables(res.result));
   }
 
+  // One run at a time; the page can cancel it (the server stops sdrdsp), and
+  // it gives up after the server's own limit.
+  let inflight = null;
   async function analyse(url, json, btn) {
     $("iv-err").textContent = "";
-    btn.disabled = true;
-    const was = btn.textContent;
-    btn.textContent = "Running…";
+    const ctl = new AbortController();
+    inflight = ctl;
+    const done = sdrbox.running(btn, "Running");
+    const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), 130000);
+    showBusy();
     try {
-      const r = await api(url, {method: "POST", json});
+      const r = await api(url, {method: "POST", json, signal: ctl.signal});
+      if (r.status === 499) { $("iv-err").textContent = "Cancelled."; return; }
       if (!r.ok) { $("iv-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
       showResult(await r.json());
-    } finally { btn.disabled = false; btn.textContent = was; }
+    } catch (e) {
+      $("iv-err").textContent = ctl.signal.aborted
+        ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No answer after 130 s: stopped." : "Cancelled.")
+        : "sdrbox did not answer: " + e.message;
+    } finally {
+      clearTimeout(timer); done();
+      if (inflight === ctl) inflight = null;
+      showBusy();
+    }
+  }
+
+  async function cancelRun() {
+    if (inflight) inflight.abort();
+    await api("/api/invent/cancel", {method: "POST"}).catch(() => {});
+  }
+
+  // A run in progress, from this page or another one (or before a reload).
+  function showBusy() {
+    const run = status && status.invent && status.invent.running;
+    const on = !!(inflight || run);
+    $("iv-busy").hidden = !on;
+    if (on) $("iv-busytext").textContent = run ? `Running ${run.what} (${Math.round(run.seconds)} s)…` : "Running…";
+    $("iv-demo").disabled = on;
+    $("iv-run").disabled = on || !files.length;
   }
 
   function options() {
@@ -345,6 +384,7 @@
   });
   $("iv-radio").addEventListener("change", () => { armed = null; renderLive(); });
   $("iv-start").addEventListener("click", startLive);
+  $("iv-cancel").addEventListener("click", cancelRun);
   $("iv-stop").addEventListener("click", stopLive);
 
   let loaded = false, filesAt = 0;
@@ -352,6 +392,7 @@
     render(s) {
       status = s;
       if (!loaded) { loaded = true; loadCatalogue(); }
+      showBusy();
       if (current) {
         renderLive(false);
         if (Date.now() - filesAt > 60000) { filesAt = Date.now(); loadFiles(); }

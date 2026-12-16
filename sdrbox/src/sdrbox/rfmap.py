@@ -17,10 +17,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from .invent import PanelError, sdrdsp_json
+from .invent import PanelError, Slot, sdrdsp_json
 
 CACHE_S = 120.0
 CACHE_MAX = 16
+# Terrain shading takes seconds per map on a fast PC, minutes on a slow one.
+TIMEOUT_S = 180.0
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 
 
@@ -37,6 +39,8 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self._cache: dict[tuple, tuple[float, dict]] = {}
+            # Only the newest map matters: a new request stops the one before.
+            self.slot = Slot()
 
         def _store_stamp(self) -> float:
             """Newest change in the store, so an import shows up at once."""
@@ -74,7 +78,7 @@ def make_extension(args, config, manager):
                 argv += ["--dir", str(store)]
             if terrain:
                 argv.append("--terrain")
-            res = sdrdsp_json(argv)
+            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True)
             res["time"] = now
             if len(self._cache) >= CACHE_MAX:
                 self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]))
@@ -112,8 +116,16 @@ def make_extension(args, config, manager):
                         self.compute, str(int(hz)), radius, cells, count, demo, terrain
                     )
                 except PanelError as exc:
-                    raise HTTPException(422, str(exc)) from None
+                    raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
                 return {**res, "has_location": location is not None}
+
+            @app.post("/api/rfmap/cancel")
+            def cancel():
+                return {"cancelled": self.slot.cancel()}
+
+        def status(self):
+            run = self.slot.view()
+            return {"running": run} if run else None
 
     return RFMapPanel()
 

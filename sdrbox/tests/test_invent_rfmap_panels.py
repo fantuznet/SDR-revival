@@ -90,15 +90,77 @@ def test_run_only_reads_the_data_folder(tmp_path):
     assert r.status_code in (200, 422)
 
 
-def test_one_experiment_at_a_time(tmp_path):
+def test_one_experiment_at_a_time_and_cancel(tmp_path):
+    import threading
+
     ext, c = _app(invent, tmp_path)
     c.get("/api/invent")
-    assert ext._busy.acquire(blocking=False)
+    # Something slow in the slot: the status shows it, a second run is refused.
+    slow = ext.slot.start([sys.executable, "-c", "import time; time.sleep(30)"], "demo slow", False)
     try:
+        assert ext.status()["running"]["what"] == "demo slow"
         r = c.post("/api/invent/meteors/demo", json={"seed": 9})
         assert r.status_code == 409 and "still running" in r.json()["detail"]
+        assert c.post("/api/invent/cancel").json() == {"cancelled": True}
+        assert slow.wait(5) is not None and ext.status() is None
+        assert ext.slot.done(slow)  # it was cancelled, not finished
     finally:
-        ext._busy.release()
+        slow.kill()
+    # A run cancelled from the page answers 499 at once.
+    out = {}
+
+    def run():
+        out["r"] = invent.sdrdsp_json(["catalogue"], slot=ext.slot)
+
+    ext.slot.start([sys.executable, "-c", "import time; time.sleep(30)"], "x", False)
+    ext.slot.cancel()
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(30)
+    assert out["r"]["inventions"]  # the slot is free again after a cancel
+
+
+def test_sdrdsp_json_cancel_and_timeout(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    script = tmp_path / "sdrdsp" / "panel.py"
+    script.parent.mkdir()
+    (script.parent / "__init__.py").write_text("")
+    script.write_text("import time\ntime.sleep(30)\n")
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
+    slot = invent.Slot()
+    err = {}
+
+    def run():
+        try:
+            invent.sdrdsp_json(["x"], slot=slot)
+        except invent.PanelError as exc:
+            err["e"] = str(exc)
+
+    t = threading.Thread(target=run)
+    t.start()
+    for _ in range(100):
+        if slot.busy():
+            break
+        time.sleep(0.05)
+    t0 = time.monotonic()
+    assert slot.cancel()
+    t.join(10)
+    assert err["e"] == "cancelled" and time.monotonic() - t0 < 5
+    with pytest.raises(invent.PanelError, match="longer than"):
+        invent.sdrdsp_json(["x"], timeout=0.5)
+    # A newer run replaces the older one instead of waiting for it.
+    t = threading.Thread(target=run)
+    t.start()
+    for _ in range(100):
+        if slot.busy():
+            break
+        time.sleep(0.05)
+    with pytest.raises(invent.PanelError, match="longer than"):
+        invent.sdrdsp_json(["x"], timeout=0.5, slot=slot, replace=True)
+    t.join(10)
+    assert err["e"] == "cancelled"
 
 
 def test_without_sdrdsp_the_panel_says_why(tmp_path, monkeypatch):
