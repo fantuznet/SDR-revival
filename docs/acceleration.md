@@ -19,7 +19,7 @@ shows the CPU level and whether VOLK is profiled.
 ## What runs where
 
 | Layer | What it does | Picks its code path | Fallback |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | GNU Radio blocks | filters, mixers, demodulators | VOLK, per kernel, at run time | VOLK's generic C kernels |
 | numpy / scipy.fft | channelizer, spectrum, inventions | numpy's CPU dispatch; pocketfft SIMD | baseline SSE2 / NEON |
 | Shared channelizer | many channels from one wide stream | `--accel auto` (below) | CPU, then GNU Radio per-channel filters |
@@ -32,7 +32,7 @@ shows the CPU level and whether VOLK is profiled.
 target:
 
 | Level | Adds | Typical CPU |
-|---|---|---|
+| --- | --- | --- |
 | x86-64-v1 | SSE2 | any 64-bit PC |
 | x86-64-v2 | SSE3, SSSE3, SSE4.1/4.2, POPCNT | first-generation Core i5 (2009-2010) |
 | (v2 with AVX) | AVX only, no AVX2 or FMA | Core i5-2xxx/3xxx (Sandy/Ivy Bridge) |
@@ -93,7 +93,7 @@ small inverse FFT per channel. `--accel` (or `accel =` in receivers.toml, or
 `$SDRDSP_ACCEL`) chooses where it runs:
 
 | Mode | Uses |
-|---|---|
+| --- | --- |
 | auto (default) | CUDA if CuPy is installed and passes its check, else a Vulkan GPU, else the CPU channelizer from 12 channels (`SDRDSP_FASTCONV_MIN`), GNU Radio's filters below that |
 | cuda | CUDA, else the CPU channelizer |
 | vulkan | Vulkan, else the CPU channelizer |
@@ -107,7 +107,7 @@ runner, so it is not used ([benchmarks.md](benchmarks.md)).
 ## GPU APIs considered
 
 | API | Verdict | Why |
-|---|---|---|
+| --- | --- | --- |
 | **Vulkan** | used (since 0.6) | One API for NVIDIA (incl. Maxwell GTX 745/750 on driver 550/580), AMD, Intel and the Pi 4 (v3dv). Shipped as `sdrdsp-vulkan` for amd64 and arm64, in the live images. |
 | **CUDA** | optional runtime backend | Fastest FFTs on NVIDIA (cuFFT), but never shipped: the toolkit is gigabytes (images must stay under 2 GiB), it needs NVIDIA's proprietary driver (DKMS, Secure Boot signing) and CUDA 13 dropped Maxwell, Pascal and Volta, so a GTX 750 needs CUDA 12.x. If you install CuPy yourself, `auto` uses it. |
 | **OpenCL** | detected, not used | Vulkan reaches the same GPUs on Linux with better maintained drivers (Mesa rusticl and NVIDIA's OpenCL exist, but the Pi 3 and Pi 4 have no usable OpenCL either). `sdrdsp cpu` lists platforms so you can see what is there. |
