@@ -1,16 +1,25 @@
 name: Windows
 
+# The portable Windows zip (docs/windows.md, packaging/windows/):
+# - every CI run (ci.yml calls this; the CI gate requires it): sdrbox tests on
+#   Windows, the zip built and smoke-tested, kept as an artifact for 14 days;
+# - releases: release.yml calls this with the tag and attaches the zip and
+#   its .sha256 to the release itself (a called workflow cannot be granted
+#   write access from ci.yml, which only reads).
 on:
-  pull_request: {}
-  push:
-    branches: [main]
   workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      release_tag:
+        description: The release being built ('' for CI); keeps its run apart from CI's
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.event.pull_request.number || github.ref }}
+  group: windows-${{ inputs.release_tag || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
