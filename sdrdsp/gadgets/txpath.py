@@ -77,9 +77,34 @@ def dry_run(base: str, iq: np.ndarray, p: Plan, what: str) -> str:
     )
 
 
+def tx_baseband(iq: np.ndarray, tx_rate: float, offset: float):
+    """48 kS/s baseband -> tx_rate, shifted `offset` Hz above the LO (a GNU
+    Radio hier block with one complex output). `sdrdsp perf --areas tx`
+    measures this exact chain, so keep the radio out of it."""
+    from fractions import Fraction
+
+    from gnuradio import analog, blocks, filter, gr
+
+    hb = gr.hier_block2(
+        "gadget_tx_baseband", gr.io_signature(0, 0, 0), gr.io_signature(1, 1, gr.sizeof_gr_complex)
+    )
+    src = blocks.vector_source_c(iq.tolist(), False)
+    up1 = filter.rational_resampler_ccc(5, 1, [], 0.4)  # 48k -> 240k
+    r = Fraction(int(tx_rate), RATE * 5)
+    up2 = filter.rational_resampler_ccc(r.numerator, r.denominator, [], 0.4)  # 240k -> tx_rate
+    shift = analog.sig_source_c(tx_rate, analog.GR_COS_WAVE, offset, 1.0, 0)
+    mixer = blocks.multiply_cc()
+    hb.connect(src, up1, up2, (mixer, 0))
+    hb.connect(shift, (mixer, 1))
+    hb.connect(mixer, hb)
+    # Python owns the blocks for as long as the hier block lives.
+    hb._keep = (src, up1, up2, shift, mixer)
+    return hb
+
+
 def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs a radio
     """Send iq (48 kS/s, centred on p.freq) with the radio in args.tx."""
-    from gnuradio import analog, blocks, filter, gr, soapy
+    from gnuradio import gr, soapy
 
     from .. import txguard
     from ..devices import parse_spec
@@ -98,11 +123,6 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
         raise GadgetError(f"TX gain for {spec.kind} must be {gmin}..{gmax} dB")
     tx_rate = 2e6
     tb = gr.top_block("sdrdsp gadget tx")
-    src = blocks.vector_source_c(iq.tolist(), False)
-    up1 = filter.rational_resampler_ccc(5, 1, [], 0.4)
-    up2 = filter.rational_resampler_ccc(25, 3, [], 0.4)  # 240k -> 2M
-    shift = analog.sig_source_c(tx_rate, analog.GR_COS_WAVE, p.freq - p.lo, 1.0, 0)
-    mixer = blocks.multiply_cc()
     sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     sink.set_sample_rate(0, tx_rate)
     sink.set_frequency(0, p.lo)
@@ -111,9 +131,7 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
         sink.set_gain(0, "VGA", float(gain))
     else:
         sink.set_gain(0, float(gain))
-    tb.connect(src, up1, up2, (mixer, 0))
-    tb.connect(shift, (mixer, 1))
-    tb.connect(mixer, sink)
+    tb.connect(tx_baseband(iq, tx_rate, p.freq - p.lo), sink)
     guarded = False
     if not args.no_guard:
         try:

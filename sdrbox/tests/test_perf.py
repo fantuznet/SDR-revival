@@ -112,6 +112,27 @@ def test_run_merges_sdrdsp(tmp_path):
     assert "PYTHONPATH=" in calls[0][1]
 
 
+def test_run_one_sdrdsp_process_per_area():
+    # Each area alone, so its peak memory row is its own; the speed index
+    # of the report is the median of the runs.
+    speeds = iter([2.0, 4.0, 3.0])
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv[argv.index("--areas") + 1])
+        area = calls[-1]
+        rep = {
+            "env": {"gnuradio": "3.10", "speed_index": next(speeds)},
+            "results": [{"area": area, "name": "peak memory", "value": 50, "unit": "MB"}],
+        }
+        return 0, json.dumps(rep), ""
+
+    rep = perf.run(["stream", "dsp", "tx"], runner=runner)
+    assert calls == ["stream", "dsp", "tx"]
+    assert [r["area"] for r in rep["results"]] == ["stream", "dsp", "tx"]
+    assert rep["sdrdsp"]["speed_index"] == 3.0
+
+
 def test_run_without_sdrdsp():
     runner, _ = fake_sdrdsp(
         code=1, stderr="Traceback\nModuleNotFoundError: No module named 'gnuradio'"

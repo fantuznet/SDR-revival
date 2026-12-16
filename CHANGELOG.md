@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Signal-path regression guard: `sdrbox perf check` holds every guarded
+  number of a report to `perf/baselines.json` (per distro, processor and
+  mode) and fails CI when one moves past its tolerance; `sdrbox perf
+  baseline` records them. New `tx` benchmark area (`sdrdsp perf --areas
+  tx`): Morse keying and APRS AFSK timing, and the `tx-test` and gadget
+  transmit flowgraphs into a stand-in radio (samples, latency, key edges,
+  carrier error, peak level, underruns, CPU). RX results now carry CPU per
+  channel; each area its peak memory; the GPU rows the memory of a
+  32-channel plan and the GPU-vs-CPU channel error. Speeds are scaled by a
+  machine speed index timed in the same run
+  ([docs/benchmarks.md](docs/benchmarks.md#regression-guard)).
 - `sdrdsp cpu`: the CPU's SIMD level (x86-64-v1 to v4, NEON/ASIMD on the
   Pi 3/4), what numpy dispatches to, VOLK, Vulkan, CUDA and OpenCL, with
   advice; in `sdrbox doctor` too, and the dashboard's Benchmarks panel shows
@@ -295,6 +306,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
+  were each rounded to whole samples, so at 13 wpm key edges wandered up to
+  96 µs from PARIS timing; now 10 µs at most.
 - The Airspy is no longer grabbed by the kernel's V4L2 SDR driver (`airspy`,
   seen as `Registered as swradio0` in `dmesg`), which kept `airspy_info`,
   SoapyAirspy and OpenWebRX+ from opening it. The sdr-box blacklist now has

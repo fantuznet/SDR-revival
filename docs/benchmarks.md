@@ -10,6 +10,8 @@ sudo sdrbox perf run                 # about two minutes; saved under /var/lib/s
 sudo sdrbox perf run --quick         # a fifth of the work
 sdrbox perf compare a.json b.json    # Markdown table, the first file is the baseline
 sdrbox perf show a.json              # one saved report as a table
+sdrbox perf check a.json --baseline perf/baselines.json     # fail past the baseline
+sdrbox perf baseline a.json --baseline perf/baselines.json  # record a new baseline
 ```
 
 The dashboard's **Benchmarks** panel lists saved reports and compares them.
@@ -22,6 +24,7 @@ No radio is opened and nothing is transmitted.
 | stream | cu8/ci8/ci16 → complex float conversion; a pipe between two processes; the GNU Radio scheduler alone | Every sample from USB is converted before any DSP. Decoder stations are `rtl_fm \| decoder` pipes. |
 | dsp | window + FFT + dB at 4096 and 65536 points; the real sdrdsp NBFM/WBFM/AM receivers at 2.4, 10 and 20 MS/s; 8 NBFM channels from one 10 MS/s stream | Spectrum, waterfall, OpenWebRX-style channelisers, `sdrdsp rx` and `multi` |
 | decoders | sdrdsp signal and Morse events; multimon-ng and Dire Wolf on synthetic APRS packets (each must decode every packet) | Decoder stations and replays |
+| tx | Morse keying edges against PARIS timing (13–30 wpm) and their rise time; APRS AFSK1200 bit timing, baud rate and tone error; the real `tx-test` CW/NBFM and gadget transmit flowgraphs at 2 and 4 MS/s into a stand-in radio: samples out against the message length, latency, key edges after resampling, carrier offset error, peak level, speed, CPU per second of signal, time to first sample, longest stall, underruns of a radio draining a 50 ms buffer | What goes on air, and whether the computer can feed the HackRF or bladeRF without gaps |
 | api | `GET /api/status`, message search, `/metrics`; one client and eight at once, against a real server on 127.0.0.1 | Dashboard refresh, Prometheus scrapes |
 | storage | one decode per transaction, batches of 1000, full-text search, counts; writing a recording with `fsync` | The message store and IQ recording to the data disk |
 
@@ -258,6 +261,53 @@ These hold whatever the numbers say, from most to least effect:
 8. **Choose between Debian and Ubuntu for reasons other than speed**: the
    DSP is the same code. Ubuntu 26.04 lacks the SDR++ package and Debian
    needs contrib and backports (see [install.md](install.md)).
+
+## Regression guard
+
+Every pull request runs the quick benchmarks on all four runners and holds
+the signal side to [`perf/baselines.json`](../perf/baselines.json): one
+entry per distro, processor, CPU feature level, VOLK profile and mode
+(`debian-trixie-x86-64-x86-64-v3-quick`, ...).
+Each sdrdsp result says how it may move (its `guard` field):
+
+| Kind | Numbers | Fails when |
+| --- | --- | --- |
+| speed | realtime factor of every RX chain, channelizer, decoder and TX chain | below 60 % of the baseline (50 % or 40 % for millisecond-short and whole-process decoder runs, 25 % for the kernel pipe) |
+| cost | CPU cores per channel (RX), per second of signal (TX); peak memory per area; GPU memory of a 32-channel plan | above the baseline plus 60 % (CPU), 25 % + 40 MB (memory), 10 % (GPU plan) |
+| exact | CW key edge error and rise time, AFSK bit timing, baud and tone error, TX samples out, latency through the filters, carrier offset error, peak level, underruns, GPU-vs-CPU channel error | further from the baseline than a fixed amount (for example 25 µs for key edges, 0.5 Hz for the carrier, 0.3 dB for the peak, no underrun at all) |
+
+Speeds and CPU costs are first divided (or multiplied) by the run's
+**machine speed index**, a fixed FFT and Python workload timed in the same
+run, so a slower runner is not read as a slower change. A failing check
+runs all benchmarks once more and the better of the two runs counts. A
+runner that lands on another CPU level than recorded is compared with the
+entry of the same runner and mode, speeds scaled by the speed index. The
+job summary shows every number against its baseline and ends with the
+baseline entry of the run.
+
+When a change makes something faster, or a number moves on purpose (a new
+filter changes the latency, for example), record the new numbers: copy the
+entry from each runner's job summary into `perf/baselines.json`, or
+download the `perf-*` artifacts and run
+
+```sh
+sdrbox perf baseline perf-*.json --baseline perf/baselines.json
+```
+
+which keeps each number at its worst over the reports given. Push runs on
+`main` and the weekly run do the full amount of work: they are checked
+against `-full` entries when there are any and only report otherwise.
+
+What the first numbers showed:
+
+- Morse keying drifted: each element was rounded to whole samples on its
+  own, so at 13 wpm (a dot is 4430.77 samples at 48 kS/s) the key edges
+  wandered up to 96 µs from PARIS timing over a short message. Elements now
+  end where the running total puts them: 10 µs worst, half a sample.
+- The transmit flowgraphs end about 0.4 ms (1500 samples at 2 MS/s) early:
+  the resamplers drop their last partial block. Every message ends with
+  0.3–0.5 s of silence, so nothing on air is lost; the guard keeps it from
+  growing.
 
 ## Reproducing CI on your machine
 

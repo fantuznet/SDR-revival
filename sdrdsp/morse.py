@@ -71,8 +71,17 @@ def units(text: str):
 def envelope(text: str, wpm: float, rate: float, rise: float = 0.005) -> np.ndarray:
     """Keying envelope 0..1 with raised-cosine edges (no key clicks)."""
     dot = 1.2 / wpm  # PARIS standard
-    parts = [np.full(round(n * dot * rate), 1.0 if on else 0.0) for on, n in units(text)]
-    env = np.concatenate(parts) if parts else np.zeros(0)
+    # Each element ends where the running total of dot units puts it, rounded
+    # once: rounding every element on its own let the timing drift (about
+    # 0.1 ms over a short message at 13 wpm, where a dot is 4430.77 samples).
+    marks = units(text)
+    ends = np.round(np.cumsum([n for _, n in marks]) * dot * rate).astype(int)
+    env = np.zeros(ends[-1] if marks else 0)
+    start = 0
+    for (on, _), end in zip(marks, ends, strict=True):
+        if on:
+            env[start:end] = 1.0
+        start = end
     ramp_n = max(1, int(rise * rate))
     ramp = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, ramp_n))
     # Smooth each edge by convolving with a normalised ramp derivative.
