@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APT_RETRY = ROOT / "scripts/ci/apt-retry.sh"
 HARDEN = ROOT / "scripts/ci/harden.sh"
 RETRY = ROOT / "scripts/ci/retry.sh"
-BASH = shutil.which("bash")
+# The CI scripts run on Linux runners only (the Windows bundle's tests skip them).
+BASH = shutil.which("bash") if sys.platform.startswith("linux") else None
 
 # A stand-in apt-get: each call appends its arguments to calls.log and fails
 # with the next line of script.txt ("rc message"), or succeeds once it runs out.
@@ -31,7 +33,7 @@ MIRROR_SYNC = (
 )
 
 
-@unittest.skipUnless(BASH, "needs bash")
+@unittest.skipUnless(BASH, "Linux CI scripts; needs bash")
 class AptRetry(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -135,7 +137,7 @@ class AptRetry(unittest.TestCase):
         self.assertIn("Unable to locate package nope", proc.stderr)
 
 
-@unittest.skipUnless(BASH, "needs bash")
+@unittest.skipUnless(BASH, "Linux CI scripts; needs bash")
 class FallbackMirrors(unittest.TestCase):
     def switch(self, files):
         etc = Path(tempfile.mkdtemp())
@@ -185,7 +187,7 @@ class FallbackMirrors(unittest.TestCase):
         self.assertEqual(self.switch({"sources.list": text})["sources.list"], text)
 
 
-@unittest.skipUnless(BASH, "needs bash")
+@unittest.skipUnless(BASH, "Linux CI scripts; needs bash")
 class Retry(unittest.TestCase):
     def test_retries_then_passes_or_gives_up(self):
         with tempfile.TemporaryDirectory() as d:
