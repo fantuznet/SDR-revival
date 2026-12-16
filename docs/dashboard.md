@@ -153,6 +153,35 @@ and what the pulse analyzer thinks it is) from `<data dir>/hunt/hunt.jsonl`
 (`sdrbox serve --hunt-dir` for another folder). The same data is at
 `GET /api/gadgets`.
 
+## Pagers panel
+
+The **Pagers** panel is the POCSAG decoder in one place. Receive only.
+
+- **Listen live**: pick a radio, a channel (DAPNET, the amateur paging
+  network, on 439.9875 MHz by default) and the speeds (POCSAG 512, 1200,
+  2400, and FLEX if you want it), then press Listen. The radio runs
+  multimon-ng as the quick station `pager@<radio>` (any radio: the RTL-SDR
+  through rtl_fm, the others through `sdrdsp rx`), checked against the
+  radio's range like the feature menu. Stop ends it.
+- **Latest pages** from the message store (time, speed, RIC, type and
+  text) and **Most paged**: the RICs heard most, their last message and the
+  speeds heard. Click a RIC to see only its pages.
+- **Decode a recording**: a SigMF file from the data folder, read by
+  sdrdsp's own decoder (every speed at once, one wrong bit per codeword
+  fixed, either FSK polarity), with the channel if it is not the
+  recording's centre. No multimon-ng and no radio needed.
+- **Self-test**: made-up pages at 512, 1200 and 2400 baud sent through
+  noise and read back, to prove the decoder works on this box.
+
+Most paging outside amateur radio is not meant for the public. When the
+stations file names a region whose notes say so (Switzerland: telecom
+secrecy), the panel shows that note: decode DAPNET and your own pagers.
+API: `GET /api/pagers?days=7&ric=`, `GET /api/pagers/files`,
+`POST /api/pagers/start` (`{"device": "nesdr", "freq": "439.9875M",
+"modes": ["POCSAG1200"]}`), `POST /api/pagers/decode` (`{"path":
+"recordings/...", "freq": "", "baud": "auto"}`), `POST /api/pagers/cancel`
+and `POST /api/pagers/demo`.
+
 ## Invent panel
 
 The **Invent** panel puts the receive-only experiments of
@@ -370,6 +399,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
 | `GET /api/invent`, `GET /api/invent/files` | the inventions catalogue; recordings and logs to run them on ([Invent panel](#invent-panel)) |
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
+| `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
+| `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud"}`, the self-test |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |

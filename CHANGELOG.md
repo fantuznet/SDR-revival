@@ -23,6 +23,60 @@ cut one: [docs/releasing.md](docs/releasing.md).
   lasting and resolved health problems; `sdrbox alerts test`. sdrbox pings
   the systemd watchdog (`WatchdogSec=180`) so a hung service restarts; the
   Raspberry Pi images turn on the hardware watchdog.
+- Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
+  on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
+  channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the
+  latest pages and most-paged RICs from the message store, decoding a SigMF
+  recording with sdrdsp's own decoder, and a self-test. Shows the region's
+  note when paging is protected (Switzerland). `GET /api/pagers` and friends
+  ([docs/dashboard.md](docs/dashboard.md#pagers-panel)).
+- `sdrdsp gadget pocsag decode` reads every speed (`--baud auto`, the
+  default), splits a recording into transmissions, reads long recordings
+  in blocks (`--max-seconds`) and gives each page its speed and time.
+- `sdrbox firmware calibrate airspy`: show, store or erase the clock
+  correction an Airspy keeps in its own flash (0x20000), so every program
+  gets it without a `ppm:` line; `--from-log` adds the latest
+  `sdrbox calibrate ppm` result. Same guards as `flash` (serial typed,
+  previous value saved). Written through libairspy, since Debian and Ubuntu
+  ship no `airspy_calibrate`
+  ([docs/firmware.md](docs/firmware.md#sdrbox-firmware-calibrate-airspy)).
+- `sdrbox firmware status` shows each Airspy R2's and HackRF's clock source
+  (locked to the 10 MHz reference, or on its crystal, or "replug: the
+  reference came after power-up") and the Airspy's stored correction, and
+  warns when the stations file says `clock: external` but the radio is not
+  on it, or when a `ppm:` line would correct an Airspy twice.
+- `sdrbox rtl-eeprom`: every RTL-SDR stick's EEPROM (strings, serial, tuner,
+  flags), `backup`, `restore`, and `bias on|off` for the RTL-SDR Blog
+  driver's bias-tee-always-on bit, with a backup first, the serial typed,
+  and a warning for Blog V4 sticks whose strings were changed
+  ([docs/firmware.md](docs/firmware.md#rtl-sdr-the-eeprom)).
+
+### Changed
+
+- `sdrbox firmware flash airspy` reads the Airspy's stored clock
+  correction before and after the write, keeps it in the backup note, and
+  prints the command that puts it back if the write changed it.
+
+### Fixed
+
+- `sudo sdrdsp ...` (rfmap, context, prop, spacewx) no longer leaves root-owned
+  caches in `/var/lib/sdrbox` that the service then can't update: sdrdsp
+  hands them back to the folder's owner when it ends.
+- Workbench: Compare showed one run's view instead when opened within 1.5 s
+  of starting a replay. Nightly: the flake hunt's two failures (a test that
+  assumed root, a browser test that could not run twice).
+
+## [0.9.0] - 2026-12-16
+
+### Added
+
+- OpenWebRX+ bands: about 45 built-in bands (IARU Region 1 and European
+  allocations: HF ham and broadcast, airband, ACARS, ADS-B, marine/AIS, DAB+,
+  PMR446, CB, ISM 433/868/2400/5800, weather and amateur satellites, 13 cm,
+  6 cm) in groups `ham broadcast aviation marine pmr ism satellite utility`.
+  A station lists bands, groups or `all`; groups and `all` keep only what the
+  radio reaches. `sdrbox openwebrx bands` shows which radio gets which band
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
 - Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
   HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
   Doppler and the sub-millisecond time of flight from C/A correlation),
@@ -338,6 +392,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- OpenWebRX+ bridge: with an upconverter declared, the LO (`lfo_offset`) and,
+  for a SpyVerter, the bias tee are set per band: HF goes through the
+  converter, VHF and up tune the radio directly, on the same device.
+- The example stations file and `sdrbox setup` give the Airspy, bladeRF and
+  (from the dashboard) HackRF every band they reach (`profiles: [all]`).
 - Dashboard speed on a busy box: one status snapshot per second for all
   open pages instead of one per page; live events send only what changed
   (`/api/events?delta=1`: about 0.3 kB per update instead of 40 kB) and
@@ -399,6 +458,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ no longer offers HF bands on an Airspy that has no SpyVerter.
+  The example stations file declared `upconverter: spyverter` and gave the
+  Airspy a 40 m/20 m station with `offset: 120M`; the bridge trusted the
+  station offset. Now only the device's `upconverter:` puts HF on a radio, a
+  station offset without one is ignored with a warning, and a band a radio
+  cannot tune is left out (with the reason) instead of failing the station.
+  If your /etc/sdrbox/stations.yaml came from the old example, remove
+  `upconverter: spyverter` from the Airspy unless one is fitted and change its
+  station to `profiles: [all]` without `offset:`.
+- The dashboard's Schedule panel fetched `/api/schedule` on every live
+  update (about once a second) while a scheduled run, such as a Meteor pass,
+  was in progress. It now reloads when a run starts or ends, and otherwise
+  every 30 s.
 - Packages built between releases (`scripts/build-debs.sh`) now carry a
   `+gitN.gHASH` version suffix, so `dpkg -l` and the dashboard show which
   commit is installed instead of the last tag's plain `0.8.0`; the commit is
@@ -438,12 +510,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The udev rule keeps every radio out of USB autosuspend
   (`power/control` = on), also when the global setting came after the radio
   was plugged in.
-- `sudo sdrdsp ...` (rfmap, context, prop, spacewx) no longer leaves root-owned
-  caches in `/var/lib/sdrbox` that the service then can't update: sdrdsp
-  hands them back to the folder's owner when it ends.
-- Workbench: Compare showed one run's view instead when opened within 1.5 s
-  of starting a replay. Nightly: the flake hunt's two failures (a test that
-  assumed root, a browser test that could not run twice).
 - About forty crashes the new fuzzer found, now clean refusals or handled:
   NaN or empty recordings, a SigMF file with no frequency or an impossible
   sample rate, empty or damaged sweep CSVs, aircraft.json values of the

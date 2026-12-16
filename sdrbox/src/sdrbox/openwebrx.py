@@ -20,7 +20,15 @@ Field names and types follow OpenWebRX+'s owrx/source/*.py: "rtl_sdr"
 takes the serial as `device`, the SoapySDR-based types ("airspy", "hackrf",
 "bladerf", ...) take a Soapy string such as "serial=...,xb200=auto", and
 `lfo_offset` is added to the centre frequency to tune the radio (SpyVerter:
-120 MHz).
+120 MHz). OpenWebRX+ lets a profile override any device field, so an HF
+profile through an upconverter carries its own lfo_offset (and bias_tee for
+a SpyVerter) while the VHF/UHF profiles of the same radio tune it directly.
+
+Only bands a radio can really reach are written: its own tuning range, plus
+HF when the device declares an upconverter (`upconverter: spyverter` in
+stations.yaml; nothing assumes one is fitted). A station lists profile ids,
+group names (ham, broadcast, aviation, marine, pmr, ism, satellite, utility)
+or `all`; groups and `all` quietly leave out what the radio cannot reach.
 """
 
 from __future__ import annotations
@@ -82,40 +90,167 @@ class Profile:
     center: int | None = None  # fixed centre frequency (else fitted)
     rate: int | None = None  # fixed sample rate (else fitted)
     extra: dict[str, Any] = field(default_factory=dict)  # raw OpenWebRX+ profile keys
+    group: str = ""  # ham, broadcast, aviation, ... (station `profiles: [ham]`)
 
 
-def _p(id_, name, low, high, start, mod, step) -> Profile:
-    return Profile(id_, name, parse_hz(low), parse_hz(high), parse_hz(start), mod, step)
+def _p(id_, name, low, high, start, mod, step, group) -> Profile:
+    return Profile(
+        id_, name, parse_hz(low), parse_hz(high), parse_hz(start), mod, step, group=group
+    )
 
 
-# IARU Region 1 band plans (Switzerland: HB9). Override or add in stations.yaml.
+# IARU Region 1 band plans (Switzerland HB9, France F) and European
+# allocations; regions add their own (radiosondes, time signals). Override or
+# add in stations.yaml. Ordered by frequency, which is the order OpenWebRX+
+# lists them in. Only modes every OpenWebRX+ has are used as start_mod; its
+# decoders (FT8, packet, AIS, ADS-B, DAB, ...) are picked in the receiver.
+_HAM, _BC, _AIR, _SEA, _PMR, _ISM, _SAT, _UTIL = (
+    "ham", "broadcast", "aviation", "marine", "pmr", "ism", "satellite", "utility"
+)  # fmt: skip
 CATALOGUE: dict[str, Profile] = {
     p.id: p
     for p in (
-        _p("160m", "160 m", "1.81M", "2.0M", "1.84M", "lsb", 500),
-        _p("80m", "80 m", "3.5M", "3.8M", "3.65M", "lsb", 500),
-        _p("60m", "60 m", "5.3515M", "5.3665M", "5.357M", "usb", 500),
-        _p("40m", "40 m", "7.0M", "7.2M", "7.1M", "lsb", 500),
-        _p("30m", "30 m", "10.1M", "10.15M", "10.136M", "usb", 500),
-        _p("20m", "20 m", "14.0M", "14.35M", "14.2M", "usb", 500),
-        _p("17m", "17 m", "18.068M", "18.168M", "18.13M", "usb", 500),
-        _p("15m", "15 m", "21.0M", "21.45M", "21.3M", "usb", 500),
-        _p("12m", "12 m", "24.89M", "24.99M", "24.94M", "usb", 500),
-        _p("cb", "CB 27 MHz", "26.965M", "27.405M", "27.185M", "am", 10000),
-        _p("10m", "10 m", "28.0M", "29.7M", "28.5M", "usb", 500),
-        _p("6m", "6 m", "50.0M", "52.0M", "50.15M", "usb", 500),
-        _p("fm", "FM broadcast", "87.5M", "108.0M", "98.0M", "wfm", 50000),
-        _p("airband", "Airband", "118.0M", "137.0M", "121.5M", "am", 8330),
-        _p("2m", "2 m", "144.0M", "146.0M", "145.5M", "nfm", 12500),
-        _p("aprs", "APRS 144.800", "144.79M", "144.81M", "144.8M", "nfm", 12500),
-        _p("marine", "Marine VHF", "156.0M", "162.025M", "156.8M", "nfm", 25000),
-        _p("70cm", "70 cm", "430.0M", "440.0M", "433.5M", "nfm", 12500),
-        _p("ism433", "ISM 433 MHz", "433.05M", "434.79M", "433.92M", "nfm", 25000),
-        _p("pmr446", "PMR446", "446.0M", "446.2M", "446.00625M", "nfm", 12500),
-        _p("ism868", "SRD 868 MHz", "868.0M", "868.6M", "868.3M", "nfm", 25000),
-        _p("23cm", "23 cm", "1240M", "1300M", "1297.5M", "nfm", 12500),
+        # HF and below: an RTL-SDR Blog V3 in direct sampling, a HackRF, or a
+        # radio behind an upconverter (SpyVerter, Ham It Up).
+        _p("mw", "MW broadcast", "531k", "1602k", "1000k", "am", 9000, _BC),
+        _p("160m", "160 m", "1.81M", "2.0M", "1.84M", "lsb", 500, _HAM),
+        _p("80m", "80 m", "3.5M", "3.8M", "3.65M", "lsb", 500, _HAM),
+        _p("60m", "60 m", "5.3515M", "5.3665M", "5.357M", "usb", 500, _HAM),
+        _p("49m", "49 m broadcast", "5.9M", "6.2M", "6.07M", "am", 5000, _BC),
+        _p("40m", "40 m", "7.0M", "7.2M", "7.1M", "lsb", 500, _HAM),
+        _p("41m", "41 m broadcast", "7.2M", "7.45M", "7.3M", "am", 5000, _BC),
+        _p("hf-aero", "HF aero / VOLMET 8-11 MHz", "8.8M", "8.96M", "8.957M", "usb", 1000, _AIR),
+        _p("31m", "31 m broadcast", "9.4M", "9.9M", "9.6M", "am", 5000, _BC),
+        _p("30m", "30 m", "10.1M", "10.15M", "10.136M", "usb", 500, _HAM),
+        _p("25m", "25 m broadcast", "11.6M", "12.1M", "11.8M", "am", 5000, _BC),
+        _p("20m", "20 m", "14.0M", "14.35M", "14.2M", "usb", 500, _HAM),
+        _p("19m", "19 m broadcast", "15.1M", "15.8M", "15.4M", "am", 5000, _BC),
+        _p("17m", "17 m", "18.068M", "18.168M", "18.13M", "usb", 500, _HAM),
+        _p("15m", "15 m", "21.0M", "21.45M", "21.3M", "usb", 500, _HAM),
+        _p("12m", "12 m", "24.89M", "24.99M", "24.94M", "usb", 500, _HAM),
+        _p("cb", "CB 27 MHz", "26.965M", "27.405M", "27.185M", "am", 10000, _PMR),
+        _p("10m", "10 m", "28.0M", "29.7M", "28.5M", "usb", 500, _HAM),
+        # VHF and up: every radio here (Airspy from 24 MHz, bladeRF from 300 MHz).
+        _p("6m", "6 m", "50.0M", "52.0M", "50.15M", "usb", 500, _HAM),
+        _p("fm", "FM broadcast", "87.5M", "108.0M", "98.0M", "wfm", 50000, _BC),
+        _p("airband", "Airband", "118.0M", "137.0M", "121.5M", "am", 8330, _AIR),
+        _p("acars", "ACARS / VDL2 131-137 MHz", "131.4M", "137.0M", "131.725M", "am", 8330, _AIR),
+        _p(
+            "wxsat",
+            "Weather satellites 137 MHz (Meteor-M)",
+            "137.0M",
+            "138.0M",
+            "137.9M",
+            "nfm",
+            5000,
+            _SAT,
+        ),
+        _p("2m", "2 m", "144.0M", "146.0M", "145.5M", "nfm", 12500, _HAM),
+        _p("2m-ssb", "2 m SSB/CW/FT8", "144.0M", "144.4M", "144.3M", "usb", 500, _HAM),
+        _p("aprs", "APRS 144.800", "144.79M", "144.81M", "144.8M", "nfm", 12500, _HAM),
+        _p(
+            "2m-sat",
+            "2 m satellites / ISS 145.8-146",
+            "145.8M",
+            "146.0M",
+            "145.8M",
+            "nfm",
+            5000,
+            _SAT,
+        ),
+        _p("marine", "Marine VHF / AIS", "156.0M", "162.025M", "156.8M", "nfm", 25000, _SEA),
+        _p(
+            "dab",
+            "DAB+ band III (pick DAB in the receiver)",
+            "174.0M",
+            "240.0M",
+            "227.36M",
+            "wfm",
+            1000,
+            _BC,
+        ),
+        _p("70cm", "70 cm", "430.0M", "440.0M", "433.5M", "nfm", 12500, _HAM),
+        _p("ism433", "ISM / LPD 433 MHz", "433.05M", "434.79M", "433.92M", "nfm", 25000, _ISM),
+        _p("70cm-sat", "70 cm satellites 435-438", "435.0M", "438.0M", "436.5M", "nfm", 5000, _SAT),
+        _p(
+            "70cm-rpt",
+            "70 cm repeaters 438.6-439.4",
+            "438.6M",
+            "439.4M",
+            "439.0M",
+            "nfm",
+            12500,
+            _HAM,
+        ),
+        _p("pmr446", "PMR446", "446.0M", "446.2M", "446.00625M", "nfm", 12500, _PMR),
+        _p("ism868", "SRD / LoRa 868 MHz", "863.0M", "870.0M", "868.3M", "nfm", 25000, _ISM),
+        _p(
+            "adsb",
+            "ADS-B 1090 MHz (pick ADS-B in the receiver)",
+            "1089.0M",
+            "1091.0M",
+            "1090.0M",
+            "am",
+            50000,
+            _AIR,
+        ),
+        _p("23cm", "23 cm", "1240M", "1300M", "1297.5M", "nfm", 12500, _HAM),
+        _p(
+            "lband-wx",
+            "L-band weather sats 1690-1710 (dish)",
+            "1690M",
+            "1710M",
+            "1701.3M",
+            "nfm",
+            10000,
+            _SAT,
+        ),
+        _p(
+            "13cm",
+            "13 cm / QO-100 uplink 2400-2450",
+            "2400M",
+            "2450M",
+            "2400.25M",
+            "usb",
+            500,
+            _HAM,
+        ),
+        _p("ism2400", "ISM 2.4 GHz", "2400M", "2483.5M", "2440M", "nfm", 25000, _ISM),
+        _p("6cm", "6 cm 5650-5850", "5650M", "5850M", "5760.1M", "usb", 500, _HAM),
+        _p("ism5800", "ISM 5.8 GHz / FPV video", "5725M", "5875M", "5800M", "wfm", 100000, _ISM),
     )
 }
+GROUPS = (_HAM, _BC, _AIR, _SEA, _PMR, _ISM, _SAT, _UTIL)
+ALL = "all"
+# What an HF upconverter passes (SpyVerter: 1 kHz-60 MHz; Ham It Up: ~65 MHz).
+# Above this the radio is tuned directly (SpyVerter and Ham It Up both pass
+# VHF through when unpowered or switched over; the profile sets bias_tee).
+CONVERTER_TOP = 60_000_000
+SPYVERTER_LO = 120_000_000
+
+
+def expand(
+    ids: tuple[str, ...] | list[str], profiles: dict[str, Profile]
+) -> list[tuple[str, bool]]:
+    """A station's profile list as (profile id, named explicitly), in order, no repeats.
+
+    Entries are profile ids, group names or `all` (every known profile, by frequency).
+    """
+    out: dict[str, bool] = {}
+    ordered = sorted(profiles.values(), key=lambda p: (p.low, p.high, p.id))
+    for item in ids:
+        if item == ALL:
+            for prof in ordered:
+                out.setdefault(prof.id, False)
+        elif item in profiles:
+            out[item] = True
+        elif item in GROUPS:
+            for prof in ordered:
+                if prof.group == item:
+                    out.setdefault(prof.id, False)
+        else:
+            out[item] = True  # unknown: render_device reports it
+    return list(out.items())
 
 
 # ---------------------------------------------------------------- devices
@@ -214,7 +349,7 @@ def _profile(pid: str, raw: Any, base: Profile | None) -> Profile:
                 known[key] = parse_hz(value)
             except ValueError as exc:
                 raise ConfigError(f"openwebrx profile {pid!r}: {key}: {exc}") from None
-        elif key in ("name", "start_mod"):
+        elif key in ("name", "start_mod", "group"):
             known[key] = str(value)
         elif key == "tuning_step":
             known[key] = int(value)
@@ -240,6 +375,7 @@ def _profile(pid: str, raw: Any, base: Profile | None) -> Profile:
             center=center,
             rate=known.get("rate"),
             extra=extra,
+            group=known.get("group", ""),
         )
     if out.low > out.high:
         raise ConfigError(f"openwebrx profile {pid!r}: low is above high")
@@ -340,8 +476,26 @@ def render_device(
         warnings.append(f"{spec.name}: no serial, OpenWebRX+ takes the first {driver} it finds")
     if st.gain is not None:
         entry["rf_gain"] = st.gain
-    if st.offset:
+    # The LO in front of the radio: only what the device declares counts. A
+    # station offset: without one (a SpyVerter left over in an example file)
+    # would offer HF bands the radio cannot hear, so it is ignored. A negative
+    # offset is a downconverter (dish LNB) and applies to every profile.
+    lo = spec.upconverter
+    down = 0
+    if st.offset < 0:
+        down = st.offset
         entry["lfo_offset"] = st.offset
+    elif st.offset and not lo:
+        warnings.append(
+            f"{st.name}: offset {format_hz(st.offset)} ignored, device {spec.name} declares "
+            "no upconverter (add 'upconverter: spyverter' to the device if one is fitted)"
+        )
+    elif st.offset and st.offset != lo:
+        warnings.append(
+            f"{st.name}: offset {format_hz(st.offset)} differs from device {spec.name}'s "
+            f"upconverter {format_hz(lo)}; using the station's"
+        )
+        lo = st.offset
     if "bias_tee" in opts:
         entry["bias_tee"] = _truthy(opts["bias_tee"])
     for key in ("antenna", "ppm"):
@@ -355,12 +509,14 @@ def render_device(
     if driver == "bladerf" and str(opts.get("xb200", "")).lower() not in ("", "disabled", "bypass"):
         low = XB200_LOW
     profiles: dict[str, Any] = {}
-    for pid in st.profiles:
+    skipped: list[str] = []
+    for pid, named in expand(st.profiles, bridge.profiles):
         prof = bridge.profiles.get(pid)
         if prof is None:
             raise RenderError(
                 f"station {st.name!r}: unknown profile {pid!r} "
-                f"(known: {', '.join(sorted(bridge.profiles))}; add it under openwebrx: profiles:)"
+                f"(known: {', '.join(sorted(bridge.profiles))}, groups "
+                f"{', '.join(GROUPS)} or all; add it under openwebrx: profiles:)"
             )
         center, rate = fit(prof, dtype)
         out: dict[str, Any] = {
@@ -371,21 +527,33 @@ def render_device(
             "start_mod": prof.start_mod,
             "tuning_step": prof.tuning_step,
         }
-        tuned = center + st.offset
-        if direct and RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not st.offset:
+        converted = bool(lo) and not down and prof.high <= CONVERTER_TOP
+        tuned = center + (lo if converted else down)
+        if lo and not down:
+            # Every profile says whether it goes through the converter, so
+            # switching bands in OpenWebRX+ switches the LO with it.
+            out["lfo_offset"] = lo if converted else 0
+            if lo == SPYVERTER_LO and driver == "airspy":
+                # The SpyVerter runs from the Airspy's bias tee and passes VHF
+                # straight through when unpowered.
+                out["bias_tee"] = converted
+        if direct and RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down:
             out["direct_sampling"] = direct
         elif not low <= tuned <= high:
+            if not named:
+                continue  # a group or `all`: only what this radio reaches
             hint = ""
-            if driver == "airspy" and not st.offset:
-                hint = " (HF needs a SpyVerter: offset: 120M)"
+            if driver == "airspy" and not lo:
+                hint = " (HF needs a SpyVerter: 'upconverter: spyverter' on the device)"
             elif driver == "rtlsdr":
                 hint = " (RTL-SDR Blog V3 HF: device option direct_sampling: 2)"
             elif driver == "bladerf":
                 hint = " (below 300 MHz needs the XB-200: device option xb200: auto)"
-            raise RenderError(
-                f"station {st.name!r}: profile {pid!r} tunes {driver} to {format_hz(tuned)}, "
+            skipped.append(
+                f"profile {pid!r} tunes {driver} to {format_hz(tuned)}, "
                 f"outside {format_hz(low)}-{format_hz(high)}{hint}"
             )
+            continue
         if not center - rate / 2 <= prof.start_freq <= center + rate / 2:
             warnings.append(
                 f"{st.name}/{pid}: start frequency {format_hz(prof.start_freq)} is outside "
@@ -393,8 +561,18 @@ def render_device(
             )
         out.update(prof.extra)
         profiles[pid] = out
+    if not profiles:
+        why = "; ".join(skipped) or "no profile is within its tuning range"
+        raise RenderError(f"station {st.name!r}: {why}")
+    warnings += [f"{st.name}: {msg}, left out" for msg in skipped]
     entry["profiles"] = profiles
     return entry, warnings
+
+
+def reachable(st: Station, spec: DeviceSpec, bridge: BridgeConfig) -> list[Profile]:
+    """The profiles of an openwebrx station that its radio really gets (raises RenderError)."""
+    entry, _ = render_device(st, spec, None, bridge)
+    return [bridge.profiles[pid] for pid in entry["profiles"]]
 
 
 def render(
@@ -755,6 +933,42 @@ def cmd_render(args, out) -> int:
     return 1 if errors else 0
 
 
+def cmd_bands(args, out) -> int:
+    """Every band, and which of the configured radios can receive it."""
+    from . import config as cfg
+
+    try:
+        conf = cfg.load(args.config)
+        bridge = _bridge_config(args, conf)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    names = args.device or list(conf.devices)
+    reach: dict[str, set[str]] = {}
+    for name in names:
+        spec = conf.devices.get(name)
+        if spec is None:
+            out.write(f"error: no device {name!r} in the stations file\n")
+            return 2
+        probe = Station(name="bands", device=name, run="openwebrx", profiles=(ALL,))
+        try:
+            reach[name] = {p.id for p in reachable(probe, spec, bridge)}
+        except RenderError:
+            reach[name] = set()
+        up = f", upconverter {format_hz(spec.upconverter)}" if spec.upconverter else ""
+        out.write(f"{name} ({spec.match.get('driver', '?')}{up}): {len(reach[name])} bands\n")
+    out.write("\n")
+    width = max(len(p.id) for p in bridge.profiles.values())
+    for prof in sorted(bridge.profiles.values(), key=lambda p: (p.low, p.high, p.id)):
+        who = [n for n in names if prof.id in reach[n]]
+        span = f"{format_hz(prof.low)}-{format_hz(prof.high)}"
+        out.write(
+            f"{prof.id:<{width}}  {prof.group or '-':<9}  {span:<24}  "
+            f"{', '.join(who) or '(no radio here)'}\n"
+        )
+    return 0
+
+
 def _devices(simulate: str | None) -> list[Device]:
     """Plugged-in devices for serial numbers; without SoapySDR, the stations file's match."""
     if simulate is not None:
@@ -788,3 +1002,8 @@ def add_commands(sub) -> None:
     )
     render_p.add_argument("--openwebrx-settings", metavar="FILE", help="settings.json to merge")
     render_p.set_defaults(func=cmd_render)
+    bands_p = osub.add_parser(
+        "bands", help="list the OpenWebRX+ bands and which radios can receive each"
+    )
+    bands_p.add_argument("device", nargs="*", help="devices to check (default: all)")
+    bands_p.set_defaults(func=cmd_bands)

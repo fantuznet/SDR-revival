@@ -41,7 +41,7 @@ def test_start_stop_free(client):
     s = client.get("/api/status").json()
     assert next(d for d in s["devices"] if d["name"] == "nesdr")["active"] == "airband"
     assert client.post("/api/stations/airband/stop").json()["state"] == "stopped"
-    assert client.post("/api/devices/airspy/free").json() == {"stopped": ["hf"]}
+    assert client.post("/api/devices/airspy/free").json() == {"stopped": ["wide"]}
 
 
 def test_errors(client):

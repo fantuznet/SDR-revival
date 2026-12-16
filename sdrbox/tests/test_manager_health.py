@@ -37,7 +37,7 @@ def test_autostart_starts_one_station_per_device(mgr):
         "adsb": "started",
         "ism": "started",
         "aprs": "started",
-        "hf": "started",
+        "wide": "started",
         "vhf-uhf": "started",
         "explore": "started",
     }
@@ -47,7 +47,7 @@ def test_autostart_starts_one_station_per_device(mgr):
         "rtl-v3": "adsb",
         "nesdr": "ism",
         "rtl-3": "aprs",
-        "airspy": "hf",
+        "airspy": "wide",
         "bladerf": "vhf-uhf",
         "hackrf": "explore",
     }
@@ -62,8 +62,8 @@ def test_switching_station_on_a_device(mgr):
 
 
 def test_free_device(mgr):
-    mgr.start_station("hf")
-    assert mgr.free_device("airspy") == ["hf"]
+    mgr.start_station("wide")
+    assert mgr.free_device("airspy") == ["wide"]
     assert mgr.leases.holder(mgr.device_key("airspy")) is None
 
 

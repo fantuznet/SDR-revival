@@ -25,9 +25,9 @@ tx: >-
   (/etc/sdrdsp/tx-bands.toml).
 profiles:
   radiosonde: {name: "Radiosondes 400-406 MHz (Meteo-France)", low: 400M, high: 406M,
-               start_freq: 403M, start_mod: nfm, tuning_step: 10000}
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
   als162:     {name: "ALS162 time signal 162 kHz (Allouis)", low: 150k, high: 175k,
-               start_freq: 162k, start_mod: am, tuning_step: 100}
+               start_freq: 162k, start_mod: am, tuning_step: 100, group: utility}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb"}
   - {name: Radiosondes, freq: 400M-406M, how: "profile radiosonde, or radiosonde_auto_rx"}

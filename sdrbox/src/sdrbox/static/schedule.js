@@ -26,10 +26,16 @@
       <td class="small"><span class="dot ${r.status === "running" ? "ok" : r.status === "skipped" ? "warn" : ""}" style="display:inline-block"></span>
         ${esc(r.status)}${r.reason ? `<br><span class="muted">${esc(r.reason)}</span>` : ""}</td></tr>`).join(""));
   }
+  // Reload when a run starts or ends, else every 30 s. A run in progress used
+  // to reload the table on every live update (each second).
+  let seen = "";
   sdrbox.panels.push({
     render(status) {
-      const active = status.schedule && status.schedule.active.length;
-      if (active || Date.now() - last > 30000) return load();
+      const sig = JSON.stringify((status.schedule && status.schedule.active) || []);
+      if (sig !== seen || Date.now() - last > 30000) {
+        seen = sig;
+        return load();
+      }
     },
   });
 })();

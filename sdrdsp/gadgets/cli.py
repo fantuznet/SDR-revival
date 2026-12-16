@@ -233,20 +233,20 @@ def cmd_pocsag(args) -> None:
     from . import pocsag
 
     if args.action == "decode":
-        from .. import sigmf_io
-
-        meta = sigmf_io.read_meta(args.file)
-        iq = sigmf_io.read_samples(args.file)
-        offset = (parse_hz(args.freq) - meta["frequency"]) if args.freq else 0.0
-        from .common import channel
-
-        y, r = channel(iq, meta["sample_rate"], offset, 25e3, out_rate=48000)
-        pages = pocsag.decode(y, r, args.baud)
-        for p in pages:
+        bauds = pocsag.BAUDS if args.baud == "auto" else (int(args.baud),)
+        res = pocsag.decode_file(
+            args.file, parse_hz(args.freq) if args.freq else None, bauds, args.max_seconds
+        )
+        for p in res["pages"]:
             print(
-                json.dumps(p) if args.json else f"RIC {p['ric']} func {p['function']}: {p['text']}"
+                json.dumps(p)
+                if args.json
+                else f"{p['time']:8.2f} s  {p['protocol']}  RIC {p['ric']} "
+                f"func {p['function']} ({p['kind']}): {p['text']}"
             )
-        if not pages:
+        if res["truncated"]:
+            _err(f"read only the first {res['seconds']:g} s (--max-seconds)")
+        if not res["pages"]:
             _err("no pages found")
         return
     from . import txpath
@@ -416,7 +416,18 @@ def add_parser(sub) -> None:
     d = ps.add_parser("decode", help="pages in a SigMF recording")
     d.add_argument("file")
     d.add_argument("--freq", help="the channel, if not at the recording's centre")
-    d.add_argument("--baud", type=int, choices=[512, 1200, 2400], default=1200)
+    d.add_argument(
+        "--baud",
+        choices=["auto", "512", "1200", "2400"],
+        default="auto",
+        help="speed; auto tries all three (default)",
+    )
+    d.add_argument(
+        "--max-seconds",
+        type=float,
+        default=3600.0,
+        help="read at most this much of the recording",
+    )
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_pocsag)
 

@@ -9,9 +9,11 @@ def test_example_loads(example_config_path):
     assert set(conf.devices) == {"rtl-v3", "nesdr", "rtl-3", "airspy", "bladerf", "hackrf"}
     adsb = conf.stations["adsb"]
     assert adsb.freq == 1_090_000_000 and adsb.rate == 2_400_000 and adsb.decoder == "readsb"
-    assert conf.stations["hf"].offset == 120_000_000
+    # No SpyVerter assumed: the Airspy gets every band it reaches, no offset.
+    assert conf.devices["airspy"].upconverter == 0
+    assert conf.stations["wide"].profiles == ("all",) and conf.stations["wide"].offset == 0
     assert conf.autostart_station("nesdr").name == "ism"
-    assert conf.autostart_station("airspy").name == "hf"
+    assert conf.autostart_station("airspy").name == "wide"
 
 
 def base():

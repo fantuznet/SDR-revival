@@ -135,10 +135,11 @@ flowchart LR
     runs `sdrdsp bench` per radio and judges the numbers
     ([bringup.md](bringup.md)); `sdrbox backup`/`restore` archive the
     configuration ([security.md](security.md#backups)).
-16. **ADS-B and RTL serials** (`adsb.py`, `rtlserial.py`). CLI-only:
-    `sdrbox adsb env` writes the tar1090 map's settings from the stations
-    file (position stays out of git); `sdrbox rtl-serial` lists and rewrites
-    RTL stick serials. readsb itself is an ordinary decoder station that
+16. **ADS-B and RTL serials** (`adsb.py`, `rtlserial.py`, `rtleeprom.py`).
+    CLI-only: `sdrbox adsb env` writes the tar1090 map's settings from the
+    stations file (position stays out of git); `sdrbox rtl-serial` lists and
+    rewrites RTL stick serials, `sdrbox rtl-eeprom` reads, backs up and sets
+    the rest of the EEPROM (bias-tee flag). readsb itself is an ordinary decoder station that
     serves Beast on 30005 ([adsb.md](adsb.md)). Devices may be marked
     `clock: external` (10 MHz reference); `bench` then checks the lock.
 
@@ -228,8 +229,8 @@ devices:
 stations:
   adsb:     {device: rtl-v3,  run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:      {device: nesdr,   run: decoder, decoder: rtl_433, freq: 433.92M}
-  hf:       {device: airspy,  run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
-  vhf-uhf:  {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
+  wide:     {device: airspy,  run: openwebrx, profiles: [all]}
+  vhf-uhf:  {device: bladerf, run: openwebrx, profiles: [ham, satellite]}
   explore:  {device: hackrf,  run: free}
 ```
 

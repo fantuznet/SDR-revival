@@ -808,10 +808,10 @@ def test_invent_live_on_a_radio(page):
     # A radio that cannot do it is greyed out with the reason.
     expect(page.locator("#iv-radio option[value='airspy']")).to_be_enabled(timeout=15000)
     page.select_option("#iv-radio", "airspy")
-    # With the hf station running on the Airspy, the first click only warns.
-    page.evaluate("sdrbox.post('/api/stations/hf/start')")
+    # With the wide station running on the Airspy, the first click only warns.
+    page.evaluate("sdrbox.post('/api/stations/wide/start')")
     expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text(
-        "hf", timeout=10000
+        "wide", timeout=10000
     )
     expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it")
     page.click("#iv-start")
@@ -853,6 +853,25 @@ def test_ham_info_panel(page):
     # covers the once-a-minute limit).
     page.click("#hw-refresh")
     expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
+
+
+def test_pagers_panel_self_test_listen_and_pages(page):
+    log_in(page)
+    show(page, "#pg-card")
+    # The decoder proves itself: made-up pages at every speed, read back.
+    page.click("#pg-demo")
+    expect(page.locator("#pg-demores")).to_contain_text("Decoder works", timeout=30000)
+    expect(page.locator("#pg-decoded")).to_contain_text("DAPNET test via HB9 box")
+    # Listen on a radio: the simulated multimon-ng prints a page, the store keeps it.
+    expect(page.locator("#pg-freq")).to_have_value("439.9875M")
+    expect(page.locator("#pg-radio option[value=nesdr]")).to_be_attached()
+    page.select_option("#pg-radio", "nesdr")
+    page.click("#pg-start")
+    expect(page.locator("#pg-live")).to_contain_text("pager@nesdr", timeout=15000)
+    expect(page.locator("#pg-pages")).to_contain_text("1234567", timeout=40000)
+    expect(page.locator("#pg-rics")).to_contain_text("TEST")
+    page.click("#pg-stop")
+    expect(page.locator("#pg-live")).not_to_contain_text("running", timeout=15000)
 
 
 # -- page budget ---------------------------------------------------------------
