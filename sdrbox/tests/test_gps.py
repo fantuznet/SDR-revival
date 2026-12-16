@@ -196,6 +196,7 @@ def test_busy_radio_refused_and_station_preempts(setup):
         ext.request("rtl")
     assert e.value.status == 409 and "aprs" in str(e.value)
     m.stop_station("aprs")
+    ext.yielded.clear()  # (aprs starting asked GPS to keep off for a minute)
     fake.env["GPS_HANG"] = "1"
     ext.request("rtl")
     assert ext.capture is not None
@@ -203,6 +204,13 @@ def test_busy_radio_refused_and_station_preempts(setup):
     assert done(ext)
     assert ext.latest["rtl"]["error"].startswith("stopped: station aprs")
     assert m.leases.holder("rtlsdr:r1") is None
+    # The station that asked is still on its way: GPS leaves the radio alone.
+    row = next(r for r in ext.radios() if r["name"] == "rtl")
+    assert row["why"] == "a station is taking it over"
+    with pytest.raises(gps.GpsError):
+        ext.request("rtl")
+    ext.yielded["rtlsdr:r1"] -= gps.YIELD_S
+    assert next(r for r in ext.radios() if r["name"] == "rtl")["idle"]
 
 
 def test_failure_reported(setup):

@@ -16,6 +16,7 @@ Every command prints one JSON document on stdout; progress goes to stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -309,9 +310,40 @@ def cmd_fix(args) -> int:
 
 
 def cmd_snap(args) -> int:
-    """Record (or simulate), find satellites and the clock, optionally fix."""
+    """Record (or simulate), find satellites and the clock, optionally fix.
+
+    Everything is made in a folder of its own under --out, removed at the
+    end (also when sdrbox stops the snapshot: SIGTERM), so a stopped 60 s
+    capture leaves no gigabyte behind. --keep-iq moves the recording out first.
+    """
+    import signal
+
     out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    run = out / f".snap-{os.getpid()}"
+    run.mkdir(parents=True, exist_ok=True)
+
+    def stop(*_):
+        raise SystemExit(143)
+
+    with contextlib.suppress(ValueError):  # not the main thread (tests)
+        signal.signal(signal.SIGTERM, stop)
+    try:
+        res = _snap(args, run)
+        if args.keep_iq and res.get("recording"):
+            data, meta = sigmf_io.paths(res["recording"])
+            for f in (data, meta):
+                if f.exists():
+                    shutil.move(str(f), out / f.name)
+            res["recording"] = str(out / meta.name)
+        else:
+            res["recording"] = None
+    finally:
+        shutil.rmtree(run, ignore_errors=True)
+    _out(res)
+    return 0
+
+
+def _snap(args, run: Path) -> dict:
     fix_s = args.fix_seconds or 0.0
     seconds = max(args.seconds, fix_s)
     t0 = time.time()
@@ -321,11 +353,11 @@ def cmd_snap(args) -> int:
         stamp = f"{when:%Y%m%dT%H%M%SZ}_{args.radio.partition(':')[0]}_1575.4200MHz_gps"
         sim_nav = simulate.constellation(when)
         # Never next to real ephemerides: the made-up satellites reuse real PRNs.
-        navdir = out / "nav-simulated"
+        navdir = run / "nav-simulated"
         navdir.mkdir(parents=True, exist_ok=True)
         (navdir / "simulated.rnx").write_text(simulate.rinex_nav(sim_nav))
         meta, _ = simulate.recording(
-            out / stamp,
+            run / stamp,
             when,
             lat if lat is not None else 46.5,
             lon if lon is not None else 7.0,
@@ -341,7 +373,7 @@ def cmd_snap(args) -> int:
     else:
         meta = record(
             args.radio,
-            out,
+            run,
             seconds,
             parse_hz(args.rate) if args.rate else None,
             args.gain,
@@ -362,7 +394,7 @@ def cmd_snap(args) -> int:
         try:
             res["fix"] = receiver.fix(
                 meta,
-                sigmf_io.paths(meta)[1].with_suffix(".fix"),
+                run / "fix",
                 res["snapshot"].get("search_hz", 30_000),
             )
         except (receiver.ReceiverError, OSError, ValueError) as exc:
@@ -373,18 +405,14 @@ def cmd_snap(args) -> int:
             dest.mkdir(parents=True, exist_ok=True)
             for f in res["fix"]["nav_files"]:
                 shutil.copy2(f, dest / f"{time.strftime('%Y%m%dT%H%M%S')}_{Path(f).name}")
+        res["fix"].pop("workdir", None)  # removed with the run folder
+        res["fix"].pop("nav_files", None)
     elif fix_s:
         res["fix"] = simulated_fix(res["snapshot"], lat, lon, alt, fix_s)
     if args.simulate:
         res["simulated"] = True
-    if not args.keep_iq:
-        data, m = sigmf_io.paths(meta)
-        for f in (data, m):
-            f.unlink(missing_ok=True)
-        res["recording"] = None
     res["seconds"] = round(time.time() - t0, 1)
-    _out(res)
-    return 0
+    return res
 
 
 def simulated_fix(snap: dict, lat: float, lon: float, alt: float, seconds: float) -> dict:

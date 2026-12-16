@@ -270,7 +270,12 @@ def test_cli_radios_simulate_snap_wrap(tmp_path, capsys):
     assert code == 0 and doc["simulated"] and doc["recording"] is None
     assert doc["snapshot"]["clock"]["ppm"] == pytest.approx(3.1, abs=0.01)
     assert doc["fix"]["ok"] and doc["fix"]["simulated"]
-    assert not (tmp_path / "snap" / "nav").exists()  # made-up ephemeris kept apart
+    assert list((tmp_path / "snap").iterdir()) == []  # run folder (made-up ephemeris too) gone
+    code, doc = run_cli(["gps", "snap", "rtlsdr", "--out", str(tmp_path / "keep"), "--simulate",
+                         "--seconds", "0.3", "--keep-iq"], capsys)  # fmt: skip
+    kept = Path(doc["recording"])
+    assert kept.parent == tmp_path / "keep" and kept.exists()
+    assert sorted(p.suffix for p in kept.parent.iterdir()) == [".sigmf-data", ".sigmf-meta"]
     raw = tmp_path / "cap.dat"
     (np.zeros(2000, "<i2")).tofile(raw)
     code, doc = run_cli(

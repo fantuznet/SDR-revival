@@ -51,6 +51,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from . import oscompat
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
@@ -68,6 +69,9 @@ FIX_MIN_SATS = 4
 KEEP_RESULTS = 2000
 LOCKED_PPM = 0.2  # clock: external radios must read within this
 HISTORY = 50
+# After giving way, leave a radio alone this long: the station that asked may
+# still be stopping the previous job before it takes the lease itself.
+YIELD_S = 60.0
 
 
 class GpsError(ValueError):
@@ -175,6 +179,9 @@ class Capture:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            # Its own process group: stopping it stops `sdrdsp record` (and
+            # GNSS-SDR) under it too, so the radio is closed at once.
+            **oscompat.GROUP,
         )
         self.thread = threading.Thread(target=self._wait, name=f"gps {device}", daemon=True)
         self.thread.start()
@@ -201,16 +208,21 @@ class Capture:
         self.on_exit(self, res)
 
     def stop(self, why: str) -> None:
-        if self.stopping or self.proc.poll() is not None:
-            return
-        self.stopping = why
-        with contextlib.suppress(OSError):
-            self.proc.terminate()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        self.thread.join(timeout=5)
+        """Stop the whole capture; returns once the radio's lease is given back."""
+        if not self.stopping and self.proc.poll() is None:
+            self.stopping = why
+            with contextlib.suppress(OSError):
+                oscompat.signal_group(self.proc.pid, oscompat.SIGTERM)
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    oscompat.signal_group(self.proc.pid, oscompat.SIGKILL)
+                    self.proc.kill()
+        # Even when it had just ended: _done (which releases the lease) may
+        # still be on its way.
+        if threading.current_thread() is not self.thread:
+            self.thread.join(timeout=10)
 
     def view(self) -> dict:
         return {
@@ -250,6 +262,7 @@ class GpsExtension(Extension):
         self.last_fix: dict | None = None
         self.last_try: dict[str, float] = {}
         self.last_fix_try: dict[str, float] = {}
+        self.yielded: dict[str, float] = {}  # device key -> when a station asked for it
         self.history: deque = deque(maxlen=400)
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -278,6 +291,9 @@ class GpsExtension(Extension):
 
     def start(self) -> None:
         if self._thread is None:
+            # Run folders of snapshots killed hard (power cut, kill -9).
+            for stale in (self.dir / "tmp").glob(".snap-*"):
+                shutil.rmtree(stale, ignore_errors=True)
             self.started_at = time.time()
             self._thread = threading.Thread(target=self._loop, name="gps", daemon=True)
             self._thread.start()
@@ -298,6 +314,7 @@ class GpsExtension(Extension):
                 )
 
     def give_way(self, device_key: str, why: str = "") -> None:
+        self.yielded[device_key] = time.time()
         cap = self.capture
         if cap is not None and cap.key == device_key and not self.simulated:
             cap.stop(why or "a station started on this radio")
@@ -405,6 +422,8 @@ class GpsExtension(Extension):
                     why = f"held by {holder}"
                 elif dev.get("in_use"):
                     why = "open in another program"
+                elif time.time() - self.yielded.get(dev.key, 0) < YIELD_S:
+                    why = "a station is taking it over"
             item["why"] = why
             item["idle"] = why is None
             last = self.latest.get(name)
@@ -544,6 +563,9 @@ class GpsExtension(Extension):
                 key, argv = self.plan(name, fix)
             except GpsError as exc:
                 self.latest[name] = {"time": now, "device": name, "error": str(exc)}
+                self.last_try[name] = now  # else it is "due" again on every tick
+                return
+            if not self.simulated and now - self.yielded.get(key, 0) < YIELD_S:
                 return
             self.last_try[name] = now
             if fix:
