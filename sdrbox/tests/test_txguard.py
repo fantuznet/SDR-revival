@@ -187,3 +187,22 @@ def test_api():
         assert c.get("/api/status").json()["tx_guard"]["active"] is not None
         assert "aprs" in c.post("/api/tx/end").json()["resumed"]
         assert c.get("/api/tx").json()["history"][0]["reason"] == "transmitter done"
+
+
+def test_menu_stations_are_guarded_too():
+    # A job started from a radio's feature menu (not in the stations file)
+    # is paused near a transmission and resumed after, like any station.
+    from sdrbox import capabilities
+
+    m = make()
+    st = capabilities.station_for("air", "invent-meteors", m)
+    m.start_quick(st)
+    assert st.freq is None  # meteors' own default, 143.049 MHz
+    assert txguard.station_ranges(st, m.config) == [(143_045_000, 143_053_000)]
+    guard = txguard.TxGuard(m, txguard.parse_section(RAW["tx_guard"], m.config.stations))
+    out = guard.begin(144_000_000, device="hackrf", seconds=30)
+    assert "invent-meteors@air" in out["paused"]
+    assert m.supervisor.get("invent-meteors@air").state == "stopped"
+    done = guard.end()
+    assert "invent-meteors@air" in done["resumed"]
+    m.shutdown()

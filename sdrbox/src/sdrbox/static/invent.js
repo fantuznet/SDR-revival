@@ -30,6 +30,7 @@
       <div id="iv-detail" hidden style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
         <h3 style="margin:0 0 2px;font-size:15px" id="iv-title"></h3>
         <div class="small" id="iv-meta"></div>
+        <div class="small" id="iv-guide" style="margin-top:6px"></div>
         <details style="margin:6px 0"><summary class="small">How it works</summary><pre id="iv-doc" style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;margin:6px 0 0"></pre></details>
         <div class="small muted" id="iv-refs"></div>
         <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:10px">
@@ -53,7 +54,7 @@
             <div class="small" id="iv-livewhy"></div>
           </div>
         </div>
-        <div class="err small" id="iv-err" role="alert"></div>
+        <div class="err small" id="iv-err" role="alert" style="white-space:pre-wrap"></div>
         <div id="iv-result" style="margin-top:8px"></div>
         <div id="iv-live" style="margin-top:8px"></div>
       </div>
@@ -113,6 +114,19 @@
     $("iv-title").textContent = current.title;
     $("iv-meta").innerHTML = `<b>${esc(current.name)}</b> · inventive ${current.inventiveness}/5 · useful ${current.usefulness}/5 · difficulty ${current.difficulty}/5<br>
       <span class="muted">Hardware:</span> ${esc(current.hardware)}`;
+    const g = current.guide || {};
+    const freqs = (g.freqs || []).map((f) => `<li><b>${esc(hz(f.freq))}</b>: ${esc(f.what)}</li>`).join("");
+    const lv = g.live || {};
+    const live = lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
+      : lv.kind === "lines" ? `text lines: ${esc(lv.hint)}` : `no: ${esc(lv.why || "")}`;
+    $("iv-guide").innerHTML = (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
+      `<div><span class="muted">Input:</span> ${esc(current.input)} <span class="muted">(${esc(g.input_kind || "")})</span></div>` +
+      (g.get_input ? `<div><span class="muted">Get it with:</span> <code>${esc(g.get_input)}</code></div>` : "") +
+      `<div><span class="muted">Live:</span> ${live}</div>` +
+      (g.tip ? `<div><span class="muted">Tip:</span> ${esc(g.tip)}</div>` : "") +
+      ((g.options || []).length ? `<div><span class="muted">Options:</span> ${g.options.map((o) => `<code>${esc(o.key)}=${esc(o.default)}</code>`).join(" ")}</div>` : "") +
+      ((g.examples || []).length ? `<details><summary class="muted">On the command line</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:6px 8px;border-radius:8px;margin:4px 0">${g.examples.map(esc).join("\n")}</pre></details>` : "");
+    $("iv-opts").placeholder = (g.options || []).length ? "e.g. " + g.options.slice(0, 2).map((o) => o.key + "=" + o.default).join("; ") : "options: key=value; key=value";
     $("iv-doc").textContent = current.doc;
     $("iv-refs").innerHTML = current.references.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join(" · ");
     $("iv-input").textContent = current.input ? "(" + current.input + ")" : "";
@@ -189,7 +203,8 @@
     const head = `<div><span class="dot ${res.ok ? "ok" : "fail"}" style="display:inline-block"></span>
       <b>${esc(res.name)}</b> ${res.how === "demo" ? "demo" : "on " + esc(res.input || "")}: ${res.ok ? "ok" : "check failed"}
       <span class="muted small">${res.seconds} s</span></div>`;
-    $("iv-result").innerHTML = head + `<div id="iv-chart"></div>
+    const warns = (res.warnings || []).map((w) => `<div class="small" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join("");
+    $("iv-result").innerHTML = head + warns + `<div id="iv-chart"></div>
       <details><summary class="small">Full result (JSON)</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:320px;overflow:auto">${esc(JSON.stringify(res.result, null, 2))}</pre></details>`;
     chartBlock($("iv-chart"), chartables(res.result));
   }

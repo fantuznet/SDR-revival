@@ -13,9 +13,23 @@ logs.
 python3 -m sdrdsp invent list                 # the catalogue, best picks first
 python3 -m sdrdsp invent demo all             # every invention on a simulated scene
 python3 -m sdrdsp invent demo aircraft-weather
-python3 -m sdrdsp invent show meteors         # physics, hardware, input format
+python3 -m sdrdsp invent show meteors         # where to listen, how to get input, options, tips
 python3 -m sdrdsp invent run meteors /srv/sdr/graves.sigmf-meta --set t0=1765670400
+python3 -m sdrdsp invent run meteors /srv/sdr/graves.sigmf-meta -v   # what it reads and finds
+python3 -m sdrdsp invent live meteors airspy -v  # the same, live from the radio
 ```
+
+`list` shows for each one whether it runs live and where to listen. `show`
+prints the frequencies to try (the first is the demo's), the command that
+makes its input, the `--set` options with their defaults, the usual pitfall
+and ready-made command lines (`--json` for the same as JSON). `run` checks
+the input first and says what is wrong in words: a missing `.sigmf-data`,
+a text log given to an IQ experiment, a sample rate that is too low, a
+recording far from where the experiment listens, an option it does not
+know (with the one you probably meant). `-v` adds what was read (length,
+rate, centre, lines), the options in force and a summary of the result; on
+`live`, one plain line per block or update next to the JSON. A mistyped
+name gets the closest match.
 
 Like the rest of the repository, all of this is built and tested against
 simulated signals; none of it has been run on the real radios yet.
@@ -28,6 +42,56 @@ changes every day, and only counts are kept. See
 
 The dashboard's [Invent panel](dashboard.md#invent-panel) browses the
 catalogue, runs the demos and recordings, and starts the live ones on a radio.
+
+## Live input: `sdrdsp invent live`
+
+`run` analyses a recording once. `live` runs the same analysis again and
+again on a live stream and prints one JSON line per update, so an
+experiment watches in real time. Three kinds of stream:
+
+```sh
+# IQ from a radio, in blocks (default frequency, rate and block per experiment)
+python3 -m sdrdsp invent live meteors airspy                       # 60 s blocks on GRAVES
+python3 -m sdrdsp invent live presence rtlsdr:serial=00000002 --freq 433.92M
+python3 -m sdrdsp invent live hydrogen file:hi.sigmf-meta --realtime  # a replay, same code
+# text from a decoder or a sweep: stdin, a growing log file, an sdrbox station
+rtl_433 -F json -M level | python3 -m sdrdsp invent live ism-census - --every 60
+hackrf_sweep -f 2400:2500 -w 500000 | python3 -m sdrdsp invent live spectrum-watch -
+python3 -m sdrdsp invent live ism-census station:ism               # the ism station's decodes
+python3 -m sdrdsp invent live-list                                 # what each one listens to
+```
+
+| Kind | Experiments | Each update |
+| --- | --- | --- |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics | one block (`--seconds`) |
+| text lines | ism-census, aprs, remote-id, trunk-stats, wspr, inmarsat, wifi-census, aircraft-weather, spectrum-watch, pmr446, coax-light | the last lines received, every `--every` s |
+| not live | passive-radar (two coherent channels), clocks, crystal-tempco, sidereal, refraction (hours or days of data) | record, then `run` |
+
+Each line is `{"event": "invent", "name": ..., "block" or "update": n,
+"result": {...}}`, the same result `run` prints. An IQ block is written to a
+temporary SigMF file and given to the experiment's `run()`, so live and
+recorded data go through the same code. Zero-IF radios (RTL-SDR, HackRF,
+bladeRF) are tuned 250 kHz off and the channel cut out beside the DC spike.
+
+**Receive only, and polite to sdrbox.** Before opening a radio by hand,
+`live` asks the local sdrbox (`--sdrbox`, default `http://127.0.0.1:8080`,
+token from `/etc/sdrbox/token`) whether a station holds it, and refuses if
+so: press **Free**, or start the experiment from the radio's menu in the
+dashboard ([every radio's menu](dashboard.md#every-radios-menu)), which
+takes the lease and passes `--leased`. While the TX guard has a
+transmission on this radio or within its guard distance, IQ blocks are
+skipped (`"state": "paused"`), never captured.
+
+As an sdrbox station:
+
+```yaml
+stations:
+  meteors-live: {device: airspy, run: sdrdsp, command: invent, name: meteors, autostart: false}
+  presence:     {device: rtl-2, run: sdrdsp, command: invent, name: presence, freq: 433.92M,
+                 seconds: 30, set: {window: 20}}
+```
+
+Results go to the message feed and the store like any decoder's.
 
 ## The catalogue
 

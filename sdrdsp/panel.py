@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .inventions import registry, score
+from .inventions import guide, registry, score
 from .inventions._common import rounded
 from .units import parse_hz
 
@@ -90,17 +90,23 @@ def catalogue() -> dict:
                 "references": [list(r) for r in meta.get("references", [])],
                 "doc": (mod.__doc__ or "").strip(),
                 "live": _live(name),
+                "guide": guide.guide(name, mod),
             }
         )
     return {"inventions": items}
 
 
-def _finish(name: str, how: str, started: float, res: dict) -> dict:
+class PanelError(Exception):
+    """Printed as {"error": ...} for sdrbox to show as it is."""
+
+
+def _finish(name: str, how: str, started: float, res: dict, warnings=()) -> dict:
     return {
         "name": name,
         "how": how,
         "ok": bool(res.get("ok", True)),
         "seconds": round(time.monotonic() - started, 3),
+        "warnings": list(warnings),
         "result": rounded(res),
     }
 
@@ -108,7 +114,7 @@ def _finish(name: str, how: str, started: float, res: dict) -> dict:
 def demo(name: str, seed: int) -> dict:
     reg = registry()
     if name not in reg:
-        raise SystemExit(f"unknown invention {name!r}")
+        raise PanelError(guide.unknown(name, reg))
     t = time.monotonic()
     return _finish(name, "demo", t, reg[name].demo(seed))
 
@@ -116,9 +122,24 @@ def demo(name: str, seed: int) -> dict:
 def run(name: str, path: str, opts: dict) -> dict:
     reg = registry()
     if name not in reg:
-        raise SystemExit(f"unknown invention {name!r}")
+        raise PanelError(guide.unknown(name, reg))
+    try:
+        _info, warnings = guide.check_input(name, path)
+    except guide.InputError as exc:
+        raise PanelError(str(exc)) from None
+    known = {k for k, _ in guide.options(reg[name])}
+    for k in opts:
+        if known and k not in known:
+            near = guide.close(k, known)
+            warnings.append(
+                f"{name} has no option {k!r}" + (f"; did you mean {near[0]}?" if near else "")
+            )
     t = time.monotonic()
-    return _finish(name, "run", t, reg[name].run(path, opts))
+    try:
+        res = reg[name].run(path, opts)
+    except Exception as exc:  # what to do about it, not a traceback
+        raise PanelError(guide.explain(name, exc)) from None
+    return _finish(name, "run", t, res, warnings)
 
 
 def _grid(a: np.ndarray, floor: float | None = None) -> list:
@@ -296,6 +317,18 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--terrain", action="store_true", help="shadow transmitters with the DEM")
     m.add_argument("--dem", help="terrain tiles folder")
     a = p.parse_args(argv)
+    try:
+        out = _answer(a)
+    except PanelError as exc:
+        json.dump({"error": str(exc)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 1
+    json.dump(out, sys.stdout, ensure_ascii=False, default=float)
+    sys.stdout.write("\n")
+    return 0
+
+
+def _answer(a) -> dict:
     if a.what == "catalogue":
         out = catalogue()
     elif a.what == "demo":
@@ -317,9 +350,7 @@ def main(argv: list[str] | None = None) -> int:
             a.terrain,
             a.dem,
         )
-    json.dump(out, sys.stdout, ensure_ascii=False, default=float)
-    sys.stdout.write("\n")
-    return 0
+    return out
 
 
 if __name__ == "__main__":

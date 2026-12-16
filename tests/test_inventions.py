@@ -593,3 +593,65 @@ def test_soak_script(tmp, capsys):
     r = soak.soak("flaky", Flaky, 4, 1)
     assert r["passed"] == 2 and r["failed_seeds"] == [3] and r["errors"][0]["seed"] == 2
     assert "crash at seed 2" in soak.table([r], 0.97)
+
+
+# ------------------------------------------------------------ help and hints
+
+
+def test_every_invention_has_a_guide():
+    from sdrdsp.inventions import guide
+    from sdrdsp.inventions.live import plan
+
+    for name, mod in REG.items():
+        assert name in guide.FREQS and name in guide.GET, name
+        g = guide.guide(name, mod)
+        assert g["examples"][0] == f"python3 -m sdrdsp invent demo {name}"
+        # The demo frequency of a live IQ experiment is the first one listed.
+        lv = plan(name)
+        if lv.kind == "iq" and lv.freq:
+            assert guide.FREQS[name][0][0] == lv.freq, name
+        assert guide.describe(name, mod).startswith(mod.META["title"])
+
+
+def test_cli_hints_and_errors(tmp, capsys):
+    from sdrdsp.inventions import guide
+
+    assert cmd_invent(A("show", "meteorz")) == 2
+    assert "did you mean meteors" in capsys.readouterr().err
+    assert cmd_invent(A("show", "meteors")) == 0
+    out = capsys.readouterr().out
+    assert "143.049 MHz" in out and "Get input" in out and "tone=1000" in out
+    assert cmd_invent(A("run", "meteors")) == 2
+    assert "sdrdsp record" in capsys.readouterr().err
+    assert cmd_invent(A("run", "meteors", str(tmp / "none.sigmf-meta"))) == 2
+    assert "no such file" in capsys.readouterr().err
+    p = tmp / "x.txt"
+    p.write_text("hello\n")
+    assert cmd_invent(A("run", "meteors", str(p))) == 2
+    assert "SigMF" in capsys.readouterr().err
+    # A run that fails inside says what to do, not a traceback.
+    bad = tmp / "bad.jsonl"
+    bad.write_text('{"model": 1\n')
+    rc = cmd_invent(A("run", "trunk-stats", str(bad)))
+    err = capsys.readouterr().err
+    assert rc in (0, 1) and "Traceback" not in err
+    assert "sdrdsp invent list" in guide.unknown("zzzzzz", REG)
+
+
+def test_cli_run_verbose_warns_about_the_recording(tmp, capsys):
+    import json as _json
+
+    meta = {
+        "global": {"core:datatype": "ci16_le", "core:sample_rate": 2000.0, "core:version": "1.0.0"},
+        "captures": [{"core:sample_start": 0, "core:frequency": 100e6}],
+    }
+    (tmp / "w.sigmf-meta").write_text(_json.dumps(meta))
+    np.random.default_rng(1).normal(0, 300, 2 * 2000 * 5).astype("<i2").tofile(tmp / "w.sigmf-data")
+    a = A("run", "meteors", str(tmp / "w.sigmf-meta"), ["tonee=3"])
+    a.verbose = True
+    assert cmd_invent(a) == 0
+    err = capsys.readouterr().err
+    assert "sample rate 2000 S/s is low" in err
+    assert "listens at 143.049 MHz" in err
+    assert "did you mean tone" in err
+    assert "5.0 s of ci16_le" in err and "done in" in err

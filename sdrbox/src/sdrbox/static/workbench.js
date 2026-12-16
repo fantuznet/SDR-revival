@@ -55,12 +55,12 @@
     const res = await r.json();
     $("wb-info").textContent = res.items.length ? `${res.items.length} recordings in ${res.dirs.join(", ")}`
       : `No recordings yet in ${res.dirs.join(", ")} (sdrdsp record stations save here).`;
-    $("wb-caps").innerHTML = "<tr><th>Start</th><th>Frequency</th><th>Rate</th><th>Length</th><th>Size</th><th>Radio / station</th><th>Notes</th></tr>" +
+    sdrbox.patch($("wb-caps"), "<tr><th>Start</th><th>Frequency</th><th>Rate</th><th>Length</th><th>Size</th><th>Radio / station</th><th>Notes</th></tr>" +
       res.items.map((c) => `<tr data-id="${esc(c.id)}" style="cursor:pointer${current?.id === c.id ? ";background:var(--bg)" : ""}">
         <td class="small">${esc((c.start || "").replace("T", " ").slice(0, 19))}</td><td>${esc(hz(c.frequency))}</td>
         <td>${esc(hz(c.sample_rate).replace("Hz", "S/s"))}</td><td>${c.seconds != null ? c.seconds.toFixed(1) + " s" : "-"}</td>
         <td>${fmtBytes(c.bytes)}</td><td>${esc(c.station || c.sdrbox?.device || c.hw || "")}</td>
-        <td class="small">${c.annotations ? `<span class="tag">${c.annotations} annotations</span> ` : ""}${esc(c.description || "")}</td></tr>`).join("");
+        <td class="small">${c.annotations ? `<span class="tag">${c.annotations} annotations</span> ` : ""}${esc(c.description || "")}</td></tr>`).join(""));
     for (const tr of $("wb-caps").querySelectorAll("tr[data-id]")) tr.onclick = () => open(tr.dataset.id);
   }
 
@@ -146,14 +146,14 @@
   async function loadRuns() {
     lastRuns = Date.now();
     const r = await api("/api/runs?limit=40");
-    if (!r.ok) { $("wb-runs").innerHTML = `<tr><td class="muted">${esc((await r.json()).detail)}</td></tr>`; return; }
+    if (!r.ok) { sdrbox.patch($("wb-runs"), `<tr><td class="muted">${esc((await r.json()).detail)}</td></tr>`); return; }
     const {items} = await r.json();
-    $("wb-runs").innerHTML = "<tr><th></th><th>#</th><th>Kind</th><th>Station</th><th>Source</th><th>Started</th><th>Length</th><th>Decodes</th><th>State</th></tr>" +
+    sdrbox.patch($("wb-runs"), "<tr><th></th><th>#</th><th>Kind</th><th>Station</th><th>Source</th><th>Started</th><th>Length</th><th>Decodes</th><th>State</th></tr>" +
       items.map((x) => `<tr><td><input type="checkbox" data-run="${x.id}" ${picked.has(x.id) ? "checked" : ""}></td>
         <td><a href="#" data-show="${x.id}" style="color:var(--accent)">${x.id}</a></td><td><span class="tag">${esc(x.kind)}</span></td>
         <td>${esc(x.station)}</td><td class="small">${esc(x.kind === "replay" ? x.source.split("/").pop() : x.source)}</td>
         <td class="small">${fmtTime(x.started)}</td><td>${(((x.ended || Date.now() / 1000) - x.started)).toFixed(0)} s</td>
-        <td>${x.messages}</td><td>${esc(x.state)}${x.stats?.realtime_x ? ` <span class="muted small">${x.stats.realtime_x}×</span>` : ""}</td></tr>`).join("");
+        <td>${x.messages}</td><td>${esc(x.state)}${x.stats?.realtime_x ? ` <span class="muted small">${x.stats.realtime_x}×</span>` : ""}</td></tr>`).join(""));
     for (const cb of $("wb-runs").querySelectorAll("input[data-run]")) cb.onchange = () => {
       const id = Number(cb.dataset.run);
       cb.checked ? picked.add(id) : picked.delete(id);

@@ -59,6 +59,14 @@ def sdrdsp_json(args: list[str], timeout: float = TIMEOUT_S) -> dict:
     except subprocess.TimeoutExpired:
         raise PanelError(f"sdrdsp took longer than {timeout:g} s") from None
     if proc.returncode != 0:
+        # sdrdsp.panel says what went wrong as {"error": "..."}; anything
+        # else (a crash) is reported by its last line.
+        try:
+            err = json.loads(proc.stdout).get("error")
+        except (ValueError, AttributeError):
+            err = None
+        if err:
+            raise PanelError(err)
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
         if "No module named" in tail[0]:
             tail = [f"sdrdsp is not installed for {default_python()} ({tail[0]})"]

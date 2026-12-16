@@ -17,6 +17,7 @@
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
+    python3 -m sdrdsp invent  live meteors airspy        # one of them on a live radio
     python3 -m sdrdsp weak    scan rec.sigmf-meta        # signals below the noise floor
     python3 -m sdrdsp context fetch                      # quakes, storms, Kp, flares, ionosondes
     python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings

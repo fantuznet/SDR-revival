@@ -54,7 +54,7 @@ a stations file:
 | --- | --- |
 | Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz) on a third |
 | One RTL stick | ADS-B, with ISM as a second station |
-| Airspy R2 | asks for a SpyVerter: yes gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
+| Airspy R2 | asks for a SpyVerter (default **no**, also with `--yes`; `--spyverter` to say yes): yes writes `upconverter: spyverter` on the device and gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF x115 | asks for an XB-200: yes gives 6 m / 2 m / 70 cm (`xb200: auto`), no gives 70 cm / 23 cm (the x115 starts at 300 MHz) |
 | HackRF | `run: free`: it is the TX device for GNU Radio, SDR++ and the PortaPack |
 

@@ -1,0 +1,422 @@
+"""Help for using the inventions: where to listen, how to get the input, what went wrong.
+
+`sdrdsp invent show NAME` prints this guide for one invention, `run` and
+`live` use it to check an input before analysing it and to turn a failure
+into a message that says what to do, and the dashboard's Invent panel shows
+the same frequencies and hints.
+
+    FREQS   frequencies to try (Hz, what is there), the first is the demo's
+    GET     how to make the input: a recording or a decoder command
+    TIPS    the usual pitfall
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+import shutil
+from pathlib import Path
+
+# Frequencies to try, per invention: (Hz, what is there). Empty where the
+# input is not radio IQ at one frequency (logs from other programs).
+FREQS: dict[str, list[tuple[float, str]]] = {
+    "meteors": [(143.049e6, "GRAVES radar 143.050 MHz, USB 1 kHz below: pings near 1 kHz")],
+    "hydrogen": [(1420.405751e6, "neutral hydrogen line (21 cm); 2.4 MS/s or more")],
+    "presence": [
+        (433.92e6, "your own 433 MHz sensor or key fob as the carrier"),
+        (98.0e6, "or any steady FM broadcast carrier crossing the room"),
+    ],
+    "navaids": [
+        (113.0e6, "a VOR (108.00-117.95 MHz): pick the one on your aviation chart"),
+        (109.5e6, "an ILS localizer (odd tenths 108.1-111.95 MHz)"),
+    ],
+    "trunk-id": [
+        (446.00625e6, "PMR446 channel 1 (analogue FM)"),
+        (446.10625e6, "dPMR446 / DMR446 digital channels (446.1-446.2 MHz)"),
+        (390e6, "TETRA 380-400 MHz band: identification only, no decoding"),
+    ],
+    "doppler-pass": [
+        (145.825e6, "ISS APRS digipeater"),
+        (437.8e6, "amateur satellite beacons (435-438 MHz)"),
+        (137.9e6, "Meteor-M LRPT"),
+    ],
+    "sid": [
+        (23.4e3, "DHO38 (Germany) 23.4 kHz"),
+        (19.6e3, "GBZ (UK) 19.6 kHz"),
+        (20.27e3, "ICV (Italy) 20.27 kHz"),
+        (18.3e3, "HWU (France) 18.3 kHz"),
+    ],
+    "sferics": [(10e3, "VLF 3-30 kHz, centred on 10 kHz")],
+    "ism-census": [
+        (433.92e6, "433 MHz ISM (weather stations, tyre sensors)"),
+        (868.3e6, "868 MHz SRD (meters, alarms)"),
+        (315e6, "315 MHz (cars, North America)"),
+    ],
+    "aprs": [(144.8e6, "APRS Europe"), (144.39e6, "APRS North America")],
+    "remote-id": [
+        (2.402e9, "Bluetooth advertising channel 37 (also 2426 and 2480 MHz)"),
+        (2.437e9, "WiFi channel 6 beacons"),
+    ],
+    "wspr": [
+        (7.0386e6, "40 m WSPR dial"),
+        (10.1387e6, "30 m WSPR dial"),
+        (14.0956e6, "20 m WSPR dial"),
+    ],
+    "inmarsat": [(1.5375e9, "Inmarsat L-band 1525-1559 MHz: the EGC channel of your satellite")],
+    "wifi-census": [
+        (2.412e9, "WiFi channel 1"),
+        (2.437e9, "WiFi channel 6"),
+        (2.462e9, "WiFi channel 11"),
+    ],
+    "aircraft-weather": [(1090e6, "ADS-B / Mode S (readsb)")],
+    "spectrum-watch": [(2.45e9, "2.4 GHz ISM band, swept 2400-2500 MHz")],
+    "pmr446": [(446.1e6, "PMR446 446.0-446.2 MHz, 16 channels of 12.5 kHz")],
+    "coax-light": [(250e6, "a sweep over 1-500 MHz through the coax stub")],
+    "passive-radar": [(227.36e6, "a DAB+ block (e.g. 12C 227.360 MHz) as the illuminator")],
+    "clocks": [(10e6, "the 10 MHz GPSDO reference, or any steady carrier")],
+    "crystal-tempco": [(10e6, "a steady carrier against the GPSDO, with a thermometer log")],
+    "sidereal": [(1420.405751e6, "hydrogen line drift scans, two days or more")],
+    "refraction": [(1090e6, "ADS-B positions from readsb, hours of aircraft.json")],
+    "trunk-stats": [],
+}
+
+# How to get the input for `run` (and for `live`, a source to pipe in).
+GET: dict[str, str] = {
+    "meteors": "python3 -m sdrdsp record airspy 143.049M --rate 2.5M --channel 8k --seconds 600",
+    "hydrogen": "python3 -m sdrdsp record airspy 1420.405751M --rate 2.5M --seconds 120",
+    "presence": "python3 -m sdrdsp record rtlsdr 433.92M --rate 1.024M --channel 8k --seconds 300",
+    "navaids": "python3 -m sdrdsp record rtlsdr 113M --rate 1.024M --channel 48k --seconds 30",
+    "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
+    "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
+    "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
+    "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
+    "ism-census": "rtl_433 -F json -M level -M time:unix > ism.jsonl   (or the sdrbox ism station)",
+    "aprs": "direwolf -t 0 -c scripts/direwolf-rx.conf  (TNC2 lines), or the sdrbox aprs station",
+    "remote-id": "a BLE/WiFi sniffer printing hex payloads, one per line",
+    "trunk-stats": "trunk-recorder call JSON files (callLog), one JSON object per line",
+    "wspr": "wsprd's ALL_WSPR.TXT (WSJT-X), or `sdrdsp hub fetch wspr` for the public spots",
+    "inmarsat": "an EGC decoder's JSON lines (e.g. from an L-band patch and LNA)",
+    "wifi-census": "tshark -I -i wlan0mon -T fields -e frame.time_epoch -e wlan.sa -e radiotap.dbm_antsignal",
+    "aircraft-weather": "readsb's aircraft.json snapshots (the sdrbox adsb station writes them)",
+    "spectrum-watch": "hackrf_sweep -f 2400:2500 -w 500000 > sweep.csv",
+    "pmr446": "rtl_power -f 446.0M:446.2M:6.25k -i 1 pmr.csv  (or hackrf_sweep)",
+    "coax-light": "hackrf_sweep -f 1:500 -w 100000 -1 > stub.csv  (stub on a splitter)",
+    "passive-radar": "two coherent recordings (reference and surveillance), same clock",
+    "clocks": "python3 -m sdrdsp record rtlsdr 10M --rate 1.024M --channel 8k --seconds 3600",
+    "crystal-tempco": "an error log (sdrbox bench --carrier) and a thermometer CSV",
+    "sidereal": "drift-scan results from hydrogen runs over two or more days",
+    "refraction": "a folder of readsb aircraft.json snapshots over hours",
+}
+
+TIPS: dict[str, str] = {
+    "meteors": "Point the antenna towards Dijon (France). Most pings come after midnight; "
+    "peaks around 13-14 Dec (Geminids) and 12 Aug (Perseids).",
+    "hydrogen": "Needs a dish or horn, an LNA and a 1420 MHz filter; a bare RTL-SDR sees nothing.",
+    "presence": "The carrier must be steady: a broadcast or your own beacon, not bursts.",
+    "sid": "VLF needs direct sampling (RTL-SDR V3 direct_samp=2) or an upconverter, and a long wire.",
+    "sferics": "VLF needs direct sampling or an upconverter; mains hum masks it indoors.",
+    "ism-census": "Only device type, counts and levels are kept; IDs are hashed with a daily salt.",
+    "trunk-id": "Identification only: no voice, no decryption.",
+    "wspr": "Spots are public; `sdrdsp hub fetch wspr` gets them without a receiver.",
+    "remote-id": "Your radio cannot decode BLE: feed it a sniffer's payloads.",
+    "passive-radar": "Both channels must share one clock (GPSDO or a common crystal).",
+}
+
+# Decoders and tools the text inventions read from, and their package.
+TOOLS = {
+    "rtl_433": "sudo apt install rtl-433",
+    "direwolf": "sudo apt install direwolf",
+    "readsb": "scripts/06-adsb.sh, or the sdrbox adsb station (docs/adsb.md)",
+    "hackrf_sweep": "sudo apt install hackrf",
+    "rtl_power": "sudo apt install rtl-sdr",
+    "tshark": "sudo apt install tshark",
+    "wsprd": "sudo apt install wsjtx",
+    "trunk-recorder": "see docs/inventions.md#trunked-radio-traffic-talkgroups-erlangs-and-blocking",
+}
+TOOL_OF = {
+    "ism-census": "rtl_433",
+    "aprs": "direwolf",
+    "aircraft-weather": "readsb",
+    "spectrum-watch": "hackrf_sweep",
+    "coax-light": "hackrf_sweep",
+    "pmr446": "rtl_power",
+    "wifi-census": "tshark",
+    "wspr": "wsprd",
+    "trunk-stats": "trunk-recorder",
+}
+
+IQ_SUFFIX = ".sigmf-meta"
+
+
+def close(name: str, names) -> list[str]:
+    """Invention names that look like a mistyped `name`."""
+    names = list(names)
+    hits = difflib.get_close_matches(name, names, n=3, cutoff=0.5)
+    return hits or [n for n in names if name and name in n][:3]
+
+
+def unknown(name: str, names) -> str:
+    hits = close(name, names)
+    hint = f"did you mean {' or '.join(hits)}?" if hits else "see `sdrdsp invent list`"
+    return f"no invention called {name!r}: {hint}"
+
+
+def options(module) -> list[tuple[str, str]]:
+    """The --set keys run() reads, with their defaults, from its source."""
+    import inspect
+
+    try:
+        src = inspect.getsource(module.run)
+    except (OSError, TypeError, AttributeError):
+        return []
+    out, seen = [], set()
+    for m in re.finditer(r"opts\.get\(\s*[\"'](\w+)[\"']\s*(?:,\s*([^)]*?))?\)", src):
+        key = m.group(1)
+        if key in seen or key == "t0":
+            continue
+        seen.add(key)
+        out.append((key, (m.group(2) or "").strip().strip("'\"") or "none"))
+    return out
+
+
+def iq_input(name: str) -> bool:
+    """True when run() wants a SigMF recording rather than a text log."""
+    from .live import plan
+
+    lv = plan(name)
+    if lv.kind:
+        return lv.kind == "iq"
+    return name in ("passive-radar", "clocks")
+
+
+def guide(name: str, module=None) -> dict:
+    """Everything the help shows for one invention (JSON-friendly)."""
+    from .live import plan
+
+    lv = plan(name)
+    out = {
+        "freqs": [{"freq": f, "what": w} for f, w in FREQS.get(name, [])],
+        "get_input": GET.get(name, ""),
+        "tip": TIPS.get(name, ""),
+        "input_kind": "SigMF IQ recording" if iq_input(name) else "text log",
+        "tool": TOOL_OF.get(name, ""),
+        "live": {
+            "kind": lv.kind,
+            "freq": lv.freq,
+            "rate": lv.rate,
+            "seconds": lv.seconds,
+            "hint": lv.hint,
+            "why": lv.why,
+        },
+        "examples": examples(name),
+    }
+    if module is not None:
+        out["options"] = [{"key": k, "default": d} for k, d in options(module)]
+    return out
+
+
+def examples(name: str) -> list[str]:
+    from .live import plan
+
+    lv = plan(name)
+    ex = [f"python3 -m sdrdsp invent demo {name}"]
+    if iq_input(name):
+        ex.append(f"python3 -m sdrdsp invent run {name} /srv/sdr/recordings/<name>.sigmf-meta -v")
+    else:
+        ex.append(f"python3 -m sdrdsp invent run {name} <log file> -v")
+    if lv.kind == "iq":
+        freq = "" if lv.freq else f" --freq {_mhz(FREQS[name][0][0]) if FREQS.get(name) else '<f>'}"
+        ex.append(f"python3 -m sdrdsp invent live {name} rtlsdr{freq} -v")
+    elif lv.kind == "lines":
+        tool = TOOL_OF.get(name)
+        src = GET.get(name, "").split("  ")[0].split(" > ")[0]
+        if tool and src.startswith(tool):
+            ex.append(f"{src} | python3 -m sdrdsp invent live {name} - -v")
+        else:
+            ex.append(f"python3 -m sdrdsp invent live {name} <growing log, - or station:NAME> -v")
+    return ex
+
+
+def _mhz(f: float) -> str:
+    if f >= 1e6:
+        return f"{f / 1e6:g}M"
+    if f >= 1e3:
+        return f"{f / 1e3:g}k"
+    return f"{f:g}"
+
+
+def fmt_hz(f: float) -> str:
+    if f >= 1e9:
+        return f"{f / 1e9:.6g} GHz"
+    if f >= 1e6:
+        return f"{f / 1e6:.6g} MHz"
+    if f >= 1e3:
+        return f"{f / 1e3:.6g} kHz"
+    return f"{f:g} Hz"
+
+
+def describe(name: str, module) -> str:
+    """`invent show` as text a person reads."""
+    meta = module.META
+    g = guide(name, module)
+    lines = [
+        f"{meta['title']}  ({name})",
+        f"  inventive {meta['inventiveness']}/5 · useful {meta['usefulness']}/5 · "
+        f"difficulty {meta['difficulty']}/5",
+        f"  {meta.get('summary', '')}",
+        "",
+        f"Hardware   {meta.get('hardware', '')}",
+        f"Input      {meta.get('input', '')} ({g['input_kind']})",
+    ]
+    if g["freqs"]:
+        lines.append("Where      " + fmt_hz(g["freqs"][0]["freq"]) + ": " + g["freqs"][0]["what"])
+        lines += [f"           {fmt_hz(f['freq'])}: {f['what']}" for f in g["freqs"][1:]]
+    lv = g["live"]
+    if lv["kind"] == "iq":
+        at = fmt_hz(lv["freq"]) if lv["freq"] else "the --freq you give"
+        lines.append(f"Live       radio IQ at {at}, {lv['rate']:g} S/s, {lv['seconds']:g} s blocks")
+    elif lv["kind"] == "lines":
+        lines.append(f"Live       text lines: {lv['hint']}")
+    else:
+        lines.append(f"Live       no: {lv['why']}")
+    if g["get_input"]:
+        lines.append(f"Get input  {g['get_input']}")
+    if g["tool"]:
+        have = shutil.which(g["tool"])
+        lines.append(
+            f"Needs      {g['tool']}: "
+            + ("installed" if have else f"not found here ({TOOLS.get(g['tool'], '')})")
+        )
+    if g.get("options"):
+        lines.append(
+            "Options    "
+            + ", ".join(f"{o['key']}={o['default']}" for o in g["options"])
+            + "  (--set KEY=VALUE)"
+        )
+    if g["tip"]:
+        lines.append(f"Tip        {g['tip']}")
+    lines += ["", "Try:"] + [f"  {e}" for e in g["examples"]]
+    refs = meta.get("references") or []
+    if refs:
+        lines += ["", "Read more:"] + [f"  {t}: {u}" for t, u in refs]
+    doc = (module.__doc__ or "").strip()
+    if doc:
+        lines += ["", doc]
+    return "\n".join(lines)
+
+
+# -- checking an input before run -------------------------------------------
+
+
+class InputError(ValueError):
+    """The input cannot be analysed; the message says what to do."""
+
+
+def check_input(name: str, path: str) -> tuple[dict, list[str]]:
+    """What the input is, plus warnings; InputError when it cannot work at all."""
+    p = Path(path)
+    how = GET.get(name, "")
+    get = f"\n  get one with: {how}" if how else ""
+    if not p.exists():
+        raise InputError(f"{path}: no such file or folder{get}")
+    if p.is_dir():
+        if name == "refraction":
+            return {"kind": "folder", "files": sum(1 for _ in p.iterdir())}, []
+        raise InputError(f"{path} is a folder; give one file{get}")
+    if p.stat().st_size == 0:
+        raise InputError(f"{path} is empty: nothing recorded yet?{get}")
+    warn: list[str] = []
+    if iq_input(name):
+        if not path.endswith(IQ_SUFFIX):
+            if path.endswith(".sigmf-data"):
+                raise InputError(f"give the .sigmf-meta file next to {p.name}, not the data file")
+            raise InputError(f"{name} reads a SigMF recording ({IQ_SUFFIX}), not {p.name}{get}")
+        try:
+            meta = json.loads(p.read_text())
+        except ValueError as exc:
+            raise InputError(f"{p.name} is not valid SigMF metadata (JSON): {exc}") from None
+        data = p.with_name(p.name[: -len(IQ_SUFFIX)] + ".sigmf-data")
+        if not data.exists():
+            raise InputError(f"{data.name} is missing next to {p.name}: copy both files")
+        g = meta.get("global", {})
+        caps = meta.get("captures") or [{}]
+        rate = float(g.get("core:sample_rate") or 0)
+        freq = float(caps[0].get("core:frequency") or 0)
+        dtype = str(g.get("core:datatype", "cf32_le"))
+        from ..sigmf_io import DATATYPES
+
+        if dtype not in DATATYPES:
+            raise InputError(
+                f"{p.name}: datatype {dtype} is not one sdrdsp reads ({', '.join(DATATYPES)})"
+            )
+        size = DATATYPES[dtype][0]
+        seconds = data.stat().st_size / size / rate if rate else 0.0
+        info = {"kind": "iq", "rate": rate, "freq": freq, "seconds": seconds, "datatype": dtype}
+        if not rate:
+            raise InputError(f"{p.name} has no core:sample_rate")
+        from .live import plan
+
+        lv = plan(name)
+        if lv.rate and rate < lv.rate * 0.5:
+            warn.append(
+                f"sample rate {rate:g} S/s is low for {name} (it expects about {lv.rate:g} S/s)"
+            )
+        want = [f for f, _ in FREQS.get(name, [])]
+        if want and freq and lv.freq and not any(abs(freq - f) <= max(rate, 5e3) for f in want):
+            warn.append(
+                f"recorded at {fmt_hz(freq)}, but {name} listens at {fmt_hz(want[0])}"
+                " (fine if you meant another transmitter)"
+            )
+        if seconds and lv.seconds and seconds < min(lv.seconds, 10):
+            warn.append(
+                f"only {seconds:.1f} s recorded; {name} works best with {lv.seconds:g} s or more"
+            )
+        return info, warn
+    # Text logs.
+    if path.endswith(IQ_SUFFIX):
+        raise InputError(f"{name} reads a text log, not a recording{get}")
+    try:
+        with p.open("rb") as fh:
+            head = fh.read(65536)
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc}") from None
+    if b"\0" in head:
+        raise InputError(f"{p.name} looks binary; {name} reads text lines{get}")
+    lines = p.read_text(errors="replace").splitlines()
+    info = {"kind": "text", "lines": len(lines)}
+    from .live import plan
+
+    suffix = plan(name).suffix
+    if suffix == ".jsonl":
+        bad = sum(1 for ln in lines[:200] if ln.strip() and not ln.lstrip().startswith("{"))
+        if bad and bad == sum(1 for ln in lines[:200] if ln.strip()):
+            warn.append(f"no JSON lines in {p.name}; {name} expects one JSON object per line{get}")
+    return info, warn
+
+
+def explain(name: str, exc: BaseException) -> str:
+    """A failure from run() as something a person can act on."""
+    how = GET.get(name, "")
+    get = f"\n  input it needs: {how}" if how else ""
+    if isinstance(exc, InputError):
+        return str(exc)
+    if isinstance(exc, FileNotFoundError):
+        return f"a file is missing: {exc.filename or exc}{get}"
+    if isinstance(exc, KeyError):
+        return f"the input has no field {exc} that {name} needs: is it the right kind of log?{get}"
+    if isinstance(exc, json.JSONDecodeError):
+        return f"cannot read JSON at line {exc.lineno}: {exc.msg}{get}"
+    if isinstance(exc, (IndexError, ZeroDivisionError)) or "empty" in str(exc).lower():
+        return f"not enough data for {name} ({exc}): record longer, or check the input{get}"
+    if isinstance(exc, ValueError):
+        return f"{name} could not read the input: {exc}{get}"
+    return f"{name} failed: {type(exc).__name__}: {exc}{get}"
+
+
+def tool_hint(name: str) -> str | None:
+    """When the decoder a text invention reads from is missing here, how to get it."""
+    tool = TOOL_OF.get(name)
+    if not tool or shutil.which(tool):
+        return None
+    return f"{tool} is not installed here: {TOOLS.get(tool, '')}"
