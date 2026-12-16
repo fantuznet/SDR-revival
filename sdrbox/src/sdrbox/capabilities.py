@@ -25,7 +25,7 @@ from typing import Any
 from . import components
 from .config import Station
 from .extensions import Extension
-from .sdrdsp_jobs import DRIVERS, INVENT_LIVE
+from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
 from .units import format_hz
 
 
@@ -123,6 +123,8 @@ class Feature:
     drivers: tuple[str, ...] = ()  # only these (empty: any)
     hint: str = ""
     needs: str = ""  # component (components.txt) whose programs it runs; sdrdsp implied
+    span: tuple[float, float] | None = None  # an RF range it needs part of (sweeps)
+    never: str = ""  # why no radio can do it (listed, always disabled)
 
     def component(self) -> str:
         return self.needs or ("sdrdsp" if self.sdrdsp else "")
@@ -268,6 +270,33 @@ FEATURES: tuple[Feature, ...] = (
         )
         for name, (freq, _rate, _secs) in INVENT_LIVE.items()
     ),
+    *(
+        Feature(
+            f"invent-{name}",
+            f"Experiment: {name} (live)",
+            "Experiments (sdrdsp invent live)",
+            "sdrdsp",
+            None if lo != hi else lo,
+            {"command": "invent", "name": name},
+            sdrdsp=True,
+            needs=comp,
+            span=(lo, hi) if lo != hi else None,
+            hint="power sweep" if lo != hi else "",
+        )
+        for name, (lo, hi, comp) in INVENT_FEED.items()
+    ),
+    *(
+        Feature(
+            f"invent-{name}",
+            f"Experiment: {name}",
+            "Experiments (sdrdsp invent live)",
+            "info",
+            None,
+            {"command": "invent", "name": name},
+            never=why,
+        )
+        for name, why in INVENT_NO_RADIO.items()
+    ),
     # Try it: the radio is handed to a desktop or command-line program (the
     # radio is freed, like "explore"), tuned for something worth hearing.
     *(
@@ -327,6 +356,8 @@ def _why(
 ) -> str | None:
     """Why this radio cannot do the feature, or None when it can."""
     caps = CAPS.get(driver)
+    if f.never:
+        return f.never
     if f.id == "tx":
         if caps and caps.tx:
             return "TX-capable: use the Transmit page (/tx) or sdrdsp tx-test; menus only receive"
@@ -343,7 +374,11 @@ def _why(
         span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
         board = f" ({'; '.join(caps.converters)})" if caps and caps.converters else ""
         return f"{format_hz(int(f.freq))} is outside this radio's range {span}{board}"
-    if f.run == "sdrdsp" and f.freq is None and f.fields.get("command") == "invent":
+    if f.span and rs and not any(lo <= f.span[1] and f.span[0] <= hi for lo, hi in rs):
+        span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
+        want = f"{format_hz(int(f.span[0]))}-{format_hz(int(f.span[1]))}"
+        return f"{want} is outside this radio's range {span} (a station can set span:)"
+    if f.run == "sdrdsp" and f.freq is None and not f.span and f.fields.get("command") == "invent":
         return f.hint
     comp = f.component()
     if comp and not have(comp):

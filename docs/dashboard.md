@@ -33,7 +33,7 @@ features are found by opening the menu:
 | Decode | aircraft (readsb), ISM sensors 433 and 868 MHz (rtl_433), APRS (Dire Wolf), ships (AIS-catcher), ACARS (acarsdec), pagers on DAPNET (multimon-ng) |
 | Listen | 2 m and 70 cm calling frequencies and the 121.5 MHz airband guard, with signal events; the 433 and 868 MHz burst hunter |
 | Record | a Meteor-M LRPT pass |
-| Experiments | the `sdrdsp invent` experiments that run on live IQ ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
+| Experiments | every `sdrdsp invent` experiment: the ones this radio can run live (IQ, or a decoder pipe or sweep sdrdsp runs), the rest greyed out with the reason ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
 | Transmit | shown, never started: receive-only radios say so, the HackRF and bladeRF point to `sdrdsp tx-test` |
 | About this radio | range (with converter boards), bit depth, sample rates, transmit, bias tee, 10 MHz input |
 
@@ -151,6 +151,8 @@ and how it works, then:
 - **Run** on a recording or log from the data folder (`<data dir>`,
   newest first: SigMF recordings, decoder JSON lines, CSV tables), with
   options as `key=value; key=value` (the `--set` of `sdrdsp invent run`);
+- **Radios** under the guide: per radio, whether it can run the invention
+  live, or why not (range, a converter, a BLE/WiFi sniffer...);
 - **Start live** on a radio: the same quick station as the radio's feature
   menu (`invent-<name>@<radio>`, `sdrdsp invent live`), so the lease and the
   TX guard apply as for any station. A radio the TX guard holds is greyed

@@ -59,9 +59,9 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (2.437e9, "WiFi channel 6 beacons"),
     ],
     "wspr": [
-        (7.0386e6, "40 m WSPR dial"),
+        (14.0956e6, "20 m WSPR dial (day)"),
+        (7.0386e6, "40 m WSPR dial (night)"),
         (10.1387e6, "30 m WSPR dial"),
-        (14.0956e6, "20 m WSPR dial"),
     ],
     "inmarsat": [(1.5375e9, "Inmarsat L-band 1525-1559 MHz: the EGC channel of your satellite")],
     "wifi-census": [
@@ -91,16 +91,17 @@ GET: dict[str, str] = {
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
-    "ism-census": "rtl_433 -F json -M level -M time:unix > ism.jsonl   (or the sdrbox ism station)",
-    "aprs": "direwolf -t 0 -c scripts/direwolf-rx.conf  (TNC2 lines), or the sdrbox aprs station",
+    "ism-census": "rtl_433 -F json -M level -M time:unix > ism.jsonl   (or live from a radio: sdrdsp iq | rtl_433)",
+    "aprs": "direwolf -t 0 -c scripts/direwolf-rx.conf  (TNC2 lines), or live from a radio: sdrdsp rx | direwolf",
     "remote-id": "a BLE/WiFi sniffer printing hex payloads, one per line",
     "trunk-stats": "trunk-recorder call JSON files (callLog), one JSON object per line",
-    "wspr": "wsprd's ALL_WSPR.TXT (WSJT-X), or `sdrdsp hub fetch wspr` for the public spots",
+    "wspr": "python3 -m sdrdsp record hackrf 14.0956M --rate 2M --channel 12k --seconds 120 (wsprd decodes it), "
+    "wsprd's ALL_WSPR.TXT, or `sdrdsp hub fetch wspr`",
     "inmarsat": "an EGC decoder's JSON lines (e.g. from an L-band patch and LNA)",
     "wifi-census": "tshark -I -i wlan0mon -T fields -e frame.time_epoch -e wlan.sa -e radiotap.dbm_antsignal",
     "aircraft-weather": "readsb's aircraft.json snapshots (the sdrbox adsb station writes them)",
     "spectrum-watch": "hackrf_sweep -f 2400:2500 -w 500000 > sweep.csv",
-    "pmr446": "rtl_power -f 446.0M:446.2M:6.25k -i 1 pmr.csv  (or hackrf_sweep)",
+    "pmr446": "rtl_power -f 446.0M:446.2M:6.25k -i 1 pmr.csv  (or live: sdrdsp invent live pmr446 airspy)",
     "coax-light": "hackrf_sweep -f 1:500 -w 100000 -1 > stub.csv  (stub on a splitter)",
     "passive-radar": "two coherent recordings (reference and surveillance), same clock",
     "clocks": "python3 -m sdrdsp record rtlsdr 10M --rate 1.024M --channel 8k --seconds 3600",
@@ -118,8 +119,17 @@ TIPS: dict[str, str] = {
     "sferics": "VLF needs direct sampling or an upconverter; mains hum masks it indoors.",
     "ism-census": "Only device type, counts and levels are kept; IDs are hashed with a daily salt.",
     "trunk-id": "Identification only: no voice, no decryption.",
-    "wspr": "Spots are public; `sdrdsp hub fetch wspr` gets them without a receiver.",
+    "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
+    "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
+    "`sdrdsp hub fetch wspr` gets them without a receiver.",
     "remote-id": "Your radio cannot decode BLE: feed it a sniffer's payloads.",
+    "aprs": "Live from a radio runs Dire Wolf on sdrdsp's FM audio: sudo apt install direwolf.",
+    "spectrum-watch": "2.4 GHz is above the Airspy R2 (1.8 GHz): there give --span for a band "
+    "it reaches, e.g. --span 863M:870M. A HackRF sweeps 2.4 GHz with hackrf_sweep.",
+    "coax-light": "A HackRF sweeps 1-500 MHz; an Airspy R2 starts at 24 MHz, enough for stubs "
+    "under ~2 m.",
+    "clocks": "The Airspy R2 starts at 24 MHz: measure a harmonic of the 10 MHz reference "
+    "(e.g. --freq 30M), or use the HackRF.",
     "passive-radar": "Both channels must share one clock (GPSDO or a common crystal).",
 }
 
@@ -208,12 +218,37 @@ def guide(name: str, module=None) -> dict:
             "seconds": lv.seconds,
             "hint": lv.hint,
             "why": lv.why,
+            "feed": lv.feed,
+            "span": list(lv.span[:2]) if lv.span else None,
         },
+        "radios": radios(name),
         "examples": examples(name),
     }
     if module is not None:
         out["options"] = [{"key": k, "default": d} for k, d in options(module)]
     return out
+
+
+RADIO_ORDER = ("airspy", "hackrf", "rtlsdr", "bladerf")  # the example picks the first that can
+
+
+def example_radio(name: str) -> str:
+    """A radio spec that can run the invention live, for the examples."""
+    from .live import radio_check
+
+    for d in RADIO_ORDER:
+        if radio_check(name, d) is None:
+            return d
+    if radio_check(name, "airspy", upconverter=120e6) is None:
+        return "airspy --upconverter 120M"
+    return "rtlsdr"
+
+
+def radios(name: str) -> dict:
+    """Per radio: None when it can run the invention live, else why not."""
+    from .live import radio_check
+
+    return {d: radio_check(name, d) for d in RADIO_ORDER}
 
 
 def examples(name: str) -> list[str]:
@@ -227,13 +262,15 @@ def examples(name: str) -> list[str]:
         ex.append(f"python3 -m sdrdsp invent run {name} <log file> -v")
     if lv.kind == "iq":
         freq = "" if lv.freq else f" --freq {_mhz(FREQS[name][0][0]) if FREQS.get(name) else '<f>'}"
-        ex.append(f"python3 -m sdrdsp invent live {name} rtlsdr{freq} -v")
+        ex.append(f"python3 -m sdrdsp invent live {name} {example_radio(name)}{freq} -v")
     elif lv.kind == "lines":
+        if lv.feed:
+            ex.append(f"python3 -m sdrdsp invent live {name} {example_radio(name)} -v")
         tool = TOOL_OF.get(name)
         src = GET.get(name, "").split("  ")[0].split(" > ")[0]
         if tool and src.startswith(tool):
             ex.append(f"{src} | python3 -m sdrdsp invent live {name} - -v")
-        else:
+        elif not lv.feed:
             ex.append(f"python3 -m sdrdsp invent live {name} <growing log, - or station:NAME> -v")
     return ex
 
@@ -276,10 +313,19 @@ def describe(name: str, module) -> str:
     if lv["kind"] == "iq":
         at = fmt_hz(lv["freq"]) if lv["freq"] else "the --freq you give"
         lines.append(f"Live       radio IQ at {at}, {lv['rate']:g} S/s, {lv['seconds']:g} s blocks")
+    elif lv["kind"] == "lines" and lv["feed"]:
+        what = (
+            f"a power sweep {fmt_hz(lv['span'][0])}-{fmt_hz(lv['span'][1])}"
+            if lv["span"]
+            else f"{lv['feed']} at {fmt_hz(lv['freq'])}"
+        )
+        lines.append(f"Live       from a radio through {what}, or text lines: {lv['hint']}")
     elif lv["kind"] == "lines":
         lines.append(f"Live       text lines: {lv['hint']}")
     else:
         lines.append(f"Live       no: {lv['why']}")
+    for d, why in g["radios"].items():
+        lines.append(f"  {d:<8} " + ("yes" if why is None else f"no: {why}"))
     if g["get_input"]:
         lines.append(f"Get input  {g['get_input']}")
     if g["tool"]:
@@ -327,7 +373,10 @@ def check_input(name: str, path: str) -> tuple[dict, list[str]]:
     if p.stat().st_size == 0:
         raise InputError(f"{path} is empty: nothing recorded yet?{get}")
     warn: list[str] = []
-    if iq_input(name):
+    from .live import plan as _plan
+
+    text_too = _plan(name).text and not path.endswith((IQ_SUFFIX, ".sigmf-data"))
+    if iq_input(name) and not text_too:
         if not path.endswith(IQ_SUFFIX):
             if path.endswith(".sigmf-data"):
                 raise InputError(f"give the .sigmf-meta file next to {p.name}, not the data file")

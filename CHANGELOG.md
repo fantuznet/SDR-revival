@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrdsp invent live` runs the text experiments straight from a radio:
+  aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
+  on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
+  power sweep (SoapySDR step sweep on any radio, hackrf_sweep on a HackRF
+  for wide spans, `--span` to move it). wspr and clocks run live too: wspr
+  decodes 2-minute blocks with wsprd. Every experiment that a radio can do
+  is in that radio's menu and in the Invent panel; the others are listed
+  with the reason (range, a missing converter, two coherent channels, a
+  BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
+  Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
+
 - Signal-path regression guard: `sdrbox perf check` holds every guarded
   number of a report to `perf/baselines.json` (per distro, processor and
   mode) and fails CI when one moves past its tolerance; `sdrbox perf
@@ -305,6 +316,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   disk that is not empty unless `--erase-existing` is given.
 
 ### Fixed
+
+- Live experiments on a radio crashed GNU Radio (the block collector was
+  garbage-collected while the flowgraph ran); presence, navaids, trunk-id
+  and doppler-pass were greyed out in the menus for want of a frequency
+  (they now have defaults); hydrogen asked the Airspy R2 for 2.4 MS/s,
+  which it cannot do, and kept a whole minute of wideband IQ in memory;
+  narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
+  live from an sdrbox station read nothing (the feed is JSON, not TNC2).
 
 - Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
   were each rounded to whole samples, so at 13 wpm key edges wandered up to

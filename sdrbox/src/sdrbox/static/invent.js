@@ -90,10 +90,12 @@
   }
 
   function liveKind(it) { return it.live && it.live.kind ? it.live.kind : null; }
+  // Runs on a radio: IQ ones, and text ones sdrdsp feeds itself (decoder pipe or sweep).
+  function onRadio(it) { return liveKind(it) === "iq" || (liveKind(it) === "lines" && !!it.live.feed); }
 
   function renderList() {
     const q = $("iv-filter").value.trim().toLowerCase(), by = $("iv-sort").value, liveOnly = $("iv-liveonly").checked;
-    const rows = items.filter((it) => (!q || (it.name + " " + it.title + " " + it.summary).toLowerCase().includes(q)) && (!liveOnly || liveKind(it) === "iq"));
+    const rows = items.filter((it) => (!q || (it.name + " " + it.title + " " + it.summary).toLowerCase().includes(q)) && (!liveOnly || onRadio(it)));
     rows.sort((a, b) => by === "name" ? a.name.localeCompare(b.name) : by === "difficulty" ? a.difficulty - b.difficulty : b[by] - a[by]);
     $("iv-list").innerHTML = rows.length
       ? `<tr><th>Invention</th><th title="How inventive">Inventive</th><th title="How useful">Useful</th><th title="How hard">Difficulty</th><th>Live</th></tr>` +
@@ -102,7 +104,7 @@
           <td class="small" style="white-space:nowrap">${stars(it.inventiveness)}</td>
           <td class="small" style="white-space:nowrap">${stars(it.usefulness)}</td>
           <td class="small" style="white-space:nowrap">${stars(it.difficulty)}</td>
-          <td class="small">${liveKind(it) === "iq" ? '<span class="tag">radio</span>' : liveKind(it) ? '<span class="tag">feed</span>' : ""}</td></tr>`).join("")
+          <td class="small">${onRadio(it) ? '<span class="tag">radio</span>' : liveKind(it) ? '<span class="tag">feed</span>' : ""}</td></tr>`).join("")
       : `<tr><td class="muted">${items.length ? "Nothing matches." : "Loading…"}</td></tr>`;
   }
 
@@ -118,8 +120,11 @@
     const freqs = (g.freqs || []).map((f) => `<li><b>${esc(hz(f.freq))}</b>: ${esc(f.what)}</li>`).join("");
     const lv = g.live || {};
     const live = lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
+      : lv.kind === "lines" && lv.feed ? `from a radio (${lv.span ? "power sweep " + esc(hz(lv.span[0])) + "-" + esc(hz(lv.span[1])) : esc(lv.feed) + " at " + esc(hz(lv.freq))}), or text lines: ${esc(lv.hint)}`
       : lv.kind === "lines" ? `text lines: ${esc(lv.hint)}` : `no: ${esc(lv.why || "")}`;
+    const radios = Object.entries(g.radios || {}).map(([d, why]) => `<li><b>${esc(d)}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
     $("iv-guide").innerHTML = (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
+      (radios ? `<div><span class="muted">Radios:</span><ul style="margin:2px 0 4px;padding-left:18px">${radios}</ul></div>` : "") +
       `<div><span class="muted">Input:</span> ${esc(current.input)} <span class="muted">(${esc(g.input_kind || "")})</span></div>` +
       (g.get_input ? `<div><span class="muted">Get it with:</span> <code>${esc(g.get_input)}</code></div>` : "") +
       `<div><span class="muted">Live:</span> ${live}</div>` +
@@ -239,10 +244,10 @@
     const s = status || {}, feats = s.features || null, tx = (s.tx_guard || {}).active;
     if (!current) return {radios: [], why: ""};
     const kind = liveKind(current);
-    if (kind !== "iq") {
+    if (!onRadio(current)) {
       const why = current.live === null ? "Live runs need `sdrdsp invent live` (a newer sdrdsp)."
-        : kind ? `Takes a decoder feed, not a radio: ${current.live.hint}. Run it with sdrdsp invent live ${current.name} station:NAME.`
-        : `Not live: ${current.live.why}`;
+        : kind ? `Not on a radio: ${current.live.radio_why || current.live.hint}. Feed it with sdrdsp invent live ${current.name} station:NAME (or a log).`
+        : `Not live: ${current.live.radio_why || current.live.why}`;
       return {radios: [], why};
     }
     if (!feats) return {radios: [], why: "Live runs start from the radio feature menus, which this sdrbox does not have yet."};
@@ -269,7 +274,8 @@
     }
     const r = ls.radios.find((x) => x.name === sel.value);
     const lv = current && current.live;
-    $("iv-livehint").textContent = lv && lv.kind === "iq" ? `${lv.freq ? hz(lv.freq) + ", " : ""}${lv.seconds} s blocks` : "";
+    $("iv-livehint").textContent = lv && lv.kind === "iq" ? `${lv.freq ? hz(lv.freq) + ", " : ""}${lv.seconds} s blocks`
+      : lv && lv.feed ? (lv.span ? `sweep ${hz(lv.span[0])}-${hz(lv.span[1])}` : `${hz(lv.freq)} through ${lv.feed}`) : "";
     $("iv-start").disabled = !(r && r.ok);
     $("iv-stop").disabled = !running.length;
     let why = ls.why;
