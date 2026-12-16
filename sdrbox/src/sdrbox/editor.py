@@ -142,6 +142,28 @@ class StationsFile:
         data["stations"] = stations
         return self._save(data)
 
+    def set_location(self, lat: float, lon: float, alt: float | None = None) -> Saved:
+        """Set the top-level `location:` (the antennas' position); an altitude
+        already in the file stays unless a new one is given."""
+        try:
+            lat, lon = float(lat), float(lon)
+        except (TypeError, ValueError):
+            raise EditError("location: lat and lon must be numbers") from None
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise EditError("location: lat must be -90..90 and lon -180..180")
+        data = self.raw()
+        old = data.get("location") if isinstance(data.get("location"), dict) else {}
+        loc: dict[str, Any] = {"lat": round(lat, 6), "lon": round(lon, 6)}
+        if alt is not None:
+            try:
+                loc["alt"] = round(float(alt), 1)
+            except (TypeError, ValueError):
+                raise EditError("location: alt must be a number (metres)") from None
+        elif "alt" in old:
+            loc["alt"] = old["alt"]
+        data["location"] = loc
+        return self._save(data)
+
     def _validate(self, data: dict[str, Any]) -> cfg.Config:
         try:
             conf = cfg.parse(data)

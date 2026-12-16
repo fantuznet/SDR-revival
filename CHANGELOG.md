@@ -13,6 +13,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- RF map: a real street map over the RF layer (translucent, the default) or
+  under it, with a slider for how much of it shows; tiles come through
+  sdrbox (`/api/basemap`), cached in `<data dir>/tiles` so an offline box
+  keeps the ones it has seen and the RF layer works without any. The source
+  is OpenStreetMap by default (credited, a real User-Agent, two downloads at
+  a time, tiles kept 7 days, a pause after errors), or `sdrbox serve
+  --map-tiles` with another URL, a folder of tiles, or `off`.
+- RF map: **Set the box's position** puts the box on the map (click, drag
+  to move, zoom, type lat/lon, or this device's position) and saves it as
+  the stations file's `location:` (`PUT /api/location`, needs
+  `--allow-edit`; a backup is kept). The RF map and new jobs use it at
+  once.
 - Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
   X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
   NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band

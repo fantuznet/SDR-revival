@@ -225,6 +225,40 @@ being computed instead of queueing behind it (here and on the box).
 `GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`,
 `POST /api/rfmap/cancel`.
 
+### Real map under (or over) the RF layer
+
+The RF map can draw a real street map with it, so a quiet cell becomes "that
+field behind the railway". **Map** picks where it goes: **over the RF layer**
+(translucent, the default: roads and names on top, the noise colours stay
+readable) or **under the RF layer** (the RF colours translucent on the map),
+or off. The slider sets how much of the map shows (0 to 100 %). The choice
+is kept in the browser. The demo town is made up, so it never gets a real
+map under it.
+
+The browser does not talk to a tile server: sdrbox fetches each tile once,
+keeps it in `<data dir>/tiles` and serves it from there, so every browser on
+the LAN shares one cache and a box that goes offline keeps showing the tiles
+it has seen. Without internet and without cached tiles the panel says so and
+shows the RF layer alone, which works exactly as before.
+
+The default source is OpenStreetMap's tile server, used the way its
+[tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+asks: credited under the map, a real User-Agent, at most two downloads at a
+time, tiles kept at least 7 days, no bulk prefetch, and a pause of a minute
+after a refusal or a network error. For another source:
+
+```sh
+sdrbox serve --map-tiles 'https://tiles.example.org/{z}/{x}/{y}.png' \
+  --map-attribution '© Example maps' --map-max-zoom 18
+sdrbox serve --map-tiles /srv/tiles   # a folder of {z}/{x}/{y}.png, for a box never online
+sdrbox serve --map-tiles off          # no map at all
+```
+
+`SDRBOX_MAP_TILES` sets the same as `--map-tiles`; `--map-cache` moves the
+cache and `--map-cache-mb` caps it (300 MB, oldest tiles go first).
+`GET /api/basemap` describes the source; `GET /api/basemap/<z>/<x>/<y>` is
+one tile (204 No Content when there is none).
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last

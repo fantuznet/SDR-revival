@@ -10,10 +10,14 @@ in the store (default <context store>/rfmap); without it, or without a
 location, the panel shows sdrdsp's made-up demo town and says so.
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
+    GET /api/location            where the box is, and whether it can be set here
+    PUT /api/location            {"lat": .., "lon": .., "alt": ..} into the
+                                 stations file's `location:` (needs --allow-edit)
 """
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from pathlib import Path
 
@@ -29,9 +33,17 @@ RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 def make_extension(args, config, manager):
     from .extensions import Extension
 
-    settings = getattr(manager, "settings", None)
-    location = getattr(settings, "location", None)
     store = getattr(args, "rfmap_dir", None)
+    stations_file = None
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+        from .editor import StationsFile
+
+        backups = getattr(args, "backup_dir", None)
+        stations_file = StationsFile(Path(args.config), Path(backups) if backups else None)
+
+    def location():
+        # Read each time: the position can be set from the panel while running.
+        return getattr(getattr(manager, "settings", None), "location", None)
 
     class RFMapPanel(Extension):
         name = "rfmap"
@@ -54,7 +66,8 @@ def make_extension(args, config, manager):
         def compute(
             self, freq: str, radius: str, cells: int, count: int, demo: bool, terrain: bool
         ) -> dict:
-            key = (freq, radius, cells, count, demo, terrain, self._store_stamp())
+            here = location()
+            key = (freq, radius, cells, count, demo, terrain, here, self._store_stamp())
             now = time.time()
             hit = self._cache.get(key)
             if hit and now - hit[0] < CACHE_S:
@@ -72,8 +85,8 @@ def make_extension(args, config, manager):
             ]
             if demo:
                 argv.append("--demo")
-            elif location:
-                argv += ["--lat", str(location[0]), "--lon", str(location[1])]
+            elif here:
+                argv += ["--lat", str(here[0]), "--lon", str(here[1])]
             if store:
                 argv += ["--dir", str(store)]
             if terrain:
@@ -86,7 +99,7 @@ def make_extension(args, config, manager):
             return res
 
         def routes(self, app):
-            from fastapi import HTTPException
+            from fastapi import HTTPException, Request
 
             @app.get("/api/rfmap")
             async def rfmap(
@@ -117,7 +130,58 @@ def make_extension(args, config, manager):
                     )
                 except PanelError as exc:
                     raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
-                return {**res, "has_location": location is not None}
+                return {**res, "has_location": location() is not None}
+
+            def editable() -> str | None:
+                if stations_file is None:
+                    return "setting the position needs sdrbox serve --allow-edit"
+                return stations_file.writable()
+
+            @app.get("/api/location")
+            def get_location():
+                here = location()
+                return {
+                    "location": {"lat": here[0], "lon": here[1]} if here else None,
+                    "editable": editable() is None,
+                    "reason": editable(),
+                }
+
+            async def put_location(request: Request):
+                from .editor import EditError
+
+                if reason := editable():
+                    raise HTTPException(403, reason)
+                try:
+                    body = await request.json()
+                except ValueError:
+                    raise HTTPException(400, "body must be JSON") from None
+                if not isinstance(body, dict):
+                    raise HTTPException(400, 'body must be {"lat": .., "lon": ..}')
+                try:
+                    saved = stations_file.set_location(
+                        body.get("lat"), body.get("lon"), body.get("alt")
+                    )
+                except EditError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                from .commands import location_of
+
+                here = location_of(saved.config.sections)
+                # Jobs started from now on (and this panel) use the new place;
+                # running stations keep theirs until they restart.
+                if getattr(manager, "settings", None) is not None:
+                    manager.settings = dataclasses.replace(manager.settings, location=here)
+                if hasattr(manager, "reload"):
+                    manager.reload(saved.config)
+                self._cache.clear()
+                return {
+                    "location": {"lat": here[0], "lon": here[1]} if here else None,
+                    "backup": str(saved.backup) if saved.backup else None,
+                }
+
+            # This module has `from __future__ import annotations` and Request
+            # is imported here, not at the top: FastAPI must get the real class.
+            put_location.__annotations__["request"] = Request
+            app.put("/api/location")(put_location)
 
             @app.post("/api/rfmap/cancel")
             def cancel():
