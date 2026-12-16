@@ -173,23 +173,43 @@ devices:
 stations:
   fm: {device: rtl0, run: free}
 location: {lat: 47.0, lon: 8.0, alt: 410}
+remotes:
+  pi4: {host: sdrbox-pi.local, location: {lat: 47.0, lon: 8.0}}
+  pi3: 192.168.1.42
+tdoa:
+  nodes: NODES
+  freq: 194.064M
+"""
+NODES = """\
+[nodes.roof]
+lat = 47.0001
+lon = 8.0001
+device = "driver=rtlsdr"
 """
 
 
 def _location_app(tmp_path, allow_edit=True):
     from sdrbox import config as cfg
 
+    (tmp_path / "nodes.toml").write_text(NODES)
+    text = STATIONS.replace("NODES", str(tmp_path / "nodes.toml"))
     stations = tmp_path / "stations.yaml"
-    stations.write_text(STATIONS)
+    stations.write_text(text)
     (tmp_path / "backups").mkdir(exist_ok=True)
-    conf = cfg.parse(yaml.safe_load(STATIONS))
+    conf = cfg.parse(yaml.safe_load(text))
     from sdrbox.commands import Settings
 
     reloaded = []
+
+    def reload(c):
+        reloaded.append(c)
+        manager.config = c
+        return {}
+
     manager = SimpleNamespace(
         settings=Settings(data_dir=tmp_path / "data", location=(47.0, 8.0)),
         config=conf,
-        reload=lambda c: reloaded.append(c) or {},
+        reload=reload,
     )
     args = SimpleNamespace(
         allow_edit=allow_edit, config=str(stations), backup_dir=str(tmp_path / "backups")
@@ -203,7 +223,14 @@ def _location_app(tmp_path, allow_edit=True):
 def test_set_the_box_position(tmp_path):
     c, manager, stations, reloaded = _location_app(tmp_path)
     got = c.get("/api/location").json()
-    assert got == {"location": {"lat": 47.0, "lon": 8.0}, "editable": True, "reason": None}
+    assert got["location"] == {"lat": 47.0, "lon": 8.0} and got["editable"]
+    # Every station with a place, even several at one spot: the panel spreads them.
+    assert got["stations"] == [
+        {"name": "this box", "kind": "box", "lat": 47.0, "lon": 8.0},
+        {"name": "pi4", "kind": "edge node", "settable": True, "lat": 47.0, "lon": 8.0},
+        {"name": "pi3", "kind": "edge node", "settable": True},
+        {"name": "roof", "kind": "TDOA node", "lat": 47.0001, "lon": 8.0001},
+    ]
     r = c.put("/api/location", json={"lat": 46.123456789, "lon": 6.5})
     assert r.status_code == 200, r.text
     assert r.json()["location"] == {"lat": 46.123457, "lon": 6.5}
@@ -226,3 +253,26 @@ def test_position_needs_allow_edit(tmp_path):
     assert not got["editable"] and "--allow-edit" in got["reason"]
     assert c.put("/api/location", json={"lat": 1, "lon": 2}).status_code == 403
     assert yaml.safe_load(stations.read_text())["location"]["lat"] == 47.0
+
+
+def test_set_an_edge_node_position(tmp_path):
+    c, manager, stations, _ = _location_app(tmp_path)
+    r = c.put("/api/location", json={"lat": 46.2, "lon": 6.1, "station": "pi3"})
+    assert r.status_code == 200, r.text
+    data = yaml.safe_load(stations.read_text())
+    # A bare host entry becomes a mapping; the box's own place is untouched.
+    assert data["remotes"]["pi3"] == {"host": "192.168.1.42", "location": {"lat": 46.2, "lon": 6.1}}
+    assert data["location"]["lat"] == 47.0 and manager.settings.location == (47.0, 8.0)
+    pi3 = next(s for s in r.json()["stations"] if s["name"] == "pi3")
+    assert (pi3["lat"], pi3["lon"]) == (46.2, 6.1)
+    assert c.put("/api/location", json={"lat": 1, "lon": 2, "station": "nope"}).status_code == 422
+
+
+def test_remote_location_is_checked():
+    from sdrbox import remotes
+
+    (r,) = remotes.parse({"pi": {"host": "pi.local", "location": {"lat": 46, "lon": 6}}})
+    assert r.location == (46.0, 6.0)
+    for bad in ({"lat": 99, "lon": 0}, {"lat": 1}, "here"):
+        with pytest.raises(ValueError):
+            remotes.parse({"pi": {"host": "pi.local", "location": bad}})

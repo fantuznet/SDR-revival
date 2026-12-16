@@ -42,6 +42,12 @@ def server(tmp_path_factory):
         k: v for k, v in data["schedules"].items() if v.get("station") != "airband"
     }
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
+    # Edge nodes for the RF map: one at the box's own spot, one with no place
+    # yet (nothing listens there: --simulate never opens them).
+    data["remotes"] = {
+        "pi4": {"host": "127.0.0.1", "port": 9, "location": {"lat": 47.37, "lon": 8.54}},
+        "pi3": {"host": "127.0.0.1", "port": 9},
+    }
     stations.write_text(yaml.safe_dump(data, sort_keys=False))
     (tmp / "backups").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
@@ -474,6 +480,13 @@ def test_rfmap_real_map_and_position(page, server):
 
         body = _json.loads(route.fetch().text())
         body["source"], body["note"] = "store", ""
+        # Moved to the stations file's location, where the stations are.
+        dlat, dlon = 47.37 - body["centre"][0], 8.54 - body["centre"][1]
+        body["centre"] = [47.37, 8.54]
+        for k in ("north", "south"):
+            body["bounds"][k] += dlat
+        for k in ("west", "east"):
+            body["bounds"][k] += dlon
         route.fulfill(status=200, content_type="application/json", body=_json.dumps(body))
 
     page.route(re.compile(r".*/api/basemap/\d+/\d+/\d+$"), tile)
@@ -524,6 +537,28 @@ def test_rfmap_real_map_and_position(page, server):
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
     saved = yaml.safe_load(server["stations"].read_text())["location"]
     assert saved["lat"] == 47.37 and saved["lon"] == 8.54 and saved["alt"] == 410
+
+    # Overlapping stations: pi4 sits on the box; both stay visible and the
+    # hover lists both. Place pi3 too.
+    page.click("#rm-locate")
+    expect(page.locator("#rm-who-l")).to_be_visible()
+    page.select_option("#rm-who", "pi3")
+    expect(page.locator("#rm-lat")).to_have_value("")
+    page.fill("#rm-lat", "47.4")
+    page.fill("#rm-lon", "8.5")
+    page.locator("#rm-lon").dispatch_event("change")
+    page.click("#rm-save")
+    expect(page.locator("#rm-pick")).to_be_hidden()
+    pi3 = yaml.safe_load(server["stations"].read_text())["remotes"]["pi3"]
+    assert pi3["location"] == {"lat": 47.4, "lon": 8.5}
+    page.check("#rm-overlay")
+    # The box's spot is the canvas centre: hover there lists both stations.
+    page.locator("#rm-canvas").scroll_into_view_if_needed()
+    box = page.locator("#rm-canvas").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#rm-tip")).to_contain_text("2 stations here")
+    expect(page.locator("#rm-tip")).to_contain_text("pi4")
+    expect(page.locator("#rm-tip")).to_contain_text("this box")
     page.unroute_all(behavior="ignoreErrors")
 
 

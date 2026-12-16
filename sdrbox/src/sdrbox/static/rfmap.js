@@ -53,6 +53,7 @@
       </div>
       <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
         <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click to put the box there.</span>
+        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
         <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
         <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
         <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
@@ -252,12 +253,95 @@
     const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
     ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
+    // Real places only: not on the made-up demo town.
+    if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
     const fmt = (v) => (L.discrete ? "" : (+v.toFixed(2)) + (L.unit ? " " + L.unit : ""));
     $("rm-legend").innerHTML = L.discrete
       ? Object.entries(map.categories).map(([c, name]) => `<span style="display:inline-block;width:10px;height:10px;background:${CAT_COLOURS[c]};margin:0 4px 0 10px"></span>${esc(name)}`).join("")
       : `<div style="display:flex;align-items:center;gap:6px"><span>${esc(fmt(lo))}</span>
           <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good)).join(",")})"></span>
           <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
+  }
+
+  // ---- the stations: this box, edge nodes, TDOA nodes ----
+  // Several may share a spot (a Pi beside the PC, two nodes on one roof):
+  // markers closer than NEAR px are spread on a small ring around the spot,
+  // each with a line back to it, so every one stays visible and hoverable.
+  let stations = [], marks = [];
+  const NEAR = 16;
+  const KIND = {"edge node": {colour: "#7b3fbf", shape: "circle"}, "TDOA node": {colour: "#e07b00", shape: "diamond"}, box: {colour: "#000", shape: "cross"}};
+
+  async function loadStations() {
+    try {
+      const r = await api("/api/location");
+      if (r.ok) { const j = await r.json(); stations = j.stations || []; return j; }
+    } catch { /* no positions: nothing to draw */ }
+    return null;
+  }
+
+  function placed(skip) {
+    return stations.filter((st) => Number.isFinite(st.lat) && Number.isFinite(st.lon) && st.name !== skip);
+  }
+
+  // [{st, x, y, at: [x, y]}]: where to draw each marker and its true spot.
+  function spread(list, p, fixedKind) {
+    const pts = list.map((st) => ({st, at: [p.x(st.lon), p.y(st.lat)]}));
+    const groups = [];
+    for (const pt of pts) {
+      const g = groups.find((gr) => gr.some((o) => Math.hypot(o.at[0] - pt.at[0], o.at[1] - pt.at[1]) < NEAR));
+      g ? g.push(pt) : groups.push([pt]);
+    }
+    const out = [];
+    for (const g of groups) {
+      if (g.length === 1) { out.push({...g[0], x: g[0].at[0], y: g[0].at[1]}); continue; }
+      // The box (drawn as the cross) stays put; the others go round it.
+      const fixed = g.find((pt) => pt.st.kind === fixedKind);
+      const cx = fixed ? fixed.at[0] : g.reduce((a, pt) => a + pt.at[0], 0) / g.length;
+      const cy = fixed ? fixed.at[1] : g.reduce((a, pt) => a + pt.at[1], 0) / g.length;
+      const ring = g.filter((pt) => pt !== fixed), rad = 16 + 3 * ring.length;
+      if (fixed) out.push({...fixed, x: cx, y: cy});
+      ring.forEach((pt, k) => {
+        const ang = -Math.PI / 2 + 2 * Math.PI * k / ring.length;
+        out.push({...pt, x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang), spread: true});
+      });
+    }
+    return out;
+  }
+
+  function drawStations(ctx, p, fixedKind, skip) {
+    marks = spread(placed(skip), p, fixedKind);
+    ctx.save();
+    ctx.font = "bold 11px sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    for (const m of marks) {
+      const k = KIND[m.st.kind] || KIND["edge node"];
+      if (m.spread) {
+        ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(m.at[0], m.at[1]); ctx.lineTo(m.x, m.y); ctx.stroke();
+        ctx.beginPath(); ctx.arc(m.at[0], m.at[1], 2.5, 0, 2 * Math.PI); ctx.fillStyle = "#000"; ctx.fill();
+      }
+      if (k.shape === "cross" && fixedKind !== "box") {
+        // Not on the RF map's own cross (the picker): draw one.
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(m.x - 7, m.y); ctx.lineTo(m.x + 7, m.y); ctx.moveTo(m.x, m.y - 7); ctx.lineTo(m.x, m.y + 7); ctx.stroke();
+      } else if (k.shape !== "cross") {
+        ctx.beginPath();
+        if (k.shape === "diamond") { ctx.moveTo(m.x, m.y - 7); ctx.lineTo(m.x + 7, m.y); ctx.lineTo(m.x, m.y + 7); ctx.lineTo(m.x - 7, m.y); ctx.closePath(); }
+        else ctx.arc(m.x, m.y, 6, 0, 2 * Math.PI);
+        ctx.fillStyle = k.colour; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+      }
+      // Name with a light halo, readable on any colour and on the map.
+      const tx = m.x + 10, label = m.st.name;
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(label, tx, m.y);
+      ctx.fillStyle = "#000"; ctx.fillText(label, tx, m.y);
+    }
+    ctx.restore();
+  }
+
+  // The stations under the pointer (all of them when they share a spot).
+  function stationsAt(x, y) {
+    const hit = marks.find((m) => Math.hypot(m.x - x, m.y - y) < 10 || Math.hypot(m.at[0] - x, m.at[1] - y) < 5);
+    if (!hit) return [];
+    return marks.filter((m) => Math.hypot(m.at[0] - hit.at[0], m.at[1] - hit.at[1]) < NEAR).map((m) => m.st);
   }
 
   // ---- setting the box's position ----
@@ -282,6 +366,8 @@
       ctx.beginPath(); ctx.moveTo(k * cv.width / 4, 0); ctx.lineTo(k * cv.width / 4, cv.height);
       ctx.moveTo(0, k * cv.height / 4); ctx.lineTo(cv.width, k * cv.height / 4); ctx.stroke();
     }
+    // The other stations, for reference (the one being placed is the red dot).
+    drawStations(ctx, p, null, pick.who);
     if (pick.mark) {
       const x = p.x(pick.mark[1]), y = p.y(pick.mark[0]);
       ctx.beginPath(); ctx.arc(x, y, 9, 0, 2 * Math.PI);
@@ -302,14 +388,14 @@
 
   async function startPick() {
     $("rm-pick-err").textContent = "";
-    let here = null, reason = null;
-    try {
-      const r = await api("/api/location");
-      if (r.ok) { const j = await r.json(); here = j.location; reason = j.editable ? null : j.reason; }
-    } catch { /* shown below if saving fails */ }
+    const j = await loadStations();
+    const here = j && j.location, reason = j ? (j.editable ? null : j.reason) : null;
     // Start where the box is said to be, else where the map is.
     const c = here ? [here.lat, here.lon] : map ? map.centre : [46.5, 7.0];
-    pick = {lat: c[0], lon: c[1], r: 3000, mark: null};
+    pick = {lat: c[0], lon: c[1], r: 3000, mark: null, who: "this box"};
+    const settable = stations.filter((st) => st.settable);
+    $("rm-who").innerHTML = [`<option value="this box">this box</option>`, ...settable.map((st) => `<option value="${esc(st.name)}">${esc(st.name)} (${esc(st.kind)})</option>`)].join("");
+    $("rm-who-l").hidden = !settable.length;
     if (here) setMark(here.lat, here.lon); else { $("rm-lat").value = ""; $("rm-lon").value = ""; }
     if (reason) $("rm-pick-err").textContent = "Can't save from here: " + reason;
     $("rm-save").disabled = !!reason;
@@ -330,9 +416,12 @@
   async function savePick() {
     if (!pick.mark) { $("rm-pick-err").textContent = "Click the map (or type lat and lon) first."; return; }
     $("rm-pick-err").textContent = "";
-    const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1]}}).catch((e) => ({ok: false, statusText: e.message}));
+    const who = pick.who;
+    const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1], station: who}}).catch((e) => ({ok: false, statusText: e.message}));
     if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
+    stations = (await r.json().catch(() => ({}))).stations || stations;
     endPick();
+    if (who !== "this box") { draw(); return; }  // the RF map is around the box: unchanged
     $("rm-demo").checked = false;
     load();  // the map around the new place
   }
@@ -370,6 +459,12 @@
     ev.preventDefault();
     zoom(ev.deltaY > 0 ? 1.5 : 1 / 1.5);
   }, {passive: false});
+  $("rm-who").addEventListener("change", () => {
+    pick.who = $("rm-who").value;
+    const st = stations.find((x) => x.name === pick.who);
+    if (st && Number.isFinite(st.lat)) setMark(st.lat, st.lon, true);
+    else { pick.mark = null; $("rm-lat").value = ""; $("rm-lon").value = ""; queueDraw(); }
+  });
   $("rm-locate").addEventListener("click", startPick);
   $("rm-pick-cancel").addEventListener("click", endPick);
   $("rm-save").addEventListener("click", savePick);
@@ -400,6 +495,16 @@
     const c = cellAt(ev);
     if (!c) { tip.hidden = true; return; }
     const [i, j, x, y, w] = c, b = map.bounds, n = map.cells;
+    const cv = $("rm-canvas"), k = cv.width / w;
+    const here = $("rm-overlay").checked ? stationsAt(x * k, y * k) : [];
+    if (here.length) {
+      tip.innerHTML = (here.length > 1 ? `<b>${here.length} stations here</b><br>` : "") +
+        here.map((st) => `<b>${esc(st.name)}</b> <span class="muted">${esc(st.kind)}</span> ${st.lat.toFixed(5)}, ${st.lon.toFixed(5)}`).join("<br>");
+      tip.hidden = false;
+      tip.style.left = Math.min(x + 12, w - 200) + "px";
+      tip.style.top = y + 12 + "px";
+      return;
+    }
     const lat = b.north - (i / (n - 1)) * (b.north - b.south), lon = b.west + (j / (n - 1)) * (b.east - b.west);
     const v = (k) => map.layers[k][i][j];
     const show = (k, u) => (v(k) == null ? "none" : `${v(k)}${u}`);
@@ -461,6 +566,8 @@
       if (!r.ok) { $("rm-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
       map = await r.json();
       hiSite = -1;
+      await loadStations();
+      if (inflight !== ctl) return;
       fill();
     } catch (e) {
       if (inflight !== ctl) return;

@@ -10,9 +10,13 @@ in the store (default <context store>/rfmap); without it, or without a
 location, the panel shows sdrdsp's made-up demo town and says so.
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
-    GET /api/location            where the box is, and whether it can be set here
-    PUT /api/location            {"lat": .., "lon": .., "alt": ..} into the
-                                 stations file's `location:` (needs --allow-edit)
+    GET /api/location            where the box is, every other station with a
+                                 position (edge nodes, TDOA nodes), and whether
+                                 positions can be set here
+    PUT /api/location            {"lat": .., "lon": .., "alt": .., "station": ..}
+                                 into the stations file's `location:`, or with
+                                 station, `remotes: <station>: location:`
+                                 (needs --allow-edit)
 """
 
 from __future__ import annotations
@@ -44,6 +48,42 @@ def make_extension(args, config, manager):
     def location():
         # Read each time: the position can be set from the panel while running.
         return getattr(getattr(manager, "settings", None), "location", None)
+
+    def stations() -> list[dict]:
+        """Every place with a radio: this box, edge nodes, TDOA nodes. Several
+        can be at the same spot (a Pi next to the PC): the panel spreads them."""
+        from . import remotes
+
+        here = location()
+        out = []
+        if here:
+            out.append({"name": "this box", "kind": "box", "lat": here[0], "lon": here[1]})
+        conf = getattr(manager, "config", None)
+        sections = getattr(conf, "sections", None) or {}
+        try:
+            for r in remotes.parse(sections.get("remotes")):
+                row = {"name": r.name, "kind": "edge node", "settable": True}
+                if r.location:
+                    row.update(lat=r.location[0], lon=r.location[1])
+                out.append(row)
+        except ValueError:
+            pass
+        nodes = (
+            (sections.get("tdoa") or {}).get("nodes")
+            if isinstance(sections.get("tdoa"), dict)
+            else None
+        )
+        if nodes:
+            from .tdoa import read_nodes
+
+            try:
+                for n in read_nodes(Path(str(nodes)))["nodes"]:
+                    out.append(
+                        {"name": n["name"], "kind": "TDOA node", "lat": n["lat"], "lon": n["lon"]}
+                    )
+            except (OSError, ValueError):
+                pass  # tomllib errors are ValueError too
+        return out
 
     class RFMapPanel(Extension):
         name = "rfmap"
@@ -144,6 +184,7 @@ def make_extension(args, config, manager):
                     "location": {"lat": here[0], "lon": here[1]} if here else None,
                     "editable": editable() is None,
                     "reason": editable(),
+                    "stations": stations(),
                 }
 
             async def put_location(request: Request):
@@ -157,9 +198,12 @@ def make_extension(args, config, manager):
                     raise HTTPException(400, "body must be JSON") from None
                 if not isinstance(body, dict):
                     raise HTTPException(400, 'body must be {"lat": .., "lon": ..}')
+                remote = body.get("station")
+                if remote in ("", "this box"):
+                    remote = None
                 try:
                     saved = stations_file.set_location(
-                        body.get("lat"), body.get("lon"), body.get("alt")
+                        body.get("lat"), body.get("lon"), body.get("alt"), remote=remote
                     )
                 except EditError as exc:
                     raise HTTPException(422, str(exc)) from None
@@ -175,6 +219,7 @@ def make_extension(args, config, manager):
                 self._cache.clear()
                 return {
                     "location": {"lat": here[0], "lon": here[1]} if here else None,
+                    "stations": stations(),
                     "backup": str(saved.backup) if saved.backup else None,
                 }
 

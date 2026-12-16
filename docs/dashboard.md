@@ -259,6 +259,28 @@ cache and `--map-cache-mb` caps it (300 MB, oldest tiles go first).
 `GET /api/basemap` describes the source; `GET /api/basemap/<z>/<x>/<y>` is
 one tile (204 No Content when there is none).
 
+### Setting the box's position, and the other stations
+
+**Set the box's position…** turns the canvas into a plain map: drag to move
+it, use the wheel or **+**/**−** to zoom, click to put the box there (or type
+lat and lon, or **Use this device's position**, which browsers allow only
+over https or on localhost). **Save position** writes the stations file's
+`location:` (a backup goes to the backup folder, as for station edits; it
+needs `sdrbox serve --allow-edit`). The RF map, and every job started from
+then on, use the new place at once; running stations keep the old one until
+they restart.
+
+Edge nodes (`remotes:`) can get a place the same way: pick one in **place**
+and it is saved as `remotes: <name>: location: {lat, lon}`. With
+**transmitters, lines, sites** on, the RF map shows every station with a
+place: this box (the cross), edge nodes (purple dots) and TDOA nodes from the
+`tdoa:` nodes file (orange diamonds). Stations may share a spot (a Pi next
+to the PC, two antennas on one roof): markers that would cover each other
+are spread on a small ring around the spot, each with a line back to it, and
+hovering the spot lists all of them. `GET /api/location` gives the box's
+place and the station list; `PUT /api/location` with
+`{"lat": .., "lon": .., "station": "pi4"}` sets one (no `station`: the box).
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last

@@ -24,7 +24,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   to move, zoom, type lat/lon, or this device's position) and saves it as
   the stations file's `location:` (`PUT /api/location`, needs
   `--allow-edit`; a backup is kept). The RF map and new jobs use it at
-  once.
+  once. Edge nodes can be placed too (`remotes: <name>: location:`).
+- RF map: every station with a place is drawn (this box, edge nodes, TDOA
+  nodes); stations at the same spot are spread on a small ring with lines
+  back to it, and hovering the spot lists them all.
 - Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
   X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
   NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
