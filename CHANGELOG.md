@@ -30,6 +30,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Mayhem `.C16`, APRS, POCSAG, odd `--set` values) that reports every crash
   with its place and a command to reproduce it. The test suite runs it on
   every target.
+- RF map: a real street map over the RF layer (translucent, the default) or
+  under it, with a slider for how much of it shows; tiles come through
+  sdrbox (`/api/basemap`), cached in `<data dir>/tiles` so an offline box
+  keeps the ones it has seen and the RF layer works without any. The source
+  is OpenStreetMap by default (credited, a real User-Agent, two downloads at
+  a time, tiles kept 7 days, a pause after errors), or `sdrbox serve
+  --map-tiles` with another URL, a folder of tiles, or `off`.
+- RF map: **Set the box's position** puts the box on the map (click, drag
+  to move, zoom, type lat/lon, or this device's position) and saves it as
+  the stations file's `location:` (`PUT /api/location`, needs
+  `--allow-edit`; a backup is kept). The RF map and new jobs use it at
+  once. Edge nodes can be placed too (`remotes: <name>: location:`).
+- RF map: every station with a place is drawn (this box, edge nodes, TDOA
+  nodes); stations at the same spot are spread on a small ring with lines
+  back to it, and hovering the spot lists them all.
 - `sdrdsp invent live` runs the text experiments straight from a radio:
   aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
   on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
