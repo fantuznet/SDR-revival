@@ -361,6 +361,11 @@ ONCE = [
     "/api/runs?limit=40",
     "/api/perf",
     "/api/calibration",
+    # Invent and RF map panels: the catalogue and the default map (the
+    # query exactly as rfmap.js asks for it).
+    "/api/invent",
+    "/api/invent/files",
+    "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
 ]
 
 

@@ -59,7 +59,7 @@ PROBES: tuple[Probe, ...] = (
     Probe("HackRF", ["hackrf_info"]),
     Probe("bladeRF", ["bladeRF-cli", "-p"]),
     Probe("bladeRF versions", ["bladeRF-cli", "-e", "version"]),
-    Probe("Kernel modules that grab SDRs", ["lsmod"], grep=r"rtl28|dvb|hackrf|e4000"),
+    Probe("Kernel modules that grab SDRs", ["lsmod"], grep=r"rtl28|dvb|hackrf|airspy|e4000"),
     Probe(
         "Kernel log, USB and SDR lines",
         ["dmesg", "--ctime"],
@@ -139,8 +139,30 @@ def usb_links(sysfs: Path = Path("/sys/bus/usb/devices")) -> str:
                 )
             else:
                 line += "  WARN: slower than High Speed; move it off this hub or port"
+        holder = usb_holder(d)
+        if holder in KERNEL_SDR_DRIVERS:
+            line += (
+                f"  WARN: kernel driver '{holder}' holds it, so the radio's own tools and "
+                f"SoapySDR cannot open it. Run: sudo modprobe -r {holder} "
+                "(sdr-box-blacklist.conf keeps it off from the next boot)"
+            )
+        elif holder == "usbfs":
+            line += "  (open by a program: OpenWebRX+, an sdrbox job or a capture)"
         lines.append(line)
     return "\n".join(lines) or "(no radio found on the USB bus)"
+
+
+# Kernel drivers that bind a radio and keep libusb tools away from it; the
+# sdr-box blacklist (system/modprobe-sdr-box-blacklist.conf) keeps them unloaded.
+KERNEL_SDR_DRIVERS = frozenset({"airspy", "hackrf", "dvb_usb_rtl28xxu", "rtl2832_sdr"})
+
+
+def usb_holder(dev: Path) -> str:
+    """Driver bound to interface 0 of a USB device: "", "usbfs" (a program) or a kernel driver."""
+    try:
+        return os.readlink(dev / f"{dev.name}:1.0" / "driver").rsplit("/", 1)[-1]
+    except OSError:
+        return ""
 
 
 def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:

@@ -204,7 +204,10 @@ smoke_airspy() {
   local f="$TMP/airspy.ci16" log="$TMP/airspy.log" took out fw
   out=$(rx_only airspy_info 2>&1)
   fw=$(sed -n 's/.*Firmware Version[^:]*: *//p' <<<"$out" | head -n1)
-  if [[ -z "$fw" ]]; then record $dev firmware FAIL "airspy_info could not open the device"; return; fi
+  if [[ -z "$fw" ]]; then
+    local why; why=$(holder_hint "$USB_AIRSPY")
+    record $dev firmware FAIL "airspy_info could not open the device${why:+: $why}"; return
+  fi
   if grep -q 'rc10' <<<"$fw"; then record $dev firmware PASS "$fw"
   else record $dev firmware WARN "$fw; current is v1.0.0-rc10-6 (03-update-firmware.sh airspy)"; fi
   [[ $CAPTURE == 1 ]] || return

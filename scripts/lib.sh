@@ -34,6 +34,28 @@ USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
 
+# usb_holder <vid:pid>: who holds interface 0 of the first such device, from sysfs.
+# Prints nothing (free), "usbfs" (a program has it open: OpenWebRX+, an sdrbox job,
+# airspy_rx...) or a kernel driver name such as "airspy" or "dvb_usb_rtl28xxu".
+usb_holder() {
+  local vid=${1%%:*} pid=${1##*:} d drv
+  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
+    [[ -r $d/idVendor && $(<"$d/idVendor") == "$vid" && $(<"$d/idProduct") == "$pid" ]] || continue
+    drv=$(readlink "$d/${d##*/}:1.0/driver" 2>/dev/null) || return 0
+    echo "${drv##*/}"; return 0
+  done
+}
+
+# holder_hint <vid:pid>: one sentence on why a radio's tool cannot open it, or nothing.
+holder_hint() {
+  local h; h=$(usb_holder "$1")
+  case "$h" in
+    "") ;;
+    usbfs) echo "another program has it open (OpenWebRX+, an sdrbox job or a capture); stop that first" ;;
+    *) echo "kernel driver '$h' holds it; run: sudo modprobe -r $h (sdr-box-blacklist.conf keeps it off from the next boot)" ;;
+  esac
+}
+
 # ---------------------------------------------------------------- distributions
 # Supported targets, tested in parallel:
 #   ubuntu 26.04 (resolute)  and  debian 13 (trixie)
@@ -175,6 +197,20 @@ install_docker() {
 
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
 # Fallback: the upstream nightly .deb for this release, then the previous LTS.
+# The desktop SDR apps (config/packages/desktop.list). SDR++ is only in
+# backports on Debian 13 (else upstream's .deb); the rest is in the main archive.
+# Needs setup_repos first (BACKPORTS).
+install_desktop() {
+  local p desk=()
+  mapfile -t desk < <(pkglist desktop)
+  for p in "${desk[@]}"; do
+    if [[ $p == sdrpp ]]; then
+      if apt-cache policy sdrpp 2>/dev/null | grep -q 'Candidate: [0-9]'; then APT_EXTRA="${BACKPORTS:-}" install_each sdrpp
+      else install_sdrpp_upstream; fi
+    else install_each "$p"; fi
+  done
+}
+
 install_sdrpp_upstream() {
   local base=https://github.com/AlexandreRouma/SDRPlusPlus/releases/download/nightly
   local tmp rel; tmp=$(mktemp -d)

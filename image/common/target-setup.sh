@@ -63,6 +63,34 @@ UNIT
   systemctl enable sdr-box-image-firstboot.service && echo "enabled sdr-box-image-firstboot.service (fallback)"
 fi
 
+# 3b. The PC's default components (sdrbox/src/sdrbox/components.txt: ADS-B,
+#     AIS/ACARS, more decoders, ...), the same list the live and Pi images
+#     carry. They build from source and download, so once at the first boot
+#     with the network up (the packages are already in; the fallback unit
+#     above runs 01-install.sh, which does this itself).
+if unit_exists sdrbox-firstboot.service && [ -x /opt/sdr-box/src/scripts/components.sh ]; then
+  cat > /etc/systemd/system/sdr-box-components.service <<UNIT
+[Unit]
+Description=SDR box first boot: install the default components once (sdrbox extras)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/sdr-box/components.done
+
+[Service]
+Type=oneshot
+Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
+ExecStart=/opt/sdr-box/src/scripts/components.sh install-defaults --skip openwebrx,desktop pc
+ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/components.done'
+StandardOutput=append:/var/log/sdr-box/firstboot.log
+StandardError=append:/var/log/sdr-box/firstboot.log
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl enable sdr-box-components.service && echo "enabled sdr-box-components.service"
+fi
+
 # 4. SSH on (the unit is ssh.service on both Debian 13 and Ubuntu 26.04).
 systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket 2>/dev/null || echo "WARN: could not enable ssh"
 

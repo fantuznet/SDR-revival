@@ -174,6 +174,7 @@ make -C gnuradio check                                          # compile + 56 o
 
 | Page | What is in it |
 | --- | --- |
+| [docs/platforms.md](docs/platforms.md) | **Every feature, on every platform and radio**: what the PC install, the live USB and the Pi images carry (one shared list), `sdrbox extras` to add the rest, and what each of the four radios can do |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
