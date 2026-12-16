@@ -439,3 +439,60 @@ def test_kiosk_tap_survives_live_update(page, server):
     expect(card).to_contain_text("held", timeout=10000)
     card.get_by_role("button", name="Stop").click()
     expect(card).to_contain_text("stopped", timeout=10000)
+
+
+# A live update may only touch what changed. Every status event (about once
+# a second) re-renders the cards, tables and side panels; nodes added or
+# removed per update are counted across the whole page. A panel that goes
+# back to innerHTML replaces its whole subtree every second and blows far
+# past this ceiling (the OpenWebRX+ panel did: 58 nodes every update). New
+# decodes in the feed add a few nodes; the message log reloads every 30 s.
+CHURN = """
+(() => {
+  window.__updates = 0; window.__churn = [];
+  const ES = window.EventSource;
+  window.EventSource = class extends ES {
+    constructor(...a) {
+      super(...a);
+      if (String(a[0]).includes("/api/events")) super.addEventListener("status", () => { window.__updates++; });
+    }
+  };
+  const size = (n) => n.nodeType === 1 ? 1 + n.getElementsByTagName("*").length : 0;
+  new MutationObserver((ms) => {
+    for (const m of ms) {
+      let n = 0;
+      m.addedNodes.forEach((x) => { n += size(x); });
+      m.removedNodes.forEach((x) => { n += size(x); });
+      const at = m.target.closest ? m.target.closest("[id]") : null;
+      if (n) window.__churn.push([window.__updates, at ? at.id : m.target.nodeName, n]);
+    }
+  }).observe(document, {childList: true, subtree: true});
+})();
+"""
+# Most element nodes one live update may add or remove outside the feed and
+# the message log (which grow with new decodes): a state change adds a tag.
+CHURN_CEILING = 12
+GROWING = ("feed", "msg-table", "msg-list")
+
+
+def test_live_updates_patch_only_what_changed(server):
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        pg = browser.new_page()
+        pg.add_init_script(CHURN)
+        pg.goto(server["url"])
+        log_in(pg)
+        expect(pg.locator("#live")).to_have_text("live", timeout=15000)
+        wait_for_updates(pg, 3)  # first renders and panel loads are done
+        pg.evaluate("() => { window.__churn = []; window.__from = window.__updates; }")
+        wait_for_updates(pg, 8)
+        first, last, churn = pg.evaluate("() => [window.__from, window.__updates, window.__churn]")
+        browser.close()
+    assert last - first >= 2, "too few live updates arrived"
+    per_update: dict[int, dict[str, int]] = {}
+    for update, where, n in churn:
+        if where not in GROWING:
+            per_update.setdefault(update, {}).setdefault(where, 0)
+            per_update[update][where] += n
+    worst = max((sum(v.values()) for v in per_update.values()), default=0)
+    assert worst <= CHURN_CEILING, f"live updates rebuilt page parts: {per_update}"

@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Signal-path regression guard: `sdrbox perf check` holds every guarded
+  number of a report to `perf/baselines.json` (per distro, processor and
+  mode) and fails CI when one moves past its tolerance; `sdrbox perf
+  baseline` records them. New `tx` benchmark area (`sdrdsp perf --areas
+  tx`): Morse keying and APRS AFSK timing, and the `tx-test` and gadget
+  transmit flowgraphs into a stand-in radio (samples, latency, key edges,
+  carrier error, peak level, underruns, CPU). RX results now carry CPU per
+  channel; each area its peak memory; the GPU rows the memory of a
+  32-channel plan and the GPU-vs-CPU channel error. Speeds are scaled by a
+  machine speed index timed in the same run
+  ([docs/benchmarks.md](docs/benchmarks.md#regression-guard)).
 - Every receiver's dropdown in the dashboard now lists everything that radio
   can do, from one capability table (`sdrbox/src/sdrbox/capabilities.py`):
   explore (free for SDR++ / GNU Radio), live spectrum, decoders, watches,
@@ -221,6 +232,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
+  were each rounded to whole samples, so at 13 wpm key edges wandered up to
+  96 µs from PARIS timing; now 10 µs at most.
 - Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
   every live update (about once a second) rebuilt the receiver cards, station
   table and panels with `innerHTML`, so an open menu closed, its pick snapped

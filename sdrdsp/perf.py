@@ -19,6 +19,15 @@ stdout (`sdrbox perf` merges it with the controller's own benchmarks):
                a Vulkan GPU, for 8, 16 and 32 channels
     decoders   the built-in signal and Morse decoders, and multimon-ng and
                Dire Wolf (atest) on synthetic APRS packets when installed
+    tx         the transmit side (sdrdsp.txtiming): Morse keying and APRS
+               timing, and the real transmit flowgraphs into a stand-in radio
+               (samples, latency, carrier error, peak level, underruns, CPU)
+
+Every run also reports its peak memory, and the environment carries a
+machine speed index (a fixed FFT and Python workload) that `sdrbox perf
+check` divides speeds by, so a slower CI runner is not mistaken for a
+slower change. Results may carry a `guard` saying how each number may move
+against a recorded baseline (see sdrdsp.txtiming.guard).
 
 Every result carries `realtime_x` where it makes sense: 1.0 means exactly
 keeping up with a live radio, 10 means one core does ten such jobs (in
@@ -43,9 +52,10 @@ from pathlib import Path
 
 import numpy as np
 
+from . import txtiming
 from .afsk import afsk1200, aprs_frames
 
-AREAS = ("stream", "dsp", "decoders")
+AREAS = ("stream", "dsp", "decoders", "tx")
 
 # What each radio delivers on its USB link (Max's models, at the rates sdrbox uses).
 # rate in samples/s, SigMF datatype of the raw stream, bytes per complex sample.
@@ -259,9 +269,16 @@ def _run_receivers(
             c = engine.plan.channels[i]
             rx = Receiver(c.out_rate, c.residual, mode)
             tb.connect((shared, i), rx, blocks.null_sink(gr.sizeof_float))
-    t0 = time.perf_counter()
+    t0, c0 = time.perf_counter(), time.process_time()
     tb.run()
+    _run_receivers.cpu = time.process_time() - c0
     return max(time.perf_counter() - t0, 1e-9)
+
+
+def _cpu_per_channel(seconds: float, channels: int) -> dict:
+    """Cores one live channel keeps busy (all threads, GNU Radio's included)."""
+    cpu = getattr(_run_receivers, "cpu", 0.0)
+    return {"cpu_per_channel": round(cpu / seconds / channels, 4)}
 
 
 def bench_receivers(scale: float) -> list[dict]:
@@ -284,6 +301,7 @@ def bench_receivers(scale: float) -> list[dict]:
                 rate * rt / 1e6,
                 "MS/s",
                 realtime_x=rt,
+                **_cpu_per_channel(seconds, 1),
             )
         )
     # One Airspy covering the 2 m band: 8 NBFM channels from one 10 MS/s stream.
@@ -297,6 +315,7 @@ def bench_receivers(scale: float) -> list[dict]:
             10 * rt,
             "MS/s",
             realtime_x=rt,
+            **_cpu_per_channel(seconds, 8),
         )
     )
     return out
@@ -343,10 +362,61 @@ def bench_accel(scale: float) -> list[dict]:
                     realtime_x=rt,
                     note=note if name == "vulkan" else "",
                     accel=name,
+                    **_cpu_per_channel(seconds, count),
                 )
             )
     if not gpu:
         out.append(_result("dsp", "FFT channelizer, GPU", 0, "MS/s", skipped=True, note=note))
+    out += gpu_checks(gpu, note)
+    return out
+
+
+def gpu_checks(gpu, note: str) -> list[dict]:
+    """GPU memory one 32-channel plan needs (computed, so also without a GPU)
+    and, with a GPU, how far its channels are from the CPU's."""
+    from . import accel
+    from .accel.engine import CpuBackend, Engine
+    from .accel.vulkan import plan_memory
+
+    offs = [-4.6e6 + i * 9.2e6 / 31 for i in range(32)]
+    plan = accel.FastConvPlan(10e6, [accel.ChannelSpec(o, 48000, 10.4e3) for o in offs])
+    out = [
+        _result(
+            "dsp",
+            "GPU memory for a 32-channel plan at 10 MS/s",
+            plan_memory(plan) / 2**20,
+            "MiB",
+            note="what sdrvk_chan_new allocates; the GTX 750 has 1-2 GiB",
+            guard={"value": {"kind": "max", "tol": 0.1}},
+        )
+    ]
+    if not gpu:
+        return out
+    from .accel.vulkan import VulkanBackend
+
+    rng = np.random.default_rng(11)
+    n = plan.hop * min(plan.blocks, 8)
+    x = ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * 0.1).astype(np.complex64)
+    cpu = Engine(plan, CpuBackend(plan), fallback=False)
+    vk = Engine(plan, VulkanBackend(plan), fallback=False)
+    try:
+        err = max(
+            float(np.abs(a - b).max()) for a, b in zip(cpu.process(x), vk.process(x), strict=True)
+        )
+        scale = max(float(np.abs(a).max()) for a in cpu.process(x))
+    finally:
+        cpu.close()
+        vk.close()
+    out.append(
+        _result(
+            "dsp",
+            "GPU channelizer error against the CPU, 32 channels",
+            err / max(scale, 1e-12) * 1e6,
+            "ppm of peak",
+            note=note,
+            guard={"value": {"kind": "max", "tol": 1.0, "abs": 5.0}},
+        )
+    )
     return out
 
 
@@ -373,7 +443,7 @@ def bench_events(scale: float) -> list[dict]:
             evs += dec.finish()
             decoded[:] = evs
 
-        secs = best_of(run, 2)
+        secs = best_of(run, 5)  # milliseconds of work: take the calmest of five
         extra = {}
         if kind == "morse":
             got = " ".join(e.get("text", "") for e in decoded)
@@ -385,6 +455,7 @@ def bench_events(scale: float) -> list[dict]:
                 seconds / secs,
                 "x realtime",
                 realtime_x=seconds / secs,
+                guard={"realtime_x": {"kind": "min", "tol": 0.5, "norm": True}},
                 **extra,
             )
         )
@@ -419,6 +490,11 @@ def bench_multimon(scale: float, workdir: Path) -> list[dict]:
             realtime_x=seconds / secs,
             decoded=got,
             expected=count,
+            # A whole process per run: start-up time weighs in, so more slack.
+            guard={
+                "realtime_x": {"kind": "min", "tol": 0.6, "norm": True},
+                "decoded": {"kind": "min"},
+            },
         )
     ]
 
@@ -456,6 +532,11 @@ def bench_atest(scale: float, workdir: Path) -> list[dict]:
             realtime_x=seconds / secs,
             decoded=got,
             expected=count,
+            # A whole process per run: start-up time weighs in, so more slack.
+            guard={
+                "realtime_x": {"kind": "min", "tol": 0.6, "norm": True},
+                "decoded": {"kind": "min"},
+            },
         )
     ]
 
@@ -488,6 +569,30 @@ def environment() -> dict:
     return env
 
 
+def speed_index(repeat: int = 5) -> float:
+    """A fixed amount of FFT and plain Python work, in runs per second: the
+    yardstick `sdrbox perf check` divides speeds by (1.0 is about one core
+    of a 2020 laptop)."""
+    x = (np.random.default_rng(1).standard_normal((16, 8192)) * (1 + 1j)).astype(np.complex64)
+
+    def work():
+        np.fft.ifft(np.fft.fft(x, axis=1) * x, axis=1)
+        acc = 0
+        for i in range(60000):
+            acc += i * i % 7
+        return acc
+
+    return round(0.02 / best_of(work, repeat), 3)
+
+
+def peak_rss_mb() -> float:
+    """Highest resident memory of this process so far (MB)."""
+    import resource
+
+    kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return kb / 1024 if sys.platform != "darwin" else kb / 2**20
+
+
 def run(areas=AREAS, quick=False, log=None) -> dict:
     scale = 0.2 if quick else 1.0
     log = log or (lambda msg: print(msg, file=sys.stderr, flush=True))
@@ -502,6 +607,7 @@ def run(areas=AREAS, quick=False, log=None) -> dict:
                 lambda s: bench_multimon(s, work),
                 lambda s: bench_atest(s, work),
             ],
+            "tx": list(txtiming.STEPS),
         }
         for area in areas:
             for step in steps[area]:
@@ -515,7 +621,20 @@ def run(areas=AREAS, quick=False, log=None) -> dict:
                     log(f"  {r['area']:9} {r['name']:52} {r['value']:>10g} {r['unit']}")
                 results += got
                 log(f"  ({time.perf_counter() - t0:.1f} s)")
-    return {"tool": "sdrdsp perf", "quick": quick, "env": environment(), "results": results}
+    # One process per area (as sdrbox perf runs it) makes this that area's peak.
+    results.append(
+        _result(
+            areas[0] if len(areas) == 1 else "memory",
+            "peak memory" + ("" if len(areas) == 1 else f" ({', '.join(areas)})"),
+            peak_rss_mb(),
+            "MB",
+            note="highest resident memory of the benchmark process",
+            guard={"value": {"kind": "max", "tol": 0.25, "abs": 40.0}},
+        )
+    )
+    env = environment()
+    env["speed_index"] = speed_index()
+    return {"tool": "sdrdsp perf", "quick": quick, "env": env, "results": results}
 
 
 def cmd_perf(args) -> None:

@@ -5,7 +5,12 @@ name: Benchmarks
 # in the run summary and as the "perf-comparison" artifact.
 #
 # - CI calls this with quick: true on every pull request: the benchmarks
-#   must keep working (the numbers are not judged, runners are shared VMs).
+#   must keep working, and `sdrbox perf check` holds every guarded number
+#   (RX and TX speed, CPU per channel, peak memory, GPU plan memory, TX
+#   keying/AFSK timing, samples, latency, carrier error, peak level,
+#   underruns) to perf/baselines.json for that distro and processor. Speeds
+#   are divided by the run's machine speed index first; a failing check
+#   runs the benchmarks once more and the better run counts.
 # - Pushes to main, a weekly run and manual runs do the full amount of work;
 #   their comparison is what docs/benchmarks.md quotes.
 # - Runners have no GPU: the Vulkan channelizer runs on lavapipe (Mesa's
@@ -97,11 +102,37 @@ jobs:
               print("::error::", r["area"], r["name"], r.get("error") or r.get("note") or r)
           sys.exit(1 if bad or wrong else 0)
           PY
+      - name: Hold the numbers to the baseline (perf/baselines.json)
+        env:
+          LABEL: ${{ matrix.image }} ${{ matrix.arch }}
+          SDRBOX_SDRDSP_DIR: ${{ github.workspace }}
+          SDRDSP_VULKAN_SOFTWARE: "1"
+          # Quick runs (pull requests) must have a baseline; full runs report.
+          ALLOW: ${{ !inputs.quick && '--allow-missing' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # ALLOW and QUICK are one flag or nothing
+          if /tmp/venv/bin/sdrbox perf check perf-out/perf-*.json --baseline perf/baselines.json \
+              --print-entry $ALLOW > guard.md; then
+            cat guard.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat guard.md
+          echo "::warning::numbers past the baseline; running the benchmarks once more"
+          mkdir -p perf-rerun
+          # shellcheck disable=SC2086
+          /tmp/venv/bin/sdrbox perf run $QUICK --label "$LABEL" --out perf-rerun --data-dir "$PWD" > /dev/null
+          # shellcheck disable=SC2086
+          /tmp/venv/bin/sdrbox perf check perf-out/perf-*.json perf-rerun/perf-*.json \
+            --baseline perf/baselines.json --print-entry --summary "$GITHUB_STEP_SUMMARY" $ALLOW
       - name: Keep the report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-${{ matrix.arch }}-${{ startsWith(matrix.image, 'debian') && 'debian' || 'ubuntu' }}
-          path: perf-out/*.json
+          path: |
+            perf-out/*.json
+            perf-rerun/*.json
+          if-no-files-found: ignore
           retention-days: 30
 
   compare:
