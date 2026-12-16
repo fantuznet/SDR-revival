@@ -356,3 +356,57 @@ def test_manager_reports_command_errors():
     mgr = Manager(conf, SimulatedBackend([{"driver": "sdrplay", "serial": "1"}]))
     with pytest.raises(StationError, match="no source for sdrplay"):
         mgr.start_station("x")
+
+
+def test_invent_live():
+    st, spec = station(
+        options={"biastee": True},
+        run="sdrdsp",
+        command="invent",
+        name="meteors",
+        gain=12,
+        seconds=30,
+        set={"snr": 12},
+    )
+    argv = commands.build(st, AIR, spec, S)
+    assert argv[5:10] == ["invent", "live", "meteors", "airspy:serial=a74068c82f531693", "--leased"]
+    assert "--freq" not in argv  # meteors listens on GRAVES by default
+    assert argv[argv.index("--seconds") + 1] == "30"
+    assert argv[argv.index("--gain") + 1] == "12"
+    assert argv[argv.index("--setting") + 1].startswith("biastee=")
+    assert argv[-2:] == ["--set", "snr=12"]
+    assert commands.restarts(st) is True
+    st, spec = station(
+        run="sdrdsp",
+        command="invent",
+        name="presence",
+        freq="433.92M",
+        rate="8k",
+        source="file:rec.sigmf-meta",
+    )
+    argv = commands.build(st, RTL, spec, S)
+    assert argv[8] == "file:/srv/sdr/rec.sigmf-meta"
+    assert argv[argv.index("--freq") + 1] == "433920000"
+    assert argv[argv.index("--rate") + 1] == "8000" and "--realtime" in argv
+
+
+@pytest.mark.parametrize(
+    ("raw", "why"),
+    [
+        ({"name": "passive-radar"}, "needs name"),
+        ({"name": "presence"}, "needs 'freq'"),
+        ({"name": "meteors", "seconds": 0}, "positive"),
+        ({"name": "meteors", "set": ["x"]}, "mapping"),
+    ],
+)
+def test_invent_needs(raw, why):
+    with pytest.raises(cfg.ConfigError, match=why):
+        station(run="sdrdsp", command="invent", **raw)
+
+
+def test_only_invent_live_runs():
+    ok = [*PREFIX, "invent", "live", "meteors", "airspy", "--leased"]
+    assert sdrdsp_jobs.assert_receive_only(ok) == ok
+    for bad in (["invent", "run", "x", "y"], ["invent", "demo", "all"], ["invent"]):
+        with pytest.raises(sdrdsp_jobs.NeverTransmit):
+            sdrdsp_jobs.assert_receive_only([*PREFIX, *bad])

@@ -33,6 +33,9 @@ class DeviceSpec:
     # "external": the radio runs from the 10 MHz reference (GPSDO) instead of
     # its own crystal, so its clock error is ~0 and `ppm` must stay 0.
     clock: str = "internal"
+    # LO of an upconverter fitted in front of the radio (Hz), 0 = none. Only
+    # what is written here counts: nothing assumes a SpyVerter is fitted.
+    upconverter: int = 0
 
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
@@ -230,6 +233,28 @@ def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
     return clock
 
 
+# Upconverters by name (LO in Hz): `upconverter: spyverter` on a device.
+UPCONVERTERS = {"spyverter": 120_000_000, "ham-it-up": 125_000_000}
+
+
+def _upconverter(name: str, raw: Any) -> int:
+    if raw in (None, False, 0, "0", "none", "no", ""):
+        return 0
+    key = str(raw).strip().lower()
+    if key in UPCONVERTERS:
+        return UPCONVERTERS[key]
+    try:
+        lo = parse_hz(raw)
+    except ValueError:
+        lo = -1
+    if not 1_000_000 <= lo <= 1_000_000_000:
+        raise ConfigError(
+            f"device {name!r}: upconverter is none, {', '.join(UPCONVERTERS)} or its LO "
+            f"(e.g. 120M), got {raw!r}"
+        )
+    return lo
+
+
 def parse(data: dict[str, Any]) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("stations file must be a mapping with 'devices' and 'stations'")
@@ -248,6 +273,7 @@ def parse(data: dict[str, Any]) -> Config:
             ppm=ppm,
             power=_power(name, raw.get("power")),
             clock=_clock(name, raw, ppm),
+            upconverter=_upconverter(name, raw.get("upconverter")),
         )
     stations = {
         name: _station(name, raw, devices)

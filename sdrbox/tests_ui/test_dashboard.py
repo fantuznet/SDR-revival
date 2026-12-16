@@ -339,6 +339,31 @@ def test_kiosk_screensaver_only(page, server):
     expect(saver).to_be_visible()  # a display, not a control panel
 
 
+def test_device_menu_lists_every_feature(page):
+    log_in(page)
+    airspy = page.locator("#devices .card", has_text="AirSpy")
+    sel = airspy.locator("select")
+    # Its own stations, then everything the radio can do, then its hardware.
+    expect(sel.locator("optgroup[label='Stations'] option").first).to_be_attached()
+    expect(sel.locator("option[value='feature:explore']")).to_be_enabled()
+    expect(sel.locator("option[value='feature:invent-meteors']")).to_be_enabled()
+    expect(sel.locator("option[value='feature:tx']")).to_be_disabled()
+    expect(sel.locator("option[value='feature:tx']")).to_contain_text("receive-only")
+    expect(sel.locator("optgroup[label='About this radio'] option").first).to_contain_text("Airspy")
+    # bladeRF: 2 m is out of range only without the XB-200 (the example has it fitted).
+    blade = page.locator("#devices .card", has_text="bladerf").locator("select")
+    expect(blade.locator("option[value='feature:aprs']")).to_be_attached()
+    # Start a feature from the menu: it runs as a "menu" station.
+    sel.select_option("feature:invent-meteors")
+    airspy.get_by_role("button", name="Start").click()
+    row = page.locator("#stations tr", has_text="invent-meteors@airspy")
+    expect(row).to_contain_text("running", timeout=10000)
+    expect(row).to_contain_text("menu")
+    expect(airspy).to_contain_text("sdrdsp invent live: meteors")
+    airspy.get_by_role("button", name="Free").click()
+    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_have_count(0)
+
+
 # -- live updates must not tear down what the user is holding --------------
 # Every status event (about once a second in the demo) used to rebuild the
 # device cards and station table with innerHTML: an open <select> closed, its
