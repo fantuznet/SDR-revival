@@ -173,8 +173,11 @@ def test_cli_live_replays_a_recording(tmp_path, capsys):
 def test_cli_live_says_why_an_experiment_cannot_run_live(capsys):
     assert cmd_invent(_args(name="passive-radar", input="airspy")) == 2
     assert "two coherent channels" in capsys.readouterr().err
-    assert cmd_invent(_args(name="presence", input="airspy", leased=True)) == 2
-    assert "--freq" in capsys.readouterr().err
+    assert cmd_invent(_args(name="sid", input="airspy", leased=True)) == 2
+    err = capsys.readouterr().err
+    assert "outside the Airspy R2's range" in err and "SpyVerter" in err
+    assert cmd_invent(_args(name="spectrum-watch", input="airspy", leased=True)) == 2
+    assert "2400 MHz-2500 MHz is outside" in capsys.readouterr().err
     assert cmd_invent(_args(name="all")) == 2
 
 
@@ -189,7 +192,13 @@ def test_sdrbox_knows_the_same_live_experiments():
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdrbox" / "src"))
-    from sdrbox.sdrdsp_jobs import INVENT_LIVE
+    from sdrbox.sdrdsp_jobs import INVENT_FEED, INVENT_LIVE
 
     iq = {n: (lv.freq, lv.rate, lv.seconds) for n, lv in live.LIVE.items() if lv.kind == "iq"}
     assert iq == INVENT_LIVE
+    feed = {
+        n: (lv.span[0], lv.span[1]) if lv.span else (lv.freq, lv.freq)
+        for n, lv in live.LIVE.items()
+        if lv.kind == "lines" and lv.feed
+    }
+    assert {n: v[:2] for n, v in INVENT_FEED.items()} == feed

@@ -70,6 +70,9 @@ def _live(name: str) -> dict | None:
         "seconds": lv.seconds,
         "hint": lv.hint,
         "why": lv.why,
+        "feed": lv.feed,
+        "span": list(lv.span[:2]) if lv.span else None,
+        "radio_why": lv.radio_why,
     }
 
 
