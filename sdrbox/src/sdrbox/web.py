@@ -33,7 +33,7 @@ CSRF_HEADER = "X-Sdrbox"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
-OPEN_PATHS = ("/", "/kiosk", "/tx", "/api/auth", "/api/login", "/api/logout")
+OPEN_PATHS = ("/", "/kiosk", "/tx", "/map", "/api/auth", "/api/login", "/api/logout")
 FEED_ON_PAGE = 60
 # A job's last lines change with every line a decoder prints. The pages show
 # them in the log viewer (/api/stations/<name>/log), so the live status only

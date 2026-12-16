@@ -940,3 +940,45 @@ def test_page_budget(server):
     assert draws, "the page drew no updates"
     over = {k: (v, budget[k]) for k, v in got.items() if v > budget[k]}
     assert not over, f"over the page budget (now, budget): {over}\n{report}"
+
+
+def test_traffic_map_page(page, server):
+    """Map page: the demo's made-up traffic on every layer, the list, details
+    for a station, a layer off, replaying the window and back to live."""
+    log_in(page)
+    page.click("#map-link")
+    expect(page).to_have_url(re.compile(r"/map"))
+    expect(page.locator("#demo-tag")).to_be_visible(timeout=15000)
+    layers = page.locator("#layers")
+    for name in ("APRS stations", "Aircraft (ADS-B)", "Ships (AIS)", "WSPR spots", "Satellites"):
+        expect(layers).to_contain_text(name)
+    expect(page.locator("#list-body tr", has_text="HB9DMO-9")).to_have_count(1)
+    counts = page.evaluate("sdrmap.state().counts")
+    assert counts["aprs"] >= 2 and counts["adsb"] >= 3 and counts["ais"] >= 2
+    assert counts["wspr"] > 0 and counts["sats"] == 1
+    # The car's details: distance from the box, heard direct.
+    page.locator("#list-body tr", has_text="HB9DMO-9").click()
+    detail = page.locator("#detail")
+    expect(detail).to_contain_text("From the box")
+    expect(detail).to_contain_text("direct")
+    page.fill("#filter", "HB9BAL")
+    expect(page.locator("#list-body tr")).to_have_count(1)
+    page.fill("#filter", "")
+    # Ships off: they leave the list; the choice is kept for the next visit.
+    page.locator("input[data-layer=ais]").uncheck()
+    expect(page.locator("#list-body tr", has_text="269000777")).to_have_count(0)
+    page.reload()
+    expect(page.locator("input[data-layer=ais]")).not_to_be_checked(timeout=15000)
+    page.locator("input[data-layer=ais]").check()
+    # Replay: half-way back in the window, then live again.
+    page.locator("#time").fill("500")
+    expect(page.locator("#live")).to_be_visible()
+    assert page.evaluate("sdrmap.state().replay") is not None
+    page.click("#live")
+    expect(page.locator("#time-label")).to_have_text("live")
+    # Hovering the box shows what it is; the corner shows place and locator.
+    box = page.locator("#map").bounding_box()
+    home = page.evaluate("sdrmap.state().view")
+    assert home["z"] > 2
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#where")).to_contain_text("JN")

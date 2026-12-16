@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Traffic map page (`/map`, **Map** in the dashboard's header): everything
+  decoded with a position on one map, a layer per kind (APRS with plain,
+  compressed and Mic-E positions, objects and digipeated/direct; aircraft;
+  ships; rtl_433 sensors with GPS; radiosondes and other positioned decodes;
+  WSPR spots as locator squares; satellites with footprint and ground
+  track), the box and its nodes, measured antenna coverage and ADS-B range
+  per receiver when present, range rings, Maidenhead grid, day and night.
+  Trails, a 15 min to 7 day window, a replay slider, a filterable list and
+  details with distance and bearing. `GET /api/map/traffic`,
+  `GET /api/map/satellites`, optional `map: satellites:`
+  ([docs/traffic-map.md](docs/traffic-map.md)).
 - Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
   on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
   channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the

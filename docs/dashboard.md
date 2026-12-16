@@ -229,6 +229,13 @@ cached copy, with its age, when the network is down. `GET /api/hamwx` is the
 snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
 at most).
 
+## Traffic map
+
+The **Map** link in the header opens `/map`: every decode with a position
+(APRS, aircraft, ships, sensors, radiosondes, WSPR spots), satellites, the
+receivers and, where the box has them, measured coverage and ADS-B range,
+with trails and a time slider. See [traffic-map.md](traffic-map.md).
+
 ## RF map panel
 
 The **RF map** panel shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
