@@ -13,9 +13,42 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
+  on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
+  channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the
+  latest pages and most-paged RICs from the message store, decoding a SigMF
+  recording with sdrdsp's own decoder, and a self-test. Shows the region's
+  note when paging is protected (Switzerland). `GET /api/pagers` and friends
+  ([docs/dashboard.md](docs/dashboard.md#pagers-panel)).
+- `sdrdsp gadget pocsag decode` reads every speed (`--baud auto`, the
+  default), splits a recording into transmissions, reads long recordings
+  in blocks (`--max-seconds`) and gives each page its speed and time.
+- `sdrbox firmware calibrate airspy`: show, store or erase the clock
+  correction an Airspy keeps in its own flash (0x20000), so every program
+  gets it without a `ppm:` line; `--from-log` adds the latest
+  `sdrbox calibrate ppm` result. Same guards as `flash` (serial typed,
+  previous value saved). Written through libairspy, since Debian and Ubuntu
+  ship no `airspy_calibrate`
+  ([docs/firmware.md](docs/firmware.md#sdrbox-firmware-calibrate-airspy)).
+- `sdrbox firmware status` shows each Airspy R2's and HackRF's clock source
+  (locked to the 10 MHz reference, or on its crystal, or "replug: the
+  reference came after power-up") and the Airspy's stored correction, and
+  warns when the stations file says `clock: external` but the radio is not
+  on it, or when a `ppm:` line would correct an Airspy twice.
+- `sdrbox rtl-eeprom`: every RTL-SDR stick's EEPROM (strings, serial, tuner,
+  flags), `backup`, `restore`, and `bias on|off` for the RTL-SDR Blog
+  driver's bias-tee-always-on bit, with a backup first, the serial typed,
+  and a warning for Blog V4 sticks whose strings were changed
+  ([docs/firmware.md](docs/firmware.md#rtl-sdr-the-eeprom)).
 - `sudo sdrbox tx on|off|status`: an administrator turns the TX page on
   or off without restarting sdrbox (`/etc/sdrbox/tx-enabled`), and sees what
   it still needs. `serve --allow-tx` keeps working.
+
+### Changed
+
+- `sdrbox firmware flash airspy` reads the Airspy's stored clock
+  correction before and after the write, keeps it in the backup note, and
+  prints the command that puts it back if the write changed it.
 
 ### Fixed
 

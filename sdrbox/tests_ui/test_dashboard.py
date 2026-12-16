@@ -838,6 +838,25 @@ def test_ham_info_panel(page):
     expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
 
 
+def test_pagers_panel_self_test_listen_and_pages(page):
+    log_in(page)
+    show(page, "#pg-card")
+    # The decoder proves itself: made-up pages at every speed, read back.
+    page.click("#pg-demo")
+    expect(page.locator("#pg-demores")).to_contain_text("Decoder works", timeout=30000)
+    expect(page.locator("#pg-decoded")).to_contain_text("DAPNET test via HB9 box")
+    # Listen on a radio: the simulated multimon-ng prints a page, the store keeps it.
+    expect(page.locator("#pg-freq")).to_have_value("439.9875M")
+    expect(page.locator("#pg-radio option[value=nesdr]")).to_be_attached()
+    page.select_option("#pg-radio", "nesdr")
+    page.click("#pg-start")
+    expect(page.locator("#pg-live")).to_contain_text("pager@nesdr", timeout=15000)
+    expect(page.locator("#pg-pages")).to_contain_text("1234567", timeout=40000)
+    expect(page.locator("#pg-rics")).to_contain_text("TEST")
+    page.click("#pg-stop")
+    expect(page.locator("#pg-live")).not_to_contain_text("running", timeout=15000)
+
+
 # -- page budget ---------------------------------------------------------------
 # What the page costs a browser on a busy box, against perf/dashboard-budget.json:
 # the first load (transferred, gzip), the live events, the requests panels make

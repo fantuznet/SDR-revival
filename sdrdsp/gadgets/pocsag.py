@@ -143,8 +143,10 @@ def demod_bits(iq: np.ndarray, rate: float, baud: int = 1200) -> list[int]:
     return [1 if v < 0 else 0 for v in pts]
 
 
-def decode_bits(bits: list[int]) -> list[dict]:
-    """Find sync words (either polarity) and read the pages that follow."""
+def decode_bits(bits: list[int], positions: bool = False) -> list[dict]:
+    """Find sync words (either polarity) and read the pages that follow.
+
+    positions: also give each page "bit", the index of its address codeword."""
     pages: list[dict] = []
     n = len(bits)
     i = 0
@@ -190,6 +192,8 @@ def decode_bits(bits: list[int]) -> list[dict]:
                     close()
                     addr = ((data >> 2) << 3) | (frame_word // 2)
                     cur = {"ric": addr, "function": data & 3}
+                    if positions:
+                        cur["bit"] = i - 32
             continue
         i += 1
     close()
@@ -216,3 +220,119 @@ def _text(bits: list[int], function: int) -> str:
 
 def decode(iq: np.ndarray, rate: float, baud: int = 1200) -> list[dict]:
     return decode_bits(demod_bits(iq, rate, baud))
+
+
+# -- a recording, every speed --------------------------------------------------------
+
+BAUDS = (512, 1200, 2400)
+KINDS = {v: k for k, v in FUNCTIONS.items()} | {2: "alpha?"}
+CHANNEL_RATE = 48000
+CHANNEL_BW = 25e3
+BLOCK_S = 60.0  # decode a long recording in blocks this long ...
+OVERLAP_S = 12.0  # ... overlapping by more than the longest page at 512 baud
+MAX_SECONDS = 3600.0
+
+
+def bursts(iq: np.ndarray, rate: float, min_s: float = 0.4) -> list[tuple[int, int]]:
+    """(start, end) samples where something transmits: power well above the floor.
+
+    Pagers key up for a page and drop; decoding each burst on its own keeps
+    the bit clock of one sender from being judged by another's."""
+    win = max(1, int(rate * 0.02))
+    n = iq.size // win
+    if n < 4:
+        return [(0, iq.size)]
+    p = np.mean(np.abs(iq[: n * win].reshape(n, win)) ** 2, axis=1) + 1e-20
+    db = 10 * np.log10(p)
+    floor = float(np.percentile(db, 20))
+    if float(np.percentile(db, 95)) - floor < 6.0:
+        return [(0, iq.size)]  # all signal (or all noise): one piece
+    on = db > floor + 6.0
+    out, start = [], None
+    pad = int(rate * 0.1)
+    for k, v in enumerate([*on, False]):
+        if v and start is None:
+            start = k
+        elif not v and start is not None:
+            if (k - start) * win >= min_s * rate:
+                out.append((max(0, start * win - pad), min(iq.size, k * win + pad)))
+            start = None
+    return out
+
+
+def decode_auto(iq: np.ndarray, rate: float, bauds=BAUDS, t0: float = 0.0) -> list[dict]:
+    """Pages at any of `bauds` in channel-filtered baseband at 0 Hz, each with
+    "baud", "protocol" (as multimon-ng names it), "kind" and "time" (s)."""
+    out: list[dict] = []
+    for a, b in bursts(iq, rate):
+        seg = iq[a:b]
+        for baud in bauds:
+            for page in decode_bits(demod_bits(seg, rate, baud), positions=True):
+                bit = page.pop("bit")
+                out.append(
+                    {
+                        **page,
+                        "kind": KINDS.get(page["function"], "?"),
+                        "baud": baud,
+                        "protocol": f"POCSAG{baud}",
+                        "time": round(t0 + (a + bit * rate / baud) / rate, 2),
+                    }
+                )
+    return dedupe(out)
+
+
+def dedupe(pages: list[dict], within_s: float = 2.0) -> list[dict]:
+    """One copy of a page seen twice (overlapping blocks, a neighbour speed)."""
+    out: list[dict] = []
+    for p in sorted(pages, key=lambda x: x["time"]):
+        if any(
+            q["ric"] == p["ric"]
+            and q["text"] == p["text"]
+            and q["function"] == p["function"]
+            and abs(q["time"] - p["time"]) <= within_s
+            for q in out[-8:]
+        ):
+            continue
+        out.append(p)
+    return out
+
+
+def decode_file(
+    path, freq: float | None = None, bauds=BAUDS, max_seconds: float = MAX_SECONDS
+) -> dict:
+    """Every page in a SigMF recording, read in overlapping blocks.
+
+    freq: the pager channel when it is not the recording's centre."""
+    from .. import sigmf_io
+    from .common import GadgetError, channel, mix
+
+    meta = sigmf_io.read_meta(path)
+    rate = float(meta["sample_rate"])
+    offset = (freq - meta["frequency"]) if freq else 0.0
+    if abs(offset) > rate / 2 - CHANNEL_BW / 2:
+        raise GadgetError(
+            f"{freq / 1e6:.4f} MHz is outside this recording "
+            f"({meta['frequency'] / 1e6:.4f} MHz +- {rate / 2e6:.3f} MHz)"
+        )
+    block, step = int(BLOCK_S * rate), int((BLOCK_S - OVERLAP_S) * rate)
+    limit = int(max_seconds * rate)
+    pages: list[dict] = []
+    start, seconds = 0, 0.0
+    while start < limit:
+        iq = sigmf_io.read_samples(path, start, min(block, limit - start))
+        if iq.size == 0:
+            break
+        # start=: the mixer's phase runs on across blocks
+        y, r = channel(mix(iq, rate, offset, start), rate, 0.0, CHANNEL_BW, CHANNEL_RATE)
+        pages += decode_auto(y, r, bauds, t0=start / rate)
+        seconds = (start + iq.size) / rate
+        if iq.size < block:
+            break
+        start += step
+    return {
+        "frequency": float(freq or meta["frequency"]),
+        "seconds": round(seconds, 2),
+        "truncated": seconds >= max_seconds - 1 / rate,
+        "bauds": list(bauds),
+        "pages": dedupe(pages),
+    }
