@@ -200,7 +200,8 @@ OpenWebRX+'s device list and restarts the container. See
 `GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`),
 `GET /metrics` (Prometheus), `POST /api/devices/{name}/power-cycle`,
 `GET /api/tx`, `POST /api/tx/begin|end` (TX guard), `GET /api/regions`,
-`GET /api/spectrum/sources`, `GET /api/spectrum/stream` (live spectrum).
+`GET /api/spectrum/sources`, `GET /api/spectrum/stream` (live spectrum),
+`GET /api/pagers`, `POST /api/pagers/start|decode|demo` (Pagers panel).
 Interactive docs at `/docs`. Details, editing and login:
 [docs/dashboard.md](../docs/dashboard.md).
 
