@@ -6,7 +6,7 @@ stations file::
 
     remotes:
       pi4: {host: sdrbox-pi.local}            # port 55132, dashboard 8080
-      pi3: {host: 192.168.1.42, port: 55132}
+      pi3: {host: 192.168.1.42, port: 55132, location: {lat: 46.2, lon: 6.1}}
 
 and their radios then show up in `sdrbox devices` like local ones, with
 `node: <name>` and `remote: tcp://host:port` in their attributes, so a device
@@ -23,7 +23,8 @@ direwolf and multimon, record-iq.sh) cannot: run those on the node itself.
 The stream crosses the network as 16-bit samples by default: 2.4 MS/s is
 ~10 MB/s, 10 MS/s ~40 MB/s, so use Ethernet and keep Wi-Fi for RTL rates.
 
-`sdrbox nodes` checks that each node answers.
+`sdrbox nodes` checks that each node answers. `location:` is optional: the
+dashboard's RF map shows the node there (and can set it).
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ class Remote:
     host: str
     port: int = SOAPY_REMOTE_PORT
     dashboard: int = DASHBOARD_PORT
+    location: tuple[float, float] | None = None
 
     @property
     def url(self) -> str:
@@ -55,6 +57,18 @@ def _port(name: str, key: str, raw: Any, default: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
         raise ValueError(f"remote {name!r}: {key} must be a port number, got {value!r}")
     return value
+
+
+def _location(name: str, raw: Any) -> tuple[float, float] | None:
+    if raw is None:
+        return None
+    try:
+        lat, lon = float(raw["lat"]), float(raw["lon"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"remote {name!r}: location needs {{lat: .., lon: ..}}") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError(f"remote {name!r}: location lat -90..90, lon -180..180")
+    return (lat, lon)
 
 
 def parse(raw: Any) -> list[Remote]:
@@ -72,7 +86,7 @@ def parse(raw: Any) -> list[Remote]:
         host = str(entry["host"]).strip()
         if any(c in host for c in " /,=") or host.startswith("-"):
             raise ValueError(f"remote {name!r}: {host!r} is not a host name or address")
-        unknown = set(entry) - {"host", "port", "dashboard"}
+        unknown = set(entry) - {"host", "port", "dashboard", "location"}
         if unknown:
             raise ValueError(f"remote {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
         out.append(
@@ -81,6 +95,7 @@ def parse(raw: Any) -> list[Remote]:
                 host,
                 _port(name, "port", entry, SOAPY_REMOTE_PORT),
                 _port(name, "dashboard", entry, DASHBOARD_PORT),
+                _location(name, entry.get("location")),
             )
         )
     return out

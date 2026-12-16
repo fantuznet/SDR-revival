@@ -32,8 +32,9 @@ from .geo_radio import latlon_to_locator, locator_to_latlon, midpoint, path, sun
 META = {
     "name": "wspr",
     "title": "WSPR propagation panel",
-    "hardware": "Airspy R2 + SpyVerter or bladeRF + XB-200 on an HF wire; wsprd or WSJT-X; GPSDO keeps it on frequency",
-    "input": "ALL_WSPR.TXT (wsprd/WSJT-X) or wspr.live rows (CSV or JSON lines)",
+    "hardware": "HackRF One, Airspy R2 + SpyVerter or bladeRF + XB-200 on an HF wire; wsprd (wsjtx); GPSDO keeps it on frequency",
+    "input": "2-minute IQ at a WSPR dial (decoded with wsprd), ALL_WSPR.TXT (wsprd/WSJT-X) "
+    "or wspr.live rows (CSV or JSON lines)",
     "inventiveness": 3,
     "usefulness": 5,
     "difficulty": 2,
@@ -250,6 +251,83 @@ def demo(seed: int = 1) -> dict:
     return res
 
 
+# -- decoding from IQ (sdrdsp invent live wspr airspy|hackrf) --------------------
+# wsprd reads a .c2 file: 2 minutes of complex samples at 375 S/s centred
+# 1500 Hz above the dial frequency, behind a 14-byte name, the mode (2) and
+# the dial frequency in MHz; Q is stored negated. The file name carries
+# the date and time (yymmdd_hhmm.c2), which wsprd copies into its spots.
+C2_RATE = 375
+C2_SAMPLES = 45000
+AUDIO_CENTRE = 1500.0
+
+
+def _lowpass(x: np.ndarray, rate: float, cutoff: float) -> np.ndarray:
+    taps = int(min(4001, max(31, 4 * rate / cutoff))) | 1
+    n = np.arange(taps) - taps // 2
+    h = np.sinc(2 * cutoff / rate * n) * np.blackman(taps)
+    return np.convolve(x, h / h.sum(), mode="same")
+
+
+def to_c2(iq: np.ndarray, rate: float, centre: float, dial: float) -> np.ndarray:
+    """IQ around `centre` to the c2 baseband: 375 S/s around dial + 1500 Hz."""
+    shift = dial + AUDIO_CENTRE - centre
+    t = np.arange(len(iq)) / rate
+    z = np.asarray(iq, np.complex128) * np.exp(-2j * np.pi * shift * t)
+    z = _lowpass(z, rate, 160.0)
+    t_out = np.arange(C2_SAMPLES) / C2_RATE
+    t_in = np.arange(len(z)) / rate
+    out = np.interp(t_out, t_in, z.real, right=0) + 1j * np.interp(t_out, t_in, z.imag, right=0)
+    return out.astype(np.complex64)
+
+
+def write_c2(path_: str | Path, z: np.ndarray, dial: float) -> Path:
+    p = Path(path_)
+    buf = np.zeros(2 * C2_SAMPLES, "<f4")
+    z = z[:C2_SAMPLES]
+    buf[0 : 2 * len(z) : 2] = z.real
+    buf[1 : 2 * len(z) : 2] = -z.imag  # wsprd negates Q back
+    head = p.name.encode()[:14].ljust(14, b"\0")
+    p.write_bytes(head + np.int32(2).tobytes() + np.float64(dial / 1e6).tobytes() + buf.tobytes())
+    return p
+
+
+def decode_iq(path_: str, opts: dict, wsprd: str | None = None) -> list[dict]:
+    """Run wsprd on a 2-minute IQ recording; its spots as load() reads them."""
+    import shutil
+    import subprocess
+    import tempfile
+    import time
+
+    from ._common import read_iq
+
+    exe = wsprd or shutil.which("wsprd")
+    if not exe:
+        raise FileNotFoundError("wsprd is not installed (sudo apt install wsjtx); it decodes WSPR")
+    iq, rate, centre = read_iq(path_)
+    dial = float(opts.get("dial") or centre)
+    t0 = float(opts.get("t0") or time.time())
+    t0 = round(t0 / 120) * 120  # the 2-minute slot the block started on
+    stamp = time.strftime("%y%m%d_%H%M", time.gmtime(t0))
+    with tempfile.TemporaryDirectory(prefix="wspr-") as tmp:
+        c2 = write_c2(Path(tmp) / f"{stamp}.c2", to_c2(iq, rate, centre, dial), dial)
+        p = subprocess.run(
+            [exe, "-a", tmp, str(c2)], cwd=tmp, capture_output=True, text=True, timeout=110
+        )
+        if p.returncode not in (0, None):
+            raise RuntimeError(f"wsprd failed: {(p.stderr or p.stdout)[-300:]}")
+        log = Path(tmp) / "ALL_WSPR.TXT"
+        if not log.exists():
+            return []
+        return load(log, str(opts.get("rx_call", "")), str(opts.get("rx_loc", "")))
+
+
 def run(path_: str, opts: dict) -> dict:
+    if str(path_).endswith(".sigmf-meta"):
+        spots = decode_iq(path_, opts)
+        res = summary(spots)
+        res["decoded"] = [
+            {k: s[k] for k in ("tx_call", "tx_loc", "dbm", "snr", "mhz")} for s in spots
+        ]
+        return res
     spots = load(path_, str(opts.get("rx_call", "")), str(opts.get("rx_loc", "")))
     return summary(spots)

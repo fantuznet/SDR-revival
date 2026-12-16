@@ -99,13 +99,18 @@ def points(aircraft: list[dict], home: tuple[float, float], rx_alt_m: float, max
     """(altitude above the receiver in ft, distance km, hour UTC) for each position."""
     out = []
     for a in aircraft:
-        alt = a.get("alt_baro")
-        if a.get("lat") is None or a.get("lon") is None or not isinstance(alt, (int, float)):
+        alt, lat, lon = a.get("alt_baro"), a.get("lat"), a.get("lon")
+        if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (alt, lat, lon)):
+            continue
+        if not (math.isfinite(alt) and abs(lat) <= 90 and abs(lon) <= 360):
             continue
         above = alt - rx_alt_m / FT
         if 0 < above <= max_ft:
             d = haversine_m(*home, a["lat"], a["lon"]) / 1e3
-            hour = datetime.fromtimestamp(a.get("now", 0), UTC).hour
+            try:
+                hour = datetime.fromtimestamp(float(a.get("now", 0)), UTC).hour
+            except (OverflowError, OSError, ValueError, TypeError):
+                continue  # a damaged timestamp
             out.append((above, d, hour))
     return out
 
@@ -128,10 +133,17 @@ def load(path: str | Path) -> list[dict]:
     files = sorted(p.glob("*.json")) if p.is_dir() else [p]
     out: list[dict] = []
     for f in files:
-        for line in f.read_text().splitlines() if f.suffix == ".jsonl" else [f.read_text()]:
-            if line.strip():
+        text = f.read_text(errors="replace")
+        for line in text.splitlines() if f.suffix == ".jsonl" else [text]:
+            if not line.strip():
+                continue
+            try:
                 snap = json.loads(line)
-                out.extend({**a, "now": snap.get("now", 0)} for a in snap.get("aircraft", []))
+            except ValueError:
+                continue  # a snapshot cut while it was written
+            ac = snap.get("aircraft") if isinstance(snap, dict) else None
+            if isinstance(ac, list):
+                out.extend({**a, "now": snap.get("now", 0)} for a in ac if isinstance(a, dict))
     return out
 
 

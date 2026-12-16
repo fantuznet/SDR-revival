@@ -42,6 +42,12 @@ def server(tmp_path_factory):
         k: v for k, v in data["schedules"].items() if v.get("station") != "airband"
     }
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
+    # Edge nodes for the RF map: one at the box's own spot, one with no place
+    # yet (nothing listens there: --simulate never opens them).
+    data["remotes"] = {
+        "pi4": {"host": "127.0.0.1", "port": 9, "location": {"lat": 47.37, "lon": 8.54}},
+        "pi3": {"host": "127.0.0.1", "port": 9},
+    }
     stations.write_text(yaml.safe_dump(data, sort_keys=False))
     (tmp / "backups").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
@@ -433,6 +439,127 @@ def test_rfmap_panel(page):
     page.fill("#rm-freq", "99G")
     page.click("#rm-go")
     expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+
+
+def _blue_png() -> bytes:
+    import zlib
+
+    def chunk(kind, data):
+        body = kind + data
+        return len(data).to_bytes(4, "big") + body + zlib.crc32(body).to_bytes(4, "big")
+
+    rows = b"".join(b"\x00" + bytes((0, 0, 255)) * 256 for _ in range(256))
+    ihdr = (256).to_bytes(4, "big") * 2 + b"\x08\x02\x00\x00\x00"
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _pixel(page, x, y):
+    return page.evaluate(
+        f"Array.from(document.getElementById('rm-canvas').getContext('2d').getImageData({x}, {y}, 1, 1).data)"
+    )
+
+
+def test_rfmap_real_map_and_position(page, server):
+    """The real map over / under the RF layer, and setting the box's position.
+    Tiles come from a stand-in (all blue) so the test needs no internet; the
+    map is marked as real data, since the demo town never gets a map."""
+    tiles = []
+    blue = _blue_png()
+
+    def tile(route):
+        tiles.append(route.request.url)
+        route.fulfill(status=200, content_type="image/png", body=blue)
+
+    def real(route):
+        import json as _json
+
+        body = _json.loads(route.fetch().text())
+        body["source"], body["note"] = "store", ""
+        # Moved to the stations file's location, where the stations are.
+        dlat, dlon = 47.37 - body["centre"][0], 8.54 - body["centre"][1]
+        body["centre"] = [47.37, 8.54]
+        for k in ("north", "south"):
+            body["bounds"][k] += dlat
+        for k in ("west", "east"):
+            body["bounds"][k] += dlon
+        route.fulfill(status=200, content_type="application/json", body=_json.dumps(body))
+
+    page.route(re.compile(r".*/api/basemap/\d+/\d+/\d+$"), tile)
+    page.route(re.compile(r".*/api/rfmap\?.*"), real)
+    log_in(page)
+    show(page, "#rm-card")
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    page.uncheck("#rm-overlay")
+    # Default: the map over the RF layer, translucent, credited.
+    expect(page.locator("#rm-map")).to_have_value("over")
+    expect(page.locator("#rm-attrib")).to_contain_text("OpenStreetMap")
+    page.wait_for_function("document.getElementById('rm-map-note').textContent === ''")
+    assert tiles and all("/api/basemap/" in u for u in tiles)
+    r, g, b, _ = _pixel(page, 60, 60)
+    assert b > r and b > g, (r, g, b)  # blue shows through, the RF colour too
+    assert not (r == 0 and g == 0 and b == 255)
+    # All map: exactly the tile; no map: no blue at all.
+    page.fill("#rm-map-opacity", "100")
+    page.wait_for_timeout(200)
+    assert _pixel(page, 60, 60)[:3] == [0, 0, 255]
+    page.select_option("#rm-map", "off")
+    expect(page.locator("#rm-attrib")).to_have_text("")
+    assert _pixel(page, 60, 60)[:3] != [0, 0, 255]
+    # Under, with the map at 0 %: the RF layer alone, as before.
+    page.select_option("#rm-map", "under")
+    page.fill("#rm-map-opacity", "0")
+    page.wait_for_timeout(200)
+    r, g, b, _ = _pixel(page, 60, 60)
+    assert b < 200, (r, g, b)
+    # The choice is kept for the next visit.
+    assert "under" in page.evaluate("localStorage.getItem('sdrbox.rfmap.basemap')")
+    page.select_option("#rm-map", "over")
+    page.fill("#rm-map-opacity", "35")
+
+    # Set the box's position: click puts the marker, typing sets it exactly.
+    page.click("#rm-locate")
+    expect(page.locator("#rm-pick")).to_be_visible()
+    expect(page.locator("#rm-lat")).to_have_value("47.37")  # from the stations file
+    page.locator("#rm-canvas").click(position={"x": 100, "y": 100})
+    expect(page.locator("#rm-lat")).not_to_have_value("47.37")
+    page.locator("#rm-canvas").hover()
+    expect(page.locator("#rm-tip")).to_be_hidden()  # no RF tooltips while picking
+    page.fill("#rm-lat", "47.37")
+    page.fill("#rm-lon", "8.54")
+    page.locator("#rm-lon").dispatch_event("change")
+    page.click("#rm-save")
+    expect(page.locator("#rm-pick")).to_be_hidden()
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    saved = yaml.safe_load(server["stations"].read_text())["location"]
+    assert saved["lat"] == 47.37 and saved["lon"] == 8.54 and saved["alt"] == 410
+
+    # Overlapping stations: pi4 sits on the box; both stay visible and the
+    # hover lists both. Place pi3 too.
+    page.click("#rm-locate")
+    expect(page.locator("#rm-who-l")).to_be_visible()
+    page.select_option("#rm-who", "pi3")
+    expect(page.locator("#rm-lat")).to_have_value("")
+    page.fill("#rm-lat", "47.4")
+    page.fill("#rm-lon", "8.5")
+    page.locator("#rm-lon").dispatch_event("change")
+    page.click("#rm-save")
+    expect(page.locator("#rm-pick")).to_be_hidden()
+    pi3 = yaml.safe_load(server["stations"].read_text())["remotes"]["pi3"]
+    assert pi3["location"] == {"lat": 47.4, "lon": 8.5}
+    page.check("#rm-overlay")
+    # The box's spot is the canvas centre: hover there lists both stations.
+    page.locator("#rm-canvas").scroll_into_view_if_needed()
+    box = page.locator("#rm-canvas").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#rm-tip")).to_contain_text("2 stations here")
+    expect(page.locator("#rm-tip")).to_contain_text("pi4")
+    expect(page.locator("#rm-tip")).to_contain_text("this box")
+    page.unroute_all(behavior="ignoreErrors")
 
 
 def test_transmit_page_arm_confirm_stop(page, server):

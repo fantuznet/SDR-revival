@@ -13,6 +13,48 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
+  HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
+  Doppler and the sub-millisecond time of flight from C/A correlation),
+  `echo-tof` (DAB+ echo delays and extra path; a cable's velocity factor),
+  `moon-echo` (the GRAVES radar's Moon echo found at its predicted bistatic
+  Doppler, 2.5 s of flight), `faraday` (ionospheric electron content from
+  polarisation fades of cubesat beacons), `johnson-noise` (noise figure from
+  a resistor in ice and hot water), `radio-check` (ppm, image rejection,
+  phase noise, DC spike, spurs, clipping), `gain-linearity` (1 dB
+  compression and dynamic range per gain setting), `talk-o-meter` (speech
+  versus music on an FM station), `sky-bingo` (a daily ADS-B plane-spotting
+  card), `band-music` (a band's activity as a WAV melody) and `fuzz`.
+- `sdrdsp invent run fuzz all`: a fuzzer for the box's own parsers and
+  experiments (damaged logs, edge-case IQ, broken SigMF, Flipper `.sub`,
+  Mayhem `.C16`, APRS, POCSAG, odd `--set` values) that reports every crash
+  with its place and a command to reproduce it. The test suite runs it on
+  every target.
+- RF map: a real street map over the RF layer (translucent, the default) or
+  under it, with a slider for how much of it shows; tiles come through
+  sdrbox (`/api/basemap`), cached in `<data dir>/tiles` so an offline box
+  keeps the ones it has seen and the RF layer works without any. The source
+  is OpenStreetMap by default (credited, a real User-Agent, two downloads at
+  a time, tiles kept 7 days, a pause after errors), or `sdrbox serve
+  --map-tiles` with another URL, a folder of tiles, or `off`.
+- RF map: **Set the box's position** puts the box on the map (click, drag
+  to move, zoom, type lat/lon, or this device's position) and saves it as
+  the stations file's `location:` (`PUT /api/location`, needs
+  `--allow-edit`; a backup is kept). The RF map and new jobs use it at
+  once. Edge nodes can be placed too (`remotes: <name>: location:`).
+- RF map: every station with a place is drawn (this box, edge nodes, TDOA
+  nodes); stations at the same spot are spread on a small ring with lines
+  back to it, and hovering the spot lists them all.
+- `sdrdsp invent live` runs the text experiments straight from a radio:
+  aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
+  on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
+  power sweep (SoapySDR step sweep on any radio, hackrf_sweep on a HackRF
+  for wide spans, `--span` to move it). wspr and clocks run live too: wspr
+  decodes 2-minute blocks with wsprd. Every experiment that a radio can do
+  is in that radio's menu and in the Invent panel; the others are listed
+  with the reason (range, a missing converter, two coherent channels, a
+  BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
+  Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
 - Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
   X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
   NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
@@ -354,7 +396,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The udev rule keeps every radio out of USB autosuspend
   (`power/control` = on), also when the global setting came after the radio
   was plugged in.
-
+- About forty crashes the new fuzzer found, now clean refusals or handled:
+  NaN or empty recordings, a SigMF file with no frequency or an impossible
+  sample rate, empty or damaged sweep CSVs, aircraft.json values of the
+  wrong type, duplicate timestamps in drift scans, cut Remote ID packs,
+  nested rtl_433 fields, and options such as `--set window=0` or `=inf`.
+- Live experiments on a radio crashed GNU Radio (the block collector was
+  garbage-collected while the flowgraph ran); presence, navaids, trunk-id
+  and doppler-pass were greyed out in the menus for want of a frequency
+  (they now have defaults); hydrogen asked the Airspy R2 for 2.4 MS/s,
+  which it cannot do, and kept a whole minute of wideband IQ in memory;
+  narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
+  live from an sdrbox station read nothing (the feed is JSON, not TNC2).
 - Invent and RF map panels no longer look stuck: runs show their elapsed
   time and can be cancelled (`POST /api/invent/cancel`,
   `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a

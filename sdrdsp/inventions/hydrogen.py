@@ -85,6 +85,10 @@ def find_line(
     keep[edge : n - edge] = True
     fit_on = keep & (np.abs(f - rest) > mask_hz)
     x = (f - centre) / rate
+    if fit_on.sum() < 24:
+        raise ValueError(
+            f"the recording is too narrow ({rate:g} S/s) to see the line and the band around it: record 2.4 MS/s"
+        )
     coef = np.polyfit(x[fit_on], spec[fit_on], 5)
     rel = spec / np.polyval(coef, x) - 1
     width = max(1, int(smooth_hz / (rate / n))) // 2 * 2 + 1  # odd: no shift
@@ -156,5 +160,7 @@ def run(path: str, opts: dict) -> dict:
     from ._common import read_iq
 
     iq, rate, freq = read_iq(path)
-    nfft = int(opts.get("nfft", 1024))
+    nfft = int(float(opts.get("nfft", 1024)))
+    if not 64 <= nfft <= len(iq):
+        raise ValueError(f"nfft={nfft}: give 64 up to the recording length ({len(iq)})")
     return find_line(average_spectrum(iq, nfft), rate, float(opts.get("centre", freq)))

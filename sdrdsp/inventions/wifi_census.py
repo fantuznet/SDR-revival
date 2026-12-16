@@ -61,7 +61,7 @@ def distance_m(dbm: float, at_1m: float = -40.0, exponent: float = 2.7) -> float
 
 
 def ring(d: float) -> str:
-    return next(name for limit, name in RINGS if d <= limit)
+    return next((name for limit, name in RINGS if d <= limit), RINGS[-1][1])
 
 
 def parse(text: str) -> list[tuple[float, str, float]]:
@@ -136,10 +136,12 @@ def demo(seed: int = 1) -> dict:
 def run(path: str, opts: dict) -> dict:
     from pathlib import Path
 
+    window = float(opts.get("window", 300))
+    at_1m, exponent = float(opts.get("at_1m", -40)), float(opts.get("exponent", 2.7))
+    if not 1 <= window < 1e7:
+        raise ValueError(f"window={window:g} must be a positive number of seconds")
+    if not (1 <= exponent <= 6 and -120 <= at_1m <= 20):
+        raise ValueError("exponent is 1-6 (2 free space, 3-4 indoors) and at_1m a level in dBm")
     return census(
-        parse(Path(path).read_text()),
-        float(opts.get("window", 300)),
-        str(opts.get("salt", "sdrbox")),
-        float(opts.get("at_1m", -40)),
-        float(opts.get("exponent", 2.7)),
+        parse(Path(path).read_text()), window, str(opts.get("salt", "sdrbox")), at_1m, exponent
     )

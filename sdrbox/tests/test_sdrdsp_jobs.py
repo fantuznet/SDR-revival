@@ -393,8 +393,9 @@ def test_invent_live():
 @pytest.mark.parametrize(
     ("raw", "why"),
     [
-        ({"name": "passive-radar"}, "needs name"),
-        ({"name": "presence"}, "needs 'freq'"),
+        ({"name": "passive-radar"}, "cannot run on a radio"),
+        ({"name": "nonsense"}, "needs name"),
+        ({"name": "pmr446", "span": "446.2M:446M"}, "LOW:HIGH"),
         ({"name": "meteors", "seconds": 0}, "positive"),
         ({"name": "meteors", "set": ["x"]}, "mapping"),
     ],

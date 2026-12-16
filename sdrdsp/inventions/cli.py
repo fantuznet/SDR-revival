@@ -29,7 +29,24 @@ def _opts(pairs) -> dict:
         if not sep:
             raise SystemExit(f"--set wants KEY=VALUE, got {p!r}")
         out[k.strip()] = v.strip()
+    bad = finite_problem(out)
+    if bad:
+        raise SystemExit(bad)
     return out
+
+
+def finite_problem(opts: dict) -> str | None:
+    """'--set x=inf' and friends: a number that is not one."""
+    import math
+
+    for k, v in opts.items():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(f):
+            return f"--set {k}={v}: give a finite number"
+    return None
 
 
 def _say(*parts) -> None:
@@ -59,13 +76,21 @@ def cmd_invent(args) -> int:
     if args.action == "live-list":
         from .live import plan
 
-        print(f"{'name':18} {'live':6} source")
+        print(f"{'name':18} {'live':6} {'airspy':7}{'hackrf':7}source")
         for n in reg:
             lv = plan(n)
             what = lv.hint if lv.kind else f"not live: {lv.why}"
             if lv.kind == "iq" and lv.freq:
                 what = f"{lv.freq / 1e6:.3f} MHz, {lv.seconds:g} s blocks; {what}"
-            print(f"{n:18} {lv.kind or '-':6} {what}")
+            elif lv.feed:
+                what = f"radio via {lv.feed}, or {what}"
+            r = guide.radios(n)
+            yes = {d: "yes" if r[d] is None else "no" for d in ("airspy", "hackrf")}
+            print(f"{n:18} {lv.kind or '-':6} {yes['airspy']:7}{yes['hackrf']:7}{what}")
+        print(
+            "\nWhy a radio cannot: sdrdsp invent show NAME (the radios list at the end of Live)",
+            file=sys.stderr,
+        )
         return 0
     if args.action == "list":
         from .live import plan

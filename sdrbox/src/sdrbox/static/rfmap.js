@@ -4,6 +4,11 @@
 // suggested quiet sites, triangles transmitters (filled: in this band), grey
 // lines power lines and railways. The strip below shows the box's own spot
 // across the bands. Estimates from open data: a measurement settles it.
+// A real street map can go over the RF layer (translucent) or under it: the
+// tiles come from sdrbox (/api/basemap, cached on the box), so an offline box
+// shows what it has cached, or the RF layer alone. "Set the box's position"
+// turns the canvas into a plain map: drag to move, wheel or +/- to zoom,
+// click to put the box there, Save writes the stations file's `location:`.
 (() => {
   const {esc, api, hz} = sdrbox;
   const BANDS = [["3.6M", "80 m"], ["7.1M", "40 m"], ["14.2M", "20 m"], ["50.2M", "6 m"], ["98M", "FM broadcast"],
@@ -38,6 +43,24 @@
         <label class="small"><input type="checkbox" id="rm-demo"> demo scene</label>
         <label class="small" title="Shadow transmitters behind hills with the terrain tiles (sdrdsp terrain)"><input type="checkbox" id="rm-terrain"> terrain <span class="muted">(slow)</span></label>
       </div>
+      <div class="row" id="rm-maprow" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
+        ${sel("rm-map", "Real map", [["over", "Map over the RF layer"], ["under", "Map under the RF layer"], ["off", "No map"]].map(([v, n]) => `<option value="${v}">${n}</option>`).join(""))}
+        <label class="small" style="display:flex;align-items:center;gap:6px">map
+          <input type="range" id="rm-map-opacity" min="0" max="100" step="5" value="35" aria-label="How much of the map shows" style="width:120px">
+          <span id="rm-map-pct" style="min-width:34px">35 %</span></label>
+        <button id="rm-locate" title="Put the box on the map: saved as location: in the stations file">Set the box's position…</button>
+        <span class="muted small" id="rm-map-note" role="status"></span>
+      </div>
+      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
+        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click to put the box there.</span>
+        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
+        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
+        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
+        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
+        <button class="primary" id="rm-save">Save position</button>
+        <button id="rm-pick-cancel">Cancel</button>
+        <span class="err small" id="rm-pick-err" role="alert"></span>
+      </div>
       <div class="muted small" id="rm-note" role="status"></div>
       <div class="err small" id="rm-err" role="alert"></div>
       <div class="busy-note" id="rm-busy" hidden></div>
@@ -45,6 +68,7 @@
         <canvas id="rm-canvas" width="560" height="560" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg);touch-action:none"></canvas>
         <div id="rm-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
       </div>
+      <div id="rm-attrib" class="muted small" style="max-width:560px;text-align:right"></div>
       <div id="rm-legend" class="small" style="max-width:560px;margin-top:4px"></div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
       <h3 style="margin:10px 0 4px;font-size:13px">Quietest places</h3>
@@ -55,6 +79,111 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let map = null, hiSite = -1;
+
+  // ---- real map tiles (Web Mercator), drawn on the same canvas ----
+  const MAP_KEY = "sdrbox.rfmap.basemap";
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(MAP_KEY) || "{}"); } catch { return {}; } })();
+  if (["over", "under", "off"].includes(saved.mode)) $("rm-map").value = saved.mode;
+  if (Number.isFinite(saved.opacity)) $("rm-map-opacity").value = saved.opacity;
+  let basemap = null;          // /api/basemap, asked once
+  const tiles = new Map();     // "z/x/y" -> {img, state: "loading"|"ok"|"none"}
+  let redrawQueued = false;
+
+  function mapPct() { return +$("rm-map-opacity").value; }
+  function saveMap() {
+    $("rm-map-pct").textContent = mapPct() + " %";
+    try { localStorage.setItem(MAP_KEY, JSON.stringify({mode: $("rm-map").value, opacity: mapPct()})); } catch { /* private mode */ }
+  }
+  saveMap();
+
+  // Why there is no map right now, or "" when there is one.
+  function mapOff() {
+    if ($("rm-map").value === "off") return "off";
+    if (map && map.source === "demo") return "No real map under the made-up demo town.";
+    if (!basemap) return "Map: checking…";
+    if (!basemap.enabled) return "Map tiles are off on this box (sdrbox serve --map-tiles).";
+    return "";
+  }
+
+  const tileLon = (x, z) => x / 2 ** z * 360 - 180;
+  const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
+
+  // The tiles covering the map at about one tile pixel per canvas pixel.
+  function tilesFor(b, cv) {
+    const maxZ = basemap.max_zoom ?? 19;
+    let z = Math.ceil(Math.log2(360 * cv.width / ((b.east - b.west) * 256)));
+    z = Math.max(1, Math.min(z, maxZ));
+    for (;;) {
+      const n = 2 ** z, lim = (v) => Math.max(0, Math.min(n - 1, v));
+      const x0 = lim(Math.floor((b.west + 180) / 360 * n)), x1 = lim(Math.floor((b.east + 180) / 360 * n));
+      const ty = (lat) => { const r = lat * Math.PI / 180; return lim(Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)); };
+      const y0 = ty(b.north), y1 = ty(b.south);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 36 || z <= 1) {
+        const out = [];
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([z, x, y]);
+        return out;
+      }
+      z--;
+    }
+  }
+
+  function queueDraw() {
+    if (redrawQueued) return;
+    redrawQueued = true;
+    requestAnimationFrame(() => { redrawQueued = false; draw(); });
+  }
+
+  function tile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    let t = tiles.get(key);
+    // A missing tile is asked again a minute later (the box may be back online).
+    if (t && !(t.state === "none" && Date.now() - t.at > 60000)) return t;
+    t = {state: "loading", img: null};
+    tiles.set(key, t);
+    if (tiles.size > 400) tiles.delete(tiles.keys().next().value);
+    api("/api/basemap/" + key)
+      .then(async (r) => {
+        if (r.status !== 200) throw new Error("no tile");
+        t.img = await createImageBitmap(await r.blob());
+        t.state = "ok";
+      })
+      .catch(() => { t.state = "none"; t.at = Date.now(); })
+      .finally(queueDraw);
+    return t;
+  }
+
+  // Returns how many of the tiles were drawn.
+  function drawTiles(ctx, cv, p, alpha, bounds) {
+    let drawn = 0, want = 0, waiting = 0;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingQuality = "high";
+    for (const [z, x, y] of tilesFor(bounds, cv)) {
+      want++;
+      const t = tile(z, x, y);
+      if (t.state === "loading") { waiting++; continue; }
+      if (t.state !== "ok") continue;
+      const x0 = p.x(tileLon(x, z)), x1 = p.x(tileLon(x + 1, z));
+      const y0 = p.y(tileLat(y, z)), y1 = p.y(tileLat(y + 1, z));
+      ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+      drawn++;
+    }
+    ctx.restore();
+    const note = waiting ? "Loading the map…"
+      : !drawn ? (basemap.offline ? "No map tiles: the box is offline and has none cached for this area. The RF layer works without them."
+        : "No map tiles for this area (offline or not cached yet): showing the RF layer alone.")
+        : drawn < want ? `Map: ${want - drawn} of ${want} tiles missing (offline?).` : "";
+    $("rm-map-note").textContent = note;
+    return drawn;
+  }
+
+  async function loadBasemap() {
+    try {
+      const r = await api("/api/basemap");
+      basemap = r.ok ? await r.json() : {enabled: false};
+    } catch { basemap = {enabled: false}; }
+    draw();
+  }
 
   function colour(t, good) {
     // 0..1 -> green (quiet) .. yellow .. red (noisy); good: high values are quiet.
@@ -81,15 +210,23 @@
   function draw() {
     const cv = $("rm-canvas"), ctx = cv.getContext("2d");
     ctx.clearRect(0, 0, cv.width, cv.height);
+    if (pick) return drawPick(cv, ctx);
     if (!map) return;
     const key = $("rm-layer").value, L = LAYERS[key], grid = map.layers[key], n = grid.length;
     const [lo, hi] = range(grid), cw = cv.width / n;
+    const p = project(map, cv), why = mapOff(), mode = why ? "off" : $("rm-map").value, a = mapPct() / 100;
+    $("rm-map-note").textContent = why === "off" ? "" : why;
+    $("rm-attrib").innerHTML = mode !== "off" && basemap.attribution ? "Map " + basemap.attribution : "";
+    if (mode === "under") drawTiles(ctx, cv, p, 1, map.bounds);
+    // Under the map's colours: the RF layer is translucent by the map's share.
+    ctx.globalAlpha = mode === "under" ? Math.max(0.1, 1 - a) : 1;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const v = grid[i][j];
       ctx.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(hi > lo ? (v - lo) / (hi - lo) : 0.5, L.good);
       ctx.fillRect(j * cw, i * cw, cw + 0.6, cw + 0.6);
     }
-    const p = project(map, cv);
+    ctx.globalAlpha = 1;
+    if (mode === "over") drawTiles(ctx, cv, p, a, map.bounds);
     if ($("rm-overlay").checked) {
       ctx.lineWidth = 2; ctx.strokeStyle = "rgba(60,60,60,.8)";
       for (const ln of map.lines) {
@@ -116,6 +253,8 @@
     const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
     ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8); ctx.stroke();
+    // Real places only: not on the made-up demo town.
+    if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
     const fmt = (v) => (L.discrete ? "" : (+v.toFixed(2)) + (L.unit ? " " + L.unit : ""));
     $("rm-legend").innerHTML = L.discrete
       ? Object.entries(map.categories).map(([c, name]) => `<span style="display:inline-block;width:10px;height:10px;background:${CAT_COLOURS[c]};margin:0 4px 0 10px"></span>${esc(name)}`).join("")
@@ -123,6 +262,226 @@
           <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good)).join(",")})"></span>
           <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
   }
+
+  // ---- the stations: this box, edge nodes, TDOA nodes ----
+  // Several may share a spot (a Pi beside the PC, two nodes on one roof):
+  // markers closer than NEAR px are spread on a small ring around the spot,
+  // each with a line back to it, so every one stays visible and hoverable.
+  let stations = [], marks = [];
+  const NEAR = 16;
+  const KIND = {"edge node": {colour: "#7b3fbf", shape: "circle"}, "TDOA node": {colour: "#e07b00", shape: "diamond"}, box: {colour: "#000", shape: "cross"}};
+
+  async function loadStations() {
+    try {
+      const r = await api("/api/location");
+      if (r.ok) { const j = await r.json(); stations = j.stations || []; return j; }
+    } catch { /* no positions: nothing to draw */ }
+    return null;
+  }
+
+  function placed(skip) {
+    return stations.filter((st) => Number.isFinite(st.lat) && Number.isFinite(st.lon) && st.name !== skip);
+  }
+
+  // [{st, x, y, at: [x, y]}]: where to draw each marker and its true spot.
+  function spread(list, p, fixedKind) {
+    const pts = list.map((st) => ({st, at: [p.x(st.lon), p.y(st.lat)]}));
+    const groups = [];
+    for (const pt of pts) {
+      const g = groups.find((gr) => gr.some((o) => Math.hypot(o.at[0] - pt.at[0], o.at[1] - pt.at[1]) < NEAR));
+      g ? g.push(pt) : groups.push([pt]);
+    }
+    const out = [];
+    for (const g of groups) {
+      if (g.length === 1) { out.push({...g[0], x: g[0].at[0], y: g[0].at[1]}); continue; }
+      // The box (drawn as the cross) stays put; the others go round it.
+      const fixed = g.find((pt) => pt.st.kind === fixedKind);
+      const cx = fixed ? fixed.at[0] : g.reduce((a, pt) => a + pt.at[0], 0) / g.length;
+      const cy = fixed ? fixed.at[1] : g.reduce((a, pt) => a + pt.at[1], 0) / g.length;
+      const ring = g.filter((pt) => pt !== fixed), rad = 16 + 3 * ring.length;
+      if (fixed) out.push({...fixed, x: cx, y: cy});
+      ring.forEach((pt, k) => {
+        const ang = -Math.PI / 2 + 2 * Math.PI * k / ring.length;
+        out.push({...pt, x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang), spread: true});
+      });
+    }
+    return out;
+  }
+
+  function drawStations(ctx, p, fixedKind, skip) {
+    marks = spread(placed(skip), p, fixedKind);
+    ctx.save();
+    ctx.font = "bold 11px sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    for (const m of marks) {
+      const k = KIND[m.st.kind] || KIND["edge node"];
+      if (m.spread) {
+        ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(m.at[0], m.at[1]); ctx.lineTo(m.x, m.y); ctx.stroke();
+        ctx.beginPath(); ctx.arc(m.at[0], m.at[1], 2.5, 0, 2 * Math.PI); ctx.fillStyle = "#000"; ctx.fill();
+      }
+      if (k.shape === "cross" && fixedKind !== "box") {
+        // Not on the RF map's own cross (the picker): draw one.
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(m.x - 7, m.y); ctx.lineTo(m.x + 7, m.y); ctx.moveTo(m.x, m.y - 7); ctx.lineTo(m.x, m.y + 7); ctx.stroke();
+      } else if (k.shape !== "cross") {
+        ctx.beginPath();
+        if (k.shape === "diamond") { ctx.moveTo(m.x, m.y - 7); ctx.lineTo(m.x + 7, m.y); ctx.lineTo(m.x, m.y + 7); ctx.lineTo(m.x - 7, m.y); ctx.closePath(); }
+        else ctx.arc(m.x, m.y, 6, 0, 2 * Math.PI);
+        ctx.fillStyle = k.colour; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+      }
+      // Name with a light halo, readable on any colour and on the map.
+      const tx = m.x + 10, label = m.st.name;
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(label, tx, m.y);
+      ctx.fillStyle = "#000"; ctx.fillText(label, tx, m.y);
+    }
+    ctx.restore();
+  }
+
+  // The stations under the pointer (all of them when they share a spot).
+  function stationsAt(x, y) {
+    const hit = marks.find((m) => Math.hypot(m.x - x, m.y - y) < 10 || Math.hypot(m.at[0] - x, m.at[1] - y) < 5);
+    if (!hit) return [];
+    return marks.filter((m) => Math.hypot(m.at[0] - hit.at[0], m.at[1] - hit.at[1]) < NEAR).map((m) => m.st);
+  }
+
+  // ---- setting the box's position ----
+  // pick: {lat, lon (view centre), r (half width, metres), mark: [lat, lon]}
+  let pick = null, drag = null;
+
+  function pickBounds(v) {
+    const dlat = v.r / 111320, dlon = v.r / (111320 * Math.cos(v.lat * Math.PI / 180));
+    return {north: v.lat + dlat, south: v.lat - dlat, west: v.lon - dlon, east: v.lon + dlon};
+  }
+
+  function drawPick(cv, ctx) {
+    const b = pickBounds(pick), p = project({bounds: b}, cv);
+    ctx.fillStyle = "rgba(128,128,128,.12)";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    if (basemap && basemap.enabled) drawTiles(ctx, cv, p, 1, b);
+    else $("rm-map-note").textContent = "No map tiles on this box: type the position, or click by the grid.";
+    $("rm-attrib").innerHTML = basemap && basemap.enabled && basemap.attribution ? "Map " + basemap.attribution : "";
+    // A light grid helps when there are no tiles.
+    ctx.strokeStyle = "rgba(0,0,0,.12)"; ctx.lineWidth = 1;
+    for (let k = 1; k < 4; k++) {
+      ctx.beginPath(); ctx.moveTo(k * cv.width / 4, 0); ctx.lineTo(k * cv.width / 4, cv.height);
+      ctx.moveTo(0, k * cv.height / 4); ctx.lineTo(cv.width, k * cv.height / 4); ctx.stroke();
+    }
+    // The other stations, for reference (the one being placed is the red dot).
+    drawStations(ctx, p, null, pick.who);
+    if (pick.mark) {
+      const x = p.x(pick.mark[1]), y = p.y(pick.mark[0]);
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, 2 * Math.PI);
+      ctx.fillStyle = "rgba(220,30,30,.85)"; ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 2 * Math.PI); ctx.fillStyle = "#fff"; ctx.fill();
+    }
+    const km = pick.r * 2 / 1000;
+    $("rm-legend").textContent = `Map ${km >= 10 ? Math.round(km) : km.toFixed(1)} km wide.`;
+  }
+
+  function setMark(lat, lon, centre) {
+    pick.mark = [+lat.toFixed(6), +lon.toFixed(6)];
+    $("rm-lat").value = pick.mark[0]; $("rm-lon").value = pick.mark[1];
+    if (centre) { pick.lat = pick.mark[0]; pick.lon = pick.mark[1]; }
+    queueDraw();
+  }
+
+  async function startPick() {
+    $("rm-pick-err").textContent = "";
+    const j = await loadStations();
+    const here = j && j.location, reason = j ? (j.editable ? null : j.reason) : null;
+    // Start where the box is said to be, else where the map is.
+    const c = here ? [here.lat, here.lon] : map ? map.centre : [46.5, 7.0];
+    pick = {lat: c[0], lon: c[1], r: 3000, mark: null, who: "this box"};
+    const settable = stations.filter((st) => st.settable);
+    $("rm-who").innerHTML = [`<option value="this box">this box</option>`, ...settable.map((st) => `<option value="${esc(st.name)}">${esc(st.name)} (${esc(st.kind)})</option>`)].join("");
+    $("rm-who-l").hidden = !settable.length;
+    if (here) setMark(here.lat, here.lon); else { $("rm-lat").value = ""; $("rm-lon").value = ""; }
+    if (reason) $("rm-pick-err").textContent = "Can't save from here: " + reason;
+    $("rm-save").disabled = !!reason;
+    $("rm-pick").hidden = false; $("rm-locate").hidden = true;
+    $("rm-canvas").style.cursor = "crosshair";
+    $("rm-tip").hidden = true;
+    queueDraw();
+  }
+
+  function endPick() {
+    pick = null; drag = null;
+    $("rm-pick").hidden = true; $("rm-locate").hidden = false;
+    $("rm-canvas").style.cursor = "";
+    $("rm-map-note").textContent = "";
+    if (map) fill(); else draw();
+  }
+
+  async function savePick() {
+    if (!pick.mark) { $("rm-pick-err").textContent = "Click the map (or type lat and lon) first."; return; }
+    $("rm-pick-err").textContent = "";
+    const who = pick.who;
+    const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1], station: who}}).catch((e) => ({ok: false, statusText: e.message}));
+    if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
+    stations = (await r.json().catch(() => ({}))).stations || stations;
+    endPick();
+    if (who !== "this box") { draw(); return; }  // the RF map is around the box: unchanged
+    $("rm-demo").checked = false;
+    load();  // the map around the new place
+  }
+
+  function zoom(f) { pick.r = Math.max(150, Math.min(200000, pick.r * f)); queueDraw(); }
+
+  function canvasLatLon(ev) {
+    const cv = $("rm-canvas"), r = cv.getBoundingClientRect(), b = pickBounds(pick);
+    const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+    return [b.north - fy * (b.north - b.south), b.west + fx * (b.east - b.west)];
+  }
+
+  $("rm-canvas").addEventListener("pointerdown", (ev) => {
+    if (!pick) return;
+    drag = {x: ev.clientX, y: ev.clientY, lat: pick.lat, lon: pick.lon, moved: false};
+    $("rm-canvas").setPointerCapture(ev.pointerId);
+  });
+  $("rm-canvas").addEventListener("pointermove", (ev) => {
+    if (!pick || !drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    const r = $("rm-canvas").getBoundingClientRect(), b = pickBounds({...pick, lat: drag.lat, lon: drag.lon});
+    pick.lat = drag.lat + dy / r.height * (b.north - b.south);
+    pick.lon = drag.lon - dx / r.width * (b.east - b.west);
+    queueDraw();
+  });
+  $("rm-canvas").addEventListener("pointerup", (ev) => {
+    if (!pick || !drag) return;
+    if (!drag.moved) { const [la, lo] = canvasLatLon(ev); setMark(la, lo); }
+    drag = null;
+  });
+  $("rm-canvas").addEventListener("wheel", (ev) => {
+    if (!pick) return;
+    ev.preventDefault();
+    zoom(ev.deltaY > 0 ? 1.5 : 1 / 1.5);
+  }, {passive: false});
+  $("rm-who").addEventListener("change", () => {
+    pick.who = $("rm-who").value;
+    const st = stations.find((x) => x.name === pick.who);
+    if (st && Number.isFinite(st.lat)) setMark(st.lat, st.lon, true);
+    else { pick.mark = null; $("rm-lat").value = ""; $("rm-lon").value = ""; queueDraw(); }
+  });
+  $("rm-locate").addEventListener("click", startPick);
+  $("rm-pick-cancel").addEventListener("click", endPick);
+  $("rm-save").addEventListener("click", savePick);
+  $("rm-zin").addEventListener("click", () => zoom(1 / 2));
+  $("rm-zout").addEventListener("click", () => zoom(2));
+  for (const id of ["rm-lat", "rm-lon"]) $(id).addEventListener("change", () => {
+    const la = parseFloat($("rm-lat").value), lo = parseFloat($("rm-lon").value);
+    if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) { $("rm-pick-err").textContent = ""; setMark(la, lo, true); }
+    else $("rm-pick-err").textContent = "lat -90..90, lon -180..180";
+  });
+  $("rm-here").addEventListener("click", () => {
+    if (!navigator.geolocation) { $("rm-pick-err").textContent = "This browser can't tell its position."; return; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { pick.r = 1500; setMark(pos.coords.latitude, pos.coords.longitude, true); },
+      (e) => { $("rm-pick-err").textContent = "No position from this device: " + e.message + " (browsers only allow it over https or on localhost)."; },
+      {enableHighAccuracy: true, timeout: 15000});
+  });
 
   function cellAt(ev) {
     const cv = $("rm-canvas"), r = cv.getBoundingClientRect(), n = map.cells;
@@ -132,10 +491,20 @@
 
   $("rm-canvas").addEventListener("mousemove", (ev) => {
     const tip = $("rm-tip");
-    if (!map) return;
+    if (!map || pick) return;
     const c = cellAt(ev);
     if (!c) { tip.hidden = true; return; }
     const [i, j, x, y, w] = c, b = map.bounds, n = map.cells;
+    const cv = $("rm-canvas"), k = cv.width / w;
+    const here = $("rm-overlay").checked ? stationsAt(x * k, y * k) : [];
+    if (here.length) {
+      tip.innerHTML = (here.length > 1 ? `<b>${here.length} stations here</b><br>` : "") +
+        here.map((st) => `<b>${esc(st.name)}</b> <span class="muted">${esc(st.kind)}</span> ${st.lat.toFixed(5)}, ${st.lon.toFixed(5)}`).join("<br>");
+      tip.hidden = false;
+      tip.style.left = Math.min(x + 12, w - 200) + "px";
+      tip.style.top = y + 12 + "px";
+      return;
+    }
     const lat = b.north - (i / (n - 1)) * (b.north - b.south), lon = b.west + (j / (n - 1)) * (b.east - b.west);
     const v = (k) => map.layers[k][i][j];
     const show = (k, u) => (v(k) == null ? "none" : `${v(k)}${u}`);
@@ -197,6 +566,8 @@
       if (!r.ok) { $("rm-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
       map = await r.json();
       hiSite = -1;
+      await loadStations();
+      if (inflight !== ctl) return;
       fill();
     } catch (e) {
       if (inflight !== ctl) return;
@@ -225,10 +596,12 @@
   for (const id of ["rm-radius", "rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
   $("rm-layer").addEventListener("change", draw);
   $("rm-overlay").addEventListener("change", draw);
+  $("rm-map").addEventListener("change", () => { saveMap(); draw(); });
+  $("rm-map-opacity").addEventListener("input", () => { saveMap(); queueDraw(); });
   $("rm-sites").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-site]"); if (tr && !e.target.closest("a")) { hiSite = +tr.dataset.site; draw(); } });
 
   // The map is computed on demand (Show, or a change of band), not on every
   // live update: the first time the panel appears it shows the default band.
   let started = false;
-  sdrbox.panels.push({ render() { if (!started) { started = true; load(); } } });
+  sdrbox.panels.push({ render() { if (!started) { started = true; loadBasemap(); load(); } } });
 })();

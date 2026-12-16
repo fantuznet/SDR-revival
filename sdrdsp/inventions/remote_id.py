@@ -108,7 +108,10 @@ def decode_payload(hexstr: str) -> dict | None:
         b = b[3:]
     if len(b) < 2 + MSG_LEN or b[0] != 0x0D:
         return None
-    return {"counter": b[1], **decode_message(b[2:])}
+    try:
+        return {"counter": b[1], **decode_message(b[2:])}
+    except (IndexError, struct.error):  # a message cut short, or a pack claiming more than it holds
+        return None
 
 
 def track(lines: list[str], home: tuple[float, float] | None = None) -> dict:
