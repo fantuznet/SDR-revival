@@ -9,7 +9,22 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
+
+SYSFS_USB = Path("/sys/bus/usb/devices")
+
+# Radios whose SoapySDR module opens them to list them. SoapyHackRF's find
+# claims each HackRF to read its board ID and serial; a HackRF another
+# program streams from (OpenWebRX+, a station's sdrdsp, SDR++) cannot be
+# claimed, so it is left out of the list as if unplugged. These are found
+# on the USB bus instead. (RTL-SDR, Airspy and bladeRF read the serial from
+# the USB descriptor without claiming, so a busy one is still listed.)
+OPEN_TO_LIST = {
+    ("1d50", "6089"): "hackrf",  # HackRF One
+    ("1d50", "cc15"): "hackrf",  # rad1o
+    ("1d50", "604b"): "hackrf",  # Jawbreaker
+}
 
 
 @dataclass(frozen=True)
@@ -59,6 +74,83 @@ class Device:
         serial = kw.pop("serial", "") or kw.get("device_id", "") or kw.get("label", "")
         label = kw.pop("label", "")
         return cls(driver=driver, serial=serial, label=label, extra=tuple(sorted(kw.items())))
+
+
+@dataclass(frozen=True)
+class UsbRadio:
+    driver: str
+    serial: str  # the USB serial string, lower case; '' when the firmware has none
+    path: str  # sysfs name, e.g. '1-4.2'
+
+
+def usb_radios(root: Path = SYSFS_USB) -> list[UsbRadio]:
+    """Radios of OPEN_TO_LIST on the USB bus, read from sysfs without opening them."""
+    out: list[UsbRadio] = []
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:  # no sysfs (Windows, a container): nothing to add
+        return out
+    for d in entries:
+        try:
+            vid = (d / "idVendor").read_text().strip().lower()
+            pid = (d / "idProduct").read_text().strip().lower()
+        except OSError:
+            continue
+        driver = OPEN_TO_LIST.get((vid, pid))
+        if driver is None:
+            continue
+        try:
+            serial = (d / "serial").read_text().strip().lower()
+        except OSError:
+            serial = ""
+        out.append(UsbRadio(driver, serial, d.name))
+    return out
+
+
+def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) -> list[Device]:
+    """Add the radios that are on the bus but that SoapySDR did not list
+    because another program has them open.
+
+    `seen` maps key -> Device for radios SoapySDR listed before (kept up to
+    date here), so a busy radio comes back with the same key, label and
+    fields it had when it was free. A busy radio sdrbox never saw free gets
+    its USB serial, which is the serial SoapyHackRF reports. Without one
+    (old firmware), it is only added when exactly one such radio was seen.
+    """
+    for d in found:
+        if not d.remote and any(d.driver == drv for drv in OPEN_TO_LIST.values()):
+            seen[d.key] = d
+    listed = {d.key for d in found}
+    out = list(found)
+    for r in usb:
+        listed_serials = {d.serial.lower() for d in out if d.driver == r.driver and not d.remote}
+        if r.serial:
+            if r.serial in listed_serials:
+                continue
+            prev = seen.get(f"{r.driver}:{r.serial}")
+            dev = prev or Device(
+                driver=r.driver,
+                serial=r.serial,
+                label=f"{r.driver} {r.serial.lstrip('0') or r.serial} (in use)",
+            )
+        else:
+            missing = [
+                d
+                for k, d in seen.items()
+                if d.driver == r.driver and k not in listed and d.key not in {x.key for x in out}
+            ]
+            on_bus = [x for x in usb if x.driver == r.driver]
+            if len(missing) != 1 or len(on_bus) - len(listed_serials) != 1:
+                continue
+            dev = missing[0]
+        out.append(_in_use(dev))
+    return out
+
+
+def _in_use(dev: Device) -> Device:
+    extra = dict(dev.extra)
+    extra["in_use"] = "1"
+    return Device(dev.driver, dev.serial, dev.label, tuple(sorted(extra.items())))
 
 
 class Backend(Protocol):
@@ -112,6 +204,8 @@ class SoapyBackend:
 
         self._soapy = SoapySDR
         self._remotes = list(remotes)
+        self._seen: dict[str, Device] = {}
+        self.usb_root = SYSFS_USB
 
     def enumerate(self) -> list[Device]:
         found = []
@@ -120,6 +214,7 @@ class SoapyBackend:
         # Soapy's "remote" and "audio" drivers are not SDR hardware; remote
         # radios come only from the nodes named in the stations file.
         found = [d for d in found if d.driver not in {"remote", "audio"}]
+        found = add_busy(found, usb_radios(self.usb_root), self._seen)
         for r in self._remotes:
             try:
                 results = self._soapy.Device.enumerate(

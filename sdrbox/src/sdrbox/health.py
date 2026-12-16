@@ -36,8 +36,12 @@ def check(manager: Manager) -> list[Result]:
         if not dev["present"]:
             results.append(Result(dev["name"], "present", "FAIL", dev["problem"] or "missing"))
             continue
-        results.append(Result(dev["name"], "present", "PASS", dev["key"]))
         active = dev["active"]
+        detail = dev["key"]
+        if dev.get("in_use") and active is None:
+            # Open in a program sdrbox did not start (OpenWebRX+, SDR++, ...).
+            detail += " (in use by another program)"
+        results.append(Result(dev["name"], "present", "PASS", detail))
         if active is None:
             failed = [s for s in dev["stations"] if stations[s]["state"] == "failed"]
             if failed:

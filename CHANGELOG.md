@@ -389,6 +389,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A HackRF in use no longer looks unplugged. SoapyHackRF opens each HackRF to
+  list it, so one that OpenWebRX+, a station's sdrdsp or SDR++ was streaming
+  from vanished from sdrbox's radio scan: the dashboard said "not plugged
+  in" next to its running job, every menu item was off ("radio not
+  connected"), another station could not take the radio over, the health
+  check logged FAIL every 5 minutes and `--auto-power-cycle` would cut its
+  power. sdrbox now also looks for HackRFs on the USB bus (sysfs, nothing is
+  opened) and keeps a busy one under the same key; health says "in use by
+  another program" when it is not sdrbox's own job.
+- Stations that take over a radio no longer crash out. The radio can stay
+  open for a moment after the job before it stops (and OpenWebRX+ keeps it
+  until the bridge restarts it), so the new job failed to open it, burned
+  its restarts and ended "failed". For 45 s after a handover, exits are
+  retried every 2 s and do not count towards giving up.
+- The udev rule keeps every radio out of USB autosuspend
+  (`power/control` = on), also when the global setting came after the radio
+  was plugged in.
 - About forty crashes the new fuzzer found, now clean refusals or handled:
   NaN or empty recordings, a SigMF file with no frequency or an impossible
   sample rate, empty or damaged sweep CSVs, aircraft.json values of the
