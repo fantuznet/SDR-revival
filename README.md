@@ -8,6 +8,20 @@
   <a href="https://github.com/fantuznet/sdr-revival/releases/latest"><img src="https://img.shields.io/github/v/release/fantuznet/sdr-revival?sort=semver&amp;logo=github" alt="Latest release" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/releases"><img src="https://img.shields.io/github/downloads/fantuznet/sdr-revival/total?logo=github&amp;label=downloads" alt="Downloads" height="20"></a>
   <br>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/nightly.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/nightly.yml/badge.svg" alt="Nightly tests" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/perf.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/perf.yml/badge.svg" alt="Benchmarks" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/windows.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/windows.yml/badge.svg" alt="Windows build" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/pages.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/pages.yml/badge.svg" alt="Demo website" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/firmware-pins.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/firmware-pins.yml/badge.svg" alt="Firmware pins" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/actions/workflows/links.yml"><img src="https://github.com/fantuznet/sdr-revival/actions/workflows/links.yml/badge.svg" alt="External links" height="20"></a>
+  <br>
+  <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/coverage-%E2%89%A585%25_gate-2E7D32" alt="Coverage gate 85%" height="20"></a>
+  <a href="ruff.toml"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff" height="20"></a>
+  <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/shell-ShellCheck-4EAA25?logo=gnubash&amp;logoColor=white" alt="ShellCheck" height="20"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-Keep_a_Changelog-E05735?logo=keepachangelog&amp;logoColor=white" alt="Keep a Changelog" height="20"></a>
+  <a href="https://semver.org/"><img src="https://img.shields.io/badge/versioning-SemVer-3F4551?logo=semver&amp;logoColor=white" alt="SemVer" height="20"></a>
+  <a href="openwebrx/docker-compose.yml"><img src="https://img.shields.io/badge/OpenWebRX%2B-1.2.133_pinned-1F6FEB?logo=docker&amp;logoColor=white" alt="OpenWebRX+ 1.2.133 pinned" height="20"></a>
+  <br>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Debian-13_trixie-A81D33?logo=debian&amp;logoColor=white" alt="Debian 13" height="20"></a>
   <a href="docs/install.md"><img src="https://img.shields.io/badge/Ubuntu-26.04_LTS-E95420?logo=ubuntu&amp;logoColor=white" alt="Ubuntu 26.04" height="20"></a>
   <a href="docs/raspberry-pi.md"><img src="https://img.shields.io/badge/Raspberry_Pi_OS-trixie-A22846?logo=raspberrypi&amp;logoColor=white" alt="Raspberry Pi OS" height="20"></a>
@@ -19,6 +33,12 @@
   <a href="docs/gpu.md"><img src="https://img.shields.io/badge/GPU-Vulkan_(optional)-AC162C?logo=vulkan&amp;logoColor=white" alt="Vulkan optional" height="20"></a>
   <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
+  <br>
+  <a href="https://fantuznet.github.io/sdr-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
+  <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows-portable_zip-0078D4" alt="Windows portable" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/issues"><img src="https://img.shields.io/github/issues/fantuznet/sdr-revival" alt="Open issues" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/milestone/1"><img src="https://img.shields.io/github/milestones/progress-percent/fantuznet/sdr-revival/1?label=hardware%20bring-up" alt="Hardware bring-up milestone" height="20"></a>
+  <a href="https://github.com/fantuznet/sdr-revival/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/fantuznet/sdr-revival" alt="Commit activity" height="20"></a>
   <br>
   <a href="docs/hardware.md"><img src="https://img.shields.io/badge/RTL--SDR-supported-2E7D32" alt="RTL-SDR" height="20"></a>
   <a href="docs/hardware.md"><img src="https://img.shields.io/badge/Airspy_R2-supported-2E7D32" alt="Airspy" height="20"></a>
