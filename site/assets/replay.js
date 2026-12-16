@@ -12,6 +12,9 @@
   const started = performance.now();
   let speed = 1, paused = false, pausedAt = 0, offset = 0;
 
+  // Every panel draws at once (the live dashboard draws only the ones on screen).
+  window.SDRBOX_EAGER = true;
+
   // No server-sent events: the dashboard falls back to asking every 2 s.
   try { delete window.EventSource; } catch (e) { /* read-only in some browsers */ }
   window.EventSource = undefined;

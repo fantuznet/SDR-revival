@@ -19,6 +19,7 @@ the page gets them over the live event stream like every other decode.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -30,6 +31,9 @@ from typing import Any
 from .sdrdsp_jobs import default_python, default_repo_dir
 
 TIMEOUT_S = 120.0
+# A catalogue that could not be read is asked for again after this long, not
+# on every request (each try starts a Python process).
+RETRY_S = 30.0
 # What `run` reads: recordings, and decoder logs and tables.
 INPUT_SUFFIXES = (".sigmf-meta", ".jsonl", ".json", ".csv", ".log", ".txt")
 MAX_FILES = 300
@@ -40,39 +44,116 @@ class PanelError(RuntimeError):
     pass
 
 
-def sdrdsp_json(args: list[str], timeout: float = TIMEOUT_S) -> dict:
-    """Run `python3 -m sdrdsp.panel ARGS` and return its JSON; PanelError on failure."""
+class Slot:
+    """One `sdrdsp.panel` process at a time for a panel, which can be stopped.
+
+    A panel run used to be a plain subprocess.run: a slow one (an RF map
+    with terrain, an experiment on a long recording) held its button on
+    "Working..." until it finished or hit the timeout, a second click got
+    "still running", and closing the page did not stop it. Now the page can
+    cancel it, and a panel that only ever wants its newest answer (the RF
+    map) replaces the older run instead of queueing behind it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._cancelled: set[int] = set()
+        self.what = ""
+        self.since = 0.0
+
+    def view(self) -> dict | None:
+        with self._lock:
+            if self._proc is None:
+                return None
+            return {"what": self.what, "seconds": round(time.time() - self.since, 1)}
+
+    def busy(self) -> bool:
+        with self._lock:
+            return self._proc is not None
+
+    def start(self, argv: list[str], what: str, replace: bool, **popen) -> subprocess.Popen:
+        with self._lock:
+            if self._proc is not None:
+                if not replace:
+                    raise PanelError(
+                        f"another experiment is still running ({self.what}); "
+                        "cancel it or try again in a moment"
+                    )
+                self._stop_locked()
+            self._proc = subprocess.Popen(argv, **popen)
+            self.what, self.since = what, time.time()
+            return self._proc
+
+    def done(self, proc: subprocess.Popen) -> bool:
+        """Forget proc; True when it was cancelled (by cancel() or a newer run)."""
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+            if proc.pid in self._cancelled:
+                self._cancelled.discard(proc.pid)
+                return True
+            return False
+
+    def cancel(self) -> bool:
+        with self._lock:
+            return self._stop_locked()
+
+    def _stop_locked(self) -> bool:
+        proc = self._proc
+        if proc is None:
+            return False
+        self._cancelled.add(proc.pid)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        self._proc = None
+        return True
+
+
+def sdrdsp_json(
+    args: list[str],
+    timeout: float = TIMEOUT_S,
+    slot: Slot | None = None,
+    replace: bool = False,
+) -> dict:
+    """Run `python3 -m sdrdsp.panel ARGS` and return its JSON; PanelError on failure.
+
+    slot: run it there (one at a time, cancellable; replace stops the run
+    already in it instead of refusing)."""
     env = {**os.environ}
     repo = str(default_repo_dir())
     env["PYTHONPATH"] = repo + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    argv = [default_python(), "-m", "sdrdsp.panel", *args]
+    popen = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=repo, env=env)
+    slot = slot or Slot()
     try:
-        proc = subprocess.run(
-            [default_python(), "-m", "sdrdsp.panel", *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=repo,
-            env=env,
-        )
+        proc = slot.start(argv, " ".join(args[:2]), replace, **popen)
     except FileNotFoundError:
         raise PanelError(f"{default_python()} not found (SDRBOX_SDRDSP_PYTHON)") from None
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise PanelError(f"sdrdsp took longer than {timeout:g} s") from None
+        proc.kill()
+        proc.communicate()
+        slot.done(proc)
+        raise PanelError(f"sdrdsp took longer than {timeout:g} s and was stopped") from None
+    if slot.done(proc):
+        raise PanelError("cancelled")
     if proc.returncode != 0:
         # sdrdsp.panel says what went wrong as {"error": "..."}; anything
         # else (a crash) is reported by its last line.
         try:
-            err = json.loads(proc.stdout).get("error")
+            err = json.loads(stdout).get("error")
         except (ValueError, AttributeError):
             err = None
         if err:
             raise PanelError(err)
-        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
+        tail = (stderr or stdout).strip().splitlines()[-1:] or ["no output"]
         if "No module named" in tail[0]:
             tail = [f"sdrdsp is not installed for {default_python()} ({tail[0]})"]
         raise PanelError(tail[0])
     try:
-        return json.loads(proc.stdout)
+        return json.loads(stdout)
     except ValueError:
         raise PanelError("sdrdsp printed something that is not JSON") from None
 
@@ -121,29 +202,34 @@ def make_extension(args, config, manager):
 
         def __init__(self):
             self._catalogue: dict | None = None
-            self._busy = threading.Lock()
+            self._failed: tuple[float, dict] | None = None
+            self._cat_lock = threading.Lock()
+            self.slot = Slot()
             self._demos: dict[tuple[str, int], dict] = {}
 
         def catalogue(self) -> dict:
-            if self._catalogue is None:
+            if self._catalogue is not None:
+                return self._catalogue
+            with self._cat_lock:
+                if self._catalogue is not None:
+                    return self._catalogue
+                if self._failed and time.time() - self._failed[0] < RETRY_S:
+                    return self._failed[1]
                 try:
-                    self._catalogue = {"available": True, **sdrdsp_json(["catalogue"])}
+                    self._catalogue = {"available": True, **sdrdsp_json(["catalogue"], 60)}
                 except PanelError as exc:
-                    return {"available": False, "why": str(exc), "inventions": []}
-            return self._catalogue
+                    why = {"available": False, "why": str(exc), "inventions": []}
+                    self._failed = (time.time(), why)
+                    return why
+                return self._catalogue
 
         def names(self) -> set[str]:
             return {i["name"] for i in self.catalogue()["inventions"]}
 
         def analyse(self, args: list[str]) -> dict:
-            # One at a time: some demos take a core for a second or two, and a
-            # second click must not queue up more.
-            if not self._busy.acquire(blocking=False):
-                raise PanelError("another experiment is still running; try again in a moment")
-            try:
-                return sdrdsp_json(args)
-            finally:
-                self._busy.release()
+            # One at a time: some runs take a core for a while, and a second
+            # click must not queue up more. The page can cancel it.
+            return sdrdsp_json(args, slot=self.slot)
 
         def routes(self, app):
             from fastapi import Body, HTTPException
@@ -159,9 +245,18 @@ def make_extension(args, config, manager):
                 try:
                     return fn(*a)
                 except PanelError as exc:
-                    raise HTTPException(
-                        409 if "still running" in str(exc) else 422, str(exc)
-                    ) from None
+                    code = (
+                        409
+                        if "still running" in str(exc)
+                        else 499
+                        if str(exc) == "cancelled"
+                        else 422
+                    )
+                    raise HTTPException(code, str(exc)) from None
+
+            @app.post("/api/invent/cancel")
+            def cancel():
+                return {"cancelled": self.slot.cancel()}
 
             @app.get("/api/invent")
             def catalogue():
@@ -175,7 +270,7 @@ def make_extension(args, config, manager):
             async def demo(name: str, b: dict = Body(default={})):  # noqa: B008
                 import asyncio
 
-                known(name)
+                await asyncio.to_thread(known, name)
                 try:
                     seed = int(b.get("seed", 1))
                 except (TypeError, ValueError):
@@ -192,7 +287,7 @@ def make_extension(args, config, manager):
             async def run(name: str, b: dict = Body(default={})):  # noqa: B008
                 import asyncio
 
-                known(name)
+                await asyncio.to_thread(known, name)
                 try:
                     path = inside(data_dir, str(b.get("path", "")))
                 except ValueError as exc:
@@ -214,6 +309,7 @@ def make_extension(args, config, manager):
                 }
 
         def status(self) -> dict[str, Any] | None:
-            return None
+            run = self.slot.view()
+            return {"running": run} if run else None
 
     return Invent()

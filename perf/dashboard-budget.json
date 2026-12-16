@@ -1,0 +1,12 @@
+{
+  "_about": "Page budget for the sdrbox dashboard, checked by sdrbox/tests_ui/test_dashboard.py::test_page_budget (CI job \"Dashboard in a browser\") against `sdrbox serve --simulate demo`. Measured 2026-12-16 after the dashboard performance pass: first load 47 kB in 18 requests, full status 45 kB, change events ~1 kB, 3 ms of script per second, 4.5k DOM nodes. The limits leave room for slow CI runners and new panels; raise one only with a reason in the PR.",
+  "first_load_kb": 150,
+  "first_load_requests": 32,
+  "status_event_kb": 90,
+  "delta_event_kb": 4,
+  "requests_per_minute": 12,
+  "update_ms_mean": 40,
+  "busy_ms_per_s": 80,
+  "dom_nodes": 9000,
+  "heap_growth_mb": 6
+}
