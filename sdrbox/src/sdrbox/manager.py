@@ -12,7 +12,7 @@ from . import commands
 from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend
 from .leases import LeaseManager
-from .supervisor import Job, Supervisor
+from .supervisor import HANDOVER, Job, Supervisor
 
 
 class StationError(RuntimeError):
@@ -139,12 +139,21 @@ class Manager:
             argv = commands.build(run_as, r.device, r.spec, self.settings)
         except commands.CommandError as exc:
             raise StationError(str(exc)) from None
+        borrowed = self.leases.holder(key)
         self._preempt(key, f"station {st.name} started on this radio")
+        took_over = False
         for job in self.supervisor.active_on(key):
             if job.name != st.name:
                 self.supervisor.stop(job.name)
                 self.emit("stopped", station=job.name)
-        return self.supervisor.start(st.name, key, argv, restart=commands.restarts(st))
+                took_over = True
+        # The radio may still be open for a moment: by the job just stopped,
+        # a view that let go, or OpenWebRX+ until the bridge restarts it.
+        busy = bool(r.device and r.device.get("in_use"))
+        handover = HANDOVER if (took_over or busy or borrowed not in (None, st.name)) else 0.0
+        return self.supervisor.start(
+            st.name, key, argv, restart=commands.restarts(st), handover=handover
+        )
 
     def check_command(self, conf: Config, name: str) -> None:
         """Raise commands.CommandError (a ValueError) when station `name` of

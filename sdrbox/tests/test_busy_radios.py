@@ -109,3 +109,39 @@ def test_manager_keeps_a_busy_hackrf(tmp_path):
     assert dev["present"] and dev["in_use"]
     (present,) = [r for r in health.check(m) if r.check == "present"]
     assert present.status == "PASS" and "in use by another program" in present.detail
+
+
+def test_taking_a_radio_over_starts_with_a_handover():
+    from helpers import py
+
+    backend = BusyAwareBackend()
+    conf = parse(
+        yaml.safe_load(
+            """
+devices:
+  hackrf: {match: {driver: hackrf}}
+stations:
+  a: {device: hackrf, run: free}
+  b: {device: hackrf, run: free, autostart: false}
+"""
+        )
+    )
+    m = Manager(conf, backend)
+    try:
+        key = m.device_key("hackrf")
+        first = m.supervisor.start("x", key, py("import time; time.sleep(30)"))
+        assert first.handover_until == 0
+        m.start_station("a")  # takes the radio from x
+        assert m.supervisor.get("x").state == "stopped"
+        # held jobs have no process; the handover window is set all the same
+        assert m.supervisor.get("a").handover_until > 0
+        m.stop_station("a")
+        m.start_station("b")  # radio free and listed: no handover
+        assert m.supervisor.get("b").handover_until == 0
+        m.stop_station("b")
+        backend.busy = True  # OpenWebRX+ still has it open
+        m.refresh()
+        m.start_station("a")
+        assert m.supervisor.get("a").handover_until > 0
+    finally:
+        m.shutdown()
