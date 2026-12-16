@@ -43,6 +43,7 @@ check "sdr-soapyremote.service enabled" test -L /etc/systemd/system/multi-user.t
 check "usbfs limit lifted at boot" grep -q usbfs_memory_mb /etc/tmpfiles.d/sdr-edge.conf
 check "socket buffers for SoapyRemote" test -f /etc/sysctl.d/60-sdr-soapyremote.conf
 check "kernel driver blacklist" test -f /etc/modprobe.d/sdr-box-blacklist.conf
+check "blacklist keeps the kernel Airspy driver off" grep -qx "blacklist airspy" /etc/modprobe.d/sdr-box-blacklist.conf
 check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
 check "user sdr in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev'
 check "first-boot unit present" test -f /usr/lib/systemd/system/sdrbox-firstboot.service

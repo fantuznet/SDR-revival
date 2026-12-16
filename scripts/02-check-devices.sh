@@ -58,7 +58,10 @@ rtl_count() { rtl_test -t 2>&1 | sed -n 's/^Found \([0-9]\+\) device.*/\1/p'; }
 rtlsdr_identify() {
   usb_present "$USB_RTLSDR" || { record rtlsdr identify FAIL "no RTL2832U on USB"; return; }
   local n; n=$(rtl_count); n=${n:-0}
-  [[ $n -ge 1 ]] || { record rtlsdr identify FAIL "driver sees no device (blacklist applied? rebooted?)"; return; }
+  if [[ $n -lt 1 ]]; then
+    local why; why=$(holder_hint "$USB_RTLSDR")
+    record rtlsdr identify FAIL "driver sees no device${why:+: $why}${why:- (blacklist applied? rebooted?)}"; return
+  fi
   rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/^ */  /'
   local serials; serials=$(rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/.*SN: *//' | sort)
   if [[ $n -ge 2 && -n "$(uniq -d <<<"$serials")" ]]; then
@@ -96,7 +99,8 @@ airspy_identify() {
     if grep -q 'rc10' <<<"$fw"; then record airspy identify PASS "firmware $fw"
     else record airspy identify WARN "firmware $fw; current is v1.0.0-rc10-6 (see: sdrbox firmware flash airspy)"; fi
   else
-    record airspy identify FAIL "airspy_info could not open the device"
+    local why; why=$(holder_hint "$USB_AIRSPY")
+    record airspy identify FAIL "airspy_info could not open the device${why:+: $why}"
   fi
 }
 
@@ -124,7 +128,8 @@ hackrf_identify() {
   if grep -q 'Firmware Version' <<<"$out"; then
     record hackrf identify PASS "firmware $(sed -n 's/.*Firmware Version: *//p' <<<"$out" | head -n1) (Mayhem in HackRF mode is expected)"
   else
-    record hackrf identify FAIL "hackrf_info could not open the device"
+    local why; why=$(holder_hint "$USB_HACKRF")
+    record hackrf identify FAIL "hackrf_info could not open the device${why:+: $why}"
   fi
 }
 
