@@ -1,0 +1,357 @@
+"""JSON for the sdrbox dashboard's Invent and RF map panels.
+
+sdrbox runs this with the distro's python3 (the one with numpy and GNU
+Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
+
+    python3 -m sdrdsp.panel catalogue                       every invention, ratings, live plan
+    python3 -m sdrdsp.panel demo meteors --seed 3           simulated scene, self-checked
+    python3 -m sdrdsp.panel run hydrogen /srv/sdr/hi.sigmf-meta --set k=v
+    python3 -m sdrdsp.panel rfmap --freq 145M --lat 46.5 --lon 7.0
+    python3 -m sdrdsp.panel rfmap --demo                     the made-up demo town
+
+Nothing here receives or transmits: it reads recordings, logs and the RF map
+store, like `sdrdsp invent` and `sdrdsp rfmap` do.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from .inventions import guide, registry, score
+from .inventions._common import rounded
+from .units import parse_hz
+
+# Bands for the RF map's strip: the centre spot at each (label, Hz).
+STRIP = (
+    ("80 m", 3.6e6),
+    ("40 m", 7.1e6),
+    ("20 m", 14.2e6),
+    ("6 m", 50.2e6),
+    ("FM", 98e6),
+    ("Airband", 125e6),
+    ("2 m", 145e6),
+    ("70 cm", 435e6),
+    ("ADS-B", 1090e6),
+    ("Hydrogen", 1420.4e6),
+    ("2.4 GHz", 2.44e9),
+)
+LAYERS = (
+    "score",
+    "noise_db",
+    "manmade_db",
+    "lines_db",
+    "inband_dbm",
+    "overload_dbm",
+    "wifi_per_km2",
+    "category",
+)
+MAX_EMITTERS = 400
+MAX_LINES = 300
+
+
+def _live(name: str) -> dict | None:
+    """How `sdrdsp invent live` would feed this invention, or None before it existed."""
+    try:
+        from .inventions.live import plan
+    except ImportError:
+        return None
+    lv = plan(name)
+    return {
+        "kind": lv.kind,
+        "freq": lv.freq,
+        "seconds": lv.seconds,
+        "hint": lv.hint,
+        "why": lv.why,
+    }
+
+
+def catalogue() -> dict:
+    items = []
+    for name, mod in registry().items():
+        meta = mod.META
+        items.append(
+            {
+                "name": name,
+                "title": meta["title"],
+                "summary": meta.get("summary", ""),
+                "hardware": meta.get("hardware", ""),
+                "input": meta.get("input", ""),
+                "inventiveness": meta["inventiveness"],
+                "usefulness": meta["usefulness"],
+                "difficulty": meta["difficulty"],
+                "score": score(meta),
+                "references": [list(r) for r in meta.get("references", [])],
+                "doc": (mod.__doc__ or "").strip(),
+                "live": _live(name),
+                "guide": guide.guide(name, mod),
+            }
+        )
+    return {"inventions": items}
+
+
+class PanelError(Exception):
+    """Printed as {"error": ...} for sdrbox to show as it is."""
+
+
+def _finish(name: str, how: str, started: float, res: dict, warnings=()) -> dict:
+    return {
+        "name": name,
+        "how": how,
+        "ok": bool(res.get("ok", True)),
+        "seconds": round(time.monotonic() - started, 3),
+        "warnings": list(warnings),
+        "result": rounded(res),
+    }
+
+
+def demo(name: str, seed: int) -> dict:
+    reg = registry()
+    if name not in reg:
+        raise PanelError(guide.unknown(name, reg))
+    t = time.monotonic()
+    return _finish(name, "demo", t, reg[name].demo(seed))
+
+
+def run(name: str, path: str, opts: dict) -> dict:
+    reg = registry()
+    if name not in reg:
+        raise PanelError(guide.unknown(name, reg))
+    try:
+        _info, warnings = guide.check_input(name, path)
+    except guide.InputError as exc:
+        raise PanelError(str(exc)) from None
+    known = {k for k, _ in guide.options(reg[name])}
+    for k in opts:
+        if known and k not in known:
+            near = guide.close(k, known)
+            warnings.append(
+                f"{name} has no option {k!r}" + (f"; did you mean {near[0]}?" if near else "")
+            )
+    t = time.monotonic()
+    try:
+        res = reg[name].run(path, opts)
+    except Exception as exc:  # what to do about it, not a traceback
+        raise PanelError(guide.explain(name, exc)) from None
+    return _finish(name, "run", t, res, warnings)
+
+
+def _grid(a: np.ndarray, floor: float | None = None) -> list:
+    """Rows of numbers, 2 decimals; values at or below floor (no signal) become null."""
+    out = []
+    for row in a:
+        out.append(
+            [
+                None
+                if (floor is not None and v <= floor) or not math.isfinite(v)
+                else round(float(v), 2)
+                for v in row
+            ]
+        )
+    return out
+
+
+def rfmap(
+    freq: float,
+    lat: float | None,
+    lon: float | None,
+    radius: float,
+    cells: int,
+    count: int,
+    min_sep: float,
+    folder: Path | None,
+    use_demo: bool,
+    terrain: bool = False,
+    dem_dir: str | None = None,
+) -> dict:
+    from .rfmap import cli, model
+
+    source, note = "store", ""
+    scene = None
+    if not use_demo:
+        if folder is None:
+            from .context.store import default_dir
+
+            folder = default_dir() / "rfmap"
+        scene = cli.load_scene(folder)
+        if not (scene.emitters or scene.lines or scene.areas or scene.wifi):
+            note = (
+                f"No open data in {folder} yet: run `sdrdsp rfmap fetch` or "
+                "`sdrdsp rfmap import` on the box. Showing the made-up demo scene."
+            )
+            scene = None
+        elif lat is None or lon is None:
+            note = "No position: add `location: {lat, lon}` to the stations file. Showing the demo scene."
+            scene = None
+    if scene is None:
+        source = "demo"
+        scene = cli.demo_scene()
+        lat, lon = 46.5, 7.0
+    dem = None
+    if terrain:
+        from .propagation.cli import dem_dir as default_dem
+        from .propagation.dem import DEM
+
+        dem = DEM(dem_dir or default_dem(), fetch=False)
+    m = model.build(scene, lat, lon, freq, radius, cells, dem)
+    sites = model.suggest(m, count, min_sep)
+    north, south = float(m.lat[0, 0]), float(m.lat[-1, 0])
+    west, east = float(m.lon[0, 0]), float(m.lon[0, -1])
+
+    def inside(la, lo) -> bool:
+        return south <= la <= north and west <= lo <= east
+
+    emitters = [
+        {
+            "lat": e["lat"],
+            "lon": e["lon"],
+            "kind": e.get("kind", ""),
+            "name": e.get("name", ""),
+            "eirp_dbm": e.get("eirp_dbm"),
+            "inband": any(lo <= freq <= hi for lo, hi in e.get("bands", [])),
+        }
+        for e in scene.emitters
+        if inside(e["lat"], e["lon"])
+    ][:MAX_EMITTERS]
+    lines = [
+        {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
+        for ln in scene.lines
+        if any(inside(p[0], p[1]) for p in ln["points"])
+    ][:MAX_LINES]
+    centre = cells // 2
+    strip = []
+    for label, f in STRIP:
+        s = model.build(scene, lat, lon, f, radius, 21, dem)
+        strip.append(
+            {
+                "band": label,
+                "freq": f,
+                "score": round(float(s.score[10, 10]), 2),
+                "noise_db": round(float(s.noise_db[10, 10]), 1),
+                "best": round(float(s.score.max()), 2),
+            }
+        )
+    layers = {
+        "score": _grid(m.score),
+        "noise_db": _grid(m.noise_db),
+        "manmade_db": _grid(m.manmade_db),
+        "lines_db": _grid(m.lines_db),
+        "inband_dbm": _grid(m.inband_dbm, -199),
+        "overload_dbm": _grid(m.overload_dbm, -199),
+        "wifi_per_km2": _grid(m.wifi_per_km2),
+        "category": _grid(m.category.astype(float)),
+    }
+    return {
+        "source": source,
+        "note": note,
+        "freq": freq,
+        "centre": [lat, lon],
+        "radius_m": radius,
+        "cells": cells,
+        "cell_m": round(m.cell_m, 1),
+        "bounds": {"north": north, "south": south, "west": west, "east": east},
+        "layers": layers,
+        "categories": {str(v): k for k, v in model.CATEGORY_CODE.items()},
+        "here": {
+            "score": round(float(m.score[centre, centre]), 2),
+            "noise_db": round(float(m.noise_db[centre, centre]), 1),
+        },
+        "environment_cells": {
+            k: int((m.category == v).sum()) for k, v in model.CATEGORY_CODE.items()
+        },
+        "sites": rounded(sites),
+        "emitters": rounded(emitters, 5),
+        "lines": rounded(lines, 5),
+        "scene": {
+            "emitters": len(scene.emitters),
+            "lines": len(scene.lines),
+            "areas": len(scene.areas),
+            "wifi": len(scene.wifi),
+        },
+        "strip": strip,
+    }
+
+
+def _opts(pairs) -> dict:
+    out = {}
+    for p in pairs or []:
+        k, sep, v = p.partition("=")
+        if not sep:
+            raise SystemExit(f"--set wants KEY=VALUE, got {p!r}")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _metres(v: str) -> float:
+    v = str(v).strip().lower()
+    return float(v[:-1]) * 1000 if v.endswith("k") else float(v)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python3 -m sdrdsp.panel", description=__doc__)
+    sub = p.add_subparsers(dest="what", required=True)
+    sub.add_parser("catalogue")
+    d = sub.add_parser("demo")
+    d.add_argument("name")
+    d.add_argument("--seed", type=int, default=1)
+    r = sub.add_parser("run")
+    r.add_argument("name")
+    r.add_argument("input")
+    r.add_argument("--set", action="append", metavar="KEY=VALUE")
+    m = sub.add_parser("rfmap")
+    m.add_argument("--freq", default="145M")
+    m.add_argument("--lat", type=float)
+    m.add_argument("--lon", type=float)
+    m.add_argument("--radius", default="15k")
+    m.add_argument("--cells", type=int, default=61)
+    m.add_argument("--count", type=int, default=5)
+    m.add_argument("--min-sep", type=float, default=2000.0)
+    m.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    m.add_argument("--demo", action="store_true", help="the made-up demo scene")
+    m.add_argument("--terrain", action="store_true", help="shadow transmitters with the DEM")
+    m.add_argument("--dem", help="terrain tiles folder")
+    a = p.parse_args(argv)
+    try:
+        out = _answer(a)
+    except PanelError as exc:
+        json.dump({"error": str(exc)}, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 1
+    json.dump(out, sys.stdout, ensure_ascii=False, default=float)
+    sys.stdout.write("\n")
+    return 0
+
+
+def _answer(a) -> dict:
+    if a.what == "catalogue":
+        out = catalogue()
+    elif a.what == "demo":
+        out = demo(a.name, a.seed)
+    elif a.what == "run":
+        out = run(a.name, a.input, _opts(a.set))
+    else:
+        cells = max(11, min(int(a.cells), 121)) | 1  # odd: the site is the centre cell
+        out = rfmap(
+            parse_hz(a.freq),
+            a.lat,
+            a.lon,
+            max(1000.0, min(_metres(a.radius), 50_000.0)),
+            cells,
+            max(1, min(a.count, 20)),
+            a.min_sep,
+            Path(a.dir) if a.dir else None,
+            a.demo,
+            a.terrain,
+            a.dem,
+        )
+    return out
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
