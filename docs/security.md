@@ -41,7 +41,8 @@ it: `sudo systemctl enable --now sdr-box-firewall`.
 - Dashboard: `sudo sdrbox token` creates `/etc/sdrbox/token`; from then on
   the dashboard asks for it and scripts send it as a bearer token
   ([dashboard.md](dashboard.md)). Without a token anyone on the LAN can stop
-  and start stations, so create one, and always with `--allow-edit`.
+  and start stations, so create one, and always with `--allow-edit`. The TX
+  page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a token.
 - OpenWebRX+: its own users (`docker exec -it openwebrx openwebrx admin adduser
   <name>`).
 - Remote access: a VPN (WireGuard, Tailscale) rather than a port forward.

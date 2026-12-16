@@ -1,0 +1,138 @@
+# Transmitting from the dashboard
+
+The dashboard has a TX page at `http://<box>:8080/tx` (the **Transmit** link
+in the header). It sends from the HackRF or the bladeRF, only on the bands of
+the TX allowlist, with your callsign, for a limited time, and it writes down
+every step. It is for licensed amateurs: in Switzerland, an HB9 licence on
+the bands it covers.
+
+OpenWebRX+ stays receive-only. The page does not touch it, except that the
+TX guard pauses the OpenWebRX+ station near the TX frequency (see below).
+
+## Turning it on
+
+The page is off until all three of these hold:
+
+1. sdrbox runs with `--allow-tx`. On the box (keep any other options you
+   already have in that file, such as `--allow-edit`):
+
+   ```sh
+   echo 'SDRBOX_ARGS=--allow-tx' | sudo tee /etc/default/sdrbox
+   sudo systemctl restart sdrbox
+   ```
+
+2. A dashboard token exists (`sudo sdrbox token`). The rest of the dashboard
+   may stay open on your LAN, but the TX page and its API need the login.
+3. Your licence is in `/etc/sdrbox/stations.yaml`:
+
+   ```yaml
+   licence: {country: CH, callsign: HB9GUS}
+   ```
+
+   Every transmission identifies with this callsign. The page shows it and
+   never lets you type another one.
+
+Until then the page lists what is missing. Receiving is not affected.
+
+![TX page, armed](img/sdrbox-tx.png)
+
+## What it sends
+
+| Mode | On air | ID |
+| --- | --- | --- |
+| CW beacon | `<text> DE <CALL>` (VVV by default), a steady carrier, `DE <CALL> K` | Morse, start and end |
+| Test tone (NBFM) | the same message as MCW (800 Hz keyed tone, FM), a 1 kHz tone, the ID again | MCW, start and end |
+| APRS packet | 1 to 5 AX.25 UI frames, AFSK1200 over NBFM, `<CALL>>APZSDR` with your text, no digipeater path | the packet's source address |
+| Playback | one of your own IQ recordings (the capture folders of the [workbench](workbench.md)) at its own sample rate, centred on the frequency | CW `DE <CALL>` 25 kHz above the centre, before and after |
+
+For APRS, the source may carry an SSID (`callsign: HB9GUS-7` in `licence:`).
+Playback sends the whole recording span, so all of it must fit inside one
+band: a 2 MS/s recording needs 2 MHz of band, which in 2 m means centred on
+145 MHz exactly. The HackRF sends 2 to 20 MS/s, so record at 2 MS/s or more if
+you want to play a recording back on it.
+
+The page runs `sdrdsp tx-test` for each transmission, the same command you
+can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
+
+## Arm, confirm, stop
+
+1. Pick the radio, the mode and the frequency, set the TX gain, tick
+   **Dummy load or filtered antenna connected** and press **Arm**. sdrbox
+   checks the power limits and asks `sdrdsp tx-test --check` whether the
+   signal and the LO (which leaks) both sit inside one band. A refusal is
+   shown under the form.
+2. The armed card shows what will go out: band, LO, length, and the receive
+   stations the guard will pause. Type your callsign and press
+   **Transmit** within `arm_seconds` (60 s by default). One armed request at
+   a time; arming again replaces it.
+3. **STOP** (or Escape on the page) ends the transmission at once: sdrbox
+   sends Ctrl-C to sdrdsp, and kills it 3 s later if it is still running.
+   It also stops by itself after its planned length plus 15 s, and when
+   sdrbox stops.
+
+The dashboard header shows **ON AIR** with the frequency while it sends.
+Only one transmission runs at a time, and none while `sdrdsp tx-test` from
+the command line holds the TX guard.
+
+## The TX guard and the radio
+
+When a transmission starts, the [TX guard](rf-frontend.md#transmitting-in-the-same-box)
+pauses every running receive station within `tx_guard: guard` of the
+frequency, the ones listed under `tx_guard: pause`, and the station that holds
+the transmitting radio. sdrbox then holds that radio's lease, so the
+scheduler cannot start a station on it meanwhile. When the transmission
+ends, the lease is released and the paused stations start again.
+
+## Limits
+
+```yaml
+tx_console:
+  max_seconds: 120                      # longest transmission (tx_guard: max_seconds caps it too)
+  max_gain: {hackrf: 10, bladerf: -10}  # TX gain ceilings in dB
+  allow_amp: false                      # HackRF 14 dB amplifier
+  arm_seconds: 60                       # how long an armed request waits for Transmit
+  audit_log: /var/lib/sdrbox/tx-audit.jsonl
+  modes: [cw, nbfm, aprs, playback]     # leave out the modes you do not want
+```
+
+The gain ranges are those of `sdrdsp tx-test`: HackRF VGA 0 to 47 dB,
+bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF
+at -10 dB at most, which is milliwatts. Raise them only after measuring the
+output into an attenuator.
+
+The band allowlist is the one every TX path uses: `config/tx-bands.toml` in
+the checkout, or `$SDRDSP_TX_BANDS`, else the built-in 2 m, 70 cm and 23 cm.
+`python3 -m sdrdsp tx-bands` prints it. Receive regions never change it
+([regions.md](regions.md)). The bladeRF needs the XB-200 for 2 m; the
+device's `options:` (for example `xb200: auto`) are passed to sdrdsp.
+
+## Audit log
+
+Every arm, refusal, transmission, stop and end is one JSON line in
+`/var/lib/sdrbox/tx-audit.jsonl`: time (UTC), event, client address, radio,
+frequency, mode, gain, amplifier, the command line, the exit code and why it
+stopped. The page shows the last 25; `GET /api/tx/audit?limit=N` returns
+more. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
+keeps a copy.
+
+## API
+
+All need the login (cookie or `Authorization: Bearer <token>`) and POSTs the
+`X-Sdrbox: 1` header, like the rest of the dashboard.
+
+| Call | Does |
+| --- | --- |
+| `GET /api/tx/console` | state: enabled and why not, radios, modes, bands, recordings, armed request, what is on air |
+| `POST /api/tx/arm` | `{"device": "hackrf", "mode": "cw", "freq": "432.5M", "gain": 5, "amp": false, "text": "", "aprs_text": "", "packets": 1, "recording": "<capture id>", "dummy_load": true}` |
+| `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}` |
+| `POST /api/tx/stop` | stops what is on air |
+| `POST /api/tx/disarm` | drops the armed request |
+| `GET /api/tx/audit` | the newest audit lines first |
+
+## Trying it without radios
+
+`sdrbox --simulate demo serve --allow-tx --token-file <file>` with a
+`licence:` in the stations file shows the page with simulated radios. Arm and
+the band check are real; Transmit runs a stand-in that sends nothing (the
+page shows **simulated**). The audit log then goes to `tx-audit.jsonl` in the
+data directory unless `tx_console: audit_log` says otherwise.
