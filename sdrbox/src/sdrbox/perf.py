@@ -5,6 +5,8 @@
     sdrbox perf run --areas api,storage  # some areas only
     sdrbox perf compare a.json b.json    # side by side, as a Markdown table
     sdrbox perf show a.json
+    sdrbox perf check a.json --baseline perf/baselines.json   # fail on regressions
+    sdrbox perf baseline a.json --baseline perf/baselines.json  # record them
 
 Areas (the first two run here, the others in `python3 -m sdrdsp perf`, the
 interpreter with GNU Radio):
@@ -16,6 +18,14 @@ interpreter with GNU Radio):
     stream     sample format conversion, pipes, the GNU Radio scheduler
     dsp        FFTs and the real sdrdsp receive chains at radio rates
     decoders   built-in signal/Morse events, multimon-ng, Dire Wolf
+    tx         transmit timing without a radio: Morse keying, APRS AFSK, the
+               tx-test and gadget flowgraphs (samples, latency, carrier
+               error, peak level, underruns, CPU)
+
+Each sdrdsp area runs in its own process, so its "peak memory" row is that
+area's alone. `sdrbox perf check` holds a report against a recorded
+baseline (sdrbox.perfguard) and fails when a number moved past what its
+guard allows; CI runs it on every pull request.
 
 No radio is opened and nothing is transmitted; every run does the same
 amount of work, so reports from a Debian i5, an Ubuntu Pi 4 and the CI
@@ -47,7 +57,7 @@ from . import __version__
 from .extensions import Extension
 
 LOCAL_AREAS = ("api", "storage")
-SDRDSP_AREAS = ("stream", "dsp", "decoders")
+SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
 AREAS = LOCAL_AREAS + SDRDSP_AREAS
 DEFAULT_OUT = Path("/var/lib/sdrbox/perf")
 SCHEMA = 1
@@ -482,6 +492,25 @@ def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
 def run_sdrdsp(
     areas: Sequence[str], quick: bool, runner: Runner | None = None
 ) -> tuple[list, dict]:
+    """Each area in its own `python3 -m sdrdsp perf` process (so its peak
+    memory is its own); results in order, env from the first run that worked
+    with the median machine speed index of all of them."""
+    results: list = []
+    env: dict = {}
+    speeds: list[float] = []
+    for area in areas:
+        got, area_env = _run_sdrdsp_area(area, quick, runner)
+        results += got
+        if area_env:
+            env = env or dict(area_env)
+            if area_env.get("speed_index"):
+                speeds.append(area_env["speed_index"])
+    if speeds:
+        env["speed_index"] = statistics.median(speeds)
+    return results, env
+
+
+def _run_sdrdsp_area(area: str, quick: bool, runner: Runner | None) -> tuple[list, dict]:
     from .sdrdsp_jobs import default_python, default_repo_dir
 
     runner = runner or _run
@@ -494,7 +523,7 @@ def run_sdrdsp(
         "sdrdsp",
         "perf",
         "--areas",
-        ",".join(areas),
+        area,
     ]
     if quick:
         argv.append("--quick")
@@ -505,11 +534,9 @@ def run_sdrdsp(
         report = None
     if report is None:
         reason = (stderr.strip().splitlines() or [f"exit {code}"])[-1][:300]
-        skipped = [
-            _result(a, "sdrdsp perf", 0, "", skipped=True, note=f"sdrdsp unavailable: {reason}")
-            for a in areas
-        ]
-        return skipped, {}
+        return [
+            _result(area, "sdrdsp perf", 0, "", skipped=True, note=f"sdrdsp unavailable: {reason}")
+        ], {}
     return report.get("results", []), report.get("env", {})
 
 
@@ -797,3 +824,6 @@ def add_commands(sub) -> None:
     s = psub.add_parser("show", help="one report as a Markdown table")
     s.add_argument("reports", nargs=1)
     s.set_defaults(func=cmd_compare)
+    from . import perfguard
+
+    perfguard.add_commands(psub)

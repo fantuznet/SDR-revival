@@ -25,7 +25,9 @@
         : '<span class="muted">No device assigned to OpenWebRX+.</span>';
       const problems = [...b.errors.map((e) => `<div style="color:var(--fail)">${esc(e)}</div>`),
                         ...b.warnings.map((w) => `<div style="color:var(--warn)">${esc(w)}</div>`)].join("");
-      el.innerHTML = `${devs}
+      // Rendered on every live update: patch in place so the "Sync now"
+      // button a user is pressing survives (static/dom.js).
+      sdrbox.patch(el, `${devs}
         <table class="small" style="margin-top:8px">
           <tr><td class="muted">Settings</td><td><code>${esc(b.settings)}</code></td></tr>
           <tr><td class="muted">Last check</td><td>${esc(ago(b.last_sync))}${b.pending ? ' <span class="tag">pending</span>' : ""}</td></tr>
@@ -34,7 +36,7 @@
           <tr><td class="muted">Restart with</td><td><code>${esc(b.restart || "(none)")}</code></td></tr>
         </table>
         ${problems ? `<div class="small" style="margin-top:6px">${problems}</div>` : ""}
-        <div class="row"><button onclick="sdrbox.post('/api/openwebrx/sync')">Sync now</button></div>`;
+        <div class="row"><button onclick="sdrbox.post('/api/openwebrx/sync')">Sync now</button></div>`);
     },
   });
 })();
