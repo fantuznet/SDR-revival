@@ -55,11 +55,12 @@ from typing import Any
 
 from . import __version__
 from .extensions import Extension
+from .paths import native
 
 LOCAL_AREAS = ("api", "storage")
 SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
 AREAS = LOCAL_AREAS + SDRDSP_AREAS
-DEFAULT_OUT = Path("/var/lib/sdrbox/perf")
+DEFAULT_OUT = native("/var/lib/sdrbox/perf")
 SCHEMA = 1
 # Bytes per second a recording of each radio writes (ci16: 4 B/sample, ci8 2 B).
 RECORD_RATES = {"airspy 10 MS/s ci16": 40e6, "bladeRF 40 MS/s ci16": 160e6}

@@ -14,6 +14,10 @@ import pytest
 from sdrdsp import gpuinfo
 from sdrdsp.gpuinfo import NVIDIA
 
+# Linux driver advice: fake sysfs trees ("0000:01:00.0" is not a Windows file
+# name) and the apt/ubuntu-drivers shell planner.
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Linux sysfs and apt")
+
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRE = os.environ.get("SDRDSP_REQUIRE_VULKAN") == "1"
 

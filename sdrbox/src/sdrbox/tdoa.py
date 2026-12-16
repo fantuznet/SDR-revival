@@ -61,9 +61,10 @@ from typing import Any
 from . import bench, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy
+from .paths import native
 from .units import format_hz, parse_hz
 
-DEFAULT_FIXES = Path("/var/lib/sdrbox/tdoa/fixes.jsonl")
+DEFAULT_FIXES = native("/var/lib/sdrbox/tdoa/fixes.jsonl")
 OWNER = "tdoa"
 SIM_RADIUS_M = 1500.0  # the simulated target circles the nodes' centre at this distance
 SIM_STEPS = 24  # ... once every this many runs

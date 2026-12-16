@@ -17,8 +17,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-WSPR_LOG = Path("/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
-APRS_LOG = Path("/var/lib/sdrbox/aprs/packets.log")
+from .paths import native
+
+WSPR_LOG = native("/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
+APRS_LOG = native("/var/lib/sdrbox/aprs/packets.log")
 TAIL_BYTES = 2_000_000  # logs grow forever; the panel looks at the recent end
 
 

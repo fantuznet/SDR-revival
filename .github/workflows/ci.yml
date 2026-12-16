@@ -561,12 +561,17 @@ jobs:
     with:
       quick: true
 
+  windows:
+    # The portable Windows zip: sdrbox tests on Windows, build, smoke test.
+    name: Windows
+    uses: ./.github/workflows/windows.yml
+
   gate:
     # The one check to require in branch rules: it passes only when every
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, ais-acars, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf]
+    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, ais-acars, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

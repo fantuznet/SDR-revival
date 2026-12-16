@@ -166,7 +166,7 @@ def test_cli_check_and_baseline(tmp_path):
     summary = tmp_path / "summary.md"
     code, text = run("perf", "check", str(rep), "--baseline", str(base), "--summary", str(summary))
     assert code == 0 and "0 past it" in text.replace("**", "")
-    assert summary.read_text() == text
+    assert summary.read_text(encoding="utf-8") == text
     slow = tmp_path / "slow.json"
     slow.write_text(json.dumps(report(edge=50.0)))
     code, text = run("perf", "check", str(slow), "--baseline", str(base))

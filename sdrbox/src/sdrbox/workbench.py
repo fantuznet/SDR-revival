@@ -37,7 +37,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 import shlex
 import statistics
 import subprocess
@@ -50,8 +49,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, oscompat
 from .extensions import Extension
+from .paths import native
 from .store import TEXT_PARSERS, Store, classify
 
 # SigMF datatype -> bytes per complex sample
@@ -304,19 +304,22 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
         return argv, "rtl_433"
     # FM audio decoders: sdrdsp demodulates, the decoder reads the audio as from rtl_fm.
     if st.decoder == "direwolf":
-        out, consumer = "fd:3", commands.direwolf_cmd(settings, 48000)
+        out, consumer = oscompat.sample_out(), commands.direwolf_cmd(settings, 48000)
     else:
         modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
         flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
-        out, consumer = "fd:3:22050", f"multimon-ng -t raw {flags} -"
+        out, consumer = oscompat.sample_out(22050), f"multimon-ng -t raw {flags} -"
     rx = [*prefix, "rx", f"file:{path}", str(st.freq), "nbfm", "--out", out]
     if realtime:
         rx.append("--realtime")
     sdrdsp_jobs.assert_receive_only(rx)
     # fd 3 carries the audio; GNU Radio's own chatter on stdout goes to stderr.
     # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
-    pipe = f"{shlex.join(rx)} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | {consumer}"
-    return ["sh", "-c", pipe], st.decoder
+    pipe = (
+        f"{shlex.join(rx)}{oscompat.SAMPLE_REDIRECT} | dd bs=4096 iflag=fullblock status=none | "
+        f"{consumer}"
+    )
+    return oscompat.shell_argv(pipe), st.decoder
 
 
 def parse_output(line: str, decoder: str) -> dict | None:
@@ -346,6 +349,7 @@ class Replays:
         self.settings = settings
         self.popen = popen
         self._procs: dict[int, subprocess.Popen] = {}
+        self._stopping: set[int] = set()  # stop() asked: any exit code means "stopped"
         self._threads: dict[int, threading.Thread] = {}
         self._lock = threading.Lock()
 
@@ -407,8 +411,9 @@ class Replays:
             proc = self._procs.get(run_id)
         if proc is None or proc.poll() is not None:
             return False
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, 15)
+        with self._lock:
+            self._stopping.add(run_id)
+        oscompat.signal_group(proc.pid, oscompat.SIGTERM)
         return True
 
     def _run(self, run_id: int, station: str, argv, decoder: str, capture: dict) -> None:
@@ -425,7 +430,7 @@ class Replays:
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
                 text=True,
-                start_new_session=True,
+                **oscompat.GROUP,
             )
         except OSError as exc:
             self.store.end_run(run_id, "failed", {"error": str(exc)})
@@ -451,7 +456,17 @@ class Replays:
                     batch = []
             code = proc.wait()
             err_t.join(5)
-            state = "done" if code == 0 else ("stopped" if code in (-15, 143) else "failed")
+            with self._lock:
+                asked = run_id in self._stopping
+                self._stopping.discard(run_id)
+            # Killed by stop(): SIGTERM on Linux (-15, or 143 through sh); on
+            # Windows Ctrl-Break leaves 0xC000013A, so stop() itself is the record.
+            if code == 0:
+                state = "done"
+            elif asked or code in (-15, 143):
+                state = "stopped"
+            else:
+                state = "failed"
         finally:
             if batch:
                 self.store.add_many(batch, run_id=run_id)
@@ -1009,7 +1024,7 @@ def _fmt_bytes(n: int) -> str:
 def cmd_captures_list(args, out) -> int:
     from . import config as cfg
 
-    data = Path(args.data_dir) if args.data_dir else Path("/srv/sdr")
+    data = Path(args.data_dir) if args.data_dir else native("/srv/sdr")
     dirs = [Path(d) for d in args.dir] or [data / "recordings"]
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)

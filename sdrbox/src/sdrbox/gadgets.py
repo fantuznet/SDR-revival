@@ -15,8 +15,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-HUNT_DIR = Path("/srv/sdr/hunt")
-SALT_FILE = Path("/var/lib/sdrbox/bestiary.salt")
+from .paths import native
+
+HUNT_DIR = native("/srv/sdr/hunt")
+SALT_FILE = native("/var/lib/sdrbox/bestiary.salt")
 CACHE_S = 30.0
 # The live status asks every second. Building the bestiary reads and parses
 # every rtl_433 message of the last 30 days (seconds of CPU on a busy box),

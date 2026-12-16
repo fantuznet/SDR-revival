@@ -37,8 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from .invent import PanelError, sdrdsp_json
+from .paths import native
 
-SPACEWX_DIR = Path("/var/lib/sdrbox/spacewx")
+SPACEWX_DIR = native("/var/lib/sdrbox/spacewx")
 SPACEWX_EVERY_S = 120.0  # sdrdsp only fetches the sources that are due
 STATS_EVERY_S = 60.0
 PASSES_EVERY_S = 600.0

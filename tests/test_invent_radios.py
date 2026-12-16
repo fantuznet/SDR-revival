@@ -265,6 +265,7 @@ def test_wspr_c2_puts_the_signal_where_wsprd_looks(tmp_path):
     assert np.allclose(q[1::2][:100], -z.imag[:100], atol=1e-6)  # wsprd negates Q back
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in wsprd is a #! shell script")
 def test_wspr_live_block_runs_wsprd_and_reads_its_spots(tmp_path):
     fake = tmp_path / "wsprd"
     fake.write_text(
@@ -345,6 +346,8 @@ def test_aprs_live_through_direwolf_at_the_radio_rate(tmp_path, driver):
     pytest.importorskip("gnuradio.gr")
     if not shutil.which("direwolf"):
         pytest.skip("direwolf not installed")
+    if sys.platform == "win32":
+        pytest.skip("Dire Wolf on Windows needs a sound card; CI runners have none")
     from sdrdsp.testsignal import write_test_recording
 
     rate, dtype = RADIOS[driver]

@@ -43,10 +43,11 @@ import yaml
 
 from . import __version__
 from . import config as cfg
+from .paths import native
 
 FORMAT = 1
-_TOKEN = Path("/etc/sdrbox/token")
-_MESSAGES = Path("/var/lib/sdrbox/messages.db")
+_TOKEN = native("/etc/sdrbox/token")
+_MESSAGES = native("/var/lib/sdrbox/messages.db")
 
 
 @dataclass(frozen=True)
@@ -60,15 +61,15 @@ def default_items(config_path: Path) -> list[Item]:
     config_path = config_path.resolve()
     items = [
         Item("stations", config_path, "file"),
-        Item("sdrbox-etc", Path("/etc/sdrbox"), "dir"),
-        Item("box-settings", Path("/etc/sdr-box.conf"), "file"),
+        Item("sdrbox-etc", native("/etc/sdrbox"), "dir"),
+        Item("box-settings", native("/etc/sdr-box.conf"), "file"),
         Item("sdrbox-defaults", Path("/etc/default/sdrbox"), "file"),
-        Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
+        Item("tx-bands", native("/etc/sdrdsp/tx-bands.toml"), "file"),
     ]
     from . import wear
 
     db = wear.store_path()
-    owrx: Path | None = Path("/var/lib/openwebrx")
+    owrx: Path | None = native("/var/lib/openwebrx")
     try:
         conf = cfg.load(config_path)
         store = conf.sections.get("store") or {}
@@ -80,13 +81,13 @@ def default_items(config_path: Path) -> list[Item]:
     except (cfg.ConfigError, yaml.YAMLError):
         pass  # a broken stations file still gets backed up, with the default paths
     items.append(Item("messages", db, "sqlite"))
-    items.append(Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"))
-    items.append(Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"))
-    items.append(Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"))
+    items.append(Item("calibration", native("/var/lib/sdrbox/calibration"), "dir"))
+    items.append(Item("tdoa-fixes", native("/var/lib/sdrbox/tdoa"), "dir"))
+    items.append(Item("tx-audit", native("/var/lib/sdrbox/tx-audit.jsonl"), "file"))
     if owrx is not None:
         items.append(Item("openwebrx", owrx, "dir"))
     # /etc/sdrbox holds the stations file in a default install: keep one copy.
-    if config_path.parent == Path("/etc/sdrbox"):
+    if config_path.parent == native("/etc/sdrbox"):
         items = [i for i in items if i.name != "stations"]
     return items
 
@@ -342,14 +343,14 @@ def _restore_permissions(fd: int, target: Path, mode: int) -> None:
         elif target in (_TOKEN, _MESSAGES):
             # Only the installed paths use this host's service accounts. A
             # staging tree (--root) may have an entirely different passwd file.
-            import grp
-            import pwd
-
             try:
+                import grp
+                import pwd
+
                 gid = grp.getgrnam("plugdev").gr_gid
                 uid = 0 if target == _TOKEN else pwd.getpwnam("sdr").pw_uid
-            except KeyError:
-                pass  # No installed service account: leave the caller as owner.
+            except (ImportError, KeyError):
+                pass  # No installed service account (or Windows): leave the caller as owner.
             else:
                 os.fchown(fd, uid, gid)
                 mode = 0o640 if target == _TOKEN else 0o600
