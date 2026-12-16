@@ -13,6 +13,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
+  X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
+  NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
+  outlook (160 m to 23 cm) with MUF, LUF and foF2; sunrise, sunset, grey
+  line and aurora odds; the next satellite passes; decodes per band and
+  hour, ADS-B aircraft, WSPR spots and APRS stations from the box itself;
+  and checked references (IARU Region 1 band plans, USKA, OFCOM, CEPT
+  T/R 61-01, SWPC, KC2G). Fetched in the background into a cache, each
+  source at its own pace with a timeout: the page never waits, and offline
+  it shows the cached copy with its age (`GET /api/hamwx`,
+  `POST /api/hamwx/refresh`, `sdrbox serve --spacewx-dir`,
+  `--spacewx-offline`). Docs: docs/ham-info.md.
 - Dashboard page budget: `perf/dashboard-budget.json` caps what the page
   costs a browser (first load, live event sizes, requests per minute,
   drawing time per update, main-thread time, DOM size, memory growth);

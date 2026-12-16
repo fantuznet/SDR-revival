@@ -24,6 +24,7 @@
     python3 -m sdrdsp context fetch                      # quakes, storms, Kp, flares, ionosondes
     python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
     python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
+    python3 -m sdrdsp spacewx                            # SFI, Kp, flares, band outlook, grey line
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
@@ -682,6 +683,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_context(sub)
     add_prop(sub)
     add_rfmap(sub)
+
+    from .spacewx import add_parser as add_spacewx
+
+    add_spacewx(sub)
 
     from .hub.cli import add_parser as add_hub
 
