@@ -13,17 +13,28 @@ TX guard pauses the OpenWebRX+ station near the TX frequency (see below).
 
 The page is off until all three of these hold:
 
-1. sdrbox runs with `--allow-tx`. On the box (keep any other options you
-   already have in that file, such as `--allow-edit`):
+1. **TX is switched on**, in either of two ways:
+
+   ```sh
+   sudo sdrbox tx on        # takes effect at once, no restart
+   sudo sdrbox tx off       # off again
+   sudo sdrbox tx status    # what is still missing
+   ```
+
+   `sdrbox tx on` creates `/etc/sdrbox/tx-enabled`; only root can, so only
+   an administrator of the box can turn TX on. The other way is the serve
+   option, kept on until the service is changed again (keep any other
+   options you already have in that file, such as `--allow-edit`):
 
    ```sh
    echo 'SDRBOX_ARGS=--allow-tx' | sudo tee /etc/default/sdrbox
    sudo systemctl restart sdrbox
    ```
 
-2. A dashboard token exists (`sudo sdrbox token`). The rest of the dashboard
-   may stay open on your LAN, but the TX page and its API need the login.
-3. Your licence is in `/etc/sdrbox/stations.yaml`:
+2. **A dashboard token exists** (`sudo sdrbox token`). The rest of the
+   dashboard may stay open on your LAN, but the TX page and its API need the
+   login.
+3. **Your licence is in `/etc/sdrbox/stations.yaml`**:
 
    ```yaml
    licence: {country: CH, callsign: HB9GUS}
@@ -33,6 +44,21 @@ The page is off until all three of these hold:
    never lets you type another one.
 
 Until then the page lists what is missing. Receiving is not affected.
+
+## What an administrator can change
+
+Everything that loosens a limit is a file only root can write, so it cannot
+be changed from the browser:
+
+| To | Change |
+| --- | --- |
+| Turn the page on or off | `sudo sdrbox tx on` / `off` |
+| Add a band (6 m, 13 cm, ...) | `/etc/sdrdsp/tx-bands.toml` (copy `/usr/share/sdrdsp/examples/tx-bands.example.toml`); the page shows which file it uses |
+| More power, the HackRF amplifier, longer transmissions | `tx_console: max_gain`, `allow_amp`, `max_seconds` in the stations file |
+| Which receivers pause | `tx_guard: guard` and `pause` in the stations file |
+| Transmit without pausing anything | `sdrdsp tx-test ... --no-guard` from a shell on the box; the page always uses the guard |
+
+The callsign ID, the band check and the audit log cannot be switched off.
 
 ![TX page, armed](img/sdrbox-tx.png)
 
@@ -56,15 +82,17 @@ can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licen
 
 ## Arm, confirm, stop
 
-1. Pick the radio, the mode and the frequency, set the TX gain, tick
+1. Pick the radio, the mode and the frequency (a plain number is MHz:
+   `432.5`; the line under the field says which band it falls in), set the TX gain, tick
    **Dummy load or filtered antenna connected** and press **Arm**. sdrbox
    checks the power limits and asks `sdrdsp tx-test --check` whether the
    signal and the LO (which leaks) both sit inside one band. A refusal is
    shown under the form.
 2. The armed card shows what will go out: band, LO, length, and the receive
    stations the guard will pause. Type your callsign and press
-   **Transmit** within `arm_seconds` (60 s by default). One armed request at
-   a time; arming again replaces it.
+   **Transmit** within `arm_seconds` (60 s by default); the button stays
+   grey until the callsign matches. One armed request at a time; arming
+   again replaces it, and changing the form drops it.
 3. **STOP** (or Escape on the page) ends the transmission at once: sdrbox
    sends Ctrl-C to sdrdsp, and kills it 3 s later if it is still running.
    It also stops by itself after its planned length plus 15 s, and when
@@ -100,8 +128,9 @@ bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF
 at -10 dB at most, which is milliwatts. Raise them only after measuring the
 output into an attenuator.
 
-The band allowlist is the one every TX path uses: `config/tx-bands.toml` in
-the checkout, or `$SDRDSP_TX_BANDS`, else the built-in 2 m, 70 cm and 23 cm.
+The band allowlist is the one every TX path uses: `$SDRDSP_TX_BANDS`, else
+`/etc/sdrdsp/tx-bands.toml`, else `config/tx-bands.toml` in a checkout, else
+the built-in 2 m, 70 cm and 23 cm.
 `python3 -m sdrdsp tx-bands` prints it. Receive regions never change it
 ([regions.md](regions.md)). The bladeRF needs the XB-200 for 2 m; the
 device's `options:` (for example `xb200: auto`) are passed to sdrdsp.

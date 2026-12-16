@@ -1,0 +1,11 @@
+[Unit]
+Description=Restart the SDR box suite when sdrbox asks (new position or settings)
+Documentation=file:///usr/share/doc/sdrbox/README.md
+
+[Path]
+# sdrbox runs as user sdr without the rights to restart services; the
+# dashboard's "Restart SDR box suite" button writes this file.
+PathChanged=/var/lib/sdrbox/suite-restart
+
+[Install]
+WantedBy=multi-user.target

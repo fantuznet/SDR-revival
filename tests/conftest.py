@@ -29,6 +29,11 @@ settings.register_profile("dev", parent=settings.get_profile("ci"), max_examples
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 
+# The position set from the dashboard (/var/lib/sdrbox/location.yaml) must not
+# leak into tests run on a real box; tests that set one point this elsewhere.
+os.environ["SDRBOX_LOCATION_FILE"] = "/nonexistent/sdrbox-tests/location.yaml"
+
+
 def read_wav(path):
     with wave.open(str(path)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float) / 32768

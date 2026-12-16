@@ -134,6 +134,9 @@ def stream_soapy(
         if sdr.hasGainMode(rx, 0):
             sdr.setGainMode(rx, 0, False)
         sdr.setGain(rx, 0, float(gain))
+    from . import gainenv
+
+    gainenv.apply(lambda name, db: sdr.setGain(rx, 0, name, db), known=lambda: sdr.listGains(rx, 0))
     stream = sdr.setupStream(rx, soapy.SOAPY_SDR_CF32)
     mtu = int(sdr.getStreamMTU(stream))
     buf = np.empty(mtu, np.complex64)

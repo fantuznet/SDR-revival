@@ -158,3 +158,33 @@ def test_panel_references_match_the_docs():
     js_urls = re.findall(r'"(https://[^"]+)"\]', js)
     doc_urls = re.findall(r"\]\((https://[^)]+)\)", doc.split("## References", 1)[1])
     assert len(js_urls) >= 15 and js_urls == doc_urls
+
+
+def test_magnetic_field_and_weather_in_the_snapshot(tmp_path):
+    ext, c = _ext(tmp_path, magnetic_observatory="NGK")
+    ext.update_spacewx()
+    sw = c.get("/api/hamwx").json()["spacewx"]
+    g = sw["geomag"]
+    assert g["field"]["model"] == "WMM2025" and g["observatory"]["code"] == "NGK"
+    assert g["solar_wind"]["speed"] > 0 and "dst" in g and "hp30" in g
+    assert sw["weather"]["now"]["temp_c"] is not None and sw["weather"]["attribution"]
+
+
+def test_a_move_reaches_the_panel_without_a_restart(tmp_path):
+    from sdrbox import location
+
+    manager = SimpleNamespace(settings=SimpleNamespace(location=(46.5, 7.0)))
+    ext2 = hamwx.make_extension(
+        SimpleNamespace(spacewx_dir=str(tmp_path / "s2"), spacewx_from_dir=str(FX)),
+        SimpleNamespace(sections={}, stations={}),
+        manager,
+    )
+    ext2.attach(manager)
+    assert ext2.point() == (46.5, 7.0)
+    manager.settings.location = (60.2, 24.9)
+    for fn in location.listeners(manager):
+        fn((60.2, 24.9))
+    assert ext2.point() == (60.2, 24.9) and ext2._moved.is_set() and ext2._force.is_set()
+    ext2.update_spacewx()
+    assert ext2.spacewx["lat"] == 60.2
+    assert ext2.spacewx["geomag"]["observatory"]["code"] == "NUR"

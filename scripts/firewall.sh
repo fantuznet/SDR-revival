@@ -2,9 +2,9 @@
 # Network filter for the box's web ports (nftables).
 #
 # The dashboard (8080), OpenWebRX+ (8073), the aircraft map (8078), the AIS
-# ship map (8100), readsb's
-# Beast output (30005) and SoapyRemote (55132) should only answer the local
-# network. ufw cannot do that for OpenWebRX+: Docker writes
+# ship map (8100), the merged readsb (Beast 30005, Beast input 30004, SBS
+# 30003), each ADS-B receiver's own ports (30200-30399) and SoapyRemote
+# (55132) should only answer the local network. ufw cannot do that for OpenWebRX+: Docker writes
 # its own forwarding rules and published container ports skip ufw's chains.
 # This table filters in the prerouting hook at priority -150, before Docker's
 # port forwarding (-100), so it covers containers and host services alike.
@@ -13,7 +13,7 @@
 # Settings in /etc/sdr-box.conf (or the environment):
 #   SDR_FIREWALL=1                       0 makes `apply` remove the table instead
 #   SDR_ALLOWED_NETS="192.168.0.0/16 ..." networks that may connect (IPv4 and IPv6)
-#   SDR_FIREWALL_PORTS="8073 8080 8078 8100 30005 55132"
+#   SDR_FIREWALL_PORTS="8073 8080 8078 8100 30003 30004 30005 30200-30399 55132"
 #
 # Usage: firewall.sh render     print the nft rules (no root needed)
 #        sudo firewall.sh apply  load them (sdr-box-firewall.service runs this)
@@ -26,7 +26,7 @@ CONF="${SDR_BOX_CONF:-/etc/sdr-box.conf}"
 [[ -r "$CONF" ]] && source "$CONF"
 SDR_FIREWALL="${SDR_FIREWALL:-1}"
 SDR_ALLOWED_NETS="${SDR_ALLOWED_NETS:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fe80::/10 fc00::/7}"
-SDR_FIREWALL_PORTS="${SDR_FIREWALL_PORTS:-8073 8080 8078 8100 30005 55132}"
+SDR_FIREWALL_PORTS="${SDR_FIREWALL_PORTS:-8073 8080 8078 8100 30003 30004 30005 30200-30399 55132}"
 TABLE="sdr_box"
 
 join() { local IFS=,; echo "$*"; }
@@ -37,7 +37,7 @@ render() {
     if [[ "$n" == *:* ]]; then v6+=("$n"); else v4+=("$n"); fi
   done
   for p in $SDR_FIREWALL_PORTS; do
-    [[ "$p" =~ ^[0-9]+$ ]] || { echo "firewall: port '$p' is not a number" >&2; exit 2; }
+    [[ "$p" =~ ^[0-9]+(-[0-9]+)?$ ]] || { echo "firewall: port '$p' is not a number or a range (30200-30399)" >&2; exit 2; }
     ports+=("$p")
   done
   [[ ${#ports[@]} -gt 0 ]] || { echo "firewall: SDR_FIREWALL_PORTS is empty" >&2; exit 2; }
@@ -48,7 +48,7 @@ render() {
 table inet $TABLE
 delete table inet $TABLE
 table inet $TABLE {
-  set web_ports { type inet_service; elements = { $(join "${ports[@]}") } }
+  set web_ports { type inet_service; flags interval; elements = { $(join "${ports[@]}") } }
   set lan4 { type ipv4_addr; flags interval; elements = { $(join "${v4[@]}") } }
   set lan6 { type ipv6_addr; flags interval; elements = { $(join "${v6[@]}") } }
   chain prerouting {

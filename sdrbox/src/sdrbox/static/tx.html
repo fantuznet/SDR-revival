@@ -63,6 +63,7 @@
   <h1>sdrbox · Transmit</h1>
   <span class="muted small" id="who"></span>
   <span class="sp"></span>
+  <span id="conn" class="small" style="color:var(--fail)" role="status"></span>
   <span id="sim" class="tag" hidden title="Radios are simulated: nothing is transmitted">simulated</span>
   <a href="/">← Dashboard</a>
   <button id="logout" onclick="logout()" hidden>Log out</button>
@@ -72,7 +73,7 @@
     <div class="card notice" id="off" hidden>
       <b>Transmitting is off.</b>
       <ul id="off-why"></ul>
-      <div class="muted small" style="margin-top:8px">See docs/transmit.md. Receiving is not affected.</div>
+      <div class="muted small" style="margin-top:8px">An administrator turns it on with <code>sudo sdrbox tx on</code>; <code>sudo sdrbox tx status</code> shows what is missing (docs/transmit.md). Receiving is not affected.</div>
     </div>
 
     <div class="card" id="onair-card">
@@ -88,6 +89,7 @@
         <label for="t-device">Radio</label><select id="t-device"></select>
         <label for="t-mode">Mode</label><select id="t-mode"></select>
         <label for="t-freq">Frequency</label><input id="t-freq" placeholder="e.g. 432.5M" required>
+        <span></span><span class="small" id="t-freq-hint"></span>
         <span></span><span class="muted small" id="t-bands"></span>
         <label for="t-gain">TX gain</label>
         <div style="display:flex;gap:10px;align-items:center"><input id="t-gain" type="range" step="1"><b id="t-gain-v" style="min-width:60px"></b></div>
@@ -107,7 +109,7 @@
       <dl id="plan"></dl>
       <form class="form" style="margin-top:14px" onsubmit="event.preventDefault(); fire()">
         <label for="t-confirm">Type <b id="confirm-call"></b> to transmit</label>
-        <input id="t-confirm" autocomplete="off" spellcheck="false">
+        <input id="t-confirm" autocomplete="off" spellcheck="false" autocapitalize="characters">
       </form>
       <div class="err" id="fire-err" role="alert"></div>
       <div class="actions">
@@ -138,6 +140,14 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const mhz = (v) => v ? (v / 1e6).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " MHz" : "";
 let state = null, filled = false, timer = null;
+// A plain number is MHz (432.5); suffixes k, M, G as everywhere in sdrbox.
+function parseFreq(text) {
+  const m = String(text || "").trim().replace(/_/g, "").match(/^([0-9]*\.?[0-9]+(?:e[0-9]+)?)\s*([kmg]?)(hz)?$/i);
+  if (!m) return null;
+  let v = parseFloat(m[1]) * ({"": 1, k: 1e3, m: 1e6, g: 1e9}[m[2].toLowerCase()]);
+  if (!m[2] && v < 1e5) v *= 1e6;
+  return v;
+}
 
 async function api(url, opts = {}) {
   const method = opts.method || "GET";
@@ -177,6 +187,26 @@ function syncForm() {
   }
 }
 
+function freqHint() {
+  const el = $("t-freq-hint"), raw = $("t-freq").value;
+  if (!raw.trim()) { el.textContent = ""; return; }
+  const f = parseFreq(raw);
+  if (f === null) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
+  const b = (state?.bands || []).find((x) => x.low <= f && f <= x.high);
+  el.textContent = mhz(f) + (b ? " · " + b.name : " · outside the allowed bands");
+  el.style.color = b ? "var(--ok)" : "var(--fail)";
+}
+// Editing the form after Arm drops the armed request: what is confirmed is what was checked.
+async function formChanged() {
+  $("arm-err").textContent = "";
+  freqHint();
+  if (state && state.armed) {
+    await api("/api/tx/disarm", {method: "POST"}).catch(() => {});
+    $("arm-err").textContent = "Changed after Arm: press Arm again.";
+    load();
+  }
+}
+
 function fill(s) {
   // Fill the pickers once (and when the radios change); keep what the user typed.
   const devKey = s.devices.map((d) => d.name + d.ok).join() + Object.keys(s.modes).join() + s.recordings.map((r) => r.id).join();
@@ -200,7 +230,8 @@ function render(s) {
   $("sim").hidden = !s.simulated;
   $("who").textContent = s.callsign ? `ID ${s.callsign}${s.licence && s.licence.country ? " · licence " + s.licence.country : ""}` : "";
   $("off").hidden = s.enabled;
-  $("off-why").innerHTML = s.reasons.map((r) => `<li>${esc(r)}</li>`).join("");
+  $("off-why").innerHTML = [...s.reasons, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
+  if (s.bands_error && s.enabled) $("off").hidden = false;
   $("arm").disabled = !s.enabled || !!s.on_air;
   fill(s);
   $("t-bands").textContent = s.bands.length ? "Allowed: " + s.bands.map((b) => `${b.name} ${mhz(b.low)}–${mhz(b.high)}`).join(" · ") : "";
@@ -208,7 +239,10 @@ function render(s) {
     <dt>Longest</dt><dd>${s.max_seconds} s, then stopped</dd>
     <dt>Gain ceilings</dt><dd>${s.devices.map((d) => `${esc(d.name)} ${d.gain_max} dB${d.amp ? " + amp" : ""}`).join(" · ") || "–"}</dd>
     <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
-    <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd></dl>`;
+    <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd>
+    <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
+    <dt>Turned on by</dt><dd>${esc(s.switched_on_by || "off")}</dd></dl>`;
+  freqHint();
 
   const a = s.on_air || null, ext = s.external;
   $("stop").disabled = !a;
@@ -242,9 +276,9 @@ function render(s) {
         <dt>Signal</dt><dd>${mhz(p.freq)} · ${esc(p.what)}</dd>
         <dt>Band</dt><dd>${esc(p.band)} (${mhz(p.band_low)}–${mhz(p.band_high)}), LO ${mhz(p.lo)}</dd>
         <dt>Length</dt><dd>${p.seconds} s</dd>
-        <dt>Pauses</dt><dd>${Object.keys(armed.will_pause || {}).length ? esc(Object.keys(armed.will_pause).join(", ")) : "no receive station"}</dd>`;
+        <dt>Pauses</dt><dd>${Object.keys(armed.will_pause || {}).length ? Object.entries(armed.will_pause).map(([n, why]) => `${esc(n)} <span class="muted">(${esc(why)})</span>`).join(", ") : "no receive station"}</dd>`;
     }
-    $("fire").disabled = !!s.on_air;
+    $("fire").disabled = !!s.on_air || $("t-confirm").value.trim().toUpperCase() !== r.callsign;
   } else { $("plan").dataset.id = ""; }
 }
 
@@ -261,13 +295,14 @@ async function load() {
     const s = await (await api("/api/tx/console")).json();
     render(s);
     renderAudit(await (await api("/api/tx/audit?limit=25")).json());
-  } catch (e) { /* login shown */ }
+    $("conn").textContent = "";
+  } catch (e) { if ($("login").hidden) $("conn").textContent = "sdrbox not reachable"; }
 }
 
 function requestBody() {
   return {
     device: $("t-device").value, mode: $("t-mode").value, freq: $("t-freq").value.trim(),
-    gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").hidden,
+    gain: +$("t-gain").value,  // freq goes as typed: sdrbox reads 432.5 as MHz too amp: $("t-amp").checked && !$("t-amp").hidden,
     text: $("t-text").value, aprs_text: $("t-aprs").value, packets: +$("t-packets").value || 1,
     recording: $("t-rec").value, dummy_load: $("t-dummy").checked,
   };
@@ -282,12 +317,16 @@ async function arm() {
     $("t-confirm").focus();
   } catch (e) { /* login */ } finally { if (state) $("arm").disabled = !state.enabled || !!state.on_air; }
 }
+let firing = false;
 async function fire() {
+  if (firing) return;  // one click, one transmission
+  firing = true; $("fire").disabled = true;
   $("fire-err").textContent = "";
-  const id = state && state.armed ? state.armed.arm_id : "";
-  const r = await api("/api/tx/fire", {method: "POST", json: {arm_id: id, confirm: $("t-confirm").value}});
-  if (!r.ok) { $("fire-err").textContent = await detail(r); }
-  await load();
+  try {
+    const id = state && state.armed ? state.armed.arm_id : "";
+    const r = await api("/api/tx/fire", {method: "POST", json: {arm_id: id, confirm: $("t-confirm").value}});
+    if (!r.ok) { $("fire-err").textContent = await detail(r); }
+  } catch (e) { /* login */ } finally { firing = false; await load(); }
 }
 async function disarm() { await api("/api/tx/disarm", {method: "POST"}); await load(); }
 async function stopTx() { await api("/api/tx/stop", {method: "POST"}); await load(); }
@@ -296,6 +335,13 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state &&
 $("t-device").addEventListener("change", syncForm);
 $("t-mode").addEventListener("change", syncForm);
 $("t-gain").addEventListener("input", syncForm);
+for (const id of ["t-device", "t-mode", "t-freq", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec"])
+  $(id).addEventListener("change", formChanged);
+$("t-freq").addEventListener("input", freqHint);
+$("t-confirm").addEventListener("input", () => {
+  const a = state && state.armed;
+  $("fire").disabled = !a || !!state.on_air || $("t-confirm").value.trim().toUpperCase() !== a.request.callsign;
+});
 
 function begin() { load(); clearInterval(timer); timer = setInterval(load, 1000); }
 (async () => {

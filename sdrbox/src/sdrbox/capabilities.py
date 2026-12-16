@@ -338,7 +338,7 @@ FEATURES: tuple[Feature, ...] = (
                 "try-gnss",
                 "GPS L1 1575.42 MHz (gnss-sdr)",
                 1575.42e6,
-                "radio freed: needs an active GPS antenna (bias tee); run gnss-sdr",
+                "radio freed: GPS panel (Measure clock, Get position) does this for you; else gnss-sdr",
             ),
         )
     ),

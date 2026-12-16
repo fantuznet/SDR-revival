@@ -29,6 +29,7 @@ inlan ip link set lo up; inlan ip link set v-lan up
 
 inbox python3 -m http.server 8080 --bind 0.0.0.0 >/dev/null 2>&1 &
 inbox python3 -m http.server 9000 --bind 0.0.0.0 >/dev/null 2>&1 &
+inbox python3 -m http.server 30250 --bind 0.0.0.0 >/dev/null 2>&1 &
 sleep 1
 SDR_BOX_CONF=/nonexistent SDR_ALLOWED_NETS="192.168.50.0/24 fd00::/8" inbox scripts/firewall.sh apply
 
@@ -42,6 +43,8 @@ check() {
 check "dashboard port from the LAN"      open    get 192.168.50.2 192.168.50.1:8080
 check "dashboard port from a public IP"  blocked get 203.0.113.2  203.0.113.1:8080
 check "other port from a public IP"      open    get 203.0.113.2  203.0.113.1:9000
+check "ADS-B receiver port (a range) from the LAN"     open    get 192.168.50.2 192.168.50.1:30250
+check "ADS-B receiver port (a range) from a public IP" blocked get 203.0.113.2  203.0.113.1:30250
 check "box itself (loopback)"            open    inbox curl --silent --output /dev/null --max-time 3 http://127.0.0.1:8080/
 SDR_BOX_CONF=/nonexistent inbox scripts/firewall.sh remove
 check "dashboard from a public IP after remove" open get 203.0.113.2 203.0.113.1:8080

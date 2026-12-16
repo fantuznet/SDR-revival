@@ -75,16 +75,18 @@ def main() -> int:
     # Ham info panel: every SWPC product sdrdsp spacewx reads, parsed into the summary.
     t = time.monotonic()
     with tempfile.TemporaryDirectory() as d:
-        status = spacewx.refresh(spacewx.Cache(d), force=True)
+        status = spacewx.refresh(spacewx.Cache(d), force=True, lat=LAT, lon=LON)
         try:
-            s = spacewx.summary(spacewx.load(spacewx.Cache(d)), LAT, LON, datetime.now(UTC), status)
+            s = spacewx.summary(
+                spacewx.load(spacewx.Cache(d), LAT, LON), LAT, LON, datetime.now(UTC), status
+            )
         except Exception as exc:
             s = None
             rows.append(("spacewx summary", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
             failed += 1
     for name, st in status.items():
         rows.append((f"spacewx {name}", int(st["error"] is None), "", st["error"] or "ok"))
-        failed += bool(st["error"]) and name != "ionosonde"
+        failed += bool(st["error"]) and name not in spacewx.SOFT
     if s is not None:
         i = s["indices"]
         sane = (
@@ -94,6 +96,17 @@ def main() -> int:
                      f"SFI {i['sfi']}, SSN {i['ssn']}, Kp {i['kp']}, X-ray {i['xray'].get('class')},"
                      f" forecast Kp {s['forecast'].get('kp_max')}" + ("" if sane else " INCOMPLETE")))  # fmt: skip
         failed += not sane
+        g, w = s.get("geomag") or {}, s.get("weather") or {}
+        ob, sw = g.get("observatory") or {}, g.get("solar_wind") or {}
+        rows.append(("spacewx magnetic field", 1, "",
+                     f"WMM D {g['field']['compass']}; {ob.get('code')} K~{ob.get('k_now')}"
+                     f" age {ob.get('age_min')} min {ob.get('error') or ''}; Hp30 {(g.get('hp30') or {}).get('hp30')};"
+                     f" Dst {(g.get('dst') or {}).get('dst')}; Bz {sw.get('bz')} speed {sw.get('speed')}"))  # fmt: skip
+        wn = w.get("now") or {}
+        rows.append(("spacewx weather", int(bool(wn)), "",
+                     f"{wn.get('text')} {wn.get('temp_c')} °C {wn.get('pressure_hpa')} hPa {wn.get('tendency')};"
+                     f" hints {len(w.get('hints') or [])}; tropo {(w.get('tropo') or {}).get('best')}"))  # fmt: skip
+        failed += not wn or sw.get("speed") is None or g.get("dst") == {}
     if not args.skip_overpass:
         t = time.monotonic()
         try:

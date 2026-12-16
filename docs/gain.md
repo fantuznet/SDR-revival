@@ -1,0 +1,250 @@
+# Gain and sensitivity
+
+Every radio in the box has several gain stages, each with its own range
+and step. Until now a station had one `gain:` number, which meant
+something different on every radio (tuner dB on an RTL-SDR, a linearity
+step on an Airspy, the LNA alone on a HackRF), and most stations left it
+out, so the programs' own defaults or AGC decided. sdrbox now knows the
+real stages, tunes them per radio and per band, remembers the best setting
+per radio serial number, and learns from what the decoders receive.
+
+- [The stages of each radio](#the-stages-of-each-radio)
+- [What a station starts with](#what-a-station-starts-with)
+- [Tune before launch, refine with traffic](#tune-before-launch-refine-with-traffic)
+- [How the tuner picks a step](#how-the-tuner-picks-a-step)
+- [Learning from decoded traffic](#learning-from-decoded-traffic)
+- [Dashboard](#dashboard)
+- [Command line](#command-line)
+- [Stations file](#stations-file)
+- [Transmit gain](#transmit-gain)
+- [Limits](#limits)
+
+## The stages of each radio
+
+From the driver sources (libairspy, SoapyAirspy, SoapyRTLSDR, SoapyHackRF,
+libbladeRF). `sdrbox gain stages <driver>` prints the same.
+
+| Radio | Stage | Range | Notes |
+| --- | --- | --- | --- |
+| RTL-SDR (R820T/R828D) | TUNER | 0 to 49.6 dB in 29 fixed steps | no setting: tuner AGC |
+| Airspy R2 | LNA, MIX, VGA | 0 to 15 each (register steps of about 1 to 1.5 dB) | or a preset, below |
+| Airspy R2 | linearity / sensitivity preset | 0 to 21 | libairspy's tables of LNA/MIX/VGA; airspy_adsb, AIS-catcher and acarsdec take presets |
+| HackRF One | AMP | 0 or 14 dB | in front of everything: best noise figure, first to overload |
+| HackRF One | LNA | 0 to 40 dB, 8 dB steps | |
+| HackRF One | VGA | 0 to 62 dB, 2 dB steps | baseband |
+| bladeRF 1 (x40/x115) | lna | 0, 3 or 6 dB (bypass, mid, max) | |
+| bladeRF 1 | rxvga1 | 5 to 30 dB | |
+| bladeRF 1 | rxvga2 | 0 to 30 dB, 3 dB steps | baseband |
+
+A *setting* is one of:
+
+```yaml
+gain_stages: {TUNER: 33.8}                 # RTL-SDR
+gain_stages: {preset: linearity, step: 14} # Airspy preset
+gain_stages: {LNA: 10, MIX: 6, VGA: 9}     # Airspy by hand
+gain_stages: {AMP: 0, LNA: 32, VGA: 24}    # HackRF
+gain_stages: {lna: 6, rxvga1: 30, rxvga2: 9} # bladeRF
+```
+
+Values snap to the radio's steps. Stages left out keep the programs'
+usual defaults. Every program gets the same setting: the tools that open
+the radio themselves get their own flags (rtl_433 `-g`, readsb `--gain`,
+`--hackrf-vgagain`, AIS-catcher `-gr`/`-gm`/`-gf`, bladeRF_adsb lna and
+VGAs, airspy_adsb and acarsdec the nearest linearity step), and sdrdsp
+sets each SoapySDR gain element from `$SDRDSP_GAIN_ELEMENTS`.
+
+## What a station starts with
+
+Stations that open a radio (decoders, recorders, `run: sdrdsp` jobs, and
+the same stations started by a schedule) start through the gain launcher.
+The first rule that applies wins:
+
+1. The station's own `gain:` number or `gain_stages:`. Never changed.
+2. `gain: agc` on the station: the radio's or program's own AGC.
+3. A setting pinned from the dashboard for this radio and band.
+4. A trial of a neighbouring setting (with `refine: explore`).
+5. The radio's tuned setting for the band, if younger than
+   `max_age_days` (14).
+6. Otherwise, with `prelaunch: quick` (the default) or `gain: tune` on the
+   station: a quick tune right before the program starts (two to six
+   seconds), stored for next time.
+7. Otherwise the program's default, as before.
+
+Settings are stored per radio *serial number* (so two RTL sticks keep their
+own) and per *band*: 2 m, 70 cm, ISM 433, ADS-B, airband, FM broadcast,
+weather satellites, and so on (`sdrbox/gainmodel.py` lists them; anything
+else falls in a bucket about 10 % wide, like `~300M`). What sits in front
+of the radio is part of the key: an upconverter, direct sampling, the
+XB-200 or a powered mast preamp (bias tee) change the noise, so they get
+their own setting. A station moved to another band is tuned for that band
+the next time it starts, and gets its old setting back when it returns.
+
+The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+
+stations keep setting their gain per profile in OpenWebRX+.
+
+## Tune before launch, refine with traffic
+
+Both, because they answer different questions.
+
+**Before launch** the question is: how much gain can this radio take on
+this band without overloading? That only needs the band's noise and its
+strongest signals, which a few short captures measure. Waiting for traffic
+first would mean running the first hours with a setting that may clip or
+intermodulate (a broadcast or paging transmitter nearby is enough), and a
+decoder that is overloaded receives *less* traffic, so it could not learn
+its way out. A quick tune costs two to six seconds once per radio and band
+(less when re-checking near an old setting), so it is done when there is
+no fresh setting: the first start on a band, after `max_age_days`, or from
+the dashboard. A scheduled satellite pass starts at the horizon, where
+the satellite is still weak, which is exactly when the band's noise can be
+measured without it.
+
+**After traffic** the question is: which of the settings that do not
+overload decodes best? Noise measurements cannot tell whether one more
+step lets a weak beacon through or lets a strong one's splatter in, but the
+decoders can. Two settings differ by a few percent of messages, so it
+takes hours of traffic to tell them apart, which is why this runs in the
+background and changes the setting only with good evidence.
+
+## How the tuner picks a step
+
+`sdrdsp autotune` opens the radio once and walks a *ladder* of settings
+from least to most gain. The ladders raise the front-end stages first
+(they set the noise figure) and the baseband stages last: the RTL tuner
+table, Airspy linearity 0 to 21, HackRF LNA 0 to 32 then VGA then LNA 40
+(the RF amp only with `hackrf_rx_amp: true`), bladeRF lna, then rxvga1,
+then rxvga2. At each step it captures a short burst and measures:
+
+- the noise floor: the median of the spectrum, taken as the median over
+  FFT blocks, so a packet that comes and goes is not floor
+- the peak sample against ADC full scale, and how many samples clip
+- the SNR of the steady signals (strongest bins over the floor)
+- spurs that grow two to three times faster than the gain (third-order
+  intermodulation: overload that does not clip yet), and strong signals
+  that grow much less than the gain (compression)
+
+A step is *usable* when nothing clips, peaks keep `headroom_db` (3 dB)
+below full scale, and no intermodulation or compression has started at it
+or below it. At low gain the ADC's own noise sets the floor and every dB
+of gain is a dB of sensitivity. Once antenna and front-end noise lift the
+floor `knee_db` (4 dB) over the lowest step's floor, more gain only eats
+headroom. The tuner picks the first usable step past that knee, or a
+higher usable one if the steady signals reach their best SNR there; if the
+floor never reaches the knee (a deaf antenna, or a band set by the ADC),
+the highest usable step. When even the lowest step overloads, it picks
+that and says so: a band filter or an attenuator is the cure, not gain.
+
+Quick mode measures about seven spread-out steps, then the steps next to
+the best one; when re-checking, the steps around the old best plus the
+lowest one. Full mode measures every step at three points across the band.
+`sdrdsp autotune simulate` runs the same search on a model receiver (ADC
+noise, a front end with a third-order intercept, clipping) with a quiet
+band or two strong nearby carriers.
+
+## Learning from decoded traffic
+
+While a station runs, sdrbox counts its decoded messages per setting, with
+the time on air, and the message SNR where the decoder reports one
+(rtl_433 now runs with `-M level`). RSSI is not used: it moves with the
+gain itself.
+
+- `refine: observe` (default): when another setting of the same radio and
+  band has clearly decoded more, it becomes the band's best at the next
+  start. "Clearly": at least `min_messages` (30) and most of `trial_hours`
+  on air each, at least 15 % more messages per hour with a Poisson test
+  z >= 2, or the same rate and a mean SNR 1.5 dB higher.
+- `refine: explore`: also tries the settings next to the best one, for
+  `trial_hours` (6) each, never one the last sweep found overloading,
+  and keeps the winner. Each switch restarts the station, a gap of a few
+  seconds. The same neighbour is not tried again for three days.
+- `off`: nothing is counted.
+
+Message rates follow the time of day, so a trial compares its hours with
+all the hours of the current setting; equal-length trials at different
+times even this out over days, and the thresholds are deliberately high.
+
+## Dashboard
+
+The **Gain & sensitivity** panel shows, per radio: the stages and their
+ranges, what each station runs with and where the setting came from (its
+own, pinned, tuned, trial, default), the stored settings per band with
+floor rise, SNR, headroom, age and decodes per setting, and for the HackRF
+and bladeRF their TX stages and the TX page's caps.
+
+- **Tune now**: a quick tune or full sweep at a frequency, with a chart of
+  noise floor and SNR per step (red: overload or intermodulation). A radio
+  in use is only tuned with *pause the station*: the station stops for the
+  run and starts again with the new setting.
+- **Set by hand**: sliders for every stage (or the Airspy preset and step);
+  **Pin for band** fixes it for that radio and band, over anything tuned.
+- **Auto-tune policy**: the settings of the next section, kept in the gain
+  store (no stations file edit needed).
+
+API: `GET /api/gain`, `POST /api/gain/tune {device, freq, mode, pause}`,
+`/api/gain/cancel`, `/api/gain/pin {device, band, setting}`,
+`/api/gain/unpin`, `/api/gain/forget`, `/api/gain/policy`.
+
+## Command line
+
+```sh
+sdrbox gain stages hackrf                    # stages, ranges, ladder
+sdrbox gain show                             # what is stored, per radio and band
+sudo sdrbox gain tune airspy 137.9M          # quick tune now (radio must be free)
+sudo sdrbox gain tune airspy 137.9M --full   # every step, across the band
+sudo sdrbox gain pin hackrf 2m LNA=32,VGA=20,AMP=0
+sudo sdrbox gain pin airspy wxsat linearity:16
+sudo sdrbox gain unpin hackrf 2m
+sudo sdrbox gain forget hackrf               # or one band: forget hackrf 2m
+sdrdsp autotune rtlsdr:serial=00000001 144.8M --steps
+sdrdsp autotune simulate 433.92M --scenario busy
+```
+
+`sdrbox gain launch PLAN` is what the supervisor runs for a station whose
+gain sdrbox sets; it tunes if needed and then becomes the station's
+program.
+
+## Stations file
+
+```yaml
+autotune:                 # all optional
+  prelaunch: quick        # quick | stored | off
+  refine: observe         # off | observe | explore
+  max_age_days: 14
+  headroom_db: 3
+  knee_db: 4
+  airspy_preset: linearity   # or sensitivity (used by AIS-catcher and by run: sdrdsp)
+  hackrf_rx_amp: false
+  trial_hours: 6
+  min_messages: 30
+  tune_timeout: 25
+
+stations:
+  ism:   {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}   # tuned
+  ads-b: {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, gain: agc}
+  aprs:  {device: hackrf, run: decoder, decoder: direwolf, freq: 144.8M,
+          gain_stages: {LNA: 24, VGA: 30, AMP: 0}}
+  sat:   {device: airspy, run: sdrdsp, command: record, freq: 137.9M, gain: tune}
+```
+
+## Transmit gain
+
+TX stays on the TX page and its guard: the HackRF's TX VGA (0 to 47 dB)
+and 14 dB amp, the bladeRF's txvga1 (-35 to -4 dB) and txvga2 (0 to
+25 dB). The Gain panel shows them with the caps from `tx_console:`
+(`max_gain`, `allow_amp`); nothing here raises TX gain, and auto-tuning
+never transmits.
+
+## Limits
+
+- Not yet run on the real radios: the ladders and the knee/headroom
+  defaults are from the driver sources and the model receiver. A first
+  `sdrbox gain tune --full` per radio and band on the real antennas, with
+  a look at the chart, is the check.
+- Frequency correction (ppm, `sdrbox calibrate ppm`, GPS) is separate and
+  untouched.
+- The quick tune needs the radio for a few seconds and sdrdsp with
+  SoapySDR's Python module. Where that fails (no sdrdsp on the box, radio
+  still busy), the station starts with the older setting or the program's
+  default, and tuning is not retried for an hour.
+- Stations whose frequency sdrbox cannot know (`sdrdsp multi` without
+  `freq`) and recordings played back are left alone.

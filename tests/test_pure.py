@@ -321,3 +321,16 @@ def test_tx_check_command_needs_no_radio():
     assert r.returncode != 0 and "only hackrf and bladerf" in r.stderr
     r = run("tx-bands")
     assert [b["name"] for b in json.loads(r.stdout)["bands"]] == ["2 m", "70 cm", "23 cm"]
+
+
+def test_tx_bands_file_order(tmp_path, monkeypatch):
+    sysfile = tmp_path / "etc.toml"
+    sysfile.write_text('[[band]]\nname="6 m"\nlow="50M"\nhigh="52M"\n')
+    monkeypatch.delenv("SDRDSP_TX_BANDS", raising=False)
+    monkeypatch.setattr(bands, "SYSTEM_BANDS_FILE", tmp_path / "none.toml")
+    assert bands.bands_file() == bands.REPO_BANDS_FILE
+    monkeypatch.setattr(bands, "SYSTEM_BANDS_FILE", sysfile)  # the box's own list wins
+    assert bands.bands_file() == sysfile
+    assert [b.name for b in bands.load_tx_bands()] == ["6 m"]
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(tmp_path / "env.toml"))
+    assert bands.bands_file() == tmp_path / "env.toml"

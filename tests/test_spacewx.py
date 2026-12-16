@@ -162,8 +162,8 @@ def test_refresh_only_fetches_what_is_due(tmp_path):
     sw.refresh(cache, get=get, now=t0)
     assert len(calls) == len(sw.SOURCES)
     calls.clear()
-    sw.refresh(cache, get=get, now=t0 + 400)  # only the 5-minute X-ray source is due
-    assert calls == [sw.SOURCES["xray"][0]]
+    sw.refresh(cache, get=get, now=t0 + 400)  # only the 5-minute sources are due
+    assert sorted(calls) == sorted(sw.SOURCES[n][0] for n in ("xray", "sw_mag", "sw_wind"))
     calls.clear()
     sw.refresh(cache, get=get, now=t0 + 401, force=True)
     assert len(calls) == len(sw.SOURCES)
