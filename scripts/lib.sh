@@ -34,6 +34,28 @@ USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
 
+# usb_holder <vid:pid>: who holds interface 0 of the first such device, from sysfs.
+# Prints nothing (free), "usbfs" (a program has it open: OpenWebRX+, an sdrbox job,
+# airspy_rx...) or a kernel driver name such as "airspy" or "dvb_usb_rtl28xxu".
+usb_holder() {
+  local vid=${1%%:*} pid=${1##*:} d drv
+  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
+    [[ -r $d/idVendor && $(<"$d/idVendor") == "$vid" && $(<"$d/idProduct") == "$pid" ]] || continue
+    drv=$(readlink "$d/${d##*/}:1.0/driver" 2>/dev/null) || return 0
+    echo "${drv##*/}"; return 0
+  done
+}
+
+# holder_hint <vid:pid>: one sentence on why a radio's tool cannot open it, or nothing.
+holder_hint() {
+  local h; h=$(usb_holder "$1")
+  case "$h" in
+    "") ;;
+    usbfs) echo "another program has it open (OpenWebRX+, an sdrbox job or a capture); stop that first" ;;
+    *) echo "kernel driver '$h' holds it; run: sudo modprobe -r $h (sdr-box-blacklist.conf keeps it off from the next boot)" ;;
+  esac
+}
+
 # ---------------------------------------------------------------- distributions
 # Supported targets, tested in parallel:
 #   ubuntu 26.04 (resolute)  and  debian 13 (trixie)
