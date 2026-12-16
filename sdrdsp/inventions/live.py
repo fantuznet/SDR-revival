@@ -49,10 +49,19 @@ class Live:
     """How one invention takes a live stream.
 
     kind "iq": samples from a radio, in blocks of `seconds`, brought to `rate`
-    (S/s) around `freq` (Hz; None = the user must give --freq).
+    (S/s) around `freq` (Hz; the default the radio tunes, --freq changes it).
+    A rate of 1 MS/s or more is "wideband": the radio's own rate, snapped to
+    one it supports; `max_samples` then caps what a block keeps (spread over
+    the block), so a minute of 10 MS/s does not fill the memory. `align`
+    starts blocks on wall-clock multiples of that many seconds (WSPR: 120).
     kind "lines": text lines (decoder output, sweep CSV) from stdin, a file
     or an sdrbox station; the last `window` lines are analysed every update.
+    `feed` says how sdrdsp makes those lines from a radio itself:
+    "direwolf" (FM audio into Dire Wolf at `freq`), "rtl_433" (a 250 kS/s IQ
+    slice at `freq` into rtl_433), "sweep" (power sweep over `span`, (lo, hi,
+    bin) in Hz, written as hackrf_sweep CSV), "" (no radio feed).
     kind None: not live-capable; `why` says what it needs instead.
+    `radio_why`: why no SDR can feed it at all (shown in menus).
     """
 
     kind: str | None
@@ -63,43 +72,120 @@ class Live:
     window: int = 20000
     hint: str = ""  # the usual source, shown in menus and errors
     why: str = ""
+    feed: str = ""
+    span: tuple[float, float, float] | None = None
+    align: float = 0.0
+    max_samples: int = 0
+    radio_why: str = ""
+    text: str = ""  # an "iq" one that also reads text lines (wspr: ALL_WSPR.TXT)
 
 
 LIVE: dict[str, Live] = {
     # -- IQ from a radio ---------------------------------------------------
     "meteors": Live("iq", 143.049e6, 8000, 60, hint="GRAVES 143.050 MHz, tuned 1 kHz below"),
-    "hydrogen": Live("iq", 1420.405751e6, 2.4e6, 60, hint="21 cm line, 1420.4 MHz"),
-    "presence": Live("iq", None, 8000, 60, hint="any steady carrier crossing the room"),
-    "navaids": Live("iq", None, 48000, 10, hint="a VOR (108-118 MHz) centred"),
-    "trunk-id": Live("iq", None, 96000, 5, hint="one PMR/trunked channel centred"),
-    "doppler-pass": Live("iq", None, 48000, 600, hint="a satellite beacon, one pass per block"),
+    "hydrogen": Live(
+        "iq", 1420.405751e6, 2.4e6, 60, max_samples=24_000_000, hint="21 cm line, 1420.4 MHz"
+    ),
+    "presence": Live("iq", 433.92e6, 8000, 60, hint="any steady carrier crossing the room"),
+    "navaids": Live("iq", 113.0e6, 48000, 10, hint="a VOR (108-118 MHz) centred"),
+    "trunk-id": Live("iq", 446.00625e6, 96000, 5, hint="one PMR/trunked channel centred"),
+    "doppler-pass": Live(
+        "iq", 145.825e6, 48000, 600, hint="a satellite beacon, one pass per block"
+    ),
     "sid": Live("iq", 23.4e3, 48000, 300, hint="a VLF transmitter (23.4 kHz DHO38)"),
     "sferics": Live("iq", 10e3, 96000, 60, hint="VLF around 10 kHz"),
+    "clocks": Live(
+        "iq", 10e6, 8000, 1800, hint="a steady carrier (GPSDO 10 MHz), half an hour per block"
+    ),
+    "wspr": Live(
+        "iq",
+        14.0956e6,
+        12000,
+        120,
+        align=120,
+        text=".txt",
+        window=5000,
+        hint="a WSPR dial frequency, decoded by wsprd every 2 minutes",
+    ),
     "gps-tof": Live("iq", 1575.42e6, 2.048e6, 1, hint="GPS L1, active antenna on the bias tee"),
     "echo-tof": Live("iq", 227.36e6, 2.048e6, 2, hint="a DAB+ block (12C 227.360 MHz) centred"),
     "moon-echo": Live("iq", 143.049e6, 8000, 120, hint="GRAVES 143.050 MHz, tuned 1 kHz below"),
     "faraday": Live(
-        "iq", None, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
+        "iq", 145.9e6, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
     ),
-    "radio-check": Live("iq", None, 2.5e6, 2, hint="a clean carrier off-centre (GPSDO harmonic)"),
-    "talk-o-meter": Live("iq", None, 250e3, 30, hint="an FM broadcast station centred"),
-    "band-music": Live("iq", None, 2.5e6, 10, hint="a 2.5 MHz slice of a busy band"),
+    "radio-check": Live("iq", 100e6, 2.5e6, 2, hint="a clean carrier off-centre (GPSDO harmonic)"),
+    "talk-o-meter": Live("iq", 98e6, 250e3, 30, hint="an FM broadcast station centred"),
+    "band-music": Live("iq", 98e6, 2.5e6, 10, hint="a 2.5 MHz slice of a busy band"),
     # -- text lines from a decoder or a sweep --------------------------------
-    "ism-census": Live("lines", suffix=".jsonl", hint="rtl_433 -F json -M level"),
-    "aprs": Live("lines", suffix=".txt", hint="Dire Wolf / TNC2 lines"),
-    "remote-id": Live("lines", suffix=".txt", hint="hex payloads from a BLE/WiFi sniffer"),
-    "trunk-stats": Live("lines", suffix=".jsonl", hint="trunk-recorder call JSON"),
-    "wspr": Live("lines", suffix=".txt", window=5000, hint="wsprd ALL_WSPR.TXT lines"),
-    "inmarsat": Live("lines", suffix=".jsonl", hint="EGC decoder JSON lines"),
-    "wifi-census": Live("lines", suffix=".txt", hint="tshark -T fields epoch, MAC, dBm"),
-    "aircraft-weather": Live("lines", suffix=".jsonl", window=2000, hint="aircraft.json snapshots"),
-    "spectrum-watch": Live("lines", suffix=".csv", hint="hackrf_sweep CSV"),
-    "pmr446": Live("lines", suffix=".csv", hint="rtl_power / hackrf_sweep CSV, 446.0-446.2 MHz"),
-    "coax-light": Live("lines", suffix=".csv", hint="hackrf_sweep CSV over the stub"),
-    "sky-bingo": Live("lines", suffix=".jsonl", window=5000, hint="aircraft.json snapshots"),
+    "ism-census": Live(
+        "lines", 433.92e6, suffix=".jsonl", feed="rtl_433", hint="rtl_433 -F json -M level"
+    ),
+    "aprs": Live("lines", 144.8e6, suffix=".txt", feed="direwolf", hint="Dire Wolf / TNC2 lines"),
+    "remote-id": Live(
+        "lines",
+        suffix=".txt",
+        hint="hex payloads from a BLE/WiFi sniffer",
+        radio_why="Remote ID is Bluetooth LE / WiFi frames: sdrdsp has no BLE or WiFi "
+        "demodulator (and the Airspy stops at 1.8 GHz); feed it a Bluetooth adapter or "
+        "WiFi card sniffer's payloads",
+    ),
+    "trunk-stats": Live(
+        "lines",
+        suffix=".jsonl",
+        hint="trunk-recorder call JSON",
+        radio_why="trunk-recorder follows the control channel and writes the call log "
+        "(it opens an Airspy or HackRF itself through osmosdr); point live at its log",
+    ),
+    "inmarsat": Live(
+        "lines",
+        suffix=".jsonl",
+        hint="EGC decoder JSON lines",
+        radio_why="the Inmarsat STD-C/EGC demodulator is not packaged here; both radios "
+        "reach 1.54 GHz, so record L-band IQ and decode it with an external EGC decoder",
+    ),
+    "wifi-census": Live(
+        "lines",
+        suffix=".txt",
+        hint="tshark -T fields epoch, MAC, dBm",
+        radio_why="WiFi frames need a WiFi card in monitor mode (tshark), not an SDR",
+    ),
+    "aircraft-weather": Live(
+        "lines",
+        suffix=".jsonl",
+        window=2000,
+        hint="aircraft.json snapshots",
+        radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
+        "radio, then sdrdsp invent live aircraft-weather json:<dir>/aircraft.json",
+    ),
+    "spectrum-watch": Live(
+        "lines", suffix=".csv", feed="sweep", span=(2400e6, 2500e6, 500e3), hint="hackrf_sweep CSV"
+    ),
+    "pmr446": Live(
+        "lines",
+        suffix=".csv",
+        feed="sweep",
+        span=(446.0e6, 446.2e6, 3125),
+        window=4000,
+        hint="power sweep 446.0-446.2 MHz (rtl_power / hackrf_sweep CSV)",
+    ),
+    "coax-light": Live(
+        "lines", suffix=".csv", feed="sweep", span=(1e6, 500e6, 100e3), hint="sweep over the stub"
+    ),
+    "sky-bingo": Live(
+        "lines",
+        suffix=".jsonl",
+        window=5000,
+        hint="aircraft.json snapshots",
+        radio_why="reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B) on the "
+        "radio, then sdrdsp invent live sky-bingo json:<dir>/aircraft.json",
+    ),
     # -- not live ---------------------------------------------------------
-    "passive-radar": Live(None, why="needs two coherent channels on one clock"),
-    "clocks": Live(None, why="an Allan deviation needs hours of carrier data; record, then run"),
+    "passive-radar": Live(
+        None,
+        why="needs two coherent channels on one clock",
+        radio_why="needs two coherent receive channels on one clock; the Airspy R2 and "
+        "the HackRF One each have one (a bladeRF 2.0 or two radios on one GPSDO can)",
+    ),
     "crystal-tempco": Live(None, why="needs a thermometer log next to the error log"),
     "sidereal": Live(None, why="needs two or more days of drift scans"),
     "refraction": Live(None, why="needs hours of aircraft.json; use run on a folder"),
@@ -115,6 +201,87 @@ LIVE: dict[str, Live] = {
 
 def plan(name: str) -> Live:
     return LIVE.get(name, Live(None, why="no live input defined"))
+
+
+# -- which radio can feed which invention -------------------------------------
+
+UPCONVERTER_LO = 120e6  # SpyVerter / Ham It Up, the usual HF upconverter
+
+
+def _mhz(f: float) -> str:
+    if f < 1e6:
+        return f"{f / 1e3:g} kHz"
+    return f"{f / 1e6:.6g} MHz"
+
+
+def radio_ranges(driver: str, upconverter: float = 0.0, settings: dict | None = None) -> list:
+    """RF ranges (Hz) a radio reaches, with its converter board or upconverter."""
+    from ..devices import DEVICES
+
+    dev = DEVICES[driver]
+    lo, hi = dev.rx_range
+    settings = {**dev.settings, **(settings or {})}
+    out = [(lo, hi)]
+    if driver == "bladerf" and str(settings.get("xb200", "")) not in ("", "disabled", "bypass"):
+        out = [(60e3, hi)]
+    if driver == "rtlsdr" and str(settings.get("direct_samp", "0")) in ("1", "2"):
+        out.append((0.5e6, 28.8e6))
+    if upconverter > 0:
+        out.append((max(1e3, lo - upconverter), max(1e3, hi - upconverter)))
+    return out
+
+
+def _reaches(rs: list, f: float) -> bool:
+    return any(lo <= f <= hi for lo, hi in rs)
+
+
+def radio_check(
+    name: str,
+    driver: str,
+    upconverter: float = 0.0,
+    settings: dict | None = None,
+    freq: float | None = None,
+    span: tuple[float, float] | None = None,
+) -> str | None:
+    """Why this radio cannot run the invention live, or None when it can.
+
+    A hardware limit only (range, channels, a decoder that does not exist
+    here); a missing program is reported when the run starts."""
+    from ..devices import DEVICES
+
+    lv = plan(name)
+    if driver not in DEVICES:
+        return f"sdrdsp has no source for {driver}"
+    if lv.radio_why:
+        return lv.radio_why
+    if lv.kind is None:
+        return lv.why
+    if lv.kind == "lines" and not lv.feed:
+        return f"reads {lv.hint}, not a radio"
+    dev = DEVICES[driver]
+    rs = radio_ranges(driver, upconverter, settings)
+    reach = ", ".join(f"{_mhz(lo)}-{_mhz(hi)}" for lo, hi in rs)
+    if lv.feed == "sweep" and lv.span:
+        lo, hi = span or lv.span[:2]
+        if not any(a <= hi and lo <= b for a, b in rs):
+            return f"{_mhz(lo)}-{_mhz(hi)} is outside the {dev.label}'s range {reach}"
+        return None
+    f = freq if freq is not None else lv.freq
+    if f is None or _reaches(rs, f):
+        return None
+    why = f"{_mhz(f)} is outside the {dev.label}'s range {reach}"
+    if not upconverter and _reaches(radio_ranges(driver, UPCONVERTER_LO, settings), f):
+        board = "a SpyVerter" if driver == "airspy" else "an HF upconverter (Ham It Up)"
+        why += f"; with {board} fitted it can (declare it: upconverter: on the device)"
+    return why
+
+
+def pick_rate(driver: str, want: float) -> float:
+    """The slowest rate the radio does well that is at least `want`."""
+    from ..devices import DEVICES
+
+    rates = sorted(DEVICES[driver].rates)
+    return next((r for r in rates if r >= want), rates[-1])
 
 
 # -- sdrbox: leases and the TX guard ---------------------------------------
@@ -202,57 +369,124 @@ def file_blocks(
 
 
 def radio_blocks(
-    spec, freq: float, rate: float, seconds: float, hw: dict
+    spec, freq: float, rate: float | None, seconds: float, hw: dict, lv: Live | None = None
 ) -> Iterator[tuple[np.ndarray, float, float]]:  # pragma: no cover - needs a radio
     """Continuous IQ from a radio (GNU Radio + SoapySDR), handed over in blocks."""
+    from ..sources import open_source
+
+    lv = lv or Live("iq")
+    hw = dict(hw)
+    wide = not rate
+    if wide:  # the radio's own rate, one it supports (Airspy R2: 2.5 or 10 MS/s)
+        hw["rate"] = pick_rate(spec.kind, float(hw.get("rate") or 0))
+    elif not hw.get("rate"):  # one narrow channel: the slowest rate the radio does well
+        from .feeds import NARROW_RATE
+
+        hw["rate"] = NARROW_RATE.get(spec.kind)
+    # Zero-IF radios have a spike at the tuned frequency: tune a little off
+    # and cut the channel out beside it (the Airspy has no such spike). A
+    # wideband block keeps the whole band, so tune a quarter of it away.
+    off = 0.0
+    if spec.kind != "airspy":
+        off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
+    src = open_source(spec, freq=freq + off, **hw)
+    yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align)
+
+
+def iq_blocks(
+    src,
+    freq: float,
+    rate: float | None,
+    seconds: float,
+    max_samples: int = 0,
+    align: float = 0.0,
+    drop: bool = True,
+    clock: Callable[[], float] = time.time,
+) -> Iterator[tuple[np.ndarray, float, float]]:
+    """Blocks of IQ from an open source (sources.SourceInfo): a radio, or in
+    tests a SigMF file played through the very same channelizer and collector.
+
+    rate None: the source's own rate (wideband); else `freq` is cut out and
+    brought to `rate`. max_samples: keep at most this many per block, spread
+    evenly over it. align: start the first block on a multiple of `align`
+    seconds of wall-clock time. drop: lose a block when the analysis is
+    slower than the radio (live), else wait (a recording)."""
     import queue
 
     from gnuradio import gr
 
     from ..chains import Channelizer
-    from ..sources import open_source
 
-    # Zero-IF radios have a spike at the tuned frequency: tune a little off
-    # and cut the channel out beside it (the Airspy has no such spike).
-    narrow = bool(rate)
-    tune = freq + (DC_OFFSET_HZ if narrow and spec.kind != "airspy" else 0)
-    src = open_source(spec, freq=tune, **hw)
     tb = gr.top_block("sdrdsp invent live")
     last, out_rate = src.block, src.sample_rate
-    if narrow and rate < src.sample_rate:
+    if rate and (rate < src.sample_rate or abs(freq - src.center) > 1):
         ch = Channelizer(src.sample_rate, freq - src.center, rate, rate * 0.4)
         tb.connect(last, ch)
         last, out_rate = ch, rate
     centre = freq if last is not src.block else src.center
     n = max(1, int(seconds * out_rate))
+    keep = min(n, max_samples) if max_samples else n
     q: queue.Queue = queue.Queue(maxsize=4)
+    end = object()
 
     class Collect(gr.sync_block):
         def __init__(self):
             gr.sync_block.__init__(self, "collect", in_sig=[np.complex64], out_sig=None)
             self.buf: list[np.ndarray] = []
-            self.have = 0
+            self.seen = 0  # samples of this block that went by
+            self.kept = 0
+            self.skip = -1  # samples to drop before the first block (align)
 
         def work(self, input_items, output_items):
             x = input_items[0]
-            self.buf.append(x.copy())
-            self.have += len(x)
-            if self.have >= n:
-                whole = np.concatenate(self.buf)
-                try:
-                    q.put_nowait(whole[:n])
-                except queue.Full:  # the analysis is slower than the radio: drop a block
-                    print("invent live: analysis too slow, a block was dropped", file=sys.stderr)
-                rest = whole[n:]
-                self.buf, self.have = [rest], len(rest)
-            return len(x)
+            took = len(x)
+            if self.skip < 0:
+                self.skip = int(((align - clock() % align) % align) * out_rate) if align else 0
+            if self.skip:
+                cut = min(self.skip, len(x))
+                self.skip -= cut
+                x = x[cut:]
+            while len(x):
+                room = n - self.seen
+                part, x = x[:room], x[room:]
+                self.seen += len(part)
+                want = keep * self.seen // n - self.kept  # spread over the block
+                if want > 0:
+                    self.buf.append(part[:want].copy())
+                    self.kept += min(want, len(part))
+                if self.seen >= n:
+                    whole = np.concatenate(self.buf) if self.buf else np.zeros(0, np.complex64)
+                    self.buf, self.seen, self.kept = [], 0, 0
+                    if drop:
+                        try:
+                            q.put_nowait(whole)
+                        except queue.Full:  # the analysis is slower than the radio
+                            print(
+                                "invent live: analysis too slow, a block was dropped",
+                                file=sys.stderr,
+                            )
+                    else:
+                        q.put(whole)
+            return took
 
-    tb.connect(last, Collect())
+    sink = Collect()  # kept referenced: a collected Python block crashes the flowgraph
+    tb.connect(last, sink)
     print(f"{src.description}\nlive {freq / 1e6:.6f} MHz at {out_rate:g} S/s", file=sys.stderr)
     tb.start()
+
+    def finish():  # a recording ends; a radio runs until stopped
+        tb.wait()
+        if sink.buf and sink.seen >= n // 2:  # the filters' delay ate the last few samples
+            q.put(np.concatenate(sink.buf))
+        q.put(end)
+
+    threading.Thread(target=finish, daemon=True).start()
     try:
         while True:
-            yield q.get(), out_rate, centre
+            x = q.get()
+            if x is end:
+                return
+            yield x, out_rate, centre  # with max_samples: pieces of the block, true rate
     finally:
         tb.stop()
         tb.wait()
@@ -441,6 +675,129 @@ def verbose_emit(obj: dict, out=None) -> None:
     print(f"{obj['name']} {what} {n}{took}: {', '.join(bits[:10]) or 'no numbers'}", file=out)
 
 
+def json_lines(path: str, poll: float = 5.0, stop: Callable[[], bool] = lambda: False):
+    """A JSON file a decoder rewrites (readsb's aircraft.json), one line per new version."""
+    last = None
+    while not stop():
+        try:
+            st = os.stat(path)
+            key = (st.st_mtime_ns, st.st_size)
+            if key != last:
+                last = key
+                with open(path, errors="replace") as f:
+                    yield json.dumps(json.load(f), separators=(",", ":"))
+        except (OSError, ValueError):
+            pass
+        yield None
+        time.sleep(poll)
+
+
+def _spec_or_none(source: str | None):
+    """The radio or file: spec a source names, or None for text sources."""
+    from ..devices import parse_spec
+
+    if not source or source == "-" or source.startswith(("station:", "json:")):
+        return None
+    try:
+        return parse_spec(source)
+    except ValueError:
+        return None
+
+
+def _hw(args) -> dict:
+    from ..units import parse_hz
+
+    return {
+        "gain": args.gain,
+        "settings": dict(s.split("=", 1) for s in args.setting or []),
+        "upconverter": parse_hz(args.upconverter) if args.upconverter else 0.0,
+        "ppm": args.ppm,
+    }
+
+
+def _lease_ok(spec, args, url: str) -> bool:
+    if args.leased or spec.kind == "file":
+        return True
+    try:
+        check_lease(spec.kind, spec.args, _get(url, "/api/status"))
+    except Busy as exc:
+        print(f"refusing, the radio is busy: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
+def _cannot(name: str, spec, why: str) -> int:
+    from . import guide
+
+    print(f"{name} cannot run live on {spec}: {why}.", file=sys.stderr)
+    how = guide.GET.get(name)
+    if how:
+        print(f"  input it takes instead: {how}", file=sys.stderr)
+    return 2
+
+
+def _text_lines(name: str, lv: Live, source: str | None, url: str):
+    """Lines from stdin, a growing log, a JSON file or an sdrbox station; or an exit code."""
+    from . import guide
+
+    if not source or source == "-":
+        if sys.stdin.isatty():
+            print(
+                f"{name} live reads text lines ({lv.hint}), and nothing is piped in.",
+                file=sys.stderr,
+            )
+            ex = [e for e in guide.examples(name) if " live " in e]
+            if ex:
+                print(f"  e.g. {ex[0]}", file=sys.stderr)
+            if lv.feed:
+                print(
+                    f"  or a radio: sdrdsp invent live {name} airspy (or hackrf)", file=sys.stderr
+                )
+            print(
+                "  or a growing log file, or station:NAME for an sdrbox station's decodes",
+                file=sys.stderr,
+            )
+            if hint := guide.tool_hint(name):
+                print(f"  {hint}", file=sys.stderr)
+            return 2
+        return stdin_lines()
+    if source.startswith("station:"):
+        return station_lines(url, source.split(":", 1)[1])
+    if source.startswith("json:"):
+        path = source.split(":", 1)[1]
+        if not Path(path).exists():
+            print(f"{path}: no such file (is the decoder running?)", file=sys.stderr)
+            return 2
+        return json_lines(path)
+    if not Path(source).exists():
+        print(
+            f"{source}: no such file or radio. {name} live follows a growing log, reads - "
+            "(stdin), station:NAME, json:FILE"
+            + (", or a radio (airspy, hackrf, rtlsdr, bladerf)" if lv.feed else ""),
+            file=sys.stderr,
+        )
+        return 2
+    return follow_lines(source)
+
+
+def _feed_lines(name: str, lv: Live, spec, args, hw: dict):
+    """Lines a radio (or a recording) makes through the invention's feed."""
+    from ..units import parse_hz
+    from . import feeds
+
+    if lv.feed == "sweep":
+        lo, hi, bin_hz = lv.span or (0.0, 0.0, 0.0)
+        if args.span:
+            a, _, b = args.span.partition(":")
+            lo, hi = parse_hz(a), parse_hz(b)
+        return feeds.sweep_lines(spec, lo, hi, bin_hz, hw)
+    freq = parse_hz(args.freq) if args.freq else lv.freq
+    work = Path(tempfile.mkdtemp(prefix="invent-feed-"))
+    cmd = feeds.pipe_command(lv.feed, str(spec), spec.kind, float(freq), hw, work)
+    pipe = feeds.Pipe(cmd)
+    return pipe.lines(), pipe
+
+
 def cmd_live(args, reg: dict, opts: dict) -> int:
     from . import guide
 
@@ -462,50 +819,65 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
     module = reg[name]
     verbose = getattr(args, "verbose", False)
     emit = verbose_emit if verbose else _emit
-    if lv.kind == "lines":
-        if not source or source == "-":
-            if sys.stdin.isatty():
-                print(
-                    f"{name} live reads text lines ({lv.hint}), and nothing is piped in.",
-                    file=sys.stderr,
-                )
-                ex = [e for e in guide.examples(name) if " live " in e]
-                if ex:
-                    print(f"  e.g. {ex[0]}", file=sys.stderr)
-                print(
-                    "  or a growing log file, or station:NAME for an sdrbox station's decodes",
-                    file=sys.stderr,
-                )
-                if hint := guide.tool_hint(name):
-                    print(f"  {hint}", file=sys.stderr)
+    spec = _spec_or_none(source)
+    if spec is not None and spec.kind != "file":
+        from ..units import parse_hz
+
+        hw = _hw(args)
+        freq = parse_hz(args.freq) if args.freq else None
+        span = None
+        if getattr(args, "span", None):
+            a, _, b = args.span.partition(":")
+            span = (parse_hz(a), parse_hz(b))
+        why = radio_check(name, spec.kind, hw["upconverter"], hw["settings"], freq, span)
+        if why:
+            return _cannot(name, spec, why)
+    text = lv.kind == "lines" or (lv.text and spec is None)
+    if text:
+        if lv.kind != "lines":  # an IQ one fed its decoder's text (wspr: ALL_WSPR.TXT)
+            from dataclasses import replace
+
+            lv = replace(lv, kind="lines", suffix=lv.text)
+        pipe = None
+        if spec is not None:
+            if not lv.feed:
+                return _cannot(name, spec, lv.radio_why or f"it reads {lv.hint}, not a radio")
+            if not _lease_ok(spec, args, url):
+                return 3
+            from .feeds import FeedError
+
+            try:
+                lines, pipe = _feed_lines(name, lv, spec, args, _hw(args))
+            except FeedError as exc:
+                print(f"{name}: {exc}", file=sys.stderr)
                 return 2
-            lines = stdin_lines()
-        elif source.startswith("station:"):
-            lines = station_lines(url, source.split(":", 1)[1])
         else:
-            if not Path(source).exists():
-                print(
-                    f"{source}: no such file. {name} live follows a growing log, reads - (stdin) "
-                    "or station:NAME",
-                    file=sys.stderr,
-                )
-                return 2
-            lines = follow_lines(source)
+            lines = _text_lines(name, lv, source, url)
+            if isinstance(lines, int):
+                return lines
         if verbose:
             print(
-                f"{name}: reading {source or 'stdin'}, an update every {args.every:g} s "
-                f"over the last {lv.window} lines",
+                f"{name}: reading {source or 'stdin'}"
+                + (f" through {lv.feed}" if pipe or (spec and lv.feed) else "")
+                + f", an update every {args.every:g} s over the last {lv.window} lines",
                 file=sys.stderr,
             )
-        run_lines(name, module, lines, opts, args.every, lv, args.updates, emit=emit)
+        try:
+            run_lines(name, module, lines, opts, args.every, lv, args.updates, emit=emit)
+        finally:
+            if pipe is not None:
+                pipe.stop()
+        code = pipe.proc.returncode if pipe is not None else 0
+        if code and code > 0:
+            print(f"{name}: the {lv.feed} feed stopped with exit code {code}", file=sys.stderr)
+            return 1
         return 0
     # IQ
-    from ..devices import parse_spec
     from ..units import parse_hz
 
-    if not source:
+    if spec is None:
         print(
-            f"{name} live needs a radio (e.g. airspy, rtlsdr:serial=...) or file:<rec>",
+            f"{name} live needs a radio (e.g. airspy, hackrf, rtlsdr:serial=...) or file:<rec>",
             file=sys.stderr,
         )
         ex = [e for e in guide.examples(name) if " live " in e]
@@ -513,7 +885,6 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
             print(f"  e.g. {ex[0]}", file=sys.stderr)
         print("  radios attached here: sdrdsp devices", file=sys.stderr)
         return 2
-    spec = parse_spec(source)
     seconds = args.seconds or lv.seconds
     if spec.kind == "file":
         blocks = file_blocks(spec.args, seconds, realtime=args.realtime)
@@ -525,22 +896,13 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
             for f, what in guide.FREQS.get(name, []):
                 print(f"  --freq {guide._mhz(f)}   {what}", file=sys.stderr)
             return 2
-        if not args.leased:
-            try:
-                check_lease(spec.kind, spec.args, _get(url, "/api/status"))
-            except Busy as exc:
-                print(f"refusing, the radio is busy: {exc}", file=sys.stderr)
-                return 3
+        if not _lease_ok(spec, args, url):
+            return 3
         rate = parse_hz(args.rate) if args.rate else lv.rate
-        hw = {
-            "gain": args.gain,
-            "settings": dict(s.split("=", 1) for s in args.setting or []),
-            "upconverter": parse_hz(args.upconverter) if args.upconverter else 0.0,
-            "ppm": args.ppm,
-        }
+        hw = _hw(args)
         if rate and rate >= 1e6:
             hw["rate"], rate = rate, None  # wideband (hydrogen): the radio's own rate
-        blocks = radio_blocks(spec, freq, rate, seconds, hw)
+        blocks = radio_blocks(spec, freq, rate, seconds, hw, lv)
 
         def tx_check(f, kind=spec.kind):
             return tx_blocks(_get(url, "/api/tx"), kind, f)
@@ -570,7 +932,7 @@ def cmd_live(args, reg: dict, opts: dict) -> int:
             file=sys.stderr,
         )
         return 2
-    except (RuntimeError, OSError) as exc:  # pragma: no cover - needs a radio
+    except (RuntimeError, OSError, ValueError) as exc:  # pragma: no cover - needs a radio
         print(
             f"cannot open the radio {source}: {exc}\n  is it plugged in and free? "
             "`sdrdsp devices` lists what is attached; the dashboard shows what holds it",
@@ -597,6 +959,7 @@ def add_arguments(p) -> None:
     g.add_argument("--gain", type=float, help="radio gain (dB)")
     g.add_argument("--setting", action="append", help="Soapy setting key=value (biastee=true)")
     g.add_argument("--upconverter", help="upconverter LO, e.g. 120M for a SpyVerter")
+    g.add_argument("--span", help="sweep feeds: LOW:HIGH instead of the default, e.g. 863M:870M")
     g.add_argument("--ppm", type=float, default=0.0, help="radio clock correction")
     g.add_argument("--realtime", action="store_true", help="replay file: at its real speed")
     g.add_argument("--sdrbox", help=f"sdrbox URL for leases and TX guard ({DEFAULT_SDRBOX})")

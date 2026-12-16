@@ -77,6 +77,10 @@ def server(tmp_path_factory):
             str(tmp / "data"),
             "--db",
             str(tmp / "messages.db"),
+            "--spacewx-dir",
+            str(tmp / "spacewx"),
+            "--spacewx-from-dir",
+            str(Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "spacewx"),
         ],
         stdout=log_fh,
         stderr=subprocess.STDOUT,
@@ -671,6 +675,30 @@ def test_invent_live_on_a_radio(page):
     expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
         "stopped"
     )
+
+
+def test_ham_info_panel(page):
+    log_in(page)
+    card = page.locator("#hw-card")
+    card.scroll_into_view_if_needed()
+    # Saved SWPC responses, no network: the indices, warnings and band grid.
+    expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
+    expect(card).to_contain_text("Solar flux")
+    expect(card).to_contain_text("152")
+    expect(card).to_contain_text("Radio blackout R1")
+    expect(card).to_contain_text("Band outlook")
+    expect(card).to_contain_text("NOAA 3-day forecast")
+    expect(card).to_contain_text("Grey line")
+    expect(card).to_contain_text("This box, last 24 h")
+    expect(page.locator("#hw-status")).to_contain_text("Space weather")
+    # Every reference opens in a new tab, and there are a good number of them.
+    links = page.locator("#hw-refs a")
+    assert links.count() >= 15
+    assert all(links.nth(i).get_attribute("target") == "_blank" for i in range(links.count()))
+    # A forced refresh is queued at once and the panel says so (the API test
+    # covers the once-a-minute limit).
+    page.click("#hw-refresh")
+    expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
 
 
 # -- page budget ---------------------------------------------------------------

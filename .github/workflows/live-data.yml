@@ -14,6 +14,7 @@ on:
       - 'sdrdsp/context/**'
       - 'sdrdsp/propagation/**'
       - 'sdrdsp/rfmap/**'
+      - 'sdrdsp/spacewx.py'
       - 'tools/check_live_sources.py'
       - '.github/workflows/live-data.yml'
 

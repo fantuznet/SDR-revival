@@ -30,6 +30,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Mayhem `.C16`, APRS, POCSAG, odd `--set` values) that reports every crash
   with its place and a command to reproduce it. The test suite runs it on
   every target.
+- `sdrdsp invent live` runs the text experiments straight from a radio:
+  aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
+  on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
+  power sweep (SoapySDR step sweep on any radio, hackrf_sweep on a HackRF
+  for wide spans, `--span` to move it). wspr and clocks run live too: wspr
+  decodes 2-minute blocks with wsprd. Every experiment that a radio can do
+  is in that radio's menu and in the Invent panel; the others are listed
+  with the reason (range, a missing converter, two coherent channels, a
+  BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
+  Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
+- Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
+  X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
+  NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
+  outlook (160 m to 23 cm) with MUF, LUF and foF2; sunrise, sunset, grey
+  line and aurora odds; the next satellite passes; decodes per band and
+  hour, ADS-B aircraft, WSPR spots and APRS stations from the box itself;
+  and checked references (IARU Region 1 band plans, USKA, OFCOM, CEPT
+  T/R 61-01, SWPC, KC2G). Fetched in the background into a cache, each
+  source at its own pace with a timeout: the page never waits, and offline
+  it shows the cached copy with its age (`GET /api/hamwx`,
+  `POST /api/hamwx/refresh`, `sdrbox serve --spacewx-dir`,
+  `--spacewx-offline`). Docs: docs/ham-info.md.
 - Dashboard page budget: `perf/dashboard-budget.json` caps what the page
   costs a browser (first load, live event sizes, requests per minute,
   drawing time per update, main-thread time, DOM size, memory growth);
@@ -347,6 +369,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   sample rate, empty or damaged sweep CSVs, aircraft.json values of the
   wrong type, duplicate timestamps in drift scans, cut Remote ID packs,
   nested rtl_433 fields, and options such as `--set window=0` or `=inf`.
+- Live experiments on a radio crashed GNU Radio (the block collector was
+  garbage-collected while the flowgraph ran); presence, navaids, trunk-id
+  and doppler-pass were greyed out in the menus for want of a frequency
+  (they now have defaults); hydrogen asked the Airspy R2 for 2.4 MS/s,
+  which it cannot do, and kept a whole minute of wideband IQ in memory;
+  narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
+  live from an sdrbox station read nothing (the feed is JSON, not TNC2).
 - Invent and RF map panels no longer look stuck: runs show their elapsed
   time and can be cancelled (`POST /api/invent/cancel`,
   `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a

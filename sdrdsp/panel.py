@@ -1,4 +1,4 @@
-"""JSON for the sdrbox dashboard's Invent and RF map panels.
+"""JSON for the sdrbox dashboard's Invent, RF map and Ham info panels.
 
 sdrbox runs this with the distro's python3 (the one with numpy and GNU
 Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
@@ -8,6 +8,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel run hydrogen /srv/sdr/hi.sigmf-meta --set k=v
     python3 -m sdrdsp.panel rfmap --freq 145M --lat 46.5 --lon 7.0
     python3 -m sdrdsp.panel rfmap --demo                     the made-up demo town
+    python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
 
 Nothing here receives or transmits: it reads recordings, logs and the RF map
 store, like `sdrdsp invent` and `sdrdsp rfmap` do.
@@ -69,6 +70,9 @@ def _live(name: str) -> dict | None:
         "seconds": lv.seconds,
         "hint": lv.hint,
         "why": lv.why,
+        "feed": lv.feed,
+        "span": list(lv.span[:2]) if lv.span else None,
+        "radio_why": lv.radio_why,
     }
 
 
@@ -316,6 +320,13 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--demo", action="store_true", help="the made-up demo scene")
     m.add_argument("--terrain", action="store_true", help="shadow transmitters with the DEM")
     m.add_argument("--dem", help="terrain tiles folder")
+    h = sub.add_parser("hamwx")
+    h.add_argument("--lat", type=float, required=True)
+    h.add_argument("--lon", type=float, required=True)
+    h.add_argument("--cache", help="space weather cache folder")
+    h.add_argument("--offline", action="store_true", help="cache only, fetch nothing")
+    h.add_argument("--force", action="store_true", help="fetch every source now")
+    h.add_argument("--from-dir", help="saved responses instead of the network")
     a = p.parse_args(argv)
     try:
         out = _answer(a)
@@ -335,6 +346,13 @@ def _answer(a) -> dict:
         out = demo(a.name, a.seed)
     elif a.what == "run":
         out = run(a.name, a.input, _opts(a.set))
+    elif a.what == "hamwx":
+        from . import spacewx
+
+        get = spacewx.fixture_getter(a.from_dir) if a.from_dir else None
+        out = spacewx.tidy(
+            spacewx.build(a.lat, a.lon, spacewx.default_cache(a.cache), a.offline, a.force, get)
+        )
     else:
         cells = max(11, min(int(a.cells), 121)) | 1  # odd: the site is the centre cell
         out = rfmap(

@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
 from sdrdsp.rfmap import sources as rf
@@ -71,6 +72,28 @@ def main() -> int:
                 "; ".join(f"{b['band']} {'+'.join(b['modes'])}" for b in best),
             )
         )
+    # Ham info panel: every SWPC product sdrdsp spacewx reads, parsed into the summary.
+    t = time.monotonic()
+    with tempfile.TemporaryDirectory() as d:
+        status = spacewx.refresh(spacewx.Cache(d), force=True)
+        try:
+            s = spacewx.summary(spacewx.load(spacewx.Cache(d)), LAT, LON, datetime.now(UTC), status)
+        except Exception as exc:
+            s = None
+            rows.append(("spacewx summary", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}"))
+            failed += 1
+    for name, st in status.items():
+        rows.append((f"spacewx {name}", int(st["error"] is None), "", st["error"] or "ok"))
+        failed += bool(st["error"]) and name != "ionosonde"
+    if s is not None:
+        i = s["indices"]
+        sane = (
+            i["sfi"] and 50 < i["sfi"] < 400 and i["kp"] is not None and s["forecast"].get("kp_max")
+        )
+        rows.append(("spacewx summary", 1, f"{time.monotonic() - t:.1f} s",
+                     f"SFI {i['sfi']}, SSN {i['ssn']}, Kp {i['kp']}, X-ray {i['xray'].get('class')},"
+                     f" forecast Kp {s['forecast'].get('kp_max')}" + ("" if sane else " INCOMPLETE")))  # fmt: skip
+        failed += not sane
     if not args.skip_overpass:
         t = time.monotonic()
         try:

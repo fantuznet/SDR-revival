@@ -104,7 +104,27 @@ def test_every_radio_gets_the_whole_menu(client):
     assert "tx-test" in by_id(menu, "hackrf")["tx"]["why"]
     sid = by_id(menu, "hackrf")["invent-sid"]
     assert not sid["ok"] and "outside this radio's range" in sid["why"]
-    assert "frequency" in by_id(menu, "airspy")["invent-presence"]["why"]
+    # Every experiment a radio can run is offered on the Airspy R2 and the HackRF,
+    # IQ ones and the text ones sdrdsp feeds itself (decoder pipe or sweep).
+    for radio in ("airspy", "hackrf"):
+        m = by_id(menu, radio)
+        for name in ("presence", "navaids", "trunk-id", "doppler-pass", "hydrogen"):
+            assert m[f"invent-{name}"]["ok"], (radio, name, m[f"invent-{name}"])
+        for name in ("aprs", "ism-census", "pmr446", "coax-light"):
+            assert m[f"invent-{name}"]["ok"], (radio, name, m[f"invent-{name}"])
+        pr = m["invent-passive-radar"]
+        assert not pr["ok"] and "coherent" in pr["why"]
+    assert not by_id(menu, "airspy")["invent-spectrum-watch"]["ok"]
+    assert "outside this radio's range" in by_id(menu, "airspy")["invent-spectrum-watch"]["why"]
+    assert by_id(menu, "hackrf")["invent-spectrum-watch"]["ok"]
+    assert (
+        by_id(menu, "hackrf")["invent-wspr"]["ok"] and by_id(menu, "hackrf")["invent-clocks"]["ok"]
+    )
+    wspr = by_id(menu, "airspy")["invent-wspr"]
+    if menu["airspy"]["upconverter"]:  # HF through the SpyVerter
+        assert wspr["ok"]
+    else:
+        assert not wspr["ok"] and "outside this radio's range" in wspr["why"]
 
 
 def test_bladerf_without_xb200_cannot_hear_2m(client):
@@ -144,7 +164,7 @@ def test_start_a_feature_from_the_menu(client):
     [
         ("/api/devices/airspy/features/tx/start", 409),
         ("/api/devices/hackrf/features/invent-sid/start", 409),
-        ("/api/devices/airspy/features/invent-presence/start", 409),
+        ("/api/devices/airspy/features/invent-passive-radar/start", 409),
         ("/api/devices/airspy/features/nope/start", 404),
         ("/api/devices/nope/features/ism/start", 404),
         ("/api/devices/airspy/features/spectrum/start", 409),

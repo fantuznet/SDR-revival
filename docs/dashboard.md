@@ -49,7 +49,7 @@ features are found by opening the menu:
 | Decode | aircraft (readsb), ISM sensors 433 and 868 MHz (rtl_433), APRS (Dire Wolf), ships (AIS-catcher), ACARS (acarsdec), pagers on DAPNET (multimon-ng) |
 | Listen | 2 m and 70 cm calling frequencies and the 121.5 MHz airband guard, with signal events; the 433 and 868 MHz burst hunter |
 | Record | a Meteor-M LRPT pass |
-| Experiments | the `sdrdsp invent` experiments that run on live IQ ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
+| Experiments | every `sdrdsp invent` experiment: the ones this radio can run live (IQ, or a decoder pipe or sweep sdrdsp runs), the rest greyed out with the reason ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
 | Transmit | shown, never started: receive-only radios say so, the HackRF and bladeRF point to `sdrdsp tx-test` |
 | About this radio | range (with converter boards), bit depth, sample rates, transmit, bias tee, 10 MHz input |
 
@@ -167,6 +167,8 @@ and how it works, then:
 - **Run** on a recording or log from the data folder (`<data dir>`,
   newest first: SigMF recordings, decoder JSON lines, CSV tables), with
   options as `key=value; key=value` (the `--set` of `sdrdsp invent run`);
+- **Radios** under the guide: per radio, whether it can run the invention
+  live, or why not (range, a converter, a BLE/WiFi sniffer...);
 - **Start live** on a radio: the same quick station as the radio's feature
   menu (`invent-<name>@<radio>`, `sdrdsp invent live`), so the lease and the
   TX guard apply as for any station. A radio the TX guard holds is greyed
@@ -184,6 +186,19 @@ missing or broken) the panel says why and offers **Try again**.
 `GET /api/invent`, `POST /api/invent/cancel`, `GET /api/invent/files`,
 `POST /api/invent/{name}/demo` (`{"seed": 1}`) and
 `POST /api/invent/{name}/run` (`{"path": "recordings/...", "set": {}}`).
+
+## Ham info panel
+
+The **Ham info** panel ([ham-info.md](ham-info.md)) shows space weather from
+NOAA SWPC (solar flux, sunspots, Kp/A, X-ray class and flares, protons, the
+R/S/G scales, alerts and the 3-day forecast), a 24-hour band outlook with
+MUF and foF2, sunrise, sunset and grey line, aurora odds, the next satellite
+passes, what the box decoded per band and hour, and a list of references
+(band plans, Swiss rules, propagation services). A background thread
+refreshes it; the page never waits on an outside service and shows the
+cached copy, with its age, when the network is down. `GET /api/hamwx` is the
+snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
+at most).
 
 ## RF map panel
 
@@ -299,6 +314,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
 | `GET /api/invent`, `GET /api/invent/files` | the inventions catalogue; recordings and logs to run them on ([Invent panel](#invent-panel)) |
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
+| `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
+| `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see

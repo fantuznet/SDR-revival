@@ -9,7 +9,10 @@
             (`sdrdsp gadget hunt`: a recording of every burst in <data dir>/hunt)
     invent: {device: airspy, run: sdrdsp, command: invent, name: meteors}
             (`sdrdsp invent live`: an experiment on the live radio, one JSON
-            result per block; freq/rate/seconds default per experiment)
+            result per block; freq/rate/seconds default per experiment.
+            The text ones (aprs, ism-census, pmr446, spectrum-watch,
+            coax-light) get their decoder pipe or power sweep from sdrdsp;
+            span: LOW:HIGH moves a sweep)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.
@@ -42,20 +45,47 @@ COMMANDS = ("rx", "record", "multi", "hunt", "invent")
 INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "meteors": (143.049e6, 8000, 60),
     "hydrogen": (1420.405751e6, 2.4e6, 60),
-    "presence": (None, 8000, 60),
-    "navaids": (None, 48000, 10),
-    "trunk-id": (None, 96000, 5),
-    "doppler-pass": (None, 48000, 600),
+    "presence": (433.92e6, 8000, 60),
+    "navaids": (113.0e6, 48000, 10),
+    "trunk-id": (446.00625e6, 96000, 5),
+    "doppler-pass": (145.825e6, 48000, 600),
     "sid": (23.4e3, 48000, 300),
     "sferics": (10e3, 96000, 60),
+    "clocks": (10e6, 8000, 1800),
+    "wspr": (14.0956e6, 12000, 120),
     "gps-tof": (1575.42e6, 2.048e6, 1),
     "echo-tof": (227.36e6, 2.048e6, 2),
     "moon-echo": (143.049e6, 8000, 120),
-    "faraday": (None, 48000, 600),
-    "radio-check": (None, 2.5e6, 2),
-    "talk-o-meter": (None, 250e3, 30),
-    "band-music": (None, 2.5e6, 10),
+    "faraday": (145.9e6, 48000, 600),
+    "radio-check": (100e6, 2.5e6, 2),
+    "talk-o-meter": (98e6, 250e3, 30),
+    "band-music": (98e6, 2.5e6, 10),
 }
+# Text inventions sdrdsp feeds from a radio itself (LIVE kind "lines" with a
+# feed): the RF range they need (lo, hi; equal for one frequency) and the
+# component whose programs the feed runs ("" = sdrdsp alone).
+INVENT_FEED: dict[str, tuple[float, float, str]] = {
+    "ism-census": (433.92e6, 433.92e6, "decoders"),  # sdrdsp iq | rtl_433
+    "aprs": (144.8e6, 144.8e6, "decoders"),  # sdrdsp rx nbfm | direwolf
+    "spectrum-watch": (2400e6, 2500e6, ""),  # power sweep (hackrf_sweep on a HackRF)
+    "pmr446": (446.0e6, 446.2e6, ""),
+    "coax-light": (1e6, 500e6, ""),
+}
+# The rest, and why no radio can run them live (listed, disabled, in menus).
+INVENT_NO_RADIO: dict[str, str] = {
+    "remote-id": "Bluetooth LE / WiFi frames: needs a BLE or WiFi sniffer, not an SDR",
+    "wifi-census": "WiFi frames: needs a WiFi card in monitor mode (tshark), not an SDR",
+    "inmarsat": "the Inmarsat EGC demodulator is not packaged; record L-band IQ and "
+    "decode it with an external EGC decoder",
+    "trunk-stats": "reads trunk-recorder's call log; trunk-recorder opens the radio itself",
+    "aircraft-weather": "reads the ADS-B decoder's aircraft.json: start Aircraft (ADS-B), "
+    "then sdrdsp invent live aircraft-weather json:<dir>/aircraft.json",
+    "passive-radar": "needs two coherent receive channels on one clock (one radio has one)",
+    "crystal-tempco": "needs a thermometer log next to the frequency error log",
+    "sidereal": "needs two or more days of hydrogen drift scans",
+    "refraction": "needs hours of aircraft.json; run it on a folder",
+}
+INVENT_RADIO = (*INVENT_LIVE, *INVENT_FEED)  # what `command: invent` can run
 HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
 # Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
 PIPE_COMMANDS = ("rx", "iq")
@@ -127,13 +157,19 @@ def validate(raw: dict[str, Any]) -> None:
             float(raw["threshold"])
     if command == "invent":
         name = str(raw.get("name", ""))
-        if name not in INVENT_LIVE:
+        if name in INVENT_NO_RADIO:
+            raise ValueError(f"sdrdsp invent {name} cannot run on a radio: {INVENT_NO_RADIO[name]}")
+        if name not in INVENT_RADIO:
             raise ValueError(
-                f"sdrdsp invent needs name: one of {', '.join(INVENT_LIVE)} "
-                "(the experiments that take live IQ; `sdrdsp invent live-list`)"
+                f"sdrdsp invent needs name: one of {', '.join(INVENT_RADIO)} "
+                "(the experiments a radio can run live; `sdrdsp invent live-list`)"
             )
-        if INVENT_LIVE[name][0] is None and "freq" not in raw:
+        if name in INVENT_LIVE and INVENT_LIVE[name][0] is None and "freq" not in raw:
             raise ValueError(f"sdrdsp invent {name} needs 'freq' (what to listen to)")
+        if raw.get("span") is not None:
+            lo, _, hi = str(raw["span"]).partition(":")
+            if parse_hz(lo) >= parse_hz(hi):
+                raise ValueError("span must be LOW:HIGH, e.g. 863M:870M")
         for key in ("seconds", "blocks"):
             if raw.get(key) is not None and float(raw[key]) <= 0:
                 raise ValueError(f"{key} must be positive")
@@ -310,9 +346,11 @@ def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) 
         argv += ["--freq", str(st.freq)]
     if st.rate:
         argv += ["--rate", str(st.rate)]
-    for key in ("seconds", "blocks"):
+    for key in ("seconds", "blocks", "every"):
         if x.get(key) is not None:
-            argv += [f"--{key}", f"{float(x[key]):g}" if key == "seconds" else str(int(x[key]))]
+            argv += [f"--{key}", str(int(x[key])) if key == "blocks" else f"{float(x[key]):g}"]
+    if x.get("span"):
+        argv += ["--span", str(x["span"])]
     if target.startswith("file:"):
         argv.append("--realtime")  # a replay behaves like the radio would
     else:

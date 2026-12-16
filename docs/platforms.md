@@ -91,18 +91,25 @@ needs that converter board declared on the device in the stations file
 | Experiment: meteors (live) | yes | yes | yes | with XB-200 |
 | Experiment: hydrogen (live) | yes | yes | yes | yes |
 | Experiment: presence (live) | yes | yes | yes | yes |
-| Experiment: navaids (live) | yes | yes | yes | yes |
+| Experiment: navaids (live) | yes | yes | yes | with XB-200 |
 | Experiment: trunk-id (live) | yes | yes | yes | yes |
-| Experiment: doppler-pass (live) | yes | yes | yes | yes |
+| Experiment: doppler-pass (live) | yes | yes | yes | with XB-200 |
 | Experiment: sid (live) | no | with SpyVerter | no | no |
 | Experiment: sferics (live) | no | with SpyVerter | no | no |
+| Experiment: clocks (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
+| Experiment: wspr (live) | with direct sampling | with SpyVerter | yes | with XB-200 |
 | Experiment: gps-tof (live) | yes | yes | yes | yes |
 | Experiment: echo-tof (live) | yes | yes | yes | with XB-200 |
 | Experiment: moon-echo (live) | yes | yes | yes | with XB-200 |
-| Experiment: faraday (live) | yes | yes | yes | yes |
-| Experiment: radio-check (live) | yes | yes | yes | yes |
-| Experiment: talk-o-meter (live) | yes | yes | yes | yes |
-| Experiment: band-music (live) | yes | yes | yes | yes |
+| Experiment: faraday (live) | yes | yes | yes | with XB-200 |
+| Experiment: radio-check (live) | yes | yes | yes | with XB-200 |
+| Experiment: talk-o-meter (live) | yes | yes | yes | with XB-200 |
+| Experiment: band-music (live) | yes | yes | yes | with XB-200 |
+| Experiment: ism-census (live) | yes | yes | yes | yes |
+| Experiment: aprs (live) | yes | yes | yes | with XB-200 |
+| Experiment: spectrum-watch (live) | no | no | yes | yes |
+| Experiment: pmr446 (live) | yes | yes | yes | yes |
+| Experiment: coax-light (live) | yes | yes | yes | yes |
 | FT8 on 20 m, 14.074 MHz USB (WSJT-X) | with direct sampling | with SpyVerter | yes | with XB-200 |
 | DAB+ digital radio, Band III (welle.io) | yes | yes | yes | with XB-200 |
 | Weather satellite images, Meteor-M 137.9 MHz (SatDump) | yes | yes | yes | with XB-200 |
