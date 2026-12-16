@@ -19,6 +19,12 @@ NESDR can be 30 ppm off; the RTL-SDR Blog V3's TCXO about 1 ppm). At
 | DAB+ broadcast | A Band III antenna (any VHF antenna), a radio that records at 2.048 MS/s | About 0.01 ppm in 10 s | `sdrbox calibrate ppm --dab scan` |
 | A carrier you trust | A generator, or the HackRF on the GPSDO sending CW into a dummy load | Depends on the carrier; the GPSDO-locked HackRF is as good as the GPSDO | `sdrbox calibrate ppm --carrier 145.000M` |
 
+An Airspy can also keep its correction in its own flash, so every program
+gets it without a `ppm:` line: `sdrbox firmware calibrate airspy --from-log
+<name>` after a measurement ([firmware.md](firmware.md#sdrbox-firmware-calibrate-airspy)).
+`sdrbox firmware status` shows whether each Airspy R2 and HackRF is really
+on the 10 MHz reference.
+
 **GPS is the most precise without a clock input**, once a GPS antenna is
 on the radio: the GPS panel measures each idle radio in the background and
 logs it here ([gps.md](gps.md#how-the-clock-measurement-works)).

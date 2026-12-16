@@ -539,6 +539,48 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def rows(self, kind: str, since: float, limit: int = 500_000) -> list[tuple]:
+        """(ts, station, ident, label, data JSON) of one kind since `since`, oldest first.
+
+        For panels that summarise a kind (sensors, callsigns): the raw JSON
+        text, so the caller only parses what it needs.
+        """
+        with self._lock:
+            return self._db.execute(
+                "SELECT ts, station, ident, label, data FROM messages"
+                " WHERE kind = ? AND ts >= ? ORDER BY ts, id LIMIT ?",
+                (kind, since, max(1, int(limit))),
+            ).fetchall()
+
+    def idents(self, kind: str, since: float, q: str | None = None) -> list[dict]:
+        """Per sender of one kind since `since`: count, first, last, stations, latest message."""
+        where, params = "kind = ? AND ts >= ?", [kind, since]
+        if q:
+            where += " AND ident LIKE ? ESCAPE '\\'"
+            params.append("%" + re.sub(r"([%_\\])", r"\\\1", q.upper()) + "%")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT m.ident, a.n, a.first, a.last, a.stations, m.station, m.label, m.data"
+                " FROM (SELECT ident, count(*) n, min(ts) first, max(ts) last, max(id) latest,"
+                "       group_concat(DISTINCT station) stations"
+                "       FROM messages WHERE " + where + " AND ident IS NOT NULL GROUP BY ident) a"
+                " JOIN messages m ON m.id = a.latest ORDER BY a.last DESC",
+                params,
+            ).fetchall()
+        return [
+            {
+                "ident": r[0],
+                "count": r[1],
+                "first": r[2],
+                "last": r[3],
+                "stations": sorted((r[4] or "").split(",")) if r[4] else [],
+                "station": r[5],
+                "label": r[6],
+                "data": json.loads(r[7]),
+            }
+            for r in rows
+        ]
+
     def count(self) -> int:
         with self._lock:
             return self._db.execute("SELECT count(*) FROM messages").fetchone()[0]

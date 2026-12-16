@@ -576,17 +576,27 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.select_option("#t-device", "hackrf")
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
+    expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")
     page.check("#t-dummy")
     page.click("#arm")
     expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
 
-    page.fill("#t-freq", "432.5M")
+    page.fill("#t-freq", "432.5")  # a plain number is MHz
+    expect(page.locator("#t-freq-hint")).to_contain_text("432.5 MHz · 70 cm")
     page.fill("#t-text", "test")
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
     expect(page.locator("#plan")).to_contain_text("70 cm")
+    # Editing after Arm drops the armed request: only what was checked can go out.
+    page.fill("#t-text", "test2")
+    page.locator("#t-text").dispatch_event("change")
+    expect(page.locator("#armed")).to_be_hidden(timeout=5000)
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=15000)
     page.fill("#t-confirm", "HB9XXX")
-    page.click("#fire")
+    expect(page.locator("#fire")).to_be_disabled()  # only the right callsign enables it
+    page.press("#t-confirm", "Enter")  # the server refuses too
     expect(page.locator("#fire-err")).to_contain_text("callsign exactly")
     page.fill("#t-confirm", "HB9GUS")
     page.click("#fire")
@@ -828,6 +838,48 @@ def test_ham_info_panel(page):
     expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
 
 
+def test_ham_info_magnetic_field_weather_and_position(page, server):
+    log_in(page)
+    card = page.locator("#hw-card")
+    card.scroll_into_view_if_needed()
+    expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
+    # The model, the nearest observatory, the indices and the weather (saved replies).
+    expect(card).to_contain_text("Magnetic field here")
+    expect(card).to_contain_text("Declination")
+    expect(card).to_contain_text("Observatory FUR")
+    expect(card).to_contain_text("Hp30")
+    expect(card).to_contain_text("Bz (GSM)")
+    expect(card).to_contain_text("Weather here")
+    expect(card).to_contain_text("Open-Meteo")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400 (JN47")
+    expect(page.locator("#hw-pos-src")).to_contain_text("stations file")
+    # A locator fills latitude and longitude; Save moves the box (this server
+    # runs with --allow-edit, so into the stations file).
+    page.click("#hw-move summary")
+    page.fill("#hw-loc", "JN36dm")
+    expect(page.locator("#hw-lat")).to_have_value("46.52083")
+    expect(page.locator("#hw-lon")).to_have_value("6.29167")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("46.5208, 6.2917 (JN36dm)", timeout=10000)
+    expect(page.locator("#hw-where-msg")).to_contain_text("Saved")
+    saved = yaml.safe_load(server["stations"].read_text())["location"]
+    assert (saved["lat"], saved["lon"], saved["alt"]) == (46.52083, 6.29167, 410)
+    # No restart unit in a checkout: the button shows, off, and says why.
+    btn = page.locator("#hw-restart")
+    expect(btn).to_be_visible()
+    expect(btn).to_be_disabled()
+    assert "by hand" in btn.get_attribute("title")
+    # Bad input is refused in the browser, then the old place goes back.
+    page.click("#hw-move summary")
+    page.fill("#hw-lat", "north")
+    page.click("#hw-save")
+    expect(page.locator("#hw-where-msg")).to_contain_text("Enter latitude")
+    page.fill("#hw-lat", "47.37")
+    page.fill("#hw-lon", "8.54")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400", timeout=10000)
+
+
 def test_pagers_panel_self_test_listen_and_pages(page):
     log_in(page)
     show(page, "#pg-card")
@@ -874,6 +926,47 @@ MEASURE = """
   document.addEventListener("DOMContentLoaded", hook);
 })();
 """
+
+
+def test_sensors_callsigns_and_cleanup_panels(page, server):
+    day = server["data"] / "iq" / "2026-01-01"
+    day.mkdir(parents=True, exist_ok=True)
+    old, fresh = day / "old.cu8", day / "fresh.cu8"
+    old.write_bytes(b"\0" * 4096)
+    fresh.write_bytes(b"\0" * 4096)
+    os.utime(old, (time.time() - 40 * 86400,) * 2)
+    page.reload()  # the panels may have loaded before these files existed
+    log_in(page)
+    # Sensors: the demo rtl_433 station's thermometer, named from its card.
+    page.check("#sn-all")
+    show(page, "#sn-grid")
+    card = page.locator(".sn-card", has_text="Acurite-Tower")
+    expect(card).to_contain_text(re.compile(r"\d\.\d°C"), timeout=30000)
+    expect(card).to_contain_text("Humidity")
+    card.locator("button[data-edit]").click()
+    page.fill("#sn-name", "Garden")
+    page.locator("#sn-grid button[data-save]").click()
+    expect(page.locator(".sn-card", has_text="Garden")).to_be_visible()
+    # Callsign log: the demo APRS station, a note on it.
+    show(page, "#cs-table")
+    row = page.locator("#cs-table tr[data-call='HB9XYZ-9']")
+    expect(row).to_contain_text("Switzerland", timeout=30000)
+    row.click()
+    page.fill("#cs-note", "demo station")
+    page.click("#cs-save")
+    expect(page.locator("#cs-table")).to_contain_text("demo station")
+    # Clean up recordings: an old IQ file goes after preview and confirmation,
+    # one still being written stays.
+    show(page, "#rc-folders")
+    expect(page.locator("#rc-folders")).to_contain_text("iq", timeout=30000)
+    page.click("#rc-preview")
+    expect(page.locator("#rc-plan")).to_contain_text("old.cu8")
+    expect(page.locator("#rc-plan")).not_to_contain_text("fresh.cu8")
+    expect(page.locator("#rc-delete")).to_be_disabled()
+    page.check("#rc-sure")
+    page.click("#rc-delete")
+    expect(page.locator("#rc-plan")).to_contain_text("Deleted 1 recordings")
+    assert not old.exists() and fresh.exists()
 
 
 def test_page_budget(server):
