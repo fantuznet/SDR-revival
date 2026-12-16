@@ -228,8 +228,8 @@ devices:
 stations:
   adsb:     {device: rtl-v3,  run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   ism:      {device: nesdr,   run: decoder, decoder: rtl_433, freq: 433.92M}
-  hf:       {device: airspy,  run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
-  vhf-uhf:  {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
+  wide:     {device: airspy,  run: openwebrx, profiles: [all]}
+  vhf-uhf:  {device: bladerf, run: openwebrx, profiles: [ham, satellite]}
   explore:  {device: hackrf,  run: free}
 ```
 

@@ -25,9 +25,9 @@ tx: >-
   sdrdsp enforces /etc/sdrdsp/tx-bands.toml, which a receive region never changes.
 profiles:
   radiosonde: {name: "Radiosondes 400-406 MHz (MeteoSwiss, Payerne)", low: 400M, high: 406M,
-               start_freq: 403M, start_mod: nfm, tuning_step: 10000}
+               start_freq: 403M, start_mod: nfm, tuning_step: 10000, group: utility}
   dcf77:      {name: "DCF77 time signal 77.5 kHz", low: 70k, high: 85k, start_freq: 77.5k,
-               start_mod: am, tuning_step: 100}
+               start_mod: am, tuning_step: 100, group: utility}
 presets:
   - {name: ADS-B aircraft, freq: 1090M, how: "decoder readsb (RTL-SDR Blog V3 with bias tee LNA)"}
   - {name: Radiosondes, freq: 400M-406M, how: "profile radiosonde, or radiosonde_auto_rx",

@@ -13,6 +13,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- OpenWebRX+ bands: about 45 built-in bands (IARU Region 1 and European
+  allocations: HF ham and broadcast, airband, ACARS, ADS-B, marine/AIS, DAB+,
+  PMR446, CB, ISM 433/868/2400/5800, weather and amateur satellites, 13 cm,
+  6 cm) in groups `ham broadcast aviation marine pmr ism satellite utility`.
+  A station lists bands, groups or `all`; groups and `all` keep only what the
+  radio reaches. `sdrbox openwebrx bands` shows which radio gets which band
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
 - Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
   HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
   Doppler and the sub-millisecond time of flight from C/A correlation),
@@ -328,6 +335,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- OpenWebRX+ bridge: with an upconverter declared, the LO (`lfo_offset`) and,
+  for a SpyVerter, the bias tee are set per band: HF goes through the
+  converter, VHF and up tune the radio directly, on the same device.
+- The example stations file and `sdrbox setup` give the Airspy, bladeRF and
+  (from the dashboard) HackRF every band they reach (`profiles: [all]`).
 - Dashboard speed on a busy box: one status snapshot per second for all
   open pages instead of one per page; live events send only what changed
   (`/api/events?delta=1`: about 0.3 kB per update instead of 40 kB) and
@@ -389,6 +401,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ no longer offers HF bands on an Airspy that has no SpyVerter.
+  The example stations file declared `upconverter: spyverter` and gave the
+  Airspy a 40 m/20 m station with `offset: 120M`; the bridge trusted the
+  station offset. Now only the device's `upconverter:` puts HF on a radio, a
+  station offset without one is ignored with a warning, and a band a radio
+  cannot tune is left out (with the reason) instead of failing the station.
+  If your /etc/sdrbox/stations.yaml came from the old example, remove
+  `upconverter: spyverter` from the Airspy unless one is fitted and change its
+  station to `profiles: [all]` without `offset:`.
 - About forty crashes the new fuzzer found, now clean refusals or handled:
   NaN or empty recordings, a SigMF file with no frequency or an impossible
   sample rate, empty or damaged sweep CSVs, aircraft.json values of the

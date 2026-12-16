@@ -62,9 +62,12 @@ are no longer used.
 ## Settings in stations.yaml
 
 ```yaml
+devices:
+  airspy:  {match: {driver: airspy}}            # add upconverter: spyverter only if one is fitted
+  bladerf: {match: {driver: bladerf}}
 stations:
-  hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
-  vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}
+  wide:    {device: airspy, run: openwebrx, profiles: [all]}
+  vhf-uhf: {device: bladerf, run: openwebrx, profiles: [ham, satellite]}
 
 openwebrx:
   settings: /var/lib/openwebrx/settings.json   # the default
@@ -72,41 +75,88 @@ openwebrx:
   debounce: 2                                               # seconds of quiet before writing
   profiles:
     2m: {start_freq: 145.6M}                                # change one field of a built-in profile
-    noaa: {name: "137 MHz satellites", low: 137.0M, high: 138.0M,
-           start_freq: 137.9M, start_mod: nfm, tuning_step: 5000}
+    club-net: {name: "Club net 145.375", low: 145.3M, high: 145.45M,
+               start_freq: 145.375M, start_mod: nfm, tuning_step: 12500, group: ham}
 ```
 
 `sdrbox serve --openwebrx-settings FILE` overrides the path;
 `--no-openwebrx-bridge` turns the bridge off.
 
-A station's `gain` becomes `rf_gain`, `offset` becomes `lfo_offset`, and
+A station's `gain` becomes `rf_gain`, and
 `bias_tee` / `direct_sampling` (on the station or in the device's
 `options`) become the OpenWebRX+ fields of the same name. Other device
 `options` (for example `xb200: auto`) are added to the SoapySDR device string.
 
 ## Profiles
 
-Built-in profiles follow the IARU Region 1 band plan: `160m 80m 60m 40m 30m
-20m 17m 15m 12m cb 10m 6m fm airband 2m aprs marine 70cm ism433 pmr446
-ism868 23cm`. Each has band edges, a start frequency, a start mode and a
-tuning step. For each device sdrbox picks the smallest of the device's good
-sample rates that covers the band (at most 10 MS/s, which a small box can
-still compute waterfalls for). A band wider than that is covered around the
-start frequency, kept inside the band edges. A profile can instead fix
-`center` and `rate`. Any other key in a profile (`initial_squelch_level`,
-`waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
+A station's `profiles:` lists band ids, groups or `all`:
 
-| Device | `type` written | `device` written | Rates used | Notes |
+```yaml
+profiles: [all]                 # every band this radio can receive
+profiles: [ham, aviation]       # groups
+profiles: [2m, 70cm, airband]   # single bands
+```
+
+Groups and `all` keep only the bands the radio really reaches, so a station
+never offers a band that only shows noise. A band named on its own that the
+radio cannot tune is left out with a warning saying why (the station fails
+only if nothing is left). See which radio gets which band:
+
+```bash
+sdrbox openwebrx bands                 # every band, and the radios that reach it
+sdrbox openwebrx bands airspy hackrf   # just these devices
+```
+
+Built-in bands follow the IARU Region 1 band plan (Switzerland, France) and
+European allocations, listed by frequency:
+
+| Group | Bands |
+| --- | --- |
+| `ham` | `160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m 2m-ssb aprs 70cm 70cm-rpt 23cm 13cm 6cm` |
+| `broadcast` | `mw 49m 41m 31m 25m 19m fm dab` |
+| `aviation` | `hf-aero airband acars adsb` |
+| `marine` | `marine` (VHF channels and AIS) |
+| `pmr` | `cb pmr446` |
+| `ism` | `ism433 ism868 ism2400 ism5800` |
+| `satellite` | `wxsat 2m-sat 70cm-sat lband-wx` |
+| `utility` | from the regions: `radiosonde`, `dcf77` (CH), `als162` (FR) |
+
+Each band has edges, a start frequency, a start mode (`am`, `nfm`, `wfm`,
+`usb`, `lsb`) and a tuning step; OpenWebRX+'s decoders (FT8, packet, AIS,
+ADS-B, DAB, ...) are chosen in the receiver. A profile under `openwebrx:
+profiles:` may add `group:` to join a group. For each device sdrbox picks
+the smallest of the device's good sample rates that covers the band (at most
+10 MS/s, which a small box can still compute waterfalls for). A band wider
+than that is covered around the start frequency, kept inside the band
+edges. A profile can instead fix `center` and `rate`. Any other key in a
+profile (`initial_squelch_level`, `waterfall_levels`, ...) is copied into
+OpenWebRX+ as it is.
+
+### Converters
+
+Only the device decides whether HF goes through a converter:
+
+```yaml
+devices:
+  airspy: {match: {driver: airspy}, upconverter: spyverter}   # or ham-it-up, or the LO: 120M
+```
+
+With an upconverter declared, every band up to 60 MHz gets its own
+`lfo_offset` (the LO) and, for a SpyVerter on an Airspy, `bias_tee: true` to
+power it; every band above gets `lfo_offset: 0` and `bias_tee: false`, so the
+converter is bypassed. Switching bands in OpenWebRX+ switches the LO with
+it. A station `offset:` on a device that declares no upconverter is ignored
+with a warning (it used to put HF bands on an Airspy that could not hear
+them). A negative station `offset:` is a downconverter (a dish LNB) and
+applies to every band of that station.
+
+| Device | `type` written | `device` written | Rates used | Reaches |
 | --- | --- | --- | --- | --- |
-| RTL-SDR Blog V3, NooElec NESDR | `rtl_sdr` | the serial, e.g. `00000002` | 1.024, 2.048, 2.4 MS/s | HF bands on the Blog V3 need `options: {direct_sampling: 2}` on the device; sdrbox then sets `direct_sampling: 2` on the HF profiles only |
-| Airspy R2 + SpyVerter | `airspy` | `serial=<hex serial>` | 2.5, 10 MS/s | HF needs `offset: 120M` (written as `lfo_offset`: OpenWebRX+ tunes the radio to centre + offset) and `bias_tee: true` to power the SpyVerter; declare the SpyVerter on the device with `upconverter: spyverter` (nothing assumes one: `sdrbox doctor`/health warns about an offset without it). Without SpyVerter: 2 m, 70 cm, no offset |
-| bladeRF x115 + XB-200 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | Below 300 MHz needs the XB-200: `options: {xb200: auto}` on the device |
-| HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | Usually kept `free` for SDR++ and TX; PortaPack must be in HackRF mode |
+| RTL-SDR Blog V3, NooElec NESDR | `rtl_sdr` | the serial, e.g. `00000002` | 1.024, 2.048, 2.4 MS/s | 24 MHz-1.766 GHz; HF on the Blog V3 with `options: {direct_sampling: 2}` on the device (set on the HF bands only) |
+| Airspy R2 / Mini | `airspy` | `serial=<hex serial>` | 2.5, 10 MS/s | 24 MHz-1.8 GHz; HF only with `upconverter: spyverter` on the device |
+| bladeRF x115 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | 300 MHz-3.8 GHz; down to 60 kHz with the XB-200 (`options: {xb200: auto}`) |
+| HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | 1 MHz-6 GHz; usually kept `free` for SDR++ and TX, PortaPack in HackRF mode |
 | Airspy HF+, SDRplay | `airspyhf`, `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |
-
-sdrbox refuses (and reports) a profile the device cannot tune, with a hint:
-HF on an Airspy without `offset`, HF on an RTL stick without direct
-sampling, or 6 m/2 m on a bladeRF without the XB-200.
 
 The field names and type names come from the OpenWebRX+ source
 (`owrx/source/*.py` and `owrx/config/` in

@@ -44,7 +44,18 @@ def test_spyverter_only_when_the_device_says_so(client):
     from dataclasses import replace
 
     m = client.manager
-    menu = caps.menu(m)["airspy"]  # the example declares upconverter: spyverter
+    # The example declares no upconverter; fit a SpyVerter and offset a station.
+    spec = m.config.devices["airspy"]
+    m.config = replace(
+        m.config,
+        devices={**m.config.devices, "airspy": replace(spec, upconverter=120_000_000)},
+        stations={
+            **m.config.stations,
+            "hf": cfg.Station("hf", "airspy", "openwebrx", profiles=("40m",), offset=120_000_000),
+        },
+    )
+    m.refresh()
+    menu = caps.menu(m)["airspy"]
     assert menu["upconverter"] == 120_000_000
     assert any("Upconverter fitted" in h for h in menu["hardware"])
     assert by_id(caps.menu(m), "airspy")["invent-sid"]["ok"]  # VLF through it

@@ -78,16 +78,25 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
         from . import openwebrx
 
         try:
-            profiles = openwebrx.section_for(config).profiles
+            bridge = openwebrx.section_for(config)
         except ConfigError:
             return None
-        out = []
-        for pid in st.profiles:
-            prof = profiles.get(pid)
+        spec = config.devices.get(st.device)
+        try:
+            # Groups and `all` count only the bands the radio really gets.
+            reach = {p.id for p in openwebrx.reachable(st, spec, bridge)} if spec else None
+        except openwebrx.RenderError:
+            reach = None
+        got = []
+        for pid, named in openwebrx.expand(st.profiles, bridge.profiles):
+            prof = bridge.profiles.get(pid)
             if prof is None:
                 return None
-            out.append((prof.low, prof.high))
-        return out
+            # A band named on purpose counts even when the radio cannot tune
+            # it: a transmitter there can still reach its input.
+            if named or reach is None or pid in reach:
+                got.append(prof)
+        return [(prof.low, prof.high) for prof in got]
     if st.run == "sdrdsp" and st.extra.get("command") == "multi":
         return None
     center = st.freq
