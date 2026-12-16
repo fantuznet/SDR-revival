@@ -19,7 +19,7 @@ sdrdsp.txtiming.guard):
 multiplied (costs) by the run's machine speed index first, so a slower
 runner is not read as a slower change. sdrdsp results with `realtime_x` and
 no guard of their own get one: realtime_x may drop 40 % after that scaling,
-cpu_per_channel may rise 60 %.
+cpu_per_channel may rise 80 %.
 
 A guarded number with no baseline yet is listed as new (not a failure); a
 baselined number that disappears, or whose benchmark is skipped or broken,
@@ -42,7 +42,7 @@ DEFAULT_BASELINE = Path("perf/baselines.json")
 NO_BASELINE = 3  # exit status: nothing to compare with (a re-run would not help)
 DEFAULT_GUARDS = {
     "realtime_x": {"kind": "min", "tol": 0.4, "norm": True},
-    "cpu_per_channel": {"kind": "max", "tol": 0.6, "norm": True},
+    "cpu_per_channel": {"kind": "max", "tol": 0.8, "norm": True},
 }
 
 

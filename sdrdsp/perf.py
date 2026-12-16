@@ -193,7 +193,7 @@ def bench_gr_scheduler(scale: float) -> list[dict]:
         )
         tb.run()
 
-    secs = best_of(run, 2)
+    secs = best_of(run, 3)
     msps = n / secs / 1e6
     return [
         _result(
@@ -203,6 +203,9 @@ def bench_gr_scheduler(scale: float) -> list[dict]:
             "MS/s",
             realtime_x=msps * 1e6 / RADIOS["bladerf"][0],
             note="scheduler and buffers only, vs bladeRF 40 MS/s",
+            # Thread hand-offs between two blocks: halves from run to run on
+            # the same shared runner (CI, Dec 2026), so only a collapse fails.
+            guard={"realtime_x": {"kind": "min", "tol": 0.75, "norm": True}},
         )
     ]
 
@@ -295,7 +298,15 @@ def bench_receivers(scale: float) -> list[dict]:
     ]
     out = []
     for radio, mode, rate in cases:
-        secs = _run_receivers(rate, [(rate / 8, mode)], seconds)
+        # Quick runs are a few tens of milliseconds each, where a shared
+        # runner's hiccup halves the number: keep the calmest of three (and
+        # that run's CPU time).
+        secs, cpu = math.inf, 0.0
+        for _ in range(3):
+            got = _run_receivers(rate, [(rate / 8, mode)], seconds)
+            if got < secs:
+                secs, cpu = got, _run_receivers.cpu
+        _run_receivers.cpu = cpu
         rt = seconds / secs
         out.append(
             _result(
