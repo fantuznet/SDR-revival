@@ -81,6 +81,9 @@ Check 'dashboard answers in demo mode' {
     if ($html.StatusCode -ne 200) { throw "dashboard page: $($html.StatusCode)" }
   } finally {
     taskkill /T /F /PID $p.Id 2>&1 | Out-Null
+    # taskkill exits non-zero (e.g. 255) when part of the tree is already
+    # gone; that is cleanup, not the check's result.
+    $global:LASTEXITCODE = 0
   }
 }
 Check 'sdrdsp simulated receive through GNU Radio' {
