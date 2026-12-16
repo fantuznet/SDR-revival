@@ -50,6 +50,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   driver's bias-tee-always-on bit, with a backup first, the serial typed,
   and a warning for Blog V4 sticks whose strings were changed
   ([docs/firmware.md](docs/firmware.md#rtl-sdr-the-eeprom)).
+- `sudo sdrbox tx on|off|status`: an administrator turns the TX page on
+  or off without restarting sdrbox (`/etc/sdrbox/tx-enabled`), and sees what
+  it still needs. `serve --allow-tx` keeps working.
 
 ### Changed
 
@@ -59,6 +62,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- TX page: on an installed box it now uses `/etc/sdrdsp/tx-bands.toml` (it
+  read only the built-in bands) and runs sdrdsp like every other feature;
+  a plain number is MHz (`432.5`) with a live band hint; editing the form
+  after Arm drops the armed request; Transmit stays grey until the callsign
+  matches and cannot fire twice; the radio's own station is listed under
+  "Pauses"; only TX options (`xb200`) reach sdrdsp; a failing sdrdsp is
+  shown instead of retried every second; "sdrbox not reachable" when the
+  page loses the box; the audit view reads only the end of the log.
 - `sudo sdrdsp ...` (rfmap, context, prop, spacewx) no longer leaves root-owned
   caches in `/var/lib/sdrbox` that the service then can't update: sdrdsp
   hands them back to the folder's owner when it ends.
