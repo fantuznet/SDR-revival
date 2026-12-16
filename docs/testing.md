@@ -122,7 +122,12 @@ failures, so every Linux job starts with the
   → Actions → Variables), for example to `mirror.gcr.io/library`, and re-run.
 - **Docker Hub pulls in steps** (OpenWebRX+, tar1090, the live image build)
   go through `mirror.gcr.io` first and are retried with
-  [`scripts/ci/retry.sh`](../scripts/ci/retry.sh).
+  [`scripts/ci/retry.sh`](../scripts/ci/retry.sh), anonymously after a
+  refused login. The OpenWebRX+ image exists only on Docker Hub: when the
+  Hub refuses the runner (rate limit, refused login) after every retry, the
+  **OpenWebRX+ user command** job warns that its check did not run instead
+  of failing. Any other pull error, such as a digest that does not exist,
+  still fails.
 - **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
   checked by SHA-256.
 

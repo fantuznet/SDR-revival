@@ -15,8 +15,22 @@ cleanup() {
 trap cleanup EXIT
 # The runner has no SDRs: drop the USB passthrough for the test.
 sed '/devices:/,/\/dev\/bus\/usb/d' docker-compose.yml > "$data/compose.yml"
-# Pull first, with retries: a Docker Hub hiccup is not a failure of the command.
-"$REPO/scripts/ci/retry.sh" docker compose -f "$data/compose.yml" --project-directory . pull --quiet
+# Pull first, with retries (anonymously after a refused login). The image
+# lives only on Docker Hub: when the Hub refuses this runner outright, the
+# check cannot run and says so in a warning instead of failing the build.
+# Any other pull error (a digest that does not exist, say) still fails.
+if ! pull_log=$(RETRY_ON_FAIL="docker logout" "$REPO/scripts/ci/retry.sh" \
+  docker compose -f "$data/compose.yml" --project-directory . pull --quiet 2>&1); then
+  printf '%s\n' "$pull_log" >&2
+  if grep -qE 'toomanyrequests|too many failed login|unauthorized: incorrect username|503 Service Unavailable|TLS handshake timeout' <<<"$pull_log"; then
+    echo "::warning::Docker Hub refused the pinned OpenWebRX+ image on this runner; the user-command check did not run. Re-run this job later."
+    trap - EXIT
+    rm -rf "$data"
+    exit 0
+  fi
+  exit 1
+fi
+printf '%s\n' "$pull_log"
 docker compose -f "$data/compose.yml" --project-directory . up -d --quiet-pull
 # The docs' command, as written.
 grep -q 'docker exec -it openwebrx openwebrx admin adduser <name>' "$REPO/docs/install.md"
