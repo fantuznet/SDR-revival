@@ -182,6 +182,23 @@ API: `GET /api/pagers?days=7&ric=`, `GET /api/pagers/files`,
 "recordings/...", "freq": "", "baud": "auto"}`), `POST /api/pagers/cancel`
 and `POST /api/pagers/demo`.
 
+## ADS-B receivers panel
+
+Every running ADS-B station (from the stations file or a radio's menu)
+feeds the merged readsb behind the map on `:8078`, so several radios add
+to one map. The **ADS-B receivers** panel compares them over the last 15
+minutes: messages per second, aircraft now and with a position, aircraft
+seen, aircraft only that receiver heard, furthest range, and the median
+signal on the same aircraft against the others. A polar plot draws each
+receiver's furthest position per 15° direction over the merged coverage.
+**Reset comparison** starts counting again after an antenna or gain
+change. Details and test tips: [adsb.md](adsb.md#comparing-the-receivers).
+
+![The ADS-B receivers panel with three simulated receivers (made-up aircraft)](img/adsb-receivers.png)
+
+API: `GET /api/adsb/compare` (the report, the merged readsb's state, each
+station's Beast port) and `POST /api/adsb/compare/reset`.
+
 ## Invent panel
 
 The **Invent** panel puts the receive-only experiments of
@@ -401,6 +418,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud"}`, the self-test |
+| `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, merged readsb state and ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |

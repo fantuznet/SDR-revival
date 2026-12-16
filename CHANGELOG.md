@@ -13,6 +13,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Several ADS-B receivers on one map: each ADS-B station (RTL-SDR, Airspy,
+  HackRF, bladeRF; readsb or dump1090) now serves Beast on its own port
+  (30200 + the radio's place in `devices:`), and `sdrbox serve` runs a
+  merged readsb that reads them all and serves port 30005 for the map
+  (and takes Beast from other feeders on 30004). Before, a second ADS-B
+  station could not open port 30005 and kept restarting, so only one radio
+  reached the map. Optional `adsb:` section: `merge`, `beast_port`,
+  `beast_in`, `window` ([docs/adsb.md](docs/adsb.md#several-receivers-on-one-map)).
+- ADS-B receivers panel on the dashboard and `sdrbox adsb compare`: per
+  receiver message rate, aircraft, aircraft only it heard, furthest range,
+  range per 15° direction (polar plot) and median signal against the other
+  receivers on the same aircraft, to compare antennas, directions and
+  radios. `GET /api/adsb/compare`, `POST /api/adsb/compare/reset`.
+
 - Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
   on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
   channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the
@@ -23,6 +37,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrdsp gadget pocsag decode` reads every speed (`--baud auto`, the
   default), splits a recording into transmissions, reads long recordings
   in blocks (`--max-seconds`) and gives each page its speed and time.
+
+### Changed
+
+- The firewall's default ports add 30003, 30004 (merged readsb) and the
+  range 30200-30399 (each ADS-B receiver's own ports); `SDR_FIREWALL_PORTS`
+  now takes ranges. An existing `/etc/sdr-box.conf` keeps its own list: add
+  `30003 30004 30200-30399` there.
+- `sdrbox adsb env` writes the merged readsb's port (30005, or
+  `adsb: beast_port:`) as the map's `BEASTPORT`.
 
 ## [0.9.0] - 2026-12-16
 

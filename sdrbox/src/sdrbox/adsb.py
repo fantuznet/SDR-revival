@@ -1,35 +1,119 @@
-"""`sdrbox adsb`: settings for the aircraft map (tar1090) from the stations file.
+"""`sdrbox adsb`: several ADS-B receivers feeding one map, and how they compare.
 
-The ADS-B station (run: decoder, decoder: readsb) decodes 1090 MHz on its own
-RTL stick and serves Beast data on port 30005. The map is tar1090 in a
-container (adsb/docker-compose.yml) that reads that port. It needs the
-antenna position for range rings and the distance column; that position
-stays in /etc/sdrbox/stations.yaml (`location:`) and in adsb/.env, which git
+Each ADS-B station (run: decoder, decoder: readsb or dump1090) decodes 1090
+MHz on its own radio (RTL-SDR, Airspy, HackRF, bladeRF) and serves Beast on
+its own port, 30200 + the radio's slot. One more readsb started here, the
+merged readsb ("hub"), connects to all of them and serves the merged traffic
+on port 30005, where the map (tar1090, adsb/docker-compose.yml) reads it.
+So two, three or four radios on different antennas all add to one map,
+while each one's own aircraft.json shows what it alone heard: the ADS-B
+panel and `sdrbox adsb compare` put them side by side (adsbcompare.py).
+
+    adsb:                 optional section in the stations file
+      merge: true         false: the old layout, one station serves 30005 itself
+      beast_port: 30005   the merged output (the map's BEASTPORT)
+      beast_in: 30004     Beast input for other feeders (a Pi, another box)
+      window: 900         seconds the comparison looks back
+
+The map needs the antenna position for range rings; that position stays in
+/etc/sdrbox/stations.yaml (`location:`) and in adsb/.env, which git
 ignores, so it never lands in the public repository:
 
     sdrbox adsb env --write adsb/.env      write the map's settings
     cd adsb && docker compose up -d         map on http://<box>:8078
 
-`sdrbox adsb` alone shows what would be written and checks the station.
+`sdrbox adsb` alone shows what would be written and checks the stations.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from dataclasses import replace
 from pathlib import Path
 
 from . import config as cfg
-from .commands import BEAST_PORT, location_of
+from .adsbcompare import Comparison, format_table
+from .commands import BEAST_PORT, FEEDER_PORT, beast_port, live_json_dir, location_of
 
 ADSB_DECODERS = ("readsb", "dump1090")
 MAP_PORT = 8078
+HUB_IN_PORT = 30004
+HUB_NAME = "adsb-merged"  # its aircraft.json: live_json_dir(settings, HUB_NAME)
+# Radios a local ADS-B decoder can drive (commands._readsb / _dump1090).
+ADSB_DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
+
+
+def is_adsb(st: cfg.Station | None) -> bool:
+    return bool(st) and st.run == "decoder" and cfg.decoder_name(st.decoder) in ADSB_DECODERS
+
+
+def adsb_stations(conf: cfg.Config) -> list[cfg.Station]:
+    return [st for st in conf.stations.values() if is_adsb(st)]
 
 
 def adsb_station(conf: cfg.Config) -> cfg.Station | None:
-    for st in conf.stations.values():
-        if st.run == "decoder" and st.decoder in ADSB_DECODERS:
-            return st
-    return None
+    found = adsb_stations(conf)
+    return found[0] if found else None
+
+
+def merge_conf(conf: cfg.Config) -> dict:
+    """The stations file's `adsb:` section, with defaults."""
+    raw = conf.sections.get("adsb") or {}
+    if not isinstance(raw, dict):
+        raise cfg.ConfigError("adsb: expected a mapping")
+    try:
+        out = {
+            "merge": bool(raw.get("merge", True)),
+            "beast_port": int(raw.get("beast_port", BEAST_PORT)),
+            "beast_in": int(raw.get("beast_in", HUB_IN_PORT)),
+            "window": float(raw.get("window", 900)),
+        }
+    except (TypeError, ValueError) as exc:
+        raise cfg.ConfigError(f"adsb: {exc}") from None
+    for key in ("beast_port", "beast_in"):
+        if not 1024 <= out[key] <= 65535 or FEEDER_PORT <= out[key] < FEEDER_PORT + 200:
+            raise cfg.ConfigError(
+                f"adsb: {key} {out[key]} must be 1024-65535 and outside "
+                f"{FEEDER_PORT}-{FEEDER_PORT + 199} (the receivers' own ports)"
+            )
+    if not 60 <= out["window"] <= 86400:
+        raise cfg.ConfigError("adsb: window is 60 to 86400 seconds")
+    return out
+
+
+def hub_command(
+    feeder_ports: list[int],
+    json_dir: Path,
+    location: tuple[float, float] | None,
+    beast_out: int = BEAST_PORT,
+    beast_in: int = HUB_IN_PORT,
+) -> list[str]:
+    """The merged readsb: reads every station's Beast port (reconnecting
+    quietly while a station is off) and serves the merged traffic."""
+    where = ["--lat", f"{location[0]:.5f}", "--lon", f"{location[1]:.5f}"] if location else []
+    cmd = [
+        "readsb",
+        "--net-only",
+        "--quiet",
+        *where,
+        "--net-bo-port",
+        str(beast_out),
+        "--net-bi-port",
+        str(beast_in),
+        "--net-sbs-port",
+        "30003",
+        "--net-connector-delay",
+        "5",
+    ]
+    for port in sorted(set(feeder_ports)):
+        cmd += ["--net-connector", f"127.0.0.1,{port},beast_in,silent_fail"]
+    return [*cmd, "--write-json", str(json_dir)]
 
 
 def timezone(localtime: Path = Path("/etc/localtime"), tzfile: Path = Path("/etc/timezone")) -> str:
@@ -50,20 +134,28 @@ def render(conf: cfg.Config, tz: str) -> tuple[str, list[str]]:
     """The .env text for adsb/docker-compose.yml, and problems worth a warning."""
     problems = []
     st = adsb_station(conf)
-    port = BEAST_PORT
+    merge = merge_conf(conf)
+    port = merge["beast_port"] if merge["merge"] else BEAST_PORT
     if st is None:
         problems.append(
             "no ADS-B station: add one, e.g. "
             "adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M}"
         )
     else:
-        port = int(st.extra.get("beast_port", BEAST_PORT))
-        spec = conf.devices[st.device]
-        if spec.match.get("driver") == "rtlsdr" and not spec.match.get("serial"):
-            problems.append(
-                f"device {st.device!r} is matched without a serial; with several RTL sticks "
-                "set one per stick (`sdrbox rtl-serial`)"
-            )
+        if not merge["merge"]:
+            port = int(st.extra.get("beast_port", BEAST_PORT))
+            if len(adsb_stations(conf)) > 1:
+                problems.append(
+                    "several ADS-B stations with `adsb: {merge: false}`: they all want the "
+                    "same Beast port, so only one can run; remove merge: false"
+                )
+        for one in adsb_stations(conf):
+            spec = conf.devices[one.device]
+            if spec.match.get("driver") == "rtlsdr" and not spec.match.get("serial"):
+                problems.append(
+                    f"device {one.device!r} is matched without a serial; with several RTL "
+                    "sticks set one per stick (`sdrbox rtl-serial`)"
+                )
     loc = location_of(conf.sections)
     if loc is None:
         problems.append("no `location: {lat, lon}` in the stations file: the map has no centre")
@@ -79,13 +171,97 @@ def render(conf: cfg.Config, tz: str) -> tuple[str, list[str]]:
     return "\n".join(lines) + "\n", problems
 
 
+def receiver_ports(conf: cfg.Config, settings=None) -> dict[str, int]:
+    """ADS-B station -> the Beast port it serves when merging."""
+    from .commands import Settings
+
+    s = settings if settings is not None else Settings(adsb_hub=True)
+    if not s.adsb_hub:
+        s = replace(s, adsb_hub=True)
+    assign_slots(conf, s)
+    return {st.name: beast_port(st, conf.devices[st.device], s) for st in adsb_stations(conf)}
+
+
+def assign_slots(conf: cfg.Config, settings) -> None:
+    """Slots in stations-file order, so ports stay the same across restarts."""
+    from .commands import adsb_slot
+
+    for spec in conf.devices.values():
+        adsb_slot(spec, settings)
+
+
+# -- reading the receivers' aircraft.json -------------------------------------
+
+RUN_DIRS = (Path("/run/sdrbox-jobs/decoded"),)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def find_json(station: str, data_dir: Path) -> Path:
+    """aircraft.json of a station run by the sdrbox service (in RAM under
+    /run), else under the data folder (commands.live_json_dir)."""
+    for base in [*RUN_DIRS, data_dir / "decoded"]:
+        path = base / station / "aircraft.json"
+        if path.exists():
+            return path
+    return data_dir / "decoded" / station / "aircraft.json"
+
+
+def cmd_compare(args, conf: cfg.Config, out) -> int:
+    from .commands import Settings
+
+    data_dir = Path(args.data_dir) if args.data_dir else Settings().data_dir
+    sources: dict[str, Path] = {}
+    for item in args.source or []:
+        name, sep, path = item.partition("=")
+        if not sep or not name or not path:
+            out.write(f"error: --source wants NAME=PATH, got {item!r}\n")
+            return 2
+        p = Path(path)
+        sources[name] = p / "aircraft.json" if p.is_dir() else p
+    if not sources:
+        sources = {st.name: find_json(st.name, data_dir) for st in adsb_stations(conf)}
+    if not sources:
+        out.write("no ADS-B stations in the stations file (or give --source NAME=PATH)\n")
+        return 1
+    missing = [f"{n} ({p})" for n, p in sources.items() if not p.exists()]
+    for m in missing:
+        out.write(f"warning: no aircraft.json yet for {m}: is the station running?\n")
+    window = max(float(args.seconds), 60.0)
+    comp = Comparison(location_of(conf.sections), window=window)
+    end = time.time() + float(args.seconds)
+    while True:
+        now = time.time()
+        comp.update({n: read_json(p) for n, p in sources.items()}, now)
+        if now >= end:
+            break
+        time.sleep(min(float(args.interval), max(0.0, end - now)))
+    rep = comp.report(time.time())
+    if args.json:
+        out.write(json.dumps(rep, indent=1) + "\n")
+    else:
+        out.write(f"ADS-B receivers over {args.seconds:g} s\n")
+        out.write(format_table(rep))
+        if not rep["has_location"]:
+            out.write("(no `location:` in the stations file: no ranges)\n")
+    return 0 if len(missing) < len(sources) else 1
+
+
 def cmd_adsb(args, out) -> int:
     try:
         conf = cfg.load(args.config)
+        if args.action == "compare":
+            return cmd_compare(args, conf, out)
+        text, problems = render(conf, args.tz or timezone())
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    text, problems = render(conf, args.tz or timezone())
     for p in problems:
         out.write(f"warning: {p}\n")
     if args.action == "env" and args.write:
@@ -101,12 +277,372 @@ def cmd_adsb(args, out) -> int:
         out.write(f"Wrote {path}. Start the map: docker compose up -d (port {MAP_PORT})\n")
     else:
         out.write(text)
+        if args.action == "check" and merge_conf(conf)["merge"]:
+            ports = receiver_ports(conf)
+            if ports:
+                out.write("# Receivers, merged into one map (each also serves Beast alone):\n")
+                for name, port in ports.items():
+                    out.write(f"#   {name}: port {port}\n")
     return 1 if any(p.startswith("no ADS-B") for p in problems) else 0
 
 
 def add_commands(sub) -> None:
-    p = sub.add_parser("adsb", help="settings for the ADS-B map (tar1090) from the stations file")
-    p.add_argument("action", nargs="?", choices=("check", "env"), default="check")
+    p = sub.add_parser("adsb", help="ADS-B map settings, and how the ADS-B receivers compare")
+    p.add_argument("action", nargs="?", choices=("check", "env", "compare"), default="check")
     p.add_argument("--write", metavar="FILE", help="with env: write the .env file here")
     p.add_argument("--tz", help="time zone for the map (default: the box's)")
+    p.add_argument(
+        "--seconds", type=float, default=60.0, help="with compare: how long to watch (default 60)"
+    )
+    p.add_argument("--interval", type=float, default=2.0, help=argparse_hidden())
+    p.add_argument("--json", action="store_true", help="with compare: the report as JSON")
+    p.add_argument(
+        "--source",
+        action="append",
+        metavar="NAME=PATH",
+        help="with compare: an aircraft.json (or its folder) to compare instead of the "
+        "stations, e.g. another box's; repeat for each",
+    )
+    p.add_argument("--data-dir", help=argparse_hidden())
     p.set_defaults(func=cmd_adsb)
+
+
+def argparse_hidden() -> str:
+    import argparse
+
+    return argparse.SUPPRESS
+
+
+# -- the merged readsb and the comparison, inside `sdrbox serve` -----------------
+
+
+class Hub:
+    """Runs the merged readsb while any ADS-B station runs."""
+
+    def __init__(self, argv: list[str]):
+        self.argv = argv
+        self.proc: subprocess.Popen | None = None
+        self.log: deque[str] = deque(maxlen=40)
+        self.restarts = 0
+        self.started_at = 0.0
+        self.problem: str | None = None
+        self._next_try = 0.0
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def ensure(self, now: float) -> None:
+        if self.running or now < self._next_try:
+            return
+        if self.proc is not None:  # it exited: back off, then try again
+            self.log.append(f"merged readsb exited ({self.proc.returncode})")
+            self.restarts += 1
+            self.proc = None
+            self._next_try = now + min(60.0, 2.0 * 2 ** min(self.restarts, 5))
+            return
+        if shutil.which(self.argv[0]) is None:
+            self.problem = f"{self.argv[0]} is not installed (sudo scripts/06-adsb.sh)"
+            self._next_try = now + 60
+            return
+        self.problem = None
+        Path(self.argv[-1]).mkdir(parents=True, exist_ok=True)
+        try:
+            self.proc = subprocess.Popen(
+                self.argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            self.problem = f"cannot start the merged readsb: {exc}"
+            self._next_try = now + 60
+            return
+        self.started_at = now
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        for line in proc.stdout or []:
+            self.log.append(line.rstrip()[:300])
+
+    def stop(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    def summary(self) -> dict:
+        return {
+            "running": self.running,
+            "pid": self.proc.pid if self.running and self.proc else None,
+            "restarts": self.restarts,
+            "problem": self.problem,
+            "command": self.argv,
+            "log_tail": list(self.log)[-10:],
+        }
+
+
+class DemoSky:
+    """Made-up traffic for --simulate demo: aircraft flying around the
+    position, each receiver with its own reach and best direction, so the
+    panel has something to compare. Positions only ever come from here."""
+
+    def __init__(self, centre: tuple[float, float], n: int = 70, seed: int = 1090):
+        import random
+
+        self.rng = random.Random(seed)
+        self.centre = centre
+        self.planes = [self._plane(i) for i in range(n)]
+        self.counts: dict[str, float] = {}
+        self.t = 0.0
+
+    def _plane(self, i: int) -> dict:
+        r = self.rng
+        return {
+            "hex": f"{0x4B0000 + i * 37:06x}",
+            "flight": f"DEM{100 + i}",
+            "dist": r.uniform(5, 380),
+            "brg": r.uniform(0, 360),
+            "turn": r.uniform(-0.6, 0.6),  # degrees of bearing per second
+            "drift": r.uniform(-0.25, 0.25),  # km per second
+            "alt": r.choice([3000, 8000, 21000, 33000, 37000, 39000]),
+        }
+
+    @staticmethod
+    def _profile(name: str) -> tuple[float, float, float]:
+        """(reach km, best bearing, signal offset dB), fixed per receiver name."""
+        h = sum((i + 1) * ord(c) for i, c in enumerate(name))
+        return 160 + h % 140, float(h * 47 % 360), (h % 9) - 4.0
+
+    def docs(self, names: list[str], now: float) -> dict[str, dict]:
+        import math
+
+        dt = 2.0 if not self.t else max(0.1, min(10.0, now - self.t))
+        self.t = now
+        for p in self.planes:
+            p["brg"] = (p["brg"] + p["turn"] * dt) % 360
+            p["dist"] += p["drift"] * dt
+            if not 5 <= p["dist"] <= 400:
+                p["drift"] = -p["drift"]
+                p["dist"] = min(400, max(5, p["dist"]))
+        lat0, lon0 = self.centre
+        out = {}
+        for name in names:
+            reach, best, offset = self._profile(name)
+            aircraft = []
+            for p in self.planes:
+                off = math.radians(p["brg"] - best)
+                limit = reach * (0.45 + 0.55 * (1 + math.cos(off)) / 2)
+                if p["dist"] > limit or self.rng.random() < 0.08:
+                    continue
+                dlat = p["dist"] * math.cos(math.radians(p["brg"])) / 111.2
+                dlon = (
+                    p["dist"]
+                    * math.sin(math.radians(p["brg"]))
+                    / (111.2 * math.cos(math.radians(lat0)))
+                )
+                rssi = -4 - 20 * math.log10(max(p["dist"], 1) / 5) * 0.75 + offset
+                aircraft.append(
+                    {
+                        "hex": p["hex"],
+                        "flight": p["flight"],
+                        "alt_baro": p["alt"],
+                        "lat": round(lat0 + dlat, 5),
+                        "lon": round(lon0 + dlon, 5),
+                        "seen": round(self.rng.uniform(0, 1.5), 1),
+                        "seen_pos": round(self.rng.uniform(0, 4), 1),
+                        "rssi": round(max(-49.0, rssi + self.rng.gauss(0, 1.2)), 1),
+                    }
+                )
+            self.counts[name] = self.counts.get(name, 0.0) + len(aircraft) * 6.5 * dt
+            out[name] = {"now": now, "messages": int(self.counts[name]), "aircraft": aircraft}
+        return out
+
+
+DEMO_CENTRE = (46.95, 7.45)  # made-up demo position, not anyone's antenna
+
+
+def make_extension(args, config, manager):
+    from .extensions import Extension
+
+    try:
+        mconf = merge_conf(config)
+    except cfg.ConfigError:
+        mconf = None
+    if mconf is None or not mconf["merge"]:
+        return None
+    # Every ADS-B station from now on serves its own port; the hub merges.
+    manager.settings = replace(
+        manager.settings, adsb_hub=True, adsb_hub_port=mconf["beast_port"], adsb_slots={}
+    )
+
+    class AdsbMerge(Extension):
+        name = "adsb"
+        script = "adsb.js"
+
+        def __init__(self):
+            self.conf = mconf
+            self.hub: Hub | None = None
+            self.comparison = Comparison(location_of(config.sections), mconf["window"])
+            self.demo_sky: DemoSky | None = None
+            self.idle_since = 0.0
+            self._stop = threading.Event()
+            self._thread: threading.Thread | None = None
+            self._lock = threading.Lock()
+            self.report: dict = self.comparison.report(time.time())
+            self.errors = 0
+
+        @property
+        def simulated(self) -> bool:
+            from .inventory import SimulatedBackend
+
+            return bool(manager.settings.demo) or isinstance(manager.backend, SimulatedBackend)
+
+        def attach(self, m) -> None:
+            m.subscribe("reloaded", self.on_reload)
+            m.health_checks.append(self.health)
+
+        def on_reload(self, config) -> None:
+            assign_slots(config, manager.settings)
+            with self._lock:
+                self.comparison.location = location_of(config.sections)
+                if self.hub is not None:
+                    self.hub.stop()
+                    self.hub = None  # started again with the new ports
+
+        def running(self) -> list[str]:
+            """ADS-B stations running now (stations file and feature menus)."""
+            out = []
+            for name, job in manager.supervisor.jobs().items():
+                if job.state in ("running", "starting", "restarting") and is_adsb(
+                    manager.station(name)
+                ):
+                    out.append(name)
+            return sorted(out)
+
+        def hub_argv(self) -> list[str]:
+            conf = manager.config
+            assign_slots(conf, manager.settings)
+            ports = [
+                beast_port(cfg.Station(name="_", device=d, run="decoder"), spec, manager.settings)
+                for d, spec in conf.devices.items()
+                if spec.match.get("driver", "rtlsdr") in ADSB_DRIVERS
+                or not spec.match.get("driver")
+            ]
+            ports += [
+                beast_port(st, conf.devices[st.device], manager.settings)
+                for st in adsb_stations(conf)
+            ]
+            return hub_command(
+                ports,
+                live_json_dir(manager.settings, HUB_NAME),
+                location_of(conf.sections),
+                beast_out=self.conf["beast_port"],
+                beast_in=self.conf["beast_in"],
+            )
+
+        def tick(self, now: float | None = None) -> None:
+            now = time.time() if now is None else now
+            names = self.running()
+            with self._lock:
+                if names:
+                    self.idle_since = 0.0
+                    if not self.simulated:
+                        if self.hub is None:
+                            self.hub = Hub(self.hub_argv())
+                        self.hub.ensure(now)
+                elif self.hub is not None:
+                    self.idle_since = self.idle_since or now
+                    if now - self.idle_since > 60:
+                        self.hub.stop()
+                        self.hub = None
+                if self.simulated:
+                    if self.demo_sky is None:
+                        self.demo_sky = DemoSky(location_of(config.sections) or DEMO_CENTRE)
+                        if self.comparison.location is None:
+                            self.comparison.location = self.demo_sky.centre
+                    docs: dict = self.demo_sky.docs(names, now)
+                else:
+                    docs = {
+                        n: read_json(live_json_dir(manager.settings, n) / "aircraft.json")
+                        for n in names
+                    }
+                self.comparison.update(docs, now)
+                self.report = self.comparison.report(now)
+
+        def _loop(self) -> None:
+            while not self._stop.wait(2.0):
+                try:
+                    self.tick()
+                except Exception:
+                    self.errors += 1
+
+        def start(self) -> None:
+            assign_slots(manager.config, manager.settings)
+            self._thread = threading.Thread(target=self._loop, name="adsb-merge", daemon=True)
+            self._thread.start()
+
+        def stop(self) -> None:
+            self._stop.set()
+            if self._thread:
+                self._thread.join(5)
+            with self._lock:
+                if self.hub is not None:
+                    self.hub.stop()
+
+        def hub_state(self) -> str:
+            if self.simulated:
+                return "simulated"
+            if self.hub is None:
+                return "idle"
+            if self.hub.problem:
+                return "problem"
+            return "running" if self.hub.running else "restarting"
+
+        def status(self) -> dict:
+            return {"hub": self.hub_state(), "receivers": len(self.report["receivers"])}
+
+        def health(self) -> list:
+            from .health import Result
+
+            state = self.hub_state()
+            if state in ("idle", "simulated", "running"):
+                return []
+            detail = (self.hub.problem if self.hub else None) or "the merged readsb keeps exiting"
+            return [Result("adsb", "merged readsb", "WARN", detail)]
+
+        def payload(self) -> dict:
+            with self._lock:
+                ports = receiver_ports(manager.config, manager.settings)
+                return {
+                    **self.report,
+                    "hub": {
+                        "state": self.hub_state(),
+                        "beast_port": self.conf["beast_port"],
+                        "beast_in": self.conf["beast_in"],
+                        "map_port": MAP_PORT,
+                        **({"detail": self.hub.summary()} if self.hub else {}),
+                    },
+                    "ports": ports,
+                    "stations": [st.name for st in adsb_stations(manager.config)],
+                }
+
+        def routes(self, app) -> None:
+            @app.get("/api/adsb/compare")
+            def compare():
+                return self.payload()
+
+            @app.post("/api/adsb/compare/reset")
+            def reset():
+                with self._lock:
+                    self.comparison.reset(time.time())
+                    self.report = self.comparison.report(time.time())
+                return {"ok": True}
+
+    return AdsbMerge()

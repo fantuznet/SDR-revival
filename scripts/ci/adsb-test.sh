@@ -41,7 +41,7 @@ build() {
 map() {
   $SUDO scripts/06-adsb.sh --no-map
   tmp=$(mktemp -d)
-  trap '(cd "$REPO/adsb" && docker compose down -v >/dev/null 2>&1) || true; kill "${rpid:-0}" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+  trap '(cd "$REPO/adsb" && docker compose down -v >/dev/null 2>&1) || true; kill "${rpid:-0}" "${apid:-0}" "${bpid:-0}" 2>/dev/null || true; rm -rf "$tmp"' EXIT
   cat > "$tmp/stations.yaml" <<'EOF'
 devices:
   rtl-adsb: {match: {driver: rtlsdr, serial: "00001090"}, ppm: 1.5}
@@ -137,9 +137,46 @@ EOF
   fi
   echo "$out" | grep -q "Couldn't open device" \
     || { echo "FAIL: bladeRF_adsb did not get as far as opening the radio" >&2; exit 1; }
-  # 2. The map: readsb without a radio (network only) on the Beast port, the
-  #    pinned tar1090 container reading it, the page served on 8078.
-  readsb --net-only --net-bo-port 30005 --quiet & rpid=$!
+  # 2. Two receivers merged: two network-only readsb stand in for two radios
+  #    (each serving Beast on its own port, as sdrbox's stations do), the
+  #    merged readsb with the exact command line sdrbox gives it reads both
+  #    and serves 30005. A different aircraft goes into each receiver; the
+  #    merged aircraft.json must hold both, and `sdrbox adsb compare` must
+  #    see one aircraft only receiver A heard and one only B heard.
+  rm -rf /tmp/adsb-ci/rx-a /tmp/adsb-ci/rx-b /tmp/adsb-ci/merged
+  mkdir -p /tmp/adsb-ci/rx-a /tmp/adsb-ci/rx-b /tmp/adsb-ci/merged
+  readsb --net-only --quiet --lat 45 --lon 7 --net-ri-port 30211 --net-bo-port 30200 --write-json /tmp/adsb-ci/rx-a & apid=$!
+  readsb --net-only --quiet --lat 45 --lon 7 --net-ri-port 30212 --net-bo-port 30201 --write-json /tmp/adsb-ci/rx-b & bpid=$!
+  mapfile -t argv < <(python3 - <<'EOF'
+from pathlib import Path
+from sdrbox import adsb
+print("\n".join(adsb.hub_command([30200, 30201, 30202], Path("/tmp/adsb-ci/merged"), (45.0, 7.0))))
+EOF
+)
+  echo "sdrbox runs (merged readsb): ${argv[*]}"
+  "${argv[@]}" & rpid=$!
+  sleep 3
+  avr() { for _ in 1 2 3 4; do printf '%s\n' "$2" > "/dev/tcp/127.0.0.1/$1"; sleep 0.3; done; }
+  avr 30211 '*8D4840D6202CC371C32CE0576098;'   # aircraft 4840d6, identity
+  avr 30212 '*8D40621D58C382D690C8AC2863A7;'   # aircraft 40621d, position
+  sleep 3
+  for hex in 4840d6 40621d; do
+    grep -q "\"$hex\"" /tmp/adsb-ci/merged/aircraft.json \
+      || { cat /tmp/adsb-ci/merged/aircraft.json; echo "FAIL: merged readsb lacks $hex" >&2; exit 1; }
+  done
+  sdrbox --config "$tmp/stations.yaml" adsb compare --seconds 0 --json \
+    --source a=/tmp/adsb-ci/rx-a --source b=/tmp/adsb-ci/rx-b > /tmp/adsb-ci/compare.json
+  python3 - <<'EOF'
+import json
+rep = json.load(open("/tmp/adsb-ci/compare.json"))
+only = {r["name"]: r["only"] for r in rep["receivers"]}
+assert only == {"a": 1, "b": 1}, only
+assert rep["merged"]["seen"] == 2, rep["merged"]
+print("merged readsb holds both receivers' aircraft; compare sees each one's own")
+EOF
+  kill "$apid" "$bpid" 2>/dev/null || true
+  # 3. The map: the pinned tar1090 container reading the merged readsb's
+  #    Beast port, the page served on 8078.
   sdrbox --config "$tmp/stations.yaml" adsb env --write "$REPO/adsb/.env" --tz UTC
   grep -q '^LAT=45.00000$' "$REPO/adsb/.env"
   (cd "$REPO/adsb" && docker compose up -d --quiet-pull)

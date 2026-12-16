@@ -46,6 +46,13 @@ class Settings:
     # Antenna position (lat, lon) from the stations file's `location:`; readsb
     # uses it to place aircraft from a single position message.
     location: tuple[float, float] | None = None
+    # ADS-B merging (adsb.py): every ADS-B station feeds one merged readsb (the
+    # "hub") instead of serving port 30005 itself, so several radios can run
+    # ADS-B at once. adsb_slots gives each device a fixed number: its station
+    # serves Beast on FEEDER_PORT + slot, the hub reads them all.
+    adsb_hub: bool = False
+    adsb_hub_port: int = 30005  # the merged Beast output (BEAST_PORT unless set)
+    adsb_slots: dict[str, int] = field(default_factory=dict)
 
 
 def live_json_dir(s: Settings, station: str, env: dict | None = None) -> Path:
@@ -115,6 +122,42 @@ BEAST_PORT = 30005
 # airspy_adsb pushes Beast frames into readsb on this local port.
 AIRSPY_BEAST_IN = 30104
 
+# With ADS-B merging on: each station's own Beast output is FEEDER_PORT +
+# its device's slot (so one radio can be inspected alone), and an Airspy
+# station's private airspy_adsb -> readsb link is AIRSPY_FEEDER_IN + slot.
+FEEDER_PORT = 30200
+AIRSPY_FEEDER_IN = 30300
+MAX_SLOTS = 90
+
+
+def adsb_slot(spec: DeviceSpec, s: Settings) -> int:
+    """The device's fixed ADS-B slot (0..MAX_SLOTS-1), given out on first use."""
+    slots = s.adsb_slots
+    if spec.name not in slots:
+        used = set(slots.values())
+        free = next((i for i in range(MAX_SLOTS) if i not in used), None)
+        if free is None:
+            raise CommandError("too many radios for ADS-B merging")
+        slots[spec.name] = free
+    return slots[spec.name]
+
+
+def beast_port(st: Station, spec: DeviceSpec, s: Settings) -> int:
+    """Where the station's readsb serves Beast: the map's port in the old
+    one-station layout, its own feeder port when merging (a `beast_port:` on
+    the station still wins, unless it is the merged output's port)."""
+    port = int(st.extra.get("beast_port", BEAST_PORT))
+    if not s.adsb_hub:
+        return port
+    if "beast_port" in st.extra and port not in (BEAST_PORT, s.adsb_hub_port):
+        return port
+    return FEEDER_PORT + adsb_slot(spec, s)
+
+
+def airspy_in(spec: DeviceSpec, s: Settings) -> int:
+    return AIRSPY_FEEDER_IN + adsb_slot(spec, s) if s.adsb_hub else AIRSPY_BEAST_IN
+
+
 # Nuand's bladeRF_adsb sends AVR ("*hex;") frames to 127.0.0.1:30001, fixed
 # in its source, and loads ./adsb<size>.rbf from its working directory.
 BLADERF_AVR_IN = 30001
@@ -126,9 +169,9 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
     if dev.driver == "airspy":
         return _readsb_airspy(st, dev, spec, s, where)
     if dev.driver == "hackrf":
-        return _readsb_hackrf(st, dev, s, where)
+        return _readsb_hackrf(st, dev, spec, s, where)
     if dev.driver == "bladerf":
-        return _readsb_bladerf(st, dev, s, where)
+        return _readsb_bladerf(st, dev, spec, s, where)
     if dev.driver != "rtlsdr":
         _local_only(st, dev, "readsb")
         raise CommandError(
@@ -149,13 +192,15 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         *where,
         "--net",
         "--net-bo-port",
-        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        str(beast_port(st, spec, s)),
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
 
 
-def _readsb_hackrf(st: Station, dev: Device, s: Settings, where: list[str]) -> list[str]:
+def _readsb_hackrf(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
+) -> list[str]:
     """HackRF (in HackRF mode, not PortaPack/Mayhem): readsb's own HackRF
     driver, receive only. gain: the LNA, 0-40 dB in 8 dB steps (default 32);
     vga_gain: baseband 0-62 dB in 2 dB steps (default 48); amp: true adds the
@@ -186,7 +231,7 @@ def _readsb_hackrf(st: Station, dev: Device, s: Settings, where: list[str]) -> l
         *where,
         "--net",
         "--net-bo-port",
-        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        str(beast_port(st, spec, s)),
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
@@ -229,7 +274,7 @@ def _readsb_airspy(
         str(int(st.extra.get("mlat_freq", 12))),
         *(["-b"] if st.extra.get("bias_tee") else []),
         "-c",
-        f"127.0.0.1:{AIRSPY_BEAST_IN}:beast",
+        f"127.0.0.1:{airspy_in(spec, s)}:beast",
     ]
     readsb = [
         "readsb",
@@ -237,9 +282,9 @@ def _readsb_airspy(
         *where,
         "--net",
         "--net-bi-port",
-        str(AIRSPY_BEAST_IN),
+        str(airspy_in(spec, s)),
         "--net-bo-port",
-        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        str(beast_port(st, spec, s)),
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
@@ -250,7 +295,9 @@ def _readsb_airspy(
     return ["bash", "-c", script]
 
 
-def _readsb_bladerf(st: Station, dev: Device, s: Settings, where: list[str]) -> list[str]:
+def _readsb_bladerf(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings, where: list[str]
+) -> list[str]:
     """bladeRF: Nuand's ADS-B FPGA decodes 1090 MHz in hardware; bladeRF_adsb
     (github.com/Nuand/bladeRF-adsb, scripts/build-bladerf-adsb.sh) loads that
     FPGA image, reads the decoded frames and sends them to readsb's AVR input,
@@ -287,7 +334,7 @@ def _readsb_bladerf(st: Station, dev: Device, s: Settings, where: list[str]) -> 
         "--net-ri-port",
         str(BLADERF_AVR_IN),
         "--net-bo-port",
-        str(int(st.extra.get("beast_port", BEAST_PORT))),
+        str(beast_port(st, spec, s)),
         "--write-json",
         str(live_json_dir(s, st.name)),
     ]
@@ -318,6 +365,15 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
         *_gain(st, "--gain"),
         *_ppm(spec, "--ppm"),
         "--net",
+        # Merging: only its own Beast port, so a second decoder can run too.
+        *(
+            [
+                *("--net-ri-port", "0", "--net-ro-port", "0", "--net-sbs-port", "0"),
+                *("--net-bi-port", "0", "--net-bo-port", str(beast_port(st, spec, s))),
+            ]
+            if s.adsb_hub
+            else []
+        ),
         "--quiet",
         "--write-json",
         str(live_json_dir(s, st.name)),
