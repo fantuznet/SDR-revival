@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import health
 from .commands import DECODERS
@@ -33,6 +35,75 @@ COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
 OPEN_PATHS = ("/", "/kiosk", "/tx", "/api/auth", "/api/login", "/api/logout")
 FEED_ON_PAGE = 60
+# A job's last lines change with every line a decoder prints. The pages show
+# them in the log viewer (/api/stations/<name>/log), so the live status only
+# carries them for a failed job (why it failed), and only these few.
+FAILED_TAIL = 3
+
+
+class Compress:
+    """gzip for pages, scripts and JSON, never for live streams: a compressor
+    holds back small writes, so server-sent events would arrive in bursts
+    (older Starlette releases compress text/event-stream too)."""
+
+    def __init__(self, app, minimum_size: int = 1024):
+        self.plain = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            accept = dict(scope.get("headers") or []).get(b"accept", b"")
+            if not (path == "/api/events" or path.endswith("/stream") or b"event-stream" in accept):
+                return await self.gzip(scope, receive, send)
+        return await self.plain(scope, receive, send)
+
+
+class LiveSnapshot:
+    """The status every open page gets, built at most once per interval.
+
+    Each page used to build its own snapshot every second (every extension's
+    status, the feed), so two open tabs and the kiosk did the work three
+    times. The parts are serialised per top-level key, so a page that asked
+    for changes only can compare them cheaply."""
+
+    def __init__(self, build, interval: float):
+        self.build, self.interval = build, interval
+        self._lock = asyncio.Lock()
+        self._at = -1e9
+        self._value: tuple[dict[str, str], str, list] | None = None
+
+    async def get(self) -> tuple[dict[str, str], str, list]:
+        async with self._lock:
+            now = time.monotonic()
+            if self._value is None or now - self._at >= self.interval * 0.9:
+                # In a worker thread: a slow probe must never stall the event loop
+                # (every other request and every open page waits on it).
+                self._value = await asyncio.to_thread(self._parts)
+                self._at = time.monotonic()
+            return self._value
+
+    def _parts(self) -> tuple[dict[str, str], str, list]:
+        status, feed = self.build()
+        parts = {k: json.dumps(v, default=str, separators=(",", ":")) for k, v in status.items()}
+        return parts, json.dumps(feed, default=str, separators=(",", ":")), feed
+
+
+def feed_key(m: dict) -> tuple:
+    return (m.get("station"), m.get("received"))
+
+
+def joined(parts: dict[str, str]) -> str:
+    return "{" + ",".join(f"{json.dumps(k)}:{v}" for k, v in parts.items()) + "}"
+
+
+def light_job(job: dict | None, state: str) -> dict | None:
+    if not job:
+        return job
+    out = {k: v for k, v in job.items() if k != "log_tail"}
+    if state == "failed":
+        out["log_tail"] = list(job.get("log_tail") or [])[-FAILED_TAIL:]
+    return out
 
 
 def session_value(token: str) -> str:
@@ -111,6 +182,7 @@ def create_app(
         return await call_next(request)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.add_middleware(Compress)
 
     def guard(fn, *args):
         try:
@@ -159,6 +231,8 @@ def create_app(
 
     def status_payload() -> dict:
         snap = manager.snapshot()
+        for st in snap["stations"]:
+            st["job"] = light_job(st.get("job"), st.get("state", ""))
         snap["health"] = state["health"]
         snap["openwebrx_url"] = openwebrx_url
         snap["panels"] = [f"/static/{e.script}" for e in extensions if e.script]
@@ -177,28 +251,62 @@ def create_app(
     def status():
         return status_payload()
 
+    live_snapshot = LiveSnapshot(
+        lambda: (status_payload(), feed_items(FEED_ON_PAGE)), event_interval
+    )
+
     @app.get("/api/events")
-    async def events(request: Request, once: bool = False):
-        """Server-sent events: the status and the newest decodes, sent when they change."""
+    async def events(request: Request, once: bool = False, delta: bool = False, limit: int = 0):
+        """Server-sent events: the status and the newest decodes, sent when they change.
+
+        delta=1: the first event ("status") is the whole status; after that
+        "delta" events carry only the top-level status keys that changed
+        ("gone" lists keys that went away), and of the feed only the new
+        decodes ("feed_new", newest first) or, when it changed otherwise, the
+        whole feed ("feed"). once=1 / limit=N: stop after 1 / N events.
+        """
+        limit = 1 if once else max(0, limit)
 
         async def stream():
-            last, quiet = None, 0.0
+            last_parts: dict[str, str] | None = None
+            last_feed: str | None = None
+            last_items: list = []
+            last_body: str | None = None
+            quiet, count = 0.0, 0
             yield "retry: 3000\n\n"
-
-            def snapshot() -> str:
-                return json.dumps(
-                    {"status": status_payload(), "feed": feed_items(FEED_ON_PAGE)},
-                    default=str,
-                )
-
             while True:
-                # In a worker thread: a slow probe must never stall the event loop
-                # (every other request and every open page waits on it).
-                body = await asyncio.to_thread(snapshot)
-                if body != last:
-                    last, quiet = body, 0.0
-                    yield f"event: status\ndata: {body}\n\n"
-                    if once:
+                parts, feed, items = await live_snapshot.get()
+                sent = False
+                if not delta or last_parts is None:
+                    body = '{"status":' + joined(parts) + ',"feed":' + feed + "}"
+                    if body != last_body:
+                        yield f"event: status\ndata: {body}\n\n"
+                        sent = True
+                    last_body = body
+                else:
+                    changed = {k: v for k, v in parts.items() if last_parts.get(k) != v}
+                    gone = [k for k in last_parts if k not in parts]
+                    if changed or gone or feed != last_feed:
+                        body = '{"status":' + joined(changed) + ',"gone":' + json.dumps(gone)
+                        if feed != last_feed:
+                            old = {feed_key(m) for m in last_items}
+                            new = [m for m in items if feed_key(m) not in old]
+                            fresh = (
+                                len(new) < len(items)
+                                and items[len(new) :] == last_items[: len(items) - len(new)]
+                            )
+                            if fresh:
+                                body += ',"feed_new":' + json.dumps(
+                                    new, default=str, separators=(",", ":")
+                                )
+                            else:
+                                body += ',"feed":' + feed
+                        yield f"event: delta\ndata: {body}}}\n\n"
+                        sent = True
+                last_parts, last_feed, last_items = parts, feed, items
+                if sent:
+                    quiet, count = 0.0, count + 1
+                    if limit and count >= limit:
                         return
                 elif quiet >= 15:
                     quiet = 0.0

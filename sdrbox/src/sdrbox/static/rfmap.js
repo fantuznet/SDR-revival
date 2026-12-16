@@ -30,15 +30,17 @@
         ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
         ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
+        <button id="rm-cancel" hidden>Cancel</button>
       </div>
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
         ${sel("rm-layer", "Layer", Object.entries(LAYERS).map(([k, l]) => `<option value="${k}">${l.label}</option>`).join(""))}
         <label class="small"><input type="checkbox" id="rm-overlay" checked> transmitters, lines, sites</label>
         <label class="small"><input type="checkbox" id="rm-demo"> demo scene</label>
-        <label class="small" title="Shadow transmitters behind hills with the terrain tiles (sdrdsp terrain)"><input type="checkbox" id="rm-terrain"> terrain</label>
+        <label class="small" title="Shadow transmitters behind hills with the terrain tiles (sdrdsp terrain)"><input type="checkbox" id="rm-terrain"> terrain <span class="muted">(slow)</span></label>
       </div>
       <div class="muted small" id="rm-note" role="status"></div>
       <div class="err small" id="rm-err" role="alert"></div>
+      <div class="busy-note" id="rm-busy" hidden></div>
       <div style="position:relative;max-width:560px">
         <canvas id="rm-canvas" width="560" height="560" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg);touch-action:none"></canvas>
         <div id="rm-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
@@ -169,24 +171,57 @@
     draw();
   }
 
+  // One map at a time: a new request (Show, or a changed band or option)
+  // replaces the one still being computed, here and on the server, and
+  // Cancel stops it. Terrain shading can take minutes on a slow PC, so the
+  // panel says how long it has been working.
+  let inflight = null, stopBusy = null;
   async function load() {
-    const btn = $("rm-go");
+    if (inflight) inflight.abort();
+    const ctl = new AbortController();
+    inflight = ctl;
     $("rm-err").textContent = "";
-    btn.disabled = true; btn.textContent = "Working…";
+    const terrain = $("rm-terrain").checked;
+    if (!stopBusy) stopBusy = sdrbox.running ? sdrbox.running($("rm-go"), "Working") : () => {};
+    $("rm-cancel").hidden = false;
+    $("rm-busy").hidden = false;
+    $("rm-busy").textContent = terrain ? "Shading transmitters behind the terrain: this takes a while (up to a few minutes on a slow PC)." : "Computing the map…";
+    $("rm-card").setAttribute("aria-busy", "true");
+    const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), 200000);
     try {
       const q = new URLSearchParams({freq: $("rm-freq").value.trim(), radius: $("rm-radius").value, cells: $("rm-cells").value,
-        demo: $("rm-demo").checked ? "1" : "0", terrain: $("rm-terrain").checked ? "1" : "0"});
-      const r = await api("/api/rfmap?" + q);
+        demo: $("rm-demo").checked ? "1" : "0", terrain: terrain ? "1" : "0"});
+      const r = await api("/api/rfmap?" + q, {signal: ctl.signal});
+      if (inflight !== ctl) return;  // a newer request took over
+      if (r.status === 499) { $("rm-err").textContent = "Cancelled."; return; }
       if (!r.ok) { $("rm-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
       map = await r.json();
       hiSite = -1;
       fill();
-    } finally { btn.disabled = false; btn.textContent = "Show"; }
+    } catch (e) {
+      if (inflight !== ctl) return;
+      $("rm-err").textContent = ctl.signal.aborted
+        ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 200 s: try less detail or without terrain." : "Cancelled.")
+        : "sdrbox did not answer: " + e.message;
+    } finally {
+      clearTimeout(timer);
+      if (inflight === ctl) {
+        inflight = null; stopBusy(); stopBusy = null;
+        $("rm-cancel").hidden = true; $("rm-busy").hidden = true;
+        $("rm-card").removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  async function cancel() {
+    if (inflight) inflight.abort();
+    await api("/api/rfmap/cancel", {method: "POST"}).catch(() => {});
   }
 
   $("rm-band").addEventListener("change", () => { if ($("rm-band").value) { $("rm-freq").value = $("rm-band").value; load(); } else $("rm-freq").focus(); });
   $("rm-freq").addEventListener("keydown", (e) => { if (e.key === "Enter") { $("rm-band").value = BANDS.some(([f]) => f === $("rm-freq").value.trim()) ? $("rm-freq").value.trim() : ""; load(); } });
   $("rm-go").addEventListener("click", load);
+  $("rm-cancel").addEventListener("click", cancel);
   for (const id of ["rm-radius", "rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
   $("rm-layer").addEventListener("change", draw);
   $("rm-overlay").addEventListener("change", draw);

@@ -123,3 +123,72 @@ def test_login_still_needs_csrf_header(token_client):
 def test_no_token_means_open(client):
     assert client.get("/api/auth").json() == {"required": False, "ok": True}
     assert client.post("/api/login", json={}).json() == {"ok": True}
+
+
+def _events(resp, n):
+    """The first n server-sent events of a stream: [(event, data), ...]."""
+    out, event = [], None
+    for line in resp.iter_lines():
+        if line.startswith("event: "):
+            event = line[7:]
+        elif line.startswith("data: "):
+            out.append((event, json.loads(line[6:])))
+            if len(out) >= n:
+                break
+    return out
+
+
+def test_events_delta_sends_only_what_changed(client):
+    with client.stream("GET", "/api/events?delta=1&limit=3") as r:
+        events = _events(r, 3)
+    (first, full), *rest = events
+    assert first == "status" and "devices" in full["status"] and isinstance(full["feed"], list)
+    for kind, d in rest:
+        assert kind == "delta"
+        assert d["status"] or d["gone"] or "feed" in d or "feed_new" in d
+        # The demo's decoders print all the time; that alone must not resend the radios.
+        assert "features" not in d["status"] and "devices" not in d["status"]
+        if "feed_new" in d:
+            assert d["feed_new"] and "feed" not in d
+
+
+def test_status_leaves_job_logs_out_unless_failed(client):
+    s = client.get("/api/status").json()
+    jobs = [st["job"] for st in s["stations"] if st["job"]]
+    assert jobs and all("log_tail" not in j for j in jobs)
+    from sdrbox.web import light_job
+
+    job = {"state": "failed", "log_tail": [str(i) for i in range(20)], "pid": 1}
+    assert light_job(job, "failed")["log_tail"] == ["17", "18", "19"]
+    assert "log_tail" not in light_job(job, "running") and light_job(None, "x") is None
+
+
+def test_pages_and_json_are_gzipped_but_not_the_stream(client):
+    r = client.get("/", headers={"Accept-Encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip"
+    r = client.get("/api/status", headers={"Accept-Encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip"
+    with client.stream("GET", "/api/events?once=1", headers={"Accept-Encoding": "gzip"}) as r:
+        assert "content-encoding" not in r.headers
+
+
+def test_live_snapshot_is_shared_between_pages():
+    import asyncio
+
+    from sdrbox.web import LiveSnapshot
+
+    calls = []
+
+    def build():
+        calls.append(1)
+        return {"a": 1, "b": [1, 2]}, [{"station": "x", "received": 1}]
+
+    snap = LiveSnapshot(build, interval=60)
+
+    async def main():
+        return await asyncio.gather(*(snap.get() for _ in range(5)))
+
+    results = asyncio.run(main())
+    assert len(calls) == 1 and all(r == results[0] for r in results)
+    parts, feed, items = results[0]
+    assert parts == {"a": "1", "b": "[1,2]"} and json.loads(feed) == items

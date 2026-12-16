@@ -23,7 +23,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   with the reason (range, a missing converter, two coherent channels, a
   BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
   Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
-
+- Dashboard page budget: `perf/dashboard-budget.json` caps what the page
+  costs a browser (first load, live event sizes, requests per minute,
+  drawing time per update, main-thread time, DOM size, memory growth);
+  the "Dashboard in a browser" CI job checks it and writes the numbers to
+  the job summary.
+- Dashboard: a bar under the header jumps to each panel, and every panel
+  can be folded away (remembered per browser).
 - Signal-path regression guard: `sdrbox perf check` holds every guarded
   number of a report to `perf/baselines.json` (per distro, processor and
   mode) and fails CI when one moves past its tolerance; `sdrbox perf
@@ -268,6 +274,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- Dashboard speed on a busy box: one status snapshot per second for all
+  open pages instead of one per page; live events send only what changed
+  (`/api/events?delta=1`: about 0.3 kB per update instead of 40 kB) and
+  no longer carry each job's last log lines, which changed with every
+  decoder line and redrew the whole page every second; panels draw and
+  poll only while on screen and never in a background tab; identical
+  markup is not re-parsed; gzip for pages and JSON. First load 342 kB in
+  28 requests is now 46 kB in 20; drawing an update on a 4x slowed CPU
+  went from 46 ms to 13 ms.
+- The gadgets bestiary (every rtl_433 message of 30 days) is no longer
+  rebuilt on the live status path every 30 s: the status shows the last
+  result and refreshes it in the background every 5 minutes.
 - `sdrbox setup` no longer assumes the Airspy has a SpyVerter: the question
   defaults to no, also with `--yes` (`--spyverter` to say yes), and a yes
   writes `upconverter: spyverter` on the device.
@@ -324,6 +342,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   which it cannot do, and kept a whole minute of wideband IQ in memory;
   narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
   live from an sdrbox station read nothing (the feed is JSON, not TNC2).
+- Invent and RF map panels no longer look stuck: runs show their elapsed
+  time and can be cancelled (`POST /api/invent/cancel`,
+  `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a
+  new RF map request replaces the one still computing instead of piling
+  up processes; a failed Invent catalogue says why with **Try again**
+  instead of "Loading…" forever, and is retried every 30 s instead of on
+  every request; the experiment check no longer starts a process on the
+  server's event loop (which froze every page meanwhile); timeouts and
+  network errors are reported.
 - The `sdrdsp-vulkan` package ships its library stripped (52 KB instead of
   248 KB) and linked with full RELRO and the stack protector, as a Debian
   build would; lintian reported it as an error. CI now runs lintian on
