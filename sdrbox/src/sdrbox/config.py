@@ -303,7 +303,18 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
-    return parse(yaml.safe_load(text) or {})
+    return with_location(parse(yaml.safe_load(text) or {}))
+
+
+def with_location(conf: Config) -> Config:
+    """The config with the position set from the dashboard, if any
+    (/var/lib/sdrbox/location.yaml, see sdrbox.location), in `location:`."""
+    import dataclasses
+
+    from . import location
+
+    sections = location.merged(conf.sections)
+    return conf if sections is conf.sections else dataclasses.replace(conf, sections=sections)
 
 
 @dataclass(frozen=True)

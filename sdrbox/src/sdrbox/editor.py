@@ -212,4 +212,5 @@ class StationsFile:
         # before the file is opened, so a failure leaves the backup to restore.
         with open(self.path, "w") as fh:
             fh.write(text)
-        return Saved(conf, backup)
+        # The dashboard's position (sdrbox.location) still wins over `location:`.
+        return Saved(cfg.with_location(conf), backup)

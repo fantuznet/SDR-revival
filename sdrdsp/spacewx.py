@@ -11,6 +11,11 @@ panel:
     alerts, warnings, watches (last 72 h)               alerts.json
     3-day forecast (Kp per 3 h, S1 and R1-R2/R3 odds)   3-day-forecast.txt
     nearest ionosonde foF2 / MUF                        prop.kc2g.com
+    Dst, solar wind Bz / Bt / speed / density at L1     NOAA SWPC (kyoto-dst, RTSW)
+    Hp30 (half-hourly planetary index)                  GFZ Potsdam
+    nearest magnetic observatory: H, local K estimate   INTERMAGNET via BGS GIN
+    declination, inclination, field strength            WMM2025, built in (sdrdsp.geomag)
+    local weather now / 24 h / 3 days, radio hints      Open-Meteo (sdrdsp.localwx)
     HF / VHF band outlook, MUF and LUF                  propagation.windows / hf
     sunrise, sunset, twilight, grey line, aurora odds   computed here
 
@@ -36,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from . import geomag, localwx
 from .context import sources as ctx
 
 USER_AGENT = "sdrdsp-spacewx/1 (+https://github.com/fantuznet/sdr-revival)"
@@ -56,7 +62,36 @@ SOURCES: dict[str, tuple[str, str, int]] = {
     "geomag": (SWPC + "/text/daily-geomagnetic-indices.txt", "text", 3 * 3600),
     "forecast": (SWPC + "/text/3-day-forecast.txt", "text", 3600),
     "ionosonde": (ctx.URL_KC2G, "json", 900),
+    "dst": (SWPC + "/products/kyoto-dst.json", "json", 1800),
+    "sw_mag": (SWPC + "/json/rtsw/rtsw_mag_1m.json", "json", 300),
+    "sw_wind": (SWPC + "/json/rtsw/rtsw_wind_1m.json", "json", 300),
 }
+
+
+def _url_hp30(lat, lon, now, obs):
+    return geomag.url_hp30(now), ""
+
+
+def _url_magobs(lat, lon, now, obs):
+    code = geomag.nearest_observatory(lat, lon, obs)["code"]
+    return geomag.url_observatory(code, now), code
+
+
+def _url_weather(lat, lon, now, obs):
+    return localwx.url(lat, lon), f"{lat:.2f},{lon:.2f}"
+
+
+# Sources whose address depends on the place or the time:
+# name -> (url builder (lat, lon, now, observatory) -> (url, key), kind,
+# refresh after seconds, URL prefix for saved responses). A cached copy for
+# another key (another place or observatory) is not used.
+LOCAL_SOURCES: dict[str, tuple[Callable, str, int, str]] = {
+    "hp30": (_url_hp30, "json", 1800, geomag.GFZ),
+    "magobs": (_url_magobs, "text", 900, geomag.GIN),
+    "weather": (_url_weather, "json", 1800, localwx.URL),
+}
+# May fail without the run counting as broken (late, embargoed or quiet feeds).
+SOFT = {"ionosonde", "magobs", "hp30"}
 DEFAULT_CACHE = Path("/var/lib/sdrbox/spacewx")
 TIMEOUT_S = 20.0
 
@@ -100,32 +135,62 @@ class Cache:
         tmp.replace(self.path(name))
 
 
+def targets(
+    lat: float | None, lon: float | None, now: float, observatory: str | None = None
+) -> dict[str, tuple[str, str, int, str | None]]:
+    """{name: (url, kind, refresh_s, key)} for every source; the local ones
+    only when the place is known."""
+    out: dict[str, tuple[str, str, int, str | None]] = {
+        n: (u, k, r, None) for n, (u, k, r) in SOURCES.items()
+    }
+    if lat is not None and lon is not None:
+        when = datetime.fromtimestamp(now, UTC)
+        for n, (build_url, kind, every, _) in LOCAL_SOURCES.items():
+            try:
+                url, key = build_url(lat, lon, when, observatory)
+            except ValueError:
+                continue
+            out[n] = (url, kind, every, key)
+    return out
+
+
 def refresh(
     cache: Cache,
     names: list[str] | None = None,
     get: Callable[[str], str] | None = None,
     force: bool = False,
     now: float | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    observatory: str | None = None,
 ) -> dict[str, dict]:
     """Fetch the sources that are due (in parallel, each with a timeout).
 
     Returns {name: {"fetched", "tried", "error"}} for every source. A failure
     keeps the previous body and records the error and the time of the try.
+    A local source is due at once when the place (its key) changed.
     """
     now = _now() if now is None else now
     get = get or _http_get
-    names = list(names or SOURCES)
+    plan = targets(lat, lon, now, observatory)
+    names = [n for n in (names or plan) if n in plan]
     due = []
     out = {}
     for n in names:
         old = cache.read(n) or {}
         tried = old.get("tried") or old.get("fetched") or 0
-        if force or now - float(tried) >= SOURCES[n][2]:
+        moved = plan[n][3] is not None and old.get("key") != plan[n][3]
+        if force or moved or now - float(tried) >= plan[n][2]:
             due.append(n)
-        out[n] = {"fetched": old.get("fetched"), "tried": tried, "error": old.get("error")}
+        same = not moved
+        out[n] = {
+            "fetched": old.get("fetched") if same else None,
+            "tried": tried,
+            "error": old.get("error") if same else None,
+        }
 
     def one(n: str) -> tuple[str, str | None, str | None]:
-        url, kind, _ = SOURCES[n]
+        url, kind, _, _ = plan[n]
         try:
             body = get(url)
             if kind == "json":
@@ -138,12 +203,16 @@ def refresh(
         with ThreadPoolExecutor(max_workers=min(6, len(due))) as pool:
             for n, body, err in pool.map(one, due):
                 old = cache.read(n) or {}
+                key = plan[n][3]
+                if body is None and key is not None and old.get("key") != key:
+                    old = {}  # the old copy is for another place: do not show it here
                 entry = {
-                    "url": SOURCES[n][0],
+                    "url": plan[n][0],
                     "fetched": now if body is not None else old.get("fetched"),
                     "tried": now,
                     "error": err,
                     "body": body if body is not None else old.get("body"),
+                    "key": key if body is not None else old.get("key"),
                 }
                 try:
                     cache.write(n, entry)
@@ -153,12 +222,21 @@ def refresh(
     return out
 
 
-def load(cache: Cache) -> dict[str, tuple[object, float | None]]:
-    """{name: (parsed body, fetched time)} for every source with a cached body."""
+def load(
+    cache: Cache,
+    lat: float | None = None,
+    lon: float | None = None,
+    observatory: str | None = None,
+) -> dict[str, tuple[object, float | None]]:
+    """{name: (parsed body, fetched time)} for every source with a cached body
+    (local sources only for this place)."""
     out = {}
-    for n, (_, kind, _) in SOURCES.items():
+    plan = targets(lat, lon, _now(), observatory)
+    for n, (_, kind, _, key) in plan.items():
         e = cache.read(n)
         if not e or e.get("body") is None:
+            continue
+        if key is not None and e.get("key") != key:
             continue
         try:
             body = json.loads(e["body"]) if kind == "json" else e["body"]
@@ -606,20 +684,27 @@ def kp_level(kp: float | None) -> str:
     return "active" if kp >= 4 else "unsettled" if kp >= 3 else "quiet"
 
 
-def summary(raw: dict, lat: float, lon: float, now: datetime, status: dict | None = None) -> dict:
+def summary(
+    raw: dict,
+    lat: float,
+    lon: float,
+    now: datetime,
+    status: dict | None = None,
+    observatory: str | None = None,
+) -> dict:
     """Everything the panel shows, from parsed cached bodies `raw` (see load())."""
     from .propagation import hf, windows
 
     status = status or {}
     fetched = {n: f for n, (_, f) in raw.items()}
     out: dict = {"time": now.isoformat(), "lat": lat, "lon": lon, "sources": {}}
-    for n in SOURCES:
+    for n, (url, _, every, _) in targets(lat, lon, now.timestamp(), observatory).items():
         st = status.get(n) or {}
         out["sources"][n] = {
-            "url": SOURCES[n][0],
+            "url": url,
             "fetched": st.get("fetched", fetched.get(n)),
             "error": st.get("error"),
-            "refresh_s": SOURCES[n][2],
+            "refresh_s": every,
         }
 
     # Indices.
@@ -663,7 +748,6 @@ def summary(raw: dict, lat: float, lon: float, now: datetime, status: dict | Non
     out["alerts"] = parse_alerts(raw["alerts"][0], now) if "alerts" in raw else []
     out["flares"] = parse_flares(raw["flares"][0], now) if "flares" in raw else {}
     out["forecast"] = parse_forecast(raw["forecast"][0]) if "forecast" in raw else {}
-    out["warnings"] = _warnings(out, now)
 
     # Ionosonde nearby (measured foF2 beats the model).
     iono = []
@@ -724,6 +808,38 @@ def summary(raw: dict, lat: float, lon: float, now: datetime, status: dict | Non
     if out["forecast"].get("kp_max"):
         kp_max_3d = max([kp_max_3d or 0.0, *out["forecast"]["kp_max"]])
     out["aurora"] = aurora(lat, lon, kp_now, kp_max_3d)
+    out["weather"] = localwx.summary(raw["weather"][0], now) if "weather" in raw else {}
+    alt = (out["weather"] or {}).get("elevation_m") or 0.0
+    out["geomag"] = geomag_summary(raw, lat, lon, now, observatory, alt)
+    out["warnings"] = _warnings(out, now)
+    return out
+
+
+def geomag_summary(
+    raw: dict, lat: float, lon: float, now: datetime, observatory: str | None, alt_m: float = 0.0
+) -> dict:
+    """The magnetic field here: model, nearest observatory, Hp30, Dst, solar wind."""
+    out: dict = {"field": geomag.field(lat, lon, alt_m, now)}
+    try:
+        obs = geomag.nearest_observatory(lat, lon, observatory)
+    except ValueError as exc:
+        obs = {"error": str(exc)}
+    if "magobs" in raw and "code" in obs:
+        try:
+            out["observatory"] = geomag.observatory_summary(
+                geomag.parse_iaga2002(str(raw["magobs"][0])), obs, now
+            )
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            out["observatory"] = {**obs, "error": f"cannot read the observatory data: {exc}"}
+    else:
+        out["observatory"] = {**obs, "error": obs.get("error") or "no data yet"}
+    out["hp30"] = geomag.parse_hp30(raw["hp30"][0], now) if "hp30" in raw else {}
+    out["dst"] = geomag.parse_dst(raw["dst"][0], now) if "dst" in raw else {}
+    out["solar_wind"] = geomag.parse_solar_wind(
+        raw["sw_mag"][0] if "sw_mag" in raw else None,
+        raw["sw_wind"][0] if "sw_wind" in raw else None,
+        now,
+    )
     return out
 
 
@@ -756,6 +872,25 @@ def _warnings(s: dict, now: datetime) -> list[dict]:
     if big:
         w.append({"level": "info",
                   "text": f"{big[0]['class']} flare {big[0]['age_h']:.0f} h ago; watch for CME / proton news"})  # fmt: skip
+    gm = s.get("geomag") or {}
+    sw = gm.get("solar_wind") or {}
+    bz = sw.get("bz_mean_1h")
+    if bz is not None and bz <= -10:
+        w.append({"level": "warn",
+                  "text": f"Solar wind Bz {bz:.0f} nT (south) at {sw.get('speed') or 0:.0f} km/s: "
+                          "geomagnetic storm building"})  # fmt: skip
+    dst = (gm.get("dst") or {}).get("dst")
+    if dst is not None and dst <= -50:
+        w.append(
+            {
+                "level": "warn" if dst > -100 else "fail",
+                "text": f"Dst {dst:.0f} nT: ring current storm",
+            }
+        )
+    ob = gm.get("observatory") or {}
+    if (ob.get("k_now") or 0) >= 5 and not ob.get("error"):
+        w.append({"level": "warn",
+                  "text": f"Local K about {ob['k_now']} at {ob['name']}: disturbed field here"})  # fmt: skip
     for a in s.get("alerts", []):
         if a["kind"] in ("warning", "watch") and a["scale"]:
             age = (now - _t(a["issued"])).total_seconds() / 3600
@@ -770,9 +905,15 @@ def fixture_getter(folder: Path | str) -> Callable[[str], str]:
     by_url = {}
     for n, (url, kind, _) in SOURCES.items():
         by_url[url] = folder / f"{n}.{'json' if kind == 'json' else 'txt'}"
+    by_prefix = {
+        prefix: folder / f"{n}.{'json' if kind == 'json' else 'txt'}"
+        for n, (_, kind, _, prefix) in LOCAL_SOURCES.items()
+    }
 
     def get(url: str) -> str:
         path = by_url.get(url)
+        if path is None:
+            path = next((p for pre, p in by_prefix.items() if url.startswith(pre)), None)
         if path is None or not path.is_file():
             raise FileNotFoundError(f"no saved response for {url}")
         return path.read_text()
@@ -788,17 +929,23 @@ def build(
     force: bool = False,
     get: Callable[[str], str] | None = None,
     now: datetime | None = None,
+    observatory: str | None = None,
 ) -> dict:
     cache = Cache(cache_dir)
     now = now or datetime.now(UTC)
     status = {}
     if not offline:
-        status = refresh(cache, get=get, force=force, now=now.timestamp())
+        status = refresh(
+            cache, get=get, force=force, now=now.timestamp(), lat=lat, lon=lon,
+            observatory=observatory,
+        )  # fmt: skip
     else:
-        for n in SOURCES:
+        for n, (_, _, _, key) in targets(lat, lon, now.timestamp(), observatory).items():
             e = cache.read(n) or {}
+            if key is not None and e.get("key") != key:
+                e = {}
             status[n] = {"fetched": e.get("fetched"), "error": e.get("error")}
-    out = summary(load(cache), lat, lon, now, status)
+    out = summary(load(cache, lat, lon, observatory), lat, lon, now, status, observatory)
     out["offline"] = offline
     out["cache"] = str(cache.folder)
     return out
@@ -873,6 +1020,44 @@ def text_report(s: dict) -> str:
                 f"{d} {v:.2f}" for d, v in zip(fc.get("days", []), fc["kp_max"], strict=False)
             )
         )
+    gm = s.get("geomag") or {}
+    fld = gm.get("field") or {}
+    if fld:
+        lines.append(
+            f"  Magnetic field ({fld['model']}): declination {fld['compass']}, inclination"
+            f" {fld['inclination']:.1f}°, H {fld['h_nt']:.0f} nT, F {fld['f_nt']:.0f} nT"
+        )
+    ob = gm.get("observatory") or {}
+    if ob.get("code"):
+        if ob.get("error"):
+            lines.append(
+                f"  Observatory {ob['code']} ({ob['name']}, {ob['distance_km']} km): {ob['error']}"
+            )
+        else:
+            lines.append(
+                f"  Observatory {ob['code']} ({ob['name']}, {ob['distance_km']} km): local K ~{ob['k_now']}"
+                f" (24 h max {ob['k_max_24h']}), H {ob['h_dev_nt']:+.0f} nT from median,"
+                f" {f(ob.get('rate_nt_min'), '{:.1f}')} nT/min max in the last hour, data {ob['age_min']} min old"
+            )
+    sw = gm.get("solar_wind") or {}
+    hp, dst = gm.get("hp30") or {}, gm.get("dst") or {}
+    if sw or hp or dst:
+        lines.append(
+            f"  Hp30 {f(hp.get('hp30'), '{:.2f}')}  Dst {f(dst.get('dst'))} nT"
+            f"  solar wind Bz {f(sw.get('bz'), '{:.1f}')} nT, Bt {f(sw.get('bt'), '{:.1f}')} nT,"
+            f" {f(sw.get('speed'))} km/s, {f(sw.get('density'), '{:.1f}')} p/cm³"
+            + (f": {sw['outlook']}" if sw.get("outlook") else "")
+        )
+    wx = s.get("weather") or {}
+    if wx.get("now"):
+        n = wx["now"]
+        lines.append(
+            f"  Weather: {n['text']}, {f(n['temp_c'], '{:.1f}')} °C (dew {f(n['dew_c'], '{:.1f}')}),"
+            f" {f(n['rh_pct'])} %, {f(n['pressure_hpa'], '{:.1f}')} hPa {n['tendency']},"
+            f" wind {n['wind_from']} {f(n['wind_kmh'])} km/h gusts {f(n['gust_kmh'])}"
+        )
+        for h in wx.get("hints", []):
+            lines.append(f"  ~ {h['text']}")
     stale = [n for n, v in s["sources"].items() if v.get("error")]
     if stale:
         lines.append("  Not updated (using the cached copy): " + ", ".join(stale))
@@ -893,6 +1078,11 @@ def add_parser(sub) -> None:
     p.add_argument("--force", action="store_true", help="fetch every source now")
     p.add_argument("--json", action="store_true", help="print the whole summary as JSON")
     p.add_argument("--from-dir", help="answer from saved responses in this folder (no network)")
+    p.add_argument(
+        "--observatory",
+        help="INTERMAGNET observatory code for the local magnetometer (default: nearest,"
+        " or $SDRDSP_MAGOBS)",
+    )
     p.set_defaults(fn=run_cli)
 
 
@@ -902,12 +1092,21 @@ def default_cache(explicit: str | None = None) -> Path:
     return Path(explicit or os.environ.get("SDRDSP_SPACEWX") or DEFAULT_CACHE)
 
 
+def default_observatory(explicit: str | None = None) -> str | None:
+    import os
+
+    return explicit or os.environ.get("SDRDSP_MAGOBS") or None
+
+
 def run_cli(args) -> int:
     from . import site
 
     lat, lon = site.resolve(args.lat, args.lon)
     get = fixture_getter(args.from_dir) if args.from_dir else None
-    s = build(lat, lon, default_cache(args.cache), args.offline, args.force, get)
+    s = build(
+        lat, lon, default_cache(args.cache), args.offline, args.force, get,
+        observatory=default_observatory(args.observatory),
+    )  # fmt: skip
     if args.json:
         print(json.dumps(tidy(s), indent=2, ensure_ascii=False))
     else:

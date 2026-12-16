@@ -11,7 +11,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Ham info panel: the magnetic field at the station. Declination, inclination
+  and field strength from the built-in World Magnetic Model WMM2025; the
+  nearest INTERMAGNET observatory with a local K estimate per 3 hours, H
+  deviation and rate of change; Hp30 (GFZ), Dst and the solar wind at L1 (Bz,
+  Bt, speed, density) with a storm outlook and warnings
+  (`sdrdsp/geomag.py`, `sdrdsp spacewx --observatory`).
+- Ham info panel: local weather from Open-Meteo (now, 24 h, 3 days, pressure
+  tendency) with radio hints: thunderstorms, gusts, icing, heavy rain, fog and
+  a 24-hour tropo ducting strip (`sdrdsp/localwx.py`).
+- Change the station position from the dashboard without `--allow-edit`
+  (latitude/longitude, Maidenhead locator or the browser's position): saved in
+  `/var/lib/sdrbox/location.yaml`, which wins over the stations file's
+  `location:` in sdrbox and sdrdsp; `--lock-location` turns it off.
+- **Restart SDR box suite** button: `sdrbox-suite-restart.path` (root) updates
+  the ADS-B map, restarts OpenWebRX+ and sdrbox (`POST /api/suite/restart`).
 
 ## [0.9.0] - 2026-12-16
 

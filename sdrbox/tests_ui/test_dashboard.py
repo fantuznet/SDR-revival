@@ -828,6 +828,48 @@ def test_ham_info_panel(page):
     expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
 
 
+def test_ham_info_magnetic_field_weather_and_position(page, server):
+    log_in(page)
+    card = page.locator("#hw-card")
+    card.scroll_into_view_if_needed()
+    expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
+    # The model, the nearest observatory, the indices and the weather (saved replies).
+    expect(card).to_contain_text("Magnetic field here")
+    expect(card).to_contain_text("Declination")
+    expect(card).to_contain_text("Observatory FUR")
+    expect(card).to_contain_text("Hp30")
+    expect(card).to_contain_text("Bz (GSM)")
+    expect(card).to_contain_text("Weather here")
+    expect(card).to_contain_text("Open-Meteo")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400 (JN47")
+    expect(page.locator("#hw-pos-src")).to_contain_text("stations file")
+    # A locator fills latitude and longitude; Save moves the box (this server
+    # runs with --allow-edit, so into the stations file).
+    page.click("#hw-move summary")
+    page.fill("#hw-loc", "JN36dm")
+    expect(page.locator("#hw-lat")).to_have_value("46.52083")
+    expect(page.locator("#hw-lon")).to_have_value("6.29167")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("46.5208, 6.2917 (JN36dm)", timeout=10000)
+    expect(page.locator("#hw-where-msg")).to_contain_text("Saved")
+    saved = yaml.safe_load(server["stations"].read_text())["location"]
+    assert (saved["lat"], saved["lon"], saved["alt"]) == (46.52083, 6.29167, 410)
+    # No restart unit in a checkout: the button shows, off, and says why.
+    btn = page.locator("#hw-restart")
+    expect(btn).to_be_visible()
+    expect(btn).to_be_disabled()
+    assert "by hand" in btn.get_attribute("title")
+    # Bad input is refused in the browser, then the old place goes back.
+    page.click("#hw-move summary")
+    page.fill("#hw-lat", "north")
+    page.click("#hw-save")
+    expect(page.locator("#hw-where-msg")).to_contain_text("Enter latitude")
+    page.fill("#hw-lat", "47.37")
+    page.fill("#hw-lon", "8.54")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400", timeout=10000)
+
+
 # -- page budget ---------------------------------------------------------------
 # What the page costs a browser on a busy box, against perf/dashboard-budget.json:
 # the first load (transferred, gzip), the live events, the requests panels make
