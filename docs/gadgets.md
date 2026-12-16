@@ -224,6 +224,7 @@ going on air: open `paint.sigmf-meta` in the dashboard's capture workbench
 python3 -m sdrdsp gadget pocsag send --ric 1234 --text "dinner at 7" --freq 439.9875M \
   --callsign N0CALL
 python3 -m sdrdsp gadget pocsag decode pocsag.sigmf-meta
+python3 -m sdrdsp gadget pocsag decode band.sigmf-meta --freq 439.9875M --baud auto --json
 python3 -m sdrdsp gadget pocsag send --ric 1234 --kind numeric --text "0123 456" \
   --freq 439.9875M --callsign N0CALL --tx hackrf --dummy-load
 ```
@@ -231,7 +232,15 @@ python3 -m sdrdsp gadget pocsag send --ric 1234 --kind numeric --text "0123 456"
 Full POCSAG: 576-bit preamble, batches of a sync word and 16 codewords,
 BCH(31,21) plus parity, alphanumeric (7-bit), numeric (BCD) or tone-only
 pages, 512/1200/2400 baud, 2-FSK at ±4.5 kHz (a 1 is the lower tone). The
-decoder fixes one wrong bit per codeword and reads either polarity. Use it
+decoder fixes one wrong bit per codeword and reads either polarity.
+`decode` tries every speed unless `--baud` names one, cuts the recording
+into transmissions (power above the noise floor) so each sender gets its
+own bit clock, and reads long recordings in overlapping one-minute blocks
+(`--max-seconds`, one hour by default); each page comes with its speed and
+the second it started. The dashboard's
+[Pagers panel](dashboard.md#pagers-panel) runs the same decoder on a
+recording, has a self-test, and starts multimon-ng on a radio for live
+pages. Use it
 to make known-good pages for the `decoder: multimon` stations without a
 transmitter, or to page your own pager on a 70 cm amateur pager channel
 (the ham paging network in many countries uses 439.9875 MHz). Only page

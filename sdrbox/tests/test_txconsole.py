@@ -57,7 +57,7 @@ def make(tmp_path, raw=RAW, console=None, **kw):
     if console is None:
         console = {"audit_log": str(tmp_path / "audit.jsonl")}
     c = txconsole.parse_section(console)
-    opts = {"allow_tx": True, "token_set": True, **kw}
+    opts = {"allow_tx": True, "token_set": True, "switch": tmp_path / "tx-enabled", **kw}
     guard.console = txconsole.TxConsole(m, guard, c, **opts)
     return m, guard, guard.console
 
@@ -254,6 +254,8 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     a = c.arm({**GOOD, "device": "blade", "gain": -12, "mode": "aprs", "packets": 2}, "x")
     c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
     argv = procs[0].argv
+    assert argv[0] == "env" and argv[1].startswith("PYTHONPATH=")  # the checkout, like jobs
+    argv = argv[2:]
     assert argv[1:4] == ["-m", "sdrdsp", "tx-test"]
     assert argv[4].startswith("bladerf:serial=") and argv[5:7] == ["432500000", "aprs"]
     for flag in ("--dummy-load", "--no-guard"):
@@ -383,3 +385,80 @@ def test_simulated_audit_log_stays_in_the_data_directory(tmp_path, sdrdsp_env):
     assert c.audit_tail()[0]["freq"] == 98_500_000  # refusals log Hz too
     _, _, real = make(tmp_path, console={}, simulate=False)
     assert real.audit_path == txconsole.DEFAULT_AUDIT
+
+
+def test_switch_file_turns_it_on_without_a_restart(tmp_path, sdrdsp_env):
+    _, _, c = make(tmp_path, allow_tx=False)
+    assert c.switched_on() is None and "sdrbox tx on" in c.reasons()[0]
+    (tmp_path / "tx-enabled").write_text("on\n")
+    assert "tx-enabled" in c.switched_on() and c.reasons() == []
+    assert c.state()["switched_on_by"].endswith("(sudo sdrbox tx on)")
+
+
+def test_plain_numbers_are_mhz():
+    assert txconsole.parse_freq("432.5") == 432_500_000
+    assert txconsole.parse_freq("144.8M") == 144_800_000
+    assert txconsole.parse_freq(" 1296 ") == 1_296_000_000
+    assert txconsole.parse_freq("50k") == 50_000  # a suffix is taken as typed
+    assert txconsole.parse_freq("432500000") == 432_500_000
+
+
+def test_will_pause_names_the_radios_own_station(tmp_path, sdrdsp_env):
+    m, _, c = make(tmp_path)
+    m.start_station("explore")  # free station on the HackRF
+    a = c.arm({**GOOD, "freq": "1296"}, "x")  # 23 cm: nothing near it listens
+    assert a["will_pause"] == {"explore": "holds the transmitting radio"}
+
+
+def test_only_tx_options_reach_sdrdsp(tmp_path, sdrdsp_env):
+    raw = {**RAW, "devices": {**RAW["devices"],
+           "blade": {"match": {"driver": "bladerf"}, "options": {"xb200": "auto", "biastee": "true"}}}}  # fmt: skip
+    procs = []
+    _, _, c = make(
+        tmp_path, raw, simulate=False,
+        popen=lambda argv, **kw: procs.append(FakeProc(argv, **kw)) or procs[-1],
+    )  # fmt: skip
+    a = c.arm({**GOOD, "device": "blade", "gain": -20}, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    settings = [procs[0].argv[i + 1] for i, w in enumerate(procs[0].argv) if w == "--setting"]
+    assert settings == ["xb200=auto"]
+    c.stop("x")
+    assert wait_for(lambda: c.current is None)
+
+
+def test_bands_failure_is_shown_and_not_retried_every_poll(tmp_path):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        raise FileNotFoundError("python3")
+
+    _, _, c = make(tmp_path, run=run)
+    st = c.state()
+    assert st["bands"] == [] and "cannot run sdrdsp" in st["bands_error"]
+    c.state()
+    assert len(calls) == 1
+
+
+def test_sdrbox_tx_command(tmp_path):
+    from io import StringIO
+
+    from sdrbox import cli
+
+    stations = tmp_path / "s.yaml"
+    stations.write_text(json.dumps(RAW))
+    switch, token = tmp_path / "sw" / "tx-enabled", tmp_path / "token"
+
+    def run(*a):
+        out = StringIO()
+        argv = ["--config", str(stations), "tx", *a, "--switch", str(switch),
+                "--token-file", str(token)]  # fmt: skip
+        return cli.main(argv, out), out.getvalue()
+
+    code, text = run()
+    assert code == 0 and "NO  switch" in text and "NO  token" in text and "HB9GUS" in text
+    token.write_text("t\n")
+    code, text = run("on")
+    assert switch.is_file() and "can transmit" in text
+    code, text = run("off")
+    assert not switch.exists() and "is off" in text
