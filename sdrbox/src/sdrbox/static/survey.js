@@ -1,0 +1,480 @@
+// Antenna survey panel: which antenna hears how far, in which direction.
+// The wizard asks, per radio, what to listen to (aircraft, ships, APRS, what
+// already runs, or only a noise check) and about the antenna (all-round or
+// directional, where it points, height, where it sits). The survey listens
+// for the chosen time; the map fills in while it does. At the end: coverage
+// per antenna from the decodes with a position, the best radio per
+// direction, gaps with their likely cause, the radio horizon (and terrain
+// skyline when tiles are on the box), a noise check per band, a comparison
+// with the previous survey, and advice. Receive only.
+//
+// The form is built once and only rebuilt when the radios change; refreshes
+// rewrite the progress and result parts.
+(() => {
+  const {esc, api} = sdrbox;
+  const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
+  const field = "font:inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)";
+  const box = document.createElement("div");
+  box.innerHTML = `<h2 style="margin-top:22px">Antenna survey <span class="muted small" style="text-transform:none;letter-spacing:0">which antenna hears how far, and where · receive only</span></h2>
+    <div class="card" id="sv-card">
+      <div class="small" id="sv-notes"></div>
+      <details id="sv-wizard" open>
+        <summary><b>New survey</b> <span class="muted small">answer a few questions about each radio and antenna, then listen</span></summary>
+        <div style="overflow:auto;margin-top:6px"><table id="sv-radios" class="small"></table></div>
+        <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px">
+          <label>Name <input id="sv-name" placeholder="e.g. collinear on the roof" style="width:200px;${field}"></label>
+          <label>Listen for <select id="sv-dur" aria-label="How long to listen"></select></label>
+          <label title="Short noise check per band on each radio the survey frees (sdrdsp noisemap)"><input type="checkbox" id="sv-noise" checked> noise check</label>
+          <label>extra bands <input id="sv-bands" placeholder="144M:146M,430M:440M" style="width:170px;${field}" aria-label="Extra bands for the noise check"></label>
+          <label title="Terrain skyline from the tiles on the box (sdrdsp prop dem-fetch)"><input type="checkbox" id="sv-terrain" checked> terrain</label>
+          <label>compare with <select id="sv-compare" aria-label="Survey to compare with"></select></label>
+          <button class="primary" id="sv-start">Start survey</button>
+        </div>
+        <div class="muted small" style="margin-top:6px">Aircraft (ADS-B) show the antenna best: they are in every direction. Ships only show where there is water,
+          APRS only where there are stations. A radio busy with another station is left alone unless you tick "take over"; that station is started again afterwards.</div>
+      </details>
+      <div class="err small" id="sv-err" role="alert" style="white-space:pre-wrap"></div>
+      <div id="sv-progress"></div>
+      <div id="sv-view" hidden>
+        <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0 4px">
+          <b id="sv-title"></b>
+          <label><input type="checkbox" id="sv-map" checked> street map under it</label>
+          <label><input type="checkbox" id="sv-sectors" checked> direction ring</label>
+          <label><input type="checkbox" id="sv-before"> previous survey (dashed)</label>
+          <span class="muted" id="sv-mapnote" role="status"></span>
+        </div>
+        <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start">
+          <div style="position:relative;max-width:560px">
+            <canvas id="sv-canvas" width="560" height="560" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg)"></canvas>
+            <div id="sv-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:280px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
+            <div id="sv-legend" class="small" style="margin-top:4px"></div>
+            <div id="sv-attrib" class="muted small" style="text-align:right"></div>
+          </div>
+          <div id="sv-result" class="small"></div>
+        </div>
+      </div>
+      <h3 style="margin:12px 0 4px">Earlier surveys</h3>
+      <div style="max-height:220px;overflow:auto"><table id="sv-list" class="small"></table></div>
+    </div>`;
+  document.getElementById("panels-main").appendChild(box);
+  const $ = (id) => document.getElementById(id);
+  let ov = null, shown = null, shownId = null, radiosKey = "", last = 0, before = null, compareChosen = "auto";
+
+  const VERDICT = {good: "ok", fair: "warn", poor: "fail", "no data": ""};
+  const when = (t) => (t ? new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "");
+  const mins = (s) => (s >= 3600 ? `${(s / 3600).toFixed(s % 3600 ? 1 : 0)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
+  const km = (v) => (v == null ? "—" : `${Math.round(v)} km`);
+  async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
+
+  // ---- the wizard ----
+  function remembered(dev) {
+    const rows = (ov.last_setup && ov.last_setup.receivers) || [];
+    return rows.find((r) => r.device === dev);
+  }
+
+  function radioRow(r) {
+    const prev = remembered(r.device) || {};
+    const ant = prev.antenna || {};
+    const busy = r.running.filter((j) => j.state !== "stopped");
+    const busyText = busy.length ? busy.map((j) => `${esc(j.station)}${j.kind && j.kind !== j.station ? ` (${esc(j.kind)})` : ""}`).join(", ") : "free";
+    const jobOpts = Object.entries(ov.jobs).map(([id, label]) => {
+      const can = r.can[id];
+      const off = can && !can.ok;
+      const sel = (prev.job || (busy.some((j) => ["adsb", "ais", "aprs"].includes(j.kind)) ? "running" : "adsb")) === id;
+      return `<option value="${id}" ${off ? "disabled" : ""} ${sel && !off ? "selected" : ""} title="${esc(off ? can.why : "")}">${esc(label)}${off ? " · " + esc(can.why) : ""}</option>`;
+    }).join("");
+    const types = Object.entries(ov.antenna_types).map(([id, t]) => `<option value="${id}" ${(ant.type || "collinear") === id ? "selected" : ""}>${esc(t.label)}</option>`).join("");
+    const places = Object.entries(ov.places).map(([id, l]) => `<option value="${id}" ${(ant.place || "outdoor-high") === id ? "selected" : ""}>${esc(l)}</option>`).join("");
+    const val = (v) => (v == null ? "" : esc(String(v)));
+    return `<tr data-dev="${esc(r.device)}">
+      <td><label><input type="checkbox" class="sv-use" ${prev.device || !ov.last_setup ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
+        <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div></td>
+      <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
+        ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
+      <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:200px">${types}</select>
+        <div><input class="sv-label" placeholder="antenna name (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px;${field}"></div></td>
+      <td class="sv-dir"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px;${field}" aria-label="Heading in degrees from north"></label>
+        <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px;${field}" aria-label="Beamwidth in degrees"></label></td>
+      <td><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px;${field}" aria-label="Height above ground in metres"> m</label></td>
+      <td><select class="sv-place" aria-label="Where the antenna sits" style="max-width:190px">${places}</select></td>
+    </tr>`;
+  }
+
+  function syncDirectional(tr) {
+    const t = ov.antenna_types[tr.querySelector(".sv-type").value];
+    const dir = t && t.pattern === "directional";
+    tr.querySelector(".sv-dir").style.visibility = dir ? "visible" : "hidden";
+    const beam = tr.querySelector(".sv-beam");
+    if (dir && !beam.value && t.beamwidth) beam.placeholder = `${t.beamwidth}°`;
+  }
+
+  function buildWizard() {
+    const key = JSON.stringify(ov.radios.map((r) => [r.device, r.problem, r.running.map((j) => j.station + j.state)]));
+    if (key === radiosKey) return;
+    const first = !radiosKey;
+    radiosKey = key;
+    $("sv-radios").innerHTML = ov.radios.length
+      ? `<tr><th>Radio</th><th>Listens to</th><th>Antenna</th><th>Direction</th><th>Height</th><th>Where</th></tr>` + ov.radios.map(radioRow).join("")
+      : `<tr><td class="muted">No radios in the stations file.</td></tr>`;
+    $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
+      syncDirectional(tr);
+      tr.querySelector(".sv-type").addEventListener("change", () => syncDirectional(tr));
+    });
+    if (first) {
+      const ls = ov.last_setup || {};
+      const durs = ov.durations.map((s) => `<option value="${s}" ${(ls.duration_s || (ov.demo ? 60 : 900)) === s ? "selected" : ""}>${mins(s)}</option>`).join("");
+      $("sv-dur").innerHTML = durs;
+      if (ls.noise_bands) $("sv-bands").value = ls.noise_bands;
+      if (ls.noise === false) $("sv-noise").checked = false;
+      if (ls.terrain === false) $("sv-terrain").checked = false;
+    }
+  }
+
+  function answers() {
+    const receivers = [];
+    $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
+      if (!tr.querySelector(".sv-use").checked) return;
+      const q = (c) => tr.querySelector(c);
+      const t = q(".sv-type").value, dir = ov.antenna_types[t].pattern === "directional";
+      receivers.push({
+        device: tr.dataset.dev,
+        job: q(".sv-job").value,
+        take_over: !!(q(".sv-take") && q(".sv-take").checked),
+        antenna: {
+          type: t,
+          label: q(".sv-label").value.trim() || undefined,
+          heading: dir ? q(".sv-heading").value.trim() : undefined,
+          beamwidth: dir ? q(".sv-beam").value.trim() || undefined : undefined,
+          height_m: q(".sv-height").value.trim(),
+          place: q(".sv-place").value,
+        },
+      });
+    });
+    return {
+      name: $("sv-name").value.trim(),
+      duration_s: +$("sv-dur").value,
+      noise: $("sv-noise").checked,
+      noise_bands: $("sv-bands").value.trim(),
+      terrain: $("sv-terrain").checked,
+      compare: $("sv-compare").value || "auto",
+      receivers,
+    };
+  }
+
+  // ---- the map: equirectangular around the box, km from the centre ----
+  let basemap = null;
+  const tiles = new Map();
+  const tileLon = (x, z) => x / 2 ** z * 360 - 180;
+  const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
+
+  function proj(home, reachKm, cv) {
+    const c = cv.width / 2, pxKm = (c - 14) / reachKm, cosl = Math.cos(home.lat * Math.PI / 180);
+    return {
+      pxKm,
+      x: (lon) => c + (lon - home.lon) * 111.32 * cosl * pxKm,
+      y: (lat) => c - (lat - home.lat) * 110.57 * pxKm,
+      polar: (brg, d) => [c + Math.sin(brg * Math.PI / 180) * d * pxKm, c - Math.cos(brg * Math.PI / 180) * d * pxKm],
+      bounds: {north: home.lat + c / pxKm / 110.57, south: home.lat - c / pxKm / 110.57,
+        west: home.lon - c / pxKm / (111.32 * cosl), east: home.lon + c / pxKm / (111.32 * cosl)},
+    };
+  }
+
+  function tile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    let t = tiles.get(key);
+    if (t && !(t.state === "none" && Date.now() - t.at > 60000)) return t;
+    t = {state: "loading"};
+    tiles.set(key, t);
+    if (tiles.size > 300) tiles.delete(tiles.keys().next().value);
+    api("/api/basemap/" + key)
+      .then(async (r) => { if (r.status !== 200) throw new Error("no tile"); t.img = await createImageBitmap(await r.blob()); t.state = "ok"; })
+      .catch(() => { t.state = "none"; t.at = Date.now(); })
+      .finally(() => requestAnimationFrame(draw));
+    return t;
+  }
+
+  function drawTiles(ctx, cv, p) {
+    if (!basemap || !basemap.enabled) return basemap ? "Map tiles are off on this box (sdrbox serve --map-tiles)." : "";
+    const b = p.bounds, maxZ = basemap.max_zoom ?? 19;
+    let z = Math.max(1, Math.min(maxZ, Math.ceil(Math.log2(360 * cv.width / ((b.east - b.west) * 256)))));
+    let list;
+    for (;;) {
+      const n = 2 ** z, lim = (v) => Math.max(0, Math.min(n - 1, v));
+      const ty = (lat) => { const r = lat * Math.PI / 180; return lim(Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)); };
+      const x0 = lim(Math.floor((b.west + 180) / 360 * n)), x1 = lim(Math.floor((b.east + 180) / 360 * n));
+      const y0 = ty(b.north), y1 = ty(b.south);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 36 || z <= 1) {
+        list = [];
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) list.push([z, x, y]);
+        break;
+      }
+      z--;
+    }
+    let drawn = 0, waiting = 0;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    for (const [tz, x, y] of list) {
+      const t = tile(tz, x, y);
+      if (t.state === "loading") { waiting++; continue; }
+      if (t.state !== "ok") continue;
+      const x0 = p.x(tileLon(x, tz)), x1 = p.x(tileLon(x + 1, tz)), y0 = p.y(tileLat(y, tz)), y1 = p.y(tileLat(y + 1, tz));
+      ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+      drawn++;
+    }
+    ctx.restore();
+    $("sv-attrib").innerHTML = drawn && basemap.attribution ? "Map " + basemap.attribution : "";
+    return waiting ? "Loading the map…" : drawn ? "" : "No map tiles here (offline, or not cached yet).";
+  }
+
+  function polyline(ctx, p, ring) {
+    ctx.beginPath();
+    ring.forEach(([la, lo], k) => (k ? ctx.lineTo(p.x(lo), p.y(la)) : ctx.moveTo(p.x(lo), p.y(la))));
+    ctx.closePath();
+  }
+
+  function draw() {
+    const cv = $("sv-canvas"), ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const res = shown;
+    if (!res || !res.receivers) return;
+    const step = res.step_deg;
+    let reach = 10;
+    for (const r of res.receivers) for (const s of r.sectors) reach = Math.max(reach, s.range_km || 0);
+    reach *= 1.08;
+    const p = proj(res.home, reach, cv), c = cv.width / 2;
+    $("sv-mapnote").textContent = !$("sv-map").checked ? "" : res.demo ? "No street map under made-up traffic." : drawTiles(ctx, cv, p);
+    if (!$("sv-map").checked) $("sv-attrib").innerHTML = "";
+    // range rings
+    const ringKm = [10, 25, 50, 100, 150, 200, 300, 400, 600].filter((k) => k < reach).slice(-4);
+    ctx.strokeStyle = "rgba(128,128,128,.45)"; ctx.fillStyle = "rgba(128,128,128,.9)"; ctx.lineWidth = 1;
+    ctx.font = "11px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    for (const k of ringKm) {
+      ctx.beginPath(); ctx.arc(c, c, k * p.pxKm, 0, 2 * Math.PI); ctx.stroke();
+      ctx.fillText(`${k} km`, c + 3, c - k * p.pxKm - 1);
+    }
+    for (const [lbl, b] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+      const [x, y] = p.polar(b, reach * 0.97);
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(lbl, x, y);
+    }
+    // direction ring: composite status per sector, just inside the edge
+    if ($("sv-sectors").checked && res.composite) {
+      const r0 = c - 12, r1 = c - 4;
+      for (const s of res.composite.sectors) {
+        const a0 = (s.from_deg - 90) * Math.PI / 180, a1 = (s.to_deg - 90) * Math.PI / 180;
+        ctx.beginPath(); ctx.arc(c, c, r1, a0, a1); ctx.arc(c, c, r0, a1, a0, true); ctx.closePath();
+        ctx.fillStyle = ov.status_colours[s.status] || "#999"; ctx.fill();
+      }
+    }
+    // the previous survey, dashed
+    if ($("sv-before").checked && before) {
+      ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+      for (const r of before.receivers) { ctx.strokeStyle = r.colour; polyline(ctx, p, r.polygon); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    // each receiver: filled outline through its furthest target per sector
+    for (const r of res.receivers) {
+      if (!r.decodes) continue;
+      polyline(ctx, p, r.polygon);
+      ctx.globalAlpha = 0.16; ctx.fillStyle = r.colour; ctx.fill();
+      ctx.globalAlpha = 1; ctx.strokeStyle = r.colour; ctx.lineWidth = 2; ctx.stroke();
+      // a directional antenna: where it is said to point (dotted) and where it hears best
+      const pat = r.pattern || {};
+      const arrow = (brg, dash) => {
+        const [x, y] = p.polar(brg, reach * 0.45);
+        ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(x, y); ctx.stroke(); ctx.setLineDash([]);
+      };
+      if (r.antenna.pattern === "directional") {
+        ctx.lineWidth = 2;
+        if (pat.declared_heading != null) arrow(pat.declared_heading, [2, 4]);
+        if (pat.heading_deg != null) arrow(pat.heading_deg, []);
+      }
+    }
+    // the box
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(c - 7, c); ctx.lineTo(c + 7, c); ctx.moveTo(c, c - 7); ctx.lineTo(c, c + 7); ctx.stroke();
+    $("sv-legend").innerHTML = res.receivers.map((r) =>
+      `<span style="white-space:nowrap;margin-right:12px"><span style="display:inline-block;width:12px;height:4px;background:${r.colour};vertical-align:middle"></span> ${esc(r.device)} <span class="muted">${esc(r.antenna.label)}</span></span>`).join("") +
+      ($("sv-sectors").checked ? `<div class="muted">Edge ring: ${Object.entries({good: "normal", weak: "short", silent: "nothing heard", few: "too few", none: "no traffic"})
+        .map(([k, l]) => `<span style="display:inline-block;width:10px;height:10px;background:${ov.status_colours[k]};margin:0 3px 0 8px"></span>${l}`).join("")}</div>` : "");
+  }
+
+  $("sv-canvas").addEventListener("mousemove", (ev) => {
+    const tip = $("sv-tip");
+    if (!shown || !shown.receivers) { tip.hidden = true; return; }
+    const cv = $("sv-canvas"), rect = cv.getBoundingClientRect(), k = cv.width / rect.width;
+    const x = (ev.clientX - rect.left) * k - cv.width / 2, y = cv.height / 2 - (ev.clientY - rect.top) * k;
+    const brg = (Math.atan2(x, y) * 180 / Math.PI + 360) % 360, i = Math.floor(brg / shown.step_deg) % shown.receivers[0].sectors.length;
+    const s0 = shown.receivers[0].sectors[i];
+    tip.innerHTML = `<b>${s0.from_deg}-${s0.to_deg}°</b><br>` + shown.receivers.map((r) => {
+      const s = r.sectors[i];
+      return `<span style="color:${r.colour}">■</span> ${esc(r.device)}: ${km(s.range_km)}${s.expected_km ? ` of ${km(s.expected_km)} horizon` : ""} · ${s.targets} heard · ${esc(s.status)}${s.skyline_deg != null ? ` · skyline ${s.skyline_deg}°` : ""}`;
+    }).join("<br>");
+    tip.hidden = false;
+    tip.style.left = Math.min(ev.clientX - rect.left + 12, rect.width - 220) + "px";
+    tip.style.top = ev.clientY - rect.top + 12 + "px";
+  });
+  $("sv-canvas").addEventListener("mouseleave", () => { $("sv-tip").hidden = true; });
+  for (const id of ["sv-map", "sv-sectors", "sv-before"]) $(id).addEventListener("change", draw);
+  $("sv-compare").addEventListener("change", () => { compareChosen = $("sv-compare").value; });
+
+  // ---- result text ----
+  function noiseRows(noise) {
+    return (noise || []).map((n) => n.error ? `<div class="muted">noise: ${esc(n.error)}</div>`
+      : `<div>noise ${(n.band[0] / 1e6).toFixed(1)}-${(n.band[1] / 1e6).toFixed(1)} MHz: floor ${n.floor_db} dBFS · ${n.signals} signals · gain ${n.gain}${n.clip_pct >= 0.01 ? ` · <b style="color:var(--fail)">clipping ${n.clip_pct} %</b>` : ""}</div>`).join("");
+  }
+
+  function receiverCard(r, noise) {
+    const pat = r.pattern || {}, ant = r.antenna;
+    const kinds = Object.entries(r.kinds).map(([k, n]) => `${n} ${k}`).join(", ") || "nothing";
+    const dir = ant.pattern === "directional"
+      ? `said to point ${ant.heading}°, hears best toward ${pat.heading_deg ?? "?"}°${pat.offset_deg != null ? ` (${pat.offset_deg > 0 ? "+" : ""}${pat.offset_deg}°)` : ""}, front/back ${pat.front_back ?? "—"}×`
+      : pat.heading_deg != null ? `leans toward ${pat.heading_deg}° (${Math.round((pat.lean || 0) * 100)} %)` : "";
+    const nz = noiseRows(noise);
+    return `<div class="job" style="margin:6px 0;border-left:4px solid ${r.colour}">
+      <div><span class="dot ${VERDICT[r.verdict] || ""}" style="display:inline-block"></span> <b>${esc(r.device)}</b> · ${esc(r.verdict)}
+        <span class="muted">· ${esc(ant.label)}, ${ant.height_m} m, ${esc((ov.places[ant.place] || "").toLowerCase())}</span></div>
+      <div>${kinds} · ${r.targets} targets · furthest ${km(r.furthest_km)} · median ${km(r.median_km)} · ${(r.area_km2 || 0).toLocaleString()} km²</div>
+      ${dir ? `<div class="muted">${esc(dir)}</div>` : ""}
+      ${r.gaps.length ? `<div>Gaps: ${r.gaps.map((g) => `${esc(g.label)} ${esc(g.toward)} (${g.status === "silent" ? "nothing heard" : "short"})`).join(", ")}</div>` : ""}
+      ${r.advice.length ? `<ul style="margin:4px 0 0 18px;padding:0">${r.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      ${nz}
+    </div>`;
+  }
+
+  function showResult(run) {
+    const res = run.result || run.preview;
+    shown = res && !res.error ? {...res, demo: run.demo} : null;
+    $("sv-view").hidden = !shown;
+    if (!shown) return;
+    $("sv-title").textContent = `${run.name}${run.result ? "" : " (so far)"}`;
+    const comp = shown.composite || {advice: []};
+    const cmp = shown.compare;
+    const cmpRows = cmp && cmp.receivers.length
+      ? `<h3 style="margin:8px 0 4px">Compared with “${esc(cmp.name || cmp.with)}” <span class="muted">${when(cmp.finished)}</span></h3><table>
+          <tr><th>Radio</th><th>Area before</th><th>now</th><th>Change</th><th>Directions better / worse</th><th>Antenna changed</th></tr>
+          ${cmp.receivers.map((c) => `<tr><td>${esc(c.device)}</td><td>${c.area_before.toLocaleString()} km²</td><td>${c.area_after.toLocaleString()} km²</td>
+            <td><b style="color:${c.change_pct >= 0 ? "var(--ok)" : "var(--fail)"}">${c.change_pct > 0 ? "+" : ""}${c.change_pct} %</b></td>
+            <td>${c.sectors_better} / ${c.sectors_worse}</td><td>${esc(c.antenna_changed.join(", ") || "no")}</td></tr>`).join("")}</table>` : "";
+    before = cmp ? {receivers: (shown.receivers || []).filter((r) => cmp.receivers.some((c) => c.device === r.device)).map((r) => {
+      const c = cmp.receivers.find((x) => x.device === r.device);
+      const ring = [];
+      c.ranges_before.forEach((d, i) => { for (const f of [0.25, 0.75]) ring.push(dest(shown.home, (i + f) * shown.step_deg, d || 0)); });
+      return {colour: r.colour, polygon: ring};
+    })} : null;
+    $("sv-before").disabled = !before;
+    const tips = [...(comp.advice || []), ...(shown.noise_advice || [])];
+    patch($("sv-result"), `
+      ${shown.receivers.length > 1 ? `<div><b>All radios together:</b> ${(comp.area_km2 || 0).toLocaleString()} km²</div>` : ""}
+      ${tips.length ? `<ul style="margin:4px 0 6px 18px;padding:0">${tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      ${shown.receivers.map((r) => receiverCard(r, (run.noise || {})[r.device])).join("")}
+      ${Object.entries(run.noise || {}).filter(([d]) => !shown.receivers.some((r) => r.device === d)).map(([d, rows]) =>
+        `<div class="job" style="margin:6px 0"><b>${esc(d)}</b> <span class="muted">noise check only</span>${noiseRows(rows)}</div>`).join("")}
+      ${cmpRows}
+      ${(run.notes || []).length ? `<div class="muted" style="margin-top:6px">${run.notes.map((n) => `<div>${esc(n)}</div>`).join("")}</div>` : ""}
+      <details style="margin-top:6px"><summary>Every direction</summary><div style="overflow:auto"><table>
+        <tr><th>Sector</th>${shown.receivers.map((r) => `<th style="color:${r.colour}">${esc(r.device)}</th>`).join("")}</tr>
+        ${shown.receivers[0].sectors.map((s0, i) => `<tr><td>${s0.from_deg}-${s0.to_deg}°</td>${shown.receivers.map((r) => {
+          const s = r.sectors[i];
+          return `<td style="border-left:3px solid ${ov.status_colours[s.status]}">${km(s.range_km)}${s.horizon_pct != null ? ` <span class="muted">${s.horizon_pct} %</span>` : ""} · ${s.targets}</td>`;
+        }).join("")}</tr>`).join("")}
+      </table></div><div class="muted">Furthest target · share of the radio horizon · targets heard.</div></details>`);
+    draw();
+  }
+
+  function dest(home, brg, d) {
+    const R = 6371, a = d / R, p1 = home.lat * Math.PI / 180, b = brg * Math.PI / 180;
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(a) + Math.cos(p1) * Math.sin(a) * Math.cos(b));
+    const l2 = home.lon * Math.PI / 180 + Math.atan2(Math.sin(b) * Math.sin(a) * Math.cos(p1), Math.cos(a) - Math.sin(p1) * Math.sin(p2));
+    return [p2 * 180 / Math.PI, l2 * 180 / Math.PI];
+  }
+
+  // ---- progress, list, refresh ----
+  function render() {
+    const notes = [];
+    if (ov.demo) notes.push("Demo mode: the traffic is made up (an omni antenna with a house in the way to the south-east, a directional one pointing 25° off).");
+    if (!ov.home) notes.push("The box has no position yet: set it in the RF map panel (Set the box's position…). The survey measures from there.");
+    if (!ov.store && !ov.demo) notes.push("The message store is off (--no-store): the survey has no decodes to read.");
+    $("sv-notes").innerHTML = notes.map((n) => `<div class="muted">${esc(n)}</div>`).join("");
+    buildWizard();
+    const cur = ov.current;
+    const active = cur && ["listening", "analysing"].includes(cur.state);
+    $("sv-start").disabled = !!active || !ov.home;
+    const pick = compareChosen;
+    patch($("sv-compare"), `<option value="auto" ${pick === "auto" ? "selected" : ""}>the last one with these radios</option><option value="none" ${pick === "none" ? "selected" : ""}>nothing</option>` +
+      ov.surveys.filter((s) => s.state === "done").map((s) => `<option value="${esc(s.id)}" ${pick === s.id ? "selected" : ""}>${esc(s.name)} · ${when(s.finished)}</option>`).join(""));
+    if (active) {
+      const left = Math.max(0, Math.round(cur.ends - cur.now)), total = cur.setup.duration_s, pct = Math.min(100, 100 * (1 - left / total));
+      const counts = cur.preview && cur.preview.receivers ? cur.preview.receivers.map((r) => `${esc(r.device)} ${r.decodes}`).join(" · ") : "";
+      $("sv-progress").innerHTML = `<div class="job"><b>${esc(cur.name)}</b> · ${cur.state === "listening" ? `listening, ${mins(left)} left` : "analysing (noise check, terrain)…"}
+        <div style="height:6px;background:var(--line);border-radius:3px;margin:6px 0"><div style="height:6px;width:${pct}%;background:var(--accent);border-radius:3px"></div></div>
+        <div class="small">${counts ? "Decodes with a position so far: " + counts : "Waiting for the first positions…"}</div>
+        ${(cur.notes || []).map((n) => `<div class="small muted">${esc(n)}</div>`).join("")}
+        ${cur.state === "listening" ? `<div class="row"><button id="sv-finish" class="primary">Finish now and analyse</button><button id="sv-abandon">Abandon</button></div>` : ""}</div>`;
+      if (cur.state === "listening" && cur.preview && (shownId === null || shownId === cur.id)) { shownId = cur.id; showResult(cur); }
+    } else $("sv-progress").innerHTML = "";
+    $("sv-list").innerHTML = ov.surveys.length
+      ? `<tr><th>When</th><th>Name</th><th>Radios</th><th>Listened</th><th>Area</th><th>Verdicts</th><th></th></tr>` + ov.surveys.map((s) => `<tr>
+          <td>${when(s.started)}</td><td>${esc(s.name)}${s.demo ? ' <span class="tag">demo</span>' : ""}</td><td>${esc(s.radios.join(", "))}</td><td>${mins(s.duration_s)}</td>
+          <td>${s.area_km2 != null ? s.area_km2.toLocaleString() + " km²" : esc(s.state)}</td>
+          <td>${Object.entries(s.verdicts).map(([d, v]) => `<span class="dot ${VERDICT[v] || ""}" style="display:inline-block"></span> ${esc(d)}`).join(" ")}</td>
+          <td style="white-space:nowrap">${s.state === "done" ? `<button data-show="${esc(s.id)}">Show</button>` : ""}
+            ${["listening", "analysing"].includes(s.state) ? "" : `<button data-del="${esc(s.id)}" title="Delete this survey">✕</button>`}</td></tr>`).join("")
+      : `<tr><td class="muted">No surveys yet.</td></tr>`;
+  }
+
+  async function load() {
+    last = Date.now();
+    const r = await api("/api/survey");
+    if (!r.ok) return;
+    const prev = ov && ov.current;
+    ov = await r.json();
+    if (basemap === null) api("/api/basemap").then((x) => x.json()).then((b) => { basemap = b; draw(); }).catch(() => { basemap = {enabled: false}; });
+    render();
+    // A run just finished: show its result.
+    if (prev && ["listening", "analysing"].includes(prev.state) && ov.current && ov.current.state === "done") open(ov.current.id);
+  }
+
+  async function open(id) {
+    const r = await api(`/api/survey/${encodeURIComponent(id)}`);
+    if (!r.ok) { $("sv-err").textContent = await detail(r); return; }
+    shownId = id;
+    showResult(await r.json());
+    $("sv-view").scrollIntoView({behavior: "smooth", block: "nearest"});
+  }
+
+  $("sv-start").addEventListener("click", async () => {
+    $("sv-err").textContent = "";
+    const body = answers();
+    if (!body.receivers.length) { $("sv-err").textContent = "Tick at least one radio."; return; }
+    const done = sdrbox.running($("sv-start"), "Starting");
+    try {
+      const r = await api("/api/survey/start", {method: "POST", json: body});
+      if (!r.ok) { $("sv-err").textContent = await detail(r); return; }
+      const run = await r.json();
+      shownId = run.id;
+      $("sv-wizard").open = false;
+    } finally { done(); }
+    load();
+  });
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.id === "sv-finish" || b.id === "sv-abandon") {
+      const r = await api(`/api/survey/${b.id === "sv-finish" ? "finish" : "abandon"}`, {method: "POST"});
+      if (!r.ok) $("sv-err").textContent = await detail(r);
+      load();
+    } else if (b.dataset.show) open(b.dataset.show);
+    else if (b.dataset.del) {
+      const r = await api(`/api/survey/${encodeURIComponent(b.dataset.del)}`, {method: "DELETE"});
+      if (!r.ok) $("sv-err").textContent = await detail(r);
+      if (shownId === b.dataset.del) { shownId = null; shown = null; $("sv-view").hidden = true; }
+      load();
+    }
+  });
+
+  // Once, then every 30 s; every 3 s while a survey listens (the map fills in).
+  sdrbox.panels.push({ render() {
+    const active = ov && ov.current && ["listening", "analysing"].includes(ov.current.state);
+    if (Date.now() - last > (active ? 3000 : 30000)) return load();
+  } });
+})();

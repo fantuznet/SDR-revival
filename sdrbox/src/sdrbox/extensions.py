@@ -48,6 +48,7 @@ FEATURES: list[str] = [
     "sdrbox.hamwx",
     "sdrbox.invent",
     "sdrbox.rfmap",
+    "sdrbox.survey",
     "sdrbox.basemap",
     "sdrbox.gadgets",
     "sdrbox.pagers",

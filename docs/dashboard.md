@@ -312,6 +312,18 @@ hovering the spot lists all of them. `GET /api/location` gives the box's
 place and the station list; `PUT /api/location` with
 `{"lat": .., "lon": .., "station": "pi4"}` sets one (no `station`: the box).
 
+## Antenna survey panel
+
+The **Antenna survey** panel measures which antenna hears how far and in
+which direction, from the aircraft, ships and APRS stations the radios
+decode: a short wizard per radio (what to listen to, antenna type, heading
+of a directional one, height, where it sits), a timed listen with the map
+filling in, then coverage per antenna, the best radio per direction, gaps
+with their likely cause, the radio horizon and terrain skyline, a noise
+check per band, a comparison with the previous survey and advice. The RF
+map's **antenna survey** checkbox shows the last survey's directions as
+wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last

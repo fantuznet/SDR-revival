@@ -940,3 +940,46 @@ def test_page_budget(server):
     assert draws, "the page drew no updates"
     over = {k: (v, budget[k]) for k, v in got.items() if v > budget[k]}
     assert not over, f"over the page budget (now, budget): {over}\n{report}"
+
+
+def test_antenna_survey_panel(page):
+    """Demo traffic: answer the wizard for two radios, listen, finish early,
+    read the coverage per antenna, then show it on the RF map as wedges."""
+    log_in(page)
+    show(page, "#sv-card")
+    expect(page.locator("#sv-radios tr[data-dev]")).to_have_count(6, timeout=15000)
+    rows = page.locator("#sv-radios tr[data-dev]")
+    for k in range(6):
+        row = rows.nth(k)
+        dev = row.get_attribute("data-dev")
+        use = row.locator(".sv-use")
+        if dev in ("hackrf", "bladerf"):
+            use.check()
+            row.locator(".sv-job").select_option("adsb")
+            if row.locator(".sv-take").count():
+                row.locator(".sv-take").check()
+        else:
+            use.uncheck()
+    # A directional antenna needs its heading: the server says so.
+    hack = page.locator('#sv-radios tr[data-dev="hackrf"]')
+    hack.locator(".sv-type").select_option("yagi")
+    expect(hack.locator(".sv-dir")).to_be_visible()
+    page.click("#sv-start")
+    expect(page.locator("#sv-err")).to_contain_text("heading")
+    hack.locator(".sv-heading").fill("90")
+    page.fill("#sv-name", "UI survey")
+    page.click("#sv-start")
+    expect(page.locator("#sv-progress")).to_contain_text("listening", timeout=15000)
+    expect(page.locator("#sv-legend")).to_contain_text("hackrf", timeout=15000)
+    page.click("#sv-finish")
+    expect(page.locator("#sv-list")).to_contain_text("km²", timeout=30000)
+    expect(page.locator("#sv-title")).to_have_text("UI survey", timeout=15000)
+    expect(page.locator("#sv-result")).to_contain_text("bladerf")
+    # The made-up yagi points 25° off what the answers say.
+    expect(page.locator("#sv-result")).to_contain_text("right (clockwise) of the 90°")
+    page.locator("#sv-canvas").hover()
+    expect(page.locator("#sv-tip")).to_contain_text("hackrf")
+    show(page, "#rm-card")
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    page.check("#rm-survey")
+    page.wait_for_timeout(500)

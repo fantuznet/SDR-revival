@@ -294,6 +294,41 @@ DEMO_PAGES = (
 )
 
 
+def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str | None) -> dict:
+    """Terrain skyline per sector around the antenna, for the antenna survey.
+
+    For each antenna height: the highest skyline elevation (degrees, 4/3
+    earth, out to 50 km) within each step-degree sector, from the terrain
+    tiles already on the box (nothing is downloaded here)."""
+    import math
+
+    from .propagation import terrain
+    from .propagation.cli import dem_dir as default_dem
+    from .propagation.dem import DEM
+
+    folder = Path(dem_dir) if dem_dir else default_dem()
+    dem = DEM(folder, fetch=False)
+    if dem.path_for(math.floor(lat), math.floor(lon)) is None:
+        raise PanelError(
+            f"No terrain tiles for this place in {folder}: run "
+            f"`sdrdsp prop dem-fetch --lat {lat:.3f} --lon {lon:.3f}` once (needs internet)."
+        )
+    if step <= 0 or 360 % step:
+        raise PanelError("step must divide 360")
+    ground = float(np.asarray(dem.height(lat, lon)).reshape(-1)[0])
+    az = np.arange(0, 360, 2.0)
+    per = len(az) * step // 360 if step >= 2 else 1
+    out = {}
+    for agl in agls:
+        _, ang = terrain.horizon(dem, (lat, lon, agl), az)
+        if step >= 2:
+            sky = ang.reshape(360 // step, per).max(axis=1)
+        else:
+            sky = np.interp(np.arange(0, 360, step), az, ang)
+        out[f"{agl:g}"] = [round(float(v), 3) for v in sky]
+    return {"ground_m": round(ground, 1), "step_deg": step, "skylines": out, "dem_dir": str(folder)}
+
+
 def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> dict:
     from .gadgets import pocsag
     from .gadgets.common import GadgetError
@@ -387,6 +422,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
     g.add_argument("--max-seconds", type=float, default=3600.0)
     sub.add_parser("pocsag-demo")
+    z = sub.add_parser("horizon")
+    z.add_argument("--lat", type=float, required=True)
+    z.add_argument("--lon", type=float, required=True)
+    z.add_argument("--agl", default="10", help="antenna heights above ground, comma separated (m)")
+    z.add_argument("--step", type=int, default=10, help="sector width (degrees)")
+    z.add_argument("--dem", help="terrain tiles folder")
     a = p.parse_args(argv)
     try:
         out = _answer(a)
@@ -410,6 +451,12 @@ def _answer(a) -> dict:
         out = pocsag_file(a.input, a.freq, a.baud, a.max_seconds)
     elif a.what == "pocsag-demo":
         out = pocsag_demo()
+    elif a.what == "horizon":
+        try:
+            agls = [float(v) for v in str(a.agl).split(",") if v.strip()]
+        except ValueError:
+            raise PanelError("--agl wants metres, e.g. 5,10") from None
+        out = horizon(a.lat, a.lon, agls, a.step, a.dem)
     elif a.what == "hamwx":
         from . import spacewx
 

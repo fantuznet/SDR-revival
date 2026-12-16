@@ -9,6 +9,8 @@
 // shows what it has cached, or the RF layer alone. "Set the box's position"
 // turns the canvas into a plain map: drag to move, wheel or +/- to zoom,
 // click to put the box there, Save writes the stations file's `location:`.
+// "antenna survey" lays the last survey's direction ring over the map as
+// wedges from the box: green heard well, orange short, red nothing.
 (() => {
   const {esc, api, hz} = sdrbox;
   const BANDS = [["3.6M", "80 m"], ["7.1M", "40 m"], ["14.2M", "20 m"], ["50.2M", "6 m"], ["98M", "FM broadcast"],
@@ -42,6 +44,7 @@
         <label class="small"><input type="checkbox" id="rm-overlay" checked> transmitters, lines, sites</label>
         <label class="small"><input type="checkbox" id="rm-demo"> demo scene</label>
         <label class="small" title="Shadow transmitters behind hills with the terrain tiles (sdrdsp terrain)"><input type="checkbox" id="rm-terrain"> terrain <span class="muted">(slow)</span></label>
+        <label class="small" title="Directions where the last antenna survey heard well (green), short (orange) or nothing (red), from the box outward"><input type="checkbox" id="rm-survey"> antenna survey</label>
       </div>
       <div class="row" id="rm-maprow" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
         ${sel("rm-map", "Real map", [["over", "Map over the RF layer"], ["under", "Map under the RF layer"], ["off", "No map"]].map(([v, n]) => `<option value="${v}">${n}</option>`).join(""))}
@@ -249,6 +252,7 @@
         ctx.fillText(String(k + 1), x, y + 0.5);
       });
     }
+    drawSurvey(ctx, cv, p);
     // The box itself.
     const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
     ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5;
@@ -261,6 +265,38 @@
       : `<div style="display:flex;align-items:center;gap:6px"><span>${esc(fmt(lo))}</span>
           <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good)).join(",")})"></span>
           <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
+  }
+
+  // ---- the last antenna survey: its direction ring as wedges from the box ----
+  // Shows which way the antenna is blocked against the streets and buildings
+  // around it; the coverage itself (hundreds of km) is in the Antenna survey panel.
+  let survey = null, surveyAt = 0;
+  async function loadSurvey() {
+    if (!$("rm-survey").checked || Date.now() - surveyAt < 30000) return draw();
+    surveyAt = Date.now();
+    try {
+      const r = await api("/api/survey/layer");
+      survey = r.status === 200 ? await r.json() : null;
+    } catch { survey = null; }
+    if (!survey && $("rm-survey").checked) $("rm-note").textContent = "No finished antenna survey yet (Antenna survey panel).";
+    draw();
+  }
+
+  function drawSurvey(ctx, cv, p) {
+    if (!$("rm-survey").checked || !survey) return;
+    const h = survey.home, b = map.bounds;
+    if (h.lat > b.north || h.lat < b.south || h.lon < b.west || h.lon > b.east) return;
+    const x = p.x(h.lon), y = p.y(h.lat), R = Math.hypot(cv.width, cv.height);
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    for (const s of survey.composite.sectors) {
+      if (!["good", "weak", "silent"].includes(s.status)) continue;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      ctx.arc(x, y, R, (s.from_deg - 90) * Math.PI / 180, (s.to_deg - 90) * Math.PI / 180);
+      ctx.closePath();
+      ctx.fillStyle = survey.status_colours[s.status]; ctx.fill();
+    }
+    ctx.restore();
   }
 
   // ---- the stations: this box, edge nodes, TDOA nodes ----
@@ -567,6 +603,7 @@
       map = await r.json();
       hiSite = -1;
       await loadStations();
+      if ($("rm-survey").checked) loadSurvey();
       if (inflight !== ctl) return;
       fill();
     } catch (e) {
@@ -596,6 +633,7 @@
   for (const id of ["rm-radius", "rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
   $("rm-layer").addEventListener("change", draw);
   $("rm-overlay").addEventListener("change", draw);
+  $("rm-survey").addEventListener("change", () => { surveyAt = 0; loadSurvey(); });
   $("rm-map").addEventListener("change", () => { saveMap(); draw(); });
   $("rm-map-opacity").addEventListener("input", () => { saveMap(); queueDraw(); });
   $("rm-sites").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-site]"); if (tr && !e.target.closest("a")) { hiSite = +tr.dataset.site; draw(); } });

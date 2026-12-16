@@ -13,6 +13,21 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Antenna survey panel on the dashboard: on demand, a wizard asks per radio
+  what to listen to (ADS-B, AIS, APRS, what already runs, or only noise) and
+  about its antenna (all-round or directional, heading, beamwidth, height,
+  place), listens for a chosen time and measures coverage from the decodes
+  with a position: per antenna the furthest target per 10° sector, gaps
+  (short or silent directions) with their likely cause, the measured
+  pattern against the declared heading, the radio horizon (and the terrain
+  skyline with DEM tiles), a noise check per band, the composite of all
+  radios, a comparison with the previous survey, and advice. Starts and
+  stops the decoders it needs; a busy radio is only taken over when asked
+  and its station restarted afterwards. `sdrbox survey list|show|analyse`,
+  `GET /api/survey/layer` for maps, and an "antenna survey" overlay in the
+  RF map ([docs/antenna-survey.md](docs/antenna-survey.md)).
+- `python3 -m sdrdsp.panel horizon`: the terrain skyline per sector around
+  the antenna, for one or more antenna heights.
 - Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
   on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
   channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the
