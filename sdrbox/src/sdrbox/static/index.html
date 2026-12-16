@@ -107,7 +107,7 @@
     <label for="f-freq">Frequency</label><input id="f-freq" placeholder="e.g. 145.5M">
     <label for="f-rate">Sample rate</label><input id="f-rate" placeholder="e.g. 2.4M">
     <label for="f-gain">Gain (dB)</label><input id="f-gain" type="number" step="0.1">
-    <label for="f-decoder">Decoder</label><input id="f-decoder" placeholder="readsb, rtl_433, multimon-ng, direwolf…">
+    <label for="f-decoder">Decoder</label><input id="f-decoder" list="f-decoders" placeholder="direwolf, ais-catcher, acarsdec, readsb…"><datalist id="f-decoders"></datalist>
     <label for="f-profiles">OpenWebRX+ profiles</label><input id="f-profiles" placeholder="2m, 70cm">
     <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
     <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
@@ -332,6 +332,7 @@ async function editStation(name) {
   $("edit-title").textContent = name ? "Edit station " + name : "Add station";
   $("f-name").value = name || "";
   $("f-device").innerHTML = editConf.devices.map((d) => `<option ${d === st.device ? "selected" : ""}>${esc(d)}</option>`).join("");
+  $("f-decoders").innerHTML = (editConf.decoders || []).map((d) => `<option value="${esc(d)}">`).join("");
   $("f-run").innerHTML = editConf.run_types.map((t) => `<option ${t === st.run ? "selected" : ""}>${esc(t)}</option>`).join("");
   $("f-freq").value = st.freq ?? ""; $("f-rate").value = st.rate ?? ""; $("f-gain").value = st.gain ?? "";
   $("f-decoder").value = st.decoder ?? ""; $("f-profiles").value = (st.profiles || []).join(", ");

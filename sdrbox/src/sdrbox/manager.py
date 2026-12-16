@@ -112,6 +112,16 @@ class Manager:
         self.emit("started", station=name, job=job)
         return job
 
+    def check_command(self, conf: Config, name: str) -> None:
+        """Raise commands.CommandError (a ValueError) when station `name` of
+        `conf` cannot run on its radio, e.g. a decoder the radio cannot feed.
+        A radio that is not plugged in is checked when the station starts."""
+        st = conf.stations.get(name)
+        r = self.resolved.get(st.device) if st else None
+        if st is None or r is None or r.device is None or st.device not in conf.devices:
+            return
+        commands.build(st, r.device, conf.devices[st.device], self.settings)
+
     def stop_station(self, name: str) -> Job | None:
         with self._lock:
             if name not in self.config.stations:

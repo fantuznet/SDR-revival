@@ -38,6 +38,27 @@ class DeviceSpec:
         return all(device.get(k) == v for k, v in self.match.items())
 
 
+# Other names people type for decoders; the station gets the real one.
+DECODER_ALIASES = {
+    "multimon-ng": "multimon",
+    "dire-wolf": "direwolf",
+    "dire wolf": "direwolf",
+    "aprs": "direwolf",
+    "ais": "ais-catcher",
+    "aiscatcher": "ais-catcher",
+    "acars": "acarsdec",
+    "dump1090-fa": "dump1090",
+    "rtl433": "rtl_433",
+    "adsb": "readsb",
+}
+
+
+def decoder_name(name: str | None) -> str:
+    """The decoder a station means: 'multimon-ng' and 'ais' work too."""
+    key = (name or "").strip()
+    return DECODER_ALIASES.get(key.lower(), key)
+
+
 @dataclass(frozen=True)
 class Station:
     name: str
@@ -142,6 +163,8 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
     decoder = raw.get("decoder")
     if decoder is not None and not isinstance(decoder, str):
         raise ConfigError(f"station {name!r}: decoder must be a name, got {decoder!r}")
+    if decoder is not None:
+        decoder = decoder_name(decoder)
     return Station(
         name=name,
         device=device,
@@ -234,7 +257,9 @@ def parse(data: dict[str, Any]) -> Config:
         auto = [s.name for s in stations.values() if s.device == dev and s.autostart]
         if len(auto) > 1:
             raise ConfigError(
-                f"device {dev!r}: only one station may autostart, found {', '.join(auto)}"
+                f"device {dev!r}: only one station may autostart, found {', '.join(auto)}; "
+                "set autostart: false (untick Start at boot) on all but one, and start "
+                "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
     from . import remotes

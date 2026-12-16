@@ -20,7 +20,7 @@
   :root {
     --bg: #0d1016; --card: #171c25; --card2: #1f2632; --text: #e8ebf1; --muted: #8e99ab; --line: #2a3240;
     --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #5d6778; --accent: #7aa2ff;
-    --k-adsb: #7aa2ff; --k-aprs: #3ccb8f; --k-ism: #f5a524; --k-pager: #d38cff; --k-ais: #4fd1e8; --k-other: #a8b3c4;
+    --k-adsb: #7aa2ff; --k-aprs: #3ccb8f; --k-ism: #f5a524; --k-pager: #d38cff; --k-ais: #4fd1e8; --k-acars: #ff8f6b; --k-other: #a8b3c4;
     --bar: 56px; --nav: 72px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -267,7 +267,7 @@ function kindOf(m) {
   if (d.error) return "error";
   return m.station || "other";
 }
-const KCOL = {adsb: "var(--k-adsb)", aprs: "var(--k-aprs)", ism: "var(--k-ism)", pager: "var(--k-pager)", ais: "var(--k-ais)", error: "var(--fail)"};
+const KCOL = {adsb: "var(--k-adsb)", aprs: "var(--k-aprs)", ism: "var(--k-ism)", pager: "var(--k-pager)", ais: "var(--k-ais)", acars: "var(--k-acars)", error: "var(--fail)"};
 const kcol = (k) => KCOL[k] || "var(--k-other)";
 function summary(m) {
   const d = m.data || {};

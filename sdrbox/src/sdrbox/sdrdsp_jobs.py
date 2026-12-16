@@ -33,6 +33,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 COMMANDS = ("rx", "record", "multi", "hunt")
 HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
+# Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
+PIPE_COMMANDS = ("rx", "iq")
 MODES = ("wbfm", "nbfm", "am")
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
@@ -270,7 +272,7 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
     if sub == "gadget":  # of the gadgets only the hunter, which only listens
         sub = argv[i + 2] if len(argv) > i + 2 else ""
-    if bad or sub not in COMMANDS:
+    if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
         raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
     return argv
 
