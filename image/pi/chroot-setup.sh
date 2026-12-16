@@ -190,7 +190,18 @@ systemctl enable sdr-ssh-hostkeys.service
 systemctl enable ssh.service 2>/dev/null || systemctl enable ssh.socket
 rm -f /etc/ssh/ssh_host_*
 
-# 6. Leave a clean image.
+# 6. Hardware watchdog: a Pi left alone in a shack reboots by itself if the
+#    kernel or systemd hangs. The Broadcom watchdog (bcm2835_wdt, loaded on
+#    both distros) allows at most about 15 s; systemd pings it.
+install -d /etc/systemd/system.conf.d
+cat > /etc/systemd/system.conf.d/50-sdr-box-watchdog.conf <<'WD'
+# Installed by the SDR box Pi image (image/pi/chroot-setup.sh).
+[Manager]
+RuntimeWatchdogSec=15s
+RebootWatchdogSec=2min
+WD
+
+# 7. Leave a clean image.
 apt-get clean
 rm -rf /var/lib/apt/lists/* "$SRC/dist" /tmp/* 2>/dev/null || true
 echo "== done"

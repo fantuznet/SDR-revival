@@ -5,12 +5,15 @@ Run: pip install -r ../.github/ui-requirements.txt && python -m playwright insta
 SDRBOX_CHROMIUM=/path/to/chromium uses an installed browser instead.
 """
 
+import contextlib
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -214,9 +217,33 @@ def test_add_and_delete_station(page, server):
     expect(page.locator("#stations tr", has_text="pmr")).to_have_count(0)
 
 
-def test_captures_replay_and_compare(page, server):
-    import json
+def api(server, path, method="GET"):
+    req = urllib.request.Request(
+        server["url"] + path,
+        method=method,
+        headers={"Authorization": f"Bearer {TOKEN}", "X-Sdrbox": "1"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read())
 
+
+def stop_replays(server):
+    """Demo replays never end on their own; a repeated test would hit the cap."""
+    for run in api(server, "/api/runs?kind=replay")["items"]:
+        with contextlib.suppress(urllib.error.HTTPError):
+            api(server, f"/api/runs/{run['id']}/stop", "POST")
+
+
+def test_captures_replay_and_compare(page, server):
+    stop_replays(server)
+    before = len(api(server, "/api/runs?kind=replay")["items"])
+    try:
+        _captures_replay_and_compare(page, server, before)
+    finally:
+        stop_replays(server)
+
+
+def _captures_replay_and_compare(page, server, before):
     rec = server["data"] / "recordings" / "test"
     rec.mkdir(parents=True, exist_ok=True)
     meta = {
@@ -242,7 +269,7 @@ def test_captures_replay_and_compare(page, server):
     runs = page.locator("#wb-runs tr", has=page.locator("span.tag", has_text="replay")).locator(
         "input[data-run]"
     )
-    expect(runs).to_have_count(2, timeout=15000)
+    expect(runs).to_have_count(before + 2, timeout=15000)
     runs.nth(0).check()
     runs.nth(1).check()
     page.click("#wb-compare")

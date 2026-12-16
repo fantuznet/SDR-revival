@@ -39,7 +39,8 @@ case "$1" in
     # Profiles found at boot (sdrbox profile) and the packages they ask for.
     # sdrbox-gpu.service only acts where NVIDIA's driver is installed.
     # sdrbox-openwebrx-restart.path restarts OpenWebRX+ when sdrbox asks.
-    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service sdrbox-openwebrx-restart.path; do
+    # sdrbox-clean.timer frees disk space when it runs low and fixes file owners.
+    for unit in sdrbox-profile.service sdrbox-profile-packages.service sdrbox-gpu.service sdrbox-openwebrx-restart.path sdrbox-clean.timer; do
       deb-systemd-helper unmask "$unit" >/dev/null || true
       if deb-systemd-helper --quiet was-enabled "$unit"; then
         deb-systemd-helper enable "$unit" >/dev/null || true
@@ -62,6 +63,7 @@ case "$1" in
         systemctl try-restart sdrbox.service >/dev/null 2>&1 || true
       else
         # Fresh install on a running system: configure now if radios are plugged in.
+        deb-systemd-invoke start 'sdrbox-clean.timer' >/dev/null 2>&1 || true
         deb-systemd-invoke start 'sdrbox-firstboot.service' >/dev/null 2>&1 || true
       fi
     fi

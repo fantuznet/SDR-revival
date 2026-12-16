@@ -7,7 +7,7 @@ fi
 
 if [ "$1" = purge ]; then
   if command -v deb-systemd-helper >/dev/null 2>&1; then
-    deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' >/dev/null || true
+    deb-systemd-helper purge 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-profile.service' 'sdrbox-profile-packages.service' 'sdrbox-gpu.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-clean.timer' 'sdrbox-clean.service' >/dev/null || true
   fi
   # Left by `sdrbox setup` and the services; the system user `sdr` is kept
   # (Debian policy: files it owned elsewhere may outlive the package).

@@ -133,6 +133,9 @@ def create_app(
     def run_health() -> None:
         results = health.check(manager)
         state["health"] = [asdict(r) for r in results]
+        # Listeners (alerts) get plain dicts, like the dashboard.
+        if hasattr(manager, "emit"):
+            manager.emit("health", results=state["health"])
         if health_log:
             with contextlib.suppress(OSError):
                 health.append_log(results, health_log)
@@ -150,7 +153,15 @@ def create_app(
         thread.start()
         for ext in extensions:
             ext.start()
+        from . import watchdog
+
+        watchdog.notify("READY=1")
+        every = watchdog.interval()
+        dog = asyncio.create_task(watchdog.run(manager, every)) if every else None
         yield
+        if dog:
+            dog.cancel()
+        watchdog.notify("STOPPING=1")
         stop.set()
         for ext in reversed(extensions):
             with contextlib.suppress(Exception):

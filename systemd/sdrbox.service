@@ -23,6 +23,10 @@ EnvironmentFile=-/etc/default/sdrbox
 ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073 $SDRBOX_ARGS
 Restart=on-failure
 RestartSec=5
+# Restart a hung sdrbox too: it pings systemd from its event loop once the
+# station manager answers (sdrbox/watchdog.py); no ping for 3 minutes = restart.
+WatchdogSec=180
+NotifyAccess=main
 # Limits for many jobs, pipes and dashboard streams, and room for receivers
 # that ask for real-time priority (`sdrbox tune` checks them).
 LimitNOFILE=65536
