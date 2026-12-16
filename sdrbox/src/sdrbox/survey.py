@@ -1,0 +1,956 @@
+"""Antenna survey: which antenna hears how far, in which direction.
+
+A survey is run on demand from the dashboard's "Antenna survey" panel (or
+read back with `sdrbox survey`). The wizard asks, for each radio taking
+part, what it should listen to (aircraft, ships, APRS, a station already
+running, or only a noise check) and about its antenna: type (all-round or
+directional), which way a directional one points, its beamwidth, height
+above ground and where it sits (above the roof, attic, window...). Then:
+
+1. it starts the decoders it was asked for (as quick stations, the same as
+   the radio menu; a radio busy with something else is left alone unless
+   the answer says "take it over", and the station it replaced is started
+   again at the end),
+2. listens for the chosen time; the panel shows the coverage building up,
+3. stops what it started, runs a short noise check per band on the radios
+   that are now free (`sdrdsp noisemap`, one gain, receive only),
+4. reads the decodes with a position from the message store and turns them
+   into coverage per radio and antenna, a composite of all of them, the
+   terrain horizon (when terrain tiles are on the box), a comparison with
+   the previous survey, and advice (coverage.py).
+
+Surveys are kept as JSON in <state>/survey (default /var/lib/sdrbox/survey).
+
+    GET    /api/survey             radios, last answers, current run, list
+    POST   /api/survey/start       the wizard's answers
+    POST   /api/survey/finish      stop listening now and analyse
+    POST   /api/survey/abandon     stop without a result
+    GET    /api/survey/layer       latest finished survey, small form for maps (204: none yet)
+    GET    /api/survey/{id}        one survey in full
+    DELETE /api/survey/{id}
+
+Receive only: nothing here transmits.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from . import coverage
+from .paths import native
+
+OWNER = "antenna survey"
+DEFAULT_DIR = native("/var/lib/sdrbox/survey")
+JOBS = ("adsb", "ais", "aprs")
+CHOICES = (*JOBS, "running", "noise")
+JOB_LABELS = {
+    "adsb": "Aircraft (ADS-B 1090 MHz)",
+    "ais": "Ships (AIS 162 MHz)",
+    "aprs": "APRS (144.800 MHz)",
+    "running": "Whatever already runs on it",
+    "noise": "Only a noise check",
+}
+JOB_BAND = {"adsb": (1088e6, 1092e6), "ais": (161.9e6, 162.1e6), "aprs": (144.7e6, 144.9e6)}
+NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "hackrf": 30.0, "bladerf": 30.0}
+DURATIONS = (60, 300, 900, 1800, 3600, 7200)
+MIN_S, MAX_S = 10, 86_400
+LIVE_EVERY_S = 10.0
+NOISE_TIMEOUT_S = 600.0
+ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}(-[0-9]+)?$")
+KEEP = 50  # surveys kept; older ones are deleted
+
+
+class SurveyError(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- answers
+
+
+def parse_bands(text: str) -> list[tuple[float, float]]:
+    from .units import parse_hz
+
+    out = []
+    for part in [p.strip() for p in str(text or "").split(",") if p.strip()]:
+        lo, sep, hi = part.partition(":")
+        try:
+            a, b = (parse_hz(lo), parse_hz(hi)) if sep else (None, None)
+        except (TypeError, ValueError):
+            a = b = None
+        if a is None or b is None or b <= a or b - a > 50e6 or not 9e3 <= a <= 6e9:
+            raise SurveyError(
+                f"band {part!r}: write start:stop, e.g. 144M:146M (at most 50 MHz wide)"
+            )
+        out.append((float(a), float(b)))
+    if len(out) > 8:
+        raise SurveyError("at most 8 extra bands")
+    return out
+
+
+def parse_setup(raw: Any, devices: list[str]) -> dict:
+    """The wizard's answers, checked. SurveyError says what is wrong."""
+    if not isinstance(raw, dict):
+        raise SurveyError("the survey answers must be a JSON object")
+    try:
+        duration = int(float(raw.get("duration_s", 900)))
+    except (TypeError, ValueError):
+        raise SurveyError("duration_s must be a number of seconds") from None
+    if not MIN_S <= duration <= MAX_S:
+        raise SurveyError(f"listen between {MIN_S} s and {MAX_S // 3600} h")
+    rows = raw.get("receivers")
+    if not isinstance(rows, list) or not rows:
+        raise SurveyError("pick at least one radio")
+    receivers, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise SurveyError("each radio is an object")
+        dev = str(row.get("device") or "")
+        if dev not in devices:
+            raise SurveyError(f"unknown radio {dev!r}")
+        if dev in seen:
+            raise SurveyError(f"{dev} is listed twice")
+        seen.add(dev)
+        job = str(row.get("job") or "running")
+        if job not in CHOICES:
+            raise SurveyError(f"{dev}: job must be one of {', '.join(CHOICES)}")
+        try:
+            ant = coverage.antenna(row.get("antenna"))
+        except ValueError as exc:
+            raise SurveyError(f"{dev}: {exc}") from None
+        receivers.append(
+            {"device": dev, "job": job, "antenna": ant, "take_over": bool(row.get("take_over"))}
+        )
+    parse_bands(raw.get("noise_bands", ""))
+    compare = str(raw.get("compare") or "auto")
+    if compare not in ("auto", "none") and not ID_RE.match(compare):
+        raise SurveyError("compare: auto, none or a survey id")
+    return {
+        "name": str(raw.get("name") or "").strip()[:80],
+        "duration_s": duration,
+        "receivers": receivers,
+        "noise": bool(raw.get("noise", True)),
+        "noise_bands": str(raw.get("noise_bands") or "").strip(),
+        "terrain": bool(raw.get("terrain", True)),
+        "compare": compare,
+    }
+
+
+# ---------------------------------------------------------------- storage
+
+
+class Folder:
+    """Surveys as <id>.json plus the last answers (last-setup.json)."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def _file(self, sid: str) -> Path:
+        if not ID_RE.match(sid or ""):
+            raise SurveyError(f"no survey {sid!r}")
+        return self.path / f"{sid}.json"
+
+    def _write(self, path: Path, doc: dict) -> None:
+        self.path.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, default=str))
+        os.replace(tmp, path)
+
+    def new_id(self, now: float) -> str:
+        base = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        sid, k = base, 1
+        while (self.path / f"{sid}.json").exists():
+            sid, k = f"{base}-{k}", k + 1
+        return sid
+
+    def save(self, run: dict) -> None:
+        self._write(self._file(run["id"]), run)
+
+    def load(self, sid: str) -> dict:
+        try:
+            return json.loads(self._file(sid).read_text())
+        except (OSError, ValueError):
+            raise SurveyError(f"no survey {sid!r}") from None
+
+    def delete(self, sid: str) -> bool:
+        try:
+            self._file(sid).unlink()
+            return True
+        except FileNotFoundError:
+            return False
+
+    def all(self) -> list[dict]:
+        out = []
+        for p in sorted(self.path.glob("*.json"), reverse=True):
+            if not ID_RE.match(p.stem):
+                continue
+            with contextlib.suppress(OSError, ValueError):
+                out.append(json.loads(p.read_text()))
+        return out
+
+    def prune(self) -> None:
+        for run in self.all()[KEEP:]:
+            self.delete(run["id"])
+
+    def last_setup(self) -> dict | None:
+        with contextlib.suppress(OSError, ValueError):
+            return json.loads((self.path / "last-setup.json").read_text())
+        return None
+
+    def remember(self, setup: dict) -> None:
+        with contextlib.suppress(OSError):
+            self._write(self.path / "last-setup.json", setup)
+
+
+def summary(run: dict) -> dict:
+    res = run.get("result") or {}
+    return {
+        "id": run["id"],
+        "name": run.get("name") or "",
+        "state": run["state"],
+        "demo": run.get("demo", False),
+        "started": run.get("started"),
+        "ends": run.get("ends"),
+        "finished": run.get("finished"),
+        "duration_s": run["setup"]["duration_s"],
+        "radios": [r["device"] for r in run["setup"]["receivers"]],
+        "area_km2": (res.get("composite") or {}).get("area_km2"),
+        "verdicts": {r["device"]: r["verdict"] for r in res.get("receivers", [])},
+    }
+
+
+# ---------------------------------------------------------------- the engine
+
+
+class Survey:
+    def __init__(
+        self,
+        manager: Any,
+        folder: Folder,
+        runner=None,
+        panel=None,
+        clock=time.time,
+    ):
+        from . import bench
+        from .invent import sdrdsp_json
+
+        self.manager = manager
+        self.folder = folder
+        self.runner = runner or bench.run
+        self.panel = panel or sdrdsp_json
+        self.clock = clock
+        self.run: dict | None = None
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._abandon = False
+        self._thread: threading.Thread | None = None
+        self._live: tuple[float, dict] | None = None
+
+    # -- facts ----------------------------------------------------------------
+    @property
+    def demo(self) -> bool:
+        return bool(getattr(getattr(self.manager, "settings", None), "demo", False))
+
+    def home(self) -> tuple[float, float] | None:
+        here = getattr(getattr(self.manager, "settings", None), "location", None)
+        if here:
+            return (float(here[0]), float(here[1]))
+        return (46.5, 7.0) if self.demo else None
+
+    def store(self):
+        return getattr(self.manager, "message_store", None)
+
+    def _kind_of(self, station) -> str | None:
+        from .store import DECODER_KIND
+
+        return DECODER_KIND.get(station.decoder or "") if station else None
+
+    def _running_on(self, device: str) -> list[dict]:
+        try:
+            key = self.manager.device_key(device)
+        except Exception:
+            return []
+        out = []
+        for job in self.manager.supervisor.active_on(key):
+            st = self.manager.station(job.name)
+            out.append({"station": job.name, "kind": self._kind_of(st), "state": job.state})
+        return out
+
+    def radios(self) -> list[dict]:
+        """Every configured radio, what runs on it and which survey jobs it can do."""
+        from .capabilities import menu
+
+        try:
+            entries = menu(self.manager)
+        except Exception:
+            entries = {}
+        out = []
+        for name, r in self.manager.resolved.items():
+            entry = entries.get(name) or {"driver": "", "features": []}
+            feats = {f["id"]: f for f in entry["features"]}
+            can = {}
+            for job in JOBS:
+                f = feats.get(job)
+                can[job] = {"ok": bool(f and f["ok"]), "why": (f or {}).get("why", "not available")}
+            out.append(
+                {
+                    "device": name,
+                    "driver": entry.get("driver") or "",
+                    "problem": None if r.device is not None else r.problem,
+                    "remote": bool(r.device is not None and r.device.remote),
+                    "running": self._running_on(name),
+                    "can": can,
+                }
+            )
+        return out
+
+    # -- start ----------------------------------------------------------------
+    def start(self, raw: Any) -> dict:
+        setup = parse_setup(raw, list(self.manager.resolved))
+        if self.home() is None:
+            raise SurveyError(
+                "the box has no position: set it in the RF map panel (Set the box's position) "
+                "or as location: in the stations file; coverage is measured from there"
+            )
+        if self.store() is None and not self.demo:
+            raise SurveyError("the message store is off (--no-store): there are no decodes to read")
+        with self._lock:
+            if self.run and self.run["state"] in ("listening", "analysing"):
+                raise SurveyError("a survey is already running: finish or abandon it first")
+            now = self.clock()
+            run = {
+                "id": self.folder.new_id(now),
+                "name": setup["name"] or time.strftime("Survey %d %b %H:%M", time.localtime(now)),
+                "state": "listening",
+                "demo": self.demo,
+                "setup": setup,
+                "created": now,
+                "started": now,
+                "ends": now + setup["duration_s"],
+                "finished": None,
+                "stations": {},  # station -> radio, every station whose decodes count
+                "started_here": [],  # quick stations this survey started (and stops)
+                "replaced": [],  # stations it stopped by taking a radio over
+                "noise": {},
+                "notes": [],
+                "result": None,
+            }
+            self._start_jobs(run)
+            self.run = run
+            self._wake.clear()
+            self._abandon = False
+            self._live = None
+            self.folder.remember(raw if isinstance(raw, dict) else {})
+            self.folder.save(run)
+            self._thread = threading.Thread(target=self._main, name="survey", daemon=True)
+            self._thread.start()
+        return run
+
+    def _start_jobs(self, run: dict) -> None:
+        from .capabilities import station_for
+
+        for rx in run["setup"]["receivers"]:
+            dev, job = rx["device"], rx["job"]
+            running = self._running_on(dev)
+            if job in ("running", "noise"):
+                for j in running:
+                    if j["kind"] in JOBS:
+                        run["stations"][j["station"]] = dev
+                if job == "running" and not any(j["kind"] in JOBS for j in running):
+                    run["notes"].append(
+                        f"{dev}: nothing with positions (ADS-B, AIS, APRS) runs on it; it adds "
+                        "no coverage. Pick a job for it next time."
+                    )
+                continue
+            same = [j for j in running if j["kind"] == job]
+            if same:
+                for j in same:
+                    run["stations"][j["station"]] = dev
+                continue
+            if running and not rx["take_over"]:
+                run["notes"].append(
+                    f"{dev}: left alone, it is busy with {', '.join(j['station'] for j in running)}. "
+                    "Tick 'take it over' to use it (that station is started again afterwards)."
+                )
+                continue
+            try:
+                st = station_for(dev, job, self.manager)
+                self.manager.start_quick(st)
+            except Exception as exc:
+                run["notes"].append(f"{dev}: could not start {JOB_LABELS[job]}: {exc}")
+                continue
+            run["replaced"] += [
+                j["station"] for j in running if self.manager.config.stations.get(j["station"])
+            ]
+            run["started_here"].append(st.name)
+            run["stations"][st.name] = dev
+
+    # -- the run --------------------------------------------------------------
+    def _main(self) -> None:
+        run = self.run
+        assert run is not None
+        try:
+            noise_only = [rx for rx in run["setup"]["receivers"] if rx["job"] == "noise"]
+            if run["setup"]["noise"] and noise_only:
+                self._noise(run, noise_only)
+            while not self._wake.wait(max(0.0, min(5.0, run["ends"] - self.clock()))):
+                if self.clock() >= run["ends"]:
+                    break
+            with self._lock:
+                if self._abandon:
+                    run["state"] = "abandoned"
+                else:
+                    run["state"] = "analysing"
+                run["listened_until"] = min(self.clock(), run["ends"])
+                self.folder.save(run)
+            self._stop_jobs(run)
+            if run["state"] == "analysing":
+                if run["setup"]["noise"]:
+                    # Only radios this survey freed: the others still run their stations.
+                    freed = {run["stations"][n] for n in run["started_here"]}
+                    after = [
+                        rx
+                        for rx in run["setup"]["receivers"]
+                        if rx["job"] != "noise" and rx["device"] in freed
+                    ]
+                    self._noise(run, after)
+                run["result"] = self.analyse(run)
+                run["state"] = "done"
+        except Exception as exc:  # report it in the panel rather than die silently
+            run["state"] = "failed"
+            run["notes"].append(f"survey failed: {exc}")
+        finally:
+            self._restore(run)
+            run["finished"] = self.clock()
+            with self._lock:
+                self.folder.save(run)
+                self.folder.prune()
+
+    def _stop_jobs(self, run: dict) -> None:
+        for name in run["started_here"]:
+            with contextlib.suppress(Exception):
+                self.manager.stop_station(name)
+            with contextlib.suppress(Exception):
+                self.manager.quick.pop(name, None)
+
+    def _restore(self, run: dict) -> None:
+        for name in run.get("replaced", []):
+            try:
+                self.manager.start_station(name)
+            except Exception as exc:
+                run["notes"].append(f"could not start {name} again: {exc}")
+        run["replaced"] = []
+
+    def finish(self) -> dict:
+        with self._lock:
+            if not self.run or self.run["state"] != "listening":
+                raise SurveyError("no survey is listening")
+            self._wake.set()
+            return self.run
+
+    def abandon(self) -> dict:
+        with self._lock:
+            if not self.run or self.run["state"] != "listening":
+                raise SurveyError("no survey is listening")
+            self._abandon = True
+            self._wake.set()
+            return self.run
+
+    def join(self, timeout: float | None = None) -> None:
+        if self._thread:
+            self._thread.join(timeout)
+
+    # -- noise ----------------------------------------------------------------
+    def _noise(self, run: dict, rows: list[dict]) -> None:
+        from .calibration import _prefix
+
+        extra = parse_bands(run["setup"]["noise_bands"])
+        for rx in rows:
+            dev = rx["device"]
+            bands = ([JOB_BAND[rx["job"]]] if rx["job"] in JOB_BAND else []) + extra
+            if not bands:
+                continue
+            r = self.manager.resolved.get(dev)
+            driver = r.spec.match.get("driver", "") if r else ""
+            text = ",".join(f"{a:.0f}:{b:.0f}" for a, b in bands)
+            gain = NOISE_GAIN.get(driver, 20.0)
+            if run["demo"]:
+                target, settings = "simulate", []
+            elif r is None or r.device is None:
+                run["noise"][dev] = [{"error": r.problem if r else "unknown radio"}]
+                continue
+            elif r.device.remote:
+                run["noise"][dev] = [{"error": "radio on an edge node: run the noise check there"}]
+                continue
+            else:
+                target = f"{r.device.driver}:serial={r.device.serial}"
+                settings = [x for k, v in r.spec.options.items() for x in ("--setting", f"{k}={v}")]
+            key = None
+            if not run["demo"]:
+                try:
+                    key = self.manager.device_key(dev)
+                    self.manager.leases.acquire(key, OWNER)
+                except Exception as exc:
+                    run["noise"][dev] = [{"error": f"radio busy: {exc}"}]
+                    continue
+            try:
+                argv = [
+                    *_prefix(None, None),
+                    "noisemap",
+                    target,
+                    "--bands",
+                    text,
+                    "--gains",
+                    f"{gain:g}",
+                    "--dwell",
+                    "0.1",
+                    "--antenna",
+                    rx["antenna"]["label"],
+                    *settings,
+                ]
+                code, out = self.runner(argv, NOISE_TIMEOUT_S)
+            finally:
+                if key:
+                    self.manager.leases.release(key, OWNER)
+            got = []
+            for line in out.splitlines():
+                if line.startswith('{"event": "noisemap"'):
+                    with contextlib.suppress(ValueError):
+                        row = json.loads(line)
+                        got.append(
+                            {
+                                "band": row["band"],
+                                "gain": row["gain"],
+                                "floor_db": row["floor_db"],
+                                "peak_db": row["peak_db"],
+                                "signals": row["signals"],
+                                "clip_pct": row["clip_pct"],
+                                "driver": driver,
+                            }
+                        )
+            if not got:
+                tail = (out.strip().splitlines() or [f"exit {code}"])[-1]
+                got = [{"error": f"noise check failed: {tail}"}]
+            run["noise"][dev] = got
+
+    # -- analysis -------------------------------------------------------------
+    def observations(self, run: dict, until: float) -> list[dict]:
+        if run["demo"]:
+            rx = {r["device"]: r["antenna"] for r in run["setup"]["receivers"]}
+            kinds = {
+                r["device"]: (r["job"] if r["job"] in JOBS else "adsb")
+                for r in run["setup"]["receivers"]
+            }
+            seconds = max(0.001, until - run["started"])
+            obs = coverage.demo_observations(self.home(), rx, kinds, run["started"], seconds)
+            return [o for o in obs if o["ts"] <= until]
+        store = self.store()
+        if store is None:
+            return []
+        from .store import MAX_EXPORT
+
+        items = store.search(
+            kind=",".join(coverage.KINDS), since=run["started"], until=until, limit=MAX_EXPORT
+        )["items"]
+        return coverage.observations(items)
+
+    def _station_map(self, run: dict, obs: list[dict]) -> dict[str, str]:
+        mapping = dict(run["stations"])
+        if run["demo"]:
+            for r in run["setup"]["receivers"]:
+                job = r["job"] if r["job"] in JOBS else "adsb"
+                mapping.setdefault(f"{job}@{r['device']}", r["device"])
+        wanted = {r["device"] for r in run["setup"]["receivers"]}
+        for name in {o["station"] for o in obs if o.get("station")} - set(mapping):
+            st = self.manager.station(name)
+            if st is not None and st.device in wanted:
+                mapping[name] = st.device
+        return mapping
+
+    def _terrain(self, run: dict, home: tuple[float, float]) -> tuple[float, dict | None]:
+        conf = getattr(self.manager, "config", None)
+        loc = (getattr(conf, "sections", None) or {}).get("location") or {}
+        ground = coverage._num(loc.get("alt")) if isinstance(loc, dict) else None
+        if not run["setup"]["terrain"]:
+            return ground or 0.0, None
+        if run["demo"]:
+            run["notes"].append("Demo: no terrain (the made-up traffic has no real hills).")
+            return ground or 0.0, None
+        heights = sorted({float(r["antenna"]["height_m"]) for r in run["setup"]["receivers"]})
+        from .invent import PanelError
+
+        try:
+            res = self.panel(
+                [
+                    "horizon",
+                    "--lat",
+                    str(home[0]),
+                    "--lon",
+                    str(home[1]),
+                    "--agl",
+                    ",".join(f"{h:g}" for h in heights),
+                    "--step",
+                    str(coverage.STEP_DEG),
+                ],
+                300.0,
+            )
+        except PanelError as exc:
+            run["notes"].append(f"Terrain: {exc}")
+            return ground or 0.0, None
+        sky = {float(k): v for k, v in (res.get("skylines") or {}).items()}
+        return float(res.get("ground_m", ground or 0.0)), sky
+
+    def analyse(self, run: dict, until: float | None = None, live: bool = False) -> dict:
+        home = self.home()
+        until = run.get("listened_until") or until or self.clock()
+        obs = self.observations(run, until)
+        receivers = {
+            r["device"]: r["antenna"] for r in run["setup"]["receivers"] if r["job"] != "noise"
+        }
+        mapping = self._station_map(run, obs)
+        if live:
+            ground, sky = 0.0, None
+        else:
+            ground, sky = self._terrain(run, home)
+            if ground == 0.0 and sky is None:
+                run["notes"].append(
+                    "Ground height unknown (no terrain tiles, no location: alt:): aircraft "
+                    "horizons assume the antenna stands at sea level."
+                )
+        res = coverage.analyse(obs, home, receivers, mapping, coverage.STEP_DEG, ground, sky)
+        if live:
+            return res
+        res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
+        before = self._previous(run)
+        res["compare"] = coverage.compare(res, before) if before else None
+        res["id"], res["name"], res["finished"] = run["id"], run["name"], self.clock()
+        return res
+
+    def _previous(self, run: dict) -> dict | None:
+        how = run["setup"]["compare"]
+        if how == "none":
+            return None
+        if how != "auto":
+            with contextlib.suppress(SurveyError):
+                old = self.folder.load(how)
+                return old.get("result")
+            return None
+        mine = {r["device"] for r in run["setup"]["receivers"]}
+        for old in self.folder.all():
+            if old["id"] == run["id"] or old.get("state") != "done" or not old.get("result"):
+                continue
+            if old.get("demo") != run["demo"]:
+                continue
+            if mine & {r["device"] for r in old["result"].get("receivers", [])}:
+                return old["result"]
+        return None
+
+    # -- views ----------------------------------------------------------------
+    def current(self) -> dict | None:
+        """The run in progress (or just finished) with a live preview."""
+        run = self.run
+        if run is None:
+            return None
+        out = {k: v for k, v in run.items() if k != "result"}
+        out["now"] = self.clock()
+        if run["state"] == "listening":
+            if not self._live or self.clock() - self._live[0] >= LIVE_EVERY_S:
+                try:
+                    self._live = (self.clock(), self.analyse(run, self.clock(), live=True))
+                except Exception as exc:
+                    self._live = (self.clock(), {"error": str(exc)})
+            out["preview"] = self._live[1]
+        return out
+
+    def recover(self) -> None:
+        """A survey left listening by a restart of sdrbox: analyse what it heard."""
+        for run in self.folder.all():
+            if run.get("state") not in ("listening", "analysing"):
+                continue
+            run["notes"].append(
+                "sdrbox restarted during the survey: analysed what was heard until then."
+            )
+            run["listened_until"] = min(
+                run.get("ends") or 0, os.path.getmtime(self.folder._file(run["id"]))
+            )
+            run["replaced"] = []
+            try:
+                run["result"] = self.analyse(run)
+                run["state"] = "done"
+            except Exception as exc:
+                run["state"] = "failed"
+                run["notes"].append(f"survey failed: {exc}")
+            run["finished"] = self.clock()
+            self.folder.save(run)
+
+
+# ---------------------------------------------------------------- dashboard
+
+
+def default_dir(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    d = DEFAULT_DIR
+    probe = d
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    if os.access(d if d.exists() else probe, os.W_OK):
+        return d
+    return Path.home() / ".local/share/sdrbox/survey"
+
+
+def make_extension(args, config, manager):
+    from .extensions import Extension
+
+    folder = Folder(default_dir(getattr(args, "survey_dir", None)))
+
+    class SurveyPanel(Extension):
+        name = "survey"
+        script = "survey.js"
+
+        def __init__(self):
+            self.engine = Survey(manager, folder)
+
+        def start(self) -> None:
+            with contextlib.suppress(Exception):
+                self.engine.recover()
+
+        def stop(self) -> None:
+            eng = self.engine
+            if eng.run and eng.run["state"] == "listening":
+                eng.abandon()
+                eng.join(10)
+
+        def status(self):
+            run = self.engine.run
+            if run and run["state"] in ("listening", "analysing"):
+                return {"state": run["state"], "ends": run["ends"], "name": run["name"]}
+            return None
+
+        def overview(self) -> dict:
+            eng = self.engine
+            return {
+                "demo": eng.demo,
+                "home": eng.home(),
+                "store": eng.store() is not None,
+                "radios": eng.radios(),
+                "last_setup": folder.last_setup(),
+                "current": eng.current(),
+                "surveys": [summary(r) for r in folder.all()],
+                "jobs": JOB_LABELS,
+                "antenna_types": {
+                    k: {"pattern": v[0], "beamwidth": v[1], "label": v[2]}
+                    for k, v in coverage.ANTENNA_TYPES.items()
+                },
+                "places": coverage.PLACES,
+                "durations": DURATIONS,
+                "status_colours": coverage.STATUS_COLOURS,
+            }
+
+        def routes(self, app):
+            import asyncio
+
+            from fastapi import HTTPException, Request, Response
+
+            eng = self.engine
+
+            @app.get("/api/survey")
+            async def overview():
+                return await asyncio.to_thread(self.overview)
+
+            async def start(request: Request):
+                try:
+                    body = await request.json()
+                except ValueError:
+                    raise HTTPException(400, "body must be JSON") from None
+                try:
+                    run = await asyncio.to_thread(eng.start, body)
+                except SurveyError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                return summary(run) | {"notes": run["notes"]}
+
+            # `from __future__ import annotations`: FastAPI needs the real class.
+            start.__annotations__["request"] = Request
+            app.post("/api/survey/start")(start)
+
+            @app.post("/api/survey/finish")
+            def finish():
+                try:
+                    return summary(eng.finish())
+                except SurveyError as exc:
+                    raise HTTPException(409, str(exc)) from None
+
+            @app.post("/api/survey/abandon")
+            def abandon():
+                try:
+                    return summary(eng.abandon())
+                except SurveyError as exc:
+                    raise HTTPException(409, str(exc)) from None
+
+            @app.get("/api/survey/layer")
+            def layer(id: str | None = None):
+                try:
+                    if id:
+                        run = folder.load(id)
+                    else:
+                        run = next((r for r in folder.all() if r.get("state") == "done"), None)
+                except SurveyError as exc:
+                    raise HTTPException(404, str(exc)) from None
+                if not run or not run.get("result"):
+                    if id:
+                        raise HTTPException(404, f"survey {id} has no result")
+                    # Nothing yet is a normal answer for maps that ask (no console error).
+                    return Response(status_code=204)
+                return coverage.layer(run["result"])
+
+            @app.get("/api/survey/{sid}")
+            def one(sid: str):
+                try:
+                    return folder.load(sid)
+                except SurveyError as exc:
+                    raise HTTPException(404, str(exc)) from None
+
+            @app.delete("/api/survey/{sid}")
+            def delete(sid: str):
+                if (
+                    eng.run
+                    and eng.run["id"] == sid
+                    and eng.run["state"] in ("listening", "analysing")
+                ):
+                    raise HTTPException(409, "that survey is running: abandon it first")
+                try:
+                    gone = folder.delete(sid)
+                except SurveyError as exc:
+                    raise HTTPException(404, str(exc)) from None
+                if not gone:
+                    raise HTTPException(404, f"no survey {sid!r}")
+                if eng.run and eng.run["id"] == sid:
+                    eng.run = None
+                return {"deleted": sid}
+
+    return SurveyPanel()
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument("--survey-dir", help=f"antenna surveys (default {DEFAULT_DIR})")
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def _print(res: dict, out) -> None:
+    for r in res["receivers"]:
+        ant = r["antenna"]
+        out.write(
+            f"{r['device']}: {r['verdict']}, {r['decodes']} decodes, {r['targets']} targets, "
+            f"furthest {r['furthest_km'] or 0:.0f} km, {r['area_km2']:,} km² "
+            f"({ant['label']}, {ant['height_m']:g} m)\n"
+        )
+        for g in r["gaps"]:
+            out.write(f"  gap {g['label']} ({g['toward']}): {g['status']}\n")
+        for tip in r["advice"]:
+            out.write(f"  - {tip}\n")
+    comp = res["composite"]
+    out.write(f"All radios together: {comp['area_km2']:,} km²\n")
+    for tip in comp["advice"] + res.get("noise_advice", []):
+        out.write(f"- {tip}\n")
+
+
+def cmd_survey(args, out) -> int:
+    folder = Folder(default_dir(args.survey_dir))
+    if args.action == "list":
+        runs = folder.all()
+        if not runs:
+            out.write("No surveys yet (dashboard: Antenna survey).\n")
+            return 1
+        for r in runs:
+            s = summary(r)
+            area = f"{s['area_km2']:,} km²" if s["area_km2"] is not None else "-"
+            out.write(
+                f"{s['id']}  {s['state']:<9} {area:>14}  {s['name']}  [{', '.join(s['radios'])}]\n"
+            )
+        return 0
+    if args.action == "show":
+        if not args.id:
+            out.write("error: which survey? (sdrbox survey list)\n")
+            return 2
+        try:
+            run = folder.load(args.id)
+        except SurveyError as exc:
+            out.write(f"error: {exc}\n")
+            return 1
+        if args.json:
+            out.write(json.dumps(run) + "\n")
+        elif run.get("result"):
+            out.write(f"{run['name']} ({run['state']})\n")
+            _print(run["result"], out)
+        else:
+            out.write(f"{run['name']}: {run['state']}, no result\n")
+        return 0
+    # analyse: the stored decodes of the last hours, no wizard: one antenna per
+    # radio from the last answers, else an all-round one at 5 m.
+    from . import config as cfg
+    from .commands import location_of
+    from .store import MAX_EXPORT, _open_for_cli
+
+    conf = cfg.load(args.config)
+    home = location_of(conf.sections)
+    if home is None:
+        out.write("error: no location: in the stations file\n")
+        return 2
+    store = _open_for_cli(args)
+    if store is None:
+        out.write("No message database yet (sdrbox serve creates it).\n")
+        return 1
+    since = time.time() - args.hours * 3600
+    items = store.search(kind=",".join(coverage.KINDS), since=since, limit=MAX_EXPORT)["items"]
+    obs = coverage.observations(items)
+    mapping = {n: st.device for n, st in conf.stations.items()}
+    for o in obs:  # quick stations are named <feature>@<device>
+        name = o.get("station") or ""
+        if name not in mapping and "@" in name and name.split("@", 1)[1] in conf.devices:
+            mapping[name] = name.split("@", 1)[1]
+    last = {
+        r.get("device"): r.get("antenna")
+        for r in (folder.last_setup() or {}).get("receivers", [])
+        if isinstance(r, dict)
+    }
+    receivers = {}
+    for dev in sorted({mapping[o["station"]] for o in obs if o.get("station") in mapping}):
+        try:
+            receivers[dev] = coverage.antenna(last.get(dev))
+        except ValueError:
+            receivers[dev] = coverage.antenna(None)
+    if not receivers:
+        out.write(f"No decodes with a position in the last {args.hours:g} h.\n")
+        return 1
+    loc = conf.sections.get("location") or {}
+    res = coverage.analyse(
+        obs, home, receivers, mapping, ground_m=coverage._num(loc.get("alt")) or 0.0
+    )
+    if args.json:
+        out.write(json.dumps(res) + "\n")
+    else:
+        _print(res, out)
+    return 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("survey", help="antenna coverage surveys (run them from the dashboard)")
+    p.add_argument(
+        "action",
+        choices=("list", "show", "analyse"),
+        help="list, show ID, or analyse the last hours",
+    )
+    p.add_argument("id", nargs="?", help="with show: the survey")
+    p.add_argument("--hours", type=float, default=24.0, help="with analyse: how far back")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--db", help="message database (analyse)")
+    p.add_argument("--survey-dir", help=f"surveys folder (default {DEFAULT_DIR})")
+    p.set_defaults(func=cmd_survey)

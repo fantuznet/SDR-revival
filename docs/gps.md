@@ -1,0 +1,167 @@
+# GPS: satellites, a clock reference and the box's position
+
+Every radio in the box that reaches 1575.42 MHz (GPS L1) can listen to GPS:
+the Airspy R2 / Mini, the HackRF One, the bladeRF x115 and the RTL-SDR
+sticks. GPS gives the box three things, all receive only:
+
+- **Satellites**: which ones are heard, how strongly (C/N0), and where they
+  are in the sky.
+- **A clock reference for every radio**: each radio's crystal error in ppm,
+  measured against the satellites' atomic clocks to a few parts per billion.
+  No 10 MHz input is needed; one second of signal is enough once an
+  ephemeris is on the box.
+- **The box's position**: a fix from [GNSS-SDR](https://gnss-sdr.org)
+  (60 s of signal), which can become the stations file's `location:` with
+  one click.
+
+Nothing here transmits, and nothing can: the GPS code only writes files and
+JSON. GPS is a public broadcast.
+
+## The antenna
+
+GPS arrives 20 dB below the noise, so it needs an **active GPS antenna** (a
+patch with a low-noise amplifier inside, powered with 3-5 V over the coax).
+Puck antennas for cars cost a few francs and work well with a view of the sky.
+
+| Radio | Antenna power | Clock without calibration | Notes |
+| --- | --- | --- | --- |
+| Airspy R2 / Mini | bias tee, 4.5 V | TCXO, about 1 ppm | an Airspy Mini needs `--rate 3M` |
+| HackRF One | antenna port power, 3.3 V (`bias_tx`) | up to 20 ppm on boards without TCXO | the acquisition searches ±38 kHz |
+| bladeRF x115 | **none** | VCTCXO, about 1-2 ppm | use a powered splitter or an external bias tee |
+| RTL-SDR Blog V3 / V4 | bias tee, 4.5 V | TCXO, about 1 ppm | other sticks need an external bias tee |
+
+The bias tee stays **off** unless you list the radio under `gps: bias_tee:`.
+Putting 3-5 V into a passive antenna, a DC-shorted loop or a filter that
+does not expect it is not something sdrbox does on its own.
+
+## In the dashboard
+
+The **GPS** panel shows:
+
+- a sky plot: satellites above the horizon (from the ephemeris), filled in
+  green when the last snapshot heard them;
+- per radio: satellites heard, the clock error measured against GPS (with
+  its uncertainty) next to the `ppm:` the radio runs with, and when it was
+  last measured;
+- **Measure clock**: one second of L1 on that radio, now;
+- **Get position**: 60 s of L1 and a GNSS-SDR fix;
+- **Apply ±x ppm**: writes the measured clock error into the radio's `ppm:`
+  in the stations file (needs `sdrbox serve --allow-edit`);
+- **Use as station location**: sets `location:` from the fix, the same as
+  picking the spot on the RF map.
+
+A radio on the external 10 MHz reference (`clock: external`) is shown as
+**locked** when GPS measures it within 0.2 ppm, **not locked** otherwise; its
+`ppm:` stays 0.
+
+## Whenever a radio is idle
+
+`sdrbox serve` takes a snapshot on every idle radio that reaches L1, every
+30 minutes by default. "Idle" means no station runs on it, no view holds it
+(live spectrum, TX console) and no other program has it open. A snapshot
+borrows the radio the way the live spectrum does (lease `gps capture`) and
+gives way at once when a station starts on that radio.
+
+When a radio hears four or more satellites, it also records a 60 s fix now
+and then (every 12 h by default). Each fix leaves the broadcast ephemeris it
+decoded in `<data dir>/gps/nav`, which every later clock snapshot uses.
+
+```yaml
+gps:
+  radios: [hackrf, airspy]   # default: every radio that reaches L1
+  every: 30m                 # snapshots per idle radio; 0 = only on demand
+  fix_every: 12h             # position fixes; 0 = only on demand
+  fix_seconds: 60
+  bias_tee: [hackrf, airspy] # radios with an ACTIVE GPS antenna (or: true)
+  keep_iq: false             # keep the recordings in <data dir>/recordings/gps
+  enabled: true              # false: no background snapshots at all
+```
+
+`sdrbox serve --no-gps` leaves the panel and the snapshots out.
+
+Results go to `<data dir>/gps/results.jsonl`. Every precise clock
+measurement is also appended to the calibration log, so
+`sdrbox calibrate log` shows each crystal's drift per day next to the DAB+
+and carrier measurements, and the Calibration panel draws it.
+
+```sh
+sdrbox gps status            # last snapshot per radio and the latest fix
+sdrbox gps status --json
+```
+
+## How the clock measurement works
+
+Each satellite's signal arrives shifted by its own motion (up to ±5 kHz) and
+by the radio's clock error, which is the same for every satellite. The
+broadcast ephemeris, the box's position and the time predict the first part
+to a fraction of a hertz. What is left over, common to all satellites, is
+the radio's error: a radio whose clock runs fast by *e* tunes *e* × 1575.42
+MHz too high, so every satellite shows up that much lower.
+
+`sdrdsp gps satellites` finds the satellites by FFT correlation, then
+measures each Doppler finely over 0.8 s (despread in half-millisecond
+blocks, squared to remove the navigation data, FFT and a parabola through
+the peak). Checked on the CTTC recording that GNSS-SDR publishes (a USRP
+on a roof in Castelldefels, 2013): the four satellites with an ephemeris
+agreed with each other to 0.03 Hz once the time was right, which is
+0.00002 ppm; with the time 36 s off the result moved by 0.008 ppm. The
+host's NTP time is plenty. The position matters even less: 100 m changes
+nothing visible.
+
+Without an ephemeris (before the first fix), the median Doppler of the
+satellites heard gives a rough value, ±1-2 ppm: enough to find a HackRF's
+20 ppm, not enough to calibrate it. Such values are shown as "rough" and are
+not written to the calibration log.
+
+The sign is the box's convention everywhere (`sdrdsp bench`,
+`sdrbox calibrate`, the stations file): **positive = the radio's clock runs
+fast**. A recording made with a correction (`--ppm`) is accounted for: the
+result is the radio's whole error, the value for `ppm:`.
+
+## On the command line
+
+```sh
+python3 -m sdrdsp gps radios                                  # rate, gain, bias tee per radio
+python3 -m sdrdsp gps record hackrf --out /srv/sdr/gps        # 1 s of L1 to SigMF
+python3 -m sdrdsp gps record airspy --seconds 60 --out .      # long enough for a fix
+python3 -m sdrdsp gps satellites rec.sigmf-meta --nav /srv/sdr/gps/nav --lat 46.5 --lon 7.0
+python3 -m sdrdsp gps fix rec.sigmf-meta --workdir /tmp/fix   # GNSS-SDR on a recording
+python3 -m sdrdsp gps snap hackrf --out /srv/sdr/gps --fix-seconds 60 --nav /srv/sdr/gps/nav
+python3 -m sdrdsp gps simulate /tmp/gps --clock-ppm 4.2       # made-up recording + RINEX file
+python3 -m sdrdsp gps wrap capture.dat --rate 4M --format ci16_le --time 2013-04-04T06:23:07Z
+```
+
+Every command prints one JSON document. `snap` is what sdrbox runs: record,
+satellites and clock, and a fix with `--fix-seconds`. Add `--no-bias-tee`
+when the antenna is powered some other way. `wrap` makes SigMF metadata for
+a raw IQ file (such as GNSS-SDR's own test recordings), linking the data
+instead of copying it.
+
+GNSS-SDR comes with the `more-decoders` component (`sdrbox extras install
+more-decoders`, package `gnss-sdr` on Debian 13 and Ubuntu 26.04). The
+snapshots and the clock work without it; only fixes need it. sdrdsp writes
+GNSS-SDR's configuration itself (file source, GPS L1 C/A, 8 channels, RTKLIB
+single point) and never lets it open a radio.
+
+## Simulated radios
+
+With `sdrbox serve --simulate demo` the snapshots use `sdrdsp gps snap
+--simulate`: a made-up constellation of 24 satellites (six planes at 55°,
+with an ephemeris for the current hour), real C/A codes under the noise, and
+a made-up clock error of +3.1 ppm, so the panel, the sky plot and the clock
+measurement can be tried without hardware. The fix is simulated too and
+marked as such; it is never offered as the station location.
+
+## What GPS does not give here
+
+- **A 1 PPS or 10 MHz output.** The radios cannot discipline their clocks
+  from what they measure; the measured ppm corrects them in software
+  (`ppm:`), and a crystal drifts with temperature, so measure again (the
+  background snapshots do). For phase-coherent work (TDOA, passive radar)
+  the GPSDO stays the reference ([calibration.md](calibration.md),
+  [tdoa.md](tdoa.md)).
+- **The host clock.** Keep NTP (chrony) for time; GPS time from a fix is
+  shown in the fix but not fed to the system clock.
+- **Galileo, GLONASS, BeiDou.** GPS L1 C/A only, for now.
+- **Live tracking.** Fixes are made from recordings, not as a continuous
+  receiver; a radio busy with GNSS-SDR all day could serve no station.

@@ -1,6 +1,9 @@
 // Ham info panel: space weather (NOAA SWPC), the band outlook for the next
-// 24 h, sun and grey line, aurora odds, satellite passes, what the box itself
-// decoded, and the references an operator keeps at hand.
+// 24 h, sun and grey line, aurora odds, the local magnetic field (model,
+// nearest observatory, Hp30, Dst, solar wind), the local weather with its
+// radio hints, satellite passes, what the box itself decoded, and the
+// references an operator keeps at hand. The station position can be changed
+// here (no --allow-edit needed), followed by a restart of the whole suite.
 //
 // The server refreshes everything in the background and /api/hamwx answers
 // at once with the latest snapshot, so nothing here waits on a slow outside
@@ -32,6 +35,13 @@
       ["PSKReporter: who hears whom, live map", "https://pskreporter.info/pskmap.html"],
       ["WSPR.live: every WSPR spot, searchable", "https://wspr.live/"],
     ]],
+    ["Magnetic field and weather", [
+      ["NOAA SWPC real-time solar wind", "https://www.spaceweather.gov/products/solar-wind"],
+      ["GFZ Potsdam: Hp30 and Hp60 indices", "https://kp.gfz.de/en/hp30-hp60"],
+      ["INTERMAGNET data portal (magnetic observatories)", "https://intermagnet.org/data_portal"],
+      ["NOAA NCEI: World Magnetic Model", "https://www.ncei.noaa.gov/products/world-magnetic-model"],
+      ["Open-Meteo: weather forecast data", "https://open-meteo.com/"],
+    ]],
     ["Satellites", [
       ["AMSAT: amateur satellite status", "https://status.amsat.org/"],
       ["SatNOGS DB: satellites and transmitters", "https://db.satnogs.org/"],
@@ -58,6 +68,9 @@
         #hw-card details summary { cursor:pointer; }
         #hw-card .age { font-size:11px; color:var(--muted); }
         #hw-card .stale { color:var(--warn); }
+        #hw-where { border:1px solid var(--line); border-radius:8px; padding:6px 10px; margin:0 0 8px; }
+        #hw-where input { width:8.5em; }
+        #hw-where details summary { cursor:pointer; }
       </style>
       <div class="row" style="margin:0 0 6px;align-items:center;flex-wrap:wrap">
         <span class="muted small" id="hw-status" role="status">Loading…</span>
@@ -65,6 +78,26 @@
         <button id="hw-refresh" class="small" title="Fetch every space weather source now">Refresh now</button>
       </div>
       <div class="err small" id="hw-err" role="alert"></div>
+      <div id="hw-where" class="small">
+        <div class="row" style="margin:0;align-items:center;flex-wrap:wrap;gap:8px">
+          <span>Station position: <b id="hw-pos">…</b> <span class="muted" id="hw-pos-src"></span></span>
+          <span style="flex:1"></span>
+          <button id="hw-restart" class="small" hidden title="Restart sdrbox, OpenWebRX+ and the ADS-B map so every part uses the new position">Restart SDR box suite</button>
+        </div>
+        <details id="hw-move"><summary>Change position…</summary>
+          <form id="hw-form" class="row" style="margin:6px 0 2px;align-items:end;flex-wrap:wrap;gap:8px" autocomplete="off">
+            <label>Latitude<br><input id="hw-lat" inputmode="decimal" placeholder="46.5"></label>
+            <label>Longitude<br><input id="hw-lon" inputmode="decimal" placeholder="7.0"></label>
+            <label>or locator<br><input id="hw-loc" placeholder="JN36" maxlength="10"></label>
+            <label>Height (m)<br><input id="hw-alt" inputmode="decimal" placeholder="optional" style="width:6em"></label>
+            <button type="button" id="hw-gps" class="small">This browser's position</button>
+            <button type="submit" id="hw-save">Save</button>
+            <button type="button" id="hw-forget" class="small" hidden title="Delete the position set here; the stations file's location: counts again">Use the stations file</button>
+          </form>
+          <div class="age">Saved by sdrbox in its own file (no restart option needed); it wins over <code>location:</code> in the stations file. The panels follow at once; running decoders, OpenWebRX+ and the ADS-B map after <b>Restart SDR box suite</b>.</div>
+        </details>
+        <div id="hw-where-msg" role="status"></div>
+      </div>
       <div id="hw-body"></div>
       <h3>References</h3>
       <div class="cols small" id="hw-refs"></div>
@@ -236,6 +269,190 @@
     return html;
   }
 
+  function line(points, title, {w = 240, h = 40, lo = null, hi = null, zero = false, colour = "var(--accent)"} = {}) {
+    const vals = points.map((p) => p[1]).filter((v) => v !== null && v !== undefined);
+    if (vals.length < 2) return "";
+    let a = lo ?? Math.min(...vals), b = hi ?? Math.max(...vals);
+    if (zero) { a = Math.min(a, 0); b = Math.max(b, 0); }
+    if (b - a < 1e-9) { a -= 1; b += 1; }
+    const y = (v) => (h - 2 - ((v - a) / (b - a)) * (h - 4)).toFixed(1);
+    const pts = points.map((p, i) => (p[1] === null || p[1] === undefined ? null : `${(i / (points.length - 1) * w).toFixed(1)},${y(p[1])}`)).filter(Boolean).join(" ");
+    const axis = zero ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/>` : "";
+    return `<svg width="${w}" height="${h}" role="img" aria-label="${esc(title)}" style="display:block">${axis}<polyline points="${pts}" fill="none" stroke="${colour}" stroke-width="1.5"/><title>${esc(title)}</title></svg>`;
+  }
+  const kCls = (k) => (k === null || k === undefined ? "" : k >= 5 ? "fail" : k >= 4 ? "warn" : "ok");
+  const signed = (v, d = 0) => (v === null || v === undefined ? "—" : (v > 0 ? "+" : "") + (+v).toFixed(d));
+
+  function magnetic(sw, nowSec) {
+    const g = sw.geomag;
+    if (!g) return "";
+    const f = g.field || {}, py = f.per_year || {}, ob = g.observatory || {}, hp = g.hp30 || {}, dst = g.dst || {}, wind = g.solar_wind || {}, src = sw.sources || {};
+    const model = f.model ? `<div class="tiles">` +
+      tile("Declination", esc(f.compass || "—"), "", `${signed(py.declination * 60, 1)}′ per year`) +
+      tile("Inclination", num(f.inclination, 1) + "°", "", "dip, downward") +
+      tile("Horizontal H", num(f.h_nt) + " nT", "", `${signed(py.h_nt)} nT/yr`) +
+      tile("Vertical Z", num(f.z_nt) + " nT", "", `${signed(py.z_nt)} nT/yr`) +
+      tile("Total F", num(f.f_nt) + " nT", "", `${esc(f.model)}${f.valid ? "" : " (outside its years)"}`) +
+      `</div>` : "";
+    const stale = ob.age_min !== undefined && ob.age_min > 90;
+    const blocks = (ob.k_blocks || []).slice(-8);
+    const kbars = blocks.length ? `<svg width="${blocks.length * 22}" height="46" role="img" aria-label="Local K per 3 hours" style="display:block">` + blocks.map((b, i) => {
+      const hgt = Math.max(2, b.k / 9 * 40), col = b.k >= 5 ? "var(--fail)" : b.k >= 4 ? "var(--warn)" : "var(--ok)";
+      return `<rect x="${i * 22 + 1}" y="${42 - hgt}" width="20" height="${hgt}" fill="${col}" opacity="${b.complete ? 1 : 0.5}"><title>${utc(b.t)} K ${b.k} (${num(b.range_nt)} nT${b.complete ? "" : ", block still running"})</title></rect><text x="${i * 22 + 11}" y="${40 - hgt}" font-size="9" text-anchor="middle" fill="var(--muted)">${b.k}</text>`;
+    }).join("") + `</svg>` : "";
+    const obsHtml = ob.code ? `<div><h3>Observatory ${esc(ob.code)} <span class="age">${esc(ob.name || "")}, ${num(ob.distance_km)} km away · ${age(src.magobs, nowSec)}</span></h3>` +
+      (ob.error ? `<div class="small muted">${esc(ob.error)}</div>` :
+        `<div class="tiles">` +
+        tile("Local K (est.)", num(ob.k_now), kCls(ob.k_now), `24 h max ${num(ob.k_max_24h)} · K9 ${num(ob.k9_nt)} nT`) +
+        tile("H deviation", signed(ob.h_dev_nt) + " nT", Math.abs(ob.h_dev_nt) >= 100 ? "warn" : "", "from the 2-day median") +
+        tile("Fastest change", num(ob.rate_nt_min, 1) + " nT/min", ob.rate_nt_min >= 10 ? "warn" : "", "last hour") +
+        tile("Data", `${num(ob.age_min)} min`, stale ? "warn" : "", `old · ${local(ob.time)}`) +
+        `</div><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin-top:6px">
+          <div><div class="age">Local K, 3-hour blocks (UTC)</div>${kbars}</div>
+          <div><div class="age">H − median, last 24 h (nT)</div>${line(ob.h_series || [], "H deviation, last 24 hours", {zero: true})}</div></div>`) + `</div>` : "";
+    const bzCls = (bz) => (bz === null || bz === undefined ? "" : bz <= -10 ? "fail" : bz <= -5 ? "warn" : "ok");
+    const sp = wind.speed, dstv = dst.dst;
+    const ind = `<div><h3>Planetary and solar wind <span class="age">${age(src.sw_mag, nowSec, "solar wind")} · ${age(src.hp30, nowSec, "Hp30")}</span></h3><div class="tiles">` +
+      tile("Hp30", num(hp.hp30, 2), kpCls(hp.hp30), hp.max_24h !== undefined ? `24 h max ${num(hp.max_24h, 2)}` : "GFZ, half-hourly") +
+      tile("Dst", dstv !== undefined ? num(dstv) + " nT" : "—", dstv <= -100 ? "fail" : dstv <= -50 ? "warn" : dstv !== undefined ? "ok" : "", esc(dst.level || "")) +
+      tile("Bz (GSM)", wind.bz !== undefined ? num(wind.bz, 1) + " nT" : "—", bzCls(wind.bz_mean_1h ?? wind.bz), wind.bz_min_3h !== undefined && wind.bz_min_3h !== null ? `3 h min ${num(wind.bz_min_3h, 1)}` : "") +
+      tile("Bt", wind.bt !== undefined && wind.bt !== null ? num(wind.bt, 1) + " nT" : "—", "", "field strength") +
+      tile("Wind speed", sp !== undefined ? num(sp) + " km/s" : "—", sp >= 600 ? "warn" : sp !== undefined ? "ok" : "", wind.density !== undefined && wind.density !== null ? `${num(wind.density, 1)} p/cm³` : "") +
+      `</div>${wind.outlook ? `<div class="small" style="margin-top:4px">${esc(wind.outlook)}</div>` : ""}
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:4px">
+        <div><div class="age">Bz, last 6 h (nT; below 0 = south)</div>${line(wind.bz_series || [], "Bz, last 6 hours", {zero: true, colour: "var(--warn)"})}</div>
+        <div><div class="age">Dst, last 72 h (nT)</div>${line(dst.series || [], "Dst, last 72 hours", {zero: true})}</div></div></div>`;
+    return `<h3>Magnetic field here <span class="age">model ${esc(f.model || "")}: where a compass and a dip needle point</span></h3>${model}
+      <div class="cols">${obsHtml}${ind}</div>
+      <div class="age">Local K is an estimate from the observatory's 1-minute data (3-hour range after a straight-line trend), not the official K. INTERMAGNET data via BGS; Hp30 GFZ Potsdam (CC BY 4.0); Dst Kyoto WDC via NOAA SWPC.</div>`;
+  }
+
+  function weather(sw, nowSec) {
+    const w = sw.weather;
+    if (!w || !w.now) return sw.sources && sw.sources.weather && sw.sources.weather.error ? `<h3>Weather</h3><div class="small muted">Not reachable yet (${esc(sw.sources.weather.error)}).</div>` : "";
+    const n = w.now, hrs = w.hours || [];
+    const tend = n.tendency_hpa_3h;
+    const tiles = `<div class="tiles">` +
+      tile(esc(n.text || "Weather"), num(n.temp_c, 1) + " °C", "", n.feels_c !== null && n.feels_c !== undefined ? `feels ${num(n.feels_c, 1)} °C` : "") +
+      tile("Dew point", num(n.dew_c, 1) + " °C", "", `humidity ${num(n.rh_pct)} %`) +
+      tile("Pressure", num(n.pressure_hpa, 1), Math.abs(tend || 0) > 3.5 ? "warn" : "", `hPa · ${esc(n.tendency)}${tend !== null && tend !== undefined ? ` ${signed(tend, 1)}/3 h` : ""}`) +
+      tile("Wind", `${esc(n.wind_from)} ${num(n.wind_kmh)}`, (n.gust_kmh || 0) >= 50 ? "warn" : "", `km/h · gusts ${num(n.gust_kmh)}`) +
+      tile("Cloud", num(n.cloud_pct) + " %", "", n.rain_mm ? `rain ${num(n.rain_mm, 1)} mm` : "no rain now") +
+      (n.visibility_m !== null && n.visibility_m !== undefined ? tile("Visibility", n.visibility_m >= 10000 ? num(n.visibility_m / 1000) + " km" : num(n.visibility_m) + " m", n.visibility_m < 1000 ? "warn" : "", "") : "") +
+      `</div>`;
+    const hints = (w.hints || []).map((x) => `<div class="banner ${esc(x.level)}">${esc(x.text)}</div>`).join("");
+    const days = (w.days || []).map((d) => `<tr><td>${day(d.date + "T12:00:00Z")}</td><td>${esc(d.text)}</td><td>${num(d.t_min)}…${num(d.t_max)} °C</td><td>${num(d.rain_mm, 1)} mm${d.rain_pct !== null && d.rain_pct !== undefined ? ` (${num(d.rain_pct)} %)` : ""}</td><td>gusts ${num(d.gust_max)} km/h</td></tr>`).join("");
+    const tr = (w.tropo || {}).best;
+    const trHours = (w.tropo || {}).hours || [];
+    const trStrip = trHours.length ? `<div style="display:flex;gap:1px;margin-top:2px">${trHours.map((x) => `<span title="${local(x.t + "Z")}: ${esc(x.state)} (${num(x.gradient)} N/km)" style="width:8px;height:12px;background:${x.state === "ducting" ? "var(--ok)" : x.state === "super-refractive" ? "color-mix(in srgb, var(--ok) 50%, transparent)" : "color-mix(in srgb, var(--idle) 25%, transparent)"}"></span>`).join("")}</div>` : "";
+    return `<h3>Weather here <span class="age">${age(sw.sources.weather, nowSec)} · grid ${num((w.grid || {}).lat, 2)}, ${num((w.grid || {}).lon, 2)} at ${num(w.elevation_m)} m</span></h3>
+      ${tiles}${hints}
+      <div class="cols" style="margin-top:6px">
+        <div><div class="age">Temperature, next 24 h (°C)</div>${line(hrs.map((h) => [h.t, h.temp_c]), "Temperature, next 24 hours", {zero: true})}
+          <div class="age">Rain chance (%)</div>${sparkBars(hrs.map((h) => h.rain_pct || 0), "Rain probability per hour", 240, 24)}
+          <div class="age">Pressure (hPa)</div>${line(hrs.map((h) => [h.t, h.pressure_hpa]), "Pressure, next 24 hours", {h: 30})}</div>
+        <div>${days ? `<table class="small">${days}</table>` : ""}
+          <div class="small" style="margin-top:6px"><b>Tropo, next 24 h</b>${tr ? `: strongest bending ${local(tr.t + "Z")} (${esc(tr.state)}, ${num(tr.gradient)} N/km)` : ": no pressure-level data"}</div>${trStrip}
+          <div class="age">green = duct, light green = super-refraction (VHF/UHF beyond the horizon)</div></div>
+      </div>
+      <div class="age">${esc(w.attribution || "")}</div>`;
+  }
+
+  // -- station position -------------------------------------------------
+  function locatorToLatLon(text) {
+    const s = String(text || "").trim().toUpperCase();
+    if (!/^[A-R]{2}([0-9]{2}([A-X]{2}([0-9]{2})?)?)?$/.test(s)) return null;
+    let lon = (s.charCodeAt(0) - 65) * 20 - 180, lat = (s.charCodeAt(1) - 65) * 10 - 90, w = 20, h = 10;
+    if (s.length >= 4) { lon += +s[2] * 2; lat += +s[3]; w = 2; h = 1; }
+    if (s.length >= 6) { lon += (s.charCodeAt(4) - 65) * 5 / 60; lat += (s.charCodeAt(5) - 65) * 2.5 / 60; w = 5 / 60; h = 2.5 / 60; }
+    if (s.length >= 8) { lon += +s[6] * 0.5 / 60; lat += +s[7] * 0.25 / 60; w = 0.5 / 60; h = 0.25 / 60; }
+    return [+(lat + h / 2).toFixed(5), +(lon + w / 2).toFixed(5)];
+  }
+  function latLonToLocator(lat, lon) {
+    let x = lon + 180, y = lat + 90;
+    const A = (n) => String.fromCharCode(65 + Math.floor(n));
+    let out = A(x / 20) + A(y / 10); x %= 20; y %= 10;
+    out += Math.floor(x / 2) + "" + Math.floor(y); x %= 2; y %= 1;
+    out += String.fromCharCode(97 + Math.floor(x * 12)) + String.fromCharCode(97 + Math.floor(y * 24));
+    return out;
+  }
+  let where = null, moved = false;
+  function drawWhere() {
+    const w = where;
+    if (!w) return;
+    const loc = w.location;
+    $("hw-pos").textContent = loc ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)} (${latLonToLocator(loc.lat, loc.lon)})${w.alt !== null && w.alt !== undefined ? `, ${w.alt} m` : ""}` : "not set (example point)";
+    $("hw-pos-src").textContent = w.source === "dashboard" ? "· set here" : w.source ? "· from the stations file" : "";
+    $("hw-forget").hidden = w.source !== "dashboard";
+    $("hw-save").disabled = !w.editable;
+    $("hw-save").title = w.editable ? "" : (w.reason || "");
+    $("hw-restart").hidden = !(moved || w.source === "dashboard");
+    $("hw-restart").disabled = !w.restart;
+    $("hw-restart").title = w.restart ? "Restart sdrbox, OpenWebRX+ and the ADS-B map so every part uses the new position" : (w.restart_reason || "");
+    if (loc && !$("hw-lat").value && document.activeElement && !$("hw-form").contains(document.activeElement)) {
+      $("hw-lat").placeholder = loc.lat.toFixed(4); $("hw-lon").placeholder = loc.lon.toFixed(4);
+    }
+  }
+  async function loadWhere() {
+    try {
+      const r = await api("/api/location");
+      if (r.ok) { where = await r.json(); drawWhere(); }
+    } catch (e) { /* the space weather part still works */ }
+  }
+  const say = (text, cls = "") => { $("hw-where-msg").className = cls; $("hw-where-msg").textContent = text; };
+  $("hw-loc").addEventListener("input", () => {
+    const ll = locatorToLatLon($("hw-loc").value);
+    if (ll) { $("hw-lat").value = ll[0]; $("hw-lon").value = ll[1]; }
+  });
+  $("hw-gps").addEventListener("click", () => {
+    if (!navigator.geolocation) { say("This browser can't tell its position.", "err"); return; }
+    say("Asking the browser for its position…");
+    navigator.geolocation.getCurrentPosition(
+      (p) => { $("hw-lat").value = p.coords.latitude.toFixed(5); $("hw-lon").value = p.coords.longitude.toFixed(5); if (p.coords.altitude) $("hw-alt").value = Math.round(p.coords.altitude); say("Position from the browser; check it, then Save."); },
+      (e) => say(`The browser gave no position: ${e.message}`, "err"),
+      {enableHighAccuracy: true, timeout: 15000},
+    );
+  });
+  $("hw-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const lat = parseFloat(String($("hw-lat").value).replace(",", ".")), lon = parseFloat(String($("hw-lon").value).replace(",", "."));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) { say("Enter latitude and longitude (or a locator such as JN36dm).", "err"); return; }
+    const body = {lat, lon};
+    const alt = String($("hw-alt").value).trim();
+    if (alt) body.alt = parseFloat(alt.replace(",", "."));
+    $("hw-save").disabled = true;
+    try {
+      const r = await api("/api/location", {method: "PUT", json: body});
+      if (!r.ok) { say((await r.json().catch(() => ({}))).detail || r.statusText, "err"); return; }
+      where = await r.json(); moved = true;
+      ["hw-lat", "hw-lon", "hw-loc", "hw-alt"].forEach((id) => { $(id).value = ""; });
+      $("hw-move").open = false;
+      say("Saved. Weather, magnetic field and passes follow in a few seconds; restart the suite so decoders, OpenWebRX+ and the ADS-B map use it too.");
+      drawWhere();
+      setTimeout(load, 4000); setTimeout(load, 15000);
+    } finally { $("hw-save").disabled = !(where && where.editable); }
+  });
+  $("hw-forget").addEventListener("click", async () => {
+    const r = await api("/api/location", {method: "DELETE"});
+    if (!r.ok) { say((await r.json().catch(() => ({}))).detail || r.statusText, "err"); return; }
+    where = await r.json(); moved = true;
+    say("The stations file's position counts again.");
+    drawWhere(); setTimeout(load, 4000);
+  });
+  $("hw-restart").addEventListener("click", async () => {
+    const btn = $("hw-restart");
+    btn.disabled = true;
+    try {
+      const r = await api("/api/suite/restart", {method: "POST", json: {reason: "station position changed"}});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { say(j.detail || r.statusText, "err"); return; }
+      moved = false;
+      say(j.message || "Restarting…");
+    } catch (e) {
+      say("Restarting…");
+    } finally { setTimeout(() => { btn.disabled = false; }, 30000); }
+  });
+
   // -- load and render ---------------------------------------------------
   let last = 0, inflight = false, data = null;
   function draw() {
@@ -248,7 +465,7 @@
       : `Space weather ${ago(res.spacewx_at, nowSec)}${res.busy ? " · refreshing…" : ""}${fails ? ` · ${fails} source${fails > 1 ? "s" : ""} not reachable, showing the cached copy` : ""}${res.offline ? " · offline mode" : ""}`;
     $("hw-err").textContent = res.spacewx_error ? "sdrdsp: " + res.spacewx_error : "";
     const body = sw
-      ? warnings(sw) + indices(sw, nowSec) + bands(sw) + sun(sw, res.has_location) + forecast(sw, nowSec) +
+      ? warnings(sw) + indices(sw, nowSec) + bands(sw) + sun(sw, res.has_location) + magnetic(sw, nowSec) + weather(sw, nowSec) + forecast(sw, nowSec) +
         `<div class="cols"><div>${passes(res)}</div><div>${stats(res)}</div></div>`
       : `<div class="cols"><div>${passes(res)}</div><div>${stats(res)}</div></div>`;
     sdrbox.patch($("hw-body"), body);
@@ -263,6 +480,7 @@
       if (!r.ok) { $("hw-err").textContent = `Ham info: ${r.status} ${r.statusText}`; return; }
       data = await r.json();
       draw();
+      if (!where) loadWhere();
     } catch (e) {
       $("hw-err").textContent = e && e.name === "TimeoutError" ? "Ham info: sdrbox did not answer in time; trying again in a minute." : "";
     } finally { inflight = false; }

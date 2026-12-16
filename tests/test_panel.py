@@ -49,3 +49,31 @@ def test_pocsag_demo_reads_back_every_page(capsys):
 def test_pocsag_file_errors_are_json(tmp_path, capsys):
     assert panel.main(["pocsag", str(tmp_path / "missing.sigmf-meta")]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+def test_horizon_per_sector_sees_the_ridge(tmp_path):
+    """Antenna survey: a ridge 300 m high 5 km east of the antenna stands out
+    in the eastern sectors, and a higher antenna sees it lower."""
+    import math
+
+    import numpy as np
+    from test_propagation import write_hgt
+
+    def ridge(lat, lon):
+        x_km = (lon - 7.5) * 111.2 * math.cos(math.radians(46.5))
+        return 500 + 300 * np.exp(-(((x_km - 5) / 0.8) ** 2))
+
+    write_hgt(tmp_path, 46, 7, ridge)
+    res = panel.horizon(46.5, 7.5, [5.0, 60.0], 10, str(tmp_path))
+    assert res["step_deg"] == 10 and abs(res["ground_m"] - 500) < 2
+    low, high = res["skylines"]["5"], res["skylines"]["60"]
+    assert len(low) == 36
+    east, west = low[8], low[26]  # 80-90° and 260-270°
+    assert east > 2.5 > west
+    assert high[8] < east
+    json.dumps(res, allow_nan=False)
+
+
+def test_horizon_without_tiles_says_how_to_get_them(tmp_path, capsys):
+    assert panel.main(["horizon", "--lat", "46.5", "--lon", "7.5", "--dem", str(tmp_path)]) == 1
+    assert "dem-fetch" in json.loads(capsys.readouterr().out)["error"]

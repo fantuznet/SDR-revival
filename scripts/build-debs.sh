@@ -176,7 +176,7 @@ sys.exit(main())
 EOF
 chmod 0755 "$R/usr/bin/sdrbox"
 install -d "$R/usr/lib/sdr-box/scripts"
-for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh 08-nvidia.sh 09-sd-card.sh; do
+for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh 08-nvidia.sh 09-sd-card.sh suite-restart.sh; do
   install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
 done
 chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"
@@ -188,7 +188,9 @@ install -D -m 0644 "$REPO/systemd/sdrbox.service" "$R/usr/lib/systemd/system/sdr
 install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/system/sdrbox-firstboot.service"
 # Profiles applied at boot, and the external data disk (docs/storage-and-profiles.md).
 for u in sdrbox-profile.service sdrbox-profile-packages.service sdr-box-storage@.service sdrbox-gpu.service \
-         sdrbox-openwebrx-restart.path sdrbox-openwebrx-restart.service; do
+         sdrbox-openwebrx-restart.path sdrbox-openwebrx-restart.service \
+         sdrbox-suite-restart.path sdrbox-suite-restart.service \
+         sdrbox-clean.service sdrbox-clean.timer; do
   install -D -m 0644 "$REPO/systemd/$u" "$R/usr/lib/systemd/system/$u"
 done
 install -D -m 0644 "$REPO/system/udev-61-sdr-box-storage.rules" "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules"

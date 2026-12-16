@@ -142,6 +142,112 @@ sdrbox serve --wspr-log /var/lib/sdrbox/wspr/ALL_WSPR.TXT --wspr-locator AA00aa 
 The same data is at `GET /api/radiolog`. Decoding uses the sdrdsp package;
 details in [inventions.md](inventions.md#wspr).
 
+## Sensors panel
+
+The **Sensors** panel shows what the ISM sensors around the box report:
+one card per sensor that a `decoder: rtl_433` station hears (model, id and
+channel tell two sensors of the same kind apart). Each card has the main
+reading in large type (temperature, else humidity, power, pressure...),
+its lowest and highest value in the window, the change over the last hour
+(↑ ↓ →) and a small chart, then every other reading in common units:
+
+| Reading | Unit | From rtl_433 fields |
+| --- | --- | --- |
+| Temperature (and a second probe) | °C | `temperature_C`, `_F`, `_K`, `temperature_1_C`, `temperature_2_C` |
+| Humidity, soil moisture | % | `humidity`, `moisture` |
+| Pressure | hPa | `pressure_hPa`, `pressure_kPa`, `pressure_PSI` |
+| Wind, gust | km/h | `wind_avg_km_h`, `_m_s`, `_mi_h`, `wind_max_*` |
+| Wind direction | ° | `wind_dir_deg` |
+| Rain total, rain rate | mm, mm/h | `rain_mm`, `rain_in`, `rain_rate_mm_h`, `rain_rate_in_h` |
+| UV index, light | -, lux | `uvi`, `uv`, `light_lux` |
+| Power, energy, current, voltage | W, kWh, A, V | `power_W`, `energy_kWh`, `current_A`, `voltage_V` |
+| CO2, PM2.5, PM10 | ppm, µg/m³ | `co2_ppm`, `pm2_5_ug_m3`, `pm10_ug_m3` |
+| Battery | ok / low / %, V | `battery_ok`, `battery_V`, `battery_mV` |
+| Signal | dB | `rssi`, `snr` (rtl_433 `-M level`) |
+
+Other values a sensor sends (codes, counters) are listed as they come, and
+the card says how many readings arrived and how often (repeats of one burst
+count once). **Name** gives a sensor a name ("Garden", "Freezer"),
+**Hide** takes it off the panel; both are kept in
+`/var/lib/sdrbox/sensors.json` (`sdrbox serve --sensor-names` for another
+file). Sensors heard fewer than three times in the window and tyre-pressure
+sensors (other people's cars) are left out unless **Passers-by and tyre
+sensors** is ticked. On the command line:
+
+```sh
+sdrbox sensors                  # the last 24 hours
+sdrbox sensors --window 7d --all --json
+```
+
+The data is at `GET /api/sensors?window=24h&min_count=3&tpms=0&hidden=0`;
+`POST /api/sensors/name` with `{"key": "Nexus-TH/12/ch1", "name": "Garden", "hidden": false}`
+names or hides one.
+
+## Callsign log
+
+The **Callsign log** lists every callsign the box heard: APRS packets from
+the message log (Dire Wolf stations) and WSPR spots from the radio log's
+`ALL_WSPR.TXT` (`--wspr-log`). One row per callsign with its country (from
+the prefix: `HB9` Switzerland, `F` France, `F/HB9XYZ` France...), when it
+was last and first heard, how often, by which station, how far away its
+last position was (with `sdrbox serve --radio-home lat:lon`), its last
+message and the digipeater it came through, or for WSPR its locator, best
+SNR and bands. APRS objects and tactical names (`WIDE1`, `RELAY`, `BEACON`)
+are counted but only listed when **APRS objects and tactical names** is
+ticked.
+
+Click a callsign for everything it sent in the last 30 days, a **note** and
+a **star** (starred callsigns come first). Notes belong to the callsign
+without SSID, so `HB9XYZ-9` and `HB9XYZ-7` share one; they are kept in
+`/var/lib/sdrbox/callsigns.json` (`--callsign-notes`). **CSV** exports the
+list. On the command line:
+
+```sh
+sdrbox calls                    # the last 7 days (same as sdrbox calls list)
+sdrbox calls list --window 30d --search HB9 --csv > calls.csv
+sdrbox calls show HB9XYZ-9
+```
+
+The **Message log** below it has a time window, **Show more** (up to 1000
+rows) and a click on a sender searches for its messages.
+
+## Clean up recordings
+
+The **Clean up recordings** panel shows how full the data disk is and, for
+each recordings folder under the data folder (`SDR_DATA`, `/srv/sdr`), how
+many recordings it holds, how big and how old: `iq` (recorder stations),
+`recordings` (sdrdsp and workbench captures), `captures`, `audio`,
+`satellites`, `decoded`, `hunt`, `tdoa`, `tdoa-node` and `invent`.
+`projects`, `backups`, `profiles`, `validation` and `state` are never listed
+and never touched.
+
+Deleting always takes two steps. Pick folders, an age and optionally a
+minimum size (or tick single recordings under **Show**), press **Preview**:
+the panel lists exactly what would go and how much space that frees. Tick
+"gone for good" and **Delete** removes that list and nothing else; if a
+recording appeared or changed in between, it asks to preview again. Never
+deleted: files changed in the last 15 minutes (still being written), SigMF
+recordings with annotations or a **Keep** mark (the button sets
+`"sdrbox:keep": true` in the `.sigmf-meta`), and folders holding a `.keep`
+file. A SigMF recording's `.sigmf-meta` and `.sigmf-data` go together, and
+day folders left empty are removed. Separately, the age limits in
+`/etc/sdr-box.conf` (`IQ_RETENTION_DAYS` for `iq`, `DECODED_RETENTION_DAYS`
+for `decoded`, `audio`, `satellites`) still delete by age through
+systemd-tmpfiles, Keep mark or not: move a recording you want for good to
+`projects/`.
+
+```sh
+sdrbox recordings                                  # sizes per folder
+sdrbox recordings list --folder iq --sort largest  # ids, sizes, marks
+sdrbox recordings clean --older-than 14d           # shows what would go
+sdrbox recordings clean --older-than 14d --folder iq --yes
+sdrbox recordings keep 3f2a9c1b7d4e                # protect one recording
+```
+
+To keep the dashboard from deleting anything (a shared club box), set
+`recordings: {allow_delete: false}` in the stations file; the panel then
+only shows sizes and previews.
+
 ## Gadgets panel
 
 The **Gadgets** panel is the playful side of the box
@@ -181,6 +287,33 @@ API: `GET /api/pagers?days=7&ric=`, `GET /api/pagers/files`,
 "modes": ["POCSAG1200"]}`), `POST /api/pagers/decode` (`{"path":
 "recordings/...", "freq": "", "baud": "auto"}`), `POST /api/pagers/cancel`
 and `POST /api/pagers/demo`.
+
+## Gain and sensitivity panel
+
+Each radio's real gain stages with their ranges, what every station runs
+with and where that setting came from, the best setting stored per band
+(floor rise, SNR, headroom, decodes per setting), **Tune now** (quick or
+full sweep, with a chart of noise floor and SNR per step), sliders to set
+the stages by hand and **Pin for band**, the auto-tune policy, and the TX
+stages with the TX page's caps. How the tuner works and when it runs:
+[gain.md](gain.md).
+
+## ADS-B receivers panel
+
+Every running ADS-B station (from the stations file or a radio's menu)
+feeds the merged readsb behind the map on `:8078`, so several radios add
+to one map. The **ADS-B receivers** panel compares them over the last 15
+minutes: messages per second, aircraft now and with a position, aircraft
+seen, aircraft only that receiver heard, furthest range, and the median
+signal on the same aircraft against the others. A polar plot draws each
+receiver's furthest position per 15° direction over the merged coverage.
+**Reset comparison** starts counting again after an antenna or gain
+change. Details and test tips: [adsb.md](adsb.md#comparing-the-receivers).
+
+![The ADS-B receivers panel with three simulated receivers (made-up aircraft)](img/adsb-receivers.png)
+
+API: `GET /api/adsb/compare` (the report, the merged readsb's state, each
+station's Beast port) and `POST /api/adsb/compare/reset`.
 
 ## Invent panel
 
@@ -228,6 +361,23 @@ refreshes it; the page never waits on an outside service and shows the
 cached copy, with its age, when the network is down. `GET /api/hamwx` is the
 snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
 at most).
+
+## GPS panel
+
+The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
+MHz in a sky plot, each radio's clock error measured against GPS next to the
+`ppm:` it runs with, and the latest position fix. Snapshots run by
+themselves on idle radios (every 30 min); **Measure clock** and **Get
+position** ask for one now, **Apply** writes a measured ppm to the stations
+file and **Use as station location** sets `location:` (both with
+`--allow-edit`). A snapshot gives way when a station starts on its radio.
+
+## Traffic map
+
+The **Map** link in the header opens `/map`: every decode with a position
+(APRS, aircraft, ships, sensors, radiosondes, WSPR spots), satellites, the
+receivers and, where the box has them, measured coverage and ADS-B range,
+with trails and a time slider. See [traffic-map.md](traffic-map.md).
 
 ## RF map panel
 
@@ -312,6 +462,18 @@ hovering the spot lists all of them. `GET /api/location` gives the box's
 place and the station list; `PUT /api/location` with
 `{"lat": .., "lon": .., "station": "pi4"}` sets one (no `station`: the box).
 
+## Antenna survey panel
+
+The **Antenna survey** panel measures which antenna hears how far and in
+which direction, from the aircraft, ships and APRS stations the radios
+decode: a short wizard per radio (what to listen to, antenna type, heading
+of a directional one, height, where it sits), a timed listen with the map
+filling in, then coverage per antenna, the best radio per direction, gaps
+with their likely cause, the radio horizon and terrain skyline, a noise
+check per band, a comparison with the previous survey and advice. The RF
+map's **antenna survey** checkbox shows the last survey's directions as
+wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
+
 ## Job logs
 
 Every station that runs a program has a **Log** button. It shows the last
@@ -392,6 +554,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
 | `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording |
 | `GET /api/spectrum` | the views running now, their pages and rows |
+| `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
@@ -401,9 +564,16 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud"}`, the self-test |
+| `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, merged readsb state and ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
+| `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
+| `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
+| `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
+| `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
+| `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
+| `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
 [sdrbox/README.md](../sdrbox/README.md#api). Interactive docs at `/docs`.

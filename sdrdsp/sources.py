@@ -130,7 +130,14 @@ def open_source(
         src.set_gain_mode(0, bool(agc))
     if not agc:
         src.set_gain(0, float(gain))
+    from . import gainenv
+
+    stages = {}
+    if not agc:  # per-stage gains from sdrbox's tuner win over the overall gain
+        stages = gainenv.apply(lambda name, db: src.set_gain(0, name, db))
     desc = f"{dev.label} at {tuned / 1e6:.4f} MHz, {rate / 1e6:g} MS/s, gain {gain} dB"
+    if stages:
+        desc += " (" + ", ".join(f"{k} {v:g}" for k, v in stages.items()) + ")"
     if upconverter:
         desc += f" (upconverter {upconverter / 1e6:g} MHz)"
     return SourceInfo(src, rate, freq, desc, soapy=src)

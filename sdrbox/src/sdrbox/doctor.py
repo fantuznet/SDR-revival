@@ -209,6 +209,12 @@ def _wear() -> str:
     return wear.report()
 
 
+def _clean() -> str:
+    from . import clean
+
+    return clean.doctor_text()
+
+
 def report(
     runner: Runner = run,
     probes: Sequence[Probe] | None = None,
@@ -243,7 +249,11 @@ def report(
         if note:
             summary.append(f"- {title}: {note}")
         out.append(_section(f"{title}: {path}", redact(_tail(text, limit=80)), note))
-    default = (("USB link per radio", usb_links), ("Storage and flash wear", _wear))
+    default = (
+        ("USB link per radio", usb_links),
+        ("Storage and flash wear", _wear),
+        ("Disk space and housekeeping", _clean),
+    )
     for title, fn in default if computed is None else computed:
         body = fn()
         if "WARN" in body:

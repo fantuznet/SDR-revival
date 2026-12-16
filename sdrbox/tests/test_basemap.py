@@ -1,6 +1,7 @@
 """Map tiles for the RF map (sdrbox/basemap.py) and setting the box's position."""
 
 import http.server
+import sys
 import threading
 import time
 import zlib
@@ -188,7 +189,7 @@ device = "driver=rtlsdr"
 """
 
 
-def _location_app(tmp_path, allow_edit=True):
+def _location_app(tmp_path, allow_edit=True, lock=False):
     from sdrbox import config as cfg
 
     (tmp_path / "nodes.toml").write_text(NODES)
@@ -212,7 +213,10 @@ def _location_app(tmp_path, allow_edit=True):
         reload=reload,
     )
     args = SimpleNamespace(
-        allow_edit=allow_edit, config=str(stations), backup_dir=str(tmp_path / "backups")
+        allow_edit=allow_edit,
+        config=str(stations),
+        backup_dir=str(tmp_path / "backups"),
+        lock_location=lock,
     )
     ext = rfmap.make_extension(args, conf, manager)
     app = FastAPI()
@@ -247,12 +251,61 @@ def test_set_the_box_position(tmp_path):
     assert c.put("/api/location", content=b"nope").status_code == 400
 
 
-def test_position_needs_allow_edit(tmp_path):
-    c, _manager, stations, _ = _location_app(tmp_path, allow_edit=False)
+def test_position_without_allow_edit_goes_to_the_dashboard_file(tmp_path, monkeypatch):
+    own = tmp_path / "lib" / "location.yaml"
+    own.parent.mkdir()
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(own))
+    c, manager, stations, reloaded = _location_app(tmp_path, allow_edit=False)
     got = c.get("/api/location").json()
-    assert not got["editable"] and "--allow-edit" in got["reason"]
-    assert c.put("/api/location", json={"lat": 1, "lon": 2}).status_code == 403
+    assert got["editable"] and got["source"] == "stations file" and got["alt"] == 410
+    assert not got["remotes_editable"] and got["reason"] is None
+    r = c.put("/api/location", json={"lat": 45.9, "lon": 6.87})
+    assert r.status_code == 200, r.text
+    assert r.json()["source"] == "dashboard" and r.json()["location"] == {"lat": 45.9, "lon": 6.87}
+    # The stations file is untouched; sdrbox's own file holds the place (and keeps the altitude).
     assert yaml.safe_load(stations.read_text())["location"]["lat"] == 47.0
+    saved = yaml.safe_load(own.read_text())
+    assert (saved["lat"], saved["lon"]) == (45.9, 6.87)
+    assert manager.settings.location == (45.9, 6.87)
+    assert reloaded[-1].sections["location"] == {"lat": 45.9, "lon": 6.87, "alt": 410}
+    # Everything that reads the stations file sees it (sdrbox and sdrdsp).
+    from sdrbox import config as cfg
+
+    assert cfg.load(stations).sections["location"]["lat"] == 45.9
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from sdrdsp import site
+
+    assert site.resolve(stations=stations) == (45.9, 6.87)
+    # An edge node still lives in the stations file only.
+    assert c.put("/api/location", json={"lat": 1, "lon": 2, "station": "pi3"}).status_code == 403
+    assert c.put("/api/location", json={"lat": 95, "lon": 2}).status_code == 422
+    # Forget it: the stations file counts again.
+    r = c.delete("/api/location")
+    assert r.status_code == 200 and r.json()["removed"] and r.json()["source"] == "stations file"
+    assert not own.exists() and manager.settings.location == (47.0, 8.0)
+
+
+def test_position_can_be_locked(tmp_path, monkeypatch):
+    own = tmp_path / "location.yaml"
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(own))
+    (tmp_path / "nodes.toml").write_text(NODES)
+    c, _manager, stations, _ = _location_app(tmp_path, allow_edit=False, lock=True)
+    got = c.get("/api/location").json()
+    assert not got["editable"] and "--lock-location" in got["reason"]
+    assert c.put("/api/location", json={"lat": 1, "lon": 2}).status_code == 403
+    assert c.delete("/api/location").status_code == 403
+    assert not own.exists() and yaml.safe_load(stations.read_text())["location"]["lat"] == 47.0
+
+
+def test_allow_edit_writes_the_stations_file_and_drops_the_dashboard_file(tmp_path, monkeypatch):
+    own = tmp_path / "location.yaml"
+    own.write_text("lat: 40\nlon: 5\n")
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(own))
+    c, manager, stations, _ = _location_app(tmp_path)
+    assert c.get("/api/location").json()["source"] == "dashboard"
+    assert c.put("/api/location", json={"lat": 46.0, "lon": 7.0}).status_code == 200
+    assert not own.exists() and yaml.safe_load(stations.read_text())["location"]["lat"] == 46.0
+    assert manager.settings.location == (46.0, 7.0)
 
 
 def test_set_an_edge_node_position(tmp_path):

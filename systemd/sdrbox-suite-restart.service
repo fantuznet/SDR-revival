@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart the SDR box suite for sdrbox (ADS-B map, OpenWebRX+, sdrbox)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/sdr-box/scripts/suite-restart.sh
+TimeoutStartSec=180

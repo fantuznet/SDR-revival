@@ -19,7 +19,9 @@ The health checks run with the others (every 5 minutes, and `POST
 /api/health`), land in the dashboard's health panel and in
 `/var/log/sdr-box/health.log`. The service user reads the kernel log through
 the `systemd-journal` group (set in `sdrbox.service`). Turn the kernel watch
-off with `--kernel-log-cmd ''`, everything with `--no-metrics`.
+off with `--kernel-log-cmd ''`, everything with `--no-metrics`. To be told
+about problems instead of looking, and for the disk cleanup that runs by
+itself, see [maintenance.md](maintenance.md).
 `sdrbox gpu status` prints the GPU numbers by hand, and `sdrbox tune` checks
 the system limits the box relies on ([system-tuning.md](system-tuning.md)).
 

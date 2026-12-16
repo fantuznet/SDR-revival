@@ -5,12 +5,15 @@ Run: pip install -r ../.github/ui-requirements.txt && python -m playwright insta
 SDRBOX_CHROMIUM=/path/to/chromium uses an installed browser instead.
 """
 
+import contextlib
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -214,9 +217,33 @@ def test_add_and_delete_station(page, server):
     expect(page.locator("#stations tr", has_text="pmr")).to_have_count(0)
 
 
-def test_captures_replay_and_compare(page, server):
-    import json
+def api(server, path, method="GET"):
+    req = urllib.request.Request(
+        server["url"] + path,
+        method=method,
+        headers={"Authorization": f"Bearer {TOKEN}", "X-Sdrbox": "1"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read())
 
+
+def stop_replays(server):
+    """Demo replays never end on their own; a repeated test would hit the cap."""
+    for run in api(server, "/api/runs?kind=replay")["items"]:
+        with contextlib.suppress(urllib.error.HTTPError):
+            api(server, f"/api/runs/{run['id']}/stop", "POST")
+
+
+def test_captures_replay_and_compare(page, server):
+    stop_replays(server)
+    before = len(api(server, "/api/runs?kind=replay")["items"])
+    try:
+        _captures_replay_and_compare(page, server, before)
+    finally:
+        stop_replays(server)
+
+
+def _captures_replay_and_compare(page, server, before):
     rec = server["data"] / "recordings" / "test"
     rec.mkdir(parents=True, exist_ok=True)
     meta = {
@@ -242,7 +269,7 @@ def test_captures_replay_and_compare(page, server):
     runs = page.locator("#wb-runs tr", has=page.locator("span.tag", has_text="replay")).locator(
         "input[data-run]"
     )
-    expect(runs).to_have_count(2, timeout=15000)
+    expect(runs).to_have_count(before + 2, timeout=15000)
     runs.nth(0).check()
     runs.nth(1).check()
     page.click("#wb-compare")
@@ -576,17 +603,27 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.select_option("#t-device", "hackrf")
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
+    expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")
     page.check("#t-dummy")
     page.click("#arm")
     expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
 
-    page.fill("#t-freq", "432.5M")
+    page.fill("#t-freq", "432.5")  # a plain number is MHz
+    expect(page.locator("#t-freq-hint")).to_contain_text("432.5 MHz · 70 cm")
     page.fill("#t-text", "test")
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
     expect(page.locator("#plan")).to_contain_text("70 cm")
+    # Editing after Arm drops the armed request: only what was checked can go out.
+    page.fill("#t-text", "test2")
+    page.locator("#t-text").dispatch_event("change")
+    expect(page.locator("#armed")).to_be_hidden(timeout=5000)
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=15000)
     page.fill("#t-confirm", "HB9XXX")
-    page.click("#fire")
+    expect(page.locator("#fire")).to_be_disabled()  # only the right callsign enables it
+    page.press("#t-confirm", "Enter")  # the server refuses too
     expect(page.locator("#fire-err")).to_contain_text("callsign exactly")
     page.fill("#t-confirm", "HB9GUS")
     page.click("#fire")
@@ -828,6 +865,48 @@ def test_ham_info_panel(page):
     expect(page.locator("#hw-status")).to_contain_text("Fetching", timeout=5000)
 
 
+def test_ham_info_magnetic_field_weather_and_position(page, server):
+    log_in(page)
+    card = page.locator("#hw-card")
+    card.scroll_into_view_if_needed()
+    expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
+    # The model, the nearest observatory, the indices and the weather (saved replies).
+    expect(card).to_contain_text("Magnetic field here")
+    expect(card).to_contain_text("Declination")
+    expect(card).to_contain_text("Observatory FUR")
+    expect(card).to_contain_text("Hp30")
+    expect(card).to_contain_text("Bz (GSM)")
+    expect(card).to_contain_text("Weather here")
+    expect(card).to_contain_text("Open-Meteo")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400 (JN47")
+    expect(page.locator("#hw-pos-src")).to_contain_text("stations file")
+    # A locator fills latitude and longitude; Save moves the box (this server
+    # runs with --allow-edit, so into the stations file).
+    page.click("#hw-move summary")
+    page.fill("#hw-loc", "JN36dm")
+    expect(page.locator("#hw-lat")).to_have_value("46.52083")
+    expect(page.locator("#hw-lon")).to_have_value("6.29167")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("46.5208, 6.2917 (JN36dm)", timeout=10000)
+    expect(page.locator("#hw-where-msg")).to_contain_text("Saved")
+    saved = yaml.safe_load(server["stations"].read_text())["location"]
+    assert (saved["lat"], saved["lon"], saved["alt"]) == (46.52083, 6.29167, 410)
+    # No restart unit in a checkout: the button shows, off, and says why.
+    btn = page.locator("#hw-restart")
+    expect(btn).to_be_visible()
+    expect(btn).to_be_disabled()
+    assert "by hand" in btn.get_attribute("title")
+    # Bad input is refused in the browser, then the old place goes back.
+    page.click("#hw-move summary")
+    page.fill("#hw-lat", "north")
+    page.click("#hw-save")
+    expect(page.locator("#hw-where-msg")).to_contain_text("Enter latitude")
+    page.fill("#hw-lat", "47.37")
+    page.fill("#hw-lon", "8.54")
+    page.click("#hw-save")
+    expect(page.locator("#hw-pos")).to_contain_text("47.3700, 8.5400", timeout=10000)
+
+
 def test_pagers_panel_self_test_listen_and_pages(page):
     log_in(page)
     show(page, "#pg-card")
@@ -874,6 +953,47 @@ MEASURE = """
   document.addEventListener("DOMContentLoaded", hook);
 })();
 """
+
+
+def test_sensors_callsigns_and_cleanup_panels(page, server):
+    day = server["data"] / "iq" / "2026-01-01"
+    day.mkdir(parents=True, exist_ok=True)
+    old, fresh = day / "old.cu8", day / "fresh.cu8"
+    old.write_bytes(b"\0" * 4096)
+    fresh.write_bytes(b"\0" * 4096)
+    os.utime(old, (time.time() - 40 * 86400,) * 2)
+    page.reload()  # the panels may have loaded before these files existed
+    log_in(page)
+    # Sensors: the demo rtl_433 station's thermometer, named from its card.
+    page.check("#sn-all")
+    show(page, "#sn-grid")
+    card = page.locator(".sn-card", has_text="Acurite-Tower")
+    expect(card).to_contain_text(re.compile(r"\d\.\d°C"), timeout=30000)
+    expect(card).to_contain_text("Humidity")
+    card.locator("button[data-edit]").click()
+    page.fill("#sn-name", "Garden")
+    page.locator("#sn-grid button[data-save]").click()
+    expect(page.locator(".sn-card", has_text="Garden")).to_be_visible()
+    # Callsign log: the demo APRS station, a note on it.
+    show(page, "#cs-table")
+    row = page.locator("#cs-table tr[data-call='HB9XYZ-9']")
+    expect(row).to_contain_text("Switzerland", timeout=30000)
+    row.click()
+    page.fill("#cs-note", "demo station")
+    page.click("#cs-save")
+    expect(page.locator("#cs-table")).to_contain_text("demo station")
+    # Clean up recordings: an old IQ file goes after preview and confirmation,
+    # one still being written stays.
+    show(page, "#rc-folders")
+    expect(page.locator("#rc-folders")).to_contain_text("iq", timeout=30000)
+    page.click("#rc-preview")
+    expect(page.locator("#rc-plan")).to_contain_text("old.cu8")
+    expect(page.locator("#rc-plan")).not_to_contain_text("fresh.cu8")
+    expect(page.locator("#rc-delete")).to_be_disabled()
+    page.check("#rc-sure")
+    page.click("#rc-delete")
+    expect(page.locator("#rc-plan")).to_contain_text("Deleted 1 recordings")
+    assert not old.exists() and fresh.exists()
 
 
 def test_page_budget(server):
@@ -940,3 +1060,105 @@ def test_page_budget(server):
     assert draws, "the page drew no updates"
     over = {k: (v, budget[k]) for k, v in got.items() if v > budget[k]}
     assert not over, f"over the page budget (now, budget): {over}\n{report}"
+
+
+def test_gps_panel(page):
+    log_in(page)
+    show(page, "#gps-radios")
+    # Simulated radios: a made-up constellation, a made-up clock error.
+    row = page.locator("#gps-radios tr", has_text="bladerf")
+    expect(row.locator("button", has_text="Measure clock")).to_be_enabled(timeout=15000)
+    row.locator("button", has_text="Measure clock").click()
+    expect(row).to_contain_text("+3.100", timeout=60000)
+    expect(page.locator("#gps-sky svg circle[fill='#2a9d4b']").first).to_be_visible()
+    # Simulated: nothing to write into the stations file.
+    expect(row.locator("button", has_text="Apply")).to_have_count(0)
+    row.locator("button", has_text="Get position").click()
+    expect(page.locator("#gps-fix")).to_contain_text("simulated", timeout=60000)
+    expect(page.locator("#gps-fix button", has_text="Use as station location")).to_have_count(0)
+    expect(page.locator("#gps-note")).to_contain_text("Ephemeris")
+
+
+def test_antenna_survey_panel(page):
+    """Demo traffic: answer the wizard for two radios, listen, finish early,
+    read the coverage per antenna, then show it on the RF map as wedges."""
+    log_in(page)
+    show(page, "#sv-card")
+    expect(page.locator("#sv-radios tr[data-dev]")).to_have_count(6, timeout=15000)
+    rows = page.locator("#sv-radios tr[data-dev]")
+    for k in range(6):
+        row = rows.nth(k)
+        dev = row.get_attribute("data-dev")
+        use = row.locator(".sv-use")
+        if dev in ("hackrf", "bladerf"):
+            use.check()
+            row.locator(".sv-job").select_option("adsb")
+            if row.locator(".sv-take").count():
+                row.locator(".sv-take").check()
+        else:
+            use.uncheck()
+    # A directional antenna needs its heading: the server says so.
+    hack = page.locator('#sv-radios tr[data-dev="hackrf"]')
+    hack.locator(".sv-type").select_option("yagi")
+    expect(hack.locator(".sv-dir")).to_be_visible()
+    page.click("#sv-start")
+    expect(page.locator("#sv-err")).to_contain_text("heading")
+    hack.locator(".sv-heading").fill("90")
+    page.fill("#sv-name", "UI survey")
+    page.click("#sv-start")
+    expect(page.locator("#sv-progress")).to_contain_text("listening", timeout=15000)
+    expect(page.locator("#sv-legend")).to_contain_text("hackrf", timeout=15000)
+    page.click("#sv-finish")
+    expect(page.locator("#sv-list")).to_contain_text("km²", timeout=30000)
+    expect(page.locator("#sv-title")).to_have_text("UI survey", timeout=15000)
+    expect(page.locator("#sv-result")).to_contain_text("bladerf")
+    # The made-up yagi points 25° off what the answers say.
+    expect(page.locator("#sv-result")).to_contain_text("right (clockwise) of the 90°")
+    page.locator("#sv-canvas").hover()
+    expect(page.locator("#sv-tip")).to_contain_text("hackrf")
+    show(page, "#rm-card")
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    page.check("#rm-survey")
+    page.wait_for_timeout(500)
+
+
+def test_traffic_map_page(page, server):
+    """Map page: the demo's made-up traffic on every layer, the list, details
+    for a station, a layer off, replaying the window and back to live."""
+    log_in(page)
+    page.click("#map-link")
+    expect(page).to_have_url(re.compile(r"/map"))
+    expect(page.locator("#demo-tag")).to_be_visible(timeout=15000)
+    layers = page.locator("#layers")
+    for name in ("APRS stations", "Aircraft (ADS-B)", "Ships (AIS)", "WSPR spots", "Satellites"):
+        expect(layers).to_contain_text(name)
+    expect(page.locator("#list-body tr", has_text="HB9DMO-9")).to_have_count(1)
+    counts = page.evaluate("sdrmap.state().counts")
+    assert counts["aprs"] >= 2 and counts["adsb"] >= 3 and counts["ais"] >= 2
+    assert counts["wspr"] > 0 and counts["sats"] == 1
+    # The car's details: distance from the box, heard direct.
+    page.locator("#list-body tr", has_text="HB9DMO-9").click()
+    detail = page.locator("#detail")
+    expect(detail).to_contain_text("From the box")
+    expect(detail).to_contain_text("direct")
+    page.fill("#filter", "HB9BAL")
+    expect(page.locator("#list-body tr")).to_have_count(1)
+    page.fill("#filter", "")
+    # Ships off: they leave the list; the choice is kept for the next visit.
+    page.locator("input[data-layer=ais]").uncheck()
+    expect(page.locator("#list-body tr", has_text="269000777")).to_have_count(0)
+    page.reload()
+    expect(page.locator("input[data-layer=ais]")).not_to_be_checked(timeout=15000)
+    page.locator("input[data-layer=ais]").check()
+    # Replay: half-way back in the window, then live again.
+    page.locator("#time").fill("500")
+    expect(page.locator("#live")).to_be_visible()
+    assert page.evaluate("sdrmap.state().replay") is not None
+    page.click("#live")
+    expect(page.locator("#time-label")).to_have_text("live")
+    # Hovering the box shows what it is; the corner shows place and locator.
+    box = page.locator("#map").bounding_box()
+    home = page.evaluate("sdrmap.state().view")
+    assert home["z"] > 2
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#where")).to_contain_text("JN")

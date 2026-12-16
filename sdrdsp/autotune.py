@@ -1,0 +1,491 @@
+"""Find the best receive gain for one radio on one band.
+
+    sdrdsp autotune rtlsdr:serial=00000001 144.8M                quick (a few s)
+    sdrdsp autotune airspy 137.9M --mode full --band 137M:138M   every step
+    sdrdsp autotune simulate 433.92M --scenario busy             no radio needed
+
+The radio is opened once and walked up a *ladder* of gain settings, from
+least to most gain (sdrbox passes each radio's real stages with
+--candidates; without it the overall gain goes up in 3 dB steps). At every
+step a short capture gives:
+
+    floor_db   median noise level (dBFS per FFT bin, the median over FFT
+               blocks, so bursts do not lift it)
+    top_dbfs   strongest sample: how close the ADC is to full scale
+    clip_pct   samples at full scale
+    snr_db     how far the strongest steady signals stand over the floor
+    im         spurs that grow two to three times faster than the gain:
+               third-order intermodulation, the receiver overloading on
+               strong signals without clipping yet
+    compressed strong signals growing much less than the gain
+
+The choice, explained (docs/gain.md):
+
+1. A step is *usable* when nothing clips, the peaks keep `--headroom` dB
+   (default 3) below full scale, and no intermodulation or compression has
+   started at it or below it.
+2. At low gain the ADC's own noise sets the floor, and every dB of gain
+   is a dB of sensitivity. Once the antenna and front-end noise lift the
+   floor (the *knee*: `--knee` dB, default 4, over the floor at the lowest
+   gain), more gain only eats headroom.
+3. The pick is the first usable step past the knee, or the step that gives
+   the steady signals their best SNR (within 1 dB) if that is higher; when
+   the floor never reaches the knee, the highest usable step. When even the
+   lowest step overloads, it is picked with a warning: add a filter or an
+   attenuator.
+
+Quick mode measures about seven spread-out steps, then the neighbours of
+the best one (or, with --around N, the steps near a previous best plus the
+lowest one). Full mode measures every step at several points across the
+band. One JSON line per measurement and a final {"event": "autotune"}
+line. Nothing is transmitted.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+import time
+
+import numpy as np
+
+NFFT = 1024
+EDGE = 0.1
+CLIP = 0.99
+SETTLE_S = 0.06  # after a gain change: PLL/AGC registers and USB buffers flush
+STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
+SIGNAL_DB = 10.0
+
+
+# -- measuring ----------------------------------------------------------------
+
+
+def measure(x: np.ndarray) -> dict:
+    """Floor, headroom, clipping and a median PSD of one capture."""
+    nfft = min(NFFT, max(16, len(x)))
+    blocks = max(1, len(x) // nfft)
+    win = np.hanning(nfft).astype(np.float32)
+    seg = x[: blocks * nfft].reshape(blocks, nfft) * win
+    p = np.abs(np.fft.fft(seg, axis=1)) ** 2 / (np.sum(win**2) * nfft)
+    # Median over blocks: a burst that is on for less than half the capture
+    # (an ISM packet) does not count as a steady signal or as floor.
+    psd = np.fft.fftshift(np.median(p, axis=0))
+    db = 10 * np.log10(psd + 1e-30)
+    cut = int(nfft * EDGE)
+    keep = np.ones(nfft, bool)
+    keep[:cut] = keep[nfft - cut :] = False
+    keep[nfft // 2 - 2 : nfft // 2 + 3] = False  # DC spike
+    mid = db[keep]
+    floor = float(np.median(mid))
+    top = float(np.max(np.abs(x))) if len(x) else 0.0
+    clip = (
+        float(np.mean((np.abs(x.real) >= CLIP) | (np.abs(x.imag) >= CLIP)) * 100) if len(x) else 0.0
+    )
+    return {
+        "floor_db": floor,
+        "top_dbfs": 20 * math.log10(top) if top > 0 else -200.0,
+        "clip_pct": clip,
+        "psd": np.where(keep, db, np.nan),
+    }
+
+
+def _runs(mask: np.ndarray) -> int:
+    m = np.nan_to_num(mask.astype(float)) > 0
+    return int(np.sum(m[1:] & ~m[:-1]) + (1 if len(m) and m[0] else 0))
+
+
+def _snr(psd: np.ndarray, floor: float, k: int = 5) -> float | None:
+    over = psd - floor
+    peaks = np.where(np.nan_to_num(over, nan=-1e9) > SIGNAL_DB)[0]
+    if not len(peaks):
+        return None
+    levels = np.sort(over[peaks])[::-1]
+    return float(np.mean(levels[:k]))
+
+
+def compare(prev: dict, cur: dict, step_db: float | None) -> dict:
+    """What changed from one gain step to the next: real gain, spurs, compression."""
+    a, b = prev["psd"], cur["psd"]
+    both = ~np.isnan(a) & ~np.isnan(b)
+    strong = both & (a > prev["floor_db"] + STRONG_DB) & (b > cur["floor_db"] + STRONG_DB)
+    rise = None
+    if np.any(strong):
+        idx = np.where(strong)[0]
+        top = idx[np.argsort(a[idx])[::-1][:8]]
+        rise = float(np.median(b[top] - a[top]))
+    ref = rise if rise is not None else step_db
+    im = 0
+    if ref is not None and ref >= 1.0:
+        seen = both & (a > prev["floor_db"] + 6)
+        # Linear signals grow by the gain step; third-order products by three
+        # times it. Anything growing more than twice as fast is nonlinear.
+        im = _runs(seen & ((b - a) > 2 * ref + 3))
+    compressed = bool(
+        step_db is not None and step_db >= 2 and rise is not None and rise < 0.5 * step_db
+    )
+    return {"signal_rise_db": rise, "im_spurs": im, "compressed": compressed}
+
+
+# -- deciding -------------------------------------------------------------------
+
+
+def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = 1.0):
+    """Pick a step. steps: dicts with index, floor_db, top_dbfs, clip_pct,
+    snr_db (or None), im_spurs, compressed; in ladder order. Marks each with
+    usable/why and returns (chosen position in steps, reason, warnings)."""
+    steps = sorted(steps, key=lambda s: s["index"])
+    if not steps:
+        raise ValueError("nothing measured")
+    capped = None  # first position where intermodulation or compression starts
+    for i, s in enumerate(steps):
+        im_here = s.get("im_spurs", 0)
+        im_next = steps[i + 1].get("im_spurs", 0) if i + 1 < len(steps) else 0
+        if capped is None and (im_here >= 2 or (im_here >= 1 and im_next >= 1)):
+            capped = i
+        if capped is None and s.get("compressed"):
+            capped = i
+    for i, s in enumerate(steps):
+        why = []
+        if s["clip_pct"] >= 0.01:
+            why.append(f"clips {s['clip_pct']:.3f} %")
+        if s["top_dbfs"] > -headroom_db:
+            why.append(f"peaks {s['top_dbfs']:.1f} dBFS (<{headroom_db:g} dB headroom)")
+        if capped is not None and i >= capped:
+            why.append("intermodulation" if not steps[capped].get("compressed") else "compression")
+        s["usable"] = not why
+        s["why"] = ", ".join(why)
+    ok = [i for i, s in enumerate(steps) if s["usable"]]
+    warnings = []
+    if not ok:
+        warnings.append(
+            "overloaded even at the lowest gain measured: strong signals nearby; "
+            "add a band filter or an attenuator"
+        )
+        return 0, "lowest gain (everything overloads)", warnings, steps
+    ref = steps[0]["floor_db"]
+    knee = next((i for i in ok if steps[i]["floor_db"] - ref >= knee_db), None)
+    snrs = [(i, steps[i]["snr_db"]) for i in ok if steps[i].get("snr_db") is not None]
+    snr_pick = None
+    if snrs:
+        best = max(v for _, v in snrs)
+        snr_pick = min(i for i, v in snrs if v >= best - tol_db)
+    if knee is None:
+        pick, reason = ok[-1], "the floor is still set by the ADC: highest usable gain"
+    else:
+        pick, reason = knee, f"the floor rose {steps[knee]['floor_db'] - ref:.1f} dB: past the knee"
+        if snr_pick is not None and snr_pick > knee:
+            pick = snr_pick
+            reason = f"best SNR of the steady signals ({steps[pick]['snr_db']:.1f} dB)"
+    if pick == ok[-1] and pick + 1 < len(steps) and not steps[pick + 1]["usable"]:
+        reason += f"; the next step is not usable ({steps[pick + 1]['why']})"
+    if steps[0]["clip_pct"] >= 0.01 or steps[0]["top_dbfs"] > -headroom_db:
+        warnings.append("the lowest gain already overloads: a filter or attenuator would help")
+    return pick, reason, warnings, steps
+
+
+# -- radios ----------------------------------------------------------------------
+
+
+class SoapyCapture:
+    """One radio opened once; gain changes between short captures."""
+
+    def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
+        if soapy is None:
+            import SoapySDR as soapy  # type: ignore[import-not-found]
+        from .devices import parse_spec
+
+        self.soapy = soapy
+        spec = parse_spec(spec_text)
+        self.rx = soapy.SOAPY_SDR_RX
+        self.dev = soapy.Device(spec.soapy_args())
+        for k, v in {**spec.device.settings, **settings}.items():
+            self.dev.writeSetting(k, str(v))
+        self.dev.setSampleRate(self.rx, 0, rate)
+        self.rate = rate
+        self.tune(freq)
+        if self.dev.hasGainMode(self.rx, 0):
+            self.dev.setGainMode(self.rx, 0, False)
+        self.names = {n.lower(): n for n in self.dev.listGains(self.rx, 0)}
+        self.stream = self.dev.setupStream(self.rx, soapy.SOAPY_SDR_CF32)
+        self.mtu = int(self.dev.getStreamMTU(self.stream))
+        self.dev.activateStream(self.stream)
+
+    def tune(self, freq: float) -> None:
+        self.dev.setFrequency(self.rx, 0, freq)
+
+    def set(self, cand: dict) -> None:
+        if "gain" in cand:
+            self.dev.setGain(self.rx, 0, float(cand["gain"]))
+        for name, value in (cand.get("elements") or {}).items():
+            real = self.names.get(str(name).lower())
+            if real is not None:
+                self.dev.setGain(self.rx, 0, real, float(value))
+
+    def grab(self, seconds: float) -> np.ndarray:
+        buf = np.empty(self.mtu, np.complex64)
+        self._read(int(self.rate * SETTLE_S), buf, keep=False)
+        return self._read(int(self.rate * seconds), buf, keep=True)
+
+    def _read(self, n: int, buf, keep: bool) -> np.ndarray:
+        out, have, deadline = [], 0, time.monotonic() + 3 + n / self.rate
+        while have < n and time.monotonic() < deadline:
+            sr = self.dev.readStream(self.stream, [buf], min(self.mtu, n - have), timeoutUs=500_000)
+            if sr.ret > 0:
+                if keep:
+                    out.append(buf[: sr.ret].copy())
+                have += sr.ret
+        if not keep:
+            return np.zeros(0, np.complex64)
+        if not out:
+            raise RuntimeError("the radio sends no samples")
+        return np.concatenate(out)
+
+    def close(self) -> None:
+        try:
+            self.dev.deactivateStream(self.stream)
+            self.dev.closeStream(self.stream)
+        except Exception:
+            pass
+
+
+class SimRadio:
+    """A receiver model for tests and the dashboard demo.
+
+    Antenna noise and signals go through a front end with a third-order
+    nonlinearity (IIP3), then an ADC with its own noise floor that clips at
+    full scale. 'quiet': a few weak carriers. 'busy': plus two strong
+    carriers close together (a broadcast or paging transmitter nearby), whose
+    intermodulation shows up before anything clips.
+    """
+
+    def __init__(self, rate: float, scenario: str = "quiet", seed: int = 1):
+        self.rate = rate
+        self.scenario = scenario
+        self.rng = np.random.default_rng(seed)
+        self.gain_db = 0.0
+        self.freq = 0.0
+
+    def tune(self, freq: float) -> None:
+        self.freq = freq
+
+    def set(self, cand: dict) -> None:
+        self.gain_db = float(cand.get("total", cand.get("gain", 0.0)))
+
+    def grab(self, seconds: float) -> np.ndarray:
+        n = int(self.rate * seconds)
+        t = np.arange(n) / self.rate
+        rng = self.rng
+        # Antenna-referred: noise -112 dBFS, weak carriers 12-24 dB over it.
+        s = (rng.normal(0, 1, n) + 1j * rng.normal(0, 1, n)) * (10 ** (-112 / 20) / math.sqrt(2))
+        for k, (off, lvl) in enumerate(((0.11, -100), (-0.23, -94), (0.31, -88))):
+            s += 10 ** (lvl / 20) * np.exp(2j * np.pi * (off * self.rate * t + 0.3 * k))
+        if self.scenario == "busy":
+            for off in (0.05, 0.08):
+                s += 10 ** (-58 / 20) * np.exp(2j * np.pi * off * self.rate * t)
+        g = 10 ** (self.gain_db / 20)
+        a = s * g
+        iip3 = 10 ** (-20 / 20)  # output-referred third-order intercept (amplitude)
+        y = a * (1 - (np.abs(a) ** 2) / (iip3**2) / 3)
+        adc = (rng.normal(0, 1, n) + 1j * rng.normal(0, 1, n)) * (10 ** (-78 / 20) / math.sqrt(2))
+        y = y + adc
+        y = np.clip(y.real, -1, 1) + 1j * np.clip(y.imag, -1, 1)
+        return y.astype(np.complex64)
+
+    def close(self) -> None:
+        pass
+
+
+# -- the search --------------------------------------------------------------------
+
+
+def default_ladder(kind: str) -> list[dict]:
+    if kind == "simulate":
+        lo, hi = 0.0, 60.0
+    else:
+        from .devices import DEVICES
+
+        lo, hi = DEVICES[kind].gain_range
+        hi = min(hi, 62.0)
+    out, g = [], float(lo)
+    while g <= hi + 1e-9:
+        out.append({"gain": g, "total": g, "label": f"{g:g} dB"})
+        g += 3.0
+    return out
+
+
+def coarse_plan(n: int, around: int | None = None, width: int = 3, count: int = 7) -> list[int]:
+    if n <= count:
+        return list(range(n))
+    if around is not None and 0 <= around < n:
+        lo, hi = max(0, around - width), min(n - 1, around + width)
+        return sorted({0, *range(lo, hi + 1)})
+    return sorted({round(i * (n - 1) / (count - 1)) for i in range(count)})
+
+
+def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick", dwell: float = 0.15,
+        around: int | None = None, headroom_db: float = 3.0, knee_db: float = 4.0, emit=None) -> dict:  # fmt: skip
+    """Walk the ladder on an open radio; returns the result dict."""
+    t0 = time.monotonic()
+    done: dict[int, dict] = {}
+    raw: dict[int, list[dict]] = {}
+
+    def total(i: int) -> float | None:
+        v = ladder[i].get("total")
+        return float(v) if v is not None else None
+
+    def step(i: int) -> None:
+        if i in done:
+            return
+        radio.set(ladder[i])
+        parts = []
+        for f in centres:
+            if len(centres) > 1:
+                radio.tune(f)
+            parts.append(measure(radio.grab(dwell)))
+        raw[i] = parts
+        row = {
+            "index": i,
+            "label": ladder[i].get("label") or str(i),
+            "total": total(i),
+            "floor_db": round(float(np.median([p["floor_db"] for p in parts])), 2),
+            "top_dbfs": round(max(p["top_dbfs"] for p in parts), 2),
+            "clip_pct": round(max(p["clip_pct"] for p in parts), 4),
+        }
+        snrs = [s for s in (_snr(p["psd"], p["floor_db"]) for p in parts) if s is not None]
+        row["snr_db"] = round(float(np.mean(snrs)), 2) if snrs else None
+        done[i] = row
+
+    def link() -> list[dict]:
+        order = sorted(done)
+        for k, i in enumerate(order):
+            row = done[i]
+            row["im_spurs"], row["compressed"], row["signal_rise_db"] = 0, False, None
+            if k == 0:
+                continue
+            j = order[k - 1]
+            ti, tj = total(i), total(j)
+            step_db = (ti - tj) if ti is not None and tj is not None else None
+            cmp = [compare(a, b, step_db) for a, b in zip(raw[j], raw[i], strict=True)]
+            row["im_spurs"] = max(c["im_spurs"] for c in cmp)
+            row["compressed"] = any(c["compressed"] for c in cmp)
+            rises = [c["signal_rise_db"] for c in cmp if c["signal_rise_db"] is not None]
+            row["signal_rise_db"] = round(float(np.mean(rises)), 2) if rises else None
+        return [dict(done[i]) for i in order]
+
+    n = len(ladder)
+    plan = list(range(n)) if mode == "full" else coarse_plan(n, around)
+    for i in plan:
+        step(i)
+        if emit:
+            emit({"event": "autotune-step", **done[i]})
+    pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+    if mode != "full":
+        # refine: the unmeasured rungs next to the pick
+        chosen = rows[pos]["index"]
+        measured = sorted(done)
+        k = measured.index(chosen)
+        lo = measured[k - 1] if k > 0 else chosen
+        hi = measured[k + 1] if k + 1 < len(measured) else chosen
+        extra = [i for i in range(lo + 1, hi) if i not in done]
+        extra.sort(key=lambda i: abs(i - chosen))
+        for i in extra[:6]:
+            step(i)
+            if emit:
+                emit({"event": "autotune-step", **done[i]})
+        if extra:
+            pos, reason, warnings, rows = decide(link(), headroom_db, knee_db)
+    best = rows[pos]
+    return {
+        "event": "autotune",
+        "mode": mode,
+        "best_index": best["index"],
+        "best": {k: v for k, v in ladder[best["index"]].items()},
+        "reason": reason,
+        "warnings": warnings,
+        "floor_ref_db": rows[0]["floor_db"],
+        "floor_db": best["floor_db"],
+        "rise_db": round(best["floor_db"] - rows[0]["floor_db"], 2),
+        "snr_db": best["snr_db"],
+        "headroom_db": round(-best["top_dbfs"], 2),
+        "steps": rows,
+        "seconds": round(time.monotonic() - t0, 2),
+    }
+
+
+def cmd_autotune(args) -> int:
+    from .noisemap import centres as band_centres
+    from .noisemap import parse_bands
+    from .units import parse_hz
+
+    freq = parse_hz(args.freq)
+    rate = parse_hz(args.rate)
+    if args.band:
+        (lo, hi) = parse_bands(args.band)[0]
+    else:
+        lo = hi = freq
+    centres = [freq]
+    if args.mode == "full" and hi > lo:
+        cs = band_centres(lo, hi, rate)
+        centres = cs if len(cs) <= 3 else [cs[0], cs[len(cs) // 2], cs[-1]]
+    ladder = json.loads(args.candidates) if args.candidates else None
+    kind = "simulate" if args.device == "simulate" else args.device.partition(":")[0].lower()
+    if ladder is None:
+        ladder = default_ladder(kind)
+    if not isinstance(ladder, list) or not ladder:
+        print("error: --candidates must be a non-empty JSON list", file=sys.stderr)
+        return 2
+    settings = {}
+    for pair in args.setting or []:
+        k, _, v = pair.partition("=")
+        settings[k] = v
+    if kind == "simulate":
+        radio = SimRadio(rate, args.scenario)
+        radio.tune(centres[0])
+    else:
+        try:
+            radio = SoapyCapture(args.device, centres[0], rate, settings)
+        except Exception as exc:  # busy, unplugged, no SoapySDR module
+            print(json.dumps({"event": "autotune", "error": f"cannot open the radio: {exc}"}))
+            return 1
+    try:
+        res = run(
+            radio,
+            ladder,
+            centres,
+            mode=args.mode,
+            dwell=args.dwell or (0.15 if args.mode == "quick" else 0.4),
+            around=args.around,
+            headroom_db=args.headroom,
+            knee_db=args.knee,
+            emit=(lambda d: print(json.dumps(d), flush=True)) if args.steps else None,
+        )
+    except Exception as exc:
+        print(json.dumps({"event": "autotune", "error": str(exc)}))
+        return 1
+    finally:
+        radio.close()
+    res.update(device=args.device, freq=freq, rate=rate)
+    print(json.dumps(res), flush=True)
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("autotune", help="best receive gain for a radio and band (receive only)")
+    p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
+    p.add_argument("freq", help="frequency to tune at, e.g. 144.8M")
+    p.add_argument("--band", help="start:stop; full mode measures across it")
+    p.add_argument("--mode", choices=["quick", "full"], default="quick")
+    p.add_argument("--rate", default="2.4M")
+    p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
+    p.add_argument(
+        "--candidates",
+        help='JSON list of settings, least gain first: [{"elements": {"LNA": 8}, "total": 8}, ...]',
+    )
+    p.add_argument("--around", type=int, help="quick: start near this ladder index")
+    p.add_argument("--headroom", type=float, default=3.0, help="dB kept under full scale")
+    p.add_argument("--knee", type=float, default=4.0, help="floor rise (dB) that marks the knee")
+    p.add_argument("--setting", action="append", metavar="KEY=VALUE")
+    p.add_argument("--steps", action="store_true", help="print every measurement as it happens")
+    p.add_argument("--scenario", choices=["quiet", "busy"], default="quiet", help="simulate only")
+    p.set_defaults(fn=cmd_autotune)

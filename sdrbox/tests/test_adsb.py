@@ -1,4 +1,6 @@
 import io
+import json
+from pathlib import Path
 
 import pytest
 from sdrbox.cli import main
@@ -29,7 +31,9 @@ def test_registered():
 def test_render(stations):
     text, problems = adsb.render(cfg.load(stations), "Europe/Zurich")
     assert problems == []
-    assert "TZ=Europe/Zurich\n" in text and "BEASTPORT=30105\n" in text
+    # Merging (the default): the map reads the merged readsb on 30005, the
+    # station's own beast_port is where it feeds the merge from.
+    assert "TZ=Europe/Zurich\n" in text and "BEASTPORT=30005\n" in text
     assert "LAT=45.12345\n" in text and "LONG=7.54321\n" in text
     assert "BEASTHOST=host.docker.internal\n" in text
 
@@ -96,3 +100,144 @@ def test_example_has_an_adsb_station():
     example = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
     st = adsb.adsb_station(cfg.load(example))
     assert st is not None and st.decoder == "readsb"
+
+
+TWO = """
+devices:
+  rtl-adsb: {match: {driver: rtlsdr, serial: "00001090"}}
+  airspy: {match: {driver: airspy}}
+stations:
+  adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M}
+  adsb-airspy: {device: airspy, run: decoder, decoder: readsb, freq: 1090M, autostart: false}
+location: {lat: 45.0, lon: 7.0}
+"""
+
+
+def test_check_lists_each_receivers_port(tmp_path):
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    out = io.StringIO()
+    assert main(["--config", str(path), "adsb"], out) == 0
+    text = out.getvalue()
+    assert "BEASTPORT=30005" in text
+    assert "adsb: port 30200" in text and "adsb-airspy: port 30201" in text
+
+
+def test_merge_off_warns_about_two_stations(tmp_path):
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO + "adsb: {merge: false}\n")
+    _, problems = adsb.render(cfg.load(path), "UTC")
+    assert any("only one can run" in p for p in problems)
+
+
+def test_merge_conf_checks_ports():
+    base = cfg.parse({"devices": {}, "stations": {}, "adsb": {"beast_port": 30201}})
+    with pytest.raises(cfg.ConfigError, match="outside"):
+        adsb.merge_conf(base)
+    with pytest.raises(cfg.ConfigError, match="window"):
+        adsb.merge_conf(cfg.parse({"devices": {}, "stations": {}, "adsb": {"window": 5}}))
+    assert adsb.merge_conf(cfg.parse({"devices": {}, "stations": {}}))["merge"] is True
+
+
+def test_hub_command_reads_every_receiver():
+    argv = adsb.hub_command([30201, 30200, 30200], Path("/run/x"), (45.0, 7.0))
+    assert argv[:2] == ["readsb", "--net-only"]
+    assert argv.count("--net-connector") == 2
+    assert "127.0.0.1,30200,beast_in,silent_fail" in argv
+    assert argv[argv.index("--net-bo-port") + 1] == "30005"
+    assert argv[argv.index("--net-bi-port") + 1] == "30004"
+    assert argv[-2:] == ["--write-json", "/run/x"]
+    # Never the bladeRF's fixed AVR port, which its own readsb listens on.
+    assert "30001" not in argv
+
+
+def _doc(now, messages, planes):
+    return {
+        "now": now,
+        "messages": messages,
+        "aircraft": [
+            {"hex": h, "lat": lat, "lon": lon, "rssi": rssi, "seen": 0.5, "seen_pos": 1}
+            for h, lat, lon, rssi in planes
+        ],
+    }
+
+
+def test_compare_cli_on_files(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps(_doc(1000, 500, [("aaa", 46.0, 7.0, -10), ("bbb", 45.0, 8.0, -20)])))
+    b.write_text(json.dumps(_doc(1000, 300, [("aaa", 46.0, 7.0, -14)])))
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    out = io.StringIO()
+    args = ["--config", str(path), "adsb", "compare", "--seconds", "0"]
+    args += ["--source", f"near={a}", "--source", f"far={tmp_path / 'b.json'}", "--json"]
+    assert main(args, out) == 0
+    rep = json.loads(out.getvalue())
+    rows = {r["name"]: r for r in rep["receivers"]}
+    assert rows["near"]["only"] == 1 and rows["far"]["only"] == 0
+    assert rows["near"]["signal_db"] == 4.0 and rows["far"]["signal_db"] == -4.0
+    assert 110 < rows["near"]["max_km"] < 112  # 1 degree of latitude north
+    out = io.StringIO()
+    assert main(args[:-1], out) == 0
+    assert "merged" in out.getvalue() and "near" in out.getvalue()
+    assert main(["--config", str(path), "adsb", "compare", "--source", "x"], io.StringIO()) == 2
+
+
+class _Job:
+    def __init__(self, state="running"):
+        self.state = state
+
+
+def test_extension_merges_and_compares_in_demo(tmp_path):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO)
+    conf = cfg.load(path)
+    mgr = Manager(conf, SimulatedBackend([]), Settings(data_dir=tmp_path, demo=True))
+    ext = adsb.make_extension(None, conf, mgr)
+    ext.attach(mgr)
+    assert mgr.settings.adsb_hub is True
+    mgr.supervisor.jobs = lambda: {"adsb": _Job(), "adsb-airspy": _Job(), "other": _Job()}
+    for i in range(5):
+        ext.tick(1000.0 + 2 * i)
+    rep = ext.payload()
+    assert [r["name"] for r in rep["receivers"]] == ["adsb", "adsb-airspy"]
+    assert rep["hub"]["state"] == "simulated" and rep["ports"]["adsb-airspy"] == 30201
+    assert rep["merged"]["seen"] >= max(r["seen"] for r in rep["receivers"]) > 0
+    assert any(r["max_km"] > 0 for r in rep["receivers"])
+    assert ext.health() == []
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    ext.routes(app)
+    client = TestClient(app)
+    assert client.get("/api/adsb/compare").json()["stations"] == ["adsb", "adsb-airspy"]
+    assert client.post("/api/adsb/compare/reset").json() == {"ok": True}
+    assert ext.payload()["merged"]["seen"] == 0
+
+
+def test_extension_off_when_merge_is_off(tmp_path):
+    path = tmp_path / "s.yaml"
+    path.write_text(TWO + "adsb: {merge: false}\n")
+    assert adsb.make_extension(None, cfg.load(path), object()) is None
+
+
+def test_hub_restarts_and_reports_missing_program(tmp_path, monkeypatch):
+    hub = adsb.Hub(["no-such-readsb-here", "--write-json", str(tmp_path / "j")])
+    hub.ensure(0.0)
+    assert not hub.running and "not installed" in hub.problem
+    hub = adsb.Hub(["sh", "-c", "echo hello; exit 3", str(tmp_path / "j")])
+    hub.ensure(0.0)
+    hub.proc.wait(5)
+    hub.ensure(1.0)  # notices the exit and backs off
+    assert hub.restarts == 1 and not hub.running
+    hub.ensure(1.5)
+    assert hub.proc is None  # still backing off
+    hub.ensure(100.0)
+    assert hub.proc is not None
+    hub.stop()
+    assert hub.summary()["restarts"] == 1

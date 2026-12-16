@@ -326,3 +326,68 @@ def make_extension(args, config: Config, manager) -> TxGuard:
         token_set=bool(getattr(args, "token_set", False)),
     )
     return guard
+
+
+# -- `sdrbox tx`: the administrator's switch for the TX page ---------------------
+
+
+def cmd_tx(args, out) -> int:
+    from pathlib import Path
+
+    from . import config as cfg
+    from .cli import DEFAULT_TOKEN_FILE
+    from .txconsole import TX_SWITCH
+
+    switch = Path(args.switch) if args.switch else TX_SWITCH
+    if args.action in ("on", "off"):
+        try:
+            if args.action == "on":
+                switch.parent.mkdir(parents=True, exist_ok=True)
+                switch.write_text(
+                    "TX page enabled by `sdrbox tx on`; `sudo sdrbox tx off` removes this file.\n"
+                )
+            else:
+                switch.unlink(missing_ok=True)
+        except OSError as exc:
+            out.write(f"error: cannot change {switch}: {exc} (run it with sudo)\n")
+            return 1
+        out.write(f"TX page switched {args.action} ({switch}); no restart needed.\n")
+    token = Path(args.token_file or DEFAULT_TOKEN_FILE)
+    from .regions import licence
+
+    lic = None
+    try:
+        lic = licence(cfg.load(args.config))
+    except (cfg.ConfigError, OSError) as exc:
+        out.write(f"warning: {exc}\n")
+    call = (lic or {}).get("callsign")
+    checks = [
+        ("switch", switch.is_file(), f"{switch} (or serve --allow-tx)"),
+        ("token", token.is_file(), f"{token} (sudo sdrbox token)"),
+        (
+            "callsign",
+            bool(call),
+            f"licence: callsign in {args.config}" + (f": {call}" if call else ""),
+        ),
+    ]
+    for name, ok, where in checks:
+        out.write(f"  {'ok ' if ok else 'NO '} {name:9} {where}\n")
+    ready = all(ok for _, ok, _ in checks[1:])
+    on = checks[0][1]
+    out.write(
+        "The TX page can transmit.\n"
+        if on and ready
+        else "The TX page is off"
+        + ("" if on else " (switch off; serve --allow-tx also turns it on)")
+        + ("." if ready else "; it also needs every line above marked ok.")
+        + "\n"
+    )
+    return 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("tx", help="turn the dashboard's TX page on or off, show what it needs")
+    p.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    p.add_argument("--switch", help="the switch file (default /etc/sdrbox/tx-enabled)")
+    p.add_argument("--token-file", help="dashboard token file (default /etc/sdrbox/token)")
+    p.set_defaults(func=cmd_tx)

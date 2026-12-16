@@ -1,0 +1,12 @@
+[Unit]
+Description=sdrbox housekeeping: free disk space when low, fix file owners
+Documentation=file:///usr/share/doc/sdrbox/README.md
+ConditionPathExists=/usr/bin/sdrbox
+
+[Service]
+Type=oneshot
+# Exit 1 = still low on space after cleaning (the health check and doctor say so).
+SuccessExitStatus=1
+ExecStart=/usr/bin/sdrbox clean
+Nice=10
+IOSchedulingClass=idle

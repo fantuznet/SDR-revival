@@ -11,6 +11,12 @@
 #           source: file:<rec>.sigmf-meta to replay a recording instead.
 # openwebrx: where OpenWebRX+ keeps its settings and how to restart it. sdrbox
 #           writes the devices of running openwebrx stations there.
+# gain:     leave it out and sdrbox auto-tunes the radio for the station's
+#           band before it starts (stored per radio and band, refined from
+#           decodes); a number or gain_stages: {LNA: 24, VGA: 30} fixes it;
+#           gain: agc leaves it to the radio. Policy: an autotune: section
+#           (prelaunch: quick|stored|off, refine: observe|explore|off), or
+#           the dashboard's Gain panel. See docs/gain.md.
 
 #
 # RTL sticks usually all ship as serial 00000001: give each its own first
@@ -33,8 +39,13 @@ devices:
 stations:
   # Aircraft for the map (adsb/docker-compose.yml, docs/adsb.md). readsb also
   # takes gain (dB, lower it near an airport), bias_tee: true (V3 only, for an
-  # LNA on the mast) and beast_port (default 30005).
+  # LNA on the mast). Every ADS-B station feeds one merged readsb on port
+  # 30005 (the map's), so a second radio adds to the same map, and the
+  # dashboard's "ADS-B receivers" panel compares them (adsb: section below).
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
+  # A second ADS-B receiver, e.g. another antenna or direction: start it from
+  # the dashboard and both feed the map. Its own Beast port: `sdrbox adsb`.
+  adsb-airspy: {device: airspy, run: decoder, decoder: readsb, freq: 1090M, autostart: false}
   ism:     {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}
   aprs:    {device: rtl-3, run: decoder, decoder: direwolf, freq: 144.8M}
   # The same on the Airspy, HackRF or bladeRF: sdrdsp demodulates and feeds
@@ -111,6 +122,13 @@ tx_guard:
 # the ADS-B map is centred on it. Put your real position only in
 # /etc/sdrbox/stations.yaml (never in a public repository).
 location: {lat: 47.37, lon: 8.54, alt: 410}
+
+# ADS-B merging (docs/adsb.md, "Several receivers"). All optional:
+# adsb:
+#   merge: true          false = old layout, one ADS-B station serves 30005 itself
+#   beast_port: 30005    merged output, read by the map
+#   beast_in: 30004      Beast input for feeders elsewhere (a Pi, another box)
+#   window: 900          seconds the receiver comparison looks back
 
 # Orbital elements for satellite schedules (needs: pip install 'sdrbox[sat]').
 # By default they are fetched from CelesTrak (OMM JSON) and cached for 12 h;

@@ -11,7 +11,9 @@ change if it ever faces anything else.
 | 8073 | OpenWebRX+ |
 | 8078 | Aircraft map, tar1090 ([adsb.md](adsb.md)) |
 | 8100 | Ship map, AIS-catcher's web server ([ais-acars.md](ais-acars.md)) |
-| 30005 | readsb Beast output (the map reads it; feeders may too) |
+| 30005 | merged readsb Beast output (the map reads it; feeders may too) |
+| 30003, 30004 | merged readsb SBS output and Beast input for other feeders |
+| 30200-30399 | each ADS-B receiver's own Beast port, and the Airspy's link to its readsb |
 | 55132 | SoapyRemote (only if you run it) |
 
 ufw alone does not protect OpenWebRX+: Docker publishes container ports

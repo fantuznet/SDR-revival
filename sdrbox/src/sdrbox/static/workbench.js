@@ -139,7 +139,10 @@
     if (!r.ok) { $("wb-err").textContent = (await r.json()).detail; return; }
     const {run} = await r.json();
     $("wb-err").textContent = `run ${run} started`;
-    setTimeout(() => showRun(run), 1500);
+    // Show the new run shortly, unless the user opens something else first
+    // (a later Compare or run link must not be overwritten by this).
+    clearTimeout(showTimer);
+    showTimer = setTimeout(() => showRun(run), 1500);
     loadRuns();
   };
 
@@ -159,8 +162,10 @@
       cb.checked ? picked.add(id) : picked.delete(id);
       $("wb-compare").disabled = picked.size !== 2;
     };
-    for (const a of $("wb-runs").querySelectorAll("a[data-show]")) a.onclick = (e) => { e.preventDefault(); showRun(Number(a.dataset.show)); };
+    for (const a of $("wb-runs").querySelectorAll("a[data-show]")) a.onclick = (e) => { e.preventDefault(); clearTimeout(showTimer); showRun(Number(a.dataset.show)); };
   }
+
+  let showTimer = null;
 
   async function showRun(id) {
     const r = await api(`/api/runs/${id}?limit=300`);
@@ -176,6 +181,7 @@
   }
 
   $("wb-compare").onclick = async () => {
+    clearTimeout(showTimer);
     const [a, b] = [...picked].sort((x, y) => x - y);
     const r = await api(`/api/runs/compare?a=${a}&b=${b}`);
     if (!r.ok) { $("wb-out").textContent = (await r.json()).detail; return; }
