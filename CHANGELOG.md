@@ -334,6 +334,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   every request; the experiment check no longer starts a process on the
   server's event loop (which froze every page meanwhile); timeouts and
   network errors are reported.
+- The `sdrdsp-vulkan` package ships its library stripped (52 KB instead of
+  248 KB) and linked with full RELRO and the stack protector, as a Debian
+  build would; lintian reported it as an error. CI now runs lintian on
+  `sdrdsp-vulkan` too, on Debian and Ubuntu, amd64 and arm64.
 - Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
   were each rounded to whole samples, so at 13 wpm key edges wandered up to
   96 µs from PARIS timing; now 10 µs at most.
