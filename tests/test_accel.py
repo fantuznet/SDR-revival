@@ -352,13 +352,13 @@ def test_multi_with_shared_channelizer(tmp, mode):
           name = "s20"
           freq = "144.6M"
           mode = "nbfm"
-          out = "wav:{tmp}/s20.wav"
+          out = "wav:{tmp.as_posix()}/s20.wav"
           [[receiver.channel]]
           name = "empty"
           freq = "145.2M"
           mode = "nbfm"
           squelch = -40
-          out = "wav:{tmp}/empty.wav"
+          out = "wav:{tmp.as_posix()}/empty.wav"
     """)
     )
     env = {**os.environ, "SDRDSP_VULKAN_SOFTWARE": "1"}

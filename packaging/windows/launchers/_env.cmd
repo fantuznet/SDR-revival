@@ -1,3 +1,4 @@
+@echo off
 @rem Shared setup for the sdrbox launchers: called with "call", never run alone.
 @rem Everything stays inside this folder: the program in python\ and app\,
 @rem settings, logs and recordings in data\ (or SDRBOX_ROOT if you set it).

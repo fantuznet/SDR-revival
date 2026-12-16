@@ -303,18 +303,21 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
         return argv, "rtl_433"
     # FM audio decoders: sdrdsp demodulates, the decoder reads the audio as from rtl_fm.
     if st.decoder == "direwolf":
-        out, consumer = "fd:3", commands.direwolf_cmd(settings, 48000)
+        out, consumer = oscompat.sample_out(), commands.direwolf_cmd(settings, 48000)
     else:
         modes = st.extra.get("modes", ["POCSAG512", "POCSAG1200", "POCSAG2400"])
         flags = " ".join(f"-a {shlex.quote(m)}" for m in modes)
-        out, consumer = "fd:3:22050", f"multimon-ng -t raw {flags} -"
+        out, consumer = oscompat.sample_out(22050), f"multimon-ng -t raw {flags} -"
     rx = [*prefix, "rx", f"file:{path}", str(st.freq), "nbfm", "--out", out]
     if realtime:
         rx.append("--realtime")
     sdrdsp_jobs.assert_receive_only(rx)
     # fd 3 carries the audio; GNU Radio's own chatter on stdout goes to stderr.
     # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
-    pipe = f"{shlex.join(rx)} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | {consumer}"
+    pipe = (
+        f"{shlex.join(rx)}{oscompat.SAMPLE_REDIRECT} | dd bs=4096 iflag=fullblock status=none | "
+        f"{consumer}"
+    )
     return oscompat.shell_argv(pipe), st.decoder
 
 

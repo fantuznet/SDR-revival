@@ -436,7 +436,7 @@ def _sdrdsp_pipe(
     regroup = "dd bs=4096 iflag=fullblock status=none | " if dd else ""
     script = (
         f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
-        f"{shlex.join(argv)} 3>&1 1>&2 | {regroup}{consumer}"
+        f"{shlex.join(argv)}{oscompat.SAMPLE_REDIRECT} | {regroup}{consumer}"
     )
     return oscompat.shell_argv(script)
 
@@ -452,7 +452,7 @@ def _sdrdsp_fm_pipe(
         s,
         command="rx",
         freq=st.freq or 0,
-        tail=["nbfm", "--out", f"fd:3:{audio}"],
+        tail=["nbfm", "--out", oscompat.sample_out(audio)],
         consumer=consumer.format(rate=audio),
         dd=True,
     )
@@ -575,7 +575,7 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
         s,
         command="iq",
         freq=AIS_CENTER,
-        tail=["--channel", str(AIS_SLICE), "--out", "fd:3"],
+        tail=["--channel", str(AIS_SLICE), "--out", oscompat.sample_out()],
         consumer=consumer,
     )
 
@@ -646,7 +646,7 @@ def _acarsdec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
         s,
         command="iq",
         freq=mid,
-        tail=["--channel", str(rate), "--out", "fd:3"],
+        tail=["--channel", str(rate), "--out", oscompat.sample_out()],
         consumer=consumer,
         dc_offset=max(DC_OFFSET_HZ, rate // 2 + 100_000),
     )

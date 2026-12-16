@@ -32,6 +32,20 @@ else:
     GROUP = {"start_new_session": True}
 
 
+# How sdrdsp hands samples to a decoder in a shell pipeline. On Linux the
+# samples go out on fd 3 and sdrdsp's own stdout is moved to stderr
+# (``sdrdsp ... --out fd:3 3>&1 1>&2 | decoder``). A native Windows program
+# only inherits fds 0-2, so there sdrdsp writes the samples to fd 1 and moves
+# its own messages to stderr itself (sdrdsp.sinks.sample_fd).
+SAMPLE_FD = 1 if WINDOWS else 3
+SAMPLE_REDIRECT = "" if WINDOWS else " 3>&1 1>&2"
+
+
+def sample_out(rate: int | str | None = None) -> str:
+    """The sdrdsp ``--out`` value for samples piped to a decoder."""
+    return f"fd:{SAMPLE_FD}" + (f":{rate}" if rate is not None else "")
+
+
 def signal_group(pid: int, sig: int) -> None:
     """Send ``sig`` to the process group led by ``pid`` (see the module docstring)."""
     if not WINDOWS:

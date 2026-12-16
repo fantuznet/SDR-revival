@@ -41,6 +41,9 @@ Check 'SoapySDR loads RTL-SDR, Airspy, HackRF and bladeRF modules' {
   }
 }
 Check 'SoapySDR Python bindings' { InEnv 'python -c "import SoapySDR; print(SoapySDR.getAPIVersion())"' }
+Write-Output 'radio tools in python\Library\bin:'
+Get-ChildItem "$Home_\python\Library\bin\*.exe" | Where-Object { $_.Name -match '(?i)rtl|hackrf|airspy|blade|soapy' } |
+  ForEach-Object { "    $($_.Name)" }
 Check 'driver tools on PATH' {
   foreach ($t in 'rtl_test', 'rtl_fm', 'hackrf_info', 'airspy_info', 'bladeRF-cli', 'SoapySDRUtil', 'sox') {
     $p = InEnv "where $t" | Select-Object -First 1
