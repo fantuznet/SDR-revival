@@ -341,6 +341,8 @@ def test_aprs_live_through_direwolf_at_the_radio_rate(tmp_path, driver):
     pytest.importorskip("gnuradio.gr")
     if not shutil.which("direwolf"):
         pytest.skip("direwolf not installed")
+    if sys.platform == "win32":
+        pytest.skip("Dire Wolf on Windows needs a sound card; CI runners have none")
     from sdrdsp.testsignal import write_test_recording
 
     rate, dtype = RADIOS[driver]
