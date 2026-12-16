@@ -149,7 +149,7 @@ def test_gnss_sdr_config():
     c = receiver.config(Path("/x.sigmf-data"), "ci16_le", 2.5e6, Path("/out"), 40_000)
     assert "SignalSource.item_type=ishort" in c and "Ishort_To_Complex" in c
     assert "Resampler.implementation=Pass_Through" in c and "internal_fs_sps=2500000" in c
-    assert "Acquisition_1C.doppler_max=40000" in c and "PVT.output_path=/out" in c
+    assert "Acquisition_1C.doppler_max=40000" in c and f"PVT.output_path={Path('/out')}" in c
     c = receiver.config(Path("/x"), "cf32_le", 10e6, Path("/o"))
     assert "Direct_Resampler" in c and "sample_freq_out=2500000" in c
     assert "SignalSource.item_type=gr_complex" in c
@@ -221,6 +221,7 @@ def l1_recording(tmp_path, seconds=0.05, freq=1575.42e6, name="r"):
     return sigmf_io.write_samples(tmp_path / name, x, 2.5e6, freq, datatype="ci16_le")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")
 def test_fix_with_a_stand_in_gnss_sdr(tmp_path):
     meta = l1_recording(tmp_path)
     res = receiver.fix(meta, tmp_path / "w", binary=fake_binary(tmp_path))
@@ -233,6 +234,7 @@ def test_fix_with_a_stand_in_gnss_sdr(tmp_path):
         receiver.fix(l1_recording(tmp_path, freq=1.2e9, name="off"), tmp_path / "w3", binary="x")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")
 def test_fix_reasons(tmp_path, monkeypatch):
     monkeypatch.setattr(receiver, "find_gnss_sdr", lambda: None)
     with pytest.raises(receiver.ReceiverError, match="not installed"):

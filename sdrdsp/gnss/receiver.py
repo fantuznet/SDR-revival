@@ -227,18 +227,18 @@ def fix(
     binary: str | None = None,
 ) -> dict:
     """Run GNSS-SDR on a SigMF recording; the fix, satellites and the nav file."""
-    binary = binary or find_gnss_sdr()
-    if not binary:
-        raise ReceiverError(
-            "gnss-sdr is not installed: sudo apt install gnss-sdr "
-            "(or sudo sdrbox extras install more-decoders)"
-        )
     meta = sigmf_io.read_meta(meta_path)
     centre = meta["frequency"]
     if centre and abs(centre - 1575.42e6) > 1e3:
         raise ReceiverError(
             f"the recording is centred at {centre / 1e6:.4f} MHz; GNSS-SDR needs it on "
             "GPS L1, 1575.42 MHz (sdrdsp gps record does that)"
+        )
+    binary = binary or find_gnss_sdr()
+    if not binary:
+        raise ReceiverError(
+            "gnss-sdr is not installed: sudo apt install gnss-sdr "
+            "(or sudo sdrbox extras install more-decoders)"
         )
     data = meta["data"]
     bps = sigmf_io.DATATYPES[meta["datatype"]][0]
