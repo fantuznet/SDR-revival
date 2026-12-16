@@ -13,6 +13,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrdsp cpu`: the CPU's SIMD level (x86-64-v1 to v4, NEON/ASIMD on the
+  Pi 3/4), what numpy dispatches to, VOLK, Vulkan, CUDA and OpenCL, with
+  advice; in `sdrbox doctor` too, and the dashboard's Benchmarks panel shows
+  the CPU level and VOLK state (docs/acceleration.md).
+- VOLK (GNU Radio's SIMD kernels) is profiled for each CPU it meets:
+  `sdrdsp volk status|profile|path`, `sdrdsp-volk.service` at every boot at
+  idle priority (a no-op on a known CPU, so live sticks moved between PCs
+  re-tune themselves), profiles in `/var/lib/sdrdsp/volk/<cpu id>`. sdrdsp
+  sets `VOLK_CONFIGPATH` itself; shells and desktops get it from
+  `/etc/profile.d` and `environment.d`.
+- Optional CUDA channelizer (`--accel cuda`, and first choice of `auto`)
+  when CuPy is installed and passes its check; falls back to Vulkan, then the
+  CPU, also mid-stream. Never shipped in the images. `sdrdsp accel` and
+  `sdrdsp perf` time it beside Vulkan and the CPU.
+- docs/acceleration.md: which CPU and GPU features are used, VOLK, and why
+  OpenCL, Windows ML, DirectML and VESA are not (research, with patterns from
+  the Recordbox STEMS GPU work).
+
 - TX page in the dashboard (`/tx`, the **Transmit** link) for licensed
   amateurs: CW beacon, NBFM test tone, APRS packets with your callsign, or
   playback of one of your own IQ recordings, from the HackRF or the bladeRF.

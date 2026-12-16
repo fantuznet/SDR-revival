@@ -204,6 +204,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
+| [docs/acceleration.md](docs/acceleration.md) | **CPU and GPU acceleration**: SIMD level of this CPU (SSE2 to AVX-512, NEON), VOLK profiled per CPU at boot, optional CUDA, `sdrdsp cpu`; why not OpenCL, Windows ML, DirectML |
 | [docs/nvidia.md](docs/nvidia.md) | **NVIDIA cards, Maxwell first** (GTX 745, GTX 750): the right driver branch (580 is the last) and its apt pin, NVK status per distribution, monitoring, limits, GTX 745 vs 750 speed |
 | [docs/system-tuning.md](docs/system-tuning.md) | **System limits for SDR**: USB buffers, autosuspend, socket buffers, CPU governor, zram, service limits on by default; real-time priority, writeback and IRQ balancing on request (`sdrbox tune`) |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |

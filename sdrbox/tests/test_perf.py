@@ -11,7 +11,7 @@ from sdrbox import perf
 
 CPUINFO_X86 = """processor\t: 0
 model name\t: Intel(R) Core(TM) i5-4590 CPU @ 3.30GHz
-flags\t\t: fpu sse4_2 avx avx2 fma
+flags\t\t: fpu sse2 pni ssse3 cx16 sse4_1 sse4_2 popcnt lahf_lm avx xsave avx2 fma bmi1 bmi2 f16c abm movbe
 processor\t: 1
 model name\t: Intel(R) Core(TM) i5-4590 CPU @ 3.30GHz
 """
@@ -33,9 +33,21 @@ def test_cpu_info(tmp_path):
     assert perf.cpu_info(p) == {
         "model": "Intel(R) Core(TM) i5-4590 CPU @ 3.30GHz",
         "simd": ["sse4_2", "avx", "avx2", "fma"],
+        "level": "x86-64-v3",
     }
     p.write_text(CPUINFO_PI4)
-    assert perf.cpu_info(p) == {"model": "Cortex-A72", "simd": ["asimd"]}
+    assert perf.cpu_info(p) == {"model": "Cortex-A72", "simd": ["asimd"], "level": "armv8-a"}
+
+
+def test_cpu_level_old_x86_and_volk_profile(tmp_path):
+    assert perf.cpu_level({"fpu", "sse", "sse2", "pni", "ssse3"}) == "x86-64-v1"
+    westmere = {"fpu", "sse2", "cx16", "lahf_lm", "popcnt", "pni", "sse4_1", "sse4_2", "ssse3"}
+    assert perf.cpu_level(westmere) == "x86-64-v2"
+    assert perf.cpu_level(westmere | {"avx", "xsave"}) == "x86-64-v2"  # Sandy Bridge: AVX only
+    assert perf.cpu_level({"half", "neon", "vfpv4"}) in ("armv7", "armv8-a")
+    assert perf.volk_profile(tmp_path) is None
+    (tmp_path / "info.json").write_text('{"date": "2026-12-16 01:00 UTC"}')
+    assert perf.volk_profile(tmp_path) == "2026-12-16 01:00 UTC"
 
 
 def test_os_release_and_memory(tmp_path):

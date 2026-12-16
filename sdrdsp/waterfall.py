@@ -47,7 +47,8 @@ def _gpu_spectrum(bins, counts, win, mode):
     from . import accel
 
     mode = accel.resolve_mode(mode)
-    if mode in ("off", "cpu") or bins & (bins - 1) or not accel.gpu_available():
+    # Waterfall FFTs are small: only the Vulkan path is worth a GPU round trip.
+    if mode in ("off", "cpu", "cuda") or bins & (bins - 1) or not accel.probe().get("selected"):
         return None
     from .accel.vulkan import Spectrum, VulkanError
 
@@ -154,7 +155,7 @@ def add_parser(sub) -> None:
     p.add_argument("--seconds", type=float, help="length to show (default: all)")
     p.add_argument(
         "--accel",
-        choices=["auto", "vulkan", "cpu", "off"],
+        choices=["auto", "cuda", "vulkan", "cpu", "off"],
         help="FFTs on a Vulkan GPU when there is one (auto)",
     )
     p.set_defaults(fn=cmd_waterfall)

@@ -177,6 +177,14 @@ check "sdrbox --simulate demo status" sdrbox --simulate demo status
 check "sdrbox --simulate demo devices" sdrbox --simulate demo devices
 check "sdr-record prints its usage" bash -c 'sdr-record 2>&1 | grep -q "Usage: sdr-record"'
 check "sdrdsp --help" sdrdsp --help
+check "VOLK unit enabled, profile path for shells" bash -c \
+  'test -L /etc/systemd/system/multi-user.target.wants/sdrdsp-volk.service &&
+   test -f /etc/profile.d/sdrdsp-volk.sh && test -f /usr/lib/environment.d/60-sdrdsp-volk.conf'
+check "sdrdsp volk profile (quick) writes this CPU's profile and the current link" bash -c \
+  'sdrdsp volk profile --iterations 5 --link && sdrdsp volk status &&
+   test -f /var/lib/sdrdsp/volk/current/volk/volk_config'
+check "sdrdsp cpu reports the CPU level and VOLK" bash -c \
+  'sdrdsp cpu --json --no-gpu | python3 -c "import json,sys; r=json.load(sys.stdin); assert r[\"cpu\"][\"level\"] and r[\"volk\"][\"profiled\"]"'
 check "sdrdsp testsignal (GNU Radio, no radio)" sdrdsp testsignal /tmp/sdrdsp-test --seconds 1
 check "sdrdsp invent demo all (inventions, numpy only)" sdrdsp invent demo all
 check "sdrdsp hub sources" sdrdsp hub sources

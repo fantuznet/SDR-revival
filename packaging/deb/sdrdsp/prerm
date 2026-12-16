@@ -1,6 +1,10 @@
 #!/bin/sh
 set -e
 
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  deb-systemd-invoke stop 'sdrdsp-volk.service' >/dev/null 2>&1 || true
+fi
+
 if command -v py3clean >/dev/null 2>&1 && python3 -c 'pass' 2>/dev/null; then
   py3clean -p sdrdsp
 else
