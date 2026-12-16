@@ -96,6 +96,9 @@ class Config:
         return None
 
 
+# `gain:` words instead of a number (sdrbox/gain.py).
+GAIN_MODES = {"tune": "tune", "auto-tune": "tune", "autotune": "tune", "agc": "agc", "auto": "agc"}
+
 _STATION_KEYS = {
     "device",
     "run",
@@ -147,6 +150,17 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         except ValueError as exc:
             raise ConfigError(f"station {name!r}: {exc}") from None
     gain = raw.get("gain")
+    gain_mode = None
+    if isinstance(gain, str) and gain.strip().lower() in GAIN_MODES:
+        # gain: tune -> auto-tune before every start without a fresh setting;
+        # gain: agc -> leave it to the radio / program (never tuned)
+        gain_mode = GAIN_MODES[gain.strip().lower()]
+        gain = None
+    stages = raw.get("gain_stages")
+    if stages is not None and (not isinstance(stages, dict) or not stages):
+        raise ConfigError(f"station {name!r}: gain_stages is a mapping like {{LNA: 32, VGA: 20}}")
+    if stages is not None and gain is not None:
+        raise ConfigError(f"station {name!r}: set gain or gain_stages, not both")
     if gain is not None:
         try:
             gain = float(gain)
@@ -180,7 +194,10 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         profiles=tuple(str(p) for p in profiles),
         offset=offset,
         autostart=autostart,
-        extra={k: v for k, v in raw.items() if k not in _STATION_KEYS},
+        extra={
+            **{k: v for k, v in raw.items() if k not in _STATION_KEYS},
+            **({"gain_mode": gain_mode} if gain_mode else {}),
+        },
     )
 
 
@@ -289,10 +306,11 @@ def parse(data: dict[str, Any]) -> Config:
                 "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
-    from . import remotes
+    from . import alerts, remotes
 
     try:
         remotes.parse(sections.get("remotes"))
+        alerts.parse(sections.get("alerts"))
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
     return Config(devices=devices, stations=stations, sections=sections)
@@ -303,7 +321,18 @@ def load(path: str | Path = DEFAULT_PATH) -> Config:
         text = Path(path).read_text()
     except FileNotFoundError:
         raise ConfigError(f"stations file not found: {path}") from None
-    return parse(yaml.safe_load(text) or {})
+    return with_location(parse(yaml.safe_load(text) or {}))
+
+
+def with_location(conf: Config) -> Config:
+    """The config with the position set from the dashboard, if any
+    (/var/lib/sdrbox/location.yaml, see sdrbox.location), in `location:`."""
+    import dataclasses
+
+    from . import location
+
+    sections = location.merged(conf.sections)
+    return conf if sections is conf.sections else dataclasses.replace(conf, sections=sections)
 
 
 @dataclass(frozen=True)

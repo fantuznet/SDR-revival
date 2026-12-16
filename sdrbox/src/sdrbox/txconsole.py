@@ -58,6 +58,11 @@ from .units import format_hz, parse_hz
 
 OWNER = "TX console"
 DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
+# `sudo sdrbox tx on` creates it: the same as `serve --allow-tx`, without a restart.
+TX_SWITCH = native("/etc/sdrbox/tx-enabled")
+# Radio options that matter for TX; RX-only ones (biastee, amp, ...) stay out.
+TX_OPTIONS = ("xb200",)
+BANDS_RETRY = 60.0  # seconds before asking sdrdsp for the bands again after a failure
 MODES = {
     "cw": "CW beacon",
     "nbfm": "Test tone (NBFM)",
@@ -144,6 +149,18 @@ def parse_section(raw: Any) -> ConsoleConfig:
     )
 
 
+def parse_freq(value: Any) -> float:
+    """Like parse_hz, but a plain number below 100 000 is MHz: 432.5 = 432.5 MHz."""
+    text = str(value).strip().replace("_", "")
+    try:
+        plain = float(text)  # no suffix
+    except ValueError:
+        return parse_hz(value)
+    if not 0 < plain < 1e5:
+        return parse_hz(value)
+    return plain * 1e6
+
+
 def _now_iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
 
@@ -201,6 +218,7 @@ class TxConsole:
         *,
         allow_tx: bool,
         token_set: bool,
+        switch: Path | None = None,
         popen: Callable[..., Any] = subprocess.Popen,
         run: Callable[..., Any] = subprocess.run,
         clock: Callable[[], float] = time.time,
@@ -210,6 +228,7 @@ class TxConsole:
         self.guard = guard
         self.conf = conf
         self.allow_tx = allow_tx
+        self.switch = TX_SWITCH if switch is None else switch
         self.token_set = token_set
         self.popen = popen
         self.run = run
@@ -220,6 +239,9 @@ class TxConsole:
         self.last: Transmission | None = None
         self._lock = threading.RLock()
         self._bands: list | None = None
+        self._bands_file: str | None = None
+        self._bands_error: str | None = None
+        self._bands_retry = 0.0
 
     # -- what is allowed ----------------------------------------------------
     @property
@@ -244,11 +266,19 @@ class TxConsole:
         lic = self.licence() or {}
         return str(lic.get("callsign") or "").upper() or None
 
+    def switched_on(self) -> str | None:
+        """How TX was turned on: the serve flag or the switch file (checked live)."""
+        if self.allow_tx:
+            return "sdrbox serve --allow-tx"
+        if self.switch.is_file():
+            return f"{self.switch} (sudo sdrbox tx on)"
+        return None
+
     def reasons(self) -> list[str]:
         """Why the page cannot transmit; empty when it can."""
         out = []
-        if not self.allow_tx:
-            out.append("TX is off: start sdrbox serve with --allow-tx")
+        if not self.switched_on():
+            out.append("TX is off: run `sudo sdrbox tx on` (or start sdrbox serve with --allow-tx)")
         if not self.token_set:
             out.append("no dashboard token: create one with `sudo sdrbox token` first")
         if not self.callsign():
@@ -303,22 +333,29 @@ class TxConsole:
         return [{k: c.get(k) for k in keep} for c in caps if c.get("seconds")]
 
     # -- sdrdsp -------------------------------------------------------------------
-    def _sdrdsp(self) -> tuple[list[str], Path]:
-        from .sdrdsp_jobs import default_python, default_repo_dir
-
-        return [default_python(), "-m", "sdrdsp"], default_repo_dir()
+    def _sdrdsp(self) -> tuple[list[str], Path | None]:
+        """How every sdrbox feature runs sdrdsp: the checkout on PYTHONPATH (an
+        installed sdrdsp package is found without it), GNU Radio's python3."""
+        s = self.manager.settings
+        prefix = [s.sdrdsp_python, "-m", "sdrdsp"]
+        if Path(s.sdrdsp_dir, "sdrdsp").is_dir():
+            prefix = ["env", f"PYTHONPATH={s.sdrdsp_dir}", *prefix]
+        return prefix, None
 
     def bands(self) -> list[dict]:
-        if self._bands is None:
-            base, cwd = self._sdrdsp()
-            try:
-                res = self.run(
-                    [*base, "tx-bands"], cwd=cwd, capture_output=True, text=True, timeout=30
-                )
-                self._bands = json.loads(res.stdout)["bands"] if res.returncode == 0 else []
-            except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-                return []
-        return self._bands
+        """The allowlist from sdrdsp; a failure is kept for a minute (the page polls)."""
+        if self._bands is not None or time.monotonic() < self._bands_retry:
+            return self._bands or []
+        base, cwd = self._sdrdsp()
+        try:
+            res = self.run([*base, "tx-bands"], cwd=cwd, capture_output=True, text=True, timeout=30)
+            data = json.loads(res.stdout)
+            self._bands, self._bands_file = data["bands"], data.get("file")
+            self._bands_error = None
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            self._bands_retry = time.monotonic() + BANDS_RETRY
+            self._bands_error = f"cannot run sdrdsp ({' '.join(base)} tx-bands): {exc}"
+        return self._bands or []
 
     def _check(self, argv: list[str]) -> dict:
         base, cwd = self._sdrdsp()
@@ -356,7 +393,7 @@ class TxConsole:
         if mode not in self.conf.modes:
             raise ConsoleError(f"mode must be one of {', '.join(self.conf.modes)}", 422)
         try:
-            freq = int(parse_hz(body.get("freq")))
+            freq = int(parse_freq(body.get("freq")))
             gain = float(body.get("gain", dev["gain_default"]))
             packets = int(body.get("packets", 1))
         except (TypeError, ValueError) as exc:
@@ -422,7 +459,8 @@ class TxConsole:
         if request["amp"]:
             out.append("--allow-amp")
         for k, v in r.spec.options.items():  # e.g. xb200=auto for the bladeRF on 2 m
-            out += ["--setting", f"{k}={v}"]
+            if k in TX_OPTIONS:
+                out += ["--setting", f"{k}={v}"]
         return out
 
     # -- audit ------------------------------------------------------------------
@@ -449,7 +487,13 @@ class TxConsole:
 
     def audit_tail(self, limit: int = 50) -> list[dict]:
         try:
-            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+            with self.audit_path.open("rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 256 * 1024))
+                lines = fh.read().decode("utf-8", "replace").splitlines()
+            if size > 256 * 1024:
+                lines = lines[1:]  # the first one is cut
         except OSError:
             return []
         out = []
@@ -485,7 +529,7 @@ class TxConsole:
         with self._lock:
             self._expire()
             self.armed = {armed.id: armed}  # one armed request at a time
-        pause = self._will_pause(request["freq"])
+        pause = self._will_pause(request["freq"], request["device"])
         return {
             "arm_id": armed.id,
             "expires_in": self.conf.arm_seconds,
@@ -495,8 +539,8 @@ class TxConsole:
             "will_pause": pause,
         }
 
-    def _will_pause(self, freq: int) -> dict[str, str]:
-        """Running stations the guard will pause (the radio's own one too)."""
+    def _will_pause(self, freq: int, device: str | None = None) -> dict[str, str]:
+        """Running stations the guard will pause, the radio's own one too."""
         from .txguard import RUNNING, affected
 
         jobs = self.manager.supervisor.jobs()
@@ -506,13 +550,17 @@ class TxConsole:
             for n, why in affected(self.manager.config, self.guard.guard, freq).items()
             if n in running
         }
+        r = self.manager.resolved.get(device) if device else None
+        if r is not None and r.device is not None:
+            for job in self.manager.supervisor.active_on(r.device.key):
+                out.setdefault(job.name, "holds the transmitting radio")
         return out
 
     def _audit_refusal(self, event: str, client: str, body: Any, reason: str) -> None:
         keep = ("device", "freq", "mode", "gain", "amp")
         req = {k: body.get(k) for k in keep} if isinstance(body, dict) else {}
         with contextlib.suppress(TypeError, ValueError):  # else logged as typed
-            req["freq"] = int(parse_hz(req["freq"])) if req.get("freq") is not None else None
+            req["freq"] = int(parse_freq(req["freq"])) if req.get("freq") is not None else None
         with contextlib.suppress(ConsoleError):
             self.audit(event, client=client, reason=reason, **req)
 
@@ -687,6 +735,7 @@ class TxConsole:
         return {
             "enabled": not self.reasons(),
             "reasons": self.reasons(),
+            "switched_on_by": self.switched_on(),
             "simulated": self.simulated,
             "callsign": self.callsign(),
             "licence": self.licence(),
@@ -695,6 +744,8 @@ class TxConsole:
             "guard": {"guard": guard.guard, "pause": list(guard.pause)},
             "devices": self.devices(),
             "bands": self.bands(),
+            "bands_file": self._bands_file,
+            "bands_error": self._bands_error,
             "recordings": self.recordings() if "playback" in self.conf.modes else [],
             "armed": (
                 {
@@ -702,7 +753,7 @@ class TxConsole:
                     "expires_in": round(max(0.0, armed.expires - now), 1),
                     "request": armed.request,
                     "plan": armed.plan,
-                    "will_pause": self._will_pause(armed.request["freq"]),
+                    "will_pause": self._will_pause(armed.request["freq"], armed.device),
                 }
                 if armed
                 else None

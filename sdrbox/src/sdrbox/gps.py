@@ -1,0 +1,799 @@
+"""GPS on the box: L1 snapshots whenever a radio is idle, clock error, position.
+
+Any radio that reaches 1575.42 MHz (Airspy, HackRF, bladeRF, RTL-SDR) can
+take a GPS snapshot when no station uses it. A snapshot is one second of
+L1, recorded and read by `sdrdsp gps snap`:
+
+    satellites heard, their C/N0 and Doppler, where they are in the sky
+    the radio's clock error (ppm), from the Doppler every satellite shows
+      against the Doppler the ephemeris predicts: a reference as good as a
+      few parts per billion, without a 10 MHz input
+    now and then a position fix (60 s, GNSS-SDR), which also brings the
+      ephemeris the clock measurement needs (kept in <data dir>/gps/nav)
+
+The panel shows the sky, each radio's measured clock next to the `ppm:` it
+runs with, and the latest fix; "Apply" writes a measured ppm into the
+stations file and "Use as station location" sets `location:` (both need
+`sdrbox serve --allow-edit`). Every clock measurement also goes into the
+calibration log, so `sdrbox calibrate log` shows each crystal's drift.
+
+A snapshot borrows the radio like the live spectrum does (lease "gps
+capture") and gives way at once when a station starts on it. Receive only.
+
+    GET  /api/gps                    radios, sky, clocks, fix, history
+    POST /api/gps/capture            {"device": "hackrf", "fix": false}
+    POST /api/gps/cancel
+    POST /api/gps/apply-ppm          {"device": "hackrf"}
+
+Settings in the stations file (all optional):
+
+    gps:
+      radios: [hackrf, airspy]   # default: every radio that reaches L1
+      every: 30m                 # snapshot per idle radio (0: only on demand)
+      fix_every: 12h             # position fix when a radio hears 4+ satellites
+      fix_seconds: 60
+      bias_tee: [hackrf]         # radios with an ACTIVE GPS antenna to power
+      keep_iq: false             # keep the recordings (data dir/recordings/gps)
+
+The bias tee stays off unless the radio is listed: 3-5 V into a passive
+antenna or a DC-shorted loop is not something to do by default.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+from . import oscompat
+from .extensions import Extension
+from .inventory import SimulatedBackend
+from .leases import DeviceBusy
+
+OWNER = "gps capture"
+L1 = 1575.42e6
+DRIVERS = ("airspy", "hackrf", "bladerf", "rtlsdr")  # sdrdsp.gnss.plan.PLANS
+TICK_S = 20.0
+# No automatic snapshot this soon after start: stations take their radios first.
+START_DELAY_S = 120.0
+DEFAULT_EVERY_S = 30 * 60.0
+DEFAULT_FIX_EVERY_S = 12 * 3600.0
+DEFAULT_FIX_S = 60.0
+FIX_MIN_SATS = 4
+KEEP_RESULTS = 2000
+LOCKED_PPM = 0.2  # clock: external radios must read within this
+HISTORY = 50
+# After giving way, leave a radio alone this long: the station that asked may
+# still be stopping the previous job before it takes the lease itself.
+YIELD_S = 60.0
+
+
+class GpsError(ValueError):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+def _seconds(value: Any, default: float) -> float:
+    if value in (None, ""):
+        return default
+    if value in (0, "0", False, "off", "never"):
+        return 0.0
+    from .scheduler import parse_duration
+
+    return parse_duration(value).total_seconds()
+
+
+class Settings:
+    def __init__(self, sections: dict | None):
+        raw = (sections or {}).get("gps")
+        raw = raw if isinstance(raw, dict) else {}
+        self.enabled = bool(raw.get("enabled", True))
+        radios = raw.get("radios", "all")
+        self.radios: list[str] | None = None if radios in (None, "all") else list(radios)
+        self.every = _seconds(raw.get("every"), DEFAULT_EVERY_S)
+        self.fix_every = _seconds(raw.get("fix_every"), DEFAULT_FIX_EVERY_S)
+        self.fix_seconds = float(raw.get("fix_seconds") or DEFAULT_FIX_S)
+        bias = raw.get("bias_tee", [])
+        if isinstance(bias, bool):
+            self.bias: bool | set[str] = bias
+        elif isinstance(bias, str):
+            self.bias = {bias}
+        else:
+            self.bias = {str(b) for b in bias or []}
+        self.keep_iq = bool(raw.get("keep_iq", False))
+
+    def bias_for(self, device: str) -> bool:
+        return self.bias if isinstance(self.bias, bool) else device in self.bias
+
+    def as_dict(self) -> dict:
+        return {
+            "enabled": self.enabled,
+            "radios": self.radios or "all",
+            "every_s": self.every,
+            "fix_every_s": self.fix_every,
+            "fix_seconds": self.fix_seconds,
+            "bias_tee": self.bias if isinstance(self.bias, bool) else sorted(self.bias),
+            "keep_iq": self.keep_iq,
+        }
+
+
+def compact(res: dict, device: str, driver: str) -> dict:
+    """What the results log keeps of one `sdrdsp gps snap` result."""
+    snap = res.get("snapshot") or {}
+    out: dict[str, Any] = {
+        "time": round(time.time(), 1),
+        "device": device,
+        "driver": driver,
+        "simulated": bool(res.get("simulated")),
+    }
+    if "error" in res:
+        out["error"] = res["error"]
+    if "error" in snap:
+        out["error"] = snap["error"]
+    if snap and "error" not in snap:
+        out["heard"] = snap.get("heard", 0)
+        out["clock"] = snap.get("clock")
+        out["satellites"] = [
+            {
+                k: (round(v, 2) if isinstance(v, float) else v)
+                for k, v in s.items()
+                if k in ("prn", "cn0_dbhz", "doppler_hz", "elevation", "azimuth", "weak")
+            }
+            for s in snap.get("satellites", [])
+        ]
+        out["sky"] = snap.get("sky", [])
+        out["ephemeris"] = snap.get("ephemeris")
+    fix = res.get("fix")
+    if fix:
+        out["fix"] = {
+            k: fix.get(k)
+            for k in ("ok", "position", "tracked", "satellites", "why", "simulated")
+            if k in fix
+        }
+    if res.get("recording"):
+        out["recording"] = res["recording"]
+    return out
+
+
+class Capture:
+    """One running `sdrdsp gps snap`."""
+
+    def __init__(self, device: str, key: str, fix: bool, argv: list[str], popen, on_exit):
+        self.device = device
+        self.key = key
+        self.fix = fix
+        self.argv = argv
+        self.started = time.time()
+        self.stopping: str | None = None
+        self.on_exit = on_exit
+        self.proc = popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            # Its own process group: stopping it stops `sdrdsp record` (and
+            # GNSS-SDR) under it too, so the radio is closed at once.
+            **oscompat.GROUP,
+        )
+        self.thread = threading.Thread(target=self._wait, name=f"gps {device}", daemon=True)
+        self.thread.start()
+
+    def _wait(self) -> None:
+        try:
+            out, err = self.proc.communicate()
+        except Exception as exc:  # pragma: no cover - defensive
+            out, err = "", str(exc)
+        res: dict[str, Any] | None = None
+        for line in reversed((out or "").splitlines()):
+            try:
+                res = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if self.stopping:
+            res = {"error": f"stopped: {self.stopping}"}
+        elif res is None or (self.proc.returncode and "error" not in res):
+            tail = (err or out or "").strip().splitlines()[-1:] or [
+                f"sdrdsp exited with {self.proc.returncode}"
+            ]
+            res = {"error": tail[0][:300]}
+        self.on_exit(self, res)
+
+    def stop(self, why: str) -> None:
+        """Stop the whole capture; returns once the radio's lease is given back."""
+        if not self.stopping and self.proc.poll() is None:
+            self.stopping = why
+            with contextlib.suppress(OSError):
+                oscompat.signal_group(self.proc.pid, oscompat.SIGTERM)
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    oscompat.signal_group(self.proc.pid, oscompat.SIGKILL)
+                    self.proc.kill()
+        # Even when it had just ended: _done (which releases the lease) may
+        # still be on its way.
+        if threading.current_thread() is not self.thread:
+            self.thread.join(timeout=10)
+
+    def view(self) -> dict:
+        return {
+            "device": self.device,
+            "fix": self.fix,
+            "since": self.started,
+            "seconds": round(time.time() - self.started, 1),
+        }
+
+
+class GpsExtension(Extension):
+    name = "gps"
+    script = "gps.js"
+
+    def __init__(
+        self,
+        manager: Any,
+        data_dir: Path | None = None,
+        stations_file: Any = None,
+        calibration_log: Path | None = None,
+        popen=subprocess.Popen,
+        simulate: bool | None = None,
+        tick: float = TICK_S,
+    ):
+        self.manager = manager
+        self.dir = Path(data_dir or Path(manager.settings.data_dir) / "gps")
+        self.results = self.dir / "results.jsonl"
+        self.nav = self.dir / "nav"
+        self.stations_file = stations_file
+        self.calibration_log = calibration_log
+        self.popen = popen
+        self._simulate = simulate
+        self.tick_s = tick
+        self.queue: deque[tuple[str, bool]] = deque()
+        self.capture: Capture | None = None
+        self.latest: dict[str, dict] = {}  # device -> last snapshot
+        self.last_fix: dict | None = None
+        self.last_try: dict[str, float] = {}
+        self.last_fix_try: dict[str, float] = {}
+        self.yielded: dict[str, float] = {}  # device key -> when a station asked for it
+        self.history: deque = deque(maxlen=400)
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.started_at = 0.0
+        self._load()
+
+    # -- wiring ------------------------------------------------------------
+    @property
+    def settings(self) -> Settings:
+        return Settings(getattr(self.manager.config, "sections", None))
+
+    @property
+    def simulated(self) -> bool:
+        if self._simulate is not None:
+            return self._simulate
+        return bool(self.manager.settings.demo) or isinstance(
+            self.manager.backend, SimulatedBackend
+        )
+
+    def attach(self, manager: Any) -> None:
+        self.manager = manager
+        preempt = getattr(manager, "preempt", None)
+        if preempt is not None:
+            preempt.append(self.give_way)
+
+    def start(self) -> None:
+        if self._thread is None:
+            # Run folders of snapshots killed hard (power cut, kill -9).
+            for stale in (self.dir / "tmp").glob(".snap-*"):
+                shutil.rmtree(stale, ignore_errors=True)
+            self.started_at = time.time()
+            self._thread = threading.Thread(target=self._loop, name="gps", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        cap = self.capture
+        if cap is not None:
+            cap.stop("sdrbox stopped")
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.tick_s):
+            try:
+                self.tick()
+            except Exception as exc:  # pragma: no cover - keep the loop alive
+                self.manager.feed.append(
+                    {"station": "gps", "received": time.time(), "data": {"error": str(exc)}}
+                )
+
+    def give_way(self, device_key: str, why: str = "") -> None:
+        self.yielded[device_key] = time.time()
+        cap = self.capture
+        if cap is not None and cap.key == device_key and not self.simulated:
+            cap.stop(why or "a station started on this radio")
+
+    # -- the results log -------------------------------------------------------
+    def _load(self) -> None:
+        try:
+            lines = self.results.read_text().splitlines()[-KEEP_RESULTS:]
+        except OSError:
+            return
+        for line in lines:
+            try:
+                self._remember(json.loads(line))
+            except (ValueError, TypeError, AttributeError):
+                continue
+
+    def _remember(self, entry: dict) -> None:
+        dev = entry.get("device")
+        if not dev:
+            return
+        if "heard" in entry or "error" in entry:
+            self.latest[dev] = entry
+        clk = entry.get("clock") or {}
+        if clk.get("ppm") is not None:
+            self.history.append(
+                {
+                    "time": entry["time"],
+                    "device": dev,
+                    "ppm": clk["ppm"],
+                    "method": clk.get("method"),
+                    "sigma_ppm": clk.get("sigma_ppm"),
+                }
+            )
+        fix = entry.get("fix") or {}
+        if fix.get("ok") and fix.get("position"):
+            self.last_fix = {**fix["position"], "time": entry["time"], "device": dev}
+            if fix.get("simulated"):
+                self.last_fix["simulated"] = True
+        self.last_try[dev] = max(self.last_try.get(dev, 0), entry.get("time", 0))
+        if "fix" in entry:
+            self.last_fix_try[dev] = max(self.last_fix_try.get(dev, 0), entry.get("time", 0))
+
+    def _append(self, entry: dict) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            with open(self.results, "a") as fh:
+                fh.write(json.dumps(entry, sort_keys=True) + "\n")
+            if self.results.stat().st_size > KEEP_RESULTS * 4000:
+                keep = self.results.read_text().splitlines()[-KEEP_RESULTS:]
+                self.results.write_text("\n".join(keep) + "\n")
+        except OSError:
+            pass
+
+    def _log_clock(self, entry: dict) -> None:
+        clk = entry.get("clock") or {}
+        if clk.get("method") != "ephemeris" or self.calibration_log is None:
+            return
+        from . import calibration
+
+        calibration.append(
+            Path(self.calibration_log),
+            {
+                "kind": "ppm",
+                "time": entry["time"],
+                "device": entry["device"],
+                "driver": entry["driver"],
+                "method": "gps",
+                "reference": f"GPS L1, {clk.get('satellites')} satellites",
+                "ppm": clk["ppm"],
+                "detail": {
+                    k: clk.get(k) for k in ("sigma_ppm", "residual_ppm", "spread_hz", "applied_ppm")
+                },
+            },
+        )
+
+    # -- radios ----------------------------------------------------------------
+    def radios(self) -> list[dict]:
+        """Every radio and whether it can take a GPS snapshot now."""
+        s = self.settings
+        sim = self.simulated
+        out = []
+        for name, r in self.manager.resolved.items():
+            dev = r.device
+            driver = r.spec.match.get("driver") or (dev.driver if dev else "")
+            if driver not in DRIVERS:
+                continue
+            item: dict[str, Any] = {
+                "name": name,
+                "driver": driver,
+                "present": dev is not None,
+                "listed": s.radios is None or name in s.radios,
+                "bias_tee": s.bias_for(name),
+                "ppm": getattr(r.spec, "ppm", 0.0),
+                "clock": getattr(r.spec, "clock", "internal"),
+            }
+            why = None
+            if dev is None:
+                why = r.problem or "not connected"
+            elif not sim:
+                jobs = self.manager.supervisor.active_on(dev.key)
+                holder = self.manager.leases.holder(dev.key)
+                if jobs:
+                    why = f"in use by station {jobs[0].name}"
+                elif holder and holder != OWNER:
+                    why = f"held by {holder}"
+                elif dev.get("in_use"):
+                    why = "open in another program"
+                elif time.time() - self.yielded.get(dev.key, 0) < YIELD_S:
+                    why = "a station is taking it over"
+            item["why"] = why
+            item["idle"] = why is None
+            last = self.latest.get(name)
+            if last:
+                item["last"] = last
+                clk = last.get("clock") or {}
+                if clk.get("ppm") is not None:
+                    item["measured_ppm"] = clk["ppm"]
+                    item["sigma_ppm"] = clk.get("sigma_ppm")
+                    item["method"] = clk.get("method")
+                    if item["clock"] == "external":
+                        item["locked"] = abs(clk["ppm"]) <= LOCKED_PPM
+            out.append(item)
+        return out
+
+    def _due(self, now: float) -> tuple[str, bool] | None:
+        s = self.settings
+        if not s.enabled or s.every <= 0 or now - self.started_at < START_DELAY_S:
+            return None
+        best = None
+        for item in self.radios():
+            if not (item["idle"] and item["listed"]):
+                continue
+            name = item["name"]
+            heard = (item.get("last") or {}).get("heard", 0)
+            fix_due = (
+                s.fix_every > 0
+                and heard >= FIX_MIN_SATS
+                and now - self.last_fix_try.get(name, 0) >= s.fix_every
+                and self._gnss_sdr()
+            )
+            if fix_due:
+                return name, True
+            waited = now - self.last_try.get(name, 0)
+            if waited >= s.every and (best is None or waited > best[1]):
+                best = (name, waited)
+        return (best[0], False) if best else None
+
+    def _gnss_sdr(self) -> bool:
+        return self.simulated or shutil.which("gnss-sdr") is not None
+
+    # -- running ---------------------------------------------------------------
+    def _location(self) -> tuple[float, float, float] | None:
+        sections = getattr(self.manager.config, "sections", None) or {}
+        loc = sections.get("location") if isinstance(sections.get("location"), dict) else {}
+        here = getattr(self.manager.settings, "location", None)
+        if here:
+            try:
+                alt = float(loc.get("alt") or 0.0)
+            except (TypeError, ValueError):
+                alt = 0.0
+            return here[0], here[1], alt
+        if self.last_fix and not self.last_fix.get("simulated"):
+            return self.last_fix["lat"], self.last_fix["lon"], self.last_fix.get("alt") or 0.0
+        return None
+
+    def plan(self, name: str, fix: bool) -> tuple[str, list[str]]:
+        """(device key, argv) for a snapshot on radio `name`."""
+        r = self.manager.resolved.get(name)
+        if r is None:
+            raise GpsError(f"unknown device {name!r}", 404)
+        dev = r.device
+        if dev is None:
+            raise GpsError(f"{name}: {r.problem or 'not connected'}", 409)
+        driver = dev.driver
+        if driver not in DRIVERS:
+            raise GpsError(f"{name} ({driver}) cannot receive GPS L1 (1575.42 MHz)", 409)
+        st = self.manager.settings
+        s = self.settings
+        rec = Path(st.data_dir) / "recordings" / "gps" if s.keep_iq else self.dir / "tmp"
+        argv = [
+            "env",
+            f"PYTHONPATH={st.sdrdsp_dir}",
+            st.sdrdsp_python,
+            "-m",
+            "sdrdsp",
+            "gps",
+            "snap",
+        ]
+        args = [f"serial={dev.serial}"] if dev.serial else []
+        if dev.remote:
+            args.append(f"remote={dev.remote}")
+        argv.append(f"{driver}:{','.join(args)}" if args else driver)
+        argv += ["--out", str(rec), "--nav", str(self.nav), "--station", f"gps@{name}"]
+        loc = self._location()
+        if loc:
+            argv += ["--lat", f"{loc[0]:.6f}", "--lon", f"{loc[1]:.6f}", "--alt", f"{loc[2]:.1f}"]
+        ppm = float(getattr(r.spec, "ppm", 0.0) or 0.0)
+        if ppm:
+            argv += ["--ppm", f"{ppm:g}"]
+        if fix:
+            argv += ["--fix-seconds", f"{s.fix_seconds:g}"]
+        if not s.bias_for(name):
+            argv.append("--no-bias-tee")
+        for k, v in (getattr(r.spec, "options", {}) or {}).items():
+            if k in ("bias_tee", "biastee", "bias_tx", "upconverter"):
+                continue
+            argv += ["--setting", f"{k}={str(v).lower() if isinstance(v, bool) else v}"]
+        if s.keep_iq:
+            argv.append("--keep-iq")
+        if self.simulated:
+            # A radio on the 10 MHz reference reads (nearly) 0 in the demo too.
+            off = 0.01 if getattr(r.spec, "clock", "") == "external" else 3.1
+            argv += ["--simulate", "--simulate-ppm", f"{off:g}"]
+        return dev.key, argv
+
+    def request(self, name: str, fix: bool = False) -> dict:
+        """Queue a snapshot (or fix) on a radio; it starts within a tick."""
+        self.plan(name, fix)  # refuses unknown / unsuitable radios now
+        item = next((i for i in self.radios() if i["name"] == name), None)
+        if item and not item["idle"]:
+            raise GpsError(f"{name} is busy ({item['why']}); free it first", 409)
+        if fix and not self._gnss_sdr():
+            raise GpsError(
+                "a position fix needs GNSS-SDR: sudo sdrbox extras install more-decoders", 409
+            )
+        with self._lock:
+            if (name, fix) not in self.queue:
+                self.queue.append((name, fix))
+        self.tick()
+        return {
+            "queued": name,
+            "fix": fix,
+            "running": self.capture.view() if self.capture else None,
+        }
+
+    def tick(self, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        with self._lock:
+            if self.capture is not None:
+                return
+            job = self.queue.popleft() if self.queue else self._due(now)
+            if job is None:
+                return
+            name, fix = job
+            try:
+                key, argv = self.plan(name, fix)
+            except GpsError as exc:
+                self.latest[name] = {"time": now, "device": name, "error": str(exc)}
+                self.last_try[name] = now  # else it is "due" again on every tick
+                return
+            if not self.simulated and now - self.yielded.get(key, 0) < YIELD_S:
+                return
+            self.last_try[name] = now
+            if fix:
+                self.last_fix_try[name] = now
+            hold = not self.simulated
+            if hold:
+                if self.manager.supervisor.active_on(key):
+                    return
+                try:
+                    self.manager.leases.acquire(key, OWNER)
+                except DeviceBusy:
+                    return
+            try:
+                self.capture = Capture(name, key, fix, argv, self.popen, self._done)
+            except OSError as exc:
+                if hold:
+                    self.manager.leases.release(key, OWNER)
+                self.latest[name] = {
+                    "time": now,
+                    "device": name,
+                    "error": f"cannot run sdrdsp: {exc}",
+                }
+
+    def _done(self, cap: Capture, res: dict) -> None:
+        if not self.simulated:
+            self.manager.leases.release(cap.key, OWNER)
+        r = self.manager.resolved.get(cap.device)
+        driver = r.device.driver if r is not None and r.device else ""
+        if self.simulated:
+            res = {**res, "simulated": True}
+        entry = compact(res, cap.device, driver)
+        entry["seconds"] = round(time.time() - cap.started, 1)
+        with self._lock:
+            self._remember(entry)
+            self.capture = None
+        self._append(entry)
+        if not entry.get("simulated"):
+            self._log_clock(entry)
+        self.manager.feed.append(
+            {"station": f"gps@{cap.device}", "received": time.time(), "data": _feed_line(entry)}
+        )
+
+    def cancel(self) -> bool:
+        cap = self.capture
+        if cap is None:
+            return False
+        cap.stop("cancelled")
+        return True
+
+    def apply_ppm(self, name: str) -> dict:
+        if (self.latest.get(name) or {}).get("simulated"):
+            raise GpsError(f"the measurement on {name} is simulated; nothing to apply", 409)
+        if self.stations_file is None:
+            raise GpsError("changing the stations file needs sdrbox serve --allow-edit", 403)
+        if reason := self.stations_file.writable():
+            raise GpsError(reason, 403)
+        last = self.latest.get(name) or {}
+        clk = last.get("clock") or {}
+        if clk.get("method") != "ephemeris" or clk.get("ppm") is None:
+            raise GpsError(
+                f"no precise GPS clock measurement for {name} yet (needs a fix first, for the "
+                "ephemeris)",
+                409,
+            )
+        from .editor import EditError
+
+        try:
+            saved = self.stations_file.set_device_ppm(name, clk["ppm"])
+        except EditError as exc:
+            raise GpsError(str(exc), 422) from None
+        if hasattr(self.manager, "reload"):
+            self.manager.reload(saved.config)
+        return {
+            "device": name,
+            "ppm": round(clk["ppm"], 3),
+            "backup": str(saved.backup) if saved.backup else None,
+        }
+
+    # -- views -----------------------------------------------------------------
+    def view(self) -> dict:
+        radios = self.radios()
+        newest = max(
+            (i["last"] for i in radios if i.get("last") and i["last"].get("sky")),
+            key=lambda e: e.get("time", 0),
+            default=None,
+        )
+        loc = self._location()
+        navs = sorted(self.nav.glob("*")) if self.nav.is_dir() else []
+        return {
+            "settings": self.settings.as_dict(),
+            "simulated": self.simulated,
+            "gnss_sdr": self._gnss_sdr(),
+            "radios": radios,
+            "running": self.capture.view() if self.capture else None,
+            "queue": [{"device": n, "fix": f} for n, f in self.queue],
+            "sky": newest.get("sky") if newest else [],
+            "sky_time": newest.get("time") if newest else None,
+            "sky_device": newest.get("device") if newest else None,
+            "fix": self.last_fix,
+            "location": {"lat": loc[0], "lon": loc[1], "alt": loc[2]} if loc else None,
+            "editable": self.stations_file is not None and self.stations_file.writable() is None,
+            "nav_files": len(navs),
+            "nav_newest": max((p.stat().st_mtime for p in navs), default=None),
+            "history": list(self.history)[-HISTORY * 4 :],
+        }
+
+    def status(self) -> dict | None:
+        # Small on purpose: live status goes to every page each second.
+        run = self.capture.view() if self.capture else None
+        return {"running": run} if run else None
+
+    def routes(self, app: Any) -> None:
+        from fastapi import Body, HTTPException
+
+        @app.get("/api/gps")
+        def gps_view():
+            return self.view()
+
+        @app.post("/api/gps/capture")
+        def gps_capture(body: dict = Body(...)):  # noqa: B008 - FastAPI idiom
+            try:
+                return self.request(str(body.get("device", "")), bool(body.get("fix")))
+            except GpsError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+
+        @app.post("/api/gps/cancel")
+        def gps_cancel():
+            return {"cancelled": self.cancel()}
+
+        @app.post("/api/gps/apply-ppm")
+        def gps_apply(body: dict = Body(...)):  # noqa: B008 - FastAPI idiom
+            try:
+                return self.apply_ppm(str(body.get("device", "")))
+            except GpsError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+
+
+def _feed_line(entry: dict) -> dict:
+    if "error" in entry:
+        return {"gps": "error", "error": entry["error"]}
+    out: dict[str, Any] = {"gps": "snapshot", "satellites": entry.get("heard", 0)}
+    clk = entry.get("clock") or {}
+    if clk.get("ppm") is not None:
+        out["ppm"] = clk["ppm"]
+    fix = entry.get("fix") or {}
+    if fix.get("ok"):
+        out["fix"] = {k: fix["position"][k] for k in ("lat", "lon", "alt")}
+    elif fix:
+        out["fix"] = fix.get("why")
+    return out
+
+
+# ------------------------------------------------------------------ wiring
+
+
+def add_serve_args(parser) -> None:
+    parser.add_argument(
+        "--no-gps", action="store_true", help="no GPS snapshots on idle radios, no GPS panel"
+    )
+
+
+def make_extension(args, config, manager) -> GpsExtension | None:
+    if getattr(args, "no_gps", False):
+        return None
+    stations_file = None
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+        from .editor import StationsFile
+
+        backups = getattr(args, "backup_dir", None)
+        stations_file = StationsFile(Path(args.config), Path(backups) if backups else None)
+    log = getattr(args, "calibration_log", None)
+    if log is None:
+        from .calibration import DEFAULT_LOG
+
+        log = DEFAULT_LOG
+    return GpsExtension(manager, stations_file=stations_file, calibration_log=Path(log))
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("gps", help="GPS snapshots: satellites, radio clock (ppm), position")
+    gsub = p.add_subparsers(dest="gps_cmd", required=True)
+    st = gsub.add_parser("status", help="latest snapshot per radio and the latest fix")
+    st.add_argument("--json", action="store_true")
+    st.add_argument("--data-dir", help="sdrbox data folder (default /srv/sdr)")
+    st.set_defaults(func=cmd_gps)
+
+
+def cmd_gps(args, out) -> int:
+    from .commands import Settings as CmdSettings
+
+    data = Path(args.data_dir) if args.data_dir else Path(CmdSettings().data_dir)
+    path = data / "gps" / "results.jsonl"
+    entries = []
+    try:
+        for line in path.read_text().splitlines():
+            with contextlib.suppress(ValueError):
+                entries.append(json.loads(line))
+    except OSError:
+        pass
+    latest: dict[str, dict] = {}
+    fix = None
+    for e in entries:
+        latest[e.get("device", "?")] = e
+        f = e.get("fix") or {}
+        if f.get("ok"):
+            fix = {**f["position"], "device": e.get("device"), "time": e.get("time")}
+    if args.json:
+        out.write(json.dumps({"latest": latest, "fix": fix}, indent=2) + "\n")
+        return 0
+    if not entries:
+        out.write(f"No GPS snapshots yet ({path}). They run on idle radios under sdrbox serve.\n")
+        return 1
+    lines = [
+        "| Radio | When | Satellites | Clock (ppm) | Method |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for dev, e in sorted(latest.items()):
+        clk = e.get("clock") or {}
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(e.get("time", 0)))
+        ppm = f"{clk['ppm']:+.3f}" if clk.get("ppm") is not None else "-"
+        lines.append(
+            f"| {dev} | {when} | {e.get('heard', e.get('error', '-'))} | {ppm} | "
+            f"{clk.get('method') or '-'} |"
+        )
+    out.write("\n".join(lines) + "\n")
+    if fix:
+        out.write(
+            f"Latest fix: {fix['lat']:.6f}, {fix['lon']:.6f}, {fix.get('alt', 0):.0f} m "
+            f"({fix.get('sats')} satellites, spread {fix.get('spread_m')} m, {fix['device']})\n"
+        )
+    return 0

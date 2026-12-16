@@ -1,4 +1,4 @@
-# Ham info: space weather, band outlook, sun, passes
+# Ham info: space weather, band outlook, sun, magnetic field, weather, passes
 
 The dashboard's **Ham info** panel, and `sdrdsp spacewx` on the command line,
 put what a radio amateur checks before operating in one place:
@@ -15,9 +15,15 @@ put what a radio amateur checks before operating in one place:
 | Sun | Elevation now, dawn, sunrise, sunset, dusk, solar noon, day length | computed for `location:` |
 | Grey line | Windows when the Sun is between 6° below and 6° above the horizon, the low-band DX time along the terminator | computed |
 | Aurora | Your geomagnetic latitude, the Kp at which radio aurora (6 m / 2 m auroral scatter) and visible aurora reach you, and the odds now and over the next 3 days | rule of thumb (below) |
+| Magnetic field: model | Declination (where a compass points), inclination (dip), horizontal, vertical and total field, and their change per year, at the station | World Magnetic Model WMM2025, built in (`sdrdsp/geomag.py`), works offline |
+| Magnetic field: observatory | The nearest INTERMAGNET observatory (for Switzerland Fürstenfeldbruck, FUR): a local K estimate per 3 hours, H's deviation from its 2-day median, the fastest change in the last hour, how old the data is, a 24-hour trace | BGS GIN web service, 1-minute data |
+| Magnetic field: indices | Hp30 (half-hourly planetary index, like Kp but faster), Dst (ring current, the depth of a storm), solar wind at L1: Bz, Bt, speed, density, with a plain-words outlook and 6 h of Bz | GFZ Potsdam; NOAA SWPC (`kyoto-dst.json`, real-time solar wind) |
+| Weather | Now: condition, temperature and feels-like, dew point, humidity, pressure and its 3-hour tendency, wind and gusts, cloud, visibility. Next 24 h: temperature, rain chance, pressure. Next 3 days: min/max, rain, gusts | Open-Meteo forecast for the station |
+| Weather for radio | Hints: thunderstorms (QRN; unplug antennas), gusts (masts, beams), icing (SWR, ice load), heavy rain (10 GHz rain scatter), fog (inversions), and a 24-hour tropo strip with super-refraction and ducts from the forecast's pressure levels | `sdrdsp/localwx.py` and the tropo model ([propagation.md](propagation.md)) |
 | Satellite passes | The next passes of the ISS, the satellites in the stations file's `ham:` section, and every scheduled satellite | orbital elements, as for [schedules](architecture.md) (needs `sgp4`) |
 | This box | Decodes per kind and per hour for 24 h, decodes per band (from the station frequencies), distinct ADS-B aircraft per hour, WSPR spots per band, APRS stations | the message store and the WSPR / APRS logs |
-| References | Band plans, Swiss and international rules, space-weather and propagation services | the list below |
+| References | Band plans, Swiss and international rules, space-weather, magnetic-field, weather and propagation services | the list below |
+| Station position | Where the box is, and where that comes from; change it with latitude and longitude, a Maidenhead locator or the browser's position; **Restart SDR box suite** | below |
 
 ## Offline first
 
@@ -32,6 +38,11 @@ panel shows the cached data, says how old each part is, and marks it in orange
 once it is older than three refresh periods. At start the panel is filled from
 the cache before the first fetch.
 
+The magnetic and weather sources follow the same rules: the solar wind every 5
+minutes, the observatory every 15, Dst, Hp30 and the weather every 30. The
+weather and the observatory depend on the place: after a move they are fetched
+at once, and a cached copy for another place is never shown for this one.
+
 `/api/hamwx` returns the latest snapshot at once. **Refresh now**
 (`POST /api/hamwx/refresh`) fetches every source immediately, at most once a
 minute. `sdrbox serve --spacewx-offline` never fetches.
@@ -43,12 +54,50 @@ sdrdsp spacewx                               # summary at the station's location
 sdrdsp spacewx --lat 46.5 --lon 7.0 --json   # everything, as JSON
 sdrdsp spacewx --offline                     # the cache only
 sdrdsp spacewx --force                       # fetch every source now
+sdrdsp spacewx --observatory NGK             # another magnetometer than the nearest
 ```
 
-The position comes from `--lat`/`--lon`, `$SDRBOX_LAT`/`$SDRBOX_LON` or
-`location:` in `/etc/sdrbox/stations.yaml`. Without a location the dashboard
-uses the project's made-up example point and says so: the indices are global,
-but the sun times and band outlook then are not yours.
+The position comes from `--lat`/`--lon`, `$SDRBOX_LAT`/`$SDRBOX_LON`, the
+position set in the dashboard, or `location:` in `/etc/sdrbox/stations.yaml`.
+Without a location the dashboard uses the project's made-up example point and
+says so: the indices are global, but the sun times, band outlook, weather and
+magnetic field then are not yours.
+
+## Changing the station position
+
+**Change position…** at the top of the panel takes latitude and longitude, a
+Maidenhead locator (`JN36dm`) or the browser's own position, and an optional
+height. No special option is needed:
+
+- Without `--allow-edit`, sdrbox saves the position in its own file,
+  `/var/lib/sdrbox/location.yaml`. That file wins over `location:` in the
+  stations file everywhere the stations file is read: sdrbox, `sdrbox adsb`,
+  and every `sdrdsp` command (`sdrdsp/site.py`). **Use the stations file**
+  deletes it again.
+- With `--allow-edit`, the position goes into the stations file itself (with a
+  backup, as station edits do), and the dashboard's own file is removed.
+- `sdrbox serve --lock-location` turns the button off for a box whose
+  position must not move.
+
+The Ham info panel, the RF map and satellite passes follow at once. Running
+decoders, OpenWebRX+ and the ADS-B map keep the old position until they
+restart, so the panel then offers **Restart SDR box suite**: sdrbox writes
+`/var/lib/sdrbox/suite-restart`, and the root unit `sdrbox-suite-restart.path`
+(installed and enabled by the sdrbox package) runs
+`/usr/lib/sdr-box/scripts/suite-restart.sh`. That rewrites the ADS-B map's
+`.env` and recreates it, restarts OpenWebRX+ and then sdrbox with the services
+around it; the dashboard is back after about 20 seconds. Each step is skipped
+when that part is not installed or not running. Without the unit (a source
+checkout) the button says to run `sudo systemctl restart sdrbox` by hand. What
+the restart did is in `journalctl -u sdrbox-suite-restart`.
+
+```text
+GET    /api/location         the position, its source, whether it can change
+PUT    /api/location         {"lat": 46.5, "lon": 7.0, "alt": 500}
+DELETE /api/location         back to the stations file's location:
+GET    /api/suite            whether the suite can be restarted from here
+POST   /api/suite/restart    restart it (at most every 30 s)
+```
 
 ## Settings
 
@@ -57,7 +106,10 @@ location: {lat: 46.5, lon: 7.0, alt: 500}   # made-up example point
 ham:
   satellites: [ISS]        # passes to list (scheduled satellites are added)
   min_elevation: 10        # degrees
+  observatory: FUR         # magnetometer (default: the nearest INTERMAGNET one)
 ```
+
+`sdrbox serve --magnetic-observatory CODE` does the same as `observatory:`.
 
 ## How far to trust it
 
@@ -76,6 +128,26 @@ ham:
   terminator does not switch on and off at those angles.
 - **NOAA scales** in the banner are what SWPC reports, not a prediction made
   here.
+- **Magnetic model**: WMM2025 is the main field from the Earth's core, good to
+  about half a degree in declination; local rock, buildings and cars shift a
+  real compass more than that. It does not show storms: the observatory does.
+- **Local K** is an estimate: the 3-hour range of the X and Y components after
+  removing a straight-line trend, on the observatory's K scale (K9 from its
+  geomagnetic latitude, 500 nT for central Europe). The official K uses a
+  quiet-day curve, so on quiet days this one may read a step high or low.
+  Observatory data are preliminary ("best available") and can be late by
+  minutes to hours, or held back by an observatory: the panel shows the age.
+- **Solar wind** is measured about an hour upstream of the Earth: a long,
+  strongly southward Bz (below −10 nT) with fast wind is the classic start of
+  a storm, so it warns before Kp moves.
+- **Weather** is a forecast model on a grid of a few kilometres, not a station
+  on your roof; mountains make local winds and fog differ. The tropo strip
+  comes from the forecast's pressure levels (every 200-500 m), so thin ducts
+  near the ground can be missed.
+
+Data: INTERMAGNET (non-commercial use, with thanks to the national institutes
+that run the observatories), GFZ Potsdam (CC BY 4.0), NOAA SWPC and NCEI
+(public domain), Kyoto WDC for Dst, weather data by Open-Meteo.com (CC BY 4.0).
 
 ## References
 
@@ -104,6 +176,14 @@ Every link was checked in December 2026.
 - [GIRO: ionosonde data](https://giro.uml.edu/)
 - [PSKReporter: who hears whom, live map](https://pskreporter.info/pskmap.html)
 - [WSPR.live: every WSPR spot, searchable](https://wspr.live/)
+
+### Magnetic field and weather
+
+- [NOAA SWPC real-time solar wind](https://www.spaceweather.gov/products/solar-wind)
+- [GFZ Potsdam: Hp30 and Hp60 indices](https://kp.gfz.de/en/hp30-hp60)
+- [INTERMAGNET data portal (magnetic observatories)](https://intermagnet.org/data_portal)
+- [NOAA NCEI: World Magnetic Model](https://www.ncei.noaa.gov/products/world-magnetic-model)
+- [Open-Meteo: weather forecast data](https://open-meteo.com/)
 
 ### Satellites
 

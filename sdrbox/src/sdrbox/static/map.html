@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sdrbox · Map</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --accent: #2457c5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --accent: #7aa2ff; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
+         display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .sp { flex: 1; }
+  header a { color: var(--accent); text-decoration: none; }
+  #wrap { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 800px) { #wrap { grid-template-columns: 1fr; grid-template-rows: auto 70vh; } #side { order: 2; max-height: none; } }
+  #side { border-right: 1px solid var(--line); background: var(--card); overflow: auto; padding: 10px 12px; }
+  #side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 12px 0 6px; }
+  #side h2:first-child { margin-top: 0; }
+  .lyr { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+  .lyr .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+  .lyr .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .lyr.na { opacity: .5; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+  select, input[type=search], button { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input[type=range] { flex: 1; min-width: 80px; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .err { color: var(--fail); }
+  #mapbox { position: relative; min-height: 0; overflow: hidden; background: #aad3df30; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+  #map.drag { cursor: grabbing; }
+  #tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+         padding: 6px 8px; max-width: 280px; box-shadow: 0 2px 6px rgb(0 0 0 / .18); font-size: 12px; z-index: 2; }
+  #zoom { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; z-index: 2; }
+  #zoom button { width: 34px; height: 34px; padding: 0; font-size: 17px; }
+  #attrib { position: absolute; right: 6px; bottom: 4px; font-size: 11px; background: color-mix(in srgb, var(--card) 80%, transparent); padding: 1px 6px; border-radius: 4px; z-index: 2; }
+  #attrib a { color: var(--accent); }
+  #attrib:empty, #where:empty { display: none; }
+  #where { position: absolute; left: 8px; bottom: 6px; font-size: 11px; background: color-mix(in srgb, var(--card) 85%, transparent); padding: 2px 6px; border-radius: 4px; z-index: 2; font-variant-numeric: tabular-nums; }
+  #mapnote { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; background: var(--card); border: 1px solid var(--line); padding: 3px 10px; border-radius: 6px; z-index: 2; }
+  #list { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  #list table { width: 100%; border-collapse: collapse; }
+  #list td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; cursor: pointer; }
+  #list tr:hover td, #list tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  #detail { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
+  #detail dl { display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; margin: 6px 0; }
+  #detail dt { color: var(--muted); } #detail dd { margin: 0; word-break: break-word; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
+  #login .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; width: min(360px, 92vw); }
+  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 10px; }
+  details ul { margin: 4px 0 0 16px; padding: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>sdrbox · Map</h1>
+  <span class="muted small" id="summary">loading…</span>
+  <span class="sp"></span>
+  <span id="demo-tag" class="muted small" hidden title="--simulate demo: the traffic is made up">demo traffic</span>
+  <a href="/">← Dashboard</a>
+</header>
+<div id="wrap">
+  <aside id="side" aria-label="Map controls">
+    <h2>Traffic</h2>
+    <div id="layers"></div>
+    <h2>On the map</h2>
+    <div id="overlays"></div>
+    <h2>Time</h2>
+    <div class="row">
+      <select id="window" aria-label="How far back">
+        <option value="900">last 15 min</option>
+        <option value="3600" selected>last hour</option>
+        <option value="21600">last 6 hours</option>
+        <option value="86400">last 24 hours</option>
+        <option value="604800">last 7 days</option>
+      </select>
+      <select id="trail" aria-label="Trail length">
+        <option value="600">trails 10 min</option>
+        <option value="3600" selected>trails 1 h</option>
+        <option value="0">whole trails</option>
+        <option value="-1">no trails</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="play" title="Replay the window">▶</button>
+      <input type="range" id="time" min="0" max="1000" value="1000" aria-label="Time on the map">
+    </div>
+    <div class="row small"><span id="time-label" class="muted">live</span><button id="live" class="small" hidden>Back to live</button></div>
+    <h2>Base map</h2>
+    <div class="row">
+      <select id="basemap" aria-label="Base map">
+        <option value="on">Street map</option>
+        <option value="off">No map</option>
+      </select>
+      <input type="range" id="opacity" min="10" max="100" step="5" value="80" aria-label="Map brightness">
+    </div>
+    <h2>Heard <span id="list-n" class="muted"></span></h2>
+    <input type="search" id="filter" placeholder="Callsign, flight, MMSI, text…" aria-label="Filter" style="width:100%;margin-bottom:6px">
+    <div id="list"><table><tbody id="list-body"></tbody></table></div>
+    <div id="detail" hidden></div>
+    <div id="notes" class="muted small" style="margin-top:8px"></div>
+    <details>
+      <summary>Ideas not built yet</summary>
+      <ul class="small muted">
+        <li>Radiosonde decoder (radiosonde_auto_rx) as a station, landing prediction</li>
+        <li>FT8/FT4 spots from WSJT-X (ALL.TXT) like WSPR</li>
+        <li>Meshtastic / LoRa APRS node map</li>
+        <li>Heard-by-whom coverage heatmap over days, per receiver</li>
+        <li>Igate/uplink of APRS to APRS-IS shown as a second source</li>
+        <li>Map in the kiosk view</li>
+      </ul>
+    </details>
+  </aside>
+  <div id="mapbox">
+    <canvas id="map" aria-label="Map of decoded traffic"></canvas>
+    <div id="zoom">
+      <button id="zin" aria-label="Zoom in" title="Zoom in">+</button>
+      <button id="zout" aria-label="Zoom out" title="Zoom out">−</button>
+      <button id="home" aria-label="Center on the box" title="Center on the box">⌂</button>
+      <button id="fit" aria-label="Show everything" title="Show everything">⤢</button>
+    </div>
+    <div id="mapnote" hidden></div>
+    <div id="tip" hidden></div>
+    <div id="where"></div>
+    <div id="attrib"></div>
+  </div>
+</div>
+<div id="login" hidden>
+  <form class="card" onsubmit="event.preventDefault(); sdrmap.login()">
+    <b>sdrbox</b>
+    <div class="muted small">This box needs its access token (sdrbox token).</div>
+    <input id="login-token" type="password" autocomplete="current-password" aria-label="Token" required>
+    <div class="err small" id="login-err" role="alert"></div>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
+<script src="/static/map.js"></script>
+</body>
+</html>

@@ -1,0 +1,745 @@
+// Traffic map (/map): everything the box decoded with a position, on one map.
+//
+// Layers: APRS (filled dot = heard direct, ring = through a digipeater,
+// diamond = object), aircraft (coloured by altitude), ships, sensors with a
+// GPS, other positioned decodes (radiosondes...), WSPR spots (their locator
+// square, coloured by SNR), satellites (footprint, ground track), the box and
+// its edge/TDOA nodes, and, when those features exist, measured antenna
+// coverage (/api/survey/layer) and ADS-B range per receiver
+// (/api/adsb/compare). Overlays: range rings, Maidenhead grid, day/night.
+// Time: a window back from now, trails, and a slider to replay the window.
+// The base map comes from sdrbox (/api/basemap, cached on the box).
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const R = 6371.0088;
+  const rad = (d) => d * Math.PI / 180, deg = (r) => r * 180 / Math.PI;
+
+  const LAYERS = {
+    aprs: {label: "APRS stations", colour: "#e8590c", stale: 3600},
+    adsb: {label: "Aircraft (ADS-B)", colour: "#1c7ed6", stale: 300},
+    ais: {label: "Ships (AIS)", colour: "#0b7285", stale: 1800},
+    ism: {label: "Sensors with GPS (rtl_433)", colour: "#2f9e44", stale: 3600},
+    other: {label: "Sondes and other", colour: "#9c36b5", stale: 3600},
+    wspr: {label: "WSPR spots", colour: "#c2255c", stale: 3600},
+    sats: {label: "Satellites", colour: "#5f3dc4"},
+    nodes: {label: "Receivers (box, nodes)", colour: "#343a40"},
+    survey: {label: "Measured antenna coverage", colour: "#1a9850", optional: true},
+    adsbrange: {label: "ADS-B range per receiver", colour: "#1864ab", optional: true},
+  };
+  const OVERLAYS = {
+    rings: "Range rings around the box",
+    grid: "Maidenhead grid",
+    night: "Day and night (grey line)",
+    labels: "Names next to markers",
+  };
+  const KEY = "sdrbox.map";
+  const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } })();
+  const on = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, prefs.layers?.[k] ?? true]));
+  const over = Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, prefs.overlays?.[k] ?? (k !== "grid")]));
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({layers: on, overlays: over, window: $("window").value, trail: $("trail").value,
+        basemap: $("basemap").value, opacity: +$("opacity").value}));
+    } catch { /* private mode */ }
+  }
+  for (const k of ["window", "trail", "basemap", "opacity"]) if (prefs[k] != null) $(k).value = prefs[k];
+
+  // ---- API ----
+  async function api(url, opts = {}) {
+    const method = opts.method || "GET";
+    const headers = {};
+    if (method !== "GET") headers["X-Sdrbox"] = "1";
+    let body;
+    if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
+    const r = await fetch(url, {method, headers, body});
+    if (r.status === 401 && !url.startsWith("/api/login")) { $("login").hidden = false; $("login-token").focus(); throw new Error("login required"); }
+    return r;
+  }
+  async function getJSON(url) { const r = await api(url); return r.ok ? r.json() : null; }
+  // 204 No Content (nothing measured yet) or an error: no layer.
+  async function optional(url) { try { const r = await api(url); return r.status === 200 ? r.json() : null; } catch { return null; } }
+
+  // ---- view: Web Mercator, fractional zoom ----
+  const cv = $("map"), ctx = cv.getContext("2d");
+  let W = 0, H = 0, dpr = 1;
+  const view = {lat: 47.37, lon: 8.54, z: 9};
+  const fromHash = () => {
+    const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),([\d.]+)/);
+    if (m) { view.lat = +m[1]; view.lon = +m[2]; view.z = +m[3]; return true; }
+    return false;
+  };
+  const hashed = fromHash();
+  const worldX = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
+  const worldY = (lat, z) => {
+    const s = Math.sin(rad(Math.max(-85.05, Math.min(85.05, lat))));
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z;
+  };
+  const lonOf = (wx, z) => wx / (256 * 2 ** z) * 360 - 180;
+  const latOf = (wy, z) => deg(Math.atan(Math.sinh(Math.PI * (1 - 2 * wy / (256 * 2 ** z)))));
+  const sx = (lon) => worldX(lon, view.z) - worldX(view.lon, view.z) + W / 2;
+  const sy = (lat) => worldY(lat, view.z) - worldY(view.lat, view.z) + H / 2;
+  const unproject = (x, y) => ({
+    lon: lonOf(worldX(view.lon, view.z) + x - W / 2, view.z),
+    lat: latOf(worldY(view.lat, view.z) + y - H / 2, view.z),
+  });
+  const kmPerPx = () => 40075.016686 * Math.cos(rad(view.lat)) / (256 * 2 ** view.z);
+
+  function resize() {
+    const r = cv.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    W = Math.max(50, r.width); H = Math.max(50, r.height);
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    queue();
+  }
+  window.addEventListener("resize", resize);
+
+  // ---- geometry ----
+  function dest(lat, lon, km, brg) {
+    const d = km / R, b = rad(brg), p1 = rad(lat), l1 = rad(lon);
+    const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+    const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+    return [deg(p2), ((deg(l2) + 540) % 360) - 180];
+  }
+  function distKm(a, b) {
+    const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function bearing(a, b) {
+    const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+    const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+    return (deg(Math.atan2(y, x)) + 360) % 360;
+  }
+  function locator(lat, lon) {
+    lon += 180; lat += 90;
+    let s = String.fromCharCode(65 + Math.floor(lon / 20), 65 + Math.floor(lat / 10));
+    lon %= 20; lat %= 10;
+    s += Math.floor(lon / 2) + "" + Math.floor(lat);
+    lon %= 2; lat %= 1;
+    return s + String.fromCharCode(97 + Math.floor(lon * 12), 97 + Math.floor(lat * 24));
+  }
+  // A polygon around the globe (rings, footprints): lines that jump the
+  // date line are broken instead of drawn across the map.
+  function pathLatLon(pts, close) {
+    ctx.beginPath();
+    let prev = null;
+    for (const [la, lo] of pts) {
+      const x = sx(lo), y = sy(la);
+      if (prev == null || Math.abs(lo - prev) > 180) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      prev = lo;
+    }
+    if (close) ctx.closePath();
+  }
+  function circle(lat, lon, km, n = 96) {
+    const out = [];
+    for (let i = 0; i <= n; i++) out.push(dest(lat, lon, km, i * 360 / n));
+    return out;
+  }
+
+  // ---- base map tiles ----
+  let basemap = null;
+  const tiles = new Map();
+  function tile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    let t = tiles.get(key);
+    if (t && !(t.state === "none" && Date.now() - t.at > 60000)) return t;
+    t = {state: "loading"};
+    tiles.set(key, t);
+    if (tiles.size > 600) tiles.delete(tiles.keys().next().value);
+    api("/api/basemap/" + key).then(async (r) => {
+      if (r.status !== 200) throw new Error("no tile");
+      t.img = await createImageBitmap(await r.blob());
+      t.state = "ok";
+    }).catch(() => { t.state = "none"; t.at = Date.now(); }).finally(queue);
+    return t;
+  }
+  function drawTiles() {
+    if ($("basemap").value === "off" || !basemap?.enabled) return "";
+    const zi = Math.max(basemap.min_zoom ?? 0, Math.min(basemap.max_zoom ?? 19, Math.round(view.z)));
+    const scale = 2 ** (view.z - zi);
+    const cx = worldX(view.lon, zi), cy = worldY(view.lat, zi);
+    const n = 2 ** zi, size = 256 * scale;
+    const x0 = Math.floor((cx - W / 2 / scale) / 256), x1 = Math.floor((cx + W / 2 / scale) / 256);
+    const y0 = Math.max(0, Math.floor((cy - H / 2 / scale) / 256)), y1 = Math.min(n - 1, Math.floor((cy + H / 2 / scale) / 256));
+    let want = 0, got = 0, waiting = 0;
+    ctx.save();
+    ctx.globalAlpha = +$("opacity").value / 100;
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      want++;
+      const t = tile(zi, ((x % n) + n) % n, y);
+      if (t.state === "loading") { waiting++; continue; }
+      if (t.state !== "ok") continue;
+      ctx.drawImage(t.img, W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
+      got++;
+    }
+    ctx.restore();
+    if (waiting) return "Loading the map…";
+    if (!got && want) return "No map tiles here (offline and not cached): traffic is still drawn.";
+    return "";
+  }
+
+  // ---- data ----
+  let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null;
+  const avail = {survey: false, adsbrange: false};
+  let replay = null; // null = live, else unix time
+  let playing = false, selected = null, follow = false;
+  const hits = []; // [x, y, item] of drawn markers, for hover and click
+
+  async function loadTraffic() {
+    const w = $("window").value;
+    try {
+      const res = await getJSON(`/api/map/traffic?window=${w}`);
+      if (!res) throw new Error("no answer");
+      traffic = res;
+      if (res.home) home = [res.home.lat, res.home.lon];
+      $("demo-tag").hidden = !res.demo;
+      $("notes").innerHTML = (res.notes || []).map(esc).join("<br>");
+    } catch (e) {
+      if (String(e.message) !== "login required") $("notes").innerHTML = `<span class="err">Could not load traffic: ${esc(e.message)}</span>`;
+    }
+    renderSide();
+    queue();
+  }
+  async function loadExtras() {
+    const [loc, s, sv, ac] = await Promise.all([
+      getJSON("/api/location").catch(() => null),
+      on.sats ? getJSON("/api/map/satellites").catch(() => null) : null,
+      // Other features' layers: asked only when the box has them (traffic.extras).
+      traffic?.extras?.survey ? optional("/api/survey/layer") : null,
+      traffic?.extras?.adsbrange ? optional("/api/adsb/compare") : null,
+    ]);
+    if (loc) {
+      nodes = (loc.stations || []).filter((n) => Number.isFinite(n.lat) && Number.isFinite(n.lon));
+      if (loc.location) home = [loc.location.lat, loc.location.lon];
+    }
+    if (s) sats = s;
+    survey = sv && sv.receivers ? sv : null;
+    adsbcmp = ac && ac.receivers && ac.has_location ? ac : null;
+    avail.survey = !!survey; avail.adsbrange = !!adsbcmp;
+    renderSide();
+    queue();
+  }
+
+  // Every positioned thing at time t: its newest point at or before t.
+  function now() { return replay ?? (traffic ? Math.max(traffic.until, Date.now() / 1000) : Date.now() / 1000); }
+  function items() {
+    if (!traffic) return [];
+    const t = now(), out = [];
+    const q = $("filter").value.trim().toLowerCase();
+    for (const [layer, list] of Object.entries(traffic.layers || {})) {
+      if (layer === "wspr") continue;
+      for (const tr of list) {
+        let i = tr.points.length - 1;
+        while (i >= 0 && tr.points[i][0] > t) i--;
+        if (i < 0) continue;
+        const p = tr.points[i];
+        if (q && !`${tr.ident} ${tr.label || ""} ${tr.sender || ""}`.toLowerCase().includes(q)) continue;
+        out.push({layer, tr, p, i, age: t - p[0]});
+      }
+    }
+    return out;
+  }
+  function wsprSpots() {
+    if (!traffic?.layers?.wspr) return [];
+    const t = now(), q = $("filter").value.trim().toLowerCase();
+    return traffic.layers.wspr.filter((s) => s.time <= t && (!q || `${s.call} ${s.locator} ${s.band}`.toLowerCase().includes(q)));
+  }
+
+  // ---- drawing ----
+  let queued = false;
+  function queue() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+
+  const altColour = (m) => {
+    if (m == null) return "#868e96";
+    const t = Math.max(0, Math.min(1, m / 12000));
+    return `hsl(${Math.round(30 + t * 250)} 75% 45%)`;
+  };
+  const snrColour = (snr) => `hsl(${Math.round(Math.max(0, Math.min(1, (snr + 30) / 30)) * 120)} 70% 45%)`;
+
+  function marker(layer, x, y, tr, alpha) {
+    const c = layer === "adsb" ? altColour(tr.alt_m ?? null) : LAYERS[layer].colour;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = 2;
+    const rot = Number.isFinite(tr.course) ? rad(tr.course) : null;
+    if (layer === "adsb") {
+      ctx.rotate(rot ?? 0);
+      ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(6, 7); ctx.lineTo(0, 4); ctx.lineTo(-6, 7); ctx.closePath();
+      ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+    } else if (layer === "ais") {
+      ctx.rotate(rot ?? 0);
+      ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(5, -2); ctx.lineTo(5, 7); ctx.lineTo(-5, 7); ctx.lineTo(-5, -2); ctx.closePath();
+      ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+    } else if (layer === "aprs") {
+      if (tr.ident && String(tr.id).startsWith("aprs:obj:")) {
+        ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(7, 0); ctx.lineTo(0, 7); ctx.lineTo(-7, 0); ctx.closePath(); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, 6, 0, 2 * Math.PI);
+        if (tr.digipeated) { ctx.fillStyle = "#fff"; ctx.fill(); ctx.stroke(); } else { ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke(); }
+      }
+      if (rot != null && (tr.speed_kmh ?? 0) > 2) {
+        ctx.rotate(rot); ctx.strokeStyle = c; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(0, -16); ctx.stroke();
+      }
+    } else if (layer === "ism") {
+      ctx.fillRect(-5, -5, 10, 10); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.strokeRect(-5, -5, 10, 10);
+    } else {
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) { const r = k % 2 ? 3.5 : 8, a = k * Math.PI / 5 - Math.PI / 2; ctx.lineTo(r * Math.cos(a), r * Math.sin(a)); }
+      ctx.closePath(); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function label(x, y, text, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.fillStyle = "#1d2330";
+    ctx.strokeText(text, x + 9, y + 4); ctx.fillText(text, x + 9, y + 4);
+    ctx.restore();
+  }
+
+  function drawNight() {
+    // Subsolar point (low-precision solar position), then the terminator.
+    const t = now() * 1000, d = t / 86400000 - 10957.5;
+    const g = rad((357.529 + 0.98560028 * d) % 360), q = (280.459 + 0.98564736 * d) % 360;
+    const L = rad(q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)), e = rad(23.439 - 0.00000036 * d);
+    const dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+    const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+    const sunLon = ((deg(ra) - gmst * 15) % 360 + 540) % 360 - 180;
+    const pts = [];
+    for (let lon = -180; lon <= 180; lon += 2) {
+      const lat = deg(Math.atan(-Math.cos(rad(lon - sunLon)) / Math.tan(dec)));
+      pts.push([lat, lon]);
+    }
+    const pole = dec > 0 ? -85 : 85; // the dark pole
+    ctx.save();
+    ctx.fillStyle = "rgba(10,20,50,.28)";
+    ctx.beginPath();
+    for (const wrap of [-360, 0, 360]) {
+      ctx.moveTo(sx(-180 + wrap), sy(pole));
+      for (const [la, lo] of pts) ctx.lineTo(sx(lo + wrap), sy(la));
+      ctx.lineTo(sx(180 + wrap), sy(pole));
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.restore();
+    const sunx = sx(sunLon), suny = sy(deg(dec));
+    if (sunx > -20 && sunx < W + 20 && suny > -20 && suny < H + 20) {
+      ctx.save(); ctx.fillStyle = "#fcc419"; ctx.beginPath(); ctx.arc(sunx, suny, 7, 0, 2 * Math.PI); ctx.fill(); ctx.restore();
+    }
+  }
+
+  function drawGrid() {
+    const z = view.z, step = z < 4.5 ? [20, 10, 1] : z < 9 ? [2, 1, 2] : [2 / 24, 1 / 24, 3];
+    const tl = unproject(0, 0), br = unproject(W, H);
+    ctx.save();
+    ctx.strokeStyle = "rgba(200,40,40,.45)"; ctx.lineWidth = 1;
+    ctx.fillStyle = "rgba(160,20,20,.8)"; ctx.font = "11px ui-monospace, monospace";
+    const lon0 = Math.floor((tl.lon + 180) / step[0]) * step[0] - 180, lat0 = Math.floor((br.lat + 90) / step[1]) * step[1] - 90;
+    let n = 0;
+    for (let lo = lon0; lo <= br.lon && n < 400; lo += step[0], n++) { ctx.beginPath(); ctx.moveTo(sx(lo), 0); ctx.lineTo(sx(lo), H); ctx.stroke(); }
+    for (let la = lat0; la <= tl.lat && n < 800; la += step[1], n++) { ctx.beginPath(); ctx.moveTo(0, sy(la)); ctx.lineTo(W, sy(la)); ctx.stroke(); }
+    const cells = ((br.lon - lon0) / step[0]) * ((tl.lat - lat0) / step[1]);
+    if (cells < 400) {
+      for (let lo = lon0; lo <= br.lon; lo += step[0]) for (let la = lat0; la <= tl.lat; la += step[1]) {
+        const loc = locator(Math.min(89.99, la + step[1] / 2), Math.min(179.99, lo + step[0] / 2));
+        ctx.fillText(loc.slice(0, step[2] === 1 ? 2 : step[2] === 2 ? 4 : 6), sx(lo) + 3, sy(la + step[1]) + 12);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawRings() {
+    if (!home) return;
+    const span = kmPerPx() * Math.min(W, H) / 2;
+    const nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+    const stepKm = nice.find((s) => span / s <= 5) || 5000;
+    ctx.save();
+    ctx.strokeStyle = "rgba(52,58,64,.55)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.fillStyle = "rgba(52,58,64,.9)"; ctx.font = "11px system-ui, sans-serif";
+    for (let k = 1; k <= 6; k++) {
+      const km = k * stepKm;
+      if (km > 15000) break;
+      pathLatLon(circle(home[0], home[1], km), true); ctx.stroke();
+      const [la, lo] = dest(home[0], home[1], km, 45);
+      ctx.fillText(`${km} km`, sx(lo) + 2, sy(la) - 2);
+    }
+    ctx.restore();
+  }
+
+  function drawSurvey() {
+    if (!survey || !on.survey) return;
+    ctx.save();
+    const comp = survey.composite;
+    if (comp?.sectors && home) {
+      for (const s of comp.sectors) {
+        const km = s.range_km || 0;
+        if (!km) continue;
+        ctx.fillStyle = (survey.status_colours || {})[s.status] || "#9e9e9e";
+        ctx.globalAlpha = 0.18;
+        const pts = [[home[0], home[1]]];
+        for (let b = s.from_deg; b <= s.to_deg; b += 2) pts.push(dest(home[0], home[1], km, b));
+        pathLatLon(pts, true); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 0.9; ctx.lineWidth = 2;
+    for (const r of survey.receivers || []) {
+      if (!r.polygon?.length) continue;
+      ctx.strokeStyle = r.colour || LAYERS.survey.colour;
+      pathLatLon(r.polygon, true); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawAdsbRange() {
+    if (!adsbcmp || !on.adsbrange || !home) return;
+    const step = adsbcmp.sector_deg || 15;
+    const palette = ["#1864ab", "#e67700", "#2b8a3e", "#c92a2a", "#5f3dc4", "#0b7285"];
+    ctx.save(); ctx.lineWidth = 2; ctx.setLineDash([6, 3]);
+    adsbcmp.receivers.forEach((r, i) => {
+      if (!r.sectors_km?.some((v) => v > 0)) return;
+      const pts = [];
+      r.sectors_km.forEach((km, s) => { pts.push(dest(home[0], home[1], km || 0, s * step)); pts.push(dest(home[0], home[1], km || 0, (s + 1) * step)); });
+      ctx.strokeStyle = palette[i % palette.length];
+      pathLatLon(pts, true); ctx.stroke();
+      const far = pts.reduce((a, p) => (distKm(home, p) > distKm(home, a) ? p : a), pts[0]);
+      label(sx(far[1]), sy(far[0]), `${r.name} ${r.max_km} km`);
+    });
+    ctx.restore();
+  }
+
+  function drawSats() {
+    if (!sats || !on.sats) return;
+    const t = now();
+    for (const s of sats.satellites || []) {
+      if (!s.track) continue;
+      // Where it is at time t (the track is every 2 minutes).
+      let p = null;
+      for (let i = 1; i < s.track.length; i++) {
+        const [t0, a0, o0] = s.track[i - 1], [t1, a1, o1] = s.track[i];
+        if (t >= t0 && t <= t1 && Math.abs(o1 - o0) < 180) { const u = (t - t0) / (t1 - t0); p = [a0 + (a1 - a0) * u, o0 + (o1 - o0) * u]; break; }
+      }
+      if (!p) p = [s.lat, s.lon];
+      ctx.save();
+      ctx.strokeStyle = LAYERS.sats.colour; ctx.globalAlpha = 0.6; ctx.lineWidth = 1.5; ctx.setLineDash([2, 4]);
+      pathLatLon(s.track.map(([, a, o]) => [a, o]), false); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 0.12; ctx.fillStyle = LAYERS.sats.colour;
+      pathLatLon(circle(p[0], p[1], s.footprint_km, 72), true); ctx.fill();
+      ctx.globalAlpha = 0.5; ctx.stroke();
+      ctx.restore();
+      const x = sx(p[1]), y = sy(p[0]);
+      ctx.save(); ctx.fillStyle = LAYERS.sats.colour; ctx.fillRect(x - 6, y - 2, 12, 4); ctx.fillRect(x - 2, y - 5, 4, 10); ctx.restore();
+      label(x, y, s.name);
+      hits.push([x, y, {kind: "sat", s, p}]);
+    }
+  }
+
+  function drawWspr() {
+    if (!on.wspr) return;
+    for (const s of wsprSpots()) {
+      const x0 = sx(s.lon - s.width_deg / 2), x1 = sx(s.lon + s.width_deg / 2);
+      const y0 = sy(s.lat + s.height_deg / 2), y1 = sy(s.lat - s.height_deg / 2);
+      ctx.save();
+      ctx.fillStyle = snrColour(s.snr); ctx.globalAlpha = 0.35;
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      if (home && view.z < 7) { // paths only when the map is wide enough to matter
+        ctx.globalAlpha = 0.25; ctx.strokeStyle = snrColour(s.snr); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(sx(home[1]), sy(home[0])); ctx.lineTo(sx(s.lon), sy(s.lat)); ctx.stroke();
+      }
+      ctx.restore();
+      hits.push([sx(s.lon), sy(s.lat), {kind: "wspr", s}]);
+    }
+  }
+
+  function drawTracks(list) {
+    const trail = +$("trail").value, t = now();
+    if (trail < 0) return;
+    for (const it of list) {
+      const pts = it.tr.points.slice(0, it.i + 1).filter((p) => !trail || p[0] >= t - trail);
+      if (pts.length < 2) continue;
+      ctx.save();
+      ctx.strokeStyle = it.layer === "adsb" ? altColour(it.tr.alt_m) : LAYERS[it.layer].colour;
+      ctx.globalAlpha = it.tr.id === selected ? 0.95 : 0.5; ctx.lineWidth = it.tr.id === selected ? 3 : 1.5;
+      pathLatLon(pts.map((p) => [p[1], p[2]]), false); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawNodes() {
+    if (!on.nodes) return;
+    const list = nodes.length ? nodes : home ? [{name: "this box", kind: "box", lat: home[0], lon: home[1]}] : [];
+    for (const n of list) {
+      const x = sx(n.lon), y = sy(n.lat);
+      ctx.save();
+      ctx.fillStyle = n.kind === "box" ? "#212529" : "#495057"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y - 10); ctx.lineTo(x + 8, y + 6); ctx.lineTo(x - 8, y + 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      label(x + 2, y, n.name);
+      hits.push([x, y, {kind: "node", n}]);
+    }
+  }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    hits.length = 0;
+    const note = drawTiles();
+    $("mapnote").hidden = !note; $("mapnote").textContent = note;
+    if (over.night) drawNight();
+    if (over.grid) drawGrid();
+    if (over.rings) drawRings();
+    drawSurvey();
+    drawAdsbRange();
+    drawSats();
+    drawWspr();
+    const list = items().filter((it) => on[it.layer]);
+    if (follow && selected) {
+      const f = list.find((it) => it.tr.id === selected);
+      if (f) { view.lat = f.p[1]; view.lon = f.p[2]; }
+    }
+    drawTracks(list);
+    const span = +(traffic?.window || 3600);
+    for (const it of list.sort((a, b) => b.age - a.age)) {
+      const x = sx(it.p[2]), y = sy(it.p[1]);
+      if (x < -30 || y < -30 || x > W + 30 || y > H + 30) continue;
+      const alpha = Math.max(0.35, 1 - it.age / Math.max(span, LAYERS[it.layer].stale || 600));
+      marker(it.layer, x, y, it.tr, alpha);
+      if (over.labels) label(x, y, it.tr.layer === "adsb" ? (it.tr.label || it.tr.ident) : it.tr.ident, alpha);
+      if (it.tr.id === selected) { ctx.save(); ctx.strokeStyle = "#fa5252"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 13, 0, 2 * Math.PI); ctx.stroke(); ctx.restore(); }
+      hits.push([x, y, {kind: "track", it}]);
+    }
+    drawNodes();
+    $("attrib").innerHTML = $("basemap").value !== "off" && basemap?.enabled ? (basemap.attribution || "") : "";
+    if (!hashed || moved) history.replaceState(null, "", `#${view.lat.toFixed(4)},${view.lon.toFixed(4)},${view.z.toFixed(2)}`);
+  }
+  let moved = false;
+
+  // ---- sidebar ----
+  function counts() {
+    const c = {};
+    for (const it of items()) c[it.layer] = (c[it.layer] || 0) + 1;
+    c.wspr = wsprSpots().length;
+    c.sats = (sats?.satellites || []).filter((s) => s.track).length;
+    c.nodes = nodes.length || (home ? 1 : 0);
+    return c;
+  }
+  function renderSide() {
+    const c = counts();
+    $("layers").innerHTML = Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${on[k] ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join("");
+    $("overlays").innerHTML = Object.entries(OVERLAYS).map(([k, l]) =>
+      `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join("");
+    const total = Object.entries(c).filter(([k]) => !["nodes", "sats"].includes(k)).reduce((a, [, v]) => a + v, 0);
+    $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
+    renderList();
+    renderDetail();
+  }
+  function ago(s) {
+    s = Math.max(0, Math.round(s));
+    return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+  }
+  function renderList() {
+    const list = items().filter((it) => on[it.layer]).sort((a, b) => a.age - b.age);
+    $("list-n").textContent = list.length ? `(${list.length})` : "";
+    $("list-body").innerHTML = list.slice(0, 300).map((it) => {
+      const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${tr.label} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
+      const far = Number.isFinite(tr.km) ? ` · ${tr.km} km` : "";
+      return `<tr data-id="${esc(tr.id)}" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
+    }).join("") || `<tr><td class="muted">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
+  }
+  function field(k, v) { return v == null || v === "" ? "" : `<dt>${esc(k)}</dt><dd>${v}</dd>`; }
+  function renderDetail() {
+    const box = $("detail");
+    const it = selected && items().find((x) => x.tr.id === selected);
+    if (!it) { box.hidden = true; return; }
+    const tr = it.tr, p = it.p;
+    const from = home ? `${distKm(home, [p[1], p[2]]).toFixed(1)} km, ${Math.round(bearing(home, [p[1], p[2]]))}°` : null;
+    box.hidden = false;
+    box.innerHTML = `<b>${esc(tr.ident)}</b> <span class="muted small">${esc(LAYERS[tr.layer].label)}</span>
+      <dl>${field("Name / text", esc(tr.label))}${field("Object of", esc(tr.sender))}
+      ${field("Last heard", ago(now() - p[0]))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
+      ${field("From the box", from)}${field("Altitude", p[3] != null ? `${Math.round(p[3])} m` : tr.ground ? "on the ground" : null)}
+      ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", tr.course != null ? `${tr.course}°` : null)}
+      ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}
+      ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}
+      ${field("APRS symbol", esc(tr.symbol))}${field("Decodes", `${tr.count} · ${tr.points.length} positions`)}${field("Receivers", esc(tr.stations.join(", ")))}</dl>
+      <div class="row"><button id="d-center">Center</button><label class="small"><input type="checkbox" id="d-follow" ${follow ? "checked" : ""}> follow</label><button id="d-close">Close</button></div>`;
+    $("d-center").onclick = () => { view.lat = p[1]; view.lon = p[2]; view.z = Math.max(view.z, 11); moved = true; queue(); };
+    $("d-follow").onchange = (e) => { follow = e.target.checked; queue(); };
+    $("d-close").onclick = () => { selected = null; follow = false; renderSide(); queue(); };
+  }
+
+  $("layers").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { on[k] = e.target.checked; save(); if (k === "sats" && on.sats && !sats) loadExtras(); renderSide(); queue(); } });
+  $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); queue(); } });
+  $("list-body").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-id]");
+    if (!tr) return;
+    selected = tr.dataset.id;
+    const it = items().find((x) => x.tr.id === selected);
+    if (it) { view.lat = it.p[1]; view.lon = it.p[2]; moved = true; }
+    renderSide(); queue();
+  });
+  $("filter").addEventListener("input", () => { renderSide(); queue(); });
+  $("window").addEventListener("change", () => { save(); replay = null; syncTime(); loadTraffic(); });
+  $("trail").addEventListener("change", () => { save(); queue(); });
+  $("basemap").addEventListener("change", () => { save(); queue(); });
+  $("opacity").addEventListener("input", () => { save(); queue(); });
+
+  // ---- time slider and replay ----
+  function syncTime() {
+    const live = replay == null;
+    $("live").hidden = live;
+    if (live) { $("time").value = 1000; $("time-label").textContent = "live"; return; }
+    $("time-label").textContent = new Date(replay * 1000).toLocaleString();
+  }
+  $("time").addEventListener("input", () => {
+    if (!traffic) return;
+    const v = +$("time").value;
+    replay = v >= 1000 ? null : traffic.since + (traffic.until - traffic.since) * v / 1000;
+    syncTime(); renderSide(); queue();
+  });
+  $("live").onclick = () => { replay = null; playing = false; $("play").textContent = "▶"; syncTime(); loadTraffic(); };
+  $("play").onclick = () => {
+    if (!traffic) return;
+    playing = !playing;
+    $("play").textContent = playing ? "❚❚" : "▶";
+    if (!playing) return;
+    if (replay == null || replay >= traffic.until - 1) replay = traffic.since;
+    let last = performance.now();
+    const span = traffic.until - traffic.since;
+    const step = (ts) => {
+      if (!playing) return;
+      replay += span * (ts - last) / 30000; // the whole window in 30 s
+      last = ts;
+      if (replay >= traffic.until) { replay = null; playing = false; $("play").textContent = "▶"; }
+      $("time").value = replay == null ? 1000 : Math.round((replay - traffic.since) / span * 1000);
+      syncTime(); renderSide(); draw();
+      if (playing) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+
+  // ---- pan, zoom, hover, click ----
+  let drag = null;
+  function zoomAt(x, y, dz) {
+    const before = unproject(x, y);
+    view.z = Math.max(1, Math.min(basemap?.max_zoom ?? 19, view.z + dz));
+    const after = unproject(x, y);
+    view.lon -= after.lon - before.lon; view.lat -= after.lat - before.lat;
+    moved = true; queue();
+  }
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, -Math.sign(e.deltaY) * 0.5); }, {passive: false});
+  cv.addEventListener("dblclick", (e) => { const r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 1); });
+  cv.addEventListener("pointerdown", (e) => { drag = {x: e.clientX, y: e.clientY, lat: view.lat, lon: view.lon, moved: false}; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", (e) => {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (drag && e.buttons) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("drag"); follow = false; }
+      if (drag.moved) {
+        view.lon = lonOf(worldX(drag.lon, view.z) - dx, view.z);
+        view.lat = latOf(worldY(drag.lat, view.z) - dy, view.z);
+        moved = true; queue(); $("tip").hidden = true;
+      }
+      return;
+    }
+    hover(x, y);
+  });
+  cv.addEventListener("pointerup", (e) => {
+    cv.classList.remove("drag");
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (drag && !drag.moved) click(x, y);
+    drag = null;
+  });
+  cv.addEventListener("pointerleave", () => { $("tip").hidden = true; });
+  $("zin").onclick = () => zoomAt(W / 2, H / 2, 1);
+  $("zout").onclick = () => zoomAt(W / 2, H / 2, -1);
+  $("home").onclick = () => { if (home) { view.lat = home[0]; view.lon = home[1]; view.z = Math.max(view.z, 9); moved = true; queue(); } };
+  $("fit").onclick = () => fit(true);
+
+  function nearest(x, y) {
+    let best = null, bd = 14 * 14;
+    for (const h of hits) { const d = (h[0] - x) ** 2 + (h[1] - y) ** 2; if (d < bd) { bd = d; best = h[2]; } }
+    return best;
+  }
+  function describe(h) {
+    if (h.kind === "track") {
+      const tr = h.it.tr, p = h.it.p;
+      const bits = [p[3] != null ? `${Math.round(p[3])} m` : "", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : "", tr.course != null ? `${tr.course}°` : ""].filter(Boolean).join(" · ");
+      return `<b>${esc(tr.layer === "adsb" && tr.label ? tr.label : tr.ident)}</b> <span class="muted">${esc(LAYERS[tr.layer].label)}</span><br>${esc(tr.layer === "adsb" ? tr.ident : tr.label || "")}${bits ? `<br>${bits}` : ""}<br><span class="muted">${ago(now() - p[0])}${Number.isFinite(tr.km) ? ` · ${tr.km} km ${tr.bearing}°` : ""}</span>`;
+    }
+    if (h.kind === "wspr") {
+      const s = h.s;
+      return `<b>${esc(s.call)}</b> <span class="muted">WSPR ${esc(s.band)}</span><br>${esc(s.locator)} · ${s.snr} dB SNR · ${s.dbm} dBm<br><span class="muted">${ago(now() - s.time)}${s.km != null ? ` · ${s.km} km ${s.bearing}°` : ""}</span>`;
+    }
+    if (h.kind === "sat") {
+      const s = h.s;
+      return `<b>${esc(s.name)}</b> <span class="muted">satellite</span><br>${Math.round(s.alt_km)} km up · footprint ${s.footprint_km} km${s.visible != null ? `<br>${s.visible ? "above the box's horizon now" : "below the horizon"}` : ""}`;
+    }
+    if (h.kind === "node") return `<b>${esc(h.n.name)}</b><br><span class="muted">${esc(h.n.kind)}</span>`;
+    return "";
+  }
+  function hover(x, y) {
+    const ll = unproject(x, y);
+    const from = home ? ` · ${distKm(home, [ll.lat, ll.lon]).toFixed(1)} km ${Math.round(bearing(home, [ll.lat, ll.lon]))}° from the box` : "";
+    $("where").textContent = `${ll.lat.toFixed(4)}, ${ll.lon.toFixed(4)} · ${locator(ll.lat, ll.lon)}${from}`;
+    const h = nearest(x, y), tip = $("tip");
+    if (!h) { tip.hidden = true; return; }
+    tip.innerHTML = describe(h);
+    tip.hidden = false;
+    tip.style.left = Math.min(x + 14, W - 290) + "px";
+    tip.style.top = Math.min(y + 14, H - 110) + "px";
+  }
+  function click(x, y) {
+    const h = nearest(x, y);
+    selected = h?.kind === "track" ? h.it.tr.id : null;
+    if (!selected) follow = false;
+    renderSide(); queue();
+  }
+
+  function fit(force) {
+    const pts = items().filter((it) => on[it.layer]).map((it) => [it.p[1], it.p[2]]);
+    if (home) pts.push(home);
+    for (const n of nodes) pts.push([n.lat, n.lon]);
+    if (!pts.length) return;
+    if (!force && hashed) return;
+    const la = pts.map((p) => p[0]), lo = pts.map((p) => p[1]);
+    const n = Math.max(...la), s = Math.min(...la), e = Math.max(...lo), w = Math.min(...lo);
+    view.lat = (n + s) / 2; view.lon = (e + w) / 2;
+    let z = 14;
+    while (z > 2 && (worldX(e, z) - worldX(w, z) > W * 0.85 || worldY(s, z) - worldY(n, z) > H * 0.85)) z -= 0.5;
+    view.z = z;
+    moved = true; queue();
+  }
+
+  window.sdrmap = {
+    async login() {
+      const r = await api("/api/login", {method: "POST", json: {token: $("login-token").value}});
+      if (!r.ok) { $("login-err").textContent = "Wrong token"; return; }
+      $("login").hidden = true; start();
+    },
+    state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, counts: counts(), replay}),
+  };
+
+  let timers = [];
+  async function start() {
+    resize();
+    try { basemap = await getJSON("/api/basemap"); } catch { basemap = null; }
+    basemap = basemap || {enabled: false};
+    await loadTraffic();
+    await loadExtras();
+    if (!hashed && home) { view.lat = home[0]; view.lon = home[1]; }
+    fit(false);
+    timers.forEach(clearInterval);
+    timers = [
+      setInterval(() => { if (replay == null && !document.hidden) loadTraffic(); }, 10000),
+      setInterval(() => { if (!document.hidden) loadExtras(); }, 60000),
+      setInterval(() => { if (replay == null && on.sats && sats) queue(); }, 5000),
+    ];
+  }
+  start();
+})();

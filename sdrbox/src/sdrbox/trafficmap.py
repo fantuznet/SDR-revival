@@ -1,0 +1,684 @@
+"""Traffic map: everything the box decoded that says where it is, on one map.
+
+The dashboard's Map page (/map) draws one layer per kind of traffic:
+
+    aprs       APRS stations, objects and their tracks (Dire Wolf)
+    adsb       aircraft (readsb / dump1090), live from aircraft.json plus
+               the store's history for trails
+    ais        ships (AIS-catcher)
+    ism        rtl_433 sensors that send a position (trackers, some
+               weather stations); most have none and are left out
+    other      any other decode with lat/lon (radiosondes, ACARS position
+               reports, future decoders)
+    wspr       WSPR spots from the WSPR log, drawn as their locator square
+    sats       satellites the box schedules, plus `map: satellites:`:
+               where they are now, their footprint and ground track
+
+    GET /map                    the page
+    GET /api/map/traffic        tracks per layer for a time window
+         ?window=3600           seconds back from `until` (max 7 days)
+         &until=<unix>          end of the window (default now)
+         &layers=aprs,adsb      which layers (default all)
+    GET /api/map/satellites     where the satellites are, their footprints
+                                and ground tracks (-30 .. +90 min)
+
+The positions come from the message store (store.py, kept 30 days by
+default) through positions.position_of. The base map tiles come from
+/api/basemap (basemap.py); receivers, edge and TDOA nodes from
+/api/location (rfmap.py); measured antenna coverage from /api/survey/layer
+and ADS-B range per receiver from /api/adsb/compare when those exist.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import re
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .positions import bearing_deg, distance_km, maidenhead, position_of
+
+STORE_KINDS = ("aprs", "adsb", "ais", "ism", "acars", "other")
+LAYERS = ("aprs", "adsb", "ais", "ism", "other", "wspr")
+MAX_WINDOW_S = 7 * 86400
+# Newest rows read from the store per request: a busy ADS-B day is ~100k
+# rows; the newest 25k give every aircraft of the last hours its trail.
+MAX_ROWS = 25_000
+MAX_POINTS_PER_TRACK = 400
+LIVE_ADSB_S = 60.0
+DEFAULT_SATELLITES = ("ISS",)
+SAT_REFRESH_S = 6 * 3600
+EARTH_KM = 6371.0
+
+
+# -- tracks ---------------------------------------------------------------
+
+
+def _layer(kind: str) -> str:
+    return kind if kind in ("aprs", "adsb", "ais", "ism") else "other"
+
+
+def _key(item: dict, pos: dict) -> str:
+    ident = item.get("ident") or ""
+    if pos.get("object"):  # an APRS object is its own thing, not its sender
+        return f"obj:{pos['object']}"
+    return ident or f"{item.get('station')}:{item.get('label') or ''}"
+
+
+def _thin(points: list[list], limit: int = MAX_POINTS_PER_TRACK) -> list[list]:
+    """Drop repeats of the same spot and keep at most `limit` points
+    (evenly, always the first and the newest)."""
+    out: list[list] = []
+    for p in points:
+        if out and out[-1][1] == p[1] and out[-1][2] == p[2]:
+            out[-1] = p
+            continue
+        out.append(p)
+    if len(out) <= limit:
+        return out
+    step = (len(out) - 1) / (limit - 1)
+    return [out[round(i * step)] for i in range(limit)]
+
+
+LAST_FIELDS = (
+    "symbol",
+    "course",
+    "speed_kmh",
+    "alt_m",
+    "ground",
+    "comment",
+    "digipeated",
+    "squawk",
+    "category",
+    "shiptype_text",
+    "destination",
+    "callsign",
+    "status_text",
+)
+
+
+def build_tracks(
+    items: list[dict], home: tuple[float, float] | None = None, now: float | None = None
+) -> dict[str, list[dict]]:
+    """Store rows (any order) -> {layer: [track, ...]}, newest track first.
+
+    A track: id, kind, ident, label, stations, first, last, count, points
+    [[t, lat, lon, alt_m|None], ...] oldest first, the newest position's
+    fields (course, speed_kmh, symbol, ...), and km / bearing from home.
+    """
+    groups: dict[tuple[str, str], dict] = {}
+    for it in sorted(items, key=lambda i: i.get("time") or 0):
+        kind = it.get("kind") or "other"
+        data = it.get("data") or {}
+        pos = position_of(kind, data)
+        if pos is None:
+            continue
+        layer = _layer(kind)
+        key = _key(it, pos)
+        t = float(it.get("time") or 0)
+        g = groups.get((layer, key))
+        if g is None:
+            g = groups[(layer, key)] = {
+                "id": f"{layer}:{key}",
+                "kind": kind,
+                "layer": layer,
+                "ident": pos.get("object") or it.get("ident") or key,
+                "label": None,
+                "stations": [],
+                "first": t,
+                "points": [],
+                "count": 0,
+            }
+        g["count"] += 1
+        g["last"] = t
+        st = it.get("station")
+        if st and st not in g["stations"]:
+            g["stations"].append(st)
+        label = it.get("label")
+        if kind == "aprs":
+            label = pos.get("comment") or label
+            if pos.get("object"):
+                g["sender"] = it.get("ident")
+        if label:
+            g["label"] = str(label)[:120]
+        g["points"].append([t, round(pos["lat"], 5), round(pos["lon"], 5), pos.get("alt_m")])
+        for f in LAST_FIELDS:
+            if f in pos:
+                g[f] = pos[f]
+    out: dict[str, list[dict]] = {}
+    for (layer, _), g in groups.items():
+        g["points"] = _thin(g["points"])
+        last = g["points"][-1]
+        if home:
+            g["km"] = round(distance_km(home, (last[1], last[2])), 1)
+            g["bearing"] = round(bearing_deg(home, (last[1], last[2])))
+        out.setdefault(layer, []).append(g)
+    for tracks in out.values():
+        tracks.sort(key=lambda g: -g["last"])
+    return out
+
+
+def live_aircraft(paths: dict[str, Path], now: float) -> list[dict]:
+    """Store-shaped rows from each ADS-B station's aircraft.json (seconds old):
+    the store keeps one row a minute per aircraft, the map wants it now."""
+    rows = []
+    for station, path in paths.items():
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        base = float(doc.get("now", now)) if isinstance(doc, dict) else now
+        for ac in doc.get("aircraft", []) if isinstance(doc, dict) else []:
+            if not isinstance(ac, dict) or not ac.get("hex") or "lat" not in ac:
+                continue
+            seen = float(ac.get("seen_pos", ac.get("seen", 0)) or 0)
+            if seen > LIVE_ADSB_S:
+                continue
+            flight = ac.get("flight")
+            rows.append(
+                {
+                    "time": base - seen,
+                    "station": station,
+                    "kind": "adsb",
+                    "ident": str(ac["hex"]).lower().lstrip("~"),
+                    "label": flight.strip() if isinstance(flight, str) else None,
+                    "data": ac,
+                }
+            )
+    return rows
+
+
+# -- WSPR spots -----------------------------------------------------------
+
+
+def wspr_spots(lines: list[str], since: float, until: float, wspr: Any) -> list[dict]:
+    out = []
+    for ln in lines:
+        s = wspr.parse_all_wspr(ln)
+        if not s or not (since <= s["time"] < until):
+            continue
+        sq = maidenhead(s["tx_loc"])
+        if not sq:
+            continue
+        out.append(
+            {
+                "time": s["time"],
+                "call": s["tx_call"],
+                "locator": sq["locator"],
+                "lat": sq["lat"],
+                "lon": sq["lon"],
+                "width_deg": sq["width_deg"],
+                "height_deg": sq["height_deg"],
+                "snr": s["snr"],
+                "dbm": s["dbm"],
+                "mhz": s["mhz"],
+                "band": wspr.band(s["mhz"]),
+            }
+        )
+    return out
+
+
+class WsprLite:
+    """ALL_WSPR.TXT lines without the sdrdsp package (which reads more variants)."""
+
+    BANDS = ((0.13, 0.14, "2200m"), (0.47, 0.48, "630m"), (1.8, 2.0, "160m"), (3.5, 4.0, "80m"),
+             (5.2, 5.5, "60m"), (7.0, 7.3, "40m"), (10.1, 10.15, "30m"), (14.0, 14.35, "20m"),
+             (18.06, 18.17, "17m"), (21.0, 21.45, "15m"), (24.89, 24.99, "12m"), (28.0, 29.7, "10m"),
+             (50.0, 54.0, "6m"), (144.0, 146.0, "2m"))  # fmt: skip
+
+    @staticmethod
+    def band(mhz: float) -> str:
+        return next((b for lo, hi, b in WsprLite.BANDS if lo <= mhz <= hi), "other")
+
+    @staticmethod
+    def parse_all_wspr(line: str) -> dict | None:
+        tok = line.split()
+        if len(tok) < 7 or not (re.fullmatch(r"\d{6}", tok[0]) and re.fullmatch(r"\d{4}", tok[1])):
+            return None
+        snr = None
+        for i, t in enumerate(tok[2:], 2):
+            if re.fullmatch(r"\d{1,3}\.\d{4,7}", t):
+                rest = tok[i + 1 :]
+                for j in range(len(rest) - 2):
+                    if maidenhead(rest[j + 1]) and re.fullmatch(r"\d{1,2}", rest[j + 2]):
+                        when = datetime.strptime(tok[0] + tok[1], "%y%m%d%H%M").replace(tzinfo=UTC)
+                        return {"time": when.timestamp(), "snr": snr, "mhz": float(t),
+                                "tx_call": rest[j], "tx_loc": rest[j + 1], "dbm": int(rest[j + 2])}  # fmt: skip
+                return None
+            if snr is None and re.fullmatch(r"[+-]?\d{1,2}", t):
+                snr = int(t)
+        return None
+
+
+# -- satellites -----------------------------------------------------------
+
+
+def subpoint(orbit: Any, when: datetime) -> tuple[float, float, float]:
+    """(lat, lon, altitude km) under a satellite, spherical Earth."""
+    from .satpass import gmst
+
+    x, y, z = orbit.teme(when)
+    g = gmst(when)
+    xe = math.cos(g) * x + math.sin(g) * y
+    ye = -math.sin(g) * x + math.cos(g) * y
+    r = math.sqrt(xe * xe + ye * ye + z * z)
+    lat = math.degrees(math.atan2(z, math.hypot(xe, ye)))
+    lon = (math.degrees(math.atan2(ye, xe)) + 540) % 360 - 180
+    return lat, lon, r - EARTH_KM
+
+
+def footprint_km(alt_km: float, min_elevation: float = 0.0) -> float:
+    """Ground radius within which the satellite is above min_elevation."""
+    if alt_km <= 0:
+        return 0.0
+    e = math.radians(min_elevation)
+    lam = math.acos(EARTH_KM / (EARTH_KM + alt_km) * math.cos(e)) - e
+    return EARTH_KM * lam
+
+
+def satellite_view(orbits: dict[str, Any], now: float, home: tuple | None = None) -> list[dict]:
+    out = []
+    t0 = datetime.fromtimestamp(now, UTC)
+    for name, orb in sorted(orbits.items()):
+        try:
+            lat, lon, alt = subpoint(orb, t0)
+            track = []
+            for m in range(-30, 91, 2):
+                la, lo, _ = subpoint(orb, t0 + timedelta(minutes=m))
+                track.append([round(now + m * 60), round(la, 3), round(lo, 3)])
+        except Exception as exc:  # propagation errors (decayed, bad elements)
+            out.append({"name": name, "error": str(exc)})
+            continue
+        row = {
+            "name": name,
+            "lat": round(lat, 4),
+            "lon": round(lon, 4),
+            "alt_km": round(alt, 1),
+            "footprint_km": round(footprint_km(alt)),
+            "track": track,
+        }
+        if home:
+            row["km"] = round(distance_km(home, (lat, lon)))
+            row["visible"] = row["km"] < row["footprint_km"]
+        out.append(row)
+    return out
+
+
+# -- demo traffic ---------------------------------------------------------
+
+
+def _offset(home: tuple[float, float], km_n: float, km_e: float) -> tuple[float, float]:
+    lat = home[0] + km_n / 111.2
+    lon = home[1] + km_e / (111.2 * max(0.2, math.cos(math.radians(home[0]))))
+    return round(lat, 5), round(lon, 5)
+
+
+def demo_rows(home: tuple[float, float], since: float, until: float) -> list[dict]:
+    """Made-up traffic that moves, for --simulate demo (and the browser tests):
+    an APRS car on a loop, a fixed digipeater, a balloon climbing, aircraft
+    crossing, two ships, a GPS sensor and a radiosonde."""
+    rows: list[dict] = []
+    start = max(since, until - 2 * 3600)
+    t = start - (start % 60)
+    while t < until:
+        a = (t / 1800) % 1 * 2 * math.pi
+        lat, lon = _offset(home, 6 * math.sin(a), 9 * math.cos(a))
+        info = "!{:02d}{:05.2f}{}/{:03d}{:05.2f}{}>{:03d}/{:03d}Demo car".format(
+            int(abs(lat)),
+            abs(lat) % 1 * 60,
+            "N" if lat >= 0 else "S",
+            int(abs(lon)),
+            abs(lon) % 1 * 60,
+            "E" if lon >= 0 else "W",
+            round(math.degrees(-a)) % 360 or 360,
+            30,
+        )
+        rows.append(
+            _demo(
+                t,
+                "aprs",
+                "HB9DMO-9",
+                {"src": "HB9DMO-9", "dst": "APRS", "path": ["WIDE1-1"], "info": info},
+            )
+        )
+        blat, blon = _offset(home, -20 + (t - start) / 600, 15 + (t - start) / 400)
+        rows.append(
+            _demo(
+                t,
+                "aprs",
+                "HB9BAL-11",
+                {
+                    "src": "HB9BAL-11",
+                    "dst": "APRS",
+                    "path": ["WIDE2-1*"],
+                    "lat": blat,
+                    "lon": blon,
+                    "info": "!"
+                    + _aprs_latlon(blat, blon, "/O")
+                    + f"Balloon /A={int(3000 + (t - start) * 2):06d}",
+                },
+            )
+        )
+        for i, (n0, e0, dn, de, alt, hexid, flight) in enumerate(
+            (
+                (-60, -80, 0.10, 0.18, 11000, "4b18a1", "SWR287"),
+                (50, -40, -0.12, 0.05, 9500, "3c65a2", "DLH4AB"),
+                (-30, 70, 0.06, -0.14, 3500, "4b1aa3", "EZS91DM"),
+            )
+        ):
+            # Each aircraft crosses in 2 h, then a new one starts: only the current crossing.
+            phase = (t / 60 + i * 37) % 120
+            if (t / 60 + i * 37) // 120 != (until / 60 + i * 37) // 120:
+                continue
+            lat, lon = _offset(home, n0 + dn * phase * 12, e0 + de * phase * 12)
+            rows.append(
+                _demo(
+                    t,
+                    "adsb",
+                    hexid,
+                    {
+                        "hex": hexid,
+                        "flight": flight,
+                        "lat": lat,
+                        "lon": lon,
+                        "alt_baro": round(alt / 0.3048),
+                        "gs": 430,
+                        "track": round(math.degrees(math.atan2(de, dn))) % 360,
+                    },
+                    label=flight,
+                )
+            )
+        for mmsi, n0, e0, de in ((269000111, -38, -30, 0.012), (269000777, -42, -10, -0.008)):
+            lat, lon = _offset(home, n0, e0 + de * ((t - start) / 60))
+            rows.append(
+                _demo(
+                    t,
+                    "ais",
+                    str(mmsi),
+                    {
+                        "mmsi": mmsi,
+                        "lat": lat,
+                        "lon": lon,
+                        "speed": 7.5,
+                        "heading": 90 if de > 0 else 270,
+                    },
+                )
+            )
+        if int(t) % 300 == 0:
+            lat, lon = _offset(home, 1.2, -0.8)
+            rows.append(
+                _demo(
+                    t, "ism", "77", {"model": "Demo-GPS-Tracker", "id": 77, "lat": lat, "lon": lon}
+                )
+            )
+            k = (t - start) / 60
+            lat, lon = _offset(home, 12 + k * 0.15, -25 + k * 0.3)
+            rows.append(
+                _demo(
+                    t,
+                    "other",
+                    "S1234567",
+                    {
+                        "type": "radiosonde",
+                        "serial": "S1234567",
+                        "lat": lat,
+                        "lon": lon,
+                        "alt": round(300 + k * 300),
+                    },
+                )
+            )
+        t += 60
+    return rows
+
+
+def _aprs_latlon(lat: float, lon: float, sym: str) -> str:
+    return "{:02d}{:05.2f}{}{}{:03d}{:05.2f}{}{}".format(
+        int(abs(lat)),
+        abs(lat) % 1 * 60,
+        "N" if lat >= 0 else "S",
+        sym[0],
+        int(abs(lon)),
+        abs(lon) % 1 * 60,
+        "E" if lon >= 0 else "W",
+        sym[1],
+    )
+
+
+def _demo(t: float, kind: str, ident: str, data: dict, label: str | None = None) -> dict:
+    return {
+        "time": t,
+        "station": "demo",
+        "kind": kind,
+        "ident": ident,
+        "label": label,
+        "data": data,
+    }
+
+
+DEMO_HOME = (47.37, 8.54)
+# For demo mode only (no download): an ISS element set from December 2026.
+DEMO_ISS = (
+    "ISS (ZARYA)",
+    "1 25544U 98067A   26349.50000000  .00016717  00000-0  30000-3 0  9990",
+    "2 25544  51.6400 120.0000 0003000  90.0000 270.0000 15.50000000400000",
+)
+
+
+# -- the feature ----------------------------------------------------------
+
+
+def _parse_layers(raw: str | None) -> set[str]:
+    if not raw:
+        return set(LAYERS)
+    return {x for x in raw.split(",") if x in LAYERS}
+
+
+def make_extension(args, config, manager):
+    from .extensions import Extension
+    from .radiolog import WSPR_LOG, tail_lines
+
+    wspr_log = Path(getattr(args, "wspr_log", None) or WSPR_LOG)
+    sections = getattr(config, "sections", None) or {}
+    map_conf = sections.get("map") if isinstance(sections.get("map"), dict) else {}
+
+    def settings():
+        return getattr(manager, "settings", None)
+
+    def home() -> tuple[float, float] | None:
+        return getattr(settings(), "location", None)
+
+    def demo() -> bool:
+        return bool(getattr(settings(), "demo", False))
+
+    def satellite_names() -> list[str]:
+        names = set(map_conf.get("satellites") or DEFAULT_SATELLITES)
+        for e in (sections.get("schedules") or {}).values():
+            if isinstance(e, dict):
+                sats = e.get("satellites", e.get("satellite"))
+                if isinstance(sats, str):
+                    sats = [sats]
+                names.update(str(s) for s in sats or [])
+        return sorted(names)
+
+    class TrafficMap(Extension):
+        name = "trafficmap"
+
+        def __init__(self):
+            self.orbits: dict[str, Any] = {}
+            self.sat_errors: list[str] = []
+            self._stop = threading.Event()
+            self._thread: threading.Thread | None = None
+
+        # satellites: elements fetched in the background, never on a request
+        def _refresh_orbits(self) -> None:
+            from .scheduler import element_source
+
+            try:
+                src = element_source(config)
+                self.orbits = src.orbits(satellite_names()) or self.orbits
+                self.sat_errors = list(src.errors)
+            except Exception as exc:
+                self.sat_errors = [str(exc)]
+
+        def _loop(self) -> None:
+            if self._stop.wait(5):  # let the box start first
+                return
+            while True:
+                self._refresh_orbits()
+                if self._stop.wait(SAT_REFRESH_S):
+                    return
+
+        def start(self) -> None:
+            if demo() and not map_conf.get("satellites"):
+                # No downloads in demo mode: a stored ISS element set instead.
+                with contextlib.suppress(Exception):
+                    from .satpass import Orbit
+
+                    self.orbits = {"ISS": Orbit.from_tle(*DEMO_ISS)}
+                return
+            self._thread = threading.Thread(target=self._loop, name="trafficmap", daemon=True)
+            self._thread.start()
+
+        def stop(self) -> None:
+            self._stop.set()
+
+        def _adsb_paths(self) -> dict[str, Path]:
+            from .commands import live_json_dir
+            from .config import decoder_name
+            from .store import ADSB_DECODERS
+
+            s = settings()
+            conf = getattr(manager, "config", None)
+            if s is None or conf is None:
+                return {}
+            out = {}
+            for name, st in conf.stations.items():
+                if decoder_name(st.decoder or "") in ADSB_DECODERS:
+                    with contextlib.suppress(Exception):
+                        out[name] = live_json_dir(s, name) / "aircraft.json"
+            return out
+
+        def traffic(self, window: float, until: float | None, layers: set[str]) -> dict:
+            now = time.time()
+            until = now if until is None else min(float(until), now)
+            window = max(60.0, min(float(window), MAX_WINDOW_S))
+            since = until - window
+            here = home() or (DEMO_HOME if demo() else None)
+            notes: list[str] = []
+            rows: list[dict] = []
+            kinds = [k for k in STORE_KINDS if _layer(k) in layers]
+            store = getattr(manager, "message_store", None)
+            truncated = False
+            if store is None:
+                notes.append(
+                    "The message store is off, so there is no history: live aircraft only."
+                )
+            elif kinds:
+                res = store.search(kind=",".join(kinds), since=since, until=until, limit=MAX_ROWS)
+                rows = res["items"]
+                truncated = res["total"] > len(rows)
+                if truncated:
+                    notes.append(
+                        f"Busy window: only the newest {len(rows):,} of {res['total']:,} decodes "
+                        "are on the map. Pick a shorter time."
+                    )
+            if "adsb" in layers and until >= now - 5:
+                rows += live_aircraft(self._adsb_paths(), now)
+            if demo():
+                rows += [r for r in demo_rows(here, since, until) if _layer(r["kind"]) in layers]
+            tracks = build_tracks(rows, here, now)
+            out: dict[str, Any] = {
+                "time": now,
+                "since": since,
+                "until": until,
+                "window": window,
+                "home": {"lat": here[0], "lon": here[1]} if here else None,
+                "demo": demo(),
+                "truncated": truncated,
+                "layers": {k: tracks.get(k, []) for k in LAYERS if k in layers and k != "wspr"},
+                "notes": notes,
+            }
+            if "wspr" in layers:
+                out["layers"]["wspr"] = self._wspr(since, until, here, notes)
+            return out
+
+        def _wspr(self, since: float, until: float, here, notes: list[str]) -> list[dict]:
+            try:
+                from sdrdsp.inventions import wspr
+            except ImportError:
+                wspr = WsprLite  # type: ignore[assignment]
+            lines = _demo_wspr(until) if demo() else tail_lines(wspr_log)
+            spots = wspr_spots(lines, since, until, wspr)
+            if here:
+                for s in spots:
+                    s["km"] = round(distance_km(here, (s["lat"], s["lon"])))
+                    s["bearing"] = round(bearing_deg(here, (s["lat"], s["lon"])))
+            return spots
+
+        def satellites(self) -> dict:
+            now = time.time()
+            here = home() or (DEMO_HOME if demo() else None)
+            try:
+                view = satellite_view(self.orbits, now, here)
+            except Exception as exc:  # sgp4 missing
+                return {"time": now, "satellites": [], "errors": [str(exc)]}
+            return {
+                "time": now,
+                "satellites": view,
+                "wanted": satellite_names(),
+                "errors": self.sat_errors[-5:],
+            }
+
+        def routes(self, app):
+            from fastapi.responses import FileResponse
+
+            from .web import STATIC
+
+            @app.get("/map", include_in_schema=False)
+            def map_page():
+                return FileResponse(STATIC / "map.html")
+
+            def extras() -> dict:
+                # Layers other features serve, asked for only when they exist
+                # (a 404 would be an error in the browser's console).
+                paths = {getattr(r, "path", "") for r in app.routes}
+                return {
+                    "survey": "/api/survey/layer" in paths,
+                    "adsbrange": "/api/adsb/compare" in paths,
+                }
+
+            @app.get("/api/map/traffic")
+            def traffic(
+                window: float = 3600, until: float | None = None, layers: str | None = None
+            ):
+                return {**self.traffic(window, until, _parse_layers(layers)), "extras": extras()}
+
+            @app.get("/api/map/satellites")
+            def satellites():
+                return self.satellites()
+
+    return TrafficMap()
+
+
+def _demo_wspr(until: float) -> list[str]:
+    """A few ALL_WSPR.TXT lines from the last hour, for demo mode."""
+    calls = (
+        ("G4ABC", "IO91", -18),
+        ("EA8XYZ", "IL18", -24),
+        ("K1JT", "FN20", -27),
+        ("OH6XX", "KP22", -12),
+        ("VK2AB", "QF56", -29),
+        ("DL1ZZ", "JO62", -8),
+    )
+    out = []
+    for i in range(30):
+        t = until - 120 * (i + 1)
+        call, loc, snr = calls[i % len(calls)]
+        stamp = datetime.fromtimestamp(t - t % 120, UTC).strftime("%y%m%d %H%M")
+        out.append(f"{stamp} {snr:4d}   0.2 {14.0971 + i * 0.000005:11.6f} 0  {call} {loc} 37")
+    return out

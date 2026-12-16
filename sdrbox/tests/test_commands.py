@@ -391,3 +391,73 @@ def test_acarsdec_channels():
     st, spec = station(run="decoder", decoder="acarsdec", freq="131M", channels=["129M", "136M"])
     with pytest.raises(commands.CommandError, match="within 2 MHz"):
         commands.build(st, RTL, spec, S)
+
+
+# -- several ADS-B radios into one merged readsb (adsb.py) -----------------
+
+
+def two_radio_conf():
+    return cfg.parse(
+        {
+            "devices": {
+                "rtl": {"match": {"driver": "rtlsdr", "serial": "00001090"}},
+                "air": {"match": {"driver": "airspy"}},
+                "hack": {"match": {"driver": "hackrf"}},
+                "blade": {"match": {"driver": "bladerf"}},
+            },
+            "stations": {
+                n: {"device": n, "run": "decoder", "decoder": "readsb", "freq": "1090M"}
+                for n in ("rtl", "air", "hack", "blade")
+            },
+        }
+    )
+
+
+def merging():
+    return commands.Settings(data_dir=Path("/srv/sdr"), adsb_hub=True)
+
+
+def test_merging_gives_each_radio_its_own_beast_port():
+    conf, s = two_radio_conf(), merging()
+    from sdrbox import adsb
+
+    adsb.assign_slots(conf, s)
+    radios = {
+        "rtl": RTL,
+        "air": AIR,
+        "hack": Device("hackrf", "0000abcd"),
+        "blade": Device("bladerf", "b1"),
+    }
+    ports = {}
+    for name, dev in radios.items():
+        argv = commands.build(conf.stations[name], dev, conf.devices[name], s)
+        text = " ".join(argv)
+        ports[name] = text.split("--net-bo-port ")[1].split()[0]
+        assert "--net-bo-port 30005" not in text
+    assert ports == {"rtl": "30200", "air": "30201", "hack": "30202", "blade": "30203"}
+    # The Airspy's private airspy_adsb -> readsb link moves off 30104 too.
+    air = " ".join(commands.build(conf.stations["air"], AIR, conf.devices["air"], s))
+    assert "127.0.0.1:30301:beast" in air and "--net-bi-port 30301" in air
+    # Without merging, the old layout: the station serves the map itself.
+    old = commands.Settings(data_dir=Path("/srv/sdr"))
+    argv = commands.build(conf.stations["rtl"], RTL, conf.devices["rtl"], old)
+    assert argv[argv.index("--net-bo-port") + 1] == "30005"
+
+
+def test_merging_keeps_a_stations_own_beast_port_unless_it_is_the_maps():
+    s = merging()
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", beast_port=30105)
+    argv = commands.build(st, RTL, spec, s)
+    assert argv[argv.index("--net-bo-port") + 1] == "30105"
+    st, spec = station(run="decoder", decoder="readsb", freq="1090M", beast_port=30005)
+    argv = commands.build(st, RTL, spec, s)
+    assert argv[argv.index("--net-bo-port") + 1] == "30200"
+
+
+def test_merging_dump1090_opens_only_its_own_port():
+    st, spec = station(run="decoder", decoder="dump1090", freq="1090M")
+    argv = commands.build(st, RTL, spec, merging())
+    for opt in ("--net-ri-port", "--net-ro-port", "--net-sbs-port", "--net-bi-port"):
+        assert argv[argv.index(opt) + 1] == "0"
+    assert argv[argv.index("--net-bo-port") + 1] == "30200"
+    assert "--net-bo-port" not in commands.build(st, RTL, spec, S)

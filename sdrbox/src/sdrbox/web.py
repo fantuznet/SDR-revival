@@ -33,7 +33,7 @@ CSRF_HEADER = "X-Sdrbox"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
-OPEN_PATHS = ("/", "/kiosk", "/tx", "/api/auth", "/api/login", "/api/logout")
+OPEN_PATHS = ("/", "/kiosk", "/tx", "/map", "/api/auth", "/api/login", "/api/logout")
 FEED_ON_PAGE = 60
 # A job's last lines change with every line a decoder prints. The pages show
 # them in the log viewer (/api/stations/<name>/log), so the live status only
@@ -133,6 +133,9 @@ def create_app(
     def run_health() -> None:
         results = health.check(manager)
         state["health"] = [asdict(r) for r in results]
+        # Listeners (alerts) get plain dicts, like the dashboard.
+        if hasattr(manager, "emit"):
+            manager.emit("health", results=state["health"])
         if health_log:
             with contextlib.suppress(OSError):
                 health.append_log(results, health_log)
@@ -150,7 +153,15 @@ def create_app(
         thread.start()
         for ext in extensions:
             ext.start()
+        from . import watchdog
+
+        watchdog.notify("READY=1")
+        every = watchdog.interval()
+        dog = asyncio.create_task(watchdog.run(manager, every)) if every else None
         yield
+        if dog:
+            dog.cancel()
+        watchdog.notify("STOPPING=1")
         stop.set()
         for ext in reversed(extensions):
             with contextlib.suppress(Exception):
