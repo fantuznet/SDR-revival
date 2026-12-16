@@ -5,7 +5,8 @@ GPU. It uses Vulkan compute, so an old card works: a GeForce GTX 750
 (Maxwell, 2014) with NVIDIA's driver, any recent Intel or AMD graphics
 through Mesa, and the Raspberry Pi 4 through Mesa's v3dv. Everything is
 optional. With no GPU, or when the GPU fails, sdrdsp works on the CPU as
-before.
+before. CPU SIMD, VOLK profiles, the optional CUDA backend and why OpenCL,
+Windows ML and DirectML are not used: [acceleration.md](acceleration.md).
 
 ```text
                        ┌───────────── one FFT per block, shared by every channel ─────────────┐

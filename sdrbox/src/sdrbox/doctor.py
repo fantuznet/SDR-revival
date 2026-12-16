@@ -49,6 +49,7 @@ PROBES: tuple[Probe, ...] = (
     Probe("USB tree (speed per port)", ["lsusb", "-t"]),
     Probe("usbfs buffer limit (MB)", ["cat", "/sys/module/usbcore/parameters/usbfs_memory_mb"]),
     Probe("System limits for SDR (sdrbox tune)", ["sdrbox", "tune"]),
+    Probe("CPU SIMD, numpy, VOLK, CUDA and OpenCL (sdrdsp cpu)", ["sdrdsp", "cpu"], timeout=60),
     Probe("GPU, driver and Vulkan (sdrdsp accel)", ["sdrdsp", "accel", "--no-check"], timeout=40),
     Probe("NVIDIA GPU state (sdrbox gpu)", ["sdrbox", "gpu", "status"]),
     Probe("SoapySDR modules", ["SoapySDRUtil", "--info"]),

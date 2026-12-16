@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl --system daemon-reload >/dev/null || true
+fi
+
+if [ "$1" = purge ]; then
+  if command -v deb-systemd-helper >/dev/null 2>&1; then
+    deb-systemd-helper purge 'sdrdsp-volk.service' >/dev/null || true
+  fi
+  # VOLK profiles, one folder per CPU (sdrdsp volk).
+  rm -rf /var/lib/sdrdsp/volk
+  rmdir --ignore-fail-on-non-empty /var/lib/sdrdsp 2>/dev/null || true
+fi
+
+exit 0
