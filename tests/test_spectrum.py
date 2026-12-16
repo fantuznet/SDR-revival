@@ -94,7 +94,9 @@ def test_recording_loops_and_rejects_short_files(tmp_path):
     src = sp.recording(base, 1024, fps=10, loop=True)
     ts = [next(src)[0] for _ in range(5)]
     assert ts == pytest.approx([0, 0.1, 0, 0.1, 0])
-    tiny = write_tone(tmp_path, seconds=0.0005)
+    del src  # Windows cannot rewrite a file that is still memory-mapped
+    (tmp_path / "tiny").mkdir()
+    tiny = write_tone(tmp_path / "tiny", seconds=0.0005)
     with pytest.raises(sp.SpectrumError, match="too short"):
         next(sp.recording(tiny, 1024, fps=10))
 

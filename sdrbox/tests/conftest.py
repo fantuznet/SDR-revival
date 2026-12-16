@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,3 +56,69 @@ def client(example_config_path, tmp_path):
         c.manager = m
         c.log = tmp_path / "health.log"
         yield c
+
+
+# -- Windows ---------------------------------------------------------------
+# The Windows bundle (docs/windows.md) runs jobs, the dashboard, the store and
+# sdrdsp. These tests cover Linux system integration that the bundle does not
+# ship, or check Linux-only details (file modes, POSIX path strings in argv,
+# /proc, sh scripts that trap signals). Everything else runs on Windows too.
+WINDOWS_SKIP_MODULES = {
+    "test_storage.py": "data disks: lsblk, mount, udisks",
+    "test_profile.py": "box profiles write /etc of a Linux system",
+    "test_wear.py": "SD-card wear offload: Linux block devices",
+    "test_kiosk.py": "touch kiosk: Linux only",
+    "test_doctor.py": "sdrbox doctor reads /etc, /proc and systemd",
+    "test_gpu_tune.py": "GPU installer and sdrbox tune: Linux only",
+    "test_openwebrx.py": "OpenWebRX+ is not in the Windows bundle",
+    "test_adsb.py": "readsb has no Windows build",
+    "test_backup.py": "backup and restore keep Linux owners and modes",
+    "test_integrity.py": "backup archives keep Linux owners and modes",
+    "test_faults.py": "sh children that trap signals, /proc/self/fd",
+    "test_tdoa_node.py": "fixtures write Windows paths into TOML strings",
+}
+WINDOWS_SKIP_TESTS = {
+    # argv and paths compared as POSIX strings ("/srv/sdr/...")
+    "test_commands.py::test_readsb": "POSIX path strings",
+    "test_commands.py::test_readsb_on_a_bladerf_runs_the_adsb_fpga_into_readsb": "readsb",
+    "test_commands.py::test_readsb_on_an_airspy_runs_airspy_adsb_into_readsb": "readsb",
+    "test_commands.py::test_direwolf_pipe": "POSIX path strings",
+    "test_commands.py::test_direwolf_on_an_airspy_goes_through_sdrdsp": "POSIX path strings",
+    "test_commands.py::test_recorder_and_extra_args": "POSIX path strings",
+    "test_commands.py::test_multimon_on_hackrf_and_bladerf_tunes_off_the_dc_spike": "fd:3 pipes",
+    "test_commands.py::test_ais_catcher_on_a_bladerf_reads_an_sdrdsp_slice": "fd:3 pipes",
+    "test_commands.py::test_acarsdec_native_and_through_sdrdsp": "fd:3 pipes",
+    "test_sdrdsp_jobs.py::test_rx_rtl": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_rx_wav_out_goes_to_data_dir": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_file_source_replaces_device": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_record": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_multi": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_hunt": "POSIX path strings",
+    "test_sdrdsp_jobs.py::test_invent_live": "POSIX path strings",
+    "test_spectrum.py::test_plan_for_radios_recordings_and_simulation": "POSIX path strings",
+    "test_workbench.py::test_replay_plans": "POSIX path strings",
+    "test_store.py::test_make_extension": "HOME vs USERPROFILE",
+    "test_perf.py::test_save_load_list": "an unwritable /proc folder",
+    # the Linux installer (bash scripts/components.sh); Windows refuses installs
+    "test_components.py::test_shell_and_python_read_the_same_table": "bash installer",
+    "test_components.py::test_install_defaults_dry_run_skips_and_lists": "bash installer",
+    "test_components.py::test_extras_install_refuses_unknown_and_dry_runs": "no installs",
+    # file modes (0640, 0600) and Linux health sources
+    "test_doctor.py::test_token_command_and_reading": "file modes",
+    "test_gadgets_panel.py::test_panel_shows_bestiary_and_catches": "file modes",
+    "test_manager_health.py::test_health": "file modes",
+    "test_metrics.py::test_health_warns_once_per_new_problem": "/proc and USB counters",
+    "test_metrics.py::test_health_disk_levels": "os.major (block devices)",
+    "test_metrics.py::test_process_group_usage_reads_proc": "/proc",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    if sys.platform != "win32":
+        return
+    for item in items:
+        module = item.path.name
+        key = f"{module}::{item.originalname}"
+        reason = WINDOWS_SKIP_MODULES.get(module) or WINDOWS_SKIP_TESTS.get(key)
+        if reason:
+            item.add_marker(pytest.mark.skip(reason=f"not on Windows: {reason}"))

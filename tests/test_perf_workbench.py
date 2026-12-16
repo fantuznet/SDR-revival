@@ -4,6 +4,7 @@ real decoders (multimon-ng, Dire Wolf) through `--out fd:3`."""
 
 import base64
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,9 @@ from sdrdsp.testsignal import write_test_recording
 
 ROOT = Path(__file__).resolve().parent.parent
 DIREWOLF_CONF = ROOT / "scripts" / "direwolf-rx.conf"
+# Dire Wolf for Windows must open a sound card for output ("null" is Linux
+# only); CI runners have none. The bundle's config names device 0.
+WIN_DIREWOLF = "Dire Wolf on Windows needs a sound card; CI runners have none"
 
 
 def test_ax25_frame_has_a_valid_fcs():
@@ -174,21 +178,28 @@ def aprs_recording(tmp_path_factory):
     return f"{base}.sigmf-meta"
 
 
-def _replay(recording, out, consumer):
-    rx = f"{sys.executable} -m sdrdsp rx file:{recording} 144.8M nbfm --out {out}"
-    cmd = f"{rx} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | {consumer}"
+def _replay(recording, rate, consumer):
+    # As sdrbox pipes it (sdrbox.oscompat): samples on fd 3 on Linux, on fd 1
+    # on Windows where a native program inherits only fds 0-2.
+    fd, redirect = (1, "") if sys.platform == "win32" else (3, " 3>&1 1>&2")
+    out = f"fd:{fd}" + (f":{rate}" if rate else "")
+    rx = shlex.join([sys.executable, "-m", "sdrdsp", "rx", f"file:{recording}", "144.8M", "nbfm"])
+    cmd = f"{rx} --out {out}{redirect} | dd bs=4096 iflag=fullblock status=none | {consumer}"
     return subprocess.run(["sh", "-c", cmd], cwd=ROOT, capture_output=True, text=True, timeout=300)
 
 
 @pytest.mark.skipif(not shutil.which("multimon-ng"), reason="multimon-ng not installed")
 def test_replay_into_multimon(aprs_recording):
-    p = _replay(aprs_recording, "fd:3:22050", "multimon-ng -q -t raw -a AFSK1200 -")
+    p = _replay(aprs_recording, 22050, "multimon-ng -q -t raw -a AFSK1200 -")
     assert p.stdout.count("sdrbox perf test packet") == 8, p.stderr[-2000:]
 
 
 @pytest.mark.skipif(not shutil.which("direwolf"), reason="direwolf not installed")
+@pytest.mark.skipif(sys.platform == "win32", reason=WIN_DIREWOLF)
 def test_replay_into_direwolf(aprs_recording):
-    p = _replay(aprs_recording, "fd:3", f"direwolf -c {DIREWOLF_CONF} -r 48000 -t 0 -")
+    p = _replay(
+        aprs_recording, None, f"direwolf -c {shlex.quote(DIREWOLF_CONF.as_posix())} -r 48000 -t 0 -"
+    )
     got = {line.split(":>")[-1] for line in p.stdout.splitlines() if "N0CALL-9>APRS" in line}
     assert len(got) == 8, p.stdout[-2000:] + p.stderr[-2000:]
 

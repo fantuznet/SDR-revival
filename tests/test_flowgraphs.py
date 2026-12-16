@@ -127,20 +127,20 @@ def test_multi_receiver_config(tmp):
           name = "s20"
           freq = "144.6M"
           mode = "nbfm"
-          out = "wav:{tmp}/s20.wav"
+          out = "wav:{tmp.as_posix()}/s20.wav"
           [[receiver.channel]]
           name = "empty"
           freq = "145.2M"
           mode = "nbfm"
           squelch = -40
-          out = "wav:{tmp}/empty.wav"
+          out = "wav:{tmp.as_posix()}/empty.wav"
         [[receiver]]
         name = "air"
         device = "file:b.sigmf-meta"
           [[receiver.channel]]
           freq = "125.1M"
           mode = "am"
-          out = "wav:{tmp}/air.wav"
+          out = "wav:{tmp.as_posix()}/air.wav"
     """)
     )
     r = sdrdsp("multi", cfg)

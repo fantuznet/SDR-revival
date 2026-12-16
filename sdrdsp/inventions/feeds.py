@@ -34,7 +34,14 @@ from pathlib import Path
 import numpy as np
 
 # Dire Wolf will not start without a config file: a receive-only one.
-DIREWOLF_CONF = "ADEVICE stdin null\nACHANNELS 1\nCHANNEL 0\nMODEM 1200\n"
+WINDOWS = sys.platform == "win32"
+# Dire Wolf for Windows has no "null" output device: name the first sound card
+# (it only receives; nothing is played or keyed).
+DIREWOLF_CONF = f"ADEVICE stdin {'0' if WINDOWS else 'null'}\nACHANNELS 1\nCHANNEL 0\nMODEM 1200\n"
+# Samples to the decoder: fd 3 on Linux (sdrdsp's stdout moved to stderr by
+# the shell); fd 1 on Windows, where a native program inherits only fds 0-2 and
+# sdrdsp moves its own stdout to stderr (sdrdsp.sinks.sample_fd).
+SAMPLE_FD, SAMPLE_REDIRECT = (1, "") if WINDOWS else (3, " 3>&1 1>&2")
 AUDIO_RATE = 48000
 RTL433_RATE = 250_000
 DC_OFFSET_HZ = 250_000
@@ -95,19 +102,19 @@ def pipe_command(
         need("direwolf")
         conf = workdir / "direwolf-rx.conf"
         conf.write_text(DIREWOLF_CONF)
-        rx = [*prefix, "rx", source, f"{freq:.0f}", "nbfm", "--out", f"fd:3:{AUDIO_RATE}"]
+        rx = [*prefix, "rx", source, f"{freq:.0f}", "nbfm", "--out", f"fd:{SAMPLE_FD}:{AUDIO_RATE}"]
         rx += centre + hw_flags(hw, rate)
         consumer = ["direwolf", "-c", str(conf), "-r", str(AUDIO_RATE), "-t", "0", "-"]
     elif feed == "rtl_433":
         need("rtl_433")
         rx = [*prefix, "iq", source, f"{freq:.0f}", "--channel", str(RTL433_RATE)]
-        rx += ["--out", "fd:3", *centre, *hw_flags(hw, rate)]
+        rx += ["--out", f"fd:{SAMPLE_FD}", *centre, *hw_flags(hw, rate)]
         consumer = ["rtl_433", "-r", "cs16:-", "-s", str(RTL433_RATE), "-f", f"{freq:.0f}"]
         consumer += ["-M", "level", "-M", "time:unix", "-F", "json"]
     else:
         raise FeedError(f"no pipe for feed {feed!r}")
-    # fd 3 carries the samples; sdrdsp's own messages go to stderr.
-    return f"{shlex.join(rx)} 3>&1 1>&2 | {shlex.join(consumer)}"
+    # The sample fd carries the samples; sdrdsp's own messages go to stderr.
+    return f"{shlex.join(rx)}{SAMPLE_REDIRECT} | {shlex.join(consumer)}"
 
 
 class Pipe:
@@ -123,7 +130,12 @@ class Pipe:
             text=True,
             errors="replace",
             env=env,
-            start_new_session=True,  # one group: stop() ends the whole pipe
+            # one group: stop() ends the whole pipe
+            **(
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if WINDOWS
+                else {"start_new_session": True}
+            ),
         )
 
     def lines(self) -> Iterator[str | None]:
@@ -135,13 +147,23 @@ class Pipe:
             self.stop()
 
     def stop(self) -> None:
+        if self.proc.poll() is None and WINDOWS:
+            # No process groups to signal: end the shell and its pipe as a tree.
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(self.proc.pid)],
+                capture_output=True,
+                check=False,
+            )
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(5)
+            return
         if self.proc.poll() is None:
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
                 self.proc.wait(5)
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(self.proc.pid, signal.SIGKILL)
+                    os.killpg(self.proc.pid, signal.SIGKILL)  # type: ignore[attr-defined]
 
 
 # -- power sweeps ---------------------------------------------------------------

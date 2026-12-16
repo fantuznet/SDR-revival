@@ -40,6 +40,12 @@ builds and checks them with disposable credentials and discards them. Use
 [the local installer instructions](../image/README.md#usb-installer) for a
 personal build.
 
+The portable Windows zip (`sdrbox-windows-x64-X.Y.Z.zip` and its `.sha256`,
+[windows.md](windows.md)) is built and smoke-tested on a Windows runner by the
+[Windows workflow](../.github/workflows/windows.yml) once the release is
+published, then attached (about 20 minutes). Every CI run builds the same
+zip; the CI gate requires it.
+
 ## Cut a release
 
 1. Make sure `main` is green (the **CI gate** check).

@@ -205,3 +205,45 @@ jobs:
     uses: ./.github/workflows/live-image.yml
     with:
       release_tag: ${{ github.ref_name }}
+
+  windows-zip:
+    # The portable Windows zip (docs/windows.md), built and smoke-tested on a
+    # Windows runner, then attached with its .sha256.
+    name: Windows zip
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  windows-attach:
+    name: Attach the Windows zip
+    needs: windows-zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdrbox-windows-x64
+          path: dist
+      - name: Verify and upload it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
+          cd dist
+          ls -l
+          version="${RELEASE_TAG#v}"
+          f="sdrbox-windows-x64-$version.zip"
+          [[ -f "$f" && -f "$f.sha256" ]] || { echo "::error::missing $f (sdrbox version differs from the tag?)"; exit 1; }
+          sha256sum "$f" | diff -u <(cat "$f.sha256"; echo) -
+          gh release view "$RELEASE_TAG" >/dev/null
+          gh release upload "$RELEASE_TAG" "$f" "$f.sha256" --clobber

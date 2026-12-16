@@ -29,9 +29,10 @@ import yaml
 
 from .config import Config, ConfigError
 from .extensions import Extension
+from .paths import native
 
 BUILTIN_DIR = Path(__file__).parent / "regions"
-LOCAL_DIR = Path("/etc/sdrbox/regions")
+LOCAL_DIR = native("/etc/sdrbox/regions")
 
 
 @dataclass(frozen=True)

@@ -35,6 +35,7 @@ from typing import Any
 
 from . import satpass
 from .extensions import Extension
+from .paths import native
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_SETS = {
@@ -225,7 +226,7 @@ def element_source(config: Any, tle_file: str | None = None) -> satpass.ElementS
     max_age = raw.get("max_age", "12h")
     return satpass.ElementSource(
         file=tle_file or raw.get("tle_file"),
-        cache_dir=raw.get("cache_dir", "/var/lib/sdrbox/tle"),
+        cache_dir=raw.get("cache_dir", str(native("/var/lib/sdrbox/tle"))),
         max_age=parse_duration(max_age).total_seconds(),
     )
 

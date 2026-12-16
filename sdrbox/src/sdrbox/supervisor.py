@@ -7,9 +7,7 @@ kept free for SDR++ and GNU Radio.
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import signal
 import subprocess
 import threading
@@ -18,6 +16,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import oscompat
 from .leases import LeaseManager
 
 BACKOFF = (1, 2, 5, 10, 30)
@@ -115,7 +114,7 @@ class Supervisor:
             try:
                 proc.wait(timeout)
             except subprocess.TimeoutExpired:
-                _signal_group(proc, signal.SIGKILL)
+                _signal_group(proc, oscompat.SIGKILL)
                 proc.wait()
         if thread:
             thread.join(timeout + 1)
@@ -157,7 +156,7 @@ class Supervisor:
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    start_new_session=True,
+                    **oscompat.GROUP,
                 )
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
@@ -212,5 +211,4 @@ class Supervisor:
 
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, sig)
+    oscompat.signal_group(proc.pid, sig)

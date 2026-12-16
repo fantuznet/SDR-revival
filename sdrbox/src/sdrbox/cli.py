@@ -11,6 +11,7 @@ import yaml
 from . import __version__, extensions
 from . import config as cfg
 from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
+from .paths import native
 from .units import format_hz
 
 
@@ -165,7 +166,7 @@ def cmd_serve(args, out) -> int:
     return 0
 
 
-DEFAULT_TOKEN_FILE = Path("/etc/sdrbox/token")
+DEFAULT_TOKEN_FILE = native("/etc/sdrbox/token")
 
 
 def read_token(path: str | None, out) -> str | None:
@@ -185,7 +186,6 @@ def read_token(path: str | None, out) -> str | None:
 
 def cmd_token(args, out) -> int:
     """Write a new random dashboard token, readable by root and group plugdev."""
-    import grp
     import os
     import secrets
 
@@ -197,7 +197,11 @@ def cmd_token(args, out) -> int:
         fh.write(value + "\n")
     os.chmod(path, 0o640)
     try:
+        import grp
+
         os.chown(path, -1, grp.getgrnam(args.group).gr_gid)
+    except ImportError:
+        pass  # Windows: the file sits in the user's own profile
     except (KeyError, PermissionError):
         out.write(f"note: could not give group {args.group} read access to {path}\n")
     out.write(f"{value}\n")
@@ -229,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8080)
     serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
     serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")
-    serve.add_argument("--health-log", default="/var/log/sdr-box/health.log")
+    serve.add_argument("--health-log", default=str(native("/var/log/sdr-box/health.log")))
     serve.add_argument("--data-dir", help="recordings and decoder output (default /srv/sdr)")
     serve.add_argument("--openwebrx-url", default=None, help="link shown on the dashboard")
     serve.add_argument(
@@ -244,7 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--backup-dir",
-        default="/var/lib/sdrbox/backups",
+        default=str(native("/var/lib/sdrbox/backups")),
         help="where dashboard edits keep a copy of the stations file before each change",
     )
     serve.add_argument(

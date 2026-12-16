@@ -25,20 +25,20 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}
 
 trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
-# rows: "id|pc|live|pi|proves|install|label", trimmed, comments dropped.
+# rows: "id|pc|live|pi|win|proves|install|label", trimmed, comments dropped.
 rows() {
   local line a
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     IFS='|' read -r -a a <<<"$line"
-    [[ ${#a[@]} -eq 7 ]] || die "bad line in $TABLE: $line"
-    printf '%s|%s|%s|%s|%s|%s|%s\n' "$(trim "${a[0]}")" "$(trim "${a[1]}")" "$(trim "${a[2]}")" \
-      "$(trim "${a[3]}")" "$(trim "${a[4]}")" "$(trim "${a[5]}")" "$(trim "${a[6]}")"
+    [[ ${#a[@]} -eq 8 ]] || die "bad line in $TABLE: $line"
+    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(trim "${a[0]}")" "$(trim "${a[1]}")" "$(trim "${a[2]}")" \
+      "$(trim "${a[3]}")" "$(trim "${a[4]}")" "$(trim "${a[5]}")" "$(trim "${a[6]}")" "$(trim "${a[7]}")"
   done <"$TABLE"
 }
 
 col() {  # col <platform> -> column number in rows
-  case "$1" in pc) echo 2 ;; live) echo 3 ;; pi) echo 4 ;; *) die "platform must be pc, live or pi (got '$1')" ;; esac
+  case "$1" in pc) echo 2 ;; live) echo 3 ;; pi) echo 4 ;; win) echo 5 ;; *) die "platform must be pc, live, pi or win (got '$1')" ;; esac
 }
 
 row_of() { rows | awk -F'|' -v id="$1" '$1 == id' ; }
@@ -71,7 +71,7 @@ install_one() {
   local r id proves install label
   r="$(row_of "$1")"
   [[ -n "$r" ]] || { fail "unknown component: $1 (see: $0 list)"; return 1; }
-  IFS='|' read -r id _ _ _ proves install label <<<"$r"
+  IFS='|' read -r id _ _ _ _ proves install label <<<"$r"
   info "$id: $label"
   case "$install" in
     apt:@desktop)
@@ -106,7 +106,7 @@ cmd_list() {
   local p="${1:-}" c
   if [[ -z "$p" ]]; then rows | cut -d'|' -f1; return; fi
   c=$(col "$p")
-  rows | awk -F'|' -v c="$c" '{printf "%-14s %-5s %s\n", $1, $c, $7}'
+  rows | awk -F'|' -v c="$c" '{printf "%-14s %-5s %s\n", $1, $c, $8}'
 }
 
 cmd_status() {
@@ -116,7 +116,7 @@ cmd_status() {
     if is_installed "$proves"; then st=installed
     else st=missing; [[ $lv == base ]] && bad=1; fi
     printf '%-14s %-5s %s\n' "$id" "$lv" "$st"
-  done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $5}')
+  done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $6}')
   return $bad
 }
 
@@ -141,7 +141,7 @@ cmd_install_defaults() {
     [[ $lv == base ]] || continue
     [[ $skip == *",$id,"* ]] && { info "$id: skipped (--skip)"; continue; }
     if is_installed "$proves"; then ok "$id: installed"; else todo+=("$id"); fi
-  done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $5}')
+  done < <(rows | awk -F'|' -v c="$c" '{print $1 "|" $c "|" $6}')
   [[ ${#todo[@]} -gt 0 ]] || { ok "Every default component of the $p platform is installed"; return 0; }
   cmd_install "${todo[@]}"
 }

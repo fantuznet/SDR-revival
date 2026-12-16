@@ -12,9 +12,10 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import sdrdsp_jobs
+from . import oscompat, sdrdsp_jobs
 from .config import DeviceSpec, Station, decoder_name
 from .inventory import Device
+from .paths import native
 from .units import parse_hz
 
 
@@ -37,7 +38,7 @@ def default_scripts_dir() -> Path:
 @dataclass(frozen=True)
 class Settings:
     scripts_dir: Path = field(default_factory=default_scripts_dir)
-    data_dir: Path = Path("/srv/sdr")
+    data_dir: Path = field(default_factory=lambda: native("/srv/sdr"))
     demo: bool = False  # replace real tools with a fake that prints sample output
     # run: sdrdsp jobs: the checkout holding sdrdsp/ and a python3 with GNU Radio.
     sdrdsp_dir: Path = field(default_factory=sdrdsp_jobs.default_repo_dir)
@@ -117,7 +118,7 @@ AIRSPY_BEAST_IN = 30104
 # Nuand's bladeRF_adsb sends AVR ("*hex;") frames to 127.0.0.1:30001, fixed
 # in its source, and loads ./adsb<size>.rbf from its working directory.
 BLADERF_AVR_IN = 30001
-BLADERF_ADSB_DIR = Path("/var/lib/sdrbox/bladerf-adsb")
+BLADERF_ADSB_DIR = native("/var/lib/sdrbox/bladerf-adsb")
 
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -373,7 +374,7 @@ def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: 
         gain = f" -g {st.gain:g}" if st.gain is not None else ""
         ppm = f" -p {spec.ppm:g}" if spec.ppm else ""
         fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain}{ppm} -"
-        return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
+        return oscompat.shell_argv(f"{fm} | {consumer.format(rate=rate)}")
     return _sdrdsp_fm_pipe(st, dev, spec, s, consumer)
 
 
@@ -435,9 +436,9 @@ def _sdrdsp_pipe(
     regroup = "dd bs=4096 iflag=fullblock status=none | " if dd else ""
     script = (
         f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
-        f"{shlex.join(argv)} 3>&1 1>&2 | {regroup}{consumer}"
+        f"{shlex.join(argv)}{oscompat.SAMPLE_REDIRECT} | {regroup}{consumer}"
     )
-    return ["sh", "-c", script]
+    return oscompat.shell_argv(script)
 
 
 def _sdrdsp_fm_pipe(
@@ -451,7 +452,7 @@ def _sdrdsp_fm_pipe(
         s,
         command="rx",
         freq=st.freq or 0,
-        tail=["nbfm", "--out", f"fd:3:{audio}"],
+        tail=["nbfm", "--out", oscompat.sample_out(audio)],
         consumer=consumer.format(rate=audio),
         dd=True,
     )
@@ -574,7 +575,7 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
         s,
         command="iq",
         freq=AIS_CENTER,
-        tail=["--channel", str(AIS_SLICE), "--out", "fd:3"],
+        tail=["--channel", str(AIS_SLICE), "--out", oscompat.sample_out()],
         consumer=consumer,
     )
 
@@ -645,7 +646,7 @@ def _acarsdec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
         s,
         command="iq",
         freq=mid,
-        tail=["--channel", str(rate), "--out", "fd:3"],
+        tail=["--channel", str(rate), "--out", oscompat.sample_out()],
         consumer=consumer,
         dc_offset=max(DC_OFFSET_HZ, rate // 2 + 100_000),
     )
@@ -667,6 +668,7 @@ def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
     seconds = int(st.extra.get("seconds", 60))
     gain = f"{st.gain:g}" if st.gain is not None else ""
     return [
+        *(["sh"] if oscompat.WINDOWS else []),  # a bash script: no #! on Windows
         str(s.scripts_dir / "record-iq.sh"),
         f"{dev.driver}:{dev.serial}",
         str(st.freq),

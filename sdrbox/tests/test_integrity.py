@@ -58,7 +58,10 @@ while True:
 """
 
 
-@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM])
+@pytest.mark.parametrize(
+    "sig",
+    [s for s in (getattr(signal, "SIGKILL", None), signal.SIGTERM) if s],  # no SIGKILL on Windows
+)
 def test_store_survives_a_killed_writer(tmp_path, sig):
     """sdrbox killed in the middle of a batch (power cut, OOM killer): the
     database opens, passes SQLite's own check, and holds whole batches only."""

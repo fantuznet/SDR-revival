@@ -1,0 +1,125 @@
+<#
+.SYNOPSIS
+  Builds the portable Windows bundle of sdrbox and sdrdsp (a zip, no installer).
+
+.DESCRIPTION
+  1. Creates a conda environment from environment.yml (Python, GNU Radio,
+     SoapySDR and the RTL-SDR, Airspy, HackRF and bladeRF drivers, conda-forge).
+  2. pip-installs sdrbox into it and packs it relocatable with conda-pack
+     (the launchers run conda-unpack on first start).
+  3. Copies sdrdsp, the flowgraphs and examples to app\ and the decoders
+     pinned in decoders.json to bin\decoders\. The POSIX shell and tools
+     for decoder pipelines (sh, env, dd) come with the environment (MSYS2
+     builds from conda-forge, in python\Library\usr\bin).
+  4. Zips it as dist\sdrbox-windows-x64-<version>.zip with a .sha256 file.
+
+  Every download is pinned by sha256. Runs on the GitHub windows runner
+  (.github/workflows/windows.yml) and on any Windows PC with conda or
+  Miniforge.
+#>
+param(
+  [string]$Out = 'dist',
+  [string]$Work = '',
+  [string]$Conda = $(if ($env:CONDA) { Join-Path $env:CONDA 'Scripts\conda.exe' } else { 'conda' })
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if (-not $Work) { $Work = Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'sdrbox-win' }
+
+$Here = $PSScriptRoot
+$Repo = (Resolve-Path (Join-Path $Here '..\..')).Path
+$Version = (Select-String -Path "$Repo\sdrbox\pyproject.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$Name = "sdrbox-windows-x64-$Version"
+$Env = Join-Path $Work 'env'
+$Stage = Join-Path $Work $Name
+
+function Step($text) { Write-Output "==> $text" }
+function Get-Pinned($url, $sha256, $dest) {
+  Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+  $got = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+  if ($got -ne $sha256.ToLowerInvariant()) {
+    throw "sha256 mismatch for $url`n  expected $sha256`n  got      $got"
+  }
+}
+
+Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $Work, $Stage, $Out | Out-Null
+
+Step "conda environment (GNU Radio, SoapySDR, drivers)"
+& $Conda env create --yes --quiet -p $Env -f "$Here\environment.yml"
+if ($LASTEXITCODE) { throw "conda env create failed" }
+& $Conda list -p $Env --export | Out-File -Encoding utf8 (Join-Path $Work 'conda-packages.txt')
+
+Step "sdrbox $Version into the environment"
+& "$Env\python.exe" -m pip install --quiet --no-deps --no-compile "$Repo\sdrbox"
+if ($LASTEXITCODE) { throw "pip install sdrbox failed" }
+
+Step "pack the environment (relocatable)"
+& "$Env\Scripts\conda-pack.exe" -p $Env --format no-archive -o "$Stage\python" --quiet
+if ($LASTEXITCODE) { throw "conda-pack failed" }
+Copy-Item (Join-Path $Work 'conda-packages.txt') "$Stage\python\conda-packages.txt"
+
+Step "sdrdsp, flowgraphs, examples"
+$App = Join-Path $Stage 'app'
+New-Item -ItemType Directory -Force $App | Out-Null
+robocopy "$Repo\sdrdsp" "$App\sdrdsp" /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS | Out-Null
+# Not app\gnuradio: a folder of that name on PYTHONPATH would hide the real GNU Radio package.
+robocopy "$Repo\gnuradio\flowgraphs" "$App\flowgraphs" /E /NFL /NDL /NJH /NJS | Out-Null
+robocopy "$Repo\config" "$App\config" /E /NFL /NDL /NJH /NJS | Out-Null
+New-Item -ItemType Directory -Force "$App\examples", "$App\scripts" | Out-Null
+# Helpers that stations call (SDRBOX_SCRIPTS_DIR): Dire Wolf's receive-only
+# config and the IQ recorder (bash, run through the bundled sh).
+Copy-Item "$Repo\scripts\record-iq.sh" "$App\scripts\"
+# Dire Wolf for Windows has no "null" output device: name the first sound
+# card (it only receives; nothing is ever played or keyed).
+(Get-Content -Raw "$Repo\scripts\direwolf-rx.conf") -replace '(?m)^ADEVICE stdin null', 'ADEVICE stdin 0' |
+  Set-Content -NoNewline -Encoding ascii "$App\scripts\direwolf-rx.conf"
+Copy-Item "$Repo\sdrbox\examples\*" "$App\examples\"
+Copy-Item "$Repo\LICENSE" "$Stage\LICENSE.txt"
+Copy-Item "$Here\README-Windows.txt" "$Stage\README-Windows.txt"
+Copy-Item "$Here\launchers\*.cmd" "$Stage\"
+
+$Pins = Get-Content -Raw "$Here\decoders.json" | ConvertFrom-Json
+
+$Bin = Join-Path $Stage 'bin'
+New-Item -ItemType Directory -Force $Bin | Out-Null
+
+Step "decoders with official Windows builds"
+$Dec = Join-Path $Bin 'decoders'
+New-Item -ItemType Directory -Force $Dec | Out-Null
+foreach ($d in $Pins.decoders) {
+  Write-Output "    $($d.name) $($d.version)"
+  $file = Join-Path $Work ([IO.Path]::GetFileName($d.url))
+  Get-Pinned $d.url $d.sha256 $file
+  $dest = Join-Path $Dec $d.name
+  if ($file.EndsWith('.zip')) {
+    Expand-Archive -Path $file -DestinationPath $dest -Force
+    # Flatten a single top-level folder so the .exe sits in bin\decoders\<name>.
+    $kids = @(Get-ChildItem $dest)
+    if ($kids.Count -eq 1 -and $kids[0].PSIsContainer) {
+      Get-ChildItem $kids[0].FullName | Move-Item -Destination $dest
+      Remove-Item $kids[0].FullName
+    }
+  } else {
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    Copy-Item $file $dest
+  }
+  if ($d.exe -and -not (Test-Path (Join-Path $dest $d.exe))) {
+    $found = Get-ChildItem -Recurse -Filter $d.exe $dest | Select-Object -First 1
+    if (-not $found) { throw "$($d.name): $($d.exe) not found in the download" }
+    Get-ChildItem $found.DirectoryName | Move-Item -Destination $dest -Force
+  }
+}
+
+Step "zip"
+$Zip = Join-Path (Resolve-Path $Out) "$Name.zip"
+Remove-Item -Force $Zip -ErrorAction SilentlyContinue
+Push-Location $Work
+& 7z a -tzip -mx=5 -bso0 -bsp0 $Zip $Name
+if ($LASTEXITCODE) { throw "7z failed" }
+Pop-Location
+$hash = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
+"$hash  $Name.zip" | Out-File -Encoding ascii -NoNewline "$Zip.sha256"
+$size = [math]::Round((Get-Item $Zip).Length / 1MB)
+Write-Output "built $Zip ($size MB)"
+Write-Output "staged $Stage"
