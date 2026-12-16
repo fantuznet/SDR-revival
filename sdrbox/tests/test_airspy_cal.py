@@ -1,0 +1,463 @@
+"""Airspy stored clock correction, clock source, and `sdrbox firmware calibrate`."""
+
+import io
+import json
+import struct
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from sdrbox import airspy_cal as ac
+from sdrbox import firmware as fw
+
+AIRSPY = """airspy_lib_version: 1.0.10
+
+Found AirSpy board 1
+Board ID Number: 0 (AIRSPY)
+Firmware Version: AirSpy NOS v1.0.0-rc10-6-g4008185 2020-05-08
+Part ID Number: 0x6906002B 0x00000030
+Serial Number: 0x644064DC2354AACD
+"""
+MINI = AIRSPY.replace("AirSpy NOS", "AirSpy MINI")
+SERIAL = "0x644064DC2354AACD"
+
+
+def record(ppb: int, stamp: int = 1_700_000_000) -> bytes:
+    return struct.pack("<IIi", ac.CALIB_HEADER, stamp, ppb)
+
+
+class Radio:
+    """A fake Airspy: flash sector 2 and Si5351C registers behind the vendor tools."""
+
+    def __init__(self, cal: bytes = b"\xff" * 12, reg0: int = 0x10, reg15: int = 0x00):
+        self.cal = cal
+        self.regs = {0: reg0, 15: reg15}
+        self.calls: list[list[str]] = []
+        self.info = AIRSPY
+
+    def __call__(self, argv, timeout):
+        argv = list(argv)
+        self.calls.append(argv)
+        tool = argv[0]
+        if tool == "airspy_info":
+            return 0, self.info
+        if tool == "airspy_spiflash" and "-a" in argv:
+            path = Path(argv[argv.index("-r") + 1])
+            assert argv[argv.index("-a") + 1] == "0x20000"
+            path.write_bytes(self.cal[: int(argv[argv.index("-l") + 1])])
+            return 0, "Reading 12 bytes from 0x020000."
+        if tool == "airspy_spiflash":
+            if "-r" in argv:
+                Path(argv[argv.index("-r") + 1]).write_bytes(b"F" * 100)
+            return 0, "ok"
+        if tool == "airspy_si5351c":
+            reg = int(argv[argv.index("-n") + 1])
+            return 0, f"[{reg:3d}] -> 0x{self.regs[reg]:02x}\n"
+        return 127, f"({tool} is not installed)"
+
+    def writer(self, serial, rec):
+        """Stands in for airspy_cal.write (libairspy)."""
+        self.written = (serial, rec)
+        self.cal = rec if rec is not None else b"\xff" * 12
+        return ac.parse(self.cal)
+
+
+# ---------------------------------------------------------------- the record
+
+
+def test_parse_and_pack_round_trip():
+    data = ac.pack(-1234, stamp=1_700_000_000)
+    assert len(data) == 12
+    cal = ac.parse(data)
+    assert cal.valid and cal.ppb == -1234 and cal.timestamp == 1_700_000_000
+    assert cal.ppm == pytest.approx(-1.234)
+    assert "-1.234 ppm" in cal.describe()
+
+
+def test_erased_sector_is_none_stored():
+    cal = ac.parse(b"\xff" * 12)
+    assert not cal.valid and cal.describe() == "none stored"
+    assert not ac.parse(b"\x01\x02").valid
+
+
+def test_pack_refuses_implausible_values():
+    with pytest.raises(ValueError):
+        ac.pack(250_000)
+    assert ac.ppm_to_ppb(1.2345) == 1234 or ac.ppm_to_ppb(1.2345) == 1235
+    assert ac.ppm_to_ppb(-0.5) == -500
+
+
+def test_read_uses_spiflash_at_0x20000():
+    radio = Radio(record(800))
+    cal, why = ac.read(SERIAL, radio)
+    assert why == "" and cal.ppb == 800
+    argv = radio.calls[-1]
+    assert argv[:3] == ["airspy_spiflash", "-s", SERIAL]
+    assert argv[-4:] == ["-a", "0x20000", "-l", "12"]
+
+
+def test_read_reports_missing_tool_and_failures():
+    cal, why = ac.read("", lambda argv, t: (127, "missing"))
+    assert cal is None and "not installed" in why
+    cal, why = ac.read("", lambda argv, t: (1, "airspy_open() failed: busy"))
+    assert cal is None and "busy" in why
+
+
+# ---------------------------------------------------------------- clock source
+
+
+@pytest.mark.parametrize(
+    ("reg0", "reg15", "source", "words"),
+    [
+        (0x00, 0x0C, "external", "locked to the external"),
+        (0x10, 0x0C, "external", "no signal on the clock input now"),
+        (0x00, 0x00, "crystal", "replug"),
+        (0x10, 0x00, "crystal", "no reference"),
+    ],
+)
+def test_clock_state(reg0, reg15, source, words):
+    state = ac.clock_state(SERIAL, Radio(reg0=reg0, reg15=reg15))
+    assert state.source == source
+    assert words in state.describe()
+
+
+def test_clock_state_without_tool_or_answer():
+    assert ac.clock_state("", lambda a, t: (127, "")).describe() == ""
+    state = ac.clock_state("", lambda a, t: (0, "garbage"))
+    assert state.source == "unknown" and "unknown" in state.describe()
+
+
+# ---------------------------------------------------------------- writing via libairspy
+
+
+class FakeLib:
+    def __init__(self, flash: bytes = b"\xff" * 12, stuck: bool = False):
+        self.flash = bytearray(flash)
+        self.log: list[str] = []
+        self.stuck = stuck
+
+    def open(self, serial):
+        self.log.append(f"open {serial}")
+
+    def close(self):
+        self.log.append("close")
+
+    def erase_sector(self, sector):
+        self.log.append(f"erase {sector}")
+        if not self.stuck:
+            self.flash[:] = b"\xff" * 12
+
+    def write(self, address, data):
+        self.log.append(f"write {address:#x} {len(data)}")
+        if not self.stuck:
+            self.flash[:] = data
+
+    def read(self, address, length):
+        return bytes(self.flash[:length])
+
+
+def test_write_erases_sector_2_only_and_verifies():
+    lib = FakeLib(record(100))
+    got = ac.write(SERIAL, record(-2500), lib)
+    assert got.ppb == -2500
+    assert lib.log == [f"open {SERIAL}", "erase 2", "write 0x20000 12", "close"]
+
+
+def test_write_clear_and_failed_verify():
+    lib = FakeLib(record(100))
+    assert not ac.write(SERIAL, None, lib).valid
+    assert "write" not in " ".join(lib.log)
+    with pytest.raises(ac.AirspyError):
+        ac.write(SERIAL, record(5), FakeLib(record(100), stuck=True))
+    with pytest.raises(ac.AirspyError):
+        ac.write(SERIAL, None, FakeLib(record(100), stuck=True))
+    with pytest.raises(ValueError):
+        ac.write(SERIAL, b"short", FakeLib())
+
+
+def test_lib_missing_is_a_clear_error():
+    with pytest.raises(ac.AirspyError, match="libairspy"):
+        ac.Lib("/nonexistent/libairspy.so.0")
+
+
+# ---------------------------------------------------------------- sdrbox firmware calibrate
+
+
+def args(tmp_path, **kw):
+    base = dict(
+        target="airspy",
+        ppm=None,
+        ppb=None,
+        from_log=None,
+        clear=False,
+        log=str(tmp_path / "log.jsonl"),
+        serial=None,
+        confirm=None,
+        dry_run=False,
+        backup_dir=str(tmp_path / "backups"),
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def calibrate(tmp_path, radio, **kw):
+    out = io.StringIO()
+    code = fw.cmd_calibrate(
+        args(tmp_path, **kw),
+        out,
+        radio,
+        writer=radio.writer,
+        sysfs=tmp_path / "nosys",
+        proc=tmp_path / "noproc",
+    )
+    return code, out.getvalue()
+
+
+def test_calibrate_shows_stored_value_and_clock(tmp_path):
+    code, text = calibrate(tmp_path, Radio(record(1500), reg0=0x00, reg15=0x0C))
+    assert code == 0
+    assert "+1.500 ppm" in text
+    assert "locked to the external 10 MHz reference" in text
+
+
+def test_calibrate_writes_after_confirm_and_saves_old_value(tmp_path):
+    radio = Radio(record(1500))
+    code, text = calibrate(tmp_path, radio, ppm=-2.25, confirm="AACD")
+    assert code == 0, text
+    assert radio.written[0] == SERIAL
+    assert ac.parse(radio.written[1]).ppb == -2250
+    assert "-2.250 ppm" in text and "--ppb 1500" in text
+    saved = list((tmp_path / "backups").glob("airspy-*-correction-*.json"))
+    assert len(saved) == 1
+    note = json.loads(saved[0].read_text())
+    assert note["ppb"] == 1500 and note["serial"] == SERIAL
+
+
+def test_calibrate_needs_the_serial(tmp_path):
+    radio = Radio()
+    code, text = calibrate(tmp_path, radio, ppb=300, confirm="0000")
+    assert code == 3 and not hasattr(radio, "written")
+    assert "Not confirmed" in text
+
+
+def test_calibrate_dry_run_and_external_clock_note(tmp_path):
+    radio = Radio(reg0=0x00, reg15=0x0C)
+    code, text = calibrate(tmp_path, radio, ppb=300, dry_run=True)
+    assert code == 0 and not hasattr(radio, "written")
+    assert "ignores the stored correction" in text
+    assert "erase flash sector 2" in text
+
+
+def test_calibrate_clear(tmp_path):
+    radio = Radio(record(-700))
+    code, text = calibrate(tmp_path, radio, clear=True, confirm="AACD")
+    assert code == 0 and radio.written[1] is None
+    assert "none stored" in text
+
+
+def test_calibrate_from_log_adds_to_stored_value(tmp_path):
+    radio = Radio(record(1000, stamp=1_000))
+    log = tmp_path / "log.jsonl"
+    rows = [
+        {"kind": "ppm", "device": "airspy", "time": 2_000, "ppm": 0.9},
+        {"kind": "ppm", "device": "airspy", "time": time.time(), "ppm": -0.4},
+        {"kind": "ppm", "device": "rtl", "time": time.time(), "ppm": 30.0},
+    ]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 0, text
+    assert ac.parse(radio.written[1]).ppb == 600
+    assert "stored +1000 ppb + measured -400 ppb" in text
+
+
+def test_calibrate_from_log_refuses_stale_or_missing(tmp_path):
+    radio = Radio(record(1000, stamp=int(time.time())))
+    log = tmp_path / "log.jsonl"
+    log.write_text(json.dumps({"kind": "ppm", "device": "airspy", "time": 5, "ppm": 1}) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy")
+    assert code == 1 and "older than the stored correction" in text
+    code, text = calibrate(tmp_path, radio, from_log="nope")
+    assert code == 1 and "sdrbox calibrate ppm nope" in text
+
+
+def test_calibrate_refuses_implausible_and_unreadable(tmp_path):
+    code, text = calibrate(tmp_path, Radio(), ppm=500)
+    assert code == 1 and "plausible" in text
+
+    def broken(argv, timeout):
+        if argv[0] == "airspy_info":
+            return 0, AIRSPY
+        return 1, "airspy_open() failed"
+
+    broken.writer = None
+    code, text = calibrate(tmp_path, broken)
+    assert code == 1 and "cannot read the stored correction" in text
+
+
+def test_calibrate_mini_has_no_clock_input(tmp_path):
+    radio = Radio(record(10))
+    radio.info = MINI
+    code, text = calibrate(tmp_path, radio)
+    assert code == 0 and "Mini has no clock input" in text
+    assert not any(c[0] == "airspy_si5351c" for c in radio.calls)
+
+
+# ---------------------------------------------------------------- status and flash
+
+
+def status_args(tmp_path, config=None):
+    return SimpleNamespace(offline=True, json=False, config=config)
+
+
+def test_status_shows_clock_and_correction(tmp_path):
+    radio = Radio(record(-300), reg0=0x00, reg15=0x00)
+    out = io.StringIO()
+    fw.cmd_status(status_args(tmp_path), out, radio, sysfs=tmp_path / "x", proc=tmp_path / "y")
+    text = out.getvalue()
+    assert "clock: on its own crystal; a signal is on the clock input now" in text
+    assert "stored correction: -0.300 ppm" in text
+
+
+def test_status_warns_when_stations_file_disagrees(tmp_path):
+    stations = tmp_path / "stations.yaml"
+    stations.write_text(
+        "devices:\n"
+        "  r2:\n"
+        "    match: {driver: airspy, serial: 644064dc2354aacd}\n"
+        "    clock: external\n"
+        "stations: {}\n"
+    )
+    out = io.StringIO()
+    fw.cmd_status(
+        status_args(tmp_path, str(stations)),
+        out,
+        Radio(),
+        sysfs=tmp_path / "x",
+        proc=tmp_path / "y",
+    )
+    assert "devices: r2 is set to `clock: external`" in out.getvalue()
+
+
+def test_status_warns_about_double_correction(tmp_path):
+    stations = tmp_path / "stations.yaml"
+    stations.write_text(
+        "devices:\n  r2:\n    match: {driver: airspy}\n    ppm: 1.5\nstations: {}\n"
+    )
+    notes = fw.clock_config_notes(
+        [fw.Radio(kind="airspy", serial=SERIAL, clock="x", calibration="+1.500 ppm")],
+        str(stations),
+    )
+    assert any("corrected twice" in n for n in notes)
+    assert fw.clock_config_notes([], str(tmp_path / "missing.yaml")) == []
+    (tmp_path / "bad.yaml").write_text("devices: [")
+    assert fw.clock_config_notes([], str(tmp_path / "bad.yaml")) == []
+
+
+def test_status_hackrf_clkin():
+    def run(argv, timeout):
+        if argv[0] == "hackrf_clock":
+            return 0, "CLKIN status: clock signal detected\n"
+        return 127, ""
+
+    r = fw.Radio(kind="hackrf", serial="abc")
+    fw.probe_clocks([r], run)
+    assert r.clock.startswith("10 MHz reference detected")
+    r = fw.Radio(kind="hackrf", serial="abc")
+    fw.probe_clocks([r], lambda a, t: (0, "CLKIN status: no clock signal detected"))
+    assert "own crystal" in r.clock
+    r = fw.Radio(kind="hackrf", serial="abc")
+    fw.probe_clocks([r], lambda a, t: (1, "hackrf_get_clkin_status() failed"))
+    assert "unknown" in r.clock
+    busy = fw.Radio(kind="airspy", serial=SERIAL, users=["openwebrx"])
+    fw.probe_clocks([busy], lambda a, t: pytest.fail("a radio in use is not probed"))
+
+
+def test_flash_records_and_checks_the_correction(tmp_path, monkeypatch):
+    radio = Radio(record(1234))
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"A" * 100)
+
+    def changing(argv, timeout):
+        code, text = radio(argv, timeout)
+        if argv[0] == "airspy_spiflash" and "-w" in argv:
+            radio.cal = record(9)  # a write that touched sector 2
+        return code, text
+
+    target = fw.TARGETS["airspy"]
+    img = fw.Image(target, image, "0" * 64, "test image", ["--sha256"])
+    r = fw.Radio(kind="airspy", serial=SERIAL, board="Airspy R0/R2", firmware="v1")
+    a = SimpleNamespace(
+        no_backup=False, backup_dir=str(tmp_path / "bk"), dry_run=False, confirm="AACD"
+    )
+    out = io.StringIO()
+    assert fw._write(a, out, changing, None, target, r, img, [], "Flash") == 0
+    text = out.getvalue()
+    assert "stored clock correction: +1.234 ppm" in text
+    assert "--ppb 1234" in text  # how to put it back
+    note = json.loads(next((tmp_path / "bk").glob("*.json")).read_text())
+    assert note["calibration_ppb"] == 1234
+
+
+class FakeCDLL:
+    """Stands in for ctypes.CDLL('libairspy'): records calls, keeps 12 bytes of flash."""
+
+    def __init__(self, name, fail=""):
+        self.calls = []
+        self.flash = b"\xff" * 12
+        self.fail = fail
+
+        def fn(name, impl=None):
+            def call(*a):
+                self.calls.append(name)
+                if name == self.fail:
+                    return -1
+                return impl(*a) if impl else 0
+
+            return call
+
+        def write(dev, addr, length, data):
+            self.flash = bytes(data[:length])
+            return 0
+
+        def read(dev, addr, length, buf):
+            ac.ctypes.memmove(buf, self.flash, length)
+            return 0
+
+        for name in ("airspy_open_sn", "airspy_open", "airspy_close"):
+            setattr(self, name, fn(name))
+        self.airspy_spiflash_erase_sector = fn("airspy_spiflash_erase_sector")
+        self.airspy_spiflash_write = fn("airspy_spiflash_write", write)
+        self.airspy_spiflash_read = fn("airspy_spiflash_read", read)
+
+
+def test_lib_drives_libairspy(monkeypatch):
+    made = []
+    monkeypatch.setattr(ac.ctypes, "CDLL", lambda name: made.append(FakeCDLL(name)) or made[-1])
+    lib = ac.Lib("libairspy.so.0")
+    lib.dev = ac.ctypes.c_void_p(1)  # the fake open does not fill it in
+    got = ac.write(SERIAL, record(42), lib)
+    assert got.ppb == 42
+    assert made[0].calls[:4] == [
+        "airspy_open_sn",
+        "airspy_spiflash_erase_sector",
+        "airspy_spiflash_write",
+        "airspy_spiflash_read",
+    ]
+    lib2 = ac.Lib("x")
+    lib2.open("")
+    assert made[1].calls == ["airspy_open"]
+
+
+def test_lib_errors(monkeypatch):
+    monkeypatch.setattr(ac.ctypes, "CDLL", lambda name: FakeCDLL(name, fail="airspy_open_sn"))
+    with pytest.raises(ac.AirspyError, match="airspy_open_sn failed"):
+        ac.Lib("x").open(SERIAL)
+
+    class Old:
+        pass
+
+    monkeypatch.setattr(ac.ctypes, "CDLL", lambda name: Old())
+    with pytest.raises(ac.AirspyError, match=r"1\.0\.10"):
+        ac.Lib("x")
