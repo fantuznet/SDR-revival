@@ -272,7 +272,7 @@ Each sdrdsp result says how it may move (its `guard` field):
 
 | Kind | Numbers | Fails when |
 | --- | --- | --- |
-| speed | realtime factor of every RX chain, channelizer, decoder and TX chain | below 60 % of the baseline (50 % or 40 % for millisecond-short and whole-process decoder runs) |
+| speed | realtime factor of every RX chain, channelizer, decoder and TX chain | below 60 % of the baseline (50 % or 40 % for millisecond-short and whole-process decoder runs, 25 % for the kernel pipe) |
 | cost | CPU cores per channel (RX), per second of signal (TX); peak memory per area; GPU memory of a 32-channel plan | above the baseline plus 60 % (CPU), 25 % + 40 MB (memory), 10 % (GPU plan) |
 | exact | CW key edge error and rise time, AFSK bit timing, baud and tone error, TX samples out, latency through the filters, carrier offset error, peak level, underruns, GPU-vs-CPU channel error | further from the baseline than a fixed amount (for example 25 µs for key edges, 0.5 Hz for the carrier, 0.3 dB for the peak, no underrun at all) |
 

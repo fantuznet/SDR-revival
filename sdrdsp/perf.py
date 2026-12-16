@@ -172,6 +172,9 @@ def bench_pipe(scale: float) -> list[dict]:
             "MB/s",
             realtime_x=mbps * 1e6 / need,
             note="vs bladeRF 40 MS/s ci16 (160 MB/s)",
+            # The kernel's pipes, not our code: halves from run to run on the
+            # same runner type, so only a collapse fails.
+            guard={"realtime_x": {"kind": "min", "tol": 0.75, "norm": True}},
         )
     ]
 
