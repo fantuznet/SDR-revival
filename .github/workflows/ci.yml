@@ -24,6 +24,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python and pip download cache
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -44,7 +46,7 @@ jobs:
         run: npx --yes markdownlint-cli2@0.24.2 '**/*.md'
       - name: Check relative links and anchors with pinned lychee
         run: |
-          curl --fail --location --silent --show-error --retry 2 \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz \
             -o "$RUNNER_TEMP/lychee.tar.gz"
           printf '1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  %s\n' "$RUNNER_TEMP/lychee.tar.gz" | sha256sum --check
@@ -52,7 +54,7 @@ jobs:
           "$RUNNER_TEMP/lychee" --offline --include-fragments --no-progress './**/*.md'
       - name: Lint every GitHub workflow with pinned actionlint
         run: |
-          curl --fail --location --silent --show-error --retry 2 \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
             -o "$RUNNER_TEMP/actionlint.tar.gz"
           printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
@@ -68,14 +70,21 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Every package list resolves on this distro
         run: scripts/ci-check-packages.sh
+      - name: The fallback mirrors serve this distro (apt switches to them on a mirror outage)
+        # A warning, not a failure: an outage of the fallback itself must not block merges.
+        run: |
+          scripts/ci/harden.sh --use-fallback
+          SDRBOX_APT_ATTEMPTS=1 apt-get update -qq || echo "::warning::the fallback apt mirrors did not answer; check scripts/ci/harden.sh"
 
   venv:
     # 04-workstation.sh's pip step must leave the apt-installed packages intact.
@@ -86,12 +95,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: pip installs sigmf, JupyterLab and pandas without breaking apt's packages
         run: scripts/ci/venv-test.sh
 
@@ -104,12 +115,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install the distro's Python
         run: |
           apt-get update -qq
@@ -147,12 +160,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install GNU Radio
         run: |
           apt-get update -qq
@@ -201,12 +216,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Build, apt install, check and purge the packages
         run: scripts/ci/install-test.sh debs
 
@@ -221,12 +238,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install previous packages, upgrade, check
         env:
           SDRBOX_PREVIOUS: latest
@@ -244,6 +263,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python and pip download cache
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -275,12 +296,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Run 01-install.sh --no-docker --no-gui --with-debs and check
         run: scripts/ci/install-test.sh installer
 
@@ -296,6 +319,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Hardware smoke test with stubbed SDR tools
         run: tests/smoke/run.sh
       - name: Release tooling tests
@@ -318,12 +343,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Build and install readsb with 06-adsb.sh
         run: scripts/ci/adsb-test.sh build
 
@@ -338,12 +365,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Build AIS-catcher and acarsdec, decode a synthetic recording
         run: scripts/ci/ais-acars-test.sh
 
@@ -360,12 +389,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Fix and clock from GNSS-SDR's CTTC recording
         run: scripts/ci/gps-fix-test.sh
 
@@ -380,6 +411,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+        with:
+          docker: true
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -400,6 +435,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+        with:
+          docker: true
       - name: Start the pinned container and add a user
         run: scripts/ci/owrx-admin-test.sh
 
@@ -409,12 +448,14 @@ jobs:
     name: Installer configs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container: debian:trixie
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/debian:trixie
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install debconf, YAML and JSON-schema tools
         run: |
           apt-get update -qq
@@ -431,7 +472,7 @@ jobs:
           if [[ -n "$out" ]]; then echo "$out"; exit 1; fi
       - name: Autoinstall against Subiquity's pinned JSON schema
         run: |
-          curl --fail --location --silent --show-error --retry 2 \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             https://raw.githubusercontent.com/canonical/subiquity/cc0fea212e80e82c8618b63a4a55ab7e08a73e5f/autoinstall-schema.json \
             -o /tmp/autoinstall-schema.json
           echo 'beb72fefb590af5dfaaa615f6836c56fd74451f31b21dca631cb8c414f45a2ae  /tmp/autoinstall-schema.json' | sha256sum --check
@@ -450,12 +491,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install cloud-init
         run: |
           apt-get update -qq
@@ -518,12 +561,14 @@ jobs:
         arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Every kiosk package resolves
         run: scripts/ci-check-packages.sh kiosk
       - name: Settings, install and the page in cage
@@ -539,12 +584,14 @@ jobs:
         image: ["debian:trixie", "ubuntu:26.04"]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Every edge package resolves on arm64
         run: scripts/ci-check-packages.sh edge
       - name: Run 01-install.sh --edge --with-debs and check
@@ -567,12 +614,14 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Build, install, check and purge sdrdsp-vulkan
         run: scripts/ci/vulkan-test.sh
 

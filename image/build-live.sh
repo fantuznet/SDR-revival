@@ -170,6 +170,7 @@ say "Building the $PRETTY $ARCH root filesystem with mmdebstrap"
 mmdebstrap --mode=root --variant=important --architectures="$ARCH" \
   --components="${COMPONENTS// /,}" \
   --aptopt='APT::Install-Recommends "false"' \
+  --aptopt='Acquire::Retries "5"' \
   --include="$(IFS=,; echo "${MUST[*]}")" \
   "$SUITE" "$ROOT" "${SOURCES[@]}"
 
