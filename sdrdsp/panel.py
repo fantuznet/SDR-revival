@@ -1,4 +1,4 @@
-"""JSON for the sdrbox dashboard's Invent, RF map and Ham info panels.
+"""JSON for the sdrbox dashboard's Invent, RF map, Ham info and Pagers panels.
 
 sdrbox runs this with the distro's python3 (the one with numpy and GNU
 Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
@@ -9,6 +9,8 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel rfmap --freq 145M --lat 46.5 --lon 7.0
     python3 -m sdrdsp.panel rfmap --demo                     the made-up demo town
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
+    python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
+    python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
 
 Nothing here receives or transmits: it reads recordings, logs and the RF map
 store, like `sdrdsp invent` and `sdrdsp rfmap` do.
@@ -282,6 +284,58 @@ def rfmap(
     }
 
 
+# Made-up pages for the Pagers panel's self-test: one at each speed, the
+# kinds a DAPNET pager shows. RICs are made up too.
+DEMO_PAGES = (
+    (1234567, "alpha", "DAPNET test via HB9 box", 512),
+    (208, "numeric", "0123 456", 1200),
+    (2504, "alpha", "QRV 439.9875 MHz 73", 2400),
+    (165, "tone", "", 1200),
+)
+
+
+def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> dict:
+    from .gadgets import pocsag
+    from .gadgets.common import GadgetError
+
+    started = time.time()
+    bauds = pocsag.BAUDS if baud == "auto" else (int(baud),)
+    try:
+        res = pocsag.decode_file(
+            path, parse_hz(freq) if freq else None, bauds, max(1.0, min(max_seconds, 3600.0))
+        )
+    except (GadgetError, OSError, ValueError, KeyError) as exc:
+        raise PanelError(str(exc)) from None
+    return {**res, "input": path, "took_s": round(time.time() - started, 2)}
+
+
+def pocsag_demo(rate: int = 48000, seed: int = 7) -> dict:
+    """Pages made here, sent through noise at every speed, read back: proof
+    the decoder works on this box without a radio or a pager."""
+    from .gadgets import pocsag
+
+    started = time.time()
+    rng = np.random.default_rng(seed)
+    parts = [np.zeros(int(rate * 0.5), np.complex64)]
+    for ric, kind, text, baud in DEMO_PAGES:
+        parts += [pocsag.page_iq(ric, text, kind, baud, rate), np.zeros(rate, np.complex64)]
+    iq = np.concatenate(parts)
+    iq = iq + 0.08 * (rng.standard_normal(iq.size) + 1j * rng.standard_normal(iq.size))
+    pages = pocsag.decode_auto(iq.astype(np.complex64), rate)
+    sent = [
+        {"ric": ric, "kind": kind, "text": text, "baud": baud}
+        for ric, kind, text, baud in DEMO_PAGES
+    ]
+    got = {(p["ric"], p["kind"], p["text"], p["baud"]) for p in pages}
+    return {
+        "sent": sent,
+        "pages": pages,
+        "ok": all((s["ric"], s["kind"], s["text"], s["baud"]) in got for s in sent),
+        "seconds": round(iq.size / rate, 2),
+        "took_s": round(time.time() - started, 2),
+    }
+
+
 def _opts(pairs) -> dict:
     out = {}
     for p in pairs or []:
@@ -327,6 +381,12 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--offline", action="store_true", help="cache only, fetch nothing")
     h.add_argument("--force", action="store_true", help="fetch every source now")
     h.add_argument("--from-dir", help="saved responses instead of the network")
+    g = sub.add_parser("pocsag")
+    g.add_argument("input")
+    g.add_argument("--freq", help="pager channel, if not the recording's centre")
+    g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
+    g.add_argument("--max-seconds", type=float, default=3600.0)
+    sub.add_parser("pocsag-demo")
     a = p.parse_args(argv)
     try:
         out = _answer(a)
@@ -346,6 +406,10 @@ def _answer(a) -> dict:
         out = demo(a.name, a.seed)
     elif a.what == "run":
         out = run(a.name, a.input, _opts(a.set))
+    elif a.what == "pocsag":
+        out = pocsag_file(a.input, a.freq, a.baud, a.max_seconds)
+    elif a.what == "pocsag-demo":
+        out = pocsag_demo()
     elif a.what == "hamwx":
         from . import spacewx
 

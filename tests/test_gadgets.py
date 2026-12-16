@@ -548,10 +548,68 @@ def test_pocsag_cli(tmp_path, capsys):
         ]
     )
     main(["gadget", "pocsag", "decode", str(out) + ".sigmf-meta"])
-    assert "RIC 8 func 3: QRV?" in capsys.readouterr().out
+    assert "POCSAG1200  RIC 8 func 3 (alpha): QRV?" in capsys.readouterr().out
+    main(["gadget", "pocsag", "decode", str(out) + ".sigmf-meta", "--baud", "1200", "--json"])
+    page = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert page["text"] == "QRV?" and page["baud"] == 1200 and page["kind"] == "alpha"
     sigmf_io.write_samples(tmp_path / "q", np.zeros(48000, np.complex64), 48000, 439e6)
     main(["gadget", "pocsag", "decode", str(tmp_path / "q.sigmf-meta"), "--json"])
     assert "no pages" in capsys.readouterr().err
+
+
+def _pager_band(rate=48000, gap_s=1.3, noise=0.05, seed=1):
+    """Three pages, one at each speed, with quiet between them."""
+    sent = [(1234567, "DAPNET test 512", 512), (2000000, "Hello 1200", 1200), (8, "fast", 2400)]
+    parts = [np.zeros(int(rate * 0.7), np.complex64)]
+    for ric, text, baud in sent:
+        parts += [pocsag.page_iq(ric, text, "alpha", baud, rate), np.zeros(int(rate * gap_s))]
+    iq = np.concatenate(parts)
+    rng = np.random.default_rng(seed)
+    iq = iq + noise * (rng.standard_normal(iq.size) + 1j * rng.standard_normal(iq.size))
+    return iq.astype(np.complex64), sent
+
+
+def test_pocsag_decode_auto_finds_every_speed_in_order():
+    iq, sent = _pager_band()
+    pages = pocsag.decode_auto(iq, 48000)
+    assert [(p["ric"], p["text"], p["baud"]) for p in pages] == sent
+    assert [p["protocol"] for p in pages] == ["POCSAG512", "POCSAG1200", "POCSAG2400"]
+    assert all(p["kind"] == "alpha" for p in pages)
+    times = [p["time"] for p in pages]
+    assert times == sorted(times) and 2.0 < times[0] < 3.5
+    only = pocsag.decode_auto(iq, 48000, bauds=(1200,))
+    assert [p["text"] for p in only] == ["Hello 1200"]
+
+
+def test_pocsag_bursts_and_dedupe():
+    iq, _ = _pager_band()
+    spans = pocsag.bursts(iq, 48000)
+    assert len(spans) == 3 and all(a < b for a, b in spans)
+    assert pocsag.bursts(np.zeros(10, np.complex64), 48000) == [(0, 10)]
+    p = {"ric": 1, "text": "x", "function": 3, "time": 1.0}
+    assert pocsag.dedupe([p, {**p, "time": 2.5}, {**p, "time": 9.0}]) == [
+        p,
+        {**p, "time": 9.0},
+    ]
+
+
+def test_pocsag_decode_file_off_centre_in_blocks(tmp_path, monkeypatch):
+    iq, sent = _pager_band()
+    rate = 240000
+    up = np.repeat(iq, 5)
+    n = np.arange(up.size)
+    shifted = (up * np.exp(2j * np.pi * 50e3 * n / rate)).astype(np.complex64)
+    sigmf_io.write_samples(tmp_path / "band", shifted, rate, 439.9375e6)
+    # blocks shorter than the recording: pages near a seam are found once
+    monkeypatch.setattr(pocsag, "BLOCK_S", 5.0)
+    monkeypatch.setattr(pocsag, "OVERLAP_S", 3.0)
+    res = pocsag.decode_file(tmp_path / "band.sigmf-meta", 439.9875e6)
+    assert [(p["ric"], p["text"], p["baud"]) for p in res["pages"]] == sent
+    assert res["frequency"] == 439.9875e6 and not res["truncated"]
+    short = pocsag.decode_file(tmp_path / "band.sigmf-meta", 439.9875e6, max_seconds=3.0)
+    assert short["truncated"] and short["seconds"] == pytest.approx(3.0)
+    with pytest.raises(GadgetError, match="outside this recording"):
+        pocsag.decode_file(tmp_path / "band.sigmf-meta", 441e6)
 
 
 # -- chat --------------------------------------------------------------------------------
