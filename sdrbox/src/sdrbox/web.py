@@ -54,7 +54,9 @@ class Compress:
         if scope["type"] == "http":
             path = scope.get("path", "")
             accept = dict(scope.get("headers") or []).get(b"accept", b"")
-            if not (path == "/api/events" or path.endswith("/stream") or b"event-stream" in accept):
+            # Map tiles are PNG/JPEG already: gzip would only cost CPU.
+            stream = path == "/api/events" or path.endswith("/stream") or b"event-stream" in accept
+            if not (stream or path.startswith("/api/basemap/")):
                 return await self.gzip(scope, receive, send)
         return await self.plain(scope, receive, send)
 
