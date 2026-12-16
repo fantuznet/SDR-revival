@@ -3,7 +3,8 @@
 # after everything that compiles (readsb, bladeRF_adsb, sdrdsp-vulkan) is built.
 # Removes the C toolchain and the -dev headers those builds pulled in, so the
 # image does not carry a compiler it never uses (about 150-200 MB unpacked).
-# Re-running scripts/06-adsb.sh on the box installs them again when needed.
+# Re-running scripts/06-adsb.sh or 10-ais-acars.sh on the box installs them
+# again when needed.
 #
 # Safe by construction:
 #   - the shared libraries that the programs in /usr/local/bin link to are
@@ -58,8 +59,10 @@ purge_set() {
   apt-get purge -y -qq "${set[@]}" >/dev/null && echo "  $label removed (${#set[@]} packages)"
 }
 
-# 2. Headers of the builds (06-adsb.sh, 01-install.sh --gpu), then the toolchain.
-DEV_RE='^(libusb-1\.0-0-dev|librtlsdr-dev|libhackrf-dev|libbladerf-dev|libairspy-dev|libncurses-dev|libncurses5-dev|libncursesw5-dev|zlib1g-dev|libzstd-dev|libvulkan-dev|glslang-tools|glslang-dev|pkg-config|pkgconf|pkgconf-bin|build-essential|dpkg-dev)(:[a-z0-9]+)?$'
+# 2. Headers of the builds (06-adsb.sh, 10-ais-acars.sh, 01-install.sh --gpu),
+# then the toolchain. (10-ais-acars.sh marks the libraries it links to as
+# manually installed, so they stay.)
+DEV_RE='^(cmake|cmake-data|libxml2-dev|libcjson-dev|libicu-dev|liblzma-dev|icu-devtools|libusb-1\.0-0-dev|librtlsdr-dev|libhackrf-dev|libbladerf-dev|libairspy-dev|libncurses-dev|libncurses5-dev|libncursesw5-dev|zlib1g-dev|libzstd-dev|libvulkan-dev|glslang-tools|glslang-dev|pkg-config|pkgconf|pkgconf-bin|build-essential|dpkg-dev)(:[a-z0-9]+)?$'
 purge_set "build headers" "$DEV_RE"
 apt-get autoremove --purge -y -qq >/dev/null || true
 # autoremove keeps what another package merely recommends or suggests, which

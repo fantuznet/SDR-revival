@@ -1,7 +1,7 @@
 """Decoded-message store: every decode in SQLite, searchable from the API.
 
 Each message a decoder prints is classified (adsb, ais, aprs, pager, ism,
-other), its key fields go into indexed columns and the whole message is
+acars, other), its key fields go into indexed columns and the whole message is
 kept as JSON. Text search uses SQLite FTS5 when the library has it and
 falls back to LIKE. readsb and dump1090 write aircraft.json files rather
 than printing lines, so a poller reads those; Direwolf and multimon-ng
@@ -28,7 +28,7 @@ from typing import Any
 from .extensions import Extension
 
 DEFAULT_DB = Path("/var/lib/sdrbox/messages.db")
-KINDS = ("adsb", "ais", "aprs", "pager", "ism", "other")
+KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
 DECODER_KIND = {
     "readsb": "adsb",
     "dump1090": "adsb",
@@ -38,6 +38,8 @@ DECODER_KIND = {
     "ais-catcher": "ais",
     "aiscatcher": "ais",
     "ais": "ais",
+    "acarsdec": "acars",
+    "acars": "acars",
 }
 ADSB_DECODERS = ("readsb", "dump1090")
 MAX_LIMIT = 1000
@@ -69,6 +71,8 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
             kind = "adsb"
         elif "model" in data:
             kind = "ism"
+        elif "label" in data and ("tail" in data or "flight" in data or "text" in data):
+            kind = "acars"
         elif "address" in data and ("message" in data or "protocol" in data):
             kind = "pager"
         elif ("src" in data or "from" in data) and ("info" in data or "path" in data):
@@ -86,6 +90,10 @@ def classify(data: dict, decoder: str | None = None) -> tuple[str, str | None, s
             _s(data.get("src") or data.get("from")),
             _s(data.get("comment") or data.get("info")),
         )
+    if kind == "acars":
+        tail = _s(data.get("tail"))
+        ident = tail.lstrip(".") if tail else _s(data.get("flight") or data.get("icao"))
+        return kind, ident, _s(data.get("text") or data.get("flight"))
     if kind == "pager":
         return kind, _s(data.get("address")), _s(data.get("message"))
     if kind == "ism":

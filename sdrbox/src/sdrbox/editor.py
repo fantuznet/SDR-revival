@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -94,7 +95,16 @@ class StationsFile:
         return None
 
     # -- changing --------------------------------------------------------
-    def upsert(self, name: str, fields: dict[str, Any], rename_from: str | None = None) -> Saved:
+    def upsert(
+        self,
+        name: str,
+        fields: dict[str, Any],
+        rename_from: str | None = None,
+        check: Callable[[cfg.Config, str], None] | None = None,
+    ) -> Saved:
+        """Add or change a station. check(config, name) may refuse it (raise
+        ValueError) before anything is written, e.g. a decoder that cannot
+        run on the radio the station names."""
         if not NAME_RE.match(name or ""):
             raise EditError(
                 "station name: letters, digits, '-', '_' and '.', at most 40 characters"
@@ -121,7 +131,7 @@ class StationsFile:
         stations = {(name if k == old_key else k): v for k, v in stations.items()}
         stations[name] = new_entry
         data["stations"] = stations
-        return self._save(data)
+        return self._save(data, (lambda conf: check(conf, name)) if check else None)
 
     def delete(self, name: str) -> Saved:
         data = self.raw()
@@ -145,8 +155,15 @@ class StationsFile:
             raise EditError(f"schedules: {exc}") from None
         return conf
 
-    def _save(self, data: dict[str, Any]) -> Saved:
+    def _save(
+        self, data: dict[str, Any], check: Callable[[cfg.Config], None] | None = None
+    ) -> Saved:
         conf = self._validate(data)
+        if check is not None:
+            try:
+                check(conf)
+            except ValueError as exc:
+                raise EditError(str(exc)) from None
         reason = self.writable()
         if reason:
             raise EditError(reason)

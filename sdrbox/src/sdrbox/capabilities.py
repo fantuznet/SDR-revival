@@ -165,6 +165,22 @@ FEATURES: tuple[Feature, ...] = (
         {"decoder": "direwolf"},
     ),
     Feature(
+        "ais",
+        "Ships (AIS 162 MHz, AIS-catcher)",
+        "Decode",
+        "decoder",
+        162e6,
+        {"decoder": "ais-catcher"},
+    ),
+    Feature(
+        "acars",
+        "Aircraft messages (ACARS 131.5-131.8 MHz, acarsdec)",
+        "Decode",
+        "decoder",
+        131.725e6,
+        {"decoder": "acarsdec"},
+    ),
+    Feature(
         "pager",
         "Pagers, DAPNET 439.9875 MHz (multimon-ng)",
         "Decode",

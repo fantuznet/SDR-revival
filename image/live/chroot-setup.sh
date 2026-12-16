@@ -148,8 +148,12 @@ dpkg -s sdrdsp-vulkan >/dev/null 2>&1 || { echo "FAIL: sdrdsp-vulkan did not ins
 SDRBOX_BLADERF_SIZE="x40 x115" SDRBOX_AIRSPY_ARCH="$([[ $ARCH == amd64 ]] && echo x86_64 || echo arm64)" \
   "$SRC/scripts/06-adsb.sh" --no-map --airspy --bladerf
 command -v readsb >/dev/null || { echo "FAIL: readsb did not build"; exit 1; }
-# The compilers and headers were only needed to build sdrdsp-vulkan, readsb
-# and bladeRF_adsb: mark them as automatically installed, then remove them
+# AIS (AIS-catcher) and ACARS (acarsdec with libacars), docs/ais-acars.md.
+"$SRC/scripts/10-ais-acars.sh"
+command -v AIS-catcher >/dev/null && command -v acarsdec >/dev/null \
+  || { echo "FAIL: AIS-catcher or acarsdec did not build"; exit 1; }
+# The compilers and headers were only needed to build sdrdsp-vulkan, readsb,
+# bladeRF_adsb, AIS-catcher and acarsdec: mark them as automatically installed, then remove them
 # (image/purge-build-tools.sh keeps the libraries the built programs use).
 apt-mark auto gcc make libc6-dev >/dev/null 2>&1 || true
 bash "$SRC/image/purge-build-tools.sh" || { echo "FAIL: a program in /usr/local/bin lost a library"; exit 1; }

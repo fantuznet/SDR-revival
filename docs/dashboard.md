@@ -29,7 +29,7 @@ features are found by opening the menu:
 | Group | Entries |
 | --- | --- |
 | Use it yourself | **Free for SDR++ / GNU Radio (explore)**: stops the radio's job and leaves it idle; **Live spectrum and waterfall** |
-| Decode | aircraft (readsb), ISM sensors 433 and 868 MHz (rtl_433), APRS (Dire Wolf), pagers on DAPNET (multimon-ng) |
+| Decode | aircraft (readsb), ISM sensors 433 and 868 MHz (rtl_433), APRS (Dire Wolf), ships (AIS-catcher), ACARS (acarsdec), pagers on DAPNET (multimon-ng) |
 | Listen | 2 m and 70 cm calling frequencies and the 121.5 MHz airband guard, with signal events; the 433 and 868 MHz burst hunter |
 | Record | a Meteor-M LRPT pass |
 | Experiments | the `sdrdsp invent` experiments that run on live IQ ([live input](inventions.md#live-input-sdrdsp-invent-live)) |

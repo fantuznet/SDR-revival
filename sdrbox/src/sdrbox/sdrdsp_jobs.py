@@ -50,6 +50,8 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "sferics": (10e3, 96000, 60),
 }
 HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
+# Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
+PIPE_COMMANDS = ("rx", "iq")
 MODES = ("wbfm", "nbfm", "am")
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
@@ -327,7 +329,7 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         sub = argv[i + 2] if len(argv) > i + 2 else ""
     if sub == "invent" and (len(argv) <= i + 2 or argv[i + 2] != "live"):
         sub = ""  # of the inventions only `live`, which only listens
-    if bad or sub not in COMMANDS:
+    if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
         raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
     return argv
 

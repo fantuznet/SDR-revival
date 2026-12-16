@@ -159,6 +159,10 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gnuradio python3-pytest python3-pytest-cov python3-hypothesis python3-numpy python3-scipy python3-pyqt5 python3-yaml make \
             multimon-ng direwolf gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers
+      - name: Build AIS-catcher and acarsdec for the station pipe tests (sdrdsp iq into them)
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git >/dev/null
+          scripts/10-ais-acars.sh
       - name: Require grcc so the flowgraph tests cannot silently skip
         run: command -v grcc
       - name: Build the Vulkan accelerator and run its self-test on lavapipe (software Vulkan)
@@ -322,6 +326,26 @@ jobs:
           persist-credentials: false
       - name: Build and install readsb with 06-adsb.sh
         run: scripts/ci/adsb-test.sh build
+
+  ais-acars:
+    # 10-ais-acars.sh builds the pinned AIS-catcher and acarsdec (with
+    # libacars) from source on both target systems; AIS-catcher decodes a
+    # synthetic recording and acarsdec reads IQ on stdin (docs/ais-acars.md).
+    name: AIS and ACARS build (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build AIS-catcher and acarsdec, decode a synthetic recording
+        run: scripts/ci/ais-acars-test.sh
 
   adsb-map:
     # The real readsb accepts the command line sdrbox gives it, and the pinned
@@ -542,7 +566,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf]
+    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, ais-acars, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

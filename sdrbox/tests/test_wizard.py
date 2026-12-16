@@ -359,6 +359,9 @@ def test_airspy_offers_aprs_when_no_rtl_stick_is_left_for_it():
     p = wizard.propose(found, wizard.Prompter(io.StringIO(), assume_yes=True), spyverter=False)
     aprs = cfg.parse(p.as_dict()).stations["aprs"]
     assert (aprs.device, aprs.decoder, aprs.autostart) == ("airspy", "direwolf", False)
+    stations = cfg.parse(p.as_dict()).stations
+    assert stations["ships"].decoder == "ais-catcher" and stations["ships"].autostart is False
+    assert stations["acars"].decoder == "acarsdec" and stations["acars"].device == "airspy"
     # With a third RTL stick, APRS stays on it and the Airspy gets none.
     found = [Device.from_kwargs(d) for d in EDGE_RADIOS[:4]]
     p = wizard.propose(found, wizard.Prompter(io.StringIO(), assume_yes=True), spyverter=False)

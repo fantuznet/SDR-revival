@@ -31,7 +31,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Device key `upconverter:` (`spyverter`, `ham-it-up` or the LO, e.g. `120M`):
   the only thing that makes sdrbox count HF through a converter. Health
   warns about a station `offset:` on a device that declares none.
-
+- Ships and aircraft messages: `decoder: ais-catcher` (AIS, 162 MHz, with
+  AIS-catcher's ship map on port 8100) and `decoder: acarsdec` (ACARS,
+  131 MHz, Europe's channels by default, `channels:` for others), on all
+  four radios and on edge-node radios. AIS-catcher drives an RTL-SDR, Airspy
+  or HackRF itself and acarsdec an RTL-SDR or Airspy; the other cases get a
+  slice of IQ from the new `sdrdsp iq`. `scripts/10-ais-acars.sh` builds
+  AIS-catcher v0.71, libacars v2.2.3 and acarsdec v4.7 at pinned commits
+  (also in the live and Pi images); new message kind `acars`;
+  `sdrdsp testsignal --ais N`; CI job "AIS and ACARS build";
+  docs/ais-acars.md.
+- The dashboard's station editor refuses a decoder the radio cannot run when
+  you save (with the reason), offers the decoder names, and takes the names
+  people type (`multimon-ng`, `ais`, `acars`, `dire wolf`). The "only one
+  station may autostart" error says how to fix it.
 - Gadgets in the spirit of the Flipper Zero and PortaPack Mayhem,
   `sdrdsp gadget ...` ([docs/gadgets.md](docs/gadgets.md)): `convert`
   (Flipper `.sub` RAW/BinRAW and Mayhem `.C16`/`.C8` to and from SigMF),
@@ -208,6 +221,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
+  every live update (about once a second) rebuilt the receiver cards, station
+  table and panels with `innerHTML`, so an open menu closed, its pick snapped
+  back, and a click or tap held across an update landed on a node that was
+  gone. The pages now update in place (`static/dom.js`) and leave a dropdown
+  alone while it is in use.
 - OpenWebRX+ showed "No SDR devices available" on a fresh package install:
   sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
   `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,

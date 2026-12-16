@@ -107,7 +107,7 @@
     <label for="f-freq">Frequency</label><input id="f-freq" placeholder="e.g. 145.5M">
     <label for="f-rate">Sample rate</label><input id="f-rate" placeholder="e.g. 2.4M">
     <label for="f-gain">Gain (dB)</label><input id="f-gain" type="number" step="0.1">
-    <label for="f-decoder">Decoder</label><input id="f-decoder" placeholder="readsb, rtl_433, multimon-ng, direwolf…">
+    <label for="f-decoder">Decoder</label><input id="f-decoder" list="f-decoders" placeholder="direwolf, ais-catcher, acarsdec, readsb…"><datalist id="f-decoders"></datalist>
     <label for="f-profiles">OpenWebRX+ profiles</label><input id="f-profiles" placeholder="2m, 70cm">
     <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
     <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
@@ -129,6 +129,7 @@
     <button class="primary" type="submit">Log in</button>
   </form>
 </div>
+<script src="/static/dom.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -136,7 +137,7 @@ const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + "
 const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
 let busy = false;
 // Feature panels (static/*.js) register here: sdrbox.panels.push({main|side: "<h2>..", render(status)}).
-window.sdrbox = {panels: [], esc, hz, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
+window.sdrbox = {panels: [], esc, hz, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
 function loadPanels(urls) {
   for (const u of urls || []) {
     if (sdrbox.loaded.has(u)) continue;
@@ -210,7 +211,7 @@ function render(s) {
   $("summary").textContent = `${present}/${s.devices.length} receivers present · ${running} stations active`;
   if (s.openwebrx_url) { $("owrx").href = s.openwebrx_url; $("owrx").hidden = false; }
 
-  $("devices").innerHTML = s.devices.map((d) => {
+  sdrboxPatch($("devices"), s.devices.map((d) => {
     const st = d.active ? stations[d.active] : null;
     const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
     const pick = chosen[d.name] ?? (sdrbox.featurePick ? sdrbox.featurePick(d) : d.active);
@@ -228,9 +229,9 @@ function render(s) {
         <button ${d.active ? "" : "disabled"} onclick="post('/api/devices/${encodeURIComponent(d.name)}/free')">Free</button>
       </div>
     </div>`;
-  }).join("");
+  }).join(""));
 
-  $("stations").innerHTML = "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
+  sdrboxPatch($("stations"), "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
     s.stations.map((x) => `<tr>
       <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
@@ -239,20 +240,20 @@ function render(s) {
             ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
             : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}
           ${x.job && x.job.command ? `<button data-log="${esc(x.name)}" onclick="openLog(this.dataset.log)">Log</button>` : ""}
-          ${s.editable && !x.quick ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join("");
+          ${s.editable && !x.quick ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join(""));
   $("add-station").hidden = !s.editable;
 
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
-  $("health").innerHTML = "<tr><th>Device</th><th>Check</th><th>Result</th></tr>" +
+  sdrboxPatch($("health"), "<tr><th>Device</th><th>Check</th><th>Result</th></tr>" +
     s.health.map((h) => `<tr><td>${esc(h.device)}</td><td>${esc(h.check)}</td>
-      <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join("");
+      <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join(""));
 }
 
 function renderFeed(items) {
   if (!items || !items.length) return;
-  $("feed").innerHTML = items.map((m) => `<div class="msg">
+  sdrboxPatch($("feed"), items.map((m) => `<div class="msg">
     <span class="tag">${esc(m.station)}</span> <span class="muted small">${new Date(m.received * 1000).toLocaleTimeString()}</span><br>
-    <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join("");
+    <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join(""));
 }
 
 async function apply(status, feed) {
@@ -347,6 +348,7 @@ async function editStation(name) {
   $("edit-title").textContent = name ? "Edit station " + name : "Add station";
   $("f-name").value = name || "";
   $("f-device").innerHTML = editConf.devices.map((d) => `<option ${d === st.device ? "selected" : ""}>${esc(d)}</option>`).join("");
+  $("f-decoders").innerHTML = (editConf.decoders || []).map((d) => `<option value="${esc(d)}">`).join("");
   $("f-run").innerHTML = editConf.run_types.map((t) => `<option ${t === st.run ? "selected" : ""}>${esc(t)}</option>`).join("");
   $("f-freq").value = st.freq ?? ""; $("f-rate").value = st.rate ?? ""; $("f-gain").value = st.gain ?? "";
   $("f-decoder").value = st.decoder ?? ""; $("f-profiles").value = (st.profiles || []).join(", ");

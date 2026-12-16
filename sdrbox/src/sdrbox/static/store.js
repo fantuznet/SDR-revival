@@ -8,7 +8,7 @@
         <input id="msg-q" type="search" placeholder="Search callsign, hex, MMSI, text…"
           style="flex:2;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
         <select id="msg-kind"><option value="">All kinds</option>
-          ${["adsb", "ais", "aprs", "pager", "ism", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
+          ${["adsb", "ais", "aprs", "pager", "ism", "acars", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
         <a id="msg-csv" class="small" href="/api/messages/export.csv" style="align-self:center;color:var(--accent)">CSV</a>
       </div>
       <div class="muted small" id="msg-info" style="margin:6px 0"></div>
@@ -28,10 +28,10 @@
     if (!r.ok) { $("msg-info").textContent = (await r.json()).detail || r.statusText; return; }
     const res = await r.json();
     $("msg-info").textContent = `${res.items.length} of ${res.total} messages`;
-    $("msg-table").innerHTML = "<tr><th>Time</th><th>Station</th><th>Kind</th><th>Ident</th><th>Label</th></tr>" +
+    sdrbox.patch($("msg-table"), "<tr><th>Time</th><th>Station</th><th>Kind</th><th>Ident</th><th>Label</th></tr>" +
       res.items.map((m) => `<tr title="${esc(JSON.stringify(m.data))}">
         <td class="small">${new Date(m.time * 1000).toLocaleString()}</td><td>${esc(m.station)}</td>
-        <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(m.label)}</td></tr>`).join("");
+        <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(m.label)}</td></tr>`).join(""));
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(search, 300); };
   $("msg-q").addEventListener("input", soon);
