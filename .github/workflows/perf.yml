@@ -110,17 +110,22 @@ jobs:
           # Quick runs (pull requests) must have a baseline; full runs report.
           ALLOW: ${{ !inputs.quick && '--allow-missing' || '' }}
         run: |
+          status=0
           # shellcheck disable=SC2086 # ALLOW and QUICK are one flag or nothing
-          if /tmp/venv/bin/sdrbox perf check perf-out/perf-*.json --baseline perf/baselines.json \
-              --print-entry $ALLOW > guard.md; then
-            cat guard.md >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          /tmp/venv/bin/sdrbox perf check perf-out/perf-*.json --baseline perf/baselines.json \
+            --print-entry $ALLOW > guard.md || status=$?
+          cat guard.md >> "$GITHUB_STEP_SUMMARY"
           cat guard.md
+          # 0 within the baseline; 3 no baseline for this runner (record one).
+          if [ "$status" -eq 0 ] || [ "$status" -eq 3 ]; then
+            exit "$status"
+          fi
           echo "::warning::numbers past the baseline; running the benchmarks once more"
           mkdir -p perf-rerun
           # shellcheck disable=SC2086
           /tmp/venv/bin/sdrbox perf run $QUICK --label "$LABEL" --out perf-rerun --data-dir "$PWD" > /dev/null
+          # shellcheck disable=SC2086
+          echo "### After a second run (the better of the two counts)" >> "$GITHUB_STEP_SUMMARY"
           # shellcheck disable=SC2086
           /tmp/venv/bin/sdrbox perf check perf-out/perf-*.json perf-rerun/perf-*.json \
             --baseline perf/baselines.json --print-entry --summary "$GITHUB_STEP_SUMMARY" $ALLOW

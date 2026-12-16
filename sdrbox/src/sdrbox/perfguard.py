@@ -39,6 +39,7 @@ from pathlib import Path
 SCHEMA = 1
 SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
 DEFAULT_BASELINE = Path("perf/baselines.json")
+NO_BASELINE = 3  # exit status: nothing to compare with (a re-run would not help)
 DEFAULT_GUARDS = {
     "realtime_x": {"kind": "min", "tol": 0.4, "norm": True},
     "cpu_per_channel": {"kind": "max", "tol": 0.6, "norm": True},
@@ -340,7 +341,7 @@ def cmd_check(args, out) -> int:
                 f"baseline {_fmt(r['baseline'])}{' (' + r['why'] + ')' if r.get('why') else ''}\n"
             )
     if entry is None:
-        return 0 if args.allow_missing else 1
+        return 0 if args.allow_missing else NO_BASELINE
     return 0 if ok else 1
 
 

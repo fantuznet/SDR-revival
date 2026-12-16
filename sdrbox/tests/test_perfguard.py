@@ -158,7 +158,7 @@ def test_cli_check_and_baseline(tmp_path):
     base = tmp_path / "perf" / "baselines.json"
     # No baseline for this machine yet: fails unless allowed, and prints the entry.
     code, text = run("perf", "check", str(rep), "--baseline", str(base))
-    assert code == 1 and '"ci-x86-quick"' in text
+    assert code == 3 and '"ci-x86-quick"' in text
     code, _ = run("perf", "check", str(rep), "--baseline", str(base), "--allow-missing")
     assert code == 0
     code, text = run("perf", "baseline", str(rep), "--baseline", str(base))
