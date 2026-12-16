@@ -111,6 +111,13 @@ compare link.
 - **Validation failed**: fix the version or CHANGELOG on `main`, delete the
   tag (`git push --delete origin vX.Y.Z && git tag -d vX.Y.Z`) and tag again.
 - **A later job failed**: re-run the workflow; publishing is idempotent.
+- **A job failed on an outside outage** (a mirror mid-sync, a registry
+  refusing pulls, after CI's own retries): open the run and choose **Re-run
+  failed jobs**. Only the failed legs run again, and publishing, the images
+  and the notes follow once they pass. The release is all or nothing on
+  purpose: no package is published unless every CI job passed on the tagged
+  commit. Images that failed alone can also be attached later with the image
+  workflows' **Run workflow** and *release_tag*.
 - **A bad release went out**: do not move the tag. Mark the GitHub release as
   a pre-release or delete it, fix on `main`, and release the next patch
   version.

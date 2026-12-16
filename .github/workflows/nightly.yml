@@ -52,12 +52,14 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    container: ${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Install GNU Radio, Vulkan build tools and the distro's Python
         run: |
           apt-get update -qq
@@ -90,6 +92,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -137,6 +141,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -184,6 +190,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

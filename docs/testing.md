@@ -26,7 +26,7 @@ take about an hour of runner time spread over a dozen parallel jobs.
 | `sdrbox/tests_ui/` | `cd sdrbox && pytest tests_ui` | the dashboard and the demo site in headless Chromium |
 | `tests/` | `make -C gnuradio check` | sdrdsp: flowgraphs compiled with `grcc`, every receive chain on synthetic recordings, TX guard, accelerator (CPU and Vulkan), TDOA and calibration maths, inventions |
 | `tests/smoke/` | `tests/smoke/run.sh` | `scripts/05-smoke-test.sh` against stub radio tools |
-| `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling |
+| `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling; the CI hardening (`test_ci_harden.py`) |
 | `scripts/ci/` | CI jobs | install, upgrade, edge, Vulkan, ADS-B, firewall tests in clean containers; `cli_docs.py` and `mutation.py` |
 
 Test files are named after the module they test (`test_store.py` for
@@ -96,6 +96,42 @@ SDRBOX_SOAK_SECONDS=120 pytest -m soak -s               # a two-minute soak
 python ../scripts/ci/mutation.py src/sdrbox/units.py    # one module, ~10 s
 mutmut show sdrbox.units.x_parse_hz__mutmut_4           # what a survivor changed
 ```
+
+## Outside outages
+
+CI pulls from services it does not control: Debian and Ubuntu mirrors,
+container registries and release downloads. Their outages are not test
+failures, so every Linux job starts with the
+[harden action](../.github/actions/harden/action.yml), which runs
+[`scripts/ci/harden.sh`](../scripts/ci/harden.sh) (CI only, never on a box):
+
+- **apt**: `Acquire::Retries` for single files, and
+  [`scripts/ci/apt-retry.sh`](../scripts/ci/apt-retry.sh) as
+  `/usr/local/sbin/apt-get`, so every script keeps calling plain `apt-get`.
+  A run that failed on a mirror or network error (a mirror mid-sync, a hash
+  mismatch, a refused connection) is repeated up to four times with
+  backoff, and before the third try the sources move to a second official
+  mirror of the same signed archive (`azure.archive.ubuntu.com`,
+  `cdn-aws.deb.debian.org`). Any other failure, such as a missing package or
+  a conflict, returns at once. The **Packages** job warns if a fallback
+  mirror stops answering.
+- **Job containers** come from `public.ecr.aws/docker/library`, Amazon's copy
+  of Docker's official images (same digests), because GitHub's shared
+  runners are often refused by Docker Hub. If that registry has an outage,
+  set the repository variable `CI_REGISTRY` (Settings → Secrets and variables
+  → Actions → Variables), for example to `mirror.gcr.io/library`, and re-run.
+- **Docker Hub pulls in steps** (OpenWebRX+, tar1090, the live image build)
+  go through `mirror.gcr.io` first and are retried with
+  [`scripts/ci/retry.sh`](../scripts/ci/retry.sh), anonymously after a
+  refused login. The OpenWebRX+ image exists only on Docker Hub: when the
+  Hub refuses the runner (rate limit, refused login) after every retry, the
+  **OpenWebRX+ user command** job warns that its check did not run instead
+  of failing. Any other pull error, such as a digest that does not exist,
+  still fails.
+- **Pinned downloads** use `curl --retry 5 --retry-all-errors` and are still
+  checked by SHA-256.
+
+Retries are only for fetching. Tests are never retried (see below).
 
 ## Flaky tests
 

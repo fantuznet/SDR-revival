@@ -357,12 +357,17 @@ def test_hunter_runs_remote_agents_and_local_radios_together(nodes, tmp_path):
     h = tdoa.Hunter(
         hc, data_dir=tmp_path / "pc", fixes=tmp_path / "fx.jsonl", runner=runner, http=bridge
     )
+    before = time.time()
     fix = h.run()
+    after = time.time()
     assert "error" not in fix, fix
     capture, locate = runner.calls
     assert capture[capture.index("--only") + 1] == "pc,pi"
     start_at = float(capture[capture.index("--start-at") + 1])
-    assert 0.5 < start_at - time.time() < 1.5 or start_at < time.time()
+    # The start is `lead` after the moment the run scheduled it, somewhere
+    # inside h.run() (comparing with time.time() after the run failed on a
+    # loaded runner, where the run itself took more than half a second).
+    assert before + hc.lead - 1e-3 <= start_at <= after + hc.lead + 1e-3
     assert locate[-2:] == ["--max-offset", "0.05"]
     methods = [c[0] for c in bridge.calls]
     assert methods[0] == "POST" and methods[-1] == "DELETE" and bridge.calls[0][2] == "s3cret"

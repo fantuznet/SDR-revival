@@ -20,6 +20,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Antenna survey: new "GPS satellites" job draws a sky view of which
   directions and elevations the antenna hears GPS satellites from.
 
+### Changed
+
+- CI rides out outages of outside services
+  ([docs/testing.md](docs/testing.md#outside-outages)): job containers come
+  from Amazon's copy of the official Docker images instead of Docker Hub
+  (repository variable `CI_REGISTRY` switches registry), `apt-get` repeats a
+  run that failed on a mirror or network error and then moves to a second
+  official mirror, Docker Hub pulls on runners go through `mirror.gcr.io`
+  first, and pinned downloads retry. Real failures (a missing package, a
+  conflict, a failing test) still fail at once.
+
 ### Fixed
 
 - Antenna survey "Extra bands": plain numbers are now MHz (`144:146`,

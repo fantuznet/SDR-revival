@@ -25,6 +25,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Tag equals v + sdrbox version, and CHANGELOG has a dated section for it
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -54,13 +56,15 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    container: debian:trixie
+    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/debian:trixie
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Build and self-test the package
         run: |
           apt-get update -qq
@@ -90,6 +94,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
