@@ -26,6 +26,9 @@ only public metadata is used, identifiers are hashed with a salt that
 changes every day, and only counts are kept. See
 [Legal limits](#legal-limits).
 
+The dashboard's [Invent panel](dashboard.md#invent-panel) browses the
+catalogue, runs the demos and recordings, and starts the live ones on a radio.
+
 ## The catalogue
 
 Ratings from 1 to 5. **Inv** = inventiveness (how unusual and surprising),
