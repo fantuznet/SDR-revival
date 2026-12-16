@@ -576,17 +576,27 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.select_option("#t-device", "hackrf")
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
+    expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")
     page.check("#t-dummy")
     page.click("#arm")
     expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
 
-    page.fill("#t-freq", "432.5M")
+    page.fill("#t-freq", "432.5")  # a plain number is MHz
+    expect(page.locator("#t-freq-hint")).to_contain_text("432.5 MHz · 70 cm")
     page.fill("#t-text", "test")
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
     expect(page.locator("#plan")).to_contain_text("70 cm")
+    # Editing after Arm drops the armed request: only what was checked can go out.
+    page.fill("#t-text", "test2")
+    page.locator("#t-text").dispatch_event("change")
+    expect(page.locator("#armed")).to_be_hidden(timeout=5000)
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=15000)
     page.fill("#t-confirm", "HB9XXX")
-    page.click("#fire")
+    expect(page.locator("#fire")).to_be_disabled()  # only the right callsign enables it
+    page.press("#t-confirm", "Enter")  # the server refuses too
     expect(page.locator("#fire-err")).to_contain_text("callsign exactly")
     page.fill("#t-confirm", "HB9GUS")
     page.click("#fire")
@@ -916,6 +926,47 @@ MEASURE = """
   document.addEventListener("DOMContentLoaded", hook);
 })();
 """
+
+
+def test_sensors_callsigns_and_cleanup_panels(page, server):
+    day = server["data"] / "iq" / "2026-01-01"
+    day.mkdir(parents=True, exist_ok=True)
+    old, fresh = day / "old.cu8", day / "fresh.cu8"
+    old.write_bytes(b"\0" * 4096)
+    fresh.write_bytes(b"\0" * 4096)
+    os.utime(old, (time.time() - 40 * 86400,) * 2)
+    page.reload()  # the panels may have loaded before these files existed
+    log_in(page)
+    # Sensors: the demo rtl_433 station's thermometer, named from its card.
+    page.check("#sn-all")
+    show(page, "#sn-grid")
+    card = page.locator(".sn-card", has_text="Acurite-Tower")
+    expect(card).to_contain_text(re.compile(r"\d\.\d°C"), timeout=30000)
+    expect(card).to_contain_text("Humidity")
+    card.locator("button[data-edit]").click()
+    page.fill("#sn-name", "Garden")
+    page.locator("#sn-grid button[data-save]").click()
+    expect(page.locator(".sn-card", has_text="Garden")).to_be_visible()
+    # Callsign log: the demo APRS station, a note on it.
+    show(page, "#cs-table")
+    row = page.locator("#cs-table tr[data-call='HB9XYZ-9']")
+    expect(row).to_contain_text("Switzerland", timeout=30000)
+    row.click()
+    page.fill("#cs-note", "demo station")
+    page.click("#cs-save")
+    expect(page.locator("#cs-table")).to_contain_text("demo station")
+    # Clean up recordings: an old IQ file goes after preview and confirmation,
+    # one still being written stays.
+    show(page, "#rc-folders")
+    expect(page.locator("#rc-folders")).to_contain_text("iq", timeout=30000)
+    page.click("#rc-preview")
+    expect(page.locator("#rc-plan")).to_contain_text("old.cu8")
+    expect(page.locator("#rc-plan")).not_to_contain_text("fresh.cu8")
+    expect(page.locator("#rc-delete")).to_be_disabled()
+    page.check("#rc-sure")
+    page.click("#rc-delete")
+    expect(page.locator("#rc-plan")).to_contain_text("Deleted 1 recordings")
+    assert not old.exists() and fresh.exists()
 
 
 def test_page_budget(server):

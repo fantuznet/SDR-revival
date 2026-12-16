@@ -503,10 +503,11 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 
 def cmd_tx_bands(args):
-    from .bands import load_tx_bands
+    from .bands import bands_file, load_tx_bands
 
     bands = [{"name": b.name, "low": b.low, "high": b.high} for b in load_tx_bands()]
-    print(json.dumps({"bands": bands}))
+    path = bands_file()
+    print(json.dumps({"bands": bands, "file": str(path) if path.is_file() else None}))
 
 
 # ------------------------------------------------------------------ parser
