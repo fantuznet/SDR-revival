@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly sdrbox housekeeping (disk space, file owners)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
