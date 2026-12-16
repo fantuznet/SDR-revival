@@ -16,7 +16,7 @@ from typing import Any
 
 from .paths import native
 
-HUNT_DIR = Path("/srv/sdr/hunt")
+HUNT_DIR = native("/srv/sdr/hunt")
 SALT_FILE = native("/var/lib/sdrbox/bestiary.salt")
 CACHE_S = 30.0
 

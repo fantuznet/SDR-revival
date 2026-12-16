@@ -9,6 +9,7 @@ set "PATH=%SDRBOX_PY%;%SDRBOX_PY%\Library\mingw-w64\bin;%SDRBOX_PY%\Library\usr\
 for /d %%D in ("%SDRBOX_HOME%bin\decoders\*") do call set "PATH=%%~fD;%%PATH%%"
 set "SOAPY_SDR_ROOT=%SDRBOX_PY%\Library"
 set "SDRBOX_SDRDSP_DIR=%SDRBOX_HOME%app"
+set "SDRBOX_SCRIPTS_DIR=%SDRBOX_HOME%app\scripts"
 set "SDRBOX_SDRDSP_PYTHON=%SDRBOX_PY%\python.exe"
 set "PYTHONPATH=%SDRBOX_HOME%app"
 set "PYTHONUTF8=1"

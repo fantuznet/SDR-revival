@@ -16,6 +16,13 @@
       "exe": "multimon-ng.exe"
     },
     {
+      "name": "direwolf",
+      "version": "1.8.1",
+      "url": "https://github.com/wb2osz/direwolf/releases/download/1.8.1/direwolf-1.8.1-a231971_x86_64.zip",
+      "sha256": "5389257646882f8c86cf598c1d403fd3400fa915ca70b1843cd61cc43656a1fa",
+      "exe": "direwolf.exe"
+    },
+    {
       "name": "ais-catcher",
       "version": "0.71",
       "url": "https://github.com/jvde-github/AIS-catcher/releases/download/v0.71/AIS-catcher.x64.zip",

@@ -38,7 +38,7 @@ def default_scripts_dir() -> Path:
 @dataclass(frozen=True)
 class Settings:
     scripts_dir: Path = field(default_factory=default_scripts_dir)
-    data_dir: Path = Path("/srv/sdr")
+    data_dir: Path = field(default_factory=lambda: native("/srv/sdr"))
     demo: bool = False  # replace real tools with a fake that prints sample output
     # run: sdrdsp jobs: the checkout holding sdrdsp/ and a python3 with GNU Radio.
     sdrdsp_dir: Path = field(default_factory=sdrdsp_jobs.default_repo_dir)
@@ -668,6 +668,7 @@ def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
     seconds = int(st.extra.get("seconds", 60))
     gain = f"{st.gain:g}" if st.gain is not None else ""
     return [
+        *(["sh"] if oscompat.WINDOWS else []),  # a bash script: no #! on Windows
         str(s.scripts_dir / "record-iq.sh"),
         f"{dev.driver}:{dev.serial}",
         str(st.freq),

@@ -66,7 +66,10 @@ robocopy "$Repo\sdrdsp" "$App\sdrdsp" /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJ
 # Not app\gnuradio: a folder of that name on PYTHONPATH would hide the real GNU Radio package.
 robocopy "$Repo\gnuradio\flowgraphs" "$App\flowgraphs" /E /NFL /NDL /NJH /NJS | Out-Null
 robocopy "$Repo\config" "$App\config" /E /NFL /NDL /NJH /NJS | Out-Null
-New-Item -ItemType Directory -Force "$App\examples" | Out-Null
+New-Item -ItemType Directory -Force "$App\examples", "$App\scripts" | Out-Null
+# Helpers that stations call (SDRBOX_SCRIPTS_DIR): Dire Wolf's receive-only
+# config and the IQ recorder (bash, run through the bundled sh).
+Copy-Item "$Repo\scripts\direwolf-rx.conf", "$Repo\scripts\record-iq.sh" "$App\scripts\"
 Copy-Item "$Repo\sdrbox\examples\*" "$App\examples\"
 Copy-Item "$Repo\LICENSE" "$Stage\LICENSE.txt"
 Copy-Item "$Here\README-Windows.txt" "$Stage\README-Windows.txt"

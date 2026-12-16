@@ -31,6 +31,7 @@ from typing import Any
 from . import __version__, wear
 from .extensions import Extension
 from .health import Result
+from .paths import native
 
 OVERFLOW_RE = re.compile(
     r"^\s*[OD]+\s*$"  # SoapySDR/UHD print one O (overflow) or D (drop) per event
@@ -118,7 +119,7 @@ class MetricsExtension(Extension):
     def __init__(
         self,
         manager: Any,
-        data_dir: Path = Path("/srv/sdr"),
+        data_dir: Path | None = None,
         kernel_cmd: Sequence[str] | None = KERNEL_CMD,
         min_free_gb: float = 20.0,
         sys_class: Path = Path("/sys/class"),
@@ -126,7 +127,7 @@ class MetricsExtension(Extension):
         gpu: Any = None,
     ):
         self.manager = manager
-        self.data_dir = data_dir
+        self.data_dir = data_dir if data_dir is not None else native("/srv/sdr")
         self.kernel_cmd = list(kernel_cmd) if kernel_cmd else None
         self.min_free_gb = min_free_gb
         self.sys_class = sys_class

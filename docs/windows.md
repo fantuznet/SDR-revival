@@ -69,7 +69,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB through Zadig |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |
 | Decoder pipelines (`rtl_fm \| multimon-ng`) | yes | run by the bundled MSYS2 `sh` |
-| Decoders with official Windows builds | yes | rtl_433, multimon-ng, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
+| Decoders with official Windows builds | yes | rtl_433, multimon-ng, Dire Wolf, AIS-catcher, dump1090 (Windows port); pinned in `packaging/windows/decoders.json` |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
 | readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |

@@ -51,6 +51,7 @@ from typing import Any
 
 from . import __version__, oscompat
 from .extensions import Extension
+from .paths import native
 from .store import TEXT_PARSERS, Store, classify
 
 # SigMF datatype -> bytes per complex sample
@@ -1023,7 +1024,7 @@ def _fmt_bytes(n: int) -> str:
 def cmd_captures_list(args, out) -> int:
     from . import config as cfg
 
-    data = Path(args.data_dir) if args.data_dir else Path("/srv/sdr")
+    data = Path(args.data_dir) if args.data_dir else native("/srv/sdr")
     dirs = [Path(d) for d in args.dir] or [data / "recordings"]
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)
