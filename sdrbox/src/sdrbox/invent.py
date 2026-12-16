@@ -94,7 +94,7 @@ def list_inputs(data: Path) -> list[dict]:
                 st = p.stat()
             except OSError:
                 continue
-            rel = str(p.relative_to(data))
+            rel = p.relative_to(data).as_posix()  # the same on Windows
             out.append((st.st_mtime, {"path": rel, "bytes": st.st_size, "time": st.st_mtime}))
     out.sort(key=lambda x: -x[0])
     return [d for _, d in out[:MAX_FILES]]
@@ -209,7 +209,7 @@ def make_extension(args, config, manager):
                 res = await asyncio.to_thread(answer, self.analyse, argv)
                 return {
                     **res,
-                    "input": str(path.relative_to(data_dir.resolve())),
+                    "input": path.relative_to(data_dir.resolve()).as_posix(),
                     "time": time.time(),
                 }
 

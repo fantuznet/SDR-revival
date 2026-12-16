@@ -19,6 +19,9 @@ from sdrdsp.testsignal import write_test_recording
 
 ROOT = Path(__file__).resolve().parent.parent
 DIREWOLF_CONF = ROOT / "scripts" / "direwolf-rx.conf"
+# Dire Wolf for Windows must open a sound card for output ("null" is Linux
+# only); CI runners have none. The bundle's config names device 0.
+WIN_DIREWOLF = "Dire Wolf on Windows needs a sound card; CI runners have none"
 
 
 def test_ax25_frame_has_a_valid_fcs():
@@ -184,6 +187,7 @@ def test_replay_into_multimon(aprs_recording):
 
 
 @pytest.mark.skipif(not shutil.which("direwolf"), reason="direwolf not installed")
+@pytest.mark.skipif(sys.platform == "win32", reason=WIN_DIREWOLF)
 def test_replay_into_direwolf(aprs_recording):
     p = _replay(
         aprs_recording, None, f"direwolf -c {shlex.quote(DIREWOLF_CONF.as_posix())} -r 48000 -t 0 -"

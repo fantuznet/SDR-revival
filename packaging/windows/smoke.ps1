@@ -62,6 +62,7 @@ foreach ($d in $pins.decoders) {
 Check 'direwolf starts on audio from a pipe (first lines shown)' {
   InEnv "sh -c `"head -c 96000 /dev/zero | direwolf -c '$($Home_ -replace '\\','/')/app/scripts/direwolf-rx.conf' -r 48000 -t 0 - 2>&1 | head -n 25`""
 }
+Check 'sdrbox extras check (the win column of components.txt)' { cmd /d /c "`"$Home_\sdrbox.cmd`" extras" ; cmd /d /c "`"$Home_\sdrbox.cmd`" extras check" }
 Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" --simulate demo status" }
 Check 'sdrbox stores its files under data\' {
   if (-not (Test-Path "$Home_\data\etc\sdrbox\stations.yaml")) { throw 'no data\etc\sdrbox\stations.yaml' }

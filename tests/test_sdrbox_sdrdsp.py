@@ -200,6 +200,8 @@ def test_fm_decoder_station_on_a_non_rtl_radio_decodes(
 
     if not shutil.which(tool):
         pytest.skip(f"{tool} not installed")
+    if tool == "direwolf" and sys.platform == "win32":
+        pytest.skip("Dire Wolf on Windows needs a sound card; CI runners have none")
     conf = cfg.parse(
         {
             "devices": {"r": {"match": {"driver": driver}}},
