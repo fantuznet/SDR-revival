@@ -28,6 +28,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - RF map: every station with a place is drawn (this box, edge nodes, TDOA
   nodes); stations at the same spot are spread on a small ring with lines
   back to it, and hovering the spot lists them all.
+- `sdrdsp invent live` runs the text experiments straight from a radio:
+  aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
+  on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
+  power sweep (SoapySDR step sweep on any radio, hackrf_sweep on a HackRF
+  for wide spans, `--span` to move it). wspr and clocks run live too: wspr
+  decodes 2-minute blocks with wsprd. Every experiment that a radio can do
+  is in that radio's menu and in the Invent panel; the others are listed
+  with the reason (range, a missing converter, two coherent channels, a
+  BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
+  Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
 - Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
   X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
   NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
@@ -352,6 +362,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Live experiments on a radio crashed GNU Radio (the block collector was
+  garbage-collected while the flowgraph ran); presence, navaids, trunk-id
+  and doppler-pass were greyed out in the menus for want of a frequency
+  (they now have defaults); hydrogen asked the Airspy R2 for 2.4 MS/s,
+  which it cannot do, and kept a whole minute of wideband IQ in memory;
+  narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
+  live from an sdrbox station read nothing (the feed is JSON, not TNC2).
 - Invent and RF map panels no longer look stuck: runs show their elapsed
   time and can be cancelled (`POST /api/invent/cancel`,
   `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a
