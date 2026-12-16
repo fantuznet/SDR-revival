@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.9.0] - 2026-12-16
+
 ### Added
 
 - OpenWebRX+ bands: about 45 built-in bands (IARU Region 1 and European
