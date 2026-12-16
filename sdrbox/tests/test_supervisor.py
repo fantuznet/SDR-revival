@@ -52,11 +52,15 @@ def test_missing_program_fails(sup):
 
 
 def test_program_not_installed_is_not_restarted(sup):
-    # Straight away (exec fails) and inside a shell pipeline (bash says so).
+    # Straight away: exec fails.
     job = sup.start("ships", "d1", ["/nonexistent/AIS-catcher", "-r"])
     assert wait_for(lambda: job.state == "failed")
     assert job.restarts == 0 and job.missing == "AIS-catcher"
     assert "AIS-catcher is not installed: not restarting" in job.log[-1]
+
+
+def test_program_missing_inside_a_shell_pipeline_is_not_restarted(sup):
+    # Inside a pipeline the shell runs, bash says "command not found".
     job = sup.start("adsb", "d2", ["bash", "-c", "no_such_prog_xyz -v; exit 1"])
     assert wait_for(lambda: job.state == "failed")
     assert job.restarts == 0 and job.missing == "no_such_prog_xyz"
