@@ -5,6 +5,8 @@ radio's menu says what is missing instead of failing."""
 from __future__ import annotations
 
 import io
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -34,9 +36,9 @@ def test_table_parses_and_every_platform_has_a_level():
 @pytest.mark.parametrize(
     "line, err",
     [
-        ("x | base | base | base | a | apt:a", "columns"),
-        ("x | yes | base | base | a | apt:a | l", "level"),
-        ("x | base | base | base |  | apt:a | l", "empty"),
+        ("x | base | base | base | no | a | apt:a", "columns"),
+        ("x | yes | base | base | no | a | apt:a | l", "level"),
+        ("x | base | base | base | no |  | apt:a | l", "empty"),
     ],
 )
 def test_table_rejects_bad_lines(line, err):
@@ -45,7 +47,7 @@ def test_table_rejects_bad_lines(line, err):
 
 
 def test_duplicate_ids_are_refused():
-    line = "x | base | base | base | a | apt:a | l\n"
+    line = "x | base | base | base | no | a | apt:a | l\n"
     with pytest.raises(ValueError, match="duplicate"):
         comp.parse(line * 2)
 
@@ -66,7 +68,28 @@ def test_problems_list_only_missing_defaults():
     assert comp.problems("pi", fake_which(everything - {"readsb"}), skip=("adsb",)) == []
 
 
+def test_windows_is_its_own_platform(monkeypatch):
+    monkeypatch.delenv("SDRBOX_PLATFORM", raising=False)
+    monkeypatch.setattr(comp, "_windows", lambda: True)
+    assert comp.detect_platform() == "win"
+    rc, text = run_cli("extras", "install", "adsb")
+    assert rc == 1 and "zip is the whole install" in text
+
+
+@pytest.mark.checkout
+def test_windows_zip_carries_its_base_components():
+    """The win column matches what packaging/windows puts in the zip."""
+    base = {c.id for c in comp.load() if c.level("win") == "base"}
+    assert base == {"sdrdsp", "decoders", "ais-acars"}
+    pins = json.loads((ROOT / "packaging/windows/decoders.json").read_text())
+    exes = {d["exe"].removesuffix(".exe") for d in pins["decoders"]}
+    for cid in base - {"sdrdsp"}:
+        assert comp.by_id(cid).proves[0] in exes, cid
+
+
 def test_platform_detection(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("Windows is always the win platform")
     monkeypatch.setenv("SDRBOX_PLATFORM", "live")
     assert comp.detect_platform() == "live"
     monkeypatch.delenv("SDRBOX_PLATFORM")

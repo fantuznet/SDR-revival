@@ -20,7 +20,7 @@ from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
 
 from sdrbox import config as cfg
-from sdrbox import txconsole, txguard
+from sdrbox import oscompat, txconsole, txguard
 
 pytestmark = pytest.mark.checkout  # runs sdrdsp from the repository
 
@@ -263,7 +263,7 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     assert argv[argv.index("--packets") + 1] == "2"
     assert argv[argv.index("--setting") + 1] == "xb200=auto"
     assert float(argv[argv.index("--max-seconds") + 1]) == 120
-    assert "--allow-amp" not in argv and procs[0].kw["start_new_session"] is True
+    assert "--allow-amp" not in argv and all(procs[0].kw[k] == v for k, v in oscompat.GROUP.items())
     key = m.resolved["blade"].device.key
     assert m.leases.holder(key) == txconsole.OWNER
     # A station cannot take the radio while it transmits.
@@ -361,11 +361,16 @@ def test_serve_flag_and_token_warning(tmp_path):
 
 
 def test_simulated_stand_in_handles_ctrl_c():
+    # The same way the console stops it: its own process group, Ctrl-C there
+    # (Ctrl-Break on Windows).
     p = subprocess.Popen(
-        [sys.executable, "-c", txconsole.SIMULATED, "30"], stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", txconsole.SIMULATED, "30"],
+        stdout=subprocess.PIPE,
+        text=True,
+        **oscompat.GROUP,
     )
     assert p.stdout.readline().startswith("simulated radio")
-    threading.Timer(0.2, lambda: p.send_signal(2)).start()
+    threading.Timer(0.2, lambda: oscompat.signal_group(p.pid, oscompat.SIGINT)).start()
     assert p.wait(5) == 0
     assert p.stdout.read().strip() == "stopped"
 

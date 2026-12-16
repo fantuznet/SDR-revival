@@ -38,9 +38,10 @@ from pathlib import Path
 
 from . import config as cfg
 from . import sdrdsp_jobs
+from .paths import native
 from .units import format_hz, parse_hz
 
-DEFAULT_REPORT_DIR = Path("/var/lib/sdrbox/bench")
+DEFAULT_REPORT_DIR = native("/var/lib/sdrbox/bench")
 # A tuning frequency every radio reaches without a converter.
 DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
 # Tuning range without converters (Hz); the bladeRF reaches lower with the XB-200.

@@ -66,7 +66,7 @@ def test_sdrdsp_iq_slices_a_recording_onto_a_descriptor(tmp_path):
 
     meta = aisgen.write_recording(tmp_path / "ais", 2, rate=1.2e6, snr_db=40)
     out = tmp_path / "slice.cs16"
-    fd = os.open(out, os.O_WRONLY | os.O_CREAT, 0o644)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
     try:
         main(["iq", f"file:{meta}", "162M", "--channel", "288k", "--out", f"fd:{fd}"])
     finally:

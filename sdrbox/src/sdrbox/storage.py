@@ -37,11 +37,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import filecmp
-import grp
 import json
 import os
 import platform
-import pwd
 import re
 import shutil
 import stat
@@ -200,6 +198,11 @@ def _inspect(device: str, run: Run, action: str, target: Path | None = None) -> 
 
 def owner_ids() -> tuple[int, int]:
     """uid of the sdr user (else 1000) and gid of plugdev (else that user's group)."""
+    try:
+        import grp
+        import pwd
+    except ImportError:  # Windows: no Unix users, data disks are not managed there
+        return 1000, 1000
     try:
         pw = pwd.getpwnam("sdr")
         uid, gid = pw.pw_uid, pw.pw_gid

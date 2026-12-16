@@ -1,0 +1,34 @@
+# Conda environment of the Windows bundle (packaging/windows/build.ps1).
+# Everything comes from conda-forge, the same source radioconda uses.
+name: sdrbox-windows
+channels:
+  - conda-forge
+dependencies:
+  - python >=3.11,<3.14
+  - pip
+  # GNU Radio and the radio drivers (with their command-line tools:
+  # rtl_test, rtl_fm, hackrf_info, airspy_info, bladeRF-cli, SoapySDRUtil)
+  - gnuradio >=3.10,<3.11
+  - soapysdr
+  - soapysdr-module-rtlsdr
+  - soapysdr-module-airspy
+  - soapysdr-module-hackrf
+  - soapysdr-module-bladerf
+  - rtl-sdr
+  - hackrf
+  - airspy
+  - bladerf
+  - sox
+  # POSIX shell and tools for decoder pipelines (rtl_fm | dd | multimon-ng),
+  # MSYS2 builds packaged by conda-forge; they land in Library\usr\bin
+  - m2-bash
+  - m2-coreutils
+  # sdrbox and sdrdsp Python dependencies (sdrbox itself is pip-installed)
+  - numpy
+  - scipy
+  - pyyaml >=6
+  - fastapi >=0.110
+  - uvicorn >=0.29
+  - sgp4 >=2.23
+  - python-tzdata  # zoneinfo on Windows (no system time zone database)
+  - conda-pack

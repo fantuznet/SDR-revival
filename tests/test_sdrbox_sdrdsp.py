@@ -200,6 +200,8 @@ def test_fm_decoder_station_on_a_non_rtl_radio_decodes(
 
     if not shutil.which(tool):
         pytest.skip(f"{tool} not installed")
+    if tool == "direwolf" and sys.platform == "win32":
+        pytest.skip("Dire Wolf on Windows needs a sound card; CI runners have none")
     conf = cfg.parse(
         {
             "devices": {"r": {"match": {"driver": driver}}},
@@ -251,6 +253,10 @@ def test_ais_station_through_sdrdsp_iq_decodes(tmp_path):
 
     if not shutil.which("AIS-catcher"):
         pytest.skip("AIS-catcher not installed (scripts/10-ais-acars.sh)")
+    if sys.platform == "win32":
+        # The FM pipes (multimon-ng, Dire Wolf) decode on Windows; AIS-catcher's
+        # Windows build decodes nothing from IQ on stdin. docs/windows.md.
+        pytest.skip("AIS-catcher reading IQ from a pipe does not decode on Windows yet")
     meta = aisgen.write_recording(tmp_path / "ais", 6, rate=1.2e6)
     extra = {"decoder": "ais-catcher", "freq": "162M", "map_port": 0, "source": f"file:{meta}"}
     argv = _station_command("bladerf", extra)

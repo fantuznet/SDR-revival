@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TABLE = Path(__file__).with_name("components.txt")
-PLATFORMS = ("pc", "live", "pi")
+PLATFORMS = ("pc", "live", "pi", "win")
 LEVELS = ("base", "opt", "no")
 PLATFORM_FILE = Path("/etc/sdr-box-platform")  # written by the live and Pi image builds
 SOURCE_DIRS = (Path("/opt/sdr-box/src"),)  # where the images keep the repository
@@ -55,10 +55,10 @@ def parse(text: str) -> list[Component]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         cols = [c.strip() for c in line.split("|")]
-        if len(cols) != 7:
-            raise ValueError(f"components.txt line {n}: {len(cols)} columns, want 7")
-        cid, pc, live, pi, proves, install, label = cols
-        levels = dict(zip(PLATFORMS, (pc, live, pi), strict=True))
+        if len(cols) != 8:
+            raise ValueError(f"components.txt line {n}: {len(cols)} columns, want 8")
+        cid, pc, live, pi, win, proves, install, label = cols
+        levels = dict(zip(PLATFORMS, (pc, live, pi, win), strict=True))
         bad = [v for v in levels.values() if v not in LEVELS]
         if bad:
             raise ValueError(f"components.txt line {n}: level {bad[0]!r} is not one of {LEVELS}")
@@ -83,10 +83,13 @@ def by_id(cid: str, table: list[Component] | None = None) -> Component:
 
 
 def detect_platform() -> str:
-    """pc, live or pi: SDRBOX_PLATFORM, the marker the images write, else the board."""
+    """pc, live, pi or win: SDRBOX_PLATFORM, Windows, the marker the images
+    write, else the board."""
     env = os.environ.get("SDRBOX_PLATFORM", "").strip().lower()
     if env in PLATFORMS:
         return env
+    if _windows():
+        return "win"
     try:
         marker = PLATFORM_FILE.read_text().strip().lower()
     except OSError:
@@ -101,6 +104,10 @@ def detect_platform() -> str:
     except Exception:  # a board probe never stops the listing
         pass
     return "pc"
+
+
+def _windows() -> bool:
+    return os.name == "nt"
 
 
 def _py_module(name: str) -> bool:
@@ -233,7 +240,7 @@ def cmd_list(args, out) -> int:
     out.write(f"Platform: {platform}  (installed / default here / what it gives you)\n\n")
     for r in rs:
         out.write(f"  {r['id']:<14} {mark[r['state']]:<7} {r['default']:<5} {r['label']}\n")
-        if r["state"] == "partial":
+        if r["state"] == "partial" and r["default"] != "no":
             out.write(f"  {'':<14} not found: {', '.join(r['missing'])}\n")
     todo = [r for r in rs if r["state"] == "missing" and r["default"] != "no"]
     if todo:
@@ -255,6 +262,12 @@ def cmd_check(args, out) -> int:
 
 
 def cmd_install(args, out) -> int:
+    if _windows():
+        out.write(
+            "On Windows the portable zip is the whole install: what it carries is listed by\n"
+            "`sdrbox extras`; the rest does not run on Windows (docs/windows.md).\n"
+        )
+        return 1
     table = load()
     known = {c.id for c in table}
     unknown = [i for i in args.ids if i not in known]
@@ -306,7 +319,7 @@ def add_commands(sub) -> None:
 def platform_matrix() -> list[list[str]]:
     """Component x platform, for docs/platforms.md (tools/make_platform_matrix.py)."""
     words = {"base": "default", "opt": "add", "no": "-"}
-    rows = [["Component", "What it gives you", "PC", "Live USB", "Raspberry Pi"]]
+    rows = [["Component", "What it gives you", "PC", "Live USB", "Raspberry Pi", "Windows"]]
     for c in load():
         rows.append([f"`{c.id}`", c.label, *(words[c.level(p)] for p in PLATFORMS)])
     return rows

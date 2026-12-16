@@ -61,6 +61,8 @@ def _run(tb, seconds=None, meter=None):
     stop = {"now": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
+    if hasattr(signal, "SIGBREAK"):  # Windows: sdrbox stops a job with Ctrl-Break
+        signal.signal(signal.SIGBREAK, lambda *_: stop.update(now=True))
     t0 = time.monotonic()
     done = {"flag": False}
 
@@ -186,14 +188,14 @@ def cmd_iq(args):
     from gnuradio import blocks, gr
 
     from .chains import Channelizer
-    from .sinks import fd_number
+    from .sinks import fd_number, sample_fd
     from .sources import open_source
 
     spec = parse_spec(args.device)
     freq = parse_hz(args.freq)
     center = parse_hz(args.center) if args.center else None
     out_rate = parse_hz(args.channel)
-    fd = fd_number(args.out)
+    fd = sample_fd(fd_number(args.out))
     src = open_source(
         spec,
         freq=center or freq,
@@ -762,6 +764,13 @@ def main(argv=None):
 
     apply_env()
     args = build_parser().parse_args(argv)
+    out = str(getattr(args, "out", "") or "")
+    if out == "fd:1" or out.startswith("fd:1:"):
+        # Samples on stdout (Windows pipes): move stdout to stderr before
+        # anything (radio drivers, GNU Radio) prints into the sample stream.
+        from .sinks import sample_fd
+
+        sample_fd(1)
     try:
         args.fn(args)
     except ValueError as exc:

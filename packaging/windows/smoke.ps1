@@ -1,0 +1,101 @@
+<#
+.SYNOPSIS
+  Unzips the Windows bundle somewhere else and checks it works from there:
+  launchers, GNU Radio, SoapySDR modules, driver tools, a shell pipeline,
+  decoders, the dashboard in demo mode, and the sdrdsp test suite.
+#>
+param([Parameter(Mandatory)][string]$Zip, [string]$Dest = (Join-Path ($env:RUNNER_TEMP ?? $env:TEMP) 'sdrbox-smoke'))
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$failures = [System.Collections.Generic.List[string]]::new()
+
+function Check($what, [scriptblock]$test) {
+  try {
+    $out = & $test 2>&1 | Out-String
+    if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE`n$out" }
+    Write-Output "ok   $what"
+    if ($out.Trim()) { $out.Trim() -split "`n" | Select-Object -First 30 | ForEach-Object { "       $_" } }
+  } catch {
+    Write-Output "FAIL $what`n$_"
+    $failures.Add($what)
+  }
+  $global:LASTEXITCODE = 0
+}
+
+Remove-Item -Recurse -Force $Dest -ErrorAction SilentlyContinue
+& 7z x -bso0 -bsp0 "-o$Dest" $Zip
+$Home_ = (Get-ChildItem $Dest -Directory | Select-Object -First 1).FullName
+Write-Output "unpacked to $Home_"
+# In the bundle's environment, as the launchers set it up.
+function InEnv([string]$line) { cmd /d /c "call `"$Home_\_env.cmd`" && $line" }
+
+Check 'first start (conda-unpack) and sdrbox --version' { cmd /d /c "`"$Home_\sdrbox.cmd`" --version" }
+Check 'sdrdsp --help' { cmd /d /c "`"$Home_\sdrdsp.cmd`" --help" }
+Check 'GNU Radio imports' { InEnv 'python -c "from gnuradio import gr, blocks, analog, filter, soapy; print(gr.version())"' }
+Check 'SoapySDR loads RTL-SDR, Airspy, HackRF and bladeRF modules' {
+  $info = InEnv 'SoapySDRUtil --info' | Out-String
+  Write-Output $info
+  foreach ($m in 'rtlsdr', 'airspy', 'hackrf', 'bladerf') {
+    if ($info -notmatch "(?i)$m") { throw "SoapySDR module $m missing" }
+  }
+}
+Check 'SoapySDR Python bindings' { InEnv 'python -c "import SoapySDR; print(SoapySDR.getAPIVersion())"' }
+Write-Output 'radio tools in python\Library\bin:'
+Get-ChildItem "$Home_\python\Library\bin\*.exe" | Where-Object { $_.Name -match '(?i)rtl|hackrf|airspy|blade|soapy' } |
+  ForEach-Object { "    $($_.Name)" }
+Check 'driver tools on PATH' {
+  foreach ($t in 'rtl_test', 'rtl_fm', 'hackrf_info', 'airspy_info', 'bladeRF-cli', 'SoapySDRUtil', 'sox') {
+    $p = InEnv "where $t" | Select-Object -First 1
+    if (-not $p) { throw "$t not found" }
+    Write-Output "$t -> $p"
+  }
+}
+Check 'POSIX pipeline (sh, env, dd)' {
+  $o = InEnv 'sh -c "printf abcdef | env X=1 dd bs=4096 iflag=fullblock 2>/dev/null"' | Out-String
+  if ($o.Trim() -ne 'abcdef') { throw "got '$o'" }
+}
+$pins = Get-Content -Raw "$PSScriptRoot\decoders.json" | ConvertFrom-Json
+foreach ($d in $pins.decoders) {
+  Check "decoder $($d.name) is on PATH" { InEnv "where $($d.exe)" }
+}
+Check 'direwolf starts on audio from a pipe (first lines shown)' {
+  InEnv "sh -c `"head -c 96000 /dev/zero | direwolf -c '$($Home_ -replace '\\','/')/app/scripts/direwolf-rx.conf' -r 48000 -t 0 - 2>&1 | head -n 25`""
+}
+Check 'sdrbox extras check (the win column of components.txt)' { cmd /d /c "`"$Home_\sdrbox.cmd`" extras" ; cmd /d /c "`"$Home_\sdrbox.cmd`" extras check" }
+Check 'sdrbox status with simulated radios' { cmd /d /c "`"$Home_\sdrbox.cmd`" --simulate demo status" }
+Check 'sdrbox stores its files under data\' {
+  if (-not (Test-Path "$Home_\data\etc\sdrbox\stations.yaml")) { throw 'no data\etc\sdrbox\stations.yaml' }
+}
+Check 'dashboard answers in demo mode' {
+  $p = Start-Process -PassThru -WindowStyle Hidden cmd -ArgumentList '/d', '/c', "`"$Home_\sdrbox.cmd`" --simulate demo serve --host 127.0.0.1 --port 8099"
+  try {
+    $ok = $false
+    foreach ($i in 1..60) {
+      Start-Sleep -Seconds 1
+      try { $r = Invoke-RestMethod http://127.0.0.1:8099/api/status; $ok = $true; break } catch { }
+    }
+    if (-not $ok) { throw 'no answer on :8099 after 60 s' }
+    Write-Output ("devices: " + (@($r.devices).Count) + ", jobs: " + (@($r.jobs).Count))
+    $html = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8099/
+    if ($html.StatusCode -ne 200) { throw "dashboard page: $($html.StatusCode)" }
+  } finally {
+    taskkill /T /F /PID $p.Id 2>&1 | Out-Null
+  }
+}
+Check 'sdrdsp simulated receive through GNU Radio' {
+  cmd /d /c "`"$Home_\sdrdsp.cmd`" testsignal --help"
+}
+
+# The repository's sdrdsp and sdrbox tests with the bundled Python (test tools added here only).
+Check 'install pytest into the unpacked copy (not shipped)' { InEnv 'python -m pip install --quiet pytest hypothesis httpx' }
+Check 'sdrdsp test suite with the bundled Python' {
+  Push-Location $Repo
+  try { InEnv "python -m pytest -q -p no:cacheprovider -rfs --tb=short tests" } finally { Pop-Location }
+}
+
+if ($failures.Count) {
+  Write-Output "`n$($failures.Count) check(s) failed:"; $failures | ForEach-Object { "  - $_" }
+  exit 1
+}
+Write-Output "`nall smoke checks passed"

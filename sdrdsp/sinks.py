@@ -60,7 +60,7 @@ def audio_sink(target: str) -> gr.basic_block:
             ratio = Fraction(rate, AUDIO_RATE)
             chain.append(gr_filter.rational_resampler_fff(ratio.numerator, ratio.denominator))
         chain.append(blocks.float_to_short(1, 32767))
-        chain.append(blocks.file_descriptor_sink(gr.sizeof_short, int(fd_text)))
+        chain.append(blocks.file_descriptor_sink(gr.sizeof_short, sample_fd(int(fd_text))))
         hier.connect(hier, *chain)
         return hier
     if kind == "null":
@@ -68,6 +68,30 @@ def audio_sink(target: str) -> gr.basic_block:
     raise ValueError(
         f"unknown output {target!r} (audio, wav:<path>, udp:<host>:<port>, fd:<n>, null)"
     )
+
+
+def sample_fd(fd: int) -> int:
+    """The descriptor to write samples to for 'fd:<fd>'.
+
+    fd:1 is stdout: the samples take it over and everything sdrdsp or GNU
+    Radio prints afterwards goes to stderr, so the pipe carries samples only.
+    That is how Windows pipes samples to a decoder (a native program there
+    inherits only fds 0-2); Linux uses fd:3 with 3>&1 1>&2 in the shell.
+    """
+    if fd != 1:
+        return fd
+    if _moved_stdout:
+        return _moved_stdout[0]
+    import os
+    import sys
+
+    sys.stdout.flush()
+    _moved_stdout.append(os.dup(1))
+    os.dup2(2, 1)
+    return _moved_stdout[0]
+
+
+_moved_stdout: list[int] = []  # the samples' copy of the original stdout
 
 
 def fd_number(target: str) -> int:
