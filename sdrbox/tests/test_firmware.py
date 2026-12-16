@@ -418,7 +418,10 @@ def test_flash_airspy_without_digest_needs_sha256(tmp_path, monkeypatch):
     out = io.StringIO()
     a = args(target="airspy", confirm="AACD", sha256=sha(blob))
     assert fw.cmd_flash(a, out, run, fetch) == 0, out.getvalue()
-    spi = [c for c in run.calls if c[0] == "airspy_spiflash"]
+    calls = [c for c in run.calls if c[0] == "airspy_spiflash"]
+    # The stored clock correction (-a 0x20000) is read before and after; not part of the plan.
+    assert next(c for c in calls if "-a" in c)[-4:] == ["-a", "0x20000", "-l", "12"]
+    spi = [c for c in calls if "-a" not in c]
     assert spi[0][:4] == ["airspy_spiflash", "-s", "0x644064DC2354AACD", "-r"]
     assert spi[0][-2:] == ["-l", "100"]
     assert spi[1][3] == "-w" and spi[1][4].endswith("airspy_rom_to_ram.bin")

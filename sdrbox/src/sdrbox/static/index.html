@@ -316,7 +316,7 @@ function render(s) {
   $("tx-link").hidden = !txc;
   if (txc) {
     $("tx-link").classList.toggle("on-air", !!txc.on_air);
-    $("tx-link").textContent = txc.on_air ? `ON AIR ${txc.freq}` : "Transmit";
+    $("tx-link").textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.enabled ? "Transmit" : "Transmit (off)";
   }
 
   sdrboxPatch($("devices"), s.devices.map((d) => {
