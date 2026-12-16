@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from .extensions import Extension
+from .paths import native
 
-DEFAULT_DB = Path("/var/lib/sdrbox/messages.db")
+DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
 KINDS = ("adsb", "ais", "aprs", "pager", "ism", "acars", "other")
 DECODER_KIND = {
     "readsb": "adsb",

@@ -31,9 +31,10 @@ import yaml
 
 from . import bench, sdrdsp_jobs
 from . import config as cfg
+from .paths import native
 from .units import format_hz, parse_hz
 
-DEFAULT_LOG = Path("/var/lib/sdrbox/calibration/log.jsonl")
+DEFAULT_LOG = native("/var/lib/sdrbox/calibration/log.jsonl")
 DAB_RATE = 2.048e6
 # Radios whose sample rate cannot be 2.048 MS/s (DAB needs it).
 NO_DAB = ("airspy",)

@@ -12,9 +12,10 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import sdrdsp_jobs
+from . import oscompat, sdrdsp_jobs
 from .config import DeviceSpec, Station, decoder_name
 from .inventory import Device
+from .paths import native
 from .units import parse_hz
 
 
@@ -117,7 +118,7 @@ AIRSPY_BEAST_IN = 30104
 # Nuand's bladeRF_adsb sends AVR ("*hex;") frames to 127.0.0.1:30001, fixed
 # in its source, and loads ./adsb<size>.rbf from its working directory.
 BLADERF_AVR_IN = 30001
-BLADERF_ADSB_DIR = Path("/var/lib/sdrbox/bladerf-adsb")
+BLADERF_ADSB_DIR = native("/var/lib/sdrbox/bladerf-adsb")
 
 
 def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
@@ -373,7 +374,7 @@ def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: 
         gain = f" -g {st.gain:g}" if st.gain is not None else ""
         ppm = f" -p {spec.ppm:g}" if spec.ppm else ""
         fm = f"rtl_fm -d {shlex.quote(dev.serial)} -f {st.freq} -s {rate}{gain}{ppm} -"
-        return ["sh", "-c", f"{fm} | {consumer.format(rate=rate)}"]
+        return oscompat.shell_argv(f"{fm} | {consumer.format(rate=rate)}")
     return _sdrdsp_fm_pipe(st, dev, spec, s, consumer)
 
 
@@ -437,7 +438,7 @@ def _sdrdsp_pipe(
         f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
         f"{shlex.join(argv)} 3>&1 1>&2 | {regroup}{consumer}"
     )
-    return ["sh", "-c", script]
+    return oscompat.shell_argv(script)
 
 
 def _sdrdsp_fm_pipe(

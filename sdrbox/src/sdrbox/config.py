@@ -11,10 +11,11 @@ import yaml
 
 from . import sdrdsp_jobs
 from .inventory import Device
+from .paths import native
 from .units import parse_hz
 
 RUN_TYPES = ("openwebrx", "decoder", "recorder", "sdrdsp", "free")
-DEFAULT_PATH = Path("/etc/sdrbox/stations.yaml")
+DEFAULT_PATH = native("/etc/sdrbox/stations.yaml")
 
 
 class ConfigError(ValueError):

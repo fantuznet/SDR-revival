@@ -37,7 +37,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 import shlex
 import statistics
 import subprocess
@@ -50,7 +49,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, oscompat
 from .extensions import Extension
 from .store import TEXT_PARSERS, Store, classify
 
@@ -316,7 +315,7 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
     # fd 3 carries the audio; GNU Radio's own chatter on stdout goes to stderr.
     # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
     pipe = f"{shlex.join(rx)} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | {consumer}"
-    return ["sh", "-c", pipe], st.decoder
+    return oscompat.shell_argv(pipe), st.decoder
 
 
 def parse_output(line: str, decoder: str) -> dict | None:
@@ -407,8 +406,7 @@ class Replays:
             proc = self._procs.get(run_id)
         if proc is None or proc.poll() is not None:
             return False
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, 15)
+        oscompat.signal_group(proc.pid, oscompat.SIGTERM)
         return True
 
     def _run(self, run_id: int, station: str, argv, decoder: str, capture: dict) -> None:
@@ -425,7 +423,7 @@ class Replays:
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
                 text=True,
-                start_new_session=True,
+                **oscompat.GROUP,
             )
         except OSError as exc:
             self.store.end_run(run_id, "failed", {"error": str(exc)})

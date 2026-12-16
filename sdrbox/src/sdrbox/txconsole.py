@@ -51,11 +51,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import oscompat
 from .config import ConfigError
+from .paths import native
 from .units import format_hz, parse_hz
 
 OWNER = "TX console"
-DEFAULT_AUDIT = Path("/var/lib/sdrbox/tx-audit.jsonl")
+DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
 MODES = {
     "cw": "CW beacon",
     "nbfm": "Test tone (NBFM)",
@@ -560,7 +562,7 @@ class TxConsole:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                start_new_session=True,  # Ctrl-C from Stop reaches sdrdsp only
+                **oscompat.GROUP,  # Ctrl-C from Stop reaches sdrdsp only
             )
         except Exception as exc:
             if leased:
@@ -601,7 +603,7 @@ class TxConsole:
         with contextlib.suppress(OSError, ProcessLookupError):
             pid = getattr(tx.proc, "pid", None)
             if isinstance(pid, int):  # its own session: sdrdsp and anything it started
-                os.killpg(pid, sig)
+                oscompat.signal_group(pid, sig)
             else:
                 tx.proc.send_signal(sig)
 
@@ -616,7 +618,7 @@ class TxConsole:
                     interrupted_at = now
                     self._signal(tx, signal.SIGINT)
                 elif now - interrupted_at >= STOP_GRACE:
-                    self._signal(tx, signal.SIGKILL)
+                    self._signal(tx, oscompat.SIGKILL)
             time.sleep(tick)
         self._finish(tx, leased)
 
@@ -670,7 +672,7 @@ class TxConsole:
         while tx.proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
         if tx.proc.poll() is None:
-            self._signal(tx, signal.SIGKILL)
+            self._signal(tx, oscompat.SIGKILL)
 
     # -- views -------------------------------------------------------------------
     def state(self) -> dict:
