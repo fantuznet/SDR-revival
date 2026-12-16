@@ -187,6 +187,19 @@ missing or broken) the panel says why and offers **Try again**.
 `POST /api/invent/{name}/demo` (`{"seed": 1}`) and
 `POST /api/invent/{name}/run` (`{"path": "recordings/...", "set": {}}`).
 
+## Ham info panel
+
+The **Ham info** panel ([ham-info.md](ham-info.md)) shows space weather from
+NOAA SWPC (solar flux, sunspots, Kp/A, X-ray class and flares, protons, the
+R/S/G scales, alerts and the 3-day forecast), a 24-hour band outlook with
+MUF and foF2, sunrise, sunset and grey line, aurora odds, the next satellite
+passes, what the box decoded per band and hour, and a list of references
+(band plans, Swiss rules, propagation services). A background thread
+refreshes it; the page never waits on an outside service and shows the
+cached copy, with its age, when the network is down. `GET /api/hamwx` is the
+snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
+at most).
+
 ## RF map panel
 
 The **RF map** panel shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
@@ -301,6 +314,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/tdoa-node`, `POST /api/tdoa-node/record`, `GET`/`DELETE /api/tdoa-node/record/{id}` | on a remote TDOA node: record at an agreed time, fetch the file ([WireGuard](wireguard.md)) |
 | `GET /api/invent`, `GET /api/invent/files` | the inventions catalogue; recordings and logs to run them on ([Invent panel](#invent-panel)) |
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
+| `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
+| `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
