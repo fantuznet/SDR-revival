@@ -8,6 +8,8 @@ kept free for SDR++ and GNU Radio.
 from __future__ import annotations
 
 import json
+import os
+import re
 import signal
 import subprocess
 import threading
@@ -24,6 +26,13 @@ BACKOFF = (1, 2, 5, 10, 30)
 # so a decoder that dies once a day is restarted every time, while one that
 # dies on start is given up after max_restarts.
 STABLE_AFTER = 300.0
+# How a shell (or env, or a decoder pipeline) says a program is not there.
+# Restarting cannot help, so the job fails at once and says what to install.
+NOT_FOUND = re.compile(
+    r"^(?:\S*/)?(?:bash|sh|dash|env|exec|nice|ionice|stdbuf|timeout)"
+    r"(?:: line \d+)?:(?: \d+:)? [\u2018'\"]?((?:\S*/)?[\w.+-]+)[\u2019'\"]?: "
+    r"(?:command not found|not found|No such file or directory)$"
+)
 # A radio just handed over from another job (or from OpenWebRX+, which lets
 # go only when the bridge restarts it) can still be open for a few seconds.
 # A job that exits during this window is retried every HANDOVER_RETRY
@@ -47,6 +56,7 @@ class Job:
     handover_until: float = 0.0  # time.monotonic() until which exits are free retries
     log: deque = field(default_factory=lambda: deque(maxlen=200))
     messages: deque = field(default_factory=lambda: deque(maxlen=500))
+    missing: str | None = None  # a program the job needs that is not installed
 
     def summary(self) -> dict:
         return {
@@ -59,6 +69,7 @@ class Job:
             "exit_code": self.exit_code,
             "started_at": self.started_at,
             "log_tail": list(self.log)[-20:],
+            "missing": self.missing,
         }
 
 
@@ -165,6 +176,7 @@ class Supervisor:
     # -- internals --------------------------------------------------------
     def _run(self, job: Job, stop: threading.Event) -> None:
         while not stop.is_set():
+            job.missing = None
             try:
                 proc = subprocess.Popen(
                     job.argv,
@@ -181,6 +193,8 @@ class Supervisor:
                 )
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
+                if isinstance(exc, FileNotFoundError) and job.argv:
+                    job.missing = os.path.basename(job.argv[0])
                 code = 127
             else:
                 with self._lock:
@@ -199,6 +213,15 @@ class Supervisor:
             job.exit_code, job.pid = code, None
             if stop.is_set():
                 return
+            if code != 0 and (job.missing or code == 127):
+                job.state = "failed"
+                what = job.missing or (os.path.basename(job.argv[0]) if job.argv else "?")
+                job.missing = what
+                job.log.append(
+                    f"{what} is not installed: not restarting "
+                    "(see `sdrbox extras` for what to install)"
+                )
+                break
             if code != 0 and time.monotonic() < job.handover_until:
                 job.restarts += 1
                 job.state = "restarting"
@@ -227,6 +250,10 @@ class Supervisor:
 
     def _line(self, job: Job, line: str) -> None:
         job.log.append(line)
+        if "found" in line or "No such file" in line:
+            m = NOT_FOUND.match(line.strip())
+            if m:
+                job.missing = os.path.basename(m.group(1))
         if line.startswith("{"):
             try:
                 msg = json.loads(line)

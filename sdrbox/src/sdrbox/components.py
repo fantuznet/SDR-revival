@@ -173,6 +173,19 @@ def installed(cid: str, which: Callable[[str], str | None] = shutil.which) -> bo
     return ok
 
 
+def program(name: str, which: Callable[[str], str | None] = shutil.which) -> bool:
+    """Whether one program is on PATH (cached a minute like installed())."""
+    key = "prog:" + name
+    now = time.monotonic()
+    hit = _CACHE.get(key)
+    if which is shutil.which and hit and now - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    ok = _have(name, which)
+    if which is shutil.which:
+        _CACHE[key] = (now, ok)
+    return ok
+
+
 def source_dir() -> Path | None:
     """The repository folder whose scripts install the components."""
     from .sdrdsp_jobs import REPO_DIR

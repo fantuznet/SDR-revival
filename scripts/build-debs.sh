@@ -59,6 +59,14 @@ UPSTREAM=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/pyproject.tom
 [[ -n "$UPSTREAM" ]] || die "No version in sdrbox/pyproject.toml"
 INIT=$(sed -nE 's/^__version__ *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/src/sdrbox/__init__.py")
 [[ "$INIT" == "$UPSTREAM" ]] || die "sdrbox/__init__.py says $INIT, pyproject.toml says $UPSTREAM"
+# A build between releases gets the commits since the last tag in its version
+# (0.8.0+git104.gc405613: after 0.8.0, before 0.9.0), so `dpkg -l` and
+# upgrades tell a fresh build of main from the release. A tagged checkout,
+# a shallow clone without tags, or --version-suffix keep the plain version.
+if [[ -z "$SUFFIX" ]] && desc=$(git -C "$REPO" describe --tags --long --match 'v[0-9]*' 2>/dev/null); then
+  n=$(sed -E 's/.*-([0-9]+)-g[0-9a-f]+$/\1/' <<<"$desc"); h=$(sed -E 's/.*-g([0-9a-f]+)$/\1/' <<<"$desc")
+  [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 ]] && SUFFIX="+git${n}.g${h}"
+fi
 VERSION="${UPSTREAM}${SUFFIX}"
 
 if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
@@ -148,6 +156,8 @@ if [[ $VULKAN == only ]]; then exit 0; fi
 # ------------------------------------------------------------------- sdrbox
 R="$WORK/sdrbox"
 copy_python "$REPO/sdrbox/src/sdrbox" "$R/$PYTHON_SITE/sdrbox"
+# Which commit this package was built from (perf reports, `sdrbox doctor`).
+printf '%s\n' "$COMMIT" > "$R/$PYTHON_SITE/sdrbox/BUILD_COMMIT"
 DI="$R/$PYTHON_SITE/sdrbox-$UPSTREAM.dist-info"
 install -d "$DI"
 printf 'Metadata-Version: 2.1\nName: sdrbox\nVersion: %s\nSummary: %s\nHome-page: %s\nRequires-Python: >=3.11\nRequires-Dist: pyyaml>=6\nProvides-Extra: web\nRequires-Dist: fastapi>=0.110; extra == "web"\nRequires-Dist: uvicorn>=0.29; extra == "web"\n' \
