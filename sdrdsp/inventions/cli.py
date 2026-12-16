@@ -5,6 +5,10 @@ python3 -m sdrdsp invent demo meteors          # simulated scene, self-checked
 python3 -m sdrdsp invent demo all              # every one, a pass/fail table
 python3 -m sdrdsp invent run ism-census ism.jsonl --set nodes='box=46.5:7.0;pi=46.51:7.0'
 python3 -m sdrdsp invent run hydrogen /srv/sdr/hi.sigmf-meta
+python3 -m sdrdsp invent live meteors airspy                 # live radio, 60 s blocks
+rtl_433 -F json -M level | python3 -m sdrdsp invent live ism-census -
+python3 -m sdrdsp invent live ism-census station:ism       # an sdrbox station's feed
+python3 -m sdrdsp invent live-list                          # what each one listens to
 """
 
 from __future__ import annotations
@@ -29,6 +33,24 @@ def _opts(pairs) -> dict:
 
 def cmd_invent(args) -> int:
     reg = registry()
+    if args.action == "live-list":
+        from .live import plan
+
+        print(f"{'name':18} {'live':6} source")
+        for n in reg:
+            lv = plan(n)
+            what = lv.hint if lv.kind else f"not live: {lv.why}"
+            if lv.kind == "iq" and lv.freq:
+                what = f"{lv.freq / 1e6:.3f} MHz, {lv.seconds:g} s blocks; {what}"
+            print(f"{n:18} {lv.kind or '-':6} {what}")
+        return 0
+    if args.action == "live":
+        from .live import cmd_live
+
+        if args.name == "all":
+            print("live needs one invention name", file=sys.stderr)
+            return 2
+        return cmd_live(args, reg, _opts(args.set))
     if args.action == "list":
         rows = sorted(reg.values(), key=lambda m: -score(m.META))
         print(f"{'name':18} {'inv':>3} {'use':>3} {'diff':>4}  title")
@@ -78,9 +100,17 @@ def add_parser(sub) -> None:
     p = sub.add_parser(
         "invent", help="fun and useful receive-only experiments (docs/inventions.md)"
     )
-    p.add_argument("action", choices=["list", "show", "demo", "run"])
+    p.add_argument("action", choices=["list", "show", "demo", "run", "live", "live-list"])
     p.add_argument("name", nargs="?", default="all", help="invention name, or all (demo)")
-    p.add_argument("input", nargs="?", help="recording or log for run")
+    p.add_argument(
+        "input",
+        nargs="?",
+        help="run: recording or log; live: a radio (airspy, rtlsdr:serial=..), file:<rec>, "
+        "- (stdin), a growing log file, or station:<sdrbox station>",
+    )
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="options for run")
     p.add_argument("--seed", type=int, default=1, help="random seed for demo")
+    from .live import add_arguments
+
+    add_arguments(p)
     p.set_defaults(fn=_entry)

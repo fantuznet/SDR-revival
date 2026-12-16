@@ -176,6 +176,15 @@ async function login() {
 }
 async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
 
+// Start what a radio's dropdown shows: one of its stations, or a feature
+// from its menu (static/features.js).
+function startChoice(dev) {
+  const v = $("sel-" + dev).value;
+  if (v.startsWith("feature:") && sdrbox.startFeature) return sdrbox.startFeature(dev, v.slice(8));
+  if (v.startsWith("feature:") || v.startsWith("info:")) return;
+  post("/api/stations/" + encodeURIComponent(v) + "/start");
+}
+
 function describe(st) {
   if (!st) return "";
   if (st.run === "free") return "Free for SDR++ / GNU Radio";
@@ -185,6 +194,8 @@ function describe(st) {
     const x = st.extra || {};
     const src = x.source ? " from " + String(x.source).split("/").pop() : "";
     if (x.command === "multi") return "sdrdsp multi: " + String(x.receivers || "").split("/").pop();
+    if (x.command === "invent") return "sdrdsp invent live: " + x.name + (st.freq ? " @ " + hz(st.freq) : "") + src;
+    if (x.command === "hunt") return "sdrdsp hunt " + (x.band || "433") + " MHz" + src;
     if (x.command === "record") return "sdrdsp recording " + hz(st.freq) + (x.channel ? " (" + x.channel + " slice)" : "") + src;
     const ev = x.events === "none" || x.events === false ? "" : " · " + (x.events || "signal") + " events";
     return "sdrdsp " + String(x.mode || "").toUpperCase() + " @ " + hz(st.freq) + ev + src;
@@ -202,14 +213,18 @@ function render(s) {
   $("devices").innerHTML = s.devices.map((d) => {
     const st = d.active ? stations[d.active] : null;
     const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
-    const opts = d.stations.map((n) => `<option value="${esc(n)}" ${n === (chosen[d.name] ?? d.active) ? "selected" : ""}>${esc(n)}: ${esc(describe(stations[n]))}</option>`).join("");
+    const pick = chosen[d.name] ?? (sdrbox.featurePick ? sdrbox.featurePick(d) : d.active);
+    const own = d.stations.map((n) => `<option value="${esc(n)}" ${n === pick ? "selected" : ""}>${esc(n)}: ${esc(describe(stations[n]))}</option>`).join("");
+    // Under the radio's own stations: everything it can do (static/features.js).
+    const more = sdrbox.featureOptions ? sdrbox.featureOptions(s, d, pick) : "";
+    const opts = own && more ? `<optgroup label="Stations">${own}</optgroup>${more}` : own + more;
     return `<div class="card">
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
       <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b><br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
-        <select id="sel-${esc(d.name)}" onchange="chosen['${esc(d.name)}'] = this.value" ${d.present && d.stations.length ? "" : "disabled"}>${opts}</select>
-        <button class="primary" ${d.present && d.stations.length ? "" : "disabled"} onclick="post('/api/stations/' + encodeURIComponent($('sel-${esc(d.name)}').value) + '/start')">Start</button>
+        <select id="sel-${esc(d.name)}" onchange="chosen['${esc(d.name)}'] = this.value" ${d.present && opts ? "" : "disabled"}>${opts}</select>
+        <button class="primary" ${d.present && opts ? "" : "disabled"} data-dev="${esc(d.name)}" onclick="startChoice(this.dataset.dev)">Start</button>
         <button ${d.active ? "" : "disabled"} onclick="post('/api/devices/${encodeURIComponent(d.name)}/free')">Free</button>
       </div>
     </div>`;
@@ -217,14 +232,14 @@ function render(s) {
 
   $("stations").innerHTML = "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
     s.stations.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}</td>
+      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
       <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}</td>
       <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
             : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}
           ${x.job && x.job.command ? `<button data-log="${esc(x.name)}" onclick="openLog(this.dataset.log)">Log</button>` : ""}
-          ${s.editable ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join("");
+          ${s.editable && !x.quick ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join("");
   $("add-station").hidden = !s.editable;
 
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};

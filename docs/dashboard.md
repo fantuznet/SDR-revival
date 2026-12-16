@@ -19,6 +19,40 @@ decode arrives. The header shows **live**. When a proxy or browser cannot keep
 the stream open, the page falls back to asking every 2 seconds and the
 header shows **polling**.
 
+## Every radio's menu
+
+Each receiver card has one dropdown and a **Start** button. The dropdown
+lists the radio's own stations first, then **everything that radio can do**,
+from one capability table (`sdrbox/src/sdrbox/capabilities.py`), so new
+features are found by opening the menu:
+
+| Group | Entries |
+| --- | --- |
+| Use it yourself | **Free for SDR++ / GNU Radio (explore)**: stops the radio's job and leaves it idle; **Live spectrum and waterfall** |
+| Decode | aircraft (readsb), ISM sensors 433 and 868 MHz (rtl_433), APRS (Dire Wolf), pagers on DAPNET (multimon-ng) |
+| Listen | 2 m and 70 cm calling frequencies and the 121.5 MHz airband guard, with signal events; the 433 and 868 MHz burst hunter |
+| Record | a Meteor-M LRPT pass |
+| Experiments | the `sdrdsp invent` experiments that run on live IQ ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
+| Transmit | shown, never started: receive-only radios say so, the HackRF and bladeRF point to `sdrdsp tx-test` |
+| About this radio | range (with converter boards), bit depth, sample rates, transmit, bias tee, 10 MHz input |
+
+What the hardware cannot do stays in the list, greyed out, with the reason
+next to it: the bladeRF without its XB-200 does not reach 2 m, VLF
+experiments need a radio that tunes below 60 kHz, an edge-node radio cannot
+run tools that open the USB device. Converter boards count: a SpyVerter
+(a station with `offset:`) gives the Airspy HF, the XB-200 (`xb200:` option)
+gives the bladeRF 60 kHz to 300 MHz.
+
+A menu entry runs as a **menu station** named `<feature>@<radio>`: the same
+supervisor, lease and TX guard as a station from the stations file, tagged
+*menu* in the stations table, one per radio, gone after **Free**. To keep
+one, add it as a station (**Edit** / **Add station**).
+
+"Explore" used to be a station the setup wizard made for the HackRF only
+(`explore: {device: hackrf, run: free}`): it is not a hardware feature,
+just a radio left idle for SDR++, GNU Radio (`gnuradio/rx_explorer_hackrf.grc`)
+or the PortaPack. Every radio now offers it.
+
 ## Live spectrum
 
 The **Live spectrum** panel shows a radio's band as it is now: the power
@@ -161,6 +195,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/stations/{name}/log?lines=` | the job's last output lines |
 | `POST /api/stations/{name}/start` / `stop` | start or stop a station |
 | `POST /api/devices/{name}/free` | stop everything on a device (for SDR++ or GNU Radio) |
+| `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
+| `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |
 | `POST /api/refresh` | rescan USB |
 | `GET` / `POST /api/health` | health results / run the checks now |
 | `GET /api/config` | the stations as written in the file, devices, whether editing is possible and why not |

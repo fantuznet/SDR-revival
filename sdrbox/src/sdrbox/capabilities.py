@@ -1,0 +1,371 @@
+"""What each radio can really do, and the dashboard menu built from it.
+
+One table per radio family (CAPS) says what the hardware can do: tuning
+range, sample rates, transmit, bias tee, external clock, and how a converter
+board widens the range. FEATURES lists every job sdrbox can start on a radio,
+each with what it needs (a frequency, a local USB radio, sdrdsp). The two
+together give, for every configured radio, the full menu of things it can
+do, with the ones it cannot do kept in the list but disabled, with the
+reason: a genuine hardware limit (the bladeRF without its XB-200 cannot hear
+2 m), never a guess about how the box is used.
+
+Quick starts run as stations that are not in the stations file ("quick
+stations", `<feature>@<device>`): same supervisor, same lease, same TX guard.
+
+    GET  /api/features                           the menu of every radio
+    POST /api/devices/<device>/features/<id>/start
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from .config import Station
+from .extensions import Extension
+from .sdrdsp_jobs import DRIVERS, INVENT_LIVE
+from .units import format_hz
+
+
+@dataclass(frozen=True)
+class Caps:
+    label: str
+    rx: tuple[float, float]  # Hz, the radio alone
+    rates: tuple[float, ...]  # sample rates it does well (S/s)
+    bits: int
+    tx: bool = False
+    bias_tee: str = ""  # "" = none; else where it applies
+    ext_clock: bool = False  # 10 MHz reference input
+    converters: tuple[str, ...] = ()  # boards that widen the range, in words
+
+
+CAPS: dict[str, Caps] = {
+    "rtlsdr": Caps(
+        "RTL-SDR",
+        (24e6, 1766e6),
+        (1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6),
+        8,
+        bias_tee="RTL-SDR Blog V3 only (4.5 V)",
+        converters=("Blog V3 direct sampling: 0.5-28.8 MHz (direct_sampling: 2)",),
+    ),
+    "airspy": Caps(
+        "Airspy R2 / Mini",
+        (24e6, 1800e6),
+        (2.5e6, 3e6, 6e6, 10e6),
+        12,
+        bias_tee="4.5 V on the antenna port (powers the SpyVerter)",
+        ext_clock=True,
+        converters=("SpyVerter: HF and below, 120 MHz offset",),
+    ),
+    "hackrf": Caps(
+        "HackRF One",
+        (1e6, 6000e6),
+        (2e6, 4e6, 8e6, 10e6, 20e6),
+        8,
+        tx=True,
+        bias_tee="3.3 V, 50 mA on the antenna port",
+        ext_clock=True,
+    ),
+    "bladerf": Caps(
+        "bladeRF x115",
+        (300e6, 3800e6),
+        (2e6, 4e6, 5e6, 10e6, 20e6, 40e6),
+        12,
+        tx=True,
+        ext_clock=True,
+        converters=("XB-200 transverter: 60 kHz-300 MHz (xb200: auto)",),
+    ),
+}
+
+
+def ranges(driver: str, options: dict[str, Any], offsets: set[int]) -> list[tuple[float, float]]:
+    """RF ranges a configured radio reaches, converter boards included."""
+    caps = CAPS.get(driver)
+    if caps is None:
+        return []
+    lo, hi = caps.rx
+    out = [(lo, hi)]
+    if driver == "bladerf" and str(options.get("xb200", "")).lower() not in (
+        "",
+        "disabled",
+        "bypass",
+    ):
+        out = [(60e3, hi)]
+    if driver == "rtlsdr" and str(
+        options.get("direct_samp", options.get("direct_sampling", "0"))
+    ) in (
+        "1",
+        "2",
+    ):
+        out.append((0.5e6, 28.8e6))
+    for off in offsets:  # an upconverter (SpyVerter) shifts the radio's range down
+        if off > 0:
+            out.append((max(1e3, lo - off), max(1e3, hi - off)))
+    return out
+
+
+def reaches(rs: list[tuple[float, float]], freq: float) -> bool:
+    return any(lo <= freq <= hi for lo, hi in rs)
+
+
+@dataclass(frozen=True)
+class Feature:
+    id: str
+    label: str
+    group: str
+    run: str  # station run type, or "free" (press Free) / "view" (dashboard view) / "info"
+    freq: float | None = None
+    fields: dict[str, Any] = field(default_factory=dict)
+    local_only: bool = False  # opens the USB device itself (no edge-node radios)
+    sdrdsp: bool = False  # needs an sdrdsp source for the driver
+    drivers: tuple[str, ...] = ()  # only these (empty: any)
+    hint: str = ""
+
+
+FEATURES: tuple[Feature, ...] = (
+    Feature(
+        "explore",
+        "Free for SDR++ / GNU Radio (explore)",
+        "Use it yourself",
+        "free",
+        hint="stops its job, the radio waits for you",
+    ),
+    Feature("spectrum", "Live spectrum and waterfall", "Use it yourself", "view", sdrdsp=True),
+    Feature(
+        "adsb",
+        "Aircraft (ADS-B, readsb)",
+        "Decode",
+        "decoder",
+        1090e6,
+        {"decoder": "readsb"},
+        local_only=True,
+    ),
+    Feature(
+        "ism",
+        "ISM sensors 433 MHz (rtl_433)",
+        "Decode",
+        "decoder",
+        433.92e6,
+        {"decoder": "rtl_433"},
+    ),
+    Feature(
+        "ism868",
+        "ISM sensors 868 MHz (rtl_433)",
+        "Decode",
+        "decoder",
+        868.3e6,
+        {"decoder": "rtl_433"},
+    ),
+    Feature(
+        "aprs",
+        "APRS 144.800 MHz (Dire Wolf)",
+        "Decode",
+        "decoder",
+        144.8e6,
+        {"decoder": "direwolf"},
+    ),
+    Feature(
+        "pager",
+        "Pagers, DAPNET 439.9875 MHz (multimon-ng)",
+        "Decode",
+        "decoder",
+        439.9875e6,
+        {"decoder": "multimon"},
+    ),
+    Feature(
+        "watch-2m",
+        "Watch 2 m calling 145.500 MHz (signal events)",
+        "Listen",
+        "sdrdsp",
+        145.5e6,
+        {"command": "rx", "mode": "nbfm", "events": "signal"},
+        sdrdsp=True,
+    ),
+    Feature(
+        "watch-70cm",
+        "Watch 70 cm 433.500 MHz (signal events)",
+        "Listen",
+        "sdrdsp",
+        433.5e6,
+        {"command": "rx", "mode": "nbfm", "events": "signal"},
+        sdrdsp=True,
+    ),
+    Feature(
+        "airband",
+        "Airband guard 121.500 MHz (AM, signal events)",
+        "Listen",
+        "sdrdsp",
+        121.5e6,
+        {"command": "rx", "mode": "am", "events": "signal"},
+        sdrdsp=True,
+    ),
+    Feature(
+        "hunt-433",
+        "Burst hunter 433 MHz (gadget hunt)",
+        "Listen",
+        "sdrdsp",
+        433.92e6,
+        {"command": "hunt", "band": "433"},
+        sdrdsp=True,
+    ),
+    Feature(
+        "hunt-868",
+        "Burst hunter 868 MHz (gadget hunt)",
+        "Listen",
+        "sdrdsp",
+        868.3e6,
+        {"command": "hunt", "band": "868"},
+        sdrdsp=True,
+    ),
+    Feature(
+        "meteor-iq",
+        "Record Meteor-M LRPT pass (137.9 MHz, 15 min)",
+        "Record",
+        "sdrdsp",
+        137.9e6,
+        {"command": "record", "channel": "200k", "seconds": 900},
+        sdrdsp=True,
+    ),
+    *(
+        Feature(
+            f"invent-{name}",
+            f"Experiment: {name} (live)",
+            "Experiments (sdrdsp invent live)",
+            "sdrdsp",
+            freq,
+            {"command": "invent", "name": name},
+            sdrdsp=True,
+            hint="" if freq else "needs a frequency: add it as a station (command: invent)",
+        )
+        for name, (freq, _rate, _secs) in INVENT_LIVE.items()
+    ),
+    Feature("tx", "Transmit", "Transmit", "info"),
+)
+
+
+def _why(f: Feature, driver: str, rs: list, remote: str, present: bool) -> str | None:
+    """Why this radio cannot do the feature, or None when it can."""
+    caps = CAPS.get(driver)
+    if f.id == "tx":
+        if caps and caps.tx:
+            return "TX-capable: use sdrdsp tx-test (TX guard); sdrbox menus only receive"
+        return f"{caps.label if caps else driver} is receive-only hardware"
+    if not present:
+        return "radio not connected"
+    if f.drivers and driver not in f.drivers:
+        return f"needs {' or '.join(f.drivers)}"
+    if f.sdrdsp and driver not in DRIVERS:
+        return f"sdrdsp has no source for {driver}"
+    if f.local_only and remote:
+        return f"opens the USB radio itself; this one is on the edge node {remote}"
+    if f.freq is not None and rs and not reaches(rs, f.freq):
+        span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs)
+        board = f" ({'; '.join(caps.converters)})" if caps and caps.converters else ""
+        return f"{format_hz(int(f.freq))} is outside this radio's range {span}{board}"
+    if f.run == "sdrdsp" and f.freq is None and f.fields.get("command") == "invent":
+        return f.hint
+    return None
+
+
+def hardware_lines(driver: str, rs: list) -> list[str]:
+    caps = CAPS.get(driver)
+    if caps is None:
+        return [f"{driver}: not a radio sdrbox knows"]
+    span = ", ".join(f"{format_hz(int(lo))}-{format_hz(int(hi))}" for lo, hi in rs or [caps.rx])
+    rates = "/".join(f"{r / 1e6:g}" for r in caps.rates)
+    out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} MS/s"]
+    out.append("Transmit: yes (half duplex)" if caps.tx else "Transmit: no, receive only")
+    out.append(f"Bias tee: {caps.bias_tee or 'none'}")
+    out.append("10 MHz reference input: " + ("yes" if caps.ext_clock else "no"))
+    out += [f"Converter: {c}" for c in caps.converters]
+    return out
+
+
+def menu(manager: Any) -> dict[str, dict]:
+    """Every configured radio: its hardware facts and its full feature list."""
+    out: dict[str, dict] = {}
+    for name, r in manager.resolved.items():
+        dev = r.device
+        driver = r.spec.match.get("driver") or (dev.driver if dev else "")
+        offsets = {s.offset for s in manager.config.stations_for(name) if s.offset}
+        rs = ranges(driver, dict(r.spec.options), offsets)
+        items = []
+        for f in FEATURES:
+            why = _why(f, driver, rs, dev.remote if dev else "", dev is not None)
+            item = {"id": f.id, "label": f.label, "group": f.group, "run": f.run, "ok": why is None}
+            if why:
+                item["why"] = why
+            elif f.hint:
+                item["why"] = f.hint
+            items.append(item)
+        out[name] = {"driver": driver, "hardware": hardware_lines(driver, rs), "features": items}
+    return out
+
+
+def station_for(device: str, feature_id: str, manager: Any) -> Station:
+    """The quick station a menu choice runs; raises ValueError when it cannot run."""
+    f = next((x for x in FEATURES if x.id == feature_id), None)
+    if f is None:
+        raise ValueError(f"unknown feature {feature_id!r}")
+    entry = menu(manager).get(device)
+    if entry is None:
+        raise ValueError(f"unknown device {device!r}")
+    item = next(x for x in entry["features"] if x["id"] == feature_id)
+    if not item["ok"]:
+        raise ValueError(f"{device}: {item['why']}")
+    if f.run not in ("decoder", "sdrdsp", "recorder"):
+        raise ValueError(f"{feature_id} is not a job to start ({f.run})")
+    extra = {k: v for k, v in f.fields.items() if k != "decoder"}
+    # On an Airspy with a SpyVerter only HF needs the offset; these are all VHF and up.
+    return Station(
+        name=f"{feature_id}@{device}",
+        device=device,
+        run=f.run,
+        freq=int(f.freq) if f.freq is not None and f.fields.get("command") != "invent" else None,
+        decoder=f.fields.get("decoder"),
+        autostart=False,
+        extra=extra,
+    )
+
+
+class FeaturesExtension(Extension):
+    name = "features"
+    script = "features.js"
+
+    def __init__(self, manager: Any):
+        self.manager = manager
+
+    def status(self) -> dict:
+        return menu(self.manager)
+
+    def routes(self, app: Any) -> None:
+        from fastapi import HTTPException
+
+        from .leases import DeviceBusy
+        from .manager import StationError
+
+        @app.get("/api/features")
+        def features():
+            return menu(self.manager)
+
+        @app.post("/api/devices/{device}/features/{feature}/start")
+        def start_feature(device: str, feature: str):
+            if feature == "explore":
+                try:
+                    return {"stopped": self.manager.free_device(device)}
+                except StationError as exc:
+                    raise HTTPException(404, str(exc)) from None
+            try:
+                st = station_for(device, feature, self.manager)
+            except ValueError as exc:
+                raise HTTPException(
+                    404 if str(exc).startswith("unknown") else 409, str(exc)
+                ) from None
+            try:
+                return self.manager.start_quick(st).summary()
+            except (StationError, DeviceBusy) as exc:
+                raise HTTPException(409, str(exc)) from None
+
+
+def make_extension(args, config, manager) -> FeaturesExtension:
+    return FeaturesExtension(manager)

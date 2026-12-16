@@ -13,6 +13,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Every receiver's dropdown in the dashboard now lists everything that radio
+  can do, from one capability table (`sdrbox/src/sdrbox/capabilities.py`):
+  explore (free for SDR++ / GNU Radio), live spectrum, decoders, watches,
+  the burst hunter, a Meteor recording, the live experiments, and its
+  hardware facts. What the hardware cannot do stays listed, greyed out,
+  with the reason. A pick runs as a menu station `<feature>@<radio>` under
+  the same lease and TX guard. `GET /api/features`,
+  `POST /api/devices/{name}/features/{id}/start`
+  ([docs/dashboard.md](docs/dashboard.md#every-radios-menu)).
+- `sdrdsp invent live`: the experiments on a live stream, IQ from a radio
+  in blocks, or text from a decoder pipe, a growing log or an sdrbox
+  station's feed; one JSON result per update. Refuses a radio an sdrbox
+  station holds, skips blocks while the TX guard is active.
+  `sdrdsp invent live-list`; `run: sdrdsp`, `command: invent` stations
+  ([docs/inventions.md](docs/inventions.md#live-input-sdrdsp-invent-live)).
+
 - Gadgets in the spirit of the Flipper Zero and PortaPack Mayhem,
   `sdrdsp gadget ...` ([docs/gadgets.md](docs/gadgets.md)): `convert`
   (Flipper `.sub` RAW/BinRAW and Mayhem `.C16`/`.C8` to and from SigMF),

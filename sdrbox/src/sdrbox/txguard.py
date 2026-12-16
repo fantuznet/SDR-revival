@@ -26,7 +26,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .config import Config, ConfigError, Station
@@ -88,6 +88,12 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     if st.run == "sdrdsp" and st.extra.get("command") == "multi":
         return None
     center = st.freq
+    rate = st.rate
+    if st.run == "sdrdsp" and st.extra.get("command") == "invent" and center is None:
+        from .sdrdsp_jobs import INVENT_LIVE
+
+        center, rate, _ = INVENT_LIVE.get(str(st.extra.get("name")), (None, 0, 0))
+        center = int(center) if center is not None else None
     if st.run == "sdrdsp" and "center" in st.extra:
         try:
             center = parse_hz(st.extra["center"])
@@ -95,7 +101,7 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
             return None
     if center is None:
         return None
-    half = (st.rate or DEFAULT_RATE) // 2
+    half = int(rate or DEFAULT_RATE) // 2
     return [(center - half, center + half)]
 
 
@@ -187,7 +193,11 @@ class TxGuard(Extension):
                 for st in self.manager.free_device(name):
                     s.freed.append(st)
                     s.paused.setdefault(st, "holds the transmitting radio")
-            for st, reason in affected(self.manager.config, self.guard, freq).items():
+            config = self.manager.config
+            quick = getattr(self.manager, "quick", {})
+            if quick:  # stations started from a radio's menu are guarded the same
+                config = replace(config, stations={**quick, **config.stations})
+            for st, reason in affected(config, self.guard, freq).items():
                 if st in running and st not in s.paused:
                     self.manager.stop_station(st)
                     s.paused[st] = reason
@@ -205,7 +215,7 @@ class TxGuard(Extension):
             return {"resumed": [], "errors": {}}
         resumed, errors = [], {}
         for st in s.paused:
-            if st not in self.manager.config.stations:
+            if self.manager.station(st) is None:
                 continue
             try:
                 self.manager.start_station(st)
