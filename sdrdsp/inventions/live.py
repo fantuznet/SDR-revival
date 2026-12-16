@@ -78,6 +78,7 @@ class Live:
     max_samples: int = 0
     radio_why: str = ""
     text: str = ""  # an "iq" one that also reads text lines (wspr: ALL_WSPR.TXT)
+    centred: bool = False  # tune right on freq: a spread signal as wide as the block (GPS)
 
 
 LIVE: dict[str, Live] = {
@@ -107,8 +108,12 @@ LIVE: dict[str, Live] = {
         window=5000,
         hint="a WSPR dial frequency, decoded by wsprd every 2 minutes",
     ),
-    "gps-tof": Live("iq", 1575.42e6, 2.048e6, 1, hint="GPS L1, active antenna on the bias tee"),
-    "echo-tof": Live("iq", 227.36e6, 2.048e6, 2, hint="a DAB+ block (12C 227.360 MHz) centred"),
+    "gps-tof": Live(
+        "iq", 1575.42e6, 2.048e6, 1, hint="GPS L1, active antenna on the bias tee", centred=True
+    ),
+    "echo-tof": Live(  # the DAB block's centre carrier is empty: the DC spike lands there
+        "iq", 227.36e6, 2.048e6, 2, hint="a DAB+ block (12C 227.360 MHz) centred", centred=True
+    ),
     "moon-echo": Live("iq", 143.049e6, 8000, 120, hint="GRAVES 143.050 MHz, tuned 1 kHz below"),
     "faraday": Live(
         "iq", 145.9e6, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
@@ -386,8 +391,11 @@ def radio_blocks(
     # Zero-IF radios have a spike at the tuned frequency: tune a little off
     # and cut the channel out beside it (the Airspy has no such spike). A
     # wideband block keeps the whole band, so tune a quarter of it away.
+    # A spread signal as wide as the block (GPS C/A, +-1 MHz) stays centred:
+    # tuned off, half of it would fall outside, and the narrow spike barely
+    # matters after despreading.
     off = 0.0
-    if spec.kind != "airspy":
+    if spec.kind != "airspy" and not lv.centred:
         off = hw["rate"] / 4 if wide else DC_OFFSET_HZ
     src = open_source(spec, freq=freq + off, **hw)
     yield from iq_blocks(src, freq, rate, seconds, lv.max_samples, lv.align)
