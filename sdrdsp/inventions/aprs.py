@@ -16,6 +16,7 @@ docs/data-sharing.md.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import defaultdict
@@ -361,4 +362,22 @@ def run(path: str, opts: dict) -> dict:
     if opts.get("home"):
         lat, lon = str(opts["home"]).split(":")
         home = (float(lat), float(lon))
-    return stations(Path(path).read_text(errors="replace").splitlines(), home)
+    lines = [tnc2(line) for line in Path(path).read_text(errors="replace").splitlines()]
+    return stations(lines, home)
+
+
+def tnc2(line: str) -> str:
+    """A frame as sdrbox's feed stores it (JSON: src, dst, path, info) back to TNC2."""
+    if not line.lstrip().startswith("{"):
+        return line
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return line
+    if not isinstance(m, dict) or not (m.get("src") or m.get("from")):
+        return line
+    path = m.get("path") or []
+    if isinstance(path, str):
+        path = [p for p in path.split(",") if p]
+    head = ",".join([str(m.get("dst") or m.get("to") or "APRS"), *map(str, path)])
+    return f"{m.get('src') or m.get('from')}>{head}:{m.get('info', '')}"

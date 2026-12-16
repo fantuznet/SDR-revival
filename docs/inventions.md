@@ -54,6 +54,11 @@ experiment watches in real time. Three kinds of stream:
 python3 -m sdrdsp invent live meteors airspy                       # 60 s blocks on GRAVES
 python3 -m sdrdsp invent live presence rtlsdr:serial=00000002 --freq 433.92M
 python3 -m sdrdsp invent live hydrogen file:hi.sigmf-meta --realtime  # a replay, same code
+# text experiments straight from a radio (the decoder or sweep is started for you)
+python3 -m sdrdsp invent live aprs airspy                           # sdrdsp rx | direwolf
+python3 -m sdrdsp invent live ism-census hackrf                     # sdrdsp iq | rtl_433
+python3 -m sdrdsp invent live pmr446 airspy                         # power sweep 446.0-446.2 MHz
+python3 -m sdrdsp invent live spectrum-watch airspy --span 863M:870M
 # text from a decoder or a sweep: stdin, a growing log file, an sdrbox station
 rtl_433 -F json -M level | python3 -m sdrdsp invent live ism-census - --every 60
 hackrf_sweep -f 2400:2500 -w 500000 | python3 -m sdrdsp invent live spectrum-watch -
@@ -63,9 +68,37 @@ python3 -m sdrdsp invent live-list                                 # what each o
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics | one block (`--seconds`) |
-| text lines | ism-census, aprs, remote-id, trunk-stats, wspr, inmarsat, wifi-census, aircraft-weather, spectrum-watch, pmr446, coax-light | the last lines received, every `--every` s |
-| not live | passive-radar (two coherent channels), clocks, crystal-tempco, sidereal, refraction (hours or days of data) | record, then `run` |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes) | one block (`--seconds`) |
+| text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
+| text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
+| not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data) | record, then `run` |
+
+### Which radio runs which experiment
+
+`sdrdsp invent live-list` prints this for the radios in the box, and
+`sdrdsp invent show NAME` lists every radio with the reason when it cannot.
+The dashboard's radio menus and Invent panel use the same rules. For the
+Airspy R2 and the HackRF One, with no converter fitted:
+
+| Experiment | Airspy R2 | HackRF One | Why not |
+| --- | --- | --- | --- |
+| meteors, hydrogen, presence, navaids, trunk-id, doppler-pass | yes | yes | |
+| aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
+| clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
+| spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
+| sid, sferics | with a SpyVerter | with an HF upconverter | VLF, 3-30 kHz |
+| remote-id, wifi-census | no | no | BLE / WiFi frames: a Bluetooth adapter or a WiFi card in monitor mode |
+| inmarsat | no | no | no EGC demodulator is packaged; record L-band IQ, decode elsewhere |
+| trunk-stats, aircraft-weather | no | no | read trunk-recorder's log, the ADS-B decoder's aircraft.json |
+| passive-radar | no | no | needs two coherent channels on one clock |
+
+Each radio runs at a rate it supports: one narrow channel at the slowest
+it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s), wideband ones (hydrogen)
+at the next supported rate (the Airspy R2 cannot do 2.4 MS/s). A wideband
+block keeps a bounded number of samples spread over the block, so a minute
+of IQ never fills the memory. CI plays recordings at those rates and sample
+formats (16-bit Airspy, 8-bit HackRF) through the same channelizer, decoder
+pipes and sweep (`tests/test_invent_radios.py`).
 
 Each line is `{"event": "invent", "name": ..., "block" or "update": n,
 "result": {...}}`, the same result `run` prints. An IQ block is written to a

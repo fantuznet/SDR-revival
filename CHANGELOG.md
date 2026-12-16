@@ -13,16 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- Windows: a portable zip, `sdrbox-windows-x64-<version>.zip` (docs/windows.md),
-  built and smoke-tested on a Windows CI runner: sdrbox, the dashboard,
-  sdrdsp, GNU Radio 3.10, SoapySDR with the RTL-SDR, Airspy, HackRF and
-  bladeRF drivers and tools (conda-forge), a POSIX shell (MSYS2) for decoder pipelines and
-  the decoders that ship Windows builds. Launchers `sdrbox-dashboard.cmd`,
-  `sdr-shell.cmd`, `sdrbox.cmd`, `sdrdsp.cmd`; settings and data in `data\`
-  next to them (`SDRBOX_ROOT`). No OpenWebRX+, readsb, acarsdec, firmware
-  flashing or Linux system integration there. sdrbox runs its test suite on
-  Windows in CI; on Linux nothing moves (`sdrbox.paths`, `sdrbox.oscompat`).
-  `python -m sdrbox` works like the `sdrbox` command.
+- `sdrdsp invent live` runs the text experiments straight from a radio:
+  aprs through Dire Wolf on sdrdsp's FM audio, ism-census through rtl_433
+  on a 250 kS/s IQ slice, pmr446, spectrum-watch and coax-light through a
+  power sweep (SoapySDR step sweep on any radio, hackrf_sweep on a HackRF
+  for wide spans, `--span` to move it). wspr and clocks run live too: wspr
+  decodes 2-minute blocks with wsprd. Every experiment that a radio can do
+  is in that radio's menu and in the Invent panel; the others are listed
+  with the reason (range, a missing converter, two coherent channels, a
+  BLE/WiFi sniffer). `sdrdsp invent live-list` and `invent show` list the
+  Airspy and HackRF verdicts ([docs/inventions.md](docs/inventions.md#which-radio-runs-which-experiment)).
 - Ham info panel and `sdrdsp spacewx`: solar flux, sunspot number, Kp and A,
   X-ray class with a 6-hour sparkline, recent flares, >=10 MeV protons, the
   NOAA R/S/G scales, SWPC alerts and the 3-day forecast; a 24-hour band
@@ -283,6 +283,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   `live` without a pipe, a frequency or a radio says what to give it. The
   Invent panel shows the same guide and warnings
   ([docs/inventions.md](docs/inventions.md)).
+- Windows: a portable zip, `sdrbox-windows-x64-<version>.zip` (docs/windows.md),
+  built and smoke-tested on a Windows CI runner: sdrbox, the dashboard,
+  sdrdsp, GNU Radio 3.10, SoapySDR with the RTL-SDR, Airspy, HackRF and
+  bladeRF drivers and tools (conda-forge), a POSIX shell (MSYS2) for decoder pipelines and
+  the decoders that ship Windows builds. Launchers `sdrbox-dashboard.cmd`,
+  `sdr-shell.cmd`, `sdrbox.cmd`, `sdrdsp.cmd`; settings and data in `data\`
+  next to them (`SDRBOX_ROOT`). No OpenWebRX+, readsb, acarsdec, firmware
+  flashing or Linux system integration there. sdrbox runs its test suite on
+  Windows in CI; on Linux nothing moves (`sdrbox.paths`, `sdrbox.oscompat`).
+  `python -m sdrbox` works like the `sdrbox` command.
 
 ### Changed
 
@@ -347,6 +357,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Live experiments on a radio crashed GNU Radio (the block collector was
+  garbage-collected while the flowgraph ran); presence, navaids, trunk-id
+  and doppler-pass were greyed out in the menus for want of a frequency
+  (they now have defaults); hydrogen asked the Airspy R2 for 2.4 MS/s,
+  which it cannot do, and kept a whole minute of wideband IQ in memory;
+  narrow experiments ran the HackRF at 8 MS/s for an 8 kHz channel; APRS
+  live from an sdrbox station read nothing (the feed is JSON, not TNC2).
 - Invent and RF map panels no longer look stuck: runs show their elapsed
   time and can be cancelled (`POST /api/invent/cancel`,
   `POST /api/rfmap/cancel`, which stop the sdrdsp process on the box); a
