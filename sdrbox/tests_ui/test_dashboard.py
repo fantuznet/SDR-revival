@@ -538,7 +538,9 @@ def test_invent_live_on_a_radio(page):
     page.select_option("#iv-radio", "airspy")
     # With the hf station running on the Airspy, the first click only warns.
     page.evaluate("sdrbox.post('/api/stations/hf/start')")
-    expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text("hf", timeout=10000)
+    expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text(
+        "hf", timeout=10000
+    )
     expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it")
     page.click("#iv-start")
     expect(page.locator("#iv-start")).to_have_text("Replace and start")
@@ -552,4 +554,6 @@ def test_invent_live_on_a_radio(page):
     )
     page.click("#iv-stop")
     expect(page.locator("#iv-stop")).to_be_disabled(timeout=10000)
-    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text("stopped")
+    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
+        "stopped"
+    )
