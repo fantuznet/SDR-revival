@@ -2,6 +2,7 @@
 in place of the radios. Each one demodulates a known tone and checks it comes back.
 """
 
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -233,6 +234,52 @@ def test_tx_refuses_outside_bands(tmp):
     )
     assert r.returncode != 0 and "refused" in r.stderr
     assert not (tmp / "x.sigmf-data").exists()
+
+
+@pytest.mark.skipif(not shutil.which("multimon-ng"), reason="multimon-ng not installed")
+def test_tx_aprs_packets_decode(tmp):
+    """APRS mode (dry run) -> NBFM receiver -> multimon-ng gets both packets back."""
+    sdrdsp(
+        "tx-test", "hackrf", "144.8M", "aprs", "--callsign", "HB9GUS-7",
+        "--aprs-text", ">sdrbox loopback", "--packets", "2", "--dry-run", tmp / "aprs",
+    )  # fmt: skip
+    wav = tmp / "aprs.wav"
+    sdrdsp("rx", f"file:{tmp}/aprs.sigmf-meta", "144.8M", "nbfm", "--out", f"wav:{wav}")
+    audio = (read_wav(wav) * 32767).astype("<i2")
+    from scipy.signal import resample_poly
+
+    raw = resample_poly(audio.astype(float), 147, 320).astype("<i2")  # 48 k -> 22.05 k
+    out = subprocess.run(
+        ["multimon-ng", "-t", "raw", "-a", "AFSK1200", "-"],
+        input=raw.tobytes(),
+        capture_output=True,
+        timeout=60,
+    ).stdout.decode()
+    assert out.count("fm HB9GUS-7 to APZSDR") == 2
+    assert out.count(">sdrbox loopback") == 2
+
+
+def test_tx_playback_sends_the_recording_between_two_ids(tmp):
+    from sdrdsp import sigmf_io, txplan
+
+    write_test_recording(tmp / "rec", "nbfm", seconds=1.0, rate=2e6, center=433e6, offset=100e3)
+    sdrdsp(
+        "tx-test", "hackrf", "433M", "playback", "--file", tmp / "rec.sigmf-meta",
+        "--callsign", "HB9GUS", "--dry-run", tmp / "pb",
+    )  # fmt: skip
+    m = sigmf_io.read_meta(tmp / "pb")
+    x = np.fromfile(m["data"], np.complex64)
+    rate = m["sample_rate"]
+    n_id = int(txplan.id_envelope("HB9GUS").size / txplan.AUDIO_RATE * rate)
+    assert m["frequency"] == 433e6 and rate == 2e6
+    assert len(x) == 2 * n_id + 2_000_000
+    assert np.abs(x).max() == pytest.approx(0.7, abs=0.01)  # normalised, no clipping
+    head = x[:n_id][np.abs(x[:n_id]) > 0.3][: 1 << 16]
+    f = np.fft.fftfreq(head.size, 1 / rate)[np.argmax(np.abs(np.fft.fft(head)))]
+    assert f == pytest.approx(txplan.ID_OFFSET, abs=200)
+    body = x[n_id : n_id + (1 << 18)]
+    f = np.fft.fftfreq(body.size, 1 / rate)[np.argmax(np.abs(np.fft.fft(body)))]
+    assert f == pytest.approx(100e3, abs=5e3)
 
 
 def test_tx_needs_dummy_load_confirmation():

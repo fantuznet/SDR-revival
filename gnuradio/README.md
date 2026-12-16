@@ -138,7 +138,23 @@ python3 -m sdrdsp tx-test bladerf 432.050M cw --callsign HB9GUS --dummy-load --g
 
 What it sends: `VVV DE <call>` in Morse (CW, or 800 Hz MCW on FM), then a
 carrier or a 1 kHz tone for `--carrier-seconds` (default 5), then `DE <call> K`.
-Then it stops.
+Then it stops. `--text` replaces the VVV.
+
+Two more modes, used by the dashboard's TX page ([docs/transmit.md](../docs/transmit.md)):
+
+```bash
+# APRS: AX.25 UI frames from your call (SSID allowed) to APZSDR, AFSK1200 on NBFM
+python3 -m sdrdsp tx-test hackrf 144.800M aprs --callsign HB9GUS-7 --aprs-text ">test" --packets 2 --dry-run /tmp/aprs
+# Playback of your own IQ recording, centred on the frequency, with a CW ID before and after
+python3 -m sdrdsp tx-test hackrf 433.0M playback --file rec.sigmf-meta --callsign HB9GUS --dry-run /tmp/pb
+# Only the plan, as JSON (no GNU Radio, no radio); exit code 3 when refused
+python3 -m sdrdsp tx-test bladerf 432.5M cw --callsign HB9GUS --check
+python3 -m sdrdsp tx-bands   # the band allowlist every TX path uses, as JSON
+```
+
+`--max-seconds` (default 300) refuses anything longer and stops the radio by
+then. Playback goes out at the recording's sample rate (HackRF 2 to 20 MS/s)
+and the whole span must fit inside one band.
 
 ![CW test ID envelope](../docs/images/examples/tx_cw_envelope.png)
 

@@ -2,7 +2,8 @@
 
 `sdrbox serve` runs the stations and serves one page at `http://<box>:8080`:
 the receivers, the stations, health, decodes, the message log, schedules and
-the OpenWebRX+ bridge.
+the OpenWebRX+ bridge. A separate page, `/tx`, transmits from the HackRF or
+the bladeRF for licensed amateurs, when turned on: [transmit.md](transmit.md).
 
 ![dashboard](img/sdrbox-dashboard.png)
 
