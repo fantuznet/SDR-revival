@@ -230,6 +230,11 @@ install -m 0644 "$REPO/config/receivers.example.toml" "$REPO/config/tx-bands.exa
   "$REPO/config/sharing.example.toml" "$R/usr/share/sdrdsp/examples/"
 stage_doc "$R" sdrdsp
 install -m 0644 "$REPO/gnuradio/README.md" "$R/usr/share/doc/sdrdsp/README.md"
+# VOLK profiled per CPU at boot, and the profile's path for shells and desktops
+# (sdrdsp volk, docs/acceleration.md).
+install -D -m 0644 "$REPO/systemd/sdrdsp-volk.service" "$R/usr/lib/systemd/system/sdrdsp-volk.service"
+install -D -m 0644 "$REPO/system/profile-sdrdsp-volk.sh" "$R/etc/profile.d/sdrdsp-volk.sh"
+install -D -m 0644 "$REPO/system/environment-sdrdsp-volk.conf" "$R/usr/lib/environment.d/60-sdrdsp-volk.conf"
 build sdrdsp "$R"
 
 # ------------------------------------------------------------------ sdr-box

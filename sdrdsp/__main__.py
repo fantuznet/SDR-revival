@@ -10,6 +10,8 @@
     python3 -m sdrdsp testsignal /tmp/test --mode nbfm
     python3 -m sdrdsp bench   rtlsdr:serial=00000001 100M --seconds 60 --carrier 100.1M
     python3 -m sdrdsp perf    --quick                     # benchmarks, no radio needed
+    python3 -m sdrdsp cpu                                 # SIMD, VOLK, GPU this machine offers
+    python3 -m sdrdsp volk    profile --if-needed         # tune GNU Radio's kernels to this CPU
     python3 -m sdrdsp testsignal /tmp/cw --morse "CQ DE HB9GUS" --wpm 20
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
@@ -581,7 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mu.add_argument(
         "--accel",
-        choices=["auto", "vulkan", "cpu", "off"],
+        choices=["auto", "cuda", "vulkan", "cpu", "off"],
         help="shared FFT channelizer: auto (GPU if any, default), vulkan, cpu, off (docs/gpu.md)",
     )
     mu.set_defaults(fn=cmd_multi)
@@ -643,6 +645,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_perf(sub)
 
     from .accel.cli import add_parser as add_accel
+    from .hostcaps import add_parser as add_cpu
+    from .volk import add_parser as add_volk
+
+    add_cpu(sub)
+    add_volk(sub)
 
     add_accel(sub)
     from .waterfall import add_parser as add_waterfall
@@ -745,6 +752,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None):
+    # Before anything imports GNU Radio: VOLK's profile for this CPU (sdrdsp.volk).
+    from .volk import apply_env
+
+    apply_env()
     args = build_parser().parse_args(argv)
     try:
         args.fn(args)

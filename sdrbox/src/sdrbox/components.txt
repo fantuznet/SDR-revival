@@ -1,0 +1,35 @@
+# What the SDR box offers, and where each piece is installed by default.
+#
+# The ONE list every platform follows: scripts/01-install.sh (PC), the live
+# USB images and their installer (image/live/chroot-setup.sh), the Raspberry
+# Pi SD images (image/pi/chroot-setup.sh) and `sdrbox extras` on a running
+# box all read this file (scripts/components.sh, sdrbox/components.py).
+# CI checks that every image really carries its `base` components.
+#
+# Columns, separated by |:
+#   id       short name: `sudo sdrbox extras install <id>`
+#   pc       PC install (Debian 13 / Ubuntu 26.04)
+#   live     live USB images, and systems installed from them
+#   pi       Raspberry Pi SD images (Pi OS / Ubuntu, edge node)
+#              base = installed by default
+#              opt  = not by default; `sdrbox extras` offers it
+#              no   = does not fit this platform (the reason is in docs/platforms.md)
+#   proves   programs (on PATH, or an absolute path; py:MODULE = a module
+#            python3 imports) that show it is installed;
+#            the first one is required,
+#            the others may be missing where a distro lacks them (partial)
+#   install  how to add it, run as root from the repository folder:
+#              a script with its arguments, or apt:@LIST (config/packages/LIST.list)
+#              or apt:pkg,pkg
+#   label    what it gives you, in words
+#
+# id             | pc   | live | pi   | proves                                         | install                         | label
+sdrdsp           | base | base | base | sdrdsp,py:gnuradio.gr                          | scripts/11-sdrdsp.sh            | DSP toolkit: live spectrum, listen and watch, burst hunter, gadgets, live experiments, transmit (GNU Radio)
+decoders         | base | base | base | rtl_433,multimon-ng,direwolf                   | apt:rtl-433,multimon-ng,direwolf,sox | ISM sensors (rtl_433), pagers (multimon-ng), APRS (Dire Wolf)
+adsb             | base | base | base | readsb,airspy_adsb,bladeRF_adsb                | scripts/06-adsb.sh --no-map --airspy --bladerf | Aircraft: ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb)
+ais-acars        | base | base | base | AIS-catcher,acarsdec                           | scripts/10-ais-acars.sh         | Ships (AIS-catcher) and aircraft messages (ACARS, acarsdec)
+more-decoders    | base | base | opt  | wsjtx,fldigi,satdump,welle-io,gnss-sdr,gr_satellites | apt:@decoders             | Weather satellites (SatDump), FT8/WSPR (WSJT-X), digital modes (fldigi), DAB radio (welle.io), GNSS (gnss-sdr), cubesats (gr-satellites)
+desktop          | base | base | no   | sdrpp,gqrx,inspectrum                          | apt:@desktop                    | Desktop SDR apps: SDR++, Gqrx, Inspectrum
+gpu              | opt  | base | no   | vulkaninfo                                     | apt:@gpu                        | GPU acceleration for sdrdsp (Vulkan, sdrdsp accel)
+kiosk            | opt  | opt  | base | /usr/lib/sdr-box/kiosk/sdr-kiosk               | scripts/07-kiosk.sh install     | Touch-screen kiosk: the dashboard full screen on an attached display
+openwebrx        | base | no   | no   | docker                                         | scripts/01-install.sh           | OpenWebRX+ web receiver (Docker container)

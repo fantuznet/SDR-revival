@@ -13,10 +13,23 @@ logs.
 python3 -m sdrdsp invent list                 # the catalogue, best picks first
 python3 -m sdrdsp invent demo all             # every invention on a simulated scene
 python3 -m sdrdsp invent demo aircraft-weather
-python3 -m sdrdsp invent show meteors         # physics, hardware, input format
+python3 -m sdrdsp invent show meteors         # where to listen, how to get input, options, tips
 python3 -m sdrdsp invent run meteors /srv/sdr/graves.sigmf-meta --set t0=1765670400
-python3 -m sdrdsp invent live meteors airspy  # the same, live from the radio
+python3 -m sdrdsp invent run meteors /srv/sdr/graves.sigmf-meta -v   # what it reads and finds
+python3 -m sdrdsp invent live meteors airspy -v  # the same, live from the radio
 ```
+
+`list` shows for each one whether it runs live and where to listen. `show`
+prints the frequencies to try (the first is the demo's), the command that
+makes its input, the `--set` options with their defaults, the usual pitfall
+and ready-made command lines (`--json` for the same as JSON). `run` checks
+the input first and says what is wrong in words: a missing `.sigmf-data`,
+a text log given to an IQ experiment, a sample rate that is too low, a
+recording far from where the experiment listens, an option it does not
+know (with the one you probably meant). `-v` adds what was read (length,
+rate, centre, lines), the options in force and a summary of the result; on
+`live`, one plain line per block or update next to the JSON. A mistyped
+name gets the closest match.
 
 Like the rest of the repository, all of this is built and tested against
 simulated signals; none of it has been run on the real radios yet.
@@ -26,6 +39,9 @@ transmits. Where a signal carries other people's data (ISM sensors, WiFi),
 only public metadata is used, identifiers are hashed with a salt that
 changes every day, and only counts are kept. See
 [Legal limits](#legal-limits).
+
+The dashboard's [Invent panel](dashboard.md#invent-panel) browses the
+catalogue, runs the demos and recordings, and starts the live ones on a radio.
 
 ## Live input: `sdrdsp invent live`
 

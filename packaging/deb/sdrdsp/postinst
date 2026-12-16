@@ -6,6 +6,18 @@ case "$1" in
     if command -v py3compile >/dev/null 2>&1; then
       py3compile -p sdrdsp || true
     fi
+    # VOLK profile for this CPU at every boot (a no-op when the CPU has one).
+    deb-systemd-helper unmask 'sdrdsp-volk.service' >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled 'sdrdsp-volk.service'; then
+      deb-systemd-helper enable 'sdrdsp-volk.service' >/dev/null || true
+    else
+      deb-systemd-helper update-state 'sdrdsp-volk.service' >/dev/null || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+      systemctl --system daemon-reload >/dev/null || true
+      # Profile now, in the background at idle priority, rather than at next boot.
+      systemctl --no-block start sdrdsp-volk.service >/dev/null 2>&1 || true
+    fi
     ;;
 esac
 

@@ -43,7 +43,8 @@
     const res = await r.json();
     const h = res.host;
     $("perf-host").innerHTML = `<b>This machine:</b> ${esc(h.os)} · ${esc(h.arch)} · ${esc(h.cpu)} ×${esc(h.cores)} · ${esc(h.mem_gb)} GB
-      · SIMD ${esc((h.simd || []).join(", ") || "-")} · kernel ${esc(h.kernel)} · Python ${esc(h.python)}${h.board ? ` · board ${esc(h.board)}` : ""}`;
+      · SIMD ${esc((h.simd || []).join(", ") || "-")}${h.cpu_level ? ` (${esc(h.cpu_level)})` : ""}
+      · VOLK ${h.volk_profiled ? "profiled " + esc(h.volk_profiled) : "not profiled yet"} · kernel ${esc(h.kernel)} · Python ${esc(h.python)}${h.board ? ` · board ${esc(h.board)}` : ""}`;
     $("perf-list").innerHTML = res.reports.length ? "<tr><th></th><th>Label</th><th>Created</th><th>OS</th><th>CPU</th></tr>" +
       res.reports.map((p) => `<tr><td><input type="checkbox" data-id="${esc(p.id)}" ${picked.includes(p.id) ? "checked" : ""}></td>
         <td>${esc(p.label)}${p.quick ? ' <span class="tag">quick</span>' : ""}</td><td class="small">${esc(p.created)}</td>

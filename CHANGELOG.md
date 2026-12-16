@@ -24,6 +24,47 @@ cut one: [docs/releasing.md](docs/releasing.md).
   32-channel plan and the GPU-vs-CPU channel error. Speeds are scaled by a
   machine speed index timed in the same run
   ([docs/benchmarks.md](docs/benchmarks.md#regression-guard)).
+- `sdrdsp cpu`: the CPU's SIMD level (x86-64-v1 to v4, NEON/ASIMD on the
+  Pi 3/4), what numpy dispatches to, VOLK, Vulkan, CUDA and OpenCL, with
+  advice; in `sdrbox doctor` too, and the dashboard's Benchmarks panel shows
+  the CPU level and VOLK state (docs/acceleration.md).
+- VOLK (GNU Radio's SIMD kernels) is profiled for each CPU it meets:
+  `sdrdsp volk status|profile|path`, `sdrdsp-volk.service` at every boot at
+  idle priority (a no-op on a known CPU, so live sticks moved between PCs
+  re-tune themselves), profiles in `/var/lib/sdrdsp/volk/<cpu id>`. sdrdsp
+  sets `VOLK_CONFIGPATH` itself; shells and desktops get it from
+  `/etc/profile.d` and `environment.d`.
+- Optional CUDA channelizer (`--accel cuda`, and first choice of `auto`)
+  when CuPy is installed and passes its check; falls back to Vulkan, then the
+  CPU, also mid-stream. Never shipped in the images. `sdrdsp accel` and
+  `sdrdsp perf` time it beside Vulkan and the CPU.
+- docs/acceleration.md: which CPU and GPU features are used, VOLK, and why
+  OpenCL, Windows ML, DirectML and VESA are not (research, with patterns from
+  the Recordbox STEMS GPU work).
+- One list of what the SDR box offers on every platform
+  (`sdrbox/src/sdrbox/components.txt`): sdrdsp, decoders, ADS-B on every
+  radio, AIS/ACARS, more decoders (SatDump, WSJT-X, fldigi, welle.io,
+  gnss-sdr, gr-satellites), desktop apps, GPU, kiosk, OpenWebRX+, with what
+  the PC install, the live USB images (and systems installed from them) and
+  the Raspberry Pi images install by default. `scripts/01-install.sh`, both
+  image builds and the netinstall ISO's first boot install from it
+  (`scripts/components.sh`); the image builds fail when a default is missing.
+  `sdrbox extras` shows what a box has and adds the rest
+  (`sudo sdrbox extras install <id>`); `01-install.sh --no-extras` /
+  `--skip-extras` ([docs/platforms.md](docs/platforms.md)).
+- The Raspberry Pi images now carry sdrdsp with GNU Radio (new
+  `scripts/11-sdrdsp.sh`): live spectrum, watches, burst hunter, gadgets,
+  live experiments and transmit work on a Pi as on the PC.
+- The PC install now installs ADS-B (readsb, airspy_adsb, bladeRF_adsb),
+  AIS-catcher, acarsdec and the extra decoders by default, as the images do.
+  The live USB images gain the extra decoders.
+- Radio menus: a feature whose programs are not installed stays listed with
+  "not installed on this box: sudo sdrbox extras install <id>". New "Try it
+  with another program" entries free the radio, tuned for FT8 (WSJT-X),
+  DAB+ (welle.io), Meteor-M images (SatDump), cubesats (gr-satellites) and
+  GPS (gnss-sdr), within each radio's range.
+- docs/platforms.md: components x platforms and features x radios, generated
+  from the code (`tools/make_platform_matrix.py`, checked in CI).
 - TX page in the dashboard (`/tx`, the **Transmit** link) for licensed
   amateurs: CW beacon, NBFM test tone, APRS packets with your callsign, or
   playback of one of your own IQ recordings, from the HackRF or the bladeRF.
@@ -194,6 +235,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
   (`scripts/ci/live-perf-report.sh`): sizes, initramfs content, boot time
   to the live root and to multi-user, RAM in use, slowest units, for a
   normal and a toram boot (new boot test step `toram`).
+- Dashboard panels for the inventions and the RF map. **Invent**: the
+  `sdrdsp invent` catalogue with ratings, filter and sort; run an
+  invention's self-checked demo or run it on a recording or log from the
+  data folder, with the result plotted; start the live ones on a radio
+  (the radio's menu station, same lease and TX guard) and watch the results
+  per block. **RF map**: the `sdrdsp rfmap` layers per band on a grid around
+  the box, quiet sites, transmitters and lines on top, hover for every
+  layer, and the box's spot across the bands; the made-up demo town until
+  `sdrdsp rfmap fetch` has data. `GET /api/invent`, `/api/rfmap`
+  ([docs/dashboard.md](docs/dashboard.md#invent-panel)).
+- `sdrdsp invent` is easier on the command line: `list` shows live or not
+  and where to listen; `show` prints frequencies to try, how to get the
+  input, options with defaults, tips and example commands (`--json`);
+  `run` checks the input first and explains what is wrong (missing data
+  file, wrong kind of input, low sample rate, far-off frequency, unknown
+  option); `-v` on `run`, `demo` and `live` says what is read and found;
+  `live` without a pipe, a frequency or a radio says what to give it. The
+  Invent panel shows the same guide and warnings
+  ([docs/inventions.md](docs/inventions.md)).
 
 ### Changed
 
@@ -249,6 +309,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
   were each rounded to whole samples, so at 13 wpm key edges wandered up to
   96 µs from PARIS timing; now 10 µs at most.
+- The Airspy is no longer grabbed by the kernel's V4L2 SDR driver (`airspy`,
+  seen as `Registered as swradio0` in `dmesg`), which kept `airspy_info`,
+  SoapyAirspy and OpenWebRX+ from opening it. The sdr-box blacklist now has
+  `blacklist airspy` on the PC, live and Raspberry Pi images; `01-install.sh`
+  and the `sdr-box` package unload it right away. `01-install.sh --check`
+  checks it, and `02-check-devices.sh`, `05-smoke-test.sh` and `sdrbox doctor`
+  say which kernel driver or program holds a radio that cannot be opened.
 - Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
   every live update (about once a second) rebuilt the receiver cards, station
   table and panels with `innerHTML`, so an open menu closed, its pick snapped

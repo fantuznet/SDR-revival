@@ -1,4 +1,5 @@
 import io
+import os
 
 from sdrbox.cli import main, read_token
 from sdrbox.doctor import Probe
@@ -112,6 +113,27 @@ def test_usb_links_flags_slow_ports(tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     assert doctor.usb_links(empty) == "(no radio found on the USB bus)"
+
+
+def test_usb_links_names_the_driver_that_holds_a_radio(tmp_path):
+    def dev(name, vid, pid, driver=None):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "idVendor").write_text(vid + "\n")
+        (d / "idProduct").write_text(pid + "\n")
+        (d / "speed").write_text("480\n")
+        if driver:
+            (d / f"{name}:1.0").mkdir()
+            os.symlink(f"../../../../bus/usb/drivers/{driver}", d / f"{name}:1.0" / "driver")
+
+    dev("1-1", "1d50", "60a1", "airspy")  # the in-kernel V4L2 driver grabbed the Airspy
+    dev("1-2", "0bda", "2838", "usbfs")  # OpenWebRX+ has the RTL stick open
+    dev("1-4", "1d50", "6089")  # HackRF free
+    text = doctor.usb_links(tmp_path)
+    assert "Airspy R2 at port 1-1: 480 Mbit/s  WARN: kernel driver 'airspy' holds it" in text
+    assert "sudo modprobe -r airspy" in text
+    assert "RTL-SDR at port 1-2: 480 Mbit/s  (open by a program" in text
+    assert "HackRF One at port 1-4: 480 Mbit/s" in text and "1-4: 480 Mbit/s  " not in text
 
 
 def test_report_includes_computed_sections():
