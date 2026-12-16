@@ -48,6 +48,13 @@ INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
     "doppler-pass": (None, 48000, 600),
     "sid": (23.4e3, 48000, 300),
     "sferics": (10e3, 96000, 60),
+    "gps-tof": (1575.42e6, 2.048e6, 1),
+    "echo-tof": (227.36e6, 2.048e6, 2),
+    "moon-echo": (143.049e6, 8000, 120),
+    "faraday": (None, 48000, 600),
+    "radio-check": (None, 2.5e6, 2),
+    "talk-o-meter": (None, 250e3, 30),
+    "band-music": (None, 2.5e6, 10),
 }
 HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
 # Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.

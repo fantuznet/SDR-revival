@@ -5,7 +5,8 @@ simulates a scene and checks its own answer, and run(path, opts) for real
 recordings or decoder logs. `python3 -m sdrdsp invent list` shows them;
 docs/inventions.md explains the physics, use cases and legal limits.
 
-Everything here only receives. Nothing decrypts, jams or transmits.
+Everything here only receives. Nothing decrypts, jams or transmits. The fuzzer
+only feeds the box's own code.
 """
 
 from __future__ import annotations
@@ -38,6 +39,18 @@ MODULES = (
     "pmr446",
     "sidereal",
     "refraction",
+    # wave 4: time of flight, the ionosphere, radio self-tests, fun, the fuzzer
+    "gps_tof",
+    "echo_tof",
+    "moon_echo",
+    "faraday",
+    "johnson_noise",
+    "radio_check",
+    "gain_linearity",
+    "talk_o_meter",
+    "sky_bingo",
+    "band_music",
+    "fuzz",
 )
 
 

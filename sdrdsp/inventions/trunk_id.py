@@ -19,6 +19,8 @@ and stores nothing private: a label, a confidence and the measurements.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from ._common import cnoise, fft_filter, rng
@@ -302,7 +304,12 @@ def demo(seed: int = 1) -> dict:
 def run(path: str, opts: dict) -> dict:
     from ._common import read_iq
 
-    iq, rate, freq = read_iq(path, int(float(opts.get("samples", 2e6))))
+    samples = float(opts.get("samples", 2e6))
+    if not math.isfinite(samples) or samples <= 0:
+        raise ValueError(f"samples={samples:g} must be a positive number")
+    iq, rate, freq = read_iq(path, int(samples))
+    if len(iq) < rate * 0.05:
+        raise ValueError(f"only {len(iq) / rate * 1000:.1f} ms recorded: give it a second or more")
     if opts.get("offset"):
         off = float(opts["offset"])
         iq = iq * np.exp(-2j * np.pi * off * np.arange(len(iq)) / rate)

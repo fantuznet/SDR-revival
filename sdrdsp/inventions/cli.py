@@ -29,7 +29,24 @@ def _opts(pairs) -> dict:
         if not sep:
             raise SystemExit(f"--set wants KEY=VALUE, got {p!r}")
         out[k.strip()] = v.strip()
+    bad = finite_problem(out)
+    if bad:
+        raise SystemExit(bad)
     return out
+
+
+def finite_problem(opts: dict) -> str | None:
+    """'--set x=inf' and friends: a number that is not one."""
+    import math
+
+    for k, v in opts.items():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(f):
+            return f"--set {k}={v}: give a finite number"
+    return None
 
 
 def _say(*parts) -> None:

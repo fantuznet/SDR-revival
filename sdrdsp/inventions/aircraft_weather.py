@@ -67,10 +67,24 @@ def isa_c(alt_ft: float) -> float:
     return max(15 - 1.98 * alt_ft / 1000, -56.5)
 
 
+def _numbers(a: dict) -> dict:
+    """The aircraft with only real numbers kept (a damaged snapshot has strings, lists, NaN)."""
+    out = {}
+    for k, v in a.items():
+        if isinstance(v, bool) or not isinstance(v, int | float):
+            continue
+        if math.isfinite(v):
+            out[k] = v
+    return out
+
+
 def profile(aircraft: list[dict], layer_ft: int = 4000, declination: float = DECLINATION):
     """Average wind (as a vector) and temperature per altitude layer."""
     layers: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     for a in aircraft:
+        if not isinstance(a, dict):
+            continue
+        a = _numbers(a)
         alt = a.get("alt_baro")
         if not isinstance(alt, int | float) or alt < 2000:
             continue
@@ -103,7 +117,8 @@ def coverage(aircraft: list[dict], home: tuple[float, float], sector_deg: int = 
     """Furthest aircraft heard per bearing sector (km): the antenna's horizon."""
     best: dict[int, float] = {}
     for a in aircraft:
-        if a.get("lat") is None or a.get("lon") is None:
+        a = _numbers(a) if isinstance(a, dict) else {}
+        if a.get("lat") is None or a.get("lon") is None or abs(a["lat"]) > 90:
             continue
         d = haversine_m(*home, a["lat"], a["lon"]) / 1e3
         s = int(bearing_deg(*home, a["lat"], a["lon"]) // sector_deg) * sector_deg
@@ -117,10 +132,19 @@ def load(path: str | Path) -> list[dict]:
     files = sorted(p.glob("*.json")) if p.is_dir() else [p]
     out: list[dict] = []
     for f in files:
-        for line in f.read_text().splitlines() if f.suffix == ".jsonl" else [f.read_text()]:
-            if line.strip():
+        text = f.read_text(errors="replace")
+        for line in text.splitlines() if f.suffix == ".jsonl" else [text]:
+            if not line.strip():
+                continue
+            try:
                 snap = json.loads(line)
-                out.extend(snap.get("aircraft", []))
+            except ValueError:
+                continue  # a snapshot cut while it was written
+            ac = snap.get("aircraft") if isinstance(snap, dict) else None
+            if isinstance(ac, list):
+                out.extend(a for a in ac if isinstance(a, dict))
+    if not out:
+        raise ValueError(f"no aircraft in {p.name}: is it readsb's aircraft.json?")
     return out
 
 
@@ -184,7 +208,10 @@ def demo(seed: int = 1) -> dict:
 
 def run(path: str, opts: dict) -> dict:
     ac = load(path)
-    res: dict = {"aircraft": len(ac), "profile": profile(ac, int(opts.get("layer", 4000)))}
+    layer = int(float(opts.get("layer", 4000)))
+    if layer < 100:
+        raise ValueError(f"layer={layer}: give the layer thickness in feet (e.g. 4000)")
+    res: dict = {"aircraft": len(ac), "profile": profile(ac, layer)}
     if opts.get("home"):
         lat, lon = str(opts["home"]).split(":")
         res["coverage_km"] = coverage(ac, (float(lat), float(lon)))

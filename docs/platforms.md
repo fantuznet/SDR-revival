@@ -96,6 +96,13 @@ needs that converter board declared on the device in the stations file
 | Experiment: doppler-pass (live) | yes | yes | yes | yes |
 | Experiment: sid (live) | no | with SpyVerter | no | no |
 | Experiment: sferics (live) | no | with SpyVerter | no | no |
+| Experiment: gps-tof (live) | yes | yes | yes | yes |
+| Experiment: echo-tof (live) | yes | yes | yes | with XB-200 |
+| Experiment: moon-echo (live) | yes | yes | yes | with XB-200 |
+| Experiment: faraday (live) | yes | yes | yes | yes |
+| Experiment: radio-check (live) | yes | yes | yes | yes |
+| Experiment: talk-o-meter (live) | yes | yes | yes | yes |
+| Experiment: band-music (live) | yes | yes | yes | yes |
 | FT8 on 20 m, 14.074 MHz USB (WSJT-X) | with direct sampling | with SpyVerter | yes | with XB-200 |
 | DAB+ digital radio, Band III (welle.io) | yes | yes | yes | with XB-200 |
 | Weather satellite images, Meteor-M 137.9 MHz (SatDump) | yes | yes | yes | with XB-200 |

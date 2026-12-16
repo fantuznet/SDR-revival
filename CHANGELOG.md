@@ -13,6 +13,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
+  HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
+  Doppler and the sub-millisecond time of flight from C/A correlation),
+  `echo-tof` (DAB+ echo delays and extra path; a cable's velocity factor),
+  `moon-echo` (the GRAVES radar's Moon echo found at its predicted bistatic
+  Doppler, 2.5 s of flight), `faraday` (ionospheric electron content from
+  polarisation fades of cubesat beacons), `johnson-noise` (noise figure from
+  a resistor in ice and hot water), `radio-check` (ppm, image rejection,
+  phase noise, DC spike, spurs, clipping), `gain-linearity` (1 dB
+  compression and dynamic range per gain setting), `talk-o-meter` (speech
+  versus music on an FM station), `sky-bingo` (a daily ADS-B plane-spotting
+  card), `band-music` (a band's activity as a WAV melody) and `fuzz`.
+- `sdrdsp invent run fuzz all`: a fuzzer for the box's own parsers and
+  experiments (damaged logs, edge-case IQ, broken SigMF, Flipper `.sub`,
+  Mayhem `.C16`, APRS, POCSAG, odd `--set` values) that reports every crash
+  with its place and a command to reproduce it. The test suite runs it on
+  every target.
 - Signal-path regression guard: `sdrbox perf check` holds every guarded
   number of a report to `perf/baselines.json` (per distro, processor and
   mode) and fails CI when one moves past its tolerance; `sdrbox perf
@@ -306,6 +323,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- About forty crashes the new fuzzer found, now clean refusals or handled:
+  NaN or empty recordings, a SigMF file with no frequency or an impossible
+  sample rate, empty or damaged sweep CSVs, aircraft.json values of the
+  wrong type, duplicate timestamps in drift scans, cut Remote ID packs,
+  nested rtl_433 fields, and options such as `--set window=0` or `=inf`.
 - Morse keying (CW tx-test, every Morse ID) no longer drifts: elements
   were each rounded to whole samples, so at 13 wpm key edges wandered up to
   96 µs from PARIS timing; now 10 µs at most.

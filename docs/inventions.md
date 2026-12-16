@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Twenty-four experiments for the radios on the desk (three RTL sticks,
+Thirty-five experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what
@@ -104,27 +104,38 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | 1 | [Winds and temperature aloft from airliners](#aircraft-weather) `aircraft-weather` | 5 | 4 | 2 | 16 | ADS-B antenna + RTL (readsb, already running) |
 | 2 | [Drone Remote ID decoder](#remote-id) `remote-id` | 4 | 5 | 2 | 16 | BLE sniffer or Pi Bluetooth, monitor-mode WiFi |
 | 3 | [Speed of light and coax velocity factor](#coax-light) `coax-light` | 4 | 4 | 1 | 15 | HackRF sweep, a T, a cable stub |
-| 4 | [ISM census of 315/433/868 MHz transmitters](#ism-census) `ism-census` | 3 | 5 | 2 | 14 | RTL sticks + rtl_433, Pi nodes for location |
-| 5 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
-| 6 | [WSPR propagation panel](#wspr) `wspr` | 3 | 5 | 2 | 14 | HF wire + Airspy/SpyVerter or bladeRF/XB-200 |
-| 7 | [APRS station, track and weather map](#aprs) `aprs` | 2 | 5 | 1 | 13 | RTL on 144.800 MHz (Dire Wolf) |
-| 8 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
-| 9 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
-| 10 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
-| 11 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
-| 12 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
-| 13 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
-| 14 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
-| 15 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
-| 16 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
-| 17 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
-| 18 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
-| 19 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
-| 20 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
-| 21 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
-| 22 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
-| 23 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
-| 24 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 4 | [Fuzzer for the box's own parsers and experiments](#fuzz) `fuzz` | 3 | 5 | 1 | 15 | None: the box's own software |
+| 5 | [ISM census of 315/433/868 MHz transmitters](#ism-census) `ism-census` | 3 | 5 | 2 | 14 | RTL sticks + rtl_433, Pi nodes for location |
+| 6 | [Meteor scatter counter (GRAVES radar)](#meteors) `meteors` | 4 | 4 | 2 | 14 | Any radio, 2 m Yagi or VHF vertical |
+| 7 | [WSPR propagation panel](#wspr) `wspr` | 3 | 5 | 2 | 14 | HF wire + Airspy/SpyVerter or bladeRF/XB-200 |
+| 8 | [Johnson noise thermometer: noise figure from a hot and cold resistor](#johnson-noise) `johnson-noise` | 4 | 4 | 2 | 14 | Airspy R2 or HackRF, 50 ohm terminator, ice and hot water |
+| 9 | [APRS station, track and weather map](#aprs) `aprs` | 2 | 5 | 1 | 13 | RTL on 144.800 MHz (Dire Wolf) |
+| 10 | [Quartz crystal warm-up and temperature coefficient](#crystal-tempco) `crystal-tempco` | 3 | 4 | 1 | 13 | GPSDO, each radio, a thermometer |
+| 11 | [Photon detector: 21 cm hydrogen line and Sun scans](#hydrogen) `hydrogen` | 5 | 3 | 3 | 13 | Airspy R2 + LNA + dish or horn; the satellite dish |
+| 12 | [Human presence and breathing detector](#presence) `presence` | 4 | 4 | 3 | 13 | Any radio on a steady carrier |
+| 13 | [PMR and trunked-radio signal identifier](#trunk-id) `trunk-id` | 4 | 4 | 3 | 13 | Any radio on one channel, VHF/UHF antenna |
+| 14 | [Allan deviation of every radio vs the GPSDO](#clocks) `clocks` | 3 | 4 | 2 | 12 | GPSDO + each radio |
+| 15 | [Atmospheric refraction: the k-factor from ADS-B range](#refraction) `refraction` | 4 | 3 | 2 | 12 | ADS-B antenna + RTL (readsb, already running) |
+| 16 | [Lightning sferics counter (VLF)](#sferics) `sferics` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, wire |
+| 17 | [Solar flare detector (VLF sudden ionospheric disturbances)](#sid) `sid` | 4 | 3 | 2 | 12 | bladeRF + XB-200 or sound card, loop or wire |
+| 18 | [Drone video link and WiFi load watch](#spectrum-watch) `spectrum-watch` | 3 | 4 | 2 | 12 | HackRF + 2.4/5.8 GHz antenna |
+| 19 | [Time of flight of broadcast echoes (and of a cable)](#echo-tof) `echo-tof` | 4 | 3 | 2 | 12 | Airspy R2 or HackRF, VHF antenna (or a splitter and two cables) |
+| 20 | [Radio self-test: ppm, image rejection, phase noise, spurs](#radio-check) `radio-check` | 2 | 5 | 2 | 12 | Airspy R2 or HackRF, a clean carrier (GPSDO, generator) |
+| 21 | [Satellite closest approach from Doppler](#doppler-pass) `doppler-pass` | 4 | 3 | 3 | 11 | Any radio, satellite antenna; GPSDO |
+| 22 | [Inmarsat: geostationary wobble and safety broadcasts](#inmarsat) `inmarsat` | 4 | 3 | 3 | 11 | Airspy or HackRF + L-band patch, GPSDO |
+| 23 | [VOR radial and ILS localizer decoder](#navaids) `navaids` | 4 | 3 | 3 | 11 | Any radio, airband antenna |
+| 24 | [Passive radar on DAB+/DVB-T](#passive-radar) `passive-radar` | 5 | 3 | 5 | 11 | Two coherent channels, two antennas |
+| 25 | [PMR446 walkie-talkie channel census](#pmr446) `pmr446` | 2 | 4 | 1 | 11 | RTL stick, rtl_power or hackrf_sweep |
+| 26 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
+| 27 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
+| 28 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
+| 29 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 30 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
+| 31 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
+| 32 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
+| 33 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
+| 34 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 35 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
 
 The table and the references are checked against the code by the test
 suite (`tests/test_inventions.py`), so they cannot drift apart. Every
@@ -1029,6 +1040,505 @@ python3 -m sdrdsp invent run refraction /srv/sdr/adsb/ --set home=46.5:7.0 --set
 
 **References.** [ITU-R P.453: radio refractive index](https://www.itu.int/rec/R-REC-P.453/en) · [Radio horizon (Wikipedia)](https://en.wikipedia.org/wiki/Radio_horizon)
 
+## Wave 4: time of flight, the ionosphere, radio self-tests and fun
+
+Eleven more, all built to run on an **Airspy R2 and a HackRF One** (the two
+radios used for testing): every one has a demo frequency, a `record`
+command for either radio, and the same input checks and plain-language
+errors as the others (`sdrdsp invent show NAME`). Nothing in this wave
+transmits; two self-tests say how to use the HackRF as a test source
+through attenuators, behind the [TX guard](transmit.md#the-tx-guard-and-the-radio).
+
+| Experiment | What it measures | Airspy R2 | HackRF One |
+| --- | --- | --- | --- |
+| `gps-tof` | GPS satellites, Doppler, sub-ms time of flight | yes, bias tee | yes, bias tee; `--set search=40000` without TCXO |
+| `echo-tof` | echo delays of a DAB+ block, extra path in km; a cable's velocity factor | yes | yes |
+| `moon-echo` | GRAVES radar echo off the Moon at its predicted Doppler, 2.5 s of flight | yes | yes |
+| `faraday` | ionospheric electron content from polarisation fades of a cubesat | yes | yes |
+| `johnson-noise` | noise figure from a resistor in ice and hot water | yes | yes (amp on) |
+| `radio-check` | ppm, image rejection, phase noise, DC spike, spurs, clipping | yes | yes |
+| `gain-linearity` | 1 dB compression and dynamic range per gain setting | yes | yes |
+| `talk-o-meter` | how much an FM station talks | yes | yes |
+| `sky-bingo` | a daily plane-spotting card from ADS-B | yes (readsb) | yes (readsb) |
+| `band-music` | a band's activity as a melody (WAV) | yes (recording) | yes (recording or `hackrf_sweep`) |
+| `fuzz` | crashes in the box's own parsers and experiments | no radio | no radio |
+
+```sh
+python3 -m sdrdsp invent live gps-tof airspy --setting biastee=true -v
+python3 -m sdrdsp invent live echo-tof hackrf -v              # DAB+ 12C by default
+python3 -m sdrdsp invent live talk-o-meter airspy --freq 98.0M -v
+python3 -m sdrdsp invent run fuzz all --set cases=200         # the software's own health check
+```
+
+<a id="gps-tof"></a>
+
+## GPS satellites and their signal's time of flight
+
+**Idea.** Each GPS satellite sends a 1023-chip C/A code every millisecond
+at 1575.42 MHz, 20 dB below the noise. Correlating a recording with each
+satellite's code over a grid of Doppler shifts pulls it out. The peak's
+position is the **code phase**: the part of the signal's time of flight
+below one millisecond (the whole flight is 67 to 86 ms, one millisecond of
+code is 299.79 km of range). Its frequency is the **Doppler**: the
+satellite's speed towards you (up to about 800 m/s) plus your radio's own
+clock error.
+
+```mermaid
+flowchart LR
+    ant["active GPS antenna<br/>bias tee on"] --> rx["Airspy R2 / HackRF<br/>2 MS/s at 1575.42 MHz"]
+    rx --> fft["FFT circular correlation<br/>32 codes x Doppler grid<br/>10 ms summed"]
+    fft --> out["PRN · Doppler · code phase<br/>-> radial speed, range mod 300 km"]
+```
+
+**Analysis.** The codes come from the two 10-bit shift registers of the
+GPS interface specification (checked against the published first chips).
+Each Doppler is wiped off once and all 32 codes are correlated against the
+same spectra; 10 ms are summed without phase, so a navigation bit flip
+does no harm. A satellite counts when its peak stands 2.2 times above the
+next one; parabolas through the peak refine the Doppler and the code
+phase. The simulation hides four satellites at 46 dB-Hz (realistic for an
+antenna with a clear sky) and finds all four, with their Dopplers to
+300 Hz and code phases to a fraction of a chip, and no false ones.
+
+**Use cases.** See which satellites are up without a GPS receiver; check
+the antenna and its cable (C/N0 per satellite); measure the radio's clock
+error (the Dopplers of many satellites average near zero); a first step
+towards a home-made GPS fix; with the GNSS interference idea below, see
+jamming as falling C/N0.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo gps-tof
+python3 -m sdrdsp record airspy 1575.42M --rate 2.5M --setting biastee=true --seconds 2
+python3 -m sdrdsp invent run gps-tof <recording>.sigmf-meta -v
+python3 -m sdrdsp invent run gps-tof hackrf-gps.sigmf-meta --set search=40000   # HackRF crystal
+```
+
+**References.** [GPS signals (Wikipedia)](https://en.wikipedia.org/wiki/GPS_signals) · [Gold code (Wikipedia)](https://en.wikipedia.org/wiki/Gold_code)
+
+<a id="echo-tof"></a>
+
+## Time of flight of broadcast echoes (and of a cable)
+
+**Idea.** A DAB+ transmitter reaches you directly and, microseconds later,
+by reflection off hills, mountains and buildings. Each echo is a delayed
+copy, so the received spectrum ripples: |1 + a·e^(−j2πfτ)|² repeats every
+1/τ in frequency. The Fourier transform of the flattened spectrum is a
+delay profile with a peak at every echo delay τ; the echo travelled c·τ
+further than the direct wave. A 1.5 MHz DAB+ block resolves 0.65 µs, about
+200 m of extra path.
+
+```mermaid
+flowchart LR
+    tx["DAB+ transmitter"] -->|direct| rx["Airspy / HackRF"]
+    tx -->|"+ c·τ"| m["mountain"] --> rx
+    rx --> psd["averaged spectrum<br/>flattened"]
+    psd --> prof["FFT -> delay profile<br/>peaks at τ"]
+    prof --> km["extra path c·τ (km)"]
+```
+
+**Analysis.** The averaged spectrum (500 Hz bins) is divided by a smooth
+curve through the band (the transmitter's and the radio's filters), the
+ripple left over is windowed and transformed. Peaks closer than 4
+resolution cells to zero are skipped (they blur into the band shape), as
+are the ghosts a power spectrum always has at differences and doubles of
+real delays, and the cyclic-prefix peak of OFDM (1 ms for DAB, 224-896 µs
+for DVB-T, `--set ofdm=dvbt`). The simulation puts echoes at 12.3 µs
+(a = 0.3) and 41.7 µs (a = 0.15) and gets both to 0.05 µs and their
+strengths to a few percent.
+
+**A cable instead of a mountain.** Split one signal (noise source or a
+strong broadcast) into two cables of different length and join them again
+in front of the radio: the longer one is an echo. `--set length=<extra m>`
+gives the wave speed and velocity factor, `--set vf=0.66` then gives c.
+With a reflector at a known extra distance, `--set path=<m>` gives c
+directly. The counterpart of [coax-light](#coax-light), in the time domain.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo echo-tof
+python3 -m sdrdsp record airspy 227.36M --rate 2.5M --seconds 2
+python3 -m sdrdsp invent run echo-tof <recording>.sigmf-meta -v
+python3 -m sdrdsp invent run echo-tof cable.sigmf-meta --set length=10 --set vf=0.66
+```
+
+**References.** [Multipath propagation (Wikipedia)](https://en.wikipedia.org/wiki/Multipath_propagation) · [Power cepstrum (Wikipedia)](https://en.wikipedia.org/wiki/Cepstrum)
+
+<a id="moon-echo"></a>
+
+## Moon echo of the GRAVES radar, found by its predicted Doppler
+
+**Idea.** GRAVES, the French space surveillance radar near Dijon, lights
+the southern sky at 143.050 MHz. When the Moon is in its beam, a little of
+that comes back to Europe after about 770 000 km: a **time of flight of
+2.5 s**. The echo is far too weak to see, but its frequency is known in
+advance: the path |Moon − GRAVES| + |Moon − you| changes as the Earth turns
+and the Moon moves, so the echo is shifted by
+f_d = −(f/c)·d(path)/dt, which swings by hundreds of hertz over a day.
+
+```mermaid
+flowchart LR
+    g["GRAVES 143.050 MHz"] -->|"~385 000 km"| moon(("Moon"))
+    moon -->|"~385 000 km"| you["2 m Yagi + Airspy / HackRF<br/>143.049 MHz"]
+    eph["lunar theory<br/>Moon position each second"] --> dop["bistatic Doppler<br/>prediction"]
+    you --> stack["remove the prediction<br/>stack 1 s spectra"]
+    dop --> stack
+    stack --> line["a line at the predicted spot<br/>= the Moon"]
+```
+
+**Analysis.** A low-precision lunar theory (the main periodic terms of
+longitude, latitude and distance) gives the Moon's position to a fraction
+of a degree and a few kilometres; it reproduces the textbook example
+(Meeus, 12 April 1992) to 0.006° and 20 km. The Earth-fixed positions of
+GRAVES and of the receiver turn that into a path length every second, and
+the Doppler is its slope. The recording is multiplied by the inverse of
+the predicted Doppler (so the echo stands still at the GRAVES offset),
+1 s spectra are averaged, and a peak within 30 Hz of the expected spot
+with 6 dB over its surroundings counts. The output also says whether the
+Moon was above both horizons and in GRAVES' southern beam at all. The
+simulation buries an echo 18 dB under the noise next to a strong steady
+decoy (a direct path or a spur, which does not follow the Moon) and finds
+the echo within 1.5 Hz.
+
+**Use cases.** A real Earth-Moon-Earth detection without a transmitter;
+the time of flight to the Moon and back; checking the radio's frequency
+accuracy against a celestial clock; a long night project for the meteor
+set-up.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo moon-echo
+python3 -m sdrdsp record airspy 143.049M --rate 2.5M --channel 8k --seconds 600
+python3 -m sdrdsp invent run moon-echo <recording>.sigmf-meta --set home=46.5:7.0
+```
+
+The recording's own start time (`core:datetime`) is used; `--set t0=<unix>`
+overrides it.
+
+**References.** [GRAVES (Wikipedia)](https://en.wikipedia.org/wiki/Graves_(system)) · [Earth-Moon-Earth communication (Wikipedia)](https://en.wikipedia.org/wiki/Earth%E2%80%93Moon%E2%80%93Earth_communication)
+
+<a id="faraday"></a>
+
+## Faraday rotation: ionospheric electron content from satellite fades
+
+**Idea.** Many cubesats send their beacons from a simple linear antenna.
+The ionosphere's free electrons in the Earth's magnetic field turn the
+wave's plane of polarisation by Ω = 2.365·10⁴ · B∥ · TEC / f² (radians,
+SI units), so a linear antenna on the ground sees the signal fade every
+time the polarisation turns through 90° to it. During a pass the slant
+path through the ionosphere changes, and each fade is one more half turn:
+about 6 TECU per fade at 145.9 MHz, 55 at 437 MHz (1 TECU = 10¹⁶
+electrons/m²).
+
+```mermaid
+flowchart LR
+    sat["cubesat<br/>linear antenna"] -->|"polarisation turns<br/>Ω ∝ B·TEC/f²"| iono["ionosphere"]
+    iono --> ant["linear 2 m antenna<br/>Airspy / HackRF"]
+    ant --> lvl["carrier level<br/>4 per second"]
+    lvl --> fades["fades (prominence > 6 dB)"]
+    fades --> tec["ΔTEC = fades × TECU per fade"]
+```
+
+**Analysis.** The level is the strongest bin within ±5 kHz every 0.25 s
+(it follows the Doppler). Fades are minima that dip at least 6 dB below
+the lower of the two surrounding peaks (their prominence), after a 1 s
+smoothing. The count times the TECU per fade (B∥ = 45 µT by default,
+`--set b=`) is the change of electron content along the pass. A
+satellite that tumbles fades too, but like a clock; the output says which
+it looks like from how regular the gaps are. The simulation of a pass
+through an 18 TECU ionosphere at 145.9 MHz gets the number of fades right
+to one or two.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo faraday
+python3 -m sdrdsp record hackrf 145.9M --rate 2M --channel 48k --seconds 600
+python3 -m sdrdsp invent run faraday <recording>.sigmf-meta --set freq=145.9e6
+```
+
+**References.** [Faraday effect (Wikipedia)](https://en.wikipedia.org/wiki/Faraday_effect) · [Total electron content (Wikipedia)](https://en.wikipedia.org/wiki/Total_electron_content)
+
+<a id="johnson-noise"></a>
+
+## Johnson noise thermometer: noise figure from a hot and cold resistor
+
+**Idea.** Every resistor hisses with a power k·T·B, proportional to its
+absolute temperature. Put a 50 Ω terminator on the radio's input, dip it
+(sealed in a bag) in ice water, leave it at room temperature, then put it
+in hot water, recording a few seconds each time. The radio reports
+P = G·k·B·(T + T_rx): a straight line in T whose zero crossing is −T_rx,
+the radio's own noise temperature. A perfect radio's line would cross
+zero at absolute zero (−273.15 °C); yours crosses lower by exactly its
+noise.
+
+```mermaid
+flowchart LR
+    ice["terminator in ice water 0 °C"] --> rx["Airspy / HackRF"]
+    room["room 22 °C"] --> rx
+    hot["hot water 98 °C"] --> rx
+    rx --> p["noise power per temperature"]
+    p --> line["straight line P = g (T + T_rx)"]
+    line --> nf["T_rx, noise figure,<br/>zero crossing below -273 °C"]
+```
+
+**Analysis.** The noise power is the median of an averaged spectrum away
+from DC and the band edges (so the DC spike and spurs do not count). A
+least-squares line through the points gives T_rx and the noise figure
+10·log10(1 + T_rx / 290 K); the classic two-point Y-factor between the
+coldest and hottest points is given too, and the residuals say how
+straight the line is. The simulation of a 4.1 dB receiver comes out
+within 0.35 dB. The Airspy R2 (about 3.5 dB) shows the hot water clearly;
+a HackRF is near 10 dB without its amplifier, so turn the amplifier on and
+record longer.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo johnson-noise
+python3 -m sdrdsp record airspy 100M --rate 2.5M --seconds 5 --label ice   # and room, hot
+printf 'temp_c,recording\n0,ice.sigmf-meta\n22,room.sigmf-meta\n98,hot.sigmf-meta\n' > noise.csv
+python3 -m sdrdsp invent run johnson-noise noise.csv
+```
+
+The second column can also be a power in dB you read elsewhere.
+
+**References.** [Johnson-Nyquist noise (Wikipedia)](https://en.wikipedia.org/wiki/Johnson%E2%80%93Nyquist_noise) · [Y-factor (Wikipedia)](https://en.wikipedia.org/wiki/Y-factor)
+
+<a id="radio-check"></a>
+
+## Radio self-test: ppm, image rejection, phase noise, spurs
+
+**Idea.** Record a few seconds of one clean carrier off the centre of the
+band, and measure what the datasheet promises: frequency error, image
+rejection (a ghost of the carrier mirrored around the centre when the I
+and Q paths differ), phase noise, the DC spike, spurs and clipping. The
+carrier can be a harmonic of the 10 MHz GPSDO, a signal generator, or the
+HackRF transmitting into the Airspy through 60 dB or more of attenuators
+(behind the TX guard, on an amateur band, with your callsign; never into
+an antenna).
+
+```mermaid
+flowchart LR
+    src["clean carrier<br/>GPSDO harmonic / generator /<br/>HackRF + 60 dB attenuators"] --> rx["radio under test"]
+    rx --> spec["averaged spectrum<br/>Blackman, 64k bins"]
+    spec --> ppm["carrier vs ref -> ppm"]
+    spec --> img["mirror image -> IRR dB"]
+    spec --> pn["skirt at 1/10/100 kHz -> dBc/Hz"]
+    spec --> dc["DC spike, spurs, clipping"]
+```
+
+**Analysis.** The carrier's frequency comes from the phase slope after a
+coarse FFT estimate (so it is good to millihertz), its power from the
+bins around it corrected for the window's noise bandwidth. The image is
+the power at the mirrored offset; phase noise is the mean level 1, 10 and
+100 kHz away per hertz relative to the carrier; spurs are narrow peaks 15
+dB above their neighbourhood. Each check passes or warns against a
+threshold (2 ppm, 30 dB image rejection, −80 dBc/Hz at 10 kHz, a DC spike
+under 20 dB, no clipping). The simulation with 1.2 ppm, a 0.3 dB / 1.5° IQ
+imbalance (33.3 dB rejection), known phase noise and a spur gets all of
+them to within 0.02 ppm, 1.5 dB and 2 dB.
+
+**Use cases.** Accept a second-hand radio; compare the Airspy and the
+HackRF before choosing one for a job; repeat monthly to see a radio
+ageing, a TCXO drifting or a cable failing; check the ppm before a TDOA
+session.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo radio-check
+python3 -m sdrdsp record airspy 99.8M --rate 2.5M --seconds 2        # carrier at 100 MHz
+python3 -m sdrdsp invent run radio-check <recording>.sigmf-meta --set ref=100e6
+```
+
+**References.** [Image rejection ratio (Wikipedia)](https://en.wikipedia.org/wiki/Image_response) · [Phase noise (Wikipedia)](https://en.wikipedia.org/wiki/Phase_noise)
+
+<a id="gain-linearity"></a>
+
+## Gain linearity: 1 dB compression and dynamic range per gain setting
+
+**Idea.** Feed a carrier in steps of known level (a step attenuator, or
+the HackRF into the Airspy through attenuators, behind the TX guard) and
+note what the radio reports. A perfect receiver follows the input dB for
+dB; a real one has a floor below and compresses above. The **1 dB
+compression point** is where the output falls 1 dB below the straight
+line; between the floor and it lies the dynamic range, and it moves with
+the gain setting.
+
+```mermaid
+flowchart LR
+    gen["carrier + step attenuator"] --> rx["radio, one gain setting at a time"]
+    rx --> csv["CSV: input dB, output dBFS, gain"]
+    csv --> fit["line where 1 dB in = 1 dB out"]
+    fit --> p1["P1dB, floor,<br/>dynamic range per gain"]
+```
+
+**Analysis.** The linear region is where the slope is close to one; the
+gain is the median offset there, refined on the points that sit on the
+line. Below it, the signal is subtracted from the output to leave the
+noise floor; above it, the first crossing of −1 dB (interpolated between
+steps) is P1dB. With a third column (the gain setting) every setting gets
+its own result and the one with the widest dynamic range is named. The
+simulated pair of gain settings in 3 dB steps comes out within 1.5 dB.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo gain-linearity
+python3 -m sdrdsp invent run gain-linearity steps.csv     # input_db,output_dbfs,gain
+```
+
+**References.** [Gain compression (Wikipedia)](https://en.wikipedia.org/wiki/Gain_compression) · [Spurious-free dynamic range (Wikipedia)](https://en.wikipedia.org/wiki/Spurious-free_dynamic_range)
+
+<a id="talk-o-meter"></a>
+
+## Talk-o-meter: speech versus music on an FM station
+
+**Idea.** Speech comes in syllables, four or five a second, with short
+pauses between words: many 20 ms frames are nearly silent. Music is
+denser and rarely silent. The module demodulates an FM station, scores
+every two seconds, and keeps score: the share of talk, the longest
+monologue, how often the presenter interrupted the music, and a verdict
+from "wall-to-wall music" to "the DJ cannot stop talking".
+
+```mermaid
+flowchart LR
+    fm["FM station<br/>Airspy / HackRF 250 kS/s"] --> demod["FM demodulation<br/>16 kHz audio"]
+    demod --> frames["20 ms loudness frames"]
+    frames --> pauses["share of near-silent frames<br/>per 2 s"]
+    pauses --> label["talk / music, 10 s majority"]
+    label --> score["talk %, longest monologue,<br/>interruptions, verdict"]
+```
+
+**Analysis.** A window is talk when more than 18 % of its frames are
+below half the window's mean loudness (`--set pauses=`); a majority over
+five windows keeps a quiet bar in a song from counting as talk. The
+2-8 Hz share of the loudness envelope (the syllable rate) is reported too,
+but a drum beat can have as much, so it does not decide. The simulated
+programme (music, a presenter, music) is scored within 12 points and
+with exactly one interruption. Only loudness statistics are kept, not the
+audio.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo talk-o-meter
+python3 -m sdrdsp invent live talk-o-meter airspy --freq 98.0M -v
+python3 -m sdrdsp invent run talk-o-meter show.wav       # a WAV works too
+```
+
+**References.** [Speech/music discrimination (Wikipedia: Audio classification)](https://en.wikipedia.org/wiki/Sound_recognition) · [Syllable rate (Wikipedia: Speech tempo)](https://en.wikipedia.org/wiki/Speech_tempo)
+
+<a id="sky-bingo"></a>
+
+## Sky bingo: a daily plane-spotting card filled in by ADS-B
+
+**Idea.** A new 5 × 5 card every day (the date is the seed) of things to
+spot: a heavy jet, a helicopter, a glider, a balloon, a drone, above
+FL400, below 2000 ft, faster than 550 kt, heading due north, climbing at
+3000 ft/min, a palindrome callsign, a Swiss or French registration, two
+aircraft at the same flight level, thirty at once, an emergency squawk
+(rare: hope you never get it). The ADS-B receiver marks squares as the day
+goes on, with the callsign and time of the first sighting. Five in a row
+is BINGO.
+
+**Analysis.** Each square is a small test on readsb's fields (category,
+alt_baro, gs, track, baro_rate, squawk, flight, hex, version, mlat) or on
+a whole snapshot. Damaged values (strings where numbers belong) are
+ignored, not trusted. "Farther than 250 km" joins the deck when you give
+your position. The simulation builds a day that satisfies a known set of
+squares and checks that exactly those, and a BINGO, are found.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo sky-bingo
+python3 -m sdrdsp invent run sky-bingo /srv/sdr/aircraft-snaps --set home=46.5:7.0
+python3 -m sdrdsp invent live sky-bingo station:adsb     # the sdrbox adsb station
+```
+
+**References.** [readsb aircraft.json fields](https://github.com/wiedehopf/readsb/blob/dev/README-json.md) · [ADS-B emitter categories (Wikipedia: ADS-B)](https://en.wikipedia.org/wiki/Automatic_Dependent_Surveillance%E2%80%93Broadcast)
+
+<a id="band-music"></a>
+
+## Band music: turn a band's activity into a melody (WAV)
+
+**Idea.** Each slice of the band becomes a note of a pentatonic scale (so
+whatever plays, it never sounds wrong); the busier the slice, the louder
+its note. Every sweep or quarter second of IQ is one beat. A steady
+carrier holds a long note, WiFi bursts play staccato, a hopper runs up and
+down the scale and a quiet band rests. Out comes a WAV, which slice plays
+lead, and a guess of the genre: ambient drone, jazz, techno or John
+Cage's 4'33".
+
+**Analysis.** One noise floor for the band (a per-slice floor would hide
+steady carriers), activity is the rise above it, up to 30 dB, averaged
+per slice and gated. The simulated 2 m sweep with a steady beacon and a
+bursty repeater makes the beacon's note the lead, the repeater's a
+staccato and leaves the others silent.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo band-music
+hackrf_sweep -f 2400:2500 -w 500000 -N 120 > wifi.csv
+python3 -m sdrdsp invent run band-music wifi.csv            # writes wifi-music.wav
+python3 -m sdrdsp invent run band-music fm.sigmf-meta --set beat=0.15 --set out=fm.wav
+```
+
+**References.** [Sonification (Wikipedia)](https://en.wikipedia.org/wiki/Sonification) · [Pentatonic scale (Wikipedia)](https://en.wikipedia.org/wiki/Pentatonic_scale)
+
+<a id="fuzz"></a>
+
+## Fuzzer for the box's own parsers and experiments
+
+**Idea.** Real recordings and logs are messy: a recording stopped after
+one sample, a log cut mid-line, NaN where a number belongs, a JSON field
+that is a string today and a list tomorrow, a Flipper file edited by hand.
+The fuzzer makes thousands of such inputs from valid seeds (every
+experiment's own input, Flipper `.sub`, Mayhem `.C16`/`.TXT`, SigMF, APRS
+lines, POCSAG bits, sweep CSV) and pushes each through the same path as
+`sdrdsp invent run`: the input check, then the analysis.
+
+```mermaid
+flowchart LR
+    seeds["valid seeds<br/>(each experiment's input,<br/>.sub, .C16, SigMF, APRS, POCSAG)"] --> mut["damage: flip, cut, duplicate,<br/>NaN/inf, JSON type swaps,<br/>edge-case IQ, odd options"]
+    mut --> run["input check + run()<br/>time limit per case"]
+    run --> ok["ok / clean refusal"]
+    run --> crash["crash: type, file:line,<br/>input, reproduce command"]
+```
+
+**Analysis.** A clean refusal (ValueError, KeyError, a missing file: the
+CLI turns those into a sentence) is fine. Anything else counts as a crash:
+a TypeError, an IndexError, a division by zero, a result that is not
+JSON, or a case over the time limit. Crashes are grouped by kind and
+place, with the input that caused them and a command that reproduces
+them; `--set out=DIR` keeps the files. The demo fuzzes a toy parser with
+two planted bugs and must find both.
+
+The first full run found about forty distinct crashes in the existing
+experiments and parsers (an empty sweep file, NaN samples, a recording
+with no frequency, duplicate timestamps, aircraft with text where numbers
+belong, absurd options such as `--set window=0`); they are fixed, and the
+test suite runs the fuzzer on every target so they stay fixed. Only the
+box's own code is a target: nothing here touches a radio, another device
+or a network.
+
+**Run it.**
+
+```sh
+python3 -m sdrdsp invent demo fuzz
+python3 -m sdrdsp invent run fuzz all --set cases=200
+python3 -m sdrdsp invent run fuzz aprs,sub,sigmf --set cases=2000 --set out=/tmp/crashes
+python3 -m sdrdsp invent run fuzz meteors --set seed=7
+```
+
+**References.** [Fuzzing (Wikipedia)](https://en.wikipedia.org/wiki/Fuzzing) · [Hypothesis (property-based testing)](https://hypothesis.readthedocs.io/)
+
 ## More ideas, not coded yet
 
 | Idea | Why it is fun | Inv | Use | Diff | What it needs |
@@ -1064,6 +1574,11 @@ communications code). So here:
   metadata: no voice is decoded or recorded, encrypted traffic stays
   encrypted, radio IDs are hashed;
 - nothing is decrypted, jammed, spoofed or retransmitted, and nothing here
-  transmits. Pagers, phones and DECT are out of scope.
+  transmits. Where a self-test uses the HackRF as a signal source, it goes
+  through attenuators into the other radio, never an antenna, behind the
+  TX guard on an amateur band with your callsign. Pagers, phones and DECT
+  are out of scope;
+- the fuzzer only feeds the box's own software: it never touches a radio,
+  another device or a network.
 
 This is a description of what the code does, not legal advice.

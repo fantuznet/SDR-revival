@@ -75,6 +75,15 @@ LIVE: dict[str, Live] = {
     "doppler-pass": Live("iq", None, 48000, 600, hint="a satellite beacon, one pass per block"),
     "sid": Live("iq", 23.4e3, 48000, 300, hint="a VLF transmitter (23.4 kHz DHO38)"),
     "sferics": Live("iq", 10e3, 96000, 60, hint="VLF around 10 kHz"),
+    "gps-tof": Live("iq", 1575.42e6, 2.048e6, 1, hint="GPS L1, active antenna on the bias tee"),
+    "echo-tof": Live("iq", 227.36e6, 2.048e6, 2, hint="a DAB+ block (12C 227.360 MHz) centred"),
+    "moon-echo": Live("iq", 143.049e6, 8000, 120, hint="GRAVES 143.050 MHz, tuned 1 kHz below"),
+    "faraday": Live(
+        "iq", None, 48000, 600, hint="a cubesat beacon with a linear antenna, one pass"
+    ),
+    "radio-check": Live("iq", None, 2.5e6, 2, hint="a clean carrier off-centre (GPSDO harmonic)"),
+    "talk-o-meter": Live("iq", None, 250e3, 30, hint="an FM broadcast station centred"),
+    "band-music": Live("iq", None, 2.5e6, 10, hint="a 2.5 MHz slice of a busy band"),
     # -- text lines from a decoder or a sweep --------------------------------
     "ism-census": Live("lines", suffix=".jsonl", hint="rtl_433 -F json -M level"),
     "aprs": Live("lines", suffix=".txt", hint="Dire Wolf / TNC2 lines"),
@@ -87,12 +96,20 @@ LIVE: dict[str, Live] = {
     "spectrum-watch": Live("lines", suffix=".csv", hint="hackrf_sweep CSV"),
     "pmr446": Live("lines", suffix=".csv", hint="rtl_power / hackrf_sweep CSV, 446.0-446.2 MHz"),
     "coax-light": Live("lines", suffix=".csv", hint="hackrf_sweep CSV over the stub"),
+    "sky-bingo": Live("lines", suffix=".jsonl", window=5000, hint="aircraft.json snapshots"),
     # -- not live ---------------------------------------------------------
     "passive-radar": Live(None, why="needs two coherent channels on one clock"),
     "clocks": Live(None, why="an Allan deviation needs hours of carrier data; record, then run"),
     "crystal-tempco": Live(None, why="needs a thermometer log next to the error log"),
     "sidereal": Live(None, why="needs two or more days of drift scans"),
     "refraction": Live(None, why="needs hours of aircraft.json; use run on a folder"),
+    "johnson-noise": Live(
+        None, why="needs a resistor at several temperatures; record each, then run"
+    ),
+    "gain-linearity": Live(
+        None, why="needs level steps from an attenuator; write them in a CSV, then run"
+    ),
+    "fuzz": Live(None, why="it makes its own inputs: sdrdsp invent run fuzz all"),
 }
 
 
