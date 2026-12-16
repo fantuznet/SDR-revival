@@ -186,6 +186,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Airspy is no longer grabbed by the kernel's V4L2 SDR driver (`airspy`,
+  seen as `Registered as swradio0` in `dmesg`), which kept `airspy_info`,
+  SoapyAirspy and OpenWebRX+ from opening it. The sdr-box blacklist now has
+  `blacklist airspy` on the PC, live and Raspberry Pi images; `01-install.sh`
+  and the `sdr-box` package unload it right away. `01-install.sh --check`
+  checks it, and `02-check-devices.sh`, `05-smoke-test.sh` and `sdrbox doctor`
+  say which kernel driver or program holds a radio that cannot be opened.
 - OpenWebRX+ showed "No SDR devices available" on a fresh package install:
   sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
   `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,
