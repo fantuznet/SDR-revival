@@ -136,7 +136,8 @@ receivers' damage limits.
   frequency (default 20 MHz) and those listed under `pause`, frees the
   transmitting radio, and starts them again afterwards, or after
   `max_seconds` at the latest. Without a reachable sdrbox, `tx-test`
-  refuses unless you add `--no-guard`. `GET /api/tx` shows the state.
+  refuses unless you add `--no-guard`. `GET /api/tx` shows the state. The
+  dashboard's TX page ([transmit.md](transmit.md)) uses the same guard.
 - **Separation**: TX antennas away from RX antennas, ideally cross-polarised
   or on another mast; tens of dB of isolation matter more than any setting.
 - **Power**: the bladeRF with the XB-300 amplifier draws more current than a

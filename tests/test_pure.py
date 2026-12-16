@@ -256,3 +256,68 @@ def test_testsignal_morse_keying_lengthens_recording():
     power = np.abs(iq) ** 2
     assert power[: int(0.25 * rate)].max() < 1e-3  # key up before the first element
     assert power[int((MORSE_LEAD + 0.03) * rate)] > 0.05  # key down in the first dot
+
+
+# ------------------------------------------------------------------ TX plans (sdrbox TX page)
+
+
+def test_tx_plan_modes():
+    from sdrdsp import txplan
+
+    cw = txplan.summary("hackrf", 432.5e6, "cw", "hb9gus", text="test")
+    assert cw["band"] == "70 cm" and cw["lo"] == 432.4e6 and cw["callsign"] == "HB9GUS"
+    aprs = txplan.summary("bladerf", 144.8e6, "aprs", "HB9GUS-7", packets=3)
+    assert aprs["occupied_bw"] > 12e3 and "HB9GUS-7>APZSDR" in aprs["what"]
+    with pytest.raises(bands.TxNotAllowed):
+        txplan.summary("hackrf", 98.5e6, "nbfm", "HB9GUS")
+    with pytest.raises(txplan.PlanError, match="limit"):
+        txplan.summary("hackrf", 432.5e6, "cw", "HB9GUS", carrier_s=60, max_seconds=30)
+    for bad in ("", "HELLO", "HB9GUS-16", "HB9 GUS"):
+        with pytest.raises(txplan.PlanError, match="callsign"):
+            txplan.callsign(bad)
+    with pytest.raises(txplan.PlanError, match="Morse"):
+        txplan.morse_text("hi #")
+    with pytest.raises(txplan.PlanError, match="packets"):
+        txplan.aprs_message("HB9GUS", "", packets=9)
+
+
+def test_tx_plan_playback(tmp_path):
+    from sdrdsp import txplan
+
+    iq = np.zeros(4000, np.complex64)
+    sigmf_io.write_samples(tmp_path / "r", iq, 2e6, 433e6, "ci16_le")
+    p = txplan.summary("hackrf", 433e6, "playback", "HB9GUS", recording=tmp_path / "r")
+    assert p["lo"] == 433e6 and p["occupied_bw"] == 2e6
+    assert p["recording"]["seconds"] == pytest.approx(0.002)
+    with pytest.raises(bands.TxNotAllowed):  # 2 MHz wide at 439.5 MHz spills out of 70 cm
+        txplan.summary("hackrf", 439.5e6, "playback", "HB9GUS", recording=tmp_path / "r")
+    sigmf_io.write_samples(tmp_path / "slow", iq, 1e6, 433e6, "ci16_le")
+    with pytest.raises(txplan.PlanError, match="2-20 MS/s"):
+        txplan.summary("hackrf", 433e6, "playback", "HB9GUS", recording=tmp_path / "slow")
+    assert txplan.summary("bladerf", 433e6, "playback", "HB9GUS", recording=tmp_path / "slow")
+    with pytest.raises(txplan.PlanError, match="needs --file"):
+        txplan.summary("hackrf", 433e6, "playback", "HB9GUS")
+
+
+def test_tx_check_command_needs_no_radio():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    def run(*a):
+        return subprocess.run(
+            [sys.executable, "-m", "sdrdsp", *a],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    r = run("tx-test", "hackrf:serial=abc", "144.8M", "aprs", "--callsign", "HB9GUS", "--check")
+    assert r.returncode == 0 and json.loads(r.stdout)["band"] == "2 m"
+    r = run("tx-test", "hackrf", "98.5M", "cw", "--callsign", "HB9GUS", "--check")
+    assert r.returncode == 3 and not json.loads(r.stdout)["ok"]
+    r = run("tx-test", "rtlsdr", "144.8M", "cw", "--callsign", "HB9GUS", "--check")
+    assert r.returncode != 0 and "only hackrf and bladerf" in r.stderr
+    r = run("tx-bands")
+    assert [b["name"] for b in json.loads(r.stdout)["bands"]] == ["2 m", "70 cm", "23 cm"]

@@ -178,6 +178,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: live view, job logs, editing stations, login token, API |
+| [docs/transmit.md](docs/transmit.md) | **TX page** (`serve --allow-tx`): CW beacon, test tone, APRS, playback of your recordings from the HackRF or bladeRF; band allowlist, callsign ID, arm and confirm, STOP, audit log |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
@@ -229,6 +230,8 @@ ID, at the lowest gain, after `--dummy-load`; see
 `tx-test` first asks sdrbox to pause the receive stations near the TX
 frequency and resumes them afterwards (the TX guard,
 [docs/rf-frontend.md](docs/rf-frontend.md#transmitting-in-the-same-box)).
+The dashboard's TX page runs the same `tx-test` behind a token login, an arm
+and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 
 ## Status
 

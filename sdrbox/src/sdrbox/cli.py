@@ -140,6 +140,12 @@ def cmd_serve(args, out) -> int:
         )
     from .remotes import of as remotes_of
 
+    args.token_set = token is not None
+    if getattr(args, "allow_tx", False) and token is None:
+        out.write(
+            "warning: --allow-tx without a token: the TX page stays off. "
+            "Create one with `sudo sdrbox token`.\n"
+        )
     backend = make_backend(args.simulate, remotes_of(conf) if args.simulate is None else [])
     manager = Manager(conf, backend, settings)
     exts = extensions.build(args, conf, manager)
