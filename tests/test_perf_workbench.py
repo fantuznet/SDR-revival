@@ -60,7 +60,7 @@ def test_to_complex_scales():
 def test_quick_run_every_area(capsys):
     report = perf.run(quick=True, log=lambda _m: None)
     names = {(r["area"], r["name"]) for r in report["results"]}
-    assert {"stream", "dsp", "decoders"} == {a for a, _ in names}
+    assert {"stream", "dsp", "decoders", "tx", "memory"} == {a for a, _ in names}
     errors = [r for r in report["results"] if r.get("error")]
     assert not errors, errors
     rx = [r for r in report["results"] if r["name"].startswith("NBFM receiver at 2.4")]
@@ -71,6 +71,8 @@ def test_quick_run_every_area(capsys):
         if "decoded" in r:  # multimon-ng / atest when installed
             assert r["decoded"] == r["expected"], r
     assert report["env"]["gnuradio"]
+    assert report["env"]["speed_index"] > 0
+    assert any(r["name"].startswith("peak memory") and r["value"] > 10 for r in report["results"])
 
 
 def test_cli_prints_only_json_on_stdout(tmp_path):
@@ -86,6 +88,12 @@ def test_cli_prints_only_json_on_stdout(tmp_path):
     report = json.loads(p.stdout)  # GNU Radio's own prints went to stderr
     assert json.loads(out.read_text()) == report
     assert {r["area"] for r in report["results"]} == {"dsp"}
+    # One area per process: its peak memory is that area's own.
+    assert any(r["name"] == "peak memory" for r in report["results"])
+    multi = [r for r in report["results"] if "channels" in r["name"] and "realtime_x" in r]
+    assert multi and all(r["cpu_per_channel"] > 0 for r in multi)
+    plan = next(r for r in report["results"] if r["name"].startswith("GPU memory"))
+    assert 1 < plan["value"] < 64 and plan["guard"]["value"]["kind"] == "max"
 
 
 def test_cli_rejects_unknown_area():
