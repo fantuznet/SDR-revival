@@ -36,6 +36,20 @@ check "one sdrdsp-vulkan package for $ARCH" test "${#VK_DEB[@]}" -eq 1 -a -f "${
 check "it depends on libvulkan1 and this exact sdrdsp" bash -c \
   "dpkg-deb -f '${VK_DEB[0]}' Depends | grep -q 'libvulkan1' && dpkg-deb -f '${VK_DEB[0]}' Depends | grep -q 'sdrdsp (= '"
 
+check "the library is stripped and fully RELRO (lintian clean)" bash -c "
+  set -e
+  dpkg-deb -x '${VK_DEB[0]}' /tmp/vkdeb
+  ! readelf -S /tmp/vkdeb/usr/lib/sdrdsp/libsdrdsp-vk.so | grep -q '\.debug_'
+  readelf -d /tmp/vkdeb/usr/lib/sdrdsp/libsdrdsp-vk.so | grep -q 'BIND_NOW'"
+if [[ "${SDRBOX_LINTIAN:-1}" == 1 ]]; then
+  apt-get install -y -qq --no-install-recommends lintian >/dev/null
+  # Same suppressions as the other packages (scripts/ci/install-test.sh).
+  check "lintian: no errors or warnings in sdrdsp-vulkan" lintian --fail-on error,warning --tag-display-limit 0 \
+    --suppress-tags initial-upload-closes-no-bugs,changelog-file-missing-in-native-package,debian-changelog-file-missing-or-wrong-name \
+    "${VK_DEB[0]}"
+  sed 's/^/    /' /tmp/check.out | head -n 20
+fi
+
 info "apt install sdrdsp and sdrdsp-vulkan"
 apt-get install -y -q /tmp/dist/sdrdsp_*_all.deb "${VK_DEB[0]}" >/tmp/apt.log 2>&1 \
   || { tail -n 40 /tmp/apt.log; die "apt install failed"; }

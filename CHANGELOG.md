@@ -295,6 +295,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The `sdrdsp-vulkan` package ships its library stripped (52 KB instead of
+  248 KB) and linked with full RELRO and the stack protector, as a Debian
+  build would; lintian reported it as an error. CI now runs lintian on
+  `sdrdsp-vulkan` too, on Debian and Ubuntu, amd64 and arm64.
 - The Airspy is no longer grabbed by the kernel's V4L2 SDR driver (`airspy`,
   seen as `Registered as swradio0` in `dmesg`), which kept `airspy_info`,
   SoapyAirspy and OpenWebRX+ from opening it. The sdr-box blacklist now has
