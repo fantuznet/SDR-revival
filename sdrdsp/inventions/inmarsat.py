@@ -40,7 +40,10 @@ META = {
     "difficulty": 3,
     "summary": "Measure a geostationary satellite's daily wobble and keep the public maritime safety bulletins",
     "references": [
-        ("GMDSS and SafetyNET (IMO)", "https://www.imo.org/en/OurWork/Safety/Pages/GMDSS.aspx"),
+        (
+            "GMDSS (Wikipedia)",
+            "https://en.wikipedia.org/wiki/Global_Maritime_Distress_and_Safety_System",
+        ),
         (
             "Inmarsat (Wikipedia)",
             "https://en.wikipedia.org/wiki/Inmarsat",
