@@ -82,8 +82,10 @@ def test_yes_on_demo_writes_valid_file(tmp_path):
     assert code == 0, out.getvalue()
     conf = cfg.load(tmp_path / "s.yaml")
     assert conf.stations["adsb"].device == "rtl-v3"
-    assert conf.stations["hf"].offset == 120_000_000
-    assert conf.devices["airspy"].options == {"biastee": "true"}
+    # --yes never assumes a SpyVerter: VHF on the Airspy, no upconverter.
+    assert "hf" not in conf.stations and conf.stations["vhf"].device == "airspy"
+    assert conf.devices["airspy"].upconverter == 0
+    assert conf.devices["airspy"].options == {}
     assert conf.devices["bladerf"].options == {"xb200": "auto"}
     assert conf.stations["explore"].run == "free"
     assert conf.devices["hackrf"].match == {"driver": "hackrf"}
@@ -117,7 +119,9 @@ def test_invalid_replies_reprompt_then_default(tmp_path):
     assert "Please enter a number" in text and "Please answer y or n" in text
     conf = cfg.load(tmp_path / "stations.yaml")
     assert conf.stations["adsb"].device == "rtl-v3"
-    assert "hf" in conf.stations
+    assert "hf" in conf.stations  # "y": a SpyVerter is fitted
+    assert conf.devices["airspy"].upconverter == 120_000_000
+    assert conf.stations["hf"].offset == 120_000_000
 
 
 def test_three_bad_replies_fall_back_to_default():

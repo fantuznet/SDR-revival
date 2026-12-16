@@ -39,9 +39,19 @@ features are found by opening the menu:
 What the hardware cannot do stays in the list, greyed out, with the reason
 next to it: the bladeRF without its XB-200 does not reach 2 m, VLF
 experiments need a radio that tunes below 60 kHz, an edge-node radio cannot
-run tools that open the USB device. Converter boards count: a SpyVerter
-(a station with `offset:`) gives the Airspy HF, the XB-200 (`xb200:` option)
-gives the bladeRF 60 kHz to 300 MHz.
+run tools that open the USB device. Converter boards count only when the
+device entry declares them, nothing is assumed: `upconverter: spyverter` gives
+the Airspy HF (and VLF), the XB-200 (`xb200: auto` option) gives the bladeRF
+60 kHz to 300 MHz, `direct_samp: 2` gives an RTL-SDR Blog V3 HF.
+
+```yaml
+devices:
+  airspy: {match: {driver: airspy}, upconverter: spyverter}   # only if one is fitted
+```
+
+A station with `offset:` on a device that declares no upconverter shows a
+health warning ("upconverter"), so an old stations file that assumed a
+SpyVerter is easy to spot.
 
 A menu entry runs as a **menu station** named `<feature>@<radio>`: the same
 supervisor, lease and TX guard as a station from the stations file, tagged

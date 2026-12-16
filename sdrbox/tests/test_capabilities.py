@@ -30,14 +30,59 @@ def client(example_config_path, tmp_path):
 
 
 def test_ranges_follow_the_converter_boards():
-    assert caps.ranges("bladerf", {}, set()) == [(300e6, 3800e6)]
-    assert caps.ranges("bladerf", {"xb200": "auto"}, set()) == [(60e3, 3800e6)]
-    assert caps.ranges("bladerf", {"xb200": "bypass"}, set()) == [(300e6, 3800e6)]
-    assert (0.5e6, 28.8e6) in caps.ranges("rtlsdr", {"direct_samp": "2"}, set())
-    spy = caps.ranges("airspy", {}, {120_000_000})
+    assert caps.ranges("bladerf", {}) == [(300e6, 3800e6)]
+    assert caps.ranges("bladerf", {"xb200": "auto"}) == [(60e3, 3800e6)]
+    assert caps.ranges("bladerf", {"xb200": "bypass"}) == [(300e6, 3800e6)]
+    assert (0.5e6, 28.8e6) in caps.ranges("rtlsdr", {"direct_samp": "2"})
+    spy = caps.ranges("airspy", {}, 120_000_000)
     assert caps.reaches(spy, 7.1e6) and caps.reaches(spy, 1090e6)
-    assert not caps.reaches(caps.ranges("airspy", {}, set()), 7.1e6)
-    assert caps.ranges("funcube", {}, set()) == []
+    assert not caps.reaches(caps.ranges("airspy", {}), 7.1e6)
+    assert caps.ranges("funcube", {}) == []
+
+
+def test_spyverter_only_when_the_device_says_so(client):
+    from dataclasses import replace
+
+    m = client.manager
+    menu = caps.menu(m)["airspy"]  # the example declares upconverter: spyverter
+    assert menu["upconverter"] == 120_000_000
+    assert any("Upconverter fitted" in h for h in menu["hardware"])
+    assert by_id(caps.menu(m), "airspy")["invent-sid"]["ok"]  # VLF through it
+    assert caps.converter_check(m) == []
+    # Take it off: no HF, no VLF, and the hf station (offset: 120M) is flagged.
+    spec = m.config.devices["airspy"]
+    m.config = replace(
+        m.config, devices={**m.config.devices, "airspy": replace(spec, upconverter=0)}
+    )
+    m.refresh()
+    menu = caps.menu(m)["airspy"]
+    assert menu["upconverter"] == 0 and not any("fitted" in h for h in menu["hardware"])
+    assert not by_id(caps.menu(m), "airspy")["invent-sid"]["ok"]
+    warn = caps.converter_check(m)
+    assert [w.check for w in warn] == ["upconverter"] and "hf" in warn[0].detail
+
+
+@pytest.mark.parametrize(
+    ("raw", "lo"),
+    [
+        ("spyverter", 120_000_000),
+        ("ham-it-up", 125_000_000),
+        ("125M", 125_000_000),
+        ("none", 0),
+        (None, 0),
+        (False, 0),
+    ],
+)
+def test_upconverter_key(raw, lo):
+    dev = {"match": {"driver": "airspy"}}
+    if raw is not None:
+        dev["upconverter"] = raw
+    assert cfg.parse({"devices": {"a": dev}}).devices["a"].upconverter == lo
+
+
+def test_upconverter_key_rejects_nonsense():
+    with pytest.raises(cfg.ConfigError, match="upconverter"):
+        cfg.parse({"devices": {"a": {"match": {"driver": "airspy"}, "upconverter": "magic"}}})
 
 
 def by_id(menu, device):

@@ -99,7 +99,7 @@ start frequency, kept inside the band edges. A profile can instead fix
 | Device | `type` written | `device` written | Rates used | Notes |
 | --- | --- | --- | --- | --- |
 | RTL-SDR Blog V3, NooElec NESDR | `rtl_sdr` | the serial, e.g. `00000002` | 1.024, 2.048, 2.4 MS/s | HF bands on the Blog V3 need `options: {direct_sampling: 2}` on the device; sdrbox then sets `direct_sampling: 2` on the HF profiles only |
-| Airspy R2 + SpyVerter | `airspy` | `serial=<hex serial>` | 2.5, 10 MS/s | HF needs `offset: 120M` (written as `lfo_offset`: OpenWebRX+ tunes the radio to centre + offset) and `bias_tee: true` to power the SpyVerter. Without SpyVerter: 2 m, 70 cm, no offset |
+| Airspy R2 + SpyVerter | `airspy` | `serial=<hex serial>` | 2.5, 10 MS/s | HF needs `offset: 120M` (written as `lfo_offset`: OpenWebRX+ tunes the radio to centre + offset) and `bias_tee: true` to power the SpyVerter; declare the SpyVerter on the device with `upconverter: spyverter` (nothing assumes one: `sdrbox doctor`/health warns about an offset without it). Without SpyVerter: 2 m, 70 cm, no offset |
 | bladeRF x115 + XB-200 | `bladerf` | `serial=...,xb200=auto` | 2, 4, 5, 10 MS/s | Below 300 MHz needs the XB-200: `options: {xb200: auto}` on the device |
 | HackRF + PortaPack | `hackrf` | `serial=...` | 2, 4, 8, 10 MS/s | Usually kept `free` for SDR++ and TX; PortaPack must be in HackRF mode |
 | Airspy HF+, SDRplay | `airspyhf`, `sdrplay` | `serial=...` | per device | Not in this box, but rendered if added |

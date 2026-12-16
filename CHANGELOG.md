@@ -28,6 +28,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   station holds, skips blocks while the TX guard is active.
   `sdrdsp invent live-list`; `run: sdrdsp`, `command: invent` stations
   ([docs/inventions.md](docs/inventions.md#live-input-sdrdsp-invent-live)).
+- Device key `upconverter:` (`spyverter`, `ham-it-up` or the LO, e.g. `120M`):
+  the only thing that makes sdrbox count HF through a converter. Health
+  warns about a station `offset:` on a device that declares none.
 
 - Gadgets in the spirit of the Flipper Zero and PortaPack Mayhem,
   `sdrdsp gadget ...` ([docs/gadgets.md](docs/gadgets.md)): `convert`
@@ -156,6 +159,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- `sdrbox setup` no longer assumes the Airspy has a SpyVerter: the question
+  defaults to no, also with `--yes` (`--spyverter` to say yes), and a yes
+  writes `upconverter: spyverter` on the device.
 - Raspberry Pi and live images: ADS-B works with all four radios out of the
   box. Besides readsb they now carry `airspy_adsb` (Airspy), `bladeRF_adsb`
   and the verified ADS-B FPGA images for the bladeRF 1 x40/x115; the live

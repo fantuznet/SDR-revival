@@ -23,7 +23,9 @@ devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}   # ADS-B antenna
   nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}   # VHF/UHF antenna
   rtl-3:   {match: {driver: rtlsdr, serial: "00000003"}}   # 2 m antenna
-  airspy:  {match: {driver: airspy}, clock: external}
+  # upconverter: only when one is fitted (spyverter = 120 MHz LO). Without it
+  # the Airspy covers 24 MHz-1.8 GHz and the hf station below cannot work.
+  airspy:  {match: {driver: airspy}, clock: external, upconverter: spyverter}
   bladerf: {match: {driver: bladerf}, options: {xb200: auto}}
   hackrf:  {match: {driver: hackrf}, clock: external}
 

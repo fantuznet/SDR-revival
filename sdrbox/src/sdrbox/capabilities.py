@@ -55,7 +55,7 @@ CAPS: dict[str, Caps] = {
         12,
         bias_tee="4.5 V on the antenna port (powers the SpyVerter)",
         ext_clock=True,
-        converters=("SpyVerter: HF and below, 120 MHz offset",),
+        converters=("SpyVerter: HF and below, 120 MHz offset (upconverter: spyverter)",),
     ),
     "hackrf": Caps(
         "HackRF One",
@@ -78,8 +78,9 @@ CAPS: dict[str, Caps] = {
 }
 
 
-def ranges(driver: str, options: dict[str, Any], offsets: set[int]) -> list[tuple[float, float]]:
-    """RF ranges a configured radio reaches, converter boards included."""
+def ranges(driver: str, options: dict[str, Any], upconverter: int = 0) -> list[tuple[float, float]]:
+    """RF ranges a configured radio reaches, with the converter boards its
+    device entry declares (xb200 / direct_samp options, `upconverter:`)."""
     caps = CAPS.get(driver)
     if caps is None:
         return []
@@ -98,9 +99,8 @@ def ranges(driver: str, options: dict[str, Any], offsets: set[int]) -> list[tupl
         "2",
     ):
         out.append((0.5e6, 28.8e6))
-    for off in offsets:  # an upconverter (SpyVerter) shifts the radio's range down
-        if off > 0:
-            out.append((max(1e3, lo - off), max(1e3, hi - off)))
+    if upconverter > 0:  # an upconverter (SpyVerter) shifts the radio's range down
+        out.append((max(1e3, lo - upconverter), max(1e3, hi - upconverter)))
     return out
 
 
@@ -267,7 +267,7 @@ def _why(f: Feature, driver: str, rs: list, remote: str, present: bool) -> str |
     return None
 
 
-def hardware_lines(driver: str, rs: list) -> list[str]:
+def hardware_lines(driver: str, rs: list, upconverter: int = 0) -> list[str]:
     caps = CAPS.get(driver)
     if caps is None:
         return [f"{driver}: not a radio sdrbox knows"]
@@ -277,7 +277,9 @@ def hardware_lines(driver: str, rs: list) -> list[str]:
     out.append("Transmit: yes (half duplex)" if caps.tx else "Transmit: no, receive only")
     out.append(f"Bias tee: {caps.bias_tee or 'none'}")
     out.append("10 MHz reference input: " + ("yes" if caps.ext_clock else "no"))
-    out += [f"Converter: {c}" for c in caps.converters]
+    if upconverter:
+        out.append(f"Upconverter fitted: {format_hz(upconverter)} LO (stations need offset:)")
+    out += [f"Possible: {c}" for c in caps.converters]
     return out
 
 
@@ -287,8 +289,8 @@ def menu(manager: Any) -> dict[str, dict]:
     for name, r in manager.resolved.items():
         dev = r.device
         driver = r.spec.match.get("driver") or (dev.driver if dev else "")
-        offsets = {s.offset for s in manager.config.stations_for(name) if s.offset}
-        rs = ranges(driver, dict(r.spec.options), offsets)
+        up = r.spec.upconverter
+        rs = ranges(driver, dict(r.spec.options), up)
         items = []
         for f in FEATURES:
             why = _why(f, driver, rs, dev.remote if dev else "", dev is not None)
@@ -298,7 +300,12 @@ def menu(manager: Any) -> dict[str, dict]:
             elif f.hint:
                 item["why"] = f.hint
             items.append(item)
-        out[name] = {"driver": driver, "hardware": hardware_lines(driver, rs), "features": items}
+        out[name] = {
+            "driver": driver,
+            "hardware": hardware_lines(driver, rs, up),
+            "upconverter": up,
+            "features": items,
+        }
     return out
 
 
@@ -328,12 +335,49 @@ def station_for(device: str, feature_id: str, manager: Any) -> Station:
     )
 
 
+def converter_check(manager: Any) -> list:
+    """Health: a station tuned through an upconverter its device does not declare."""
+    from .health import Result
+
+    out = []
+    for st in manager.config.stations.values():
+        spec = manager.config.devices.get(st.device)
+        if spec is None or not st.offset:
+            continue
+        if not spec.upconverter:
+            out.append(
+                Result(
+                    st.device,
+                    "upconverter",
+                    "WARN",
+                    f"station {st.name} tunes through a {format_hz(st.offset)} upconverter "
+                    f"(offset:), but device {st.device} declares none: add "
+                    "'upconverter: spyverter' to the device if one is fitted, else remove "
+                    "the station's offset",
+                )
+            )
+        elif st.offset != spec.upconverter:
+            out.append(
+                Result(
+                    st.device,
+                    "upconverter",
+                    "WARN",
+                    f"station {st.name} offset {format_hz(st.offset)} differs from the "
+                    f"device's upconverter LO {format_hz(spec.upconverter)}",
+                )
+            )
+    return out
+
+
 class FeaturesExtension(Extension):
     name = "features"
     script = "features.js"
 
     def __init__(self, manager: Any):
         self.manager = manager
+
+    def attach(self, manager: Any) -> None:
+        manager.health_checks.append(lambda: converter_check(manager))
 
     def status(self) -> dict:
         return menu(self.manager)
