@@ -13,6 +13,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Gain and sensitivity per radio and band ([docs/gain.md](docs/gain.md)):
+  sdrbox knows each radio's real gain stages (RTL tuner table, Airspy
+  LNA/MIX/VGA and linearity/sensitivity presets, HackRF AMP/LNA/VGA,
+  bladeRF lna/rxvga1/rxvga2) and passes one setting to every program.
+  Stations without a gain of their own are auto-tuned right before they
+  start when the radio has no fresh setting for the band (`sdrdsp
+  autotune`: noise-floor knee, ADC headroom, clipping and intermodulation
+  detection), stored per radio serial and band, re-tuned when a station
+  moves to another band, and refined from decoded traffic (`refine:
+  observe|explore`). Stations file: `autotune:` section, `gain: tune`,
+  `gain: agc`, `gain_stages:`. Dashboard panel "Gain & sensitivity" (stage
+  sliders, pin per band, Tune now with a floor/SNR chart, policy, TX stage
+  caps), `sdrbox gain show|stages|tune|pin|unpin|forget`, `GET /api/gain`.
+  The gain store is in backups.
+- rtl_433 stations print `rssi`/`snr`/`noise` per message (`-M level`).
+
 - Pagers panel on the dashboard (POCSAG decoder, receive only): listen live
   on any radio with multimon-ng (DAPNET 439.9875 MHz by default, another
   channel and the speeds POCSAG 512/1200/2400 and FLEX to choose), the

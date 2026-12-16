@@ -16,6 +16,7 @@
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp autotune airspy 144.8M          best gain for the band (quick)
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
@@ -669,6 +670,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_calibrate(sub)
     add_noisemap(sub)
+    from .autotune import add_parser as add_autotune
+
+    add_autotune(sub)
     add_tdoa(sub)
     add_adsb_sync(sub)
 

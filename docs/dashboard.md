@@ -182,6 +182,16 @@ API: `GET /api/pagers?days=7&ric=`, `GET /api/pagers/files`,
 "recordings/...", "freq": "", "baud": "auto"}`), `POST /api/pagers/cancel`
 and `POST /api/pagers/demo`.
 
+## Gain and sensitivity panel
+
+Each radio's real gain stages with their ranges, what every station runs
+with and where that setting came from, the best setting stored per band
+(floor rise, SNR, headroom, decodes per setting), **Tune now** (quick or
+full sweep, with a chart of noise floor and SNR per step), sliders to set
+the stages by hand and **Pin for band**, the auto-tune policy, and the TX
+stages with the TX page's caps. How the tuner works and when it runs:
+[gain.md](gain.md).
+
 ## Invent panel
 
 The **Invent** panel puts the receive-only experiments of
@@ -392,6 +402,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
 | `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording |
 | `GET /api/spectrum` | the views running now, their pages and rows |
+| `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |

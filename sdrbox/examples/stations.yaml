@@ -11,6 +11,12 @@
 #           source: file:<rec>.sigmf-meta to replay a recording instead.
 # openwebrx: where OpenWebRX+ keeps its settings and how to restart it. sdrbox
 #           writes the devices of running openwebrx stations there.
+# gain:     leave it out and sdrbox auto-tunes the radio for the station's
+#           band before it starts (stored per radio and band, refined from
+#           decodes); a number or gain_stages: {LNA: 24, VGA: 30} fixes it;
+#           gain: agc leaves it to the radio. Policy: an autotune: section
+#           (prelaunch: quick|stored|off, refine: observe|explore|off), or
+#           the dashboard's Gain panel. See docs/gain.md.
 
 #
 # RTL sticks usually all ship as serial 00000001: give each its own first
