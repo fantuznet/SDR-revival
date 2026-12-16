@@ -122,7 +122,7 @@ build() { # build <package> <root> [arch]
   ok "$(basename "$deb")  $(du -h "$deb" | cut -f1)"
 }
 
-vulkan_tools() { have make && have cc && have glslangValidator && [[ -f /usr/include/vulkan/vulkan.h ]]; }
+vulkan_tools() { have make && have cc && have strip && have glslangValidator && [[ -f /usr/include/vulkan/vulkan.h ]]; }
 
 # ------------------------------------------------------------ sdrdsp-vulkan
 if [[ $VULKAN == yes || $VULKAN == only ]] || { [[ $VULKAN == auto ]] && vulkan_tools; }; then
@@ -130,10 +130,14 @@ if [[ $VULKAN == yes || $VULKAN == only ]] || { [[ $VULKAN == auto ]] && vulkan_
   ARCH=$(dpkg --print-architecture)
   VKB="$WORK/vk-build"
   # Same bytes from any checkout: no temporary paths in the debug info.
+  # Hardened like a Debian build (full RELRO, stack protector, fortify), then
+  # stripped as dh_strip does: lintian errors on an unstripped library.
   make -s -C "$REPO/native/vulkan" BUILD="$VKB" \
-    CFLAGS="-O2 -g -ffile-prefix-map=$VKB=build -ffile-prefix-map=$REPO/=" >/dev/null
+    CPPFLAGS="-D_FORTIFY_SOURCE=2" LDFLAGS="-Wl,-z,relro,-z,now" \
+    CFLAGS="-O2 -g -fstack-protector-strong -ffile-prefix-map=$VKB=build -ffile-prefix-map=$REPO/=" >/dev/null
   R="$WORK/sdrdsp-vulkan"
   install -D -m 0644 "$VKB/libsdrdsp-vk.so" "$R/usr/lib/sdrdsp/libsdrdsp-vk.so"
+  strip --strip-unneeded --remove-section=.comment --remove-section=.note "$R/usr/lib/sdrdsp/libsdrdsp-vk.so"
   stage_doc "$R" sdrdsp-vulkan
   build sdrdsp-vulkan "$R" "$ARCH"
 elif [[ $VULKAN == auto ]]; then
