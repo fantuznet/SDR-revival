@@ -196,6 +196,7 @@
 </div>
 <div id="toast" hidden></div>
 
+<script src="/static/dom.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -301,7 +302,7 @@ function renderReceivers() {
   const present = s.devices.filter((d) => d.present).length;
   const active = s.stations.filter((x) => ACTIVE.includes(x.state)).length;
   $("summary").textContent = `${present}/${s.devices.length} receivers · ${active} active`;
-  $("receivers").innerHTML = s.devices.map((d) => {
+  sdrboxPatch($("receivers"), s.devices.map((d) => {
     const cur = d.active ? stations[d.active] : null;
     const dot = !d.present ? "fail" : cur ? dotFor(cur.state) : "";
     const rows = d.stations.map((n) => {
@@ -314,7 +315,7 @@ function renderReceivers() {
     }).join("");
     return `<div class="card"><div class="head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="muted small" style="margin-bottom:6px">${d.present ? esc(d.label || d.key) : esc(d.problem || "not found")}</div>${rows || '<div class="muted small">no stations</div>'}</div>`;
-  }).join("") || '<div class="muted">No receivers in the stations file.</div>';
+  }).join("") || '<div class="muted">No receivers in the stations file.</div>');
 }
 $("receivers").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"); if (!b) return;
@@ -325,10 +326,10 @@ $("receivers").addEventListener("click", (e) => {
 // ---------------------------------------------------------------- decodes
 function renderDecodes() {
   const kinds = [...new Set(S.feed.map(kindOf))].sort();
-  $("kinds").innerHTML = [`<button data-k="" class="${S.kindFilter ? "" : "on"}">All</button>`]
-    .concat(kinds.map((k) => `<button data-k="${esc(k)}" class="${S.kindFilter === k ? "on" : ""}"><span class="k" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${kcol(k)}"></span> ${esc(k)}</button>`)).join("");
+  sdrboxPatch($("kinds"), [`<button data-k="" class="${S.kindFilter ? "" : "on"}">All</button>`]
+    .concat(kinds.map((k) => `<button data-k="${esc(k)}" class="${S.kindFilter === k ? "on" : ""}"><span class="k" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${kcol(k)}"></span> ${esc(k)}</button>`)).join(""));
   const items = S.feed.filter((m) => !S.kindFilter || kindOf(m) === S.kindFilter).slice(0, 80);
-  $("decodes").innerHTML = items.map(msgRow).join("") || '<div class="muted">No decodes yet.</div>';
+  sdrboxPatch($("decodes"), items.map(msgRow).join("") || '<div class="muted">No decodes yet.</div>');
 }
 $("kinds").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.kindFilter = b.dataset.k || null; renderDecodes(); });
 
@@ -453,10 +454,10 @@ function sysRows() {
   return rows;
 }
 function renderSystem() {
-  $("sys").innerHTML = sysRows().map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("");
+  sdrboxPatch($("sys"), sysRows().map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join(""));
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
   const h = (S.status && S.status.health) || [];
-  $("health").innerHTML = h.map((r) => `<tr><td><span class="dot ${cls[r.status] || ""}"></span></td><td>${esc(r.device)}</td><td>${esc(r.check)}<br><span class="muted small">${esc(r.detail)}</span></td></tr>`).join("") || '<tr><td class="muted">No checks yet.</td></tr>';
+  sdrboxPatch($("health"), h.map((r) => `<tr><td><span class="dot ${cls[r.status] || ""}"></span></td><td>${esc(r.device)}</td><td>${esc(r.check)}<br><span class="muted small">${esc(r.detail)}</span></td></tr>`).join("") || '<tr><td class="muted">No checks yet.</td></tr>');
 }
 $("health-run").addEventListener("click", async () => {
   try { await api("/api/health", {method: "POST"}); } catch (e) { /* toast below */ }
@@ -472,7 +473,7 @@ async function liveSources() {
   try { LV.sources = await getJSON("/api/spectrum/sources"); } catch (e) { LV.sources = null; }
   const radios = LV.sources ? LV.sources.devices.filter((d) => d.ok && (OPT.control || LV.sources.simulated)) : [];
   $("live-card").hidden = !radios.length;
-  $("lv-radios").innerHTML = radios.map((d) => `<button data-radio="${esc(d.name)}" class="${LV.pick === d.name ? "on" : ""}">${esc(d.name)} · ${esc(hz(d.freq))}</button>`).join("");
+  sdrboxPatch($("lv-radios"), radios.map((d) => `<button data-radio="${esc(d.name)}" class="${LV.pick === d.name ? "on" : ""}">${esc(d.name)} · ${esc(hz(d.freq))}</button>`).join(""));
 }
 function liveStop(why) {
   if (LV.es) { LV.es.close(); LV.es = null; }

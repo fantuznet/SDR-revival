@@ -83,17 +83,17 @@
     const r = await api("/api/tdoa?last=200");
     if (!r.ok) return;
     state = await r.json();
-    $("tdoa-state").innerHTML = `${state.hunting ? '<span class="tag">hunting</span> every ' + state.every + " s" : "Hunt mode off"}
-      · ${esc(hz(state.freq))} · ${state.runs} runs this session${state.simulate ? ' · <span class="tag">simulated</span>' : ""}`;
+    sdrbox.patch($("tdoa-state"), `${state.hunting ? '<span class="tag">hunting</span> every ' + state.every + " s" : "Hunt mode off"}
+      · ${esc(hz(state.freq))} · ${state.runs} runs this session${state.simulate ? ' · <span class="tag">simulated</span>' : ""}`);
     $("tdoa-hunt").textContent = state.hunting ? "Stop hunting" : "Start hunting";
     $("tdoa-run").disabled = state.hunting;
     $("tdoa-err").textContent = state.last_error ? "Last run: " + state.last_error : (state.error || "");
     draw(state);
     const f = state.fixes[state.fixes.length - 1];
-    $("tdoa-last").innerHTML = f ? `Latest: <b>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</b> ${f.ellipse_m ? "±" + Math.round(f.ellipse_m[0]) + " m" : ""}
+    sdrbox.patch($("tdoa-last"), f ? `Latest: <b>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</b> ${f.ellipse_m ? "±" + Math.round(f.ellipse_m[0]) + " m" : ""}
       ${f.ambiguous ? ' <span class="tag">ambiguous</span>' : ""}${f.error_m !== undefined ? ` · ${f.error_m} m from the simulated truth` : ""}
       · ${esc(f.time || "")} · <a href="https://www.openstreetmap.org/?mlat=${f.lat}&mlon=${f.lon}#map=15/${f.lat}/${f.lon}" target="_blank" rel="noopener">open in OpenStreetMap</a>`
-      : '<span class="muted">No fixes yet: press Locate once, or start hunting.</span>';
+      : '<span class="muted">No fixes yet: press Locate once, or start hunting.</span>');
   }
 
   // Node health on demand: it contacts every node (round trip, clock, radio).
@@ -106,7 +106,7 @@
       <td>${n.rtt_ms !== undefined ? Math.round(n.rtt_ms) + " ms" : ""}</td>
       <td>${n.clock_offset_ms !== undefined ? (n.clock_offset_ms > 0 ? "+" : "") + n.clock_offset_ms.toFixed(1) + " ms" : ""}</td>
       <td>${esc(n.error || "")}</td></tr>`);
-    $("tdoa-nodes").innerHTML = `<table><tr><th>Node</th><th>How</th><th></th><th>Round trip</th><th>Clock vs this PC</th><th></th></tr>${rows.join("")}</table>`;
+    sdrbox.patch($("tdoa-nodes"), `<table><tr><th>Node</th><th>How</th><th></th><th>Round trip</th><th>Clock vs this PC</th><th></th></tr>${rows.join("")}</table>`);
   };
   $("tdoa-hunt").onclick = async () => {
     await api(`/api/tdoa/hunt?on=${state && state.hunting ? "false" : "true"}`, {method: "POST"});
