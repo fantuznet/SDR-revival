@@ -34,6 +34,7 @@ from . import morse
 from .afsk import afsk1200, aprs_frames
 
 AUDIO_RATE = 48000
+FBLOCK = 64  # samples per block in the carrier frequency fit
 
 # Ways a guarded number may move; sdrbox perf check reads these.
 #   min:   higher is better, fail below baseline * (1 - tol)
@@ -235,7 +236,7 @@ def bench_afsk(scale: float) -> list[dict]:
 class _Probe:
     """Stand-in for the radio: a GNU Radio sink that measures what it gets."""
 
-    def __init__(self, rate: float, decim: int, offset: float, steady: float):
+    def __init__(self, rate: float, decim: int, offset: float, steady: float, light: bool = False):
         from gnuradio import gr
 
         probe = self
@@ -245,10 +246,12 @@ class _Probe:
         self.mags: list[np.ndarray] = []
         self.carry = np.zeros(0, np.float32)
         self.calls: list[tuple[float, int]] = []
-        self.rot_sum = 0j
-        self.rot_n = 0
-        self.prev = 0j
+        self.zcarry = np.zeros(0, np.complex128)
+        self.oncarry = np.zeros(0, bool)
+        self.zblock = 0
+        self.zmeans: list[tuple[np.ndarray, np.ndarray]] = []
         self.steady = steady
+        self.light = light  # timing and count only: what a fast radio sink costs
 
         class Sink(gr.sync_block):
             def __init__(self):
@@ -263,17 +266,27 @@ class _Probe:
 
     def take(self, x: np.ndarray) -> None:
         self.calls.append((time.perf_counter(), self.count + x.size))
+        if self.light:
+            self.count += x.size
+            return
         a = np.abs(x)
         if a.size:
             self.peak = max(self.peak, float(a.max()))
-        # Frequency from the phase steps where the carrier is steady (key down).
-        prev = np.concatenate(([self.prev], x[:-1]))
-        on = (a > self.steady) & (np.abs(prev) > self.steady)
-        if on.any():
-            self.rot_sum += np.sum(x[on] * np.conj(prev[on]) / (a[on] * np.abs(prev[on])))
-            self.rot_n += int(on.sum())
-        if x.size:
-            self.prev = x[-1]
+        # Carrier: take out the planned offset (exactly, in whole-number
+        # arithmetic) and keep the mean of each block of FBLOCK samples that
+        # is all key-down; carrier_hz() fits the phase drift of what is left.
+        k = self.count + np.arange(x.size, dtype=np.float64)
+        turns = np.fmod(self.offset * k, self.rate) / self.rate
+        z = np.concatenate((self.zcarry, x * np.exp(-2j * np.pi * turns)))
+        on = np.concatenate((self.oncarry, a > self.steady))
+        n = z.size // FBLOCK
+        if n:
+            zb = z[: n * FBLOCK].reshape(n, FBLOCK)
+            ok = on[: n * FBLOCK].reshape(n, FBLOCK).all(axis=1)
+            idx = self.zblock + np.flatnonzero(ok)
+            self.zmeans.append((idx, zb[ok].mean(axis=1)))
+        self.zblock += n
+        self.zcarry, self.oncarry = z[n * FBLOCK :], on[n * FBLOCK :]
         # Envelope at a low rate for the key edges: means of whole blocks of
         # `decim` samples (the remainder waits for the next call).
         a = np.concatenate((self.carry, a))
@@ -286,9 +299,25 @@ class _Probe:
         return np.concatenate(self.mags) if self.mags else np.zeros(0)
 
     def carrier_hz(self) -> float:
-        if not self.rot_n:
+        """Carrier error (Hz) against the planned offset: the phase slope of
+        each key-down stretch, pooled (key-up gaps may hide whole turns)."""
+        if not self.zmeans:
             return float("nan")
-        return float(np.angle(self.rot_sum / self.rot_n) * self.rate / (2 * np.pi))
+        idx = np.concatenate([i for i, _ in self.zmeans])
+        z = np.concatenate([m for _, m in self.zmeans])
+        if idx.size < 3:
+            return float("nan")
+        cut = np.flatnonzero(np.diff(idx) != 1) + 1
+        sxy = sxx = 0.0
+        for seg_i, seg_z in zip(np.split(idx, cut), np.split(z, cut), strict=True):
+            if seg_i.size < 3:
+                continue
+            t = seg_i * FBLOCK / self.rate
+            ph = np.unwrap(np.angle(seg_z))
+            t, ph = t - t.mean(), ph - ph.mean()
+            sxy += float(np.dot(t, ph))
+            sxx += float(np.dot(t, t))
+        return sxy / sxx / (2 * np.pi) if sxx else float("nan")
 
     def underruns(self, t0: float, buffer_s: float) -> int:
         """How often a radio that starts once its buffer is full and then
@@ -336,14 +365,19 @@ def run_chain(kind: str, tx_rate: float, wpm: float = 30.0, carrier_s: float = 0
         msg = with_id(np.concatenate((quiet, carrier)), "HB9GUS", fm=False, wpm=wpm)
     offset = 100e3
     decim = max(1, int(tx_rate // AUDIO_RATE))
-    probe = _Probe(tx_rate, decim, offset, steady=0.6 if kind != "nbfm" else 0.3)
-    chain = _tx_chain(kind, tx_rate, msg, offset)
+    # Run 1, a radio-like sink that only counts: speed, CPU, stalls, underruns.
+    fast = _Probe(tx_rate, decim, offset, 1.0, light=True)
     tb = gr.top_block(f"tx timing {kind}")
-    tb.connect(chain, probe.block)
+    tb.connect(_tx_chain(kind, tx_rate, msg, offset), fast.block)
     cpu0, t0 = time.process_time(), time.perf_counter()
     tb.start()
     tb.wait()
     wall, cpu = time.perf_counter() - t0, time.process_time() - cpu0
+    # Run 2, the measuring sink: samples, level, carrier, key edges.
+    probe = _Probe(tx_rate, decim, offset, steady=0.6 if kind != "nbfm" else 0.3)
+    tb = gr.top_block(f"tx check {kind}")
+    tb.connect(_tx_chain(kind, tx_rate, msg, offset), probe.block)
+    tb.run()
     seconds = msg.size / AUDIO_RATE
     expected = msg.size * tx_rate / AUDIO_RATE
     out = {
@@ -351,16 +385,16 @@ def run_chain(kind: str, tx_rate: float, wpm: float = 30.0, carrier_s: float = 0
         "samples_error": probe.count - expected,
         "duration_ppm": (probe.count - expected) / expected * 1e6,
         "peak_dbfs": 20 * np.log10(max(probe.peak, 1e-12)),
-        "carrier_error_hz": probe.carrier_hz() - offset,
+        "carrier_error_hz": probe.carrier_hz(),
         "realtime_x": seconds / max(wall, 1e-9),
         "cpu_per_s": cpu / seconds,
-        "first_sample_ms": (probe.calls[0][0] - t0) * 1e3 if probe.calls else float("nan"),
+        "first_sample_ms": (fast.calls[0][0] - t0) * 1e3 if fast.calls else float("nan"),
         "longest_stall_ms": max(
-            (b[0] - a[0] for a, b in zip(probe.calls, probe.calls[1:], strict=False)),
+            (b[0] - a[0] for a, b in zip(fast.calls, fast.calls[1:], strict=False)),
             default=0.0,
         )
         * 1e3,
-        "underruns": probe.underruns(t0, 0.05),
+        "underruns": fast.underruns(t0, 0.05),
     }
     if kind in ("cw", "gadget"):
         # Key edges at the radio against the same edges in the message.
