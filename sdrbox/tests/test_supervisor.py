@@ -51,6 +51,33 @@ def test_missing_program_fails(sup):
     assert job.exit_code == 127 and "cannot start" in job.log[0]
 
 
+def test_program_not_installed_is_not_restarted(sup):
+    # Straight away (exec fails) and inside a shell pipeline (bash says so).
+    job = sup.start("ships", "d1", ["/nonexistent/AIS-catcher", "-r"])
+    assert wait_for(lambda: job.state == "failed")
+    assert job.restarts == 0 and job.missing == "AIS-catcher"
+    assert "AIS-catcher is not installed: not restarting" in job.log[-1]
+    job = sup.start("adsb", "d2", ["bash", "-c", "no_such_prog_xyz -v; exit 1"])
+    assert wait_for(lambda: job.state == "failed")
+    assert job.restarts == 0 and job.missing == "no_such_prog_xyz"
+    assert job.summary()["missing"] == "no_such_prog_xyz"
+
+
+def test_not_found_only_from_a_shell():
+    from sdrbox.supervisor import NOT_FOUND
+
+    hits = {
+        "bash: line 1: airspy_adsb: command not found": "airspy_adsb",
+        "sh: 1: AIS-catcher: not found": "AIS-catcher",
+        "/usr/bin/env: \u2018readsb\u2019: No such file or directory": "readsb",
+        "env: 'rtl_433': No such file or directory": "rtl_433",
+    }
+    for line, prog in hits.items():
+        assert NOT_FOUND.match(line).group(1) == prog, line
+    for line in ("station ABC: not found", "cannot open /srv/x.wav: No such file or directory"):
+        assert not NOT_FOUND.match(line), line
+
+
 def test_held_job_and_busy_device(sup):
     job = sup.start("explore", "hackrf:1", None)
     assert job.state == "held"

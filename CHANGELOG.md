@@ -362,6 +362,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- A station whose program is not installed (exit 127, or a shell saying
+  `command not found`, e.g. `AIS-catcher`, or `airspy_adsb` inside the
+  Airspy ADS-B pipeline) now fails at once with "<program> is not
+  installed" in its log, the health check and the station table, instead
+  of five restarts with a bare exit code. The radio menus grey out ADS-B on
+  an Airspy or bladeRF when `airspy_adsb` / `bladeRF_adsb` is missing, even
+  if `readsb` is there. Found on a real Debian 13 box.
+- The dashboard's and kiosk's OpenWebRX+ link used the box's bare host name
+  (`http://<hostname>:8073`, from the service file), which other computers
+  on the LAN often cannot resolve; it now uses the address the page was
+  opened with.
 - Live experiments on a radio crashed GNU Radio (the block collector was
   garbage-collected while the flowgraph ran); presence, navaids, trunk-id
   and doppler-pass were greyed out in the menus for want of a frequency

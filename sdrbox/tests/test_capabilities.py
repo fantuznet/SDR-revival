@@ -185,3 +185,14 @@ def test_quick_station_cannot_shadow_the_stations_file(client):
 def test_api_features(client):
     menu = client.get("/api/features").json()
     assert set(menu) == set(client.manager.config.devices)
+
+
+def test_a_radio_specific_program_that_is_missing_is_named():
+    from sdrbox import capabilities as cap
+
+    adsb = next(f for f in cap.FEATURES if f.id == "adsb")
+    rs = cap.ranges("airspy", {}, 0)
+    have = lambda c: c != "prog:airspy_adsb"  # noqa: E731
+    why = cap._why(adsb, "airspy", rs, "", True, have)
+    assert why and why.startswith("airspy_adsb is not installed") and "extras install adsb" in why
+    assert cap._why(adsb, "rtlsdr", cap.ranges("rtlsdr", {}, 0), "", True, have) is None
