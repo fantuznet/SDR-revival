@@ -184,15 +184,31 @@ case "$TARGET" in
   *) die "Device must be rtlsdr, airspy, hackrf, bladerf or all" ;;
 esac
 
+# A radio another program streams from (an sdrbox station, OpenWebRX+, SDR++)
+# cannot be opened for a test, but it is not broken: say who has it and skip
+# it, instead of a FAIL every day while a station runs.
+declare -A USB_ID=([airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF" [bladerf]="$USB_BLADERF1")
+busy_skip() { # busy_skip <device>: true (and a WARN) when another program has it open
+  local id=${USB_ID[$1]:-} who
+  [[ -n $id ]] && usb_present "$id" && [[ $(usb_holder "$id") == usbfs ]] || return 1
+  who=$(usb_user "$id")
+  record "$1" identify WARN "in use by another program${who:+ (pid $who)}: an sdrbox station, OpenWebRX+ or SDR++; not tested"
+  return 0
+}
+
 info "Identify"
-PRESENT=()
+PRESENT=(); BUSY=()
 for d in "${DEVICES[@]}"; do
   rm -f "$TMP/step_failed"
+  if busy_skip "$d"; then BUSY+=("$d"); continue; fi
   "${d}_identify"
   [[ -e "$TMP/step_failed" ]] || PRESENT+=("$d")
 done
 
-[[ ${#PRESENT[@]} -gt 0 ]] || { fail "No device passed identify; skipping stream tests."; exit 1; }
+if [[ ${#PRESENT[@]} -eq 0 ]]; then
+  [[ ${#BUSY[@]} -gt 0 && ! -e "$TMP/failed" ]] && { ok "Every radio found is in use (${BUSY[*]}); nothing to test."; exit 0; }
+  fail "No device passed identify; skipping stream tests."; exit 1
+fi
 
 if [[ $TOGETHER == 1 ]]; then
   info "Streaming ${PRESENT[*]} at the same time for ${SECS}s"

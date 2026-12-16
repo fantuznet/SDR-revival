@@ -78,6 +78,8 @@ WINDOWS_SKIP_MODULES = {
     "test_tdoa_node.py": "fixtures write Windows paths into TOML strings",
 }
 WINDOWS_SKIP_TESTS = {
+    # "bash" on a Windows runner is WSL (UTF-16 output, no Linux pipelines)
+    "test_supervisor.py::test_program_missing_inside_a_shell_pipeline_is_not_restarted": "bash is WSL",
     # argv and paths compared as POSIX strings ("/srv/sdr/...")
     "test_commands.py::test_readsb": "POSIX path strings",
     "test_commands.py::test_readsb_on_a_bladerf_runs_the_adsb_fpga_into_readsb": "readsb",

@@ -346,6 +346,25 @@ FEATURES: tuple[Feature, ...] = (
 )
 
 
+# A component installs several programs; on some radios a feature needs one
+# that may be missing even when the component counts as installed (ADS-B on
+# an Airspy needs airspy_adsb, not only readsb).
+PROGRAMS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("adsb", "rtlsdr"): ("readsb",),
+    ("adsb", "airspy"): ("readsb", "airspy_adsb"),
+    ("adsb", "hackrf"): ("readsb",),
+    ("adsb", "bladerf"): ("readsb", "bladeRF_adsb"),
+    ("ais", "rtlsdr"): ("AIS-catcher",),
+    ("ais", "airspy"): ("AIS-catcher",),
+    ("ais", "hackrf"): ("AIS-catcher",),
+    ("ais", "bladerf"): ("AIS-catcher",),
+    ("acars", "rtlsdr"): ("acarsdec",),
+    ("acars", "airspy"): ("acarsdec",),
+    ("acars", "hackrf"): ("acarsdec",),
+    ("acars", "bladerf"): ("acarsdec",),
+}
+
+
 def _why(
     f: Feature,
     driver: str,
@@ -383,6 +402,10 @@ def _why(
     comp = f.component()
     if comp and not have(comp):
         return f"not installed on this box: {components.add_hint(comp)}"
+    for prog in PROGRAMS.get((f.id, driver), ()):
+        if not have("prog:" + prog):
+            hint = components.add_hint(comp) if comp else "install it"
+            return f"{prog} is not installed on this box: {hint}"
     return None
 
 
@@ -394,7 +417,10 @@ def installed_checker(manager: Any) -> Callable[[str], bool]:
 
     def have(cid: str) -> bool:
         if cid not in seen:
-            seen[cid] = components.installed(cid)
+            if cid.startswith("prog:"):
+                seen[cid] = components.program(cid[5:])
+            else:
+                seen[cid] = components.installed(cid)
         return seen[cid]
 
     return have
