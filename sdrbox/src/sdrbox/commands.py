@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import sdrdsp_jobs
-from .config import DeviceSpec, Station
+from .config import DeviceSpec, Station, decoder_name
 from .inventory import Device
 from .units import parse_hz
 
@@ -377,9 +377,22 @@ def _fm_pipe(st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: 
     return _sdrdsp_fm_pipe(st, dev, spec, s, consumer)
 
 
-def _sdrdsp_fm_pipe(
-    st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: str
+def _sdrdsp_pipe(
+    st: Station,
+    dev: Device,
+    spec: DeviceSpec,
+    s: Settings,
+    *,
+    command: str,
+    freq: int,
+    tail: list[str],
+    consumer: str,
+    dc_offset: int = DC_OFFSET_HZ,
+    dd: bool = False,
 ) -> list[str]:
+    """`sdrdsp <command> <radio> <freq> ... --out fd:3 | consumer`: sdrdsp
+    opens the radio (any of the four, local or on an edge node) and hands the
+    decoder FM audio (rx) or a slice of raw IQ (iq) on fd 3."""
     decoder = st.decoder or ""
     if dev.driver not in sdrdsp_jobs.DRIVERS:
         raise CommandError(
@@ -392,42 +405,56 @@ def _sdrdsp_fm_pipe(
             f"station {st.name!r}: on {dev.driver}, rate is the radio's sample rate "
             f"(e.g. 2.5M on an Airspy), not {st.rate}; leave it out for the default"
         )
-    audio = SDRDSP_AUDIO_RATE[decoder]
     if st.rate is None and dev.driver in FM_PIPE_RATE:
         st = replace(st, rate=FM_PIPE_RATE[dev.driver])
     center = st.extra.get("center")
     live = st.extra.get("source") is None  # `source: file:` replays a recording
-    if center is None and live and dev.driver != "airspy" and st.freq:
-        center = st.freq + DC_OFFSET_HZ
-    rx = [
+    if center is None and live and dev.driver != "airspy":
+        center = freq + dc_offset
+    argv = [
         "env",
         f"PYTHONPATH={s.sdrdsp_dir}",
         s.sdrdsp_python,
         "-m",
         "sdrdsp",
-        "rx",
+        command,
         sdrdsp_jobs.device_spec(st, dev, spec, s),
-        str(st.freq),
-        "nbfm",
+        str(freq),
+        *tail,
         *(["--center", str(parse_hz(center))] if center is not None else []),
         *sdrdsp_jobs.hardware_flags(st, spec),
-        "--out",
-        f"fd:3:{audio}",
     ]
-    sdrdsp_jobs.assert_receive_only(rx)
+    sdrdsp_jobs.assert_receive_only(argv)
     py = shlex.quote(s.sdrdsp_python)
     missing = (
         f"{decoder} on {dev.driver} needs sdrdsp with GNU Radio (package sdrdsp); "
         "an edge node without it can lend the radio to the main box instead"
     )
-    # fd 3 carries the audio; sdrdsp's own messages on stdout go to stderr.
+    # fd 3 carries the samples; sdrdsp's own messages on stdout go to stderr.
     # dd regroups the audio into whole blocks: multimon-ng loses sync on odd reads.
+    regroup = "dd bs=4096 iflag=fullblock status=none | " if dd else ""
     script = (
         f"{py} -c 'import gnuradio' 2>/dev/null || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
-        f"{shlex.join(rx)} 3>&1 1>&2 | dd bs=4096 iflag=fullblock status=none | "
-        f"{consumer.format(rate=audio)}"
+        f"{shlex.join(argv)} 3>&1 1>&2 | {regroup}{consumer}"
     )
     return ["sh", "-c", script]
+
+
+def _sdrdsp_fm_pipe(
+    st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: str
+) -> list[str]:
+    audio = SDRDSP_AUDIO_RATE[st.decoder or ""]
+    return _sdrdsp_pipe(
+        st,
+        dev,
+        spec,
+        s,
+        command="rx",
+        freq=st.freq or 0,
+        tail=["nbfm", "--out", f"fd:3:{audio}"],
+        consumer=consumer.format(rate=audio),
+        dd=True,
+    )
 
 
 def direwolf_cmd(s: Settings, rate: int | str = "{rate}") -> str:
@@ -446,12 +473,192 @@ def _multimon(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
     return _fm_pipe(st, dev, spec, s, f"multimon-ng -t raw {flags} -")
 
 
+# -- AIS (ships) -------------------------------------------------------------
+
+# AIS-catcher listens to both channels (161.975 and 162.025 MHz) around this.
+AIS_CENTER = 162_000_000
+# sdrdsp hands AIS-catcher this slice of IQ (one of its native rates).
+AIS_SLICE = 288_000
+# AIS-catcher's built-in ship map (`map_port: 0` turns it off).
+AIS_MAP_PORT = 8100
+
+
+def _ais_freq(st: Station) -> None:
+    if st.freq and abs(st.freq - AIS_CENTER) > 100_000:
+        raise CommandError(
+            f"station {st.name!r}: AIS is on 161.975 and 162.025 MHz; set freq: 162M, not {st.freq}"
+        )
+
+
+def _airspy_serial(st: Station, dev: Device) -> str:
+    """Airspy serial as AIS-catcher lists it: 16 upper-case hex digits."""
+    try:
+        return f"{int(dev.serial, 16):016X}"
+    except ValueError:
+        raise CommandError(
+            f"station {st.name!r}: Airspy serial {dev.serial!r} is not hexadecimal"
+        ) from None
+
+
+def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """AIS-catcher drives a local RTL-SDR, Airspy or HackRF itself. A bladeRF
+    (with the XB-200 below 300 MHz) or a radio on an edge node goes through
+    `sdrdsp iq`: AIS-catcher reads a 288 kS/s slice around 162 MHz on stdin."""
+    _ais_freq(st)
+    out = ["-o", "5"]  # one JSON line per message
+    port = st.extra.get("map_port", AIS_MAP_PORT)
+    if port:
+        out += ["-N", str(int(port))]
+    if s.location:
+        out += ["-Z", f"{s.location[0]:.5f}", f"{s.location[1]:.5f}"]
+    bias = ["BIASTEE", "on"] if st.extra.get("bias_tee") else []
+    native = not dev.remote and st.extra.get("source") is None and not st.offset
+    if native and dev.driver == "rtlsdr":
+        gain = f"{st.gain:g}" if st.gain is not None else "auto"
+        return [
+            "AIS-catcher",
+            "-d",
+            dev.serial,
+            "-gr",
+            "TUNER",
+            gain,
+            *bias,
+            *_ppm(spec, "-p"),
+            *(["-s", str(st.rate)] if st.rate else []),
+            *out,
+        ]
+    if native and dev.driver == "airspy":
+        if st.gain is not None and not 0 <= st.gain <= 21:
+            raise CommandError(
+                f"station {st.name!r}: on an Airspy, gain is a linearity step from 0 to 21, "
+                f"not {st.gain:g}"
+            )
+        gain = ["LINEARITY", f"{int(st.gain)}"] if st.gain is not None else []
+        return [
+            "AIS-catcher",
+            "-d",
+            _airspy_serial(st, dev),
+            *(["-gm", *gain, *bias] if gain or bias else []),
+            *_ppm(spec, "-p"),
+            *(["-s", str(st.rate)] if st.rate else []),
+            *out,
+        ]
+    if native and dev.driver == "hackrf":
+        lna = 32.0 if st.gain is None else st.gain
+        vga = int(st.extra.get("vga_gain", 40))
+        if not 0 <= lna <= 40 or not 0 <= vga <= 62:
+            raise CommandError(
+                f"station {st.name!r}: on a HackRF, gain is the LNA (0 to 40 dB) and "
+                f"vga_gain 0 to 62 dB, not {lna:g}/{vga}"
+            )
+        return [
+            "AIS-catcher",
+            "-d",
+            dev.serial,
+            "-gf",
+            "LNA",
+            f"{int(lna) // 8 * 8}",
+            "VGA",
+            str(vga // 2 * 2),
+            "PREAMP",
+            "on" if st.extra.get("amp") else "off",
+            *_ppm(spec, "-p"),
+            *(["-s", str(st.rate)] if st.rate else []),
+            *out,
+        ]
+    consumer = shlex.join(["AIS-catcher", "-r", "CS16", ".", "-s", str(AIS_SLICE), *out])
+    return _sdrdsp_pipe(
+        st,
+        dev,
+        spec,
+        s,
+        command="iq",
+        freq=AIS_CENTER,
+        tail=["--channel", str(AIS_SLICE), "--out", "fd:3"],
+        consumer=consumer,
+    )
+
+
+# -- ACARS (aircraft messages) ----------------------------------------------
+
+# Europe's ACARS channels; elsewhere set `channels:` (e.g. 131.550M in the US).
+ACARS_CHANNELS = (131_525_000, 131_725_000, 131_825_000)
+ACARS_RATE_STEP = 12_000  # acarsdec works on multiples of 12 kS/s
+
+
+def _acars_channels(st: Station) -> list[int]:
+    raw = st.extra.get("channels")
+    if raw is None:
+        return list(ACARS_CHANNELS)
+    if not isinstance(raw, list) or not raw:
+        raise CommandError(f"station {st.name!r}: channels is a list of frequencies")
+    try:
+        chans = sorted({parse_hz(c) for c in raw})
+    except ValueError as exc:
+        raise CommandError(f"station {st.name!r}: channels: {exc}") from None
+    if len(chans) > 8 or chans[-1] - chans[0] > 2_000_000:
+        raise CommandError(f"station {st.name!r}: acarsdec takes up to 8 channels within 2 MHz")
+    return chans
+
+
+def _mhz(hz: int) -> str:
+    return f"{hz / 1e6:.3f}"
+
+
+def _acarsdec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """acarsdec drives a local RTL-SDR or Airspy itself; any other radio (or
+    one on an edge node) goes through `sdrdsp iq`, a slice holding all the
+    channels, read by acarsdec's --iqfile on stdin."""
+    chans = _acars_channels(st)
+    head = ["acarsdec", "--output", "json:file", "-i", str(st.extra.get("station_id", st.name))]
+    bias = ["-B", "1"] if st.extra.get("bias_tee") else []
+    native = not dev.remote and st.extra.get("source") is None and not st.offset
+    if native and dev.driver == "rtlsdr":
+        gain = ["-g", f"{st.gain:g}"] if st.gain is not None else []
+        return [*head, *gain, *_ppm(spec, "-p"), *bias, "--rtlsdr", dev.serial, *map(_mhz, chans)]
+    if native and dev.driver == "airspy":
+        if st.gain is not None and not 0 <= st.gain <= 21:
+            raise CommandError(
+                f"station {st.name!r}: on an Airspy, gain is a linearity step from 0 to 21, "
+                f"not {st.gain:g}"
+            )
+        gain = ["-g", f"{int(st.gain)}"] if st.gain is not None else []
+        return [*head, *gain, *bias, "--airspy", _airspy_serial(st, dev), *map(_mhz, chans)]
+    mid = (chans[0] + chans[-1]) // 2
+    mid -= mid % 1000
+    span = chans[-1] - chans[0] + 2 * 60_000  # channel edges and the filter
+    rate = max(48, -(-span // ACARS_RATE_STEP)) * ACARS_RATE_STEP
+    consumer = shlex.join(
+        [
+            *head,
+            "--iqfile",
+            f"file=/dev/stdin,sr={rate},format=S16",
+            "-c",
+            _mhz(mid),
+            *map(_mhz, chans),
+        ]
+    )
+    return _sdrdsp_pipe(
+        st,
+        dev,
+        spec,
+        s,
+        command="iq",
+        freq=mid,
+        tail=["--channel", str(rate), "--out", "fd:3"],
+        consumer=consumer,
+        dc_offset=max(DC_OFFSET_HZ, rate // 2 + 100_000),
+    )
+
+
 DECODERS = {
     "readsb": _readsb,
     "dump1090": _dump1090,
     "rtl_433": _rtl_433,
     "direwolf": _direwolf,
     "multimon": _multimon,
+    "ais-catcher": _ais_catcher,
+    "acarsdec": _acarsdec,
 }
 
 
@@ -483,6 +690,26 @@ _DEMO_OUTPUT = {
     "rtl_433": {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5, "humidity": 81},
     "direwolf": {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"},
     "multimon": {"protocol": "POCSAG1200", "address": 1234567, "message": "TEST"},
+    "ais-catcher": {
+        "class": "AIS",
+        "type": 1,
+        "mmsi": 269000001,
+        "lat": 46.41,
+        "lon": 6.52,
+        "speed": 7.5,
+        "channel": "A",
+    },
+    "acarsdec": {
+        "station_id": "acars",
+        "freq": 131.725,
+        "channel": 1,
+        "level": -21.4,
+        "mode": "2",
+        "label": "H1",
+        "tail": ".HB-JXA",
+        "flight": "EZS45KP",
+        "text": "TEST MESSAGE",
+    },
 }
 
 
@@ -497,7 +724,7 @@ def demo_command(st: Station) -> list[str]:
     """A stand-in job: prints one JSON line every few seconds."""
     if st.run == "sdrdsp":
         return sdrdsp_jobs.demo_command(st)
-    sample = _DEMO_OUTPUT.get(st.decoder or "", {"note": f"{st.run} running"})
+    sample = _DEMO_OUTPUT.get(decoder_name(st.decoder), {"note": f"{st.run} running"})
     code = (
         "import json,random,sys,time\n"
         f"m={sample!r}\n"
@@ -542,10 +769,12 @@ def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]
         except ValueError as exc:
             raise CommandError(str(exc)) from None
     try:
-        builder = DECODERS[st.decoder or ""]
+        builder = DECODERS[decoder_name(st.decoder)]
     except KeyError:
         raise CommandError(
             f"station {st.name!r}: unknown decoder {st.decoder!r} "
             f"(known: {', '.join(sorted(DECODERS))})"
         ) from None
+    if st.decoder != decoder_name(st.decoder):
+        st = replace(st, decoder=decoder_name(st.decoder))
     return builder(st, dev, spec, s) + extra

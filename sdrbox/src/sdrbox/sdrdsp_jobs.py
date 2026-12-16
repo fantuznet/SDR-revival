@@ -5,6 +5,11 @@
     record: {device: airspy, run: sdrdsp, command: record, freq: 137.9M,
              rate: 2.5M, channel: 200k, seconds: 900}
     multi:  {device: airspy, run: sdrdsp, command: multi, receivers: /etc/sdrbox/2m.toml}
+    hunt:   {device: rtl-2, run: sdrdsp, command: hunt, band: 868, threshold: 12}
+            (`sdrdsp gadget hunt`: a recording of every burst in <data dir>/hunt)
+    invent: {device: airspy, run: sdrdsp, command: invent, name: meteors}
+            (`sdrdsp invent live`: an experiment on the live radio, one JSON
+            result per block; freq/rate/seconds default per experiment)
 
 `source: file:<path>.sigmf-meta` replaces the radio with a recording (replay
 and tests); a relative path is taken from the data directory.
@@ -19,6 +24,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,7 +35,23 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi")
+COMMANDS = ("rx", "record", "multi", "hunt", "invent")
+# Inventions that run on live IQ from a radio, with their default frequency
+# (None: the station gives freq), analysis rate and block length. The same
+# table as sdrdsp/inventions/live.py LIVE (kind "iq"); a test keeps them equal.
+INVENT_LIVE: dict[str, tuple[float | None, float, float]] = {
+    "meteors": (143.049e6, 8000, 60),
+    "hydrogen": (1420.405751e6, 2.4e6, 60),
+    "presence": (None, 8000, 60),
+    "navaids": (None, 48000, 10),
+    "trunk-id": (None, 96000, 5),
+    "doppler-pass": (None, 48000, 600),
+    "sid": (23.4e3, 48000, 300),
+    "sferics": (10e3, 96000, 60),
+}
+HUNT_BANDS = ("315", "433", "868", "915")  # sdrdsp.gadgets.hunt.BANDS
+# Receive commands sdrbox pipes into a decoder (FM audio, raw IQ); not stations.
+PIPE_COMMANDS = ("rx", "iq")
 MODES = ("wbfm", "nbfm", "am")
 EVENT_KINDS = ("signal", "morse")
 FORMATS = ("ci16_le", "cf32_le")
@@ -91,6 +113,26 @@ def validate(raw: dict[str, Any]) -> None:
             raise ValueError("sdrdsp multi needs receivers: <path to receivers.toml>")
         if source is not None:
             raise ValueError("sdrdsp multi takes its devices from the receivers file, not source")
+    if command == "hunt":
+        if str(raw.get("band", "433")) not in HUNT_BANDS:
+            raise ValueError(f"sdrdsp hunt band must be one of {', '.join(HUNT_BANDS)}")
+        if raw.get("threshold") is not None:
+            float(raw["threshold"])
+    if command == "invent":
+        name = str(raw.get("name", ""))
+        if name not in INVENT_LIVE:
+            raise ValueError(
+                f"sdrdsp invent needs name: one of {', '.join(INVENT_LIVE)} "
+                "(the experiments that take live IQ; `sdrdsp invent live-list`)"
+            )
+        if INVENT_LIVE[name][0] is None and "freq" not in raw:
+            raise ValueError(f"sdrdsp invent {name} needs 'freq' (what to listen to)")
+        for key in ("seconds", "blocks"):
+            if raw.get(key) is not None and float(raw[key]) <= 0:
+                raise ValueError(f"{key} must be positive")
+        opts = raw.get("set") or {}
+        if not isinstance(opts, dict):
+            raise ValueError("set must be a mapping of experiment options")
     for key in ("center", "channel"):
         if key in raw:
             parse_hz(raw[key])
@@ -190,6 +232,10 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             argv += ["--seconds", str(x["seconds"])]
         return assert_receive_only(argv)
     target = device_spec(st, dev, spec, s)
+    if command == "hunt":
+        return assert_receive_only(_hunt_argv(prefix, target, st, spec, s))
+    if command == "invent":
+        return assert_receive_only(_invent_argv(prefix, target, st, spec))
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":
         argv.append(x["mode"])
@@ -225,6 +271,51 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     return assert_receive_only(argv)
 
 
+def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s: Settings):
+    x = st.extra
+    out = Path(str(x.get("out") or s.data_dir / "hunt")).expanduser()
+    if not out.is_absolute():
+        out = s.data_dir / out
+    argv = [*prefix, "gadget", "hunt", "--source", target, "--band", str(x.get("band", "433"))]
+    argv += ["--out", str(out)]
+    if st.freq:
+        argv += ["--freq", str(st.freq)]
+    if x.get("threshold") is not None:
+        argv += ["--threshold", f"{float(x['threshold']):g}"]
+    # hunt takes rate, gain and Soapy settings; no upconverter or ppm.
+    flags = hardware_flags(st, spec)
+    keep, i = [], 0
+    while i < len(flags):
+        if flags[i] in ("--rate", "--gain", "--setting"):
+            keep += flags[i : i + 2]
+        i += 2
+    argv += keep
+    if x.get("seconds"):
+        argv += ["--seconds", str(x["seconds"])]
+    return argv
+
+
+def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) -> list[str]:
+    """`sdrdsp invent live`: sdrbox holds the lease (--leased); rate is the analysis rate."""
+    x = st.extra
+    argv = [*prefix, "invent", "live", str(x["name"]), target, "--leased"]
+    if st.freq:
+        argv += ["--freq", str(st.freq)]
+    if st.rate:
+        argv += ["--rate", str(st.rate)]
+    for key in ("seconds", "blocks"):
+        if x.get(key) is not None:
+            argv += [f"--{key}", f"{float(x[key]):g}" if key == "seconds" else str(int(x[key]))]
+    if target.startswith("file:"):
+        argv.append("--realtime")  # a replay behaves like the radio would
+    else:
+        flags = hardware_flags(replace(st, rate=None), spec)
+        argv += flags
+    for key, value in (x.get("set") or {}).items():
+        argv += ["--set", f"{key}={value}"]
+    return argv
+
+
 def assert_receive_only(argv: Iterable[str]) -> list[str]:
     """Last check before a command runs: an sdrdsp receive job, nothing that sends."""
     argv = [str(a) for a in argv]
@@ -234,7 +325,11 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
         sub = argv[i + 1]
     except (ValueError, IndexError):
         raise NeverTransmit(f"not an sdrdsp command: {argv}") from None
-    if bad or sub not in COMMANDS:
+    if sub == "gadget":  # of the gadgets only the hunter, which only listens
+        sub = argv[i + 2] if len(argv) > i + 2 else ""
+    if sub == "invent" and (len(argv) <= i + 2 or argv[i + 2] != "live"):
+        sub = ""  # of the inventions only `live`, which only listens
+    if bad or sub not in (*COMMANDS, *PIPE_COMMANDS):
         raise NeverTransmit(f"refusing {' '.join(argv)}: sdrbox never transmits")
     return argv
 
@@ -251,6 +346,14 @@ _DEMO = {
 def demo_code(st: Station) -> str:
     """Stand-in job for --simulate demo: sdrdsp-shaped JSON lines, no GNU Radio."""
     x = st.extra
+    if x.get("command") == "invent":
+        res = {"event": "invent", "name": x.get("name"), "freq": st.freq, "result": {"count": 1}}
+        return (
+            "import json,time\n"
+            "b=0\n"
+            "while True:\n"
+            f"    print(json.dumps({{**{res!r},'block':b}}),flush=True); b+=1; time.sleep(5)\n"
+        )
     if x.get("command") == "record":
         path = f"/srv/sdr/recordings/{st.name}/demo.sigmf-data"
         start = {"event": "recording", "state": "start", "path": path, "freq": st.freq}

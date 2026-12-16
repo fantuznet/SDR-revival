@@ -17,6 +17,7 @@
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
+    python3 -m sdrdsp invent  live meteors airspy        # one of them on a live radio
     python3 -m sdrdsp weak    scan rec.sigmf-meta        # signals below the noise floor
     python3 -m sdrdsp context fetch                      # quakes, storms, Kp, flares, ionosondes
     python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
@@ -176,6 +177,48 @@ def cmd_multi(args):
     _run(tb, args.seconds, meter if args.meter else None)
 
 
+def cmd_iq(args):
+    """A slice of the band as raw ci16_le IQ on a file descriptor, for decoders
+    that read IQ (AIS-catcher, acarsdec) from radios they cannot open."""
+    from gnuradio import blocks, gr
+
+    from .chains import Channelizer
+    from .sinks import fd_number
+    from .sources import open_source
+
+    spec = parse_spec(args.device)
+    freq = parse_hz(args.freq)
+    center = parse_hz(args.center) if args.center else None
+    out_rate = parse_hz(args.channel)
+    fd = fd_number(args.out)
+    src = open_source(
+        spec,
+        freq=center or freq,
+        rate=parse_hz(args.rate) if args.rate else None,
+        gain=args.gain,
+        settings=_settings(args.setting),
+        upconverter=parse_hz(args.upconverter),
+        ppm=args.ppm,
+        throttle=args.realtime,
+    )
+    tb = gr.top_block("sdrdsp iq")
+    chain = [src.block]
+    if out_rate != src.sample_rate or freq != src.center:
+        chain.append(Channelizer(src.sample_rate, freq - src.center, out_rate, out_rate * 0.4))
+    if args.seconds:
+        chain.append(blocks.head(gr.sizeof_gr_complex, int(out_rate * args.seconds)))
+    chain += [
+        blocks.complex_to_interleaved_short(False, 32767.0),
+        blocks.file_descriptor_sink(gr.sizeof_short, fd),
+    ]
+    tb.connect(*chain)
+    print(
+        f"{src.description}\nIQ at {fmt_hz(freq)}, {out_rate / 1e3:g} kS/s ci16_le -> fd {fd}",
+        file=sys.stderr,
+    )
+    _run(tb, None)
+
+
 def cmd_record(args):
     from gnuradio import blocks, gr
 
@@ -289,6 +332,12 @@ def recording_fields(args, spec, src, rate) -> dict:
 
 def cmd_testsignal(args):
     from .testsignal import write_test_recording
+
+    if args.ais:
+        from .aisgen import write_recording
+
+        print(write_recording(args.base, args.ais, rate=parse_hz(args.rate), snr_db=args.snr))
+        return
 
     meta = write_test_recording(
         args.base,
@@ -554,6 +603,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rec.set_defaults(fn=cmd_record)
 
+    iq = sub.add_parser("iq", help="stream a slice of the band as ci16_le IQ to a decoder (fd:3)")
+    hw(iq)
+    iq.add_argument("--channel", required=True, help="output sample rate (slice width), e.g. 288k")
+    iq.add_argument("--center", help="tune here and take freq out of the band (DC spike)")
+    iq.add_argument("--out", default="fd:3", help="fd:<n> (default fd:3)")
+    iq.add_argument("--realtime", action="store_true", help="play a recording at its real speed")
+    iq.set_defaults(fn=cmd_iq)
+
     ts = sub.add_parser("testsignal", help="write a synthetic SigMF recording (no hardware)")
     ts.add_argument("base", help="output path without extension")
     ts.add_argument("--mode", choices=["wbfm", "nbfm", "am"], default="nbfm")
@@ -567,6 +624,13 @@ def build_parser() -> argparse.ArgumentParser:
     ts.add_argument("--wpm", type=float, default=20.0, help="Morse speed")
     ts.add_argument(
         "--aprs", type=int, default=0, metavar="N", help="N APRS packets (AFSK1200) as the audio"
+    )
+    ts.add_argument(
+        "--ais",
+        type=int,
+        default=0,
+        metavar="N",
+        help="N AIS position reports (GMSK) around 162 MHz instead (--rate, --snr apply)",
     )
     ts.set_defaults(fn=cmd_testsignal)
 
@@ -615,6 +679,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .hub.cli import add_parser as add_hub
 
     add_hub(sub)
+
+    from .gadgets.cli import add_parser as add_gadget
+
+    add_gadget(sub)
 
     tx = sub.add_parser(
         "tx-test", help="low-power CW/NBFM/APRS/playback test with ID (licensed hams)"

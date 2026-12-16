@@ -54,7 +54,7 @@ a stations file:
 | --- | --- |
 | Two or three RTL sticks | ADS-B (`readsb`) on the one you pick (default the V3), ISM (`rtl_433`) plus airband on the second (NESDR), APRS (Direwolf, 144.800 MHz) on a third |
 | One RTL stick | ADS-B, with ISM as a second station |
-| Airspy R2 | asks for a SpyVerter: yes gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
+| Airspy R2 | asks for a SpyVerter (default **no**, also with `--yes`; `--spyverter` to say yes): yes writes `upconverter: spyverter` on the device and gives HF profiles with a 120 MHz offset and bias tee on, no gives 2 m / 70 cm and a Meteor recorder |
 | bladeRF x115 | asks for an XB-200: yes gives 6 m / 2 m / 70 cm (`xb200: auto`), no gives 70 cm / 23 cm (the x115 starts at 300 MHz) |
 | HackRF | `run: free`: it is the TX device for GNU Radio, SDR++ and the PortaPack |
 
@@ -121,8 +121,9 @@ text lines are parsed into the same kind of message.
 Every decode is kept in SQLite (`/var/lib/sdrbox/messages.db`, WAL mode;
 `--db PATH` or `store: {path: ...}` to move it, `--no-store` to turn it
 off). Each message gets a kind (`adsb`, `ais`, `aprs`, `pager`, `ism`,
-`other`) and its key fields in indexed columns (ICAO hex and flight, MMSI
-and ship name, callsign, pager address, sensor model and id); the whole
+`acars`, `other`) and its key fields in indexed columns (ICAO hex and flight, MMSI
+and ship name, callsign, pager address, sensor model and id, ACARS
+registration and text); the whole
 message is kept as JSON. Search is full text (SQLite FTS5, LIKE where the
 library lacks it). readsb and dump1090 write `aircraft.json` instead of
 printing lines, so sdrbox reads `/run/sdrbox-jobs/decoded/<station>/aircraft.json`

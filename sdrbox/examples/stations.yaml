@@ -23,7 +23,9 @@ devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}   # ADS-B antenna
   nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}   # VHF/UHF antenna
   rtl-3:   {match: {driver: rtlsdr, serial: "00000003"}}   # 2 m antenna
-  airspy:  {match: {driver: airspy}, clock: external}
+  # upconverter: only when one is fitted (spyverter = 120 MHz LO). Without it
+  # the Airspy covers 24 MHz-1.8 GHz and the hf station below cannot work.
+  airspy:  {match: {driver: airspy}, clock: external, upconverter: spyverter}
   bladerf: {match: {driver: bladerf}, options: {xb200: auto}}
   hackrf:  {match: {driver: hackrf}, clock: external}
 
@@ -37,6 +39,10 @@ stations:
   # The same on the Airspy, HackRF or bladeRF: sdrdsp demodulates and feeds
   # Dire Wolf (or multimon-ng). Here rate: is the radio's sample rate.
   aprs-airspy: {device: airspy, run: decoder, decoder: direwolf, freq: 144.8M, autostart: false}
+  # Ships (AIS, map on :8100) and aircraft messages (ACARS), docs/ais-acars.md.
+  # Built by scripts/10-ais-acars.sh; any of the four radios.
+  ships:   {device: airspy, run: decoder, decoder: ais-catcher, freq: 162M, autostart: false}
+  acars:   {device: nesdr, run: decoder, decoder: acarsdec, freq: 131.725M, autostart: false}
   airband: {device: nesdr, run: openwebrx, profiles: [airband], autostart: false}
   hf:      {device: airspy, run: openwebrx, profiles: [40m, 20m], offset: 120M, bias_tee: true}
   vhf-uhf: {device: bladerf, run: openwebrx, profiles: [2m, 70cm]}

@@ -43,6 +43,7 @@ def audio_sink(target: str) -> gr.basic_block:
         hier.connect(hier, to_s16, udp)
         return hier
     if kind == "fd":
+        fd_number(target)
         from fractions import Fraction
 
         from gnuradio import filter as gr_filter
@@ -67,3 +68,12 @@ def audio_sink(target: str) -> gr.basic_block:
     raise ValueError(
         f"unknown output {target!r} (audio, wav:<path>, udp:<host>:<port>, fd:<n>, null)"
     )
+
+
+def fd_number(target: str) -> int:
+    """The descriptor of 'fd:<n>' or 'fd:<n>:<rate>'."""
+    kind, _, rest = target.partition(":")
+    fd_text = rest.partition(":")[0]
+    if kind != "fd" or not fd_text.isdigit():
+        raise ValueError("fd: needs a file descriptor number, e.g. fd:3 or fd:3:22050")
+    return int(fd_text)

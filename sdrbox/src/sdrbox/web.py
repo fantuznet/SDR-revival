@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import health
+from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
 from .extensions import Extension
@@ -266,6 +267,7 @@ def create_app(
             "path": str(stations_file.path) if stations_file else None,
             "devices": list(manager.config.devices),
             "run_types": list(RUN_TYPES),
+            "decoders": sorted(DECODERS),
             "stations": raw,
         }
 
@@ -279,7 +281,12 @@ def create_app(
         if not isinstance(body, dict) or not isinstance(body.get("station"), dict):
             raise HTTPException(400, 'body must be {"station": {...}}')
         try:
-            saved = ed.upsert(name, body["station"], rename_from=body.get("rename_from"))
+            saved = ed.upsert(
+                name,
+                body["station"],
+                rename_from=body.get("rename_from"),
+                check=manager.check_command,
+            )
         except EditError as exc:
             raise HTTPException(422, str(exc)) from None
         return apply(saved)

@@ -27,6 +27,54 @@ cut one: [docs/releasing.md](docs/releasing.md).
   for the CW/MCW message, `--max-seconds`, `--check` (the plan as JSON, no
   GNU Radio needed), a device with Soapy args (`hackrf:serial=...`), and
   `sdrdsp tx-bands` (the allowlist as JSON).
+- Every receiver's dropdown in the dashboard now lists everything that radio
+  can do, from one capability table (`sdrbox/src/sdrbox/capabilities.py`):
+  explore (free for SDR++ / GNU Radio), live spectrum, decoders, watches,
+  the burst hunter, a Meteor recording, the live experiments, and its
+  hardware facts. What the hardware cannot do stays listed, greyed out,
+  with the reason. A pick runs as a menu station `<feature>@<radio>` under
+  the same lease and TX guard. `GET /api/features`,
+  `POST /api/devices/{name}/features/{id}/start`
+  ([docs/dashboard.md](docs/dashboard.md#every-radios-menu)).
+- `sdrdsp invent live`: the experiments on a live stream, IQ from a radio
+  in blocks, or text from a decoder pipe, a growing log or an sdrbox
+  station's feed; one JSON result per update. Refuses a radio an sdrbox
+  station holds, skips blocks while the TX guard is active.
+  `sdrdsp invent live-list`; `run: sdrdsp`, `command: invent` stations
+  ([docs/inventions.md](docs/inventions.md#live-input-sdrdsp-invent-live)).
+- Device key `upconverter:` (`spyverter`, `ham-it-up` or the LO, e.g. `120M`):
+  the only thing that makes sdrbox count HF through a converter. Health
+  warns about a station `offset:` on a device that declares none.
+- Ships and aircraft messages: `decoder: ais-catcher` (AIS, 162 MHz, with
+  AIS-catcher's ship map on port 8100) and `decoder: acarsdec` (ACARS,
+  131 MHz, Europe's channels by default, `channels:` for others), on all
+  four radios and on edge-node radios. AIS-catcher drives an RTL-SDR, Airspy
+  or HackRF itself and acarsdec an RTL-SDR or Airspy; the other cases get a
+  slice of IQ from the new `sdrdsp iq`. `scripts/10-ais-acars.sh` builds
+  AIS-catcher v0.71, libacars v2.2.3 and acarsdec v4.7 at pinned commits
+  (also in the live and Pi images); new message kind `acars`;
+  `sdrdsp testsignal --ais N`; CI job "AIS and ACARS build";
+  docs/ais-acars.md.
+- The dashboard's station editor refuses a decoder the radio cannot run when
+  you save (with the reason), offers the decoder names, and takes the names
+  people type (`multimon-ng`, `ais`, `acars`, `dire wolf`). The "only one
+  station may autostart" error says how to fix it.
+- Gadgets in the spirit of the Flipper Zero and PortaPack Mayhem,
+  `sdrdsp gadget ...` ([docs/gadgets.md](docs/gadgets.md)): `convert`
+  (Flipper `.sub` RAW/BinRAW and Mayhem `.C16`/`.C8` to and from SigMF),
+  `pulses` (ProtoView-style analyzer: frames, PWM/pulse-distance/Manchester,
+  bits, chip family), `hunt` (signal hunter: a SigMF snippet and a
+  `hunt.jsonl` line for every burst; also a `run: sdrdsp`, `command: hunt`
+  station), `bestiary` (every rtl_433 device type heard, rarity and
+  achievements, IDs hashed), `fox` (fox-hunt level bar and rising beep),
+  and for licensed amateurs `paint` (text or pictures on a waterfall),
+  `pocsag` (make and decode pages) and `chat` (AX.25 AFSK 1200 messages).
+  The three that can transmit write a SigMF file by default and go on air
+  only with `--tx`, inside an allowed band, with a callsign and Morse ID,
+  through the TX guard. No replay of others' remotes, no rolling-code
+  attacks, no jamming.
+- Dashboard **Gadgets** panel and `GET /api/gadgets`: the bestiary from
+  the message store and the hunter's latest catches.
 
 - APRS (`decoder: direwolf`) and pager (`decoder: multimon`) stations run on
   an Airspy, HackRF or bladeRF, and on a radio on an edge node: `sdrdsp rx`
@@ -138,6 +186,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- `sdrbox setup` no longer assumes the Airspy has a SpyVerter: the question
+  defaults to no, also with `--yes` (`--spyverter` to say yes), and a yes
+  writes `upconverter: spyverter` on the device.
 - Raspberry Pi and live images: ADS-B works with all four radios out of the
   box. Besides readsb they now carry `airspy_adsb` (Airspy), `bladeRF_adsb`
   and the verified ADS-B FPGA images for the bladeRF 1 x40/x115; the live
@@ -184,6 +235,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Dashboard and kiosk dropdowns closed by themselves and clicks went missing:
+  every live update (about once a second) rebuilt the receiver cards, station
+  table and panels with `innerHTML`, so an open menu closed, its pick snapped
+  back, and a click or tap held across an update landed on a node that was
+  gone. The pages now update in place (`static/dom.js`) and leave a dropdown
+  alone while it is in use.
 - OpenWebRX+ showed "No SDR devices available" on a fresh package install:
   sdrbox wrote the device list to `/var/lib/openwebrx/settings.json`, but
   `openwebrx/docker-compose.yml` mounted `openwebrx/data/` from the checkout,

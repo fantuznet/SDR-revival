@@ -33,9 +33,33 @@ class DeviceSpec:
     # "external": the radio runs from the 10 MHz reference (GPSDO) instead of
     # its own crystal, so its clock error is ~0 and `ppm` must stay 0.
     clock: str = "internal"
+    # LO of an upconverter fitted in front of the radio (Hz), 0 = none. Only
+    # what is written here counts: nothing assumes a SpyVerter is fitted.
+    upconverter: int = 0
 
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
+
+
+# Other names people type for decoders; the station gets the real one.
+DECODER_ALIASES = {
+    "multimon-ng": "multimon",
+    "dire-wolf": "direwolf",
+    "dire wolf": "direwolf",
+    "aprs": "direwolf",
+    "ais": "ais-catcher",
+    "aiscatcher": "ais-catcher",
+    "acars": "acarsdec",
+    "dump1090-fa": "dump1090",
+    "rtl433": "rtl_433",
+    "adsb": "readsb",
+}
+
+
+def decoder_name(name: str | None) -> str:
+    """The decoder a station means: 'multimon-ng' and 'ais' work too."""
+    key = (name or "").strip()
+    return DECODER_ALIASES.get(key.lower(), key)
 
 
 @dataclass(frozen=True)
@@ -142,6 +166,8 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
     decoder = raw.get("decoder")
     if decoder is not None and not isinstance(decoder, str):
         raise ConfigError(f"station {name!r}: decoder must be a name, got {decoder!r}")
+    if decoder is not None:
+        decoder = decoder_name(decoder)
     return Station(
         name=name,
         device=device,
@@ -207,6 +233,28 @@ def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
     return clock
 
 
+# Upconverters by name (LO in Hz): `upconverter: spyverter` on a device.
+UPCONVERTERS = {"spyverter": 120_000_000, "ham-it-up": 125_000_000}
+
+
+def _upconverter(name: str, raw: Any) -> int:
+    if raw in (None, False, 0, "0", "none", "no", ""):
+        return 0
+    key = str(raw).strip().lower()
+    if key in UPCONVERTERS:
+        return UPCONVERTERS[key]
+    try:
+        lo = parse_hz(raw)
+    except ValueError:
+        lo = -1
+    if not 1_000_000 <= lo <= 1_000_000_000:
+        raise ConfigError(
+            f"device {name!r}: upconverter is none, {', '.join(UPCONVERTERS)} or its LO "
+            f"(e.g. 120M), got {raw!r}"
+        )
+    return lo
+
+
 def parse(data: dict[str, Any]) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("stations file must be a mapping with 'devices' and 'stations'")
@@ -225,6 +273,7 @@ def parse(data: dict[str, Any]) -> Config:
             ppm=ppm,
             power=_power(name, raw.get("power")),
             clock=_clock(name, raw, ppm),
+            upconverter=_upconverter(name, raw.get("upconverter")),
         )
     stations = {
         name: _station(name, raw, devices)
@@ -234,7 +283,9 @@ def parse(data: dict[str, Any]) -> Config:
         auto = [s.name for s in stations.values() if s.device == dev and s.autostart]
         if len(auto) > 1:
             raise ConfigError(
-                f"device {dev!r}: only one station may autostart, found {', '.join(auto)}"
+                f"device {dev!r}: only one station may autostart, found {', '.join(auto)}; "
+                "set autostart: false (untick Start at boot) on all but one, and start "
+                "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
     from . import remotes
