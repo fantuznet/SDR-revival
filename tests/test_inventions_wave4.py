@@ -90,6 +90,11 @@ def test_gps_tof_run_from_a_recording(tmp):
     low = _sigmf(tmp, "slow", x[:20000], 1e6, gps_tof.L1)
     with pytest.raises(ValueError, match="too low"):
         gps_tof.run(low, {})
+    # a capture tuned a quarter of the rate above L1 (as an RTL-SDR live run did)
+    shift = rate / 4
+    moved = x * np.exp(-2j * np.pi * shift * np.arange(len(x)) / rate)
+    quarter = gps_tof.run(_sigmf(tmp, "quarter", moved, rate, gps_tof.L1 + shift), {"skip": 0.001})
+    assert {s["prn"] for s in quarter["satellites"]} == {t["prn"] for t in truth}
     off = _sigmf(tmp, "off", x, rate, 1090e6)
     with pytest.raises(ValueError, match=r"1575\.42"):
         gps_tof.run(off, {})

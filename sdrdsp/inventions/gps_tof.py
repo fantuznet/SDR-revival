@@ -216,7 +216,9 @@ def run(path: str, opts: dict) -> dict:
     iq, rate, centre = read_iq(path, None)
     if rate < 1.9e6:
         raise ValueError(f"sample rate {rate:g} S/s is too low: GPS C/A needs 2 MS/s or more")
-    if centre and abs(centre - L1) > max(rate / 2 - 1.0e6, 0.0) + 50e3:
+    # Off-centre is fine while L1 stays well inside the band (a quarter of the
+    # rate off, as a DC-dodging capture does, still leaves most of the main lobe).
+    if centre and abs(centre - L1) > rate / 2 - 0.4e6:
         raise ValueError(
             f"recording is centred at {centre / 1e6:.3f} MHz; GPS L1 is 1575.42 MHz (record there)"
         )

@@ -202,3 +202,29 @@ def test_sdrbox_knows_the_same_live_experiments():
         if lv.kind == "lines" and lv.feed
     }
     assert {n: v[:2] for n, v in INVENT_FEED.items()} == feed
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "offset"),
+    [("gps-tof", "rtlsdr", 0.0), ("echo-tof", "hackrf", 0.0), ("hydrogen", "rtlsdr", None)],
+)
+def test_wideband_spread_signals_are_tuned_centred(monkeypatch, name, kind, offset):
+    """GPS (and a DAB block) fill the whole block: tuning a quarter of the rate
+    away to dodge the DC spike pushed L1 half out of an RTL-SDR capture."""
+    import sdrdsp.sources
+    from sdrdsp.devices import parse_spec
+    from sdrdsp.inventions import live
+
+    tuned = {}
+
+    def fake_open(spec, freq=None, **hw):
+        tuned["freq"], tuned["rate"] = freq, hw["rate"]
+        return object()
+
+    monkeypatch.setattr(sdrdsp.sources, "open_source", fake_open)
+    monkeypatch.setattr(live, "iq_blocks", lambda *a, **k: iter(()))
+    lv = live.LIVE[name]
+    hw = {"rate": lv.rate}
+    list(live.radio_blocks(parse_spec(kind), lv.freq, None, 1.0, hw, lv))
+    want = tuned["rate"] / 4 if offset is None else offset
+    assert tuned["freq"] - lv.freq == pytest.approx(want)
