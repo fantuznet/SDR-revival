@@ -291,6 +291,20 @@ def make_entry(reports: Sequence[dict], commit: str | None = None) -> dict:
     }
 
 
+def find_entry(data: dict, key: str, report: dict) -> tuple[str, dict | None]:
+    """The entry for key; else one of the same label and mode on another CPU
+    level or VOLK profile (shared runners land on different CPU models)."""
+    machines = data.get("machines", {})
+    if key in machines:
+        return key, machines[key]
+    label = _slug(report.get("label", ""))
+    mode = "quick" if report.get("quick") else "full"
+    for other in sorted(machines):
+        if other.startswith(label + "-") and other.endswith("-" + mode):
+            return other, machines[other]
+    return key, None
+
+
 def load_baselines(path: Path) -> dict:
     if not path.exists():
         return {"schema": SCHEMA, "machines": {}}
@@ -320,9 +334,15 @@ def cmd_check(args, out) -> int:
         out.write(f"error: {exc}\n")
         return 2
     key = args.key or machine_key(reports[0])
-    entry = data["machines"].get(key)
+    used, entry = find_entry(data, key, reports[0])
     ok, rows = check(reports, entry)
     text = markdown(rows, key, entry, reports[0])
+    if entry is not None and used != key:
+        text += (
+            f"\nNo baseline for `{key}` itself (another CPU level or VOLK profile than "
+            f"recorded): compared with `{used}`, speeds scaled by the speed index. "
+            "Record this machine too to compare like with like.\n"
+        )
     if args.print_entry or entry is None:
         text += (
             "\n<details><summary>Baseline entry from this run</summary>\n\n```json\n"

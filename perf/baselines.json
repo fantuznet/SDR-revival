@@ -1,1 +1,1529 @@
-{"schema": 1, "machines": {}}
+{
+ "schema": 1,
+ "machines": {
+  "debian-trixie-arm64-armv8-a-quick": {
+   "label": "debian:trixie arm64",
+   "recorded": "2026-12-16",
+   "commit": null,
+   "cpu": "Neoverse-N2",
+   "speed_index": 3.7045000000000003,
+   "metrics": {
+    "decoders / Dire Wolf AFSK1200 (atest) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / Dire Wolf AFSK1200 (atest) :: realtime_x": {
+     "value": 23.86017,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: realtime_x": {
+     "value": 401.338912,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / peak memory": {
+     "value": 95.914,
+     "unit": "MB"
+    },
+    "decoders / sdrdsp morse events on a 48 kS/s channel :: realtime_x": {
+     "value": 1067.215549,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / sdrdsp signal events on a 48 kS/s channel :: realtime_x": {
+     "value": 1156.336888,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.150403,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.152652,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.451208,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.310433,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.225234,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.923202,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.130398,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.680254,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.300435,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.240248,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.22227,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.458901,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.191893,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.635848,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.780909,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.321231,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
+     "value": 0.234495,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: realtime_x": {
+     "value": 1.687137,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.136326,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 17.216898,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / GPU channelizer error against the CPU, 32 channels": {
+     "value": 0.22,
+     "unit": "ppm of peak"
+    },
+    "dsp / GPU memory for a 32-channel plan at 10 MS/s": {
+     "value": 3.562,
+     "unit": "MiB"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: cpu_per_channel": {
+     "value": 0.355262,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: realtime_x": {
+     "value": 7.274936,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.144105,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 16.998245,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: cpu_per_channel": {
+     "value": 0.578272,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: realtime_x": {
+     "value": 4.00054,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.242645,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 7.129167,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / peak memory": {
+     "value": 256.785,
+     "unit": "MB"
+    },
+    "dsp / spectrum FFT 4096 points :: realtime_x": {
+     "value": 0.777433,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / spectrum FFT 65536 points :: realtime_x": {
+     "value": 0.564179,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / GNU Radio source to sink :: realtime_x": {
+     "value": 1.600756,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci16_le to cf32 :: realtime_x": {
+     "value": 8.584154,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci8 to cf32 :: realtime_x": {
+     "value": 16.55824,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert cu8 to cf32 :: realtime_x": {
+     "value": 111.483331,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / peak memory": {
+     "value": 96.602,
+     "unit": "MB"
+    },
+    "stream / pipe between processes :: realtime_x": {
+     "value": 2.51046,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s": {
+     "value": 22.676,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: baud_ppm": {
+     "value": -5.28,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: tone_hz": {
+     "value": 1.05,
+     "unit": "Hz"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s": {
+     "value": 20.833,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: baud_ppm": {
+     "value": -0.0,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: tone_hz": {
+     "value": 1.03,
+     "unit": "Hz"
+    },
+    "tx / CW key edge rise time (10-90 %)": {
+     "value": 2.918,
+     "unit": "ms"
+    },
+    "tx / CW keying edge error, worst over 13-30 wpm": {
+     "value": 10.281,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf)": {
+     "value": 10.917263,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.417868,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 53.1,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.5,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: latency_us": {
+     "value": -399.0,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 1.2,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -2.06,
+     "unit": "dBFS"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1548.0,
+     "unit": "samples"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / peak memory": {
+     "value": 127.957,
+     "unit": "MB"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf)": {
+     "value": 11.185045,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.456394,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 51.5,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.6,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: latency_us": {
+     "value": -400.0,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 1.2,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1532.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf)": {
+     "value": 10.637333,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: cpu_per_s": {
+     "value": 0.936127,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: edge_error_us": {
+     "value": 22.6,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: first_sample_ms": {
+     "value": 1.4,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: latency_us": {
+     "value": -400.2,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: longest_stall_ms": {
+     "value": 18.1,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: samples_error": {
+     "value": -3054.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf)": {
+     "value": 10.932649,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.463063,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.7,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 0.8,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1528.0,
+     "unit": "samples"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    }
+   }
+  },
+  "debian-trixie-x86-64-x86-64-v4-quick": {
+   "label": "debian:trixie x86-64",
+   "recorded": "2026-12-16",
+   "commit": null,
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "speed_index": 5.628500000000001,
+   "metrics": {
+    "decoders / Dire Wolf AFSK1200 (atest) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / Dire Wolf AFSK1200 (atest) :: realtime_x": {
+     "value": 16.085991,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: realtime_x": {
+     "value": 320.730212,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / peak memory": {
+     "value": 99.109,
+     "unit": "MB"
+    },
+    "decoders / sdrdsp morse events on a 48 kS/s channel :: realtime_x": {
+     "value": 1195.462379,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / sdrdsp signal events on a 48 kS/s channel :: realtime_x": {
+     "value": 1374.982677,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.256097,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.721329,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.763787,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.220307,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.370918,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.579195,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.23696,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.405081,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.529642,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.168784,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.389492,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.277161,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.306753,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.144177,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 1.248964,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.246957,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
+     "value": 0.37317,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: realtime_x": {
+     "value": 1.133517,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.183489,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 14.048148,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / GPU channelizer error against the CPU, 32 channels": {
+     "value": 0.256,
+     "unit": "ppm of peak"
+    },
+    "dsp / GPU memory for a 32-channel plan at 10 MS/s": {
+     "value": 3.562,
+     "unit": "MiB"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: cpu_per_channel": {
+     "value": 0.490805,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: realtime_x": {
+     "value": 4.797015,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.173358,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 13.392556,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: cpu_per_channel": {
+     "value": 0.676546,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: realtime_x": {
+     "value": 3.430754,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.255534,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 7.252376,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / peak memory": {
+     "value": 313.723,
+     "unit": "MB"
+    },
+    "dsp / spectrum FFT 4096 points :: realtime_x": {
+     "value": 0.715999,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / spectrum FFT 65536 points :: realtime_x": {
+     "value": 0.477925,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / GNU Radio source to sink :: realtime_x": {
+     "value": 2.414498,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci16_le to cf32 :: realtime_x": {
+     "value": 5.022653,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci8 to cf32 :: realtime_x": {
+     "value": 9.654437,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert cu8 to cf32 :: realtime_x": {
+     "value": 62.554855,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / peak memory": {
+     "value": 100.324,
+     "unit": "MB"
+    },
+    "stream / pipe between processes :: realtime_x": {
+     "value": 1.09976,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s": {
+     "value": 22.676,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: baud_ppm": {
+     "value": -5.28,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: tone_hz": {
+     "value": 1.05,
+     "unit": "Hz"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s": {
+     "value": 20.833,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: baud_ppm": {
+     "value": -0.0,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: tone_hz": {
+     "value": 1.03,
+     "unit": "Hz"
+    },
+    "tx / CW key edge rise time (10-90 %)": {
+     "value": 2.918,
+     "unit": "ms"
+    },
+    "tx / CW keying edge error, worst over 13-30 wpm": {
+     "value": 10.281,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf)": {
+     "value": 8.024873,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.597747,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 53.1,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.0,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: latency_us": {
+     "value": -399.0,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 0.8,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -2.06,
+     "unit": "dBFS"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1552.0,
+     "unit": "samples"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / peak memory": {
+     "value": 135.617,
+     "unit": "MB"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf)": {
+     "value": 7.76921,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.661912,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 51.5,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.5,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: latency_us": {
+     "value": -400.0,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 0.6,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1528.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf)": {
+     "value": 7.314027,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: cpu_per_s": {
+     "value": 1.350277,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: edge_error_us": {
+     "value": 22.6,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: first_sample_ms": {
+     "value": 1.5,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: latency_us": {
+     "value": -400.2,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: longest_stall_ms": {
+     "value": 0.9,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: samples_error": {
+     "value": -3080.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf)": {
+     "value": 7.765124,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.660786,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.7,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 0.8,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1544.0,
+     "unit": "samples"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    }
+   }
+  },
+  "ubuntu-26-04-arm64-armv8-a-quick": {
+   "label": "ubuntu:26.04 arm64",
+   "recorded": "2026-12-16",
+   "commit": null,
+   "cpu": "Neoverse-N2",
+   "speed_index": 3.737,
+   "metrics": {
+    "decoders / Dire Wolf AFSK1200 (atest) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / Dire Wolf AFSK1200 (atest) :: realtime_x": {
+     "value": 23.682098,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: realtime_x": {
+     "value": 435.349211,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / peak memory": {
+     "value": 102.578,
+     "unit": "MB"
+    },
+    "decoders / sdrdsp morse events on a 48 kS/s channel :: realtime_x": {
+     "value": 1120.979395,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / sdrdsp signal events on a 48 kS/s channel :: realtime_x": {
+     "value": 1224.41263,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.145743,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.150656,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.480952,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.289002,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.212635,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.9232,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.135653,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.620819,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.322129,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.224779,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.213383,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.465614,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.184982,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.618946,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.838583,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.310409,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
+     "value": 0.220857,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: realtime_x": {
+     "value": 1.811614,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.131916,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 16.146642,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / GPU channelizer error against the CPU, 32 channels": {
+     "value": 0.22,
+     "unit": "ppm of peak"
+    },
+    "dsp / GPU memory for a 32-channel plan at 10 MS/s": {
+     "value": 3.562,
+     "unit": "MiB"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: cpu_per_channel": {
+     "value": 0.351278,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: realtime_x": {
+     "value": 6.443671,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.134532,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 16.647043,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: cpu_per_channel": {
+     "value": 0.575124,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: realtime_x": {
+     "value": 3.631255,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.254116,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 6.11453,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / peak memory": {
+     "value": 324.254,
+     "unit": "MB"
+    },
+    "dsp / spectrum FFT 4096 points :: realtime_x": {
+     "value": 0.9232,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / spectrum FFT 65536 points :: realtime_x": {
+     "value": 0.741236,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / GNU Radio source to sink :: realtime_x": {
+     "value": 1.581482,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci16_le to cf32 :: realtime_x": {
+     "value": 11.902596,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci8 to cf32 :: realtime_x": {
+     "value": 26.459727,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert cu8 to cf32 :: realtime_x": {
+     "value": 151.142628,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / peak memory": {
+     "value": 102.578,
+     "unit": "MB"
+    },
+    "stream / pipe between processes :: realtime_x": {
+     "value": 2.279904,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s": {
+     "value": 22.676,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: baud_ppm": {
+     "value": -5.28,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: tone_hz": {
+     "value": 1.05,
+     "unit": "Hz"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s": {
+     "value": 20.833,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: baud_ppm": {
+     "value": -0.0,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: tone_hz": {
+     "value": 1.03,
+     "unit": "Hz"
+    },
+    "tx / CW key edge rise time (10-90 %)": {
+     "value": 2.918,
+     "unit": "ms"
+    },
+    "tx / CW keying edge error, worst over 13-30 wpm": {
+     "value": 10.281,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf)": {
+     "value": 11.41718,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.401728,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 53.1,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.4,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: latency_us": {
+     "value": -399.0,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 10.2,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -2.06,
+     "unit": "dBFS"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1548.0,
+     "unit": "samples"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / peak memory": {
+     "value": 179.281,
+     "unit": "MB"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf)": {
+     "value": 11.773615,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.444703,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 51.5,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 2.1,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: latency_us": {
+     "value": -400.0,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 5.5,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1528.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf)": {
+     "value": 11.48836,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: cpu_per_s": {
+     "value": 0.936119,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: edge_error_us": {
+     "value": 22.6,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: first_sample_ms": {
+     "value": 1.6,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: latency_us": {
+     "value": -400.2,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: longest_stall_ms": {
+     "value": 13.4,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: samples_error": {
+     "value": -3054.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf)": {
+     "value": 11.673535,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.449935,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.6,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 14.2,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1534.0,
+     "unit": "samples"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    }
+   }
+  },
+  "ubuntu-26-04-x86-64-x86-64-v4-quick": {
+   "label": "ubuntu:26.04 x86-64",
+   "recorded": "2026-12-16",
+   "commit": null,
+   "cpu": "Intel(R) Xeon(R) 6975P-C",
+   "speed_index": 6.0745000000000005,
+   "metrics": {
+    "decoders / Dire Wolf AFSK1200 (atest) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / Dire Wolf AFSK1200 (atest) :: realtime_x": {
+     "value": 13.866162,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: decoded": {
+     "value": 12.0,
+     "unit": "packets"
+    },
+    "decoders / multimon-ng AFSK1200 (APRS) :: realtime_x": {
+     "value": 346.924027,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / peak memory": {
+     "value": 103.0,
+     "unit": "MB"
+    },
+    "decoders / sdrdsp morse events on a 48 kS/s channel :: realtime_x": {
+     "value": 1151.362252,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "decoders / sdrdsp signal events on a 48 kS/s channel :: realtime_x": {
+     "value": 1272.959091,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.260596,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.709523,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.482923,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.36217,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.489605,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 16 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.452712,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.256344,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 0.363816,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.375404,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.238703,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: cpu_per_channel": {
+     "value": 0.499931,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 32 NBFM channels from 10 MS/s, per-channel filters :: realtime_x": {
+     "value": 0.217302,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: cpu_per_channel": {
+     "value": 0.320734,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, CPU :: realtime_x": {
+     "value": 1.025599,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: cpu_per_channel": {
+     "value": 0.719828,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from 10 MS/s, FFT channelizer, GPU :: realtime_x": {
+     "value": 0.452712,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: cpu_per_channel": {
+     "value": 0.473811,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / 8 NBFM channels from one 10 MS/s stream (airspy) :: realtime_x": {
+     "value": 0.790188,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.201066,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / AM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 13.191209,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / GPU channelizer error against the CPU, 32 channels": {
+     "value": 0.256,
+     "unit": "ppm of peak"
+    },
+    "dsp / GPU memory for a 32-channel plan at 10 MS/s": {
+     "value": 3.562,
+     "unit": "MiB"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: cpu_per_channel": {
+     "value": 0.665765,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 10 MS/s (airspy) :: realtime_x": {
+     "value": 3.582188,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.204103,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 11.877521,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: cpu_per_channel": {
+     "value": 0.939118,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / NBFM receiver at 20 MS/s (hackrf) :: realtime_x": {
+     "value": 2.166433,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: cpu_per_channel": {
+     "value": 0.318304,
+     "unit": "cores \u00d7 speed"
+    },
+    "dsp / WBFM receiver at 2.4 MS/s (rtlsdr) :: realtime_x": {
+     "value": 6.614536,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / peak memory": {
+     "value": 323.629,
+     "unit": "MB"
+    },
+    "dsp / spectrum FFT 4096 points :: realtime_x": {
+     "value": 0.765495,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "dsp / spectrum FFT 65536 points :: realtime_x": {
+     "value": 0.456005,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / GNU Radio source to sink :: realtime_x": {
+     "value": 2.011688,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci16_le to cf32 :: realtime_x": {
+     "value": 6.142069,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert ci8 to cf32 :: realtime_x": {
+     "value": 13.708124,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / convert cu8 to cf32 :: realtime_x": {
+     "value": 75.787308,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "stream / peak memory": {
+     "value": 104.227,
+     "unit": "MB"
+    },
+    "stream / pipe between processes :: realtime_x": {
+     "value": 2.235575,
+     "unit": "x realtime \u00f7 speed"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s": {
+     "value": 22.676,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: baud_ppm": {
+     "value": -5.28,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 22050 S/s :: tone_hz": {
+     "value": 1.05,
+     "unit": "Hz"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s": {
+     "value": 20.833,
+     "unit": "us"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: baud_ppm": {
+     "value": -0.0,
+     "unit": "ppm"
+    },
+    "tx / APRS AFSK1200 bit timing at 48000 S/s :: tone_hz": {
+     "value": 1.03,
+     "unit": "Hz"
+    },
+    "tx / CW key edge rise time (10-90 %)": {
+     "value": 2.918,
+     "unit": "ms"
+    },
+    "tx / CW keying edge error, worst over 13-30 wpm": {
+     "value": 10.281,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf)": {
+     "value": 6.764672,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.673662,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 53.1,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.0,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: latency_us": {
+     "value": -399.0,
+     "unit": "us"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 7.4,
+     "unit": "ms"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -2.06,
+     "unit": "dBFS"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1552.0,
+     "unit": "samples"
+    },
+    "tx / gadget transmit path at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / peak memory": {
+     "value": 174.312,
+     "unit": "MB"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf)": {
+     "value": 6.99679,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.721043,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: edge_error_us": {
+     "value": 51.5,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.4,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: latency_us": {
+     "value": -400.0,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 6.1,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1536.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf)": {
+     "value": 6.699481,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: cpu_per_s": {
+     "value": 1.433582,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: edge_error_us": {
+     "value": 22.6,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: first_sample_ms": {
+     "value": 1.5,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: latency_us": {
+     "value": -400.2,
+     "unit": "us"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: longest_stall_ms": {
+     "value": 16.9,
+     "unit": "ms"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: samples_error": {
+     "value": -3056.0,
+     "unit": "samples"
+    },
+    "tx / tx-test CW at 4 MS/s (bladerf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf)": {
+     "value": 6.817351,
+     "unit": "MS/s \u00f7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: carrier_error_hz": {
+     "value": 0.001,
+     "unit": "Hz"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: cpu_per_s": {
+     "value": 0.731977,
+     "unit": "cores \u00d7 speed"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: first_sample_ms": {
+     "value": 1.2,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: longest_stall_ms": {
+     "value": 16.0,
+     "unit": "ms"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: peak_dbfs": {
+     "value": -3.1,
+     "unit": "dBFS"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: samples_error": {
+     "value": -1536.0,
+     "unit": "samples"
+    },
+    "tx / tx-test NBFM at 2 MS/s (hackrf) :: underruns": {
+     "value": 0.0,
+     "unit": "count"
+    }
+   }
+  }
+ }
+}

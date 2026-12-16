@@ -279,7 +279,9 @@ Each sdrdsp result says how it may move (its `guard` field):
 Speeds and CPU costs are first divided (or multiplied) by the run's
 **machine speed index**, a fixed FFT and Python workload timed in the same
 run, so a slower runner is not read as a slower change. A failing check
-runs all benchmarks once more and the better of the two runs counts. The
+runs all benchmarks once more and the better of the two runs counts. A
+runner that lands on another CPU level than recorded is compared with the
+entry of the same runner and mode, speeds scaled by the speed index. The
 job summary shows every number against its baseline and ends with the
 baseline entry of the run.
 

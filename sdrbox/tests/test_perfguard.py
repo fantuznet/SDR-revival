@@ -175,3 +175,17 @@ def test_cli_check_and_baseline(tmp_path):
     bad.write_text(json.dumps({"schema": 9, "machines": {}}))
     code, text = run("perf", "check", str(rep), "--baseline", str(bad))
     assert code == 2 and "schema" in text
+
+
+def test_other_cpu_level_falls_back_to_the_same_runner(tmp_path):
+    rep = report()
+    rep["sdrdsp"].update(cpu_level="x86-64-v4")
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(rep))
+    base = tmp_path / "b.json"
+    assert run("perf", "baseline", str(path), "--baseline", str(base))[0] == 0
+    # The same runner type on an older CPU (no AVX-512): its own key is missing.
+    rep["sdrdsp"].update(cpu_level="x86-64-v3")
+    path.write_text(json.dumps(rep))
+    code, text = run("perf", "check", str(path), "--baseline", str(base))
+    assert code == 0 and "compared with `ci-x86-x86-64-v4-quick`" in text
