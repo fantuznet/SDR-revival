@@ -14,6 +14,9 @@ from sdrbox import commands, metrics, storage, wear
 def isolated(monkeypatch):
     monkeypatch.setattr(storage, "_lock", contextlib.nullcontext)
     monkeypatch.setattr(wear, "host_name", lambda: "pi")
+    # The real plugdev group: an unprivileged test runner (the nightly job)
+    # can't chown to a group it is not in.
+    monkeypatch.setattr(storage, "owner_ids", lambda: (os.getuid(), os.getgid()))
 
 
 def recorder(active=False):

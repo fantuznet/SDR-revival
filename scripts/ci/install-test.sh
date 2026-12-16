@@ -135,6 +135,7 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/systemd/system/sdrbox-openwebrx-restart.path /usr/lib/systemd/system/sdrbox-openwebrx-restart.service \
          /usr/lib/systemd/system/sdrbox-suite-restart.path /usr/lib/systemd/system/sdrbox-suite-restart.service /usr/lib/sdr-box/scripts/suite-restart.sh \
          /usr/lib/systemd/system/sdrbox-gpu.service /usr/lib/sysctl.d/60-sdr-box.conf /etc/default/sdrbox-gpu \
+         /usr/lib/systemd/system/sdrbox-clean.service /usr/lib/systemd/system/sdrbox-clean.timer \
          /usr/lib/sysusers.d/sdrbox.conf /usr/lib/tmpfiles.d/sdrbox.conf /usr/lib/tmpfiles.d/sdr-box.conf \
          /usr/lib/udev/rules.d/60-sdr-box.rules /usr/lib/modprobe.d/sdr-box-blacklist.conf \
          /etc/sdrbox/stations.yaml /etc/logrotate.d/sdr-box /usr/share/sdrdsp/flowgraphs/record_sigmf.grc; do
@@ -169,6 +170,11 @@ check "boot-time profile units enabled" \
 check "sdrbox profile export + show (no secrets inside)" bash -c \
   'sdrbox profile export /tmp/p.tar.gz >/dev/null && sdrbox profile show /tmp/p.tar.gz | grep -q "^name:" &&
    ! tar tzf /tmp/p.tar.gz | grep -q "/token$"'
+check "housekeeping timer enabled" test -L /etc/systemd/system/timers.target.wants/sdrbox-clean.timer
+check "sdrbox clean hands a root-made cache back to sdr" bash -c \
+  'install -d -o root -g root /var/lib/sdrbox/context && touch /var/lib/sdrbox/context/x &&
+   sdrbox clean >/dev/null; rc=$?; [[ $rc -le 1 && $(stat -c %U /var/lib/sdrbox/context/x) == sdr ]] &&
+   sdrbox clean --last | grep -q owners_fixed'
 check "sdrbox storage status" sdrbox storage status
 check "GPU unit enabled, inert without NVIDIA's driver" bash -c \
   'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-gpu.service &&
