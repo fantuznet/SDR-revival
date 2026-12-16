@@ -49,6 +49,7 @@ FEATURES: list[str] = [
     "sdrbox.kiosk",
     "sdrbox.firmware",
     "sdrbox.capabilities",
+    "sdrbox.components",
 ]
 
 

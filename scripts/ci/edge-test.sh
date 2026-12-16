@@ -27,12 +27,18 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends passwd systemd >/dev/null
 id sdr >/dev/null 2>&1 || useradd -m -s /bin/bash sdr
 
-SDRBOX_YES=1 SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs
+# ADS-B, AIS/ACARS and the kiosk have their own CI jobs (and the Pi image
+# build installs them); sdrdsp with GNU Radio and the decoders come here.
+SKIP=adsb,ais-acars,kiosk
+SDRBOX_YES=1 SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs --skip-extras "$SKIP"
 
 info "What the edge node has, and what it leaves out"
 check "sdrbox installed" dpkg -s sdrbox
-check "no GNU Radio, sdrdsp or sdr-box metapackage" \
-  bash -c '! dpkg -l gnuradio sdrdsp sdr-box 2>/dev/null | grep -q "^ii"'
+check "sdrdsp and GNU Radio (components.txt: sdrdsp is a Pi default)" \
+  bash -c 'dpkg -s sdrdsp gnuradio >/dev/null && command -v sdrdsp && sdrdsp --help >/dev/null'
+check "sdrdsp gadgets and experiments run" bash -c 'sdrdsp invent list >/dev/null && sdrdsp gadget --help >/dev/null'
+check "no sdr-box metapackage (the PC set)" bash -c '! dpkg -l sdr-box 2>/dev/null | grep -q "^ii"'
+check "the Pi's default components are installed" sdrbox extras check --platform pi --skip "$SKIP"
 check "no Docker" bash -c '! command -v docker'
 check "SoapySDRServer, rtl_433, direwolf, bladeRF-cli on PATH" \
   bash -c 'command -v SoapySDRServer && command -v rtl_433 && command -v direwolf && command -v bladeRF-cli'
@@ -54,7 +60,7 @@ if have systemd-analyze; then
     systemd-analyze verify /etc/systemd/system/sdr-soapyremote.service
 fi
 check "01-install.sh --edge --check: nothing missing" \
-  env SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs --check
+  env SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs --skip-extras "$SKIP" --check
 
 info "Edge profile in sdrbox"
 cat > /tmp/radios.yaml <<'EOF'

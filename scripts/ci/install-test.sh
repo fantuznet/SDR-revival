@@ -60,12 +60,17 @@ case "$MODE" in
     ok "apt install ($(grep -c '^Setting up' /tmp/apt.log) packages set up)"
     ;;
   installer)
-    SDRBOX_YES=1 "$REPO/scripts/01-install.sh" --no-docker --no-gui --with-debs
+    # ADS-B and AIS/ACARS have their own CI jobs (they build from source).
+    SDRBOX_YES=1 "$REPO/scripts/01-install.sh" --no-docker --no-gui --with-debs --skip-extras adsb,ais-acars
     VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
     check "blacklist installed by the sdr-box package" test -f /usr/lib/modprobe.d/sdr-box-blacklist.conf
     check "health-check timer enabled" test -L /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer
     check "rtl_test, hackrf_info, airspy_info, bladeRF-cli on PATH" \
       bash -c 'command -v rtl_test && command -v hackrf_info && command -v airspy_info && command -v bladeRF-cli'
+    check "the PC's default components (components.txt) are installed" \
+      sdrbox extras check --platform pc --skip adsb,ais-acars,desktop,openwebrx
+    check "every extra decoder installed (both distros ship them)" \
+      bash -c 'sdrbox extras list --json | python3 -c "import json,sys; r={c[\"id\"]: c for c in json.load(sys.stdin)[\"components\"]}; m=r[\"more-decoders\"]; print(m); sys.exit(m[\"state\"] != \"installed\")"'
     ;;
   upgrade)
     setup_repos
@@ -295,7 +300,7 @@ fi
 if [[ "$MODE" == installer ]]; then
   info "Install check and uninstall"
   check "01-install.sh --check: nothing missing" \
-    "$REPO/scripts/01-install.sh" --check --no-docker --no-gui --with-debs
+    "$REPO/scripts/01-install.sh" --check --no-docker --no-gui --with-debs --skip-extras adsb,ais-acars
   check "uninstall.sh --dry-run changes nothing" bash -c \
     "'$REPO/scripts/uninstall.sh' --dry-run --packages | grep -q 'packages (purge)' && dpkg -s sdrbox >/dev/null"
   check "uninstall.sh --packages --yes" "$REPO/scripts/uninstall.sh" --packages --yes

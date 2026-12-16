@@ -1,0 +1,279 @@
+"""The shared component table (components.txt), `sdrbox extras`, and the
+promise behind it: every platform installs from the same list, and every
+radio's menu says what is missing instead of failing."""
+
+from __future__ import annotations
+
+import io
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from sdrbox import capabilities as caps
+from sdrbox import cli
+from sdrbox import components as comp
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def fake_which(present):
+    return lambda prog: f"/usr/bin/{prog}" if prog in present else None
+
+
+def test_table_parses_and_every_platform_has_a_level():
+    table = comp.load()
+    ids = [c.id for c in table]
+    assert {"sdrdsp", "decoders", "adsb", "ais-acars", "kiosk"} <= set(ids)
+    for c in table:
+        assert set(c.levels) == set(comp.PLATFORMS)
+        assert c.proves and c.label
+
+
+@pytest.mark.parametrize(
+    "line, err",
+    [
+        ("x | base | base | base | a | apt:a", "columns"),
+        ("x | yes | base | base | a | apt:a | l", "level"),
+        ("x | base | base | base |  | apt:a | l", "empty"),
+    ],
+)
+def test_table_rejects_bad_lines(line, err):
+    with pytest.raises(ValueError, match=err):
+        comp.parse(line)
+
+
+def test_duplicate_ids_are_refused():
+    line = "x | base | base | base | a | apt:a | l\n"
+    with pytest.raises(ValueError, match="duplicate"):
+        comp.parse(line * 2)
+
+
+def test_state_first_program_decides():
+    c = comp.by_id("ais-acars")
+    assert comp.state(c, fake_which({"AIS-catcher", "acarsdec"})) == ("installed", [])
+    assert comp.state(c, fake_which({"AIS-catcher"})) == ("partial", ["acarsdec"])
+    assert comp.state(c, fake_which({"acarsdec"}))[0] == "missing"
+
+
+def test_problems_list_only_missing_defaults():
+    everything = {p for c in comp.load() for p in c.proves}
+    assert comp.problems("pi", fake_which(everything)) == []
+    bad = comp.problems("pi", fake_which(everything - {"readsb", "satdump", "wsjtx"}))
+    # adsb is a Pi default; more-decoders is optional on the Pi.
+    assert [b.split(":")[0] for b in bad] == ["adsb"]
+    assert comp.problems("pi", fake_which(everything - {"readsb"}), skip=("adsb",)) == []
+
+
+def test_platform_detection(monkeypatch, tmp_path):
+    monkeypatch.setenv("SDRBOX_PLATFORM", "live")
+    assert comp.detect_platform() == "live"
+    monkeypatch.delenv("SDRBOX_PLATFORM")
+    marker = tmp_path / "platform"
+    marker.write_text("pi\n")
+    monkeypatch.setattr(comp, "PLATFORM_FILE", marker)
+    assert comp.detect_platform() == "pi"
+    marker.write_text("nonsense")
+    monkeypatch.setenv("SDRBOX_BOARD", "pi4")
+    assert comp.detect_platform() == "pi"
+    monkeypatch.setenv("SDRBOX_BOARD", "pc")
+    assert comp.detect_platform() == "pc"
+
+
+def run_cli(*argv):
+    out = io.StringIO()
+    rc = cli.main(list(argv), out=out)
+    return rc, out.getvalue()
+
+
+def test_extras_list_and_check(monkeypatch):
+    monkeypatch.setattr(comp, "_have", lambda prog, which: prog in {"readsb", "sdrdsp"})
+    rc, text = run_cli("extras", "--platform", "pi")
+    assert rc == 0 and "Platform: pi" in text and "adsb" in text
+    rc, text = run_cli("extras", "list", "--json", "--platform", "live")
+    assert rc == 0 and '"platform": "live"' in text
+    rc, text = run_cli("extras", "check", "--platform", "pi")
+    assert rc == 1 and "MISSING decoders" in text and "MISSING adsb" not in text
+    rc, text = run_cli("extras", "check", "--platform", "pi", "--skip", "decoders,ais-acars")
+    assert "MISSING decoders" not in text
+
+
+def test_extras_install_refuses_unknown_and_dry_runs(monkeypatch):
+    rc, text = run_cli("extras", "install", "warp-drive")
+    assert rc == 2 and "unknown" in text
+    calls = []
+    monkeypatch.setattr(comp.subprocess, "call", lambda argv, cwd: calls.append(argv) or 0)
+    monkeypatch.setattr(comp, "source_dir", lambda: ROOT)
+    rc, text = run_cli("extras", "install", "--dry-run", "adsb")
+    assert rc == 0 and calls[0][-3:] == ["install", "--dry-run", "adsb"]
+    monkeypatch.setattr(comp, "source_dir", lambda: None)
+    rc, text = run_cli("extras", "install", "adsb")
+    assert rc == 1 and "git clone" in text
+
+
+def test_every_menu_feature_names_a_real_component():
+    ids = {c.id for c in comp.load()}
+    for f in caps.FEATURES:
+        if f.component():
+            assert f.component() in ids, f.id
+    decoders = {f.fields.get("decoder") for f in caps.FEATURES if f.run == "decoder"}
+    assert all(f.needs for f in caps.FEATURES if f.run == "decoder"), decoders
+
+
+def test_menu_says_what_to_install(client_factory):
+    m = client_factory(demo=False)
+    m_have = caps.installed_checker(m)
+    assert callable(m_have)
+    why = caps._why(
+        next(f for f in caps.FEATURES if f.id == "ais"),
+        "rtlsdr",
+        caps.ranges("rtlsdr", {}),
+        "",
+        True,
+        have=lambda c: c != "ais-acars",
+    )
+    assert why == "not installed on this box: sudo sdrbox extras install ais-acars"
+
+
+def test_demo_mode_counts_everything_installed(client_factory):
+    m = client_factory(demo=True)
+    assert caps.installed_checker(m)("ais-acars") is True
+
+
+@pytest.fixture
+def client_factory(example_config_path):
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+    from sdrbox.manager import Manager
+
+    from sdrbox import config as cfg
+
+    made = []
+
+    def make(demo):
+        m = Manager(
+            cfg.load(example_config_path), SimulatedBackend(DEMO_DEVICES), Settings(demo=demo)
+        )
+        made.append(m)
+        return m
+
+    yield make
+    for m in made:
+        m.shutdown()
+
+
+# --- the platforms really follow the table (needs the repository) ----------
+
+
+@pytest.mark.checkout
+def test_install_column_points_at_real_things():
+    for c in comp.load():
+        inst = c.install
+        if inst.startswith("apt:@"):
+            assert (ROOT / "config/packages" / f"{inst[5:]}.list").is_file(), c.id
+        elif inst.startswith("apt:"):
+            assert all(re.fullmatch(r"[a-z0-9.+-]+", p) for p in inst[4:].split(",")), c.id
+        else:
+            assert (ROOT / inst.split()[0]).is_file(), c.id
+
+
+@pytest.mark.checkout
+@pytest.mark.parametrize(
+    "script, platform",
+    [
+        ("scripts/01-install.sh", "$PLATFORM"),
+        ("image/live/chroot-setup.sh", "live"),
+        ("image/pi/chroot-setup.sh", "pi"),
+    ],
+)
+def test_every_platform_installs_from_the_table(script, platform):
+    text = (ROOT / script).read_text()
+    assert re.search(rf'components\.sh"? install-defaults .*"?{re.escape(platform)}"?', text), (
+        script
+    )
+
+
+@pytest.mark.checkout
+@pytest.mark.parametrize("script", ["image/live/chroot-setup.sh", "image/pi/chroot-setup.sh"])
+def test_images_fail_when_a_default_is_missing(script):
+    text = (ROOT / script).read_text()
+    assert "sdrbox extras check --platform" in text
+
+
+@pytest.mark.checkout
+def test_shell_and_python_read_the_same_table():
+    """scripts/components.sh lists the same ids and levels as components.py."""
+    for platform in comp.PLATFORMS:
+        out = subprocess.run(
+            ["bash", str(ROOT / "scripts/components.sh"), "list", platform],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        shell = [line.split()[:2] for line in out.splitlines()]
+        py = [[c.id, c.level(platform)] for c in comp.load()]
+        assert shell == py, platform
+
+
+@pytest.mark.checkout
+def test_install_defaults_dry_run_skips_and_lists():
+    out = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "scripts/components.sh"),
+            "install-defaults",
+            "--dry-run",
+            "--skip",
+            "kiosk,adsb",
+            "pi",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    assert "kiosk: skipped" in out and "adsb: skipped" in out
+    assert "openwebrx" not in out  # not a Pi component
+
+
+def test_try_it_entries_free_the_radio_and_respect_its_range(example_config_path):
+    from fastapi.testclient import TestClient
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+    from sdrbox.leases import LeaseManager
+    from sdrbox.manager import Manager
+    from sdrbox.supervisor import Supervisor
+    from sdrbox.web import create_app
+
+    from sdrbox import config as cfg
+
+    m = Manager(
+        cfg.load(example_config_path),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    app = create_app(m, health_interval=3600, extensions=[caps.FeaturesExtension(m)])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+        menu = caps.menu(m)
+        dev = next(n for n, e in menu.items() if e["driver"] == "hackrf")
+        r = c.post(f"/api/devices/{dev}/features/try-dab/start")
+        assert r.status_code == 200 and "stopped" in r.json()
+        blade = [n for n, e in menu.items() if e["driver"] == "bladerf"]
+        for b in blade:
+            item = next(x for x in menu[b]["features"] if x["id"] == "try-ft8")
+            if not item["ok"]:
+                r = c.post(f"/api/devices/{b}/features/try-ft8/start")
+                assert r.status_code == 409 and "outside" in r.json()["detail"]
+        assert c.post("/api/devices/nope/features/try-dab/start").status_code == 404
+    m.shutdown()
+
+
+@pytest.mark.checkout
+def test_platforms_page_is_up_to_date():
+    r = subprocess.run(
+        ["python3", str(ROOT / "tools/make_platform_matrix.py"), "--check"],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stdout

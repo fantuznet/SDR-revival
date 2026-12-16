@@ -5,13 +5,14 @@
 # Safe to re-run. Touches no device firmware.
 #
 # Usage: sudo ./01-install.sh [--no-docker] [--no-gui] [--with-debs] [--gpu] [--nvidia] [--edge]
+#                              [--no-extras] [--skip-extras ID,ID]
 #        ./01-install.sh --dry-run | --check   [same options]
 #   --edge       Raspberry Pi edge node (Pi 3 / Pi 4, Raspberry Pi OS or Ubuntu
 #                arm64): the slim config/packages/edge.list, no desktop tools or
 #                Docker, the SoapyRemote server (sdr-soapyremote.service) that
 #                lends the radios to the main box, usbfs limit lifted at boot.
-#                With --with-debs only the sdrbox package is installed (no GNU
-#                Radio). See docs/raspberry-pi.md.
+#                With --with-debs the sdrbox package; sdrdsp and GNU Radio come
+#                as a component (below). See docs/raspberry-pi.md.
 #   --with-debs  also build and install the sdr-box, sdrbox and sdrdsp packages
 #                (scripts/build-debs.sh): controller, dashboard, first-boot setup;
 #                the packages then own the blacklist, udev rule and health timer.
@@ -23,6 +24,14 @@
 #                supports the card (580 for a GTX 745/750 and other Maxwell,
 #                Pascal, Volta cards), pinned below 590 (08-nvidia.sh,
 #                docs/nvidia.md). Does nothing without an NVIDIA card.
+#   Components: then everything the shared table sdrbox/src/sdrbox/components.txt
+#                marks as default for this platform (pc, or pi with --edge):
+#                sdrdsp, decoders, ADS-B on every radio, AIS/ACARS, more
+#                decoders, desktop apps (scripts/components.sh install-defaults).
+#                The same table drives the live and Pi images. Add others later
+#                with: sudo sdrbox extras install <id>   (docs/platforms.md)
+#   --no-extras  base install only, no components
+#   --skip-extras ID,ID  leave these components out (also SDRBOX_SKIP_EXTRAS)
 #   --dry-run    show what an install would add or change; changes nothing,
 #                needs no sudo
 #   --check      the same comparison, exit 1 if anything is missing (for after
@@ -35,8 +44,13 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./lib.sh
 
 WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; WANT_NVIDIA=0; MODE=install
+WANT_EXTRAS=1; SKIP_EXTRAS="${SDRBOX_SKIP_EXTRAS:-}"; next_skip=0
 for a in "$@"; do
+  if [[ $next_skip == 1 ]]; then SKIP_EXTRAS="${SKIP_EXTRAS:+$SKIP_EXTRAS,}$a"; next_skip=0; continue; fi
   case "$a" in
+    --no-extras) WANT_EXTRAS=0 ;;
+    --skip-extras) next_skip=1 ;;
+    --skip-extras=*) SKIP_EXTRAS="${SKIP_EXTRAS:+$SKIP_EXTRAS,}${a#*=}" ;;
     --no-docker) WANT_DOCKER=0 ;;
     --no-gui)    WANT_GUI=0 ;;
     --with-debs) WANT_DEBS=1 ;;
@@ -54,6 +68,10 @@ done
 if [[ $WANT_EDGE == 1 ]]; then WANT_GUI=0; WANT_DOCKER=0; LIST=edge; else LIST=base; fi
 # Full .deb set (sdr-box metapackage owns the blacklist and health timer) only on the PC.
 FULL_DEBS=0; [[ $WANT_DEBS == 1 && $WANT_EDGE == 0 ]] && FULL_DEBS=1
+# Components (components.txt): this script brings Docker and the desktop itself.
+PLATFORM=pc; [[ $WANT_EDGE == 1 ]] && PLATFORM=pi
+SKIP_EXTRAS="openwebrx${SKIP_EXTRAS:+,$SKIP_EXTRAS}"
+[[ $WANT_GUI == 1 ]] || SKIP_EXTRAS="$SKIP_EXTRAS,desktop"
 # The user may not exist yet: the Pi images create it with cloud-init at first boot.
 user_exists() { id "$1" >/dev/null 2>&1; }
 
@@ -108,6 +126,13 @@ if [[ $MODE != install ]]; then
     if [[ $MODE == check ]]; then chk "NVIDIA driver (08-nvidia.sh --check)" ./08-nvidia.sh --check
     else ./08-nvidia.sh --dry-run || true; fi
   fi
+  if [[ $WANT_EXTRAS == 1 ]]; then
+    while read -r id lv st; do
+      [[ $lv == base ]] || continue
+      [[ ",$SKIP_EXTRAS," == *",$id,"* ]] && continue
+      chk "component $id (sudo sdrbox extras install $id)" test "$st" = installed
+    done < <(./components.sh status "$PLATFORM" || true)
+  fi
   # The install only warns about this one too (the image comes from nuand.com).
   FPGA=$(find /usr/share/Nuand/bladeRF -name 'hostedx115*.rbf' 2>/dev/null | head -n1 || true)
   if [[ -n $FPGA ]]; then ok "bladeRF x115 FPGA image"
@@ -136,14 +161,7 @@ mapfile -t PKGS < <(pkglist "$LIST")
 install_each "${PKGS[@]}"
 if [[ $WANT_GUI == 1 ]]; then
   info "Installing desktop tools"
-  # SDR++ is only in backports on Debian 13; everything else comes from the main archive.
-  mapfile -t DESK < <(pkglist desktop)
-  for p in "${DESK[@]}"; do
-    if [[ $p == sdrpp ]]; then
-      if apt-cache policy sdrpp 2>/dev/null | grep -q 'Candidate: [0-9]'; then APT_EXTRA="$BACKPORTS" install_each sdrpp
-      else install_sdrpp_upstream; fi
-    else install_each "$p"; fi
-  done
+  install_desktop
 fi
 if [[ $WANT_GPU == 1 ]]; then
   info "Installing Vulkan for GPU acceleration (gpu.list)"
@@ -250,6 +268,14 @@ if [[ $FULL_DEBS == 0 ]]; then
   install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
   if booted; then systemctl daemon-reload; fi
   systemctl enable sdr-healthcheck.timer
+fi
+
+if [[ $WANT_EXTRAS == 1 ]]; then
+  info "Components for the $PLATFORM platform (sdrbox/src/sdrbox/components.txt)"
+  # Best effort: a component that fails (a download, say) is reported, the
+  # install still finishes; add it later with: sudo sdrbox extras install <id>
+  SDRBOX_IN_INSTALL=1 ./components.sh install-defaults --skip "$SKIP_EXTRAS" "$PLATFORM" \
+    || warn "Some components did not install; see above (retry: sudo sdrbox extras install <id>)"
 fi
 
 echo

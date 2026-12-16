@@ -13,6 +13,31 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- One list of what the SDR box offers on every platform
+  (`sdrbox/src/sdrbox/components.txt`): sdrdsp, decoders, ADS-B on every
+  radio, AIS/ACARS, more decoders (SatDump, WSJT-X, fldigi, welle.io,
+  gnss-sdr, gr-satellites), desktop apps, GPU, kiosk, OpenWebRX+, with what
+  the PC install, the live USB images (and systems installed from them) and
+  the Raspberry Pi images install by default. `scripts/01-install.sh`, both
+  image builds and the netinstall ISO's first boot install from it
+  (`scripts/components.sh`); the image builds fail when a default is missing.
+  `sdrbox extras` shows what a box has and adds the rest
+  (`sudo sdrbox extras install <id>`); `01-install.sh --no-extras` /
+  `--skip-extras` ([docs/platforms.md](docs/platforms.md)).
+- The Raspberry Pi images now carry sdrdsp with GNU Radio (new
+  `scripts/11-sdrdsp.sh`): live spectrum, watches, burst hunter, gadgets,
+  live experiments and transmit work on a Pi as on the PC.
+- The PC install now installs ADS-B (readsb, airspy_adsb, bladeRF_adsb),
+  AIS-catcher, acarsdec and the extra decoders by default, as the images do.
+  The live USB images gain the extra decoders.
+- Radio menus: a feature whose programs are not installed stays listed with
+  "not installed on this box: sudo sdrbox extras install <id>". New "Try it
+  with another program" entries free the radio, tuned for FT8 (WSJT-X),
+  DAB+ (welle.io), Meteor-M images (SatDump), cubesats (gr-satellites) and
+  GPS (gnss-sdr), within each radio's range.
+- docs/platforms.md: components x platforms and features x radios, generated
+  from the code (`tools/make_platform_matrix.py`, checked in CI).
+
 - Every receiver's dropdown in the dashboard now lists everything that radio
   can do, from one capability table (`sdrbox/src/sdrbox/capabilities.py`):
   explore (free for SDR++ / GNU Radio), live spectrum, decoders, watches,
