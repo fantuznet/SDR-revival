@@ -302,7 +302,7 @@ def decode_iq(path_: str, opts: dict, wsprd: str | None = None) -> list[dict]:
 
     exe = wsprd or shutil.which("wsprd")
     if not exe:
-        raise RuntimeError("wsprd is not installed (sudo apt install wsjtx); it decodes WSPR")
+        raise FileNotFoundError("wsprd is not installed (sudo apt install wsjtx); it decodes WSPR")
     iq, rate, centre = read_iq(path_)
     dial = float(opts.get("dial") or centre)
     t0 = float(opts.get("t0") or time.time())

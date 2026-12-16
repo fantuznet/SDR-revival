@@ -47,6 +47,8 @@ def caf(
     ref: np.ndarray, surv: np.ndarray, rate: float, max_delay: int, max_doppler: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Cross-ambiguity surface |CAF|^2 [delay, doppler] and the Doppler axis (Hz)."""
+    if not max_doppler >= 0.01 or max_delay < 1:
+        raise ValueError("max_doppler (Hz) and max_delay (samples) must be positive")
     block = max(1, int(rate / (2 * max_doppler)))
     usable = (len(surv) - max_delay) // block * block
     nblk = usable // block

@@ -13,6 +13,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Eleven new `sdrdsp invent` experiments, all runnable on an Airspy R2 and a
+  HackRF One (docs/inventions.md, "Wave 4"): `gps-tof` (GPS satellites,
+  Doppler and the sub-millisecond time of flight from C/A correlation),
+  `echo-tof` (DAB+ echo delays and extra path; a cable's velocity factor),
+  `moon-echo` (the GRAVES radar's Moon echo found at its predicted bistatic
+  Doppler, 2.5 s of flight), `faraday` (ionospheric electron content from
+  polarisation fades of cubesat beacons), `johnson-noise` (noise figure from
+  a resistor in ice and hot water), `radio-check` (ppm, image rejection,
+  phase noise, DC spike, spurs, clipping), `gain-linearity` (1 dB
+  compression and dynamic range per gain setting), `talk-o-meter` (speech
+  versus music on an FM station), `sky-bingo` (a daily ADS-B plane-spotting
+  card), `band-music` (a band's activity as a WAV melody) and `fuzz`.
+- `sdrdsp invent run fuzz all`: a fuzzer for the box's own parsers and
+  experiments (damaged logs, edge-case IQ, broken SigMF, Flipper `.sub`,
+  Mayhem `.C16`, APRS, POCSAG, odd `--set` values) that reports every crash
+  with its place and a command to reproduce it. The test suite runs it on
+  every target.
 - RF map: a real street map over the RF layer (translucent, the default) or
   under it, with a slider for how much of it shows; tiles come through
   sdrbox (`/api/basemap`), cached in `<data dir>/tiles` so an offline box
@@ -373,6 +390,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   (`http://<hostname>:8073`, from the service file), which other computers
   on the LAN often cannot resolve; it now uses the address the page was
   opened with.
+- About forty crashes the new fuzzer found, now clean refusals or handled:
+  NaN or empty recordings, a SigMF file with no frequency or an impossible
+  sample rate, empty or damaged sweep CSVs, aircraft.json values of the
+  wrong type, duplicate timestamps in drift scans, cut Remote ID packs,
+  nested rtl_433 fields, and options such as `--set window=0` or `=inf`.
 - Live experiments on a radio crashed GNU Radio (the block collector was
   garbage-collected while the flowgraph ran); presence, navaids, trunk-id
   and doppler-pass were greyed out in the menus for want of a frequency

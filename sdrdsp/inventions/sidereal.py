@@ -179,4 +179,10 @@ def run(path: str, opts: dict) -> dict:
     from ._common import read_csv2
 
     t, p = read_csv2(path)
+    order = np.argsort(t, kind="stable")
+    t, p = t[order], p[order]
+    keep = np.concatenate([[True], np.diff(t) > 0])[: len(t)]  # a repeated timestamp counts once
+    t, p = t[keep], p[keep]
+    if len(t) < 100:
+        raise ValueError(f"only {len(t)} power readings: a drift scan needs days of them")
     return analyse(t, p)

@@ -127,4 +127,7 @@ def run(path: str, opts: dict) -> dict:
 
         iq, rate, _ = read_iq(path)
         level = envelope_db(iq, rate, float(opts.get("offset", 0)))
-    return classify(level, float(opts.get("window", 30)), float(opts.get("calib", 60)))
+    window, calib = float(opts.get("window", 30)), float(opts.get("calib", 60))
+    if not (1 <= window <= 3600 and 0 <= calib <= 86400):
+        raise ValueError("window is 1-3600 s and calib (the empty-room start) 0-86400 s")
+    return classify(level, window, calib)
