@@ -381,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--offline", action="store_true", help="cache only, fetch nothing")
     h.add_argument("--force", action="store_true", help="fetch every source now")
     h.add_argument("--from-dir", help="saved responses instead of the network")
+    h.add_argument("--observatory", help="magnetic observatory code (default: nearest)")
     g = sub.add_parser("pocsag")
     g.add_argument("input")
     g.add_argument("--freq", help="pager channel, if not the recording's centre")
@@ -415,7 +416,15 @@ def _answer(a) -> dict:
 
         get = spacewx.fixture_getter(a.from_dir) if a.from_dir else None
         out = spacewx.tidy(
-            spacewx.build(a.lat, a.lon, spacewx.default_cache(a.cache), a.offline, a.force, get)
+            spacewx.build(
+                a.lat,
+                a.lon,
+                spacewx.default_cache(a.cache),
+                a.offline,
+                a.force,
+                get,
+                observatory=spacewx.default_observatory(a.observatory),
+            )
         )
     else:
         cells = max(11, min(int(a.cells), 121)) | 1  # odd: the site is the centre cell

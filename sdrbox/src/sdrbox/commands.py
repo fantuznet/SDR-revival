@@ -391,7 +391,20 @@ def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[st
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
     local_rtl = dev.driver == "rtlsdr" and not dev.remote
     target = f":{dev.serial}" if local_rtl else dev.soapy_args()
-    cmd = ["rtl_433", "-d", target, "-f", str(st.freq), "-M", "time:iso", "-F", "json"]
+    # -M level adds rssi/snr/noise to each message: the gain tuner learns from the SNR.
+    cmd = [
+        "rtl_433",
+        "-d",
+        target,
+        "-f",
+        str(st.freq),
+        "-M",
+        "time:iso",
+        "-M",
+        "level",
+        "-F",
+        "json",
+    ]
     rate = st.rate or RTL433_RATE.get(dev.driver)
     allowed = RTL433_RATES.get(dev.driver)
     if st.rate and allowed and st.rate not in allowed:
@@ -590,7 +603,9 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
                 f"station {st.name!r}: on an Airspy, gain is a linearity step from 0 to 21, "
                 f"not {st.gain:g}"
             )
-        gain = ["LINEARITY", f"{int(st.gain)}"] if st.gain is not None else []
+        # airspy_preset: sensitivity (set by the gain tuner) uses that table instead
+        preset = "SENSITIVITY" if st.extra.get("airspy_preset") == "sensitivity" else "LINEARITY"
+        gain = [preset, f"{int(st.gain)}"] if st.gain is not None else []
         return [
             "AIS-catcher",
             "-d",

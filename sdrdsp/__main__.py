@@ -16,6 +16,7 @@
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
+    python3 -m sdrdsp autotune airspy 144.8M          best gain for the band (quick)
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
@@ -25,6 +26,7 @@
     python3 -m sdrdsp prop    windows --hours 48         # terrain, ducting, ham band openings
     python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
     python3 -m sdrdsp spacewx                            # SFI, Kp, flares, band outlook, grey line
+    python3 -m sdrdsp gps     snap hackrf --out /srv/sdr/gps   # GPS satellites, radio clock (ppm)
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
 Run with no device attached: every command accepts file:<path>.sigmf-meta.
@@ -503,10 +505,11 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 
 def cmd_tx_bands(args):
-    from .bands import load_tx_bands
+    from .bands import bands_file, load_tx_bands
 
     bands = [{"name": b.name, "low": b.low, "high": b.high} for b in load_tx_bands()]
-    print(json.dumps({"bands": bands}))
+    path = bands_file()
+    print(json.dumps({"bands": bands, "file": str(path) if path.is_file() else None}))
 
 
 # ------------------------------------------------------------------ parser
@@ -669,6 +672,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_calibrate(sub)
     add_noisemap(sub)
+    from .autotune import add_parser as add_autotune
+
+    add_autotune(sub)
     add_tdoa(sub)
     add_adsb_sync(sub)
 
@@ -685,6 +691,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_context(sub)
     add_prop(sub)
     add_rfmap(sub)
+
+    from .gnss.cli import add_parser as add_gps
+
+    add_gps(sub)
 
     from .spacewx import add_parser as add_spacewx
 

@@ -10,17 +10,23 @@ in the store (default <context store>/rfmap); without it, or without a
 location, the panel shows sdrdsp's made-up demo town and says so.
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
-    GET /api/location            where the box is, every other station with a
-                                 position (edge nodes, TDOA nodes), and whether
-                                 positions can be set here
+    GET /api/location            where the box is, where that comes from, every
+                                 other station with a position (edge nodes, TDOA
+                                 nodes), and whether positions can be set here
     PUT /api/location            {"lat": .., "lon": .., "alt": .., "station": ..}
-                                 into the stations file's `location:`, or with
-                                 station, `remotes: <station>: location:`
-                                 (needs --allow-edit)
+                                 the box: into the stations file's `location:`
+                                 with --allow-edit, else into sdrbox's own
+                                 /var/lib/sdrbox/location.yaml (sdrbox.location),
+                                 which needs no option; with station, that edge
+                                 node's `remotes: <station>: location:` (needs
+                                 --allow-edit)
+    DELETE /api/location         forget the dashboard's position: the stations
+                                 file's `location:` counts again
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import time
 from pathlib import Path
@@ -45,9 +51,30 @@ def make_extension(args, config, manager):
         backups = getattr(args, "backup_dir", None)
         stations_file = StationsFile(Path(args.config), Path(backups) if backups else None)
 
+    locked = bool(getattr(args, "lock_location", False))
+    # Called with the new (lat, lon) after a move (the Ham info panel listens).
+    from .location import listeners
+
+    on_move = listeners(manager)
+
     def location():
         # Read each time: the position can be set from the panel while running.
         return getattr(getattr(manager, "settings", None), "location", None)
+
+    def config_now():
+        """The stations file as it is now, with the dashboard's position."""
+        from . import config as cfg_mod
+
+        path = getattr(args, "config", None)
+        conf = getattr(manager, "config", None)
+        if path:
+            with contextlib.suppress(cfg_mod.ConfigError, OSError, ValueError):
+                return cfg_mod.load(path)
+        if conf is not None:
+            return cfg_mod.with_location(
+                dataclasses.replace(conf, sections={k: v for k, v in conf.sections.items()})
+            )
+        return None
 
     def stations() -> list[dict]:
         """Every place with a radio: this box, edge nodes, TDOA nodes. Several
@@ -172,26 +199,58 @@ def make_extension(args, config, manager):
                     raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
                 return {**res, "has_location": location() is not None}
 
-            def editable() -> str | None:
+            from . import location as own
+
+            def file_editable() -> str | None:
                 if stations_file is None:
-                    return "setting the position needs sdrbox serve --allow-edit"
+                    return "setting an edge node's position needs sdrbox serve --allow-edit"
                 return stations_file.writable()
+
+            def editable() -> str | None:
+                """Why the box's position cannot be set here, or None."""
+                if stations_file is not None and stations_file.writable() is None:
+                    return None
+                if locked:
+                    return "the position is locked (sdrbox serve --lock-location)"
+                return own.writable()
+
+            def described() -> dict:
+                here = location()
+                conf = getattr(manager, "config", None)
+                raw = (getattr(conf, "sections", None) or {}).get("location")
+                return {
+                    "location": {"lat": here[0], "lon": here[1]} if here else None,
+                    "alt": raw.get("alt") if isinstance(raw, dict) else None,
+                    "source": "dashboard" if own.read() else ("stations file" if here else None),
+                    "dashboard_file": str(own.path()),
+                    "editable": editable() is None,
+                    "reason": editable(),
+                    "remotes_editable": file_editable() is None,
+                    "restart": own.restart_ready() is None,
+                    "restart_reason": own.restart_ready(),
+                }
+
+            def moved(conf) -> None:
+                from .commands import location_of
+
+                here = location_of(conf.sections) if conf is not None else None
+                # Jobs started from now on (and the panels) use the new place;
+                # running stations keep theirs until they restart.
+                if getattr(manager, "settings", None) is not None:
+                    manager.settings = dataclasses.replace(manager.settings, location=here)
+                if hasattr(manager, "reload") and conf is not None:
+                    manager.reload(conf)
+                self._cache.clear()
+                for fn in on_move:
+                    fn(here)
 
             @app.get("/api/location")
             def get_location():
-                here = location()
-                return {
-                    "location": {"lat": here[0], "lon": here[1]} if here else None,
-                    "editable": editable() is None,
-                    "reason": editable(),
-                    "stations": stations(),
-                }
+                return {**described(), "stations": stations()}
 
             async def put_location(request: Request):
                 from .editor import EditError
 
-                if reason := editable():
-                    raise HTTPException(403, reason)
                 try:
                     body = await request.json()
                 except ValueError:
@@ -201,27 +260,44 @@ def make_extension(args, config, manager):
                 remote = body.get("station")
                 if remote in ("", "this box"):
                     remote = None
-                try:
-                    saved = stations_file.set_location(
-                        body.get("lat"), body.get("lon"), body.get("alt"), remote=remote
-                    )
-                except EditError as exc:
-                    raise HTTPException(422, str(exc)) from None
-                from .commands import location_of
-
-                here = location_of(saved.config.sections)
-                # Jobs started from now on (and this panel) use the new place;
-                # running stations keep theirs until they restart.
-                if getattr(manager, "settings", None) is not None:
-                    manager.settings = dataclasses.replace(manager.settings, location=here)
-                if hasattr(manager, "reload"):
-                    manager.reload(saved.config)
-                self._cache.clear()
+                backup = None
+                if remote is not None or (stations_file is not None and file_editable() is None):
+                    if reason := file_editable():
+                        raise HTTPException(403, reason)
+                    try:
+                        saved = stations_file.set_location(
+                            body.get("lat"), body.get("lon"), body.get("alt"), remote=remote
+                        )
+                    except EditError as exc:
+                        raise HTTPException(422, str(exc)) from None
+                    conf, backup = saved.config, saved.backup
+                    if remote is None and own.clear():
+                        # The stations file is the one place again.
+                        conf = config_now() or conf
+                else:
+                    if reason := editable():
+                        raise HTTPException(403, reason)
+                    try:
+                        own.write(body.get("lat"), body.get("lon"), body.get("alt"))
+                    except own.LocationError as exc:
+                        raise HTTPException(422, str(exc)) from None
+                    conf = config_now()
+                moved(conf)
                 return {
-                    "location": {"lat": here[0], "lon": here[1]} if here else None,
+                    **described(),
                     "stations": stations(),
-                    "backup": str(saved.backup) if saved.backup else None,
+                    "backup": str(backup) if backup else None,
                 }
+
+            @app.delete("/api/location")
+            def forget_location():
+                if locked:
+                    raise HTTPException(
+                        403, "the position is locked (sdrbox serve --lock-location)"
+                    )
+                removed = own.clear()
+                moved(config_now())
+                return {**described(), "removed": removed, "stations": stations()}
 
             # This module has `from __future__ import annotations` and Request
             # is imported here, not at the top: FastAPI must get the real class.

@@ -1,7 +1,9 @@
-"""Where the antennas are: --lat/--lon, $SDRBOX_LAT/$SDRBOX_LON, or the stations file.
+"""Where the antennas are: --lat/--lon, $SDRBOX_LAT/$SDRBOX_LON, or the box's settings.
 
-The real position lives only on the box (/etc/sdrbox/stations.yaml,
-`location: {lat, lon}`); examples and tests use made-up coordinates.
+The real position lives only on the box: set from the sdrbox dashboard in
+/var/lib/sdrbox/location.yaml ($SDRBOX_LOCATION_FILE), which wins, or in the
+stations file (/etc/sdrbox/stations.yaml, `location: {lat, lon}`). Examples
+and tests use made-up coordinates.
 """
 
 from __future__ import annotations
@@ -10,6 +12,30 @@ import os
 from pathlib import Path
 
 STATIONS = Path("/etc/sdrbox/stations.yaml")
+DASHBOARD = Path("/var/lib/sdrbox/location.yaml")
+
+
+def dashboard_file() -> Path:
+    return Path(os.environ.get("SDRBOX_LOCATION_FILE") or DASHBOARD)
+
+
+def _latlon(raw) -> tuple[float, float] | None:
+    try:
+        lat, lon = float(raw["lat"]), float(raw["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 360 else None
+
+
+def from_dashboard(path=None) -> tuple[float, float] | None:
+    """The position set from the sdrbox dashboard, if any."""
+    path = Path(path) if path else dashboard_file()
+    try:
+        import yaml
+
+        return _latlon(yaml.safe_load(path.read_text()) or {})
+    except Exception:  # missing file, no PyYAML, broken YAML: not set
+        return None
 
 
 def from_stations(path=STATIONS) -> tuple[float, float] | None:
@@ -33,12 +59,12 @@ def resolve(lat=None, lon=None, stations=STATIONS) -> tuple[float, float]:
     env_lat, env_lon = os.environ.get("SDRBOX_LAT"), os.environ.get("SDRBOX_LON")
     if env_lat and env_lon:
         return float(env_lat), float(env_lon)
-    found = from_stations(stations)
+    found = from_dashboard() or from_stations(stations)
     if found:
         return found
     raise SystemExit(
-        "no position: pass --lat and --lon, set SDRBOX_LAT/SDRBOX_LON, "
-        f"or add `location: {{lat, lon}}` to {stations}"
+        "no position: pass --lat and --lon, set SDRBOX_LAT/SDRBOX_LON, set it in the "
+        f"sdrbox dashboard, or add `location: {{lat, lon}}` to {stations}"
     )
 
 
