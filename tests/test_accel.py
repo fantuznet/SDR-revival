@@ -193,8 +193,9 @@ def test_modes(monkeypatch):
     monkeypatch.setenv("SDRDSP_ACCEL", "CPU")
     assert accel.resolve_mode() == "cpu" and accel.resolve_mode("off") == "off"
     with pytest.raises(ValueError, match="one of"):
-        accel.resolve_mode("cuda")
+        accel.resolve_mode("opencl")
     monkeypatch.setattr(accel, "_probe_cache", {"selected": None, "error": "none"})
+    monkeypatch.setattr(accel, "_cuda_cache", {"available": False, "error": "none"})
     monkeypatch.delenv("SDRDSP_FASTCONV_MIN", raising=False)
     # No GPU: per-channel filters for a few channels, the CPU channelizer for many.
     assert accel.use_fastconv("auto", 8) is False

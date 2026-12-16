@@ -14,7 +14,7 @@
 #
 # GPU acceleration (docs/gpu.md): the channels of a receiver can share one
 # FFT channelizer, on a Vulkan GPU or the CPU. "auto" (the default) uses a
-# GPU when `sdrdsp accel` finds one; also "vulkan", "cpu", "off". A
+# GPU when `sdrdsp accel` finds one; also "cuda" (CuPy installed), "vulkan", "cpu", "off". A
 # [[receiver]] can set its own accel = "...".
 # accel = "auto"
 

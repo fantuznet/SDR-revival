@@ -108,7 +108,40 @@ def cpu_info(path: Path = Path("/proc/cpuinfo")) -> dict[str, Any]:
         parts = {line.split(":")[1].strip() for line in text.splitlines() if "CPU part" in line}
         model = ", ".join(part.get(p, p) for p in sorted(parts)) or platform.processor()
     wanted = ("sse4_2", "avx", "avx2", "fma", "avx512f", "neon", "asimd", "sve", "sve2")
-    return {"model": model, "simd": [f for f in wanted if f in flags]}
+    return {"model": model, "simd": [f for f in wanted if f in flags], "level": cpu_level(flags)}
+
+
+# x86-64 levels as in sdrdsp.hostcaps (sdrbox does not import sdrdsp).
+_X86_LEVELS = (
+    ("x86-64-v2", ("cx16", "lahf_lm", "popcnt", "pni", "sse4_1", "sse4_2", "ssse3")),
+    ("x86-64-v3", ("avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave")),
+    ("x86-64-v4", ("avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl")),
+)
+
+
+def cpu_level(flags: set[str]) -> str:
+    """x86-64-v1..v4 on PCs, armv8-a/armv7 on Arm (what the DSP fast paths can use)."""
+    if "fpu" not in flags and "sse2" not in flags:  # not x86
+        if "asimd" in flags or platform.machine() == "aarch64":
+            return "armv8-a"
+        return "armv7" if "neon" in flags else platform.machine()
+    if "sse2" not in flags:
+        return "x86 (no SSE2)"
+    level = "x86-64-v1"
+    for name, need in _X86_LEVELS:
+        if not all(f in flags for f in need):
+            break
+        level = name
+    return level
+
+
+def volk_profile(state: Path = Path("/var/lib/sdrdsp/volk/current")) -> str | None:
+    """When VOLK was profiled for this boot's CPU (sdrdsp-volk.service), if it was."""
+    try:
+        info = json.loads((state / "info.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return info.get("date") or "yes"
 
 
 def mem_total_gb(path: Path = Path("/proc/meminfo")) -> float | None:
@@ -146,6 +179,8 @@ def host_info() -> dict[str, Any]:
         "arch": platform.machine(),
         "cpu": cpu["model"],
         "simd": cpu["simd"],
+        "cpu_level": cpu["level"],
+        "volk_profiled": volk_profile(),
         "cores": os.cpu_count(),
         "mem_gb": mem_total_gb(),
         "python": platform.python_version(),

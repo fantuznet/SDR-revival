@@ -1,0 +1,22 @@
+# sdrdsp-volk: profile GNU Radio's VOLK kernels for this boot's CPU, once per
+# CPU (sdrdsp volk, docs/acceleration.md). A live stick or a disk moved to
+# another PC gets a new profile; the same CPU is a no-op. Runs at idle
+# priority and nothing waits for it (Type=exec): until it finishes VOLK keeps
+# its built-in choices, which work everywhere, only a little slower.
+[Unit]
+Description=Profile VOLK (GNU Radio vector kernels) for this CPU
+ConditionPathExists=/usr/bin/volk_profile
+After=local-fs.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/sdrdsp volk profile --if-needed --link
+StateDirectory=sdrdsp/volk
+StateDirectoryMode=0755
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

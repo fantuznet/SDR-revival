@@ -36,7 +36,11 @@ def fft_threads() -> int:
     env = os.environ.get("SDRDSP_FFT_THREADS", "").strip()
     if env:
         return max(1, int(env))
-    return max(1, min(4, os.cpu_count() or 1))
+    try:  # the cores this process may use (taskset, containers), not all of them
+        cores = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cores = os.cpu_count() or 1
+    return max(1, min(4, cores))
 
 
 class CpuBackend:
@@ -83,6 +87,59 @@ class CpuBackend:
 
     def close(self) -> None:
         pass
+
+
+class CudaBackend:
+    """The same maths as CpuBackend on an NVIDIA GPU through CuPy (cuFFT).
+
+    Optional: CuPy is never shipped in the images (docs/acceleration.md).
+    `xp` and `fft` can be numpy for tests, so the logic is checked without a GPU.
+    The input batch goes to the GPU once; each channel's decimated output
+    comes back (a few kHz to a few hundred kHz each, small next to the input).
+    """
+
+    name = "cuda"
+
+    def __init__(self, plan: FastConvPlan, xp=None, fft=None):
+        if xp is None:
+            import cupy as xp
+        self.xp = xp
+        self.fft = fft if fft is not None else xp.fft
+        self.plan = plan
+        groups: dict[int, list[int]] = {}
+        for i, c in enumerate(plan.channels):
+            groups.setdefault(c.m, []).append(i)
+        self.groups = []
+        for m, members in groups.items():
+            off = np.fft.fftfreq(m, 1 / m).astype(np.int64)
+            idx = np.stack([(plan.channels[i].k + off) % plan.n for i in members])
+            h = np.stack([plan.channels[i].h for i in members]).astype(np.complex64) * m
+            self.groups.append((members, xp.asarray(idx), xp.asarray(h)))
+        # Window start offsets: block b reads stream[b*hop : b*hop + n].
+        self.win = xp.asarray(
+            np.arange(plan.blocks, dtype=np.int64)[:, None] * plan.hop
+            + np.arange(plan.n, dtype=np.int64)[None, :]
+        )
+
+    def _host(self, a) -> np.ndarray:
+        get = getattr(a, "get", None)
+        return np.asarray(get() if get is not None else a, dtype=np.complex64)
+
+    def run(self, stream: np.ndarray, nb: int) -> list[np.ndarray]:
+        xp = self.xp
+        dev = xp.asarray(stream, dtype=xp.complex64)
+        spec = self.fft.fft(dev[self.win[:nb]], axis=1).astype(xp.complex64, copy=False)
+        out: list = [None] * len(self.plan.channels)
+        for members, idx, h in self.groups:
+            y = self.fft.ifft(spec[:, idx] * h, axis=2)
+            y = self._host(y)
+            for j, i in enumerate(members):
+                out[i] = y[:, j, :]
+        return out
+
+    def close(self) -> None:
+        self.groups = []
+        self.win = None
 
 
 class Engine:

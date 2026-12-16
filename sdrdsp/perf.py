@@ -313,6 +313,7 @@ def bench_accel(scale: float) -> list[dict]:
     info = accel.probe()
     gpu = info.get("selected")
     note = f"GPU: {gpu['name']} ({gpu['type']})" if gpu else f"no GPU: {info.get('error')}"
+    cuda = accel.probe_cuda()
     for count in (8, 16, 32):
         offs = [(-4.6e6 + i * 9.2e6 / (count - 1), "nbfm") for i in range(count)]
         plan = accel.FastConvPlan(10e6, [accel.ChannelSpec(o, 48000, 10.4e3) for o, _ in offs])
@@ -321,6 +322,10 @@ def bench_accel(scale: float) -> list[dict]:
             from .accel.vulkan import VulkanBackend
 
             backends.append(("vulkan", lambda p=plan: VulkanBackend(p)))
+        if cuda.get("available"):
+            from .accel.engine import CudaBackend
+
+            backends.append(("cuda", lambda p=plan: CudaBackend(p)))
         if count == 8:
             backends = backends[1:]  # bench_receivers already ran the per-channel filters
         for name, make in backends:
@@ -333,6 +338,7 @@ def bench_accel(scale: float) -> list[dict]:
                 "off": "per-channel filters",
                 "cpu": "FFT channelizer, CPU",
                 "vulkan": "FFT channelizer, GPU",
+                "cuda": "FFT channelizer, CUDA",
             }[name]
             out.append(
                 _result(
@@ -341,7 +347,9 @@ def bench_accel(scale: float) -> list[dict]:
                     10 * rt,
                     "MS/s",
                     realtime_x=rt,
-                    note=note if name == "vulkan" else "",
+                    note=note
+                    if name == "vulkan"
+                    else (f"CUDA: {cuda.get('name')}" if name == "cuda" else ""),
                     accel=name,
                 )
             )
@@ -471,6 +479,14 @@ def environment() -> dict:
         env["gnuradio"] = gr.version()
     except ImportError:  # pragma: no cover - CI always has GNU Radio here
         env["gnuradio"] = None
+    with contextlib.suppress(Exception):
+        from .hostcaps import cpu_report
+        from .volk import find_profile
+
+        cpu = cpu_report()
+        env["cpu_level"] = cpu["level"]
+        env["simd"] = cpu["simd"]
+        env["volk_profiled"] = find_profile() is not None
     exe = shutil.which("volk-config-info")
     if exe:
         with contextlib.suppress(OSError, subprocess.SubprocessError):

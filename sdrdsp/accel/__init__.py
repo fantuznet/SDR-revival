@@ -1,9 +1,11 @@
 """Optional GPU acceleration for sdrdsp, with automatic CPU fallback.
 
     mode     where the multi-channel channelizer runs
-    auto     Vulkan GPU if one works; else the numpy channelizer for receivers
+    auto     CUDA (only when CuPy is installed and its check passes), else a
+             Vulkan GPU if one works; else the numpy channelizer for receivers
              with many channels (AUTO_CPU_CHANNELS), per-channel filters for
              the rest (default)
+    cuda     NVIDIA GPU through CuPy/cuFFT, else the numpy channelizer
     vulkan   Vulkan GPU, else the numpy channelizer (says why)
     cpu      numpy fast-convolution channelizer (no GPU)
     off      GNU Radio's per-channel filters, as before
@@ -20,10 +22,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .engine import CpuBackend, Engine
+from .engine import CpuBackend, CudaBackend, Engine
 from .plan import ChannelSpec, FastConvPlan
 
-MODES = ("auto", "vulkan", "cpu", "off")
+MODES = ("auto", "cuda", "vulkan", "cpu", "off")
 # Without a GPU, `auto` shares one CPU channelizer from this many channels on
 # a receiver: below it GNU Radio's per-channel filters (one core each, in
 # parallel) are as fast or faster; above it they fall behind, because every
@@ -32,11 +34,14 @@ MODES = ("auto", "vulkan", "cpu", "off")
 AUTO_CPU_CHANNELS = 12
 PROBE_TIMEOUT = 20
 _probe_cache: dict | None = None
+_cuda_cache: dict | None = None
 
 __all__ = [
     "AUTO_CPU_CHANNELS",
     "MODES",
     "ChannelSpec",
+    "CpuBackend",
+    "CudaBackend",
     "Engine",
     "FastConvPlan",
     "make_engine",
@@ -99,8 +104,18 @@ def probe(refresh: bool = False, timeout: float = PROBE_TIMEOUT) -> dict:
     return res
 
 
+def probe_cuda(refresh: bool = False) -> dict:
+    """CUDA via CuPy, checked in a child process (cached). No CuPy, no process."""
+    global _cuda_cache
+    if _cuda_cache is None or refresh:
+        from ..hostcaps import cuda
+
+        _cuda_cache = cuda()
+    return _cuda_cache
+
+
 def gpu_available() -> bool:
-    return probe().get("selected") is not None
+    return probe().get("selected") is not None or bool(probe_cuda().get("available"))
 
 
 def use_fastconv(mode: str, nchannels: int) -> bool:
@@ -108,7 +123,7 @@ def use_fastconv(mode: str, nchannels: int) -> bool:
     mode = resolve_mode(mode)
     if mode == "off":
         return False
-    if mode in ("cpu", "vulkan"):
+    if mode in ("cpu", "vulkan", "cuda"):
         return True
     if nchannels < 2:
         return False
@@ -124,6 +139,19 @@ def make_engine(plan: FastConvPlan, mode: str = "auto") -> Engine:
     """An Engine on the GPU when mode allows and one works, else on the CPU."""
     mode = resolve_mode(mode)
     reason = None
+    if mode in ("auto", "cuda"):
+        info = probe_cuda()
+        if info.get("available"):
+            from .engine import CudaBackend
+
+            try:
+                return Engine(plan, CudaBackend(plan))
+            except Exception as e:  # any CuPy/driver error: fall through to Vulkan/CPU
+                reason = f"CUDA: {e}"
+        else:
+            reason = f"CUDA: {info.get('error') or 'not available'}"
+        if mode == "cuda":
+            print(f"sdrdsp: CUDA unavailable ({reason}); channelizer on the CPU", file=sys.stderr)
     if mode in ("auto", "vulkan"):
         info = probe()
         if info.get("selected"):
