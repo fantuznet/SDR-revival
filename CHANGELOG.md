@@ -11,7 +11,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- `sudo sdrbox tx on|off|status`: an administrator turns the TX page on
+  or off without restarting sdrbox (`/etc/sdrbox/tx-enabled`), and sees what
+  it still needs. `serve --allow-tx` keeps working.
+
+### Fixed
+
+- TX page: on an installed box it now uses `/etc/sdrdsp/tx-bands.toml` (it
+  read only the built-in bands) and runs sdrdsp like every other feature;
+  a plain number is MHz (`432.5`) with a live band hint; editing the form
+  after Arm drops the armed request; Transmit stays grey until the callsign
+  matches and cannot fire twice; the radio's own station is listed under
+  "Pauses"; only TX options (`xb200`) reach sdrdsp; a failing sdrdsp is
+  shown instead of retried every second; "sdrbox not reachable" when the
+  page loses the box; the audit view reads only the end of the log.
 
 ## [0.9.0] - 2026-12-16
 

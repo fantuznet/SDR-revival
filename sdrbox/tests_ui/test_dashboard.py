@@ -576,17 +576,27 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.select_option("#t-device", "hackrf")
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
+    expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")
     page.check("#t-dummy")
     page.click("#arm")
     expect(page.locator("#arm-err")).to_contain_text("not inside one allowed band", timeout=15000)
 
-    page.fill("#t-freq", "432.5M")
+    page.fill("#t-freq", "432.5")  # a plain number is MHz
+    expect(page.locator("#t-freq-hint")).to_contain_text("432.5 MHz · 70 cm")
     page.fill("#t-text", "test")
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
     expect(page.locator("#plan")).to_contain_text("70 cm")
+    # Editing after Arm drops the armed request: only what was checked can go out.
+    page.fill("#t-text", "test2")
+    page.locator("#t-text").dispatch_event("change")
+    expect(page.locator("#armed")).to_be_hidden(timeout=5000)
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.click("#arm")
+    expect(page.locator("#armed")).to_be_visible(timeout=15000)
     page.fill("#t-confirm", "HB9XXX")
-    page.click("#fire")
+    expect(page.locator("#fire")).to_be_disabled()  # only the right callsign enables it
+    page.press("#t-confirm", "Enter")  # the server refuses too
     expect(page.locator("#fire-err")).to_contain_text("callsign exactly")
     page.fill("#t-confirm", "HB9GUS")
     page.click("#fire")
