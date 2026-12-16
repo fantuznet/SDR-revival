@@ -379,6 +379,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Packages built between releases (`scripts/build-debs.sh`) now carry a
+  `+gitN.gHASH` version suffix, so `dpkg -l` and the dashboard show which
+  commit is installed instead of the last tag's plain `0.8.0`; the commit is
+  also written to `sdrbox/BUILD_COMMIT` for `sdrbox perf` reports.
 - A station whose program is not installed (exit 127, or a shell saying
   `command not found`, e.g. `AIS-catcher`, or `airspy_adsb` inside the
   Airspy ADS-B pipeline) now fails at once with "<program> is not

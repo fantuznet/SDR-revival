@@ -164,7 +164,11 @@ def mem_total_gb(path: Path = Path("/proc/meminfo")) -> float | None:
 def _git_commit() -> str | None:
     repo = Path(__file__).resolve().parents[3]
     if not (repo / ".git").exists():
-        return None
+        # An installed .deb: build-debs.sh writes the commit it was built from.
+        try:
+            return (Path(__file__).parent / "BUILD_COMMIT").read_text().strip() or None
+        except OSError:
+            return None
     try:
         res = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"],
