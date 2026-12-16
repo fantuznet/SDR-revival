@@ -921,3 +921,20 @@ def test_page_budget(server):
     assert draws, "the page drew no updates"
     over = {k: (v, budget[k]) for k, v in got.items() if v > budget[k]}
     assert not over, f"over the page budget (now, budget): {over}\n{report}"
+
+
+def test_gps_panel(page):
+    log_in(page)
+    show(page, "#gps-radios")
+    # Simulated radios: a made-up constellation, a made-up clock error.
+    row = page.locator("#gps-radios tr", has_text="bladerf")
+    expect(row.locator("button", has_text="Measure clock")).to_be_enabled(timeout=15000)
+    row.locator("button", has_text="Measure clock").click()
+    expect(row).to_contain_text("+3.100", timeout=60000)
+    expect(page.locator("#gps-sky svg circle[fill='#2a9d4b']").first).to_be_visible()
+    # Simulated: nothing to write into the stations file.
+    expect(row.locator("button", has_text="Apply")).to_have_count(0)
+    row.locator("button", has_text="Get position").click()
+    expect(page.locator("#gps-fix")).to_contain_text("simulated", timeout=60000)
+    expect(page.locator("#gps-fix button", has_text="Use as station location")).to_have_count(0)
+    expect(page.locator("#gps-note")).to_contain_text("Ephemeris")

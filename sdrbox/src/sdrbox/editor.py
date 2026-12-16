@@ -5,7 +5,8 @@ name stations) before anything is written. The old file is copied to a
 timestamped backup first. Comments in the file are not kept by a dashboard
 edit; the backup still has them.
 
-Only `stations:` entries change. Devices, schedules and the other sections
+Only `stations:` entries change (plus `location:` from the RF map and GPS
+panels, and a device's `ppm:` from a GPS clock measurement). Devices, schedules and the other sections
 are written back as they were read. The `args` key is refused here: extra
 command-line arguments are edited in the file itself, by someone with a
 shell on the box.
@@ -173,6 +174,30 @@ class StationsFile:
         elif "alt" in old:
             loc["alt"] = old["alt"]
         holder["location"] = loc
+        return self._save(data)
+
+    def set_device_ppm(self, device: str, ppm: float) -> Saved:
+        """Set a device's clock correction (`ppm:`), e.g. from a GPS measurement.
+        A radio on the external 10 MHz reference (`clock: external`) keeps 0."""
+        try:
+            ppm = float(ppm)
+        except (TypeError, ValueError):
+            raise EditError("ppm must be a number") from None
+        data = self.raw()
+        devices = data.get("devices")
+        if not isinstance(devices, dict) or device not in devices:
+            raise EditError(f"unknown device {device!r}")
+        entry = devices[device]
+        if not isinstance(entry, dict):
+            raise EditError(f"device {device!r} is not a mapping; edit {self.path}")
+        if str(entry.get("clock", "internal")).lower() == "external":
+            raise EditError(
+                f"{device} runs from the external 10 MHz reference (clock: external): "
+                "its ppm stays 0; a GPS reading far from 0 means it is not locked"
+            )
+        entry = dict(entry)
+        entry["ppm"] = round(ppm, 3)
+        devices[device] = entry
         return self._save(data)
 
     def _validate(self, data: dict[str, Any]) -> cfg.Config:

@@ -11,7 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- GPS on every radio that reaches L1 (Airspy, HackRF, bladeRF, RTL-SDR),
+  receive only ([docs/gps.md](docs/gps.md)). `sdrdsp gps` records 1575.42
+  MHz, finds the satellites and their Doppler to a fraction of a hertz, and
+  measures the radio's clock error against the Doppler the broadcast
+  ephemeris predicts: a few parts per billion from one second of signal,
+  without a 10 MHz input. `sdrdsp gps fix` gets a position from a 60 s
+  recording with GNSS-SDR and keeps the ephemeris it decoded. Checked on
+  GNSS-SDR's public CTTC recording (fix within 10 m, satellites agreeing to
+  0.03 Hz).
+- GPS panel and background snapshots: `sdrbox serve` borrows idle radios
+  (lease `gps capture`, giving way to any station) for a snapshot every
+  30 min and a fix every 12 h once 4+ satellites are heard; sky plot, clock
+  per radio next to its `ppm:`, **Apply** (writes `ppm:`), **Use as
+  station location**. Precise clock readings go to the calibration log.
+  `gps:` section in the stations file; the bias tee stays off unless a
+  radio is listed under `gps: bias_tee:`. `sdrbox gps status`,
+  `sdrbox serve --no-gps`, `GET /api/gps`.
 
 ## [0.9.0] - 2026-12-16
 

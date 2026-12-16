@@ -15,10 +15,14 @@ NESDR can be 30 ppm off; the RTL-SDR Blog V3's TCXO about 1 ppm). At
 | Method | Needs | Accuracy | Command |
 | --- | --- | --- | --- |
 | Lock the radio to the 10 MHz GPS reference | A radio with a clock input (HackRF, bladeRF, Airspy R2) | Better than 0.01 ppm; then nothing to correct | [bring-up, clock reference](bringup.md#clock-reference); mark it `clock: external` |
+| GPS satellites | An active GPS antenna on the radio (bias tee), one position fix for the ephemeris | A few parts per billion in 1 s | GPS panel, **Measure clock** ([gps.md](gps.md)); runs by itself on idle radios |
 | DAB+ broadcast | A Band III antenna (any VHF antenna), a radio that records at 2.048 MS/s | About 0.01 ppm in 10 s | `sdrbox calibrate ppm --dab scan` |
 | A carrier you trust | A generator, or the HackRF on the GPSDO sending CW into a dummy load | Depends on the carrier; the GPSDO-locked HackRF is as good as the GPSDO | `sdrbox calibrate ppm --carrier 145.000M` |
 
-**DAB+ is the one to start with**: no extra hardware. DAB+ transmitters run
+**GPS is the most precise without a clock input**, once a GPS antenna is
+on the radio: the GPS panel measures each idle radio in the background and
+logs it here ([gps.md](gps.md#how-the-clock-measurement-works)).
+**DAB+ is the one to start with** when there is no GPS antenna: no extra hardware. DAB+ transmitters run
 on GPS-disciplined clocks (their single-frequency networks need it), so
 each ensemble is a frequency and timing reference far better than any
 radio here. Switzerland has no 2G left for kalibrate, but DAB+ covers the

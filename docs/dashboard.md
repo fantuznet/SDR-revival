@@ -200,6 +200,16 @@ cached copy, with its age, when the network is down. `GET /api/hamwx` is the
 snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
 at most).
 
+## GPS panel
+
+The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
+MHz in a sky plot, each radio's clock error measured against GPS next to the
+`ppm:` it runs with, and the latest position fix. Snapshots run by
+themselves on idle radios (every 30 min); **Measure clock** and **Get
+position** ask for one now, **Apply** writes a measured ppm to the stations
+file and **Use as station location** sets `location:` (both with
+`--allow-edit`). A snapshot gives way when a station starts on its radio.
+
 ## RF map panel
 
 The **RF map** panel shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
@@ -372,6 +382,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/invent/{name}/demo` / `run` | an invention's demo `{"seed": 1}`, or a run on a data-folder file `{"path": ..., "set": {...}}` |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
+| `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
+| `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see
