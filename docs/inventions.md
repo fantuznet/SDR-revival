@@ -800,7 +800,7 @@ python3 -m sdrdsp invent run inmarsat carrier.csv          # wobble from 2 days 
 python3 -m sdrdsp invent run inmarsat egc.jsonl            # SafetyNET bulletins only
 ```
 
-**References.** [GMDSS and SafetyNET (IMO)](https://www.imo.org/en/OurWork/Safety/Pages/GMDSS.aspx) · [Inmarsat (Wikipedia)](https://en.wikipedia.org/wiki/Inmarsat)
+**References.** [GMDSS (Wikipedia)](https://en.wikipedia.org/wiki/Global_Maritime_Distress_and_Safety_System) · [Inmarsat (Wikipedia)](https://en.wikipedia.org/wiki/Inmarsat)
 
 <a id="coax-light"></a>
 
