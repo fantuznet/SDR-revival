@@ -11,6 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Antenna survey: a list of bands to tick for the noise check (broadcast,
+  aviation and marine, amateur, ISM, and satellite downlinks such as weather
+  satellites at 137 MHz, Inmarsat, Iridium, HRPT and GPS L1). Bands a
+  radio can't reach are skipped with a note.
+- Antenna survey: new "GPS satellites" job draws a sky view of which
+  directions and elevations the antenna hears GPS satellites from.
+
 ### Changed
 
 - CI rides out outages of outside services
@@ -21,6 +30,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   official mirror, Docker Hub pulls on runners go through `mirror.gcr.io`
   first, and pinned downloads retry. Real failures (a missing package, a
   conflict, a failing test) still fail at once.
+
+### Fixed
+
+- Antenna survey "Extra bands": plain numbers are now MHz (`144:146`,
+  `430-440`, `1090`), units are case-insensitive, each band may be up to
+  100 MHz wide, and every mistake gets its own message instead of the
+  misleading "at most 50 MHz wide".
+- Antenna survey wizard keeps what you typed when the panel refreshes.
 
 ## [0.10.0] - 2026-12-16
 

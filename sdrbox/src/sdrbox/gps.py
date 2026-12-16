@@ -285,6 +285,8 @@ class GpsExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         self.manager = manager
+        # The antenna survey asks for snapshots and reads their sky (survey.py).
+        manager.gps = self
         preempt = getattr(manager, "preempt", None)
         if preempt is not None:
             preempt.append(self.give_way)

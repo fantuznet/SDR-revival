@@ -731,11 +731,13 @@ def analyse(
     step: int = STEP_DEG,
     ground_m: float = 0.0,
     skylines: dict[float, list[float]] | None = None,
+    skies: dict[str, tuple[dict, list[dict]]] | None = None,
 ) -> dict:
     """The whole survey: one entry per receiver plus the composite.
 
     receivers: device -> antenna (as antenna() returns); station_device: which
-    radio each station ran on; skylines: antenna height -> skyline per sector."""
+    radio each station ran on; skylines: antenna height -> skyline per sector;
+    skies: device -> (antenna, GPS snapshots) for the sky view."""
     by_dev: dict[str, list[dict]] = {d: [] for d in receivers}
     for o in obs:
         dev = station_device.get(o.get("station") or "")
@@ -749,13 +751,19 @@ def analyse(
         r["polygon"] = polygon(home, [s["range_km"] for s in r["sectors"]], step)
         out.append(r)
     with_data = [r for r in out if r["decodes"]]
+    sky = []
+    for k, (dev, (ant, snaps)) in enumerate((skies or {}).items(), start=len(out)):
+        v = sky_view(dev, snaps, ant)
+        v["colour"] = RECEIVER_COLOURS[k % len(RECEIVER_COLOURS)]
+        sky.append(v)
     return {
         "home": {"lat": home[0], "lon": home[1]},
         "step_deg": step,
         "ground_m": ground_m,
         "terrain": bool(skylines),
         "receivers": out,
-        "composite": composite(with_data or out, home, step),
+        "composite": composite(with_data or out, home, step) if out else None,
+        "sky": sky,
     }
 
 
@@ -778,14 +786,198 @@ def layer(result: dict) -> dict:
             for r in result["receivers"]
         ],
         "composite": {
-            "polygon": result["composite"]["polygon"],
+            "polygon": (result.get("composite") or {}).get("polygon", []),
             "sectors": [
                 {k: s[k] for k in ("from_deg", "to_deg", "status", "best", "range_km")}
-                for s in result["composite"]["sectors"]
+                for s in (result.get("composite") or {}).get("sectors", [])
             ],
         },
         "status_colours": STATUS_COLOURS,
     }
+
+
+# ---------------------------------------------------------------- GPS sky view
+
+SKY_STEP = 30  # satellites are few: 12 sectors of the sky, not 36
+SKY_MIN_EL = 5.0
+SKY_LOW_EL = 30.0  # "low in the sky": where buildings and roofs hide satellites
+
+
+def sky_view(device: str, snapshots: list[dict], ant: dict, step: int = SKY_STEP) -> dict:
+    """Which part of the sky an antenna sees, from GPS snapshots.
+
+    Each snapshot (sdrbox gps results) lists the satellites above the
+    horizon from the ephemeris with azimuth, elevation and whether this
+    radio heard them. A direction where satellites low in the sky keep
+    going unheard is a blocked view (building, roof, window frame)."""
+    n = 360 // step
+    sec = [{"up": 0, "heard": 0, "low_up": 0, "low_heard": 0, "lowest": None} for _ in range(n)]
+    points, used = [], 0
+    for snap in snapshots:
+        sky = snap.get("sky") or []
+        if not sky:
+            continue
+        used += 1
+        for sat in sky:
+            el, az = _num(sat.get("elevation")), _num(sat.get("azimuth"))
+            if el is None or az is None or el < SKY_MIN_EL:
+                continue
+            heard = bool(sat.get("heard"))
+            s = sec[sector_of(az, step)]
+            s["up"] += 1
+            s["heard"] += heard
+            if el < SKY_LOW_EL:
+                s["low_up"] += 1
+                s["low_heard"] += heard
+            if heard and (s["lowest"] is None or el < s["lowest"]):
+                s["lowest"] = round(el, 1)
+            if len(points) < 600:
+                points.append({"az": round(az, 1) % 360, "el": round(el, 1), "heard": heard})
+    sectors = []
+    for i, s in enumerate(sec):
+        share = s["heard"] / s["up"] if s["up"] else None
+        if s["up"] == 0:
+            status = "none"
+        elif s["up"] < FEW:
+            status = "few"
+        elif share >= 0.6:
+            status = "good"
+        elif share >= 0.25:
+            status = "weak"
+        else:
+            status = "silent"
+        sectors.append(
+            {
+                "from_deg": i * step,
+                "to_deg": (i + 1) * step,
+                "up": s["up"],
+                "heard": s["heard"],
+                "heard_pct": None if share is None else round(100 * share),
+                "low_heard_pct": round(100 * s["low_heard"] / s["low_up"]) if s["low_up"] else None,
+                "lowest_heard_el": s["lowest"],
+                "status": status,
+            }
+        )
+    up = sum(s["up"] for s in sec)
+    heard = sum(s["heard"] for s in sec)
+    out = {
+        "device": device,
+        "probe": "gps",
+        "antenna": ant,
+        "snapshots": used,
+        "sightings": up,
+        "heard": heard,
+        "heard_pct": round(100 * heard / up) if up else None,
+        "sky_step_deg": step,
+        "sky_sectors": sectors,
+        "sky": points,
+        "gaps": [],
+        "advice": [],
+        "verdict": "no data",
+        # The same keys as a range receiver, so lists and summaries read both.
+        "kinds": {"gps": heard} if up else {},
+        "decodes": heard,
+        "targets": up,
+        "area_km2": 0,
+        "furthest_km": None,
+        "median_km": None,
+        "polygon": [],
+        "pattern": None,
+    }
+    tips = out["advice"]
+    if not used:
+        tips.append(
+            "No GPS snapshot with a sky came back: the sky needs the satellites' orbits "
+            "(ephemeris), which the first position fix brings. In the GPS panel press "
+            "'Fix' once (needs GNSS-SDR), then survey again. An active GPS antenna also "
+            "needs its bias tee (gps: bias_tee: in the stations file)."
+        )
+        return out
+    if not heard:
+        tips.append(
+            "Satellites were up but none was heard: no GPS signal reaches the radio. Check the "
+            "antenna is made for 1575 MHz, the bias tee for an active antenna, and the cable."
+        )
+        out["verdict"] = "poor"
+        return out
+    for a, b in _merge_runs([s["status"] in ("weak", "silent") for s in sectors]):
+        part = [sectors[i % n] for i in range(a, b + 1 if b >= a else b + 1 + n)]
+        mid = sectors[a]["from_deg"] + len(part) * step / 2
+        lows = [s["lowest_heard_el"] for s in part if s["lowest_heard_el"] is not None]
+        gap = {
+            "from_deg": sectors[a]["from_deg"],
+            "to_deg": sectors[b]["to_deg"],
+            "label": _sector_range(a, b, step),
+            "status": "silent" if all(s["status"] == "silent" for s in part) else "weak",
+            "toward": compass(mid),
+            "lowest_heard_el": min(lows) if lows else None,
+        }
+        out["gaps"].append(gap)
+        above = f" (only above {gap['lowest_heard_el']:g}°)" if gap["lowest_heard_el"] else ""
+        tips.append(
+            f"Sky {gap['label']} ({gap['toward']}): satellites there are mostly not heard{above}. "
+            "The view is blocked that way: a wall, the roof, a window frame or a hill."
+        )
+    low = [s["low_heard_pct"] for s in sectors if s["low_heard_pct"] is not None]
+    high_up = sum(1 for p in points if p["el"] >= SKY_LOW_EL)
+    high_heard = sum(1 for p in points if p["el"] >= SKY_LOW_EL and p["heard"])
+    if low and high_up and statistics.mean(low) < 40 and high_heard / high_up >= 0.6:
+        tips.append(
+            "High satellites are heard but low ones mostly not, all round: the antenna sees "
+            "a narrow patch of sky. Higher, or away from walls, it would see more of it."
+        )
+    if ant["place"] in ("indoor", "window", "attic") and out["heard_pct"] < 60:
+        tips.append(
+            f"The antenna is {PLACES[ant['place']].lower()}: GPS at 1575 MHz goes poorly through "
+            "roofs and coated glass. Outdoors with an open sky it hears far more satellites."
+        )
+    bad = sum(
+        len(
+            range(
+                g["from_deg"],
+                g["to_deg"] if g["to_deg"] > g["from_deg"] else g["to_deg"] + 360,
+                step,
+            )
+        )
+        for g in out["gaps"]
+    )
+    known = sum(1 for s in sectors if s["status"] not in ("none", "few"))
+    if out["heard_pct"] >= 70 and not bad:
+        out["verdict"] = "good"
+    elif bad <= max(1, known // 4) and out["heard_pct"] >= 40:
+        out["verdict"] = "fair"
+    else:
+        out["verdict"] = "poor"
+    if out["verdict"] == "good":
+        tips.append(
+            f"Open sky: {out['heard_pct']} % of the satellites above {SKY_MIN_EL:g}° were heard."
+        )
+    return out
+
+
+def demo_sky(ant: dict, start: float, seconds: float, seed: int = 11) -> list[dict]:
+    """Made-up GPS snapshots: a wall to the north hides the low satellites there."""
+    rng = random.Random(seed)
+    out = []
+    count = max(4, int(max(seconds, 600) / 90))
+    # Spread round the sky and over every height, so each side has low ones too.
+    sats = [
+        ((i * 33 + rng.uniform(-8, 8)) % 360, 8 + (i * 29) % 75, rng.uniform(-0.3, 0.3))
+        for i in range(11)
+    ]
+    for k in range(count):
+        sky = []
+        for prn, (az, el, drift) in enumerate(sats, start=1):
+            az2, el2 = (az + drift * k * 3) % 360, max(1.0, min(89.0, el + drift * k * 2))
+            blocked = (az2 >= 300 or az2 < 60) and el2 < 40
+            heard = (not blocked and rng.random() < 0.92) or (blocked and rng.random() < 0.1)
+            if ant["place"] in ("indoor", "window"):
+                heard = heard and rng.random() < 0.6
+            sky.append(
+                {"prn": prn, "azimuth": round(az2, 1), "elevation": round(el2, 1), "heard": heard}
+            )
+        out.append({"time": start + k * 90, "device": "demo", "sky": sky})
+    return out
 
 
 # ---------------------------------------------------------------- demo

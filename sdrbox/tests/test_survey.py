@@ -86,7 +86,8 @@ def test_setup_answers_checked():
         ({"receivers": [{"device": "airspy", "job": "tx"}]}, "job must be"),
         ({"receivers": [{"device": "airspy"}, {"device": "airspy"}]}, "twice"),
         ({"receivers": [{"device": "airspy"}], "duration_s": 3}, "listen between"),
-        ({"receivers": [{"device": "airspy"}], "noise_bands": "144M"}, "start:stop"),
+        ({"receivers": [{"device": "airspy"}], "noise_bands": "abc"}, "not a frequency range"),
+        ({"receivers": [{"device": "airspy"}], "noise_presets": ["2m", "5g"]}, "unknown band '5g'"),
         ({"receivers": [{"device": "airspy", "antenna": {"type": "yagi"}}]}, "heading"),
         ({"receivers": [{"device": "airspy"}], "compare": "../etc"}, "compare"),
     ]
@@ -613,3 +614,156 @@ def test_cli_list_show_analyse(box, tmp_path, example_config_path):
     db = str(tmp_path / "messages.db")
     assert survey.cmd_survey(SimpleNamespace(action="analyse", id=None, db=db, **base), out) == 0
     assert out.getvalue().startswith("rtl-v3: ") and "72 decodes" in out.getvalue()
+
+
+# ---------------------------------------------------------------- bands
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("144:146", [(144, 146)]),  # plain numbers are MHz (they were read as Hz)
+        ("144-146", [(144, 146)]),
+        ("144 - 146 MHz", [(144, 146)]),
+        ("144M:146M,430M:440M", [(144, 146), (430, 440)]),
+        ("430m..440m", [(430, 440)]),
+        ("137 to 138; 1090", [(137, 138), (1089.9, 1090.1)]),
+        ("433920k:434790k", [(433.92, 434.79)]),
+        ("2m, GPS", [(144, 146), (1573.42, 1577.42)]),
+        ("174:240", [(174, 240)]),  # DAB band III: 66 MHz is fine
+    ],
+)
+def test_extra_bands_as_people_type_them(text, want):
+    got = [(round(a / 1e6, 2), round(b / 1e6, 2)) for a, b in survey.parse_bands(text)]
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    "text, msg",
+    [
+        ("146:144", "above the start"),
+        ("100:300", "200 MHz wide"),
+        ("5990:6010", "outside 9 kHz to 6 GHz"),
+        ("two metres", "not a frequency range"),
+    ],
+)
+def test_extra_band_mistakes_say_what_is_wrong(text, msg):
+    with pytest.raises(survey.SurveyError, match=msg):
+        survey.parse_bands(text)
+
+
+def test_noise_presets_only_where_the_radio_reaches(box):
+    _m, eng = box()
+    eng.start(
+        {
+            "duration_s": 600,
+            "noise_presets": ["2m", "wifi24", "wx137"],
+            "receivers": [{"device": "rtl-3", "job": "noise"}],
+        }
+    )
+    eng.finish()
+    _wait(eng)
+    rows = eng.run["noise"]["rtl-3"]
+    assert [r["band"] for r in rows if "band" in r] == [[144e6, 146e6], [137e6, 138e6]]
+    assert "outside what this radio reaches: 2400-2483.5 MHz" in rows[-1]["error"]
+    assert eng.run["setup"]["noise_presets"] == ["2m", "wifi24", "wx137"]
+
+
+# ---------------------------------------------------------------- GPS sky view
+
+
+def _snap(sats, t=0.0):
+    return {
+        "time": t,
+        "sky": [
+            {"prn": i, "azimuth": az, "elevation": el, "heard": h}
+            for i, (az, el, h) in enumerate(sats)
+        ],
+    }
+
+
+def test_sky_view_finds_the_blocked_side():
+    ant = coverage.antenna({"type": "other-omni", "place": "outdoor-low"})
+    snaps = coverage.demo_sky(ant, 0.0, 900)
+    v = coverage.sky_view("hackrf", snaps, ant)
+    assert v["snapshots"] == len(snaps) and v["sightings"] > 50
+    north = [g for g in v["gaps"] if g["from_deg"] >= 270 or g["to_deg"] <= 90]
+    assert north and "blocked" in " ".join(v["advice"])
+    assert v["verdict"] in ("fair", "poor")
+    assert all(0 <= p["az"] < 360 and p["el"] >= 5 for p in v["sky"])
+
+
+def test_sky_view_open_sky_none_heard_and_no_ephemeris():
+    ant = coverage.antenna(None)
+    open_sky = [_snap([(az, 40, True) for az in range(0, 360, 20)]) for _ in range(3)]
+    v = coverage.sky_view("a", open_sky, ant)
+    assert v["verdict"] == "good" and v["heard_pct"] == 100 and "Open sky" in v["advice"][-1]
+    deaf = coverage.sky_view("a", [_snap([(az, 40, False) for az in range(0, 360, 20)])], ant)
+    assert deaf["verdict"] == "poor" and "bias tee" in deaf["advice"][0]
+    empty = coverage.sky_view("a", [{"time": 0, "heard": 3}], ant)
+    assert empty["verdict"] == "no data" and "ephemeris" in empty["advice"][0]
+
+
+def test_demo_survey_with_a_gps_sky_view(box):
+    _m, eng = box()
+    eng.start(
+        {
+            "duration_s": 600,
+            "noise": False,
+            "receivers": [
+                {"device": "airspy", "job": "adsb"},
+                {"device": "hackrf", "job": "gps", "antenna": {"type": "other-omni"}},
+            ],
+        }
+    )
+    eng.finish()
+    _wait(eng)
+    res = eng.run["result"]
+    assert [r["device"] for r in res["receivers"]] == ["airspy"]
+    assert res["sky"][0]["device"] == "hackrf" and res["sky"][0]["sightings"] > 0
+    assert set(survey.summary(eng.run)["verdicts"]) == {"airspy", "hackrf"}
+    out = io.StringIO()
+    survey._print(res, out)
+    assert "hackrf (GPS sky view)" in out.getvalue()
+
+
+def test_real_gps_sky_view_asks_snapshots_and_reads_them(box, tmp_path):
+    m, eng = box(demo=False)
+    results = tmp_path / "gps-results.jsonl"
+
+    class FakeGps:
+        def __init__(self):
+            self.results, self.asked = results, []
+
+        def plan(self, name, fix):
+            return "key", ["sdrdsp"]
+
+        def request(self, name, fix=False):
+            self.asked.append(name)
+            with open(results, "a") as fh:
+                for _ in range(3):  # three snapshots' worth
+                    entry = _snap([(az, 30, az < 180) for az in range(0, 360, 15)], t=time.time())
+                    fh.write(json.dumps({**entry, "device": name}) + "\n")
+            return {"queued": name}
+
+    m.gps = FakeGps()
+    assert next(r for r in eng.radios() if r["device"] == "hackrf")["can"]["gps"]["ok"]
+    m.start_station = lambda name: None  # the radio's own station is not really started again
+    run = eng.start(
+        {
+            "duration_s": 600,
+            "noise": False,
+            "terrain": False,
+            "receivers": [{"device": "hackrf", "job": "gps", "take_over": True}],
+        }
+    )
+    assert run["gps"] == ["hackrf"]
+    deadline = time.time() + 10
+    while not m.gps.asked and time.time() < deadline:
+        time.sleep(0.05)
+    eng.finish()
+    _wait(eng)
+    sky = eng.run["result"]["sky"][0]
+    assert m.gps.asked == ["hackrf"] and sky["snapshots"] == 3
+    west = [g for g in sky["gaps"] if g["from_deg"] >= 180]
+    assert west and west[0]["status"] == "silent"
