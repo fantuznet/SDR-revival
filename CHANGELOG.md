@@ -11,7 +11,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Dashboard **Sensors** panel and `sdrbox sensors`: every ISM sensor rtl_433
+  hears as a card with temperature, humidity, pressure, wind, rain, UV,
+  light, power, energy, air quality, battery and signal in common units,
+  min/max, the trend over the last hour and a chart; name or hide sensors;
+  passers-by and tyre sensors filtered out by default
+  ([docs/dashboard.md](docs/dashboard.md#sensors-panel)).
+- **Callsign log** panel and `sdrbox calls list|show`: every callsign heard on
+  APRS and WSPR with country, first/last heard, count, distance, last message
+  and path, per-callsign history, notes and stars, CSV export
+  ([docs/dashboard.md](docs/dashboard.md#callsign-log)).
+- **Clean up recordings** panel and `sdrbox recordings list|clean|keep`: disk
+  use per recordings folder, delete by age, size or pick after a preview,
+  Keep mark for SigMF recordings; `recordings: {allow_delete: false}` turns
+  deleting off ([docs/dashboard.md](docs/dashboard.md#clean-up-recordings)).
+
+### Changed
+
+- Message log: time window, "Show more", click a sender to search for it.
 
 ## [0.9.0] - 2026-12-16
 
