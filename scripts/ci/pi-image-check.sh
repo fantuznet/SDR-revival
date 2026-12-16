@@ -82,7 +82,9 @@ check "bladeRF_adsb and its ADS-B FPGA images (x40, x115)" bash -c \
   "test -x '$R/usr/local/bin/bladeRF_adsb' && test -s '$R/var/lib/sdrbox/bladerf-adsb/adsbx40.rbf' && test -s '$R/var/lib/sdrbox/bladerf-adsb/adsbx115.rbf'"
 check "no C compiler or build headers left (image/purge-build-tools.sh)" bash -c \
   "! chroot '$R' dpkg -l build-essential gcc make libc6-dev librtlsdr-dev libbladerf-dev 2>/dev/null | grep -q '^ii'"
-check "no GNU Radio (edge node)" bash -c "! chroot '$R' dpkg -l gnuradio 2>/dev/null | grep -q '^ii'"
+check "sdrdsp and GNU Radio (components.txt: a Pi default)" bash -c "chroot '$R' dpkg -s sdrdsp gnuradio >/dev/null"
+check "every default Pi component (sdrbox extras check)" chroot "$R" env SDRBOX_PLATFORM=pi sdrbox extras check
+check "no sdr-box metapackage (the PC set)" bash -c "! chroot '$R' dpkg -l sdr-box 2>/dev/null | grep -q '^ii'"
 
 info "Size (image/pi/sdr-box-pi-firmware.conf)"
 if [[ "$IMG" == *.xz ]]; then

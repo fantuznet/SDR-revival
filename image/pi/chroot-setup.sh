@@ -6,6 +6,14 @@
 set -euo pipefail
 MEDIA=/opt/sdr-box/media
 SRC=/opt/sdr-box/src
+# Components this image build leaves out (comma list for components.sh --skip).
+pi_component_skips() {
+  local s=""
+  [[ "${SDRBOX_IMAGE_ADSB:-1}" == 1 ]] || s+=",adsb"
+  [[ "${SDRBOX_IMAGE_AIS_ACARS:-1}" == 1 ]] || s+=",ais-acars"
+  [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]] || s+=",kiosk"
+  echo "${s#,}"
+}
 mkdir -p /var/log/sdr-box
 exec > >(tee -a /var/log/sdr-box/install-image.log) 2>&1
 echo "== sdr-box Pi image setup $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -97,24 +105,20 @@ drop_excluded_firmware
 
 # 4. Software: the edge node install, from the copy of this repository.
 if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
-  SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --edge --with-debs
-  if [[ "$SDRBOX_IMAGE_ADSB" == 1 ]]; then
-    # readsb (RTL-SDR and HackRF built in), plus the ADS-B helpers for an
-    # Airspy (airspy_adsb) and a bladeRF (bladeRF_adsb with the ADS-B FPGA
-    # for the bladeRF 1 x40 and x115): no radio is plugged in at build time,
-    # so ask for them instead of letting 06-adsb.sh look for one.
-    SDRBOX_BLADERF_SIZE="x40 x115" "$SRC/scripts/06-adsb.sh" --no-map --airspy --bladerf
-  fi
-  # AIS-catcher and acarsdec drive the node's RTL sticks and Airspy
-  # themselves (docs/ais-acars.md).
-  if [[ "${SDRBOX_IMAGE_AIS_ACARS:-1}" == 1 ]]; then
-    "$SRC/scripts/10-ais-acars.sh"
-  fi
-  # Touch kiosk: starts by itself when a touch screen is connected
-  # (kiosk=auto); sdrbox-kiosk.txt on the boot partition changes that.
-  if [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]]; then
-    "$SRC/scripts/07-kiosk.sh" install --user "$USERNAME"
-  fi
+  SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --edge --with-debs --no-extras
+  echo pi > /etc/sdr-box-platform  # sdrbox extras: the pi column
+  # Everything the shared table (sdrbox/src/sdrbox/components.txt) marks as
+  # default for the Pi, the same list the PC and live images follow: sdrdsp
+  # with GNU Radio (spectrum, listen, hunter, gadgets, experiments, transmit),
+  # decoders, ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb with the
+  # ADS-B FPGA for a bladeRF 1 x40/x115: no radio is plugged in at build time,
+  # so all are asked for), AIS-catcher and acarsdec (they drive the node's
+  # RTL sticks and Airspy themselves) and the touch kiosk (starts by itself
+  # when a touch screen is connected; sdrbox-kiosk.txt on the boot partition
+  # changes that). SDRBOX_IMAGE_ADSB/_AIS_ACARS/_KIOSK=0 leave one out.
+  skip=$(pi_component_skips)
+  SDRBOX_YES=1 SDRBOX_USER="$USERNAME" SDRBOX_BLADERF_SIZE="x40 x115" \
+    "$SRC/scripts/components.sh" install-defaults --skip "$skip" pi || true
   # The first-boot wizard writes /etc/sdrbox/stations.yaml for the radios
   # found (edge profile on a Pi) and starts sdrbox.
   systemctl enable sdrbox-firstboot.service
@@ -129,6 +133,7 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # AIS-catcher and acarsdec: about 200 MB less on the card (06-adsb.sh and
   # 10-ais-acars.sh reinstall them).
   bash "$SRC/image/purge-build-tools.sh"
+  sdrbox extras check --platform pi --skip "$skip" || { echo "FAIL: a default component is missing"; exit 1; }
 fi
 # SD-card low-write mode: journal and /tmp in RAM, commit=60, no swap file
 # (scripts/09-sd-card.sh; `sudo sdr-sd-card remove` undoes it). The journal,
@@ -146,9 +151,8 @@ ConditionPathExists=!/var/lib/sdr-box/image-firstboot.done
 
 [Service]
 Type=oneshot
-Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME
+Environment=SDRBOX_YES=1 SDRBOX_USER=$USERNAME "SDRBOX_SKIP_EXTRAS=$(pi_component_skips)"
 ExecStart=$SRC/scripts/01-install.sh --edge --with-debs
-$( [[ "${SDRBOX_IMAGE_KIOSK:-1}" == 1 ]] && echo "ExecStart=$SRC/scripts/07-kiosk.sh install --user $USERNAME" || true )
 ExecStartPost=/bin/sh -c 'mkdir -p /var/lib/sdr-box && touch /var/lib/sdr-box/image-firstboot.done'
 ExecStartPost=/bin/systemctl --no-block start sdrbox-firstboot.service
 StandardOutput=append:/var/log/sdr-box/firstboot.log

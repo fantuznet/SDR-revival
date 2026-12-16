@@ -137,21 +137,21 @@ echo "-- SDR box software"
 gui=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || gui=(--no-gui)
 # --gpu: the Vulkan loader, Mesa's Vulkan drivers (Intel, AMD, nouveau/NVK,
 # lavapipe on the CPU) and sdrdsp-vulkan, built here from source.
-SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs --gpu "${gui[@]}"
+SDRBOX_YES=1 SDRBOX_USER="$USERNAME" "$SRC/scripts/01-install.sh" --no-docker --with-debs --gpu --no-extras "${gui[@]}"
 command -v sdrbox >/dev/null || { echo "FAIL: sdrbox did not install"; exit 1; }
 dpkg -s sdrdsp-vulkan >/dev/null 2>&1 || { echo "FAIL: sdrdsp-vulkan did not install"; exit 1; }
-# ADS-B: readsb (RTL-SDR and HackRF built in), airspy_adsb for an Airspy and
-# bladeRF_adsb with the ADS-B FPGA for a bladeRF 1 (x40, x115). No radio is
-# plugged in at build time, so ask for each; the generic x86_64 airspy_adsb
-# runs on any PC. No map here (tar1090 is a container; the live image has no
-# Docker): the dashboard's aircraft list still works.
-SDRBOX_BLADERF_SIZE="x40 x115" SDRBOX_AIRSPY_ARCH="$([[ $ARCH == amd64 ]] && echo x86_64 || echo arm64)" \
-  "$SRC/scripts/06-adsb.sh" --no-map --airspy --bladerf
-command -v readsb >/dev/null || { echo "FAIL: readsb did not build"; exit 1; }
-# AIS (AIS-catcher) and ACARS (acarsdec with libacars), docs/ais-acars.md.
-"$SRC/scripts/10-ais-acars.sh"
-command -v AIS-catcher >/dev/null && command -v acarsdec >/dev/null \
-  || { echo "FAIL: AIS-catcher or acarsdec did not build"; exit 1; }
+echo live > /etc/sdr-box-platform  # sdrbox extras: the live column (kept by the installer)
+# Everything the shared table (sdrbox/src/sdrbox/components.txt) marks as
+# default for the live images, the same list the PC and Pi installs follow:
+# decoders, ADS-B on every radio (readsb, airspy_adsb, bladeRF_adsb with the
+# ADS-B FPGA for a bladeRF 1 x40/x115; no radio is plugged in at build time,
+# so all are asked for), AIS-catcher and acarsdec, the extra decoders. No map
+# (tar1090 is a container; the live image has no Docker): the dashboard's
+# aircraft list still works. The build fails if one is missing.
+skip=openwebrx; [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || skip+=,desktop
+SDRBOX_YES=1 SDRBOX_USER="$USERNAME" SDRBOX_BLADERF_SIZE="x40 x115" \
+  SDRBOX_AIRSPY_ARCH="$([[ $ARCH == amd64 ]] && echo x86_64 || echo arm64)" \
+  "$SRC/scripts/components.sh" install-defaults --skip "$skip" live || true
 # The compilers and headers were only needed to build sdrdsp-vulkan, readsb,
 # bladeRF_adsb, AIS-catcher and acarsdec: mark them as automatically installed, then remove them
 # (image/purge-build-tools.sh keeps the libraries the built programs use).
@@ -166,6 +166,9 @@ mapfile -t RECS < <(dpkg-query -W -f='${Recommends}\n' sdr-box sdrbox sdrdsp 2>/
 echo "-- recommended by the SDR box packages"
 try_install "${RECS[@]}"
 systemctl enable sdrbox-firstboot.service sdrbox-profile.service sdrbox-profile-packages.service
+# Every default component of the live platform is here (after the build tools went).
+skip_args=(); [[ "$SDRBOX_IMAGE_DESKTOP" == 1 ]] || skip_args=(--skip desktop)
+sdrbox extras check --platform live "${skip_args[@]}" || { echo "FAIL: a default component is missing"; exit 1; }
 # The journal: in RAM, and on the USB data disk (SDRBOX-DATA) while one is
 # mounted, instead of growing in the RAM overlay or wearing the stick
 # (scripts/09-sd-card.sh; the installer gives an installed system a normal one).

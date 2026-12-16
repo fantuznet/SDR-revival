@@ -53,13 +53,18 @@ Both images contain the same software, installed by `scripts/01-install.sh
 - drivers and SoapySDR modules for the RTL-SDR, Airspy, HackRF and bladeRF
   (with the x115 FPGA image), and the **SoapyRemote server**;
 - the sdrbox controller and dashboard (port 8080), and readsb, rtl_433,
-  direwolf and multimon-ng;
+  direwolf and multimon-ng, AIS-catcher and acarsdec;
+- **sdrdsp with GNU Radio**: live spectrum, listen and watch stations, the
+  burst hunter, the gadgets, the live experiments and transmit, the same as
+  on the PC (installed without GNU Radio's recommended desktop packages);
 - the **touch kiosk**: on a Pi with a touch screen (the official 7" panel,
   an HDMI or SPI touch screen) the dashboard shows full screen, with an idle
   screensaver of live data; `sdrbox-kiosk.txt` on the boot partition turns
   it on or off and picks the panel ([kiosk.md](kiosk.md));
-- no GNU Radio, desktop tools or Docker: they do not fit a Pi 3 and are not
-  needed on a node;
+- no desktop tools or Docker: they do not fit a Pi 3 and are not needed on
+  a node. The extra decoders (SatDump, WSJT-X, fldigi, welle.io, ...) are one
+  `sudo sdrbox extras install more-decoders` away. Which piece goes on which
+  platform is one shared list: [platforms.md](platforms.md);
 - no firmware a Pi cannot load: PC graphics cards, PCIe Wi-Fi cards, laptop
   audio and server network cards (about 600 MB on Ubuntu, whose kernel pulls
   in all of linux-firmware). The Pi's own Wi-Fi and Bluetooth and every USB
