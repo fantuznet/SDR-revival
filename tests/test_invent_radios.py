@@ -261,6 +261,7 @@ def test_wspr_c2_puts_the_signal_where_wsprd_looks(tmp_path):
     assert np.allclose(q[1::2][:100], -z.imag[:100], atol=1e-6)  # wsprd negates Q back
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in wsprd is a #! shell script")
 def test_wspr_live_block_runs_wsprd_and_reads_its_spots(tmp_path):
     fake = tmp_path / "wsprd"
     fake.write_text(
