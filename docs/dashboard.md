@@ -20,6 +20,22 @@ decode arrives. The header shows **live**. When a proxy or browser cannot keep
 the stream open, the page falls back to asking every 2 seconds and the
 header shows **polling**.
 
+The first event carries the whole status; after that only the parts that
+changed and the new decodes are sent (`?delta=1`), so a busy box sends
+well under a kilobyte per update instead of the whole status every second.
+The server builds one snapshot per second for every open page, and a job's
+last output lines stay in the log viewer (only a failed job's last lines
+come with the status). Pages, scripts and JSON are sent gzip-compressed.
+
+Panels draw, and fetch their own data, only while they are on screen or
+near it, and not at all in a background tab: scroll to one and it catches
+up at once. The bar under the header jumps to each panel; **Hide** on a
+panel's heading folds it away (remembered in this browser), and a folded
+panel does no work. What the page may cost is held to a budget in CI:
+[`perf/dashboard-budget.json`](../perf/dashboard-budget.json) (first load,
+event sizes, requests, drawing time, DOM size, memory growth), with the
+numbers in the job summary of "Dashboard in a browser".
+
 ## Every radio's menu
 
 Each receiver card has one dropdown and a **Start** button. The dropdown
@@ -161,7 +177,11 @@ and how it works, then:
 Results are plotted: every list of numbers or records in a result can be
 picked as a chart, and the whole result is there as JSON. The analysis runs
 in sdrdsp with the distro's python3 (`python3 -m sdrdsp.panel`), one at a
-time. `GET /api/invent`, `GET /api/invent/files`,
+time: the button shows how long it has been running, and **Cancel** (or
+the 120 s limit) stops it on the box too; a run started from another tab
+shows up with its own Cancel. If the catalogue cannot be read (sdrdsp
+missing or broken) the panel says why and offers **Try again**.
+`GET /api/invent`, `POST /api/invent/cancel`, `GET /api/invent/files`,
 `POST /api/invent/{name}/demo` (`{"seed": 1}`) and
 `POST /api/invent/{name}/run` (`{"path": "recordings/...", "set": {}}`).
 
@@ -198,7 +218,12 @@ The data is what `sdrdsp rfmap fetch` and `sdrdsp rfmap import` stored
 shows sdrdsp's made-up demo town and says so; **demo scene** shows it on
 purpose, **terrain** shadows transmitters with the terrain tiles. These are
 estimates from open data: a measurement at the spot settles it.
-`GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`.
+Terrain shading is slow (about 10 s per map on a fast PC, minutes at the
+finest detail on an old one): the panel shows how long it has been working,
+**Cancel** stops it, and choosing another band or option replaces the map
+being computed instead of queueing behind it (here and on the box).
+`GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`,
+`POST /api/rfmap/cancel`.
 
 ## Job logs
 
@@ -264,7 +289,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | Request | What it does |
 | --- | --- |
 | `GET /api/status` | devices, stations, health, extension data, `editable` |
-| `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes |
+| `GET /api/events` | server-sent events: `status` with `{status, feed}` when either changes; with `?delta=1`, `status` once and then `delta` with `{status: changed keys, gone, feed_new or feed}` |
 | `GET /api/feed?station=&limit=` | newest decodes first |
 | `GET /api/stations/{name}/log?lines=` | the job's last output lines |
 | `POST /api/stations/{name}/start` / `stop` | start or stop a station |

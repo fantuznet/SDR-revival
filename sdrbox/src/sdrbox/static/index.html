@@ -62,6 +62,13 @@
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .actions .left { margin-right: auto; }
   .err { color: var(--fail); min-height: 1.2em; margin-top: 8px; }
+  #jump { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--card); font-size: 12px; position: sticky; top: 0; z-index: 5; }
+  #jump a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+  #jump a:hover { text-decoration: underline; }
+  .panel { scroll-margin-top: 40px; }
+  .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
+  .panel.folded > :not(h2) { display: none !important; }
+  .busy-note { color: var(--muted); font-size: 12px; }
   #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
   #login .card { width: min(360px, 92vw); }
   #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
@@ -79,18 +86,19 @@
   <button onclick="post('/api/refresh')">Rescan USB</button>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
+<nav id="jump" aria-label="Panels" hidden><a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a></nav>
 <main>
   <section>
-    <h2>Receivers</h2>
+    <h2 id="top-receivers">Receivers</h2>
     <div class="devices" id="devices"></div>
-    <h2 style="margin-top:22px">Stations <button id="add-station" class="small" style="margin-left:8px" onclick="editStation(null)" hidden>Add station</button></h2>
+    <h2 id="top-stations" style="margin-top:22px">Stations <button id="add-station" class="small" style="margin-left:8px" onclick="editStation(null)" hidden>Add station</button></h2>
     <div class="card"><table id="stations"></table></div>
-    <h2 style="margin-top:22px">Health</h2>
+    <h2 id="top-health" style="margin-top:22px">Health</h2>
     <div class="card"><table id="health"></table></div>
     <div id="panels-main"></div>
   </section>
   <section>
-    <h2>Decoded</h2>
+    <h2 id="top-feed">Decoded</h2>
     <div class="card feed" id="feed"><span class="muted">Nothing decoded yet.</span></div>
     <div id="panels-side"></div>
   </section>
@@ -139,13 +147,93 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + " MHz" : v >= 1e3 ? (v/1e3) + " kHz" : v + " Hz";
 const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
 let busy = false;
-// Feature panels (static/*.js) register here: sdrbox.panels.push({main|side: "<h2>..", render(status)}).
+// Feature panels (static/*.js) add their box to #panels-main or #panels-side
+// and register here: sdrbox.panels.push({render(status)}).
 window.sdrbox = {panels: [], esc, hz, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
+
+// Panels render (and fetch their own data) only while they are on screen or
+// near it, and not when folded away: a dozen panels each polling their API
+// and redrawing on every live update made the page sluggish on a slow PC.
+// A panel that comes into view catches up with the newest status at once.
+const panelBox = new Map();      // panel -> its box
+const claimed = new WeakSet();
+let lastStatus = null;
+const near = new WeakSet();
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) near.add(e.target); else near.delete(e.target);
+    if (e.isIntersecting && lastStatus) for (const [p, b] of panelBox) if (b === e.target) renderPanel(p, lastStatus);
+  }
+}, {rootMargin: "400px 0px"});
+function panelVisible(p) {
+  const b = panelBox.get(p);
+  if (window.SDRBOX_EAGER) return true;  // the static demo site: everything at once
+  return !b || (near.has(b) && !b.classList.contains("folded") && !document.hidden);
+}
+async function renderPanel(p, status) {
+  if (!panelVisible(p)) return;
+  try { await p.render(status); } catch (e) { console.error(e); }
+}
+const FOLDED_KEY = "sdrbox.folded";
+const folded = new Set(JSON.parse(localStorage.getItem(FOLDED_KEY) || "[]"));
+function slug(text) { return "p-" + text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
+function adopt(box) {
+  // A fold button on the panel's heading, and a link in the jump bar.
+  const h = box.querySelector("h2");
+  if (!h) return;
+  const name = (h.firstChild && h.firstChild.nodeType === Node.TEXT_NODE ? h.firstChild.textContent : h.textContent).trim();
+  box.id = box.id || slug(name);
+  box.classList.add("panel");
+  const b = document.createElement("button");
+  b.className = "fold"; b.type = "button";
+  const set = (f) => { box.classList.toggle("folded", f); b.textContent = f ? "Show" : "Hide"; b.setAttribute("aria-expanded", String(!f)); };
+  b.addEventListener("click", () => {
+    const f = !box.classList.contains("folded");
+    set(f);
+    if (f) folded.add(box.id); else folded.delete(box.id);
+    localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]));
+    if (!f && lastStatus) for (const [p, bx] of panelBox) if (bx === box) renderPanel(p, lastStatus);
+  });
+  h.appendChild(b);
+  set(folded.has(box.id));
+  const a = document.createElement("a");
+  a.href = "#" + box.id; a.textContent = name;
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (box.classList.contains("folded")) b.click();
+    box.scrollIntoView({behavior: "smooth", block: "start"});
+  });
+  $("jump").appendChild(a);
+  $("jump").hidden = false;
+}
+const realPush = sdrbox.panels.push.bind(sdrbox.panels);
+sdrbox.panels.push = (p) => {
+  // The box this panel's script just added (none for features.js).
+  const fresh = [...$("panels-main").children, ...$("panels-side").children].filter((b) => !claimed.has(b));
+  if (fresh.length === 1) {
+    claimed.add(fresh[0]); panelBox.set(p, fresh[0]); adopt(fresh[0]); seen.observe(fresh[0]);
+  } else fresh.forEach((b) => claimed.add(b));
+  return realPush(p);
+};
+
+// sdrbox.running(button, label): shows "label… 12 s" on the button until the
+// returned function is called (for runs that take a while).
+sdrbox.running = (btn, label) => {
+  const was = btn.textContent, t0 = Date.now();
+  btn.disabled = true;
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000); btn.textContent = s >= 2 ? `${label}… ${s} s` : `${label}…`; };
+  tick();
+  const timer = setInterval(tick, 1000);
+  return () => { clearInterval(timer); btn.disabled = false; btn.textContent = was; };
+};
 function loadPanels(urls) {
   for (const u of urls || []) {
     if (sdrbox.loaded.has(u)) continue;
     sdrbox.loaded.add(u);
-    const el = document.createElement("script"); el.src = u; el.defer = true; document.body.appendChild(el);
+    const el = document.createElement("script"); el.src = u; el.defer = true;
+    // A new panel (e.g. the feature menus) changes what the cards show: draw everything once more.
+    el.onload = () => { if (lastStatus) apply(lastStatus, undefined, null); };
+    document.body.appendChild(el);
   }
 }
 const chosen = {};  // dropdown picks survive the 2 s refresh
@@ -157,7 +245,7 @@ async function api(url, opts = {}) {
   const headers = {...(opts.headers || {})};
   if (method !== "GET") headers["X-Sdrbox"] = "1";
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
-  const r = await fetch(url, {method, headers, body: opts.body});
+  const r = await fetch(url, {method, headers, body: opts.body, signal: opts.signal});
   if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
   return r;
 }
@@ -265,17 +353,42 @@ function renderFeed(items) {
     <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join(""));
 }
 
-async function apply(status, feed) {
-  render(status);
-  loadPanels(status.panels);
-  for (const p of sdrbox.panels) { try { await p.render(status); } catch (e) { console.error(e); } }
-  renderFeed(feed);
+// What the main cards and tables are drawn from: other keys (the message
+// count, a panel's own data) change often and need no redraw of them.
+const MAIN_KEYS = ["devices", "stations", "health", "features", "tx_guard", "openwebrx_url", "editable"];
+let pending = null, frame = 0;
+// Live updates are drawn at most once per animation frame, never while the
+// tab is in the background (the newest one is drawn when it comes back).
+function apply(status, feed, changed) {
+  if (!pending) pending = {status, feed, changed: changed ? new Set(changed) : null};
+  else {
+    pending.status = status;
+    if (feed !== undefined) pending.feed = feed;
+    if (!changed) pending.changed = null;
+    else if (pending.changed) changed.forEach((k) => pending.changed.add(k));
+  }
+  if (!document.hidden && !frame) frame = requestAnimationFrame(flush);
+}
+async function flush() {
+  frame = 0;
+  const p = pending;
+  pending = null;
+  if (!p) return;
+  lastStatus = p.status;
+  if (!p.changed || MAIN_KEYS.some((k) => p.changed.has(k))) render(p.status);
+  loadPanels(p.status.panels);
+  for (const panel of sdrbox.panels) await renderPanel(panel, p.status);
+  if (p.feed !== undefined) renderFeed(p.feed);
   if (logOpen) refreshLog();
 }
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && pending && !frame) frame = requestAnimationFrame(flush);
+});
 
 // Updates: server-sent events from /api/events (pushed when something
-// changes); if the browser or a proxy cannot keep the stream open, poll.
-let live = null, poller = null;
+// changes; after the first full status only the parts that changed); if the
+// browser or a proxy cannot keep the stream open, poll.
+let live = null, poller = null, state = null, feedState = [], missed = false;
 function setLive(text, on) { $("live").textContent = text; $("live").classList.toggle("on", on); }
 function stopLive() { if (live) { live.close(); live = null; } clearInterval(poller); poller = null; }
 async function load() {
@@ -285,27 +398,43 @@ async function load() {
     const status = await r.json();
     const feed = await (await api("/api/feed?limit=60")).json();
     $("error").textContent = "";
-    await apply(status, feed);
+    apply(status, feed);
   } catch (e) { if ($("login").hidden) $("error").textContent = "sdrbox not reachable"; }
 }
 function poll() {
   if (poller) return;
   setLive("polling", false);
-  load(); poller = setInterval(load, 2000);
+  load(); poller = setInterval(() => { if (!document.hidden) load(); }, 2000);
 }
 function start() {
   stopLive();
   if (!window.EventSource) { poll(); return; }
   let opened = false;
-  live = new EventSource("/api/events");
+  live = new EventSource("/api/events?delta=1");
   live.addEventListener("status", (ev) => {
     opened = true; setLive("live", true); $("error").textContent = "";
     const d = JSON.parse(ev.data);
-    if (!busy) apply(d.status, d.feed);
+    state = d.status; feedState = d.feed;
+    if (busy) { missed = true; return; }
+    missed = false;
+    apply(state, d.feed);
+  });
+  live.addEventListener("delta", (ev) => {
+    if (!state) return;
+    const d = JSON.parse(ev.data);
+    state = {...state, ...d.status};
+    for (const k of d.gone || []) delete state[k];
+    if (d.feed) feedState = d.feed;
+    else if (d.feed_new) d.feed = feedState = d.feed_new.concat(feedState).slice(0, 60);
+    // An update that arrived while a button's request was out is drawn in full with the next one.
+    if (busy) { missed = true; return; }
+    const keys = missed ? null : [...Object.keys(d.status), ...(d.gone || [])];
+    apply(state, missed ? feedState : d.feed, keys);
+    missed = false;
   });
   live.onerror = async () => {
     setLive("reconnecting", false);
-    if (opened) return;  // EventSource retries by itself
+    if (opened) return;  // EventSource retries by itself (and sends the full status again)
     stopLive();
     const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
     if (auth.required && !auth.ok) showLogin(); else poll();
