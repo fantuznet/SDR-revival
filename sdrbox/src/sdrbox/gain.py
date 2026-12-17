@@ -388,6 +388,7 @@ def launch(path: Path, out=sys.stdout, execute=None, runner=None) -> int:
 class Gain(Extension):
     name = "gain"
     script = "gain.js"
+    page = "spectrum"
 
     def __init__(self, manager, store: gainstore.Store, section: dict | None, plans: Path):
         self.manager = manager

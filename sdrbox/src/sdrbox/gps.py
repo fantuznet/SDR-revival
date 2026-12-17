@@ -236,6 +236,7 @@ class Capture:
 class GpsExtension(Extension):
     name = "gps"
     script = "gps.js"
+    page = "track"
 
     def __init__(
         self,

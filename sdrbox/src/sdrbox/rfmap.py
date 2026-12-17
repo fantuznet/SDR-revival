@@ -136,6 +136,7 @@ def make_extension(args, config, manager):
     class RFMapPanel(Extension):
         name = "rfmap"
         script = "rfmap.js"
+        page = "spectrum"
 
         def __init__(self):
             self._cache: dict[tuple, tuple[float, dict]] = {}

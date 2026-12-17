@@ -277,6 +277,8 @@ class TxGuard(Extension):
                     "max_seconds": self.guard.max_seconds,
                 },
                 "history": self.history[-5:],
+                # The pages' Transmit tab (static/nav.js) shows only with the console.
+                "console": self.console.summary() if self.console is not None else None,
             }
 
         @app.post("/api/tx/begin")

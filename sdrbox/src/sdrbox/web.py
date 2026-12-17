@@ -22,7 +22,7 @@ from . import health
 from .commands import DECODERS
 from .config import RUN_TYPES
 from .editor import EditError, StationsFile
-from .extensions import Extension
+from .extensions import PAGES, Extension
 from .leases import DeviceBusy
 from .manager import Manager, StationError
 
@@ -33,7 +33,16 @@ CSRF_HEADER = "X-Sdrbox"
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 COOKIE = "sdrbox_session"
 # Reachable without the token: the pages themselves (they show the login form).
-OPEN_PATHS = ("/", "/kiosk", "/tx", "/map", "/api/auth", "/api/login", "/api/logout")
+OPEN_PATHS = (
+    "/",
+    *(f"/{p}" for p in PAGES if p != "home"),
+    "/kiosk",
+    "/tx",
+    "/map",
+    "/api/auth",
+    "/api/login",
+    "/api/logout",
+)
 FEED_ON_PAGE = 60
 # A job's last lines change with every line a decoder prints. The pages show
 # them in the log viewer (/api/stations/<name>/log), so the live status only
@@ -209,6 +218,11 @@ def create_app(
     def index():
         return FileResponse(STATIC / "index.html")
 
+    # The dashboard's other pages are the same page showing other panels.
+    for name in PAGES:
+        if name != "home":
+            app.add_api_route(f"/{name}", index, include_in_schema=False)
+
     @app.get("/kiosk", include_in_schema=False)
     def kiosk():
         """Full-screen touch view with an idle screensaver (docs/kiosk.md)."""
@@ -249,6 +263,9 @@ def create_app(
         snap["health"] = state["health"]
         snap["openwebrx_url"] = openwebrx_url
         snap["panels"] = [f"/static/{e.script}" for e in extensions if e.script]
+        snap["panel_pages"] = {
+            f"/static/{e.script}": getattr(e, "page", "home") for e in extensions if e.script
+        }
         for ext in extensions:
             extra = ext.status()
             if extra is not None:

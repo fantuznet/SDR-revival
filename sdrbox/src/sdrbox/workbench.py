@@ -765,6 +765,7 @@ def capture_dirs(manager: Any, config: Any = None) -> list[Path]:
 class WorkbenchExtension(Extension):
     name = "workbench"
     script = "workbench.js"
+    page = "lab"
 
     def __init__(
         self,

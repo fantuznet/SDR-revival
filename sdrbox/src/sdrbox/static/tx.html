@@ -36,14 +36,15 @@
 </head>
 <body>
 <header>
-  <h1>sdrbox · Transmit</h1>
+  <h1>sdrbox</h1>
   <span class="muted small" id="who"></span>
   <span class="sp"></span>
   <span id="conn" class="small" style="color:var(--fail)" role="status"></span>
   <span id="sim" class="tag" hidden title="Radios are simulated: nothing is transmitted">simulated</span>
-  <a href="/">← Dashboard</a>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
+<nav class="pages" id="pages"></nav>
+<script src="/static/nav.js"></script>
 <main>
   <section>
     <div class="card notice" id="off" hidden>

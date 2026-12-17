@@ -485,6 +485,7 @@ def make_extension(args, config, manager):
     class AdsbMerge(Extension):
         name = "adsb"
         script = "adsb.js"
+        page = "track"
 
         def __init__(self):
             self.conf = mconf

@@ -111,6 +111,7 @@ def make_extension(args, config, manager):
     class Pagers(Extension):
         name = "pagers"
         script = "pagers.js"
+        page = "decode"
 
         def __init__(self):
             self.slot = Slot()

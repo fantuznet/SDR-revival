@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from sdrbox.extensions import PAGES
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -150,6 +151,14 @@ def log_in(page):
     expect(page.locator("#login")).to_be_hidden()
 
 
+def go(page, name):
+    """Open another dashboard page with its tab in the top row (static/nav.js)
+    and wait until it is live again: each page shows only its own panels."""
+    page.locator(f'#pages a[data-page="{name}"]').click()
+    expect(page.locator(f'#pages a[data-page="{name}"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator("#live")).to_have_text("live", timeout=15000)
+
+
 def show(page, selector):
     """Panels render only near the viewport (and fetch their data then): scroll there."""
     page.locator(selector).first.scroll_into_view_if_needed()
@@ -262,6 +271,7 @@ def _captures_replay_and_compare(page, server, before):
     (rec / "cap.sigmf-meta").write_text(json.dumps(meta))
     (rec / "cap.sigmf-data").write_bytes(bytes(240000 * 4))  # one second of silence
     log_in(page)
+    go(page, "lab")
     row = page.locator("#wb-caps tr[data-id]").first
     expect(row).to_contain_text("145.5 MHz", timeout=15000)
     row.click()
@@ -285,6 +295,7 @@ def _captures_replay_and_compare(page, server, before):
 
 def test_live_spectrum(page):
     log_in(page)
+    go(page, "spectrum")
     expect(page.locator("#sp-source option[value='device:rtl-3']")).to_be_attached(timeout=15000)
     page.select_option("#sp-source", "device:rtl-3")
     expect(page.locator("#sp-freq")).to_have_value("144.800")
@@ -408,6 +419,7 @@ def _noise_recording(folder: Path, name: str, rate: float = 8000.0, seconds: flo
 def test_invent_catalogue_demo_and_run(page, server):
     _noise_recording(server["data"] / "recordings" / "invent", "night")
     log_in(page)
+    go(page, "lab")
     show(page, "#iv-card")
     rows = page.locator("#iv-list tr[data-name]")
     expect(rows.first).to_be_attached(timeout=20000)
@@ -450,6 +462,7 @@ def test_invent_catalogue_demo_and_run(page, server):
 
 def test_rfmap_panel(page):
     log_in(page)
+    go(page, "spectrum")
     show(page, "#rm-card")
     # No open data and no readings: no map, nothing made up, said plainly.
     expect(page.locator("#rm-note")).to_contain_text("Nothing known about this area", timeout=30000)
@@ -534,6 +547,7 @@ def test_rfmap_real_map_and_position(page, server):
     page.route(re.compile(r".*/api/basemap/\d+/\d+/\d+$"), tile)
     page.route(re.compile(r".*/api/rfmap\?.*"), real)
     log_in(page)
+    go(page, "spectrum")
     show(page, "#rm-card")
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
     page.uncheck("#rm-overlay")
@@ -624,6 +638,7 @@ def test_rfmap_open_data_import_and_survey_spot(page, server):
     """Map a spot to survey (not the box), import its open data from a file,
     see the map turn real, list the kept area, forget it, back to the box."""
     log_in(page)
+    go(page, "spectrum")
     show(page, "#rm-card")
     expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
     page.click("#rm-locate")
@@ -666,6 +681,7 @@ def test_rfmap_measured_points_build_the_map(page, server):
     map from measurements alone, dots on it, a hover per reading, a CSV, and
     forgetting them asks twice."""
     log_in(page)
+    go(page, "spectrum")
     show(page, "#rm-card")
     expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
     # Radios busy with a station are offered too: it pauses for each reading.
@@ -925,6 +941,7 @@ def test_live_updates_patch_only_what_changed(server):
 
 def test_invent_live_on_a_radio(page):
     log_in(page)
+    go(page, "lab")
     show(page, "#iv-card")
     rows = page.locator("#iv-list tr[data-name]")
     expect(rows.first).to_be_attached(timeout=20000)
@@ -939,10 +956,7 @@ def test_invent_live_on_a_radio(page):
     page.select_option("#iv-radio", "airspy")
     # With the wide station running on the Airspy, the first click only warns.
     page.evaluate("sdrbox.post('/api/stations/wide/start')")
-    expect(page.locator("#devices .card", has_text="AirSpy").locator(".job")).to_contain_text(
-        "wide", timeout=10000
-    )
-    expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it")
+    expect(page.locator("#iv-livewhy")).to_contain_text("starting replaces it", timeout=10000)
     page.click("#iv-start")
     expect(page.locator("#iv-start")).to_have_text("Replace and start")
     page.click("#iv-start")
@@ -950,11 +964,10 @@ def test_invent_live_on_a_radio(page):
     # The stand-in job prints a result every 5 s: table and plot fill in.
     expect(page.locator("#iv-livetable tr")).to_have_count(2, timeout=20000)
     expect(page.locator("#iv-livechart svg")).to_be_visible()
-    expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
-        "running"
-    )
     page.click("#iv-stop")
     expect(page.locator("#iv-stop")).to_be_disabled(timeout=10000)
+    # The Overview's stations table shows the run that was started from the panel.
+    go(page, "home")
     expect(page.locator("#stations tr", has_text="invent-meteors@airspy")).to_contain_text(
         "stopped"
     )
@@ -962,6 +975,7 @@ def test_invent_live_on_a_radio(page):
 
 def test_ham_info_panel(page):
     log_in(page)
+    go(page, "ham")
     card = page.locator("#hw-card")
     card.scroll_into_view_if_needed()
     # Saved SWPC responses, no network: the indices, warnings and band grid.
@@ -986,6 +1000,7 @@ def test_ham_info_panel(page):
 
 def test_ham_info_magnetic_field_weather_and_position(page, server):
     log_in(page)
+    go(page, "ham")
     card = page.locator("#hw-card")
     card.scroll_into_view_if_needed()
     expect(page.locator("#hw-body .tile").first).to_be_visible(timeout=30000)
@@ -1028,6 +1043,7 @@ def test_ham_info_magnetic_field_weather_and_position(page, server):
 
 def test_pagers_panel_self_test_listen_and_pages(page):
     log_in(page)
+    go(page, "decode")
     show(page, "#pg-card")
     # The decoder proves itself: made-up pages at every speed, read back.
     page.click("#pg-demo")
@@ -1084,6 +1100,7 @@ def test_sensors_callsigns_and_cleanup_panels(page, server):
     page.reload()  # the panels may have loaded before these files existed
     log_in(page)
     # Sensors: the demo rtl_433 station's thermometer, named from its card.
+    go(page, "decode")
     page.check("#sn-all")
     show(page, "#sn-grid")
     card = page.locator(".sn-card", has_text="Acurite-Tower")
@@ -1094,6 +1111,7 @@ def test_sensors_callsigns_and_cleanup_panels(page, server):
     page.locator("#sn-grid button[data-save]").click()
     expect(page.locator(".sn-card", has_text="Garden")).to_be_visible()
     # Callsign log: the demo APRS station, a note on it.
+    go(page, "ham")
     show(page, "#cs-table")
     row = page.locator("#cs-table tr[data-call='HB9XYZ-9']")
     expect(row).to_contain_text("Switzerland", timeout=30000)
@@ -1103,6 +1121,7 @@ def test_sensors_callsigns_and_cleanup_panels(page, server):
     expect(page.locator("#cs-table")).to_contain_text("demo station")
     # Clean up recordings: an old IQ file goes after preview and confirmation,
     # one still being written stays.
+    go(page, "lab")
     show(page, "#rc-folders")
     expect(page.locator("#rc-folders")).to_contain_text("iq", timeout=30000)
     page.click("#rc-preview")
@@ -1183,6 +1202,7 @@ def test_page_budget(server):
 
 def test_gps_panel(page):
     log_in(page)
+    go(page, "track")
     show(page, "#gps-radios")
     # Simulated radios: a made-up constellation, a made-up clock error.
     row = page.locator("#gps-radios tr", has_text="bladerf")
@@ -1202,6 +1222,7 @@ def test_antenna_survey_panel(page):
     """Demo traffic: answer the wizard for two radios, listen, finish early,
     read the coverage per antenna, then show it on the RF map as wedges."""
     log_in(page)
+    go(page, "spectrum")
     show(page, "#sv-card")
     expect(page.locator("#sv-radios tr[data-dev]")).to_have_count(6, timeout=15000)
     rows = page.locator("#sv-radios tr[data-dev]")
@@ -1293,10 +1314,11 @@ def test_traffic_map_page(page, server):
 # What every page and panel shares (static/base.css). These catch the drift
 # that crept in while panels were added one by one by different hands.
 LOOK = """() => {
-  const out = {fold: [], inputs: [], links: [], h3: [], accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
+  const out = {panels: [], fold: [], inputs: [], links: [], h3: [], accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
   for (const box of document.querySelectorAll("#panels-main > *, #panels-side > *")) {
     const h = box.querySelector(":scope > h2");
     if (!h) continue;
+    out.panels.push(box.id);
     const name = h.firstChild ? h.firstChild.textContent.trim() : h.textContent;
     const jump = [...document.querySelectorAll("#jump a")].some((a) => a.getAttribute("href") === "#" + box.id);
     if (!h.querySelector("button.fold") || !jump) out.fold.push(name);
@@ -1333,17 +1355,35 @@ def test_panels_share_one_look(server, scheme):
         pg.goto(server["url"])
         log_in(pg)
         expect(pg.locator("#live")).to_have_text("live", timeout=15000)
-        expect(pg.locator("#p-message-log h2 button.fold")).to_be_visible(timeout=15000)
-        wait_for_updates(pg, 3)
-        look = pg.evaluate(LOOK)
-        assert look["accent"] == ("#7aa2ff" if scheme == "dark" else "#2457c5")
-        assert look["fold"] == [], "panels without Hide button or jump link"
-        assert look["inputs"] == [], "fields not styled by base.css: " + "; ".join(look["inputs"])
-        assert look["links"] == [], "links in the browser's default colours"
-        assert look["h3"] == [], "sub-headings in their own sizes"
+        seen: dict[str, str] = {}
+        look = None
+        for name in PAGES:
+            if name != "home":
+                go(pg, name)
+            pg.wait_for_function(
+                "document.querySelectorAll('#panels-main > .panel, #panels-side > .panel').length > 0",
+                timeout=15000,
+            )
+            wait_for_updates(pg, 3)
+            look = pg.evaluate(LOOK)
+            assert look["accent"] == ("#7aa2ff" if scheme == "dark" else "#2457c5")
+            assert look["fold"] == [], f"{name}: panels without Hide button or jump link"
+            assert look["inputs"] == [], f"{name}: fields not styled by base.css: " + "; ".join(
+                look["inputs"]
+            )
+            assert look["links"] == [], f"{name}: links in the browser's default colours"
+            assert look["h3"] == [], f"{name}: sub-headings in their own sizes"
+            # Each panel lives on exactly one page.
+            for box in look["panels"]:
+                assert box not in seen, f"{box} on {seen[box]} and {name}"
+                seen[box] = name
+        assert seen.get("p-message-log") == "decode"
+        assert seen.get("p-gps") == "track", seen
         # The other pages take the same colours from the same file.
         for path in ("/map", "/tx"):
             pg.goto(server["url"] + path)
+            # The same row of page tabs, with this page marked.
+            expect(pg.locator("#pages a[aria-current=page]")).to_have_attribute("href", path)
             accent = pg.evaluate(
                 "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
             )

@@ -3,7 +3,9 @@
 Runs every SDR in the box from one place. Each receiver gets a job from
 `stations.yaml` (a decoder, an OpenWebRX+ band, a recording, or "free" for
 SDR++ and GNU Radio); sdrbox starts the job, restarts it if it dies, checks
-health, and shows it all on one page at `http://<box>:8080`.
+health, and shows it all in one dashboard at `http://<box>:8080`, with
+a tab per theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio,
+Lab, Map, Transmit).
 
 sdrbox does no signal processing and never transmits. Design:
 [docs/architecture.md](../docs/architecture.md).
@@ -16,7 +18,7 @@ sdrbox does no signal processing and never transmits. Design:
 cd sdrbox
 python3 -m venv .venv && .venv/bin/pip install -e '.[web,test,sat]'
 .venv/bin/sdrbox --config examples/stations.yaml --simulate demo serve --port 8080 --health-log /tmp/health.log
-# open http://localhost:8080 : five fake receivers, fake decodes in the feed
+# open http://localhost:8080 : six fake receivers, fake decodes in the feed
 .venv/bin/pytest -q
 ```
 

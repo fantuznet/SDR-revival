@@ -12,6 +12,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -134,7 +135,11 @@ def test_dashboard_replay_is_the_real_page(open_page):
     assert pg.locator("#devices .card").count() >= 5
     expect(pg.locator("#stations tr").nth(3)).to_be_visible()
     expect(pg.locator("#feed .msg").first).to_be_visible()
-    expect(pg.locator("#tdoa-map circle").first).to_be_attached()
     # Buttons only say that this is a replay.
     pg.locator("#stations button", has_text="Stop").first.click()
     expect(pg.locator("#replay-notice")).to_be_visible()
+    # The page tabs lead to the other pages of the same replay.
+    pg.locator('#pages a[data-page="track"]').click()
+    expect(pg).to_have_url(re.compile(r"dashboard/track\.html$"))
+    expect(pg.locator("#tdoa-map circle").first).to_be_attached()
+    expect(pg.locator("#devices")).to_be_hidden()

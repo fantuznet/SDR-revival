@@ -913,6 +913,7 @@ def make_extension(args, config, manager):
     class SurveyPanel(Extension):
         name = "survey"
         script = "survey.js"
+        page = "spectrum"
 
         def __init__(self):
             self.engine = Survey(manager, folder)

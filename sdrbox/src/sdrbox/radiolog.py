@@ -104,6 +104,7 @@ def make_extension(args, config, manager):
     class RadioLog(Extension):
         name = "radiolog"
         script = "radiolog.js"
+        page = "ham"
 
         def __init__(self):
             self._cache: dict[str, Any] = {}

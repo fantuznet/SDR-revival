@@ -17,7 +17,7 @@ recorded.
 
 Good receivers and decoders already exist. sdrbox does not do DSP itself. It
 decides which program gets which device, starts and supervises that program,
-watches health, and shows it all on one page.
+watches health, and shows it all in one dashboard.
 
 | Need | Existing software sdrbox drives |
 | --- | --- |
@@ -79,9 +79,12 @@ flowchart LR
    controller it is on, and for idle devices a short sample read that
    checks for dropped samples. Results also go to the existing
    `/var/log/sdr-box/health.log`.
-7. **API and dashboard.** FastAPI (Python). One page: a card per device
-   with its job, status, health and a band dropdown; a decoded-messages
-   feed; recordings list; link to OpenWebRX+.
+7. **API and dashboard.** FastAPI (Python). One page shell with tabs
+   (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, Map,
+   Transmit; [dashboard.md](dashboard.md#pages)): the Overview has a card
+   per device with its job, status, health and a menu, the decoded-messages
+   feed and a link to OpenWebRX+; feature panels sit on the page of their
+   theme.
 8. **CLI.** `sdrbox status`, `sdrbox check`, `sdrbox doctor` and the other
    subcommands for SSH use; stations start and stop from the dashboard or
    its API (`POST /api/stations/<name>/start`).
