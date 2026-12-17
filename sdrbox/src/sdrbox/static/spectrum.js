@@ -4,7 +4,7 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Live spectrum</h2>
+  box.innerHTML = `<h2>Live spectrum</h2>
     <div class="card" id="sp-card">
       <div class="row" style="margin-top:0;align-items:center;gap:8px;flex-wrap:wrap">
         <select id="sp-source" title="A radio no station uses, or a recording" style="flex:2;min-width:160px"></select>

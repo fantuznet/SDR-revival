@@ -5,48 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/base.css">
 <style>
-  :root {
-    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
-    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
-            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff; }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
-  header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
-  header .sp { flex: 1; }
-  header a { color: var(--accent); text-decoration: none; }
+  /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
   .devices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
   .dev-head { display: flex; align-items: center; gap: 8px; }
+  .dev-head .dot { margin: 0; }
   .dev-head b { font-size: 15px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; }
-  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--fail); }
-  .muted { color: var(--muted); }
-  .small { font-size: 12px; }
   .job { margin: 10px 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); }
   .job .state { float: right; font-size: 12px; }
   .row { display: flex; gap: 6px; margin-top: 8px; }
-  select, button { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
-  select { flex: 1; min-width: 0; }
-  button { cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
-  table { width: 100%; border-collapse: collapse; }
-  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; font-size: 12px; color: var(--muted); }
+  .row select { flex: 1; min-width: 0; }
   .feed { max-height: 520px; overflow: auto; }
   .feed .msg { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .feed code { font-size: 12px; word-break: break-word; }
-  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  .feed code { word-break: break-word; }
   #error { color: var(--fail); }
   #live { font-size: 12px; }
   #live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
@@ -55,23 +29,21 @@
   dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 18px; width: min(720px, 94vw); }
   dialog::backdrop { background: rgb(0 0 0 / .35); }
   dialog h3 { margin: 0 0 12px; font-size: 15px; }
-  dialog pre { background: var(--bg); border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  dialog pre { background: var(--bg); border-radius: 8px; padding: 10px; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0; }
   .form { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: center; }
-  .form input, .form textarea, .form select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); width: 100%; }
-  .form textarea { min-height: 70px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .form input:not([type=checkbox]), .form textarea, .form select { width: 100%; }
+  .form textarea { min-height: 70px; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .actions .left { margin-right: auto; }
-  .err { color: var(--fail); min-height: 1.2em; margin-top: 8px; }
+  .err { min-height: 1.2em; margin-top: 8px; }
   #jump { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--card); font-size: 12px; position: sticky; top: 0; z-index: 5; }
-  #jump a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+  #jump a { white-space: nowrap; }
   #jump a:hover { text-decoration: underline; }
   .panel { scroll-margin-top: 40px; }
+  #panels-main > * > h2, #panels-side > * > h2 { margin-top: 22px; }
   .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
   .busy-note { color: var(--muted); font-size: 12px; }
-  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
-  #login .card { width: min(360px, 92vw); }
-  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
 </style>
 </head>
 <body>

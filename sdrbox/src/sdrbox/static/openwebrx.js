@@ -3,7 +3,7 @@
 (() => {
   const {esc} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = '<h2 style="margin-top:22px">OpenWebRX+ bridge</h2><div class="card" id="owrx-bridge"></div>';
+  box.innerHTML = '<h2>OpenWebRX+ bridge</h2><div class="card" id="owrx-bridge"></div>';
   document.getElementById("panels-side").appendChild(box);
   const ago = (t) => {
     if (!t) return "never";

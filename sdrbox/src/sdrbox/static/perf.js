@@ -3,7 +3,7 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Benchmarks</h2>
+  box.innerHTML = `<h2>Benchmarks</h2>
     <div class="card">
       <div class="small" id="perf-host"></div>
       <div class="row" style="align-items:center;gap:8px">
@@ -49,7 +49,7 @@
       res.reports.map((p) => `<tr><td><input type="checkbox" data-id="${esc(p.id)}" ${picked.includes(p.id) ? "checked" : ""}></td>
         <td>${esc(p.label)}${p.quick ? ' <span class="tag">quick</span>' : ""}</td><td class="small">${esc(p.created)}</td>
         <td>${esc(p.os)} ${esc(p.arch)}</td><td class="small">${esc(p.cpu)}</td></tr>`).join("")
-      : '<tr><td class="muted">No reports yet: run <code>sudo sdrbox perf run</code> on this box.</td></tr>';
+      : '<tr><td class="empty">No reports yet: run <code>sudo sdrbox perf run</code> on this box.</td></tr>';
     for (const cb of $("perf-list").querySelectorAll("input[data-id]")) cb.onchange = () => {
       const i = picked.indexOf(cb.dataset.id);
       if (cb.checked && i < 0) picked.push(cb.dataset.id);

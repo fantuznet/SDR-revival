@@ -549,7 +549,7 @@
       const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${tr.label} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
       const far = Number.isFinite(tr.km) ? ` · ${tr.km} km` : "";
       return `<tr data-id="${esc(tr.id)}" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
-    }).join("") || `<tr><td class="muted">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
+    }).join("") || `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
   }
   function field(k, v) { return v == null || v === "" ? "" : `<dt>${esc(k)}</dt><dd>${v}</dd>`; }
   function renderDetail() {

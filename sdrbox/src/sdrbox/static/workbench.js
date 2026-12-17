@@ -3,7 +3,7 @@
 (() => {
   const {esc, hz, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Captures</h2>
+  box.innerHTML = `<h2>Captures <span class="sub" id="wb-count"></span></h2>
     <div class="card">
       <div class="muted small" id="wb-info">Recordings (SigMF) under the data directory.</div>
       <div style="max-height:260px;overflow:auto;margin-top:6px"><table id="wb-caps"></table></div>
@@ -23,7 +23,7 @@
         <details style="margin-top:6px"><summary class="small">Metadata</summary><table id="wb-meta" class="small"></table></details>
       </div>
     </div>
-    <h2 style="margin-top:22px">Runs</h2>
+    <h2>Runs</h2>
     <div class="card">
       <div class="row" style="margin-top:0;align-items:center;gap:8px">
         <span class="muted small" style="flex:1">Every start of a station and every replay. Tick two to compare.</span>
@@ -53,8 +53,11 @@
     const r = await api("/api/captures");
     if (!r.ok) return;
     const res = await r.json();
-    $("wb-info").textContent = res.items.length ? `${res.items.length} recordings in ${res.dirs.join(", ")}`
-      : `No recordings yet in ${res.dirs.join(", ")} (sdrdsp record stations save here).`;
+    $("wb-info").textContent = `Recordings (SigMF) in ${res.dirs.join(", ")}` + (res.items.length ? `: ${res.items.length}` : "");
+    if (!res.items.length) {
+      sdrbox.patch($("wb-caps"), `<tr><td class="empty">No recordings yet (sdrdsp record stations save here).</td></tr>`);
+      return;
+    }
     sdrbox.patch($("wb-caps"), "<tr><th>Start</th><th>Frequency</th><th>Rate</th><th>Length</th><th>Size</th><th>Radio / station</th><th>Notes</th></tr>" +
       res.items.map((c) => `<tr data-id="${esc(c.id)}" style="cursor:pointer${current?.id === c.id ? ";background:var(--bg)" : ""}">
         <td class="small">${esc((c.start || "").replace("T", " ").slice(0, 19))}</td><td>${esc(hz(c.frequency))}</td>
@@ -149,7 +152,7 @@
   async function loadRuns() {
     lastRuns = Date.now();
     const r = await api("/api/runs?limit=40");
-    if (!r.ok) { sdrbox.patch($("wb-runs"), `<tr><td class="muted">${esc((await r.json()).detail)}</td></tr>`); return; }
+    if (!r.ok) { sdrbox.patch($("wb-runs"), `<tr><td class="empty">${esc((await r.json()).detail)}</td></tr>`); return; }
     const {items} = await r.json();
     sdrbox.patch($("wb-runs"), "<tr><th></th><th>#</th><th>Kind</th><th>Station</th><th>Source</th><th>Started</th><th>Length</th><th>Decodes</th><th>State</th></tr>" +
       items.map((x) => `<tr><td><input type="checkbox" data-run="${x.id}" ${picked.has(x.id) ? "checked" : ""}></td>
@@ -204,7 +207,7 @@
   loadCaptures();
   sdrbox.panels.push({
     render(status) {
-      if (status.workbench) box.querySelector("h2").textContent = `Captures (${status.workbench.captures})`;
+      if (status.workbench) $("wb-count").textContent = `${status.workbench.captures} recordings`;
       if (Date.now() - lastRuns > 10000) { loadRuns(); loadCaptures(); }
     },
   });

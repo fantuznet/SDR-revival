@@ -49,7 +49,7 @@
   ];
 
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Ham info <span class="muted small" style="text-transform:none;letter-spacing:0">space weather, bands, sun, passes, statistics</span></h2>
+  box.innerHTML = `<h2>Ham info <span class="sub">space weather, bands, sun, passes, statistics</span></h2>
     <div class="card" id="hw-card">
       <style>
         #hw-card .tiles { display:grid; gap:8px; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); }
@@ -57,7 +57,6 @@
         #hw-card .tile b { display:block; font-size:20px; line-height:1.2; }
         #hw-card .tile .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; }
         #hw-card .tile.ok b { color:var(--ok); } #hw-card .tile.warn b { color:var(--warn); } #hw-card .tile.fail b { color:var(--fail); }
-        #hw-card h3 { margin:14px 0 6px; font-size:13px; }
         #hw-card .banner { border-radius:8px; padding:6px 10px; margin:8px 0; font-size:13px; }
         #hw-card .banner.warn { background:color-mix(in srgb, var(--warn) 15%, transparent); }
         #hw-card .banner.fail { background:color-mix(in srgb, var(--fail) 18%, transparent); }

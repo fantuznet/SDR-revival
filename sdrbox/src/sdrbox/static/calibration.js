@@ -3,7 +3,7 @@
 (() => {
   const {esc, api, hz} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Calibration</h2>
+  box.innerHTML = `<h2>Calibration</h2>
     <div class="card">
       <div class="muted small">Clock error per radio (ppm, positive = clock fast). Measure with
         <code>sudo sdrbox calibrate ppm --dab scan</code>.</div>
@@ -25,7 +25,7 @@
     const x = (t) => (t1 > t0 ? (t - t0) / (t1 - t0) : 0) * (w - 4) + 2;
     const y = (p) => h - 2 - (p - lo) / (hi - lo) * (h - 4);
     const pts = history.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
-    const zero = lo <= 0 && hi >= 0 ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#bbb" stroke-dasharray="2,2"/>` : "";
+    const zero = lo <= 0 && hi >= 0 ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--muted)" stroke-dasharray="2,2"/>` : "";
     return `<svg width="${w}" height="${h}" role="img" aria-label="ppm history">${zero}
       <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg>`;
   }
@@ -41,7 +41,7 @@
         rows.map(([dev, s]) => `<tr><td>${esc(dev)}</td><td>${s.latest >= 0 ? "+" : ""}${s.latest.toFixed(3)}</td>
           <td class="small">${s.min.toFixed(2)} … ${s.max.toFixed(2)} (${s.count})</td>
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")
-      : '<tr><td class="muted">No measurements yet.</td></tr>';
+      : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
       ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${g.gain} dB:
           ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${a.signals} signals, +${a.margin_db} dB)`).join(" · ")}</div>`).join("")

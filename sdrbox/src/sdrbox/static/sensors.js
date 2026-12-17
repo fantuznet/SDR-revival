@@ -4,7 +4,7 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Sensors</h2>
+  box.innerHTML = `<h2>Sensors</h2>
     <div class="card">
       <div class="row" style="margin-top:0;align-items:center;flex-wrap:wrap">
         <select id="sn-window" aria-label="Time window">
@@ -46,7 +46,7 @@
     const extras = Object.entries(s.extras || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ");
     const title = s.name ? `<b>${esc(s.name)}</b> <span class="muted small">${esc(s.key)}</span>` : `<b>${esc(s.model)}</b> <span class="muted small">${esc(s.key.slice(s.model.length + 1))}</span>`;
     const editor = editing === s.key
-      ? `<div class="row"><input id="sn-name" value="${esc(s.name)}" placeholder="Name, e.g. Garden" style="flex:1;min-width:0;font:inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
+      ? `<div class="row"><input id="sn-name" value="${esc(s.name)}" placeholder="Name, e.g. Garden" style="flex:1;min-width:0;">
            <button class="primary" data-save="${esc(s.key)}">Save</button><button data-cancel="1">Cancel</button></div>`
       : "";
     return `<div class="card sn-card" data-key="${esc(s.key)}" style="padding:10px;${s.hidden ? "opacity:.55" : ""}">

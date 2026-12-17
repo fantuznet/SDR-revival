@@ -4,7 +4,7 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">GPS</h2>
+  box.innerHTML = `<h2>GPS</h2>
     <div class="card">
       <div class="muted small">GPS L1 (1575.42 MHz) on idle radios: satellites, each radio's clock
         error against GPS (a reference to a few parts per billion, no 10 MHz input needed) and the
@@ -39,19 +39,19 @@
       return [c + r * Math.sin(a), c - r * Math.cos(a)];
     };
     let svg = `<svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="satellites in the sky">
-      <circle cx="${c}" cy="${c}" r="${R}" fill="none" stroke="#bbb"/>
-      <circle cx="${c}" cy="${c}" r="${R * 2 / 3}" fill="none" stroke="#ddd"/>
-      <circle cx="${c}" cy="${c}" r="${R / 3}" fill="none" stroke="#ddd"/>
-      <line x1="${c}" y1="${c - R}" x2="${c}" y2="${c + R}" stroke="#eee"/>
-      <line x1="${c - R}" y1="${c}" x2="${c + R}" y2="${c}" stroke="#eee"/>
-      <text x="${c}" y="9" font-size="9" text-anchor="middle" fill="#888">N</text>
-      <text x="196" y="${c + 3}" font-size="9" text-anchor="end" fill="#888">E</text>`;
+      <circle cx="${c}" cy="${c}" r="${R}" fill="none" style="stroke:var(--muted)"/>
+      <circle cx="${c}" cy="${c}" r="${R * 2 / 3}" fill="none" style="stroke:var(--line)"/>
+      <circle cx="${c}" cy="${c}" r="${R / 3}" fill="none" style="stroke:var(--line)"/>
+      <line x1="${c}" y1="${c - R}" x2="${c}" y2="${c + R}" style="stroke:var(--line)"/>
+      <line x1="${c - R}" y1="${c}" x2="${c + R}" y2="${c}" style="stroke:var(--line)"/>
+      <text x="${c}" y="9" font-size="9" text-anchor="middle" style="fill:var(--muted)">N</text>
+      <text x="196" y="${c + 3}" font-size="9" text-anchor="end" style="fill:var(--muted)">E</text>`;
     for (const s of sats || []) {
       const [x, y] = pos(s.azimuth, s.elevation);
-      const fill = s.heard ? "#2a9d4b" : "#fff";
+      const fill = s.heard ? "var(--ok)" : "var(--card)";
       svg += `<g><title>PRN ${s.prn}: elevation ${s.elevation}°, azimuth ${s.azimuth}°${s.heard ? ", heard" : ", not heard"}</title>
-        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${fill}" stroke="#2a9d4b"/>
-        <text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" font-size="8" text-anchor="middle" fill="${s.heard ? "#fff" : "#2a9d4b"}">${s.prn}</text></g>`;
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" class="${s.heard ? "heard" : ""}" style="fill:${fill};stroke:var(--ok)"/>
+        <text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" font-size="8" text-anchor="middle" style="fill:${s.heard ? "var(--card)" : "var(--ok)"}">${s.prn}</text></g>`;
     }
     svg += "</svg>";
     if (!sats || !sats.length) svg += '<div class="small muted" style="width:200px">The sky appears after a snapshot with an ephemeris (one position fix brings it) and a station location.</div>';
@@ -96,7 +96,7 @@
     });
     sdrbox.patch($("gps-radios"), rows.length
       ? "<tr><th>Radio</th><th>Satellites</th><th>Clock (ppm)</th><th>Last</th><th></th></tr>" + rows.join("")
-      : '<tr><td class="muted">No radio here reaches 1575.42 MHz (Airspy, HackRF, bladeRF or RTL-SDR).</td></tr>');
+      : '<tr><td class="empty">No radio here reaches 1575.42 MHz (Airspy, HackRF, bladeRF or RTL-SDR).</td></tr>');
     const s = v.settings || {};
     const every = s.every_s ? `every ${Math.round(s.every_s / 60)} min on idle radios` : "only on demand";
     sdrbox.patch($("gps-note"), `Snapshots ${every}; fixes ${s.fix_every_s ? `every ${Math.round(s.fix_every_s / 3600)} h` : "on demand"} when 4+ satellites are heard.

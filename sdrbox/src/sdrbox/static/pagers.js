@@ -9,16 +9,15 @@
 (() => {
   const {esc, api, hz} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
-  const field = "font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)";
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Pagers <span class="muted small" style="text-transform:none;letter-spacing:0">POCSAG decoder, receive only</span></h2>
+  box.innerHTML = `<h2>Pagers <span class="sub">POCSAG decoder, receive only</span></h2>
     <div class="card" id="pg-card">
       <div class="small" id="pg-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:6px 0 10px">
         <div class="job" style="margin:0">
           <b class="small">Listen live</b> <span class="muted small">multimon-ng on a radio</span>
           <div class="row"><select id="pg-radio" aria-label="Radio for the pager decoder"></select></div>
-          <div class="row"><input id="pg-freq" aria-label="Pager channel" title="Pager channel, e.g. 439.9875M (DAPNET)" style="width:130px;${field}">
+          <div class="row"><input id="pg-freq" aria-label="Pager channel" title="Pager channel, e.g. 439.9875M (DAPNET)" style="width:130px">
             <span class="small" id="pg-modes"></span></div>
           <div class="row"><button class="primary" id="pg-start">Listen</button><button id="pg-stop">Stop</button></div>
           <div class="small" id="pg-live"></div>
@@ -26,7 +25,7 @@
         <div class="job" style="margin:0">
           <b class="small">Decode a recording</b> <span class="muted small">SigMF, every speed</span>
           <div class="row"><select id="pg-file" aria-label="Recording to decode"></select></div>
-          <div class="row"><input id="pg-dfreq" placeholder="channel (blank: centre)" aria-label="Channel in the recording" style="width:150px;${field}">
+          <div class="row"><input id="pg-dfreq" placeholder="channel (blank: centre)" aria-label="Channel in the recording" style="width:150px">
             <select id="pg-baud" aria-label="Speed" style="flex:none"><option value="auto">any speed</option><option>512</option><option>1200</option><option>2400</option></select></div>
           <div class="row"><button id="pg-decode">Decode</button><button id="pg-cancel" class="small" hidden>Cancel</button></div>
         </div>
@@ -38,13 +37,13 @@
       </div>
       <div class="err small" id="pg-err" role="alert" style="white-space:pre-wrap"></div>
       <div id="pg-decoded"></div>
-      <h3 style="margin:10px 0 4px">Latest pages <span class="muted small" id="pg-count"></span></h3>
+      <h3>Latest pages <span class="muted small" id="pg-count"></span></h3>
       <div class="row small" style="margin:0 0 6px">
-        <input id="pg-ric" placeholder="RIC (pager address)" aria-label="Show one RIC" style="width:160px;${field}">
+        <input id="pg-ric" placeholder="RIC (pager address)" aria-label="Show one RIC" style="width:160px">
         <select id="pg-days" aria-label="How far back" style="flex:none"><option value="1">last day</option><option value="7" selected>last 7 days</option><option value="30">last 30 days</option></select>
       </div>
       <div style="max-height:280px;overflow:auto"><table id="pg-pages"></table></div>
-      <h3 style="margin:10px 0 4px">Most paged <span class="muted small" id="pg-ricsum"></span></h3>
+      <h3>Most paged <span class="muted small" id="pg-ricsum"></span></h3>
       <div style="max-height:200px;overflow:auto"><table id="pg-rics"></table></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
@@ -91,21 +90,21 @@
     $("pg-cancel").hidden = !res.decoding;
     if (!res.store) {
       $("pg-count").textContent = "";
-      $("pg-pages").innerHTML = `<tr><td class="muted">The message store is off (--no-store): live pages are not kept.</td></tr>`;
+      $("pg-pages").innerHTML = `<tr><td class="empty">The message store is off (--no-store): live pages are not kept.</td></tr>`;
       $("pg-rics").innerHTML = "";
       return;
     }
     $("pg-count").textContent = `${res.total}${res.capped ? "+" : ""} in ${res.days < 1.5 ? "the last day" : `${res.days} days`}`;
     const rows = res.items.map((p) => ({...p, when: when(p.time)}));
     $("pg-pages").innerHTML = pageTable(rows, true) ||
-      `<tr><td class="muted">No pages yet. Pick a radio and press Listen (DAPNET 439.9875 MHz), or decode a recording above.</td></tr>`;
+      `<tr><td class="empty">No pages yet. Pick a radio and press Listen (DAPNET 439.9875 MHz), or decode a recording above.</td></tr>`;
     const protos = Object.entries(res.protocols).map(([k, v]) => `${k} ${v}`).join(", ");
     $("pg-ricsum").textContent = res.ric_count ? `${res.ric_count} RICs${protos ? " · " + protos : ""}` : "";
     $("pg-rics").innerHTML = res.rics.length
       ? "<tr><th>RIC</th><th>Pages</th><th>Last</th><th>Last message</th></tr>" +
         res.rics.map((r) => `<tr><td><a href="#" data-ric="${esc(r.ric)}">${esc(r.ric)}</a></td><td>${r.count}</td>
           <td class="small">${when(r.last)}</td><td class="small" style="word-break:break-word">${esc(r.message)}</td></tr>`).join("")
-      : "";
+      : `<tr><td class="empty">No pager addresses heard yet.</td></tr>`;
   }
 
   async function load() {
@@ -140,7 +139,7 @@
 
   function showDecoded(res, title) {
     const rows = res.pages.map((p) => ({...p, message: p.text, when: `${p.time.toFixed(1)} s`}));
-    $("pg-decoded").innerHTML = `<h3 style="margin:6px 0 4px">${esc(title)} <span class="muted small">${res.pages.length} pages</span></h3>` +
+    $("pg-decoded").innerHTML = `<h3>${esc(title)} <span class="muted small">${res.pages.length} pages</span></h3>` +
       (rows.length ? `<div style="max-height:220px;overflow:auto"><table>${pageTable(rows, false)}</table></div>` : `<div class="muted small">No pages found.</div>`);
   }
 

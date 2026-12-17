@@ -28,12 +28,12 @@
   const CAT_COLOURS = ["#1a9850", "#a6d96a", "#fdae61", "#d73027"];
   const box = document.createElement("div");
   const sel = (id, label, opts) => `<select id="${id}" aria-label="${label}" style="flex:none">${opts}</select>`;
-  box.innerHTML = `<h2 style="margin-top:22px">RF map <span class="muted small" style="text-transform:none;letter-spacing:0">where it is noisy, where it is quiet</span></h2>
+  box.innerHTML = `<h2>RF map <span class="sub">where it is noisy, where it is quiet</span></h2>
     <div class="card" id="rm-card">
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         ${sel("rm-band", "Band", BANDS.map(([f, n]) => `<option value="${f}" ${f === "145M" ? "selected" : ""}>${n} (${f.replace("M", " MHz")})</option>`).join("") + `<option value="">Other…</option>`)}
         <input id="rm-freq" value="145M" aria-label="Frequency" size="8"
-          style="font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);width:90px">
+          style="width:90px">
         ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
         ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
@@ -57,8 +57,8 @@
       <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
         <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click to put the box there.</span>
         <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
-        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
-        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="font:inherit;width:90px"></label>
+        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
+        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
         <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
         <button class="primary" id="rm-save">Save position</button>
         <button id="rm-pick-cancel">Cancel</button>
@@ -74,9 +74,9 @@
       <div id="rm-attrib" class="muted small" style="max-width:560px;text-align:right"></div>
       <div id="rm-legend" class="small" style="max-width:560px;margin-top:4px"></div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
-      <h3 style="margin:10px 0 4px;font-size:13px">Quietest places</h3>
+      <h3>Quietest places</h3>
       <div style="max-height:200px;overflow:auto"><table id="rm-sites"></table></div>
-      <h3 style="margin:10px 0 4px;font-size:13px">This spot across the bands</h3>
+      <h3>This spot across the bands</h3>
       <div style="overflow:auto"><table id="rm-strip"></table></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
@@ -568,7 +568,7 @@
           <td class="small"><a href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=15/${s.lat}/${s.lon}" target="_blank" rel="noopener noreferrer">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</a></td>
           <td>${s.score.toFixed(2)}</td><td class="small">${esc(s.environment)}</td><td>${s.noise_db.toFixed(1)} dB</td><td>${s.overload_dbm.toFixed(1)} dBm</td>
           <td>${s.inband_dbm == null ? "—" : s.inband_dbm.toFixed(1) + " dBm"}</td></tr>`).join("")
-      : `<tr><td class="muted">No suggestions.</td></tr>`;
+      : `<tr><td class="empty">No suggestions.</td></tr>`;
     $("rm-strip").innerHTML = "<tr><th>Band</th>" + m.strip.map((b) => `<th>${esc(b.band)}</th>`).join("") + "</tr>" +
       "<tr><td class='small muted'>Score here</td>" + m.strip.map((b) => `<td style="background:${colour(b.score, true)};color:#000">${b.score}</td>`).join("") + "</tr>" +
       "<tr><td class='small muted'>Noise dB</td>" + m.strip.map((b) => `<td>${b.noise_db}</td>`).join("") + "</tr>" +

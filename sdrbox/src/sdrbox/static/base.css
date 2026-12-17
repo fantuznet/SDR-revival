@@ -1,0 +1,95 @@
+/* sdrbox: what every page shares (dashboard, map, transmit).
+   Colours, type, cards, tables, buttons and fields live here once, so a new
+   panel or page looks like the rest without styles of its own. A page's own
+   <style> comes after this file and only adds its layout.
+
+   Conventions for panels (static/*.js):
+   - box: <h2>Name <span class="sub">what it is for</span></h2> then one or more .card
+   - a sub-heading inside a card: <h3>; a count next to it: <span class="sub">
+   - nothing to show yet: <div class="empty"> or <tr><td class="empty">
+   - an error: class="err"; a note: class="muted small"
+   - colours only from the variables below (they follow light and dark) */
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+  --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
+    --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); accent-color: var(--accent); }
+a { color: var(--accent); }
+a:not(:hover) { text-decoration: none; }
+p a, td a, .small a, li a { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+
+/* Page header: the same on every page. */
+header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+header .sp { flex: 1; }
+header a { color: var(--accent); text-decoration: none; }
+header a:hover { text-decoration: underline; }
+header a[aria-current="page"] { color: var(--text); font-weight: 600; pointer-events: none; }
+
+/* Headings: h2 = a panel or section, h3 = a part inside a card. */
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
+h2 .sub { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }
+.card h3, dialog h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
+.card > h3:first-child { margin-top: 0; }
+h3 .sub { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.tag.ok { color: var(--ok); border-color: currentColor; }
+.tag.warn { color: var(--warn); border-color: currentColor; }
+.tag.fail { color: var(--fail); border-color: currentColor; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; margin-right: 4px; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--fail); }
+.err { color: var(--fail); }
+.warn-text { color: var(--warn); }
+.ok-text { color: var(--ok); }
+.empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+td.empty { padding: 10px 8px; }
+
+/* Controls: one size everywhere, whatever text size the box around them has. */
+/* :where() keeps these at the lowest priority: a page or panel rule wins. */
+:where(button, select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color])) {
+  font: inherit; font-size: 13px; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); max-width: 100%;
+}
+
+:where(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+:where(input[type=checkbox], input[type=radio]) { vertical-align: -2px; margin: 0 4px 0 0; }
+:where(button) { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
+button.small { font-size: 12px; padding: 2px 8px; }
+button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+label { cursor: default; }
+details > summary { cursor: pointer; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 12px; color: var(--muted); }
+
+/* Notices inside a card: <div class="note warn">…</div> (as the Ham info banners) */
+.note { padding: 6px 10px; border-radius: 8px; margin: 8px 0; font-size: 13px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.note.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.note.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.note.fail { background: color-mix(in srgb, var(--fail) 18%, transparent); }
+
+/* Log-in screen (pages with a dashboard token) */
+#login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
+#login .card { width: min(360px, 92vw); }
+#login input { width: 100%; margin: 10px 0; }

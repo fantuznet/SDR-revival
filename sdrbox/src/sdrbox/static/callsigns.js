@@ -4,11 +4,10 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  const field = "font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)";
-  box.innerHTML = `<h2 style="margin-top:22px">Callsign log</h2>
+  box.innerHTML = `<h2>Callsign log</h2>
     <div class="card">
       <div class="row" style="margin-top:0;align-items:center;flex-wrap:wrap">
-        <input id="cs-q" type="search" placeholder="Callsign, e.g. HB9" style="flex:1;min-width:120px;${field}">
+        <input id="cs-q" type="search" placeholder="Callsign, e.g. HB9" style="flex:1;min-width:120px">
         <select id="cs-window" aria-label="Time window">
           <option value="24h">Last 24 hours</option><option value="7d" selected>Last 7 days</option>
           <option value="30d">Last 30 days</option></select>
@@ -49,7 +48,7 @@
           <td>${e.km !== undefined ? e.km.toFixed(0) : ""}</td>
           <td class="small">${esc(e.last_text || (e.locator ? `${e.locator}${e.best_snr !== undefined ? `, best ${e.best_snr} dB` : ""}${e.bands ? " " + e.bands.join(" ") : ""}` : ""))}${e.via && e.via.length ? ` <span class="muted">via ${esc(e.via.join(","))}</span>` : ""}</td>
           <td class="small">${esc(e.note)}</td></tr>`).join("")
-      : `<tr><td class="muted">No callsigns heard yet. APRS (decoder: direwolf) and WSPR stations fill this log.</td></tr>`);
+      : `<tr><td class="empty">No callsigns heard yet. APRS (decoder: direwolf) and WSPR stations fill this log.</td></tr>`);
   }
 
   async function detail(call) {
@@ -57,17 +56,17 @@
     const r = await api(`/api/callsigns/${encodeURIComponent(call)}?window=30d`);
     if (!r.ok) return;
     const d = await r.json();
-    $("cs-detail").innerHTML = `<h3 style="margin:4px 0">${esc(d.call)} <span class="muted small">${esc(d.country || "")}</span></h3>
+    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(d.country || "")}</span></h3>
       <div class="row" style="align-items:center">
         <label class="small"><input type="checkbox" id="cs-star" ${d.star ? "checked" : ""}> Star</label>
-        <input id="cs-note" value="${esc(d.note)}" placeholder="Note (shared by all SSIDs of ${esc(d.base)})" style="flex:1;min-width:0;${field}">
+        <input id="cs-note" value="${esc(d.note)}" placeholder="Note (shared by all SSIDs of ${esc(d.base)})" style="flex:1;min-width:0">
         <button class="primary" id="cs-save">Save note</button><button id="cs-close">Close</button>
       </div>
       <div style="max-height:260px;overflow:auto;margin-top:8px"><table>${d.items.length
         ? "<tr><th>Time</th><th>Source</th><th>Call</th><th>Heard by</th><th>Message</th></tr>" + d.items.map((i) =>
           `<tr><td class="small">${when(i.time)}</td><td><span class="tag">${esc(i.source)}</span></td><td>${esc(i.call)}</td><td class="small">${esc(i.station)}</td>
            <td class="small">${esc(i.text)}${i.path ? ` <span class="muted">${esc(i.path)}</span>` : ""}${i.snr !== undefined && i.snr !== null ? ` <span class="muted">${i.snr} dB</span>` : ""}</td></tr>`).join("")
-        : `<tr><td class="muted">Nothing in the last 30 days.</td></tr>`}</table></div>`;
+        : `<tr><td class="empty">Nothing in the last 30 days.</td></tr>`}</table></div>`;
     $("cs-save").addEventListener("click", async () => {
       await api("/api/callsigns/note", {method: "POST", json: {call: d.base, note: $("cs-note").value, star: $("cs-star").checked}});
       load();

@@ -1072,7 +1072,7 @@ def test_gps_panel(page):
     expect(row.locator("button", has_text="Measure clock")).to_be_enabled(timeout=15000)
     row.locator("button", has_text="Measure clock").click()
     expect(row).to_contain_text("+3.100", timeout=60000)
-    expect(page.locator("#gps-sky svg circle[fill='#2a9d4b']").first).to_be_visible()
+    expect(page.locator("#gps-sky svg circle.heard").first).to_be_visible()
     # Simulated: nothing to write into the stations file.
     expect(row.locator("button", has_text="Apply")).to_have_count(0)
     row.locator("button", has_text="Get position").click()
@@ -1171,3 +1171,67 @@ def test_traffic_map_page(page, server):
     assert home["z"] > 2
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(page.locator("#where")).to_contain_text("JN")
+
+
+# What every page and panel shares (static/base.css). These catch the drift
+# that crept in while panels were added one by one by different hands.
+LOOK = """() => {
+  const out = {fold: [], inputs: [], links: [], h3: [], accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
+  for (const box of document.querySelectorAll("#panels-main > *, #panels-side > *")) {
+    const h = box.querySelector(":scope > h2");
+    if (!h) continue;
+    const name = h.firstChild ? h.firstChild.textContent.trim() : h.textContent;
+    const jump = [...document.querySelectorAll("#jump a")].some((a) => a.getAttribute("href") === "#" + box.id);
+    if (!h.querySelector("button.fold") || !jump) out.fold.push(name);
+  }
+  // White fields are right on light cards only.
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const white = dark ? ["rgb(255, 255, 255)", "rgb(240, 240, 240)"] : [];
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    if (["checkbox", "radio", "range", "color", "hidden", "file"].includes(el.type) || !el.offsetParent) continue;
+    const cs = getComputedStyle(el);
+    if (white.includes(cs.backgroundColor) || cs.fontSize !== "13px") out.inputs.push(`${el.id || el.name || el.outerHTML.slice(0, 60)} ${cs.backgroundColor} ${cs.fontSize}`);
+  }
+  for (const a of document.querySelectorAll("main a")) {
+    const c = getComputedStyle(a).color;
+    if (c === "rgb(0, 0, 238)" || c === "rgb(85, 26, 139)") out.links.push(a.textContent.trim().slice(0, 40));
+  }
+  for (const h of document.querySelectorAll(".card h3:not(#iv-title)")) {
+    const px = parseFloat(getComputedStyle(h).fontSize);
+    if (px < 13 || px > 15) out.h3.push(`${h.textContent.trim().slice(0, 40)} ${px}px`);
+  }
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_panels_share_one_look(server, scheme):
+    """Every panel heading keeps its Hide button and jump link after live
+    updates (two panels lost theirs when they rewrote the heading), and fields,
+    links and sub-headings follow base.css in light and dark."""
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("SDRBOX_CHROMIUM") or None)
+        pg = browser.new_page(viewport={"width": 1400, "height": 900}, color_scheme=scheme)
+        pg.add_init_script("window.SDRBOX_EAGER = true")  # every panel draws at once
+        pg.goto(server["url"])
+        log_in(pg)
+        expect(pg.locator("#live")).to_have_text("live", timeout=15000)
+        expect(pg.locator("#p-message-log h2 button.fold")).to_be_visible(timeout=15000)
+        wait_for_updates(pg, 3)
+        look = pg.evaluate(LOOK)
+        assert look["accent"] == ("#7aa2ff" if scheme == "dark" else "#2457c5")
+        assert look["fold"] == [], "panels without Hide button or jump link"
+        assert look["inputs"] == [], "fields not styled by base.css: " + "; ".join(look["inputs"])
+        assert look["links"] == [], "links in the browser's default colours"
+        assert look["h3"] == [], "sub-headings in their own sizes"
+        # The other pages take the same colours from the same file.
+        for path in ("/map", "/tx"):
+            pg.goto(server["url"] + path)
+            accent = pg.evaluate(
+                "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
+            )
+            assert accent == look["accent"], path
+            assert pg.evaluate(
+                "[...document.styleSheets].some((s) => (s.href || '').endsWith('/static/base.css'))"
+            ), path
+        browser.close()

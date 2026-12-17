@@ -13,19 +13,18 @@
 (() => {
   const {esc, api} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
-  const field = "font:inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)";
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Antenna survey <span class="muted small" style="text-transform:none;letter-spacing:0">which antenna hears how far, and where · receive only</span></h2>
+  box.innerHTML = `<h2>Antenna survey <span class="sub">which antenna hears how far, and where · receive only</span></h2>
     <div class="card" id="sv-card">
       <div class="small" id="sv-notes"></div>
       <details id="sv-wizard" open>
         <summary><b>New survey</b> <span class="muted small">answer a few questions about each radio and antenna, then listen</span></summary>
         <div style="overflow:auto;margin-top:6px"><table id="sv-radios" class="small"></table></div>
         <div class="row small" style="flex-wrap:wrap;align-items:center;gap:10px">
-          <label>Name <input id="sv-name" placeholder="e.g. collinear on the roof" style="width:200px;${field}"></label>
+          <label>Name <input id="sv-name" placeholder="e.g. collinear on the roof" style="width:200px"></label>
           <label>Listen for <select id="sv-dur" aria-label="How long to listen"></select></label>
           <label title="Short noise check per band on each radio the survey frees (sdrdsp noisemap)"><input type="checkbox" id="sv-noise" checked> noise check</label>
-          <label title="Start:stop in MHz (144:146, 430-440), one frequency (1090), or a band name (2m, gps); several with commas">extra bands <input id="sv-bands" placeholder="144:146, 430-440, 1090" style="width:170px;${field}" aria-label="Extra bands for the noise check"></label>
+          <label title="Start:stop in MHz (144:146, 430-440), one frequency (1090), or a band name (2m, gps); several with commas">extra bands <input id="sv-bands" placeholder="144:146, 430-440, 1090" style="width:170px" aria-label="Extra bands for the noise check"></label>
           <label title="Terrain skyline from the tiles on the box (sdrdsp prop dem-fetch)"><input type="checkbox" id="sv-terrain" checked> terrain</label>
           <label>compare with <select id="sv-compare" aria-label="Survey to compare with"></select></label>
           <button class="primary" id="sv-start">Start survey</button>
@@ -56,7 +55,7 @@
           <div id="sv-result" class="small"></div>
         </div>
       </div>
-      <h3 style="margin:12px 0 4px">Earlier surveys</h3>
+      <h3>Earlier surveys</h3>
       <div style="max-height:220px;overflow:auto"><table id="sv-list" class="small"></table></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
@@ -99,10 +98,10 @@
       <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
       <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:200px">${types}</select>
-        <div><input class="sv-label" placeholder="antenna name (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px;${field}"></div></td>
-      <td class="sv-dir"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px;${field}" aria-label="Heading in degrees from north"></label>
-        <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px;${field}" aria-label="Beamwidth in degrees"></label></td>
-      <td><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px;${field}" aria-label="Height above ground in metres"> m</label></td>
+        <div><input class="sv-label" placeholder="antenna name (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
+      <td class="sv-dir"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
+        <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px" aria-label="Beamwidth in degrees"></label></td>
+      <td><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px" aria-label="Height above ground in metres"> m</label></td>
       <td><select class="sv-place" aria-label="Where the antenna sits" style="max-width:190px">${places}</select></td>
     </tr>`;
   }
@@ -127,7 +126,7 @@
     }
     $("sv-radios").innerHTML = ov.radios.length
       ? `<tr><th>Radio</th><th>Listens to</th><th>Antenna</th><th>Direction</th><th>Height</th><th>Where</th></tr>` + ov.radios.map(radioRow).join("")
-      : `<tr><td class="muted">No radios in the stations file.</td></tr>`;
+      : `<tr><td class="empty">No radios in the stations file.</td></tr>`;
     $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
       syncDirectional(tr);
       tr.querySelector(".sv-type").addEventListener("change", () => syncDirectional(tr));
@@ -376,7 +375,7 @@
     const comp = shown.composite || {advice: []};
     const cmp = shown.compare;
     const cmpRows = cmp && cmp.receivers.length
-      ? `<h3 style="margin:8px 0 4px">Compared with “${esc(cmp.name || cmp.with)}” <span class="muted">${when(cmp.finished)}</span></h3><table>
+      ? `<h3>Compared with “${esc(cmp.name || cmp.with)}” <span class="muted">${when(cmp.finished)}</span></h3><table>
           <tr><th>Radio</th><th>Area before</th><th>now</th><th>Change</th><th>Directions better / worse</th><th>Antenna changed</th></tr>
           ${cmp.receivers.map((c) => `<tr><td>${esc(c.device)}</td><td>${c.area_before.toLocaleString()} km²</td><td>${c.area_after.toLocaleString()} km²</td>
             <td><b style="color:${c.change_pct >= 0 ? "var(--ok)" : "var(--fail)"}">${c.change_pct > 0 ? "+" : ""}${c.change_pct} %</b></td>
@@ -487,7 +486,7 @@
           <td>${Object.entries(s.verdicts).map(([d, v]) => `<span class="dot ${VERDICT[v] || ""}" style="display:inline-block"></span> ${esc(d)}`).join(" ")}</td>
           <td style="white-space:nowrap">${s.state === "done" ? `<button data-show="${esc(s.id)}">Show</button>` : ""}
             ${["listening", "analysing"].includes(s.state) ? "" : `<button data-del="${esc(s.id)}" title="Delete this survey">✕</button>`}</td></tr>`).join("")
-      : `<tr><td class="muted">No surveys yet.</td></tr>`;
+      : `<tr><td class="empty">No surveys yet.</td></tr>`;
   }
 
   async function load() {

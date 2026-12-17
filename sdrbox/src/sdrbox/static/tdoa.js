@@ -4,7 +4,7 @@
 (() => {
   const {esc, api, hz} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">TDOA</h2>
+  box.innerHTML = `<h2>TDOA</h2>
     <div class="card">
       <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
         <span id="tdoa-state" class="small" style="flex:1"></span>
@@ -12,7 +12,7 @@
         <button id="tdoa-run">Locate once</button>
         <button id="tdoa-hunt" class="primary">Start hunting</button>
       </div>
-      <div id="tdoa-err" class="small" style="color:#c0392b"></div>
+      <div id="tdoa-err" class="small err"></div>
       <svg id="tdoa-map" viewBox="0 0 600 420" style="width:100%;max-width:720px;background:var(--bg,#fafafa);border:1px solid var(--line);border-radius:6px;margin-top:8px" role="img" aria-label="TDOA map"></svg>
       <div id="tdoa-last" class="small" style="margin-top:6px"></div>
       <div id="tdoa-nodes" class="small" style="margin-top:6px"></div>
@@ -102,7 +102,7 @@
     const r = await api("/api/tdoa/nodes");
     if (!r.ok) { $("tdoa-nodes").textContent = "Cannot check the nodes: " + (await r.text()); return; }
     const rows = (await r.json()).nodes.map((n) => `<tr><td>${esc(n.name)}</td><td>${esc(n.mode)}</td>
-      <td>${n.ok ? '<span class="tag">ok</span>' : '<span class="tag" style="background:#c0392b;color:#fff">fail</span>'}</td>
+      <td>${n.ok ? '<span class="tag ok">ok</span>' : '<span class="tag fail">fail</span>'}</td>
       <td>${n.rtt_ms !== undefined ? Math.round(n.rtt_ms) + " ms" : ""}</td>
       <td>${n.clock_offset_ms !== undefined ? (n.clock_offset_ms > 0 ? "+" : "") + n.clock_offset_ms.toFixed(1) + " ms" : ""}</td>
       <td>${esc(n.error || "")}</td></tr>`);
