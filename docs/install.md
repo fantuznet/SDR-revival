@@ -6,7 +6,7 @@ One procedure installs and updates a PC; use it unless you have a reason
 not to. Start from a stock Debian 13 (trixie) or Ubuntu 26.04 with sudo
 (on Ubuntu enable universe first: `sudo add-apt-repository universe`).
 
-**Install**
+### Install
 
 ```bash
 git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
@@ -17,7 +17,7 @@ docker exec -it openwebrx openwebrx admin adduser <name>
 ./scripts/01-install.sh --check --with-debs   # every line OK, exit 0
 ```
 
-**Update**
+### Update
 
 ```bash
 cd ~/sdr-box && git pull
