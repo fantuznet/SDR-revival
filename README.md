@@ -225,8 +225,8 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/propagation.md](docs/propagation.md) | **Propagation** (`sdrdsp prop`): terrain from Copernicus/SRTM, line of sight, diffraction, reflections, troposcatter, ducting from the weather, HF model, and an advice-only TX-window planner for the ham bands |
 | [docs/gps.md](docs/gps.md) | **GPS** (`sdrdsp gps`, dashboard panel): satellites on L1 with any Airspy, HackRF, bladeRF or RTL-SDR, each radio's clock error against GPS (parts per billion, no 10 MHz input), position fix with GNSS-SDR, snapshots whenever a radio is idle |
 | [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes, the box's own statistics, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
-| [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after |
-| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts; quiet sites and TDOA node layouts |
+| [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
+| [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts, got per area from the panel; measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |
 | [docs/inventory.md](docs/inventory.md) | Inventory per item (serials, revisions, firmware, photos) and what is still to get |
 | [docs/gpu.md](docs/gpu.md) | **GPU acceleration** (Vulkan, optional): many channels from one stream through one shared FFT, on an old GTX 750, Intel/AMD graphics or a Pi 4; automatic CPU fallback |
@@ -263,8 +263,11 @@ and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 
 ## Status
 
-Written before the hardware was unpacked; not yet run on the real devices.
-Expect small fixes on first run (tool output formats vary between versions).
+Mostly tested in CI against simulated radios, recordings and containers.
+Real-hardware runs have started: a Debian 13 install on the box and an
+RTL-SDR found bugs that are fixed (0.10.0 and 0.10.1); the other radios
+still need their first run. Expect small fixes there (tool output formats
+vary between versions).
 The first run is tracked in the
 [Hardware bring-up milestone](https://github.com/fantuznet/sdr-revival/milestones),
 one issue per radio, following [docs/bringup.md](docs/bringup.md); report
