@@ -659,3 +659,10 @@ def test_expected_error_scales_with_timing_noise():
     site = tdoa.single_site(np.zeros(3), 30.0)
     assert np.linalg.norm(site[0] - site[1]) == pytest.approx(30.0)
     assert tdoa.bearing_sigma_deg(site, 0.6) < tdoa.bearing_sigma_deg(site, 7.5)
+
+
+def test_capture_all_refuses_a_rate_one_radio_would_ignore():
+    # libairspy keeps 10 MS/s when asked for 2.4: that node's timing would be 4x off.
+    specs = {"rtl": "driver=rtlsdr,serial=1", "spy": "driver=remote,remote:driver=airspy"}
+    with pytest.raises(ValueError, match=r"spy: an Airspy.*2\.5M suits"):
+        tdoa.capture_all(specs, 1e8, 2.4e6, 0.1)  # refused before Soapy is imported

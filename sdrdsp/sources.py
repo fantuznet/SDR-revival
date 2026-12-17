@@ -102,17 +102,10 @@ def open_source(
     if freq is None:
         raise ValueError("a frequency is needed for hardware sources")
     tuned = freq + upconverter
-    lo, hi = dev.rx_range
     merged = {**dev.settings, **(settings or {})}
-    if spec.kind == "bladerf" and merged.get("xb200", "disabled") not in ("disabled", "bypass"):
-        lo = 60e3  # XB-200 transverter extends the bladeRF down to 60 kHz
-    if spec.kind == "rtlsdr" and str(merged.get("direct_samp", "0")) in ("1", "2"):
-        lo = 0.5e6  # direct sampling (Blog V3 HF input)
-    if not (lo <= tuned <= hi):
-        raise ValueError(
-            f"{dev.label} tunes {lo / 1e6:.0f}-{hi / 1e6:.0f} MHz; "
-            f"{tuned / 1e6:.3f} MHz is outside (converter or direct sampling needed?)"
-        )
+    from .devices import check_tuning
+
+    check_tuning(spec.kind, tuned, rate, merged)
 
     src = soapy.source(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
     widen(src, rate)

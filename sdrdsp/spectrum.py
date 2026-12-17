@@ -132,10 +132,20 @@ def recording_info(base: str) -> tuple[float, float]:
     return float(meta["frequency"]), float(meta["sample_rate"])
 
 
-def radio(spec_text: str, freq: float, rate: float, gain, n: int, fps: float, settings=()):
+def radio(
+    spec_text: str,
+    freq: float,
+    rate: float,
+    gain,
+    n: int,
+    fps: float,
+    settings=(),
+    ppm: float = 0.0,
+):
     """Rows from a radio through SoapySDR. Every sample is read (so the
     driver never overflows) but only the first n of each 1/fps slice is
-    transformed, which keeps a 20 MS/s HackRF cheap."""
+    transformed, which keeps a 20 MS/s HackRF cheap. freq is what the radio
+    itself tunes (after any upconverter); ppm corrects its crystal."""
     try:
         import SoapySDR  # type: ignore[import-not-found]
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
@@ -146,11 +156,28 @@ def radio(spec_text: str, freq: float, rate: float, gain, n: int, fps: float, se
     spec = parse_spec(spec_text)
     if spec.kind == "file":
         raise SpectrumError("use --source file:... for recordings")
-    dev = SoapySDR.Device(spec.soapy_args())
+    try:
+        dev = SoapySDR.Device(spec.soapy_args())
+    except RuntimeError as exc:
+        # Soapy finds no such radio: unplugged, or (HackRF) held by another
+        # program, which hides it from the list.
+        raise SpectrumError(
+            f"cannot open {spec_text}: {exc or 'not found'}. Is it plugged in, or held by "
+            "another program (OpenWebRX+, SDR++, a decoder)?"
+        ) from None
     for key, value in settings:
         dev.writeSetting(key, value)
+    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
+        offered = [float(r) for r in dev.listSampleRates(SOAPY_SDR_RX, 0)]
+        if offered and not any(abs(rate - r) < 1 for r in offered):
+            raise SpectrumError(
+                f"this Airspy samples at {' or '.join(f'{r / 1e6:g}' for r in sorted(offered))} "
+                f"MS/s, not {rate / 1e6:g}"
+            )
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
+    if ppm and dev.hasFrequencyCorrection(SOAPY_SDR_RX, 0):
+        dev.setFrequencyCorrection(SOAPY_SDR_RX, 0, ppm)
     if gain is None:
         dev.setGainMode(SOAPY_SDR_RX, 0, True)
     else:
@@ -300,18 +327,20 @@ def open_stream(args) -> tuple[Iterator, dict]:
     elif args.source:
         if not args.freq:
             raise SpectrumError("a radio needs --freq")
-        from .devices import parse_spec
+        from .devices import check_tuning, parse_spec
 
         spec = parse_spec(args.source)
+        if spec.kind == "file":
+            raise SpectrumError("use --source file:... for recordings")
         freq = parse_freq(args.freq)
         rate = parse_freq(args.rate) if args.rate else spec.device.default_rate
-        lo_hz, hi_hz = spec.device.rx_range
-        if not lo_hz <= freq <= hi_hz:
-            raise SpectrumError(
-                f"{freq / 1e6:g} MHz is outside the {spec.device.label} range "
-                f"({lo_hz / 1e6:g}-{hi_hz / 1e6:g} MHz without a converter)"
-            )
-        src = radio(args.source, freq, rate, args.gain, n, args.fps, _settings(args.setting))
+        up = parse_freq(args.upconverter) if args.upconverter else 0.0
+        settings = _settings(args.setting)
+        try:  # the frequency the radio tunes, with the converter boards set
+            check_tuning(spec.kind, freq + up, rate, dict(settings))
+        except ValueError as exc:
+            raise SpectrumError(str(exc)) from None
+        src = radio(args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm)
         kind = "radio"
     else:
         raise SpectrumError("give --simulate or --source")
@@ -358,6 +387,10 @@ def add_parser(sub) -> None:
     p.add_argument("--rate", help="sample rate, e.g. 2.4M (default: the radio's)")
     p.add_argument("--gain", type=float, help="dB (default: the radio's automatic gain)")
     p.add_argument("--setting", action="append", help="Soapy setting key=value (repeatable)")
+    p.add_argument(
+        "--upconverter", help="LO of an upconverter in front (SpyVerter: 120M); --freq stays RF"
+    )
+    p.add_argument("--ppm", type=float, default=0.0, help="clock correction of the radio")
     p.add_argument("--bins", type=int, default=1024, help="FFT size, a power of two")
     p.add_argument("--fps", type=float, default=10.0, help="rows per second")
     p.add_argument("--average", type=int, default=4, help="FFTs averaged per row")

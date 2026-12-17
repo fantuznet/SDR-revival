@@ -65,7 +65,7 @@ from . import gainmodel, gainstore, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
-from .units import format_hz, parse_hz
+from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
 TUNE_RATE = {"rtlsdr": 2_400_000, "airspy": 2_500_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
@@ -785,7 +785,7 @@ class Gain(Extension):
         if r.device is None:
             raise GainError(f"{device}: {r.problem}")
         try:
-            freq = float(parse_hz(str(freq_text)))
+            freq = float(parse_freq(str(freq_text)))
         except ValueError as exc:
             raise GainError(str(exc)) from None
         policy = self.policy()
@@ -1082,7 +1082,7 @@ def cmd_gain(args, out) -> int:
         return 0
     # tune
     policy = store.policy(conf.sections.get("autotune"))
-    freq = float(parse_hz(args.freq))
+    freq = float(parse_freq(args.freq))
     offset = int(r.spec.upconverter or 0)
     band = gainmodel.band_of(freq)
     bkey = gainstore.band_key(band, gainmodel.path_tag(offset, r.spec.options))

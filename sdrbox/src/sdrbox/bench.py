@@ -39,7 +39,7 @@ from pathlib import Path
 from . import config as cfg
 from . import sdrdsp_jobs
 from .paths import native
-from .units import format_hz, parse_hz
+from .units import format_hz, parse_freq, parse_hz
 
 DEFAULT_REPORT_DIR = native("/var/lib/sdrbox/bench")
 # A tuning frequency every radio reaches without a converter.
@@ -299,8 +299,8 @@ def cmd_bench(args, out, runner: Runner = run) -> int:
         out.write(f"error: {exc}\n")
         return 2
     try:
-        freq = parse_hz(args.freq) if args.freq else None
-        carrier = parse_hz(args.carrier) if args.carrier else None
+        freq = parse_freq(args.freq) if args.freq else None
+        carrier = parse_freq(args.carrier) if args.carrier else None
         rate = parse_hz(args.rate) if args.rate else None
     except ValueError as exc:
         out.write(f"error: {exc}\n")

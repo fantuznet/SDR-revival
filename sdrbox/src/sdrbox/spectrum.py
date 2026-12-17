@@ -38,7 +38,7 @@ from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
 from .sdrdsp_jobs import DRIVERS
-from .units import parse_hz
+from .units import parse_freq, parse_hz
 
 OWNER = "spectrum view"
 # Tuning range without converters (Hz) and a sample rate that suits a view.
@@ -57,6 +57,20 @@ LINGER_S = 5.0  # keep a source running this long after its last page left
 QUEUE_ROWS = 40  # rows a slow page may fall behind before it loses old ones
 
 Popen = Callable[..., Any]
+
+
+def view_rates(driver: str) -> list[float]:
+    """Sample rates the view offers for a radio: ones its driver takes.
+    Others are refused, and libairspy or the RTL refuse silently, keeping
+    their old rate under a mislabelled axis."""
+    from .capabilities import CAPS
+
+    caps = CAPS.get(driver)
+    if caps is None:
+        return [DEFAULT_RATE.get(driver, 2.4e6)]
+    return sorted(
+        {r for r in caps.rates if r <= MAX_RATE} | {DEFAULT_RATE.get(driver, caps.rates[0])}
+    )
 
 
 class SpectrumError(ValueError):
@@ -285,6 +299,21 @@ class SpectrumExtension(Extension):
             self.manager.leases.release(dk, OWNER)
 
     # -- sources -----------------------------------------------------------
+    @staticmethod
+    def _ranges(r, with_up: bool = True) -> list[tuple[float, float]]:
+        """RF ranges the radio reaches with the boards its device entry
+        declares (XB-200, RTL direct sampling, SpyVerter `upconverter:`)."""
+        from .capabilities import ranges
+
+        driver = r.spec.match.get("driver") or (r.device.driver if r.device else "")
+        up = int(getattr(r.spec, "upconverter", 0) or 0) if with_up else 0
+        rs = ranges(driver, dict(getattr(r.spec, "options", {}) or {}), up)
+        return rs or [RANGE.get(driver, (1e6, 6000e6))]
+
+    def _span(self, r) -> tuple[float, float]:
+        rs = self._ranges(r)
+        return min(x[0] for x in rs), max(x[1] for x in rs)
+
     def _device_defaults(self, name: str, driver: str) -> tuple[float, float]:
         active = None
         stations = self.manager.config.stations_for(name)
@@ -317,8 +346,8 @@ class SpectrumExtension(Extension):
                 item["why"] = f"held by {holder}"
             item["ok"] = "why" not in item
             freq, rate = self._device_defaults(name, driver)
-            lo, hi = RANGE.get(driver, (1e6, 6000e6))
-            item.update(freq=freq, rate=rate, min_freq=lo, max_freq=hi)
+            lo, hi = self._span(r)
+            item.update(freq=freq, rate=rate, min_freq=lo, max_freq=hi, rates=view_rates(driver))
             item["stations"] = [
                 {"name": s.name, "freq": s.freq}
                 for s in self.manager.config.stations_for(name)
@@ -379,15 +408,17 @@ class SpectrumExtension(Extension):
         driver = dev.driver
         dfreq, drate = self._device_defaults(ref, driver)
         try:
-            freq = float(parse_hz(q["freq"])) if q.get("freq") else dfreq
+            freq = float(parse_freq(q["freq"])) if q.get("freq") else dfreq
             rate = float(parse_hz(q["rate"])) if q.get("rate") else drate
         except (TypeError, ValueError) as exc:
             raise SpectrumError(f"frequency: {exc}") from None
-        lo, hi = RANGE.get(driver, (1e6, 6000e6))
-        if not lo <= freq <= hi:
+        rs = self._ranges(r)
+        if not any(lo <= freq <= hi for lo, hi in rs):
+            lo, hi = self._span(r)
+            boards = "" if len(rs) > 1 or rs[0] != RANGE.get(driver) else " without a converter"
             raise SpectrumError(
                 f"{freq / 1e6:g} MHz is outside the {driver} range "
-                f"({lo / 1e6:g}-{hi / 1e6:g} MHz without a converter)"
+                f"({lo / 1e6:g}-{hi / 1e6:g} MHz{boards})"
             )
         if not 100e3 <= rate <= MAX_RATE:
             raise SpectrumError(f"rate must be 0.1-{MAX_RATE / 1e6:g} MS/s")
@@ -417,6 +448,13 @@ class SpectrumExtension(Extension):
         for k, v in (getattr(r.spec, "options", {}) or {}).items():
             v = str(v).lower() if str(v).lower() in ("true", "false") else v
             argv += ["--setting", f"{k}={v}"]
+        # The radio's clock correction and its upconverter, as its stations get them:
+        # the view shows RF frequencies, the radio tunes freq + the converter's LO.
+        if getattr(r.spec, "ppm", 0):
+            argv += ["--ppm", f"{r.spec.ppm:g}"]
+        up = int(getattr(r.spec, "upconverter", 0) or 0)
+        if up and not any(lo <= freq <= hi for lo, hi in self._ranges(r, with_up=False)):
+            argv += ["--upconverter", str(up)]
         return source, argv, params
 
     def open(self, source: str, q: dict) -> tuple[Feed, Viewer]:

@@ -82,6 +82,68 @@ DEVICES = {
 }
 
 
+# What each driver accepts as a sample rate, which is not the same as what it
+# does well (`rates`). Outside these the driver refuses the rate, and two of
+# them do it silently: libairspy keeps its previous rate (10 MS/s on an R2)
+# and the RTL keeps 2.048 MS/s, so a spectrum or a demodulator labelled with
+# the asked rate is off by that factor. Refuse here, with the rates that work.
+AIRSPY_RATES = (2.5e6, 3e6, 6e6, 10e6)  # R2: 2.5 and 10; Mini: 3 and 6
+RATE_LIMITS = {
+    "rtlsdr": ((225_001, 300_000), (900_001, 3_200_000)),
+    "hackrf": ((1e6, 20e6),),
+    "bladerf": ((160e3, 40e6),),
+}
+
+
+def rate_problem(kind: str, rate: float) -> str:
+    """'' when the radio's driver takes this sample rate, else why not."""
+    if kind == "airspy":
+        if any(abs(rate - r) < 1 for r in AIRSPY_RATES):
+            return ""
+        return (
+            f"an Airspy samples at 2.5 or 10 MS/s (R2) or 3 or 6 MS/s (Mini), "
+            f"not {rate / 1e6:g} MS/s"
+        )
+    spans = RATE_LIMITS.get(kind)
+    if not spans or any(lo <= rate <= hi for lo, hi in spans):
+        return ""
+    words = " or ".join(f"{lo / 1e6:g}-{hi / 1e6:g}" for lo, hi in spans)
+    return f"{DEVICES[kind].label} samples at {words} MS/s, not {rate / 1e6:g} MS/s"
+
+
+def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, float]]:
+    """RF ranges the radio tunes with the converter settings given (XB-200,
+    RTL direct sampling); the radio's own range first."""
+    dev = DEVICES[kind]
+    merged = {**dev.settings, **(settings or {})}
+    lo, hi = dev.rx_range
+    out = [(lo, hi)]
+    if kind == "bladerf" and str(merged.get("xb200", "disabled")).lower() not in (
+        "disabled",
+        "bypass",
+        "",
+    ):
+        out = [(60e3, hi)]  # XB-200 transverter: down to 60 kHz
+    if kind == "rtlsdr" and str(merged.get("direct_samp", "0")) in ("1", "2"):
+        out.append((0.5e6, 28.8e6))  # direct sampling (Blog V3 HF input)
+    return out
+
+
+def check_tuning(kind: str, tuned: float, rate: float, settings: dict | None = None) -> None:
+    """Raise ValueError when the radio cannot tune `tuned` (the frequency the
+    radio itself is set to, after any upconverter) or sample at `rate`."""
+    rs = rx_ranges(kind, settings)
+    if not any(lo <= tuned <= hi for lo, hi in rs):
+        lo, hi = min(r[0] for r in rs), max(r[1] for r in rs)
+        raise ValueError(
+            f"{DEVICES[kind].label} tunes {lo / 1e6:g}-{hi / 1e6:g} MHz; "
+            f"{tuned / 1e6:.3f} MHz is outside (converter or direct sampling needed?)"
+        )
+    why = rate_problem(kind, rate)
+    if why:
+        raise ValueError(why)
+
+
 @dataclass
 class DeviceSpec:
     kind: str  # key in DEVICES, or "file"

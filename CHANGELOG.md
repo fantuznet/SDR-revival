@@ -38,6 +38,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
   100 MHz wide, and every mistake gets its own message instead of the
   misleading "at most 50 MHz wide".
 - Antenna survey wizard keeps what you typed when the panel refreshes.
+- Every frequency box reads text the same way
+  ([docs/dashboard.md](docs/dashboard.md#typing-frequencies)): the pager
+  channel refused `439.9875` and the gain tuner tuned `144.8` as 144.8 Hz;
+  a plain number is now MHz below 100 000 everywhere, and `m`/`g` suffixes
+  work in any case (also `sdrbox gain tune`, `bench --freq`, `--carrier`).
+- Live spectrum: the width menu offers only rates the radio takes. An
+  Airspy asked for 2.4 MS/s silently kept 10 MS/s and an RTL-SDR above
+  3.2 MS/s kept its old rate, so signals showed at the wrong frequency;
+  `sdrdsp` now refuses such rates on every receive path with the rates that
+  work, and checks an Airspy against what the radio itself reports (R2 or Mini).
+- Live spectrum: converter boards count (bladeRF XB-200, RTL direct
+  sampling, Airspy SpyVerter), the radio's `ppm` corrects the axis, and a
+  radio that is unplugged or held by another program gets a message instead
+  of a traceback.
+- TDOA capture refuses a shared rate one of the radios would ignore (an
+  Airspy at the default 2.4 MS/s), naming the node; 2.5 MS/s suits all four.
+- Two tests that failed now and then on a busy runner (demo feed, spectrum
+  status).
 
 ## [0.10.0] - 2026-12-16
 

@@ -239,3 +239,81 @@ def test_radio_reads_through_soapy(monkeypatch):
     assert FakeSoapy.log[0] == ("open", "driver=rtlsdr,serial=1")
     assert ("setting", "biastee", "true") in FakeSoapy.log and ("gain", 20) in FakeSoapy.log
     assert FakeSoapy.log[-1] == ("deactivate",)
+
+
+def test_cli_refuses_rates_the_radio_would_silently_ignore():
+    # libairspy keeps its old rate when asked for 2.4 MS/s: the axis would be 4x off.
+    p = run("--source", "airspy", "--freq", "100M", "--rate", "2.4M")
+    assert p.returncode != 0 and "2.5 or 10 MS/s" in p.stderr
+    p = run("--source", "rtlsdr", "--freq", "100M", "--rate", "8M")
+    assert p.returncode != 0 and "0.900001-3.2" in p.stderr
+
+
+def test_cli_converters_widen_the_range():
+    # 144 MHz on a bladeRF needs the XB-200; 7 MHz on an Airspy the SpyVerter.
+    p = run("--source", "bladerf", "--freq", "144M")
+    assert p.returncode != 0 and "outside" in p.stderr
+    for argv in (
+        ("--source", "bladerf", "--freq", "144M", "--setting", "xb200=auto"),
+        ("--source", "airspy", "--freq", "7.1M", "--upconverter", "120M"),
+        ("--source", "rtlsdr", "--freq", "7.1M", "--setting", "direct_samp=2"),
+    ):
+        p = run(*argv, "--frames", "1")
+        assert "outside" not in p.stderr, argv  # past the check: fails later without Soapy
+
+
+def test_radio_busy_or_missing_is_a_message_not_a_traceback(monkeypatch):
+    import types
+
+    def refuse(args):
+        raise RuntimeError("SoapySDR::Device::make() no match")
+
+    mod = types.SimpleNamespace(Device=refuse, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    with pytest.raises(sp.SpectrumError, match="held by"):
+        next(sp.radio("hackrf", 100e6, 8e6, None, 1024, 10))
+
+
+def test_radio_applies_ppm(monkeypatch):
+    import types
+
+    class Corr(FakeSoapy):
+        def hasFrequencyCorrection(self, d, c):
+            return True
+
+        def setFrequencyCorrection(self, d, c, ppm):
+            self.log.append(("ppm", ppm))
+
+    mod = types.SimpleNamespace(Device=Corr, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    FakeSoapy.log = []
+    src = sp.radio("rtlsdr", 144.8e6, 2.4e6, 20, 1024, 10, [], 1.5)
+    next(src)
+    src.close()
+    assert ("ppm", 1.5) in FakeSoapy.log
+
+
+def test_rate_problem_per_driver():
+    from sdrdsp.devices import rate_problem, rx_ranges
+
+    assert rate_problem("airspy", 2.5e6) == "" and rate_problem("airspy", 10e6) == ""
+    assert rate_problem("airspy", 2.4e6) and rate_problem("airspy", 2.048e6)
+    assert rate_problem("rtlsdr", 2.4e6) == "" and rate_problem("rtlsdr", 250e3) == ""
+    assert rate_problem("rtlsdr", 500e3) and rate_problem("rtlsdr", 3.2e6 + 1)
+    assert rate_problem("hackrf", 20e6) == "" and rate_problem("hackrf", 40e6)
+    assert rate_problem("bladerf", 40e6) == ""
+    assert rx_ranges("bladerf", {"xb200": "auto"}) == [(60e3, 3800e6)]
+    assert (0.5e6, 28.8e6) in rx_ranges("rtlsdr", {"direct_samp": "2"})
+
+
+def test_airspy_mini_rate_on_an_r2_is_refused(monkeypatch):
+    import types
+
+    class R2(FakeSoapy):
+        def listSampleRates(self, d, c):
+            return [10e6, 2.5e6]
+
+    mod = types.SimpleNamespace(Device=R2, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    with pytest.raises(sp.SpectrumError, match=r"2\.5 or 10 MS/s, not 3"):
+        next(sp.radio("airspy", 100e6, 3e6, None, 1024, 10))
