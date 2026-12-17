@@ -303,6 +303,22 @@ PY
 # "Download is performed unsandboxed as root ... couldn't be accessed by
 # user '_apt'". Copy the files to a fresh /tmp folder _apt can read and print
 # the new paths, one per line. Remove the folder afterwards: rm -rf "${path%/*}".
+# note_downgrades <deb...>: say which installed packages are newer than the
+# .debs about to replace them (installers pass --allow-downgrades: the
+# checkout being installed wins over a build from another branch).
+note_downgrades() {
+  local f pkg new old
+  for f in "$@"; do
+    pkg=$(dpkg-deb -f "$f" Package 2>/dev/null) || continue
+    new=$(dpkg-deb -f "$f" Version)
+    old=$(dpkg-query -W -f='${Status} ${Version}' "$pkg" 2>/dev/null | sed -n 's/^install ok installed //p')
+    if [[ -n "$old" ]] && dpkg --compare-versions "$old" gt "$new"; then
+      warn "$pkg $old is installed and newer than this checkout's $new; installing $new"
+    fi
+  done
+  return 0
+}
+
 stage_debs() {
   local d f
   d=$(mktemp -d /tmp/sdr-box-debs.XXXXXX)

@@ -42,7 +42,8 @@ out=$(mktemp -d /tmp/sdr-box-sdrdsp.XXXXXX)
 trap 'rm -rf "$out"' EXIT
 ./build-debs.sh --out "$out" --no-vulkan >/dev/null
 mapfile -t DEBS < <(stage_debs "$out"/sdrdsp_*.deb)
-apt-get install -y -qq "${DEBS[@]}"
+note_downgrades "${DEBS[@]}"
+apt-get install -y -qq --allow-downgrades "${DEBS[@]}"
 rm -rf "${DEBS[0]%/*}"
 have sdrdsp || die "sdrdsp is not on PATH after the install"
 ok "sdrdsp $(dpkg-query -W -f='${Version}' sdrdsp) installed (try: sdrdsp --help, sdrdsp invent list)"

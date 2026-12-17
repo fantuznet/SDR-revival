@@ -250,13 +250,16 @@ if [[ $WANT_DEBS == 1 ]]; then
   # From a folder apt's _apt user can read (no "unsandboxed" notice).
   mapfile -t DEBS < <(stage_debs "${DEBS[@]}")
   trap 'rm -rf "${DEBS[0]%/*}"' EXIT
-  if ! apt-get install -y -qq "${DEBS[@]}"; then
+  note_downgrades "${DEBS[@]}"
+  # Install this checkout's build even when an older-sorting version is all
+  # it is (a build from another branch or an older version scheme).
+  if ! apt-get install -y -qq --allow-downgrades "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:
     # drop it and install without it (re-run later: dpkg-reconfigure <package>).
     mapfile -t BROKEN < <(drop_broken)
     [[ ${#BROKEN[@]} -gt 0 ]] || die "Package install failed"
     warn "Skipping what failed to install: ${BROKEN[*]}"
-    apt-get install -y -qq "${DEBS[@]}" "${BROKEN[@]/%/-}"
+    apt-get install -y -qq --allow-downgrades "${DEBS[@]}" "${BROKEN[@]/%/-}"
   fi
   ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: http://$(hostname):8080)"
 fi
