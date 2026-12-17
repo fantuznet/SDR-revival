@@ -101,7 +101,7 @@ them.
   (dotted) and the measured one; the edge ring is the best status of all
   radios per direction. Hover for every radio's range, horizon share and
   target count in that direction. A street map goes under it when the box
-  has map tiles ([dashboard.md](dashboard.md#real-map-under-or-over-the-rf-layer)).
+  has map tiles ([dashboard.md](dashboard.md#real-map-above-or-below-the-heatmap)).
 - **Per radio**: verdict (good / fair / poor), decodes, targets, furthest
   and median range, covered area, gaps with their direction, the measured
   pattern, advice, and the noise check (floor in dBFS, signals, clipping).
