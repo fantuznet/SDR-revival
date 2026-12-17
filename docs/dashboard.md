@@ -430,12 +430,13 @@ sites (numbered, also listed with a map link), transmitters (triangles,
 filled when they are in the band) and lines. A strip shows the box's spot
 across all the bands.
 
-The heatmap is computed from open data kept on the box (see
-[Open data for the area](#open-data-for-the-area) below). Without data for
-the area, or without a location, the panel shows sdrdsp's made-up demo town
-and says so in a highlighted note; **demo scene** shows it on purpose,
-**terrain** shadows transmitters with the terrain tiles. These are
-estimates from open data: a measurement at the spot settles it.
+The heatmap is built from what the box knows about the area: open data
+(see [Open data for the area](#open-data-for-the-area)) and your own
+readings ([Measured points](#measured-points-a-real-survey)). Nothing is
+made up: with neither, or without a position, the panel shows the real map
+alone and says what is missing. **made-up demo town** shows sdrdsp's demo
+scene on purpose (to try the panel), **terrain** shadows transmitters with
+the terrain tiles, **measured points** shows or hides the readings.
 Terrain shading is slow (about 10 s per map on a fast PC, minutes at the
 finest detail on an old one): the panel shows how long it has been working,
 **Cancel** stops it, and choosing another band or option replaces the map
@@ -480,6 +481,51 @@ box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0`
 (the file as the body, up to 64 MB), `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
+
+### Measured points: a real survey
+
+The **Survey** row takes noise readings and builds them into the map.
+**Measure here** takes one reading with the chosen radio at the map's
+frequency: `sdrdsp noisemap` over 1 MHz, at the radio's survey gain
+(RTL-SDR 30, Airspy 15, HackRF and bladeRF 30), receive only, about two
+seconds. The reading is placed:
+
+- **at this device's position**: the browser's own (a laptop or phone
+  carried around; browsers give it only over https or on localhost),
+- **where I click on the map**: the next click on the RF map,
+- **at the box**: the box's last GPS fix (GPS panel) when it is less than
+  10 minutes old, else the box's position.
+
+A radio that runs a station is offered too ("paused for each reading"):
+that station stops for the reading and starts again, as the Antenna
+survey does. Radios on edge nodes and radios that don't reach the
+frequency are greyed out.
+
+**Start walking** repeats it while this device moves: every 10 to 60 s,
+once it has moved 10 to 100 m since the last reading. Keep the page open
+(and the screen on) while walking; **Stop walking** ends it.
+
+How readings shape the map: a reading is dBFS from one radio at one gain,
+so readings are compared only with others from the same radio, gain and
+band, against their median. Near readings the heatmap follows them,
+far from any it is the open-data estimate; one lone reading is drawn but
+changes nothing (two or more shape the map). Readings alone already make a
+map ("built from N measured points only"); with open data, they correct it
+where the estimate is wrong (a noisy neighbour, a quiet valley). The dots
+are the readings, green quieter and red noisier than the survey's median;
+hover one for its value, radio, gain, time and place. The layer
+**Measured noise** shows only the readings, smoothed, near where they were
+taken.
+
+**readings as CSV** downloads every reading
+(`time,lat,lon,freq_mhz,floor_db,device,driver,gain,source,...`);
+**Import a file… > Measured points CSV** adds readings from another box or
+tool (`lat,lon,freq_mhz,floor_db` at least; `noise_dbfs` also works).
+**Kept areas** shows how many readings are kept, with **Forget all** (it
+asks twice). `GET /api/rfmap/radios?freq=`, `POST /api/rfmap/measure`
+`{"device", "freq", "lat"?, "lon"?, "source"?, "acc_m"?, "take_over"?}`,
+`GET /api/rfmap/measurements.csv`. With `sdrbox --simulate`, readings are
+simulated (a made-up noise field) and marked so.
 
 ### Surveying another spot
 
@@ -656,6 +702,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=&lat=&lon=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
+| `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |

@@ -1,0 +1,116 @@
+"""Measured points on the RF map: readings bend the open-data estimate."""
+
+import json
+
+import numpy as np
+import pytest
+
+from sdrdsp.rfmap import cli, measured, model, store
+
+
+def pt(lat, lon, floor, **kw):
+    return {
+        "lat": lat,
+        "lon": lon,
+        "freq": 145e6,
+        "floor_db": floor,
+        "device": "rtl",
+        "gain": 30,
+        **kw,
+    }
+
+
+def test_clean_keeps_known_fields_and_refuses_nonsense():
+    p = measured.clean(
+        {**pt(46.5, 7.0, -80.0), "mac": "aa:bb", "acc_m": "12", "signals": "x"}, now=5
+    )
+    assert p["time"] == 5 and p["acc_m"] == 12.0 and "mac" not in p and "signals" not in p
+    for bad in ({"lat": 1}, pt(95, 7, -80), {**pt(46, 7, -80), "freq": 1}, pt(46, 7, float("nan"))):
+        with pytest.raises(ValueError):
+            measured.clean(bad)
+
+
+def test_csv_round_trip_and_column_names():
+    text = "lat,lon,freq_mhz,noise_dbfs,device\n46.5,7.0,145,-80.5,rtl\nbad,row,,,\n46.6,7.1,145,-70,rtl\n"
+    got = measured.parse_csv(text)
+    assert [p["floor_db"] for p in got] == [-80.5, -70.0] and got[0]["source"] == "import"
+    back = measured.parse_csv(measured.to_csv(got))
+    assert [(p["lat"], p["freq"], p["floor_db"]) for p in back] == [
+        (p["lat"], p["freq"], p["floor_db"]) for p in got
+    ]
+
+
+def test_relative_is_per_radio_gain_and_band():
+    pts = [
+        pt(46.5, 7.0, -80),
+        pt(46.6, 7.0, -70),
+        pt(46.5, 7.1, -60, gain=10),
+        {**pt(46.5, 7, -50), "freq": 435e6},
+    ]
+    assert measured.relative(pts) == [-5.0, 5.0, 0.0, 0.0]  # lone readings say nothing relative
+    assert measured.same_band(146e6, 145e6) and not measured.same_band(435e6, 145e6)
+
+
+def test_fuse_follows_readings_near_them_and_the_estimate_far_away():
+    m = model.build(model.Scene(), 46.5, 7.0, 145e6, 10_000, 41)
+    flat = m.noise_db.copy()
+    quiet = [pt(46.5 + d, 7.0, -82.0) for d in (-0.03, -0.02, 0.02, 0.03)]
+    loud = pt(46.5, 7.0, -64.0)
+    got = measured.fuse(m, [*quiet, loud])
+    c = 20  # the centre cell, at the loud reading
+    assert m.noise_db[c, c] > flat[c, c] + 5
+    assert m.score[c, c] < model.score_of(flat, m.overload_dbm, m.inband_dbm, m.freq)[c, c]
+    assert abs(m.noise_db[0, 0] - flat[0, 0]) < 0.5  # a corner, far from all readings
+    assert got["used"] == 5 and got["groups"] == 1 and len(got["points"]) == 5
+    layer = got["layer"]
+    assert np.isnan(layer[0, 0]) and layer[c, c] > 5  # 18 dB over the median, smoothed
+    assert {p["rel_db"] for p in got["points"]} == {0.0, 18.0}
+    # A single reading is drawn but does not repaint the map.
+    m2 = model.build(model.Scene(), 46.5, 7.0, 145e6, 10_000, 41)
+    one = measured.fuse(m2, [loud])
+    assert one["used"] == 0 and np.allclose(m2.noise_db, flat)
+
+
+def test_store_points_merge_cap_import_and_forget(tmp_path, monkeypatch):
+    assert store.add_points(tmp_path, [pt(46.5, 7.0, -80, time=1)]) == 1
+    assert store.add_points(tmp_path, [pt(46.5, 7.0, -80, time=1), pt(46.6, 7.0, -70, time=2)]) == 2
+    monkeypatch.setattr(measured, "MAX_POINTS", 2)
+    assert store.add_points(tmp_path, [pt(46.7, 7.0, -75, time=3)]) == 2
+    assert [p["time"] for p in store.points(tmp_path)] == [2, 3]  # the oldest went
+    box = {"south": 46.65, "west": 6.9, "north": 46.75, "east": 7.1}
+    assert len(store.points(tmp_path, box)) == 1
+    res = store.import_text(tmp_path, "measurements", "lat,lon,freq_mhz,floor_db\n46.5,7,145,-81\n")
+    assert res["file"] == "measurements.json"
+    assert store.summary(tmp_path)["measurements"]["count"] == 2
+    with pytest.raises(ValueError, match="no measured points"):
+        store.import_text(tmp_path, "measurements", "a,b\n1,2\n")
+    assert store.remove(tmp_path, "measurements") and store.points(tmp_path) == []
+
+
+def test_panel_builds_from_readings_alone_then_with_open_data(tmp_path):
+    from tests.test_rfmap_store import _panel, overpass
+
+    rng = np.random.default_rng(3)
+    pts = [
+        pt(46.51 + rng.uniform(-0.04, 0.04), 7.0 + rng.uniform(-0.05, 0.05), -80 + rng.normal(0, 2))
+        for _ in range(10)
+    ]
+    pts += [pt(46.51, 7.0, -60.0), {**pt(46.51, 7.0, -50.0), "freq": 435e6}]
+    rc, out = _panel(tmp_path, "rfmap-point", json.dumps(pts))
+    assert rc == 0 and out["total"] == 12
+    rc, m = _panel(
+        tmp_path, "rfmap", "--lat", "46.51", "--lon", "7.0", "--radius", "10k", "--cells", "21"
+    )
+    assert m["source"] == "measured" and "measured points only" in m["note"] and m["needs_data"]
+    assert len(m["measured"]["points"]) == 11 and m["measured"]["other_band"] == 1
+    assert m["layers"]["measured_db"][10][10] > 5
+    store.import_text(tmp_path, "overpass", json.dumps(overpass()))
+    rc, m2 = _panel(
+        tmp_path, "rfmap", "--lat", "46.51", "--lon", "7.0", "--radius", "10k", "--cells", "21"
+    )
+    assert m2["source"] == "store" and m2["measured"]["used"] == 11
+    assert len(cli.load_scene(tmp_path).areas) == 3
+    rc, csv = _panel(tmp_path, "rfmap-points")
+    assert csv["csv"].startswith("time,lat,lon,freq_mhz,floor_db") and csv["csv"].count("\n") == 13
+    rc, e = _panel(tmp_path, "rfmap-point", json.dumps({"lat": 1}))
+    assert rc != 0 and "needs" in e["error"]

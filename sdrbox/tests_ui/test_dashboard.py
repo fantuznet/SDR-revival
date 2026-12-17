@@ -451,8 +451,13 @@ def test_invent_catalogue_demo_and_run(page, server):
 def test_rfmap_panel(page):
     log_in(page)
     show(page, "#rm-card")
+    # No open data and no readings: no map, nothing made up, said plainly.
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known about this area", timeout=30000)
+    expect(page.locator("#rm-sites")).to_contain_text("No map yet")
+    expect(page.locator("#rm-summary")).to_contain_text("no map yet")
+    # The made-up town only on purpose.
+    page.check("#rm-demo")
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
-    # No open data and no fetch in the test: the made-up demo town, said plainly.
     expect(page.locator("#rm-note")).to_contain_text("demo")
     expect(page.locator("#rm-summary")).to_contain_text("145 MHz")
     expect(page.locator("#rm-strip")).to_contain_text("ADS-B")
@@ -471,6 +476,10 @@ def test_rfmap_panel(page):
     page.fill("#rm-freq", "99G")
     page.click("#rm-go")
     expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+    page.fill("#rm-freq", "145M")
+    page.select_option("#rm-band", "145M")
+    page.uncheck("#rm-demo")
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
 
 
 def _blue_png() -> bytes:
@@ -510,7 +519,8 @@ def test_rfmap_real_map_and_position(page, server):
     def real(route):
         import json as _json
 
-        body = _json.loads(route.fetch().text())
+        # The demo town's layers, moved to the box: a map with real tiles.
+        body = _json.loads(route.fetch(url=route.request.url + "&demo=1").text())
         body["source"], body["note"] = "store", ""
         # Moved to the stations file's location, where the stations are.
         dlat, dlon = 47.37 - body["centre"][0], 8.54 - body["centre"][1]
@@ -615,7 +625,7 @@ def test_rfmap_open_data_import_and_survey_spot(page, server):
     see the map turn real, list the kept area, forget it, back to the box."""
     log_in(page)
     show(page, "#rm-card")
-    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
     page.click("#rm-locate")
     page.fill("#rm-lat", "46.51")
     page.fill("#rm-lon", "7.0")
@@ -623,7 +633,7 @@ def test_rfmap_open_data_import_and_survey_spot(page, server):
     page.click("#rm-spot-go")
     expect(page.locator("#rm-pick")).to_be_hidden()
     expect(page.locator("#rm-spot")).to_contain_text("46.51000, 7.00000")
-    expect(page.locator("#rm-note")).to_contain_text("No open data for this area", timeout=30000)
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known about this area", timeout=30000)
     expect(page.locator("#rm-note")).to_have_class(re.compile("warn"))
     expect(page.locator("#rm-data-text")).to_contain_text("none for this map")
     expect(page.locator("#rm-fetch")).to_have_text("Get open data for this area")
@@ -644,11 +654,58 @@ def test_rfmap_open_data_import_and_survey_spot(page, server):
     expect(page.locator("#rm-fetch")).to_have_text("Refresh this area")
     page.locator("#rm-areas button[data-forget]").first.click()
     expect(page.locator("#rm-areas")).to_contain_text("No areas kept yet", timeout=30000)
-    expect(page.locator("#rm-note")).to_contain_text("No open data", timeout=30000)
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
     page.click("#rm-spot-back")
     expect(page.locator("#rm-spot")).to_be_hidden()
     page.select_option("#rm-radius", "15k")
-    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    expect(page.locator("#rm-sites")).to_contain_text("No map yet", timeout=30000)
+
+
+def test_rfmap_measured_points_build_the_map(page, server):
+    """A survey with --simulate: readings where clicked and at the box make a
+    map from measurements alone, dots on it, a hover per reading, a CSV, and
+    forgetting them asks twice."""
+    log_in(page)
+    show(page, "#rm-card")
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
+    # Radios busy with a station are offered too: it pauses for each reading.
+    expect(page.locator("#rm-m-radio option:not([disabled])").first).to_be_attached(timeout=15000)
+    page.select_option("#rm-m-where", "click")
+    for x, y in ((180, 160), (380, 400), (280, 280)):
+        page.click("#rm-m-go")
+        expect(page.locator("#rm-m-status")).to_contain_text("Click the map")
+        page.locator("#rm-canvas").click(position={"x": x, "y": y})
+        page.wait_for_function(
+            "document.getElementById('rm-m-status').textContent.includes('simulated') || document.getElementById('rm-m-err').textContent",
+            timeout=30000,
+        )
+        assert not page.locator("#rm-m-err").text_content(), page.locator(
+            "#rm-m-err"
+        ).text_content()
+    page.select_option("#rm-m-where", "box")
+    page.click("#rm-m-go")
+    expect(page.locator("#rm-m-status")).to_contain_text("4 readings", timeout=30000)
+    expect(page.locator("#rm-m-status")).to_contain_text("box")
+    expect(page.locator("#rm-note")).to_contain_text("4 measured points only", timeout=30000)
+    expect(page.locator("#rm-summary")).to_contain_text("4 measured points")
+    expect(page.locator("#rm-legend")).to_contain_text("Dots: measured readings")
+    page.select_option("#rm-layer", "measured_db")
+    expect(page.locator("#rm-legend")).to_contain_text("survey's median")
+    # Hover the reading at the box (the canvas centre).
+    box = page.locator("#rm-canvas").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#rm-tip")).to_contain_text("Measured")
+    expect(page.locator("#rm-tip")).to_contain_text("dBFS")
+    csv = page.evaluate("fetch('/api/rfmap/measurements.csv').then((r) => r.text())")
+    assert csv.startswith("time,lat,lon,freq_mhz,floor_db") and csv.count("\n") == 5
+    page.click("#rm-areas-open")
+    forget = page.locator("#rm-areas button[data-forget=measurements]")
+    expect(page.locator("#rm-areas")).to_contain_text("4 points")
+    forget.click()
+    expect(forget).to_contain_text("Sure?")
+    forget.click()
+    expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
+    page.select_option("#rm-layer", "score")
 
 
 def test_transmit_page_arm_confirm_stop(page, server):
@@ -1186,7 +1243,7 @@ def test_antenna_survey_panel(page):
     page.locator("#sv-canvas").hover()
     expect(page.locator("#sv-tip")).to_contain_text("hackrf")
     show(page, "#rm-card")
-    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    expect(page.locator("#rm-summary")).not_to_be_empty(timeout=30000)
     page.check("#rm-survey")
     page.wait_for_timeout(500)
 

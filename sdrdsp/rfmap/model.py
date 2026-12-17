@@ -244,17 +244,22 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
         )
 
     noise = _psum(manmade, lines, np.full(LA.shape, galactic_db(freq)))
-    # Judge noise against the quietest place possible at this frequency.
+    score = score_of(noise, overload, inband, freq)
+    return RFMap(
+        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, score, cell, (lat0, lon0)
+    )
+
+
+def score_of(noise, overload, inband, freq: float) -> np.ndarray:
+    """0 (bad) .. 1 (quiet): noise against the quietest place possible at this
+    frequency, front-end overload and in-band occupancy."""
     floor = float(_psum(fam_db("quiet rural", freq), galactic_db(freq)))
     penalty = (
         np.clip((noise - floor) / 20, 0, 1.5)
         + np.clip((overload + 45) / 30, 0, 1)
         + np.where(inband > -85, 0.3, 0.0)
     )
-    score = np.clip(1 - penalty / 2, 0, 1)
-    return RFMap(
-        LA, LO, freq, cat, manmade, lines, noise, inband, overload, wifi, score, cell, (lat0, lon0)
-    )
+    return np.clip(1 - penalty / 2, 0, 1)
 
 
 def suggest(
