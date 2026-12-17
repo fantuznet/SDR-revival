@@ -199,6 +199,7 @@ def make_extension(args, config, manager):
     class Invent(Extension):
         name = "invent"
         script = "invent.js"
+        page = "lab"
 
         def __init__(self):
             self._catalogue: dict | None = None

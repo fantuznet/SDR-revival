@@ -494,6 +494,7 @@ def make_extension(args, config, manager):
     class CallsignPanel(Extension):
         name = "callsigns"
         script = "callsigns.js"
+        page = "ham"
 
         def __init__(self):
             self.manager = manager

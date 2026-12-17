@@ -505,6 +505,7 @@ def make_extension(args, config, manager):
     class Calibration(Extension):
         name = "calibration"
         script = "calibration.js"
+        page = "spectrum"
         _cache: tuple[float, list[dict]] = (-1.0, [])
 
         def entries(self) -> list[dict]:

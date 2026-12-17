@@ -194,3 +194,40 @@ def test_live_snapshot_is_shared_between_pages():
     assert len(calls) == 1 and all(r == results[0] for r in results)
     parts, feed, items = results[0]
     assert parts == {"a": "1", "b": "[1,2]"} and json.loads(feed) == items
+
+
+def test_dashboard_pages_are_the_one_page(token_client):
+    """/decode, /track ... serve the dashboard page itself (static/nav.js picks
+    the panels by the path), before login too: the page shows the login form."""
+    from sdrbox.extensions import PAGES
+
+    home = token_client.get("/").text
+    for page in PAGES:
+        if page != "home":
+            r = token_client.get(f"/{page}")
+            assert r.status_code == 200 and r.text == home, page
+
+
+def test_every_panel_names_a_page_and_the_tabs_agree():
+    """Each panel's extension names a page of PAGES; the tabs (static/nav.js)
+    and the demo site (tools/make_site.py) list the same pages in that order."""
+    import inspect
+    import re
+    from pathlib import Path
+
+    from sdrbox import extensions
+
+    for mod in extensions.modules():
+        for _, cls in inspect.getmembers(mod, inspect.isclass):
+            if getattr(cls, "script", None) and cls.__module__ == mod.__name__:
+                assert getattr(cls, "page", "home") in extensions.PAGES, cls
+    root = Path(__file__).resolve().parents[2]
+    nav = (root / "sdrbox/src/sdrbox/static/nav.js").read_text()
+    tabs = re.findall(r'^\s*\["([a-z]+)", "([^"]+)"', nav, re.M)
+    assert [k for k, _ in tabs][: len(extensions.PAGES)] == list(extensions.PAGES)
+    assert dict(tabs[: len(extensions.PAGES)]) == extensions.PAGES
+    import ast
+
+    site = (root / "tools/make_site.py").read_text()
+    listed = re.search(r"^PAGES = (\(.*\))$", site, re.M)
+    assert listed and ast.literal_eval(listed.group(1)) == tuple(extensions.PAGES)

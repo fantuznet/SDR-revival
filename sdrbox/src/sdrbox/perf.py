@@ -717,6 +717,7 @@ class PerfExtension(Extension):
 
     name = "perf"
     script = "perf.js"
+    page = "lab"
 
     def __init__(self, out_dir: Path = DEFAULT_OUT):
         self.out_dir = out_dir

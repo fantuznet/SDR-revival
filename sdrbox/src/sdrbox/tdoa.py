@@ -769,6 +769,7 @@ def make_extension(args, config, manager):
     class Tdoa(Extension):
         name = "tdoa"
         script = "tdoa.js"
+        page = "track"
 
         def __init__(self):
             self.hunter = hunter

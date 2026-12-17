@@ -228,6 +228,7 @@ class Feed:
 class SpectrumExtension(Extension):
     name = "spectrum"
     script = "spectrum.js"
+    page = "spectrum"
 
     def __init__(
         self,

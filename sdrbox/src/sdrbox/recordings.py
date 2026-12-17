@@ -380,6 +380,7 @@ def make_extension(args, config, manager):
     class CleanupPanel(Extension):
         name = "recordings"
         script = "recordings.js"
+        page = "lab"
 
         def __init__(self):
             self.manager = manager

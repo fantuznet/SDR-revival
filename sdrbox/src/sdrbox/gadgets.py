@@ -66,6 +66,7 @@ def make_extension(args, config, manager):
     class Gadgets(Extension):
         name = "gadgets"
         script = "gadgets.js"
+        page = "track"
 
         def __init__(self):
             self._cache: tuple[float, dict] | None = None

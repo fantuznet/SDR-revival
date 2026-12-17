@@ -69,9 +69,23 @@ FEATURES: list[str] = [
 ]
 
 
+# The dashboard's pages, in the order of its top row (docs/dashboard.md):
+# path -> label. A panel names its page with `page`; the dashboard loads a
+# panel's script only on that page.
+PAGES = {
+    "home": "Overview",
+    "decode": "Decoders",
+    "track": "Tracking",
+    "spectrum": "Spectrum & RF",
+    "ham": "Ham radio",
+    "lab": "Lab",
+}
+
+
 class Extension:
     name: str = "extension"
     script: str | None = None  # file in static/ the dashboard loads as a panel
+    page: str = "home"  # which dashboard page shows the panel (a key of PAGES)
 
     def attach(self, manager: Any) -> None:
         pass

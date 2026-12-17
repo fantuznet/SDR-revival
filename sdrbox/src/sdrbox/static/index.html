@@ -10,6 +10,10 @@
   /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  /* A page with nothing in the side column uses the whole width. */
+  main.one { grid-template-columns: minmax(0, 1fr); }
+  main.one > #side-col { display: none; }
+  main.one #panels-main > :first-child > h2 { margin-top: 0; }
   .devices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
   .dev-head { display: flex; align-items: center; gap: 8px; }
   .dev-head .dot { margin: 0; }
@@ -25,7 +29,6 @@
   #live { font-size: 12px; }
   #live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
   #live.on::before { background: var(--ok); }
-  #tx-link.on-air { color: #fff; background: var(--fail); padding: 2px 8px; border-radius: 6px; font-weight: 600; }
   dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 18px; width: min(720px, 94vw); }
   dialog::backdrop { background: rgb(0 0 0 / .35); }
   dialog h3 { margin: 0 0 12px; font-size: 15px; }
@@ -54,25 +57,30 @@
   <span id="error" class="small" role="status"></span>
   <span id="live" class="muted" title="How the page gets updates">connecting</span>
   <a id="owrx" href="#" target="_blank" rel="noopener" hidden>OpenWebRX+ ↗</a>
-  <a id="map-link" href="/map" title="Everything decoded with a position, on a map">Map</a>
-  <a id="tx-link" href="/tx" hidden title="Transmit (HackRF, bladeRF; licensed amateurs)">Transmit</a>
   <button onclick="post('/api/refresh')">Rescan USB</button>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
-<nav id="jump" aria-label="Panels" hidden><a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a></nav>
+<nav class="pages" id="pages"></nav>
+<script src="/static/nav.js"></script>
+<nav id="jump" aria-label="Panels on this page" hidden></nav>
 <main>
-  <section>
+  <section id="main-col">
+    <div id="overview" hidden>
     <h2 id="top-receivers">Receivers</h2>
     <div class="devices" id="devices"></div>
     <h2 id="top-stations" style="margin-top:22px">Stations <button id="add-station" class="small" style="margin-left:8px" onclick="editStation(null)" hidden>Add station</button></h2>
     <div class="card"><table id="stations"></table></div>
     <h2 id="top-health" style="margin-top:22px">Health</h2>
     <div class="card"><table id="health"></table></div>
+    </div>
     <div id="panels-main"></div>
+    <div id="page-empty" class="card empty" hidden>No panel on this page is turned on on this box.</div>
   </section>
-  <section>
+  <section id="side-col">
+    <div id="overview-side" hidden>
     <h2 id="top-feed">Decoded</h2>
     <div class="card feed" id="feed"><span class="muted">Nothing decoded yet.</span></div>
+    </div>
     <div id="panels-side"></div>
   </section>
 </main>
@@ -120,6 +128,18 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const hz = (v) => !v ? "" : v >= 1e9 ? (v/1e9) + " GHz" : v >= 1e6 ? (v/1e6) + " MHz" : v >= 1e3 ? (v/1e3) + " kHz" : v + " Hz";
 const dotFor = (state) => ({running: "ok", held: "ok", finished: "ok", restarting: "warn", starting: "warn", failed: "fail"}[state] || "");
 let busy = false;
+// Which page this is (static/nav.js): the Overview shows the radios, stations,
+// health and decodes; every page shows the panels whose extension names it.
+const PAGE = sdrboxNav.current;
+const HOME = PAGE === "home";
+document.title = HOME ? "sdrbox" : "sdrbox · " + sdrboxNav.label(PAGE);
+$("overview").hidden = $("overview-side").hidden = !HOME;
+if (HOME) $("jump").innerHTML = '<a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a>';
+function layout() {
+  // One column when the side column has nothing to show.
+  $("main-col").parentElement.classList.toggle("one", !HOME && !$("panels-side").children.length);
+}
+layout();
 // Feature panels (static/*.js) add their box to #panels-main or #panels-side
 // and register here: sdrbox.panels.push({render(status)}).
 window.sdrbox = {panels: [], esc, hz, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
@@ -169,6 +189,11 @@ function adopt(box) {
   });
   h.appendChild(b);
   set(folded.has(box.id));
+  // A link from another page (/track#p-tdoa) lands on its panel, unfolded.
+  if (location.hash === "#" + box.id) {
+    if (box.classList.contains("folded")) b.click();
+    requestAnimationFrame(() => box.scrollIntoView({block: "start"}));
+  }
   const a = document.createElement("a");
   a.href = "#" + box.id; a.textContent = name;
   a.addEventListener("click", (e) => {
@@ -186,6 +211,7 @@ sdrbox.panels.push = (p) => {
   if (fresh.length === 1) {
     claimed.add(fresh[0]); panelBox.set(p, fresh[0]); adopt(fresh[0]); seen.observe(fresh[0]);
   } else fresh.forEach((b) => claimed.add(b));
+  layout();
   return realPush(p);
 };
 
@@ -199,7 +225,14 @@ sdrbox.running = (btn, label) => {
   const timer = setInterval(tick, 1000);
   return () => { clearInterval(timer); btn.disabled = false; btn.textContent = was; };
 };
+// The panels of this page: an extension names its page (sdrbox/extensions.py);
+// a box older than this page knows no pages and shows every panel here.
+function pagePanels(status) {
+  const pages = status.panel_pages;
+  return (status.panels || []).filter((u) => !pages || (pages[u] || "home") === PAGE);
+}
 function loadPanels(urls) {
+  if (!HOME) $("page-empty").hidden = urls.length > 0;
   for (const u of urls || []) {
     if (sdrbox.loaded.has(u)) continue;
     sdrbox.loaded.add(u);
@@ -285,12 +318,8 @@ function render(s) {
   const running = s.stations.filter((x) => ["running", "held"].includes(x.state)).length;
   $("summary").textContent = `${present}/${s.devices.length} receivers present · ${running} stations active`;
   if (s.openwebrx_url) { $("owrx").href = sameHost(s.openwebrx_url); $("owrx").hidden = false; }
-  const txc = s.tx_guard && s.tx_guard.console;
-  $("tx-link").hidden = !txc;
-  if (txc) {
-    $("tx-link").classList.toggle("on-air", !!txc.on_air);
-    $("tx-link").textContent = txc.on_air ? `ON AIR ${txc.freq}` : txc.enabled ? "Transmit" : "Transmit (off)";
-  }
+  sdrboxNav.transmit(s.tx_guard && s.tx_guard.console);
+  if (!HOME) return;  // the radios, stations and health are on the Overview
 
   sdrboxPatch($("devices"), s.devices.map((d) => {
     const st = d.active ? stations[d.active] : null;
@@ -331,7 +360,7 @@ function render(s) {
 }
 
 function renderFeed(items) {
-  if (!items || !items.length) return;
+  if (!HOME || !items || !items.length) return;
   sdrboxPatch($("feed"), items.map((m) => `<div class="msg">
     <span class="tag">${esc(m.station)}</span> <span class="muted small">${new Date(m.received * 1000).toLocaleTimeString()}</span><br>
     <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join(""));
@@ -360,7 +389,7 @@ async function flush() {
   if (!p) return;
   lastStatus = p.status;
   if (!p.changed || MAIN_KEYS.some((k) => p.changed.has(k))) render(p.status);
-  loadPanels(p.status.panels);
+  loadPanels(pagePanels(p.status));
   for (const panel of sdrbox.panels) await renderPanel(panel, p.status);
   if (p.feed !== undefined) renderFeed(p.feed);
   if (logOpen) refreshLog();
@@ -380,7 +409,7 @@ async function load() {
   try {
     const r = await api("/api/status");
     const status = await r.json();
-    const feed = await (await api("/api/feed?limit=60")).json();
+    const feed = HOME ? await (await api("/api/feed?limit=60")).json() : undefined;
     $("error").textContent = "";
     apply(status, feed);
   } catch (e) { if ($("login").hidden) $("error").textContent = "sdrbox not reachable"; }

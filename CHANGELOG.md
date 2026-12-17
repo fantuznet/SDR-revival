@@ -11,7 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- Dashboard: the panels are split over pages by theme, with a row of tabs
+  under the header: **Overview** (receivers, stations, health, decodes,
+  schedule, OpenWebRX+ bridge), **Decoders** (`/decode`), **Tracking**
+  (`/track`), **Spectrum & RF** (`/spectrum`), **Ham radio** (`/ham`),
+  **Lab** (`/lab`), plus **Map** and **Transmit**, which now carry the same
+  tabs. Each page loads only its own panels; `/track#p-tdoa` opens a panel
+  from anywhere. A panel's extension names its page (`page = "track"`).
+  The demo website's dashboard replay has the same pages.
 
 ## [0.10.1] - 2026-12-17
 

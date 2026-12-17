@@ -36,6 +36,14 @@ header a { color: var(--accent); text-decoration: none; }
 header a:hover { text-decoration: underline; }
 header a[aria-current="page"] { color: var(--text); font-weight: 600; pointer-events: none; }
 
+/* The row of page tabs under the header (static/nav.js): the same on every page. */
+nav.pages { display: flex; gap: 2px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--card); overflow-x: auto; scrollbar-width: thin; }
+nav.pages a { padding: 8px 10px 7px; color: var(--muted); font-weight: 600; font-size: 13px; white-space: nowrap; border-bottom: 2px solid transparent; text-decoration: none; }
+nav.pages a:hover { color: var(--text); }
+nav.pages a[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+nav.pages a[data-page="map"] { margin-left: auto; }
+nav.pages a.on-air { color: #fff; background: var(--fail); border-radius: 6px 6px 0 0; }
+
 /* Headings: h2 = a panel or section, h3 = a part inside a card. */
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
 h2 .sub { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; }

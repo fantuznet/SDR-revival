@@ -361,6 +361,7 @@ def make_extension(args, config, manager):
     class SensorsPanel(Extension):
         name = "sensors"
         script = "sensors.js"
+        page = "decode"
 
         def __init__(self):
             self.manager = manager

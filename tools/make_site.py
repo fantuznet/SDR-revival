@@ -48,6 +48,8 @@ from sdrdsp import mlat, modes, tdoa  # noqa: E402
 
 NODES = ROOT / "config" / "tdoa-nodes.example.toml"  # made-up positions
 STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
+# The dashboard's pages: the keys of sdrbox/extensions.py PAGES (a test checks).
+PAGES = ("home", "decode", "track", "spectrum", "ham", "lab")
 EXAMPLE_STATIONS = ROOT / "sdrbox" / "examples" / "stations.yaml"
 
 
@@ -520,6 +522,9 @@ def record_dashboard(seconds: float, tick: float) -> dict:
         st = f["get"].get("/api/status")
         if isinstance(st, dict):
             st["panels"] = [p.replace("/static/", "") for p in st.get("panels", [])]
+            st["panel_pages"] = {
+                p.replace("/static/", ""): page for p, page in st.get("panel_pages", {}).items()
+            }
             st["editable"] = False
     # Keep an answer only when it changed since the frame before (replay.js
     # looks back for the others): most of the status stays the same.
@@ -539,13 +544,19 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
     dash = out / "dashboard"
     shutil.copytree(STATIC, dash, dirs_exist_ok=True)
     html = (dash / "index.html").read_text()
+    # The shim goes first: static/nav.js reads SDRBOX_REPLAY for its links.
     shim = '<script src="../assets/replay.js"></script>\n'
-    if "<script>" not in html:
-        raise SystemExit("dashboard index.html changed: no <script> to put the replay shim before")
-    html = html.replace("<script>", shim + "<script>", 1)
+    if "</head>" not in html:
+        raise SystemExit("dashboard index.html changed: no </head> to put the replay shim before")
+    html = html.replace("</head>", shim + "</head>", 1)
     # Shared helpers load from /static/ on a box; on the site they sit next to the page.
     html = html.replace('src="/static/', 'src="').replace('href="/static/', 'href="')
     (dash / "index.html").write_text(html)
+    # The dashboard's other pages are the same page (static/nav.js picks the
+    # panels by its file name): decode.html, track.html ...
+    for page in PAGES:
+        if page != "home":
+            (dash / f"{page}.html").write_text(html)
     (out / "data" / "dashboard.json").write_text(
         json.dumps(record_dashboard(seconds, tick), separators=(",", ":"))
     )

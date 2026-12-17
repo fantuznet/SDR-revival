@@ -690,6 +690,7 @@ def _usable(path: Path) -> bool:
 class StoreExtension(Extension):
     name = "store"
     script = "store.js"
+    page = "decode"
 
     def __init__(
         self,

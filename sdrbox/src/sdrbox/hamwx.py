@@ -197,6 +197,7 @@ def make_extension(args, config, manager):
     class HamInfo(Extension):
         name = "hamwx"
         script = "hamwx.js"
+        page = "ham"
 
         def __init__(self):
             self.lock = threading.Lock()

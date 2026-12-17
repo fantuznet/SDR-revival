@@ -1,8 +1,11 @@
 # The dashboard
 
-`sdrbox serve` runs the stations and serves one page at `http://<box>:8080`:
-the receivers, the stations, health, decodes, the message log, schedules and
-the OpenWebRX+ bridge. A separate page, `/tx`, transmits from the HackRF or
+`sdrbox serve` runs the stations and serves the dashboard at
+`http://<box>:8080`. Its panels are grouped on a few pages by what they are
+for, with a row of tabs under the header (see [Pages](#pages)): the
+**Overview** has the receivers, the stations, health, the newest decodes,
+schedules and the OpenWebRX+ bridge. **Map** (`/map`) shows everything
+decoded with a position, and **Transmit** (`/tx`) sends from the HackRF or
 the bladeRF for licensed amateurs, when turned on: [transmit.md](transmit.md).
 
 ![dashboard](img/sdrbox-dashboard.png)
@@ -11,6 +14,40 @@ Try it in a browser without installing anything: the
 [dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) on
 the demo website is this page fed a recording of
 `sdrbox serve --simulate demo` ([how it is built](demo-site.md)).
+
+## Pages
+
+| Tab | Address | Panels |
+| --- | --- | --- |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), Schedule, OpenWebRX+ bridge |
+| **Decoders** | `/decode` | Message log, Pagers, Sensors |
+| **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration |
+| **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
+| **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
+| **Map** | `/map` | The [traffic map](traffic-map.md) |
+| **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending |
+
+The pages share one header, one live connection per open tab and the same
+look. Each page loads and draws only its own panels, so a page stays short
+and a slow PC does not run every panel at once. A panel that a box does not
+have (its feature is not installed or not configured) is simply missing
+from its page. Links to a panel work from anywhere:
+`http://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
+unfolded.
+
+Why these groups: similar tools split by job rather than by component.
+OpenWebRX+ keeps the receiver, the map and the settings apart; tar1090 is a
+page for aircraft only; Home Assistant and Grafana dashboards put each area
+or topic on its own view, as tabs. Usability guidance for top navigation is
+a handful of task-named sections (about five to nine), each one screen or a
+few long. The Overview answers "is everything running?", the next pages
+follow what you do with the radios: read decodes, follow things that move,
+look at the RF itself, ham operating, and experiments.
+
+A panel names its page in its extension (`page = "track"`, one of
+`PAGES` in `sdrbox/extensions.py`); the tabs are in `static/nav.js`, and a
+test checks the two agree.
 
 ## Typing frequencies
 
@@ -36,7 +73,7 @@ come with the status). Pages, scripts and JSON are sent gzip-compressed.
 
 Panels draw, and fetch their own data, only while they are on screen or
 near it, and not at all in a background tab: scroll to one and it catches
-up at once. The bar under the header jumps to each panel; **Hide** on a
+up at once. The bar under the tabs jumps to each panel of the page; **Hide** on a
 panel's heading folds it away (remembered in this browser), and a folded
 panel does no work. What the page may cost is held to a budget in CI:
 [`perf/dashboard-budget.json`](../perf/dashboard-budget.json) (first load,
@@ -45,8 +82,8 @@ numbers in the job summary of "Dashboard in a browser".
 
 ## One look on every page
 
-The dashboard, the map (`/map`) and the transmit page (`/tx`) share one
-stylesheet, `static/base.css`: colours (light and dark follow the
+The dashboard's pages, the map (`/map`) and the transmit page (`/tx`) share
+the row of tabs (`static/nav.js`) and one stylesheet, `static/base.css`: colours (light and dark follow the
 computer's setting), type, cards, tables, buttons and fields. Every panel
 uses the same parts, so a new panel needs no styles of its own:
 
@@ -411,7 +448,7 @@ file and **Use as station location** sets `location:` (both with
 
 ## Traffic map
 
-The **Map** link in the header opens `/map`: every decode with a position
+The **Map** tab opens `/map`: every decode with a position
 (APRS, aircraft, ships, sensors, radiosondes, WSPR spots), satellites, the
 receivers and, where the box has them, measured coverage and ADS-B range,
 with trails and a time slider. See [traffic-map.md](traffic-map.md).
