@@ -311,7 +311,7 @@ note_downgrades() {
   for f in "$@"; do
     pkg=$(dpkg-deb -f "$f" Package 2>/dev/null) || continue
     new=$(dpkg-deb -f "$f" Version)
-    old=$(dpkg-query -W -f='${Status} ${Version}' "$pkg" 2>/dev/null | sed -n 's/^install ok installed //p')
+    old=$(dpkg-query -W -f='${Status} ${Version}' "$pkg" 2>/dev/null | sed -n 's/^install ok installed //p') || old=''
     if [[ -n "$old" ]] && dpkg --compare-versions "$old" gt "$new"; then
       warn "$pkg $old is installed and newer than this checkout's $new; installing $new"
     fi
