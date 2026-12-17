@@ -600,17 +600,21 @@ class GpsExtension(Extension):
             res = {**res, "simulated": True}
         entry = compact(res, cap.device, driver)
         entry["seconds"] = round(time.time() - cap.started, 1)
-        # Write the result before clearing the capture: anything that waits for
-        # the capture to end (tests, `sdrbox gps status` right after) reads it.
-        self._append(entry)
-        with self._lock:
-            self._remember(entry)
-            self.capture = None
-        if not entry.get("simulated"):
-            self._log_clock(entry)
-        self.manager.feed.append(
-            {"station": f"gps@{cap.device}", "received": time.time(), "data": _feed_line(entry)}
-        )
+        # Write everything (results file, calibration log, feed) before clearing
+        # the capture: anything that waits for the capture to end (tests,
+        # `sdrbox gps status` right after) reads it all.
+        try:
+            self._append(entry)
+            with self._lock:
+                self._remember(entry)
+            if not entry.get("simulated"):
+                self._log_clock(entry)
+            self.manager.feed.append(
+                {"station": f"gps@{cap.device}", "received": time.time(), "data": _feed_line(entry)}
+            )
+        finally:
+            with self._lock:
+                self.capture = None
 
     def cancel(self) -> bool:
         cap = self.capture
