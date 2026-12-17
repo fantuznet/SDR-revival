@@ -8,6 +8,9 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel run hydrogen /srv/sdr/hi.sigmf-meta --set k=v
     python3 -m sdrdsp.panel rfmap --freq 145M --lat 46.5 --lon 7.0
     python3 -m sdrdsp.panel rfmap --demo                     the made-up demo town
+    python3 -m sdrdsp.panel rfmap-data --lat 46.5 --lon 7.0  what the RF map store holds there
+    python3 -m sdrdsp.panel rfmap-fetch --lat 46.5 --lon 7.0 --radius 15k   get an area once
+    python3 -m sdrdsp.panel rfmap-import transmitters sites.csv            add a file
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
@@ -177,24 +180,45 @@ def rfmap(
     dem_dir: str | None = None,
 ) -> dict:
     from .rfmap import cli, model
+    from .rfmap import store as rstore
 
     source, note = "store", ""
     scene = None
-    if not use_demo:
-        if folder is None:
-            from .context.store import default_dir
+    data = None
+    if folder is None:
+        from .context.store import default_dir
 
-            folder = default_dir() / "rfmap"
-        scene = cli.load_scene(folder)
-        if not (scene.emitters or scene.lines or scene.areas or scene.wifi):
+        folder = default_dir() / "rfmap"
+    if not use_demo:
+        if lat is None or lon is None:
             note = (
-                f"No open data in {folder} yet: run `sdrdsp rfmap fetch` or "
-                "`sdrdsp rfmap import` on the box. Showing the made-up demo scene."
+                "No position yet: set the box's position (or pick a spot to map). "
+                "Showing the made-up demo town."
             )
-            scene = None
-        elif lat is None or lon is None:
-            note = "No position: add `location: {lat, lon}` to the stations file. Showing the demo scene."
-            scene = None
+        else:
+            s_, w_, n_, e_ = rstore.bbox_around(lat, lon, radius)
+            bounds = {"south": s_, "west": w_, "north": n_, "east": e_}
+            data = rstore.coverage(folder, bounds)
+            scene = cli.load_scene(folder, bounds)
+            if not (scene.emitters or scene.lines or scene.areas or scene.wifi):
+                note = (
+                    "No open data for this area on the box yet: get it once (needs "
+                    "internet) or import a file. Showing the made-up demo town meanwhile."
+                )
+                scene = None
+            elif data["fraction"] == 0:
+                note = (
+                    "Only imported lists for this area: get the open data (land use, "
+                    "power lines, masts) too, or the map looks quieter than it is."
+                )
+            elif data["fraction"] < 0.98:
+                note = (
+                    f"The data on the box covers {round(100 * data['fraction'])} % of this map: "
+                    "outside it the map looks quieter than it is. Get the data for this area "
+                    "to fill it."
+                )
+            elif data["stale"]:
+                note = f"The open data for this area is {data['age_days']:.0f} days old: refresh it when online."
     if scene is None:
         source = "demo"
         scene = cli.demo_scene()
@@ -256,6 +280,9 @@ def rfmap(
     return {
         "source": source,
         "note": note,
+        "data": data,
+        "needs_data": data is not None and source == "demo",
+        "folder": str(folder),
         "freq": freq,
         "centre": [lat, lon],
         "radius_m": radius,
@@ -282,6 +309,63 @@ def rfmap(
         },
         "strip": strip,
     }
+
+
+def rfmap_data(a) -> dict:
+    """The RF map store from the dashboard: what is kept, get an area, import
+    a file, forget one, or the Overpass query for an offline box."""
+    from .rfmap import sources
+    from .rfmap import store as rstore
+
+    if a.dir:
+        folder = Path(a.dir)
+    else:
+        from .context.store import default_dir
+
+        folder = default_dir() / "rfmap"
+    radius = max(
+        rstore.MIN_RADIUS_M, min(_metres(getattr(a, "radius", "15k")), rstore.MAX_RADIUS_M)
+    )
+    if a.what == "rfmap-import":
+        try:
+            text = Path(a.input).read_text(encoding="utf-8", errors="replace")
+            res = rstore.import_text(folder, a.kind, text, a.replace)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {**res, **rstore.summary(folder)}
+    if a.what == "rfmap-forget":
+        try:
+            gone = rstore.remove(folder, a.name)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"removed": gone, **rstore.summary(folder)}
+    have = a.lat is not None and a.lon is not None
+    if a.what in ("rfmap-fetch", "rfmap-query") and not have:
+        raise PanelError("no position: set the box's position or pick a spot first")
+    if a.what == "rfmap-query":
+        return {"query": sources.overpass_query(*rstore.bbox_around(a.lat, a.lon, radius))}
+    if a.what == "rfmap-fetch":
+        import urllib.error
+
+        try:
+            meta = rstore.fetch_area(folder, a.lat, a.lon, radius)
+        except urllib.error.HTTPError as exc:
+            raise PanelError(
+                f"Overpass refused ({exc.code}): it is busy or limits this address; try in a few minutes"
+            ) from None
+        except (OSError, ValueError) as exc:
+            raise PanelError(
+                f"could not get the open data ({exc}): is the box online? "
+                "Offline, import an Overpass file instead"
+            ) from None
+        return {"fetched": meta, **rstore.summary(folder)}
+    out = rstore.summary(folder)
+    if have:
+        s_, w_, n_, e_ = rstore.bbox_around(a.lat, a.lon, radius)
+        out["coverage"] = rstore.coverage(
+            folder, {"south": s_, "west": w_, "north": n_, "east": e_}
+        )
+    return out
 
 
 # Made-up pages for the Pagers panel's self-test: one at each speed, the
@@ -409,6 +493,20 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--demo", action="store_true", help="the made-up demo scene")
     m.add_argument("--terrain", action="store_true", help="shadow transmitters with the DEM")
     m.add_argument("--dem", help="terrain tiles folder")
+    for name in ("rfmap-data", "rfmap-fetch", "rfmap-query"):
+        q = sub.add_parser(name)
+        q.add_argument("--lat", type=float)
+        q.add_argument("--lon", type=float)
+        q.add_argument("--radius", default="15k")
+        q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    q = sub.add_parser("rfmap-import")
+    q.add_argument("kind")
+    q.add_argument("input")
+    q.add_argument("--replace", action="store_true")
+    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    q = sub.add_parser("rfmap-forget")
+    q.add_argument("name")
+    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     h = sub.add_parser("hamwx")
     h.add_argument("--lat", type=float, required=True)
     h.add_argument("--lon", type=float, required=True)
@@ -473,6 +571,8 @@ def _answer(a) -> dict:
                 observatory=spacewx.default_observatory(a.observatory),
             )
         )
+    elif a.what.startswith("rfmap-"):
+        out = rfmap_data(a)
     else:
         cells = max(11, min(int(a.cells), 121)) | 1  # odd: the site is the centre cell
         out = rfmap(

@@ -25,6 +25,7 @@ expect = playwright.expect
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
 TOKEN = "ui-test-token-123456"
+FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 
 
 def free_port() -> int:
@@ -88,6 +89,8 @@ def server(tmp_path_factory):
             str(tmp / "messages.db"),
             "--survey-dir",
             str(tmp / "survey"),
+            "--rfmap-dir",
+            str(tmp / "rfmap"),
             "--spacewx-dir",
             str(tmp / "spacewx"),
             "--spacewx-from-dir",
@@ -524,31 +527,46 @@ def test_rfmap_real_map_and_position(page, server):
     show(page, "#rm-card")
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
     page.uncheck("#rm-overlay")
-    # Default: the map over the RF layer, translucent, credited.
+    # Default: the real map above the heatmap, blended in, credited.
     expect(page.locator("#rm-map")).to_have_value("over")
     expect(page.locator("#rm-attrib")).to_contain_text("OpenStreetMap")
     page.wait_for_function("document.getElementById('rm-map-note').textContent === ''")
     assert tiles and all("/api/basemap/" in u for u in tiles)
-    r, g, b, _ = _pixel(page, 60, 60)
-    assert b > r and b > g, (r, g, b)  # blue shows through, the RF colour too
-    assert not (r == 0 and g == 0 and b == 255)
-    # All map: exactly the tile; no map: no blue at all.
-    page.fill("#rm-map-opacity", "100")
-    page.wait_for_timeout(200)
-    assert _pixel(page, 60, 60)[:3] == [0, 0, 255]
+    expect(page.locator("#rm-map-pct")).to_have_text("60 %")
+    expect(page.locator("#rm-heat-pct")).to_have_text("100 %")
+    blended = _pixel(page, 60, 60)
     page.select_option("#rm-map", "off")
     expect(page.locator("#rm-attrib")).to_have_text("")
-    assert _pixel(page, 60, 60)[:3] != [0, 0, 255]
-    # Under, with the map at 0 %: the RF layer alone, as before.
+    expect(page.locator("#rm-map-opacity")).to_be_disabled()
+    heat = _pixel(page, 60, 60)
+    assert heat[:3] != [0, 0, 255]
+    # Multiplied in at 60 %: red and green drop to 40 %, blue stays.
+    assert abs(blended[0] - 0.4 * heat[0]) < 4 and abs(blended[1] - 0.4 * heat[1]) < 4, (
+        blended,
+        heat,
+    )
+    assert abs(blended[2] - heat[2]) < 4, (blended, heat)
+    # Below the heatmap: its own pair of opacities (map solid, heatmap 55 %).
     page.select_option("#rm-map", "under")
-    page.fill("#rm-map-opacity", "0")
+    expect(page.locator("#rm-map-pct")).to_have_text("100 %")
+    expect(page.locator("#rm-heat-pct")).to_have_text("55 %")
+    page.fill("#rm-heat-opacity", "0")
     page.wait_for_timeout(200)
-    r, g, b, _ = _pixel(page, 60, 60)
-    assert b < 200, (r, g, b)
-    # The choice is kept for the next visit.
-    assert "under" in page.evaluate("localStorage.getItem('sdrbox.rfmap.basemap')")
+    assert _pixel(page, 60, 60)[:3] == [0, 0, 255]  # the map alone
+    page.fill("#rm-map-opacity", "0")
+    page.fill("#rm-heat-opacity", "100")
+    page.wait_for_timeout(200)
+    assert _pixel(page, 60, 60)[:3] == heat[:3]  # the heatmap alone, as before
+    # Swap goes to the other side with that side's own values; both are kept.
+    page.click("#rm-swap")
+    expect(page.locator("#rm-map")).to_have_value("over")
+    expect(page.locator("#rm-map-pct")).to_have_text("60 %")
+    kept = page.evaluate("JSON.parse(localStorage.getItem('sdrbox.rfmap.basemap'))")
+    assert kept["mode"] == "over" and kept["under"] == {"map": 0, "heat": 100}
+    page.click("#rm-swap")
+    page.fill("#rm-map-opacity", "100")
+    page.fill("#rm-heat-opacity", "55")
     page.select_option("#rm-map", "over")
-    page.fill("#rm-map-opacity", "35")
 
     # Set the box's position: click puts the marker, typing sets it exactly.
     page.click("#rm-locate")
@@ -564,6 +582,7 @@ def test_rfmap_real_map_and_position(page, server):
     page.click("#rm-save")
     expect(page.locator("#rm-pick")).to_be_hidden()
     expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    expect(page.locator("#rm-spot")).to_be_hidden()
     saved = yaml.safe_load(server["stations"].read_text())["location"]
     assert saved["lat"] == 47.37 and saved["lon"] == 8.54 and saved["alt"] == 410
 
@@ -589,6 +608,47 @@ def test_rfmap_real_map_and_position(page, server):
     expect(page.locator("#rm-tip")).to_contain_text("pi4")
     expect(page.locator("#rm-tip")).to_contain_text("this box")
     page.unroute_all(behavior="ignoreErrors")
+
+
+def test_rfmap_open_data_import_and_survey_spot(page, server):
+    """Map a spot to survey (not the box), import its open data from a file,
+    see the map turn real, list the kept area, forget it, back to the box."""
+    log_in(page)
+    show(page, "#rm-card")
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
+    page.click("#rm-locate")
+    page.fill("#rm-lat", "46.51")
+    page.fill("#rm-lon", "7.0")
+    page.locator("#rm-lon").dispatch_event("change")
+    page.click("#rm-spot-go")
+    expect(page.locator("#rm-pick")).to_be_hidden()
+    expect(page.locator("#rm-spot")).to_contain_text("46.51000, 7.00000")
+    expect(page.locator("#rm-note")).to_contain_text("No open data for this area", timeout=30000)
+    expect(page.locator("#rm-note")).to_have_class(re.compile("warn"))
+    expect(page.locator("#rm-data-text")).to_contain_text("none for this map")
+    expect(page.locator("#rm-fetch")).to_have_text("Get open data for this area")
+    expect(page.locator("#rm-query")).to_have_attribute("href", re.compile(r"lat=46\.51&lon=7"))
+    page.click("#rm-import-open")
+    page.select_option("#rm-import-kind", "overpass")
+    page.click("#rm-import-go")
+    expect(page.locator("#rm-data-err")).to_have_text("Choose a file first.")
+    page.set_input_files("#rm-import-file", str(FIXTURES / "rfmap" / "overpass.json"))
+    page.click("#rm-import-go")
+    expect(page.locator("#rm-import")).to_be_hidden(timeout=30000)
+    expect(page.locator("#rm-summary")).to_contain_text("3 built-up areas", timeout=30000)
+    expect(page.locator("#rm-data-text")).to_contain_text("1 area")
+    page.click("#rm-areas-open")
+    expect(page.locator("#rm-areas")).to_contain_text("imported file")
+    page.select_option("#rm-radius", "10k")
+    expect(page.locator("#rm-data-text")).to_contain_text("covers this map", timeout=30000)
+    expect(page.locator("#rm-fetch")).to_have_text("Refresh this area")
+    page.locator("#rm-areas button[data-forget]").first.click()
+    expect(page.locator("#rm-areas")).to_contain_text("No areas kept yet", timeout=30000)
+    expect(page.locator("#rm-note")).to_contain_text("No open data", timeout=30000)
+    page.click("#rm-spot-back")
+    expect(page.locator("#rm-spot")).to_be_hidden()
+    page.select_option("#rm-radius", "15k")
+    expect(page.locator("#rm-sites tr[data-site]")).to_have_count(5, timeout=30000)
 
 
 def test_transmit_page_arm_confirm_stop(page, server):

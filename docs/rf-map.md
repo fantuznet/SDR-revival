@@ -7,7 +7,8 @@ to decide where to look: a measurement at the spot (`sdrdsp noisemap`,
 
 ```sh
 python3 -m sdrdsp rfmap demo                         # made-up town, self-checked
-python3 -m sdrdsp rfmap fetch --radius 15k           # OpenStreetMap via Overpass
+python3 -m sdrdsp rfmap fetch --radius 15k           # OpenStreetMap via Overpass, kept per area
+python3 -m sdrdsp rfmap data                         # what is kept; rfmap forget AREA
 python3 -m sdrdsp rfmap map --freq 7.1M --svg hf.svg
 python3 -m sdrdsp rfmap sites --freq 145M --count 5
 python3 -m sdrdsp rfmap tdoa --freq 1090M --nodes 3 --toml nodes.toml
@@ -34,6 +35,34 @@ only for the number of networks per tile (`$WIGLE_API_NAME`,
 Everything is stored under the context store (`rfmap/` next to the
 environment data, [environment.md](environment.md)), never in the
 repository. Tests use made-up places in `tests/fixtures/rfmap/`.
+
+### Got once per area, kept
+
+`rfmap fetch` (or **Get open data for this area** in the dashboard's
+[RF map panel](dashboard.md#open-data-for-the-area)) asks Overpass once for
+the square around the place (`--radius`, 1 to 40 km) and keeps the answer
+as one area in `rfmap/areas/`, with its box, when and from where. Areas
+add up: a map uses every area that overlaps it, each OpenStreetMap element
+once, so the map is computed from the box's own copy, offline too. Nothing
+is fetched by itself: ask again for a new place, or to refresh (the panel
+suggests it after 90 days). `rfmap data` lists the areas and imports,
+`rfmap forget AREA` (or `transmitters`, `opencellid`, `wifi`) drops one.
+A single `rfmap/overpass.json` from older versions still counts as an area.
+
+Imports add to what is there; `--replace` starts that kind afresh. For a
+box that is never online:
+
+```sh
+python3 -m sdrdsp rfmap query --lat 46.5 --lon 7.0 --radius 15k > area.overpassql
+# on any computer: paste it at https://overpass-turbo.eu, Export > raw data (JSON)
+python3 -m sdrdsp rfmap import overpass area.json
+```
+
+sdrbox runs sdrdsp as its own user (`sdr`), whose store is
+`/var/lib/sdrbox/context/rfmap`. Run by hand as another user, `rfmap
+fetch` keeps the data in that user's `~/.cache/sdrdsp/context` unless
+`--dir /var/lib/sdrbox/context` (or `$SDRDSP_CONTEXT`) says otherwise, and
+the dashboard does not see it: getting the data from the panel avoids that.
 
 ## Layers
 

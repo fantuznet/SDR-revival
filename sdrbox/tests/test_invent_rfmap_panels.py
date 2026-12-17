@@ -199,7 +199,7 @@ def test_rfmap_uses_the_store_and_location(tmp_path):
     )  # fmt: skip
     _ext, c = _app(rfmap, tmp_path, location=(46.5, 7.0), rfmap_dir=str(store))
     m = c.get("/api/rfmap", params={"freq": "98M", "radius": "5k", "cells": 21}).json()
-    assert m["source"] == "store" and m["note"] == ""
+    assert m["source"] == "store" and "Only imported lists" in m["note"]
     assert m["centre"] == [46.5, 7.0] and m["scene"]["emitters"] == 1
     assert m["emitters"][0]["inband"] is True
     demo = c.get(
@@ -213,3 +213,74 @@ def test_rfmap_refuses_bad_input(tmp_path):
     assert c.get("/api/rfmap", params={"freq": "99G"}).status_code == 422
     assert c.get("/api/rfmap", params={"freq": "abc"}).status_code == 422
     assert c.get("/api/rfmap", params={"radius": "3k"}).status_code == 422
+
+
+FIX = ROOT / "tests" / "fixtures" / "rfmap"
+CSRF = {"X-Sdrbox": "1"}
+
+
+def test_rfmap_data_import_forget_and_spot(tmp_path):
+    store = tmp_path / "rfmap"
+    _ext, c = _app(rfmap, tmp_path, location=(46.51, 7.0), rfmap_dir=str(store))
+    q = {"freq": "145M", "radius": "10k", "cells": 21}
+    m = c.get("/api/rfmap", params=q).json()
+    assert m["source"] == "demo" and m["needs_data"]
+    d = c.get("/api/rfmap/data", params={"radius": "10k"}).json()
+    assert d["areas"] == [] and d["coverage"]["fraction"] == 0.0 and d["folder"] == str(store)
+    # An Overpass answer got on another computer: the map is real at once.
+    r = c.post(
+        "/api/rfmap/import",
+        params={"kind": "overpass"},
+        content=(FIX / "overpass.json").read_bytes(),
+        headers=CSRF,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] > 0 and len(r.json()["areas"]) == 1
+    m = c.get("/api/rfmap", params=q).json()
+    assert m["source"] == "store" and m["data"]["fraction"] == 1.0 and m["note"] == ""
+    r = c.post(
+        "/api/rfmap/import",
+        params={"kind": "transmitters"},
+        content=(FIX / "transmitters.csv").read_bytes(),
+        headers=CSRF,
+    )
+    assert r.json()["imports"] == {"transmitters": 3}
+    assert (
+        c.post("/api/rfmap/import", params={"kind": "nope"}, content=b"x", headers=CSRF).status_code
+        == 422
+    )
+    assert (
+        c.post("/api/rfmap/import", params={"kind": "wigle"}, content=b"", headers=CSRF).status_code
+        == 400
+    )
+    bad = c.post("/api/rfmap/import", params={"kind": "overpass"}, content=b"<html>", headers=CSRF)
+    assert bad.status_code == 422 and "JSON" in bad.json()["detail"]
+    # Another spot than the box: no data there yet, the box stays where it is.
+    far = c.get("/api/rfmap", params={**q, "lat": 48.5, "lon": 9.0}).json()
+    assert far["spot"] and far["needs_data"] and far["has_location"]
+    assert c.get("/api/rfmap", params={**q, "lat": 95, "lon": 8}).status_code == 422
+    assert c.get("/api/rfmap", params={**q, "lat": 47}).status_code == 422
+    text = c.get("/api/rfmap/query", params={"lat": 47.0, "lon": 8.0, "radius": "5k"})
+    assert text.status_code == 200 and "[out:json]" in text.text
+    assert "attachment" in text.headers["content-disposition"]
+    area = r.json()["areas"][0]["id"]
+    gone = c.delete(f"/api/rfmap/data/{area}").json()
+    assert gone["removed"] and gone["areas"] == []
+    assert c.delete("/api/rfmap/data/..%2Fx").status_code in (404, 422)
+    assert c.get("/api/rfmap", params=q).json()["source"] == "store"  # transmitters still there
+
+
+def test_rfmap_fetch_needs_a_place_and_reports_offline(tmp_path, monkeypatch):
+    _ext, c = _app(rfmap, tmp_path, location=None, rfmap_dir=str(tmp_path / "rfmap"))
+    r = c.post("/api/rfmap/fetch", json={"radius": "10k"}, headers=CSRF)
+    assert r.status_code == 422 and "position" in r.json()["detail"]
+    assert (
+        c.post(
+            "/api/rfmap/fetch", json={"radius": "3k", "lat": 1, "lon": 1}, headers=CSRF
+        ).status_code
+        == 422
+    )
+    # Nowhere to fetch from: the sandbox and CI have no Overpass.
+    monkeypatch.setenv("SDRDSP_OVERPASS", "http://127.0.0.1:9/api/interpreter")
+    r = c.post("/api/rfmap/fetch", json={"lat": 46.5, "lon": 7.0, "radius": "2k"}, headers=CSRF)
+    assert r.status_code == 502 and "online" in r.json()["detail"]

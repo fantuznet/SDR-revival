@@ -1,0 +1,327 @@
+"""The RF map's data on the box: fetched areas and imported files.
+
+    <folder>/areas/<id>.json        one Overpass answer per fetched area
+    <folder>/areas/<id>.meta.json   its box (south, west, north, east), centre,
+                                    radius, when, from where, and what it held
+    <folder>/overpass.json          a single area from older versions, or an
+                                    imported Overpass file: still read
+    <folder>/transmitters.json      imported transmitter lists (merged)
+    <folder>/opencellid.json        imported OpenCelliD exports (merged)
+    <folder>/wifi.json              WiFi counts per ~100 m cell (merged)
+
+Each area is fetched once, on demand (`sdrdsp rfmap fetch`, or the
+dashboard's "Get open data for this area"), and kept: the map is then
+computed from the box's own copy, offline too. Several areas can be kept
+(home, a hilltop to survey, a club site): a map uses every area that
+overlaps it, each OpenStreetMap element once.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from . import sources
+
+# Bigger areas make Overpass queries that the public server refuses or
+# times out on (land use around a city is tens of MB).
+MAX_RADIUS_M = 40_000.0
+MIN_RADIUS_M = 1_000.0
+# Open data changes slowly: suggest a refresh after this, never force it.
+STALE_DAYS = 90
+IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass")
+_ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+
+
+def bbox_around(lat: float, lon: float, radius_m: float) -> tuple[float, float, float, float]:
+    """(south, west, north, east) of the square radius_m around a point."""
+    dlat = radius_m / 111_200
+    dlon = radius_m / (111_200 * max(math.cos(math.radians(lat)), 0.01))
+    return (lat - dlat, lon - dlon, lat + dlat, lon + dlon)
+
+
+def area_id(lat: float, lon: float, radius_m: float) -> str:
+    ns = "n" if lat >= 0 else "s"
+    ew = "e" if lon >= 0 else "w"
+    return f"{abs(lat):.3f}{ns}_{abs(lon):.3f}{ew}_{radius_m / 1000:g}km"
+
+
+def _write(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+
+
+def _read(path: Path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def _counts(data: dict) -> dict:
+    parsed = sources.parse_overpass(data)
+    return {k: len(v) for k, v in parsed.items()}
+
+
+def _extent(data: dict) -> tuple[float, float, float, float] | None:
+    """The box an Overpass answer covers, from its own elements (older files
+    and imports carry no box)."""
+    lats: list[float] = []
+    lons: list[float] = []
+    for el in data.get("elements", []):
+        for p in el.get("geometry") or ([el] if "lat" in el else []):
+            lats.append(float(p["lat"]))
+            lons.append(float(p["lon"]))
+    if not lats:
+        return None
+    return (min(lats), min(lons), max(lats), max(lons))
+
+
+def fetch_area(
+    folder: Path,
+    lat: float,
+    lon: float,
+    radius_m: float,
+    fetcher: Callable | None = None,
+    now: float | None = None,
+) -> dict:
+    """Ask Overpass once for the area and keep the answer; returns its meta."""
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("lat -90..90, lon -180..180")
+    radius_m = max(MIN_RADIUS_M, min(float(radius_m), MAX_RADIUS_M))
+    box = bbox_around(lat, lon, radius_m)
+    data = (fetcher or sources.fetch_overpass)(box)
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        raise ValueError("Overpass answered something that is not map data")
+    import os
+
+    ident = area_id(lat, lon, radius_m)
+    meta = {
+        "id": ident,
+        "south": box[0],
+        "west": box[1],
+        "north": box[2],
+        "east": box[3],
+        "centre": [lat, lon],
+        "radius_m": radius_m,
+        "fetched": now if now is not None else time.time(),
+        "source": os.environ.get("SDRDSP_OVERPASS", sources.OVERPASS)
+        .split("://", 1)[-1]
+        .split("/", 1)[0],
+        "counts": _counts(data),
+    }
+    _write(folder / "areas" / f"{ident}.json", data)
+    _write(folder / "areas" / f"{ident}.meta.json", meta)
+    return meta
+
+
+def areas(folder: Path) -> list[dict]:
+    """Every area kept, newest first (the old single overpass.json included)."""
+    out = []
+    for p in sorted((folder / "areas").glob("*.meta.json")):
+        meta = _read(p)
+        good = isinstance(meta, dict) and all(k in meta for k in ("south", "west", "north", "east"))
+        if good and (folder / "areas" / f"{meta.get('id')}.json").is_file():
+            out.append(meta)
+    legacy = folder / "overpass.json"
+    if legacy.is_file():
+        data = _read(legacy, {})
+        ext = _extent(data) if isinstance(data, dict) else None
+        if ext:
+            out.append(
+                {
+                    "id": "overpass",
+                    "south": ext[0],
+                    "west": ext[1],
+                    "north": ext[2],
+                    "east": ext[3],
+                    "centre": [(ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2],
+                    "radius_m": None,
+                    "fetched": legacy.stat().st_mtime,
+                    "source": "file",
+                    "counts": _counts(data),
+                }
+            )
+    out.sort(key=lambda m: -float(m.get("fetched") or 0))
+    return out
+
+
+def _overlaps(meta: dict, bounds: dict | None) -> bool:
+    if bounds is None:
+        return True
+    return not (
+        meta["north"] < bounds["south"]
+        or meta["south"] > bounds["north"]
+        or meta["east"] < bounds["west"]
+        or meta["west"] > bounds["east"]
+    )
+
+
+def coverage(folder: Path, bounds: dict, now: float | None = None) -> dict:
+    """How much of bounds the kept areas cover (0..1, on a 24 x 24 sample),
+    which areas, and how old the newest is."""
+    used = [m for m in areas(folder) if _overlaps(m, bounds)]
+    n = 24
+    inside = 0
+    for i in range(n):
+        la = bounds["south"] + (bounds["north"] - bounds["south"]) * (i + 0.5) / n
+        for j in range(n):
+            lo = bounds["west"] + (bounds["east"] - bounds["west"]) * (j + 0.5) / n
+            if any(m["south"] <= la <= m["north"] and m["west"] <= lo <= m["east"] for m in used):
+                inside += 1
+    t = now if now is not None else time.time()
+    newest = max((float(m.get("fetched") or 0) for m in used), default=None)
+    age = round((t - newest) / 86400, 1) if newest is not None else None
+    return {
+        "fraction": round(inside / (n * n), 3),
+        "areas": [m["id"] for m in used],
+        "age_days": age,
+        "stale": bool(age is not None and age > STALE_DAYS),
+    }
+
+
+def overpass_elements(folder: Path, bounds: dict | None = None) -> dict:
+    """One Overpass-shaped answer from every area overlapping bounds, each
+    OpenStreetMap element once (neighbouring areas share their edges)."""
+    seen: set[tuple] = set()
+    elements = []
+    for meta in areas(folder):
+        if not _overlaps(meta, bounds):
+            continue
+        path = (
+            folder / "overpass.json"
+            if meta["id"] == "overpass"
+            else folder / "areas" / f"{meta['id']}.json"
+        )
+        data = _read(path, {})
+        for el in data.get("elements", []) if isinstance(data, dict) else []:
+            key = (el.get("type"), el.get("id"))
+            if key[1] is not None:
+                if key in seen:
+                    continue
+                seen.add(key)
+            elements.append(el)
+    return {"elements": elements}
+
+
+def _merge(old: list[dict], new: list[dict], key: Callable[[dict], tuple]) -> list[dict]:
+    """new wins over old for the same key; order kept."""
+    out: dict[tuple, dict] = {}
+    for r in [*old, *new]:
+        out[key(r)] = r
+    return list(out.values())
+
+
+def _emitter_key(r: dict) -> tuple:
+    return (round(float(r["lat"]), 5), round(float(r["lon"]), 5), r.get("name", ""), r.get("kind"))
+
+
+def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> dict:
+    """Add a file's records to the store (or replace that kind's records).
+    Returns {"kind", "added", "total", "file"}."""
+    if kind not in IMPORT_KINDS:
+        raise ValueError(f"import type is one of {', '.join(IMPORT_KINDS)}, not {kind!r}")
+    if kind == "overpass":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise ValueError("an Overpass file is JSON ([out:json]): this is not") from None
+        if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+            raise ValueError('an Overpass file has "elements": this one has none')
+        ext = _extent(data)
+        if ext is None:
+            raise ValueError("no element in this file has a position (use out geom)")
+        counts = _counts(data)
+        n = sum(counts.values())
+        if not n:
+            raise ValueError("the file holds nothing the RF map uses (masts, lines, land use)")
+        lat, lon = (ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2
+        ident = "import_" + area_id(lat, lon, 0).rsplit("_", 1)[0] + f"_{int(time.time())}"
+        meta = {
+            "id": ident,
+            "south": ext[0],
+            "west": ext[1],
+            "north": ext[2],
+            "east": ext[3],
+            "centre": [lat, lon],
+            "radius_m": None,
+            "fetched": time.time(),
+            "source": "imported file",
+            "counts": counts,
+        }
+        _write(folder / "areas" / f"{ident}.json", data)
+        _write(folder / "areas" / f"{ident}.meta.json", meta)
+        return {"kind": kind, "added": n, "total": n, "file": f"areas/{ident}.json"}
+    if kind == "transmitters":
+        recs, name, key = sources.parse_transmitters(text), "transmitters.json", _emitter_key
+    elif kind == "opencellid":
+        recs, name, key = sources.parse_opencellid(text), "opencellid.json", _emitter_key
+    else:
+        # Round to ~100 m and count: positions of single networks are not kept.
+        counts: dict[tuple[float, float], int] = {}
+        for la, lo in sources.parse_wigle_csv(text):
+            k = (round(la, 3), round(lo, 3))
+            counts[k] = counts.get(k, 0) + 1
+        recs = [{"lat": k[0], "lon": k[1], "count": v} for k, v in counts.items()]
+        name = "wifi.json"
+
+        def key(r):
+            return (round(float(r["lat"]), 3), round(float(r["lon"]), 3))
+
+    if not recs:
+        raise ValueError(f"no {kind} records in this file (see docs/rf-map.md for the columns)")
+    old = [] if replace else (_read(folder / name, []) or [])
+    merged = _merge(old if isinstance(old, list) else [], recs, key)
+    _write(folder / name, merged)
+    return {"kind": kind, "added": len(recs), "total": len(merged), "file": name}
+
+
+IMPORT_FILES = {
+    "transmitters": "transmitters.json",
+    "opencellid": "opencellid.json",
+    "wifi": "wifi.json",
+}
+
+
+def remove(folder: Path, what: str) -> bool:
+    """Forget one area (by id) or one imported kind (transmitters, opencellid, wifi)."""
+    if what in IMPORT_FILES:
+        p = folder / IMPORT_FILES[what]
+        if p.is_file():
+            p.unlink()
+            return True
+        return False
+    if what == "overpass":
+        p = folder / "overpass.json"
+        if p.is_file():
+            p.unlink()
+            return True
+        return False
+    if not _ID.match(what):
+        raise ValueError(f"not an area name: {what!r}")
+    gone = False
+    for p in (folder / "areas" / f"{what}.json", folder / "areas" / f"{what}.meta.json"):
+        if p.is_file():
+            p.unlink()
+            gone = True
+    return gone
+
+
+def summary(folder: Path, now: float | None = None) -> dict:
+    t = now if now is not None else time.time()
+    kept = []
+    for m in areas(folder):
+        age = (t - float(m.get("fetched") or t)) / 86400
+        kept.append({**m, "age_days": round(age, 1), "stale": age > STALE_DAYS})
+    imports = {}
+    for kind, name in IMPORT_FILES.items():
+        recs = _read(folder / name, None)
+        if isinstance(recs, list):
+            imports[kind] = len(recs)
+    return {"folder": str(folder), "areas": kept, "imports": imports}

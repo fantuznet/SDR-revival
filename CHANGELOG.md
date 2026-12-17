@@ -13,6 +13,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- RF map: get the open data (masts, power lines, railways, land use) for
+  the area from the panel with one click, kept on the box per area and used
+  offline after; import transmitter lists, OpenCelliD, WiGLE or Overpass
+  files from the browser; see what is kept, how much of the map it covers
+  and how old it is, and forget an area. A ready-made Overpass query for a
+  box that is never online. `sdrdsp rfmap query`, `data`, `forget`,
+  `import --replace`.
+- RF map: **Pick a spot… > Map this spot** surveys another place than the
+  box (a hilltop, a field-day site) without moving the box.
+- RF map: the real map goes above or below the heatmap with its own
+  opacity and the heatmap's (two sliders, a swap button, each side keeps
+  its values); above, the map is blended in so the noise colours stay
+  strong.
+
 - Antenna survey: a list of bands to tick for the noise check (broadcast,
   aviation and marine, amateur, ISM, and satellite downlinks such as weather
   satellites at 137 MHz, Inmarsat, Iridium, HRPT and GPS L1). Bands a
@@ -36,6 +50,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
   ([docs/dashboard.md](docs/dashboard.md#one-look-on-every-page)).
 
 ### Fixed
+
+- RF map: with a position but no data for the area, the panel said only
+  "run `sdrdsp rfmap fetch`", and a fetch run by hand as another user went
+  to a folder the dashboard never reads. Data for a new place replaced the
+  old one, imports of a second list replaced the first, and a map larger
+  than the fetched area looked quiet outside it without a word: now areas
+  add up, imports merge, and the panel says how much of the map the data
+  covers. A see-through heatmap below the real map no longer shows a grid
+  of seams between its cells.
 
 - Dashboard: the Message log and Captures panels lost their **Hide** button
   and jump-bar link at the first live update. Dark mode: text fields in the

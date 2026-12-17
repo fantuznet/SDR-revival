@@ -1,7 +1,10 @@
 """`sdrdsp rfmap`: where is it quiet? Noise estimates from open data, and site suggestions.
 
 python3 -m sdrdsp rfmap demo                                   # made-up town, self-checked
-python3 -m sdrdsp rfmap fetch --radius 15k                     # OpenStreetMap via Overpass
+python3 -m sdrdsp rfmap fetch --radius 15k                     # OpenStreetMap via Overpass, kept per area
+python3 -m sdrdsp rfmap query --lat 46.5 --lon 7 > area.overpassql   # offline box: run it elsewhere
+python3 -m sdrdsp rfmap import overpass area.json              # ... and import the answer
+python3 -m sdrdsp rfmap data                                   # what is kept; rfmap forget AREA
 python3 -m sdrdsp rfmap import transmitters sites.csv          # name,lat,lon,freq_mhz,erp_kw,kind
 python3 -m sdrdsp rfmap import opencellid cells.csv
 python3 -m sdrdsp rfmap import wigle my-wigle-export.csv       # counts only are kept
@@ -28,7 +31,7 @@ from .. import site
 from ..context.store import Store
 from ..inventions._common import rounded
 from ..units import parse_hz
-from . import model, sources
+from . import model, sources, store
 
 
 def _print(obj) -> None:
@@ -48,18 +51,27 @@ def _save(folder: Path, name: str, data) -> Path:
     return p
 
 
-def load_scene(folder: Path) -> model.Scene:
+def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
+    """Everything in the store; with bounds, only the fetched areas that overlap them."""
     sc = model.Scene()
-    p = folder / "overpass.json"
-    if p.is_file():
-        sc.merge(sources.parse_overpass(json.loads(p.read_text())))
+    osm = store.overpass_elements(folder, bounds)
+    if osm["elements"]:
+        sc.merge(sources.parse_overpass(osm))
+    def near(r, margin):
+        # Imports may hold a whole country: keep what matters for this map
+        # (strong transmitters overload a receiver from far away).
+        return bounds is None or (
+            bounds["south"] - margin <= r["lat"] <= bounds["north"] + margin
+            and bounds["west"] - margin <= r["lon"] <= bounds["east"] + margin
+        )
+
     for name in ("transmitters.json", "opencellid.json"):
         p = folder / name
         if p.is_file():
-            sc.emitters.extend(json.loads(p.read_text()))
+            sc.emitters.extend(r for r in json.loads(p.read_text()) if near(r, 1.0))
     p = folder / "wifi.json"
     if p.is_file():
-        sc.wifi.extend(json.loads(p.read_text()))
+        sc.wifi.extend(r for r in json.loads(p.read_text()) if near(r, 0.0))
     return sc
 
 
@@ -204,42 +216,39 @@ def cmd_rfmap(args) -> int:
             )
             return 2
         kind, path = args.inputs
-        text = Path(path).read_text()
-        if kind == "transmitters":
-            recs = sources.parse_transmitters(text)
-            _save(folder, "transmitters.json", recs)
-        elif kind == "opencellid":
-            recs = sources.parse_opencellid(text)
-            _save(folder, "opencellid.json", recs)
-        elif kind == "wigle":
-            pts = sources.parse_wigle_csv(text)
-            # Round to ~100 m and count: positions of single networks are not kept.
-            counts: dict[tuple[float, float], int] = {}
-            for la, lo in pts:
-                key = (round(la, 3), round(lo, 3))
-                counts[key] = counts.get(key, 0) + 1
-            recs = [{"lat": k[0], "lon": k[1], "count": v} for k, v in counts.items()]
-            _save(folder, "wifi.json", recs)
-        elif kind == "overpass":
-            data = json.loads(text)
-            sources.parse_overpass(data)  # validate
-            _save(folder, "overpass.json", data)
-            recs = data.get("elements", [])
-        else:
-            print(f"unknown import type {kind!r}", file=sys.stderr)
+        try:
+            res = store.import_text(folder, kind, Path(path).read_text(), args.replace)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
             return 2
-        print(f"{len(recs)} {kind} records in {folder}", file=sys.stderr)
+        print(
+            f"{res['added']} {kind} records added, {res['total']} in {folder / res['file']}",
+            file=sys.stderr,
+        )
         return 0
+    if a == "data":
+        _print(store.summary(folder))
+        return 0
+    if a == "forget":
+        if len(args.inputs) != 1:
+            print("forget needs an area name or transmitters, opencellid, wifi", file=sys.stderr)
+            return 2
+        gone = store.remove(folder, args.inputs[0])
+        print(("forgot " if gone else "nothing called ") + args.inputs[0], file=sys.stderr)
+        return 0 if gone else 1
     lat, lon = site.resolve(args.lat, args.lon)
     radius = _parse_m(args.radius)
     dlat = radius / 111_200
     dlon = radius / (111_200 * math.cos(math.radians(lat)))
     bbox = (lat - dlat, lon - dlon, lat + dlat, lon + dlon)
     if a == "fetch":
-        data = sources.fetch_overpass(bbox)
-        _save(folder, "overpass.json", data)
-        parsed = sources.parse_overpass(data)
-        _print({k: len(v) for k, v in parsed.items()} | {"saved": str(folder / "overpass.json")})
+        meta = store.fetch_area(folder, lat, lon, radius)
+        _print(meta["counts"] | {"area": meta["id"], "saved": str(folder / "areas")})
+        return 0
+    if a == "query":
+        # For a box that is never online: run this at https://overpass-turbo.eu
+        # (or any Overpass), save the JSON, then `rfmap import overpass FILE`.
+        print(sources.overpass_query(*bbox))
         return 0
     if a == "wigle-api":
         name, token = os.environ.get("WIGLE_API_NAME"), os.environ.get("WIGLE_API_TOKEN")
@@ -253,7 +262,9 @@ def cmd_rfmap(args) -> int:
         _save(folder, "wifi.json", recs)
         _print({"tiles": len(recs), "networks": sum(r["count"] for r in recs)})
         return 0
-    scene = load_scene(folder)
+    scene = load_scene(
+        folder, {"south": bbox[0], "west": bbox[1], "north": bbox[2], "east": bbox[3]}
+    )
     if not (scene.emitters or scene.lines or scene.areas or scene.wifi):
         print(
             f"nothing in {folder}: run `sdrdsp rfmap fetch` or `rfmap import` first",
@@ -332,9 +343,26 @@ def _entry(args) -> None:
 def add_parser(sub) -> None:
     p = sub.add_parser("rfmap", help="noisy and quiet places from open data (docs/rf-map.md)")
     p.add_argument(
-        "action", choices=["demo", "fetch", "import", "wigle-api", "map", "sites", "tdoa"]
+        "action",
+        choices=[
+            "demo",
+            "fetch",
+            "query",
+            "import",
+            "data",
+            "forget",
+            "wigle-api",
+            "map",
+            "sites",
+            "tdoa",
+        ],
     )
-    p.add_argument("inputs", nargs="*", help="import: TYPE FILE")
+    p.add_argument("inputs", nargs="*", help="import: TYPE FILE; forget: AREA or KIND")
+    p.add_argument(
+        "--replace",
+        action="store_true",
+        help="import: replace that kind's records instead of adding",
+    )
     site.add_arguments(p)
     p.add_argument(
         "--dir", help="context store (default $SDRDSP_CONTEXT or /var/lib/sdrbox/context)"

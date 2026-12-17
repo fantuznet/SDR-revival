@@ -10,6 +10,18 @@ in the store (default <context store>/rfmap); without it, or without a
 location, the panel shows sdrdsp's made-up demo town and says so.
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
+                 &lat=..&lon=..   map another spot than the box (a site to survey)
+    GET /api/rfmap/data?lat=..&lon=..&radius=15k
+                                 what the store holds (areas, imports) and how
+                                 much of that map it covers
+    POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
+                                 data once from Overpass (default: the box)
+    POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0
+                                 the file as the request body: added to the store
+    DELETE /api/rfmap/data/{name}  forget an area or an imported kind
+    GET /api/rfmap/query?lat=..&lon=..&radius=15k
+                                 the Overpass query for that area, to run on
+                                 another computer when the box is never online
     GET /api/location            where the box is, where that comes from, every
                                  other station with a position (edge nodes, TDOA
                                  nodes), and whether positions can be set here
@@ -37,6 +49,10 @@ CACHE_S = 120.0
 CACHE_MAX = 16
 # Terrain shading takes seconds per map on a fast PC, minutes on a slow one.
 TIMEOUT_S = 180.0
+# Overpass retries busy answers with pauses: up to about three minutes.
+FETCH_TIMEOUT_S = 300.0
+MAX_IMPORT_BYTES = 64 * 1024 * 1024
+IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass")
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 
 
@@ -120,6 +136,19 @@ def make_extension(args, config, manager):
             self._cache: dict[tuple, tuple[float, dict]] = {}
             # Only the newest map matters: a new request stops the one before.
             self.slot = Slot()
+            # Store changes (get an area, import, forget): one at a time.
+            self.data_slot = Slot()
+
+        def data(self, argv: list[str], timeout: float = 60.0) -> dict:
+            """sdrdsp.panel rfmap-* against the same store the map reads."""
+            if store:
+                argv = [*argv, "--dir", str(store)]
+            reads = argv[0] in ("rfmap-data", "rfmap-query")
+            # Reading never waits for a download that is under way.
+            res = sdrdsp_json(argv, timeout, slot=Slot() if reads else self.data_slot)
+            if not reads:
+                self._cache.clear()  # the next map uses the new data
+            return res
 
         def _store_stamp(self) -> float:
             """Newest change in the store, so an import shows up at once."""
@@ -131,9 +160,16 @@ def make_extension(args, config, manager):
                 return 0.0
 
         def compute(
-            self, freq: str, radius: str, cells: int, count: int, demo: bool, terrain: bool
+            self,
+            freq: str,
+            radius: str,
+            cells: int,
+            count: int,
+            demo: bool,
+            terrain: bool,
+            spot: tuple[float, float] | None = None,
         ) -> dict:
-            here = location()
+            here = spot or location()
             key = (freq, radius, cells, count, demo, terrain, here, self._store_stamp())
             now = time.time()
             hit = self._cache.get(key)
@@ -160,6 +196,7 @@ def make_extension(args, config, manager):
                 argv.append("--terrain")
             res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True)
             res["time"] = now
+            res["spot"] = spot is not None
             if len(self._cache) >= CACHE_MAX:
                 self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]))
             self._cache[key] = (now, res)
@@ -176,6 +213,8 @@ def make_extension(args, config, manager):
                 count: int = 5,
                 demo: bool = False,
                 terrain: bool = False,
+                lat: float | None = None,
+                lon: float | None = None,
             ):
                 import asyncio
 
@@ -191,13 +230,114 @@ def make_extension(args, config, manager):
                     raise HTTPException(422, f"radius must be one of {', '.join(RADII)}")
                 cells = max(21, min(int(cells), 101)) | 1
                 count = max(1, min(int(count), 10))
+                spot = check_spot(lat, lon)
                 try:
                     res = await asyncio.to_thread(
-                        self.compute, str(int(hz)), radius, cells, count, demo, terrain
+                        self.compute, str(int(hz)), radius, cells, count, demo, terrain, spot
                     )
                 except PanelError as exc:
                     raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
                 return {**res, "has_location": location() is not None}
+
+            def check_spot(lat, lon) -> tuple[float, float] | None:
+                if lat is None and lon is None:
+                    return None
+                if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise HTTPException(422, "a spot needs lat -90..90 and lon -180..180")
+                return (round(float(lat), 6), round(float(lon), 6))
+
+            def where(lat, lon, radius) -> list[str]:
+                """--lat/--lon/--radius for a spot, else the box."""
+                if radius not in RADII:
+                    raise HTTPException(422, f"radius must be one of {', '.join(RADII)}")
+                spot = check_spot(lat, lon) or location()
+                argv = ["--radius", radius]
+                if spot:
+                    argv += ["--lat", str(spot[0]), "--lon", str(spot[1])]
+                return argv
+
+            async def run_data(argv, timeout=60.0, status=422):
+                import asyncio
+
+                try:
+                    return await asyncio.to_thread(self.data, argv, timeout)
+                except PanelError as exc:
+                    msg = str(exc)
+                    if msg.startswith("another experiment is still running"):
+                        raise HTTPException(
+                            409,
+                            "the RF map data is busy (a download or import): try again in a moment",
+                        ) from None
+                    raise HTTPException(status, msg) from None
+
+            @app.get("/api/rfmap/data")
+            async def rfmap_data(
+                lat: float | None = None, lon: float | None = None, radius: str = "15k"
+            ):
+                return await run_data(["rfmap-data", *where(lat, lon, radius)])
+
+            @app.get("/api/rfmap/query")
+            async def rfmap_query(
+                lat: float | None = None, lon: float | None = None, radius: str = "15k"
+            ):
+                from fastapi.responses import PlainTextResponse
+
+                res = await run_data(["rfmap-query", *where(lat, lon, radius)])
+                return PlainTextResponse(
+                    res["query"],
+                    headers={"Content-Disposition": 'attachment; filename="rfmap-area.overpassql"'},
+                )
+
+            async def fetch_area(request: Request):
+                try:
+                    body = await request.json()
+                except ValueError:
+                    body = {}
+                if not isinstance(body, dict):
+                    raise HTTPException(400, 'body must be {"lat": .., "lon": .., "radius": ..}')
+                argv = where(body.get("lat"), body.get("lon"), str(body.get("radius") or "15k"))
+                if "--lat" not in argv:
+                    raise HTTPException(
+                        422, "no position: set the box's position or pick a spot first"
+                    )
+                # Overpass is busy at times: a failure there is not this box's fault.
+                return await run_data(["rfmap-fetch", *argv], FETCH_TIMEOUT_S, status=502)
+
+            fetch_area.__annotations__["request"] = Request
+            app.post("/api/rfmap/fetch")(fetch_area)
+
+            async def import_file(request: Request, kind: str, replace: bool = False):
+                import os
+                import tempfile
+
+                if kind not in IMPORT_KINDS:
+                    raise HTTPException(422, f"kind must be one of {', '.join(IMPORT_KINDS)}")
+                body = bytearray()
+                async for chunk in request.stream():
+                    body += chunk
+                    if len(body) > MAX_IMPORT_BYTES:
+                        raise HTTPException(413, f"file too big (over {MAX_IMPORT_BYTES >> 20} MB)")
+                if not body:
+                    raise HTTPException(400, "empty file")
+                fd, tmp = tempfile.mkstemp(prefix="sdrbox-rfmap-", suffix=".import")
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(body)
+                    # Readable by the sdrdsp python, which may run as the same user only.
+                    argv = ["rfmap-import", kind, tmp]
+                    if replace:
+                        argv.append("--replace")
+                    return await run_data(argv, 120.0)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
+
+            import_file.__annotations__["request"] = Request
+            app.post("/api/rfmap/import")(import_file)
+
+            @app.delete("/api/rfmap/data/{name}")
+            async def forget(name: str):
+                return await run_data(["rfmap-forget", name])
 
             from . import location as own
 
