@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.10.1] - 2026-12-17
+
 ### Added
 
 - RF map: measured points, a real survey. **Measure here** takes a noise
