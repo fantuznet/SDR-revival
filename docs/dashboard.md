@@ -430,28 +430,76 @@ sites (numbered, also listed with a map link), transmitters (triangles,
 filled when they are in the band) and lines. A strip shows the box's spot
 across all the bands.
 
-The data is what `sdrdsp rfmap fetch` and `sdrdsp rfmap import` stored
-(`sdrbox serve --rfmap-dir` for another folder than
-`<context store>/rfmap`). Without data or without a location the panel
-shows sdrdsp's made-up demo town and says so; **demo scene** shows it on
-purpose, **terrain** shadows transmitters with the terrain tiles. These are
+The heatmap is computed from open data kept on the box (see
+[Open data for the area](#open-data-for-the-area) below). Without data for
+the area, or without a location, the panel shows sdrdsp's made-up demo town
+and says so in a highlighted note; **demo scene** shows it on purpose,
+**terrain** shadows transmitters with the terrain tiles. These are
 estimates from open data: a measurement at the spot settles it.
 Terrain shading is slow (about 10 s per map on a fast PC, minutes at the
 finest detail on an old one): the panel shows how long it has been working,
 **Cancel** stops it, and choosing another band or option replaces the map
 being computed instead of queueing behind it (here and on the box).
-`GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`,
-`POST /api/rfmap/cancel`.
+`GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`
+(`&lat=..&lon=..` for another spot than the box), `POST /api/rfmap/cancel`.
 
-### Real map under (or over) the RF layer
+### Open data for the area
+
+The line under the map controls says what the box holds for the map on
+screen: how many areas, how much of this map they cover and how old the
+data is.
+
+- **Get open data for this area** asks OpenStreetMap's Overpass service
+  once for the masts (with their FM, DAB, TV or mobile tags), airports,
+  navaids, radars, power lines, substations, electrified railways and land
+  use of the area (the chosen radius around the box or the spot, up to
+  40 km), and keeps the answer on the box. Every map of that area is then
+  computed from the box's own copy, offline too. Several areas are kept
+  side by side (home, a hilltop, a club site); a map uses every area that
+  overlaps it. When the area is covered the button reads **Refresh this
+  area**; the panel suggests a refresh after 90 days and never refreshes
+  by itself (each request is deliberate: Overpass is a shared, free
+  service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
+  and the request tells it where the box is).
+- **Import a file…** adds a transmitter list CSV, an OpenCelliD or WiGLE
+  export (WiFi counts only are kept), or an Overpass JSON answer. Imports
+  add to what is there (the same transmitter twice counts once); **replace
+  what is there** starts that kind afresh. For a box that is never online,
+  **Overpass query for this area** downloads the query: run it on any
+  computer at [overpass-turbo.eu](https://overpass-turbo.eu/) (Export, raw
+  data as JSON) and import the file here.
+- **Kept areas** lists every area with its age and what it held, with
+  **Forget** for each (and for each imported list).
+
+The store is `<context store>/rfmap` (`sdrbox serve --rfmap-dir` for
+another folder). sdrbox runs sdrdsp as its own user, so data got from the
+panel is always where the panel reads it; `sdrdsp rfmap fetch` run by hand
+as another user lands in that user's folder unless `--dir` points at the
+box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
+`POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
+`POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0`
+(the file as the body, up to 64 MB), `DELETE /api/rfmap/data/<area or kind>`,
+`GET /api/rfmap/query?lat=&lon=&radius=`.
+
+### Surveying another spot
+
+**Pick a spot…** turns the canvas into a plain map (see below); click a
+place and **Map this spot** draws the RF map around it instead of around
+the box, for a site you plan to visit or a field day. A note says which
+spot is shown; **Back to the box** returns. The box's position does not
+change. Get or import the open data for the spot as for the box.
+
+### Real map above or below the heatmap
 
 The RF map can draw a real street map with it, so a quiet cell becomes "that
-field behind the railway". **Map** picks where it goes: **over the RF layer**
-(translucent, the default: roads and names on top, the noise colours stay
-readable) or **under the RF layer** (the RF colours translucent on the map),
-or off. The slider sets how much of the map shows (0 to 100 %). The choice
-is kept in the browser. The demo town is made up, so it never gets a real
-map under it.
+field behind the railway". The first choice puts the real map **above the
+heatmap** (the default: blended in, so roads, rivers and names darken the
+noise colours without washing them out) or **below the heatmap** (the
+heatmap see-through on top of the map), or no map; **⇅ swap** goes to the
+other side. Two sliders set the **map** and **heatmap** opacity (0 to
+100 %); each side keeps its own pair (above: map 60 %, heatmap 100 %;
+below: map 100 %, heatmap 55 %), and the choices are kept in the browser.
+The demo town is made up, so it never gets a real map under it.
 
 The browser does not talk to a tile server: sdrbox fetches each tile once,
 keeps it in `<data dir>/tiles` and serves it from there, so every browser on
@@ -479,10 +527,11 @@ one tile (204 No Content when there is none).
 
 ### Setting the box's position, and the other stations
 
-**Set the box's position…** turns the canvas into a plain map: drag to move
-it, use the wheel or **+**/**−** to zoom, click to put the box there (or type
+**Pick a spot…** turns the canvas into a plain map: drag to move
+it, use the wheel or **+**/**−** to zoom, click a place (or type
 lat and lon, or **Use this device's position**, which browsers allow only
-over https or on localhost). **Save position** writes the stations file's
+over https or on localhost). **Map this spot** surveys it without moving the
+box ([above](#surveying-another-spot)); **Save as position** writes the stations file's
 `location:` (a backup goes to the backup folder, as for station edits; it
 needs `sdrbox serve --allow-edit`). The RF map, and every job started from
 then on, use the new place at once; running stations keep the old one until
@@ -606,7 +655,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
-| `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
+| `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=&lat=&lon=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
+| `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |

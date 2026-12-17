@@ -166,7 +166,7 @@ class Args:
         d = dict(
             action="demo", inputs=[], lat=46.5, lon=7.0, dir=None, freq="145M", radius="12k", cells=25,
             terrain=False, dem=None, fetch=False, count=3, min_sep=2000.0, layer="score", svg=None,
-            tif=None, tiles=2, nodes=3, sigma_ns=30.0, toml=None,
+            tif=None, tiles=2, nodes=3, sigma_ns=30.0, toml=None, replace=False,
         )  # fmt: skip
         d.update(kw)
         self.__dict__.update(d)
