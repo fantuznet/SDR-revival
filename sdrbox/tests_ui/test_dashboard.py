@@ -675,8 +675,13 @@ def test_rfmap_measured_points_build_the_map(page, server):
         page.click("#rm-m-go")
         expect(page.locator("#rm-m-status")).to_contain_text("Click the map")
         page.locator("#rm-canvas").click(position={"x": x, "y": y})
-        page.wait_for_function("document.getElementById('rm-m-status').textContent.includes('simulated') || document.getElementById('rm-m-err').textContent", timeout=30000)
-        assert not page.locator("#rm-m-err").text_content(), page.locator("#rm-m-err").text_content()
+        page.wait_for_function(
+            "document.getElementById('rm-m-status').textContent.includes('simulated') || document.getElementById('rm-m-err').textContent",
+            timeout=30000,
+        )
+        assert not page.locator("#rm-m-err").text_content(), page.locator(
+            "#rm-m-err"
+        ).text_content()
     page.select_option("#rm-m-where", "box")
     page.click("#rm-m-go")
     expect(page.locator("#rm-m-status")).to_contain_text("4 readings", timeout=30000)
