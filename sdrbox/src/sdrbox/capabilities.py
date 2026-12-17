@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import components
+from . import biastee, components
 from .config import Station
 from .extensions import Extension
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
@@ -47,7 +47,7 @@ CAPS: dict[str, Caps] = {
         (24e6, 1766e6),
         (1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6),
         8,
-        bias_tee="RTL-SDR Blog V3 only (4.5 V)",
+        bias_tee="RTL-SDR Blog V3/V4 only (4.5 V, 180 mA); generic sticks and NESDR SMArt: none",
         converters=("Blog V3 direct sampling: 0.5-28.8 MHz (direct_sampling: 2)",),
     ),
     "airspy": Caps(
@@ -55,7 +55,7 @@ CAPS: dict[str, Caps] = {
         (24e6, 1800e6),
         (2.5e6, 3e6, 6e6, 10e6),
         12,
-        bias_tee="4.5 V on the antenna port (powers the SpyVerter)",
+        bias_tee="4.5 V on the antenna port, about 50 mA (powers the SpyVerter or an LNA)",
         ext_clock=True,
         converters=("SpyVerter: HF and below, 120 MHz offset (upconverter: spyverter)",),
     ),
@@ -65,7 +65,7 @@ CAPS: dict[str, Caps] = {
         (2e6, 4e6, 8e6, 10e6, 20e6),
         8,
         tx=True,
-        bias_tee="3.3 V, 50 mA on the antenna port",
+        bias_tee="3.0-3.3 V, 50 mA max on the antenna port (antenna port power)",
         ext_clock=True,
     ),
     "bladerf": Caps(
@@ -74,6 +74,7 @@ CAPS: dict[str, Caps] = {
         (2e6, 4e6, 5e6, 10e6, 20e6, 40e6),
         12,
         tx=True,
+        bias_tee="none on the bladeRF 1 (x40/x115); only the bladeRF 2.0 micro has one",
         ext_clock=True,
         converters=("XB-200 transverter: 60 kHz-300 MHz (xb200: auto)",),
     ),
@@ -460,9 +461,17 @@ def menu(manager: Any) -> dict[str, dict]:
             elif f.hint:
                 item["why"] = f.hint
             items.append(item)
+        hw = hardware_lines(driver, rs, up)
+        on = [s.name for s in manager.config.stations_for(name) if biastee.wanted(s, r.spec)]
+        if r.spec.bias_tee:
+            hw.append("Bias tee here: ON for every job on this radio (bias_tee: true)")
+        elif on:
+            hw.append(f"Bias tee here: on while {', '.join(on)} runs, off otherwise")
+        elif driver in ("airspy", "hackrf", "rtlsdr"):
+            hw.append("Bias tee here: off (bias_tee: true on the radio or a station turns it on)")
         out[name] = {
             "driver": driver,
-            "hardware": hardware_lines(driver, rs, up),
+            "hardware": hw,
             "upconverter": up,
             "features": items,
         }

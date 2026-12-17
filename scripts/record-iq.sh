@@ -3,13 +3,16 @@
 # (.sigmf-data + .sigmf-meta) that SatDump, Inspectrum, GNU Radio,
 # Python (sigmf, numpy) and SDR++ can open later.
 #
-# Usage: sdr-record <device> <frequency> <sample-rate> <seconds> [gain] [label]
+# Usage: sdr-record <device> <frequency> <sample-rate> <seconds> [gain] [label] [bias]
 #   device       rtlsdr | rtlsdr:<serial> | airspy | hackrf | bladerf
 #   frequency    Hz, or with suffix: 1090M, 137.9M, 7.074M, 2.4G
 #   sample-rate  S/s, or with suffix: 2.4M, 10M, 20M
 #   seconds      length of the recording
 #   gain         device gain in dB (default: a middle value per device)
 #   label        short free text stored in the file name and metadata
+#   bias         the word bias: power the antenna port (bias tee) for an LNA or
+#                active antenna. Off otherwise (airspy_rx switches it off).
+#                Never on a DC-shorted antenna. docs/bias-tee.md
 #
 # Examples:
 #   sdr-record rtlsdr:00000001 1090M 2.4M 60 40 adsb-test
@@ -27,8 +30,8 @@ CONF="${SDRBOX_CONF:-/etc/sdr-box.conf}"
 [[ -f "$CONF" ]] && source "$CONF"
 SDR_DATA="${SDR_DATA:-$HOME/sdr-data}"; MIN_FREE_GB="${MIN_FREE_GB:-20}"
 
-[[ $# -ge 4 ]] || { sed -n '2,22p' "$0"; exit 1; }
-dev="$1"; label="${6:-}"
+[[ $# -ge 4 ]] || { sed -n '2,26p' "$0"; exit 1; }
+dev="$1"; label="${6:-}"; bias=0; [[ "${7:-}" == bias ]] && bias=1
 
 num() { # "137.9M" -> 137900000
   awk -v v="$1" 'BEGIN{ m=1; u=toupper(substr(v,length(v)));
@@ -40,11 +43,15 @@ samples=$((rate * secs))
 serial=""; [[ "$dev" == *:* ]] && { serial="${dev#*:}"; dev="${dev%%:*}"; }
 
 case "$dev" in
-  rtlsdr)  dtype=cu8;    bps=2; gain="${gain:-30}"; hw="RTL-SDR (RTL2832U)" ;;
+  rtlsdr)  dtype=cu8;    bps=2; gain="${gain:-30}"; hw="RTL-SDR (RTL2832U)"
+           # rtl_sdr has no bias flag: sdrbox switches it before the job starts;
+           # by hand, rtl_biast -b 1 (RTL-SDR Blog V3/V4 only).
+           (( bias == 0 )) || warn "rtl_sdr leaves the bias tee as it is (sdrbox or rtl_biast set it)" ;;
   hackrf)  dtype=ci8;    bps=2; gain="${gain:-16}"; hw="HackRF One (PortaPack, Mayhem HackRF mode)" ;;
   airspy)  dtype=ci16_le; bps=4; gain="${gain:-15}"; hw="Airspy R2"
            [[ $rate == 10000000 || $rate == 2500000 ]] || die "Airspy R2 records at 10M or 2.5M only" ;;
-  bladerf) dtype=ci16_le; bps=4; gain="${gain:-30}"; hw="bladeRF x115 (SC16Q11)" ;;
+  bladerf) dtype=ci16_le; bps=4; gain="${gain:-30}"; hw="bladeRF x115 (SC16Q11)"
+           (( bias == 0 )) || die "The bladeRF x115 has no bias tee: use an external one" ;;
   *) die "Unknown device '$dev' (rtlsdr, airspy, hackrf, bladerf)" ;;
 esac
 
@@ -64,9 +71,10 @@ info "About $(awk -v b="$bytes" 'BEGIN{printf "%.0f", b/1e6}') MB to $data"
 
 case "$dev" in
   rtlsdr)  rtl_sdr ${serial:+-d "$serial"} -f "$freq" -s "$rate" -g "$gain" -n "$samples" "$data" ;;
-  hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 ;;
+  hackrf)  hackrf_transfer ${serial:+-d "$serial"} -r "$data" -f "$freq" -s "$rate" -n "$samples" -l "$gain" -g 20 \
+             -p "$bias" ;;
   airspy)  airspy_rx ${serial:+-s "$serial"} -r "$data" -f "$(awk -v f="$freq" 'BEGIN{printf "%.6f", f/1e6}')" \
-             -a "$rate" -t 2 -g "$gain" -n "$samples" ;;
+             -a "$rate" -t 2 -g "$gain" -n "$samples" -b "$bias" ;;
   bladerf) bladeRF-cli ${serial:+-d "*:serial=$serial"} -e "set frequency rx $freq; set samplerate rx $rate; \
 set gain rx $gain; rx config file=$data format=bin n=$samples; rx start; rx wait" ;;
 esac

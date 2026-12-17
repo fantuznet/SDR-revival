@@ -83,8 +83,8 @@ attenuator.
 | Radio | Damage limit at the antenna input | Notes |
 | --- | --- | --- |
 | HackRF One | −5 dBm ([HackRF One docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html)) | The most fragile. The RF amp (14 dB) makes overload easier: leave it off near strong signals |
-| RTL-SDR Blog V3, NESDR | check the maker's page | 8-bit: overloads easily; the V3's bias tee feeds 4.5 V into the antenna socket when on |
-| Airspy R2 | check the maker's page | Bias tee on for the SpyVerter only |
+| RTL-SDR Blog V3, NESDR | check the maker's page | 8-bit: overloads easily; the V3's bias tee feeds 4.5 V into the antenna socket when on (the NESDR has none) |
+| Airspy R2 | check the maker's page | Bias tee on only for the SpyVerter or a powered LNA |
 | bladeRF x115 | check the maker's page | With the XB-300 the LNA sits in front: treat it as more fragile |
 
 As a rule for the box: no more than about −10 dBm into any of them.
@@ -109,8 +109,10 @@ An LNA helps only at the antenna end of a long cable, never at the radio
 end of a short one. Use filtered LNAs (filter before the amplifier) so a
 strong out-of-band signal does not overload the LNA itself.
 
-The RTL V3, the Airspy and the HackRF can power an LNA or the SpyVerter over
-the coax (bias tee). Two rules:
+The RTL-SDR Blog V3/V4 (4.5 V, 180 mA), the Airspy (4.5 V) and the HackRF
+(3.0-3.3 V, 50 mA) can power an LNA or the SpyVerter over the coax (bias
+tee); the NESDR and the bladeRF x115 cannot. sdrbox keeps it off unless the
+stations file says `bias_tee: true` ([bias-tee.md](bias-tee.md)). Two rules:
 
 1. Bias tee on only for the radio whose antenna path has a powered device.
    Into a DC-shorted antenna (many loops, folded dipoles, some splitters) it

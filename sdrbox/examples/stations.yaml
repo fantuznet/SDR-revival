@@ -23,7 +23,10 @@
 # (`sdrbox rtl-serial`, one stick plugged in at a time), e.g. 00001090 for
 # the ADS-B one. ppm: measured clock error (`sdrbox bench --carrier`).
 # clock: external for radios fed from the 10 MHz GPS reference (HackRF CLKIN,
-# Airspy R2); they need no ppm. The bladeRF is tamed once and keeps its trim
+# Airspy R2); they need no ppm.
+# bias_tee: true on a radio powers its antenna socket for every job (LNA on
+# the mast, active antenna); a station's own bias_tee: wins. Off by default:
+# never with a DC-shorted antenna. The NESDR and the bladeRF x115 have none. The bladeRF is tamed once and keeps its trim
 # (docs/bringup.md, "Clock reference").
 devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}   # ADS-B antenna
@@ -38,9 +41,10 @@ devices:
 
 stations:
   # Aircraft for the map (adsb/docker-compose.yml, docs/adsb.md). readsb also
-  # takes gain (dB, lower it near an airport), bias_tee: true (V3 only, for an
-  # LNA on the mast). Every ADS-B station feeds one merged readsb on port
-  # 30005 (the map's), so a second radio adds to the same map, and the
+  # takes gain (dB, lower it near an airport), bias_tee: true (for an LNA on
+  # the mast; RTL-SDR Blog V3/V4, Airspy, HackRF; docs/bias-tee.md). Every
+  # ADS-B station feeds one merged readsb on port 30005 (the map's), so a
+  # second radio adds to the same map, and the
   # dashboard's "ADS-B receivers" panel compares them (adsb: section below).
   adsb:    {device: rtl-v3, run: decoder, decoder: readsb, freq: 1090M, rate: 2.4M}
   # A second ADS-B receiver, e.g. another antenna or direction: start it from

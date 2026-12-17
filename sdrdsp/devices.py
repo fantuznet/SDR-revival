@@ -41,7 +41,7 @@ DEVICES = {
         default_gain=30,
         gain_range=(0, 49.6),
         notes="Blog V3 HF: add --setting direct_samp=2 and tune 0.5-28.8 MHz. "
-        "Bias tee (V3 only): --setting biastee=true.",
+        "Bias tee (Blog V3/V4 only, 4.5 V): --setting biastee=true.",
     ),
     "airspy": Device(
         driver="airspy",
@@ -64,7 +64,8 @@ DEVICES = {
         tx=True,
         tx_gain_range=(0, 47),  # VGA only; the 14 dB amp needs --allow-amp
         tx_default_gain=0,
-        notes="RX amp stays off unless you add --setting amp=1; it is easy to overload.",
+        notes="RX amp stays off unless you add --setting amp=1; it is easy to overload. "
+        "Antenna port power (3.3 V, 50 mA): --setting bias_tx=true.",
     ),
     "bladerf": Device(
         driver="bladerf",
@@ -77,7 +78,8 @@ DEVICES = {
         tx=True,
         tx_gain_range=(-35, 25),  # Soapy overall TX gain (VGA1 + VGA2)
         tx_default_gain=-20,
-        notes="Below 300 MHz needs the XB-200: --setting xb200=auto (6 m, 2 m, 1.25 m).",
+        notes="Below 300 MHz needs the XB-200: --setting xb200=auto (6 m, 2 m, 1.25 m). "
+        "No bias tee on the bladeRF 1: power an active antenna externally.",
     ),
 }
 

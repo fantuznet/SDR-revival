@@ -31,6 +31,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import biastee
 from .units import parse_hz
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -211,7 +212,9 @@ def device_spec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> str:
     return f"{dev.driver}:{','.join(args)}" if args else dev.driver
 
 
-def hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
+def hardware_flags(st: Station, spec: DeviceSpec, driver: str = "") -> list[str]:
+    """--rate/--gain/--setting/--upconverter/--ppm for sdrdsp. The bias tee
+    is spelt for `driver` (biastee, bias_tx, biastee_rx; sdrbox/biastee.py)."""
     if st.extra.get("source") is not None:
         return []  # a recording has no gain, settings or converter
     out: list[str] = []
@@ -219,10 +222,8 @@ def hardware_flags(st: Station, spec: DeviceSpec) -> list[str]:
         out += ["--rate", str(st.rate)]
     if st.gain is not None:
         out += ["--gain", f"{st.gain:g}"]
-    settings = {**spec.options, **{str(k): v for k, v in (st.extra.get("settings") or {}).items()}}
+    settings = biastee.radio_settings(st, spec, driver or spec.match.get("driver", ""))
     for key, value in settings.items():
-        if isinstance(value, bool):
-            value = "true" if value else "false"
         out += ["--setting", f"{key}={value}"]
     if st.offset:
         out += ["--upconverter", str(st.offset)]
@@ -284,7 +285,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
         argv.append(x["mode"])
         if "center" in x:
             argv += ["--center", str(parse_hz(x["center"]))]
-        argv += hardware_flags(st, spec)
+        argv += hardware_flags(st, spec, dev.driver if dev else "")
         if x.get("squelch") is not None:
             argv += ["--squelch", f"{float(x['squelch']):g}"]
         argv += ["--out", _rx_out(st, s)]
@@ -294,7 +295,7 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
             if x.get("threshold") is not None:
                 argv += ["--threshold", f"{float(x['threshold']):g}"]
     else:  # record
-        argv += hardware_flags(st, spec)
+        argv += hardware_flags(st, spec, dev.driver if dev else "")
         if "channel" in x:
             argv += ["--channel", str(parse_hz(x["channel"]))]
         argv += [
@@ -326,7 +327,7 @@ def _hunt_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec, s:
     if x.get("threshold") is not None:
         argv += ["--threshold", f"{float(x['threshold']):g}"]
     # hunt takes rate, gain and Soapy settings; no upconverter or ppm.
-    flags = hardware_flags(st, spec)
+    flags = hardware_flags(st, spec, target.partition(":")[0])
     keep, i = [], 0
     while i < len(flags):
         if flags[i] in ("--rate", "--gain", "--setting"):
@@ -354,7 +355,7 @@ def _invent_argv(prefix: list[str], target: str, st: Station, spec: DeviceSpec) 
     if target.startswith("file:"):
         argv.append("--realtime")  # a replay behaves like the radio would
     else:
-        flags = hardware_flags(replace(st, rate=None), spec)
+        flags = hardware_flags(replace(st, rate=None), spec, target.partition(":")[0])
         argv += flags
     for key, value in (x.get("set") or {}).items():
         argv += ["--set", f"{key}={value}"]

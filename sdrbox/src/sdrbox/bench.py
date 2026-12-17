@@ -36,8 +36,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import biastee, sdrdsp_jobs
 from . import config as cfg
-from . import sdrdsp_jobs
 from .paths import native
 from .units import format_hz, parse_freq, parse_hz
 
@@ -153,7 +153,7 @@ def plan(
         if carrier:
             argv += ["--carrier", f"{carrier:.0f}"]
         if not simulate:
-            for key, value in r.spec.options.items():
+            for key, value in biastee.device_settings(r.spec, dev.driver).items():
                 argv += ["--setting", f"{key}={value}"]
         plans.append(Plan(name, dev.driver, f, argv))
     return plans, skipped

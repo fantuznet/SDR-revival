@@ -48,6 +48,8 @@ FEATURES: list[str] = [
     "sdrbox.calibration",
     "sdrbox.gps",
     "sdrbox.gain",
+    # after gain: its launch hook wraps whatever gain made of the command
+    "sdrbox.biastee",
     "sdrbox.tdoa",
     "sdrbox.tdoa_node",
     "sdrbox.radiolog",

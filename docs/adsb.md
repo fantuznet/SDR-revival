@@ -48,8 +48,8 @@ with the node clocks fitted from them ([how it is built](demo-site.md)).
    location: {lat: <your latitude>, lon: <your longitude>, alt: <metres>}
    ```
 
-   Optional on the station: `bias_tee: true` (RTL-SDR Blog V3 only, powers a
-   mast LNA) and `beast_port:` (the station's own Beast port, by default
+   Optional on the station: `bias_tee: true` (RTL-SDR Blog V3/V4 only, powers
+   a mast LNA; or on the device for every job, [bias-tee.md](bias-tee.md)) and `beast_port:` (the station's own Beast port, by default
    30200 plus the radio's place in `devices:`). `location:` lets readsb place
    an aircraft from a single position message and centres the map. It stays
    on the box: the stations file in `/etc` and `adsb/.env` are not in git.
@@ -82,7 +82,8 @@ stations:
 ```
 
 - `gain:` is a step from 0 to 21 (about 3 dB each), or leave it out for
-  automatic gain. `bias_tee: true` powers a mast LNA (50 mA at most).
+  automatic gain. `bias_tee: true` powers a mast LNA (4.5 V, about 50 mA;
+  Airspy publishes no limit, [bias-tee.md](bias-tee.md)).
   `mlat_freq:` is 12 (default), 20 or 24 on an R2.
 - `sudo scripts/06-adsb.sh` installs `airspy_adsb` when an Airspy is plugged
   in (or with `--airspy`). It is free but closed source, from Airspy, and
@@ -108,7 +109,9 @@ stations:
   `vga_gain:` is the baseband gain, 0 to 62 dB in 2 dB steps (default 48).
   `amp: true` adds the ~11 dB RF amplifier: leave it off near an airport,
   strong replies overload it. `bias_tee: true` powers a mast LNA from the
-  antenna port (3.3 V, 50 mA).
+  antenna port (3.0-3.3 V, 50 mA max).
+- A bladeRF x115 has no bias tee, and `bladeRF_adsb` could not keep one on:
+  sdrbox refuses `bias_tee: true` there; use an external bias tee.
 - A HackRF is 8-bit with no front-end filter. A 1090 MHz filter in line helps
   a lot, and an RTL stick or the Airspy usually decodes more aircraft.
 - readsb's `ppm` correction only applies to RTL sticks.

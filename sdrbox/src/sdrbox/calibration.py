@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from . import bench, sdrdsp_jobs
+from . import bench, biastee, sdrdsp_jobs
 from . import config as cfg
 from .paths import native
 from .units import format_hz, parse_freq
@@ -189,7 +189,7 @@ def ppm_plans(
             argv = [*pre, "bench", target, f"{freq:.0f}", "--seconds", f"{seconds:g}"]
             argv += ["--carrier", f"{carrier:.0f}"]
             if not simulate:
-                for key, value in r.spec.options.items():
+                for key, value in biastee.device_settings(r.spec, r.device.driver).items():
                     argv += ["--setting", f"{key}={value}"]
         if simulate:
             # A different, repeatable clock error per radio for the demo.
@@ -314,7 +314,7 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
         args.antenna,
     ]
     if not args.simulate:
-        for key, value in r.spec.options.items():
+        for key, value in biastee.device_settings(r.spec, r.device.driver).items():
             argv += ["--setting", f"{key}={value}"]
     out.write(f"Sweeping {args.device} with antenna {args.antenna!r}: {args.bands}...\n")
     code, output = (runner or bench.run)(argv, 900.0)
