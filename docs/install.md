@@ -1,9 +1,53 @@
 # Installing the SDR box, step by step
 
-The [README](../README.md) has the one-command package install. This page is
-the long way: the scripts one at a time, each ending with a check, plus the
-workstation layer, recording, ports and the daily health check. To undo it
-all, see [Uninstall](#uninstall).
+## Which procedure? (Debian 13 or Ubuntu 26.04 PC)
+
+One procedure installs and updates a PC; use it unless you have a reason
+not to. Start from a stock Debian 13 (trixie) or Ubuntu 26.04 with sudo
+(on Ubuntu enable universe first: `sudo add-apt-repository universe`).
+
+**Install**
+
+```bash
+git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
+sudo reboot                                # applies the kernel blacklist and your new groups
+cd ~/sdr-box/openwebrx && docker compose up -d
+docker exec -it openwebrx openwebrx admin adduser <name>
+./scripts/01-install.sh --check --with-debs   # every line OK, exit 0
+```
+
+**Update**
+
+```bash
+cd ~/sdr-box && git pull
+sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
+./scripts/01-install.sh --check --with-debs
+```
+
+That is all an update needs: the script is safe to re-run, installs the
+checkout's build even over a newer-sorting one, and recreates the
+OpenWebRX+ container only when its compose file changed (settings and users
+stay in `/var/lib/openwebrx`). An update needs no reboot unless apt
+installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
+
+The other routes, and when they fit:
+
+| Route | Use it when | What it leaves out |
+| --- | --- | --- |
+| `sudo ./scripts/01-install.sh --with-debs` (above) | a PC, installing or updating | nothing |
+| `./scripts/build-debs.sh --install` | Debian/Ubuntu already set up by the line above, and you only want new packages | Docker, backports, contrib, the components (decoders, ADS-B), the compose update |
+| The `_all.deb` files of a [release](https://github.com/fantuznet/sdr-revival/releases) (`sudo apt install ./*.deb`) | no git checkout, a fixed release | as for `build-debs.sh`; update by installing the next release's files |
+| Live USB, Raspberry Pi images | see [image/README.md](../image/README.md), [raspberry-pi.md](raspberry-pi.md) | |
+| `sudo ./scripts/01-install.sh` without `--with-debs` | the scripts only, no controller or dashboard | sdrbox, sdrdsp, the dashboard |
+
+Mixing routes is fine as long as the last thing run was the full line: run
+`sudo ./scripts/01-install.sh --with-debs` after any other route and it
+brings the box to the checkout's state.
+
+The rest of this page is the long way: the scripts one at a time, each
+ending with a check, plus the workstation layer, recording, ports and the
+daily health check. To undo it all, see [Uninstall](#uninstall).
 
 ## Setup, in order
 
@@ -46,12 +90,22 @@ sudo ./scripts/01-install.sh
 
 ### Updating from the checkout
 
-`git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again. The
+`git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again
+([above](#which-procedure-debian-13-or-ubuntu-2604-pc)). The
 packages are built from the checkout and versioned by commit time between
 releases (`0.10.0+git20261217.134512.ge1b094d`), so `dpkg -l sdrbox` shows
 which commit is installed. The checkout always wins: if what is installed
 sorts higher (a build from another branch, or the older `+gitN` numbering),
-the install says so and replaces it anyway.
+the install says so and replaces it anyway. When an OpenWebRX+ container
+made from `openwebrx/docker-compose.yml` exists, the install also runs
+`docker compose up -d` on it, so changes to the compose file (image, USB
+access) take effect; this restarts OpenWebRX+ only if something changed.
+
+On a PC the install turns off the distribution's `soapyremote-server`
+(SoapySDRServer as root on every interface, which would lend the radios to
+anyone on the LAN). Only Raspberry Pi edge nodes serve radios, with their
+own `sdr-soapyremote.service`. To serve from the PC anyway:
+`sudo systemctl enable --now soapyremote-server`; later installs leave it on.
 
 ### Docker and Compose
 

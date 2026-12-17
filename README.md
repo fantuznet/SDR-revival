@@ -104,20 +104,29 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 
 ## Quick start
 
-Three packages, built from this repository, install the whole box in one
-step on Debian 13 or Ubuntu 26.04 (enable universe on Ubuntu first:
+On a Debian 13 or Ubuntu 26.04 PC, one command installs the whole box and
+the same command updates it (enable universe on Ubuntu first:
 `sudo add-apt-repository universe`):
 
 ```bash
 git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
-./scripts/build-debs.sh --install       # writes dist/*.deb, then apt installs sdr-box, sdrbox, sdrdsp
-sudo reboot                             # applies the kernel blacklist
+sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
+sudo reboot                                # applies the kernel blacklist and your new groups
+cd ~/sdr-box/openwebrx && docker compose up -d && docker exec -it openwebrx openwebrx admin adduser <name>
 ```
 
-`--install` asks for sudo and installs from a copy in `/tmp`. Installing
-straight from `dist/` with `sudo apt install ./dist/*.deb` works too; from a
-private home folder apt adds "Download is performed unsandboxed as root ...
-couldn't be accessed by user '_apt'", which is harmless.
+To update: `cd ~/sdr-box && git pull && sudo ./scripts/01-install.sh --with-debs`.
+It rebuilds the packages from the checkout and re-applies the OpenWebRX+
+compose file. Check either with `./scripts/01-install.sh --check --with-debs`.
+The other routes (packages only, release `.deb` files, images) and when
+they fit: [docs/install.md](docs/install.md#which-procedure-debian-13-or-ubuntu-2604-pc).
+
+`./scripts/build-debs.sh --install` builds and installs only the three
+packages (no Docker, backports or decoders): it suits a box the line above
+already set up. It asks for sudo and installs from a copy in `/tmp`.
+Installing straight from `dist/` with `sudo apt install ./dist/*.deb` works
+too; from a private home folder apt adds "Download is performed unsandboxed
+as root ... couldn't be accessed by user '_apt'", which is harmless.
 
 | Package | What it installs |
 | --- | --- |
@@ -132,8 +141,7 @@ Airspy? XB-200 on the bladeRF? which RTL stick does ADS-B?), run
 `sudo sdrbox setup`; it shows the proposal and a diff and keeps a backup.
 Remove everything with `sudo apt purge sdr-box sdrbox sdrdsp`.
 
-`sudo ./scripts/01-install.sh --with-debs` does the same after the base
-install ([docs/install.md](docs/install.md)). The packages are architecture-independent, except
+The packages are architecture-independent, except
 the optional GPU accelerator `sdrdsp-vulkan` (amd64 and arm64, add `--gpu`;
 [docs/gpu.md](docs/gpu.md)). The build is plain
 `dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in

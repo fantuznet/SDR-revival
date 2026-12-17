@@ -8,5 +8,9 @@ fi
 if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null 2>&1; then
   deb-systemd-helper purge 'sdr-healthcheck.timer' >/dev/null || true
 fi
+if [ "$1" = purge ]; then
+  rm -f /var/lib/sdr-box/soapyremote-server-off
+  rmdir /var/lib/sdr-box 2>/dev/null || true
+fi
 
 exit 0

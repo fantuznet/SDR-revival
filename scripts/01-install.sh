@@ -121,6 +121,13 @@ if [[ $MODE != install ]]; then
   elif [[ $WANT_DEBS == 1 ]]; then
     chk "package sdrbox" installed sdrbox
   fi
+  if [[ $WANT_EDGE == 0 ]]; then
+    # The distribution's SoapySDRServer, as root on every interface: lends the
+    # radios to anyone on the LAN. Only edge nodes serve radios (their own unit).
+    # Once turned off here (marker), an admin who turns it back on is not overruled.
+    chk "distribution SoapySDRServer off (radios not lent to the LAN)" \
+      bash -c '[[ -e /var/lib/sdr-box/soapyremote-server-off ]] || ! systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null'
+  fi
   if [[ $WANT_EDGE == 1 ]]; then
     chk "SoapyRemote server unit (edge node)" have_file /etc/systemd/system/sdr-soapyremote.service
     chk "usbfs limit lifted at boot (edge node)" have_file /etc/tmpfiles.d/sdr-edge.conf
@@ -222,6 +229,18 @@ if [[ $WANT_DOCKER == 1 ]]; then
   fi
 fi
 
+if [[ $WANT_EDGE == 0 && ! -e /var/lib/sdr-box/soapyremote-server-off ]] \
+   && systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null; then
+  # soapyremote-server enables itself on install: SoapySDRServer as root on
+  # every interface, so anyone on the LAN can open (and hold) the radios the
+  # box is using. The main box only reads from edge nodes; it serves nothing.
+  info "Turning off the distribution's SoapySDRServer (the main box lends no radios)"
+  systemctl disable soapyremote-server.service >/dev/null 2>&1 || true
+  if booted; then systemctl stop soapyremote-server.service >/dev/null 2>&1 || true; fi
+  install -d /var/lib/sdr-box && touch /var/lib/sdr-box/soapyremote-server-off   # same marker as the sdr-box package
+  ok "SoapySDRServer off (turn it back on: sudo systemctl enable --now soapyremote-server)"
+fi
+
 if [[ $WANT_EDGE == 1 ]]; then
   info "Edge node: SoapyRemote server and USB settings"
   install -D -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/sdr-soapyremote.service
@@ -274,6 +293,19 @@ if [[ $FULL_DEBS == 0 ]]; then
   install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
   if booted; then systemctl daemon-reload; fi
   systemctl enable sdr-healthcheck.timer
+fi
+
+# An update can change openwebrx/docker-compose.yml (image, USB access):
+# apply it to a container made from it. Compose recreates it only when
+# something changed; settings and users stay in /var/lib/openwebrx.
+if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
+   && [[ -n $(docker ps -aq --filter name='^openwebrx$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
+  info "Applying openwebrx/docker-compose.yml to the running OpenWebRX+"
+  if docker compose -f ../openwebrx/docker-compose.yml up -d --remove-orphans >/dev/null 2>&1; then
+    ok "OpenWebRX+ container up to date"
+  else
+    warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
+  fi
 fi
 
 if [[ $WANT_EXTRAS == 1 ]]; then

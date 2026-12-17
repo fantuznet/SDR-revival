@@ -21,6 +21,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
   tabs. Each page loads only its own panels; `/track#p-tdoa` opens a panel
   from anywhere. A panel's extension names its page (`page = "track"`).
   The demo website's dashboard replay has the same pages.
+- One install and update procedure for a Debian 13 or Ubuntu 26.04 PC,
+  `sudo ./scripts/01-install.sh --with-debs`, at the top of the README and
+  of [docs/install.md](docs/install.md), with a table of the other routes
+  (packages only, release `.deb` files, images) and what each leaves out.
+  The README used to lead with `build-debs.sh --install`, which skips
+  Docker, backports and the decoders.
+- [docs/troubleshooting.md](docs/troubleshooting.md): "Radios disconnect",
+  how to read the kernel log (a replug, error -71 on the link, a program
+  that lost the radio) and what to do for each.
+
+### Fixed
+
+- OpenWebRX+ lost a radio for good after it dropped off USB for a moment:
+  the compose file gave the container a copy of `/dev/bus/usb` made at
+  start, so the radio's new device number never appeared inside and
+  OpenWebRX+ stayed on "no more SDR devices available" until the next
+  restart (33 minutes on a real box). The container now bind-mounts
+  `/dev/bus/usb` with `device_cgroup_rules: ["c 189:* rwm"]`, and sees a
+  radio that comes back. `01-install.sh` applies the compose file to an
+  existing OpenWebRX+ container on every run, so an update brings it in.
+- On a PC the distribution's `soapyremote-server` (SoapySDRServer as root
+  on every interface, enabled when the package installs) lent the radios to
+  anyone on the LAN. `01-install.sh` and the `sdr-box` package turn it off
+  once; `--check` reports it. Edge nodes keep their own server.
 
 ### Added
 

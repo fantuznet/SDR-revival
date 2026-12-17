@@ -12,9 +12,15 @@ services:
     restart: unless-stopped
     ports:
       - "8073:8073"
-    devices:
-      - /dev/bus/usb:/dev/bus/usb
+    # The radios: the host's /dev/bus/usb bind-mounted (a device list would
+    # copy the device nodes once, at container start), plus the right to open
+    # any USB device (char major 189). A radio that drops off the bus and comes
+    # back gets a new node; with a copy the container never sees it and
+    # OpenWebRX+ shows "no more SDR devices available" until a restart.
+    device_cgroup_rules:
+      - "c 189:* rwm"
     volumes:
+      - /dev/bus/usb:/dev/bus/usb
       # Web-configured settings, survive updates. sdrbox writes the device list
       # into settings.json here (stations.yaml, openwebrx: settings:).
       - /var/lib/openwebrx:/var/lib/openwebrx
