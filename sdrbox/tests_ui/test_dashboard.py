@@ -1432,13 +1432,13 @@ def test_tracks_feed_details_and_fox_hunt(page):
     page.click("#fx-go")
     expect(page.locator("#fx-level")).to_contain_text(re.compile(r"-?\d+\.\d dB"), timeout=15000)
     page.fill("#fx-hunt", "uitest")
-    for lat, lon, bearing in ((47.0, 8.0, 45), (47.0, 8.02, 315)):
+    for n, (lat, lon, bearing) in enumerate(((47.0, 8.0, 45), (47.0, 8.02, 315)), 1):
         page.fill("#fx-lat", str(lat))
         page.fill("#fx-lon", str(lon))
         page.fill("#fx-bearing", str(bearing))
         page.click("#fx-mark")
+        expect(page.locator("#fx-readings tr")).to_have_count(n + 1)  # saved: header + n
         expect(page.locator("#fx-err")).to_have_text("")
-    expect(page.locator("#fx-readings tr")).to_have_count(3)
     expect(page.locator("#fx-est")).to_contain_text("Fox about here")
     expect(page.locator("#fx-plot path")).to_have_count(1)
     page.click("#fx-stop")

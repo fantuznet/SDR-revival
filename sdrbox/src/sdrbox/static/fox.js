@@ -249,11 +249,17 @@
     if (cur && es) Object.assign(body, {level: +cur.level.toFixed(1), floor: +cur.floor.toFixed(1), peak: +cur.peak.toFixed(1)});
     for (const k of ["bearing", "lat", "lon"]) { const v = $("fx-" + k).value; if (v !== "") body[k] = parseFloat(v); }
     if (body.lat !== undefined) body.where = $("fx-lat").dataset.where || "typed";
+    // Cleared now, not after the answer: the next bearing may be typed meanwhile.
+    const typed = {note: $("fx-note").value, bearing: $("fx-bearing").value};
+    $("fx-note").value = ""; $("fx-bearing").value = "";
     const r = await api("/api/fox/reading", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const d = await r.json();
-    if (!r.ok) { $("fx-err").textContent = d.detail || "not saved"; return; }
+    if (!r.ok) {
+      $("fx-err").textContent = d.detail || "not saved";
+      if (!$("fx-note").value && !$("fx-bearing").value) { $("fx-note").value = typed.note; $("fx-bearing").value = typed.bearing; }
+      return;
+    }
     view = d; draw();
-    $("fx-note").value = ""; $("fx-bearing").value = "";
   }
 
   async function forget(index) {
