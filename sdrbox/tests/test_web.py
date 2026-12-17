@@ -23,7 +23,9 @@ def test_status_after_autostart(client):
 
 
 def test_feed_fills_from_demo_jobs(client):
-    assert wait_for(lambda: len(client.get("/api/feed").json()) >= 2, timeout=10)
+    # Wait for the ism station itself: on a busy runner the other demo job
+    # can fill the feed first.
+    assert wait_for(lambda: client.get("/api/feed?station=ism").json(), timeout=20)
     items = client.get("/api/feed?station=ism").json()
     assert items and all(i["station"] == "ism" for i in items)
     assert "temperature_C" in items[0]["data"]

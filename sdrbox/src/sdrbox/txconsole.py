@@ -51,10 +51,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import oscompat
+from . import oscompat, units
 from .config import ConfigError
 from .paths import native
-from .units import format_hz, parse_hz
+from .units import format_hz
 
 OWNER = "TX console"
 DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
@@ -150,15 +150,9 @@ def parse_section(raw: Any) -> ConsoleConfig:
 
 
 def parse_freq(value: Any) -> float:
-    """Like parse_hz, but a plain number below 100 000 is MHz: 432.5 = 432.5 MHz."""
-    text = str(value).strip().replace("_", "")
-    try:
-        plain = float(text)  # no suffix
-    except ValueError:
-        return parse_hz(value)
-    if not 0 < plain < 1e5:
-        return parse_hz(value)
-    return plain * 1e6
+    """Like parse_hz, but a plain number below 100 000 is MHz: 432.5 = 432.5 MHz
+    (units.parse_freq, shared by every frequency box)."""
+    return float(units.parse_freq(value))
 
 
 def _now_iso(t: float) -> str:

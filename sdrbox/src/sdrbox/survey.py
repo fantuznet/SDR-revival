@@ -124,18 +124,13 @@ _RANGE = re.compile(r"\s*(?::|\.\.|\bto\b|(?<=[0-9a-zA-Z])\s*[-–]\s*)\s*")
 
 def _freq(text: str, unit_hint: str = "") -> float:
     """A frequency as people type it: 144M, 144 MHz, 144.5m, 1.09G, 433920k,
-    or a plain number, which here means MHz (nobody checks noise at 144 Hz)."""
-    from .units import parse_hz
+    or a plain number, which here means MHz (nobody checks noise at 144 Hz).
+    unit_hint: the unit written after the stop of a range (144-146 MHz)."""
+    from .units import parse_freq
 
-    t = text.strip().replace(" ", "")
-    if not t:
+    if not text.strip():
         raise ValueError("empty")
-    low = t.lower().removesuffix("hz")
-    if low and low[-1] in "kmg":
-        t = low[:-1] + low[-1].upper().replace("K", "k")
-    elif re.fullmatch(r"[0-9]+(\.[0-9]+)?", t):
-        t += unit_hint or "M"
-    return float(parse_hz(t))
+    return float(parse_freq(text, unit_hint))
 
 
 def parse_bands(text: str) -> list[tuple[float, float]]:

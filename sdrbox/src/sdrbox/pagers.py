@@ -80,10 +80,10 @@ def region_notes(config: Any) -> list[str]:
 
 
 def parse_freq(value: Any) -> int:
-    from .units import parse_hz
+    from .units import parse_freq as parse_typed
 
     try:
-        hz = float(parse_hz(str(value)))
+        hz = float(parse_typed(str(value)))
     except (TypeError, ValueError):
         raise ValueError(f"bad frequency {value!r} (e.g. 439.9875M)") from None
     if not FREQ_RANGE[0] <= hz <= FREQ_RANGE[1]:

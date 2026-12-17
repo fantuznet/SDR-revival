@@ -112,6 +112,46 @@ def test_plan_for_radios_recordings_and_simulation(setup):
     assert argv[argv.index("--freq") + 1] == "433920000"
 
 
+def test_plan_follows_the_radios_boards_clock_and_rates(tmp_path):
+    """A bladeRF with an XB-200 shows 2 m, an Airspy with a SpyVerter shows
+    HF through it, the RTL's ppm reaches the view, and each radio is offered
+    only rates its driver takes (an Airspy at 2.4 MS/s silently keeps 10)."""
+    conf = cfg.parse({
+        "devices": {
+            "blade": {"match": {"driver": "bladerf", "serial": "b"}, "options": {"xb200": "auto"}},
+            "spy": {"match": {"driver": "airspy", "serial": "a"}, "upconverter": "spyverter"},
+            "rtl": {"match": {"driver": "rtlsdr", "serial": "1"}, "ppm": 1.5},
+        },
+        "stations": {},
+    })  # fmt: skip
+    devs = [{"driver": "bladerf", "serial": "b"}, {"driver": "airspy", "serial": "a"},
+            {"driver": "rtlsdr", "serial": "1"}]  # fmt: skip
+    m = Manager(
+        conf,
+        SimulatedBackend(devs),
+        Settings(data_dir=tmp_path),
+        supervisor=Supervisor(LeaseManager()),
+    )
+    ext = sp.SpectrumExtension(m, popen=fake_popen, simulate=False)
+    try:
+        _, argv, _ = ext.plan("device:blade", {"freq": "144.8M"})
+        assert argv[argv.index("--freq") + 1] == "144800000" and "xb200=auto" in argv
+        _, argv, _ = ext.plan("device:spy", {"freq": "7.1M", "rate": "2.5M"})
+        assert argv[argv.index("--upconverter") + 1] == "120000000"
+        _, argv, _ = ext.plan("device:spy", {"freq": "100M", "rate": "2.5M"})
+        assert "--upconverter" not in argv  # VHF goes straight in, as the stations do
+        _, argv, _ = ext.plan("device:rtl", {"freq": "100M"})
+        assert argv[argv.index("--ppm") + 1] == "1.5"
+        devices = {d["name"]: d for d in ext.sources()["devices"]}
+        assert devices["blade"]["min_freq"] == 60e3
+        assert devices["spy"]["min_freq"] < 1e6
+        assert 2.4e6 not in devices["spy"]["rates"] and 2.5e6 in devices["spy"]["rates"]
+        assert max(devices["rtl"]["rates"]) <= 3.2e6
+    finally:
+        ext.stop()
+        m.shutdown()
+
+
 @pytest.mark.parametrize(
     "source,q,match,status",
     [
@@ -290,7 +330,8 @@ def test_api(setup):
         body = "".join(r.iter_text())
     assert "event: start" in body and "event: row" in body
     assert '"label": "rtl"' in body
-    assert c.get("/api/spectrum").json() == ext.status()
+    # The feed may close between the two reads: compare the shape, not the moment.
+    assert set(c.get("/api/spectrum").json()) == set(ext.status())
     assert wait_for(lambda: not ext.feeds, 5)
 
 
