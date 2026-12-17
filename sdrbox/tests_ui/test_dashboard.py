@@ -159,6 +159,15 @@ def go(page, name):
     expect(page.locator("#live")).to_have_text("live", timeout=15000)
 
 
+def hover_centre(page, selector):
+    """Hover the middle of an element, placed where it is when the mouse
+    moves (panels above it may still be growing as they draw)."""
+    el = page.locator(selector)
+    el.scroll_into_view_if_needed()
+    size = el.evaluate("(e) => [e.clientWidth, e.clientHeight]")
+    el.hover(position={"x": size[0] / 2, "y": size[1] / 2})
+
+
 def show(page, selector):
     """Panels render only near the viewport (and fetch their data then): scroll there."""
     page.locator(selector).first.scroll_into_view_if_needed()
@@ -626,8 +635,7 @@ def test_rfmap_real_map_and_position(page, server):
     page.check("#rm-overlay")
     # The box's spot is the canvas centre: hover there lists both stations.
     page.locator("#rm-canvas").scroll_into_view_if_needed()
-    box = page.locator("#rm-canvas").bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    hover_centre(page, "#rm-canvas")
     expect(page.locator("#rm-tip")).to_contain_text("2 stations here")
     expect(page.locator("#rm-tip")).to_contain_text("pi4")
     expect(page.locator("#rm-tip")).to_contain_text("this box")
@@ -708,8 +716,7 @@ def test_rfmap_measured_points_build_the_map(page, server):
     page.select_option("#rm-layer", "measured_db")
     expect(page.locator("#rm-legend")).to_contain_text("survey's median")
     # Hover the reading at the box (the canvas centre).
-    box = page.locator("#rm-canvas").bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    hover_centre(page, "#rm-canvas")
     expect(page.locator("#rm-tip")).to_contain_text("Measured")
     expect(page.locator("#rm-tip")).to_contain_text("dBFS")
     csv = page.evaluate("fetch('/api/rfmap/measurements.csv').then((r) => r.text())")
