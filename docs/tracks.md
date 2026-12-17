@@ -49,7 +49,7 @@ asked for, and never grouped.
 Click a sender for its timeline: decodes per half hour over the last day,
 the level of each decode per station, the stations (radio, frequency,
 decoder) and its links. A sender in the live feed opens here directly
-(`/track?focus=adsb:4b1805`).
+(`/track?focus=adsb:4b1805#p-tracks`).
 
 ### Links
 

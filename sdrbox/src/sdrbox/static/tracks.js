@@ -6,7 +6,6 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.id = "tracks-panel";
   box.innerHTML = `<h2>Tracks <span class="sub">every sender over time, across radios and decoders</span> <span class="sub muted" id="tk-count"></span></h2>
     <div class="card">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -123,6 +122,9 @@
     const names = Object.keys(series);
     if (!names.length) return `<div class="muted small">The decoder sends no signal level for this sender.</div>`;
     const all = names.flatMap((n) => series[n].map((p) => p[1]));
+    // from the first level heard, not the window's start: a sender heard for
+    // ten minutes fills the chart instead of a sliver at its right edge
+    start = Math.min(end - 60, ...names.flatMap((n) => series[n].map((p) => p[0])));
     let lo = Math.min(...all), hi = Math.max(...all);
     if (hi - lo < 3) { lo -= 2; hi += 2; }
     const w = 480, h = 80, X = (t) => (t - start) / Math.max(1, end - start) * w, Y = (v) => h - (v - lo) / (hi - lo) * h;
@@ -130,7 +132,8 @@
       ${names.map((n, i) => `<g style="stroke:${COLORS[i % COLORS.length]};fill:${COLORS[i % COLORS.length]}">${series[n].map((p) =>
         `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.8"><title>${esc(n)} ${p[1]} at ${when(p[0])}</title></circle>`).join("")}</g>`).join("")}
       <text x="2" y="10" font-size="10" style="fill:var(--muted)">${hi.toFixed(1)}</text>
-      <text x="2" y="${h}" font-size="10" style="fill:var(--muted)">${lo.toFixed(1)}</text></svg>
+      <text x="2" y="${h}" font-size="10" style="fill:var(--muted)">${lo.toFixed(1)}</text>
+      <text x="${w}" y="${h}" font-size="10" text-anchor="end" style="fill:var(--muted)">${esc(when(start))} – now</text></svg>
       <div class="small">${names.map((n, i) => `<span style="color:${COLORS[i % COLORS.length]}">●</span> ${esc(n)}`).join(" &nbsp; ")}</div>`;
   }
 
@@ -173,7 +176,7 @@
   $("tk-tpms").addEventListener("change", () => res && draw());
   let typing = 0;
   $("tk-q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(load, 300); });
-  if (focus) setTimeout(() => box.scrollIntoView(), 300);
+  if (focus && !location.hash) setTimeout(() => box.scrollIntoView(), 300);
 
   sdrbox.panels.push({ render() { if (Date.now() - last > 30000) return load(); } });
 })();

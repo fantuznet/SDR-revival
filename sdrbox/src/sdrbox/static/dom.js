@@ -113,9 +113,9 @@
   function row(m) {
     const x = m.meta || {};
     const head = [`<span class="tag">${esc(m.station)}</span>`];
-    if (KIND[x.kind]) head.push(`<span class="tag">${KIND[x.kind]}</span>`);
+    if (KIND[x.kind] && x.kind !== String(m.station).toLowerCase()) head.push(`<span class="tag">${KIND[x.kind]}</span>`);
     if (x.ident) {
-      const href = `/track?focus=${encodeURIComponent(x.kind + ":" + x.ident)}`;
+      const href = `/track?focus=${encodeURIComponent(x.kind + ":" + x.ident)}#p-tracks`;
       head.push(`<a href="${href}" class="fv-id" title="This sender's track: every time heard, levels, links">${esc(x.ident)}</a>`);
     }
     if (x.label) head.push(`<span>${esc(x.label)}</span>`);

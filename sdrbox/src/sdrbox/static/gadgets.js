@@ -45,7 +45,7 @@
       ? "<tr><th>When</th><th>MHz</th><th>ms</th><th>dB</th><th>What it looks like</th><th>Decoded as</th><th></th></tr>" +
         res.catches.map((c) => `<tr><td class="small">${when(c.time)}</td><td>${(c.freq / 1e6).toFixed(4)}</td>
           <td>${c.duration_ms}${c.cut ? "+" : ""}</td><td>+${c.snr_db}</td><td class="small">${esc(c.summary)}${c.file ? ` <code>${esc(c.file)}</code>` : ""}</td>
-          <td class="small">${c.decoded ? `<a href="/track?focus=${encodeURIComponent(c.decoded.kind + ":" + c.decoded.ident)}">${esc(c.decoded.label || c.decoded.kind)} ${esc(c.decoded.ident)}</a>` : `<span class="muted">—</span>`}</td>
+          <td class="small">${c.decoded ? `<a href="/track?focus=${encodeURIComponent(c.decoded.kind + ":" + c.decoded.ident)}#p-tracks">${esc(c.decoded.label || c.decoded.kind)} ${esc(c.decoded.ident)}</a>` : `<span class="muted">—</span>`}</td>
           <td><button class="small" data-fox="${c.freq}" title="Open the fox hunt meter on this frequency">Fox</button></td></tr>`).join("")
       : `<tr><td class="empty">No catches in <code>${esc(res.hunt_dir)}</code> yet (sdrdsp gadget hunt).</td></tr>`;
   }

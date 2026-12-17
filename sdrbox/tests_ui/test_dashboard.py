@@ -1403,6 +1403,11 @@ def test_tracks_feed_details_and_fox_hunt(page):
     expect(row).to_contain_text("dBFS")
     expect(row).to_contain_text("1090 MHz")
     expect(row).to_contain_text("ft")
+    # The sender links to its track on the Tracking page, opened.
+    row.locator(".fv-id").click()
+    expect(page).to_have_url(re.compile(r"/track\?focus=adsb%3A4b1805#p-tracks$"))
+    expect(page.locator("#tk-detail")).to_contain_text("Signal level per station", timeout=30000)
+    page.click("#tk-close")
     # Tracks: the aircraft, its timeline and levels.
     show(page, "#tk-table")
     tr = page.locator("#tk-table tr[data-track='adsb:4b1805']")

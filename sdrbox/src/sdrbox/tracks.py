@@ -364,7 +364,8 @@ def build(
                 "first": t["first"],
                 "last": t["last"],
                 "count": t["count"],
-                "rate_per_h": round(t["count"] / span * 3600, 1) if t["count"] > 1 else None,
+                # only once heard for a while: 13 decodes in 30 s is not "1560/h"
+                "rate_per_h": round(t["count"] / span * 3600, 1) if span >= 600 else None,
                 "stations": stations,
                 "pos": t["pos"],
                 "tpms": t["tpms"],

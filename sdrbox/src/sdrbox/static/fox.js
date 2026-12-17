@@ -8,7 +8,6 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.id = "fox-panel";
   box.innerHTML = `<h2>Fox hunt <span class="sub">find a hidden transmitter: level meter, bearings, where they cross</span></h2>
     <div class="card">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -165,7 +164,12 @@
     const est = view.estimate && view.estimate.ok ? view.estimate : null;
     const all = pts.map((p) => [p.lat, p.lon]);
     if (est) all.push([est.lat, est.lon]);
-    if (view.home) all.push([view.home.lat, view.home.lon]);
+    // The box only when it is near the hunt: 50 km away it would shrink the
+    // readings to a dot (the line above says where it is).
+    const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.32, (a[1] - b[1]) * 111.32 * Math.cos(a[0] * Math.PI / 180));
+    const homeNear = view.home && all.length && Math.max(...all.map((p) => km(p, [view.home.lat, view.home.lon]))) <
+      3 * Math.max(0.2, ...all.map((p) => Math.max(...all.map((q) => km(p, q)))));
+    if (homeNear) all.push([view.home.lat, view.home.lon]);
     if (!pts.length) return `<text x="150" y="150" text-anchor="middle" font-size="12" style="fill:var(--muted)">Readings with a position show here</text>`;
     const lat0 = all.reduce((s, p) => s + p[0], 0) / all.length, lon0 = all.reduce((s, p) => s + p[1], 0) / all.length;
     const k = Math.cos(lat0 * Math.PI / 180);
@@ -185,7 +189,7 @@
       }
       svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(3 + 4 * rise(p) / maxRise).toFixed(1)}" style="fill:var(--accent)"><title>#${p.i + 1} ${when(p.time)}${p.level !== undefined ? ` ${p.level} dB` : ""}${p.bearing !== undefined ? ` → ${p.bearing}°` : ""}</title></circle>`;
     }
-    if (view.home) {
+    if (homeNear) {
       const [x, y] = P(xy(view.home.lat, view.home.lon));
       svg += `<rect x="${(x - 4).toFixed(1)}" y="${(y - 4).toFixed(1)}" width="8" height="8" style="fill:var(--muted)"><title>The box</title></rect>`;
     }
@@ -232,7 +236,7 @@
     if (rel.catches.length) parts.push(`<b>Hunter catches</b><ul style="margin:2px 0;padding-left:18px">${rel.catches.map((c) =>
       `<li>${when(c.time)} ${(c.freq / 1e6).toFixed(4)} MHz +${c.snr_db} dB ${esc(c.summary || "")}</li>`).join("")}</ul>`);
     if (rel.decodes.length) parts.push(`<b>Decoded senders</b><ul style="margin:2px 0;padding-left:18px">${rel.decodes.map((t) =>
-      `<li><a href="/track?focus=${encodeURIComponent(t.kind + ":" + t.ident)}">${esc(t.kind)} ${esc(t.ident)}</a> ${esc(t.label || "")} ${(t.freq / 1e6).toFixed(4)} MHz, last ${when(t.last)}</li>`).join("")}</ul>`);
+      `<li><a href="/track?focus=${encodeURIComponent(t.kind + ":" + t.ident)}#p-tracks">${esc(t.kind)} ${esc(t.ident)}</a> ${esc(t.label || "")} ${(t.freq / 1e6).toFixed(4)} MHz, last ${when(t.last)}</li>`).join("")}</ul>`);
     if (rel.tdoa.length) parts.push(`<b>TDOA fixes</b><ul style="margin:2px 0;padding-left:18px">${rel.tdoa.map((f) =>
       `<li>${when(f.time)} ${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}${f.sigma_m ? ` ±${Math.round(f.sigma_m)} m` : ""}</li>`).join("")}</ul>`);
     $("fx-related").innerHTML = parts.join("") || `<div class="empty">Nothing else near ${(rows[rows.length - 1].freq / 1e6).toFixed(4)} MHz since the hunt began.</div>`;
