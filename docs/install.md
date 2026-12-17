@@ -44,6 +44,15 @@ sudo ./scripts/01-install.sh
 `--check` takes the same options as the install (`--no-docker`, `--no-gui`,
 `--with-debs`), so it compares against what you asked for.
 
+### Updating from the checkout
+
+`git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again. The
+packages are built from the checkout and versioned by commit time between
+releases (`0.10.0+git20261217.134512.ge1b094d`), so `dpkg -l sdrbox` shows
+which commit is installed. The checkout always wins: if what is installed
+sorts higher (a build from another branch, or the older `+gitN` numbering),
+the install says so and replaces it anyway.
+
 ### Docker and Compose
 
 OpenWebRX+ and the aircraft map run with `docker compose` (Compose v2). The
