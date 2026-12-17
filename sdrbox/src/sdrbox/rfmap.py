@@ -19,6 +19,10 @@ location, the panel shows sdrdsp's made-up demo town and says so.
     POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
+    GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)
+    POST /api/rfmap/measure      {"device", "freq", "lat"?, "lon"?, "source"?, "acc_m"?}:
+                                 one noise reading here (sdrbox.rfmeasure), kept
+    GET /api/rfmap/measurements.csv  every measured point, for a spreadsheet
     GET /api/rfmap/query?lat=..&lon=..&radius=15k
                                  the Overpass query for that area, to run on
                                  another computer when the box is never online
@@ -40,6 +44,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import threading
 import time
 from pathlib import Path
 
@@ -52,7 +57,7 @@ TIMEOUT_S = 180.0
 # Overpass retries busy answers with pauses: up to about three minutes.
 FETCH_TIMEOUT_S = 300.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
-IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass")
+IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass", "measurements")
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 
 
@@ -138,12 +143,16 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             # Store changes (get an area, import, forget): one at a time.
             self.data_slot = Slot()
+            from .rfmeasure import Measurer
+
+            self.measurer = Measurer(manager)
+            self._measuring = threading.Lock()
 
         def data(self, argv: list[str], timeout: float = 60.0) -> dict:
             """sdrdsp.panel rfmap-* against the same store the map reads."""
             if store:
                 argv = [*argv, "--dir", str(store)]
-            reads = argv[0] in ("rfmap-data", "rfmap-query")
+            reads = argv[0] in ("rfmap-data", "rfmap-query", "rfmap-points")
             # Reading never waits for a download that is under way.
             res = sdrdsp_json(argv, timeout, slot=Slot() if reads else self.data_slot)
             if not reads:
@@ -334,6 +343,65 @@ def make_extension(args, config, manager):
 
             import_file.__annotations__["request"] = Request
             app.post("/api/rfmap/import")(import_file)
+
+            @app.get("/api/rfmap/radios")
+            def rfmap_radios(freq: str = "145M"):
+                from .units import parse_hz
+
+                try:
+                    hz = parse_hz(freq)
+                except (TypeError, ValueError):
+                    raise HTTPException(422, f"cannot read frequency {freq!r}") from None
+                return {"freq": hz, "radios": self.measurer.radios(hz)}
+
+            async def measure(request: Request):
+                import asyncio
+
+                from .rfmeasure import MeasureError
+                from .units import parse_hz
+
+                try:
+                    body = await request.json()
+                except ValueError:
+                    raise HTTPException(400, "body must be JSON") from None
+                if not isinstance(body, dict) or not body.get("device"):
+                    raise HTTPException(400, 'body must be {"device": .., "freq": ..}')
+                try:
+                    hz = parse_hz(str(body.get("freq") or ""))
+                except (TypeError, ValueError):
+                    raise HTTPException(
+                        422, f"cannot read frequency {body.get('freq')!r}"
+                    ) from None
+                if not self._measuring.acquire(blocking=False):
+                    raise HTTPException(409, "a reading is under way: wait for it")
+                try:
+                    point = await asyncio.to_thread(
+                        self.measurer.measure, str(body["device"]), hz, body
+                    )
+                except MeasureError as exc:
+                    raise HTTPException(exc.status, str(exc)) from None
+                finally:
+                    self._measuring.release()
+                import json as _json
+
+                saved = await run_data(["rfmap-point", _json.dumps(point)])
+                return {"point": point, "total": saved["total"]}
+
+            measure.__annotations__["request"] = Request
+            app.post("/api/rfmap/measure")(measure)
+
+            @app.get("/api/rfmap/measurements.csv")
+            async def measurements_csv():
+                from fastapi.responses import PlainTextResponse
+
+                res = await run_data(["rfmap-points"])
+                return PlainTextResponse(
+                    res["csv"],
+                    media_type="text/csv",
+                    headers={
+                        "Content-Disposition": 'attachment; filename="rfmap-measurements.csv"'
+                    },
+                )
 
             @app.delete("/api/rfmap/data/{name}")
             async def forget(name: str):

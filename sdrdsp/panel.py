@@ -49,6 +49,7 @@ STRIP = (
     ("2.4 GHz", 2.44e9),
 )
 LAYERS = (
+    "measured_db",
     "score",
     "noise_db",
     "manmade_db",
@@ -179,50 +180,61 @@ def rfmap(
     terrain: bool = False,
     dem_dir: str | None = None,
 ) -> dict:
-    from .rfmap import cli, model
+    from .rfmap import cli, measured, model
     from .rfmap import store as rstore
 
     source, note = "store", ""
     scene = None
     data = None
+    pts: list[dict] = []
+    other_band = 0
     if folder is None:
         from .context.store import default_dir
 
         folder = default_dir() / "rfmap"
-    if not use_demo:
-        if lat is None or lon is None:
-            note = (
-                "No position yet: set the box's position (or pick a spot to map). "
-                "Showing the made-up demo town."
-            )
-        else:
-            s_, w_, n_, e_ = rstore.bbox_around(lat, lon, radius)
-            bounds = {"south": s_, "west": w_, "north": n_, "east": e_}
-            data = rstore.coverage(folder, bounds)
-            scene = cli.load_scene(folder, bounds)
-            if not (scene.emitters or scene.lines or scene.areas or scene.wifi):
-                note = (
-                    "No open data for this area on the box yet: get it once (needs "
-                    "internet) or import a file. Showing the made-up demo town meanwhile."
-                )
-                scene = None
-            elif data["fraction"] == 0:
-                note = (
-                    "Only imported lists for this area: get the open data (land use, "
-                    "power lines, masts) too, or the map looks quieter than it is."
-                )
-            elif data["fraction"] < 0.98:
-                note = (
-                    f"The data on the box covers {round(100 * data['fraction'])} % of this map: "
-                    "outside it the map looks quieter than it is. Get the data for this area "
-                    "to fill it."
-                )
-            elif data["stale"]:
-                note = f"The open data for this area is {data['age_days']:.0f} days old: refresh it when online."
-    if scene is None:
-        source = "demo"
-        scene = cli.demo_scene()
+    if use_demo:
+        source, scene = "demo", cli.demo_scene()
         lat, lon = 46.5, 7.0
+    elif lat is None or lon is None:
+        # Nothing made up: without a place there is no map.
+        source, scene = "none", model.Scene()
+        lat, lon = 46.5, 7.0
+        note = "No position yet: set the box's position, or pick a spot to map."
+    else:
+        s_, w_, n_, e_ = rstore.bbox_around(lat, lon, radius)
+        bounds = {"south": s_, "west": w_, "north": n_, "east": e_}
+        data = rstore.coverage(folder, bounds)
+        scene = cli.load_scene(folder, bounds)
+        near = rstore.points(folder, bounds)
+        pts = [p for p in near if measured.same_band(p["freq"], freq)]
+        other_band = len(near) - len(pts)
+        has_open = bool(scene.emitters or scene.lines or scene.areas or scene.wifi)
+        if not has_open and not pts:
+            source = "none"
+            note = (
+                "Nothing known about this area yet: get its open data once (needs internet), "
+                "import a file, or measure."
+                + (f" {other_band} measured points here are for other bands." if other_band else "")
+            )
+        elif not has_open:
+            source = "measured"
+            note = (
+                f"Built from {len(pts)} measured points only: get the open data too, so the "
+                "map knows the masts, lines and land use between them."
+            )
+        elif data["fraction"] == 0:
+            note = (
+                "Only imported lists for this area: get the open data (land use, "
+                "power lines, masts) too, or the map looks quieter than it is."
+            )
+        elif data["fraction"] < 0.98:
+            note = (
+                f"The data on the box covers {round(100 * data['fraction'])} % of this map: "
+                "outside it the map looks quieter than it is. Get the data for this area "
+                "to fill it."
+            )
+        elif data["stale"]:
+            note = f"The open data for this area is {data['age_days']:.0f} days old: refresh it when online."
     dem = None
     if terrain:
         from .propagation.cli import dem_dir as default_dem
@@ -230,7 +242,8 @@ def rfmap(
 
         dem = DEM(dem_dir or default_dem(), fetch=False)
     m = model.build(scene, lat, lon, freq, radius, cells, dem)
-    sites = model.suggest(m, count, min_sep)
+    fused = measured.fuse(m, pts)
+    sites = model.suggest(m, count, min_sep) if source != "none" else []
     north, south = float(m.lat[0, 0]), float(m.lat[-1, 0])
     west, east = float(m.lon[0, 0]), float(m.lon[0, -1])
 
@@ -276,12 +289,19 @@ def rfmap(
         "overload_dbm": _grid(m.overload_dbm, -199),
         "wifi_per_km2": _grid(m.wifi_per_km2),
         "category": _grid(m.category.astype(float)),
+        "measured_db": _grid(fused["layer"]),
     }
     return {
         "source": source,
         "note": note,
         "data": data,
-        "needs_data": data is not None and source == "demo",
+        "needs_data": data is not None and source in ("none", "measured"),
+        "measured": {
+            "points": fused["points"],
+            "groups": fused["groups"],
+            "used": fused["used"],
+            "other_band": other_band,
+        },
         "folder": str(folder),
         "freq": freq,
         "centre": [lat, lon],
@@ -333,6 +353,18 @@ def rfmap_data(a) -> dict:
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None
         return {**res, **rstore.summary(folder)}
+    if a.what == "rfmap-point":
+        try:
+            got = json.loads(a.json)
+            got = got if isinstance(got, list) else [got]
+            total = rstore.add_points(folder, got)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"added": len(got), "total": total}
+    if a.what == "rfmap-points":
+        from .rfmap import measured
+
+        return {"csv": measured.to_csv(rstore.points(folder))}
     if a.what == "rfmap-forget":
         try:
             gone = rstore.remove(folder, a.name)
@@ -503,6 +535,11 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("kind")
     q.add_argument("input")
     q.add_argument("--replace", action="store_true")
+    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    q = sub.add_parser("rfmap-point")
+    q.add_argument("json", help="one point or a list, as JSON (rfmap.measured.clean)")
+    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    q = sub.add_parser("rfmap-points")
     q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     q = sub.add_parser("rfmap-forget")
     q.add_argument("name")

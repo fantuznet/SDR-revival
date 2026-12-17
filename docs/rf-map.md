@@ -64,6 +64,20 @@ fetch` keeps the data in that user's `~/.cache/sdrdsp/context` unless
 `--dir /var/lib/sdrbox/context` (or `$SDRDSP_CONTEXT`) says otherwise, and
 the dashboard does not see it: getting the data from the panel avoids that.
 
+## Measured points
+
+Open data says where noise *should* be; readings say where it *is*.
+`sdrdsp.rfmap.measured` keeps noise-floor readings (dBFS from `sdrdsp
+noisemap`, with radio, gain, place and time) in `rfmap/measurements.json`
+and bends the estimate towards them: per group (same radio, gain and band)
+each reading's residual against the estimate, minus the group's median,
+is spread with a Gaussian of a few cells (at least 700 m) and added to
+`noise_db`; the score is recomputed from it. A group needs two readings to
+say anything relative. The dashboard takes readings ("Measure here", a
+walking survey) and imports or exports them as CSV
+([dashboard.md](dashboard.md#measured-points-a-real-survey)); the layer
+`measured_db` shows the readings alone, against their median.
+
 ## Layers
 
 All layers are for one receive frequency (`--freq`):

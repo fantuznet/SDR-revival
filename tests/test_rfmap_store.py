@@ -124,15 +124,18 @@ def test_panel_map_says_what_data_is_missing(tmp_path, monkeypatch):
     rc, m = _panel(
         tmp_path, "rfmap", "--lat", "46.5", "--lon", "7.0", "--radius", "10k", "--cells", "21"
     )
-    assert rc == 0 and m["source"] == "demo" and m["needs_data"]
-    assert m["data"]["fraction"] == 0.0
+    # Nothing made up: no data means no map, said so.
+    assert rc == 0 and m["source"] == "none" and m["needs_data"] and m["sites"] == []
+    assert m["data"]["fraction"] == 0.0 and "Nothing known" in m["note"]
     store.fetch_area(tmp_path, 46.5, 7.2, 15_000, lambda b: overpass())
     rc, m = _panel(
         tmp_path, "rfmap", "--lat", "46.5", "--lon", "7.0", "--radius", "15k", "--cells", "21"
     )
     assert m["source"] == "store" and not m["needs_data"] and "covers" in m["note"]
     rc, m = _panel(tmp_path, "rfmap", "--cells", "21")
-    assert m["source"] == "demo" and "No position" in m["note"] and m["data"] is None
+    assert m["source"] == "none" and "No position" in m["note"] and m["data"] is None
+    rc, m = _panel(tmp_path, "rfmap", "--cells", "21", "--demo")
+    assert m["source"] == "demo" and len(m["sites"]) == 5  # the made-up town on purpose
     # The data panel: coverage, the query for an offline box, get and forget.
     rc, d = _panel(tmp_path, "rfmap-data", "--lat", "46.5", "--lon", "7.2")
     assert rc == 0 and d["coverage"]["fraction"] == 1.0 and len(d["areas"]) == 1

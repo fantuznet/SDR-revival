@@ -8,6 +8,8 @@
     <folder>/transmitters.json      imported transmitter lists (merged)
     <folder>/opencellid.json        imported OpenCelliD exports (merged)
     <folder>/wifi.json              WiFi counts per ~100 m cell (merged)
+    <folder>/measurements.json      measured noise points (rfmap.measured): the
+                                    real survey the map is bent towards
 
 Each area is fetched once, on demand (`sdrdsp rfmap fetch`, or the
 dashboard's "Get open data for this area"), and kept: the map is then
@@ -33,7 +35,7 @@ MAX_RADIUS_M = 40_000.0
 MIN_RADIUS_M = 1_000.0
 # Open data changes slowly: suggest a refresh after this, never force it.
 STALE_DAYS = 90
-IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass")
+IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass", "measurements")
 _ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 
@@ -258,6 +260,16 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
         _write(folder / "areas" / f"{ident}.json", data)
         _write(folder / "areas" / f"{ident}.meta.json", meta)
         return {"kind": kind, "added": n, "total": n, "file": f"areas/{ident}.json"}
+    if kind == "measurements":
+        from . import measured
+
+        pts = measured.parse_csv(text)
+        if not pts:
+            raise ValueError(
+                "no measured points in this file (columns lat,lon,freq_mhz,floor_db; see docs/rf-map.md)"
+            )
+        total = add_points(folder, pts, replace=replace)
+        return {"kind": kind, "added": len(pts), "total": total, "file": "measurements.json"}
     if kind == "transmitters":
         recs, name, key = sources.parse_transmitters(text), "transmitters.json", _emitter_key
     elif kind == "opencellid":
@@ -286,11 +298,54 @@ IMPORT_FILES = {
     "transmitters": "transmitters.json",
     "opencellid": "opencellid.json",
     "wifi": "wifi.json",
+    "measurements": "measurements.json",
 }
 
 
+def _point_key(p: dict) -> tuple:
+    return (
+        round(p["lat"], 6),
+        round(p["lon"], 6),
+        round(p["freq"]),
+        round(p.get("time", 0), 1),
+        p.get("device"),
+    )
+
+
+def points(folder: Path, bounds: dict | None = None, margin: float = 0.0) -> list[dict]:
+    """Measured points kept (inside bounds widened by margin degrees)."""
+    recs = _read(folder / "measurements.json", [])
+    if not isinstance(recs, list):
+        return []
+    out = []
+    for r in recs:
+        if not isinstance(r, dict) or not all(k in r for k in ("lat", "lon", "freq", "floor_db")):
+            continue
+        if bounds is not None and not (
+            bounds["south"] - margin <= r["lat"] <= bounds["north"] + margin
+            and bounds["west"] - margin <= r["lon"] <= bounds["east"] + margin
+        ):
+            continue
+        out.append(r)
+    return out
+
+
+def add_points(folder: Path, new: list[dict], replace: bool = False) -> int:
+    """Add checked points (rfmap.measured.clean); returns how many are kept."""
+    from . import measured
+
+    old = [] if replace else points(folder)
+    merged = _merge(old, [measured.clean(p) for p in new], _point_key)
+    merged.sort(key=lambda p: p.get("time", 0))
+    if len(merged) > measured.MAX_POINTS:
+        merged = merged[-measured.MAX_POINTS :]  # the oldest go first
+    _write(folder / "measurements.json", merged)
+    return len(merged)
+
+
 def remove(folder: Path, what: str) -> bool:
-    """Forget one area (by id) or one imported kind (transmitters, opencellid, wifi)."""
+    """Forget one area (by id) or one imported kind (transmitters, opencellid,
+    wifi, measurements)."""
     if what in IMPORT_FILES:
         p = folder / IMPORT_FILES[what]
         if p.is_file():
@@ -324,4 +379,11 @@ def summary(folder: Path, now: float | None = None) -> dict:
         recs = _read(folder / name, None)
         if isinstance(recs, list):
             imports[kind] = len(recs)
-    return {"folder": str(folder), "areas": kept, "imports": imports}
+    pts = points(folder)
+    measurements = {
+        "count": len(pts),
+        "newest": max((p.get("time", 0) for p in pts), default=None),
+        "simulated": sum(1 for p in pts if p.get("simulated")),
+    }
+    imports.pop("measurements", None)
+    return {"folder": str(folder), "areas": kept, "imports": imports, "measurements": measurements}

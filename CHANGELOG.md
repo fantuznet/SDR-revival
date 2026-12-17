@@ -13,6 +13,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- RF map: measured points, a real survey. **Measure here** takes a noise
+  reading with a radio at the map's frequency, placed at this device's
+  position, a clicked spot or the box (GPS fix); **Start walking** repeats
+  it as you move. Readings build the map with the open data: near them
+  the heatmap follows them, far away it is the estimate. Dots per reading,
+  a measured layer, CSV export and import. A radio busy with a station
+  pauses it for each reading.
+
 - RF map: get the open data (masts, power lines, railways, land use) for
   the area from the panel with one click, kept on the box per area and used
   offline after; import transmitter lists, OpenCelliD, WiGLE or Overpass
@@ -35,6 +43,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   directions and elevations the antenna hears GPS satellites from.
 
 ### Changed
+
+- RF map: no made-up town any more when the box knows nothing about the
+  area: the real map alone with what is missing. The demo scene is a
+  checkbox ("made-up demo town") to try the panel.
 
 - CI rides out outages of outside services
   ([docs/testing.md](docs/testing.md#outside-outages)): job containers come

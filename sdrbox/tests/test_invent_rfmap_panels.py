@@ -175,15 +175,20 @@ def test_rfmap_demo_without_data(tmp_path):
     _ext, c = _app(rfmap, tmp_path, location=(46.5, 7.0), rfmap_dir=str(tmp_path / "empty"))
     r = c.get("/api/rfmap", params={"freq": "145M", "radius": "10k", "cells": 41})
     assert r.status_code == 200, r.text
-    m = r.json()
-    assert m["source"] == "demo" and "No open data" in m["note"]
+    none = r.json()
+    assert none["source"] == "none" and "Nothing known" in none["note"] and none["sites"] == []
+    # The made-up town only when asked for.
+    m = c.get("/api/rfmap", params={"freq": "145M", "radius": "10k", "cells": 41, "demo": 1}).json()
+    assert m["source"] == "demo"
     assert m["cells"] == 41 and len(m["layers"]["score"]) == 41
     assert set(m["layers"]) >= {"score", "noise_db", "inband_dbm", "overload_dbm", "category"}
     assert len(m["sites"]) == 5 and m["has_location"]
     assert [b["band"] for b in m["strip"]][:2] == ["80 m", "40 m"]
     # Cached: same answer, same time.
     assert (
-        c.get("/api/rfmap", params={"freq": "145M", "radius": "10k", "cells": 41}).json()["time"]
+        c.get(
+            "/api/rfmap", params={"freq": "145M", "radius": "10k", "cells": 41, "demo": 1}
+        ).json()["time"]
         == m["time"]
     )
 
@@ -224,7 +229,7 @@ def test_rfmap_data_import_forget_and_spot(tmp_path):
     _ext, c = _app(rfmap, tmp_path, location=(46.51, 7.0), rfmap_dir=str(store))
     q = {"freq": "145M", "radius": "10k", "cells": 21}
     m = c.get("/api/rfmap", params=q).json()
-    assert m["source"] == "demo" and m["needs_data"]
+    assert m["source"] == "none" and m["needs_data"]
     d = c.get("/api/rfmap/data", params={"radius": "10k"}).json()
     assert d["areas"] == [] and d["coverage"]["fraction"] == 0.0 and d["folder"] == str(store)
     # An Overpass answer got on another computer: the map is real at once.
@@ -284,3 +289,139 @@ def test_rfmap_fetch_needs_a_place_and_reports_offline(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRDSP_OVERPASS", "http://127.0.0.1:9/api/interpreter")
     r = c.post("/api/rfmap/fetch", json={"lat": 46.5, "lon": 7.0, "radius": "2k"}, headers=CSRF)
     assert r.status_code == 502 and "online" in r.json()["detail"]
+
+
+def _radio_manager(demo=False, location=(46.51, 7.0), busy=False, gps=None):
+    from sdrbox.leases import LeaseManager
+
+    def radio(driver, serial, remote=False, plugged=True):
+        spec = SimpleNamespace(match={"driver": driver}, options={}, upconverter=0)
+        dev = SimpleNamespace(driver=driver, serial=serial, remote=remote) if plugged else None
+        return SimpleNamespace(spec=spec, device=dev, problem=None if plugged else "not found")
+
+    resolved = {
+        "rtl": radio("rtlsdr", "0001"),
+        "hackrf": radio("hackrf", "abcd"),
+        "pi": radio("rtlsdr", "0002", remote=True),
+        "gone": radio("airspy", "x", plugged=False),
+    }
+    jobs = {"hackrf": [SimpleNamespace(name="adsb")]} if busy else {}
+    log = []
+
+    def stop(name):
+        log.append(("stop", name))
+        jobs.pop("hackrf", None)
+
+    def start(name):
+        log.append(("start", name))
+        jobs["hackrf"] = [SimpleNamespace(name=name)]
+
+    return SimpleNamespace(
+        log=log,
+        stop_station=stop,
+        start_station=start,
+        settings=SimpleNamespace(demo=demo, location=location, data_dir=None),
+        resolved=resolved,
+        device_key=lambda name: name,
+        supervisor=SimpleNamespace(active_on=lambda key: jobs.get(key, [])),
+        leases=LeaseManager(),
+        gps=gps,
+    )
+
+
+def test_measurer_radios_position_and_one_reading():
+    from sdrbox import rfmeasure
+
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        row = {"event": "noisemap", "band": [1, 2], "gain": 30, "floor_db": -77.4, "peak_db": -40.0,
+               "signals": 2, "clip_pct": 0.0}  # fmt: skip
+        return 0, "noise\n" + json.dumps(row) + "\n"
+
+    man = _radio_manager(busy=True)
+    m = rfmeasure.Measurer(man, runner=runner, clock=lambda: 1000.0)
+    radios = {r["device"]: r for r in m.radios(145e6)}
+    assert radios["rtl"]["ok"] and radios["rtl"]["gain"] == 30.0
+    assert not radios["hackrf"]["ok"] and "adsb" in radios["hackrf"]["why"]
+    assert radios["hackrf"]["take_over"] and not radios["rtl"]["take_over"]
+    assert "edge node" in radios["pi"]["why"] and "not found" in radios["gone"]["why"]
+    assert "does not reach" in {r["device"]: r for r in m.radios(3e9)}["rtl"]["why"]
+    p = m.measure("rtl", 145e6, {"lat": 46.6, "lon": 7.1, "source": "device", "acc_m": 8})
+    assert p["floor_db"] == -77.4 and p["source"] == "device" and p["acc_m"] == 8.0
+    assert p["time"] == 1000.0 and p["device"] == "rtl" and "simulated" not in p
+    argv = calls[0]
+    assert "noisemap" in argv and "rtlsdr:serial=0001" in argv
+    assert argv[argv.index("--bands") + 1] == "144500000:145500000"
+    assert man.leases.holder("rtl") is None  # given back
+    # No position given: a fresh GPS fix, else the box.
+    assert m.position({})["source"] == "box"
+    man.gps = SimpleNamespace(last_fix={"lat": 47.0, "lon": 8.0, "time": 900.0})
+    assert m.position({}) == {"lat": 47.0, "lon": 8.0, "source": "gps"}
+    man.gps.last_fix["time"] = 0.0  # stale
+    assert m.position({})["source"] == "box"
+    man.settings.location = None
+    with pytest.raises(rfmeasure.MeasureError, match="no position"):
+        m.position({})
+    with pytest.raises(rfmeasure.MeasureError) as busy:
+        m.measure("hackrf", 145e6, {"lat": 1, "lon": 1})
+    assert busy.value.status == 409 and "pause its station" in str(busy.value)
+    # Taken over: the station pauses for the reading and starts again.
+    took = m.measure("hackrf", 145e6, {"lat": 1, "lon": 1, "take_over": True})
+    assert took["paused"] == ["adsb"] and man.log == [("stop", "adsb"), ("start", "adsb")]
+    assert "hackrf:serial=abcd" in calls[-1] and man.leases.holder("hackrf") is None
+    with pytest.raises(rfmeasure.MeasureError):
+        m.measure("nope", 145e6, {"lat": 1, "lon": 1})
+    with pytest.raises(rfmeasure.MeasureError, match="failed"):
+        rfmeasure.Measurer(man, runner=lambda a, t: (1, "usb error")).measure(
+            "rtl", 145e6, {"lat": 1, "lon": 1}
+        )
+
+
+def test_rfmap_measure_route_in_demo_mode(tmp_path):
+    store = tmp_path / "rfmap"
+    manager = _radio_manager(demo=True)
+    ext = rfmap.make_extension(SimpleNamespace(rfmap_dir=str(store)), None, manager)
+    app = FastAPI()
+    ext.routes(app)
+    c = TestClient(app)
+    radios = c.get("/api/rfmap/radios", params={"freq": "145M"}).json()["radios"]
+    assert {r["device"] for r in radios if r["ok"]} >= {"rtl", "hackrf"}
+    for k, (la, lo) in enumerate([(46.53, 6.97), (46.49, 7.03), (46.5, 7.0)]):
+        r = c.post(
+            "/api/rfmap/measure",
+            json={"device": "rtl", "freq": "145M", "lat": la, "lon": lo, "source": "picked"},
+            headers=CSRF,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["point"]["simulated"] and r.json()["total"] == k + 1
+    town = c.post("/api/rfmap/measure", json={"device": "rtl", "freq": "145M"}, headers=CSRF).json()
+    assert town["point"]["source"] == "box"
+    m = c.get("/api/rfmap", params={"freq": "145M", "radius": "5k", "cells": 21}).json()
+    assert m["source"] == "measured" and len(m["measured"]["points"]) == 4
+    noisy = max(m["measured"]["points"], key=lambda p: p["floor_db"])
+    assert (noisy["lat"], noisy["lon"]) == (46.53, 6.97)  # the demo field's noisy patch
+    csv = c.get("/api/rfmap/measurements.csv")
+    assert (
+        csv.status_code == 200
+        and csv.text.count("\n") == 5
+        and "attachment" in csv.headers["content-disposition"]
+    )
+    bad = c.post("/api/rfmap/measure", json={"device": "rtl", "freq": "99G"}, headers=CSRF)
+    assert bad.status_code == 422
+    assert c.post("/api/rfmap/measure", json={"freq": "145M"}, headers=CSRF).status_code == 400
+    assert (
+        c.post(
+            "/api/rfmap/measure", json={"device": "pi", "freq": "145M"}, headers=CSRF
+        ).status_code
+        == 422
+    )
+    imp = c.post(
+        "/api/rfmap/import",
+        params={"kind": "measurements"},
+        content=csv.content,
+        headers=CSRF,
+    )
+    assert imp.status_code == 200 and imp.json()["total"] == 4  # the same readings: kept once
+    assert c.delete("/api/rfmap/data/measurements").json()["removed"]
