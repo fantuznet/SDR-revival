@@ -32,7 +32,7 @@ import yaml
 from . import bench, sdrdsp_jobs
 from . import config as cfg
 from .paths import native
-from .units import format_hz, parse_hz
+from .units import format_hz, parse_freq
 
 DEFAULT_LOG = native("/var/lib/sdrbox/calibration/log.jsonl")
 DAB_RATE = 2.048e6
@@ -228,7 +228,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     from .cli import make_backend
 
     conf = cfg.load(args.config)
-    carrier = parse_hz(args.carrier) if args.carrier else None
+    carrier = parse_freq(args.carrier) if args.carrier else None
     resolved = cfg.resolve(conf, make_backend(args.simulate).enumerate())
     plans, skipped = ppm_plans(
         conf,

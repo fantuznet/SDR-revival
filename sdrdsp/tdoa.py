@@ -1043,6 +1043,19 @@ def capture_all(
     """
     import threading
 
+    from .devices import DEVICES, rate_problem
+
+    # All radios share one rate: each must take it (checked for real radios;
+    # tests hand in a fake Soapy running at toy rates).
+    for name, spec in specs.items() if soapy is None else ():
+        args = dict(kv.partition("=")[::2] for kv in spec.split(",") if "=" in kv)
+        driver = args.get("remote:driver") or args.get("driver", "")
+        why = rate_problem(driver, rate) if driver in DEVICES else ""
+        if why:
+            raise ValueError(
+                f"{name}: {why}; give every node a rate they all take "
+                "(--rate 2.5M suits RTL-SDR, Airspy R2, HackRF and bladeRF alike)"
+            )
     if soapy is None:
         import SoapySDR as soapy
     rx = soapy.SOAPY_SDR_RX

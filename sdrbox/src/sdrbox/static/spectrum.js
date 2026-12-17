@@ -73,7 +73,7 @@
     if (!s || !s.item) return;
     if (isDev) {
       $("sp-freq").value = (s.item.freq / 1e6).toFixed(3);
-      const rates = [...new Set([...RATES, s.item.rate])].sort((a, b) => a - b);
+      const rates = [...new Set([...(s.item.rates || RATES), s.item.rate])].sort((a, b) => a - b);  // the radio's own rates
       $("sp-rate").innerHTML = rates.map((r) => `<option value="${r}">${(r / 1e6).toFixed(3).replace(/\.?0+$/, "")} MS/s</option>`).join("");
       $("sp-rate").value = String(s.item.rate);
     } else {

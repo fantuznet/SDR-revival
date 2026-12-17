@@ -12,6 +12,13 @@ Try it in a browser without installing anything: the
 the demo website is this page fed a recording of
 `sdrbox serve --simulate demo` ([how it is built](demo-site.md)).
 
+## Typing frequencies
+
+Every box that takes a frequency reads it the same way: `144.8M`,
+`144.8 MHz`, `144.8m`, `433920k` and `1.09G` are taken as written, and a
+plain number is MHz below 100 000 (`144.8`, `1296`) and Hz above
+(`144800000`).
+
 ## Live updates
 
 The page keeps one connection open to `/api/events` (server-sent events) and
@@ -110,6 +117,15 @@ centre frequency in MHz, pick the width (sample rate) and the FFT size, and
 press **Start**. Move the pointer over it to read frequency and level;
 double-click to centre there. A recording from the capture workbench plays
 the same way, at its own speed, in a loop.
+
+The view follows the radio's device entry like its stations do: the
+converter boards it declares widen the range (a bladeRF with `xb200: auto`
+shows 2 m, an RTL-SDR with `direct_samp: 2` shows HF, an Airspy with
+`upconverter: spyverter` shows HF through the SpyVerter while VHF goes
+straight in), and its `ppm` corrects the axis. The width menu lists only
+rates the radio's driver takes: an Airspy R2 asked for 2.4 MS/s keeps
+sampling at 10 MS/s without a word, which would put every signal at the
+wrong place.
 
 ![Live spectrum of a simulated 2 m band: carriers, an FM voice channel, packet bursts and a sweeping weak carrier](img/live-spectrum.png)
 

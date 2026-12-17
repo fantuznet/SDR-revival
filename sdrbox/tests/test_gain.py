@@ -502,8 +502,8 @@ def test_tune_now_runs_sdrdsp_on_the_simulator(api):
     busy = api.post("/api/gain/tune", json={"device": "airspy", "freq": "144.8M"})
     assert busy.status_code == 409 and "pause" in busy.json()["detail"]
     res = api.post(
-        "/api/gain/tune", json={"device": "rtl-3", "freq": "144.8M", "pause": True}
-    ).json()
+        "/api/gain/tune", json={"device": "rtl-3", "freq": "144.8", "pause": True}
+    ).json()  # a plain number is MHz, as in every frequency box
     assert res["band_key"] == "2m" and res["label"].endswith("dB") and res["steps"]
     rec = api.ext.store.record("rtlsdr:00000003", "2m")
     assert rec["method"] == "quick" and rec["measure"]["rise_db"] >= 0
