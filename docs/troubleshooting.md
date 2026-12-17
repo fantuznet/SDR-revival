@@ -76,6 +76,25 @@ errors", or OpenWebRX+ shows gaps ([monitoring.md](monitoring.md)).
   hub, then let sdrbox power-cycle it (`power:` and `--auto-power-cycle`,
   [monitoring.md](monitoring.md#power-cycling-a-hung-radio)).
 
+## Radios disconnect
+
+Read the kernel log first: it tells a real USB drop from a program problem.
+
+```bash
+journalctl -k -b | grep -E 'USB disconnect|error -71|not accepting address|unable to enumerate|over-current'
+journalctl -k --list-boots      # older boots: journalctl -k -b -1 ...
+```
+
+| Kernel log | What it means | What to do |
+| --- | --- | --- |
+| Nothing | the radio never left the bus: the program lost it (OpenWebRX+ restart, a second program, an old compose file) | `docker logs openwebrx`, `journalctl -u sdrbox`; see [OpenWebRX+](#openwebrx) below |
+| `USB disconnect` followed by the same radio found again a few seconds later, nothing else | most often a cable moved or the radio was replugged | Nothing, if it was you |
+| `USB disconnect`, then `device descriptor read/64, error -71` or `device not accepting address ..., error -71` and `unable to enumerate USB device` | an electrical fault on the link (EPROTO): connector, cable, power, or interference from the antenna side (static, a nearby transmitter, a ground loop through the coax). Software cannot cause or fix it | Short cable straight into a rear port; another cable; a powered hub with its own supply for HackRF and bladeRF; ferrite on the USB cable; no transmitter near the radio; ground the antenna mast. If it repeats on one port only, try another port |
+| `xhci_hcd ...: Timeout while waiting for setup device command` together with the `-71` lines | the controller gave up on the device while it re-enumerated (same causes as above) | As above; the radio usually comes back by itself within a minute |
+| `over-current` | the radio or a bias-tee load draws more than the port gives | Powered hub; check what the bias tee feeds |
+
+`sdrbox doctor` copies these lines into its report.
+
 ## The dashboard
 
 | Symptom | Fix |
@@ -94,6 +113,8 @@ errors", or OpenWebRX+ shows gaps ([monitoring.md](monitoring.md)).
 | Bridge panel: "cannot write .../settings.json: ... does not exist" | sdrbox writes where `openwebrx: settings:` points, `/var/lib/openwebrx/settings.json` by default, the folder this repository's `openwebrx/docker-compose.yml` mounts. An older compose file mounted `openwebrx/data/`: see [openwebrx-devices.md](openwebrx-devices.md#how-it-works) to move it |
 | OpenWebRX+ says "No SDR devices available": no `run: openwebrx` station is running, sdrbox writes a file the container does not read, or a decoder holds the radio | `sdrbox status` (an openwebrx station must be running), `sdrbox openwebrx render` (what it would write), the dashboard's "OpenWebRX+ bridge" panel for errors; `docker inspect openwebrx` must show `/var/lib/openwebrx` mounted |
 | OpenWebRX+ shows no devices | the container needs `/dev/bus/usb` (in the compose file) and the host must not hold the radio: stop the sdrbox station or press **Free** on that device |
+| A radio dropped off USB for a moment and OpenWebRX+ stays on "no more SDR devices available" until the container restarts | compose files of v0.10.1 and older gave the container a copy of `/dev/bus/usb` made at start; the radio came back under a new device number the container never saw. The current compose file bind-mounts `/dev/bus/usb` with `device_cgroup_rules: ["c 189:* rwm"]`. Apply it with `git pull`, then `sudo ./scripts/01-install.sh --with-debs` (or `cd openwebrx && docker compose up -d`). `docker inspect openwebrx --format '{{.HostConfig.DeviceCgroupRules}}'` must show `[c 189:* rwm]`. The drop itself is in `journalctl -k`: see [Radios disconnect](#radios-disconnect) |
+| Every listener is cut off for about 10 s when a station starts, stops or a device is freed | by design for now: sdrbox rewrites OpenWebRX+'s device list and restarts the container (one restart for a burst of changes). Running `01-install.sh` or `06-adsb.sh` restarts it too. Avoid toggling stations while people listen |
 | A radio works in OpenWebRX+ or in sdrbox, never both | only one program can open a radio. Give it to OpenWebRX+ with a `run: openwebrx` station, or keep it in sdrbox |
 
 ## Satellite schedules

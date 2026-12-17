@@ -14,7 +14,9 @@ cleanup() {
 }
 trap cleanup EXIT
 # The runner has no SDRs: drop the USB passthrough for the test.
-sed '/devices:/,/\/dev\/bus\/usb/d' docker-compose.yml > "$data/compose.yml"
+# (the cgroup rule and its value, and the /dev/bus/usb bind mount).
+sed -e '/device_cgroup_rules:/,+1d' -e '\#- /dev/bus/usb:/dev/bus/usb#d' docker-compose.yml > "$data/compose.yml"
+grep -v '^\s*#' "$data/compose.yml" | grep -q 'bus/usb\|189' && { echo "USB passthrough left in the test compose file" >&2; exit 1; }
 # Pull first, with retries (anonymously after a refused login). The image
 # lives only on Docker Hub: when the Hub refuses this runner outright, the
 # check cannot run and says so in a warning instead of failing the build.
