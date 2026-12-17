@@ -273,9 +273,9 @@ and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 ## Status
 
 Mostly tested in CI against simulated radios, recordings and containers.
-Real-hardware runs have started: a Debian 13 install on the box and an
-RTL-SDR found bugs that are fixed (0.10.0 and 0.10.1); the other radios
-still need their first run. Expect small fixes there (tool output formats
+Real-hardware runs have started: a Debian 13 install on the box with an
+RTL-SDR and an Airspy R2 found bugs that are fixed (0.10.0, 0.10.1 and
+0.11.0); the bladeRF and HackRF still need their first run. Expect small fixes there (tool output formats
 vary between versions).
 The first run is tracked in the
 [Hardware bring-up milestone](https://github.com/fantuznet/sdr-revival/milestones),
