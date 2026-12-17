@@ -57,6 +57,7 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
     osm = store.overpass_elements(folder, bounds)
     if osm["elements"]:
         sc.merge(sources.parse_overpass(osm))
+
     def near(r, margin):
         # Imports may hold a whole country: keep what matters for this map
         # (strong transmitters overload a receiver from far away).
