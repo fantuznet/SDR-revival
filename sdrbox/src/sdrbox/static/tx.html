@@ -5,35 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox · Transmit</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/base.css">
 <style>
-  :root {
-    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
-    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --idle: #98a2b3; --accent: #2457c5;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
-            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --idle: #667085; --accent: #7aa2ff; }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
-  header h1 { font-size: 17px; margin: 0; }
-  header .sp { flex: 1; }
-  header a { color: var(--accent); text-decoration: none; }
+  /* Transmit page layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); max-width: 1300px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 20px; }
-  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .card { padding: 16px; margin-bottom: 20px; }
   .form { display: grid; grid-template-columns: 170px 1fr; gap: 10px 14px; align-items: center; }
-  .form input, .form select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); width: 100%; }
-  .form input[type=checkbox] { width: auto; justify-self: start; }
+  .form input:not([type=checkbox]), .form select { width: 100%; }
+  .form input[type=checkbox] { justify-self: start; }
   .form input[type=range] { padding: 0; }
-  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
-  button:disabled { opacity: .45; cursor: default; }
+  .actions button { padding: 7px 14px; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .err { color: var(--fail); min-height: 1.2em; margin-top: 8px; }
   .notice { border-left: 4px solid var(--warn); }
@@ -45,17 +27,11 @@
   .onair { color: var(--fail); font-weight: 700; font-size: 18px; }
   .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 8px 0; }
   .bar > div { height: 100%; background: var(--fail); width: 0; }
-  table { width: 100%; border-collapse: collapse; }
   td, th { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 12px; }
-  th { color: var(--muted); font-weight: 600; }
   pre { background: var(--bg); border-radius: 8px; padding: 8px; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 8px 0 0; }
   dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 0; }
   dt { color: var(--muted); }
   dd { margin: 0; }
-  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
-  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
-  #login .card { width: min(360px, 92vw); }
-  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
 </style>
 </head>
 <body>

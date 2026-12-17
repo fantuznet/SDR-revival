@@ -2,11 +2,11 @@
 (() => {
   const {esc} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Message log</h2>
+  box.innerHTML = `<h2>Message log <span class="sub" id="msg-count"></span></h2>
     <div class="card">
       <div class="row" style="margin-top:0">
         <input id="msg-q" type="search" placeholder="Search callsign, hex, MMSI, text…"
-          style="flex:2;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
+          style="flex:2;min-width:0;">
         <select id="msg-kind"><option value="">All kinds</option>
           ${["adsb", "ais", "aprs", "pager", "ism", "acars", "other"].map((k) => `<option>${k}</option>`).join("")}</select>
         <select id="msg-since" aria-label="Time window"><option value="">Any time</option>
@@ -50,7 +50,7 @@
   });
   sdrbox.panels.push({
     render(status) {
-      if (status.store) box.querySelector("h2").textContent = `Message log (${status.store.count} stored)`;
+      if (status.store) $("msg-count").textContent = `${status.store.count} stored`;
       if (Date.now() - last > 10000) return search();
     },
   });

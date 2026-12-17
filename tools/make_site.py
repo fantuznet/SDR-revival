@@ -544,7 +544,7 @@ def build_dashboard(out: Path, seconds: float, tick: float) -> None:
         raise SystemExit("dashboard index.html changed: no <script> to put the replay shim before")
     html = html.replace("<script>", shim + "<script>", 1)
     # Shared helpers load from /static/ on a box; on the site they sit next to the page.
-    html = html.replace('src="/static/', 'src="')
+    html = html.replace('src="/static/', 'src="').replace('href="/static/', 'href="')
     (dash / "index.html").write_text(html)
     (out / "data" / "dashboard.json").write_text(
         json.dumps(record_dashboard(seconds, tick), separators=(",", ":"))

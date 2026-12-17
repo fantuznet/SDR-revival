@@ -5,24 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox · Map</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/base.css">
 <style>
-  :root {
-    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
-    --ok: #12805c; --warn: #b54708; --fail: #c4321b; --accent: #2457c5;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b313c;
-            --ok: #3ccb8f; --warn: #f5a524; --fail: #f2665a; --accent: #7aa2ff; }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
+  /* Map page layout (a full-height app: smaller type); colours and controls come from base.css. */
   html, body { height: 100%; }
-  body { margin: 0; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
-         display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; }
-  header .sp { flex: 1; }
-  header a { color: var(--accent); text-decoration: none; }
+  body { font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; }
   #wrap { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
   @media (max-width: 800px) { #wrap { grid-template-columns: 1fr; grid-template-rows: auto 70vh; } #side { order: 2; max-height: none; } }
   #side { border-right: 1px solid var(--line); background: var(--card); overflow: auto; padding: 10px 12px; }
@@ -33,12 +20,7 @@
   .lyr .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
   .lyr.na { opacity: .5; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
-  select, input[type=search], button { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
-  button { cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   input[type=range] { flex: 1; min-width: 80px; }
-  .muted { color: var(--muted); } .small { font-size: 12px; }
-  .err { color: var(--fail); }
   #mapbox { position: relative; min-height: 0; overflow: hidden; background: #aad3df30; }
   #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
   #map.drag { cursor: grabbing; }
@@ -58,10 +40,7 @@
   #detail { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
   #detail dl { display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; margin: 6px 0; }
   #detail dt { color: var(--muted); } #detail dd { margin: 0; word-break: break-word; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
-  #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
-  #login .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; width: min(360px, 92vw); }
-  #login input { font: inherit; width: 100%; padding: 6px 8px; margin: 10px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  #side .dot, #list .dot { margin-right: 4px; vertical-align: 0; }
   details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 10px; }
   details ul { margin: 4px 0 0 16px; padding: 0; }
 </style>
@@ -71,7 +50,7 @@
   <h1>sdrbox · Map</h1>
   <span class="muted small" id="summary">loading…</span>
   <span class="sp"></span>
-  <span id="demo-tag" class="muted small" hidden title="--simulate demo: the traffic is made up">demo traffic</span>
+  <span id="demo-tag" class="tag" hidden title="--simulate demo: the traffic is made up">demo traffic</span>
   <a href="/">← Dashboard</a>
 </header>
 <div id="wrap">

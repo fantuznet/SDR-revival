@@ -5,11 +5,11 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Clean up recordings</h2>
+  box.innerHTML = `<h2>Clean up recordings</h2>
     <div class="card">
       <div class="small" id="rc-disk"></div>
       <div style="overflow:auto;margin-top:6px"><table id="rc-folders"></table></div>
-      <h3 style="margin:12px 0 4px">Delete by age</h3>
+      <h3>Delete by age</h3>
       <div class="row" style="align-items:center;flex-wrap:wrap" id="rc-form">
         <span class="small">Recordings older than</span>
         <select id="rc-age" aria-label="Older than">
@@ -48,7 +48,7 @@
         shown.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td class="small">${esc(f.description)}</td><td>${f.count}</td>
           <td>${size(f.bytes)}</td><td class="small">${day(f.oldest)}</td><td>${f.protected || ""}</td>
           <td>${f.count ? `<button class="small" data-view="${esc(f.name)}">Show</button>` : ""}</td></tr>`).join("")
-      : `<tr><td class="muted">No recordings folders in ${esc(info.data_dir)} yet.</td></tr>`);
+      : `<tr><td class="empty">No recordings folders in ${esc(info.data_dir)} yet.</td></tr>`);
     $("rc-pick").innerHTML = shown.map((f) => `<label><input type="checkbox" data-folder="${esc(f.name)}" ${picked.has(f.name) ? "checked" : ""}> ${esc(f.name)}</label>`).join("") || `<span class="muted">no folders</span>`;
     $("rc-preview").disabled = !shown.length;
   }
@@ -58,7 +58,7 @@
     const r = await api(`/api/recordings/items?folder=${encodeURIComponent(folder)}&sort=${sort}`);
     if (!r.ok) return;
     const {items} = await r.json();
-    $("rc-folder-view").innerHTML = `<h3 style="margin:4px 0">${esc(folder)} <span class="muted small">${items.length} shown</span>
+    $("rc-folder-view").innerHTML = `<h3>${esc(folder)} <span class="muted small">${items.length} shown</span>
         <select id="rc-sort" class="small" aria-label="Sort">${["oldest", "newest", "largest"].map((s) => `<option ${s === sort ? "selected" : ""}>${s}</option>`).join("")}</select>
         <button class="small" id="rc-close">Close</button></h3>
       <div style="max-height:280px;overflow:auto"><table>

@@ -11,13 +11,13 @@
   const {esc, api, hz} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Invent <span class="muted small" style="text-transform:none;letter-spacing:0">receive-only experiments</span></h2>
+  box.innerHTML = `<h2>Invent <span class="sub">receive-only experiments</span></h2>
     <div class="card" id="iv-card">
       <div class="muted small" id="iv-note"></div>
       <div class="small" id="iv-busy" hidden><span class="busy-note" id="iv-busytext"></span> <button id="iv-cancel" class="small">Cancel</button></div>
       <div class="row" style="margin:0 0 8px">
         <input id="iv-filter" placeholder="Filter: meteors, aircraft, WiFi…" aria-label="Filter inventions"
-          style="flex:1;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
+          style="flex:1;min-width:0;">
         <select id="iv-sort" aria-label="Sort inventions" style="flex:none">
           <option value="score">Best picks first</option>
           <option value="inventiveness">Most inventive</option>
@@ -38,14 +38,14 @@
           <div class="job" style="margin:0">
             <b class="small">Demo</b> <span class="muted small">simulated scene, checks its own answer</span>
             <div class="row"><input id="iv-seed" type="number" value="1" min="0" aria-label="Demo seed" title="Random seed"
-              style="width:70px;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
+              style="width:70px;">
               <button class="primary" id="iv-demo">Run demo</button></div>
           </div>
           <div class="job" style="margin:0">
             <b class="small">Recording or log</b> <span class="muted small" id="iv-input"></span>
             <div class="row"><select id="iv-file" aria-label="Recording or log"></select></div>
             <div class="row"><input id="iv-opts" placeholder="options: key=value; key=value" aria-label="Options"
-              style="flex:1;min-width:0;font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)">
+              style="flex:1;min-width:0;">
               <button id="iv-run">Run</button></div>
           </div>
           <div class="job" style="margin:0" id="iv-livebox">
@@ -113,7 +113,7 @@
           <td class="small" style="white-space:nowrap">${stars(it.usefulness)}</td>
           <td class="small" style="white-space:nowrap">${stars(it.difficulty)}</td>
           <td class="small">${onRadio(it) ? '<span class="tag">radio</span>' : liveKind(it) ? '<span class="tag">feed</span>' : ""}</td></tr>`).join("")
-      : `<tr><td class="muted">${items.length ? "Nothing matches." : catalogueState === "loading" ? "Loading the catalogue…" : 'No experiments to show. <button id="iv-retry" class="small">Try again</button>'}</td></tr>`;
+      : `<tr><td class="empty">${items.length ? "Nothing matches." : catalogueState === "loading" ? "Loading the catalogue…" : 'No experiments to show. <button id="iv-retry" class="small">Try again</button>'}</td></tr>`;
     const retry = $("iv-retry");
     if (retry) retry.addEventListener("click", loadCatalogue);
   }

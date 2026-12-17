@@ -43,6 +43,27 @@ panel does no work. What the page may cost is held to a budget in CI:
 event sizes, requests, drawing time, DOM size, memory growth), with the
 numbers in the job summary of "Dashboard in a browser".
 
+## One look on every page
+
+The dashboard, the map (`/map`) and the transmit page (`/tx`) share one
+stylesheet, `static/base.css`: colours (light and dark follow the
+computer's setting), type, cards, tables, buttons and fields. Every panel
+uses the same parts, so a new panel needs no styles of its own:
+
+| Part | How a panel writes it |
+| --- | --- |
+| Panel heading | `<h2>Name <span class="sub">what it is for</span></h2>`, then one or more `.card`; the page adds **Hide** and a jump-bar link |
+| A count next to the heading | a `<span>` inside the heading (never replace the heading's text: that drops **Hide**) |
+| A part inside a card | `<h3>` |
+| Nothing to show yet | `<tr><td class="empty">…</td></tr>` or `<div class="empty">…</div>` |
+| Error, note, notice | `class="err"`, `class="muted small"`, `<div class="note warn">` |
+| Buttons and fields | plain `<button>`, `<select>`, `<input>` (13 px everywhere); `class="primary"` for the main action, `class="small"` for minor ones |
+| Colours | only the variables in `base.css` (`--accent`, `--ok`, `--warn`, `--fail`, `--muted`, `--line`…), also in drawings (`style="stroke:var(--line)"`), so dark mode works |
+
+The "Dashboard in a browser" CI job checks this in light and dark
+(`test_panels_share_one_look`). The touch kiosk (`/kiosk`) keeps its own
+larger, dark style on purpose.
+
 ## Every radio's menu
 
 Each receiver card has one dropdown and a **Start** button. The dropdown

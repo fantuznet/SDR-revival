@@ -2,7 +2,7 @@
 (() => {
   const {esc} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Schedule</h2>
+  box.innerHTML = `<h2>Schedule</h2>
     <div class="card"><div class="muted small" id="sch-info"></div>
     <div style="max-height:420px;overflow:auto"><table id="sch-table"></table></div></div>`;
   document.getElementById("panels-side").appendChild(box);

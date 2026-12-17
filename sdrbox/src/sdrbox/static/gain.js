@@ -10,24 +10,23 @@
 (() => {
   const {esc, api, hz} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
-  const field = "font:inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text)";
   const box = document.createElement("div");
-  box.innerHTML = `<h2 style="margin-top:22px">Gain &amp; sensitivity <span class="muted small" style="text-transform:none;letter-spacing:0">per radio and band, auto-tuned</span></h2>
+  box.innerHTML = `<h2>Gain &amp; sensitivity <span class="sub">per radio and band, auto-tuned</span></h2>
     <div class="card" id="gn-card">
       <div class="small muted">Each radio's real gain stages. Stations without a gain of their own are tuned
         right before they start when the radio has no fresh setting for the band, then learn from what they decode.
         <a href="https://github.com/fantuznet/sdr-revival/blob/main/docs/gain.md" target="_blank" rel="noopener">How it works</a></div>
       <details id="gn-policy-box" style="margin:8px 0"><summary class="small"><b>Auto-tune policy</b> <span class="muted" id="gn-policy-sum"></span></summary>
         <div class="row small" style="flex-wrap:wrap;gap:8px;margin-top:6px">
-          <label>Before a station starts <select id="gn-prelaunch" style="${field}">
+          <label>Before a station starts <select id="gn-prelaunch">
             <option value="quick">quick tune when needed</option><option value="stored">use stored only</option><option value="off">off (programs' default)</option></select></label>
-          <label>Learn from decodes <select id="gn-refine" style="${field}">
+          <label>Learn from decodes <select id="gn-refine">
             <option value="off">off</option><option value="observe">observe</option><option value="explore">explore (try neighbours)</option></select></label>
-          <label>Re-tune after <input id="gn-age" type="number" min="1" step="1" style="width:60px;${field}"> days</label>
-          <label>Headroom <input id="gn-headroom" type="number" min="0" step="0.5" style="width:56px;${field}"> dB</label>
-          <label>Knee <input id="gn-knee" type="number" min="1" step="0.5" style="width:56px;${field}"> dB</label>
-          <label>Trial <input id="gn-trial" type="number" min="1" step="1" style="width:52px;${field}"> h</label>
-          <label>Airspy <select id="gn-airspy" style="${field}"><option>linearity</option><option>sensitivity</option></select></label>
+          <label>Re-tune after <input id="gn-age" type="number" min="1" step="1" style="width:60px"> days</label>
+          <label>Headroom <input id="gn-headroom" type="number" min="0" step="0.5" style="width:56px"> dB</label>
+          <label>Knee <input id="gn-knee" type="number" min="1" step="0.5" style="width:56px"> dB</label>
+          <label>Trial <input id="gn-trial" type="number" min="1" step="1" style="width:52px"> h</label>
+          <label>Airspy <select id="gn-airspy"><option>linearity</option><option>sensitivity</option></select></label>
           <label title="The HackRF RF amp gives the best noise figure and overloads first"><input type="checkbox" id="gn-amp"> HackRF RX amp in tuning</label>
           <button id="gn-policy-save">Save</button>
         </div>
@@ -75,7 +74,7 @@
         <span data-out="${esc(s.name)}" style="width:52px;text-align:right"></span></label>`;
     }).join("");
     const preset = radio.presets.length
-      ? `<label class="small" style="display:flex;gap:6px;align-items:center"><select data-preset style="${field}">
+      ? `<label class="small" style="display:flex;gap:6px;align-items:center"><select data-preset>
           <option value="">stages by hand</option>${radio.presets.map((p) => `<option>${p}</option>`).join("")}</select>
           <input type="range" data-step min="0" max="21" step="1" value="14" style="flex:1"><span data-stepout style="width:28px"></span></label>`
       : "";
@@ -131,13 +130,13 @@
       <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:6px">
         <div><b class="small">Running with</b><div data-running class="small"></div>
           <div class="row small" style="margin-top:6px;flex-wrap:wrap">
-            <input data-freq style="flex:none" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at" style="width:130px;${field}">
-            <select data-mode aria-label="Tune mode" style="flex:none;width:auto;${field}"><option value="quick">quick</option><option value="full">full sweep</option></select>
+            <input data-freq style="flex:none" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at" style="width:130px">
+            <select data-mode aria-label="Tune mode" style="flex:none;width:auto"><option value="quick">quick</option><option value="full">full sweep</option></select>
             <label title="Stop the station using this radio while tuning, then start it again"><input type="checkbox" data-pause> pause the station</label>
             <button data-tune class="primary">Tune now</button><button data-cancel hidden>Cancel</button></div></div>
         <div><b class="small">Set by hand</b> <span class="muted small">pinned per band, wins over tuning</span>
           <div data-controls>${controls(radio)}</div>
-          <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:110px;${field}">
+          <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:110px">
             <button data-pin>Pin for band</button><button data-unpin>Unpin</button></div></div>
       </div>
       <div data-bands style="margin-top:6px;overflow:auto"></div>
@@ -238,7 +237,7 @@
           return `<tr><td>${esc(b.band_key)}</td><td>${setting}</td><td>${esc(b.pin ? "pinned" : b.method || "-")}${b.failed ? ` <span class="err" title="${esc(b.failed)}">⚠</span>` : ""}</td>
             <td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td><td>${traffic || "-"}</td>
             <td><button class="small" data-use="${esc(b.band_key)}" title="Load into the sliders">Edit</button> <button class="small" data-forget="${esc(b.band_key)}">Forget</button></td></tr>`;
-        }).join("") + "</table>" : `<div class="muted small">Nothing stored yet: press Tune now, or start a station.</div>`);
+        }).join("") + "</table>" : `<div class="empty">Nothing stored yet: press Tune now, or start a station.</div>`);
       patch(el.querySelector("[data-tx]"), radio.tx ? `<b>TX stages</b>: ${radio.tx.stages.map((s) => `${esc(s.name)} ${s.min}…${s.max} dB`).join(" · ")}
         · overall ${radio.tx.overall[0]}…${radio.tx.overall[1]} dB, capped at <b>${radio.tx.max_gain} dB</b> by tx_console max_gain${radio.tx.allow_amp ? " · amp allowed" : " · amp off"} (set on the TX page)` : "");
     }

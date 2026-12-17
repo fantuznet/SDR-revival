@@ -30,8 +30,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
   official mirror, Docker Hub pulls on runners go through `mirror.gcr.io`
   first, and pinned downloads retry. Real failures (a missing package, a
   conflict, a failing test) still fail at once.
+- Dashboard, map and transmit pages share one stylesheet (`static/base.css`)
+  and every panel follows the same conventions: one size for buttons and
+  fields, the same sub-headings, empty-state lines and notices
+  ([docs/dashboard.md](docs/dashboard.md#one-look-on-every-page)).
 
 ### Fixed
+
+- Dashboard: the Message log and Captures panels lost their **Hide** button
+  and jump-bar link at the first live update. Dark mode: text fields in the
+  Gain, Antenna survey and other panels were white, links (RF map places,
+  "How it works") were dark blue, and the GPS sky, APRS polar plot and
+  gadget badges used light-only colours. WSPR and APRS, Gadgets and Pagers
+  no longer show empty headings when there is nothing to show.
+- GPS: the clock calibration and the decoded-feed line are written before
+  the measurement counts as finished (a test that read the feed right after
+  could miss it).
 
 - Antenna survey "Extra bands": plain numbers are now MHz (`144:146`,
   `430-440`, `1090`), units are case-insensitive, each band may be up to

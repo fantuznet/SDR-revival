@@ -16,7 +16,7 @@
     .adsbv circle.hit { fill: transparent; }
     .adsbv circle.hit:hover { fill: currentColor; }
   </style>
-  <h2 style="margin-top:22px">ADS-B receivers <span class="muted small" style="text-transform:none;letter-spacing:0">all radios on one map, compared</span></h2>
+  <h2>ADS-B receivers <span class="sub">all radios on one map, compared</span></h2>
   <div class="card adsbv" id="ab-card">
     <div class="small" id="ab-notes"></div>
     <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));align-items:start;margin-top:8px">
