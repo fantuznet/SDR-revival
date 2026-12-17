@@ -200,6 +200,10 @@ is tuned 100 kHz below the fox so the DC spike stays out of the channel.
 In the last metres the meter saturates: add an attenuator, or turn so your
 body shields the antenna and listen for the dip.
 
+The dashboard's **Fox hunt** panel does the same in the browser on any
+free radio, and keeps readings with bearings and places to work out where
+the bearings cross: [tracks.md](tracks.md#fox-hunt).
+
 ## Waterfall painter
 
 ```sh

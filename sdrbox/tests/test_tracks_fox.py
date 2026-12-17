@@ -1,0 +1,333 @@
+"""Tracks (senders over time, links between them), the live feed's details and the fox hunt."""
+
+import json
+import math
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sdrbox.config import Config, DeviceSpec, Station
+from sdrbox.store import Store
+
+from sdrbox import foxhunt, tracks
+
+
+def _rows(store, since=0):
+    return tracks._rows(store, tracks.KINDS, since, 100_000)
+
+
+def _store(tmp_path, items):
+    s = Store(tmp_path / "m.db")
+    for ts, station, decoder, data in items:
+        s.add(station, data, ts, decoder)
+    return s
+
+
+def test_level_and_frequency_from_decoder_output():
+    assert tracks.level_of({"rssi": -18.44}) == {"value": -18.4, "unit": "dBFS"}
+    assert tracks.level_of({"level": -21.4, "snr": 9}) == {"value": -21.4, "unit": "dB", "snr": 9.0}
+    assert tracks.level_of({"rssi": True}) is None
+    assert tracks.level_of({"temperature_C": 3}) is None
+    assert tracks.freq_of({"freq": 433.92}) == pytest.approx(433.92e6)
+    assert tracks.freq_of({"freq": 131725000}) == 131725000
+    assert tracks.freq_of({}) is None
+
+
+def test_live_counts_seen_new_back_and_other_stations():
+    live = tracks.Live(lambda st: {"adsb1": "readsb", "adsb2": "dump1090"}.get(st))
+    m = live.add(
+        "adsb1", 1000.0, {"hex": "4B1805", "flight": "SWR123 ", "rssi": -20.0, "alt_baro": 37000}
+    )
+    assert m["kind"] == "adsb" and m["ident"] == "4b1805" and m["seen"] == 1
+    assert m["level"]["value"] == -20.0
+    assert ["alt", "37000 ft"] in m["facts"]
+    m = live.add("adsb2", 1010.0, {"hex": "4b1805", "rssi": -12.5})
+    assert m["seen"] == 2 and m["also"] == {"adsb1": {"level": -20.0, "last": 1000.0}}
+    m = live.add("adsb1", 1010.0 + 4000, {"hex": "4b1805"})
+    assert m["back_after_s"] == 4000 and "also" not in m  # adsb2 heard it over 5 min ago
+    # a message without a sender is described but not tracked
+    assert "seen" not in live.add("x", 1.0, {"note": "hello"})
+
+
+def test_live_is_bounded():
+    live = tracks.Live(max_tracks=3)
+    for i in range(10):
+        live.add("ism", float(i), {"model": "T", "id": i}, decoder="rtl_433")
+    assert len(live) == 3
+
+
+def test_manager_annotates_the_feed():
+    from sdrbox.inventory import SimulatedBackend
+    from sdrbox.manager import Manager
+
+    cfg = Config(devices={}, stations={})
+    m = Manager(cfg, SimulatedBackend([]))
+    m.annotators.append(lambda st, t, d: {"kind": "x"})
+    m.annotators.append(lambda st, t, d: 1 / 0)  # a broken one loses nothing
+    m.publish("s", {"a": 1}, 5.0)
+    assert m.feed[-1]["meta"] == {"kind": "x"} and m.feed[-1]["data"] == {"a": 1}
+
+
+def test_build_links_flights_operators_radios_and_together(tmp_path):
+    t0 = time.time() - 3000
+    items = []
+    for k in range(5):
+        t = t0 + k * 600
+        items += [
+            (t, "adsb", "readsb", {"hex": "4b1805", "flight": "EZS45KP", "rssi": -20 + k}),
+            (t + 1, "adsb-b", "dump1090", {"hex": "4b1805", "flight": "EZS45KP", "rssi": -10}),
+            (
+                t + 2,
+                "acars",
+                "acarsdec",
+                {"tail": ".HB-JXA", "flight": "EZS45KP", "text": "x", "label": "H1"},
+            ),
+            (t + 3, "aprs", "direwolf", {"src": "HB9XYZ-9", "dst": "APRS", "info": ">hi"}),
+            (t + 4, "aprs", "direwolf", {"src": "HB9XYZ-7", "dst": "APRS", "info": ">hi"}),
+            (t + 100, "ism", "rtl_433", {"model": "Bresser-5in1", "id": 7, "temperature_C": 3}),
+            (t + 100.5, "ism", "rtl_433", {"model": "Bresser-Rain", "id": 8, "rain_mm": 1}),
+            (
+                t + 200,
+                "ism",
+                "rtl_433",
+                {"model": "Schrader-TPMS", "id": "A1", "pressure_kPa": 230},
+            ),
+            (
+                t + 200.5,
+                "ism",
+                "rtl_433",
+                {"model": "Schrader-TPMS", "id": "A2", "pressure_kPa": 230},
+            ),
+        ]
+    store = _store(tmp_path, items)
+    res = tracks.build(_rows(store))
+    by = {(lk["type"], tuple(lk["members"])) for lk in res["links"]}
+    assert ("same flight", ("adsb:4b1805", "acars:HB-JXA")) in by
+    assert ("same operator", ("aprs:HB9XYZ-7", "aprs:HB9XYZ-9")) in by
+    radios = [lk for lk in res["links"] if lk["type"] == "several radios"]
+    assert radios[0]["members"] == ["adsb:4b1805"] and radios[0]["best"] == "adsb-b"
+    together = {tuple(lk["members"]) for lk in res["links"] if lk["type"] == "together"}
+    assert ("ism:7", "ism:8") in together
+    assert not any("A1" in "".join(p) for p in together)  # tyre sensors never grouped
+    t = next(x for x in res["tracks"] if x["ident"] == "4b1805")
+    assert t["count"] == 10 and t["stations"]["adsb-b"]["level"] == -10.0 and t["links"] >= 2
+    assert next(x for x in res["tracks"] if x["ident"] == "A1")["tpms"] is True
+    assert res["kinds"]["ism"] == 4
+    assert [x["ident"] for x in tracks.build(_rows(store), q="hb9xyz")["tracks"]] == [
+        "HB9XYZ-7",
+        "HB9XYZ-9",
+    ]
+
+
+def test_hunter_catches_matched_to_decodes(tmp_path):
+    t = time.time() - 100
+    store = _store(
+        tmp_path,
+        [
+            (t, "ism", "rtl_433", {"model": "Nexus-TH", "id": 12, "freq": 433.92}),
+            (t + 50, "ism", "rtl_433", {"model": "Far-Off", "id": 13, "freq": 868.3}),
+        ],
+    )
+    catches = [
+        {"time": t + 0.4, "freq": 433.95e6, "summary": "OOK"},
+        {"time": t + 50.2, "freq": 433.92e6, "summary": "OOK"},  # decode was on 868
+        {"time": t + 30, "freq": 433.92e6},
+    ]
+    res = tracks.build(_rows(store), catches=catches)
+    assert [(c["decode"]["ident"], c["dt_s"]) for c in res["catches"]] == [("12", 0.4)]
+    assert any(lk["type"] == "burst decoded" for lk in res["links"])
+
+
+def test_one_sender_timeline(tmp_path):
+    now = time.time()
+    store = _store(
+        tmp_path,
+        [
+            (
+                now - 3600 * k,
+                "ais",
+                "ais",
+                {"mmsi": 269000001, "lat": 46.4, "lon": 6.5, "signalpower": -30 + k, "speed": 7.5},
+            )
+            for k in range(5)
+        ],
+    )
+    res = tracks.one(_rows(store), "ais", "269000001", now, 86400)
+    assert sum(res["counts"]) == 5 and len(res["path"]) == 5
+    assert [p[1] for p in res["levels"]["ais"]] == [-26.0, -27.0, -28.0, -29.0, -30.0]
+    assert ["speed", "7.5 kn"] in res["facts"]
+
+
+def _app(tmp_path, monkeypatch, store, catches=()):
+    hunt = tmp_path / "data" / "hunt"
+    hunt.mkdir(parents=True)
+    (hunt / "hunt.jsonl").write_text("".join(json.dumps(c) + "\n" for c in catches))
+    st = Station("adsb", "rtl", "decoder", freq=1090_000_000, decoder="readsb")
+    cfg = Config(devices={"rtl": DeviceSpec("rtl", {})}, stations={"adsb": st})
+    monkeypatch.setenv("SDRBOX_LOCATION_FILE", str(tmp_path / "nowhere.yaml"))
+    manager = SimpleNamespace(
+        config=cfg,
+        settings=SimpleNamespace(data_dir=tmp_path / "data"),
+        message_store=store,
+        annotators=[],
+        station=lambda n: cfg.stations.get(n),
+    )
+    app = FastAPI()
+    exts = []
+    for mod in (tracks, foxhunt):
+        ext = mod.make_extension(SimpleNamespace(), cfg, manager)
+        ext.routes(app)
+        exts.append(ext)
+    return TestClient(app), manager, exts
+
+
+def test_tracks_api_and_feed_annotation(tmp_path, monkeypatch):
+    now = time.time()
+    store = _store(
+        tmp_path, [(now - 60, "adsb", "readsb", {"hex": "abc123", "flight": "TEST1", "rssi": -9})]
+    )
+    client, manager, (tr, _fox) = _app(tmp_path, monkeypatch, store)
+    tr.attach(manager)
+    assert manager.annotators == [tr.annotate]
+    meta = tr.annotate("adsb", now, {"hex": "abc123", "rssi": -9.5})
+    assert meta["tuned"] == 1090_000_000 and meta["device"] == "rtl" and meta["decoder"] == "readsb"
+    r = client.get("/api/tracks?window=1h").json()
+    assert r["available"] and r["tracks"][0]["ident"] == "abc123" and r["rows"] == 1
+    assert client.get("/api/tracks?window=bad").status_code == 400
+    assert client.get("/api/tracks?kind=nope").status_code == 400
+    one = client.get("/api/tracks/one?kind=adsb&ident=abc123").json()
+    assert one["stations"]["adsb"]["device"] == "rtl" and one["latest"]["label"] == "TEST1"
+    assert client.get("/api/tracks/one?kind=adsb&ident=ffffff").status_code == 404
+
+
+# -- fox hunt --------------------------------------------------------------
+
+
+def _dest(lat, lon, bearing, metres):
+    b = math.radians(bearing)
+    return (
+        lat + math.degrees(metres * math.cos(b) / foxhunt.EARTH_M),
+        lon + math.degrees(metres * math.sin(b) / (foxhunt.EARTH_M * math.cos(math.radians(lat)))),
+    )
+
+
+def test_bearings_cross_at_the_fox():
+    from sdrbox import positions
+
+    fox = (47.0, 8.0)
+    readings = []
+    for start_bearing, dist in ((0, 800), (100, 600), (220, 1200)):
+        lat, lon = _dest(*fox, start_bearing, dist)  # a place around the fox
+        b = positions.bearing_deg((lat, lon), fox)
+        readings.append({"lat": lat, "lon": lon, "bearing": round(b + 1.0, 1), "freq": 145e6})
+    est = foxhunt.estimate(readings)
+    assert est["ok"] and est["behind"] == 0
+    assert positions.distance_km((est["lat"], est["lon"]), fox) * 1000 < 40
+    assert est["spread_m"] < 30
+
+
+def test_bearings_parallel_behind_and_too_few():
+    assert foxhunt.estimate([{"lat": 47, "lon": 8, "bearing": 0}]) is None
+    par = [{"lat": 47, "lon": 8, "bearing": 0}, {"lat": 47, "lon": 8.01, "bearing": 1}]
+    assert foxhunt.estimate(par)["ok"] is False
+    lat, lon = _dest(47, 8, 90, 500)
+    back = [{"lat": 47, "lon": 8, "bearing": 270}, {"lat": lat, "lon": lon, "bearing": 0}]
+    est = foxhunt.estimate(back)
+    assert est["ok"] and est["behind"] == 1 and "point away" in est["why"]
+
+
+def test_clean_reading_checks_input():
+    r = foxhunt.clean(
+        {
+            "freq": 145.5e6,
+            "level": "-60.04",
+            "bearing": 370,
+            "lat": 47,
+            "lon": 8,
+            "where": "phone",
+            "x": 1,
+        },
+        now=5,
+    )
+    assert r == {
+        "time": 5,
+        "freq": 145500000,
+        "level": -60.0,
+        "bearing": 10.0,
+        "lat": 47.0,
+        "lon": 8.0,
+        "where": "phone",
+    }
+    for bad in (
+        {},
+        {"freq": "abc"},
+        {"freq": 1e6, "lat": 47},
+        {"freq": 1e6, "lat": 91, "lon": 0},
+        {"freq": float("nan")},
+    ):
+        with pytest.raises(foxhunt.FoxError):
+            foxhunt.clean(bad)
+
+
+def test_strongest_reading():
+    rs = [
+        {"level": -70, "floor": -90},
+        {"level": -50, "floor": -60},
+        {"level": -55, "floor": -85},
+        {"freq": 1},
+    ]
+    assert foxhunt.strongest(rs)["index"] == 2
+
+
+def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
+    now = time.time()
+    store = _store(
+        tmp_path, [(now - 5, "ism", "rtl_433", {"model": "Remote", "id": 3, "freq": 433.93})]
+    )
+    catches = [
+        {"time": now - 3, "freq": 433.9e6, "snr_db": 15, "summary": "OOK"},
+        {"time": now - 3, "freq": 868e6},
+    ]
+    client, _m, _ = _app(tmp_path, monkeypatch, store, catches)
+    assert client.get("/api/fox").json()["readings"] == []
+    fox = (47.0, 8.0)
+    for b0 in (0, 120):
+        lat, lon = _dest(*fox, b0, 700)
+        from sdrbox import positions
+
+        r = client.post(
+            "/api/fox/reading",
+            json={
+                "hunt": "park",
+                "freq": 433.92e6,
+                "level": -50,
+                "floor": -80,
+                "lat": lat,
+                "lon": lon,
+                "bearing": positions.bearing_deg((lat, lon), fox),
+                "note": "=cmd()",
+            },
+        )
+        assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["hunt"] == "park" and len(v["readings"]) == 2 and v["estimate"]["ok"]
+    assert abs(v["readings"][0]["to_estimate_m"] - 700) < 20
+    assert [c["freq"] for c in v["related"]["catches"]] == [433.9e6]
+    assert v["related"]["decodes"][0]["ident"] == "3"
+    assert client.post("/api/fox/reading", json={"hunt": "../x", "freq": 1e6}).status_code == 400
+    assert client.post("/api/fox/reading", json={"hunt": "park"}).status_code == 400
+    gj = client.get("/api/fox/export?hunt=park").json()
+    assert len(gj["features"]) == 3 and gj["features"][-1]["properties"]["estimate"]
+    csv_text = client.get("/api/fox/export?hunt=park&format=csv").text
+    assert "'=cmd()" in csv_text
+    assert client.get("/api/fox/export?hunt=park&format=kml").status_code == 400
+    assert (
+        len(client.post("/api/fox/forget", json={"hunt": "park", "index": 0}).json()["readings"])
+        == 1
+    )
+    assert client.post("/api/fox/forget", json={"hunt": "park", "index": 9}).status_code == 400
+    assert client.post("/api/fox/forget", json={"hunt": "park"}).json()["hunts"] == []
+    assert not (Path(tmp_path) / "data" / "fox" / "park.jsonl").exists()

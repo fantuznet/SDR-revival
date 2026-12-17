@@ -10,7 +10,7 @@
       <h3>Sensor bestiary <span class="muted small" id="gd-count"></span></h3>
       <div id="gd-badges" class="small" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px"></div>
       <div style="max-height:240px;overflow:auto"><table id="gd-species"></table></div>
-      <h3>Signal hunter</h3>
+      <h3>Signal hunter <span class="sub" id="gd-hunting"></span></h3>
       <div style="max-height:240px;overflow:auto"><table id="gd-catches"></table></div>
       </div>
     </div>`;
@@ -38,12 +38,22 @@
         b.table.map((s) => `<tr><td>${icons[s.class] || "?"}</td><td>${esc(s.model)}</td><td>${esc(s.class)}</td>
           <td>${s.count}</td><td>${s.individuals}</td><td>${esc(s.rarity)}</td><td class="small">${when(s.last)}</td></tr>`).join("")
       : `<tr><td class="empty">No rtl_433 decodes yet: add a decoder: rtl_433 station.</td></tr>`;
+    $("gd-hunting").innerHTML = res.hunting && res.hunting.length
+      ? `<span class="tag ok">running: ${esc(res.hunting.join(", "))}</span>`
+      : `<span class="muted">not running: pick “Burst hunter 433/868 MHz” in a radio's menu</span>`;
     $("gd-catches").innerHTML = res.catches.length
-      ? "<tr><th>When</th><th>MHz</th><th>ms</th><th>dB</th><th>What it looks like</th></tr>" +
+      ? "<tr><th>When</th><th>MHz</th><th>ms</th><th>dB</th><th>What it looks like</th><th>Decoded as</th><th></th></tr>" +
         res.catches.map((c) => `<tr><td class="small">${when(c.time)}</td><td>${(c.freq / 1e6).toFixed(4)}</td>
-          <td>${c.duration_ms}</td><td>+${c.snr_db}</td><td class="small">${esc(c.summary)}${c.file ? ` <code>${esc(c.file)}</code>` : ""}</td></tr>`).join("")
+          <td>${c.duration_ms}${c.cut ? "+" : ""}</td><td>+${c.snr_db}</td><td class="small">${esc(c.summary)}${c.file ? ` <code>${esc(c.file)}</code>` : ""}</td>
+          <td class="small">${c.decoded ? `<a href="/track?focus=${encodeURIComponent(c.decoded.kind + ":" + c.decoded.ident)}#p-tracks">${esc(c.decoded.label || c.decoded.kind)} ${esc(c.decoded.ident)}</a>` : `<span class="muted">—</span>`}</td>
+          <td><button class="small" data-fox="${c.freq}" title="Open the fox hunt meter on this frequency">Fox</button></td></tr>`).join("")
       : `<tr><td class="empty">No catches in <code>${esc(res.hunt_dir)}</code> yet (sdrdsp gadget hunt).</td></tr>`;
   }
+
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fox]");
+    if (b) document.dispatchEvent(new CustomEvent("sdrbox-fox", {detail: {freq: Number(b.dataset.fox)}}));
+  });
 
   sdrbox.panels.push({ render() { if (Date.now() - last > 30000) return load(); } });
 })();

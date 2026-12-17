@@ -22,6 +22,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
   from anywhere. A panel's extension names its page (`page = "track"`).
   The demo website's dashboard replay has the same pages.
 
+### Added
+
+- Tracks panel: every sender (aircraft, ship, APRS station, pager, sensor)
+  over a window, with how often and by which stations it was heard, its
+  level per station, a timeline and links: an aircraft and its ACARS, APRS
+  stations of one callsign, one sender heard by several radios (which hears
+  it best), hunter bursts a decoder understood, senders always heard
+  together (never tyre sensors). `GET /api/tracks`, `/api/tracks/one`.
+- Fox hunt panel: a live level meter with peak, floor and an optional beep
+  on any free radio; readings with bearing and place per hunt; where the
+  bearings cross, with a warning for bearings that point away; what else
+  the box saw on that frequency (hunter catches, decodes, TDOA fixes);
+  GeoJSON and CSV export. `GET/POST /api/fox`.
+- Live Decoded feed: each decode shows its kind, sender (linked to its
+  track), signal level, frequency and radio, new / n-th time / back after
+  a gap, other stations that heard it, position and key facts.
+- Signal hunter: whether a hunter station runs, what a decoder made of each
+  catch, and a button that sends a catch's frequency to the fox meter.
+
 ## [0.10.1] - 2026-12-17
 
 ### Added

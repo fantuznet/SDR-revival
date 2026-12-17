@@ -119,15 +119,47 @@ def make_extension(args, config, manager):
                     "achievements": best["achievements"],
                 },
                 "hunt_dir": str(hunt_dir),
-                "catches": hunt.read_log(hunt_dir / "hunt.jsonl", 25),
+                "catches": self._decoded(hunt.read_log(hunt_dir / "hunt.jsonl", 25)),
             }
             self._cache = (now, view)
             return view
 
+        def _decoded(self, catches: list[dict]) -> list[dict]:
+            """Each catch with what a decoder made of it at the same moment, if anything."""
+            store = getattr(manager, "message_store", None)
+            times = [c["time"] for c in catches if isinstance(c.get("time"), int | float)]
+            if store is None or not times:
+                return catches
+            from . import tracks
+
+            try:
+                rows = tracks._rows(store, ("ism", "pager", "other"), min(times) - 5, 20_000)
+            except Exception:  # a locked database must not break the panel
+                return catches
+            found = tracks.build(rows, catches=catches)["catches"]
+            by_time = {m["time"]: m["decode"] for m in found}
+            return [
+                {**c, "decoded": by_time[c.get("time")]} if c.get("time") in by_time else c
+                for c in catches
+            ]
+
+        def _hunting(self) -> list[str]:
+            """Stations running the signal hunter now."""
+            out = []
+            try:
+                for name in manager.supervisor.jobs():
+                    st = manager.station(name)
+                    if st is not None and st.run == "sdrdsp" and st.extra.get("command") == "hunt":
+                        out.append(name)
+            except Exception:  # a manager stand-in in tests
+                pass
+            return out
+
         def routes(self, app):
             @app.get("/api/gadgets")
             def gadgets():
-                return self.snapshot()
+                snap = self.snapshot()
+                return {**snap, "hunting": self._hunting()} if snap.get("available") else snap
 
         def _refresh(self) -> None:
             if self._building.locked():
