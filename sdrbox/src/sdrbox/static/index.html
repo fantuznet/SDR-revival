@@ -24,7 +24,10 @@
   .row select { flex: 1; min-width: 0; }
   .feed { max-height: 520px; overflow: auto; }
   .feed .msg { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .feed code { word-break: break-word; }
+  .feed code { word-break: break-word; display: block; margin-top: 2px; }
+  .feed .msg > * { vertical-align: middle; }
+  .fv-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .fv-id { font-weight: 600; font-family: ui-monospace, monospace; }
   #error { color: var(--fail); }
   #live { font-size: 12px; }
   #live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
@@ -361,9 +364,7 @@ function render(s) {
 
 function renderFeed(items) {
   if (!HOME || !items || !items.length) return;
-  sdrboxPatch($("feed"), items.map((m) => `<div class="msg">
-    <span class="tag">${esc(m.station)}</span> <span class="muted small">${new Date(m.received * 1000).toLocaleTimeString()}</span><br>
-    <code>${esc(Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  "))}</code></div>`).join(""));
+  sdrboxPatch($("feed"), items.map(sdrboxFeedRow).join(""));
 }
 
 // What the main cards and tables are drawn from: other keys (the message

@@ -61,6 +61,8 @@ FEATURES: list[str] = [
     "sdrbox.basemap",
     "sdrbox.trafficmap",
     "sdrbox.gadgets",
+    "sdrbox.foxhunt",
+    "sdrbox.tracks",
     "sdrbox.pagers",
     "sdrbox.kiosk",
     "sdrbox.firmware",

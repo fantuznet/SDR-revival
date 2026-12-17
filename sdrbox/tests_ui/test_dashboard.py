@@ -1392,3 +1392,43 @@ def test_panels_share_one_look(server, scheme):
                 "[...document.styleSheets].some((s) => (s.href || '').endsWith('/static/base.css'))"
             ), path
         browser.close()
+
+
+def test_tracks_feed_details_and_fox_hunt(page):
+    log_in(page)
+    # The live feed says what each decode is: the demo readsb aircraft with
+    # its level, the station's radio and frequency, and a link to its track.
+    row = page.locator("#feed .msg").filter(has=page.locator(".fv-id", has_text="4b1805")).first
+    expect(row).to_be_visible(timeout=30000)
+    expect(row).to_contain_text("dBFS")
+    expect(row).to_contain_text("1090 MHz")
+    expect(row).to_contain_text("ft")
+    # Tracks: the aircraft, its timeline and levels.
+    show(page, "#tk-table")
+    tr = page.locator("#tk-table tr[data-track='adsb:4b1805']")
+    expect(tr).to_be_visible(timeout=30000)
+    tr.click()
+    expect(page.locator("#tk-detail")).to_contain_text("Signal level per station")
+    expect(page.locator("#tk-detail")).to_contain_text("rtl-v3")
+    page.click("#tk-close")
+    expect(page.locator("#tk-detail")).to_be_hidden()
+    # Fox hunt: the meter on a simulated radio, two bearings, a crossing.
+    show(page, "#fx-go")
+    expect(page.locator("#fx-radio option[value='rtl-3']")).to_be_attached(timeout=15000)
+    page.select_option("#fx-radio", "rtl-3")
+    page.fill("#fx-freq", "144.8")
+    page.click("#fx-go")
+    expect(page.locator("#fx-level")).to_contain_text(re.compile(r"-?\d+\.\d dB"), timeout=15000)
+    page.fill("#fx-hunt", "uitest")
+    for lat, lon, bearing in ((47.0, 8.0, 45), (47.0, 8.02, 315)):
+        page.fill("#fx-lat", str(lat))
+        page.fill("#fx-lon", str(lon))
+        page.fill("#fx-bearing", str(bearing))
+        page.click("#fx-mark")
+        expect(page.locator("#fx-err")).to_have_text("")
+    expect(page.locator("#fx-readings tr")).to_have_count(3)
+    expect(page.locator("#fx-est")).to_contain_text("Fox about here")
+    expect(page.locator("#fx-plot path")).to_have_count(1)
+    page.click("#fx-stop")
+    page.locator("#fx-readings button[data-forget='0']").click()
+    expect(page.locator("#fx-readings tr")).to_have_count(2)

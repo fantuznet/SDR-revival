@@ -758,9 +758,18 @@ _DEMO_OUTPUT = {
         "gs": 451,
         "lat": 47.52,
         "lon": 8.61,
+        "rssi": -18.4,
     },
-    "dump1090": {"hex": "4b1a2e", "flight": "EZS45KP", "alt_baro": 12500, "gs": 288},
-    "rtl_433": {"model": "Acurite-Tower", "id": 1234, "temperature_C": 4.5, "humidity": 81},
+    "dump1090": {"hex": "4b1a2e", "flight": "EZS45KP", "alt_baro": 12500, "gs": 288, "rssi": -24.0},
+    "rtl_433": {
+        "model": "Acurite-Tower",
+        "id": 1234,
+        "temperature_C": 4.5,
+        "humidity": 81,
+        "freq": 433.92,
+        "rssi": -9.1,
+        "snr": 14.2,
+    },
     "direwolf": {"src": "HB9XYZ-9", "dst": "APRS", "info": "!4700.00N/00800.00E>"},
     "multimon": {"protocol": "POCSAG1200", "address": 1234567, "message": "TEST"},
     "ais-catcher": {
@@ -771,6 +780,7 @@ _DEMO_OUTPUT = {
         "lon": 6.52,
         "speed": 7.5,
         "channel": "A",
+        "signalpower": -31.5,
     },
     "acarsdec": {
         "station_id": "acars",

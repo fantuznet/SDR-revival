@@ -330,8 +330,22 @@ type heard in the last 30 days with its class, count, number of
 individuals (salted hashes, never IDs) and rarity, plus achievements; and
 the **signal hunter**'s latest catches (time, frequency, length, strength
 and what the pulse analyzer thinks it is) from `<data dir>/hunt/hunt.jsonl`
-(`sdrbox serve --hunt-dir` for another folder). The same data is at
+(`sdrbox serve --hunt-dir` for another folder). Each catch also shows what
+a decoder made of it at the same moment (rtl_433 within 1.5 s on the same
+frequency), and a **Fox** button sends its frequency to the fox-hunt meter;
+the heading says whether a hunter station runs now. The same data is at
 `GET /api/gadgets`.
+
+## Tracks and fox hunt panels
+
+**Tracks** follows every sender (aircraft, ship, APRS station, pager,
+sensor) over time and across radios and decoders, and links what belongs
+together: an aircraft and its ACARS, one sender heard by several radios,
+hunter bursts a decoder understood, senders always heard together.
+**Fox hunt** is a live level meter with a beep for a hidden transmitter,
+with readings, bearings and where they cross. The live **Decoded** feed
+shows each decode's sender, level, radio, frequency and how often it was
+heard. All three: [tracks.md](tracks.md).
 
 ## Pagers panel
 

@@ -87,3 +87,59 @@
   window.sdrboxPatch = patch;
   window.sdrboxSelectInUse = inUse;
 })();
+
+// One decode in the live Decoded feed, with what the box knows about it
+// (tracks.py fills m.meta): what it is and who sent it, the signal level,
+// the radio and frequency of the station, the n-th time this sender is
+// heard (or back after a long gap), which other stations heard it in the
+// last minutes, its position and the decoder's key facts. The raw message
+// stays underneath. Senders link to their track on the Tracking page.
+(function () {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const KIND = {adsb: "ADS-B", ais: "AIS", aprs: "APRS", pager: "Pager", ism: "ISM", acars: "ACARS", other: ""};
+  const mhz = (f) => (f / 1e6).toFixed(f % 1e3 ? 4 : 3).replace(/0+$/, "").replace(/\.$/, "") + " MHz";
+  const ago = (s) => s < 3600 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+  const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({1: "st", 2: "nd", 3: "rd"}[n % 10] || "th"));
+  const time = (t) => new Date(t * 1000).toLocaleTimeString();
+
+  function level(l) {
+    if (!l) return "";
+    const parts = [];
+    if (l.value !== undefined) parts.push(`${l.value} ${l.unit}`);
+    if (l.snr !== undefined) parts.push(`SNR ${l.snr} dB`);
+    return parts.length ? `<span class="tag" title="Signal level the decoder reported">${esc(parts.join(" · "))}</span>` : "";
+  }
+
+  function row(m) {
+    const x = m.meta || {};
+    const head = [`<span class="tag">${esc(m.station)}</span>`];
+    if (KIND[x.kind]) head.push(`<span class="tag">${KIND[x.kind]}</span>`);
+    if (x.ident) {
+      const href = `/track?focus=${encodeURIComponent(x.kind + ":" + x.ident)}`;
+      head.push(`<a href="${href}" class="fv-id" title="This sender's track: every time heard, levels, links">${esc(x.ident)}</a>`);
+    }
+    if (x.label) head.push(`<span>${esc(x.label)}</span>`);
+    head.push(`<span class="muted small">${time(m.received)}</span>`);
+    const chips = [];
+    chips.push(level(x.level));
+    const f = x.freq || x.tuned;
+    if (f || x.device) {
+      chips.push(`<span class="tag" title="${x.freq ? "Frequency the decoder reported" : "Frequency the station is tuned to"}">${esc([f ? mhz(f) : "", x.device || ""].filter(Boolean).join(" · "))}</span>`);
+    }
+    if (x.seen === 1) chips.push(`<span class="tag ok" title="First time heard since sdrbox started (or in the last hour)">new</span>`);
+    else if (x.seen) chips.push(`<span class="tag" title="First heard ${esc(time(x.first))}">${nth(x.seen)} time</span>`);
+    if (x.back_after_s) chips.push(`<span class="tag warn" title="Not heard for a while before this">back after ${ago(x.back_after_s)}</span>`);
+    if (x.also) {
+      const also = Object.entries(x.also).map(([n, s]) => n + (s.level !== undefined ? ` ${s.level}` : "")).join(", ");
+      chips.push(`<span class="tag" title="Other stations that heard the same sender in the last 5 minutes">also: ${esc(also)}</span>`);
+    }
+    if (x.pos) chips.push(`<a class="tag" href="/map" title="Position in this message">${x.pos.lat.toFixed(4)}, ${x.pos.lon.toFixed(4)}</a>`);
+    const facts = (x.facts || []).filter(([, v]) => v !== x.label && v !== x.ident).map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(v)}`).join(" · ");
+    const raw = Object.entries(m.data).map(([k, v]) => k + "=" + (typeof v === "object" ? JSON.stringify(v) : v)).join("  ");
+    return `<div class="msg">${head.join(" ")}` +
+      (chips.join("") ? `<div class="fv-chips">${chips.join("")}</div>` : "") +
+      (facts ? `<div class="small">${facts}</div>` : "") +
+      `<code class="small muted">${esc(raw)}</code></div>`;
+  }
+  window.sdrboxFeedRow = row;
+})();

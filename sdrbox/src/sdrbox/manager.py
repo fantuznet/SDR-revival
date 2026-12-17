@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from collections import deque
@@ -35,6 +36,9 @@ class Manager:
         self.supervisor.on_message = self._on_message
         self.supervisor.on_line = self._on_line
         self.feed: deque = deque(maxlen=1000)
+        # Functions (station, received, data) -> dict that describe a decode
+        # for the live feed (tracks.py: kind, sender, level, n-th time heard).
+        self.annotators: list[Callable[[str, float, dict], dict]] = []
         # Stations started from a radio's feature menu, not in the stations
         # file ("<feature>@<device>"): one per radio, gone when it is freed.
         self.quick: dict[str, Station] = {}
@@ -273,7 +277,11 @@ class Manager:
     def publish(self, station: str, data: dict, received: float | None = None) -> None:
         """Add a decoded message to the feed and tell "message" listeners."""
         received = time.time() if received is None else received
-        self.feed.append({"station": station, "received": received, "data": data})
+        item = {"station": station, "received": received, "data": data}
+        for fn in self.annotators:
+            with contextlib.suppress(Exception):  # a broken annotator must not lose the decode
+                item.setdefault("meta", {}).update(fn(station, received, data) or {})
+        self.feed.append(item)
         self.emit("message", station=station, received=received, data=data)
 
     def _on_line(self, job: Job, line: str) -> None:
