@@ -59,13 +59,19 @@ UPSTREAM=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/pyproject.tom
 [[ -n "$UPSTREAM" ]] || die "No version in sdrbox/pyproject.toml"
 INIT=$(sed -nE 's/^__version__ *= *"([^"]+)".*/\1/p' "$REPO/sdrbox/src/sdrbox/__init__.py")
 [[ "$INIT" == "$UPSTREAM" ]] || die "sdrbox/__init__.py says $INIT, pyproject.toml says $UPSTREAM"
-# A build between releases gets the commits since the last tag in its version
-# (0.8.0+git104.gc405613: after 0.8.0, before 0.9.0), so `dpkg -l` and
-# upgrades tell a fresh build of main from the release. A tagged checkout,
-# a shallow clone without tags, or --version-suffix keep the plain version.
+# A build between releases gets the commit's time and hash in its version
+# (0.10.0+git20261217.134512.ge1b094d: after 0.10.0, before 0.11.0), so
+# `dpkg -l` and upgrades tell a fresh build of main from the release. The
+# commit time (UTC) leads because it only grows on main; the older
+# +gitN.gHASH (commits since the tag) went backwards when the tag arrived
+# after the version bump, or between branches. A tagged checkout, a shallow
+# clone without tags, or --version-suffix keep the plain version.
 if [[ -z "$SUFFIX" ]] && desc=$(git -C "$REPO" describe --tags --long --match 'v[0-9]*' 2>/dev/null); then
   n=$(sed -E 's/.*-([0-9]+)-g[0-9a-f]+$/\1/' <<<"$desc"); h=$(sed -E 's/.*-g([0-9a-f]+)$/\1/' <<<"$desc")
-  [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 ]] && SUFFIX="+git${n}.g${h}"
+  if [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 ]]; then
+    t=$(TZ=UTC0 git -C "$REPO" log -1 --format=%cd --date=format-local:%Y%m%d.%H%M%S)
+    SUFFIX="+git${t}.g${h}"
+  fi
 fi
 VERSION="${UPSTREAM}${SUFFIX}"
 
@@ -271,7 +277,10 @@ if [[ $INSTALL == 1 ]]; then
   SUDO=(); [[ $EUID == 0 ]] || SUDO=(sudo)
   mapfile -t STAGED < <(stage_debs "${DEBS[@]}")
   info "Installing ${DEBS[*]##*/}"
-  rc=0; "${SUDO[@]}" apt-get install -y "${STAGED[@]}" || rc=$?
+  note_downgrades "${DEBS[@]}"
+  # This checkout's build is what was asked for, even if older than what is
+  # installed (another branch, an older scheme): apt refuses that under -y.
+  rc=0; "${SUDO[@]}" apt-get install -y --allow-downgrades "${STAGED[@]}" || rc=$?
   rm -rf "${STAGED[0]%/*}"
   exit "$rc"
 fi

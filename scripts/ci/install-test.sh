@@ -117,6 +117,20 @@ case "$MODE" in
     check "the admin's stations file survived" cmp /etc/sdrbox/stations.yaml /tmp/stations.before
     check "state in /var/lib/sdrbox survived" grep -qx kept /var/lib/sdrbox/upgrade-marker
     check "configured box stays configured" test -f /etc/sdrbox/.configured
+
+    # Reinstalling a checkout whose build sorts lower than what is installed
+    # (a build from another branch, an older version scheme) must still work:
+    # build-debs.sh --install and 01-install.sh --with-debs allow downgrades.
+    echo 'APT::Install-Recommends "false";' > /etc/apt/apt.conf.d/99ci-no-recommends  # no nuand.com downloads
+    DOWN_DIR=/tmp/down-debs
+    "$REPO/scripts/build-debs.sh" --out "$DOWN_DIR" --version-suffix "~down" --no-vulkan --install >/tmp/apt.log 2>&1 \
+      || { tail -n 60 /tmp/apt.log; die "reinstalling an older-sorting build failed"; }
+    rm -f /etc/apt/apt.conf.d/99ci-no-recommends
+    DOWN_VERSION=$(dpkg-deb -f "$DOWN_DIR"/sdrbox_*_all.deb Version)
+    check "an older-sorting build of this checkout installs over $VERSION" \
+      bash -c "[[ \$(dpkg-query -W -f='\${Version}' sdrbox) == '$DOWN_VERSION' ]]"
+    check "the installer said it was going back" grep -q "newer than this checkout's $DOWN_VERSION" /tmp/apt.log
+    check "the admin's stations file survived going back" cmp /etc/sdrbox/stations.yaml /tmp/stations.before
     ;;
   *) die "Unknown mode: $MODE (debs, installer or upgrade)" ;;
 esac

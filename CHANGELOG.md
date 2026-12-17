@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.10.1] - 2026-12-17
+
 ### Added
 
 - RF map: measured points, a real survey. **Measure here** takes a noise
@@ -63,6 +67,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `01-install.sh --with-debs`, `build-debs.sh --install` and `11-sdrdsp.sh`
+  failed with "Packages were downgraded and -y was used without
+  --allow-downgrades" when the installed packages sorted higher than the
+  fresh build (one from another branch, or built after the version bump but
+  before the release tag reached the clone). They now install this
+  checkout's build anyway and say which installed version was newer.
+  Builds between releases are versioned by commit time,
+  `0.10.0+git20261217.134512.ge1b094d`, which only grows on main, instead of
+  the commit count since the tag. The package-upgrade CI job now also
+  reinstalls an older-sorting build.
 - RF map: with a position but no data for the area, the panel said only
   "run `sdrdsp rfmap fetch`", and a fetch run by hand as another user went
   to a folder the dashboard never reads. Data for a new place replaced the
