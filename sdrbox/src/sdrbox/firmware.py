@@ -1381,9 +1381,27 @@ def _latest_measurement(log: Path, device: str) -> dict | None:
     rows = [
         e
         for e in calibration.read(log)
-        if e.get("kind") == "ppm" and e.get("device") == device and e.get("ppm") is not None
+        if e.get("kind") == "ppm" and e.get("device") == device
     ]
-    return max(rows, key=lambda e: float(e.get("time", 0))) if rows else None
+    if not rows:
+        return None
+
+    def timestamp(row: dict) -> float:
+        value = row.get("time")
+        if type(value) not in (int, float) or not 0 < value <= time.time() + 1:
+            raise FirmwareError("invalid calibration timestamp, measure again")
+        return float(value)
+
+    # Validate the newest reading itself. Skipping it could silently apply an
+    # earlier result after the named receiver was replaced or simulated.
+    entry = max(rows, key=timestamp)
+    if entry.get("simulated", False) is not False or entry.get("driver", "airspy") != "airspy":
+        raise FirmwareError("the latest reading is simulated or from a different driver")
+    ppm = entry.get("ppm")
+    limit = airspy_cal.MAX_PPB / 1000
+    if type(ppm) not in (int, float) or not -limit <= ppm <= limit:
+        raise FirmwareError("invalid calibration value, measure again")
+    return entry
 
 
 def cmd_calibrate(
