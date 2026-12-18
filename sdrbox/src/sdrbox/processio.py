@@ -13,6 +13,7 @@ import contextlib
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,10 @@ from typing import Any
 from . import oscompat
 
 READ_CHUNK = 64 * 1024
+PIPE_POLL_SECONDS = 0.05
+PIPE_DRAIN_GRACE = 0.5
+# A reader that detected overflow can already be stopping the tree on Windows.
+PIPE_CANCEL_GRACE = PIPE_DRAIN_GRACE + (oscompat.TASKKILL_TIMEOUT if oscompat.WINDOWS else 0)
 MAX_LINE_BYTES = 32 * 1024
 CONTROL_STDOUT_MAX = 2 * 1024 * 1024
 CONTROL_STDERR_MAX = 512 * 1024
@@ -50,6 +55,54 @@ def _read(stream: Any, size: int) -> bytes | str:
     except (AttributeError, OSError, ValueError):
         return stream.read(size)
     return os.read(descriptor, size)
+
+
+def _pipe_chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
+    """Read a single-owner pipe without blocking indefinitely in os.read.
+
+    If a child exits and another process still owns the write end, closing
+    the descriptor from a different thread need not interrupt a pending read.
+    Wait for data or EOF in short, interruptible intervals instead.
+    """
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        # In-memory streams used by test doubles.
+        while not cancel.is_set() and (raw := stream.read(READ_CHUNK)):
+            yield _bytes(raw)
+        return
+
+    if os.name == "nt":
+        # Windows select() cannot wait on anonymous pipes. PeekNamedPipe
+        # reports the unread count without consuming data (as in multiprocessing).
+        import _winapi
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(fd)
+        while not cancel.is_set():
+            try:
+                available = _winapi.PeekNamedPipe(handle)[0]
+                if not available:
+                    cancel.wait(PIPE_POLL_SECONDS)
+                    continue
+                chunk = os.read(fd, min(available, READ_CHUNK))
+            except BrokenPipeError:
+                return
+            if not chunk:
+                return
+            yield chunk
+        return
+
+    import select
+
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    while not cancel.is_set():
+        if poll.poll(round(PIPE_POLL_SECONDS * 1000)):
+            chunk = os.read(fd, READ_CHUNK)
+            if not chunk:
+                return
+            yield chunk
 
 
 def bounded_output_lines(
@@ -143,7 +196,7 @@ def bounded_run(
         if supervised:
             proc.kill()
         else:
-            oscompat.signal_group(proc.pid, oscompat.SIGKILL)
+            oscompat.signal_group(proc.pid, oscompat.SIGKILL, fallback=proc.kill)
 
     try:
         if confirmation is not None:
@@ -233,6 +286,7 @@ def bounded_communicate(
         raise ValueError("output limits and timeout must be non-negative")
     stopper = stop or proc.kill
     stopped = threading.Event()
+    cancel = threading.Event()
     lock = threading.Lock()
     errors: list[str] = []
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
@@ -265,10 +319,9 @@ def bounded_communicate(
         target, limit = buffers[name], limits[name]
         overflow = False
         try:
-            while raw := _read(stream, READ_CHUNK):
+            for chunk in _pipe_chunks(stream, cancel):
                 if overflow:
                     continue
-                chunk = _bytes(raw)
                 room = max(0, limit - len(target))
                 if room:
                     target.extend(chunk[:room])
@@ -279,48 +332,52 @@ def bounded_communicate(
             fail(f"cannot read child {name}: {exc}")
 
     threads = []
-    for name in ("stdout", "stderr"):
-        stream = getattr(proc, name, None)
-        if stream is None:
-            continue
-        thread = threading.Thread(
-            target=drain,
-            args=(name, stream),
-            name=f"child-{name}-{getattr(proc, 'pid', 'unknown')}",
-            daemon=True,
-        )
-        thread.start()
-        threads.append(thread)
+
+    def join_readers(deadline: float) -> None:
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
 
     timed_out = False
+    deadline = time.monotonic() + timeout if timeout is not None else float("inf")
     try:
-        returncode = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        stop_once()
-        try:
-            returncode = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            # A group stop should already be hard; this fallback also handles
-            # a caller that supplied only a graceful stop callback.
-            with contextlib.suppress(OSError, ProcessLookupError):
-                proc.kill()
-            returncode = proc.wait()
-
-    for thread in threads:
-        thread.join(2)
-    if any(thread.is_alive() for thread in threads):
-        fail("child output pipe remained open after the process exited")
-        for thread in threads:
-            thread.join(2)
-        # A descendant may have inherited a pipe after the leader exited. Close
-        # our copies so no daemon reader remains attached indefinitely if the
-        # platform cannot address the orphaned process group.
         for name in ("stdout", "stderr"):
             stream = getattr(proc, name, None)
-            if stream is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    stream.close()
+            if stream is None:
+                continue
+            thread = threading.Thread(
+                target=drain,
+                args=(name, stream),
+                name=f"child-{name}-{getattr(proc, 'pid', 'unknown')}",
+                daemon=True,
+            )
+            thread.start()
+            threads.append(thread)
+
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            stop_once()
+            try:
+                returncode = proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # A caller may have supplied only a graceful stop callback.
+                with contextlib.suppress(OSError, ProcessLookupError):
+                    proc.kill()
+                returncode = proc.wait(timeout=5)
+
+        # Both readers share one grace period to consume the final pipe data.
+        join_readers(min(deadline, time.monotonic() + PIPE_DRAIN_GRACE))
+    finally:
+        if any(thread.is_alive() for thread in threads):
+            cancel.set()
+            fail("child output pipe remained open after the process exited")
+            join_readers(time.monotonic() + PIPE_CANCEL_GRACE)
+            for name in ("stdout", "stderr"):
+                stream = getattr(proc, name, None)
+                if stream is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        stream.close()
 
     error = errors[0] if errors else None
     if timed_out:
