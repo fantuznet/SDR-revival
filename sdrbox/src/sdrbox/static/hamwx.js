@@ -17,6 +17,7 @@
     ["Band plans and rules", [
       ["IARU Region 1 band plans (HF, VHF and up)", "https://www.iaru-r1.org/on-the-air/band-plans/"],
       ["USKA: band plans and repeater list (Switzerland)", "https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/"],
+      ["DARC regional repeater directory", "https://relaislisten.darc.de/"],
       ["OFCOM (BAKOM): amateur radio licence, rules, frequency table", "https://www.bakom.admin.ch/en/amateur-radio"],
       ["Swiss National Frequency Allocation Plan 2026 (PDF)", "https://www.bakom.admin.ch/dam/it/sd-web/Y3GtudExOtP2/Swiss_National_Frequency_Allocation_Plan_2026.pdf"],
       ["OFCOM: notify contest, remote, satellite or special stations", "https://www.egov.swiss/en/amateur-radio/special-frequency-usage"],
@@ -33,6 +34,7 @@
       ["KC2G: live MUF and foF2 maps from ionosondes", "https://prop.kc2g.com/"],
       ["GIRO: ionosonde data", "https://giro.uml.edu/"],
       ["PSKReporter: who hears whom, live map", "https://pskreporter.info/pskmap.html"],
+      ["NCDXF and IARU HF beacon schedule", "https://www.ncdxf.org/beacon/"],
       ["WSPR.live: every WSPR spot, searchable", "https://wspr.live/"],
     ]],
     ["Magnetic field and weather", [
@@ -403,17 +405,27 @@
     const ll = locatorToLatLon($("hw-loc").value);
     if (ll) { $("hw-lat").value = ll[0]; $("hw-lon").value = ll[1]; }
   });
-  $("hw-gps").addEventListener("click", () => {
-    if (!navigator.geolocation) { say("This browser can't tell its position.", "err"); return; }
+  let positionRequest = 0;
+  $("hw-form").addEventListener("input", () => { positionRequest++; });
+  $("hw-gps").addEventListener("click", async () => {
+    const request = ++positionRequest;
+    $("hw-gps").disabled = true;
     say("Asking the browser for its position…");
-    navigator.geolocation.getCurrentPosition(
-      (p) => { $("hw-lat").value = p.coords.latitude.toFixed(5); $("hw-lon").value = p.coords.longitude.toFixed(5); if (p.coords.altitude) $("hw-alt").value = Math.round(p.coords.altitude); say("Position from the browser; check it, then Save."); },
-      (e) => say(`The browser gave no position: ${e.message}`, "err"),
-      {enableHighAccuracy: true, timeout: 15000},
-    );
+    try {
+      const {coords} = await sdrboxLocation.current();
+      if (request !== positionRequest) return;
+      $("hw-lat").value = coords.latitude.toFixed(5);
+      $("hw-lon").value = coords.longitude.toFixed(5);
+      $("hw-alt").value = Number.isFinite(coords.altitude) ? Math.round(coords.altitude) : "";
+      $("hw-loc").value = "";
+      say("Check the browser position before saving.");
+    } catch (e) {
+      if (request === positionRequest) say(e.message + " You can enter coordinates or a grid locator here.", "err");
+    } finally { $("hw-gps").disabled = false; }
   });
   $("hw-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    positionRequest++;
     const lat = parseFloat(String($("hw-lat").value).replace(",", ".")), lon = parseFloat(String($("hw-lon").value).replace(",", "."));
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) { say("Enter latitude and longitude (or a locator such as JN36dm).", "err"); return; }
     const body = {lat, lon};

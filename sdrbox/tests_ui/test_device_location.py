@@ -74,3 +74,20 @@ def test_survey_location_failures_keep_manual_recovery_and_release_the_watch(pag
     expect(page.locator("#rm-m-err")).to_contain_text("Position timed out")
     expect(page.locator("#rm-m-err")).not_to_contain_text("HTTPS")
     assert page.evaluate("window.released") == [17]
+
+
+def test_ham_location_timeout_preserves_typed_position(page):
+    log_in(page)
+    page.add_init_script("""
+        Object.defineProperty(navigator, 'geolocation', {value: {
+            getCurrentPosition(ok, fail) { fail({code: 3}); }
+        }});
+    """)
+    go(page, "ham")
+    page.click("#hw-move summary")
+    page.fill("#hw-lat", "46.1")
+    page.click("#hw-gps")
+    expect(page.locator("#hw-where-msg")).to_contain_text("Position timed out")
+    expect(page.locator("#hw-where-msg")).to_contain_text("grid locator")
+    expect(page.locator("#hw-lat")).to_have_value("46.1")
+    expect(page.locator("#hw-gps")).to_be_enabled()

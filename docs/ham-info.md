@@ -157,6 +157,7 @@ Every link was checked in December 2026.
 
 - [IARU Region 1 band plans (HF, VHF and up)](https://www.iaru-r1.org/on-the-air/band-plans/)
 - [USKA: band plans and repeater list (Switzerland)](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/)
+- [DARC regional repeater directory](https://relaislisten.darc.de/)
 - [OFCOM (BAKOM): amateur radio licence, rules, frequency table](https://www.bakom.admin.ch/en/amateur-radio)
 - [Swiss National Frequency Allocation Plan 2026 (PDF)](https://www.bakom.admin.ch/dam/it/sd-web/Y3GtudExOtP2/Swiss_National_Frequency_Allocation_Plan_2026.pdf)
 - [OFCOM: notify contest, remote, satellite or special stations](https://www.egov.swiss/en/amateur-radio/special-frequency-usage)
@@ -175,6 +176,7 @@ Every link was checked in December 2026.
 - [KC2G: live MUF and foF2 maps from ionosondes](https://prop.kc2g.com/)
 - [GIRO: ionosonde data](https://giro.uml.edu/)
 - [PSKReporter: who hears whom, live map](https://pskreporter.info/pskmap.html)
+- [NCDXF and IARU HF beacon schedule](https://www.ncdxf.org/beacon/)
 - [WSPR.live: every WSPR spot, searchable](https://wspr.live/)
 
 ### Magnetic field and weather

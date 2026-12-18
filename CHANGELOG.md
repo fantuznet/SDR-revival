@@ -11,8 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.14.0] - 2026-12-18
+
 ### Added
 
+- Find regional repeaters in DARC's directory and check HF beacon slots
+  with the NCDXF and IARU schedule from the Ham radio references.
 - Plot regional HAM repeaters from a CSV and tagged OpenStreetMap sites.
   Review the survey profile by frequency, receiver, gain, antenna and power.
 - Check available receivers and recent GPS fixes in RF Map. Override bias
