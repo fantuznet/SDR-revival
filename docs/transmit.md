@@ -109,7 +109,18 @@ pauses every running receive station within `tx_guard: guard` of the
 frequency, the ones listed under `tx_guard: pause`, and the station that holds
 the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
-ends, the lease is released and the paused stations start again.
+ends, the lease is released and the paused stations start again, including
+one started from a menu or the panel on the transmitting radio.
+
+On a HackRF with a PortaPack, the screen shows the frequency the radio is
+tuned to, not the channel. `sdrdsp tx-test` puts the LO 100 kHz below the
+signal so its leakage stays off the carrier: a packet on 144.800 MHz shows
+144.700 MHz (the armed card lists this LO). A receive station on the HackRF
+tunes 250 kHz above its channel, away from the radio's DC spike: APRS on
+144.800 MHz shows 145.050 MHz, and a wide multi-channel station tunes
+further off. The screen keeps the last frequency until something tunes the
+radio again, so after a transmission it shows the TX LO until a station
+starts on the HackRF.
 
 ## Limits
 
