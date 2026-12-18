@@ -140,11 +140,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.13.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.14.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.13.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.14.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box/openwebrx && docker compose up -d && docker exec -it openwebrx openwebrx admin adduser <name>
@@ -155,7 +155,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.13.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.14.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -310,7 +310,7 @@ Detailed reference:
 | [docs/environment.md](docs/environment.md) | **Environment context** (`sdrdsp context`): earthquakes, lightning, storms, Kp, solar flux, flares, ionosondes, and honest correlation tests against what the radios hear |
 | [docs/propagation.md](docs/propagation.md) | **Propagation** (`sdrdsp prop`): terrain from Copernicus/SRTM, line of sight, diffraction, reflections, troposcatter, ducting from the weather, HF model, and an advice-only TX-window planner for the ham bands |
 | [docs/gps.md](docs/gps.md) | **GPS** (`sdrdsp gps`, dashboard panel): satellites on L1 with any Airspy, HackRF, bladeRF or RTL-SDR, each radio's clock error against GPS (parts per billion, no 10 MHz input), position fix with GNSS-SDR, snapshots whenever a radio is idle |
-| [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes, the box's own statistics, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
+| [docs/ham-info.md](docs/ham-info.md) | **Ham info** (`sdrdsp spacewx`, dashboard panel): solar flux, sunspots, Kp, flares, protons, NOAA scales and alerts, 3-day forecast, band outlook and MUF, grey line, aurora odds, satellite passes with optional SatNOGS downlinks, nearby repeaters, APRS and WSPR matches, local noise readings, and checked references (IARU R1 band plans, Swiss rules, SWPC) |
 | [docs/antenna-survey.md](docs/antenna-survey.md) | **Antenna survey**: coverage per antenna and direction from ADS-B, AIS and APRS positions, gaps, horizon, composite of all radios, before/after; noise check on ticked bands (satellite downlinks too) and a GPS sky view |
 | [docs/rf-map.md](docs/rf-map.md) | **RF-pollution map** (`sdrdsp rfmap`): noisy and quiet places from OpenStreetMap, transmitter lists, OpenCelliD and WiFi counts, got per area from the panel; measured points from a radio on a walk; quiet sites and TDOA node layouts |
 | [docs/ideas.md](docs/ideas.md) | Techniques from other SDR projects: what was taken, what is still open |

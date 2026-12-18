@@ -146,7 +146,7 @@ def test_passes_from_a_local_element_file(tmp_path):
     # Inside the element set's epoch (2026-12-10), so SGP4 stays accurate.
     now = 1797033600.0  # 2026-12-11 00:00 UTC
     passes, note = hamwx.predict_passes(SimpleNamespace(sections=sections), (46.5, 7.0), ham, now)
-    assert passes and all(p["satellite"] == "ISS" for p in passes)
+    assert passes and all(p["satellite"] == "ISS" and p["norad"] == 25544 for p in passes)
     assert all(p["max_elevation"] >= 5 and 0 < p["minutes"] < 15 for p in passes)
     assert [p["aos"] for p in passes] == sorted(p["aos"] for p in passes)
     assert "NOSUCHSAT" in note
@@ -188,3 +188,71 @@ def test_a_move_reaches_the_panel_without_a_restart(tmp_path):
     ext2.update_spacewx()
     assert ext2.spacewx["lat"] == 60.2
     assert ext2.spacewx["geomag"]["observatory"]["code"] == "NUR"
+
+
+def test_downlinks_require_explicit_request_and_current_pass(tmp_path, monkeypatch):
+    ext, client = _ext(tmp_path, spacewx_from_dir=None)
+    requests = []
+
+    def lookup(norad):
+        requests.append(norad)
+        # Snapshots can still be read while the request is underway.
+        assert ext.lock.acquire(blocking=False)
+        ext.lock.release()
+        if norad != 25544:
+            raise LookupError("Catalogue temporarily unavailable.")
+        return {"norad": norad, "downlinks": [{"freq": 145825000}]}
+
+    monkeypatch.setattr(ext.catalogue, "lookup", lookup)
+    ext.passes = [{"norad": 25544}, {"norad": 57166}]
+    url = "/api/hamwx/downlinks/"
+    assert client.get("/api/hamwx").json()["can_lookup_downlinks"]
+    assert client.post("/api/hamwx/refresh").is_success
+    assert client.get(url + "25544").status_code == 405
+    assert client.post(url + "25545").status_code == 404
+    assert not requests
+    assert client.post(url + "25544").json()["downlinks"][0]["freq"] == 145825000
+    assert client.post(url + "57166").status_code == 503
+    ext.moved(None)
+    assert client.post(url + "25544").status_code == 404
+    assert requests == [25544, 57166]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {},
+        {"spacewx_offline": True, "spacewx_from_dir": None},
+        {"simulate": "demo", "spacewx_from_dir": None},
+    ],
+)
+def test_saved_offline_and_simulated_passes_do_not_call_satnogs(tmp_path, monkeypatch, settings):
+    ext, client = _ext(tmp_path, **settings)
+    ext.passes = [{"norad": 25544}]
+    monkeypatch.setattr(ext.catalogue, "lookup", lambda _: pytest.fail("unexpected lookup"))
+    assert not client.get("/api/hamwx").json()["can_lookup_downlinks"]
+    assert client.post("/api/hamwx/downlinks/25544").status_code == 403
+
+
+def test_directory_snapshot_uses_the_same_recent_wspr_window(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    pytest.importorskip("sdrdsp.inventions.wspr")
+    log = tmp_path / "wspr.txt"
+    log.write_text(
+        "261214 0106  -5  0.0   14.097150  0  K1ABC FN42 37\n"
+        "261212 0106  -5  0.0   14.097150  0  K2OLD FN42 37\n"
+        "261215 0106  -5  0.0   14.097150  0  K3NEW FN42 37\n"
+    )
+    calls = set()
+    stats = hamwx.radio_stats(
+        log, tmp_path / "none", datetime(2026, 12, 14, 2, tzinfo=UTC).timestamp(), wspr_calls=calls
+    )
+    assert calls == {"K1ABC"} and stats["wspr"]["spots_24h"] == 1
+    ext, client = _ext(tmp_path, rfmap_dir=str(tmp_path))
+    snapshot = {"sites": [], "total": 0, "note": "No data"}
+    monkeypatch.setattr(hamwx.hamlocal, "nearby", lambda *a, **kw: snapshot)
+    ext.update_stats()
+    assert client.get("/api/hamwx").json()["nearby"] == snapshot
+    ext.moved(None)
+    assert client.get("/api/hamwx").json()["nearby"] is None

@@ -490,13 +490,19 @@
   });
   $("rm-ham-show").addEventListener("change", draw);
   $("rm-ham-band").addEventListener("change", () => { if (map) { fillDirectory(); draw(); } });
-  for (const id of ["rm-ham-table", "rm-profile-table"]) $(id).addEventListener("click", e => {
-    const freq = Number(e.target.closest("button[data-rx]")?.dataset.rx);
-    if (!(freq >= 9000 && freq <= 6e9)) return;
+  function selectFrequency(freq) {
+    if (!Number.isSafeInteger(freq) || freq < 9000 || freq > 6e9) return false;
     $("rm-freq").value = freq / 1e6 + "M";
     $("rm-band").value = BANDS.some(([f]) => f === $("rm-freq").value) ? $("rm-freq").value : "";
-    load();
+    return true;
+  }
+  for (const id of ["rm-ham-table", "rm-profile-table"]) $(id).addEventListener("click", e => {
+    if (selectFrequency(Number(e.target.closest("button[data-rx]")?.dataset.rx))) load();
   });
+  // A link from Ham radio sets only the initial map frequency. It cannot
+  // tune a radio, change the saved position or start a survey.
+  const requested = new URLSearchParams(location.search).get("rx_hz");
+  if (location.hash === "#p-rf-map" && /^\d{4,10}$/.test(requested || "")) selectFrequency(Number(requested));
 
   // ---- the last antenna survey: its direction ring as wedges from the box ----
   // Shows which way the antenna is blocked against the streets and buildings

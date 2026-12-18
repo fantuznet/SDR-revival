@@ -457,11 +457,11 @@ NOAA SWPC (solar flux, sunspots, Kp/A, X-ray class and flares, protons, the
 R/S/G scales, alerts and the 3-day forecast), a 24-hour band outlook with
 MUF and foF2, sunrise, sunset and grey line, aurora odds, the next satellite
 passes, what the box decoded per band and hour, and a list of references
-(band plans, Swiss rules, propagation services). A background thread
-refreshes it; the page never waits on an outside service and shows the
-cached copy, with its age, when the network is down. `GET /api/hamwx` is the
-snapshot, `POST /api/hamwx/refresh` fetches every source now (once a minute
-at most).
+(band plans, Swiss rules, propagation services). **Nearby repeaters** matches
+the local RF Map directory with logged callsigns and survey readings.
+A background thread refreshes the snapshot served by `GET /api/hamwx`.
+`POST /api/hamwx/refresh` requests fresh weather at most once per minute.
+Only the **Downlinks** button queries SatNOGS DB for a listed satellite.
 
 ## GPS panel
 
@@ -904,6 +904,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/pagers`, `GET /api/pagers/files` | latest POCSAG pages, most-paged RICs, radios that can listen; recordings to decode ([Pagers panel](#pagers-panel)) |
 | `POST /api/pagers/start` / `decode` / `demo` | listen on a radio `{"device", "freq", "modes"}`, decode a data-folder recording `{"path", "freq", "baud"}`, the self-test |
 | `GET /api/adsb/compare`, `POST /api/adsb/compare/reset` | ADS-B receivers compared, merged readsb state and ports; start the comparison again ([ADS-B receivers panel](#ads-b-receivers-panel)) |
+| `POST /api/hamwx/downlinks/{norad}` | [SatNOGS downlinks](ham-info.md#satellite-downlinks) for a satellite on the current pass list |
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |

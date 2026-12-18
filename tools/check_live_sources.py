@@ -21,6 +21,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdrbox" / "src"))
+
+from sdrbox.hamdownlinks import Catalogue
+
 from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
@@ -107,6 +111,22 @@ def main() -> int:
                      f"{wn.get('text')} {wn.get('temp_c')} °C {wn.get('pressure_hpa')} hPa {wn.get('tendency')};"
                      f" hints {len(w.get('hints') or [])}; tropo {(w.get('tropo') or {}).get('best')}"))  # fmt: skip
         failed += not wn or sw.get("speed") is None or g.get("dst") == {}
+    # The ISS is a public catalogue example. A temporary outage should
+    # not prevent other source checks. An empty filtered list merits review.
+    t = time.monotonic()
+    try:
+        channels = Catalogue().lookup(25544)["downlinks"]
+        rows.append(
+            (
+                "SatNOGS ISS",
+                len(channels),
+                f"{time.monotonic() - t:.1f} s",
+                "ok" if channels else "EMPTY",
+            )
+        )
+        failed += not channels
+    except LookupError as exc:
+        rows.append(("SatNOGS ISS", 0, f"{time.monotonic() - t:.1f} s", str(exc)))
     if not args.skip_overpass:
         t = time.monotonic()
         try:

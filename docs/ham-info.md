@@ -21,14 +21,16 @@ put what a radio amateur checks before operating in one place:
 | Weather | Now: condition, temperature and feels-like, dew point, humidity, pressure and its 3-hour tendency, wind and gusts, cloud, visibility. Next 24 h: temperature, rain chance, pressure. Next 3 days: min/max, rain, gusts | Open-Meteo forecast for the station |
 | Weather for radio | Hints: thunderstorms (QRN; unplug antennas), gusts (masts, beams), icing (SWR, ice load), heavy rain (10 GHz rain scatter), fog (inversions), and a 24-hour tropo strip with super-refraction and ducts from the forecast's pressure levels | `sdrdsp/localwx.py` and the tropo model ([propagation.md](propagation.md)) |
 | Satellite passes | The next passes of the ISS, the satellites in the stations file's `ham:` section, and every scheduled satellite | orbital elements, as for [schedules](architecture.md) (needs `sgp4`) |
+| Nearby repeaters | Up to 64 nearest listed outputs within 100 km, true bearing, mode and separate matches from the box | Imported RF Map directory, WSPR log, APRS message store and RF surveys |
+| Satellite downlinks | Receive frequencies, modes and descriptions by NORAD catalogue number | SatNOGS DB, fetched on demand |
 | This box | Decodes per kind and per hour for 24 h, decodes per band (from the station frequencies), distinct ADS-B aircraft per hour, WSPR spots per band, APRS stations | the message store and the WSPR / APRS logs |
 | References | Band plans, Swiss and international rules, space-weather, magnetic-field, weather and propagation services | the list below |
 | Station position | Where the box is, and where that comes from; change it with latitude and longitude, a Maidenhead locator or the browser's position; **Restart SDR box suite** | below |
 
 ## Offline first
 
-Nothing is fetched while a page waits. A background thread in `sdrbox serve`
-runs `sdrdsp spacewx` every two minutes; each SWPC product is fetched only
+Opening the panel reads a snapshot. A background thread in `sdrbox serve`
+runs `sdrdsp spacewx` every two minutes. Each SWPC product is fetched only
 when it is due (X-ray every 5 minutes, scales and alerts every 10, Kp every
 15, the 3-day forecast hourly, the daily indices every 3 hours), in parallel,
 each with a 20-second timeout. Every answer goes into a small cache, one file
@@ -44,8 +46,57 @@ weather and the observatory depend on the place: after a move they are fetched
 at once, and a cached copy for another place is never shown for this one.
 
 `/api/hamwx` returns the latest snapshot at once. **Refresh now**
-(`POST /api/hamwx/refresh`) fetches every source immediately, at most once a
-minute. `sdrbox serve --spacewx-offline` never fetches.
+(`POST /api/hamwx/refresh`) requests weather updates at most once a minute.
+`sdrbox serve --spacewx-offline` uses cached weather and disables the
+SatNOGS lookup. Satellite orbital elements have separate settings. Use a
+local `satellites.tle_file` to predict passes without fetching elements.
+
+## Nearby repeaters
+
+1. Set the station position. Open **Ham radio → Ham info → Nearby repeaters**.
+   **Manage directory in RF Map** opens the [directory import](rf-map.md#regional-repeaters-and-survey-profiles).
+   Use a CSV you are permitted to use, with output frequencies in MHz.
+   Generic OpenStreetMap site tags lack verified output channels and stay
+   on the map. DARC and USKA are external references you can open separately.
+2. Give the box a minute to refresh its local statistics. The list uses the
+   station position, even when RF Map is exploring another spot. Filter the
+   nearest 64 listings within 100 km by name, mode or MHz. Bearing is
+   clockwise from true north. Select a frequency to open the map at that
+   frequency. Use **Pick a spot…** for distant sites outside the map.
+3. Read each column independently. **Call in logs** checks the last 24 hours
+   of the WSPR log tail and up to 512 recent APRS messages. APRS station
+   suffixes from `-0` to `-15` are ignored. A call can appear on a different
+   band or via a digipeater. **Latest local survey** shows the newest
+   non-simulated local reading within 100 km centred on that exact frequency,
+   with its age. A 1 MHz noise floor in dBFS depends on the receiver and
+   antenna. Compare like setups in **Survey profile**.
+
+These matches use local files. They cannot establish that a repeater is
+active. Demo mode suppresses reception matches. Opening a frequency link
+does not switch antenna power, tune a receiver or start a recording.
+
+## Satellite downlinks
+
+With a station position and orbital elements, open **Satellite passes**
+and select **Downlinks** for a listed satellite. The box queries
+[SatNOGS DB](https://db.satnogs.org/about/) by the NORAD catalogue number
+from the orbit. It sends no coordinates, logs or callsigns. The service
+sees the box's public network address. Opening the dashboard and refreshing
+weather do not query SatNOGS. Offline, simulated and saved-response modes
+disable the lookup.
+
+The results are a filtered view of SatNOGS DB under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The panel shows up to 32 distinct confirmed entries marked active from
+9 kHz to 6 GHz, with amateur-service entries first. Frequencies are
+nominal downlinks. Reception depends on the satellite's operating
+schedule, Doppler shift, receiver and antenna.
+
+`POST /api/hamwx/downlinks/{norad}` accepts only satellites in the current
+pass list. The box allows one outstanding lookup, with a ten-second worker
+deadline, a 256 KiB response limit and at most 256 input rows. It caches
+up to 24 successful results in memory for six hours. Allow three seconds
+between network requests or 30 seconds after a failure.
 
 ## On the command line
 
@@ -157,6 +208,7 @@ Every link was checked in December 2026.
 
 - [IARU Region 1 band plans (HF, VHF and up)](https://www.iaru-r1.org/on-the-air/band-plans/)
 - [USKA: band plans and repeater list (Switzerland)](https://uska.ch/de/funkamateure/repeater-liste-und-bandplaene/)
+- [DARC regional repeater directory](https://relaislisten.darc.de/)
 - [OFCOM (BAKOM): amateur radio licence, rules, frequency table](https://www.bakom.admin.ch/en/amateur-radio)
 - [Swiss National Frequency Allocation Plan 2026 (PDF)](https://www.bakom.admin.ch/dam/it/sd-web/Y3GtudExOtP2/Swiss_National_Frequency_Allocation_Plan_2026.pdf)
 - [OFCOM: notify contest, remote, satellite or special stations](https://www.egov.swiss/en/amateur-radio/special-frequency-usage)
@@ -175,6 +227,7 @@ Every link was checked in December 2026.
 - [KC2G: live MUF and foF2 maps from ionosondes](https://prop.kc2g.com/)
 - [GIRO: ionosonde data](https://giro.uml.edu/)
 - [PSKReporter: who hears whom, live map](https://pskreporter.info/pskmap.html)
+- [NCDXF and IARU HF beacon schedule](https://www.ncdxf.org/beacon/)
 - [WSPR.live: every WSPR spot, searchable](https://wspr.live/)
 
 ### Magnetic field and weather
