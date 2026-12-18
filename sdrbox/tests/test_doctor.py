@@ -1,11 +1,13 @@
 import io
 import os
+import stat
+from types import SimpleNamespace
 
 import pytest
 from sdrbox.cli import main, read_token
 from sdrbox.doctor import Probe
 
-from sdrbox import doctor
+from sdrbox import cli, doctor
 
 
 def fake_runner(calls):
@@ -80,7 +82,15 @@ def test_cli_doctor_writes_file(tmp_path, example_config_path, monkeypatch):
 def test_token_command_and_reading(tmp_path):
     out = io.StringIO()
     path = tmp_path / "token"
-    assert main(["token", "--file", str(path), "--group", "no-such-group-xyz"], out) == 0
+    group = "no-such-group-xyz"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        import grp
+
+        assert main(["token", "--file", str(path), "--group", group], out) == 2
+        assert "does not exist" in out.getvalue()
+        group = grp.getgrgid(os.getgid()).gr_name
+        out = io.StringIO()
+    assert main(["token", "--file", str(path), "--group", group], out) == 0
     value = path.read_text().strip()
     assert len(value) >= 30 and value in out.getvalue()
     assert oct(path.stat().st_mode & 0o777) == "0o640"
@@ -125,6 +135,19 @@ def test_token_command_and_reading(tmp_path):
     directory = tmp_path / "directory"
     directory.mkdir()
     assert main(["token", "--file", str(directory)], io.StringIO()) == 2
+
+
+def test_root_directory_policy_accepts_only_root_sticky_writable_boundaries():
+    directory = stat.S_IFDIR | 0o755
+    assert cli._safe_root_directory(SimpleNamespace(st_mode=directory, st_uid=0))
+    assert cli._safe_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=0)
+    )
+    assert not cli._safe_root_directory(SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0))
+    assert not cli._safe_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=1000)
+    )
+    assert not cli._safe_root_directory(SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0))
 
 
 def test_token_atomic_failure_keeps_the_old_file(tmp_path, monkeypatch):

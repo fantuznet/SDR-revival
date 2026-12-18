@@ -19,12 +19,17 @@ pytestmark = pytest.mark.skipif(
 
 
 def generate(folder: Path, **kwargs):
+    group = "unused-for-non-root-tests"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        import grp
+
+        group = grp.getgrgid(os.getgid()).gr_name
     cert = folder / "server.crt"
     key = folder / "server.key"
     changed = certificates.ensure_certificate(
         cert,
         key,
-        group="unused-for-non-root-tests",
+        group=group,
         out=io.StringIO(),
         **kwargs,
     )
@@ -160,6 +165,23 @@ def test_implausible_clock_and_invalid_pair_are_rejected(tmp_path):
         generate(tmp_path / "bad-dns", if_missing=True, dns_sans=("bad\nname",))
     with pytest.raises(certificates.CertificateError, match="unsafe IP SAN"):
         generate(tmp_path / "bad-ip", if_missing=True, ip_sans=("0.0.0.0",))
+
+
+def test_root_may_traverse_but_never_repurpose_the_sticky_tmp_directory(monkeypatch):
+    import grp
+
+    before = os.stat("/tmp")
+    if before.st_uid != 0:
+        pytest.skip("this sandbox's /tmp is not root-owned")
+    monkeypatch.setattr(certificates.os, "geteuid", lambda: 0)
+    group = grp.getgrgid(os.getgid()).gr_name
+    with (
+        pytest.raises(certificates.CertificateError, match="destination directory"),
+        certificates._open_directory(Path("/tmp"), group),
+    ):
+        pytest.fail("a writable sticky directory cannot hold managed TLS material directly")
+    after = os.stat("/tmp")
+    assert stat.S_IMODE(after.st_mode) == stat.S_IMODE(before.st_mode)
 
 
 def test_concurrent_certificate_operation_has_a_bounded_wait(tmp_path, monkeypatch):

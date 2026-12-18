@@ -286,6 +286,24 @@ DEFAULT_TLS_CERT_FILE = native("/etc/sdrbox/tls/server.crt")
 DEFAULT_TLS_KEY_FILE = native("/etc/sdrbox/tls/server.key")
 
 
+def _safe_root_directory(info) -> bool:
+    """A root-controlled directory, or a root sticky boundary such as /tmp.
+
+    Sticky directories prevent an unprivileged user from replacing another
+    owner's entries. Every descendant is still opened without following links
+    and must itself be root-owned and non-writable, so accepting `/tmp` here
+    does not accept an attacker-owned child.
+    """
+    import stat
+
+    writable = bool(info.st_mode & 0o022)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == 0
+        and (not writable or bool(info.st_mode & stat.S_ISVTX))
+    )
+
+
 def read_token(path: str | None, out) -> str | None:
     """Read one small regular token without following a final symlink."""
     if not path:
@@ -362,7 +380,7 @@ def cmd_token(args, out) -> int:
                     os.mkdir(part, 0o755, dir_fd=handle)
                     child = os.open(part, flags, dir_fd=handle)
                 info = os.fstat(child)
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                if not _safe_root_directory(info):
                     os.close(child)
                     raise OSError(f"unsafe token directory component {walked}")
                 os.close(handle)
@@ -386,7 +404,7 @@ def cmd_token(args, out) -> int:
             parent_info = os.fstat(parent_fd)
             if not stat.S_ISDIR(parent_info.st_mode):
                 raise OSError(f"token parent is not a directory: {path.parent}")
-            if is_root and (parent_info.st_uid != 0 or parent_info.st_mode & 0o022):
+            if is_root and not _safe_root_directory(parent_info):
                 raise OSError(
                     f"refusing root token creation in writable/unowned directory {path.parent}"
                 )

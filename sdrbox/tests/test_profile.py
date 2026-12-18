@@ -227,6 +227,7 @@ def test_profile_items_leave_host_local_defaults_out(monkeypatch):
             backup.Item("box-settings", Path("/etc/sdr-box.conf"), "file"),
         ],
     )
+    monkeypatch.setattr(profile, "login_user", lambda root=Path("/"): ("sdr", Path("/home/sdr")))
     # The login user's public authorized_keys remains portable; only the
     # machine-local service defaults are excluded.
     assert [item.name for item in profile.items(Path("x"))] == [

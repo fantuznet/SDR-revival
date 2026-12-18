@@ -263,6 +263,21 @@ def _root_group(group: str) -> int | None:
         raise CertificateError(f"TLS key group {group!r} does not exist") from exc
 
 
+def _safe_root_directory(info: os.stat_result) -> bool:
+    """Accept root-private directories and root-owned sticky boundaries.
+
+    `/tmp` is writable but its sticky bit prevents other users from replacing
+    root's entries. Descendants are still traversed with openat/no-follow and
+    must independently be root-owned, so an attacker-created child is refused.
+    """
+    writable = bool(info.st_mode & 0o022)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == 0
+        and (not writable or bool(info.st_mode & stat.S_ISVTX))
+    )
+
+
 @contextmanager
 def _open_directory(path: Path, group: str):
     if os.name == "nt" or os.open not in os.supports_dir_fd:
@@ -286,7 +301,7 @@ def _open_directory(path: Path, group: str):
                     os.mkdir(part, 0o755, dir_fd=fd)
                     child = os.open(part, flags, dir_fd=fd)
                 info = os.fstat(child)
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                if not _safe_root_directory(info):
                     os.close(child)
                     raise CertificateError(f"unsafe TLS directory component {current}")
                 os.close(fd)
@@ -300,6 +315,12 @@ def _open_directory(path: Path, group: str):
     try:
         if root:
             assert gid is not None
+            # A sticky directory is safe to traverse as a boundary, but the
+            # certificate's own parent must be private. In particular, never
+            # repurpose/chmod `/tmp` itself as the managed TLS directory.
+            final = os.fstat(fd)
+            if final.st_mode & 0o022:
+                raise CertificateError(f"unsafe TLS destination directory {absolute}")
             os.fchmod(fd, DIR_MODE)
             os.fchown(fd, 0, gid)
         yield fd, gid
