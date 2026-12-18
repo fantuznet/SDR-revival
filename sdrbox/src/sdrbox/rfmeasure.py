@@ -22,8 +22,10 @@ estimate towards it.
 
 from __future__ import annotations
 
+import hmac
 import json
 import math
+import secrets
 import time
 from typing import Any
 
@@ -33,13 +35,72 @@ OWNER = "rf map survey"
 TIMEOUT_S = 90.0
 SPAN_HZ = 1e6
 GPS_FRESH_S = 600.0
-SOURCES = ("device", "gps", "picked", "box")
+MAX_ANTENNA = 48
+MAX_ROW = 4096
+MAX_DETAIL = 400
 
 
 class MeasureError(Exception):
     def __init__(self, msg: str, status: int = 422):
         super().__init__(msg)
         self.status = status
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _coordinates(lat, lon) -> tuple[float, float] | None:
+    lat, lon = _number(lat), _number(lon)
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def _result(code: int, output: str) -> dict:
+    """A failed process, malformed row or partial sweep must never become a reading."""
+    if code:
+        tail = output[-MAX_DETAIL:].strip().splitlines()
+        detail = f": {tail[-1]}" if tail else ""
+        raise MeasureError(f"the reading failed (exit {code}){detail}", 502)
+    row = None
+    for line in output.splitlines():
+        if not line.lstrip().startswith("{") or len(line) > MAX_ROW:
+            continue
+        try:
+            candidate = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if candidate.get("event") == "noisemap":
+            if row is not None:
+                raise MeasureError("the reading failed: multiple noise readings", 502)
+            row = candidate
+    if row is None:
+        raise MeasureError("the reading failed: no noise reading returned", 502)
+    fields = {}
+    for key, low, high in (
+        ("floor_db", -250, 50),
+        ("peak_db", -300, 50),
+        ("clip_pct", 0, 100),
+        ("signals", 0, 1_000_000),
+    ):
+        if key != "floor_db" and key not in row:
+            continue
+        number = _number(row[key]) if type(row.get(key)) in (int, float) else None
+        if (
+            number is None
+            or not low <= number <= high
+            or (key == "signals" and not number.is_integer())
+        ):
+            raise MeasureError(f"the reading failed: invalid {key}", 502)
+        fields[key] = int(number) if key == "signals" else number
+    return fields
 
 
 def demo_floor(lat: float, lon: float, freq: float) -> float:
@@ -58,6 +119,13 @@ class Measurer:
         self.manager = manager
         self.runner = runner or bench.run
         self.clock = clock
+        self._identity_key = secrets.token_bytes(32)
+
+    def _receiver_id(self, name, resolved) -> str:
+        # The same dashboard name can resolve to a new USB radio on hotplug.
+        # Bind the operator's DC confirmation to the actual radio and config.
+        key = repr((name, resolved.device.key, resolved.spec))
+        return hmac.digest(self._identity_key, key.encode(), "sha256").hex()
 
     @property
     def demo(self) -> bool:
@@ -86,19 +154,36 @@ class Measurer:
 
         out = []
         for name, r in (getattr(self.manager, "resolved", None) or {}).items():
-            driver = r.spec.match.get("driver", "") if r else ""
-            reach = ranges(driver, dict(r.spec.options), r.spec.upconverter) if r else []
-            ok_freq = freq is None or not reach or any(lo <= freq <= hi for lo, hi in reach)
-            why = ""
-            if r.device is None and not self.demo:
-                why = r.problem or "not plugged in"
-            elif r.device is not None and r.device.remote:
-                why = "on an edge node: measure there"
-            elif not ok_freq:
-                why = "does not reach this frequency"
+            dev = r.device
+            driver = dev.driver if dev is not None else r.spec.match.get("driver", "")
+            # noisemap tunes the full span on the radio. It does not apply a
+            # separate upconverter LO, even when a station can use one.
+            reach = ranges(driver, dict(r.spec.options))
             busy = self._busy(name)
+            stations = self._stations(name) if busy else []
+            why = ""
+            if dev is None:
+                why = r.problem or "not plugged in"
+            elif dev.remote:
+                why = "on an edge node: measure there"
+            elif dev.get("in_use") and not stations:
+                busy = busy or "another program"
+                why = f"busy with {busy}: release the radio first"
+            elif driver not in NOISE_GAIN:
+                why = "noise readings are unavailable on this driver"
+            elif not self.demo and (not dev.has_serial or any(c in dev.serial for c in ",=\0")):
+                why = "choose a radio with a unique serial number"
+            elif freq is not None and not any(
+                lo <= freq - SPAN_HZ / 2 and freq + SPAN_HZ / 2 <= hi for lo, hi in reach
+            ):
+                why = "does not reach the full 1 MHz survey band at this frequency"
+            can_switch = (
+                dev is not None
+                and not dev.remote
+                and biastee.controllable(driver, dev, r.spec, getattr(self.manager, "config", None))
+            )
             # A station can pause for a reading; another tool's lease cannot.
-            takeable = bool(busy and not why and self._stations(name))
+            takeable = bool(stations and not why)
             if busy and not why:
                 why = f"busy with {busy}" + ("" if takeable else ": wait for it")
             out.append(
@@ -106,6 +191,10 @@ class Measurer:
                     "device": name,
                     "driver": driver,
                     "gain": NOISE_GAIN.get(driver, 20.0),
+                    "bias_control": can_switch,
+                    "bias": bool(r.spec.bias_tee),
+                    "receiver_id": self._receiver_id(name, r) if dev else None,
+                    "volts": biastee.support(driver).volts,
                     "busy": busy,
                     "ok": not why,
                     "take_over": takeable,
@@ -114,31 +203,39 @@ class Measurer:
             )
         return out
 
+    def auto_position(self) -> dict | None:
+        """Use the same fallback order for the survey controls and the capture."""
+        fix = getattr(getattr(self.manager, "gps", None), "last_fix", None)
+        if isinstance(fix, dict) and (self.demo or not fix.get("simulated")):
+            when = _number(fix.get("time"))
+            coords = _coordinates(fix.get("lat"), fix.get("lon"))
+            if coords and when is not None and when > 0 and 0 <= self.clock() - when < GPS_FRESH_S:
+                return {"lat": coords[0], "lon": coords[1], "source": "gps"}
+        here = getattr(getattr(self.manager, "settings", None), "location", None)
+        if (
+            isinstance(here, (tuple, list))
+            and len(here) >= 2
+            and (coords := _coordinates(here[0], here[1]))
+        ):
+            return {"lat": coords[0], "lon": coords[1], "source": "box"}
+        return None
+
     def position(self, body: dict) -> dict:
         """Where the reading is from: given in the request, else the GPS fix, else the box."""
-        lat, lon = body.get("lat"), body.get("lon")
-        if lat is not None or lon is not None:
-            try:
-                lat, lon = float(lat), float(lon)
-            except (TypeError, ValueError):
-                raise MeasureError("lat and lon must be numbers") from None
-            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        if "lat" in body or "lon" in body:
+            coords = _coordinates(body.get("lat"), body.get("lon"))
+            if not coords:
                 raise MeasureError("lat -90..90, lon -180..180")
-            src = body.get("source") if body.get("source") in SOURCES else "picked"
-            out = {"lat": lat, "lon": lon, "source": src}
-            try:
-                if body.get("acc_m") is not None:
-                    out["acc_m"] = round(float(body["acc_m"]), 1)
-            except (TypeError, ValueError):
-                pass
+            src = "device" if body.get("source") == "device" else "picked"
+            out = {"lat": coords[0], "lon": coords[1], "source": src}
+            if body.get("acc_m") is not None:
+                accuracy = _number(body["acc_m"])
+                if accuracy is None or accuracy < 0:
+                    raise MeasureError("position accuracy must be a finite distance in metres")
+                out["acc_m"] = round(accuracy, 1)
             return out
-        gps = getattr(self.manager, "gps", None)
-        fix = getattr(gps, "last_fix", None) if gps else None
-        if fix and self.clock() - float(fix.get("time") or 0) < GPS_FRESH_S:
-            return {"lat": float(fix["lat"]), "lon": float(fix["lon"]), "source": "gps"}
-        here = getattr(getattr(self.manager, "settings", None), "location", None)
-        if here:
-            return {"lat": float(here[0]), "lon": float(here[1]), "source": "box"}
+        if where := self.auto_position():
+            return where
         raise MeasureError(
             "no position for the reading: allow this device's position, click the map, "
             "or set the box's position"
@@ -150,14 +247,23 @@ class Measurer:
 
         if not 9e3 <= freq <= 6e9:
             raise MeasureError("frequency must be between 9 kHz and 6 GHz")
+        if not isinstance(body.get("take_over", False), bool):
+            raise MeasureError("take_over must be a boolean")
+        antenna = body.get("antenna", "")
+        if not isinstance(antenna, str) or len(antenna) > MAX_ANTENNA or not antenna.isprintable():
+            raise MeasureError(f"antenna needs up to {MAX_ANTENNA} printable characters")
+        antenna = antenna.strip()
         where = self.position(body)
+        resolved = self.manager.resolved.get(device)
         radios = {r["device"]: r for r in self.radios(freq)}
         rx = radios.get(device)
         if rx is None:
             raise MeasureError(f"unknown radio {device!r}", 404)
+        if "bias_tee" in body and (body["bias_tee"] is not False or not rx["bias_control"]):
+            raise MeasureError("Only bias_tee: false is allowed, on a switchable radio.")
         paused: list[str] = []
         if not rx["ok"]:
-            if not (rx["take_over"] and body.get("take_over")):
+            if not (rx["take_over"] and body.get("take_over") is True):
                 hint = " (tick 'pause its station' to use it)" if rx["take_over"] else ""
                 raise MeasureError(f"{device}: {rx['why']}{hint}", 409 if rx["busy"] else 422)
             paused = self._stations(device)
@@ -169,22 +275,36 @@ class Measurer:
             "gain": rx["gain"],
             "time": self.clock(),
         }
-        r = self.manager.resolved[device]
+        r = self.manager.resolved.get(device)
+        if r is None or r != resolved or r.device is None:
+            raise MeasureError("receiver changed, refresh the radio list", 409)
+        powered = body.get("bias_tee", rx["bias"])
+        if (powered or "receiver_id" in body) and body.get("receiver_id") != rx["receiver_id"]:
+            raise MeasureError("Radio changed. Refresh the panel and check antenna power.", 409)
+        if powered and body.get("confirm_dc") is not True:
+            raise MeasureError("Confirm that the connected equipment accepts DC power.")
+        if antenna:
+            point["antenna"] = antenna
+        if rx["bias_control"] or powered:
+            point["bias_tee"] = powered
         if self.demo:
             target, settings = "simulate", []
         else:
             target = f"{r.device.driver}:serial={r.device.serial}"
-            settings = [
-                x
-                for k, v in biastee.device_settings(r.spec, r.device.driver).items()
-                for x in ("--setting", f"{k}={v}")
-            ]
+            options = biastee.device_settings(r.spec, r.device.driver)
+            if rx["bias_control"]:
+                # A previous station may have left DC on. Explicitly request
+                # off even when the radio has no configured power preference.
+                options.update(biastee.soapy_setting(r.device.driver, point["bias_tee"]))
+            settings = [x for k, v in options.items() for x in ("--setting", f"{k}={v}")]
         key = None
-        for name in paused:
-            self.manager.stop_station(name)
-        if paused:
-            point["paused"] = paused
+        stopped = []
         try:
+            for name in paused:
+                self.manager.stop_station(name)
+                stopped.append(name)
+            if stopped:
+                point["paused"] = stopped
             if not self.demo:
                 from .leases import DeviceBusy
 
@@ -214,31 +334,21 @@ class Measurer:
                 "rf map survey",
                 *settings,
             ]
+            if (
+                self.manager.resolved.get(device) != r
+                or self._receiver_id(device, r) != rx["receiver_id"]
+            ):
+                raise MeasureError("receiver changed, refresh the radio list", 409)
             code, out = self.runner(argv, TIMEOUT_S)
         finally:
             if key:
                 self.manager.leases.release(key, OWNER)
-            for name in paused:
+            for name in stopped:
                 try:
                     self.manager.start_station(name)
                 except Exception as exc:  # said in the answer; the station panel shows it too
                     point.setdefault("restart_errors", []).append(f"{name}: {exc}")
-        row = None
-        for line in out.splitlines():
-            if line.startswith('{"event": "noisemap"'):
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-        if row is None:
-            tail = (out.strip().splitlines() or [f"exit {code}"])[-1]
-            raise MeasureError(f"the reading failed: {tail}", 502)
-        point.update(
-            floor_db=row["floor_db"],
-            peak_db=row.get("peak_db"),
-            signals=row.get("signals"),
-            clip_pct=row.get("clip_pct"),
-        )
+        point.update(_result(code, out))
         if self.demo:
             point["floor_db"] = demo_floor(point["lat"], point["lon"], freq)
             point["simulated"] = True
