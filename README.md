@@ -263,6 +263,7 @@ Detailed reference:
 | --- | --- |
 | [docs/support-levels.md](docs/support-levels.md) | The difference between implementation, simulated/recorded tests, packaging, physical qualification and endurance evidence |
 | [docs/security-review.md](docs/security-review.md) | P0/P1 remediation evidence and the remaining security qualification/defence-in-depth register |
+| [docs/development-practices.md](docs/development-practices.md) | Project-management, testing/CI, security, performance, documentation and release working agreement |
 | [docs/platforms.md](docs/platforms.md) | **Capability matrix by platform and radio**: what the PC install, live USB, Pi images and Windows bundle carry, `sdrbox extras`, and which hardware paths are implemented; qualification is tracked separately |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |

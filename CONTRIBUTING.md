@@ -5,6 +5,10 @@ dashboard, the `sdrdsp` GNU Radio tools, packaging and the USB installer.
 Changes come in through pull requests to `main`; nothing is pushed to `main`
 directly.
 
+The durable project-management, testing, security, performance and release
+agreement is [Project engineering practices](docs/development-practices.md).
+Coding agents also read the repository-level [AGENTS.md](AGENTS.md).
+
 ## Working on it
 
 ```sh
