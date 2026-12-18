@@ -20,11 +20,13 @@ the page gets them over the live event stream like every other decode.
 from __future__ import annotations
 
 import contextlib
+import heapq
 import json
 import os
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,16 @@ RETRY_S = 30.0
 INPUT_SUFFIXES = (".sigmf-meta", ".jsonl", ".json", ".csv", ".log", ".txt")
 MAX_FILES = 300
 MAX_DEPTH = 4
+MAX_SCAN_ENTRIES = 10_000
+MAX_SCAN_DIRS = 1024
+DEMO_CACHE_ENTRIES = 64
+DEMO_CACHE_TTL_S = 3600.0
+DEMO_CACHE_BYTES = 16 << 20
+DEMO_JOBS = 1
+PANEL_STDOUT_MAX = 8 << 20
+PANEL_STDERR_MAX = 64 << 10
+MIN_SEED = -(2**31)
+MAX_SEED = 2**31 - 1
 
 
 class PanelError(RuntimeError):
@@ -110,6 +122,67 @@ class Slot:
         return True
 
 
+def _bounded_communicate(
+    proc: subprocess.Popen, timeout: float
+) -> tuple[str, str, bool, str | None]:
+    """Drain a panel on two threads, killing output overflow immediately."""
+    stdout, stderr = bytearray(), bytearray()
+    overflow: list[str] = []
+    guard = threading.Lock()
+
+    def drain(name: str, pipe, target: bytearray, limit: int, tail: bool = False) -> None:
+        total = 0
+        try:
+            while chunk := pipe.read(64 << 10):
+                total += len(chunk)
+                with guard:
+                    if tail:
+                        target.extend(chunk)
+                        if len(target) > limit:
+                            del target[: len(target) - limit]
+                    elif len(target) < limit:
+                        target.extend(chunk[: limit - len(target)])
+                    if total > limit and not overflow:
+                        overflow.append(f"panel {name} exceeded the {limit}-byte limit")
+                        with contextlib.suppress(OSError):
+                            proc.kill()
+        except (OSError, ValueError):
+            pass
+
+    threads = [
+        threading.Thread(
+            target=drain,
+            args=("stdout", proc.stdout, stdout, PANEL_STDOUT_MAX),
+            name=f"panel-stdout-{proc.pid}",
+            daemon=True,
+        ),
+        threading.Thread(
+            target=drain,
+            args=("stderr", proc.stderr, stderr, PANEL_STDERR_MAX, True),
+            name=f"panel-stderr-{proc.pid}",
+            daemon=True,
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        with contextlib.suppress(OSError):
+            proc.kill()
+        proc.wait()
+    for thread in threads:
+        thread.join(2)
+    return (
+        stdout.decode(errors="replace"),
+        stderr.decode(errors="replace"),
+        timed_out,
+        overflow[0] if overflow else None,
+    )
+
+
 def sdrdsp_json(
     args: list[str],
     timeout: float = TIMEOUT_S,
@@ -124,21 +197,19 @@ def sdrdsp_json(
     repo = str(default_repo_dir())
     env["PYTHONPATH"] = repo + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     argv = [default_python(), "-m", "sdrdsp.panel", *args]
-    popen = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=repo, env=env)
+    popen = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo, env=env)
     slot = slot or Slot()
     try:
         proc = slot.start(argv, " ".join(args[:2]), replace, **popen)
     except FileNotFoundError:
         raise PanelError(f"{default_python()} not found (SDRBOX_SDRDSP_PYTHON)") from None
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-        slot.done(proc)
-        raise PanelError(f"sdrdsp took longer than {timeout:g} s and was stopped") from None
+    stdout, stderr, timed_out, overflow = _bounded_communicate(proc, timeout)
     if slot.done(proc):
         raise PanelError("cancelled")
+    if timed_out:
+        raise PanelError(f"sdrdsp took longer than {timeout:g} s and was stopped") from None
+    if overflow:
+        raise PanelError(overflow + (f"; stderr tail: {stderr}" if stderr.strip() else ""))
     if proc.returncode != 0:
         # sdrdsp.panel says what went wrong as {"error": "..."}; anything
         # else (a crash) is reported by its last line.
@@ -158,27 +229,83 @@ def sdrdsp_json(
         raise PanelError("sdrdsp printed something that is not JSON") from None
 
 
-def list_inputs(data: Path) -> list[dict]:
-    """Recordings and logs under the data folder, newest first (relative paths)."""
-    out: list[tuple[float, dict]] = []
+def input_listing(data: Path) -> dict:
+    """Bounded input-file catalogue with explicit truncation status."""
+    heap: list[tuple[float, str, dict]] = []
     if not data.is_dir():
-        return []
-    base = len(data.parts)
-    for root, dirs, files in os.walk(data):
-        depth = len(Path(root).parts) - base
-        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")] if depth < MAX_DEPTH else []
-        for f in files:
-            if not f.endswith(INPUT_SUFFIXES) or f.startswith("."):
-                continue
-            p = Path(root) / f
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            rel = p.relative_to(data).as_posix()  # the same on Windows
-            out.append((st.st_mtime, {"path": rel, "bytes": st.st_size, "time": st.st_mtime}))
-    out.sort(key=lambda x: -x[0])
-    return [d for _, d in out[:MAX_FILES]]
+        return {
+            "files": [],
+            "partial": False,
+            "reason": None,
+            "scanned_entries": 0,
+            "scanned_dirs": 0,
+        }
+    root = data.resolve()
+    stack = [(root, 0)]
+    queued_dirs = 1
+    scanned_dirs = 0
+    scanned_entries = 0
+    reasons: set[str] = set()
+    stop = False
+    while stack and not stop:
+        folder, depth = stack.pop()
+        scanned_dirs += 1
+        try:
+            iterator = os.scandir(folder)
+        except OSError:
+            continue
+        with iterator:
+            for entry in iterator:
+                scanned_entries += 1
+                if scanned_entries > MAX_SCAN_ENTRIES:
+                    reasons.add(f"entry limit {MAX_SCAN_ENTRIES} reached")
+                    stop = True
+                    break
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if depth >= MAX_DEPTH:
+                            reasons.add(f"depth limit {MAX_DEPTH} reached")
+                        elif queued_dirs >= MAX_SCAN_DIRS:
+                            reasons.add(f"directory limit {MAX_SCAN_DIRS} reached")
+                        else:
+                            stack.append((Path(entry.path), depth + 1))
+                            queued_dirs += 1
+                        continue
+                    if not entry.name.endswith(INPUT_SUFFIXES) or not entry.is_file(
+                        follow_symlinks=False
+                    ):
+                        continue
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                p = Path(entry.path)
+                try:
+                    rel = p.relative_to(root).as_posix()  # the same on Windows
+                except ValueError:
+                    continue
+                item = {"path": rel, "bytes": st.st_size, "time": st.st_mtime}
+                candidate = (st.st_mtime, rel, item)
+                if len(heap) < MAX_FILES:
+                    heapq.heappush(heap, candidate)
+                else:
+                    reasons.add(f"file limit {MAX_FILES} reached")
+                    if candidate > heap[0]:
+                        heapq.heapreplace(heap, candidate)
+    files = [item for _, _, item in sorted(heap, reverse=True)]
+    return {
+        "files": files,
+        "partial": bool(reasons),
+        "reason": "; ".join(sorted(reasons)) or None,
+        "scanned_entries": min(scanned_entries, MAX_SCAN_ENTRIES),
+        "scanned_dirs": scanned_dirs,
+    }
+
+
+def list_inputs(data: Path) -> list[dict]:
+    """Compatibility view of :func:`input_listing` for internal callers."""
+    return input_listing(data)["files"]
 
 
 def inside(data: Path, rel: str) -> Path:
@@ -206,7 +333,41 @@ def make_extension(args, config, manager):
             self._failed: tuple[float, dict] | None = None
             self._cat_lock = threading.Lock()
             self.slot = Slot()
-            self._demos: dict[tuple[str, int], dict] = {}
+            self._demos: OrderedDict[tuple[str, int], tuple[dict, int]] = OrderedDict()
+            self._demo_bytes = 0
+            self._demo_lock = threading.Lock()
+            self._demo_slots = threading.BoundedSemaphore(DEMO_JOBS)
+
+        def demo_cached(self, key: tuple[str, int]) -> dict | None:
+            now = time.time()
+            with self._demo_lock:
+                for stale, (value, size) in list(self._demos.items()):
+                    if now - value["time"] > DEMO_CACHE_TTL_S:
+                        self._demos.pop(stale, None)
+                        self._demo_bytes -= size
+                entry = self._demos.get(key)
+                if entry is not None:
+                    self._demos.move_to_end(key)
+                    return entry[0]
+                return None
+
+        def cache_demo(self, key: tuple[str, int], value: dict) -> dict:
+            size = len(json.dumps(value, separators=(",", ":"), default=str).encode())
+            with self._demo_lock:
+                previous = self._demos.pop(key, None)
+                if previous is not None:
+                    self._demo_bytes -= previous[1]
+                if size > DEMO_CACHE_BYTES:
+                    return value
+                self._demos[key] = (value, size)
+                self._demo_bytes += size
+                self._demos.move_to_end(key)
+                while self._demos and (
+                    len(self._demos) > DEMO_CACHE_ENTRIES or self._demo_bytes > DEMO_CACHE_BYTES
+                ):
+                    _, (_, old_size) = self._demos.popitem(last=False)
+                    self._demo_bytes -= old_size
+            return value
 
         def catalogue(self) -> dict:
             if self._catalogue is not None:
@@ -265,7 +426,7 @@ def make_extension(args, config, manager):
 
             @app.get("/api/invent/files")
             def files():
-                return {"data_dir": str(data_dir), "files": list_inputs(data_dir)}
+                return {"data_dir": str(data_dir), **input_listing(data_dir)}
 
             @app.post("/api/invent/{name}/demo")
             async def demo(name: str, b: dict = Body(default={})):  # noqa: B008
@@ -276,13 +437,34 @@ def make_extension(args, config, manager):
                     seed = int(b.get("seed", 1))
                 except (TypeError, ValueError):
                     raise HTTPException(422, "seed must be a whole number") from None
+                if not MIN_SEED <= seed <= MAX_SEED:
+                    raise HTTPException(422, f"seed must be between {MIN_SEED} and {MAX_SEED}")
                 key = (name, seed)
-                if key not in self._demos:  # a demo is deterministic per seed
-                    res = await asyncio.to_thread(
-                        answer, self.analyse, ["demo", name, "--seed", str(seed)]
-                    )
-                    self._demos[key] = {**res, "time": time.time()}
-                return self._demos[key]
+                if (hit := self.demo_cached(key)) is not None:
+                    return hit
+                if not self._demo_slots.acquire(blocking=False):
+                    raise HTTPException(429, "demo computation budget is busy; retry shortly")
+
+                def compute_reserved():
+                    try:
+                        # A preceding request may have filled this key between
+                        # the first cache check and our slot reservation.
+                        if (hit := self.demo_cached(key)) is not None:
+                            return hit
+                        res = answer(self.analyse, ["demo", name, "--seed", str(seed)])
+                        return self.cache_demo(key, {**res, "time": time.time()})
+                    finally:
+                        # Ownership lives with the worker, not the request: an
+                        # HTTP disconnect cancels the await but cannot make a
+                        # still-running computation's slot available early.
+                        self._demo_slots.release()
+
+                try:
+                    future = asyncio.get_running_loop().run_in_executor(None, compute_reserved)
+                except BaseException:
+                    self._demo_slots.release()
+                    raise
+                return await asyncio.shield(future)
 
             @app.post("/api/invent/{name}/run")
             async def run(name: str, b: dict = Body(default={})):  # noqa: B008

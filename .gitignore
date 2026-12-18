@@ -4,6 +4,7 @@ openwebrx/data/
 *.img
 *.rbf
 sdrbox/.venv/
+sdrbox/build/
 __pycache__/
 *.egg-info/
 .pytest_cache/

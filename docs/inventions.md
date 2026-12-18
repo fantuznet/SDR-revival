@@ -107,7 +107,8 @@ recorded data go through the same code. Zero-IF radios (RTL-SDR, HackRF,
 bladeRF) are tuned 250 kHz off and the channel cut out beside the DC spike.
 
 **Receive only, and polite to sdrbox.** Before opening a radio by hand,
-`live` asks the local sdrbox (`--sdrbox`, default `http://127.0.0.1:8080`,
+`live` asks the local sdrbox (`--sdrbox`, default `https://127.0.0.1:8080`,
+verified with `/etc/sdrbox/tls/server.crt` or `SDRBOX_CA_CERT`,
 token from `/etc/sdrbox/token`) whether a station holds it, and refuses if
 so: press **Free**, or start the experiment from the radio's menu in the
 dashboard ([every radio's menu](dashboard.md#every-radios-menu)), which

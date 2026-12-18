@@ -123,13 +123,17 @@ if [[ $MODE != install ]]; then
   fi
   if [[ $WANT_EDGE == 0 ]]; then
     # The distribution's SoapySDRServer, as root on every interface: lends the
-    # radios to anyone on the LAN. Only edge nodes serve radios (their own unit).
-    # Once turned off here (marker), an admin who turns it back on is not overruled.
+    # radios to anyone on the LAN. Intentional sharing uses the guarded unit.
     chk "distribution SoapySDRServer off (radios not lent to the LAN)" \
-      bash -c '[[ -e /var/lib/sdr-box/soapyremote-server-off ]] || ! systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null'
+      bash -c '! systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null && ! systemctl is-enabled --quiet SoapySDRServer.service 2>/dev/null'
   fi
   if [[ $WANT_EDGE == 1 ]]; then
     chk "SoapyRemote server unit (edge node)" have_file /etc/systemd/system/sdr-soapyremote.service
+    chk "SoapyRemote exact-peer activation guard" have_file /usr/lib/sdr-box/scripts/soapyremote-guard.sh
+    chk "SoapyRemote disabled, or enabled only behind its dedicated firewall policy" bash -c \
+      '! systemctl is-enabled --quiet sdr-soapyremote.service 2>/dev/null || /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet'
+    chk "distribution SoapyRemote units disabled" bash -c \
+      '! systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null && ! systemctl is-enabled --quiet SoapySDRServer.service 2>/dev/null'
     chk "usbfs limit lifted at boot (edge node)" have_file /etc/tmpfiles.d/sdr-edge.conf
   fi
   if [[ $WANT_NVIDIA == 1 ]]; then
@@ -229,34 +233,54 @@ if [[ $WANT_DOCKER == 1 ]]; then
   fi
 fi
 
-if [[ $WANT_EDGE == 0 && ! -e /var/lib/sdr-box/soapyremote-server-off ]] \
-   && systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null; then
+if [[ $WANT_EDGE == 0 ]]; then
   # soapyremote-server enables itself on install: SoapySDRServer as root on
   # every interface, so anyone on the LAN can open (and hold) the radios the
-  # box is using. The main box only reads from edge nodes; it serves nothing.
-  info "Turning off the distribution's SoapySDRServer (the main box lends no radios)"
-  systemctl disable soapyremote-server.service >/dev/null 2>&1 || true
-  if booted; then systemctl stop soapyremote-server.service >/dev/null 2>&1 || true; fi
-  install -d /var/lib/sdr-box && touch /var/lib/sdr-box/soapyremote-server-off   # same marker as the sdr-box package
-  ok "SoapySDRServer off (turn it back on: sudo systemctl enable --now soapyremote-server)"
+  # box is using. Enforce this on every run: an OS package upgrade must not
+  # silently restore the unauthenticated listener after an earlier marker.
+  info "Keeping the distribution's unguarded SoapySDRServer off"
+  systemctl disable soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
+  if booted; then
+    systemctl stop soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
+  fi
+  install -d /var/lib/sdr-box && touch /var/lib/sdr-box/soapyremote-server-off
+  ok "Unguarded SoapySDRServer off; use sdr-soapyremote.service and its exact-peer policy for intentional remote access"
 fi
 
 if [[ $WANT_EDGE == 1 ]]; then
-  info "Edge node: SoapyRemote server and USB settings"
+  info "Edge node: guarded SoapyRemote server, firewall and USB settings"
+  # Stop every unguarded server before replacing units or applying policy. A
+  # failed install therefore cannot leave port 55132 open as root.
+  systemctl disable sdr-soapyremote.service soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
+  if booted; then
+    systemctl stop sdr-soapyremote.service soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
+  fi
+  [[ -f /etc/sdr-box.conf ]] || install -m 0644 ../config/sdr-box.conf /etc/sdr-box.conf
+  install -D -m 0644 ./lib.sh /usr/lib/sdr-box/scripts/lib.sh
+  install -D -m 0755 ./firewall.sh /usr/lib/sdr-box/scripts/firewall.sh
+  install -D -m 0755 ./soapyremote-guard.sh /usr/lib/sdr-box/scripts/soapyremote-guard.sh
+  install -D -m 0644 ../systemd/sdr-box-firewall.service /etc/systemd/system/sdr-box-firewall.service
   install -D -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/sdr-soapyremote.service
   install -D -m 0644 ../system/sysctl-sdr-soapyremote.conf /etc/sysctl.d/60-sdr-soapyremote.conf
   install -D -m 0644 ../system/tmpfiles-sdr-edge.conf /etc/tmpfiles.d/sdr-edge.conf
-  # The packaged unit (if any) would bind the same port: ours replaces it.
-  systemctl disable SoapySDRServer.service >/dev/null 2>&1 || true
+  systemctl enable sdr-box-firewall.service >/dev/null
   if booted; then
     systemctl daemon-reload
     sysctl -q -p /etc/sysctl.d/60-sdr-soapyremote.conf || true
     systemd-tmpfiles --create /etc/tmpfiles.d/sdr-edge.conf || true
+    systemctl restart sdr-box-firewall.service
   fi
-  systemctl enable sdr-soapyremote.service
+  if /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet --require-peer; then
+    systemctl enable sdr-soapyremote.service >/dev/null
+    if booted; then systemctl restart sdr-soapyremote.service; fi
+    ok "SoapyRemote enabled for the exact peers in SDR_SOAPYREMOTE_NETS"
+  else
+    systemctl disable sdr-soapyremote.service >/dev/null 2>&1 || true
+    warn "SoapyRemote remains disabled. Set exact /32 or /128 management/VPN peers in SDR_SOAPYREMOTE_NETS, then rerun this install or enable the service."
+  fi
   # mDNS, so the main box finds the node as <hostname>.local.
   systemctl enable avahi-daemon.service >/dev/null 2>&1 || true
-  ok "SoapyRemote server enabled (port 55132); list this node under remotes: on the main box"
+  ok "SoapyRemote unit installed; guarded port 55132 is loopback-only unless exact peers are configured"
 fi
 
 if [[ $WANT_DEBS == 1 ]]; then
@@ -280,7 +304,7 @@ if [[ $WANT_DEBS == 1 ]]; then
     warn "Skipping what failed to install: ${BROKEN[*]}"
     apt-get install -y -qq --allow-downgrades "${DEBS[@]}" "${BROKEN[@]/%/-}"
   fi
-  ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: http://$(hostname):8080)"
+  ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: https://$(hostname):8080)"
 fi
 if [[ $FULL_DEBS == 0 ]]; then
   info "Installing the daily health check"

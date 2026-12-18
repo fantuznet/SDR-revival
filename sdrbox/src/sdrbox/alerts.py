@@ -43,6 +43,7 @@ from . import __version__
 
 LEVELS = {"PASS": 0, "WARN": 1, "FAIL": 2}
 TIMEOUT = 15
+RESPONSE_PROBE_BYTES = 1
 
 
 class AlertError(ValueError):
@@ -103,7 +104,9 @@ def parse(raw: Any) -> Settings | None:
 def _post(url: str, body: bytes, headers: dict[str, str]) -> None:
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        r.read()
+        # Delivery only needs the status line. Never retain an arbitrary
+        # webhook response: a peer may stream forever or return a huge body.
+        r.read(RESPONSE_PROBE_BYTES)
 
 
 def _mail(conf: dict[str, Any], title: str, text: str) -> None:

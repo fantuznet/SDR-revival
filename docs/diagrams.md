@@ -152,10 +152,10 @@ Two Python packages, one job each:
 - **`sdrdsp`** (in `sdrdsp/`, this page): the signal processing. GNU Radio
   receive chains, multi-channel listening, SigMF slices, the guarded TX test.
 
-Today a station set to `run: free` leaves its radio to `sdrdsp` or a
-flowgraph. Dashed parts are the next step: a station type that has the
-controller start and supervise an `sdrdsp multi` job, with its channel
-levels and audio shown on the dashboard.
+A station set to `run: free` leaves its radio to an operator-run `sdrdsp`
+command or flowgraph. A station set to `run: sdrdsp` has the controller start
+and supervise `rx`, `record`, `multi` or the signal hunter; its JSON signal and
+decode events enter the same feed as decoder jobs.
 
 ```mermaid
 flowchart LR
@@ -174,12 +174,12 @@ flowchart LR
     ctl --> rec
     ctl --> free
     free -. "operator runs" .-> multi
-    ctl -. "next: run: sdrdsp" .-> multi
-    multi -. "UDP audio, levels" .-> ui
+    ctl -->|"run: sdrdsp"| multi
+    multi -->|"events and job status"| ui
 ```
 
-The controller's own design is in [architecture.md](architecture.md) once
-that work is merged.
+The controller's design and the command restrictions on supervised `sdrdsp`
+jobs are in [architecture.md](architecture.md#sdrdsp-jobs).
 
 ## 6. A transmit test, step by step
 

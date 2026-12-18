@@ -167,3 +167,34 @@ def test_element_source_cache_dir_not_writable(tmp_path):
 def test_element_source_file(tmp_path):
     src = satpass.ElementSource(file=DATA / "sats.tle")
     assert set(src.orbits(["ISS", "NOAA 19"])) == {"ISS"}
+
+
+def test_element_sources_reject_oversized_files_and_answers(tmp_path):
+    huge = tmp_path / "huge.json"
+    huge.write_bytes(b"[" + b" " * satpass.ELEMENT_MAX_BYTES + b"]")
+    with pytest.raises(satpass.SatError, match="safely read"):
+        satpass.ElementSource(file=huge).orbits(["ISS"])
+
+    stale = tmp_path / "ISS.json"
+    stale.write_bytes(b"[" + b" " * satpass.ELEMENT_MAX_BYTES + b"]")
+    net = FakeNet("[" + " " * satpass.ELEMENT_MAX_BYTES + "]")
+    src = satpass.ElementSource(cache_dir=tmp_path, fetch=net)
+    assert src.orbits(["ISS"]) == {}
+    assert any("exceeds" in error for error in src.errors)
+
+
+def test_http_element_response_read_has_an_exact_cap(monkeypatch):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, amount):
+            assert amount == satpass.ELEMENT_MAX_BYTES + 1
+            return b"x" * amount
+
+    monkeypatch.setattr(satpass.urllib.request, "urlopen", lambda *_a, **_kw: Response())
+    with pytest.raises(satpass.SatError, match="exceeds"):
+        satpass._http_get("https://example.test/gp")

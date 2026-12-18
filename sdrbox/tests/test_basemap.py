@@ -166,6 +166,63 @@ def test_prune_keeps_the_newest(tmp_path):
     assert sorted(p.name for p in src.cache.rglob("*.tile")) == ["2.tile", "3.tile", "4.tile"]
 
 
+def test_tile_reads_and_downloads_are_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "large.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * basemap.MAX_TILE_BYTES)
+    assert basemap.TileSource._read(path) is None
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, amount):
+            assert amount == basemap.MAX_TILE_BYTES + 1
+            return b"\x89PNG\r\n\x1a\n" + b"x" * (amount - 8)
+
+    monkeypatch.setattr(basemap.urllib.request, "urlopen", lambda *_a, **_kw: Response())
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    assert src.get(1, 0, 0) is None
+    assert src.stats["failed"] == 1
+
+
+def test_prune_enforces_file_count_and_bounded_catalogue(tmp_path, monkeypatch):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path, cache_mb=1)
+    src.cache_files = 3
+    folder = src.cache / "1" / "0"
+    folder.mkdir(parents=True)
+    for i in range(5):
+        p = folder / f"{i}.tile"
+        p.write_bytes(png())
+        import os
+
+        os.utime(p, (1000 + i, 1000 + i))
+    assert src.prune() == 2
+    assert sorted(p.name for p in folder.glob("*.tile")) == ["2.tile", "3.tile", "4.tile"]
+
+    monkeypatch.setattr(basemap, "MAX_CACHE_SCAN_ENTRIES", 3)
+    assert src.prune() >= 1
+    assert src._cache_saturated
+    before = set(src.cache.rglob("*.tile"))
+    src._store(folder / "new.tile", png())
+    assert set(src.cache.rglob("*.tile")) == before
+
+
+def test_store_reserves_cache_budget_before_each_write(tmp_path):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path, cache_mb=1)
+    too_large = b"\x89PNG\r\n\x1a\n" + b"x" * basemap.MAX_TILE_BYTES
+    src._store(src.cache / "1" / "0" / "large.tile", too_large)
+    assert not list(src.cache.rglob("*.tile"))
+
+    tile = png() + b"x" * (256 * 1024)
+    for i in range(199):
+        src._store(src.cache / "1" / str(i) / "0.tile", tile)
+        assert sum(path.stat().st_size for path in src.cache.rglob("*.tile")) <= src.cache_bytes
+    assert len(list(src.cache.rglob("*.tile"))) <= 3
+
+
 # ------------------------------------------------------------ the box's position
 
 STATIONS = """\

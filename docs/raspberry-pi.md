@@ -130,7 +130,10 @@ All options are in [image/README.md](../image/README.md#raspberry-pi-sd-card-ima
 4. `ssh sdr@sdrbox-pi.local`. A generated password (a release image left
    untouched, or a local build without `--password-hash`) must be changed at
    the first login. Then run
-   `sdrbox board` and `sdrbox status`, and open `http://sdrbox-pi.local:8080`.
+   `sdrbox board` and `sdrbox status`, and open
+   `https://sdrbox-pi.local:8080`. Verify the self-signed certificate's
+   fingerprint over SSH before trusting it
+   ([certificate instructions](dashboard.md#https-and-certificates)).
 
 A USB disk labelled `SDRBOX-DATA` plugged into the Pi takes the
 recordings (mounted on `/srv/sdr`), so the SD card is spared the writes,
@@ -148,22 +151,44 @@ The edge profile (`sdrbox setup --profile edge`, automatic on a Pi):
 | 3rd RTL stick | left free (USB budget) | APRS (direwolf, 144.800 MHz) |
 | Airspy, bladeRF, HackRF | free, shared with the main box | free, shared with the main box |
 
-"Free" radios are the ones the SoapyRemote server lends to the main box. A
-radio that a local job holds is busy for remote use.
+"Free" radios are the ones the SoapyRemote server can lend to the main box
+after an administrator enables that service. A radio that a local job holds
+is busy for remote use.
 
 ## Using the Pi's radios from the main box
 
-The Pi runs `sdr-soapyremote.service` (SoapySDRServer, port 55132). On the
-i5, list the node in `/etc/sdrbox/stations.yaml`:
+The Pi installs `sdr-soapyremote.service` (SoapySDRServer, port 55132), but
+leaves it disabled until you name an exact trusted peer. On the Pi, set the
+main box's fixed management or VPN address (not the whole LAN) and enable it:
+
+```ini
+# /etc/sdr-box.conf on the Pi; example main-box WireGuard address
+SDR_SOAPYREMOTE_NETS="10.8.0.1/32"
+```
+
+```bash
+sudo systemctl enable --now sdr-box-firewall sdr-soapyremote
+```
+
+On the i5, list the node in `/etc/sdrbox/stations.yaml`:
 
 ```yaml
 remotes:
-  pi4: {host: sdrbox-pi.local}          # port 55132, dashboard 8080
+  pi4:
+    host: sdrbox-pi.local               # SoapyRemote 55132; HTTPS dashboard 8080
+    dashboard_ca: /etc/sdrbox/certs/pi4.crt
 devices:
   far-airspy: {match: {driver: airspy, node: pi4}}
 stations:
   far-2m: {device: far-airspy, run: openwebrx, profiles: ["2m"]}
 ```
+
+Copy `pi4:/etc/sdrbox/tls/server.crt` to that `dashboard_ca` path over SSH
+and compare its SHA-256 fingerprint first. `sdrbox nodes` then verifies the
+Pi's HTTPS dashboard with that exact certificate; it never disables TLS
+verification. A legacy, explicitly plaintext node can set
+`dashboard_tls: false`, preferably only across an already encrypted
+exact-peer tunnel.
 
 - `sdrbox devices` lists the node's radios with a `NODE` column, and
   `sdrbox nodes` checks that each node answers.
@@ -180,10 +205,12 @@ stations:
 - Bandwidth: samples cross the network as 16-bit values, so 2.4 MS/s is about
   10 MB/s and 10 MS/s about 40 MB/s. Use Ethernet; Wi-Fi is fine for RTL
   rates only. On a Pi 3, Ethernet and the radios share one USB 2 link.
-- SoapyRemote has no login. The images turn on `sdr-box-firewall`, so port
-  55132 and the dashboard answer only to private networks
-  ([security.md](security.md)). After a hand install, enable it yourself:
-  `sudo systemctl enable --now sdr-box-firewall`.
+- **SoapyRemote has no login and bypasses sdrbox's TX guard.** An allowed
+  client can transmit with a capable radio. The images enable the firewall,
+  but leave SoapyRemote itself disabled. Port 55132 accepts only loopback and
+  the exact `/32` or `/128` peers in `SDR_SOAPYREMOTE_NETS`; the broader web
+  allowlist does not grant radio access. Prefer a WireGuard address and see
+  [security.md](security.md#soapyremote-exact-peers-only).
 
 ## The SD card: fewer writes, and a USB disk
 

@@ -72,6 +72,8 @@ FAKE = r"""
 import json, os, sys, time
 if os.environ.get("GPS_HANG"):
     time.sleep(60)
+if os.environ.get("GPS_FLOOD"):
+    sys.stdout.write("x" * 2048); sys.stdout.flush(); time.sleep(60)
 mode = os.environ.get("GPS_FAIL")
 if mode:
     print("sdrdsp: no samples from the radio", file=sys.stderr); sys.exit(2)
@@ -189,6 +191,25 @@ def test_snapshot_holds_lease_logs_clock_and_remembers(setup):
     assert [h["ppm"] for h in again.history] == [-4.2, -4.0]
 
 
+def test_results_log_tail_and_rotation_are_bounded(setup, monkeypatch):
+    _m, ext, _fake, _tmp = setup
+    monkeypatch.setattr(gps, "RESULTS_MAX_BYTES", 1024)
+    monkeypatch.setattr(gps, "RESULTS_TARGET_BYTES", 768)
+    monkeypatch.setattr(gps, "RESULT_LINE_MAX", 256)
+    ext.results.parent.mkdir(parents=True, exist_ok=True)
+    for i in range(100):
+        ext._append({"device": "rtl", "time": i, "heard": i, "pad": "x" * 20})
+    assert ext.results.stat().st_size <= gps.RESULTS_MAX_BYTES
+    tail = [json.loads(line) for line in gps._result_tail(ext.results)]
+    assert tail and tail[-1]["time"] == 99
+
+    ext.results.write_bytes(b"x" * 4096 + b"\n" + b'{"device":"rtl","time":123,"heard":1}\n')
+    assert [json.loads(line)["time"] for line in gps._result_tail(ext.results)] == [123]
+    ext.latest.clear()
+    ext._load()
+    assert ext.latest["rtl"]["time"] == 123
+
+
 def test_busy_radio_refused_and_station_preempts(setup):
     m, ext, fake, _tmp = setup
     m.start_station("aprs")
@@ -219,6 +240,15 @@ def test_failure_reported(setup):
     ext.request("hackrf")
     assert done(ext)
     assert "no samples" in ext.latest["hackrf"]["error"]
+
+
+def test_output_flood_is_stopped_and_reported(setup, monkeypatch):
+    _m, ext, fake, _tmp = setup
+    monkeypatch.setattr(gps, "GPS_STDOUT_MAX", 1024)
+    fake.env["GPS_FLOOD"] = "1"
+    ext.request("hackrf")
+    assert done(ext)
+    assert ext.latest["hackrf"]["error"] == "child stdout exceeded 1024 bytes"
 
 
 def test_due_picks_idle_listed_radios_and_fix_when_heard(setup, monkeypatch):

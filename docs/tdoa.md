@@ -116,7 +116,17 @@ tdoa:
   every: 60                            # hunt mode: seconds between fixes (5 or more)
   hunt: false                          # true: start hunting when sdrbox starts
   keep_recordings: false               # true keeps every run's IQ (about 77 MB for 4 nodes)
+  max_run_bytes: 8GiB                  # total IQ budget per run (2 MiB to 64 GiB)
 ```
+
+The coordinator refuses the run before starting any radio when its worst-case
+IQ and metadata allocation across the nodes exceeds `max_run_bytes`. The
+calculation includes transfer headroom (1% or 64 KiB per IQ file) and 1 MiB per
+metadata file. The default is 8 GiB;
+the nodes file is limited to 64 recording nodes and 64 references. Remote IQ
+downloads are streamed into atomic temporary files and checked against the
+requested sample size, so a broken node cannot publish a partial recording or
+turn a small request into an unbounded download.
 
 The dashboard then has a **TDOA** panel: a map of the nodes, the reference
 transmitters and the last 50 fixes (newest largest, with its 1-sigma
@@ -127,6 +137,9 @@ Each fix also appears in the live feed (station `tdoa`) and is appended to
 `/var/lib/sdrbox/tdoa/fixes.jsonl`, which `sdrbox backup` keeps. Each
 run's folder under `/srv/sdr/tdoa/` keeps `tdoa.svg`, `tdoa.geojson` and the
 SigMF metadata; the samples are deleted unless `keep_recordings` is set.
+The fixes log is an 8 MiB bounded JSONL history (up to 4096 newest valid
+records). Rotation is atomic, and reads inspect only the bounded tail, so an
+old or malformed log cannot make a dashboard request read an unbounded file.
 
 The same from a shell:
 
@@ -148,12 +161,34 @@ The PC's radios and Pi edge nodes on the LAN are recorded together from
 the PC: SoapyRemote streams each edge node's samples live, about 10 MB/s
 at 2.4 MS/s. That is too much for a node in another house reached over a
 VPN. Such a node runs sdrbox with a `tdoa_node:` section and gets
-`agent = "http://10.8.0.2:8080"` in the nodes file; sdrbox then asks it to
+`agent = "https://10.8.0.2:8080"` in the nodes file; sdrbox then asks it to
 record at an agreed time, downloads its file (about 10 MB per second
 recorded in ci16, half in ci8) and lines the recordings up on the
 reference with `locate --max-offset`. The nodes' clocks only need to agree
 to within tens of milliseconds (chrony is enough). Agents, local radios
 and SoapyRemote radios can be mixed in one run.
+
+Before addressing a node by its raw VPN address, issue or renew its managed
+certificate with that address as an IP SAN, then restart it:
+
+```sh
+# on the node; use that node's stable WireGuard address
+sudo sdrbox certificate --ip-san 10.8.0.2
+sudo systemctl restart sdrbox
+```
+
+This renews the leaf certificate (and therefore its certificate fingerprint),
+so verify it on the node over a trusted local/SSH session and securely copy
+`/etc/sdrbox/tls/server.crt` to the coordinator again. With the default HTTPS
+listener, set
+`ca_cert = "/etc/sdrbox/certs/pi-north.crt"` in that node's TOML table for the
+default generated self-signed leaf certificate (or point it to the private CA
+that issued the node certificate). Omit `ca_cert` for a publicly trusted
+certificate. Hostname verification stays enabled for health checks, control
+requests and streamed recording downloads.
+
+Alternatively use a stable DNS name present in the certificate's DNS SAN and
+resolve it to the WireGuard address through private DNS or `/etc/hosts`.
 
 ```sh
 sdrbox tdoa nodes        # each node: answers? round trip, clock offset, radio free?
@@ -162,6 +197,32 @@ sdrbox tdoa nodes        # each node: answers? round trip, clock offset, radio f
 The setup, from WireGuard keys to chrony and tokens, is in
 [docs/wireguard.md](wireguard.md). The same agent mode works on a LAN too,
 for a Pi on Wi-Fi that cannot stream.
+
+Each remote node has independent spool and free-space limits. Defaults are
+deliberately large enough for normal short recordings while preventing one
+mistyped or repeated request from filling the host:
+
+```yaml
+tdoa_node:
+  device: rtl-tdoa
+  name: pi-north
+  max_seconds: 10
+  max_rate: 20M
+  format: ci16
+  max_record_bytes: 2GiB       # one IQ file, 1 MiB to 64 GiB
+  max_records: 16              # retained or in-progress, 1 to 256
+  max_spool_bytes: 8GiB        # all retained/reserved data, 1 MiB to 256 GiB
+  min_free_bytes: 1GiB         # space that must remain after reservation
+```
+
+The node reserves the worst-case IQ size plus metadata before taking its
+radio, checks current spool use and free disk under the same lock, and verifies
+the files the recorder actually produced. Oversized/partial output is removed.
+Unfetched results expire after one hour; inaccessible leftovers from a previous
+service process are removed at startup and cleanup also runs periodically.
+Coordinator requests include an expiry time, and DELETE is idempotent with a
+bounded cancellation tombstone, so a POST delayed in DNS or the network cannot
+recreate a recording after the coordinator has abandoned that run.
 
 The pieces underneath, usable by hand:
 

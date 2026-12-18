@@ -1,4 +1,6 @@
+import asyncio
 import json
+from io import StringIO
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +10,7 @@ from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
-from sdrbox.web import create_app
+from sdrbox.web import SESSION_MAX_AGE, create_app, session_value, valid_session
 
 from sdrbox import config as cfg
 
@@ -58,6 +60,102 @@ def test_errors(client):
 def test_dashboard_page(client):
     r = client.get("/")
     assert r.status_code == 200 and "<title>sdrbox</title>" in r.text
+
+
+def test_browser_boundary_headers_hosts_and_api_cache(client):
+    page = client.get("/")
+    assert page.headers["x-frame-options"] == "DENY"
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert page.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert "geolocation=(self)" in page.headers["permissions-policy"]
+    assert client.get("/api/status").headers["cache-control"] == "no-store"
+
+    rejected = client.get("/", headers={"Host": "rebind.attacker.example"})
+    assert rejected.status_code == 400 and rejected.text == "Invalid host header"
+    assert rejected.headers["x-frame-options"] == "DENY"
+    assert client.get("/", headers={"Host": "[::1]:8080"}).status_code == 200
+    assert client.get("/", headers={"Host": "[::1]:99999"}).status_code == 400
+    assert client.get("/", headers={"Host": "testserver:99999"}).status_code == 400
+
+
+def test_literal_host_must_match_the_socket_destination():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sdrbox.web import TrustedHosts
+
+    inner = FastAPI()
+
+    @inner.get("/")
+    def home():
+        return {"ok": True}
+
+    app = TrustedHosts(inner, allowed=("localhost",))
+    with TestClient(app, base_url="http://192.0.2.10") as local:
+        assert local.get("/").json() == {"ok": True}
+        assert local.get("/", headers={"Host": "192.0.2.11"}).status_code == 400
+        assert local.get("/", headers={"Host": "rebind.example"}).status_code == 400
+    with TestClient(app, base_url="http://[2001:db8::10]") as local6:
+        assert local6.get("/", headers={"Host": "[2001:db8::10]:8080"}).status_code == 200
+        assert local6.get("/", headers={"Host": "[2001:db8::11]:8080"}).status_code == 400
+
+
+def test_browser_cross_origin_requests_cannot_start_api_streams(client):
+    budget = client.app.state.event_budget
+    before = budget.active
+    evil = {"Origin": "https://evil.example"}
+    assert client.get("/api/status", headers=evil).status_code == 403
+    assert client.get("/api/events?once=1", headers=evil).status_code == 403
+    assert budget.active == before
+    # This is rejected before routing or opening a radio, even in a build
+    # without the optional spectrum extension.
+    assert client.get("/api/spectrum/stream?source=device:rtl", headers=evil).status_code == 403
+    assert client.get("/api/status", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.get("/api/status", headers={"Sec-Fetch-Site": "same-site"}).status_code == 403
+    assert (
+        client.get(
+            "/api/status",
+            headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        ).status_code
+        == 200
+    )
+
+
+def test_login_and_chunked_bodies_are_bounded_even_without_auth(client):
+    too_large = b"{" + b'"padding":"' + b"x" * 4096 + b'"}'
+    r = client.post("/api/login", content=too_large, headers={"Content-Type": "application/json"})
+    assert r.status_code == 413 and "4096 bytes" in r.json()["detail"]
+
+    def chunks():
+        yield b'{"padding":"'
+        yield b"x" * 4096
+        yield b'"}'
+
+    r = client.post("/api/login", content=chunks(), headers={"Content-Type": "application/json"})
+    assert r.status_code == 413 and "4096 bytes" in r.json()["detail"]
+
+
+def test_body_limit_has_a_small_default_and_one_larger_import_route(client):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from sdrbox.web import RequestBodyLimit
+
+    app = FastAPI()
+    app.add_middleware(RequestBodyLimit, maximum=8, path_limits={"/api/rfmap/import": 16})
+
+    @app.post("/{path:path}")
+    async def consume(path: str, request: Request):
+        return {"bytes": len(await request.body())}
+
+    with TestClient(app) as bounded:
+        assert bounded.post("/api/control", content=b"x" * 9).status_code == 413
+        assert bounded.post("/api/rfmap/import", content=b"x" * 9).json() == {"bytes": 9}
+        assert bounded.post("/api/rfmap/import", content=b"x" * 17).status_code == 413
+
+    # create_app wires the same exception into the real middleware stack.
+    ordinary = client.put("/api/stations/nope", content=b"x" * (1024 * 1024 + 1))
+    assert ordinary.status_code == 413
+    assert client.post("/api/rfmap/import", content=b"x" * (1024 * 1024 + 1)).status_code == 404
 
 
 def test_station_log_tail(client):
@@ -117,14 +215,222 @@ def test_token_login_cookie_and_bearer(token_client):
     assert c.get("/api/status").status_code == 401
 
 
+def test_https_login_cookie_is_secure(token_client):
+    r = token_client.post("https://testserver/api/login", json={"token": "s3cret-token"})
+    assert r.status_code == 200 and "Secure" in r.headers["set-cookie"]
+
+
+def test_explicit_tls_mode_forces_secure_cookie(example_config_path):
+    m = Manager(
+        cfg.load(example_config_path),
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    app = create_app(
+        m,
+        autostart=False,
+        health_interval=3600,
+        token="s3cret-token",
+        secure_cookie=True,
+    )
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as secure_client:
+        response = secure_client.post("/api/login", json={"token": "s3cret-token"})
+    assert response.status_code == 200
+    assert "Secure" in response.headers["set-cookie"]
+
+
+def test_session_cookie_signature_and_server_side_expiry():
+    token, now = "s3cret-token", 2_000_000_000
+    cookie = session_value(token, now)
+    assert valid_session(token, cookie, now + SESSION_MAX_AGE)
+    assert not valid_session(token, cookie, now + SESSION_MAX_AGE + 1)
+    assert not valid_session(token, cookie[:-1] + ("0" if cookie[-1] != "0" else "1"), now)
+    assert not valid_session(token, "not-a-cookie", now)
+    assert not valid_session(token, session_value(token, now + 301), now)
+
+
 def test_login_still_needs_csrf_header(token_client):
     r = token_client.post("/api/login", json={"token": "s3cret-token"}, headers={"X-Sdrbox": ""})
     assert r.status_code == 403
 
 
+def test_failed_login_delay_has_a_concurrency_budget(token_client):
+    budget = token_client.app.state.login_budget
+    budget.active = budget.limit
+    try:
+        r = token_client.post("/api/login", json={"token": "wrong"})
+        assert r.status_code == 429 and r.headers["retry-after"] == "1"
+        # Saturation gates the comparison itself, rather than turning the
+        # correct token into a high-speed yes/no oracle during an attack.
+        assert token_client.post("/api/login", json={"token": "s3cret-token"}).status_code == 429
+    finally:
+        budget.active = 0
+
+
 def test_no_token_means_open(client):
     assert client.get("/api/auth").json() == {"required": False, "ok": True}
     assert client.post("/api/login", json={}).json() == {"ok": True}
+
+
+def test_serve_defaults_to_loopback_and_refuses_open_network(
+    example_config_path, tmp_path, monkeypatch
+):
+    import uvicorn
+
+    from sdrbox import cli
+
+    parser = cli.build_parser()
+    defaults = parser.parse_args(["serve"])
+    assert defaults.host == "127.0.0.1"
+    assert defaults.ssl_certfile is None and defaults.ssl_keyfile is None
+    assert defaults.http_concurrency == 256 and defaults.http_backlog == 256
+    with pytest.raises(SystemExit):
+        parser.parse_args(["serve", "--http-concurrency", "0"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["serve", "--http-backlog", "0"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["serve", "--openwebrx-url", "javascript:alert(1)"])
+    assert cli.loopback_bind("127.0.0.1") and cli.loopback_bind("::1")
+    assert not cli.loopback_bind("0.0.0.0")
+    assert "localhost" in cli.trusted_hosts("0.0.0.0", ["radio.example"])
+    assert "radio.example" in cli.trusted_hosts("0.0.0.0", ["radio.example"])
+
+    args = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--token-file",
+            str(tmp_path / "missing"),
+        ]
+    )
+    out = StringIO()
+    assert cli.cmd_serve(args, out) == 2
+    assert "refusing an unauthenticated dashboard" in out.getvalue()
+
+    token_file = tmp_path / "token"
+    token_file.write_text("test-token\n")
+    args = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--token-file",
+            str(token_file),
+        ]
+    )
+    out = StringIO()
+    assert cli.cmd_serve(args, out) == 2
+    assert "refusing token authentication over plaintext HTTP" in out.getvalue()
+
+    called = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: called.update(kwargs))
+    args = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--token-file",
+            str(tmp_path / "missing"),
+            "--http-concurrency",
+            "300",
+            "--http-backlog",
+            "400",
+            "--no-store",
+        ]
+    )
+    assert cli.cmd_serve(args, StringIO()) == 0
+    assert called["limit_concurrency"] == 300 and called["backlog"] == 400
+
+    args = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--token-file",
+            str(token_file),
+            "--allow-plaintext-auth",
+            "--no-autostart",
+            "--no-store",
+        ]
+    )
+    out = StringIO()
+    assert cli.cmd_serve(args, out) == 0
+    assert "LAN observers can replay" in out.getvalue()
+
+
+def test_serve_tls_pair_is_validated_and_passed_to_uvicorn(
+    example_config_path, tmp_path, monkeypatch
+):
+    import uvicorn
+
+    from sdrbox import certificates, cli
+
+    parser = cli.build_parser()
+    token_file = tmp_path / "token"
+    token_file.write_text("test-token\n")
+    cert_file, key_file = tmp_path / "server.crt", tmp_path / "server.key"
+    checked = []
+    called = {}
+    monkeypatch.setattr(
+        certificates,
+        "validate_server_pair",
+        lambda cert, key: checked.append((cert, key)),
+    )
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: called.update(kwargs))
+    args = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--token-file",
+            str(token_file),
+            "--ssl-certfile",
+            str(cert_file),
+            "--ssl-keyfile",
+            str(key_file),
+            "--no-autostart",
+            "--no-store",
+        ]
+    )
+    assert cli.cmd_serve(args, StringIO()) == 0
+    assert checked == [(str(cert_file), str(key_file))]
+    assert called["ssl_certfile"] == str(cert_file)
+    assert called["ssl_keyfile"] == str(key_file)
+
+    missing_key = parser.parse_args(
+        [
+            "--config",
+            str(example_config_path),
+            "--simulate",
+            "demo",
+            "serve",
+            "--ssl-certfile",
+            str(cert_file),
+        ]
+    )
+    out = StringIO()
+    assert cli.cmd_serve(missing_key, out) == 2
+    assert "must be supplied together" in out.getvalue()
 
 
 def _events(resp, n):
@@ -152,6 +458,59 @@ def test_events_delta_sends_only_what_changed(client):
         assert "features" not in d["status"] and "devices" not in d["status"]
         if "feed_new" in d:
             assert d["feed_new"] and "feed" not in d
+    assert client.app.state.event_budget.active == 0
+
+
+def test_events_refuse_clients_over_budget(client):
+    budget = client.app.state.event_budget
+    budget.active = budget.limit
+    try:
+        r = client.get("/api/events?once=1")
+        assert r.status_code == 503 and r.headers["retry-after"] == "3"
+        assert "too many event streams" in r.json()["detail"]
+    finally:
+        budget.active = 0
+
+
+def test_event_budget_released_when_sending_headers_fails():
+    from sdrbox.web import ClientBudget, FinalizedStreamingResponse
+    from starlette.requests import ClientDisconnect
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/events",
+        "raw_path": b"/api/events",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("127.0.0.1", 1234),
+        "server": ("127.0.0.1", 80),
+    }
+
+    async def call():
+        budget = ClientBudget(1)
+        assert await budget.acquire()
+
+        async def body():
+            yield b"data: should-not-be-reached\n\n"
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                raise OSError("client disappeared")
+
+        response = FinalizedStreamingResponse(body(), finalize=budget.release)
+        with pytest.raises(ClientDisconnect):
+            await response(scope, receive, send)
+        assert budget.active == 0
+
+    asyncio.run(call())
 
 
 def test_status_leaves_job_logs_out_unless_failed(client):

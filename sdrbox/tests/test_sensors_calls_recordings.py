@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -433,6 +434,328 @@ def test_keep_mark(tmp_path):
         rec.keep("nope")
 
 
+def _race_recording_open(monkeypatch, mutate):
+    original = recordings._open_recording
+    fired = False
+
+    @contextlib.contextmanager
+    def raced(data, relative, expected, **kwargs):
+        nonlocal fired
+        if not fired:
+            fired = True
+            mutate(data, relative)
+        with original(data, relative, expected, **kwargs) as opened:
+            yield opened
+
+    monkeypatch.setattr(recordings, "_open_recording", raced)
+
+
+def test_delete_parent_swap_cannot_reach_external_file(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    parent = data / "iq/2026-11-01"
+    parked = data / "iq/parked"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "a.cu8"
+    victim.write_bytes(b"outside")
+
+    def swap(_data, _relative):
+        parent.rename(parked)
+        parent.symlink_to(outside, target_is_directory=True)
+
+    _race_recording_open(monkeypatch, swap)
+    result = rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert result["deleted"] == 0 and result["errors"]
+    assert victim.read_bytes() == b"outside"
+    assert (parked / "a.cu8").read_bytes() == b"\0" * 1000
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "hardlink", "aba"])
+def test_delete_rejects_final_entry_swap_and_preserves_external_victim(
+    tmp_path, monkeypatch, replacement
+):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    target = data / "iq/2026-11-01/a.cu8"
+    outside = tmp_path / "outside.cu8"
+    outside.write_bytes(b"external victim")
+
+    def swap(_data, relative):
+        assert relative == "iq/2026-11-01/a.cu8"
+        old = target.stat()
+        target.unlink()
+        if replacement == "symlink":
+            target.symlink_to(outside)
+        elif replacement == "hardlink":
+            os.link(outside, target)
+        else:
+            target.write_bytes(b"A" * 1000)
+            os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
+
+    _race_recording_open(monkeypatch, swap)
+    result = rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert result["deleted"] == 0 and result["errors"]
+    assert outside.read_bytes() == b"external victim"
+
+
+def test_delete_token_detects_same_size_and_mtime_aba(tmp_path):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    target = data / "iq/2026-11-01/a.cu8"
+    before = target.stat()
+    target.unlink()
+    target.write_bytes(b"A" * before.st_size)
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    with pytest.raises(recordings.RecordingsError, match="changed"):
+        rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert target.read_bytes() == b"A" * before.st_size
+
+
+def test_keep_parent_swap_cannot_overwrite_external_metadata(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    parent = data / "recordings/aprs"
+    parked = data / "recordings/parked"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "c.sigmf-meta"
+    victim.write_text('{"global": {"outside": true}}')
+
+    def swap(_data, _relative):
+        parent.rename(parked)
+        parent.symlink_to(outside, target_is_directory=True)
+
+    _race_recording_open(monkeypatch, swap)
+    with pytest.raises(recordings.RecordingsError):
+        rec.keep(rid)
+    assert json.loads(victim.read_text()) == {"global": {"outside": True}}
+    assert "sdrbox:keep" not in (json.loads((parked / "c.sigmf-meta").read_text())["global"])
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "hardlink", "aba"])
+def test_keep_rejects_final_entry_swap_and_preserves_external_metadata(
+    tmp_path, monkeypatch, replacement
+):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    target = data / "recordings/aprs/c.sigmf-meta"
+    outside = tmp_path / "outside.sigmf-meta"
+    outside.write_text('{"global": {"outside": true}}')
+
+    def swap(_data, relative):
+        assert relative == "recordings/aprs/c.sigmf-meta"
+        old = target.stat()
+        raw = target.read_bytes()
+        target.unlink()
+        if replacement == "symlink":
+            target.symlink_to(outside)
+        elif replacement == "hardlink":
+            os.link(outside, target)
+        else:
+            target.write_bytes(raw)
+            os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
+
+    _race_recording_open(monkeypatch, swap)
+    with pytest.raises(recordings.RecordingsError):
+        rec.keep(rid)
+    assert json.loads(outside.read_text()) == {"global": {"outside": True}}
+
+
+def test_sigmf_delete_rolls_back_first_stage_when_second_stage_fails(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    plan = rec.plan(ids=[rid])
+    original = recordings._entry_rename
+    calls = 0
+
+    def fail_second(opened, source, destination):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated second-member staging failure")
+        original(opened, source, destination)
+
+    monkeypatch.setattr(recordings, "_entry_rename", fail_second)
+    result = rec.delete(plan["token"], ids=[rid])
+    assert result["deleted"] == 0 and result["errors"]
+    assert (data / "recordings/aprs/c.sigmf-data").exists()
+    assert (data / "recordings/aprs/c.sigmf-meta").exists()
+
+
+def test_delete_revalidates_keep_file_after_open(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    original = recordings._open_recording
+    created = False
+
+    @contextlib.contextmanager
+    def add_keep_after_open(root, relative, expected, **kwargs):
+        nonlocal created
+        with original(root, relative, expected, **kwargs) as opened:
+            if not created:
+                created = True
+                (data / "iq/2026-11-01/.keep").write_text("")
+            yield opened
+
+    monkeypatch.setattr(recordings, "_open_recording", add_keep_after_open)
+    result = rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert result["deleted"] == 0 and any(".keep" in error for error in result["errors"])
+    assert (data / "iq/2026-11-01/a.cu8").exists()
+
+
+def test_delete_revalidates_sigmf_protection_from_held_metadata(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    plan = rec.plan(ids=[rid])
+    original = recordings._open_recording
+
+    @contextlib.contextmanager
+    def annotate_after_open(root, relative, expected, **kwargs):
+        with original(root, relative, expected, **kwargs) as opened:
+            if relative.endswith(".sigmf-meta"):
+                meta = json.loads((data / relative).read_text())
+                meta["annotations"] = [{"core:sample_start": 0}]
+                (data / relative).write_text(json.dumps(meta))
+            yield opened
+
+    monkeypatch.setattr(recordings, "_open_recording", annotate_after_open)
+    result = rec.delete(plan["token"], ids=[rid])
+    assert result["deleted"] == 0 and any("annotated" in error for error in result["errors"])
+    assert (data / "recordings/aprs/c.sigmf-data").exists()
+    assert (data / "recordings/aprs/c.sigmf-meta").exists()
+
+
+def test_metadata_budget_charges_bytes_grown_after_initial_fstat(tmp_path, monkeypatch):
+    meta = tmp_path / "capture.sigmf-meta"
+    meta.write_text('{"global": {"core:description": "grown metadata"}}')
+    fd = os.open(meta, os.O_RDONLY)
+    real_fstat = os.fstat
+    first = True
+
+    def stale_size(target_fd):
+        nonlocal first
+        current = real_fstat(target_fd)
+        if target_fd == fd and first:
+            first = False
+            return SimpleNamespace(st_size=0)
+        return current
+
+    monkeypatch.setattr(recordings.os, "fstat", stale_size)
+    try:
+        with pytest.raises(recordings._MetadataError, match="byte limit"):
+            recordings._load_meta_fd(fd, recordings._MetadataBudget(8))
+    finally:
+        os.close(fd)
+
+
+def test_cumulative_metadata_budget_truncates_cleanup_scan(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    for name in ("a", "b"):
+        _file(data / f"recordings/{name}.sigmf-data", 1, 86400)
+        _file(
+            data / f"recordings/{name}.sigmf-meta",
+            0,
+            86400,
+            '{"global": {"core:description": "metadata"}}',
+        )
+    monkeypatch.setattr(recordings, "MAX_METADATA_TOTAL_BYTES", 50)
+    rec = recordings.Recordings(data)
+    overview = rec.overview()
+    folder = next(row for row in overview["folders"] if row["name"] == "recordings")
+    assert folder["truncated"] and "metadata byte limit" in folder["scan"]["reasons"]
+    with pytest.raises(recordings.RecordingsError, match="scan limit"):
+        rec.plan(older_than_s=0, folders=["recordings"])
+
+
+def test_portable_recording_mutations_remain_available(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    monkeypatch.setattr(recordings.backup, "_secure_dirfd_available", lambda: False)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    assert rec.keep(rid)["keep"]
+    assert not rec.keep(rid, False)["keep"]
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    result = rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert result["deleted"] == 1 and not result["errors"]
+
+
+def test_recording_metadata_reads_are_bounded_and_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(recordings, "MAX_METADATA_BYTES", 64)
+    d = tmp_path / "data"
+    old = 30 * 86400
+    _file(d / "recordings/huge.sigmf-data", 10, old)
+    _file(d / "recordings/huge.sigmf-meta", 0, old, "{" + " " * 80 + "}")
+    _file(d / "recordings/bad.sigmf-data", 10, old)
+    _file(d / "recordings/bad.sigmf-meta", 0, old, '{"global": []}')
+
+    rec = recordings.Recordings(d)
+    items = {i["name"]: i for i in rec.items("recordings")}
+    assert items["huge.sigmf"]["protected"] == "metadata too large"
+    assert "global section" in items["bad.sigmf"]["protected"]
+    plan = rec.plan(older_than_s=0, folders=["recordings"])
+    assert plan["count"] == 0 and plan["skipped"]["protected"] == 2
+    with pytest.raises(recordings.RecordingsError, match="metadata too large"):
+        rec.keep(items["huge.sigmf"]["id"])
+
+
+def test_recording_item_limit_keeps_newest_and_blocks_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr(recordings, "MAX_SCAN_ITEMS_PER_FOLDER", 2)
+    d = tmp_path / "data"
+    for age, name in ((30, "old"), (20, "middle"), (10, "new")):
+        _file(d / "iq" / f"{name}.cu8", 1, age * 86400)
+
+    rec = recordings.Recordings(d)
+    overview = rec.overview()
+    iq = next(folder for folder in overview["folders"] if folder["name"] == "iq")
+    assert overview["truncated"] and iq["truncated"]
+    assert iq["scan"]["reasons"] == ["item limit"]
+    assert [i["name"] for i in rec.items("iq", "newest")] == ["new.cu8", "middle.cu8"]
+    with pytest.raises(recordings.RecordingsError, match="no cleanup was planned"):
+        rec.plan(older_than_s=0, folders=["iq"])
+
+
+def test_recording_walk_has_entry_and_depth_budgets(tmp_path, monkeypatch):
+    d = tmp_path / "data"
+    for n in range(12):
+        _file(d / "iq" / f"many/{n:02}.cu8", 1, 86400)
+    _file(d / "recordings/a/b/deep.cu8", 1, 86400)
+    monkeypatch.setattr(recordings, "MAX_SCAN_ENTRIES_PER_FOLDER", 5)
+    monkeypatch.setattr(recordings, "MAX_SCAN_DEPTH", 1)
+
+    overview = recordings.Recordings(d).overview()
+    states = {folder["name"]: folder["scan"] for folder in overview["folders"]}
+    assert states["iq"]["entries"] == 5
+    assert "folder entry limit" in states["iq"]["reasons"]
+    assert "depth limit" in states["recordings"]["reasons"]
+
+
+def test_cancelled_recording_scan_preserves_the_previous_cache(tmp_path):
+    d = tmp_path / "data"
+    _file(d / "iq/one.cu8", 1, 86400)
+    rec = recordings.Recordings(d)
+    assert len(rec.scan(now=100)["iq"]) == 1
+    _file(d / "iq/two.cu8", 1, 86400)
+
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(recordings.ScanCancelled):
+        rec.scan(fresh=True, now=101, cancel=cancel)
+    # A cancelled refresh never replaces a known-good snapshot.
+    assert len(rec.scan(now=101)["iq"]) == 1
+    cancel.clear()
+    assert len(rec.scan(fresh=True, now=101, cancel=cancel)["iq"]) == 2
+
+
 def test_parse_age_and_size():
     assert recordings.parse_age("14d") == 14 * 86400
     assert recordings.parse_age("12h") == 12 * 3600
@@ -463,8 +786,10 @@ def test_recordings_api(tmp_path):
     _d, c = _rec_client(tmp_path)
     o = c.get("/api/recordings").json()
     assert o["allow_delete"] and o["count"] == 6
-    items = c.get("/api/recordings/items?folder=iq").json()["items"]
+    item_response = c.get("/api/recordings/items?folder=iq").json()
+    items = item_response["items"]
     assert len(items) == 3
+    assert item_response["scan"]["truncated"] is False
     assert c.get("/api/recordings/items?folder=etc").status_code == 400
     body = {"folders": ["iq"], "older_than": "10d"}
     p = c.post("/api/recordings/preview", json=body).json()

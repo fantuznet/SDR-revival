@@ -141,6 +141,44 @@ def test_hunter_catches_matched_to_decodes(tmp_path):
     assert any(lk["type"] == "burst decoded" for lk in res["links"])
 
 
+def test_hunter_log_tail_is_bounded_and_skips_malformed_records(tmp_path, monkeypatch):
+    hunt_dir = tmp_path / "hunt"
+    hunt_dir.mkdir()
+    path = hunt_dir / "hunt.jsonl"
+    valid_old = json.dumps({"time": 1, "freq": 100, "summary": "old"}).encode()
+    valid_new = json.dumps({"time": 2, "freq": 200, "summary": "new"}).encode()
+    with path.open("wb") as fh:
+        fh.seek(1024 * 1024 * 1024)
+        fh.write(
+            b"partial record to discard\n"
+            + valid_old
+            + b"\n\xffinvalid utf8\n[]\n"
+            + json.dumps({"time": "bad", "freq": 300}).encode()
+            + b"\n"
+            + valid_new
+            + b"\n"
+        )
+    monkeypatch.setattr(tracks, "HUNT_LOG_TAIL_BYTES", 256)
+
+    assert tracks.read_catches(hunt_dir) == [
+        {"time": 2, "freq": 200, "summary": "new"},
+        {"time": 1, "freq": 100, "summary": "old"},
+    ]
+
+
+def test_hunter_log_count_is_capped(tmp_path):
+    hunt_dir = tmp_path / "hunt"
+    hunt_dir.mkdir()
+    path = hunt_dir / "hunt.jsonl"
+    path.write_text("".join(json.dumps({"time": n}) + "\n" for n in range(600)))
+
+    catches = tracks.read_catches(hunt_dir, 10_000)
+
+    assert len(catches) == tracks.MAX_CATCHES
+    assert catches[0]["time"] == 599
+    assert catches[-1]["time"] == 100
+
+
 def test_one_sender_timeline(tmp_path):
     now = time.time()
     store = _store(

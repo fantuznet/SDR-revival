@@ -49,15 +49,24 @@ Step "conda environment (GNU Radio, SoapySDR, drivers)"
 & $Conda env create --yes --quiet -p $Env -f "$Here\environment.yml"
 if ($LASTEXITCODE) { throw "conda env create failed" }
 & $Conda list -p $Env --export | Out-File -Encoding utf8 (Join-Path $Work 'conda-packages.txt')
+& $Conda list -p $Env --explicit | Out-File -Encoding utf8 (Join-Path $Work 'conda-explicit.txt')
+if ($LASTEXITCODE) { throw "could not record the explicit conda environment" }
+$Foreign = Get-Content (Join-Path $Work 'conda-explicit.txt') | Where-Object {
+  $_ -match '^https://' -and $_ -notmatch '^https://conda\.anaconda\.org/conda-forge/'
+}
+if ($Foreign) { throw "packages outside conda-forge:`n$($Foreign -join "`n")" }
 
 Step "sdrbox $Version into the environment"
-& "$Env\python.exe" -m pip install --quiet --no-deps --no-compile "$Repo\sdrbox"
+& "$Env\python.exe" -c "import importlib.metadata as m; assert m.version('setuptools') == '84.2.1'; assert m.version('wheel') == '0.48.0'"
+if ($LASTEXITCODE) { throw "unexpected sdrbox build backend versions" }
+& "$Env\python.exe" -m pip install --quiet --no-deps --no-compile --no-build-isolation "$Repo\sdrbox"
 if ($LASTEXITCODE) { throw "pip install sdrbox failed" }
 
 Step "pack the environment (relocatable)"
 & "$Env\Scripts\conda-pack.exe" -p $Env --format no-archive -o "$Stage\python" --quiet
 if ($LASTEXITCODE) { throw "conda-pack failed" }
 Copy-Item (Join-Path $Work 'conda-packages.txt') "$Stage\python\conda-packages.txt"
+Copy-Item (Join-Path $Work 'conda-explicit.txt') "$Stage\python\conda-explicit.txt"
 
 Step "sdrdsp, flowgraphs, examples"
 $App = Join-Path $Stage 'app'

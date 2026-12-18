@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdrbox kiosk</title>
 <link rel="icon" href="data:,">
 <!--
@@ -119,6 +119,20 @@
   #login form { width: min(460px, 92vw); display: grid; gap: 14px; }
   #login input { font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
   #toast { position: fixed; left: 50%; bottom: calc(var(--nav) + 16px); transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 18px; z-index: 5; }
+  @media (max-width: 480px) {
+    :root { --bar: 52px; --nav: 64px; }
+    #bar { gap: 6px; padding: 0 8px; }
+    #bar b { font-size: 16px; }
+    #bar #summary { display: none; }
+    #clock { font-size: 16px; }
+    #saver-btn { min-height: 36px; padding: 2px 8px; }
+    main { padding: 10px 8px; }
+    nav button { min-width: 0; min-height: var(--nav); padding: 2px; gap: 0; font-size: 11px; }
+    nav button svg { width: 21px; height: 21px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #saver, #saver .stage, #saver .slide { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -145,7 +159,9 @@
   <section id="tab-spectrum">
     <div id="owrx-box" class="card" hidden style="margin-bottom:12px">
       <div class="head"><b>OpenWebRX+</b><span class="muted small">live waterfall in the browser</span>
-        <span style="flex:1"></span><button id="owrx-toggle" class="primary">Show</button></div>
+        <span style="flex:1"></span><button id="owrx-toggle" class="primary">Show</button>
+        <a id="owrx-open" class="primary" target="_blank" rel="noopener noreferrer" hidden>Open ↗</a></div>
+      <div id="owrx-note" class="muted small" hidden></div>
       <iframe id="owrx-frame" title="OpenWebRX+" hidden></iframe>
     </div>
     <div class="card" id="live-card" hidden style="margin-bottom:12px">
@@ -206,6 +222,10 @@ function sameHost(u) {
     if (!x.hostname.includes(".") && !x.hostname.includes(":") && x.hostname !== location.hostname) x.hostname = location.hostname;
     return x.href;
   } catch (e) { return u; }
+}
+function mixedActiveContent(u, pageProtocol = location.protocol) {
+  try { return pageProtocol === "https:" && new URL(u, location.href).protocol === "http:"; }
+  catch (e) { return true; }
 }
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -553,9 +573,26 @@ function renderTab() {
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
 $("owrx-toggle").addEventListener("click", () => {
   const f = $("owrx-frame");
-  if (f.hidden) { f.src = sameHost(S.status.openwebrx_url); f.hidden = false; $("owrx-toggle").textContent = "Hide"; }
+  const url = sameHost(S.status.openwebrx_url);
+  if (mixedActiveContent(url)) { configureOpenWebRX(); return; }
+  if (f.hidden) { f.src = url; f.hidden = false; $("owrx-toggle").textContent = "Hide"; }
   else { f.src = "about:blank"; f.hidden = true; $("owrx-toggle").textContent = "Show"; }
 });
+
+function configureOpenWebRX(pageProtocol = location.protocol) {
+  const box = $("owrx-box"), button = $("owrx-toggle"), link = $("owrx-open");
+  const note = $("owrx-note"), frame = $("owrx-frame");
+  if (!S.status || !S.status.openwebrx_url) { box.hidden = true; return; }
+  box.hidden = false;
+  const url = sameHost(S.status.openwebrx_url);
+  const mixed = mixedActiveContent(url, pageProtocol);
+  button.hidden = mixed; link.hidden = !mixed; note.hidden = !mixed;
+  if (mixed) {
+    frame.src = "about:blank"; frame.hidden = true;
+    link.href = url;
+    note.textContent = "OpenWebRX+ uses HTTP, which an HTTPS page cannot embed. Open it as a separate top-level page, or configure HTTPS there too.";
+  }
+}
 
 // ---------------------------------------------------------------- screensaver
 const SLIDES = {
@@ -670,7 +707,7 @@ if (OPT.mode === "ui-only") $("saver-btn").hidden = true;
 
 // ---------------------------------------------------------------- loading
 function render() {
-  if (S.status && S.status.openwebrx_url) $("owrx-box").hidden = false;
+  configureOpenWebRX();
   if (S.kiosk) $("host").textContent = S.kiosk.host;
   // The waterfall is redrawn only when a new capture arrives or the tab opens.
   if (saverOn) refreshSlide();
@@ -687,8 +724,8 @@ async function load() {
 function startLive() {
   if (live) return;
   if (!window.EventSource) { poller = setInterval(load, 5000); return; }
-  live = new EventSource("/api/events");
-  live.addEventListener("status", (e) => {
+  const source = live = new EventSource("/api/events");
+  source.addEventListener("status", (e) => {
     const d = JSON.parse(e.data);
     S.status = d.status;
     // The stream carries the newest 60; keep older ones we already have.
@@ -696,9 +733,13 @@ function startLive() {
     S.feed = d.feed.concat(S.feed.filter((m) => !seen.has(m.station + m.received))).slice(0, 300);
     setLive("live", true); render();
   });
-  live.onerror = () => {
+  source.onerror = async () => {
+    if (live !== source) return;
     setLive("reconnecting", false);
-    if (live && live.readyState === EventSource.CLOSED) { live = null; setTimeout(startLive, 5000); }
+    const auth = await fetch("/api/auth").then((r) => r.json()).catch(() => ({}));
+    if (live !== source) return;
+    if (auth.required && !auth.ok) { showLogin(); return; }
+    if (source.readyState === EventSource.CLOSED) { live = null; setTimeout(startLive, 5000); }
   };
 }
 async function loadSlow() {
@@ -735,12 +776,13 @@ function tick() {
 function showLogin() {
   $("login").hidden = false; document.body.classList.remove("nocursor");
   if (live) { live.close(); live = null; }
+  clearInterval(poller); poller = null;
 }
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const ok = await login($("login-token").value);
   if (!ok) { $("login-err").textContent = "wrong token"; return; }
-  $("login").hidden = true; begin();
+  $("login").hidden = true; $("login-token").value = ""; $("login-err").textContent = ""; begin();
 });
 async function login(token) {
   const r = await fetch("/api/login", {method: "POST", headers: {"X-Sdrbox": "1", "Content-Type": "application/json"}, body: JSON.stringify({token})});
@@ -749,11 +791,13 @@ async function login(token) {
 
 let begun = false;
 function begin() {
-  if (begun) return; begun = true;
   load(); startLive(); loadSlow(); loadWaterfall();
-  setInterval(loadSlow, 30000);
-  setInterval(loadWaterfall, 300000);
-  if (OPT.mode === "screensaver") startSaver(); else armIdle();
+  if (!begun) {
+    begun = true;
+    setInterval(loadSlow, 30000);
+    setInterval(loadWaterfall, 300000);
+    if (OPT.mode === "screensaver") startSaver(); else armIdle();
+  }
 }
 
 (async function main() {

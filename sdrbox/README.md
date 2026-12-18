@@ -3,12 +3,14 @@
 Runs every SDR in the box from one place. Each receiver gets a job from
 `stations.yaml` (a decoder, an OpenWebRX+ band, a recording, or "free" for
 SDR++ and GNU Radio); sdrbox starts the job, restarts it if it dies, checks
-health, and shows it all in one dashboard at `http://<box>:8080`, with
+health, and shows it all in one packaged dashboard at `https://<box>:8080`, with
 a tab per theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio,
 Lab, Map, Transmit).
 
-sdrbox does no signal processing and never transmits. Design:
-[docs/architecture.md](../docs/architecture.md).
+sdrbox does no signal processing, and ordinary station jobs cannot transmit.
+The optional, explicitly enabled TX page can supervise a separate guarded
+`sdrdsp tx-test` process; it requires a token, licence configuration and the
+TX safety steps. Design: [docs/architecture.md](../docs/architecture.md).
 
 ![dashboard](../docs/img/sdrbox-dashboard.png)
 
@@ -41,7 +43,8 @@ updates come with the system) and installs:
 | --- | --- |
 | `/usr/bin/sdrbox` | the command |
 | `/etc/sdrbox/stations.yaml` | stations file (a conffile: your edits survive upgrades) |
-| `sdrbox.service` | `sdrbox serve` on port 8080 as user `sdr`, group plugdev |
+| `/etc/sdrbox/token`, `/etc/sdrbox/tls/` | generated dashboard login token and self-signed HTTPS identity; verify/pin the certificate ([dashboard guide](../docs/dashboard.md#https-and-certificates)) |
+| `sdrbox.service` | HTTPS `sdrbox serve` on port 8080 as user `sdr`, with a dedicated `sdrbox-tls` key-reading group |
 | `sdrbox-firstboot.service` | runs `sdrbox setup --firstboot` until `/etc/sdrbox/.configured` exists, then enables `sdrbox.service` |
 | `/var/lib/sdrbox` | state, owned by `sdr` |
 | `/usr/lib/udev/rules.d/60-sdr-box.rules` | the five radios readable by group plugdev (for the service user) |
@@ -207,14 +210,26 @@ OpenWebRX+'s device list and restarts the container. See
 Interactive docs at `/docs`. Details, editing and login:
 [docs/dashboard.md](../docs/dashboard.md).
 
-Without a token the dashboard has no login: keep port 8080 on your LAN, or
-create one with `sudo sdrbox token`. To stop other web pages in a LAN browser
-from driving it, every `POST`, `PUT` and `DELETE` must carry the header
+The packaged service creates a login token on first start; read it with
+`sudo cat /etc/sdrbox/token`. A hand-started server defaults to loopback, and
+a network listener without a token needs an explicit `--allow-open-network`.
+The token protects API routes and `/metrics`; scripts send it as
+`Authorization: Bearer <token>`, while the browser stores only a derived
+session value. The `X-Sdrbox` header below is an additional cross-site request
+guard, not a substitute for authentication.
+To stop other web pages in a LAN browser from driving it, every `POST`, `PUT`
+and `DELETE` must carry the header
 `X-Sdrbox: 1` (the dashboard sends it; with curl add `-H 'X-Sdrbox: 1'`).
+Deployment boundaries and remote-access guidance are in
+[Security and backups](../docs/security.md).
 
 ## Not done yet
 
 - Satellite recordings are raw IQ; decoding them (SatDump) is still manual.
 - AIS NMEA sentences (`!AIVDM`) are not decoded; use a decoder that prints
   JSON, such as AIS-catcher.
-- Not yet run on the real hardware.
+- Physical qualification is in progress. Initial Debian 13 runs cover parts of
+  the RTL-SDR and Airspy paths; the full five-radio appliance, bladeRF, HackRF,
+  other platforms and endurance combinations still need dated records. See
+  [Support and qualification levels](../docs/support-levels.md) and the
+  [bring-up plan](../docs/bringup.md).

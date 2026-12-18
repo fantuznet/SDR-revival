@@ -1,12 +1,15 @@
 """Invent and RF map panels: the API around `python3 -m sdrdsp.panel`."""
 
+import asyncio
 import json
 import sys
+import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from sdrbox import invent, rfmap
@@ -44,7 +47,7 @@ def _recording(folder: Path, name="rec"):
 
 
 def test_catalogue_demo_and_cache(tmp_path):
-    _ext, c = _app(invent, tmp_path)
+    ext, c = _app(invent, tmp_path)
     cat = c.get("/api/invent").json()
     assert cat["available"]
     names = {i["name"]: i for i in cat["inventions"]}
@@ -60,6 +63,72 @@ def test_catalogue_demo_and_cache(tmp_path):
     assert c.post("/api/invent/meteors/demo", json={"seed": 2}).json()["time"] == res["time"]
     assert c.post("/api/invent/nope/demo", json={}).status_code == 404
     assert c.post("/api/invent/meteors/demo", json={"seed": "x"}).status_code == 422
+    assert c.post("/api/invent/meteors/demo", json={"seed": 2**40}).status_code == 422
+    # The deterministic demo cache has an explicit LRU bound.
+    for seed in range(invent.DEMO_CACHE_ENTRIES + 5):
+        ext.cache_demo(("meteors", seed), {"time": 1_800_000_000.0, "seed": seed})
+    assert len(ext._demos) == invent.DEMO_CACHE_ENTRIES
+    assert ("meteors", 0) not in ext._demos
+    assert ext._demo_bytes == sum(size for _, size in ext._demos.values())
+    old = ("meteors", -1)
+    ext.cache_demo(old, {"time": invent.time.time() - invent.DEMO_CACHE_TTL_S - 1})
+    assert ext.demo_cached(old) is None
+    assert ext._demo_bytes == sum(size for _, size in ext._demos.values())
+
+
+def test_demo_computation_budget_releases_after_error(tmp_path, monkeypatch):
+    ext, c = _app(invent, tmp_path)
+    assert ext._demo_slots.acquire(blocking=False)
+    try:
+        r = c.post("/api/invent/meteors/demo", json={"seed": 88})
+        assert r.status_code == 429
+    finally:
+        ext._demo_slots.release()
+
+    def fail(_args):
+        raise invent.PanelError("demo failed")
+
+    monkeypatch.setattr(ext, "analyse", fail)
+    assert c.post("/api/invent/meteors/demo", json={"seed": 89}).status_code == 422
+    assert ext._demo_slots.acquire(blocking=False)
+    ext._demo_slots.release()
+
+
+def test_cancelled_demo_request_keeps_slot_until_worker_finishes(tmp_path, monkeypatch):
+    import asyncio
+    import contextlib
+    import threading
+
+    ext, c = _app(invent, tmp_path)
+    c.get("/api/invent")  # cache catalogue before replacing the analyser
+    endpoint = next(
+        route.endpoint for route in c.app.routes if route.path == "/api/invent/{name}/demo"
+    )
+    started, finish = threading.Event(), threading.Event()
+
+    def slow(_args):
+        started.set()
+        finish.wait(10)
+        return {"ok": True}
+
+    monkeypatch.setattr(ext, "analyse", slow)
+
+    async def scenario():
+        task = asyncio.create_task(endpoint("meteors", {"seed": 91}))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        assert not ext._demo_slots.acquire(blocking=False)
+        finish.set()
+        for _ in range(100):
+            if ext._demo_slots.acquire(blocking=False):
+                ext._demo_slots.release()
+                return
+            await asyncio.sleep(0.01)
+        pytest.fail("demo worker did not release its computation slot")
+
+    asyncio.run(scenario())
 
 
 def test_run_only_reads_the_data_folder(tmp_path):
@@ -88,6 +157,29 @@ def test_run_only_reads_the_data_folder(tmp_path):
         "/api/invent/hydrogen/run", json={"path": "recordings/a/rec.sigmf-meta", "set": {"x": "y"}}
     )
     assert r.status_code in (200, 422)
+
+
+def test_input_catalogue_has_incremental_limits_and_reports_partial(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr(invent, "MAX_FILES", 3)
+    monkeypatch.setattr(invent, "MAX_SCAN_ENTRIES", 10)
+    monkeypatch.setattr(invent, "MAX_SCAN_DIRS", 4)
+    monkeypatch.setattr(invent, "MAX_DEPTH", 1)
+    for i in range(20):
+        (data / f"input-{i}.json").write_text("{}")
+    listing = invent.input_listing(data)
+    assert listing["partial"] and len(listing["files"]) == 3
+    assert listing["scanned_entries"] <= invent.MAX_SCAN_ENTRIES
+    assert "limit" in listing["reason"]
+
+    deep = data / "a" / "b"
+    deep.mkdir(parents=True)
+    (deep / "hidden.json").write_text("{}")
+    monkeypatch.setattr(invent, "MAX_SCAN_ENTRIES", 100)
+    listing = invent.input_listing(data)
+    assert listing["partial"] and "depth limit" in listing["reason"]
+    assert all(item["path"] != "a/b/hidden.json" for item in listing["files"])
 
 
 def test_one_experiment_at_a_time_and_cancel(tmp_path):
@@ -161,6 +253,25 @@ def test_sdrdsp_json_cancel_and_timeout(tmp_path, monkeypatch):
         invent.sdrdsp_json(["x"], timeout=0.5, slot=slot, replace=True)
     t.join(10)
     assert err["e"] == "cancelled"
+
+
+def test_sdrdsp_json_kills_bounded_output_overflow(tmp_path, monkeypatch):
+    script = tmp_path / "sdrdsp" / "panel.py"
+    script.parent.mkdir()
+    (script.parent / "__init__.py").write_text("")
+    script.write_text(
+        "import sys,time\n"
+        "stream = sys.stdout.buffer if sys.argv[1] == 'stdout' else sys.stderr.buffer\n"
+        "stream.write(b'x' * 4096); stream.flush(); time.sleep(5)\n"
+    )
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
+    monkeypatch.setattr(invent, "PANEL_STDOUT_MAX", 1024)
+    monkeypatch.setattr(invent, "PANEL_STDERR_MAX", 1024)
+    with pytest.raises(invent.PanelError, match="stdout exceeded the 1024-byte limit"):
+        invent.sdrdsp_json(["stdout"], timeout=10)
+    with pytest.raises(invent.PanelError, match="stderr exceeded the 1024-byte limit"):
+        invent.sdrdsp_json(["stderr"], timeout=10)
+    assert not [t for t in __import__("threading").enumerate() if t.name.startswith("panel-")]
 
 
 def test_without_sdrdsp_the_panel_says_why(tmp_path, monkeypatch):
@@ -273,6 +384,93 @@ def test_rfmap_data_import_forget_and_spot(tmp_path):
     assert gone["removed"] and gone["areas"] == []
     assert c.delete("/api/rfmap/data/..%2Fx").status_code in (404, 422)
     assert c.get("/api/rfmap", params=q).json()["source"] == "store"  # transmitters still there
+
+
+def test_rfmap_import_reserves_before_reading_and_bounds_temp(tmp_path, monkeypatch):
+    ext, c = _app(rfmap, tmp_path, location=(46.51, 7.0), rfmap_dir=str(tmp_path / "rfmap"))
+    endpoint = next(route.endpoint for route in c.app.routes if route.path == "/api/rfmap/import")
+
+    class Upload:
+        def __init__(self, chunks):
+            self.chunks = chunks
+            self.read = False
+
+        async def stream(self):
+            self.read = True
+            for chunk in self.chunks:
+                yield chunk
+
+    async def scenario():
+        busy_upload = Upload([b"must not be read"])
+        assert ext._data_gate.acquire(blocking=False)
+        try:
+            with pytest.raises(HTTPException) as busy:
+                await endpoint(busy_upload, "wigle", False)
+            assert busy.value.status_code == 409 and not busy_upload.read
+        finally:
+            ext._data_gate.release()
+
+        monkeypatch.setattr(rfmap, "MAX_IMPORT_BYTES", 8)
+        real_mkstemp = tempfile.mkstemp
+
+        def local_temp(**kwargs):
+            return real_mkstemp(dir=tmp_path, **kwargs)
+
+        monkeypatch.setattr(rfmap.tempfile, "mkstemp", local_temp)
+        with pytest.raises(HTTPException) as large:
+            await endpoint(Upload([b"12345", b"6789"]), "wigle", False)
+        assert large.value.status_code == 413
+        assert list(tmp_path.glob("sdrbox-rfmap-*.import")) == []
+        assert ext._data_gate.acquire(blocking=False)
+        ext._data_gate.release()
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_rfmap_import_worker_keeps_and_releases_ownership(tmp_path, monkeypatch):
+    ext, c = _app(rfmap, tmp_path, location=(46.51, 7.0), rfmap_dir=str(tmp_path / "rfmap"))
+    endpoint = next(route.endpoint for route in c.app.routes if route.path == "/api/rfmap/import")
+    real_mkstemp = tempfile.mkstemp
+    monkeypatch.setattr(
+        rfmap.tempfile,
+        "mkstemp",
+        lambda **kwargs: real_mkstemp(dir=tmp_path, **kwargs),
+    )
+    started, finish = threading.Event(), threading.Event()
+    upload_path = []
+
+    def slow_import(argv, _timeout, slot):
+        assert slot is ext.data_slot
+        upload_path.append(Path(argv[2]))
+        started.set()
+        assert finish.wait(5)
+        return {"ok": True}
+
+    monkeypatch.setattr(rfmap, "sdrdsp_json", slow_import)
+
+    class Upload:
+        async def stream(self):
+            yield b"small import"
+
+    async def scenario():
+        task = asyncio.create_task(endpoint(Upload(), "wigle", False))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert upload_path[0].exists()
+        assert not ext._data_gate.acquire(blocking=False)
+        finish.set()
+        for _ in range(200):
+            if ext._data_gate.acquire(blocking=False):
+                ext._data_gate.release()
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("cancelled import worker did not release its ingestion slot")
+        assert not upload_path[0].exists()
+
+    asyncio.run(scenario())
 
 
 def test_rfmap_fetch_needs_a_place_and_reports_offline(tmp_path, monkeypatch):

@@ -216,6 +216,129 @@ class Notes(unittest.TestCase):
             release.notes("v0.2.0", "not a repo", [], self.repo.root)
 
 
+class ReleaseAssets(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.assets = Path(self.tmp.name)
+        (self.assets / "b.bin").write_bytes(b"two")
+        (self.assets / "a.bin").write_bytes(b"one")
+
+    def remote(self, names=("a.bin", "b.bin")):
+        return {
+            "assets": [
+                {
+                    "name": name,
+                    "size": (self.assets / name).stat().st_size,
+                    "digest": f"sha256:{release.file_sha256(self.assets / name)}",
+                    "state": "uploaded",
+                }
+                for name in names
+            ]
+        }
+
+    def test_manifest_is_sorted_and_does_not_hash_itself(self):
+        (self.assets / "SHA256SUMS").write_text("old\n", encoding="utf-8")
+        text = release.manifest(self.assets)
+        self.assertEqual([line.split("  ")[1] for line in text.splitlines()], ["a.bin", "b.bin"])
+        self.assertNotIn("SHA256SUMS", text)
+
+    def test_exact_remote_assets_pass(self):
+        self.assertEqual(release.verify_release_assets(self.assets, self.remote()), [])
+
+    def test_existing_asset_must_never_change(self):
+        data = self.remote()
+        data["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(release.ReleaseError, "different SHA-256"):
+            release.verify_release_assets(self.assets, data)
+
+    def test_attach_mode_returns_missing_but_checks_existing(self):
+        data = self.remote(("a.bin",))
+        self.assertEqual(
+            release.verify_release_assets(self.assets, data, allow_missing=True, allow_extra=True),
+            ["b.bin"],
+        )
+        data["assets"].append(
+            {
+                "name": "other.bin",
+                "size": 1,
+                "digest": "sha256:" + "0" * 64,
+                "state": "uploaded",
+            }
+        )
+        self.assertEqual(
+            release.verify_release_assets(self.assets, data, allow_missing=True, allow_extra=True),
+            ["b.bin"],
+        )
+
+    def test_strict_mode_rejects_missing_or_extra(self):
+        with self.assertRaisesRegex(release.ReleaseError, "missing"):
+            release.verify_release_assets(self.assets, self.remote(("a.bin",)))
+        data = self.remote()
+        data["assets"].append(
+            {
+                "name": "other.bin",
+                "size": 1,
+                "digest": "sha256:" + "0" * 64,
+                "state": "uploaded",
+            }
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "unexpected"):
+            release.verify_release_assets(self.assets, data)
+
+    @staticmethod
+    def complete_release(include_manifest=True):
+        version = "0.2.0"
+        names = [
+            "COMMIT-LOG.txt",
+            f"sdr-box_{version}_all.deb",
+            f"sdrbox_{version}_all.deb",
+            f"sdrdsp_{version}_all.deb",
+            f"sdrbox-{version}-py3-none-any.whl",
+            f"sdrbox-{version}.tar.gz",
+            f"sdrdsp-vulkan_{version}_amd64.deb",
+            f"sdrdsp-vulkan_{version}_arm64.deb",
+            f"sdrbox-windows-x64-{version}.zip",
+            f"sdrbox-windows-x64-{version}.zip.sha256",
+            f"sdr-box-{version}-pi-raspios-2026-12-11-arm64.img.xz",
+            f"sdr-box-{version}-pi-raspios-2026-12-11-arm64.img.xz.sha256",
+            f"sdr-box-{version}-pi-ubuntu-26.04.1-arm64.img.xz",
+            f"sdr-box-{version}-pi-ubuntu-26.04.1-arm64.img.xz.sha256",
+        ]
+        for distro in ("debian", "ubuntu"):
+            for arch in ("amd64", "arm64"):
+                image = f"sdr-box-{version}-live-{distro}-test-{arch}.iso"
+                names.extend((image, image + ".sha256"))
+        if include_manifest:
+            names.append("SHA256SUMS")
+        return {
+            "assets": [
+                {
+                    "name": name,
+                    "size": 1,
+                    "digest": "sha256:" + f"{index:064x}",
+                    "state": "uploaded",
+                }
+                for index, name in enumerate(names, 1)
+            ]
+        }
+
+    def test_complete_cross_platform_layout_is_required(self):
+        data = self.complete_release()
+        release.verify_release_layout("v0.2.0", data)
+        data["assets"].pop()
+        release.verify_release_layout("v0.2.0", data, allow_missing_manifest=True)
+        with self.assertRaisesRegex(release.ReleaseError, "checksum manifest"):
+            release.verify_release_layout("v0.2.0", data)
+
+    def test_remote_manifest_uses_github_digests_and_excludes_itself(self):
+        data = self.complete_release()
+        text = release.remote_manifest(data)
+        self.assertNotIn("SHA256SUMS", text)
+        names = [line.split("  ")[1] for line in text.splitlines()]
+        self.assertEqual(names, sorted(names, key=lambda name: name.encode()))
+
+
 if __name__ == "__main__":
     unittest.main()
 

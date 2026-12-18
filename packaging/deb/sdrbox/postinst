@@ -59,9 +59,43 @@ case "$1" in
 
     if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
       systemctl --system daemon-reload >/dev/null || true
+
+      # Older edge installs had an always-enabled SoapyRemote unit with no
+      # firewall dependency. Never leave that service running across a
+      # package-only upgrade: scripts/01-install.sh --edge installs the new
+      # guarded unit and can re-enable it after an exact peer is configured.
+      if systemctl cat sdr-soapyremote.service >/dev/null 2>&1; then
+        if ! systemctl cat sdr-soapyremote.service | grep -q '^BindsTo=sdr-box-firewall.service$' \
+           || ! systemctl cat sdr-soapyremote.service | grep -q '^ExecStartPre=+/usr/lib/sdr-box/scripts/firewall.sh apply$'; then
+          systemctl disable --now sdr-soapyremote.service >/dev/null 2>&1 || true
+          echo 'sdrbox: disabled legacy unguarded sdr-soapyremote.service; rerun 01-install.sh --edge' >&2
+        fi
+      fi
+
+      # Apply the newly installed parser/rules to a firewall that was already
+      # active. If policy cannot be applied, stop the radio server instead of
+      # continuing under stale broad rules.
+      if systemctl is-active --quiet sdr-box-firewall.service; then
+        if ! systemctl reload sdr-box-firewall.service >/dev/null 2>&1; then
+          systemctl disable --now sdr-soapyremote.service >/dev/null 2>&1 || true
+          echo 'sdrbox: firewall reload failed; disabled sdr-soapyremote.service' >&2
+          systemctl reload sdr-box-firewall.service >/dev/null 2>&1 || true
+        fi
+      elif systemctl is-active --quiet sdr-soapyremote.service; then
+        systemctl disable --now sdr-soapyremote.service >/dev/null 2>&1 || true
+        echo 'sdrbox: firewall is inactive; disabled sdr-soapyremote.service' >&2
+      fi
+      if systemctl is-active --quiet sdr-soapyremote.service \
+         && ! /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet; then
+        systemctl disable --now sdr-soapyremote.service >/dev/null 2>&1 || true
+        echo 'sdrbox: invalid SoapyRemote policy; disabled sdr-soapyremote.service' >&2
+      fi
+
       if [ -n "$2" ]; then
         # Upgrade: restart the controller only if it was running.
-        systemctl try-restart sdrbox.service >/dev/null 2>&1 || true
+        if ! systemctl try-restart sdrbox.service >/dev/null 2>&1; then
+          echo 'sdrbox: controller restart failed; check journalctl -u sdrbox (clock, TLS certificate/key and token)' >&2
+        fi
       else
         # Fresh install on a running system: configure now if radios are plugged in.
         deb-systemd-invoke start 'sdrbox-clean.timer' >/dev/null 2>&1 || true

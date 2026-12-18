@@ -30,11 +30,14 @@ nodes') are taken like a station takes them: a station using one of them
 makes the run fail with "busy" rather than fight over it. Edge-node radios
 are opened through SoapyRemote.
 
-A node with `agent = "http://10.8.0.2:8080"` in the nodes file (a node far
+A node with `agent = "https://10.8.0.2:8080"` in the nodes file (a node far
 away, over WireGuard; docs/wireguard.md) is not streamed: the PC asks it to
 record at an agreed time (now + `lead`), records its own radios at that
 moment too, downloads the node's file, and lines the recordings up on the
 reference (`locate --max-offset`). See sdrbox.tdoa_node for the node side.
+When `agent` uses a raw VPN address, that address must be present in the node
+certificate's IP SAN; docs/wireguard.md shows the managed-certificate command
+and certificate pinning workflow.
 `sdrbox tdoa nodes` shows whether each node answers, its round trip, how
 far its clock is from the PC's, and whether its radio is free. With --simulate,
 recordings are synthetic and the target circles the nodes, so the map and
@@ -43,17 +46,24 @@ hunt mode can be tried with no radio at all. Nothing is transmitted.
 
 from __future__ import annotations
 
+import contextlib
+import http.client as http_client
 import json
 import math
+import os
+import queue
+import re
 import shutil
 import socket
+import ssl
+import stat
+import tempfile
 import threading
 import time
 import tomllib
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,6 +78,99 @@ DEFAULT_FIXES = native("/var/lib/sdrbox/tdoa/fixes.jsonl")
 OWNER = "tdoa"
 SIM_RADIUS_M = 1500.0  # the simulated target circles the nodes' centre at this distance
 SIM_STEPS = 24  # ... once every this many runs
+HTTP_BODY_MAX = 1 << 20  # status/error JSON must stay small
+SIGMF_META_MAX = 1 << 20
+DOWNLOAD_CHUNK = 1 << 20
+DOWNLOAD_SLACK = 64 << 10
+FORMAT_BYTES = {"ci8": 2, "ci16": 4, "cf32": 8}
+DEFAULT_MAX_RUN_BYTES = 8 << 30
+MIN_MAX_RUN_BYTES = 2 << 20
+MAX_MAX_RUN_BYTES = 64 << 30
+MAX_TDOA_NODES = 64
+MAX_TDOA_REFERENCES = 64
+PLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+AGENT_WORKERS = 8
+AGENT_CONTROL_TIMEOUT = 2.0
+AGENT_FANOUT_DEADLINE = 5.0
+AGENT_CLEANUP_DEADLINE = 3.0
+AGENT_DOWNLOAD_TIMEOUT = 300.0
+AGENT_DOWNLOAD_DEADLINE = 305.0
+# One run can enqueue two bounded downloads per node. Keep that legitimate
+# 64-node fan-out representable while still making the process-wide backlog a
+# small, absolute constant across concurrent hunts/health requests.
+AGENT_QUEUE_MAX = MAX_TDOA_NODES * 2
+AGENT_READ_SLICE = 1 << 16
+FIXES_MAX_BYTES = 8 << 20
+FIXES_TARGET_BYTES = 6 << 20
+FIXES_MAX_RECORDS = 4096
+FIXES_LINE_MAX = 64 << 10
+TOKEN_MAX_BYTES = 4096
+CA_CERT_MAX_BYTES = 4 << 20
+_FIXES_LOCK = threading.Lock()
+
+
+def _byte_size(value: Any) -> int:
+    """A byte count, accepting exact bytes and friendly KiB/MiB/GiB values."""
+    if isinstance(value, bool):
+        raise ValueError(f"not a byte size: {value!r}")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"not a byte size: {value!r}")
+        return value
+    if isinstance(value, float):
+        number, scale = value, 1
+    else:
+        text = str(value).strip().replace(" ", "").lower()
+        scale = 1
+        for suffix, multiplier in (
+            ("gib", 2**30),
+            ("gb", 10**9),
+            ("mib", 2**20),
+            ("mb", 10**6),
+            ("kib", 2**10),
+            ("kb", 10**3),
+            ("b", 1),
+        ):
+            if text.endswith(suffix):
+                text, scale = text[: -len(suffix)], multiplier
+                break
+        try:
+            number = float(text)
+        except ValueError:
+            raise ValueError(f"not a byte size: {value!r}") from None
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"not a byte size: {value!r}")
+    return int(number * scale)
+
+
+def _read_regular_file(path: str | os.PathLike, limit: int) -> bytes:
+    """Bounded, nonblocking, no-follow read of one regular configuration file."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    if stat.S_ISLNK(os.lstat(path).st_mode):
+        raise ValueError("symbolic links are not allowed")
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("not a regular file")
+        if info.st_size > limit:
+            raise ValueError(f"exceeds {limit} bytes")
+        chunks = bytearray()
+        while len(chunks) <= limit:
+            chunk = os.read(fd, min(64 << 10, limit - len(chunks) + 1))
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        if len(chunks) > limit:
+            raise ValueError(f"exceeds {limit} bytes")
+        return bytes(chunks)
+    finally:
+        os.close(fd)
 
 
 @dataclass
@@ -83,6 +186,7 @@ class HuntConfig:
     lead: float = 3.0
     max_offset: float = 0.05
     format: str = "ci16"
+    max_run_bytes: int = DEFAULT_MAX_RUN_BYTES
 
 
 def parse(section: Any) -> HuntConfig | None:
@@ -107,19 +211,30 @@ def parse(section: Any) -> HuntConfig | None:
             lead=float(section.get("lead", 3.0)),
             max_offset=float(section.get("max_offset", 0.05)),
             format=str(section.get("format", "ci16")),
+            max_run_bytes=_byte_size(section.get("max_run_bytes", DEFAULT_MAX_RUN_BYTES)),
         )
     except (TypeError, ValueError) as exc:
         raise cfg.ConfigError(f"tdoa: {exc}") from None
-    if not 0.05 <= hc.seconds <= 30:
+    if not math.isfinite(hc.freq) or hc.freq <= 0:
+        raise cfg.ConfigError("tdoa: freq must be finite and positive")
+    if not math.isfinite(hc.seconds) or not 0.05 <= hc.seconds <= 30:
         raise cfg.ConfigError("tdoa: seconds must be between 0.05 and 30")
-    if hc.every < max(5.0, hc.seconds * 2):
+    if not math.isfinite(hc.every) or hc.every < max(5.0, hc.seconds * 2):
         raise cfg.ConfigError("tdoa: every must be at least 5 s and twice `seconds`")
-    if not 0.5 <= hc.lead <= 60:
+    if not math.isfinite(hc.lead) or not 0.5 <= hc.lead <= 60:
         raise cfg.ConfigError("tdoa: lead must be between 0.5 and 60 s")
-    if not 0.001 <= hc.max_offset <= 1:
+    if not math.isfinite(hc.max_offset) or not 0.001 <= hc.max_offset <= 1:
         raise cfg.ConfigError("tdoa: max_offset must be between 0.001 and 1 s")
     if hc.format not in ("ci8", "ci16", "cf32"):
         raise cfg.ConfigError("tdoa: format must be ci8, ci16 or cf32")
+    if not MIN_MAX_RUN_BYTES <= hc.max_run_bytes <= MAX_MAX_RUN_BYTES:
+        raise cfg.ConfigError(
+            f"tdoa: max_run_bytes must be between {MIN_MAX_RUN_BYTES} and {MAX_MAX_RUN_BYTES}"
+        )
+    if not math.isfinite(hc.rate) or hc.rate <= 0:
+        raise cfg.ConfigError("tdoa: rate must be finite and positive")
+    if hc.gain is not None and not math.isfinite(hc.gain):
+        raise cfg.ConfigError("tdoa: gain must be finite")
     if hc.every < hc.seconds * 2 + hc.lead:
         raise cfg.ConfigError("tdoa: every must leave room for `lead` and twice `seconds`")
     return hc
@@ -130,56 +245,159 @@ def read_nodes(path: Path) -> dict:
     with open(path, "rb") as fh:
         raw = tomllib.load(fh)
 
+    nodes = raw.get("nodes", {})
+    references = raw.get("references", {})
+    if not isinstance(nodes, dict) or not isinstance(references, dict):
+        raise ValueError("nodes and references must be TOML tables")
+    if len(nodes) > MAX_TDOA_NODES:
+        raise ValueError(f"nodes file has more than {MAX_TDOA_NODES} nodes")
+    if len(references) > MAX_TDOA_REFERENCES:
+        raise ValueError(f"nodes file has more than {MAX_TDOA_REFERENCES} references")
+    for name in (*nodes, *references):
+        if not PLACE_NAME_RE.fullmatch(name):
+            raise ValueError(
+                f"invalid place name {name!r}: use 1-64 letters, digits, '.', '_' or '-'"
+            )
+
     def places(table: dict) -> list[dict]:
         out = []
         for name, d in (table or {}).items():
+            if not isinstance(d, dict):
+                raise ValueError(f"place {name!r} must be a TOML table")
             try:
-                out.append(
-                    {
-                        "name": name,
-                        "lat": float(d["lat"]),
-                        "lon": float(d["lon"]),
-                        "device": str(d.get("device", "")),
-                        "agent": str(d.get("agent", "")).rstrip("/"),
-                        "token_file": str(d.get("token_file", "")),
-                    }
-                )
+                lat, lon = float(d["lat"]), float(d["lon"])
             except (KeyError, TypeError, ValueError):
-                continue
+                raise ValueError(f"place {name!r} needs numeric lat and lon") from None
+            if not math.isfinite(lat) or not -90 <= lat <= 90:
+                raise ValueError(f"place {name!r}: lat must be finite and between -90 and 90")
+            if not math.isfinite(lon) or not -180 <= lon <= 180:
+                raise ValueError(f"place {name!r}: lon must be finite and between -180 and 180")
+            out.append(
+                {
+                    "name": name,
+                    "lat": lat,
+                    "lon": lon,
+                    "device": str(d.get("device", "")),
+                    "agent": str(d.get("agent", "")).rstrip("/"),
+                    "token_file": str(d.get("token_file", "")),
+                    "ca_cert": str(d.get("ca_cert", "")),
+                }
+            )
         return out
 
-    return {"nodes": places(raw.get("nodes")), "references": places(raw.get("references"))}
+    return {"nodes": places(nodes), "references": places(references)}
+
+
+def expected_run_bytes(hc: HuntConfig, nodes: list[dict], simulate: bool = False) -> int:
+    """Maximum accepted IQ and metadata for one run, before radios start."""
+    seconds = min(hc.seconds, 0.3) if simulate else hc.seconds
+    # All participants use `format` when any node is an agent. An all-local
+    # or simulated capture retains sdrdsp's cf32 default.
+    fmt = hc.format if not simulate and any(n.get("agent") for n in nodes) else "cf32"
+    data = math.ceil(hc.rate * seconds) * FORMAT_BYTES[fmt]
+    per_node = data + max(DOWNLOAD_SLACK, data // 100) + SIGMF_META_MAX
+    return per_node * len(nodes)
 
 
 # ----------------------------------------------------------------- fixes log
 
 
+def _valid_fix(line: bytes) -> dict | None:
+    """Parse one bounded JSONL record, ignoring corrupt or partial records."""
+    if not line or len(line) > FIXES_LINE_MAX:
+        return None
+    try:
+        fix = json.loads(line)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return fix if isinstance(fix, dict) and "lat" in fix and "lon" in fix else None
+
+
+def _read_fixes_unlocked(path: Path, last: int) -> list[dict]:
+    """Read only the bounded tail of the JSONL file.
+
+    Seeking from EOF avoids making the service's memory use depend on how old
+    an installation is.  When the seek lands inside a record, that partial
+    first line is discarded.  The append path also rotates the file, but this
+    bound protects upgrades from an older, unbounded log too.
+    """
+    wanted = max(0, min(int(last or FIXES_MAX_RECORDS), FIXES_MAX_RECORDS))
+    if wanted == 0:
+        return []
+    try:
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            start = max(0, size - FIXES_MAX_BYTES)
+            fh.seek(start)
+            data = fh.read(FIXES_MAX_BYTES)
+    except FileNotFoundError:
+        return []
+    if start:
+        _, separator, data = data.partition(b"\n")
+        if not separator:
+            return []
+    out: list[dict] = []
+    for line in data.splitlines():
+        fix = _valid_fix(line.strip())
+        if fix is not None:
+            out.append(fix)
+    return out[-wanted:]
+
+
+def _rotate_fixes_unlocked(path: Path) -> None:
+    """Atomically retain the newest valid records within the target size."""
+    fixes = _read_fixes_unlocked(path, FIXES_MAX_RECORDS)
+    kept: list[bytes] = []
+    total = 0
+    for fix in reversed(fixes):
+        line = json.dumps(fix, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        if len(line) > FIXES_LINE_MAX:
+            continue
+        if kept and total + len(line) > FIXES_TARGET_BYTES:
+            break
+        if len(line) > FIXES_TARGET_BYTES:
+            continue
+        kept.append(line)
+        total += len(line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fh:
+            tmp = Path(fh.name)
+            for line in reversed(kept):
+                fh.write(line)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 def append_fix(path: Path, fix: dict) -> bool:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a") as fh:
-            fh.write(json.dumps(fix, sort_keys=True) + "\n")
+        line = json.dumps(fix, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    except (TypeError, ValueError):
+        return False
+    if len(line) > FIXES_LINE_MAX:
+        return False
+    try:
+        with _FIXES_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "ab") as fh:
+                fh.write(line)
+            if path.stat().st_size > FIXES_MAX_BYTES:
+                _rotate_fixes_unlocked(path)
         return True
     except OSError:
         return False
 
 
 def read_fixes(path: Path, last: int = 200) -> list[dict]:
-    out: list[dict] = []
-    try:
-        with open(path) as fh:
-            for line in fh:
-                line = line.strip()
-                if line:
-                    try:
-                        fix = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(fix, dict) and "lat" in fix and "lon" in fix:
-                        out.append(fix)
-    except FileNotFoundError:
-        return []
-    return out[-last:] if last else out
+    """Newest valid fixes, capped even when callers ask for an unbounded log."""
+    with _FIXES_LOCK:
+        return _read_fixes_unlocked(path, last)
 
 
 def summary(fix: dict) -> dict:
@@ -218,26 +436,296 @@ def simulated_target(nodes: list[dict], k: int) -> tuple[float, float]:
 Runner = Callable[[list[str], float], tuple[int, str]]
 # http(method, url, token, json_body, timeout) -> (status, body bytes)
 Http = Callable[[str, str, str | None, dict | None, float], tuple[int, bytes]]
+Download = Callable[[str, str | None, Path, float, int], tuple[int, bytes]]
 
 
-def http(method: str, url: str, token: str | None, body: dict | None, timeout: float):
+class _BoundedDaemonPool:
+    """A fixed process-wide pool for potentially hostile remote nodes.
+
+    Python cannot cancel a thread blocked in DNS resolution.  A fresh executor
+    per hunt therefore lets repeated requests accumulate non-daemon threads.
+    This pool has a fixed number of daemon workers and a bounded queue: even a
+    broken resolver can exhaust remote-node capacity, but cannot grow process
+    memory/thread count or hold shutdown open indefinitely.
+    """
+
+    def __init__(self, workers: int, queued: int):
+        self.tasks: queue.Queue[tuple[Future, Callable[[], Any]]] = queue.Queue(queued)
+        self.threads = [
+            threading.Thread(target=self._worker, name=f"tdoa-agent-{i}", daemon=True)
+            for i in range(workers)
+        ]
+        for thread in self.threads:
+            thread.start()
+
+    def _worker(self) -> None:
+        while True:
+            future, call = self.tasks.get()
+            try:
+                if future.set_running_or_notify_cancel():
+                    try:
+                        future.set_result(call())
+                    except BaseException as exc:
+                        future.set_exception(exc)
+            finally:
+                self.tasks.task_done()
+
+    def submit(self, call: Callable[[], Any]) -> Future:
+        future: Future = Future()
+        try:
+            self.tasks.put_nowait((future, call))
+        except queue.Full:
+            future.set_exception(RuntimeError("remote-node worker queue is full"))
+        return future
+
+
+_AGENT_POOL: _BoundedDaemonPool | None = None
+_AGENT_POOL_LOCK = threading.Lock()
+
+
+def _agent_pool() -> _BoundedDaemonPool:
+    global _AGENT_POOL
+    if _AGENT_POOL is None:
+        with _AGENT_POOL_LOCK:
+            if _AGENT_POOL is None:
+                _AGENT_POOL = _BoundedDaemonPool(AGENT_WORKERS, AGENT_QUEUE_MAX)
+    return _AGENT_POOL
+
+
+def _fanout(items: list, call: Callable[[Any, float], Any], budget: float) -> list[Any]:
+    """Call items on a small pool within one aggregate wall-clock budget.
+
+    `call` receives the time left, so queued work cannot start a fresh full
+    timeout just before the aggregate deadline. Results preserve input order;
+    failures and deadline misses are returned as Exception values.
+    """
+    if not items:
+        return []
+    end = time.monotonic() + max(0.01, budget)
+
+    def invoke(item: Any) -> Any:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("aggregate deadline exceeded")
+        return call(item, left)
+
+    pool = _agent_pool()
+    futures = {pool.submit(lambda item=item: invoke(item)): i for i, item in enumerate(items)}
+    results: list[Any] = [TimeoutError("aggregate deadline exceeded") for _ in items]
+    done, pending = wait(futures, timeout=max(0.0, end - time.monotonic()) + 0.01)
+    for future in done:
+        i = futures[future]
+        try:
+            results[i] = future.result()
+        except Exception as exc:
+            results[i] = exc
+    for future in pending:
+        future.cancel()
+    return results
+
+
+class _RequestWatchdog:
+    """Actively close one owned HTTP request at its monotonic deadline."""
+
+    def __init__(self, conn: http_client.HTTPConnection, timeout: float):
+        self.conn = conn
+        self.response: http_client.HTTPResponse | None = None
+        self.deadline = time.monotonic() + max(0.01, timeout)
+        self.expired = threading.Event()
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(max(0.01, timeout), self.abort)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def set_response(self, response: http_client.HTTPResponse) -> None:
+        with self._lock:
+            self.response = response
+
+    def abort(self) -> None:
+        self.expired.set()
+        with self._lock:
+            response, conn = self.response, self.conn
+        if response is not None:
+            with contextlib.suppress(OSError, http_client.HTTPException):
+                response.close()
+        sock = conn.sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
+        with contextlib.suppress(OSError, http_client.HTTPException):
+            conn.close()
+
+    def close(self) -> None:
+        self._timer.cancel()
+        self.abort()
+
+
+def _open_response(
+    method: str,
+    url: str,
+    token: str | None,
+    data: bytes | None,
+    timeout: float,
+    ca_cert: str | None = None,
+) -> tuple[http_client.HTTPResponse, _RequestWatchdog]:
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("node URL must be an http(s) URL without user information")
+    if parsed.scheme == "https":
+        context = ssl.create_default_context()
+        if ca_cert:
+            ca_data = _read_regular_file(ca_cert, CA_CERT_MAX_BYTES)
+            try:
+                context.load_verify_locations(cadata=ca_data.decode("ascii"))
+            except UnicodeDecodeError:
+                context.load_verify_locations(cadata=ca_data)
+        conn = http_client.HTTPSConnection(
+            parsed.hostname, parsed.port, timeout=max(0.01, timeout), context=context
+        )
+    else:
+        if ca_cert:
+            raise ValueError("ca_cert is only valid for an https node URL")
+        conn = http_client.HTTPConnection(parsed.hostname, parsed.port, timeout=max(0.01, timeout))
+    watchdog = _RequestWatchdog(conn, timeout)
+    path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    headers = {"X-Sdrbox": "1", "Connection": "close"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        # Resolve/connect first. If DNS outlives the watchdog there is not yet a
+        # socket for it to close, so do not send anything after connect returns.
+        conn.connect()
+        # If the watchdog closes the socket between this check and request(),
+        # HTTPConnection must not silently reconnect and deliver a late POST.
+        conn.auto_open = 0
+        if watchdog.expired.is_set() or time.monotonic() >= watchdog.deadline:
+            raise TimeoutError("absolute request deadline exceeded before send")
+        conn.request(method, path, body=data, headers=headers)
+        response = conn.getresponse()
+        watchdog.set_response(response)
+        return response, watchdog
+    except BaseException:
+        watchdog.close()
+        raise
+
+
+def _read_chunk(response: http_client.HTTPResponse, watchdog: _RequestWatchdog, size: int) -> bytes:
+    remaining = watchdog.deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("absolute request deadline exceeded")
+    sock = watchdog.conn.sock
+    if sock is not None:
+        sock.settimeout(max(0.01, remaining))
+    read = getattr(response, "read1", response.read)
+    return read(size)
+
+
+def _bounded_read(
+    response: http_client.HTTPResponse, watchdog: _RequestWatchdog, limit: int = HTTP_BODY_MAX
+) -> bytes:
+    body = bytearray()
+    while True:
+        chunk = _read_chunk(response, watchdog, min(AGENT_READ_SLICE, limit - len(body) + 1))
+        if not chunk:
+            break
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ValueError(f"response exceeds {limit} bytes")
+    return bytes(body)
+
+
+def http(
+    method: str,
+    url: str,
+    token: str | None,
+    body: dict | None,
+    timeout: float,
+    ca_cert: str | None = None,
+):
     """A request to a node's sdrbox (stdlib only). Status 0 means no answer."""
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("X-Sdrbox", "1")
-    if data is not None:
-        req.add_header("Content-Type", "application/json")
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
+    watchdog: _RequestWatchdog | None = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read()
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
-    except urllib.error.URLError as exc:
-        return 0, str(exc.reason).encode()
-    except (OSError, ValueError) as exc:
+        response, watchdog = _open_response(method, url, token, data, timeout, ca_cert)
+        return response.status, _bounded_read(response, watchdog)
+    except (OSError, TimeoutError, ValueError, http_client.HTTPException) as exc:
         return 0, str(exc).encode()
+    finally:
+        if watchdog is not None:
+            watchdog.close()
+
+
+def download(
+    url: str,
+    token: str | None,
+    dest: Path,
+    timeout: float,
+    max_bytes: int,
+    ca_cert: str | None = None,
+) -> tuple[int, bytes]:
+    """Stream one remote recording into place, never buffering it in RAM.
+
+    A sibling temporary file means an interrupted or oversized transfer never
+    leaves a partial SigMF file for the locator to consume.
+    """
+    tmp: Path | None = None
+    watchdog: _RequestWatchdog | None = None
+    try:
+        response, watchdog = _open_response("GET", url, token, None, timeout, ca_cert)
+        if response.status != 200:
+            return response.status, _bounded_read(response, watchdog)
+        length = response.headers.get("Content-Length")
+        declared: int | None = None
+        if length:
+            try:
+                declared = int(length)
+                if declared < 0:
+                    return 502, b"invalid Content-Length"
+                if declared > max_bytes:
+                    return 413, f"download exceeds {max_bytes} bytes".encode()
+            except ValueError:
+                return 502, b"invalid Content-Length"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        total = 0
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as fh:
+            tmp = Path(fh.name)
+            while chunk := _read_chunk(
+                response, watchdog, min(DOWNLOAD_CHUNK, max_bytes - total + 1)
+            ):
+                total += len(chunk)
+                if total > max_bytes:
+                    return 413, f"download exceeds {max_bytes} bytes".encode()
+                fh.write(chunk)
+            if declared is not None and total != declared:
+                return (
+                    502,
+                    f"incomplete download: expected {declared}, received {total}".encode(),
+                )
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(dest)
+        tmp = None
+        return response.status, b""
+    except http_client.IncompleteRead as exc:
+        return 502, f"incomplete download: received {len(exc.partial)} bytes".encode()
+    except http_client.HTTPException as exc:
+        return 502, str(exc).encode()
+    except (OSError, TimeoutError, ValueError) as exc:
+        return 0, str(exc).encode()
+    finally:
+        if watchdog is not None:
+            watchdog.close()
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def _detail(status: int, body: bytes) -> str:
@@ -256,8 +744,14 @@ def _token(node: dict) -> str | None:
     if not path:
         return None
     try:
-        return Path(path).read_text().strip() or None
-    except OSError as exc:
+        raw = _read_regular_file(path, TOKEN_MAX_BYTES)
+        token = raw.decode("utf-8", errors="strict").strip()
+        if not token:
+            raise ValueError("is empty")
+        if "\n" in token or "\r" in token:
+            raise ValueError("contains more than one line")
+        return token
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise RuntimeError(f"node {node['name']}: cannot read token_file: {exc}") from None
 
 
@@ -293,10 +787,19 @@ class Hunter:
         sdrdsp_dir: Path | None = None,
         python: str | None = None,
         http: Http | None = None,
+        downloader: Download | None = None,
         clock: Callable[[], float] = time.time,
     ):
         self.hc = hc
+        self._native_http = http is None
         self.http = http or globals()["http"]
+        # Tests and embedded callers can provide an in-process HTTP bridge.
+        # Production uses the streaming downloader above; the bridge adapter
+        # still enforces the same byte ceiling and atomic publication.
+        self._native_downloader = downloader is None and http is None
+        self.downloader = downloader or (
+            globals()["download"] if http is None else self._buffered_download
+        )
         self.clock = clock
         self.data_dir = Path(data_dir)
         self.fixes = fixes
@@ -317,6 +820,59 @@ class Hunter:
         self._lock = threading.Lock()  # one run at a time
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def _node_http(
+        self,
+        method: str,
+        url: str,
+        node: dict,
+        token: str | None,
+        body: dict | None,
+        timeout: float,
+    ) -> tuple[int, bytes]:
+        if self._native_http:
+            return self.http(method, url, token, body, timeout, node.get("ca_cert") or None)
+        return self.http(method, url, token, body, timeout)
+
+    def _node_download(
+        self,
+        url: str,
+        node: dict,
+        token: str | None,
+        dest: Path,
+        timeout: float,
+        max_bytes: int,
+    ) -> tuple[int, bytes]:
+        if self._native_downloader:
+            return self.downloader(
+                url, token, dest, timeout, max_bytes, node.get("ca_cert") or None
+            )
+        return self.downloader(url, token, dest, timeout, max_bytes)
+
+    def _buffered_download(
+        self, url: str, token: str | None, dest: Path, timeout: float, max_bytes: int
+    ) -> tuple[int, bytes]:
+        status, body = self.http("GET", url, token, None, timeout)
+        if status != 200:
+            return status, body
+        if len(body) > max_bytes:
+            return 413, f"download exceeds {max_bytes} bytes".encode()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as fh:
+                tmp = Path(fh.name)
+                fh.write(body)
+                fh.flush()
+                os.fsync(fh.fileno())
+            tmp.replace(dest)
+            tmp = None
+            return 200, b""
+        except OSError as exc:
+            return 0, str(exc).encode()
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
 
     # -- radios --------------------------------------------------------------
     def local_devices(self, nodes: list[dict]) -> list[str]:
@@ -364,8 +920,16 @@ class Hunter:
         self.last_run = time.time()
         try:
             nodes = read_nodes(self.hc.nodes)["nodes"]
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
             return self._fail(f"nodes file {self.hc.nodes}: {exc}")
+        if not nodes:
+            return self._fail(f"nodes file {self.hc.nodes}: no valid nodes")
+        run_bytes = expected_run_bytes(self.hc, nodes, self.simulate)
+        if run_bytes > self.hc.max_run_bytes:
+            return self._fail(
+                f"TDOA run needs {run_bytes} bytes for {len(nodes)} nodes; "
+                f"max_run_bytes is {self.hc.max_run_bytes}"
+            )
         agents = [n for n in nodes if n["agent"]]
         locate = [*self.prefix, "locate", str(self.hc.nodes), str(folder)]
         if agents:
@@ -396,8 +960,8 @@ class Hunter:
             record = self._capture_cmd(folder, direct, nodes)
             keys = self.local_devices(direct)
         self.runs += 1
+        asked: list[tuple] = []
         try:
-            asked: list[tuple] = []
             if agents:
                 start_at = self.clock() + self.hc.lead
                 if record is not None:
@@ -422,6 +986,10 @@ class Hunter:
         except RuntimeError as exc:
             return self._fail(str(exc))
         finally:
+            # Idempotent best effort: this also covers a failed local capture,
+            # a truncated remote transfer and a failed locator. Active node
+            # recordings mark themselves for deletion when their worker ends.
+            self._cleanup_agents(asked)
             if not self.hc.keep_recordings:
                 _drop_iq(folder)
         fix["run"] = folder.name
@@ -472,62 +1040,179 @@ class Hunter:
             "rate": self.hc.rate,
             "seconds": self.hc.seconds,
             "start_at": start_at,
+            # A request delayed in DNS or the network must not create a remote
+            # recording after the coordinator has already cleaned this run up.
+            "expires_at": start_at + self.hc.seconds + 60,
             "format": self.hc.format,
         }
         if self.hc.gain is not None:
             body["gain"] = self.hc.gain
-        asked = []
-        for node in agents:
-            token = _token(node)
-            status, raw = self.http(
-                "POST", f"{node['agent']}/api/tdoa-node/record", token, body, 10
+        asked = [(node, _token(node), rid) for node in agents]
+
+        def post(item, left):
+            node, token, _ = item
+            return self._node_http(
+                "POST",
+                f"{node['agent']}/api/tdoa-node/record",
+                node,
+                token,
+                body,
+                min(AGENT_CONTROL_TIMEOUT, left),
             )
+
+        results = _fanout(asked, post, AGENT_FANOUT_DEADLINE)
+        for (node, _token_value, _), result in zip(asked, results, strict=True):
+            if isinstance(result, Exception):
+                self._cleanup_agents(asked)
+                raise RuntimeError(f"node {node['name']}: control request deadline exceeded")
+            status, raw = result
             if status != 202:
-                for n, tok in asked:
-                    self.http("DELETE", f"{n['agent']}/api/tdoa-node/record/{rid}", tok, None, 5)
+                self._cleanup_agents(asked)
                 raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
-            asked.append((node, token))
-        return [(n, tok, rid) for n, tok in asked]
+        return asked
+
+    def _cleanup_agents(self, asked: list[tuple]) -> None:
+        """Bounded best-effort deletion of every remote recording in a run."""
+
+        def drop(item, left):
+            node, token, rid = item
+            return self._node_http(
+                "DELETE",
+                f"{node['agent']}/api/tdoa-node/record/{rid}",
+                node,
+                token,
+                None,
+                min(AGENT_CONTROL_TIMEOUT, left),
+            )
+
+        with contextlib.suppress(Exception):
+            _fanout(asked, drop, AGENT_CLEANUP_DEADLINE)
 
     def _fetch_agents(self, asked: list[tuple], folder: Path) -> None:
         """Wait for each node's recording, download it as <node>.sigmf-*, delete it there."""
         folder.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.hc.lead + self.hc.seconds + 60
-        for node, token, rid in asked:
-            base = f"{node['agent']}/api/tdoa-node/record/{rid}"
-            while True:
-                status, raw = self.http("GET", base, token, None, 10)
+        waiting = list(asked)
+        ready: list[tuple[dict, str | None, str, list[str]]] = []
+        while waiting:
+
+            def state(item, left):
+                node, token, rid = item
+                base = f"{node['agent']}/api/tdoa-node/record/{rid}"
+                return self._node_http(
+                    "GET", base, node, token, None, min(AGENT_CONTROL_TIMEOUT, left)
+                )
+
+            round_budget = min(AGENT_FANOUT_DEADLINE, max(0.01, deadline - time.monotonic()))
+            results = _fanout(waiting, state, round_budget)
+            still_waiting = []
+            for (node, token, rid), result in zip(waiting, results, strict=True):
+                if isinstance(result, Exception):
+                    raise RuntimeError(f"node {node['name']}: control request deadline exceeded")
+                status, raw = result
                 if status != 200:
                     raise RuntimeError(f"node {node['name']}: {_detail(status, raw)}")
-                rec = json.loads(raw)
-                if rec["state"] == "done":
-                    break
+                try:
+                    rec = json.loads(raw)
+                except (TypeError, ValueError):
+                    raise RuntimeError(f"node {node['name']}: invalid recording status") from None
+                if not isinstance(rec, dict) or rec.get("state") not in (
+                    "waiting",
+                    "recording",
+                    "done",
+                    "failed",
+                ):
+                    raise RuntimeError(f"node {node['name']}: invalid recording status")
                 if rec["state"] == "failed":
                     raise RuntimeError(f"node {node['name']}: {rec.get('error') or 'failed'}")
-                if time.monotonic() > deadline:
-                    raise RuntimeError(f"node {node['name']}: recording not ready in time")
-                time.sleep(0.5)
-            for name in rec["files"]:
-                status, raw = self.http(
-                    "GET", f"{base}/{urllib.parse.quote(name)}", token, None, 300
+                if rec["state"] != "done":
+                    still_waiting.append((node, token, rid))
+                    continue
+                files = rec.get("files")
+                if not isinstance(files, list) or len(files) != 2:
+                    raise RuntimeError(f"node {node['name']}: invalid recording file list")
+                suffixes = {
+                    ".sigmf-data"
+                    if isinstance(n, str) and n.endswith(".sigmf-data")
+                    else ".sigmf-meta"
+                    if isinstance(n, str) and n.endswith(".sigmf-meta")
+                    else ""
+                    for n in files
+                }
+                if suffixes != {".sigmf-data", ".sigmf-meta"}:
+                    raise RuntimeError(f"node {node['name']}: invalid recording filename")
+                ready.append((node, token, rid, files))
+            waiting = still_waiting
+            if waiting:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"node {waiting[0][0]['name']}: recording not ready in time")
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+
+        expected = math.ceil(self.hc.rate * self.hc.seconds) * FORMAT_BYTES[self.hc.format]
+        data_max = expected + max(DOWNLOAD_SLACK, expected // 100)
+        downloads = []
+        for node, token, rid, files in ready:
+            base = f"{node['agent']}/api/tdoa-node/record/{rid}"
+            for name in files:
+                suffix = ".sigmf-data" if name.endswith(".sigmf-data") else ".sigmf-meta"
+                downloads.append(
+                    (
+                        node,
+                        token,
+                        f"{base}/{urllib.parse.quote(name, safe='')}",
+                        folder / f"{node['name']}{suffix}",
+                        data_max if suffix == ".sigmf-data" else SIGMF_META_MAX,
+                    )
                 )
-                if status != 200:
-                    raise RuntimeError(f"node {node['name']}: download {name}: HTTP {status}")
-                suffix = name[name.index(".sigmf-") :]
-                (folder / f"{node['name']}{suffix}").write_bytes(raw)
-            self.http("DELETE", base, token, None, 10)
+
+        def fetch(item, left):
+            _node, token, url, target, limit = item
+            return self._node_download(
+                url,
+                _node,
+                token,
+                target,
+                min(AGENT_DOWNLOAD_TIMEOUT, left),
+                limit,
+            )
+
+        results = _fanout(downloads, fetch, AGENT_DOWNLOAD_DEADLINE)
+        for (node, _token_value, url, _target, _limit), result in zip(
+            downloads, results, strict=True
+        ):
+            name = urllib.parse.unquote(url.rsplit("/", 1)[-1])
+            if isinstance(result, Exception):
+                raise RuntimeError(f"node {node['name']}: download {name}: deadline exceeded")
+            status, raw = result
+            if status != 200:
+                raise RuntimeError(f"node {node['name']}: download {name}: {_detail(status, raw)}")
 
     # -- node health ----------------------------------------------------------
     def nodes_health(self) -> list[dict]:
         """For each node: how it records, whether it answers, the round trip,
         how far its clock is from this one, and its radio's state."""
-        from concurrent.futures import ThreadPoolExecutor
-
         nodes = read_nodes(self.hc.nodes)["nodes"]
         if not nodes:
             return []
-        with ThreadPoolExecutor(max_workers=min(8, len(nodes))) as pool:
-            return list(pool.map(self._node_health, nodes))  # all nodes at once
+        results = _fanout(
+            nodes,
+            lambda node, _left: self._node_health(node),
+            AGENT_FANOUT_DEADLINE,
+        )
+        out = []
+        for node, result in zip(nodes, results, strict=True):
+            if isinstance(result, Exception):
+                out.append(
+                    {
+                        "name": node["name"],
+                        "mode": node_mode(node),
+                        "ok": False,
+                        "error": "health check deadline exceeded",
+                    }
+                )
+            else:
+                out.append(result)
+        return out
 
     def _node_health(self, node: dict) -> dict:
         mode = node_mode(node)
@@ -556,14 +1241,30 @@ class Hunter:
             return {"ok": False, "error": str(exc)}
         t0 = self.clock()
         m0 = time.monotonic()
-        status, raw = self.http("GET", f"{node['agent']}/api/tdoa-node", token, None, 5)
+        status, raw = self._node_http("GET", f"{node['agent']}/api/tdoa-node", node, token, None, 5)
         rtt = time.monotonic() - m0
         if status != 200:
             return {"ok": False, "error": _detail(status, raw), "agent": node["agent"]}
-        st = json.loads(raw)
+        try:
+            st = json.loads(raw)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "invalid node status JSON", "agent": node["agent"]}
+        if not isinstance(st, dict):
+            return {"ok": False, "error": "invalid node status object", "agent": node["agent"]}
+        node_time = st.get("time")
+        if (
+            isinstance(node_time, bool)
+            or not isinstance(node_time, int | float)
+            or not math.isfinite(node_time)
+        ):
+            return {"ok": False, "error": "invalid node clock value", "agent": node["agent"]}
+        clock = st.get("clock")
+        if clock is None:
+            clock = {}
+        elif not isinstance(clock, dict):
+            return {"ok": False, "error": "invalid node clock status", "agent": node["agent"]}
         # NTP-style: the node read its clock about halfway through the round trip.
-        offset = float(st.get("time", 0)) - (t0 + rtt / 2)
-        clock = st.get("clock") or {}
+        offset = float(node_time) - (t0 + rtt / 2)
         problems = []
         if st.get("problem"):
             problems.append(st["problem"])
@@ -786,11 +1487,12 @@ def make_extension(args, config, manager):
             def tdoa(last: int = 200):
                 try:
                     places = read_nodes(hc.nodes)
-                except (OSError, tomllib.TOMLDecodeError) as exc:
+                except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
                     places = {"nodes": [], "references": [], "error": str(exc)}
                 for n in places["nodes"]:
                     n.pop("device", None)
                     n.pop("token_file", None)
+                    n.pop("ca_cert", None)
                     n["mode"] = "agent" if n.pop("agent", "") else "direct"
                 return {
                     **hunter.status(),
@@ -802,7 +1504,7 @@ def make_extension(args, config, manager):
             def nodes_health():
                 try:
                     return {"nodes": hunter.nodes_health()}
-                except (OSError, tomllib.TOMLDecodeError) as exc:
+                except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
                     raise HTTPException(503, f"nodes file: {exc}") from None
 
             @app.post("/api/tdoa/hunt")

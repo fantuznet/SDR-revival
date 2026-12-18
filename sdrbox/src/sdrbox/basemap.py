@@ -25,6 +25,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import stat
+import tempfile
 import threading
 import time
 import urllib.error
@@ -32,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 from . import __version__
+from .fileio import FileBoundaryError, read_regular_bytes
 
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 OSM_ATTRIBUTION = (
@@ -47,6 +50,17 @@ FETCH_TIMEOUT_S = 6.0
 OFFLINE_BACKOFF_S = 60.0
 MAX_PARALLEL = 2
 DEFAULT_CACHE_MB = 300
+# Tiles are untrusted network or operator-provided files.  Keep one response
+# and one disk read below a predictable ceiling even if a server lies about
+# Content-Length or a local cache entry is replaced underneath us.
+MAX_TILE_BYTES = 4 * 1024 * 1024
+# A byte-only cache budget is insufficient for tiny files: inode use and the
+# cost of sorting a cache catalogue can otherwise grow without useful bounds.
+CACHE_BYTES_PER_FILE_BUDGET = 1024
+MIN_CACHE_FILES = 1024
+MAX_CACHE_FILES = 100_000
+MAX_CACHE_SCAN_ENTRIES = 250_000
+CACHE_DIRECTORY_DEPTH = 2  # cache/{z}/{x}/{y}.tile
 
 
 def sniff(data: bytes) -> str | None:
@@ -90,10 +104,17 @@ class TileSource:
         tag = hashlib.sha256(template.encode()).hexdigest()[:12]
         self.cache = cache_dir / tag if (cache_dir and self.remote) else None
         self.cache_bytes = max(int(cache_mb), 1) * 1024 * 1024
+        self.cache_files = max(
+            MIN_CACHE_FILES,
+            min(MAX_CACHE_FILES, self.cache_bytes // CACHE_BYTES_PER_FILE_BUDGET),
+        )
         self._gate = threading.BoundedSemaphore(MAX_PARALLEL)
         self._lock = threading.Lock()
         self._offline_until = 0.0
         self._writes = 0
+        self._cache_saturated = False
+        self._cache_known_bytes: int | None = None
+        self._cache_known_files: int | None = None
         self.stats = {"hits": 0, "fetched": 0, "failed": 0, "stale": 0}
 
     def describe(self) -> dict:
@@ -121,9 +142,14 @@ class TileSource:
             return self._read(Path(self._url(z, x, y)))
         path = self.cache / str(z) / str(x) / f"{y}.tile" if self.cache else None
         cached = self._read(path) if path else None
-        if cached and time.time() - path.stat().st_mtime < MIN_AGE_S:
-            self.stats["hits"] += 1
-            return cached
+        if cached:
+            try:
+                fresh_enough = time.time() - path.stat().st_mtime < MIN_AGE_S
+            except OSError:
+                fresh_enough = False
+            if fresh_enough:
+                self.stats["hits"] += 1
+                return cached
         fresh = self._fetch(z, x, y)
         if fresh:
             if path:
@@ -135,9 +161,11 @@ class TileSource:
 
     @staticmethod
     def _read(path: Path | None) -> tuple[bytes, str] | None:
+        if path is None:
+            return None
         try:
-            data = path.read_bytes() if path else b""
-        except OSError:
+            data = read_regular_bytes(path, MAX_TILE_BYTES).data
+        except (FileBoundaryError, OSError):
             return None
         kind = sniff(data)
         return (data, kind) if kind else None
@@ -149,7 +177,7 @@ class TileSource:
         with self._gate:
             try:
                 with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as r:
-                    data = r.read(4 * 1024 * 1024)
+                    data = r.read(MAX_TILE_BYTES + 1)
             except urllib.error.HTTPError as exc:
                 self.stats["failed"] += 1
                 if exc.code in (403, 429) or exc.code >= 500:
@@ -160,7 +188,7 @@ class TileSource:
                 self.stats["failed"] += 1
                 self._offline_until = time.time() + OFFLINE_BACKOFF_S
                 return None
-        kind = sniff(data)
+        kind = sniff(data) if len(data) <= MAX_TILE_BYTES else None
         if not kind:
             self.stats["failed"] += 1
             return None
@@ -168,35 +196,117 @@ class TileSource:
         return data, kind
 
     def _store(self, path: Path, data: bytes) -> None:
-        with contextlib.suppress(OSError):
+        if len(data) > min(MAX_TILE_BYTES, self.cache_bytes):
+            return
+        with self._lock, contextlib.suppress(OSError):
+            if self._cache_saturated:
+                return
+            # Establish/reconcile the catalogue before a write, and reserve
+            # enough room first.  The cache never balloons by 200 maximum-size
+            # tiles between periodic pruning passes.
+            unknown = self._cache_known_bytes is None or self._cache_known_files is None
+            periodic = self._writes % 200 == 0
+            projected = (
+                unknown
+                or self._cache_known_bytes + len(data) > self.cache_bytes
+                or self._cache_known_files + 1 > self.cache_files
+            )
+            if unknown or periodic or projected:
+                self._prune_locked(reserve_bytes=len(data), reserve_files=1)
+            if self._cache_saturated:
+                return
+
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.part")
-            tmp.write_bytes(data)
-            tmp.replace(path)
-            with self._lock:
+            try:
+                old = path.stat(follow_symlinks=False)
+                old_size = old.st_size if stat.S_ISREG(old.st_mode) else 0
+                old_file = stat.S_ISREG(old.st_mode)
+            except OSError:
+                old_size, old_file = 0, False
+            tmp: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    dir=path.parent, prefix=f".{path.name}.", suffix=".part", delete=False
+                ) as fh:
+                    tmp = fh.name
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+                tmp = None
                 self._writes += 1
-                due = self._writes % 200 == 0
-            if due:
-                self.prune()
+                if self._cache_known_bytes is not None:
+                    self._cache_known_bytes += len(data) - old_size
+                if self._cache_known_files is not None and not old_file:
+                    self._cache_known_files += 1
+            finally:
+                if tmp is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
 
     def prune(self) -> int:
-        """Drop the oldest tiles once the cache is over its size."""
+        """Drop oldest tiles to enforce byte, inode and scan-work budgets."""
+        with self._lock:
+            return self._prune_locked()
+
+    def _prune_locked(self, reserve_bytes: int = 0, reserve_files: int = 0) -> int:
+        """Prune with ``_lock`` held, reserving room for an imminent write."""
         if not self.cache or not self.cache.is_dir():
+            self._cache_known_bytes = 0
+            self._cache_known_files = 0
             return 0
-        files = []
-        for p in self.cache.rglob("*.tile"):
-            with contextlib.suppress(OSError):
-                st = p.stat()
-                files.append((st.st_mtime, st.st_size, p))
+        files: list[tuple[float, int, Path]] = []
+        entries = 0
+        overflow = False
+        stack = [(self.cache, 0)]
+        while stack and not overflow:
+            folder, depth = stack.pop()
+            try:
+                iterator = os.scandir(folder)
+            except OSError:
+                continue
+            with iterator:
+                for entry in iterator:
+                    entries += 1
+                    if entries > MAX_CACHE_SCAN_ENTRIES:
+                        overflow = True
+                        break
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if depth < CACHE_DIRECTORY_DEPTH:
+                                stack.append((Path(entry.path), depth + 1))
+                            continue
+                        if not entry.name.endswith(".tile") or not entry.is_file(
+                            follow_symlinks=False
+                        ):
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    files.append((st.st_mtime, st.st_size, Path(entry.path)))
         total = sum(f[1] for f in files)
         dropped = 0
+        remaining = len(files)
         for _mtime, size, p in sorted(files, key=lambda f: f[0]):
-            if total <= self.cache_bytes:
+            if (
+                not overflow
+                and total + reserve_bytes <= self.cache_bytes
+                and remaining + reserve_files <= self.cache_files
+            ):
                 break
-            with contextlib.suppress(OSError):
+            try:
                 p.unlink()
                 total -= size
+                remaining -= 1
                 dropped += 1
+            except OSError:
+                continue
+        # An incomplete catalogue is never considered safe to grow.  Cache
+        # data is disposable; an operator may clear a malicious/legacy tree
+        # and restart to resume writes.
+        self._cache_saturated = overflow
+        self._cache_known_bytes = None if overflow else total
+        self._cache_known_files = None if overflow else remaining
         return dropped
 
 

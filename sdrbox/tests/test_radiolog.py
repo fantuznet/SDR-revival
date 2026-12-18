@@ -1,5 +1,7 @@
 """Radio log panel: WSPR and APRS logs from the decoders, served to the dashboard."""
 
+import os
+import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -90,6 +92,23 @@ def test_tail_reads_only_the_end(tmp_path):
     lines = radiolog.tail_lines(p, limit=100)
     assert lines[-1] == "line 999" and len(lines) < 20 and lines[0].startswith("line ")
     assert radiolog.tail_lines(tmp_path / "missing") == []
+
+    sparse = tmp_path / "sparse.log"
+    with sparse.open("wb") as fh:
+        fh.seek(1024 * 1024 * 1024)
+        fh.write(b"old-part\nnewest\n")
+    # The bounded window begins in the sparse prefix, so its first partial
+    # record is deliberately discarded.
+    assert radiolog.tail_lines(sparse, limit=32) == ["newest"]
+
+    link = tmp_path / "linked.log"
+    link.symlink_to(p)
+    assert radiolog.tail_lines(link) == []
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "decoder.fifo"
+        os.mkfifo(fifo)
+        assert stat.S_ISFIFO(fifo.stat().st_mode)
+        assert radiolog.tail_lines(fifo) == []
 
 
 def test_registered_and_serve_args():

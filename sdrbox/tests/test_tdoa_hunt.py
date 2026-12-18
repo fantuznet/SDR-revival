@@ -1,5 +1,6 @@
 import io
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -87,12 +88,21 @@ def test_parse_section(nodes):
     assert tdoa.parse(None) is None
     h = tdoa.parse({"nodes": str(nodes), "freq": "227M", "every": 30, "gain": 20, "hunt": True})
     assert h.freq == 227e6 and h.every == 30 and h.gain == 20 and h.hunt and h.rate == 2.4e6
+    sized = tdoa.parse(
+        {"nodes": str(nodes), "freq": "227M", "every": 30, "max_run_bytes": "16 MiB"}
+    )
+    assert sized.max_run_bytes == 16 * 2**20
     for bad, msg in (
         ([], "must be a mapping"),
         ({"freq": "1M"}, "needs nodes"),
         ({"nodes": "x", "freq": "abc"}, "tdoa:"),
         ({"nodes": "x", "freq": "1M", "seconds": 60}, "seconds"),
         ({"nodes": "x", "freq": "1M", "every": 1}, "every"),
+        ({"nodes": "x", "freq": "1M", "max_run_bytes": 0}, "max_run_bytes"),
+        ({"nodes": "x", "freq": "1M", "max_run_bytes": "65GiB"}, "max_run_bytes"),
+        ({"nodes": "x", "freq": "1M", "rate": 0}, "rate"),
+        ({"nodes": "x", "freq": "1M", "rate": float("nan")}, "tdoa"),
+        ({"nodes": "x", "freq": "1M", "gain": float("inf")}, "gain"),
     ):
         with pytest.raises(cfg.ConfigError, match=msg):
             tdoa.parse(bad)
@@ -102,6 +112,11 @@ def test_read_nodes_and_fixes(nodes, tmp_path):
     places = tdoa.read_nodes(nodes)
     assert [n["name"] for n in places["nodes"]] == ["pc", "pi", "east"]
     assert places["references"][0]["name"] == "dab"
+    hc_ = hc(nodes, rate=1000)
+    data = 200 * tdoa.FORMAT_BYTES["cf32"]
+    assert tdoa.expected_run_bytes(hc_, places["nodes"]) == len(places["nodes"]) * (
+        data + max(tdoa.DOWNLOAD_SLACK, data // 100) + tdoa.SIGMF_META_MAX
+    )
     log = tmp_path / "f" / "fixes.jsonl"
     for i in range(5):
         assert tdoa.append_fix(log, {**tdoa.summary(FIX), "lat": 47 + i})
@@ -113,6 +128,59 @@ def test_read_nodes_and_fixes(nodes, tmp_path):
     assert tdoa.read_fixes(tmp_path / "none.jsonl") == []
     (tmp_path / "file").write_text("")
     assert not tdoa.append_fix(tmp_path / "file" / "x.jsonl", {})
+
+
+def test_fix_log_rotation_and_tail_reads_are_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(tdoa, "FIXES_MAX_BYTES", 1024)
+    monkeypatch.setattr(tdoa, "FIXES_TARGET_BYTES", 768)
+    monkeypatch.setattr(tdoa, "FIXES_MAX_RECORDS", 20)
+    monkeypatch.setattr(tdoa, "FIXES_LINE_MAX", 256)
+    log = tmp_path / "fixes.jsonl"
+    for i in range(100):
+        assert tdoa.append_fix(log, {"lat": i, "lon": 8, "pad": "x" * 20})
+    assert log.stat().st_size <= tdoa.FIXES_MAX_BYTES
+    got = tdoa.read_fixes(log, last=0)
+    assert got and got[-1]["lat"] == 99 and len(got) <= tdoa.FIXES_MAX_RECORDS
+    assert not tdoa.append_fix(log, {"lat": 1, "lon": 2, "pad": "x" * 300})
+
+    # An upgraded installation may already contain an enormous or malformed
+    # record. Only the bounded tail is inspected and the newest valid fix wins.
+    log.write_bytes(b"x" * 4096 + b"\n" + b'{"lat":123,"lon":9}\n')
+    assert tdoa.read_fixes(log) == [{"lat": 123, "lon": 9}]
+
+    errors = []
+
+    def writer():
+        try:
+            for i in range(100):
+                assert tdoa.append_fix(log, {"lat": i, "lon": i})
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    while thread.is_alive():
+        assert len(tdoa.read_fixes(log, 5)) <= 5
+    thread.join()
+    assert errors == []
+
+
+def test_nodes_file_cardinality_is_bounded(tmp_path):
+    path = tmp_path / "many.toml"
+    path.write_text(
+        "".join(f"[nodes.n{i}]\nlat = 47\nlon = 8\ndevice = 'rtl'\n" for i in range(65))
+    )
+    with pytest.raises(ValueError, match="more than 64 nodes"):
+        tdoa.read_nodes(path)
+    path.write_text("[nodes.'../../escape']\nlat = 47\nlon = 8\ndevice = 'rtl'\n")
+    with pytest.raises(ValueError, match="invalid place name"):
+        tdoa.read_nodes(path)
+    path.write_text("[nodes.bad]\nlat = nan\nlon = 8\ndevice = 'rtl'\n")
+    with pytest.raises(ValueError, match="lat must be finite"):
+        tdoa.read_nodes(path)
+    path.write_text("[references.bad]\nlat = 47\nlon = 181\n")
+    with pytest.raises(ValueError, match="lon must be finite"):
+        tdoa.read_nodes(path)
 
 
 def test_simulated_target_circles_the_nodes():

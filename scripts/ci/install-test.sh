@@ -141,7 +141,7 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh /usr/lib/sdr-box/scripts/direwolf-rx.conf \
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \
-         /usr/lib/systemd/system/sdr-box-firewall.service /usr/lib/sdr-box/scripts/firewall.sh \
+         /usr/lib/systemd/system/sdr-box-firewall.service /usr/lib/sdr-box/scripts/firewall.sh /usr/lib/sdr-box/scripts/soapyremote-guard.sh \
          /usr/lib/systemd/system/sdrbox-backup.service /usr/lib/systemd/system/sdrbox-backup.timer \
          /usr/lib/systemd/system/sdrbox-profile.service /usr/lib/systemd/system/sdrbox-profile-packages.service \
          /usr/lib/systemd/system/sdr-box-storage@.service /usr/lib/udev/rules.d/61-sdr-box-storage.rules \
@@ -158,6 +158,8 @@ done
 check "stations.yaml is a conffile" grep -qx /etc/sdrbox/stations.yaml /var/lib/dpkg/info/sdrbox.conffiles
 check "user sdr exists, in group plugdev" bash -c 'id -nG sdr | grep -qw plugdev'
 check "/var/lib/sdrbox owned by sdr" bash -c '[[ $(stat -c %U /var/lib/sdrbox) == sdr ]]'
+check "profile spool is private and root-owned" \
+  bash -c '[[ $(stat -c %U:%G:%a /var/lib/sdrbox-profile) == root:root:700 ]]'
 check "/var/log/sdr-box and /srv/sdr/decoded writable by group plugdev" \
   bash -c '[[ $(stat -c %G:%a /var/log/sdr-box) == plugdev:2775 && $(stat -c %G /srv/sdr/decoded) == plugdev ]]'
 check "a root-only health.log becomes 0664 group plugdev (tmpfiles z)" \
@@ -196,6 +198,19 @@ check "GPU unit enabled, inert without NVIDIA's driver" bash -c \
 check "sdrbox gpu status without a GPU" bash -c 'sdrbox gpu status | grep -q "No NVIDIA GPU"'
 check "sdrbox tune lists the limits" bash -c 'sdrbox tune | grep -q usbfs && sdrbox tune --json | python3 -c "import json,sys; assert len(json.load(sys.stdin)) >= 10"'
 check "sdrbox.service limits" grep -q '^LimitNOFILE=65536' /usr/lib/systemd/system/sdrbox.service
+check "sdrbox.service keeps a hardware-compatible security sandbox" \
+  bash -c 'unit=/usr/lib/systemd/system/sdrbox.service
+           for setting in NoNewPrivileges=yes ProtectSystem=full ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes ProtectClock=yes ProtectHostname=yes RestrictSUIDSGID=yes LockPersonality=yes; do
+             grep -qx "$setting" "$unit" || exit 1
+           done
+           grep -qx "ReadWritePaths=/etc/sdrbox" "$unit" &&
+           grep -q "^UnsetEnvironment=.*LD_PRELOAD.*PYTHONPATH" "$unit"'
+check "sdrbox.service prepares token and TLS before its HTTPS LAN listener" \
+  bash -c 'unit=/usr/lib/systemd/system/sdrbox.service
+           grep -qx "ExecStartPre=+/usr/bin/sdrbox token --if-missing --quiet" "$unit" &&
+           grep -qx "ExecStartPre=+/usr/bin/sdrbox certificate --if-missing --quiet" "$unit" &&
+           grep -q -- "--ssl-certfile /etc/sdrbox/tls/server.crt --ssl-keyfile /etc/sdrbox/tls/server.key" "$unit" &&
+           id -nG sdr | grep -qw sdrbox-tls'
 check "python bytecode compiled" test -d /usr/lib/python3/dist-packages/sdrbox/__pycache__
 
 info "Commands"
@@ -226,6 +241,27 @@ check "sdrbox backup and restore round trip" \
            [[ $(stat -c %a /tmp/sdrbox-backup.tar.gz) == 600 ]]'
 check "firewall.sh renders the nftables table" \
   bash -c '/usr/lib/sdr-box/scripts/firewall.sh render | grep -q "hook prerouting priority -150"'
+check "packaged firewall keeps SoapyRemote loopback-only by default" \
+  bash -c '/usr/lib/sdr-box/scripts/firewall.sh render | grep -q "dport 55132 counter drop"'
+check "firewall service drops loader, Python and shell injection variables" \
+  grep -q '^UnsetEnvironment=.*LD_PRELOAD.*LD_AUDIT.*PYTHONPATH.*BASH_ENV.*GCONV_PATH' \
+  /usr/lib/systemd/system/sdr-box-firewall.service
+check "firewall service retains only the capability needed for nftables" \
+  bash -c 'unit=/usr/lib/systemd/system/sdr-box-firewall.service
+           for setting in NoNewPrivileges=yes CapabilityBoundingSet=CAP_NET_ADMIN ProtectSystem=strict ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes ProtectClock=yes ProtectHostname=yes RestrictSUIDSGID=yes LockPersonality=yes; do
+             grep -qx "$setting" "$unit" || exit 1
+           done'
+check "package upgrades disable legacy unguarded SoapyRemote units" \
+  bash -c 'grep -q "BindsTo=sdr-box-firewall.service" /var/lib/dpkg/info/sdrbox.postinst &&
+           grep -q "disabled legacy unguarded" /var/lib/dpkg/info/sdrbox.postinst'
+check "PC package always disables both distribution SoapyRemote unit names" \
+  bash -c 'grep -q "disable soapyremote-server.service SoapySDRServer.service" /var/lib/dpkg/info/sdr-box.postinst &&
+           ! systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null &&
+           ! systemctl is-enabled --quiet SoapySDRServer.service 2>/dev/null'
+check "SoapyRemote lifecycle is bound to its firewall" \
+  bash -c 'unit=/etc/systemd/system/sdr-soapyremote.service
+           test -f "$unit" || unit=/usr/lib/systemd/system/sdr-soapyremote.service
+           test ! -f "$unit" || { grep -qx "BindsTo=sdr-box-firewall.service" "$unit" && grep -qx "PartOf=sdr-box-firewall.service" "$unit"; }'
 
 if [[ "$MODE" != upgrade ]]; then  # the upgraded box is configured already
 info "First-boot wizard"
@@ -274,29 +310,42 @@ kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
 [[ $FAILS == 0 ]] || sed 's/^/    serve: /' /tmp/serve.log | tail -n 20
 
 info "Dashboard login token"
-check "sdrbox token writes /etc/sdrbox/token (root:plugdev 0640)" \
-  bash -c 'sdrbox token >/dev/null && [[ $(stat -c %G:%a /etc/sdrbox/token) == plugdev:640 ]]'
-runuser -u sdr -- sdrbox --simulate demo serve --port "$PORT" --host 127.0.0.1 >/tmp/serve.log 2>&1 &
+check "systemd token preparation is quiet, idempotent and root:plugdev 0640" \
+  bash -c 'out=$(sdrbox token --if-missing --quiet) && test -z "$out" &&
+           before=$(cat /etc/sdrbox/token) && sdrbox token --if-missing --quiet &&
+           [[ $(cat /etc/sdrbox/token) == "$before" ]] &&
+           [[ $(stat -c %G:%a /etc/sdrbox/token) == plugdev:640 ]]'
+check "systemd TLS preparation is quiet, idempotent and restricts the key" \
+  bash -c 'out=$(sdrbox certificate --if-missing --quiet) && test -z "$out" &&
+           before=$(sha256sum /etc/sdrbox/tls/server.crt /etc/sdrbox/tls/server.key) &&
+           sdrbox certificate --if-missing --quiet &&
+           [[ $(sha256sum /etc/sdrbox/tls/server.crt /etc/sdrbox/tls/server.key) == "$before" ]] &&
+           [[ $(stat -c %G:%a /etc/sdrbox/tls/server.key) == sdrbox-tls:640 ]] &&
+           openssl x509 -in /etc/sdrbox/tls/server.crt -noout -checkend 86400 >/dev/null'
+runuser -u sdr -- sdrbox --simulate demo serve --port "$PORT" --host 127.0.0.1 \
+  --ssl-certfile /etc/sdrbox/tls/server.crt --ssl-keyfile /etc/sdrbox/tls/server.key \
+  >/tmp/serve.log 2>&1 &
 SERVE=$!
 check "API refuses without the token, answers with it" python3 - "$PORT" <<'PY'
-import sys, time, urllib.error, urllib.request
-base = f"http://127.0.0.1:{sys.argv[1]}"
+import ssl, sys, time, urllib.error, urllib.request
+base = f"https://127.0.0.1:{sys.argv[1]}"
+context = ssl.create_default_context(cafile="/etc/sdrbox/tls/server.crt")
 token = open("/etc/sdrbox/token").read().strip()
 for _ in range(60):
     try:
-        urllib.request.urlopen(base + "/api/auth", timeout=2)
+        urllib.request.urlopen(base + "/api/auth", timeout=2, context=context)
         break
     except OSError:
         time.sleep(0.5)
 try:
-    urllib.request.urlopen(base + "/api/status", timeout=2)
+    urllib.request.urlopen(base + "/api/status", timeout=2, context=context)
     sys.exit("status answered without a token")
 except urllib.error.HTTPError as e:
     assert e.code == 401, e.code
 req = urllib.request.Request(base + "/api/status", headers={"Authorization": f"Bearer {token}"})
-assert b"adsb" in urllib.request.urlopen(req, timeout=2).read()
+assert b"adsb" in urllib.request.urlopen(req, timeout=2, context=context).read()
 req = urllib.request.Request(base + "/metrics", headers={"Authorization": f"Bearer {token}"})
-assert b"sdrbox_device_present" in urllib.request.urlopen(req, timeout=2).read()
+assert b"sdrbox_device_present" in urllib.request.urlopen(req, timeout=2, context=context).read()
 PY
 kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true
 rm -f /etc/sdrbox/token
@@ -320,7 +369,7 @@ if [[ "$MODE" == debs ]]; then
   info "Purge"
   check "apt purge sdr-box sdrbox sdrdsp" apt-get purge -y -q sdr-box sdrbox sdrdsp
   for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/lib/python3/dist-packages/sdrbox \
-           /usr/lib/python3/dist-packages/sdrdsp /usr/lib/sdr-box /etc/sdrbox /var/lib/sdrbox \
+           /usr/lib/python3/dist-packages/sdrdsp /usr/lib/sdr-box /etc/sdrbox /var/lib/sdrbox /var/lib/sdrbox-profile \
            /usr/lib/systemd/system/sdrbox.service /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service \
            /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer /usr/lib/modprobe.d/sdr-box-blacklist.conf \
            /etc/logrotate.d/sdr-box; do

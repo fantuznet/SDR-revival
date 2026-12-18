@@ -1,9 +1,13 @@
 import io
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
+from helpers import wait_for
 from sdrbox.cli import main
+from sdrbox.processio import MAX_LINE_BYTES
 
 from sdrbox import adsb, extensions
 from sdrbox import config as cfg
@@ -26,6 +30,29 @@ def stations(tmp_path):
 
 def test_registered():
     assert "sdrbox.adsb" in extensions.FEATURES
+
+
+def test_aircraft_json_reader_is_bounded_and_fail_safe(tmp_path, monkeypatch):
+    monkeypatch.setattr(adsb, "AIRCRAFT_JSON_MAX_BYTES", 128)
+    path = tmp_path / "aircraft.json"
+    path.write_text('{"aircraft": []}')
+    assert adsb.read_json(path) == {"aircraft": []}
+
+    path.write_bytes(b'{"aircraft":"\xff"}')
+    assert adsb.read_json(path) is None
+    path.write_text("[]")
+    assert adsb.read_json(path) is None
+    path.write_text('{"aircraft": {}}')
+    assert adsb.read_json(path) is None
+
+    monkeypatch.setattr(adsb, "AIRCRAFT_JSON_MAX_ENTRIES", 1)
+    path.write_text('{"aircraft": [{}, {}]}')
+    assert adsb.read_json(path) is None
+
+    with path.open("wb") as fh:
+        fh.seek(1024 * 1024 * 1024)
+        fh.write(b"}")
+    assert adsb.read_json(path) is None
 
 
 def test_render(stations):
@@ -55,13 +82,45 @@ def test_render_warns():
     assert problems[0].startswith("no ADS-B station")
 
 
-def test_cli_writes_env_private(stations, tmp_path):
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_cli_writes_env_private(stations, tmp_path, preexisting):
     env = tmp_path / "adsb" / ".env"
+    if preexisting:
+        env.parent.mkdir()
+        env.write_text("OLD=world-readable\n")
+        env.chmod(0o644)
     out = io.StringIO()
-    code = main(["--config", str(stations), "adsb", "env", "--write", str(env), "--tz", "UTC"], out)
+    previous_umask = os.umask(0o077)
+    try:
+        code = main(
+            ["--config", str(stations), "adsb", "env", "--write", str(env), "--tz", "UTC"],
+            out,
+        )
+    finally:
+        os.umask(previous_umask)
     assert code == 0 and "Wrote" in out.getvalue()
     assert "LAT=45.12345" in env.read_text()
     assert env.stat().st_mode & 0o777 == 0o640
+
+
+def test_cli_write_replacement_failure_keeps_previous_env(stations, tmp_path, monkeypatch):
+    env = tmp_path / "adsb" / ".env"
+    env.parent.mkdir()
+    env.write_text("OLD=keep-me\n")
+    env.chmod(0o644)
+
+    def fail_replace(*_):
+        raise OSError("boom")
+
+    monkeypatch.setattr(adsb.os, "replace", fail_replace)
+
+    out = io.StringIO()
+    args = ["--config", str(stations), "adsb", "env", "--write", str(env), "--tz", "UTC"]
+    assert main(args, out) == 1
+    assert "cannot write" in out.getvalue()
+    assert env.read_text() == "OLD=keep-me\n"
+    assert env.stat().st_mode & 0o777 == 0o644
+    assert list(env.parent.iterdir()) == [env]
 
 
 def test_cli_check_without_station(tmp_path):
@@ -241,3 +300,18 @@ def test_hub_restarts_and_reports_missing_program(tmp_path, monkeypatch):
     assert hub.proc is not None
     hub.stop()
     assert hub.summary()["restarts"] == 1
+
+
+def test_hub_stops_an_unterminated_output_flood(tmp_path):
+    hub = adsb.Hub(
+        [
+            sys.executable,
+            "-c",
+            f"import os,time; os.write(1,b'x'*({MAX_LINE_BYTES}+1)); time.sleep(60)",
+            str(tmp_path / "j"),
+        ]
+    )
+    hub.ensure(0.0)
+    assert wait_for(lambda: hub.proc is not None and hub.proc.poll() is not None)
+    assert wait_for(lambda: any("output refused" in line for line in hub.log))
+    assert hub.problem and "exceeded" in hub.problem

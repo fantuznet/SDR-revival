@@ -1,26 +1,35 @@
-# sdrbox: runs the stations in /etc/sdrbox/stations.yaml and the dashboard on :8080.
+# sdrbox: runs the stations in /etc/sdrbox/stations.yaml and the HTTPS dashboard on :8080.
 # Installed by the sdrbox package (sudo apt install ./dist/sdr-box_*.deb); see sdrbox/README.md.
 # Running from a source venv instead? Override ExecStart in a drop-in (systemctl edit sdrbox).
 [Unit]
 Description=sdrbox multi-receiver control
-After=network-online.target docker.service
-Wants=network-online.target
+After=network-online.target time-sync.target docker.service
+Wants=network-online.target time-sync.target
 
 [Service]
 Type=simple
 User=sdr
 Group=plugdev
 # Reads the kernel log for USB errors (sdrbox metrics; journalctl -k).
-SupplementaryGroups=systemd-journal
+SupplementaryGroups=systemd-journal sdrbox-tls
 # Extra serve options, e.g. SDRBOX_ARGS=--allow-edit, go in /etc/default/sdrbox
-# (see docs/dashboard.md). A login token is used when /etc/sdrbox/token exists
-# (create it with: sudo sdrbox token).
+# (see docs/dashboard.md). The root-prefixed preparation step creates the
+# first login token and TLS certificate without printing secrets; upgrades
+# keep valid managed material and never overwrite operator-provided material.
 Environment=SDRBOX_ARGS=
+Environment=SDRBOX_URL=https://127.0.0.1:8080
+Environment=SDRBOX_CA_CERT=/etc/sdrbox/tls/server.crt
 # /run/sdrbox-jobs (in RAM, RUNTIME_DIRECTORY): files decoders rewrite every
 # second, such as readsb's aircraft.json, never touch the SD card or disk.
 RuntimeDirectory=sdrbox-jobs
 EnvironmentFile=-/etc/default/sdrbox
-ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --port 8080 --openwebrx-url http://%H:8073 $SDRBOX_ARGS
+# EnvironmentFile is intentionally flexible for SDRBOX_ARGS, but its values
+# must never influence the root-prefixed credential preparation through a dynamic
+# loader or Python import path.
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONINSPECT PYTHONSTARTUP PYTHONPYCACHEPREFIX
+ExecStartPre=+/usr/bin/sdrbox token --if-missing --quiet
+ExecStartPre=+/usr/bin/sdrbox certificate --if-missing --quiet
+ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml serve --host 0.0.0.0 --port 8080 --ssl-certfile /etc/sdrbox/tls/server.crt --ssl-keyfile /etc/sdrbox/tls/server.key --openwebrx-url http://%H:8073 $SDRBOX_ARGS
 Restart=on-failure
 RestartSec=5
 # Restart a hung sdrbox too: it pings systemd from its event loop once the
@@ -31,6 +40,19 @@ NotifyAccess=main
 # that ask for real-time priority (`sdrbox tune` checks them).
 LimitNOFILE=65536
 LimitRTPRIO=50
+# Baseline containment that keeps USB devices, networking, configured capture
+# paths and real-time limits available to decoder children. More restrictive
+# device/address/syscall filters require physical qualification per backend.
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWritePaths=/etc/sdrbox
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 # Jobs run as children; stopping sdrbox stops them.
 KillMode=mixed
 TimeoutStopSec=20

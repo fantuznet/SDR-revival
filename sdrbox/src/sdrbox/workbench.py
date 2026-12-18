@@ -36,13 +36,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import heapq
 import json
+import math
+import os
+import secrets
 import shlex
+import stat
 import statistics
 import subprocess
 import threading
 import time
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -67,6 +72,28 @@ BYTES_PER_SAMPLE = {
 RTL433_FORMATS = {"cu8": "cu8", "ci8": "cs8", "ci16_le": "cs16", "cf32_le": "cf32"}
 REPLAY_DECODERS = ("direwolf", "multimon", "rtl_433")
 MAX_REPLAYS = 2
+REPLAY_LINE_MAX = 64 << 10
+REPLAY_READ_CHUNK = 4096
+CAPTURE_META_MAX = 4 << 20
+CATALOG_MAX_FILES = 1000
+CATALOG_MAX_ENTRIES = 20_000
+CATALOG_MAX_DIRS = 2048
+CATALOG_MAX_DEPTH = 8
+CATALOG_MAX_META_BYTES = 32 << 20
+CATALOG_SCAN_SECONDS = 2.0
+MAX_ANNOTATIONS = 20_000
+MAX_COMPARE_MESSAGES = 20_000
+MAX_COMPARE_TOLERANCE_S = 3600.0
+COMPARE_JOBS = 2
+MAX_RUN_VIEW_MESSAGES = 10_000
+WATERFALL_MAX_ROWS = 2000
+WATERFALL_MAX_BINS = 4096
+WATERFALL_MAX_CELLS = 2_097_152
+WATERFALL_JOBS = 2
+WATERFALL_CACHE_ENTRIES = 16
+WATERFALL_CACHE_BYTES = 16 << 20
+WATERFALL_STDOUT_MAX = ((WATERFALL_MAX_CELLS + 2) // 3) * 4 + (64 << 10)
+WATERFALL_STDERR_MAX = 64 << 10
 VOLATILE = {
     "t",
     "time",
@@ -88,6 +115,23 @@ class WorkbenchError(ValueError):
     pass
 
 
+class _MetadataBudgetExceeded(WorkbenchError):
+    pass
+
+
+class _MetadataReadBudget:
+    """Conservative aggregate charge made after opening each metadata file."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.used = 0
+
+    def reserve(self, size: int) -> None:
+        if size > self.limit - self.used:
+            raise _MetadataBudgetExceeded("capture catalogue metadata byte limit reached")
+        self.used += size
+
+
 # -- captures ------------------------------------------------------------------
 
 
@@ -95,21 +139,139 @@ def capture_id(meta_path: Path) -> str:
     return hashlib.sha1(str(meta_path.resolve()).encode()).hexdigest()[:12]
 
 
+def _annotation_dirfd_available() -> bool:
+    """Whether atomic annotation publication can stay relative to a held directory."""
+    supported = getattr(os, "supports_dir_fd", set())
+    needed = (os.open, os.stat, os.rename, os.unlink)
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and all(fn in supported for fn in needed)
+    )
+
+
+def _same_annotation_file(before: os.stat_result, current: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(current.st_mode)
+        and before.st_dev == current.st_dev
+        and before.st_ino == current.st_ino
+        and before.st_size == current.st_size
+        and before.st_mtime_ns == current.st_mtime_ns
+        and before.st_ctime_ns == current.st_ctime_ns
+        and before.st_nlink == current.st_nlink == 1
+    )
+
+
+def _same_inode(before: os.stat_result, current: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(current.st_mode)
+        and before.st_dev == current.st_dev
+        and before.st_ino == current.st_ino
+        and before.st_nlink == current.st_nlink == 1
+    )
+
+
+def _json_object_sized(
+    path: Path, limit: int | None = None, budget: _MetadataReadBudget | None = None
+) -> tuple[dict, int]:
+    """Read one regular JSON object and report its actual bounded byte charge."""
+    limit = CAPTURE_META_MAX if limit is None else limit
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        before = path.stat(follow_symlinks=False)
+        if stat.S_ISLNK(before.st_mode):
+            raise WorkbenchError(f"metadata {path} may not be a symbolic link")
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise WorkbenchError(f"metadata {path} must be a single-link regular file")
+        fd = os.open(path, flags)
+    except WorkbenchError:
+        raise
+    except OSError as exc:
+        raise WorkbenchError(f"cannot read metadata {path}: {exc}") from None
+    try:
+        info = os.fstat(fd)
+        if not _same_inode(before, info):
+            raise WorkbenchError(f"metadata {path} changed while it was opened")
+        if info.st_size > limit:
+            raise WorkbenchError(f"metadata {path} exceeds the {limit}-byte limit")
+        if budget is not None:
+            budget.reserve(info.st_size)
+        # With a catalogue budget, the fstat size is the reservation. Read at
+        # most one byte beyond it so an in-place grow is detected without
+        # allocating beyond the reserved amount.
+        read_limit = limit if budget is None else min(limit, info.st_size)
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            raw = fh.read(read_limit + 1)
+        if len(raw) > limit:
+            raise WorkbenchError(f"metadata {path} exceeds the {limit}-byte limit")
+        if budget is not None and len(raw) > info.st_size:
+            raise _MetadataBudgetExceeded("capture catalogue metadata changed while reading")
+        after = os.fstat(fd)
+        if not _same_annotation_file(info, after):
+            raise WorkbenchError(f"metadata {path} changed while it was read")
+        value = json.loads(raw)
+    except WorkbenchError:
+        raise
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise WorkbenchError(f"invalid metadata {path}: {exc}") from None
+    finally:
+        os.close(fd)
+    if not isinstance(value, dict):
+        raise WorkbenchError(f"metadata {path} must contain a JSON object")
+    return value, len(raw)
+
+
+def _json_object(path: Path, limit: int | None = None) -> dict:
+    """Read one regular, non-symlink JSON file through an explicit byte cap."""
+    return _json_object_sized(path, limit)[0]
+
+
 def describe(meta_path: Path) -> dict:
     """Catalogue entry of one recording, from its .sigmf-meta (never the samples)."""
-    raw = json.loads(meta_path.read_text())
+    return _describe_sized(meta_path)[0]
+
+
+def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) -> tuple[dict, int]:
+    """Describe one capture and return its actual metadata bytes read."""
+    raw, metadata_bytes = _json_object_sized(meta_path, budget=budget)
     g = raw.get("global", {})
     caps = raw.get("captures") or [{}]
+    if (
+        not isinstance(g, dict)
+        or not isinstance(caps, list)
+        or not caps
+        or not isinstance(caps[0], dict)
+    ):
+        raise WorkbenchError(f"invalid SigMF structure in {meta_path}")
     data = meta_path.with_suffix(".sigmf-data")
     datatype = g.get("core:datatype", "")
-    rate = float(g.get("core:sample_rate") or 0)
-    size = data.stat().st_size if data.exists() else 0
+    try:
+        rate = float(g.get("core:sample_rate") or 0)
+        freq = float(caps[0].get("core:frequency") or 0)
+    except (TypeError, ValueError):
+        raise WorkbenchError(f"invalid numeric SigMF fields in {meta_path}") from None
+    if not math.isfinite(rate) or rate <= 0:
+        raise WorkbenchError(f"invalid sample rate in {meta_path}")
+    if not math.isfinite(freq):
+        raise WorkbenchError(f"invalid frequency in {meta_path}")
+    try:
+        data_info = data.stat(follow_symlinks=False)
+        size = data_info.st_size if stat.S_ISREG(data_info.st_mode) else 0
+    except OSError:
+        size = 0
     bps = BYTES_PER_SAMPLE.get(datatype)
     seconds = size / bps / rate if bps and rate else None
-    freq = float(caps[0].get("core:frequency") or 0)
     start = caps[0].get("core:datetime")
     extra = {k.split(":", 1)[1]: v for k, v in g.items() if k.startswith("sdrbox:")}
     anns = raw.get("annotations") or []
+    if not isinstance(anns, list):
+        raise WorkbenchError(f"invalid SigMF annotations in {meta_path}")
     return {
         "id": capture_id(meta_path),
         "path": str(meta_path),
@@ -131,7 +293,7 @@ def describe(meta_path: Path) -> dict:
         "segments": len(caps),
         "annotations": len(anns),
         "modified": meta_path.stat().st_mtime,
-    }
+    }, metadata_bytes
 
 
 class Catalog:
@@ -139,33 +301,130 @@ class Catalog:
 
     def __init__(self, dirs: Sequence[Path]):
         self.dirs = [Path(d) for d in dirs]
-        self._cache: dict[Path, tuple[float, dict]] = {}
+        self._cache: OrderedDict[Path, tuple[float, dict]] = OrderedDict()
         self._lock = threading.Lock()
+        self.partial = False
+        self.reason: str | None = None
+        self.stats: dict[str, int] = {
+            "entries": 0,
+            "dirs": 0,
+            "invalid": 0,
+            "metadata_bytes": 0,
+        }
+
+    def _candidates(
+        self, deadline: float
+    ) -> tuple[list[tuple[float, int, Path]], set[Path], set[str], int, int]:
+        heap: list[tuple[float, str, int, Path]] = []
+        seen: set[Path] = set()
+        reasons: set[str] = set()
+        entries = dirs = queued = 0
+        stack = [(d, 0) for d in self.dirs if d.is_dir()]
+        queued = len(stack)
+        stop = False
+        while stack and not stop:
+            if time.monotonic() >= deadline:
+                reasons.add(f"scan time limit {CATALOG_SCAN_SECONDS:g} s reached")
+                break
+            folder, depth = stack.pop()
+            dirs += 1
+            try:
+                iterator = os.scandir(folder)
+            except OSError:
+                continue
+            with iterator:
+                for entry in iterator:
+                    if time.monotonic() >= deadline:
+                        reasons.add(f"scan time limit {CATALOG_SCAN_SECONDS:g} s reached")
+                        stop = True
+                        break
+                    entries += 1
+                    if entries > CATALOG_MAX_ENTRIES:
+                        reasons.add(f"entry limit {CATALOG_MAX_ENTRIES} reached")
+                        stop = True
+                        break
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if depth >= CATALOG_MAX_DEPTH:
+                                reasons.add(f"depth limit {CATALOG_MAX_DEPTH} reached")
+                            elif queued >= CATALOG_MAX_DIRS:
+                                reasons.add(f"directory limit {CATALOG_MAX_DIRS} reached")
+                            else:
+                                stack.append((Path(entry.path), depth + 1))
+                                queued += 1
+                            continue
+                        if not entry.name.endswith(".sigmf-meta") or not entry.is_file(
+                            follow_symlinks=False
+                        ):
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    path = Path(entry.path)
+                    seen.add(path)
+                    candidate = (info.st_mtime, str(path), info.st_size, path)
+                    if len(heap) < CATALOG_MAX_FILES:
+                        heapq.heappush(heap, candidate)
+                    else:
+                        reasons.add(f"file limit {CATALOG_MAX_FILES} reached")
+                        if candidate > heap[0]:
+                            heapq.heapreplace(heap, candidate)
+        return (
+            [(mtime, size, path) for mtime, _name, size, path in sorted(heap, reverse=True)],
+            seen,
+            reasons,
+            min(entries, CATALOG_MAX_ENTRIES),
+            dirs,
+        )
 
     def scan(self) -> list[dict]:
         out = []
-        seen = set()
-        for d in self.dirs:
-            if not d.is_dir():
+        deadline = time.monotonic() + CATALOG_SCAN_SECONDS
+        candidates, seen, reasons, entries, dirs = self._candidates(deadline)
+        invalid = 0
+        budget = _MetadataReadBudget(CATALOG_MAX_META_BYTES)
+        for mtime, meta_size, meta in candidates:
+            with self._lock:
+                hit = self._cache.get(meta)
+                if hit is not None:
+                    self._cache.move_to_end(meta)
+            if hit and hit[0] == mtime:
+                out.append(hit[1])
                 continue
-            for meta in d.rglob("*.sigmf-meta"):
-                seen.add(meta)
-                try:
-                    mtime = meta.stat().st_mtime
-                    with self._lock:
-                        hit = self._cache.get(meta)
-                    if hit and hit[0] == mtime:
-                        out.append(hit[1])
-                        continue
-                    info = describe(meta)
-                except (OSError, ValueError, KeyError, TypeError):
-                    continue
-                with self._lock:
-                    self._cache[meta] = (mtime, info)
-                out.append(info)
+            if time.monotonic() >= deadline:
+                reasons.add(f"scan time limit {CATALOG_SCAN_SECONDS:g} s reached")
+                break
+            if meta_size > CAPTURE_META_MAX:
+                invalid += 1
+                continue
+            try:
+                info, _used = _describe_sized(meta, budget)
+            except _MetadataBudgetExceeded:
+                reasons.add(f"metadata byte limit {CATALOG_MAX_META_BYTES} reached")
+                break
+            except (OSError, WorkbenchError, ValueError, KeyError, TypeError):
+                invalid += 1
+                continue
+            with self._lock:
+                self._cache[meta] = (mtime, info)
+                self._cache.move_to_end(meta)
+                while len(self._cache) > CATALOG_MAX_FILES:
+                    self._cache.popitem(last=False)
+            out.append(info)
         with self._lock:
-            for gone in set(self._cache) - seen:
-                del self._cache[gone]
+            if not reasons:
+                for gone in set(self._cache) - seen:
+                    del self._cache[gone]
+            self.partial = bool(reasons)
+            self.reason = "; ".join(sorted(reasons)) or None
+            self.stats = {
+                "entries": entries,
+                "dirs": dirs,
+                "invalid": invalid,
+                "metadata_bytes": budget.used,
+            }
         out.sort(key=lambda c: (c.get("start") or "", c["modified"]), reverse=True)
         return out
 
@@ -177,15 +436,25 @@ class Catalog:
         hit = self.get(ref)
         if hit:
             return hit
+        if self.partial and not any(sep in ref for sep in ("/", "\\")):
+            raise WorkbenchError(
+                f"capture catalogue is partial ({self.reason}); refusing an unresolved id"
+            )
         p = Path(ref).expanduser()
         for cand in (p, Path(str(p) + ".sigmf-meta"), p.with_suffix(".sigmf-meta")):
-            if cand.name.endswith(".sigmf-meta") and cand.exists():
+            if not cand.name.endswith(".sigmf-meta"):
+                continue
+            try:
+                info = cand.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
                 return describe(cand)
         raise WorkbenchError(f"no capture {ref!r} (an id from `sdrbox captures list`, or a path)")
 
 
 def full_meta(capture: dict) -> dict:
-    return json.loads(Path(capture["path"]).read_text())
+    return _json_object(Path(capture["path"]))
 
 
 # -- run metadata --------------------------------------------------------------
@@ -341,6 +610,39 @@ def parse_output(line: str, decoder: str) -> dict | None:
 Popen = Callable[..., subprocess.Popen]
 
 
+class _ReplayOutputOverflow(RuntimeError):
+    pass
+
+
+def _bounded_binary_lines(stream: Any, limit: int | None = None):
+    """Yield decoded lines without ever asking the pipe for an unbounded line."""
+    limit = REPLAY_LINE_MAX if limit is None else limit
+    pending = bytearray()
+    read = getattr(stream, "read1", stream.read)
+    while True:
+        chunk = read(REPLAY_READ_CHUNK)
+        if isinstance(chunk, str):
+            chunk = chunk.encode()
+        if not chunk:
+            if pending:
+                if len(pending) > limit:
+                    raise _ReplayOutputOverflow(f"child output line exceeds {limit} bytes")
+                yield pending.decode(errors="replace")
+            return
+        pending.extend(chunk)
+        while True:
+            newline = pending.find(b"\n")
+            if newline < 0:
+                break
+            if newline > limit:
+                raise _ReplayOutputOverflow(f"child output line exceeds {limit} bytes")
+            raw = bytes(pending[:newline])
+            del pending[: newline + 1]
+            yield raw.decode(errors="replace")
+        if len(pending) > limit:
+            raise _ReplayOutputOverflow(f"child output line exceeds {limit} bytes")
+
+
 class Replays:
     """Runs replays in the background; at most MAX_REPLAYS at once."""
 
@@ -351,6 +653,7 @@ class Replays:
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopping: set[int] = set()  # stop() asked: any exit code means "stopped"
         self._threads: dict[int, threading.Thread] = {}
+        self._starting = 0
         self._lock = threading.Lock()
 
     def active(self) -> list[int]:
@@ -363,45 +666,63 @@ class Replays:
         st = manager.config.stations.get(station)
         if st is None:
             raise WorkbenchError(f"unknown station {station!r}")
-        if len(self.active()) >= MAX_REPLAYS and not wait:
-            raise WorkbenchError(f"{MAX_REPLAYS} replays are already running; wait or stop one")
-        if self.settings.demo:
-            from .commands import demo_command
-
-            argv, decoder = demo_command(st), st.decoder or "sdrdsp"
-            argv = [*argv[:2], argv[2].replace("while True:", "for _ in range(3):")]
-        else:
-            argv, decoder = replay_plan(st, capture, self.settings, realtime)
-        meta = run_meta(manager, station)
-        meta.update(
-            {
-                "capture": {
-                    k: capture.get(k)
-                    for k in (
-                        "id",
-                        "name",
-                        "path",
-                        "frequency",
-                        "sample_rate",
-                        "seconds",
-                        "hw",
-                        "sdrbox",
-                    )
-                },
-                "realtime": realtime,
-                "command": argv,
-            }
-        )
-        run_id = self.store.start_run("replay", station, capture["path"], meta)
-        t = threading.Thread(
-            target=self._run,
-            args=(run_id, station, argv, decoder, capture),
-            name=f"replay-{run_id}",
-            daemon=True,
-        )
         with self._lock:
-            self._threads[run_id] = t
-        t.start()
+            active = sum(t.is_alive() for t in self._threads.values()) + self._starting
+            if active >= MAX_REPLAYS:
+                raise WorkbenchError(f"{MAX_REPLAYS} replays are already running; wait or stop one")
+            # Reserve capacity while the plan and run record are built, without
+            # exposing a pseudo run ID through active()/the status API.
+            self._starting += 1
+        reserved = True
+        try:
+            if self.settings.demo:
+                from .commands import demo_command
+
+                argv, decoder = demo_command(st), st.decoder or "sdrdsp"
+                argv = [*argv[:2], argv[2].replace("while True:", "for _ in range(3):")]
+            else:
+                argv, decoder = replay_plan(st, capture, self.settings, realtime)
+            meta = run_meta(manager, station)
+            meta.update(
+                {
+                    "capture": {
+                        k: capture.get(k)
+                        for k in (
+                            "id",
+                            "name",
+                            "path",
+                            "frequency",
+                            "sample_rate",
+                            "seconds",
+                            "hw",
+                            "sdrbox",
+                        )
+                    },
+                    "realtime": realtime,
+                    "command": argv,
+                }
+            )
+            run_id = self.store.start_run("replay", station, capture["path"], meta)
+            t = threading.Thread(
+                target=self._run,
+                args=(run_id, station, argv, decoder, capture),
+                name=f"replay-{run_id}",
+                daemon=True,
+            )
+            with self._lock:
+                self._threads[run_id] = t
+                try:
+                    t.start()
+                except BaseException:
+                    self._threads.pop(run_id, None)
+                    raise
+                self._starting -= 1
+                reserved = False
+        except BaseException:
+            with self._lock:
+                if reserved:
+                    self._starting -= 1
+            raise
         if wait:
             t.join()
         return run_id
@@ -429,31 +750,48 @@ class Replays:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
-                text=True,
                 **oscompat.GROUP,
             )
         except OSError as exc:
             self.store.end_run(run_id, "failed", {"error": str(exc)})
+            with self._lock:
+                self._threads.pop(run_id, None)
             return
         with self._lock:
             self._procs[run_id] = proc
 
-        def drain_err() -> None:
-            for line in proc.stderr:  # type: ignore[union-attr]
-                errors.append(line.rstrip()[:300])
+        overflow: list[str] = []
 
-        err_t = threading.Thread(target=drain_err, daemon=True)
+        def fail_output(exc: _ReplayOutputOverflow) -> None:
+            message = str(exc)
+            overflow.append(message)
+            errors.append(message)
+            oscompat.signal_group(proc.pid, oscompat.SIGKILL)
+
+        def drain_err() -> None:
+            try:
+                for line in _bounded_binary_lines(proc.stderr):
+                    errors.append(line.rstrip()[:300])
+            except _ReplayOutputOverflow as exc:
+                fail_output(exc)
+
+        err_t = threading.Thread(target=drain_err, name=f"replay-stderr-{run_id}", daemon=True)
         err_t.start()
         try:
-            for line in proc.stdout:  # type: ignore[union-attr]
-                msg = parse_output(line, decoder)
-                if msg is None:
-                    continue
-                kinds[classify(msg, None if decoder == "sdrdsp" else decoder)[0]] += 1
-                batch.append((label, msg, time.time(), None if decoder == "sdrdsp" else decoder))
-                if len(batch) >= 200:
-                    self.store.add_many(batch, run_id=run_id)
-                    batch = []
+            try:
+                for line in _bounded_binary_lines(proc.stdout):
+                    msg = parse_output(line, decoder)
+                    if msg is None:
+                        continue
+                    kinds[classify(msg, None if decoder == "sdrdsp" else decoder)[0]] += 1
+                    batch.append(
+                        (label, msg, time.time(), None if decoder == "sdrdsp" else decoder)
+                    )
+                    if len(batch) >= 200:
+                        self.store.add_many(batch, run_id=run_id)
+                        batch = []
+            except _ReplayOutputOverflow as exc:
+                fail_output(exc)
             code = proc.wait()
             err_t.join(5)
             with self._lock:
@@ -461,7 +799,9 @@ class Replays:
                 self._stopping.discard(run_id)
             # Killed by stop(): SIGTERM on Linux (-15, or 143 through sh); on
             # Windows Ctrl-Break leaves 0xC000013A, so stop() itself is the record.
-            if code == 0:
+            if overflow:
+                state = "failed"
+            elif code == 0:
                 state = "done"
             elif asked or code in (-15, 143):
                 state = "stopped"
@@ -486,6 +826,7 @@ class Replays:
             )
             with self._lock:
                 self._procs.pop(run_id, None)
+                self._threads.pop(run_id, None)
 
 
 # -- comparing runs ------------------------------------------------------------------
@@ -549,9 +890,16 @@ def compare_runs(
     else ignored (the same recording, so order is enough). Two live runs:
     wall-clock times, 2 s apart at most, and only the time both ran counts.
     """
+    if len(a_msgs) > MAX_COMPARE_MESSAGES or len(b_msgs) > MAX_COMPARE_MESSAGES:
+        raise WorkbenchError(
+            f"run comparison is limited to {MAX_COMPARE_MESSAGES} messages per run"
+        )
     replays = a["kind"] == "replay" and b["kind"] == "replay"
-    if tolerance is None:
-        tolerance = 0.25 if replays else 2.0
+    tolerance = (0.25 if replays else 2.0) if tolerance is None else float(tolerance)
+    if not math.isfinite(tolerance) or not 0 <= tolerance <= MAX_COMPARE_TOLERANCE_S:
+        raise WorkbenchError(
+            f"tolerance must be finite and between 0 and {MAX_COMPARE_TOLERANCE_S:g} seconds"
+        )
     if not replays and a["kind"] == "live" and b["kind"] == "live":
         lo = max(a["started"], b["started"])
         hi = min(a["ended"] or time.time(), b["ended"] or time.time())
@@ -561,30 +909,63 @@ def compare_runs(
     else:
         overlap = None
     use_t = replays
-    pool: dict[str, list[tuple[float, int]]] = {}
-    for i, m in enumerate(b_msgs):
-        pool.setdefault(message_key(m), []).append((_when(m, b, use_t), i))
-    matched_b: set[int] = set()
-    common, only_a = [], []
-    for m in a_msgs:
-        key = message_key(m)
-        t = _when(m, a, use_t)
-        best = None
-        for tb, i in pool.get(key, []):
-            if i in matched_b:
-                continue
-            has_t = not use_t or (
-                isinstance(m["data"].get("t"), int | float)
-                and isinstance(b_msgs[i]["data"].get("t"), int | float)
+    groups_a: dict[str, list[tuple[int, float | None]]] = {}
+    groups_b: dict[str, list[tuple[int, float | None]]] = {}
+
+    def group(messages, run, target):
+        for i, message in enumerate(messages):
+            stream_t = message["data"].get("t")
+            when = (
+                None
+                if use_t and not isinstance(stream_t, int | float)
+                else _when(message, run, use_t)
             )
-            gap = abs(tb - t) if has_t else 0.0
-            if gap <= tolerance and (best is None or gap < best[0]):
-                best = (gap, i)
-        if best is None:
-            only_a.append(m)
-        else:
-            matched_b.add(best[1])
-            common.append((m, b_msgs[best[1]]))
+            target.setdefault(message_key(message), []).append((i, when))
+
+    group(a_msgs, a, groups_a)
+    group(b_msgs, b, groups_b)
+    matches: dict[int, int] = {}
+    for key in groups_a.keys() | groups_b.keys():
+        ga, gb = groups_a.get(key, []), groups_b.get(key, [])
+        timed_a = sorted((t, i) for i, t in ga if t is not None)
+        timed_b = sorted((t, i) for i, t in gb if t is not None)
+        remaining_a = {i for _t, i in timed_a}
+        remaining_b = {i for _t, i in timed_b}
+        ia = ib = 0
+        while ia < len(timed_a) and ib < len(timed_b):
+            ta, ai = timed_a[ia]
+            tb, bi = timed_b[ib]
+            if ta < tb - tolerance:
+                ia += 1
+            elif tb < ta - tolerance:
+                ib += 1
+            else:
+                matches[ai] = bi
+                remaining_a.discard(ai)
+                remaining_b.discard(bi)
+                ia += 1
+                ib += 1
+
+        # A replay decode without stream time is an order-only wildcard. Pair
+        # wildcards together first, then use them for otherwise-unmatched timed
+        # decodes. Each message is still consumed at most once.
+        wild_a = [i for i, t in ga if t is None]
+        wild_b = [i for i, t in gb if t is None]
+        paired_wild = min(len(wild_a), len(wild_b))
+        for ai, bi in zip(wild_a[:paired_wild], wild_b[:paired_wild], strict=True):
+            matches[ai] = bi
+        left_a = wild_a[paired_wild:]
+        left_b = wild_b[paired_wild:]
+        for ai, bi in zip(left_a, sorted(remaining_b), strict=False):
+            matches[ai] = bi
+            remaining_b.discard(bi)
+        for ai, bi in zip(sorted(remaining_a), left_b, strict=False):
+            matches[ai] = bi
+            remaining_a.discard(ai)
+
+    matched_b = set(matches.values())
+    common = [(a_msgs[i], b_msgs[matches[i]]) for i in sorted(matches)]
+    only_a = [m for i, m in enumerate(a_msgs) if i not in matches]
     only_b = [m for i, m in enumerate(b_msgs) if i not in matched_b]
     kinds = sorted({m["kind"] for m in a_msgs} | {m["kind"] for m in b_msgs})
     by_kind = {
@@ -699,15 +1080,176 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
 
 def write_annotations(capture: dict, anns: list[dict], source: str) -> int:
     path = Path(capture["path"])
-    raw = json.loads(path.read_text())
-    keep = [a for a in raw.get("annotations") or [] if a.get("sdrbox:source") != source]
+    if len(anns) > MAX_ANNOTATIONS:
+        raise WorkbenchError(f"at most {MAX_ANNOTATIONS} annotations may be written at once")
+    try:
+        before = path.stat(follow_symlinks=False)
+        parent_before = path.parent.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise WorkbenchError(f"cannot inspect metadata {path}: {exc}") from None
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise WorkbenchError(f"metadata {path} must be a single-link regular file")
+    if not stat.S_ISDIR(parent_before.st_mode):
+        raise WorkbenchError(f"metadata parent {path.parent} is not a directory")
+    raw = _json_object(path)
+    existing = raw.get("annotations") or []
+    if not isinstance(existing, list) or not all(isinstance(a, dict) for a in existing):
+        raise WorkbenchError("metadata annotations must be a list of objects")
+    keep = [a for a in existing if a.get("sdrbox:source") != source]
+    if len(keep) + len(anns) > MAX_ANNOTATIONS:
+        raise WorkbenchError(f"metadata may contain at most {MAX_ANNOTATIONS} annotations")
     raw["annotations"] = sorted(keep + anns, key=lambda a: a.get("core:sample_start", 0))
-    exts = raw.setdefault("global", {}).setdefault("core:extensions", [])
+    global_meta = raw.setdefault("global", {})
+    if not isinstance(global_meta, dict):
+        raise WorkbenchError("metadata global section must be an object")
+    exts = global_meta.setdefault("core:extensions", [])
+    if not isinstance(exts, list) or not all(isinstance(e, dict) for e in exts):
+        raise WorkbenchError("metadata extensions must be a list of objects")
     if not any(e.get("name") == "sdrbox" for e in exts):
         exts.append({"name": "sdrbox", "version": "1.0.0", "optional": True})
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(raw, indent=2) + "\n")
-    tmp.replace(path)
+    encoded = (json.dumps(raw, indent=2) + "\n").encode()
+    if len(encoded) > CAPTURE_META_MAX:
+        raise WorkbenchError(f"updated metadata exceeds the {CAPTURE_META_MAX}-byte limit")
+    parent_fd = -1
+    if _annotation_dirfd_available():
+        parent_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0) | os.O_NOFOLLOW
+        try:
+            parent_fd = os.open(path.parent, parent_flags)
+        except OSError as exc:
+            raise WorkbenchError(
+                f"cannot safely open metadata parent {path.parent}: {exc}"
+            ) from None
+        parent_open = os.fstat(parent_fd)
+        if (parent_open.st_dev, parent_open.st_ino) != (
+            parent_before.st_dev,
+            parent_before.st_ino,
+        ):
+            os.close(parent_fd)
+            raise WorkbenchError(f"metadata parent {path.parent} changed while opening")
+
+    def portable_parent() -> Path:
+        try:
+            current_parent = path.parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise WorkbenchError(f"metadata parent {path.parent} changed: {exc}") from None
+        if (
+            path.parent.is_symlink()
+            or not stat.S_ISDIR(current_parent.st_mode)
+            or (current_parent.st_dev, current_parent.st_ino)
+            != (parent_before.st_dev, parent_before.st_ino)
+        ):
+            raise WorkbenchError(f"metadata parent {path.parent} changed")
+        return path.parent
+
+    def entry_path(name: str) -> Path:
+        return portable_parent() / name
+
+    def entry_stat(name: str) -> os.stat_result:
+        if parent_fd >= 0:
+            return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        return entry_path(name).stat(follow_symlinks=False)
+
+    def entry_open(name: str, flags: int, mode: int) -> int:
+        if parent_fd >= 0:
+            return os.open(name, flags, mode, dir_fd=parent_fd)
+        return os.open(entry_path(name), flags, mode)
+
+    def entry_replace(source_name: str, destination_name: str) -> None:
+        if parent_fd >= 0:
+            os.replace(
+                source_name,
+                destination_name,
+                src_dir_fd=parent_fd,
+                dst_dir_fd=parent_fd,
+            )
+        else:
+            os.replace(entry_path(source_name), entry_path(destination_name))
+
+    def entry_unlink(name: str) -> None:
+        if parent_fd >= 0:
+            os.unlink(name, dir_fd=parent_fd)
+        else:
+            entry_path(name).unlink()
+
+    tmp_name: str | None = None
+    tmp_fd: int | None = None
+    temporary: os.stat_result | None = None
+    try:
+        current = entry_stat(path.name)
+        if not _same_annotation_file(before, current):
+            raise WorkbenchError(f"metadata {path} changed while reading")
+        for _ in range(32):
+            candidate = f".sdrbox-ann-{secrets.token_hex(12)}.tmp"
+            try:
+                tmp_fd = entry_open(
+                    candidate,
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | getattr(os, "O_CLOEXEC", 0)
+                    | getattr(os, "O_NOFOLLOW", 0),
+                    stat.S_IMODE(before.st_mode),
+                )
+                tmp_name = candidate
+                break
+            except FileExistsError:
+                continue
+        if tmp_fd is None or tmp_name is None:
+            raise WorkbenchError("cannot allocate a private annotation staging file")
+        current_owner = os.fstat(tmp_fd)
+        if (
+            hasattr(os, "fchown")
+            and hasattr(current_owner, "st_uid")
+            and hasattr(before, "st_uid")
+            and (current_owner.st_uid, current_owner.st_gid) != (before.st_uid, before.st_gid)
+        ):
+            os.fchown(tmp_fd, before.st_uid, before.st_gid)
+        mode = stat.S_IMODE(before.st_mode)
+        if hasattr(os, "fchmod"):
+            os.fchmod(tmp_fd, mode)
+        else:
+            named = entry_stat(tmp_name)
+            if not _same_inode(current_owner, named):
+                raise WorkbenchError("annotation staging file was replaced")
+            os.chmod(entry_path(tmp_name), mode)
+        view = memoryview(encoded)
+        while view:
+            written = os.write(tmp_fd, view)
+            if written <= 0:
+                raise OSError("short write to annotation staging file")
+            view = view[written:]
+        os.fsync(tmp_fd)
+        temporary = os.fstat(tmp_fd)
+        named = entry_stat(tmp_name)
+        if not _same_inode(temporary, named):
+            raise WorkbenchError("annotation staging file was replaced")
+        os.close(tmp_fd)
+        tmp_fd = None
+        current = entry_stat(path.name)
+        if not _same_annotation_file(before, current):
+            raise WorkbenchError(f"metadata {path} changed before publication")
+        entry_replace(tmp_name, path.name)
+        tmp_name = None
+        installed = entry_stat(path.name)
+        if not _same_inode(temporary, installed):
+            raise WorkbenchError("published annotation metadata was replaced")
+        if parent_fd >= 0:
+            os.fsync(parent_fd)
+    except WorkbenchError:
+        raise
+    except OSError as exc:
+        raise WorkbenchError(f"cannot safely update metadata {path}: {exc}") from None
+    finally:
+        if tmp_fd is not None:
+            temporary = os.fstat(tmp_fd)
+            os.close(tmp_fd)
+        if tmp_name is not None and temporary is not None:
+            with contextlib.suppress(OSError, WorkbenchError):
+                named = entry_stat(tmp_name)
+                if _same_inode(temporary, named):
+                    entry_unlink(tmp_name)
+        if parent_fd >= 0:
+            os.close(parent_fd)
     return len(raw["annotations"])
 
 
@@ -717,11 +1259,74 @@ Runner = Callable[[Sequence[str], float], tuple[int, str, str]]
 
 
 def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+    """Run a waterfall worker with hard in-memory output ceilings.
+
+    Pipes are drained concurrently on every platform. A worker that exceeds a
+    ceiling is killed immediately; stderr retains its bounded diagnostic tail.
+    """
     try:
-        p = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        proc = subprocess.Popen(
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL
+        )
+    except OSError as exc:
         return 1, "", str(exc)
-    return p.returncode, p.stdout, p.stderr
+    stdout, stderr = bytearray(), bytearray()
+    overflow: list[str] = []
+    guard = threading.Lock()
+
+    def drain(name: str, pipe, target: bytearray, limit: int, tail: bool = False) -> None:
+        total = 0
+        try:
+            while chunk := pipe.read(64 << 10):
+                total += len(chunk)
+                with guard:
+                    if tail:
+                        target.extend(chunk)
+                        if len(target) > limit:
+                            del target[: len(target) - limit]
+                    elif len(target) < limit:
+                        target.extend(chunk[: limit - len(target)])
+                    if total > limit and not overflow:
+                        overflow.append(f"{name} exceeded the {limit}-byte limit")
+                        with contextlib.suppress(OSError):
+                            proc.kill()
+        except (OSError, ValueError):
+            pass
+
+    threads = [
+        threading.Thread(
+            target=drain,
+            args=("waterfall stdout", proc.stdout, stdout, WATERFALL_STDOUT_MAX),
+            name=f"waterfall-stdout-{proc.pid}",
+            daemon=True,
+        ),
+        threading.Thread(
+            target=drain,
+            args=("waterfall stderr", proc.stderr, stderr, WATERFALL_STDERR_MAX, True),
+            name=f"waterfall-stderr-{proc.pid}",
+            daemon=True,
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    timed_out = False
+    try:
+        code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        with contextlib.suppress(OSError):
+            proc.kill()
+        code = proc.wait()
+    for thread in threads:
+        thread.join(2)
+    out = stdout.decode(errors="replace")
+    err = stderr.decode(errors="replace")
+    if timed_out:
+        return 1, out, f"waterfall worker exceeded the {timeout:g}-second limit; {err}".strip()
+    if overflow:
+        detail = overflow[0] + (f"; stderr tail: {err}" if err.strip() else "")
+        return 1, out, detail
+    return code, out, err
 
 
 def waterfall(
@@ -748,6 +1353,24 @@ def waterfall(
     if code != 0:
         raise WorkbenchError((err.strip().splitlines() or ["waterfall failed"])[-1][:300])
     return json.loads(out)
+
+
+def waterfall_request(rows: int, bins: int, start: float, seconds: float | None) -> tuple:
+    """Validate and normalise the public waterfall computation budget."""
+    rows, bins = int(rows), int(bins)
+    start = float(start)
+    seconds = None if seconds is None else float(seconds)
+    if not 1 <= rows <= WATERFALL_MAX_ROWS:
+        raise WorkbenchError(f"rows must be between 1 and {WATERFALL_MAX_ROWS}")
+    if not 16 <= bins <= WATERFALL_MAX_BINS:
+        raise WorkbenchError(f"bins must be between 16 and {WATERFALL_MAX_BINS}")
+    if rows * bins > WATERFALL_MAX_CELLS:
+        raise WorkbenchError(f"rows * bins must not exceed {WATERFALL_MAX_CELLS}")
+    if not math.isfinite(start) or start < 0:
+        raise WorkbenchError("start must be a finite non-negative number")
+    if seconds is not None and (not math.isfinite(seconds) or seconds <= 0):
+        raise WorkbenchError("seconds must be a finite positive number")
+    return rows, bins, start, seconds
 
 
 # -- the extension -------------------------------------------------------------------------
@@ -779,7 +1402,10 @@ class WorkbenchExtension(Extension):
         self.popen = popen
         self.runner = runner
         self._replays: Replays | None = None
-        self._wf_cache: dict[tuple, dict] = {}
+        self._wf_cache: OrderedDict[tuple, tuple[dict, int]] = OrderedDict()
+        self._wf_cache_bytes = 0
+        self._wf_slots = threading.BoundedSemaphore(WATERFALL_JOBS)
+        self._compare_slots = threading.BoundedSemaphore(COMPARE_JOBS)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -858,8 +1484,10 @@ class WorkbenchExtension(Extension):
                 self._replays.stop(run_id)
 
     def status(self) -> dict:
+        captures = self.catalog.scan()
         return {
-            "captures": len(self.catalog.scan()),
+            "captures": len(captures),
+            "capture_catalog_partial": self.catalog.partial,
             "live_runs": dict(self.manager.run_ids),
             "replays": self._replays.active() if self._replays else [],
         }
@@ -891,17 +1519,33 @@ class WorkbenchExtension(Extension):
         def capture(cid: str) -> dict:
             c = self.catalog.get(cid)
             if c is None:
+                if self.catalog.partial:
+                    raise HTTPException(
+                        503,
+                        f"capture catalogue is partial ({self.catalog.reason}); retry by path or "
+                        "reduce the capture tree",
+                    )
                 raise HTTPException(404, f"no capture {cid}")
             return c
 
         @app.get("/api/captures")
         def list_captures():
-            return {"dirs": [str(d) for d in self.catalog.dirs], "items": self.catalog.scan()}
+            items = self.catalog.scan()
+            return {
+                "dirs": [str(d) for d in self.catalog.dirs],
+                "items": items,
+                "partial": self.catalog.partial,
+                "reason": self.catalog.reason,
+                "scanned": self.catalog.stats,
+            }
 
         @app.get("/api/captures/{cid}")
         def get_capture(cid: str):
             c = capture(cid)
-            raw = full_meta(c)
+            try:
+                raw = full_meta(c)
+            except WorkbenchError as exc:
+                raise HTTPException(422, str(exc)) from None
             runs = []
             if self.store is not None:
                 runs = [
@@ -918,18 +1562,48 @@ class WorkbenchExtension(Extension):
             seconds: float | None = None,
         ):
             c = capture(cid)
+            try:
+                rows, bins, start, seconds = waterfall_request(rows, bins, start, seconds)
+            except WorkbenchError as exc:
+                raise HTTPException(422, str(exc)) from None
             key = (cid, c["modified"], rows, bins, start, seconds)
-            if key not in self._wf_cache:
+            with self._lock:
+                hit = self._wf_cache.get(key)
+                if hit is not None:
+                    self._wf_cache.move_to_end(key)
+                    return hit[0]
+            if not self._wf_slots.acquire(blocking=False):
+                raise HTTPException(429, "waterfall computation budget is busy; retry shortly")
+            try:
+                # A request for the same key may have finished while this one
+                # waited for a computation slot.
+                with self._lock:
+                    hit = self._wf_cache.get(key)
+                    if hit is not None:
+                        self._wf_cache.move_to_end(key)
+                        return hit[0]
                 try:
                     res = waterfall(
                         c, self.manager.settings, rows, bins, start, seconds, self.runner
                     )
                 except (WorkbenchError, ValueError) as exc:
                     raise HTTPException(500, str(exc)) from None
-                if len(self._wf_cache) > 32:
-                    self._wf_cache.clear()
-                self._wf_cache[key] = res
-            return self._wf_cache[key]
+                size = len(json.dumps(res, separators=(",", ":"), default=str).encode())
+                with self._lock:
+                    previous = self._wf_cache.pop(key, None)
+                    if previous is not None:
+                        self._wf_cache_bytes -= previous[1]
+                    self._wf_cache[key] = (res, size)
+                    self._wf_cache_bytes += size
+                    while self._wf_cache and (
+                        len(self._wf_cache) > WATERFALL_CACHE_ENTRIES
+                        or self._wf_cache_bytes > WATERFALL_CACHE_BYTES
+                    ):
+                        _, (_, old_size) = self._wf_cache.popitem(last=False)
+                        self._wf_cache_bytes -= old_size
+                return res
+            finally:
+                self._wf_slots.release()
 
         @app.post("/api/captures/{cid}/replay")
         def post_replay(cid: str, body: dict = Body(default_factory=dict)):  # noqa: B008
@@ -952,8 +1626,21 @@ class WorkbenchExtension(Extension):
             ra, rb = store.run(a), store.run(b)
             if ra is None or rb is None:
                 raise HTTPException(404, "no such run")
-            res = compare_runs(ra, store.run_messages(a), rb, store.run_messages(b), tolerance)
-            return {**res, "text": compare_text(res)}
+            if not self._compare_slots.acquire(blocking=False):
+                raise HTTPException(429, "run comparison budget is busy; retry shortly")
+            try:
+                res = compare_runs(
+                    ra,
+                    store.run_messages(a, MAX_COMPARE_MESSAGES + 1),
+                    rb,
+                    store.run_messages(b, MAX_COMPARE_MESSAGES + 1),
+                    tolerance,
+                )
+                return {**res, "text": compare_text(res)}
+            except WorkbenchError as exc:
+                raise HTTPException(422, str(exc)) from None
+            finally:
+                self._compare_slots.release()
 
         @app.get("/api/runs/{run_id}")
         def get_run(run_id: int, limit: int = 500):
@@ -961,7 +1648,10 @@ class WorkbenchExtension(Extension):
             r = store.run(run_id)
             if r is None:
                 raise HTTPException(404, f"no run {run_id}")
-            return {**r, "items": store.run_messages(run_id, limit)}
+            return {
+                **r,
+                "items": store.run_messages(run_id, max(1, min(limit, MAX_RUN_VIEW_MESSAGES))),
+            }
 
         @app.post("/api/runs/{run_id}/stop")
         def stop_run(run_id: int):
@@ -1030,7 +1720,8 @@ def cmd_captures_list(args, out) -> int:
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)
         dirs += [Path(str(d)) for d in (conf.sections.get("workbench") or {}).get("captures", [])]
-    items = Catalog(dirs).scan()
+    catalog = Catalog(dirs)
+    items = catalog.scan()
     if args.json:
         for c in items:
             out.write(json.dumps(c) + "\n")
@@ -1047,16 +1738,19 @@ def cmd_captures_list(args, out) -> int:
             f"{c['sample_rate'] / 1e3:8.0f}k {c['seconds'] or 0:8.1f} {_fmt_bytes(c['bytes']):>9}  "
             f"{c['name']}\n"
         )
+    if catalog.partial:
+        out.write(f"warning: capture catalogue is partial: {catalog.reason}\n")
     return 0
 
 
 def cmd_captures_show(args, out) -> int:
     try:
         c = Catalog([]).resolve(args.capture)
+        meta = full_meta(c)
     except WorkbenchError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    out.write(json.dumps({**c, "meta": full_meta(c)}, indent=2) + "\n")
+    out.write(json.dumps({**c, "meta": meta}, indent=2) + "\n")
     return 0
 
 
@@ -1071,8 +1765,16 @@ def cmd_captures_annotate(args, out) -> int:
     if run is None:
         out.write(f"error: no run {args.run}\n")
         return 2
-    anns, skipped = annotations_for(run, store.run_messages(args.run), c)
-    total = write_annotations(c, anns, f"run:{args.run}")
+    messages = store.run_messages(args.run, MAX_ANNOTATIONS + 1)
+    if len(messages) > MAX_ANNOTATIONS:
+        out.write(f"error: run has more than the {MAX_ANNOTATIONS} annotation limit\n")
+        return 2
+    anns, skipped = annotations_for(run, messages, c)
+    try:
+        total = write_annotations(c, anns, f"run:{args.run}")
+    except WorkbenchError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
     out.write(
         f"{len(anns)} annotations from run {args.run} written to {c['path']} ({total} in the file)"
         + (f"; {skipped} decodes had no stream time and were left out" if skipped else "")
@@ -1148,7 +1850,17 @@ def cmd_runs_compare(args, out) -> int:
     if a is None or b is None:
         out.write("error: no such run\n")
         return 2
-    res = compare_runs(a, store.run_messages(args.a), b, store.run_messages(args.b), args.tolerance)
+    try:
+        res = compare_runs(
+            a,
+            store.run_messages(args.a, MAX_COMPARE_MESSAGES + 1),
+            b,
+            store.run_messages(args.b, MAX_COMPARE_MESSAGES + 1),
+            args.tolerance,
+        )
+    except WorkbenchError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
     out.write(json.dumps(res, indent=2, default=str) + "\n" if args.json else compare_text(res))
     return 0
 

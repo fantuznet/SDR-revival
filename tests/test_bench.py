@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -275,3 +276,34 @@ def test_guard_client_token_file_and_errors(monkeypatch, tmp_path):
     with pytest.raises(txguard.GuardUnavailable, match="not reachable"):
         txguard.end("http://x", opener=refused)
     assert txguard.end("http://x", opener=lambda r, timeout: Resp(b"")) == {}
+
+
+def test_guard_https_uses_an_explicit_ca_file(monkeypatch, tmp_path):
+    ca = tmp_path / "box.crt"
+    ca.write_text("test certificate")
+    seen = {}
+    context = object()
+    monkeypatch.setenv("SDRBOX_CA_CERT", str(ca))
+    monkeypatch.setattr(
+        txguard.ssl,
+        "create_default_context",
+        lambda *, cafile: seen.update(cafile=cafile) or context,
+    )
+    monkeypatch.setattr(
+        txguard.urllib.request,
+        "urlopen",
+        lambda request, *, timeout, context: (
+            seen.update(url=request.full_url, timeout=timeout, context=context) or Resp()
+        ),
+    )
+    txguard._urlopen(urllib.request.Request("https://127.0.0.1:8080/api/auth"), 2)
+    assert seen == {
+        "cafile": str(ca),
+        "url": "https://127.0.0.1:8080/api/auth",
+        "timeout": 2,
+        "context": context,
+    }
+
+    monkeypatch.setenv("SDRBOX_CA_CERT", str(tmp_path / "missing"))
+    with pytest.raises(OSError, match="not a readable file"):
+        txguard._urlopen(urllib.request.Request("https://127.0.0.1:8080"), 2)

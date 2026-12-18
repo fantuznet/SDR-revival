@@ -11,15 +11,14 @@ case "$1" in
     fi
 
     # soapyremote-server (recommended) enables SoapySDRServer as root on every
-    # interface: anyone on the LAN could open and hold the radios this box
-    # uses. Turn it off once; a later `systemctl enable` by the admin stays.
+    # interface: anyone on the LAN could open, hold and potentially transmit
+    # through the radios. Enforce the guarded-service boundary on every
+    # configure/upgrade; docs/security.md describes intentional remote access.
     marker=/var/lib/sdr-box/soapyremote-server-off
-    if [ -z "${DPKG_ROOT:-}" ] && [ ! -e "$marker" ]; then
-      if systemctl is-enabled --quiet soapyremote-server.service 2>/dev/null; then
-        systemctl disable soapyremote-server.service >/dev/null 2>&1 || true
-        if [ -d /run/systemd/system ]; then
-          systemctl stop soapyremote-server.service >/dev/null 2>&1 || true
-        fi
+    if [ -z "${DPKG_ROOT:-}" ]; then
+      systemctl disable soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
+      if [ -d /run/systemd/system ]; then
+        systemctl stop soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
       fi
       mkdir -p /var/lib/sdr-box && touch "$marker"
     fi

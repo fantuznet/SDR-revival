@@ -21,11 +21,13 @@ import sqlite3
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .extensions import Extension
+from .fileio import FileBoundaryError, read_json_object
 from .paths import native
 
 DEFAULT_DB = native("/var/lib/sdrbox/messages.db")
@@ -45,6 +47,9 @@ DECODER_KIND = {
 ADSB_DECODERS = ("readsb", "dump1090")
 MAX_LIMIT = 1000
 MAX_EXPORT = 100_000
+MAX_MATERIALIZED = 25_000
+MAX_PANEL_ROWS = 50_000
+AIRCRAFT_JSON_MAX_BYTES = 8 << 20
 
 
 # -- classification -------------------------------------------------------
@@ -395,7 +400,7 @@ class Store:
         offset: int = 0,
     ) -> dict:
         where, params = self._where(q, kind, station, since, until)
-        limit = max(0, min(int(limit), MAX_EXPORT))
+        limit = max(0, min(int(limit), MAX_MATERIALIZED))
         with self._lock:
             total = self._db.execute(f"SELECT count(*) FROM messages m{where}", params).fetchone()[
                 0
@@ -498,11 +503,11 @@ class Store:
             ).fetchone()[0]
         return self._run_row(r, {run_id: n})
 
-    def run_messages(self, run_id: int, limit: int = MAX_EXPORT) -> list[dict]:
+    def run_messages(self, run_id: int, limit: int = MAX_MATERIALIZED) -> list[dict]:
         with self._lock:
             rows = self._db.execute(
                 "SELECT * FROM messages WHERE run_id = ? ORDER BY ts, id LIMIT ?",
-                (run_id, max(1, min(int(limit), MAX_EXPORT))),
+                (run_id, max(1, min(int(limit), MAX_MATERIALIZED))),
             ).fetchall()
         return [self._row(r) for r in rows]
 
@@ -539,7 +544,7 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def rows(self, kind: str, since: float, limit: int = 500_000) -> list[tuple]:
+    def rows(self, kind: str, since: float, limit: int = MAX_PANEL_ROWS) -> list[tuple]:
         """(ts, station, ident, label, data JSON) of one kind since `since`, oldest first.
 
         For panels that summarise a kind (sensors, callsigns): the raw JSON
@@ -549,7 +554,7 @@ class Store:
             return self._db.execute(
                 "SELECT ts, station, ident, label, data FROM messages"
                 " WHERE kind = ? AND ts >= ? ORDER BY ts, id LIMIT ?",
-                (kind, since, max(1, int(limit))),
+                (kind, since, max(1, min(int(limit), MAX_PANEL_ROWS))),
             ).fetchall()
 
     def idents(self, kind: str, since: float, q: str | None = None) -> list[dict]:
@@ -591,15 +596,80 @@ class Store:
         return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
 
     def export_csv(self, **filters) -> str:
-        filters.setdefault("limit", MAX_EXPORT)
-        result = self.search(**filters)
+        return "".join(self.iter_csv(**filters))
+
+    def iter_csv(self, **filters) -> Iterator[str]:
+        """Stream a bounded CSV view without holding a WAL snapshot open.
+
+        The initial maximum id excludes later inserts. Keyset pages are short
+        autocommit reads, so a stalled client holds neither a cursor nor a WAL
+        snapshot; rows deleted during an export may consequently be absent.
+        """
+        limit = max(0, min(int(filters.pop("limit", MAX_EXPORT)), MAX_EXPORT))
+        where, params = self._where(
+            filters.get("q"),
+            filters.get("kind"),
+            filters.get("station"),
+            filters.get("since"),
+            filters.get("until"),
+        )
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["time", "station", "kind", "ident", "label", "data"])
-        for m in result["items"]:
-            row = [m["iso"], m["station"], m["kind"], m["ident"] or "", m["label"] or ""]
-            w.writerow([self._csv_cell(str(c)) for c in (*row, json.dumps(m["data"]))])
-        return buf.getvalue()
+
+        def line(values) -> str:
+            buf.seek(0)
+            buf.truncate()
+            w.writerow(values)
+            return buf.getvalue()
+
+        yield line(["time", "station", "kind", "ident", "label", "data"])
+
+        def read(sql: str, values: list) -> list[sqlite3.Row]:
+            if self.path == ":memory:":
+                with self._lock:
+                    return self._db.execute(sql, values).fetchall()
+            # StreamingResponse may advance a synchronous iterator on
+            # different AnyIO worker threads. A connection per short page is
+            # both thread-safe and guarantees no database resource remains
+            # open while the network client is stalled between yields.
+            db = sqlite3.connect(self.path, isolation_level=None)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA query_only=ON")
+                return db.execute(sql, values).fetchall()
+            finally:
+                db.close()
+
+        cutoff = read("SELECT max(id) AS id FROM messages", [])[0]["id"]
+        remaining = limit
+        cursor: tuple[float, int] | None = None
+        while cutoff is not None and remaining > 0:
+            extra = ["m.id <= ?"]
+            values = [*params, cutoff]
+            if cursor is not None:
+                extra.append("(m.ts < ? OR (m.ts = ? AND m.id < ?))")
+                values.extend((cursor[0], cursor[0], cursor[1]))
+            page_where = where + (" AND " if where else " WHERE ") + " AND ".join(extra)
+            page = read(
+                "SELECT m.id, m.ts, m.station, m.kind, m.ident, m.label, m.data "
+                f"FROM messages m{page_where} "
+                "ORDER BY m.ts DESC, m.id DESC LIMIT ?",
+                [*values, min(1000, remaining)],
+            )
+            if not page:
+                break
+            remaining -= len(page)
+            cursor = (page[-1]["ts"], page[-1]["id"])
+            for r in page:
+                row = [
+                    _iso(r["ts"]),
+                    r["station"],
+                    r["kind"],
+                    r["ident"] or "",
+                    r["label"] or "",
+                    r["data"],
+                ]
+                yield line([self._csv_cell(str(c)) for c in row])
 
 
 # -- readsb / dump1090 aircraft.json --------------------------------------
@@ -622,11 +692,12 @@ class AircraftPoller:
 
     def poll_file(self, station: str, path: Path, now: float | None = None) -> int:
         try:
-            mtime = path.stat().st_mtime
+            mtime = path.stat(follow_symlinks=False).st_mtime_ns
             if self._mtimes.get(path) == mtime:
                 return 0
-            doc = json.loads(path.read_text())
-        except (OSError, ValueError):
+            doc, identity = read_json_object(path, AIRCRAFT_JSON_MAX_BYTES)
+            mtime = identity.st_mtime_ns
+        except (OSError, FileBoundaryError):
             return 0
         self._mtimes[path] = mtime
         now = time.time() if now is None else now
@@ -785,7 +856,7 @@ class StoreExtension(Extension):
 
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException
-        from fastapi.responses import Response
+        from fastapi.responses import StreamingResponse
 
         store = self.store
 
@@ -830,9 +901,8 @@ class StoreExtension(Extension):
             limit: int = MAX_EXPORT,
         ):
             f = filters(q, kind, station, since, until)
-            body = store.export_csv(**f, limit=min(max(limit, 0), MAX_EXPORT))
-            return Response(
-                body,
+            return StreamingResponse(
+                store.iter_csv(**f, limit=min(max(limit, 0), MAX_EXPORT)),
                 media_type="text/csv",
                 headers={"Content-Disposition": 'attachment; filename="messages.csv"'},
             )

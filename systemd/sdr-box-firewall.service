@@ -3,12 +3,25 @@ Description=SDR box: web ports (dashboard, OpenWebRX+) reachable from the LAN on
 Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/security.md
 # Its own nftables table: independent of ufw, nftables.service and Docker's rules.
 After=network-pre.target
-Before=docker.service sdrbox.service
+Before=docker.service sdrbox.service sdr-soapyremote.service
 Wants=network-pre.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME BASH_ENV ENV SHELLOPTS GCONV_PATH SDRBOX_TEST_SOAPYREMOTE_ACTIVE
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 ExecStart=/usr/lib/sdr-box/scripts/firewall.sh apply
 ExecReload=/usr/lib/sdr-box/scripts/firewall.sh apply
 ExecStop=/usr/lib/sdr-box/scripts/firewall.sh remove

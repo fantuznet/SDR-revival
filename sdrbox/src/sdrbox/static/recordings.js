@@ -41,13 +41,14 @@
     $("rc-disk").innerHTML = `Data folder <code>${esc(info.data_dir)}</code>: ${info.count} recordings, ${size(info.bytes)}` +
       (d ? `. Disk ${pct}% full, ${size(d.free)} free of ${size(d.total)}
         <div style="height:6px;background:var(--line);border-radius:3px;margin-top:4px;max-width:420px"><div style="height:6px;width:${pct}%;border-radius:3px;background:${pct > 90 ? "var(--fail)" : pct > 75 ? "var(--warn)" : "var(--ok)"}"></div></div>` : "") +
+      (info.truncated ? `<div class="warn">The bounded scan reached a safety limit. Counts marked ≥ are partial; cleanup is disabled for those folders.</div>` : "") +
       (info.allow_delete ? "" : `<div class="muted">Deleting is turned off here (recordings: allow_delete: false).</div>`);
     const shown = info.folders.filter((f) => f.exists);
     sdrbox.patch($("rc-folders"), shown.length
       ? "<tr><th>Folder</th><th>What</th><th>Recordings</th><th>Size</th><th>Oldest</th><th>Kept</th><th></th></tr>" +
-        shown.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td class="small">${esc(f.description)}</td><td>${f.count}</td>
+        shown.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td class="small">${esc(f.description)}</td><td>${f.truncated ? "≥" : ""}${f.count}</td>
           <td>${size(f.bytes)}</td><td class="small">${day(f.oldest)}</td><td>${f.protected || ""}</td>
-          <td>${f.count ? `<button class="small" data-view="${esc(f.name)}">Show</button>` : ""}</td></tr>`).join("")
+          <td>${f.truncated ? `<span class="tag">partial</span> ` : ""}${f.count ? `<button class="small" data-view="${esc(f.name)}">Show</button>` : ""}</td></tr>`).join("")
       : `<tr><td class="empty">No recordings folders in ${esc(info.data_dir)} yet.</td></tr>`);
     $("rc-pick").innerHTML = shown.map((f) => `<label><input type="checkbox" data-folder="${esc(f.name)}" ${picked.has(f.name) ? "checked" : ""}> ${esc(f.name)}</label>`).join("") || `<span class="muted">no folders</span>`;
     $("rc-preview").disabled = !shown.length;
@@ -57,7 +58,8 @@
     viewing = folder;
     const r = await api(`/api/recordings/items?folder=${encodeURIComponent(folder)}&sort=${sort}`);
     if (!r.ok) return;
-    const {items} = await r.json();
+    const {items, scan} = await r.json();
+    const limited = scan && scan.truncated;
     $("rc-folder-view").innerHTML = `<h3>${esc(folder)} <span class="muted small">${items.length} shown</span>
         <select id="rc-sort" class="small" aria-label="Sort">${["oldest", "newest", "largest"].map((s) => `<option ${s === sort ? "selected" : ""}>${s}</option>`).join("")}</select>
         <button class="small" id="rc-close">Close</button></h3>
@@ -68,7 +70,8 @@
           <td class="small">${i.recent ? `<span class="tag">being written</span>` : ""}${i.protected ? `<span class="tag">${esc(i.protected)}</span>` : ""}
             ${i.sigmf && i.protected !== "annotated" && i.protected !== ".keep folder" ? `<button class="small" data-keep="${esc(i.id)}" data-on="${i.protected === "kept" ? 0 : 1}">${i.protected === "kept" ? "Unkeep" : "Keep"}</button>` : ""}</td></tr>`).join("")}
       </table></div>
-      <div class="row"><button id="rc-sel-preview">Preview deleting the selected</button></div>`;
+      ${limited ? `<div class="warn small">Partial scan (${esc(scan.reasons.join(", "))}); cleanup is disabled until the tree is within the documented limits.</div>` : ""}
+      <div class="row"><button id="rc-sel-preview" ${limited ? "disabled" : ""}>Preview deleting the selected</button></div>`;
     $("rc-sort").addEventListener("change", (e) => view(folder, e.target.value));
     $("rc-close").addEventListener("click", () => { viewing = null; $("rc-folder-view").innerHTML = ""; });
     $("rc-sel-preview").addEventListener("click", () => {

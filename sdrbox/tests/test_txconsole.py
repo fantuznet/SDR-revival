@@ -4,6 +4,7 @@ The band check is the real one (`sdrdsp tx-test --check` from this checkout);
 the transmitter is the --simulate stand-in or a fake process.
 """
 
+import io
 import json
 import subprocess
 import sys
@@ -184,6 +185,99 @@ def test_arm_confirm_transmit_stop(tmp_path, sdrdsp_env):
     assert c.state()["last"]["stop_reason"] == "stopped by hand"
 
 
+def test_stop_is_audited_before_signal_and_completion_is_durable(tmp_path, sdrdsp_env):
+    _, _, c = make(tmp_path)
+    writing_ended = threading.Event()
+    finish_ended = threading.Event()
+    actions = []
+    real_audit = c.audit
+    real_signal = c._signal
+
+    def audit_with_barrier(event, **data):
+        actions.append(event)
+        if event == "ended":
+            writing_ended.set()
+            assert finish_ended.wait(5)
+        real_audit(event, **data)
+
+    def record_signal(tx, sig):
+        actions.append("signal")
+        real_signal(tx, sig)
+
+    c.audit = audit_with_barrier
+    c._signal = record_signal
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+
+    c.stop("x")
+    assert writing_ended.wait(5)
+    # The process has exited, but completion is not observable until the
+    # fsync-backed ended audit call above has returned.
+    assert c.current is tx and c.last is None and tx.ended is None
+    assert [e["event"] for e in audit(tmp_path)][-1] == "stop"
+    # Stopping RF is never held up by an audit write, while the transition
+    # lock still commits stop before completion can become observable.
+    assert actions.index("signal") < actions.index("stop") < actions.index("ended")
+
+    finish_ended.set()
+    assert wait_for(lambda: c.current is None)
+    assert c.last is tx and tx.ended is not None
+    assert [e["event"] for e in audit(tmp_path)][-2:] == ["stop", "ended"]
+
+
+def test_ended_audit_failure_is_visible_without_sticking_on_air(tmp_path, sdrdsp_env):
+    m, guard, c = make(tmp_path)
+    m.start_station("uhf")
+    restarted_states = []
+    m.subscribe("started", lambda **_: restarted_states.append(c.state()["on_air"]))
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    real_audit = c.audit
+
+    def fail_ended(event, **data):
+        if event == "ended":
+            raise txconsole.ConsoleError("cannot write ended audit: disk full", 503)
+        real_audit(event, **data)
+
+    c.audit = fail_ended
+    c.stop("x")
+    assert wait_for(lambda: c.current is None)
+
+    state = c.state()
+    assert state["on_air"] is None and state["last"]["audit_error"].endswith("disk full")
+    assert c.summary()["audit_error"].endswith("disk full")
+    assert guard.session is None and restarted_states[-1]["on_air"]
+    event = [item["data"] for item in m.feed if item["data"].get("event") == "tx"][-1]
+    assert event["state"] == "off air" and event["audit_error"].endswith("disk full")
+    assert [e["event"] for e in audit(tmp_path)][-1] == "stop"
+
+
+def test_stop_audit_failure_still_stops_and_remains_visible(tmp_path, sdrdsp_env):
+    m, guard, c = make(tmp_path)
+    armed = c.arm(GOOD, "x")
+    c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    real_audit = c.audit
+
+    def fail_stop(event, **data):
+        if event == "stop":
+            raise txconsole.ConsoleError("cannot write stop audit: read-only filesystem", 503)
+        real_audit(event, **data)
+
+    c.audit = fail_stop
+    immediate = c.stop("x")
+    assert immediate["audit_error"].endswith("read-only filesystem")
+    assert wait_for(lambda: c.current is None)
+
+    assert c.last.audit_error.endswith("read-only filesystem")
+    assert guard.session is None
+    event = [item["data"] for item in m.feed if item["data"].get("event") == "tx"][-1]
+    assert event["state"] == "off air" and event["audit_error"].endswith("read-only filesystem")
+    # Completion is still durable, so the missing stop record is explicit
+    # rather than leaving the end of the transmission unaudited as well.
+    assert [e["event"] for e in audit(tmp_path)][-1] == "ended"
+
+
 def test_max_seconds_stops_it(tmp_path, sdrdsp_env):
     _, guard, c = make(tmp_path)
     a = c.arm(GOOD, "x")
@@ -233,7 +327,7 @@ class FakeProc:
         self.code = None
         self.signals = []
         self.pid = None  # no process group: send_signal is used
-        self.stdout = iter(["transmitting; Ctrl-C stops\n"])
+        self.stdout = io.BytesIO(b"transmitting; Ctrl-C stops\n")
 
     def poll(self):
         return self.code
@@ -275,6 +369,63 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     assert wait_for(lambda: c.current is None)
     assert m.leases.holder(key) is None and guard.session is None
     assert audit(tmp_path)[-1]["exit_code"] == -2
+
+
+def _fire_child(tmp_path, script):
+    def popen(_argv, **kw):
+        return subprocess.Popen([sys.executable, "-c", script], **kw)
+
+    m, guard, console = make(tmp_path, simulate=False, popen=popen)
+    armed = console.arm(GOOD, "x")
+    console.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+    return m, guard, console
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # Never terminates its line and would grow a text readline forever.
+        "import os\nwhile True: os.write(1, b'x' * 4096)\n",
+        # Even a child that exits immediately may not submit an oversized line.
+        (
+            "import sys\n"
+            f"sys.stdout.buffer.write(b'y' * ({txconsole.TX_OUTPUT_LINE_BYTES} + 1) + b'\\n')\n"
+            "sys.stdout.flush()\n"
+        ),
+    ],
+    ids=("unterminated-flood", "huge-line"),
+)
+def test_transmitter_output_overflow_is_killed_and_audited(tmp_path, sdrdsp_env, script):
+    manager, guard, console = _fire_child(tmp_path, script)
+
+    assert wait_for(lambda: console.current is None)
+    tx = console.last
+    assert tx.output_error and "exceeded" in tx.output_error
+    assert tx.stop_reason == "transmitter output failure"
+    assert tx.exit_code != 0
+    assert guard.session is None
+    assert manager.leases.holder(tx.armed.device_key) is None
+    assert all(len(line.encode("utf-8")) <= txconsole.TX_RETAINED_LINE_BYTES for line in tx.lines)
+    ended = audit(tmp_path)[-1]
+    assert ended["event"] == "ended" and ended["output_error"] == tx.output_error
+    assert (
+        len(json.dumps(ended["output"], ensure_ascii=True).encode("utf-8"))
+        <= txconsole.TX_AUDIT_OUTPUT_BYTES
+    )
+
+
+def test_transmitter_output_keeps_invalid_utf8_and_final_unterminated_line(tmp_path, sdrdsp_env):
+    _, guard, console = _fire_child(
+        tmp_path,
+        "import sys\nsys.stdout.buffer.write(b'final-\\xff-line')\nsys.stdout.flush()\n",
+    )
+
+    assert wait_for(lambda: console.current is None)
+    assert console.last.output_error is None and console.last.exit_code == 0
+    assert list(console.last.lines) == ["final-\ufffd-line"]
+    assert guard.session is None
+    ended = audit(tmp_path)[-1]
+    assert ended["event"] == "ended" and ended["output"] == ["final-\ufffd-line"]
 
 
 def test_amp_only_when_allowed(tmp_path, sdrdsp_env):
@@ -429,15 +580,93 @@ def test_only_tx_options_reach_sdrdsp(tmp_path, sdrdsp_env):
 def test_bands_failure_is_shown_and_not_retried_every_poll(tmp_path):
     calls = []
 
-    def run(argv, **kw):
+    def popen(argv, **kw):
         calls.append(argv)
         raise FileNotFoundError("python3")
 
-    _, _, c = make(tmp_path, run=run)
+    _, _, c = make(tmp_path, control_popen=popen)
     st = c.state()
     assert st["bands"] == [] and "cannot run sdrdsp" in st["bands_error"]
     c.state()
     assert len(calls) == 1
+
+
+def _control_child(script, processes):
+    def popen(_argv, **kw):
+        proc = subprocess.Popen([sys.executable, "-c", script], **kw)
+        processes.append(proc)
+        return proc
+
+    return popen
+
+
+@pytest.mark.parametrize("operation", ["bands", "check"])
+def test_control_command_output_flood_is_bounded_and_killed(tmp_path, operation):
+    processes = []
+    popen = _control_child("import os\nwhile True: os.write(1, b'x' * 4096)\n", processes)
+    _, _, c = make(tmp_path, control_popen=popen)
+
+    if operation == "bands":
+        assert c.bands() == []
+        detail = c._bands_error
+    else:
+        with pytest.raises(txconsole.ConsoleError) as caught:
+            c._check(["tx-test"])
+        assert caught.value.status == 503
+        detail = str(caught.value)
+
+    assert detail and "stdout exceeded" in detail
+    assert processes and processes[0].poll() is not None
+    assert len(detail.encode("utf-8")) < txconsole.TX_CONTROL_STDOUT_BYTES
+
+
+def test_control_command_timeout_kills_process_group(tmp_path, monkeypatch):
+    processes = []
+    popen = _control_child("import time; time.sleep(60)", processes)
+    monkeypatch.setattr(txconsole, "TX_CHECK_TIMEOUT", 0.05)
+    _, _, c = make(tmp_path, control_popen=popen)
+
+    with pytest.raises(txconsole.ConsoleError, match=r"0\.05-second limit") as caught:
+        c._check(["tx-test"])
+
+    assert caught.value.status == 503
+    assert processes and processes[0].poll() is not None
+
+
+def test_control_command_budget_refuses_excess_without_starting_a_child(tmp_path):
+    calls = []
+
+    def popen(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("capacity refusal must happen before Popen")
+
+    _, _, c = make(tmp_path, control_popen=popen)
+    for _ in range(txconsole.TX_CONTROL_JOBS):
+        assert c._control_slots.acquire(blocking=False)
+    try:
+        with pytest.raises(txconsole.ConsoleError, match="already running") as caught:
+            c._check(["tx-test"])
+        assert caught.value.status == 429 and calls == []
+        assert c.bands() == [] and "already running" in c._bands_error
+        assert c._bands_retry == 0  # capacity is transient, not cached for a minute
+    finally:
+        for _ in range(txconsole.TX_CONTROL_JOBS):
+            c._control_slots.release()
+
+
+def test_control_command_invalid_utf8_is_safe_and_visible(tmp_path):
+    processes = []
+    popen = _control_child(
+        "import sys; sys.stdout.buffer.write(b'not-json-\\xff\\n'); sys.stdout.flush()",
+        processes,
+    )
+    _, _, c = make(tmp_path, control_popen=popen)
+
+    with pytest.raises(txconsole.ConsoleError, match="not-json") as caught:
+        c._check(["tx-test"])
+
+    assert caught.value.status == 422 and "\ufffd" in str(caught.value)
+    assert len(str(caught.value).encode("utf-8")) <= txconsole.TX_CONTROL_ERROR_BYTES + 64
 
 
 def test_sdrbox_tx_command(tmp_path):

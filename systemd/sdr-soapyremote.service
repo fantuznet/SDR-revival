@@ -2,24 +2,41 @@
 # the network (SoapyRemote, TCP/UDP port 55132). The main box lists the node
 # under `remotes:` in /etc/sdrbox/stations.yaml. A radio a local sdrbox job
 # holds is busy; give the radios you want to share `run: free` here.
-# Installed and enabled by scripts/01-install.sh --edge (and the Pi images).
+# Installed by scripts/01-install.sh --edge (and the Pi images). It remains
+# disabled until /etc/sdr-box.conf names exact trusted /32 or /128 peers.
 [Unit]
 Description=SoapyRemote server: share this node's radios with the main SDR box
 Documentation=https://github.com/fantuznet/sdr-revival/blob/main/docs/raspberry-pi.md
 Wants=network-online.target
-After=network-online.target
+BindsTo=sdr-box-firewall.service
+PartOf=sdr-box-firewall.service
+After=network-online.target sdr-box-firewall.service
 
 [Service]
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME BASH_ENV ENV SHELLOPTS GCONV_PATH SDRBOX_TEST_SOAPYREMOTE_ACTIVE
+ExecStartPre=/usr/lib/sdr-box/scripts/soapyremote-guard.sh
+# Reapply the current exact-peer policy at every activation. The + prefix is
+# intentional: only this strictly parsed helper needs root to update nftables;
+# SoapySDRServer itself still runs as a transient unprivileged user.
+ExecStartPre=+/usr/lib/sdr-box/scripts/firewall.sh apply
 ExecStart=/usr/bin/SoapySDRServer --bind
-KillMode=process
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 DynamicUser=yes
 SupplementaryGroups=plugdev
 LimitRTPRIO=99
+NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

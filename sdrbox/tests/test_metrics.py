@@ -3,6 +3,7 @@ import sys
 
 from fastapi.testclient import TestClient
 from helpers import wait_for
+from sdrbox.processio import MAX_LINE_BYTES
 from sdrbox.web import create_app
 
 from sdrbox import health
@@ -153,6 +154,19 @@ def test_stop_kills_a_follower(client, tmp_path):
     assert wait_for(lambda: e._proc is not None)
     e.stop()
     assert e._proc.poll() is not None
+
+
+def test_kernel_watcher_stops_an_unterminated_output_flood(client, tmp_path):
+    code = f"import os,time; os.write(1,b'x'*({MAX_LINE_BYTES}+1)); time.sleep(60)"
+    e = mx.MetricsExtension(
+        client.manager,
+        data_dir=tmp_path,
+        kernel_cmd=[sys.executable, "-c", code],
+    )
+    e.start()
+    assert wait_for(lambda: e.usb_recent and "output refused" in e.usb_recent[-1]["line"])
+    assert wait_for(lambda: e._proc is not None and e._proc.poll() is not None)
+    e.stop()
 
 
 def test_endpoint_status_and_auth(client, tmp_path):

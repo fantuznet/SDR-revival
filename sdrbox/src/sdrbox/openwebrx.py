@@ -51,6 +51,7 @@ from typing import Any
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
+from .processio import bounded_run
 from .units import format_hz, parse_hz
 
 ID_PREFIX = "sdrbox-"
@@ -71,6 +72,10 @@ def default_restart() -> tuple[str, ...]:
 DEFAULT_RESTART = DOCKER_RESTART  # kept for callers; see default_restart()
 SETTINGS_VERSION = 8  # OpenWebRX+ config version; a new file must carry it
 BACKUP_SUFFIX = ".sdrbox-orig"
+RESTART_TIMEOUT = 120.0
+RESTART_STDOUT_LIMIT = 64 * 1024
+RESTART_STDERR_LIMIT = 16 * 1024
+RESTART_DETAIL_LIMIT = 4096
 
 
 # ---------------------------------------------------------------- profiles
@@ -664,14 +669,41 @@ def write_settings(path: Path, data: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------- the bridge
 
 
-Runner = Any  # subprocess.run-compatible callable
+Runner = Any  # (argv, timeout) -> (return code, bounded diagnostic)
+
+
+def _restart_detail(text: str, maximum: int = RESTART_DETAIL_LIMIT) -> str:
+    """Return the last diagnostic line without amplifying status/feed data."""
+    line = text.strip().splitlines()[-1] if text.strip() else ""
+    raw = line.encode("utf-8", "replace")
+    if len(raw) <= maximum:
+        return line
+    marker = b"[truncated] "
+    return (marker + raw[-(maximum - len(marker)) :]).decode("utf-8", "replace")
+
+
+def run_restart(argv, timeout: float = RESTART_TIMEOUT) -> tuple[int, str]:
+    """Run the restart command within strict time and diagnostic budgets."""
+    try:
+        result = bounded_run(
+            argv,
+            timeout,
+            stdout_limit=RESTART_STDOUT_LIMIT,
+            stderr_limit=RESTART_STDERR_LIMIT,
+        )
+    except OSError as exc:
+        return 127, _restart_detail(f"cannot run {argv[0]}: {exc}")
+    if result.error:
+        return (124 if result.timed_out else 125), _restart_detail(result.error)
+    diagnostic = _restart_detail(result.stdout + result.stderr)
+    return result.returncode, diagnostic or f"exit {result.returncode}"
 
 
 class Bridge(Extension):
     name = "openwebrx"
     script = "openwebrx.js"
 
-    def __init__(self, config, manager, bridge: BridgeConfig, runner: Runner = subprocess.run):
+    def __init__(self, config, manager, bridge: BridgeConfig, runner: Runner = run_restart):
         self.config = config
         self.manager = manager
         self.bridge = bridge
@@ -802,13 +834,12 @@ class Bridge(Extension):
                 )
             return
         try:
-            proc = self.runner(list(argv), capture_output=True, text=True, timeout=120)
+            code, detail = self.runner(list(argv), RESTART_TIMEOUT)
         except (OSError, subprocess.SubprocessError) as exc:
             ok, detail = False, str(exc)
         else:
-            ok = proc.returncode == 0
-            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-            detail = out.splitlines()[-1] if out else f"exit {proc.returncode}"
+            ok = code == 0
+            detail = _restart_detail(detail) or f"exit {code}"
         self.last_restart = {"time": time.time(), "ok": ok, "detail": detail}
         if not ok:
             self.manager.feed.append(

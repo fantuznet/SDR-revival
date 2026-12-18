@@ -61,10 +61,11 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
-from . import gainmodel, gainstore, sdrdsp_jobs
+from . import gainmodel, gainstore, oscompat, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
+from .processio import bounded_communicate
 from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
@@ -76,6 +77,8 @@ TICK_S = 600.0
 TRIAL_COOLDOWN_S = 3 * 86400.0
 TUNE_MODES = ("tune", "auto-tune", "autotune")
 AGC_MODES = ("agc", "auto")
+TUNE_STDOUT_MAX = 2 << 20
+TUNE_STDERR_MAX = 512 << 10
 
 
 class GainError(ValueError):
@@ -847,23 +850,35 @@ class Gain(Extension):
 
         def popen(a, **kw):
             kw.pop("capture_output", None)
+            kw.pop("text", None)
             t = kw.pop("timeout")
             try:
                 proc = self.slot.start(
-                    a, "gain tune", False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw
+                    a,
+                    "gain tune",
+                    False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    **oscompat.GROUP,
+                    **kw,
                 )
             except PanelError as exc:
                 raise GainError(str(exc)) from None
-            try:
-                stdout, stderr = proc.communicate(timeout=t)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-                self.slot.done(proc)
-                raise
-            if self.slot.done(proc):
+            result = bounded_communicate(
+                proc,
+                t,
+                stdout_limit=TUNE_STDOUT_MAX,
+                stderr_limit=TUNE_STDERR_MAX,
+                stop=lambda: oscompat.signal_group(proc.pid, oscompat.SIGKILL),
+            )
+            cancelled = self.slot.done(proc)
+            if cancelled:
                 raise GainError("cancelled")
-            return subprocess.CompletedProcess(a, proc.returncode, stdout, stderr)
+            if result.timed_out:
+                raise subprocess.TimeoutExpired(a, t)
+            if result.error:
+                raise GainError(f"gain tune output refused: {result.error}")
+            return subprocess.CompletedProcess(a, result.returncode, result.stdout, result.stderr)
 
         return run_tune(argv, sdrdsp_dir, timeout, popen)
 

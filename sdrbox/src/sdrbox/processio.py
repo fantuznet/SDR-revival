@@ -1,0 +1,236 @@
+"""Bounded binary readers for subprocess output.
+
+Child processes are an input boundary: a faulty decoder or diagnostic tool can
+write an unterminated line, fill both pipes, or print forever.  Text-mode
+``readline`` and ``communicate`` retain that output without a ceiling.  These
+helpers drain pipes concurrently, decode invalid UTF-8 predictably, and make
+the caller decide how the whole process group is stopped on a limit breach.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import subprocess
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from . import oscompat
+
+READ_CHUNK = 64 * 1024
+MAX_LINE_BYTES = 32 * 1024
+
+
+class OutputLineTooLong(RuntimeError):
+    """A child emitted one line larger than the configured input budget."""
+
+
+def _bytes(chunk: bytes | str) -> bytes:
+    return chunk if isinstance(chunk, bytes) else chunk.encode("utf-8", "replace")
+
+
+def _read(stream: Any, size: int) -> bytes | str:
+    """Read available pipe bytes instead of waiting to fill a buffered read.
+
+    ``BufferedReader.read(n)`` may wait for all ``n`` bytes while a child has
+    already exceeded a smaller configured ceiling and gone to sleep. Reading
+    its descriptor directly returns as soon as any pipe data is available.
+    In-memory streams and test doubles fall back to their normal ``read``.
+    """
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return stream.read(size)
+    return os.read(descriptor, size)
+
+
+def bounded_output_lines(
+    stream: Any, maximum: int = MAX_LINE_BYTES, chunk_size: int = READ_CHUNK
+) -> Iterator[str]:
+    """Yield newline-stripped UTF-8 lines without an unbounded ``readline``.
+
+    Binary streams are preferred.  Accepting text chunks as well keeps the
+    helper usable with small test doubles and third-party ``Popen`` wrappers.
+    A final unterminated line is yielded; invalid UTF-8 is replaced.
+    """
+    if maximum < 0 or chunk_size <= 0:
+        raise ValueError("output limits must be positive")
+    pending = bytearray()
+    while raw := _read(stream, chunk_size):
+        chunk = _bytes(raw)
+        start = 0
+        while True:
+            newline = chunk.find(b"\n", start)
+            end = len(chunk) if newline < 0 else newline
+            part = chunk[start:end]
+            if len(pending) + len(part) > maximum:
+                raise OutputLineTooLong(f"child output line exceeded {maximum} bytes")
+            pending.extend(part)
+            if newline < 0:
+                break
+            yield pending.decode("utf-8", "replace")
+            pending.clear()
+            start = newline + 1
+    if pending:
+        yield pending.decode("utf-8", "replace")
+
+
+@dataclass(frozen=True)
+class ProcessOutput:
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    error: str | None = None
+
+
+def bounded_run(
+    argv: Sequence[str],
+    timeout: float | None,
+    *,
+    stdout_limit: int,
+    stderr_limit: int,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> ProcessOutput:
+    """Run an argv with bounded binary pipes and a separately killable group.
+
+    This is the safe default for short control commands whose output is only
+    diagnostic. The process has no inherited stdin, and a timeout or output
+    overflow terminates its complete process group rather than leaving a
+    helper or grandchild holding either pipe open.
+    """
+    proc = popen(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+        **oscompat.GROUP,
+    )
+    return bounded_communicate(
+        proc,
+        timeout,
+        stdout_limit=stdout_limit,
+        stderr_limit=stderr_limit,
+        stop=lambda: oscompat.signal_group(proc.pid, oscompat.SIGKILL),
+    )
+
+
+def bounded_communicate(
+    proc: Any,
+    timeout: float | None,
+    *,
+    stdout_limit: int,
+    stderr_limit: int,
+    stop: Callable[[], None] | None = None,
+) -> ProcessOutput:
+    """Drain both pipes with exact retained-byte ceilings.
+
+    ``timeout`` is a total process wait (``None`` keeps the caller's existing
+    lifetime policy).  On timeout, overflow, or a pipe read failure, ``stop``
+    is called once; it should terminate the complete process group when the
+    child can launch descendants.  Output at or below each limit is retained
+    in full, which preserves JSON-at-the-end protocols.
+    """
+    if stdout_limit < 0 or stderr_limit < 0 or (timeout is not None and timeout < 0):
+        raise ValueError("output limits and timeout must be non-negative")
+    stopper = stop or proc.kill
+    stopped = threading.Event()
+    lock = threading.Lock()
+    errors: list[str] = []
+    buffers = {"stdout": bytearray(), "stderr": bytearray()}
+    limits = {"stdout": stdout_limit, "stderr": stderr_limit}
+
+    def stop_once() -> None:
+        if stopped.is_set():
+            return
+        with lock:
+            if stopped.is_set():
+                return
+            stopped.set()
+        # A platform-specific group stopper may itself invoke an unavailable
+        # helper (for example taskkill on a stripped-down Windows image). Fall
+        # back to the leader so an overflow cannot leave ``wait`` blocked.
+        try:
+            stopper()
+        except Exception:
+            with contextlib.suppress(OSError, ProcessLookupError):
+                proc.kill()
+
+    def fail(message: str) -> None:
+        with lock:
+            if not errors:
+                errors.append(message)
+        stop_once()
+
+    def drain(name: str, stream: Any) -> None:
+        target, limit = buffers[name], limits[name]
+        total = 0
+        try:
+            while raw := _read(stream, READ_CHUNK):
+                chunk = _bytes(raw)
+                total += len(chunk)
+                room = max(0, limit - len(target))
+                if room:
+                    target.extend(chunk[:room])
+                if total > limit:
+                    fail(f"child {name} exceeded {limit} bytes")
+        except (OSError, ValueError) as exc:
+            fail(f"cannot read child {name}: {exc}")
+
+    threads = []
+    for name in ("stdout", "stderr"):
+        stream = getattr(proc, name, None)
+        if stream is None:
+            continue
+        thread = threading.Thread(
+            target=drain,
+            args=(name, stream),
+            name=f"child-{name}-{getattr(proc, 'pid', 'unknown')}",
+            daemon=True,
+        )
+        thread.start()
+        threads.append(thread)
+
+    timed_out = False
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        stop_once()
+        try:
+            returncode = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            # A group stop should already be hard; this fallback also handles
+            # a caller that supplied only a graceful stop callback.
+            with contextlib.suppress(OSError, ProcessLookupError):
+                proc.kill()
+            returncode = proc.wait()
+
+    for thread in threads:
+        thread.join(2)
+    if any(thread.is_alive() for thread in threads):
+        fail("child output pipe remained open after the process exited")
+        for thread in threads:
+            thread.join(2)
+        # A descendant may have inherited a pipe after the leader exited. Close
+        # our copies so no daemon reader remains attached indefinitely if the
+        # platform cannot address the orphaned process group.
+        for name in ("stdout", "stderr"):
+            stream = getattr(proc, name, None)
+            if stream is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    stream.close()
+
+    error = errors[0] if errors else None
+    if timed_out:
+        error = f"child exceeded the {timeout:g}-second limit"
+    return ProcessOutput(
+        returncode=returncode,
+        stdout=buffers["stdout"].decode("utf-8", "replace"),
+        stderr=buffers["stderr"].decode("utf-8", "replace"),
+        timed_out=timed_out,
+        error=error,
+    )

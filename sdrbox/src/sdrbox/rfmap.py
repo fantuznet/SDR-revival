@@ -42,8 +42,11 @@ location, the panel shows sdrdsp's made-up demo town and says so.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
+import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -144,21 +147,34 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             # Store changes (get an area, import, forget): one at a time.
             self.data_slot = Slot()
+            # Reserve before an upload is read, not only when its eventual
+            # import subprocess starts. This bounds concurrent ingestion and
+            # coordinates it with fetch/forget store mutations.
+            self._data_gate = threading.BoundedSemaphore(1)
             from .rfmeasure import Measurer
 
             self.measurer = Measurer(manager)
             self._measuring = threading.Lock()
 
-        def data(self, argv: list[str], timeout: float = 60.0) -> dict:
+        def data(self, argv: list[str], timeout: float = 60.0, pre_reserved: bool = False) -> dict:
             """sdrdsp.panel rfmap-* against the same store the map reads."""
             if store:
                 argv = [*argv, "--dir", str(store)]
             reads = argv[0] in ("rfmap-data", "rfmap-query", "rfmap-points")
-            # Reading never waits for a download that is under way.
-            res = sdrdsp_json(argv, timeout, slot=Slot() if reads else self.data_slot)
-            if not reads:
-                self._cache.clear()  # the next map uses the new data
-            return res
+            owns_gate = False
+            if not reads and not pre_reserved:
+                owns_gate = self._data_gate.acquire(blocking=False)
+                if not owns_gate:
+                    raise PanelError("another experiment is still running (RF map data)")
+            try:
+                # Reading never waits for a download that is under way.
+                res = sdrdsp_json(argv, timeout, slot=Slot() if reads else self.data_slot)
+                if not reads:
+                    self._cache.clear()  # the next map uses the new data
+                return res
+            finally:
+                if not reads and owns_gate:
+                    self._data_gate.release()
 
         def _store_stamp(self) -> float:
             """Newest change in the store, so an import shows up at once."""
@@ -226,8 +242,6 @@ def make_extension(args, config, manager):
                 lat: float | None = None,
                 lon: float | None = None,
             ):
-                import asyncio
-
                 from .units import parse_hz
 
                 try:
@@ -266,11 +280,19 @@ def make_extension(args, config, manager):
                     argv += ["--lat", str(spot[0]), "--lon", str(spot[1])]
                 return argv
 
-            async def run_data(argv, timeout=60.0, status=422):
-                import asyncio
-
+            async def finish_data(worker, status=422):
                 try:
-                    return await asyncio.to_thread(self.data, argv, timeout)
+                    return await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    # The thread and subprocess continue after a request goes
+                    # away. Keep their reservation and consume their result;
+                    # their worker-owned finally blocks perform cleanup.
+                    def consume(done):
+                        with contextlib.suppress(Exception, asyncio.CancelledError):
+                            done.result()
+
+                    worker.add_done_callback(consume)
+                    raise
                 except PanelError as exc:
                     msg = str(exc)
                     if msg.startswith("another experiment is still running"):
@@ -279,6 +301,10 @@ def make_extension(args, config, manager):
                             "the RF map data is busy (a download or import): try again in a moment",
                         ) from None
                     raise HTTPException(status, msg) from None
+
+            async def run_data(argv, timeout=60.0, status=422):
+                worker = asyncio.create_task(asyncio.to_thread(self.data, argv, timeout))
+                return await finish_data(worker, status)
 
             @app.get("/api/rfmap/data")
             async def rfmap_data(
@@ -317,30 +343,67 @@ def make_extension(args, config, manager):
             app.post("/api/rfmap/fetch")(fetch_area)
 
             async def import_file(request: Request, kind: str, replace: bool = False):
-                import os
-                import tempfile
-
                 if kind not in IMPORT_KINDS:
                     raise HTTPException(422, f"kind must be one of {', '.join(IMPORT_KINDS)}")
-                body = bytearray()
-                async for chunk in request.stream():
-                    body += chunk
-                    if len(body) > MAX_IMPORT_BYTES:
-                        raise HTTPException(413, f"file too big (over {MAX_IMPORT_BYTES >> 20} MB)")
-                if not body:
-                    raise HTTPException(400, "empty file")
-                fd, tmp = tempfile.mkstemp(prefix="sdrbox-rfmap-", suffix=".import")
+                if not self._data_gate.acquire(blocking=False):
+                    raise HTTPException(
+                        409,
+                        "the RF map data is busy (a download or import): try again in a moment",
+                    )
+                gate_owned = True
+                fd, tmp = -1, None
+                temp_owned = False
                 try:
+                    fd, tmp = tempfile.mkstemp(prefix="sdrbox-rfmap-", suffix=".import")
+                    temp_owned = True
+                    total = 0
                     with os.fdopen(fd, "wb") as fh:
-                        fh.write(body)
+                        fd = -1
+                        async for chunk in request.stream():
+                            total += len(chunk)
+                            if total > MAX_IMPORT_BYTES:
+                                raise HTTPException(
+                                    413,
+                                    f"file too big (over {MAX_IMPORT_BYTES >> 20} MB)",
+                                )
+                            if chunk:
+                                write = asyncio.create_task(asyncio.to_thread(fh.write, chunk))
+                                try:
+                                    await asyncio.shield(write)
+                                except asyncio.CancelledError:
+                                    # Do not close the descriptor underneath an
+                                    # in-flight worker write.
+                                    with contextlib.suppress(Exception):
+                                        await write
+                                    raise
+                    if not total:
+                        raise HTTPException(400, "empty file")
                     # Readable by the sdrdsp python, which may run as the same user only.
                     argv = ["rfmap-import", kind, tmp]
                     if replace:
                         argv.append("--replace")
-                    return await run_data(argv, 120.0)
+
+                    def import_and_clean():
+                        try:
+                            return self.data(argv, 120.0, pre_reserved=True)
+                        finally:
+                            with contextlib.suppress(OSError):
+                                os.unlink(tmp)
+                            self._data_gate.release()
+
+                    worker = asyncio.create_task(asyncio.to_thread(import_and_clean))
+                    # The worker now owns both reservation and temporary file,
+                    # including when the request task is cancelled.
+                    gate_owned = temp_owned = False
+                    return await finish_data(worker)
                 finally:
-                    with contextlib.suppress(OSError):
-                        os.unlink(tmp)
+                    if fd >= 0:
+                        os.close(fd)
+                    if temp_owned and tmp:
+                        with contextlib.suppress(OSError):
+                            os.unlink(tmp)
+                    if gate_owned:
+                        self._data_gate.release()
 
             import_file.__annotations__["request"] = Request
             app.post("/api/rfmap/import")(import_file)
@@ -356,8 +419,6 @@ def make_extension(args, config, manager):
                 return {"freq": hz, "radios": self.measurer.radios(hz)}
 
             async def measure(request: Request):
-                import asyncio
-
                 from .rfmeasure import MeasureError
                 from .units import parse_hz
 

@@ -275,14 +275,21 @@ def make_layout(root: Path, posix: bool, gid: int) -> None:
             handle.write(f"SDR box data disk, first used on {platform.node()}\n")
     for d in LAYOUT:
         p = root / d
-        if p.exists():
-            continue
-        p.mkdir()
-        if posix:
+        created = not p.exists()
+        if created:
+            p.mkdir()
+        if posix and (created or d == "profiles"):
             fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                os.fchown(fd, -1, gid)
-                os.fchmod(fd, 0o2775)
+                if d == "profiles":
+                    # Root autoapply consumes this directory. The service may
+                    # read/list it through plugdev but must never replace its
+                    # boot profile between validation and application.
+                    os.fchown(fd, 0, gid)
+                    os.fchmod(fd, 0o750)
+                else:
+                    os.fchown(fd, -1, gid)
+                    os.fchmod(fd, 0o2775)
             finally:
                 os.close(fd)
 

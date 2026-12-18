@@ -1,4 +1,4 @@
-# Every feature, on every platform and every radio
+# Capability matrix by platform and radio
 
 The SDR box runs on five kinds of system: a PC install (Debian 13 or
 Ubuntu 26.04), the live USB images, a system installed from a live USB, the
@@ -7,6 +7,10 @@ Windows zip ([windows.md](windows.md)). They all follow **one list**,
 [`sdrbox/src/sdrbox/components.txt`](../sdrbox/src/sdrbox/components.txt),
 so a decoder or a toolkit added to the box shows up everywhere it fits, and
 CI fails an image that misses one of its defaults.
+
+This page describes what is packaged or implemented. It does not mean every
+combination has run on physical hardware. The evidence terms and current
+qualification snapshot are in [Support and qualification levels](support-levels.md).
 
 On a running box, see what it has and what it could add:
 
@@ -76,6 +80,10 @@ these; what a radio cannot do stays greyed out with the reason). "with ..."
 needs that converter board declared on the device in the stations file
 (`direct_samp: 2`, `upconverter: spyverter`, `xb200: auto`):
 [rf-frontend.md](rf-frontend.md).
+
+Here, “yes” means the software path and device capability are implemented. It
+does not replace a physical qualification record for that radio, driver and
+operation.
 
 <!-- radios:start -->
 | Feature | RTL-SDR | Airspy R2 / Mini | HackRF One | bladeRF x115 |

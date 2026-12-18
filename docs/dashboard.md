@@ -1,7 +1,8 @@
 # The dashboard
 
-`sdrbox serve` runs the stations and serves the dashboard at
-`http://<box>:8080`. Its panels are grouped on a few pages by what they are
+The packaged `sdrbox.service` runs the stations and serves the dashboard at
+`https://<box>:8080`. A source-tree `sdrbox serve` stays loopback-only and
+plain HTTP unless TLS options are supplied. Its panels are grouped on a few pages by what they are
 for, with a row of tabs under the header (see [Pages](#pages)): the
 **Overview** has the receivers, the stations, health, the newest decodes,
 schedules and the OpenWebRX+ bridge. **Map** (`/map`) shows everything
@@ -33,7 +34,7 @@ look. Each page loads and draws only its own panels, so a page stays short
 and a slow PC does not run every panel at once. A panel that a box does not
 have (its feature is not installed or not configured) is simply missing
 from its page. Links to a panel work from anywhere:
-`http://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
+`https://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
 unfolded.
 
 Why these groups: similar tools split by job rather than by component.
@@ -322,6 +323,13 @@ To keep the dashboard from deleting anything (a shared club box), set
 `recordings: {allow_delete: false}` in the stations file; the panel then
 only shows sizes and previews.
 
+The walk is deliberately bounded for small hosts: at most 50,000 directory
+entries in one refresh, 10,000 entries and 5,000 retained recordings per
+folder, 12 directory levels, and 4 MiB per SigMF metadata document. The panel
+marks partial counts with `≥` and explains which limit was reached. Preview
+and deletion fail closed for an affected folder; malformed, unreadable or
+oversized SigMF metadata is treated as protected rather than silently deleted.
+
 ## Gadgets panel
 
 The **Gadgets** panel is the playful side of the box
@@ -530,8 +538,11 @@ as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
 `POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0`
-(the file as the body, up to 64 MB), `DELETE /api/rfmap/data/<area or kind>`,
+(the file as the body, streamed to a private temporary file, up to 64 MB),
+`DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
+One fetch, import or other store mutation runs at a time; a concurrent import
+is rejected before its request body is read.
 
 ### Measured points: a real survey
 
@@ -693,23 +704,105 @@ The service runs as user `sdr` in group plugdev, so the file must be
 writable by that group. sdrbox warns at start when editing is on without a
 token.
 
+## HTTPS and certificates
+
+The packaged service encrypts port 8080 with TLS before it accepts the login
+token. On first start its root preparation step runs:
+
+```bash
+sudo sdrbox certificate --if-missing
+```
+
+This writes a self-signed leaf certificate to
+`/etc/sdrbox/tls/server.crt` and its private key to `server.key`. The key is
+`root:sdrbox-tls` mode `0640`; only the service's dedicated supplementary
+group can read it. The certificate covers the machine's validated hostname,
+`<hostname>.local`, `localhost`, `127.0.0.1`, `::1` and the addresses currently
+assigned to local interfaces. Address discovery uses a bounded local `ip`
+query and never waits for DNS. Keys use OpenSSL/OS randomness, not received
+radio samples.
+
+A self-signed certificate **encrypts** traffic but does not prove the box's
+identity until you verify and pin it. Compare this fingerprint over a trusted
+local or SSH session before accepting/importing the certificate:
+
+```bash
+openssl x509 -in /etc/sdrbox/tls/server.crt -noout -fingerprint -sha256
+curl --cacert /etc/sdrbox/tls/server.crt https://$(hostname):8080/api/auth
+```
+
+Prefer the hostname or `.local` name. SANs are recorded in the managed marker:
+a valid-pair restart does no address discovery and never rotates a pinned
+identity just because DHCP changed. Reissue explicitly after adding a stable
+management/VPN address, then verify and redistribute the new certificate:
+
+```bash
+sudo sdrbox certificate --ip-san 10.8.0.2
+# or: --dns-san radio.example.net (both options are repeatable)
+sudo systemctl restart sdrbox
+```
+
+For a public/operator-issued pair, point `--ssl-certfile`/`--ssl-keyfile` at
+it in a systemd drop-in instead.
+
+`sdrbox certificate --if-missing` keeps a valid pair and repairs only material
+marked as sdrbox-managed. It renews a managed certificate within 30 days of
+expiry while retaining its private key. Run `sudo sdrbox certificate` for an
+explicit renewal, or `--force` only when you intentionally want a new key and
+fingerprint; then restart the service. Existing operator material is never
+silently overwritten. Certificate creation refuses an implausible clock, so
+fix time synchronisation first if its startup message asks you to.
+
+A manual listener supplies both files together:
+
+```bash
+sdrbox serve --host 0.0.0.0 \
+  --ssl-certfile /path/server.crt --ssl-keyfile /path/server.key
+```
+
+Token authentication on a non-loopback plaintext listener is refused. The
+high-risk compatibility switch `--allow-plaintext-auth` is for an already
+encrypted exact-peer tunnel or temporary migration only; anyone who can
+observe that network can replay the bearer token and session cookie. An open
+network listener remains a different, explicit `--allow-open-network` choice.
+
 ## Login token
 
-Without a token the dashboard is open to anyone who can reach port 8080 (keep
-it on your LAN). With a token, the page asks for it once per browser and
-keeps a login cookie for 30 days.
+The packaged systemd service listens on the LAN and creates a random login
+token on its first start (without printing it to the journal). Read it with
+`sudo cat /etc/sdrbox/token`. A hand-started `sdrbox serve` listens only on
+`127.0.0.1` by default, where an absent token is still convenient and safe.
+With a token, the page asks for it once per browser and keeps a login cookie
+for 30 days.
 
 ```bash
 sudo sdrbox token               # writes /etc/sdrbox/token (root:plugdev, 0640), prints it
 sudo systemctl restart sdrbox
 ```
 
-sdrbox reads `/etc/sdrbox/token` at start (`--token-file` to use another);
-an absent or empty file means no login. Scripts send the token as a header:
+sdrbox reads `/etc/sdrbox/token` at start (`--token-file` to use another).
+An absent or empty file means no login on a loopback listener. A network bind
+without a token is refused unless the operator explicitly supplies
+`--allow-open-network`. Scripts send the token as a header:
 
 ```bash
-curl -H "Authorization: Bearer $(sudo cat /etc/sdrbox/token)" http://box:8080/api/status
+curl --cacert /etc/sdrbox/tls/server.crt \
+  -H "Authorization: Bearer $(sudo cat /etc/sdrbox/token)" \
+  https://$(hostname):8080/api/status
 ```
+
+Host headers are restricted to the listener address, this machine's host and
+mDNS names, and the socket's actual destination address. Add a reverse-proxy or DNS alias with
+`--trusted-host dashboard.example.net` (repeat as needed). When HTTPS ends at
+a reverse proxy, add `--secure-cookie` so the browser never sends the session
+cookie over plain HTTP. Direct TLS enables Secure cookies automatically.
+
+The server admits at most 256 concurrent HTTP connections/tasks and queues at
+most 256 pending TCP connections by default. These ceilings leave ample room
+above the separate 32-client dashboard event-stream budget while bounding idle
+or stalled clients. Tune them with `--http-concurrency N`, `--http-backlog N`
+and `--event-clients N`; packaged services can place those options in
+`SDRBOX_ARGS` in `/etc/default/sdrbox`. Excess active requests receive HTTP 503.
 
 **Log out** in the header ends the browser's login. A new token (run
 `sudo sdrbox token` again and restart) logs every browser out. Every request

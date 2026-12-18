@@ -5,7 +5,7 @@ SoapySDR program on the network. The main box lists the nodes in its
 stations file::
 
     remotes:
-      pi4: {host: sdrbox-pi.local}            # port 55132, dashboard 8080
+      pi4: {host: sdrbox-pi.local, dashboard_ca: /etc/sdrbox/certs/pi4.crt}
       pi3: {host: 192.168.1.42, port: 55132, location: {lat: 46.2, lon: 6.1}}
 
 and their radios then show up in `sdrbox devices` like local ones, with
@@ -30,9 +30,11 @@ dashboard's RF map shows the node there (and can set it).
 from __future__ import annotations
 
 import socket
+import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 SOAPY_REMOTE_PORT = 55132
@@ -46,10 +48,18 @@ class Remote:
     port: int = SOAPY_REMOTE_PORT
     dashboard: int = DASHBOARD_PORT
     location: tuple[float, float] | None = None
+    dashboard_tls: bool = True
+    dashboard_ca: str | None = None
 
     @property
     def url(self) -> str:
         return f"tcp://{self.host}:{self.port}"
+
+    @property
+    def dashboard_url(self) -> str:
+        scheme = "https" if self.dashboard_tls else "http"
+        host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"{scheme}://{host}:{self.dashboard}"
 
 
 def _port(name: str, key: str, raw: Any, default: int) -> int:
@@ -86,9 +96,24 @@ def parse(raw: Any) -> list[Remote]:
         host = str(entry["host"]).strip()
         if any(c in host for c in " /,=") or host.startswith("-"):
             raise ValueError(f"remote {name!r}: {host!r} is not a host name or address")
-        unknown = set(entry) - {"host", "port", "dashboard", "location"}
+        unknown = set(entry) - {
+            "host",
+            "port",
+            "dashboard",
+            "dashboard_tls",
+            "dashboard_ca",
+            "location",
+        }
         if unknown:
             raise ValueError(f"remote {name!r}: unknown key(s) {', '.join(sorted(unknown))}")
+        dashboard_tls = entry.get("dashboard_tls", True)
+        if not isinstance(dashboard_tls, bool):
+            raise ValueError(f"remote {name!r}: dashboard_tls must be true or false")
+        dashboard_ca = entry.get("dashboard_ca")
+        if dashboard_ca is not None:
+            dashboard_ca = str(dashboard_ca).strip()
+            if not dashboard_ca or not Path(dashboard_ca).is_absolute():
+                raise ValueError(f"remote {name!r}: dashboard_ca must be an absolute path")
         out.append(
             Remote(
                 str(name),
@@ -96,6 +121,8 @@ def parse(raw: Any) -> list[Remote]:
                 _port(name, "port", entry, SOAPY_REMOTE_PORT),
                 _port(name, "dashboard", entry, DASHBOARD_PORT),
                 _location(name, entry.get("location")),
+                dashboard_tls,
+                dashboard_ca,
             )
         )
     return out
@@ -125,10 +152,17 @@ def tcp_open(host: str, port: int, timeout: float = 3.0) -> str | None:
         return str(exc) or exc.__class__.__name__
 
 
-def dashboard_state(remote: Remote, timeout: float = 3.0, opener=urllib.request.urlopen) -> str:
-    url = f"http://{remote.host}:{remote.dashboard}/api/auth"
+def dashboard_state(remote: Remote, timeout: float = 3.0, opener=None) -> str:
+    url = remote.dashboard_url + "/api/auth"
     try:
-        with opener(url, timeout=timeout) as resp:
+        if opener is not None:
+            response = opener(url, timeout=timeout)
+        elif remote.dashboard_tls:
+            context = ssl.create_default_context(cafile=remote.dashboard_ca)
+            response = urllib.request.urlopen(url, timeout=timeout, context=context)
+        else:
+            response = urllib.request.urlopen(url, timeout=timeout)
+        with response as resp:
             return f"dashboard up (HTTP {resp.status})"
     except urllib.error.HTTPError as exc:
         return f"dashboard up (HTTP {exc.code})"

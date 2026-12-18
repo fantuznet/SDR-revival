@@ -47,6 +47,7 @@ def server(tmp_path_factory):
         k: v for k, v in data["schedules"].items() if v.get("station") != "airband"
     }
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
+    data["tx_console"] = {"allow_amp": True}  # exercise the opt-in HackRF amplifier control
     # Edge nodes for the RF map: one at the box's own spot, one with no place
     # yet (nothing listens there: --simulate never opens them).
     data["remotes"] = {
@@ -96,6 +97,10 @@ def server(tmp_path_factory):
             str(tmp / "spacewx"),
             "--spacewx-from-dir",
             str(Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "spacewx"),
+            "--sensor-names",
+            str(tmp / "sensors.json"),
+            "--callsign-notes",
+            str(tmp / "callsigns.json"),
         ],
         stdout=log_fh,
         stderr=subprocess.STDOUT,
@@ -563,7 +568,7 @@ def test_rfmap_real_map_and_position(page, server):
     # Default: the real map above the heatmap, blended in, credited.
     expect(page.locator("#rm-map")).to_have_value("over")
     expect(page.locator("#rm-attrib")).to_contain_text("OpenStreetMap")
-    page.wait_for_function("document.getElementById('rm-map-note').textContent === ''")
+    page.wait_for_function("() => document.getElementById('rm-map-note').textContent === ''")
     assert tiles and all("/api/basemap/" in u for u in tiles)
     expect(page.locator("#rm-map-pct")).to_have_text("60 %")
     expect(page.locator("#rm-heat-pct")).to_have_text("100 %")
@@ -700,7 +705,7 @@ def test_rfmap_measured_points_build_the_map(page, server):
         expect(page.locator("#rm-m-status")).to_contain_text("Click the map")
         page.locator("#rm-canvas").click(position={"x": x, "y": y})
         page.wait_for_function(
-            "document.getElementById('rm-m-status').textContent.includes('simulated') || document.getElementById('rm-m-err').textContent",
+            "() => document.getElementById('rm-m-status').textContent.includes('simulated') || document.getElementById('rm-m-err').textContent",
             timeout=30000,
         )
         assert not page.locator("#rm-m-err").text_content(), page.locator(
@@ -743,6 +748,8 @@ def test_transmit_page_arm_confirm_stop(page, server):
     expect(page.locator("#off")).to_be_hidden()
     expect(page.locator("#t-bands")).to_contain_text("70 cm")
     page.select_option("#t-device", "hackrf")
+    expect(page.locator("#t-amp")).to_be_visible()
+    page.check("#t-amp")
     page.select_option("#t-mode", "cw")
     page.fill("#t-freq", "98.5M")
     expect(page.locator("#t-freq-hint")).to_contain_text("outside the allowed bands")
@@ -756,6 +763,7 @@ def test_transmit_page_arm_confirm_stop(page, server):
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
     expect(page.locator("#plan")).to_contain_text("70 cm")
+    expect(page.locator("#plan")).to_contain_text("+ amp")
     # Editing after Arm drops the armed request: only what was checked can go out.
     page.fill("#t-text", "test2")
     page.locator("#t-text").dispatch_event("change")
@@ -1368,7 +1376,7 @@ def test_panels_share_one_look(server, scheme):
             if name != "home":
                 go(pg, name)
             pg.wait_for_function(
-                "document.querySelectorAll('#panels-main > .panel, #panels-side > .panel').length > 0",
+                "() => document.querySelectorAll('#panels-main > .panel, #panels-side > .panel').length > 0",
                 timeout=15000,
             )
             wait_for_updates(pg, 3)

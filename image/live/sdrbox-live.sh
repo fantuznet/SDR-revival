@@ -266,7 +266,7 @@ cmd_status() {
   fi
   echo "memory:        $(free -m | awk '/^Mem:/ {print $2 " MiB RAM, " $7 " MiB available"}'), swap: $(awk 'NR > 1 {print $1}' /proc/swaps | xargs -r -n1 basename | paste -sd, - | sed 's/^$/none/')"
   echo "root fs:       $(cat "$MEDIUM/live/filesystem.comp" 2>/dev/null || echo xz) squashfs$(grep -qw toram /proc/cmdline && echo ', copied to RAM')"
-  echo "dashboard:     http://$(hostname -I 2>/dev/null | awk '{print $1}'):8080"
+  echo "dashboard:     https://$(hostname):8080 (verify the self-signed certificate)"
   systemctl is-active --quiet sdrbox.service && echo "sdrbox:        running" \
     || echo "sdrbox:        waiting for radios (sdrbox-firstboot runs 'sdrbox setup' at boot)"
 }
@@ -959,7 +959,7 @@ cmd_selftest() {
       check "recording from the last session still there" test -f /srv/sdr/captures/selftest-capture.marker
       check "profile applied at boot (stations)" grep -q selftest-profile-marker /etc/sdrbox/stations.yaml
       check "profile applied at boot (time zone)" grep -qx Europe/Zurich /etc/timezone
-      check "profile marked applied" test -s /var/lib/sdrbox/profile.applied
+      check "profile marked applied" test -s /var/lib/sdrbox-profile/profile.applied
       check "persistence not used (RAM-only boot)" sh -c '! findmnt -rn -o TARGET | grep -q "^/run/live/persistence/"'
       check "installer does not offer the data disk" sh -c '! sdrbox-live install-candidates | grep -q "^/dev/vdb|"'
       check "data-disk helper lists the data disk" sh -c 'sdrbox-live data-disk --list | grep -q "|SDRBOX-DATA|"'

@@ -7,11 +7,12 @@
 # Usage: sudo scripts/ci/firewall-test.sh
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
-BOX=sdrfw-box LAN=sdrfw-lan
+BOX=sdrfw-box LAN=sdrfw-lan BAD=""
 cleanup() {
   ip netns pids "$BOX" 2>/dev/null | xargs -r kill 2>/dev/null || true
   ip netns del "$BOX" 2>/dev/null || true
   ip netns del "$LAN" 2>/dev/null || true
+  [[ -z $BAD ]] || rm -f "$BAD"
 }
 trap cleanup EXIT
 cleanup
@@ -23,6 +24,7 @@ inlan() { ip netns exec "$LAN" "$@"; }
 inbox ip addr add 192.168.50.1/24 dev v-box
 inbox ip addr add 203.0.113.1/24 dev v-box
 inlan ip addr add 192.168.50.2/24 dev v-lan
+inlan ip addr add 192.168.50.3/24 dev v-lan
 inlan ip addr add 203.0.113.2/24 dev v-lan
 inbox ip link set lo up; inbox ip link set v-box up
 inlan ip link set lo up; inlan ip link set v-lan up
@@ -30,8 +32,12 @@ inlan ip link set lo up; inlan ip link set v-lan up
 inbox python3 -m http.server 8080 --bind 0.0.0.0 >/dev/null 2>&1 &
 inbox python3 -m http.server 9000 --bind 0.0.0.0 >/dev/null 2>&1 &
 inbox python3 -m http.server 30250 --bind 0.0.0.0 >/dev/null 2>&1 &
+inbox python3 -m http.server 55132 --bind 0.0.0.0 >/dev/null 2>&1 &
 sleep 1
-SDR_BOX_CONF=/nonexistent SDR_ALLOWED_NETS="192.168.50.0/24 fd00::/8" inbox scripts/firewall.sh apply
+# A legacy broad-port entry for 55132 must not grant the whole LAN access.
+SDR_BOX_CONF=/nonexistent SDR_ALLOWED_NETS="192.168.50.0/24 fd00::/8" \
+  SDR_FIREWALL_PORTS="8073 30200-30399 55132" SDR_SOAPYREMOTE_NETS="" \
+  inbox scripts/firewall.sh apply
 
 get() { inlan curl --silent --output /dev/null --max-time 3 --interface "$1" "http://$2/"; }
 fails=0
@@ -46,6 +52,33 @@ check "other port from a public IP"      open    get 203.0.113.2  203.0.113.1:90
 check "ADS-B receiver port (a range) from the LAN"     open    get 192.168.50.2 192.168.50.1:30250
 check "ADS-B receiver port (a range) from a public IP" blocked get 203.0.113.2  203.0.113.1:30250
 check "box itself (loopback)"            open    inbox curl --silent --output /dev/null --max-time 3 http://127.0.0.1:8080/
+check "SoapyRemote from the LAN with no peer allowlist" blocked get 192.168.50.2 192.168.50.1:55132
+check "SoapyRemote on loopback with no peer allowlist" open inbox curl --silent --output /dev/null --max-time 3 http://127.0.0.1:55132/
+
+# Only one explicit management host may reach SoapyRemote. Another address on
+# the same otherwise-trusted web LAN remains blocked.
+SDR_BOX_CONF=/nonexistent SDR_ALLOWED_NETS="192.168.50.0/24 fd00::/8" \
+  SDR_FIREWALL_PORTS="8073 30200-30399 55132" SDR_SOAPYREMOTE_NETS="192.168.50.2/32" \
+  inbox scripts/firewall.sh apply
+check "SoapyRemote from the exact trusted peer" open    get 192.168.50.2 192.168.50.1:55132
+check "SoapyRemote from another host on the same LAN" blocked get 192.168.50.3 192.168.50.1:55132
+check "SoapyRemote from a public address" blocked get 203.0.113.2 203.0.113.1:55132
+
+# Invalid policy stops before nft, retaining the last known-good rules.
+BAD=$(mktemp)
+cat > "$BAD" <<'EOF'
+SDR_FIREWALL=1
+SDR_ALLOWED_NETS="192.168.50.0/24"
+SDR_FIREWALL_PORTS="8073 30200-30399"
+SDR_SOAPYREMOTE_NETS="192.168.50.0/24"
+EOF
+if SDR_BOX_CONF="$BAD" inbox scripts/firewall.sh apply >/dev/null 2>&1; then
+  echo "FAIL malformed SoapyRemote network was accepted"
+  fails=1
+fi
+check "exact peer remains open after malformed reload" open get 192.168.50.2 192.168.50.1:55132
+check "other LAN host remains blocked after malformed reload" blocked get 192.168.50.3 192.168.50.1:55132
+
 SDR_BOX_CONF=/nonexistent inbox scripts/firewall.sh remove
 check "dashboard from a public IP after remove" open get 203.0.113.2 203.0.113.1:8080
 exit "$fails"

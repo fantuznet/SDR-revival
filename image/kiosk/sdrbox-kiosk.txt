@@ -30,8 +30,11 @@
 # e.g. -1 0 1 0 1 0 to mirror left-right
 #touch_matrix=
 
-# What to show: this box, or another box's dashboard (e.g. http://sdrbox.local:8080/kiosk)
-#url=http://127.0.0.1:8080/kiosk
+# What to show: this box, or another box's dashboard (e.g. https://sdrbox.local:8080/kiosk)
+#url=https://127.0.0.1:8080/kiosk
+# A pinned certificate for HTTPS. Copy the other box's certificate before
+# using a remote URL; never turn certificate verification off.
+#tls_ca_file=/etc/sdrbox/tls/server.crt
 # Dashboard login token, if the dashboard has one (sdrbox token)
 #token_file=/etc/sdrbox/token
 

@@ -2,14 +2,20 @@
 
 ## Which procedure? (Debian 13 or Ubuntu 26.04 PC)
 
-One procedure installs and updates a PC; use it unless you have a reason
-not to. Start from a stock Debian 13 (trixie) or Ubuntu 26.04 with sudo
-(on Ubuntu enable universe first: `sudo add-apt-repository universe`).
+For an ordinary installation, run the complete installer from a reviewed
+release tag. This installs the drivers, system integration, packages, default
+components and OpenWebRX+ setup from one immutable repository revision.
+Start from stock Debian 13 (trixie) or Ubuntu 26.04 with sudo; on Ubuntu enable
+universe first with `sudo add-apt-repository universe`.
 
-### Install
+### Install a stable release
+
+Check the [Releases page](https://github.com/fantuznet/SDR-revival/releases)
+and replace `v0.11.0` below when a newer stable version is available. Read its
+upgrade notes before switching an existing box.
 
 ```bash
-git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.11.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box/openwebrx && docker compose up -d
@@ -17,16 +23,21 @@ docker exec -it openwebrx openwebrx admin adduser <name>
 ./scripts/01-install.sh --check --with-debs   # every line OK, exit 0
 ```
 
-### Update
+### Update to the next stable release
 
 ```bash
-cd ~/sdr-box && git pull
+cd ~/sdr-box
+SDRBOX_RELEASE=v0.11.0          # replace with the reviewed newer release tag
+git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
+git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
 ./scripts/01-install.sh --check --with-debs
 ```
 
-That is all an update needs: the script is safe to re-run, installs the
-checkout's build even over a newer-sorting one, and recreates the
+Do not run the first `git pull` shown in older instructions from a detached
+release checkout; fetching and selecting the tag makes the revision explicit.
+The installer is safe to re-run, installs the checkout's build even over a
+newer-sorting one, and recreates the
 OpenWebRX+ container only when its compose file changed (settings and users
 stay in `/var/lib/openwebrx`). An update needs no reboot unless apt
 installed a new kernel. `dpkg -l sdrbox` shows which commit is installed.
@@ -35,23 +46,27 @@ The other routes, and when they fit:
 
 | Route | Use it when | What it leaves out |
 | --- | --- | --- |
-| `sudo ./scripts/01-install.sh --with-debs` (above) | a PC, installing or updating | nothing |
+| Release-tag checkout plus `sudo ./scripts/01-install.sh --with-debs` (above) | a stable full PC install or update | nothing |
+| `main` checkout plus the same command | testing unreleased development changes | nothing, but the revision is not a stable release |
 | `./scripts/build-debs.sh --install` | Debian/Ubuntu already set up by the line above, and you only want new packages | Docker, backports, contrib, the components (decoders, ADS-B), the compose update |
 | The `_all.deb` files of a [release](https://github.com/fantuznet/sdr-revival/releases) (`sudo apt install ./*.deb`) | no git checkout, a fixed release | as for `build-debs.sh`; update by installing the next release's files |
 | Live USB, Raspberry Pi images | see [image/README.md](../image/README.md), [raspberry-pi.md](raspberry-pi.md) | |
 | `sudo ./scripts/01-install.sh` without `--with-debs` | the scripts only, no controller or dashboard | sdrbox, sdrdsp, the dashboard |
 
 Mixing routes is fine as long as the last thing run was the full line: run
-`sudo ./scripts/01-install.sh --with-debs` after any other route and it
-brings the box to the checkout's state.
+`sudo ./scripts/01-install.sh --with-debs` after any other route and it brings
+the box to the selected checkout's state. Confirm that checkout with
+`git describe --tags --always --dirty` before granting it root privileges.
 
 The rest of this page is the long way: the scripts one at a time, each
 ending with a check, plus the workstation layer, recording, ports and the
 daily health check. To undo it all, see [Uninstall](#uninstall).
 
-## Setup, in order
+## Development checkout and step-by-step setup
 
-Plug devices in one at a time; each step ends with a check.
+This longer route follows `main` and is useful for development or diagnosing
+one stage. For a stable installation, use the tagged procedure above. Plug
+devices in one at a time; each step ends with a check.
 
 ```bash
 git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
@@ -88,9 +103,9 @@ sudo ./scripts/01-install.sh
 `--check` takes the same options as the install (`--no-docker`, `--no-gui`,
 `--with-debs`), so it compares against what you asked for.
 
-### Updating from the checkout
+### Updating a development checkout
 
-`git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again
+On `main`, `git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again
 ([above](#which-procedure-debian-13-or-ubuntu-2604-pc)). The
 packages are built from the checkout and versioned by commit time between
 releases (`0.10.0+git20261217.134512.ge1b094d`), so `dpkg -l sdrbox` shows
@@ -103,9 +118,20 @@ access) take effect; this restarts OpenWebRX+ only if something changed.
 
 On a PC the install turns off the distribution's `soapyremote-server`
 (SoapySDRServer as root on every interface, which would lend the radios to
-anyone on the LAN). Only Raspberry Pi edge nodes serve radios, with their
-own `sdr-soapyremote.service`. To serve from the PC anyway:
-`sudo systemctl enable --now soapyremote-server`; later installs leave it on.
+anyone on the LAN). Do not re-enable that unguarded unit. Raspberry Pi edge
+nodes use `sdr-soapyremote.service`, a firewall-coupled unit that is disabled
+until an exact management/VPN peer is configured. To use the same guarded
+service deliberately on a PC checkout:
+
+```bash
+sudo install -m 0644 systemd/sdr-soapyremote.service /etc/systemd/system/
+sudoedit /etc/sdr-box.conf  # set SDR_SOAPYREMOTE_NETS="10.8.0.2/32"
+sudo systemctl daemon-reload
+sudo systemctl enable --now sdr-box-firewall sdr-soapyremote
+```
+
+SoapyRemote has no authentication and bypasses sdrbox's TX guard; read
+[security.md](security.md#soapyremote-exact-peers-only) before enabling it.
 
 ### Docker and Compose
 

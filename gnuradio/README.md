@@ -173,7 +173,8 @@ The safety rails, all tested in `tests/`:
 - **Explicit confirmation.** Nothing transmits without `--dummy-load`
   (`--dummy-load yes` for the flowgraphs), a callsign, and a finite duration.
 - **TX guard.** Before keying up, `tx-test` asks sdrbox (`--sdrbox`, default
-  `http://127.0.0.1:8080`, or `$SDRBOX_URL`) to pause the receive stations
+  `https://127.0.0.1:8080`, or `$SDRBOX_URL`; private certificates use
+  `$SDRBOX_CA_CERT`) to pause the receive stations
   tuned near the TX frequency and to free the transmitting radio, then
   resumes them. If sdrbox cannot be reached it refuses; add `--no-guard` when
   no receiver can be hit. The token comes from `$SDRBOX_TOKEN` or

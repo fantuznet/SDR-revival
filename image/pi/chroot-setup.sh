@@ -126,8 +126,10 @@ if [[ "$SDRBOX_IMAGE_PACKAGES" == 1 ]]; then
   # first boot; compressed swap in RAM for the Pi's 1-4 GB.
   systemctl enable sdrbox-profile.service sdrbox-profile-packages.service
   apt-get install -y -q systemd-zram-generator || echo "WARN: no systemd-zram-generator"
-  # SoapyRemote has no login: dashboard and radio ports answer only to
-  # private networks (SDR_ALLOWED_NETS in /etc/sdr-box.conf to change).
+  # SoapyRemote has no login and can bypass the TX guard. The firewall keeps
+  # 55132 loopback-only and the service stays disabled until the owner puts
+  # exact /32 or /128 peers in SDR_SOAPYREMOTE_NETS. Dashboard access retains
+  # the broader SDR_ALLOWED_NETS policy.
   systemctl enable sdr-box-firewall.service
   # The compiler and headers were only needed to build readsb, bladeRF_adsb,
   # AIS-catcher and acarsdec: about 200 MB less on the card (06-adsb.sh and

@@ -184,7 +184,7 @@ def add_tx_args(p, default_out: str) -> None:
 
     p.add_argument(
         "--sdrbox",
-        default=os.environ.get("SDRBOX_URL", "http://127.0.0.1:8080"),
+        default=os.environ.get("SDRBOX_URL", "https://127.0.0.1:8080"),
         help="sdrbox whose TX guard pauses nearby receivers",
     )
     p.add_argument("--no-guard", action="store_true", help="transmit without asking sdrbox")

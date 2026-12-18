@@ -43,8 +43,11 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -55,6 +58,7 @@ from . import oscompat
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
+from .processio import bounded_communicate
 
 OWNER = "gps capture"
 L1 = 1575.42e6
@@ -67,8 +71,13 @@ DEFAULT_FIX_EVERY_S = 12 * 3600.0
 DEFAULT_FIX_S = 60.0
 FIX_MIN_SATS = 4
 KEEP_RESULTS = 2000
+RESULTS_MAX_BYTES = KEEP_RESULTS * 4000
+RESULTS_TARGET_BYTES = 6 << 20
+RESULT_LINE_MAX = 64 << 10
 LOCKED_PPM = 0.2  # clock: external radios must read within this
 HISTORY = 50
+GPS_STDOUT_MAX = 2 * 1024 * 1024
+GPS_STDERR_MAX = 512 * 1024
 # After giving way, leave a radio alone this long: the station that asked may
 # still be stopping the previous job before it takes the lease itself.
 YIELD_S = 60.0
@@ -78,6 +87,72 @@ class GpsError(ValueError):
     def __init__(self, msg: str, status: int = 400):
         super().__init__(msg)
         self.status = status
+
+
+def _result_tail(path: Path, last: int = KEEP_RESULTS) -> list[bytes]:
+    """Newest bounded JSONL records without loading an old log in full."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = -1
+    try:
+        if stat.S_ISLNK(path.lstat().st_mode):
+            return []
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return []
+        size = os.lseek(fd, 0, os.SEEK_END)
+        start = max(0, size - RESULTS_MAX_BYTES)
+        os.lseek(fd, start, os.SEEK_SET)
+        chunks = bytearray()
+        while len(chunks) < RESULTS_MAX_BYTES:
+            chunk = os.read(fd, min(64 << 10, RESULTS_MAX_BYTES - len(chunks)))
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        data = bytes(chunks)
+    except (OSError, ValueError):
+        return []
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if start:
+        _, separator, data = data.partition(b"\n")
+        if not separator:
+            return []
+    lines = [line for line in data.splitlines() if 0 < len(line) <= RESULT_LINE_MAX]
+    wanted = max(0, min(int(last), KEEP_RESULTS))
+    return lines[-wanted:] if wanted else []
+
+
+def _rotate_results(path: Path) -> None:
+    kept: list[bytes] = []
+    total = 0
+    for line in reversed(_result_tail(path)):
+        size = len(line) + 1
+        if kept and total + size > RESULTS_TARGET_BYTES:
+            break
+        if size > RESULTS_TARGET_BYTES:
+            continue
+        kept.append(line)
+        total += size
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fh:
+            tmp = Path(fh.name)
+            for line in reversed(kept):
+                fh.write(line + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def _seconds(value: Any, default: float) -> float:
@@ -178,7 +253,6 @@ class Capture:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
             # Its own process group: stopping it stops `sdrdsp record` (and
             # GNSS-SDR) under it too, so the radio is closed at once.
             **oscompat.GROUP,
@@ -187,22 +261,29 @@ class Capture:
         self.thread.start()
 
     def _wait(self) -> None:
-        try:
-            out, err = self.proc.communicate()
-        except Exception as exc:  # pragma: no cover - defensive
-            out, err = "", str(exc)
+        result = bounded_communicate(
+            self.proc,
+            None,
+            stdout_limit=GPS_STDOUT_MAX,
+            stderr_limit=GPS_STDERR_MAX,
+            stop=lambda: oscompat.signal_group(self.proc.pid, oscompat.SIGKILL),
+        )
+        out, err = result.stdout, result.stderr
         res: dict[str, Any] | None = None
-        for line in reversed((out or "").splitlines()):
-            try:
-                res = json.loads(line)
-                break
-            except ValueError:
-                continue
+        if result.error:
+            res = {"error": result.error}
+        else:
+            for line in reversed((out or "").splitlines()):
+                try:
+                    res = json.loads(line)
+                    break
+                except ValueError:
+                    continue
         if self.stopping:
             res = {"error": f"stopped: {self.stopping}"}
-        elif res is None or (self.proc.returncode and "error" not in res):
+        elif res is None or (result.returncode and "error" not in res):
             tail = (err or out or "").strip().splitlines()[-1:] or [
-                f"sdrdsp exited with {self.proc.returncode}"
+                f"sdrdsp exited with {result.returncode}"
             ]
             res = {"error": tail[0][:300]}
         self.on_exit(self, res)
@@ -324,14 +405,10 @@ class GpsExtension(Extension):
 
     # -- the results log -------------------------------------------------------
     def _load(self) -> None:
-        try:
-            lines = self.results.read_text().splitlines()[-KEEP_RESULTS:]
-        except OSError:
-            return
-        for line in lines:
+        for line in _result_tail(self.results):
             try:
                 self._remember(json.loads(line))
-            except (ValueError, TypeError, AttributeError):
+            except (UnicodeDecodeError, ValueError, TypeError, AttributeError):
                 continue
 
     def _remember(self, entry: dict) -> None:
@@ -362,13 +439,31 @@ class GpsExtension(Extension):
 
     def _append(self, entry: dict) -> None:
         try:
+            line = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()
+            if len(line) > RESULT_LINE_MAX:
+                return
             self.dir.mkdir(parents=True, exist_ok=True)
-            with open(self.results, "a") as fh:
-                fh.write(json.dumps(entry, sort_keys=True) + "\n")
-            if self.results.stat().st_size > KEEP_RESULTS * 4000:
-                keep = self.results.read_text().splitlines()[-KEEP_RESULTS:]
-                self.results.write_text("\n".join(keep) + "\n")
-        except OSError:
+            with self._lock:
+                flags = (
+                    os.O_WRONLY
+                    | os.O_APPEND
+                    | os.O_CREAT
+                    | getattr(os, "O_CLOEXEC", 0)
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_NONBLOCK", 0)
+                )
+                if self.results.exists() and stat.S_ISLNK(self.results.lstat().st_mode):
+                    return
+                fd = os.open(self.results, flags, 0o600)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        return
+                    os.write(fd, line + b"\n")
+                finally:
+                    os.close(fd)
+                if self.results.stat().st_size > RESULTS_MAX_BYTES:
+                    _rotate_results(self.results)
+        except (OSError, TypeError, ValueError):
             pass
 
     def _log_clock(self, entry: dict) -> None:
@@ -768,12 +863,11 @@ def cmd_gps(args, out) -> int:
     data = Path(args.data_dir) if args.data_dir else Path(CmdSettings().data_dir)
     path = data / "gps" / "results.jsonl"
     entries = []
-    try:
-        for line in path.read_text().splitlines():
-            with contextlib.suppress(ValueError):
-                entries.append(json.loads(line))
-    except OSError:
-        pass
+    for line in _result_tail(path):
+        with contextlib.suppress(UnicodeDecodeError, ValueError):
+            value = json.loads(line)
+            if isinstance(value, dict):
+                entries.append(value)
     latest: dict[str, dict] = {}
     fix = None
     for e in entries:

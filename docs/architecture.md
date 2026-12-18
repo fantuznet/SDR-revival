@@ -1,7 +1,10 @@
 # sdrbox: unified multi-receiver control
 
-Status: built and tested against simulated devices and recorded signals;
-not yet run on the real radios. See "Delivery in steps" below.
+Status: the architecture is implemented and exercised with simulated devices,
+recordings, API/browser tests and packaged installs. Initial RTL-SDR and Airspy
+R2 runs on Debian 13 have produced hardware evidence; the full reference
+appliance and the remaining device/platform combinations are still being
+qualified. See [Support and qualification levels](support-levels.md).
 
 ## Goal
 
@@ -237,18 +240,28 @@ stations:
   explore:  {device: hackrf,  run: free}
 ```
 
-## Delivery in steps
+## Delivery and qualification state
 
-| Step | What you get | Tested how |
+Delivery and physical qualification are separate. A row marked implemented
+has code and repeatable automated evidence; it is not automatically qualified
+for every radio, driver, operating system and USB topology.
+
+| Area | Delivery state | Current evidence and remaining work |
 | --- | --- | --- |
-| 1 | Package skeleton, inventory, simulated devices, stations file, lease manager, CLI `status` | pytest with simulated devices |
-| 2 | Supervisor for decoder and recorder jobs; health probes | pytest with fake job commands |
-| 3 | REST API and dashboard | API tests; screenshot with simulated devices |
-| 4 | OpenWebRX+ bridge (done): settings.json merge, debounced restart, `sdrbox openwebrx render`, dashboard panel | config-generation and merge tests with temp files and a fake restart command; on real box later |
-| 4b | sdrdsp jobs (done): `run: sdrdsp` rx/record/multi, replay from SigMF, JSON events and Morse decoding, TX refused | command-line tests; end-to-end test through Manager on a synthetic recording in the GNU Radio CI job |
-| 5 | Packaging: systemd unit, installer step for Debian and Ubuntu | CI on both distros in containers |
-| 6 | Decoded-message store (SQLite, search, CSV), scheduled runs and satellite-pass recordings | pytest with a fake clock, fixture orbital elements, concurrent inserts |
-| Later | GNU Radio examples, decoding satellite recordings | |
+| Inventory, configuration, leases, supervisor and health | implemented | unit/property tests with simulated devices and fake jobs; complete the per-radio and all-radio bring-up records |
+| REST API, event stream and dashboard | implemented | API and browser tests in simulated mode; continue real long-running operator use |
+| Decoder, recorder and `sdrdsp` jobs | implemented | synthetic/recorded end-to-end tests, including TX refusal for station jobs; qualify each physical device path |
+| OpenWebRX+ bridge | implemented | configuration/merge tests and initial RTL-SDR/Airspy operation; listener continuity and device-specific endurance remain tracked issues |
+| SQLite message store and schedules | implemented | concurrent-store, fake-clock and fixture-orbit tests; qualify unattended retention and scheduled physical captures |
+| Debian/Ubuntu packaging and system integration | implemented | clean install, upgrade and purge in CI containers; maintain dated workstation records |
+| Live, Raspberry Pi and Windows distributions | built and smoke-tested | CI build/configuration tests; physical boot and real-radio records remain incomplete |
+| GNU Radio examples and Lab features | implemented by feature | simulated or recorded evidence varies; each feature must state its own input and qualification level |
+
+The current cross-platform snapshot, evidence definitions and physical record
+template are in [support-levels.md](support-levels.md). Hardware acceptance is
+tracked by the
+[bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1),
+not by this architecture page.
 
 ## Not in scope
 

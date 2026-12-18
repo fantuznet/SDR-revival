@@ -78,6 +78,29 @@ def test_warn_level_and_send_reports_each_target():
     assert a.evaluate([res("disk", "free space", "WARN")])
 
 
+def test_webhook_response_body_is_not_retained(monkeypatch):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, amount):
+            assert amount == alerts.RESPONSE_PROBE_BYTES
+            return b"x"
+
+    seen = []
+
+    def open_(request, timeout):
+        seen.append((request.method, timeout, request.data))
+        return Response()
+
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", open_)
+    alerts._post("https://example.test/hook", b"body", {"Content-Type": "text/plain"})
+    assert seen == [("POST", alerts.TIMEOUT, b"body")]
+
+
 def test_cli_without_alerts_section(tmp_path):
     f = tmp_path / "s.yaml"
     f.write_text("devices: {}\nstations: {}\n")

@@ -14,7 +14,7 @@ import time
 
 import pytest
 from sdrbox.leases import LeaseManager
-from sdrbox.supervisor import Supervisor
+from sdrbox.supervisor import MAX_LOG_LINE_CHARS, MAX_OUTPUT_LINE_BYTES, Supervisor
 
 pytestmark = pytest.mark.fault
 
@@ -131,6 +131,35 @@ def test_output_flood_is_bounded(sup):
     assert wait_for(lambda: job.state == "finished", 60)
     assert len(job.log) == job.log.maxlen and len(job.messages) == job.messages.maxlen
     assert len(seen) == 200000 and seen[-1] == 199999
+
+
+def test_unterminated_output_line_is_killed_and_bounded(sup):
+    """A child can never make the reader retain an unbounded partial line."""
+    code = (
+        "import sys,time\n"
+        f"sys.stdout.buffer.write(b'x' * ({MAX_OUTPUT_LINE_BYTES} + 1))\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+    job = sup.start("j", "dev", [PY, "-c", code], restart=False)
+    assert wait_for(lambda: job.state == "failed")
+    assert any(f"exceeded {MAX_OUTPUT_LINE_BYTES} bytes" in line for line in job.log)
+    assert all(len(line) <= MAX_LOG_LINE_CHARS + 100 for line in job.log)
+    assert not job.messages
+    assert wait_for(lambda: not sup.leases.holder("dev"))
+
+
+def test_maximum_output_line_is_accepted_but_log_tail_is_small(sup):
+    code = (
+        "import sys\n"
+        f"sys.stdout.buffer.write(b'x' * {MAX_OUTPUT_LINE_BYTES} + b'\\n')\n"
+        "sys.stdout.flush()\n"
+    )
+    job = sup.start("j", "dev", [PY, "-c", code], restart=False)
+    assert wait_for(lambda: job.state == "finished")
+    assert len(job.log) == 1
+    assert len(job.log[0]) <= MAX_LOG_LINE_CHARS + 100
+    assert "truncated" in job.log[0]
 
 
 def test_partial_and_broken_json_lines(sup):

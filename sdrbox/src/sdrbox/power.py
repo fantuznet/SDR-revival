@@ -23,7 +23,6 @@ sdrbox does not need root for it.
 
 from __future__ import annotations
 
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -31,20 +30,36 @@ from typing import Any
 
 from . import config as cfg
 from .extensions import Extension
+from .processio import bounded_run
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
+POWER_STDOUT_LIMIT = 64 * 1024
+POWER_STDERR_LIMIT = 16 * 1024
+POWER_DETAIL_LIMIT = 4096
+
+
+def _detail(text: str, maximum: int = POWER_DETAIL_LIMIT) -> str:
+    raw = text.strip().encode("utf-8", "replace")
+    if len(raw) <= maximum:
+        return raw.decode("utf-8", "replace")
+    marker = b"[truncated] "
+    return (marker + raw[-(maximum - len(marker)) :]).decode("utf-8", "replace")
 
 
 def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     try:
-        proc = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, check=False
+        result = bounded_run(
+            argv,
+            timeout,
+            stdout_limit=POWER_STDOUT_LIMIT,
+            stderr_limit=POWER_STDERR_LIMIT,
         )
-    except subprocess.TimeoutExpired:
-        return 124, f"no answer after {timeout:g} s"
     except OSError as exc:
         return 127, f"cannot run {argv[0]}: {exc}"
-    return proc.returncode, (proc.stdout + proc.stderr).strip()
+    if result.error:
+        code = 124 if result.timed_out else 125
+        return code, _detail(result.error)
+    return result.returncode, _detail(result.stdout + result.stderr)
 
 
 def command(spec: cfg.DeviceSpec, uhubctl: str = "uhubctl", off_seconds: int = 3) -> list[str]:

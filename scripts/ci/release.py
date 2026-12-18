@@ -6,6 +6,9 @@
                                           has a dated section for it (release only)
     release.py notes --tag v0.2.0 --repo owner/name [--assets DIR]
                                           print the GitHub release notes
+    release.py manifest --assets DIR       print deterministic SHA256SUMS
+    release.py verify-assets --assets DIR --release-json release.json
+                                          compare local bytes with GitHub
 
 Versions follow SemVer and tags are vX.Y.Z. CHANGELOG.md follows Keep a
 Changelog: "## [Unreleased]" on top, then "## [X.Y.Z] - YYYY-MM-DD" sections,
@@ -17,6 +20,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -188,6 +193,166 @@ def tag_exists(tag: str, root: Path) -> bool:
     return r.returncode == 0
 
 
+def asset_files(directory: Path, *, include_manifest: bool = True) -> list[Path]:
+    """Return regular release files in deterministic bytewise-name order."""
+    if not directory.is_dir():
+        raise ReleaseError(f"asset directory does not exist: {directory}")
+    files = []
+    for path in directory.iterdir():
+        if path.name == "SHA256SUMS" and not include_manifest:
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ReleaseError(f"release asset is not a regular file: {path}")
+        if "\n" in path.name or "\r" in path.name:
+            raise ReleaseError(f"release asset has a newline in its name: {path.name!r}")
+        files.append(path)
+    return sorted(files, key=lambda path: path.name.encode())
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def manifest(directory: Path) -> str:
+    """Return SHA256SUMS covering every asset except the manifest itself."""
+    files = asset_files(directory, include_manifest=False)
+    if not files:
+        raise ReleaseError(f"no release assets in {directory}")
+    return "".join(f"{file_sha256(path)}  {path.name}\n" for path in files)
+
+
+def verify_release_assets(
+    directory: Path,
+    release_data: dict,
+    *,
+    allow_missing: bool = False,
+    allow_extra: bool = False,
+) -> list[str]:
+    """Compare local files with the digests GitHub computed after upload.
+
+    Missing files may be returned to an attachment workflow, but an asset that
+    already exists must match. This makes retries idempotent without replacing
+    bytes on a published release.
+    """
+    local = {path.name: path for path in asset_files(directory)}
+    raw_assets = release_data.get("assets")
+    if not isinstance(raw_assets, list):
+        raise ReleaseError("GitHub release JSON has no assets list")
+    remote: dict[str, dict] = {}
+    for item in raw_assets:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ReleaseError("GitHub release JSON has an invalid asset")
+        name = item["name"]
+        if name in remote:
+            raise ReleaseError(f"GitHub release contains duplicate asset {name!r}")
+        remote[name] = item
+    missing = sorted(set(local) - set(remote))
+    extra = sorted(set(remote) - set(local))
+    if missing and not allow_missing:
+        raise ReleaseError(f"GitHub release is missing: {', '.join(missing)}")
+    if extra and not allow_extra:
+        raise ReleaseError(f"GitHub release has unexpected assets: {', '.join(extra)}")
+    for name in sorted(set(local) & set(remote)):
+        path, item = local[name], remote[name]
+        if item.get("state") != "uploaded":
+            raise ReleaseError(f"GitHub asset {name!r} is not fully uploaded")
+        if item.get("size") != path.stat().st_size:
+            raise ReleaseError(f"GitHub asset {name!r} has a different size")
+        want = f"sha256:{file_sha256(path)}"
+        if str(item.get("digest", "")).lower() != want:
+            raise ReleaseError(f"GitHub asset {name!r} has a different SHA-256 digest")
+    return missing
+
+
+def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifest: bool = False):
+    """Require the complete cross-platform asset matrix for one version."""
+    match = TAG_RE.fullmatch(tag)
+    if not match:
+        raise ReleaseError(f"tag {tag!r} is not v<SemVer>")
+    version = re.escape(match[1])
+    patterns = {
+        "commit log": r"^COMMIT-LOG\.txt$",
+        "meta package": rf"^sdr-box_{version}_all\.deb$",
+        "sdrbox deb": rf"^sdrbox_{version}_all\.deb$",
+        "sdrdsp deb": rf"^sdrdsp_{version}_all\.deb$",
+        "sdrbox wheel": rf"^sdrbox-{version}-py3-none-any\.whl$",
+        "sdrbox source": rf"^sdrbox-{version}\.tar\.gz$",
+        "Vulkan amd64": rf"^sdrdsp-vulkan_{version}_amd64\.deb$",
+        "Vulkan arm64": rf"^sdrdsp-vulkan_{version}_arm64\.deb$",
+        "Windows zip": rf"^sdrbox-windows-x64-{version}\.zip$",
+        "Windows checksum": rf"^sdrbox-windows-x64-{version}\.zip\.sha256$",
+        "Pi Raspberry Pi OS": rf"^sdr-box-{version}-pi-raspios-.+-arm64\.img\.xz$",
+        "Pi Raspberry Pi OS checksum": (
+            rf"^sdr-box-{version}-pi-raspios-.+-arm64\.img\.xz\.sha256$"
+        ),
+        "Pi Ubuntu": rf"^sdr-box-{version}-pi-ubuntu-.+-arm64\.img\.xz$",
+        "Pi Ubuntu checksum": rf"^sdr-box-{version}-pi-ubuntu-.+-arm64\.img\.xz\.sha256$",
+    }
+    for distro in ("debian", "ubuntu"):
+        for arch in ("amd64", "arm64"):
+            label = f"live {distro} {arch}"
+            stem = rf"^sdr-box-{version}-live-{distro}-.+-{arch}\.iso"
+            patterns[label] = stem + "$"
+            patterns[f"{label} checksum"] = stem + r"\.sha256$"
+    if not allow_missing_manifest:
+        patterns["unified checksum manifest"] = r"^SHA256SUMS$"
+
+    raw_assets = release_data.get("assets")
+    if not isinstance(raw_assets, list):
+        raise ReleaseError("GitHub release JSON has no assets list")
+    names = []
+    for item in raw_assets:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ReleaseError("GitHub release JSON has an invalid asset")
+        name = item["name"]
+        if name in names:
+            raise ReleaseError(f"GitHub release contains duplicate asset {name!r}")
+        if item.get("state") != "uploaded" or not isinstance(item.get("size"), int):
+            raise ReleaseError(f"GitHub asset {name!r} is not fully uploaded")
+        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(item.get("digest", ""))):
+            raise ReleaseError(f"GitHub asset {name!r} has no SHA-256 digest")
+        names.append(name)
+
+    claimed: set[str] = set()
+    for label, pattern in patterns.items():
+        found = [name for name in names if re.fullmatch(pattern, name)]
+        if len(found) != 1:
+            raise ReleaseError(f"release needs exactly one {label}; found {len(found)}")
+        claimed.add(found[0])
+    allowed_unclaimed = {"SHA256SUMS"} if allow_missing_manifest else set()
+    unexpected = sorted(set(names) - claimed - allowed_unclaimed)
+    if unexpected:
+        raise ReleaseError(f"GitHub release has unexpected assets: {', '.join(unexpected)}")
+
+
+def remote_manifest(release_data: dict) -> str:
+    """Build SHA256SUMS from GitHub-computed digests, excluding itself."""
+    raw_assets = release_data.get("assets")
+    if not isinstance(raw_assets, list):
+        raise ReleaseError("GitHub release JSON has no assets list")
+    rows = []
+    for item in raw_assets:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str):
+            raise ReleaseError("GitHub release JSON has an invalid asset")
+        if name == "SHA256SUMS":
+            continue
+        digest = str(item.get("digest", ""))
+        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            raise ReleaseError(f"GitHub asset {name!r} has no SHA-256 digest")
+        if "\n" in name or "\r" in name:
+            raise ReleaseError(f"release asset has a newline in its name: {name!r}")
+        rows.append((name, digest.split(":", 1)[1].lower()))
+    if not rows:
+        raise ReleaseError("GitHub release has no assets")
+    rows.sort(key=lambda row: row[0].encode())
+    return "".join(f"{digest}  {name}\n" for name, digest in rows)
+
+
 def label_for(name: str) -> str:
     for pattern, label in ASSET_LABELS:
         if pattern.search(name):
@@ -307,6 +472,20 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--tag", required=True)
     n.add_argument("--repo", required=True, help="owner/name")
     n.add_argument("--assets", type=Path, help="directory of release files")
+    m = sub.add_parser("manifest", help="write SHA256SUMS for a release directory")
+    m.add_argument("--assets", type=Path, required=True)
+    v = sub.add_parser("verify-assets", help="compare local assets with GitHub REST JSON")
+    v.add_argument("--assets", type=Path, required=True)
+    v.add_argument("--release-json", type=Path, required=True)
+    v.add_argument("--allow-missing", action="store_true")
+    v.add_argument("--allow-extra", action="store_true")
+    v.add_argument("--missing-out", type=Path)
+    layout = sub.add_parser("verify-layout", help="require the complete release asset matrix")
+    layout.add_argument("--tag", required=True)
+    layout.add_argument("--release-json", type=Path, required=True)
+    layout.add_argument("--allow-missing-manifest", action="store_true")
+    remote = sub.add_parser("remote-manifest", help="build SHA256SUMS from GitHub digests")
+    remote.add_argument("--release-json", type=Path, required=True)
     ap.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     try:
@@ -316,11 +495,38 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "check":
             s = check(args.tag, args.root)
             print(f"{args.tag}: sdrbox version and CHANGELOG [{s.name}] - {s.date} agree")
-        else:
+        elif args.cmd == "notes":
             assets = (
                 sorted(p.name for p in args.assets.iterdir() if p.is_file()) if args.assets else []
             )
             sys.stdout.write(notes(args.tag, args.repo, assets, args.root))
+        elif args.cmd == "manifest":
+            sys.stdout.write(manifest(args.assets))
+        elif args.cmd == "verify-assets":
+            data = json.loads(args.release_json.read_text(encoding="utf-8"))
+            missing = verify_release_assets(
+                args.assets,
+                data,
+                allow_missing=args.allow_missing,
+                allow_extra=args.allow_extra,
+            )
+            if args.missing_out:
+                args.missing_out.write_text(
+                    "".join(f"{name}\n" for name in missing), encoding="utf-8"
+                )
+            print(
+                f"GitHub release assets match {len(asset_files(args.assets)) - len(missing)} "
+                f"local file(s); {len(missing)} missing"
+            )
+        elif args.cmd == "verify-layout":
+            data = json.loads(args.release_json.read_text(encoding="utf-8"))
+            verify_release_layout(
+                args.tag, data, allow_missing_manifest=args.allow_missing_manifest
+            )
+            print(f"{args.tag}: complete release asset matrix")
+        else:
+            data = json.loads(args.release_json.read_text(encoding="utf-8"))
+            sys.stdout.write(remote_manifest(data))
     except ReleaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

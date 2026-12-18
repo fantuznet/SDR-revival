@@ -32,7 +32,6 @@ and ADS-B range per receiver from /api/adsb/compare when those exist.
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import re
 import threading
@@ -41,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .adsb import read_json
 from .positions import bearing_deg, distance_km, maidenhead, position_of
 
 STORE_KINDS = ("aprs", "adsb", "ais", "ism", "acars", "other")
@@ -168,16 +168,26 @@ def live_aircraft(paths: dict[str, Path], now: float) -> list[dict]:
     the store keeps one row a minute per aircraft, the map wants it now."""
     rows = []
     for station, path in paths.items():
-        try:
-            doc = json.loads(path.read_text())
-        except (OSError, ValueError):
+        doc = read_json(path)
+        if doc is None:
             continue
-        base = float(doc.get("now", now)) if isinstance(doc, dict) else now
-        for ac in doc.get("aircraft", []) if isinstance(doc, dict) else []:
+        try:
+            base = float(doc.get("now", now))
+        except (TypeError, ValueError):
+            base = now
+        if not math.isfinite(base):
+            base = now
+        aircraft = doc.get("aircraft", [])
+        if not isinstance(aircraft, list):
+            continue
+        for ac in aircraft:
             if not isinstance(ac, dict) or not ac.get("hex") or "lat" not in ac:
                 continue
-            seen = float(ac.get("seen_pos", ac.get("seen", 0)) or 0)
-            if seen > LIVE_ADSB_S:
+            try:
+                seen = float(ac.get("seen_pos", ac.get("seen", 0)) or 0)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(seen) or seen < 0 or seen > LIVE_ADSB_S:
                 continue
             flight = ac.get("flight")
             rows.append(

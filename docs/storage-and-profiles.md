@@ -89,7 +89,7 @@ What a profile holds:
 | Part | From |
 | --- | --- |
 | stations and the rest of `/etc/sdrbox` | the stations file, regions, TDOA node lists, receivers files |
-| box settings | `/etc/sdr-box.conf`, `/etc/default/sdrbox`, `/etc/sdrdsp/tx-bands.toml` |
+| portable box settings | `/etc/sdr-box.conf`, `/etc/sdrdsp/tx-bands.toml` |
 | logs that describe the hardware | calibration log (ppm per device), TDOA fixes |
 | SSH public keys | `~sdr/.ssh/authorized_keys` (added to the keys already there, never replacing them) |
 | `profile.yaml` | hostname, time zone, keyboard, locale, extra packages, what the source box had (GPU accelerator, Docker, ADS-B, desktop) |
@@ -100,13 +100,19 @@ What it never holds: passwords or password hashes. The dashboard login token
 unless you ask with `--with-secrets`; keep such a file private. The
 decoded-message database comes only with `--with-data`.
 
+Two host-local authorization choices are never exported, even with
+`--with-secrets`: `/etc/default/sdrbox` (which can enable open-network, TX and
+automatic disk import) and `/etc/sdrbox/tx-enabled`. Configure those choices
+deliberately on each destination after reviewing its network and radio setup.
+
 Applying a profile writes its files (an identical file is left alone; a
 different one is kept as `<name>.before-restore-<time>`), sets hostname,
 time zone, keyboard and locale (a zone or locale this system lacks is
 skipped and reported), enables `sdrbox.service` when the box was already
 configured, and installs the extra packages: right away when online,
 otherwise at the next boot with network (`sdrbox-profile-packages.service`;
-names that fail stay queued in `/var/lib/sdrbox/profile-packages.pending`).
+names that fail stay queued in the root-only
+`/var/lib/sdrbox-profile/packages.pending`).
 Features the source had and this box lacks are listed with how to add them
 (for example the GPU accelerator: `01-install.sh --gpu`).
 
@@ -114,11 +120,11 @@ Features the source had and this box lacks are listed with how to add them
 
 `sdrbox-profile.service` runs before first-boot setup, sdrbox and the desktop.
 It applies the first profile it finds, once (the sha256 of the applied file
-is kept in `/var/lib/sdrbox/profile.applied`):
+is kept in the root-only `/var/lib/sdrbox-profile/profile.applied`):
 
 | Where | Used on |
 | --- | --- |
-| `/var/lib/sdrbox/pending-profile.tar.gz` | every box (copy a file there and reboot) |
+| `/var/lib/sdrbox-profile/pending-profile.tar.gz` | every box (`sudo install -m 0600 FILE /var/lib/sdrbox-profile/pending-profile.tar.gz`, then reboot) |
 | data disk: `profiles/sdrbox-profile.tar.gz` | Live boots with `sdrbox.profile-from-disk=1` on the kernel command line, or systems with `SDRBOX_PROFILE_FROM_DISK=1` in `/etc/default/sdrbox` |
 | live stick, SDRBOXCFG partition: `sdrbox-profile.tar.gz` | Live sessions when the unique configuration partition can be matched to the boot stick |
 | `/boot/firmware/sdrbox-profile.tar.gz` | a box not yet configured (a fresh Raspberry Pi card) |
@@ -131,6 +137,27 @@ A data disk can supply settings and SSH keys. Only enable automatic import
 with a trusted disk connected. A checksum detects corruption but does not
 identify who made the profile. For custom destination paths, review the
 archive first with `sdrbox profile apply FILE --dry-run` and apply it manually.
+Every boot-time profile is first copied into root-owned staging and may write
+only the standard sdrbox destinations; the manual command remains the explicit
+route for a profile containing custom paths. Automatic profiles are limited to
+512 MiB compressed, 1 GiB per member, 2 GiB expanded and 10,000 members. This
+is ample for settings and logs while keeping an unattended Raspberry Pi boot
+bounded; use the reviewed manual command for a larger data-bearing profile.
+File contents are streamed during verify and restore rather than loaded whole
+into memory.
+
+On an installed system, unattended data-disk import additionally requires a
+POSIX filesystem whose `profiles/` directory and boot profile are root-owned
+and not group/other-writable. Filesystems such as exFAT cannot express that
+trust boundary: inspect their profile with `--dry-run`, then apply it manually
+or restage it with the root-only `sudo install` command above. Live media can
+still use an explicitly opted-in physical data disk because that session is
+already treating the attached disk as its configuration source.
+
+The former `/var/lib/sdrbox/pending-profile.tar.gz` location is intentionally
+not migrated or read: its parent belongs to the `sdr` service account, which
+could replace a root service's input. Restage an old pending profile explicitly
+with the `sudo install` command above after reviewing it.
 
 ### Three ways to use it
 

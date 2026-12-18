@@ -23,6 +23,7 @@ def test_parse_remotes():
         remotes.Remote("pi3", "10.0.0.7"),
     ]
     assert got[0].url == URL
+    assert got[0].dashboard_url == "https://sdrbox-pi.local:8080"
     assert remotes.parse(None) == [] and remotes.parse({}) == []
     assert remotes.parse({"x": {"host": "h", "port": 1234, "dashboard": 80}})[0].port == 1234
 
@@ -37,6 +38,8 @@ def test_parse_remotes():
         ({"pi": {"host": "h", "port": 0}}, "port must be"),
         ({"pi": {"host": "h", "port": True}}, "port must be"),
         ({"pi": {"host": "h", "user": "x"}}, "unknown key"),
+        ({"pi": {"host": "h", "dashboard_tls": "yes"}}, "true or false"),
+        ({"pi": {"host": "h", "dashboard_ca": "relative.pem"}}, "absolute path"),
     ],
 )
 def test_parse_rejects(raw, msg):
@@ -176,6 +179,7 @@ def test_tcp_open_reports_refusal():
 
 def test_dashboard_state():
     r = remotes.Remote("pi", "h")
+    seen = []
 
     class Resp:
         status = 200
@@ -187,8 +191,16 @@ def test_dashboard_state():
             return False
 
     assert (
-        remotes.dashboard_state(r, opener=lambda url, timeout: Resp()) == "dashboard up (HTTP 200)"
+        remotes.dashboard_state(r, opener=lambda url, timeout: seen.append(url) or Resp())
+        == "dashboard up (HTTP 200)"
     )
+    assert seen == ["https://h:8080/api/auth"]
+    plain = remotes.Remote("pi", "h", dashboard_tls=False)
+    seen.clear()
+    assert remotes.dashboard_state(
+        plain, opener=lambda url, timeout: seen.append(url) or Resp()
+    ).startswith("dashboard up")
+    assert seen == ["http://h:8080/api/auth"]
 
     def unauthorized(url, timeout):
         raise urllib.error.HTTPError(url, 401, "no", None, None)

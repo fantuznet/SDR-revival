@@ -183,7 +183,7 @@ check "kiosk=auto: a USB touch controller that reports as a tablet counts, a mou
 rm -rf "$SDR_KIOSK_SYS/class/input/event3" "$SDR_KIOSK_SYS/class/drm/card1-HDMI-A-2"
 printf 'kiosk=on\nmode=screensaver\nslides=map,decodes\ncontrol=0\ndim=22-6\n' > "$SDR_KIOSK_CONF"
 check "address carries the settings, never the token" bash -c \
-  "[[ \$('$K/sdr-kiosk' --print-url) == 'http://127.0.0.1:8080/kiosk?mode=screensaver&idle=120&slide=12&slides=map,decodes&control=0&dim=22-6&cursor=0' ]]"
+  "[[ \$('$K/sdr-kiosk' --print-url) == 'https://127.0.0.1:8080/kiosk?mode=screensaver&idle=120&slide=12&slides=map,decodes&control=0&dim=22-6&cursor=0' ]]"
 echo 'abcdefgh12345678' > "$W/token"; chmod 0644 "$W/token"
 printf 'kiosk=on\ntoken_file=%s\n' "$W/token" > "$SDR_KIOSK_CONF"
 check "token passed to this box's page" bash -c "'$K/sdr-kiosk' --status | grep -qx 'token: passed from $W/token'"
@@ -191,6 +191,56 @@ printf 'kiosk=on\nurl=http://sdrbox2.local:8080/kiosk\n' > "$SDR_KIOSK_CONF"
 check "this box's own token is not sent to another box" bash -c "'$K/sdr-kiosk' --status | grep -q '^token: not passed: url is another box'"
 printf 'kiosk=on\nurl=http://sdrbox2.local:8080/kiosk\ntoken_file=%s\n' "$W/token" > "$SDR_KIOSK_CONF"
 check "another box's token, when token_file names it" bash -c "'$K/sdr-kiosk' --status | grep -qx 'token: passed from $W/token'"
+mkdir -p "$W/browser-bin" "$W/browser-home"
+cat > "$W/browser-bin/chromium" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" > "$SDR_BROWSER_ARGS"
+EOF
+chmod +x "$W/browser-bin/chromium"
+printf 'kiosk=on\nbrowser=chromium\ntoken_file=%s\n' "$W/token" > "$SDR_KIOSK_CONF"
+export SDR_BROWSER_ARGS="$W/browser.args"
+check "Chromium argv never contains the dashboard token" bash -c \
+  "HOME='$W/browser-home' PATH='$W/browser-bin':\$PATH SDR_KIOSK_PYTHON=/bin/false '$K/sdr-kiosk' --inside 2>'$W/browser.err' &&
+   ! grep -F 'abcdefgh12345678' '$W/browser.args' && grep -q 'log in manually or use browser=webkit' '$W/browser.err'"
+unset SDR_BROWSER_ARGS
+
+# First boot can start the kiosk before sdrbox has generated its managed TLS
+# certificate. The readiness loop must discover the certificate without a
+# manual kiosk restart.
+mkdir -p "$W/late-bin"
+cat > "$W/late-bin/curl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >> "$SDR_LATE_CURL_ARGS"
+if [ ! -f "$SDR_LATE_CURL_STATE" ]; then
+  : > "$SDR_LATE_CURL_STATE"
+  printf '%s\n' certificate > "$SDR_LATE_CERT"
+  exit 1
+fi
+case " $* " in
+  *" --cacert $SDR_LATE_CERT "*) exit 0 ;;
+  *) exit 2 ;;
+esac
+EOF
+cat > "$W/late-bin/cage" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" > "$SDR_LATE_CAGE_ARGS"
+EOF
+cat > "$W/late-bin/chromium" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$W/late-bin/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$W/late-bin/"*
+export SDR_LATE_CERT="$W/late.crt" SDR_LATE_CURL_STATE="$W/late.state"
+export SDR_LATE_CURL_ARGS="$W/late-curl.args" SDR_LATE_CAGE_ARGS="$W/late-cage.args"
+printf 'kiosk=on\nbrowser=chromium\ntls_ca_file=%s\n' "$SDR_LATE_CERT" > "$SDR_KIOSK_CONF"
+check "readiness retry picks up a certificate provisioned after kiosk start" bash -c \
+  "PATH='$W/late-bin':\$PATH SDR_KIOSK_PYTHON=/bin/false '$K/sdr-kiosk' &&
+   grep -q -- '--cacert' '$SDR_LATE_CURL_ARGS' && test -s '$SDR_LATE_CAGE_ARGS'"
+unset SDR_LATE_CERT SDR_LATE_CURL_STATE SDR_LATE_CURL_ARGS SDR_LATE_CAGE_ARGS
 unset SDR_KIOSK_WAIT
 
 # ------------------------------------------------------------------ 3. install
@@ -207,6 +257,10 @@ check "WebKitGTK for the distro's Python" /usr/bin/python3 -c \
   'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); from gi.repository import WebKit2'
 check "kiosk files in /usr/lib/sdr-box/kiosk" bash -c \
   'for f in sdr-kiosk sdr-kiosk-setup sdr-kiosk-web; do test -x /usr/lib/sdr-box/kiosk/$f || exit 1; done; test -f /usr/lib/sdr-box/kiosk/kiosk-common.sh'
+check "kiosk pins the local TLS certificate without a global bypass" bash -c \
+  '! grep -q -- "--ignore-certificate-errors " /usr/lib/sdr-box/kiosk/sdr-kiosk &&
+   grep -q -- "--ignore-certificate-errors-spki-list" /usr/lib/sdr-box/kiosk/sdr-kiosk &&
+   grep -q -- "--cacert" /usr/lib/sdr-box/kiosk/sdr-kiosk'
 check "settings in /etc/sdr-box/kiosk.conf" grep -qx 'kiosk=auto' /etc/sdr-box/kiosk.conf
 check "kiosk service runs as sdr on tty7, enabled" bash -c \
   'grep -qx User=sdr /etc/systemd/system/sdr-kiosk.service && grep -qx TTYPath=/dev/tty7 /etc/systemd/system/sdr-kiosk.service \

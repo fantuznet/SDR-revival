@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -210,6 +211,21 @@ def test_layout_preserves_existing_files_and_permissions(tmp_path):
     (tmp_path / storage.MARK).write_text("existing")
     storage.make_layout(tmp_path, False, 0)
     assert (tmp_path / storage.MARK).read_text() == "existing"
+
+
+def test_posix_profiles_directory_is_root_controlled(tmp_path, monkeypatch):
+    chown = Mock()
+    monkeypatch.setattr(storage.os, "fchown", chown)
+    storage.make_layout(tmp_path, True, 46)
+    profiles = tmp_path / "profiles"
+    assert profiles.stat().st_mode & 0o7777 == 0o750
+    assert any(call.args[1:] == (0, 46) for call in chown.call_args_list)
+    assert (tmp_path / "captures").stat().st_mode & 0o7777 == 0o2775
+
+    # An old group-writable layout is tightened every time it is adopted.
+    profiles.chmod(0o2775)
+    storage.make_layout(tmp_path, True, 46)
+    assert profiles.stat().st_mode & 0o7777 == 0o750
 
 
 @pytest.mark.parametrize("name", [storage.MARK, "iq"])

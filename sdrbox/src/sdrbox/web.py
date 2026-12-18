@@ -6,16 +6,20 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import health
@@ -48,6 +52,227 @@ FEED_ON_PAGE = 60
 # them in the log viewer (/api/stations/<name>/log), so the live status only
 # carries them for a failed job (why it failed), and only these few.
 FAILED_TAIL = 3
+MAX_REQUEST_BODY = 1024 * 1024
+MAX_RF_IMPORT_BODY = 64 * 1024 * 1024
+MAX_LOGIN_BODY = 4096
+MAX_EVENT_CLIENTS = 32
+MAX_LOGIN_FAILURES = 8
+SESSION_MAX_AGE = 30 * 86400
+SESSION_CLOCK_SKEW = 300
+DEFAULT_TRUSTED_HOSTS = ("testserver", "localhost", "127.0.0.1", "::1")
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+def _body_limit_group(exc: BaseException) -> bool:
+    """BaseHTTPMiddleware may wrap receive errors in nested task groups."""
+    if isinstance(exc, _BodyTooLarge):
+        return True
+    return (
+        isinstance(exc, BaseExceptionGroup)
+        and bool(exc.exceptions)
+        and all(_body_limit_group(item) for item in exc.exceptions)
+    )
+
+
+class RequestBodyLimit:
+    """Bound Content-Length and chunked request bodies before JSON parsing.
+
+    Starlette only gained a built-in equivalent recently; keeping this small
+    ASGI middleware here preserves the project's FastAPI >= 0.110 support.
+    """
+
+    def __init__(self, app, maximum: int, path_limits: dict[str, int] | None = None):
+        self.app = app
+        self.maximum = maximum
+        self.path_limits = path_limits or {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        maximum = self.path_limits.get(scope.get("path", ""), self.maximum)
+        try:
+            length = int(Headers(scope=scope).get("content-length", "0"))
+        except ValueError:
+            length = 0
+        if length > maximum:
+            return await self._reject(scope, receive, send, maximum)
+
+        total = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal total
+            message = await receive()
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > maximum:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracked_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _BodyTooLarge:
+            if started:
+                raise
+            await self._reject(scope, receive, send, maximum)
+        except BaseExceptionGroup as exc:
+            if not _body_limit_group(exc) or started:
+                raise
+            await self._reject(scope, receive, send, maximum)
+
+    @staticmethod
+    async def _reject(scope, receive, send, maximum: int):
+        response = JSONResponse(
+            {"detail": f"request body too large (limit {maximum} bytes)"}, status_code=413
+        )
+        await response(scope, receive, send)
+
+
+def _host_name(value: str) -> str | None:
+    """Return the RFC Host name without its optional port (IPv6 included)."""
+    value = value.strip().lower()
+    if not value or any(c in value for c in "\x00\r\n/\\@"):
+        return None
+    if value.startswith("["):
+        match = re.fullmatch(r"\[([0-9a-f:.]+)\](?::(\d{1,5}))?", value)
+        if not match or (match.group(2) and not 1 <= int(match.group(2)) <= 65535):
+            return None
+        with contextlib.suppress(ValueError):
+            if ipaddress.ip_address(match.group(1)).version == 6:
+                return match.group(1)
+        return None
+    if value.count(":") > 1:  # IPv6 Host headers must use brackets.
+        return None
+    host, separator, port = value.rpartition(":")
+    if separator:
+        if not port.isdigit() or not 1 <= int(port) <= 65535:
+            return None
+        value = host
+    return value.rstrip(".") or None
+
+
+class TrustedHosts:
+    """Reject unrecognised Host headers, including correct bracketed IPv6."""
+
+    def __init__(self, app, allowed: tuple[str, ...] | list[str]):
+        self.app = app
+        self.allow_any = "*" in allowed
+        self.exact: set[str] = set()
+        self.suffixes: list[str] = []
+        for item in allowed:
+            pattern = item.strip().lower().rstrip(".")
+            if pattern == "*":
+                continue
+            if pattern.startswith("*.") and "*" not in pattern[2:]:
+                self.suffixes.append(pattern[2:])
+            elif "*" in pattern:
+                raise ValueError(f"invalid trusted-host pattern {item!r}")
+            else:
+                self.exact.add(pattern.strip("[]"))
+
+    async def __call__(self, scope, receive, send):
+        if self.allow_any or scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        host = _host_name(Headers(scope=scope).get("host", ""))
+        valid = bool(host) and (
+            host in self.exact
+            or any(host != suffix and host.endswith("." + suffix) for suffix in self.suffixes)
+        )
+        # A wildcard listener is often reached by a literal LAN IP that the
+        # machine hostname does not resolve to. Accept only the socket's local
+        # destination IP, never an arbitrary DNS name.
+        server_host = str((scope.get("server") or ("", 0))[0]).split("%", 1)[0]
+        if not valid and host and server_host:
+            with contextlib.suppress(ValueError):
+                valid = ipaddress.ip_address(host) == ipaddress.ip_address(server_host)
+        if not valid:
+            return await PlainTextResponse("Invalid host header", status_code=400)(
+                scope, receive, send
+            )
+        await self.app(scope, receive, send)
+
+
+class SecurityHeaders:
+    """Browser boundary headers without buffering streaming responses."""
+
+    CSP = (
+        "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
+        "form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "img-src 'self' data: blob: https://fastapi.tiangolo.com; "
+        "font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; "
+        "media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' http: https:"
+    )
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+
+        async def add_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("Content-Security-Policy", self.CSP)
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                headers.setdefault(
+                    "Permissions-Policy",
+                    "camera=(), microphone=(), geolocation=(self), payment=(), serial=(), usb=()",
+                )
+                if (path.startswith("/api/") or path in ("/metrics", "/openapi.json")) and (
+                    "cache-control" not in headers
+                ):
+                    headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, add_headers)
+
+
+class ClientBudget:
+    """Small non-blocking budget for long-lived browser event streams."""
+
+    def __init__(self, limit: int):
+        self.limit = max(0, limit)
+        self.active = 0
+        self._lock = asyncio.Lock()
+
+    async def acquire(self) -> bool:
+        async with self._lock:
+            if self.active >= self.limit:
+                return False
+            self.active += 1
+            return True
+
+    async def release(self) -> None:
+        async with self._lock:
+            self.active = max(0, self.active - 1)
+
+
+class FinalizedStreamingResponse(StreamingResponse):
+    """Release a lease even when sending response headers itself fails."""
+
+    def __init__(self, *args, finalize, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.finalize = finalize
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.finalize()
 
 
 class Compress:
@@ -117,9 +342,37 @@ def light_job(job: dict | None, state: str) -> dict | None:
     return out
 
 
-def session_value(token: str) -> str:
-    """What the login cookie holds: derived from the token, not the token itself."""
-    return hmac.new(token.encode(), b"sdrbox-session", hashlib.sha256).hexdigest()
+def session_value(token: str, now: float | None = None) -> str:
+    """A signed issuance time: the token itself never enters the cookie."""
+    issued = str(int(time.time() if now is None else now))
+    signature = hmac.new(
+        token.encode(), b"sdrbox-session:" + issued.encode(), hashlib.sha256
+    ).hexdigest()
+    return issued + "." + signature
+
+
+def valid_session(token: str, value: str, now: float | None = None) -> bool:
+    try:
+        issued_text, supplied = value.split(".", 1)
+        issued = int(issued_text)
+    except (ValueError, TypeError):
+        return False
+    current = int(time.time() if now is None else now)
+    if issued <= 0 or issued > current + SESSION_CLOCK_SKEW or current - issued > SESSION_MAX_AGE:
+        return False
+    expected = session_value(token, issued).split(".", 1)[1]
+    return hmac.compare_digest(supplied, expected)
+
+
+def _origin(value: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return parsed.scheme, parsed.hostname.lower().rstrip("."), port
+    except ValueError:
+        return None
 
 
 def create_app(
@@ -132,11 +385,15 @@ def create_app(
     token: str | None = None,
     stations_file: StationsFile | None = None,
     event_interval: float = 1.0,
+    trusted_hosts: tuple[str, ...] | list[str] = DEFAULT_TRUSTED_HOSTS,
+    secure_cookie: bool = False,
+    max_request_body: int = MAX_REQUEST_BODY,
+    max_event_clients: int = MAX_EVENT_CLIENTS,
 ) -> FastAPI:
     """token: require it (login cookie or `Authorization: Bearer`) for /api.
-    stations_file: allow station edits from the dashboard (`--allow-edit`)."""
+    stations_file: allow station edits from the dashboard (`--allow-edit`).
+    secure_cookie: force Secure cookies behind an HTTPS reverse proxy."""
     state: dict = {"health": []}
-    session = session_value(token) if token else None
     stop = threading.Event()
 
     def run_health() -> None:
@@ -178,13 +435,17 @@ def create_app(
         manager.shutdown()
 
     app = FastAPI(title="sdrbox", lifespan=lifespan)
+    event_budget = ClientBudget(max_event_clients)
+    login_budget = ClientBudget(MAX_LOGIN_FAILURES)
+    app.state.event_budget = event_budget
+    app.state.login_budget = login_budget
 
     def authorized(request: Request) -> bool:
-        if session is None:
+        if token is None:
             return True
         cookie = request.cookies.get(COOKIE, "")
         bearer = request.headers.get("authorization", "")
-        if cookie and hmac.compare_digest(cookie, session):
+        if cookie and valid_session(token, cookie):
             return True
         if bearer.lower().startswith("bearer ") and token:
             return hmac.compare_digest(bearer[7:].strip(), token)
@@ -192,19 +453,36 @@ def create_app(
 
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
-        # The dashboard has no login, so a web page open in any browser on
-        # the LAN could otherwise POST here (start/stop stations, restart
-        # OpenWebRX+). Browsers only send a custom header cross-site after a
-        # CORS preflight, which this app never grants.
+        # The dashboard may have no login. A page from another site could
+        # otherwise POST controls or start resource-owning GET streams (for
+        # example a spectrum feed) on loopback/the LAN. Browser provenance
+        # headers protect both; direct CLI clients legitimately omit them.
+        path = request.url.path
+        if path.startswith("/api/"):
+            fetch_site = request.headers.get("sec-fetch-site", "").lower()
+            supplied_origin = request.headers.get("origin")
+            expected_origin = _origin(f"{request.url.scheme}://{request.headers.get('host', '')}")
+            if (fetch_site and fetch_site not in ("same-origin", "none")) or (
+                supplied_origin is not None and _origin(supplied_origin) != expected_origin
+            ):
+                return JSONResponse({"detail": "cross-origin API request refused"}, status_code=403)
         if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": f"missing {CSRF_HEADER} header"}, status_code=403)
-        path = request.url.path
         if not (path in OPEN_PATHS or path.startswith("/static/") or authorized(request)):
             return JSONResponse({"detail": "login required"}, status_code=401)
         return await call_next(request)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.add_middleware(
+        RequestBodyLimit,
+        maximum=max_request_body,
+        path_limits={"/api/login": MAX_LOGIN_BODY, "/api/rfmap/import": MAX_RF_IMPORT_BODY},
+    )
+    app.add_middleware(TrustedHosts, allowed=tuple(trusted_hosts))
     app.add_middleware(Compress)
+    # Added last so rejected hosts, oversized bodies and endpoint errors get
+    # the same browser protections as successful responses.
+    app.add_middleware(SecurityHeaders)
 
     def guard(fn, *args):
         try:
@@ -230,7 +508,7 @@ def create_app(
 
     @app.get("/api/auth")
     def auth(request: Request):
-        return {"required": session is not None, "ok": authorized(request)}
+        return {"required": token is not None, "ok": authorized(request)}
 
     @app.post("/api/login")
     async def login(request: Request):
@@ -239,21 +517,40 @@ def create_app(
         except ValueError:
             body = {}
         given = str(body.get("token", "")) if isinstance(body, dict) else ""
-        if session is None:
+        if token is None:
             return {"ok": True}
-        if not (token and hmac.compare_digest(given, token)):
-            await asyncio.sleep(0.5)  # slow down guessing
-            raise HTTPException(401, "wrong token")
+        # Reserve before comparing: otherwise a saturated delay budget would
+        # return immediate 429s for wrong guesses but 200 for the right one,
+        # allowing comparisons at the attacker's request rate.
+        if not await login_budget.acquire():
+            raise HTTPException(429, "too many login attempts", headers={"Retry-After": "1"})
+        try:
+            if not (token and hmac.compare_digest(given, token)):
+                await asyncio.sleep(0.5)  # slow down guessing without unbounded sleepers
+                raise HTTPException(401, "wrong token")
+        finally:
+            await login_budget.release()
         resp = JSONResponse({"ok": True})
         resp.set_cookie(
-            COOKIE, session, max_age=30 * 86400, httponly=True, samesite="strict", path="/"
+            COOKIE,
+            session_value(token),
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            samesite="strict",
+            secure=secure_cookie or request.url.scheme == "https",
+            path="/",
         )
         return resp
 
     @app.post("/api/logout")
-    def logout():
+    def logout(request: Request):
         resp = JSONResponse({"ok": True})
-        resp.delete_cookie(COOKIE, path="/")
+        resp.delete_cookie(
+            COOKIE,
+            path="/",
+            samesite="strict",
+            secure=secure_cookie or request.url.scheme == "https",
+        )
         return resp
 
     def status_payload() -> dict:
@@ -296,6 +593,12 @@ def create_app(
         whole feed ("feed"). once=1 / limit=N: stop after 1 / N events.
         """
         limit = 1 if once else max(0, limit)
+        if not await event_budget.acquire():
+            return JSONResponse(
+                {"detail": f"too many event streams (limit {event_budget.limit})"},
+                status_code=503,
+                headers={"Retry-After": "3"},
+            )
 
         async def stream():
             last_parts: dict[str, str] | None = None
@@ -346,8 +649,9 @@ def create_app(
                 if await request.is_disconnected():
                     return
 
-        return StreamingResponse(
+        return FinalizedStreamingResponse(
             stream(),
+            finalize=event_budget.release,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

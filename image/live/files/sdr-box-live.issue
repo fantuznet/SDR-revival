@@ -1,4 +1,4 @@
-SDR box live - dashboard: http://\4:8080 (from your LAN)
+SDR box live - dashboard: https://\4:8080 (from your LAN; verify the certificate)
   Install to a disk:  sudo sdrbox-live install
   Keep changes:       sudo sdrbox-live persistence, then boot "Try with persistence"
   USB data disk:      sudo sdrbox-live data-disk (recordings, logs, settings off the stick and RAM)

@@ -34,7 +34,8 @@ Uses:
     network is up (sdrbox-profile-packages.service).
   * Raspberry Pi: put sdrbox-profile.tar.gz on the boot partition next to
     sdrbox-credentials.txt; it is applied at the first boot.
-  * Any box: sudo cp FILE /var/lib/sdrbox/pending-profile.tar.gz, reboot.
+  * Any box: sudo install -m 0600 FILE
+    /var/lib/sdrbox-profile/pending-profile.tar.gz, reboot.
 
 An installed system does not apply profiles from removable disks by itself
 (someone could plug one in); set SDRBOX_PROFILE_FROM_DISK=1 in
@@ -46,16 +47,18 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import hashlib
+import io
 import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -64,10 +67,28 @@ from . import __version__, backup, storage
 FORMAT = 1
 PROFILE_MEMBER = "profile.yaml"
 SECRET_NAMES = ("token", "*token*", "*.key", "*.pem", "*secret*", "*password*", "*.psk")
-STATE = Path("/var/lib/sdrbox")
-PENDING = STATE / "pending-profile.tar.gz"
-APPLIED = STATE / "profile.applied"
-PACKAGES_PENDING = STATE / "profile-packages.pending"
+HOST_LOCAL_PROFILE_MEMBERS = {("items", "sdrbox-etc", "tx-enabled")}
+# Boot-time profiles are unprompted inputs, so they have a much smaller budget
+# than an explicitly restored backup (which may legitimately hold a large
+# message database).  A larger profile can still be inspected and applied by
+# an administrator with `sdrbox profile apply`.
+MAX_AUTOMATIC_ARCHIVE_BYTES = 512 * 1024**2
+MAX_AUTOMATIC_EXPANDED_BYTES = 2 * 1024**3
+MAX_AUTOMATIC_MEMBER_BYTES = 1024**3
+MAX_AUTOMATIC_MEMBERS = 10_000
+MAX_AUTHORIZED_KEYS_BYTES = 4 * 1024**2
+MAX_MERGED_AUTHORIZED_KEYS_BYTES = 8 * 1024**2
+MAX_AUTHORIZED_KEYS_LINES = 20_000
+MAX_PROFILE_PACKAGES = 256
+MAX_PACKAGE_NAME_BYTES = 128
+# Root services consume these files.  They must not live under /var/lib/sdrbox,
+# whose owner is the unprivileged service account: owning the parent directory
+# lets that account replace even a root-owned file between validation and use.
+ROOT_STATE = Path("/var/lib/sdrbox-profile")
+PENDING = ROOT_STATE / "pending-profile.tar.gz"
+APPLIED = ROOT_STATE / "profile.applied"
+APPLIED_ARCHIVE = ROOT_STATE / "profile-applied.tar.gz"
+PACKAGES_PENDING = ROOT_STATE / "packages.pending"
 ETC_COPY = Path("/etc/sdrbox/profile.yaml")
 CFG_LABEL = "SDRBOXCFG"
 PI_BOOT = Path("/boot/firmware")
@@ -145,6 +166,10 @@ def items(
 ) -> list[backup.Item]:
     out = []
     for item in backup.default_items(config_path):
+        if item.name == "sdrbox-defaults":
+            # Startup relaxations (TX, open-network, trusted hosts and disk
+            # auto-import) are per-machine root choices, not portable settings.
+            continue
         if item.name == "messages" and not with_data:
             continue
         if item.name == "openwebrx" and not with_secrets:
@@ -156,8 +181,38 @@ def items(
     return out
 
 
+def automatic_items() -> list[backup.Item]:
+    """Destinations an unattended profile may restore.
+
+    Do not derive this list from stations.yaml: dashboard editing deliberately
+    makes that file writable by the service account, so a configured database
+    or OpenWebRX path is not a root trust anchor.  Profiles with custom paths
+    remain supported through the explicit, manual ``profile apply`` command.
+    """
+    out = [
+        # Directory items intentionally admit future files below these exact
+        # roots; backup's member validation prevents `..`, absolute and link
+        # escapes.  Do not also list stations.yaml: it is already below
+        # sdrbox-etc, and overlapping entries would make restore order matter.
+        backup.Item("sdrbox-etc", Path("/etc/sdrbox"), "dir"),
+        backup.Item("box-settings", Path("/etc/sdr-box.conf"), "file"),
+        backup.Item("tx-bands", Path("/etc/sdrdsp/tx-bands.toml"), "file"),
+        backup.Item("messages", Path("/var/lib/sdrbox/messages.db"), "sqlite"),
+        backup.Item("calibration", Path("/var/lib/sdrbox/calibration"), "dir"),
+        backup.Item("tdoa-fixes", Path("/var/lib/sdrbox/tdoa"), "dir"),
+        backup.Item("tx-audit", Path("/var/lib/sdrbox/tx-audit.jsonl"), "file"),
+        backup.Item("gain", Path("/var/lib/sdrbox/gain/tuning.json"), "file"),
+        backup.Item("openwebrx", Path("/var/lib/openwebrx"), "dir"),
+    ]
+    if user := login_user():
+        out.append(backup.Item("ssh-keys", user[1] / ".ssh" / "authorized_keys", "file"))
+    return out
+
+
 def secret_filter(with_secrets: bool):
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        if PurePosixPath(info.name).parts in HOST_LOCAL_PROFILE_MEMBERS:
+            return None
         if with_secrets:
             return info
         base = info.name.rsplit("/", 1)[-1]
@@ -269,9 +324,21 @@ def validate(prof: dict) -> list[str]:
         errors.append(f"system.locale: bad locale {sysinfo['locale']!r}")
     pkgs = prof.get("packages") or []
     if not isinstance(pkgs, list) or not all(
-        isinstance(p, str) and PKG_RE.fullmatch(p) for p in pkgs
+        isinstance(p, str) and len(p.encode()) <= MAX_PACKAGE_NAME_BYTES and PKG_RE.fullmatch(p)
+        for p in pkgs
     ):
         errors.append("packages: must be a list of Debian package names")
+    elif len(pkgs) > MAX_PROFILE_PACKAGES:
+        errors.append(f"packages: at most {MAX_PROFILE_PACKAGES} names")
+    features = prof.get("features") or {}
+    if (
+        not isinstance(features, dict)
+        or len(features) > len(FEATURE_HINTS) + 16
+        or not all(
+            isinstance(name, str) and isinstance(wanted, bool) for name, wanted in features.items()
+        )
+    ):
+        errors.append("features: must be a small mapping of names to booleans")
     return errors
 
 
@@ -312,8 +379,77 @@ def export(
 
 def _publish(archive: Path, dest: Path, *, private: bool = False) -> None:
     """Use a sibling temporary file so interrupted copies preserve the last export."""
+    archive = Path(os.path.abspath(archive))
+    dest = Path(os.path.abspath(dest))
+    if backup._secure_dirfd_available():
+        try:
+            with (
+                backup._regular_source(archive) as (src, source_stat),
+                backup._open_parent_fd(dest) as parent_fd,
+            ):
+                if source_stat.st_size > backup.MAX_ARCHIVE_BYTES:
+                    raise ProfileError(
+                        f"{archive}: profile exceeds {backup.MAX_ARCHIVE_BYTES} bytes"
+                    )
+                try:
+                    existing = os.stat(dest.name, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    existing = None
+                if existing is not None and not stat.S_ISREG(existing.st_mode):
+                    raise ProfileError(f"refusing non-regular profile destination {dest}")
+
+                temp_name, temp_fd = backup._temporary_at(parent_fd, dest.name)
+                try:
+                    reader = backup._HashingReader(src, source_stat.st_size)
+                    with os.fdopen(os.dup(temp_fd), "w+b") as dst:
+                        shutil.copyfileobj(reader, dst)
+                        dst.flush()
+                        os.fsync(dst.fileno())
+                    if reader.size != source_stat.st_size:
+                        raise ProfileError(f"failed to verify the copy on {dest.parent}")
+                    source_after = os.fstat(src.fileno())
+                    if (
+                        source_after.st_size != source_stat.st_size
+                        or source_after.st_mtime_ns != source_stat.st_mtime_ns
+                        or source_after.st_ctime_ns != source_stat.st_ctime_ns
+                    ):
+                        raise ProfileError(f"{archive}: profile changed while it was copied")
+                    os.fchmod(temp_fd, 0o600)
+                    if private and os.fstat(temp_fd).st_mode & 0o077:
+                        raise ProfileError(
+                            "choose a private filesystem for profiles with data or secrets"
+                        )
+                    if not backup._same_fds(src.fileno(), temp_fd):
+                        raise ProfileError(f"failed to verify the copy on {dest.parent}")
+                    os.fsync(temp_fd)
+                    expected = os.fstat(temp_fd)
+                    named = os.stat(temp_name, dir_fd=parent_fd, follow_symlinks=False)
+                    if not stat.S_ISREG(named.st_mode) or not backup._same_inode(expected, named):
+                        raise ProfileError(f"temporary profile for {dest} was replaced")
+                    os.replace(
+                        temp_name,
+                        dest.name,
+                        src_dir_fd=parent_fd,
+                        dst_dir_fd=parent_fd,
+                    )
+                    temp_name = ""
+                    with contextlib.suppress(OSError):
+                        os.fsync(parent_fd)
+                finally:
+                    os.close(temp_fd)
+                    if temp_name:
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(temp_name, dir_fd=parent_fd)
+            return
+        except backup.RestoreError as exc:
+            raise ProfileError(str(exc)) from None
+
+    # Portable fallback. Profile auto-application is a POSIX feature; this is
+    # retained for inspecting/exporting profiles on platforms without dir-fds.
     if dest.is_symlink() or dest.parent.resolve() != dest.parent.absolute():
         raise ProfileError(f"refusing a link in the profile destination {dest}")
+    if archive.is_symlink() or archive.stat().st_size > backup.MAX_ARCHIVE_BYTES:
+        raise ProfileError(f"refusing unsafe profile source {archive}")
     tmp = None
     try:
         with (
@@ -402,19 +538,47 @@ def copy_to_stick(archive: Path, run: Run = _run) -> str:
 # -- apply --------------------------------------------------------------------
 
 
-def read_archive(archive: Path) -> tuple[dict, dict]:
+def read_archive(archive: Path, *, automatic: bool = False) -> tuple[dict, dict]:
     """(profile, manifest) of a profile archive."""
-    import json
-
     try:
+        backup._preflight_tar_stream(
+            archive,
+            max_archive_bytes=(
+                MAX_AUTOMATIC_ARCHIVE_BYTES if automatic else backup.MAX_ARCHIVE_BYTES
+            ),
+            max_members=MAX_AUTOMATIC_MEMBERS if automatic else backup.MAX_MEMBERS,
+            max_member_bytes=(MAX_AUTOMATIC_MEMBER_BYTES if automatic else backup.MAX_MEMBER_BYTES),
+            max_expanded_bytes=(
+                MAX_AUTOMATIC_EXPANDED_BYTES if automatic else backup.MAX_EXPANDED_BYTES
+            ),
+        )
         with tarfile.open(archive, "r:gz") as tar:
+            members = backup.archive_members(
+                tar,
+                archive,
+                max_members=MAX_AUTOMATIC_MEMBERS if automatic else backup.MAX_MEMBERS,
+                max_member_bytes=(
+                    MAX_AUTOMATIC_MEMBER_BYTES if automatic else backup.MAX_MEMBER_BYTES
+                ),
+                max_expanded_bytes=(
+                    MAX_AUTOMATIC_EXPANDED_BYTES if automatic else backup.MAX_EXPANDED_BYTES
+                ),
+            )
             try:
-                prof = load_yaml(tar.extractfile(PROFILE_MEMBER).read().decode())  # type: ignore[union-attr]
-            except (KeyError, AttributeError):
+                found = [member for member in members if member.name == PROFILE_MEMBER]
+                if len(found) != 1:
+                    raise KeyError(PROFILE_MEMBER)
+                raw = backup.read_member_bytes(
+                    tar, found[0], archive, backup.MAX_METADATA_BYTES
+                ).decode()
+                prof = load_yaml(raw)
+            except (KeyError, AttributeError, UnicodeError):
                 raise ProfileError(
                     f"{archive}: not an sdrbox profile (no {PROFILE_MEMBER})"
                 ) from None
-            manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
+            manifest = backup._read_manifest(tar, archive, members)
+    except backup.RestoreError as exc:
+        raise ProfileError(str(exc)) from None
     except (OSError, tarfile.TarError, ValueError, EOFError, AttributeError, KeyError) as exc:
         if isinstance(exc, ProfileError):
             raise
@@ -441,19 +605,114 @@ def read_archive(archive: Path) -> tuple[dict, dict]:
 
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
+    try:
+        with backup._regular_source(path) as (source, before):
+            if before.st_size > backup.MAX_ARCHIVE_BYTES:
+                raise ProfileError(f"{path}: profile exceeds {backup.MAX_ARCHIVE_BYTES} bytes")
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                h.update(chunk)
+            after = os.fstat(source.fileno())
+            if (
+                not backup._same_inode(before, after)
+                or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_ctime_ns != after.st_ctime_ns
+            ):
+                raise ProfileError(f"{path}: profile changed while it was hashed")
+    except backup.RestoreError as exc:
+        raise ProfileError(str(exc)) from None
     return h.hexdigest()
+
+
+def _atomic_text(
+    path: Path,
+    text: str,
+    *,
+    mode: int,
+    private_parent: bool = False,
+    root_owned: bool = False,
+) -> None:
+    """Write text through a pinned parent and publish one regular inode."""
+    path = Path(os.path.abspath(path))
+    data = text.encode()
+    if backup._secure_dirfd_available():
+        try:
+            with backup._open_parent_fd(path) as parent_fd:
+                if private_parent:
+                    if os.geteuid() == 0:
+                        os.fchown(parent_fd, 0, 0)
+                    os.fchmod(parent_fd, 0o700)
+                try:
+                    existing = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    existing = None
+                if existing is not None and not stat.S_ISREG(existing.st_mode):
+                    raise ProfileError(f"refusing non-regular state destination {path}")
+                temp_name, temp_fd = backup._temporary_at(parent_fd, path.name)
+                try:
+                    with os.fdopen(os.dup(temp_fd), "wb") as destination:
+                        destination.write(data)
+                        destination.flush()
+                        os.fsync(destination.fileno())
+                    if root_owned and os.geteuid() == 0:
+                        os.fchown(temp_fd, 0, 0)
+                    os.fchmod(temp_fd, mode)
+                    os.fsync(temp_fd)
+                    expected = os.fstat(temp_fd)
+                    named = os.stat(temp_name, dir_fd=parent_fd, follow_symlinks=False)
+                    if not stat.S_ISREG(named.st_mode) or not backup._same_inode(expected, named):
+                        raise ProfileError(f"temporary state file for {path} was replaced")
+                    os.replace(
+                        temp_name,
+                        path.name,
+                        src_dir_fd=parent_fd,
+                        dst_dir_fd=parent_fd,
+                    )
+                    temp_name = ""
+                    with contextlib.suppress(OSError):
+                        os.fsync(parent_fd)
+                finally:
+                    os.close(temp_fd)
+                    if temp_name:
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(temp_name, dir_fd=parent_fd)
+            return
+        except backup.RestoreError as exc:
+            raise ProfileError(str(exc)) from None
+
+    path.parent.mkdir(mode=0o700 if private_parent else 0o755, parents=True, exist_ok=True)
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ProfileError(f"refusing a link in state destination {path}")
+    if private_parent:
+        os.chmod(path.parent, 0o700)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=path.parent, prefix=f".{path.name}.", delete=False
+        ) as fh:
+            tmp = Path(fh.name)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), mode)
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Atomically write a root-consumed state file in its private directory."""
+    _atomic_text(path, text, mode=0o600, private_parent=True, root_owned=True)
 
 
 def mark_applied(archive: Path, root: Path = Path("/")) -> None:
     marker = _under(root, APPLIED)
-    try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"{sha256(archive)} {archive.name}\n")
-    except OSError:
-        pass  # not root: nothing to remember
+    # A non-root interactive export may not be able to record the marker.
+    with contextlib.suppress(OSError, ProfileError):
+        _write_private(marker, f"{sha256(archive)} {archive.name}\n")
 
 
 def already_applied(archive: Path, root: Path = Path("/")) -> bool:
@@ -531,23 +790,120 @@ def apply_system(
     return done
 
 
-def merge_keys(target: Path, before: str) -> None:
-    """authorized_keys: keep the keys that were there (e.g. from the stick's
-    sdrbox-credentials.txt) and add the profile's."""
-    lines = [ln for ln in before.splitlines() if ln.strip()]
-    for ln in _read(target).splitlines():
-        if ln.strip() and ln not in lines:
-            lines.append(ln)
-    target.write_text("\n".join(lines) + "\n")
-    home = target.parent.parent
+def _read_authorized_keys(target: Path) -> str:
+    """Read a regular key file without following a user-controlled link."""
+    if backup._secure_dirfd_available():
+        with backup._open_parent_fd(target) as parent_fd:
+            fd, _existing = backup._existing_at(parent_fd, target.name)
+            if fd is None:
+                return ""
+            with os.fdopen(fd, "rb") as source:
+                data = source.read(MAX_AUTHORIZED_KEYS_BYTES + 1)
+            if len(data) > MAX_AUTHORIZED_KEYS_BYTES:
+                raise ProfileError(f"{target}: authorized_keys is too large")
+            return data.decode(errors="replace")
+    if target.is_symlink() or target.parent.is_symlink():
+        raise ProfileError(f"refusing a link in {target}")
     try:
-        st = home.stat()
-        for p in (target.parent, target):
-            os.chown(p, st.st_uid, st.st_gid)
+        data = target.read_bytes()
+    except OSError:
+        return ""
+    if len(data) > MAX_AUTHORIZED_KEYS_BYTES:
+        raise ProfileError(f"{target}: authorized_keys is too large")
+    return data.decode(errors="replace")
+
+
+def _merge_keys_secure(target: Path, data: bytes) -> None:
+    with backup._open_parent_fd(target) as parent_fd:
+        # The descriptor stays attached to the same .ssh directory even if its
+        # owner renames or replaces that pathname during profile application.
+        owner = os.fstat(parent_fd)
+        temp_name, temp_fd = backup._temporary_at(parent_fd, target.name)
+        try:
+            with os.fdopen(os.dup(temp_fd), "wb") as destination:
+                destination.write(data)
+                destination.flush()
+                os.fsync(destination.fileno())
+            if os.geteuid() == 0:
+                os.fchown(temp_fd, owner.st_uid, owner.st_gid)
+            os.fchmod(temp_fd, 0o600)
+            os.fsync(temp_fd)
+            expected = os.fstat(temp_fd)
+            named = os.stat(temp_name, dir_fd=parent_fd, follow_symlinks=False)
+            if named.st_dev != expected.st_dev or named.st_ino != expected.st_ino:
+                raise ProfileError(f"temporary key file for {target} was replaced")
+            os.replace(
+                temp_name,
+                target.name,
+                src_dir_fd=parent_fd,
+                dst_dir_fd=parent_fd,
+            )
+            temp_name = ""
+            installed = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+            if (
+                not stat.S_ISREG(installed.st_mode)
+                or installed.st_dev != expected.st_dev
+                or installed.st_ino != expected.st_ino
+            ):
+                raise ProfileError(f"key file {target} changed during replacement")
+            directory_fd = os.open(
+                ".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd
+            )
+            try:
+                if os.geteuid() == 0:
+                    os.fchown(directory_fd, owner.st_uid, owner.st_gid)
+                os.fchmod(directory_fd, 0o700)
+                with contextlib.suppress(OSError):
+                    os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            os.close(temp_fd)
+            if temp_name:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temp_name, dir_fd=parent_fd)
+
+
+def merge_keys(target: Path, before: str) -> None:
+    """authorized_keys: keep existing keys and add the profile's, atomically."""
+    lines: list[bytes] = []
+    seen: set[str] = set()
+    count = 0
+    size = 0
+    for text in (before, _read_authorized_keys(target)):
+        for raw in io.StringIO(text):
+            line = raw.rstrip("\r\n")
+            if not line.strip():
+                continue
+            count += 1
+            if count > MAX_AUTHORIZED_KEYS_LINES:
+                raise ProfileError(
+                    f"authorized_keys has more than {MAX_AUTHORIZED_KEYS_LINES} lines"
+                )
+            if line in seen:
+                continue
+            encoded = line.encode() + b"\n"
+            size += len(encoded)
+            if size > MAX_MERGED_AUTHORIZED_KEYS_BYTES:
+                raise ProfileError("merged authorized_keys is too large")
+            seen.add(line)
+            lines.append(encoded)
+    data = b"".join(lines)
+    if backup._secure_dirfd_available():
+        _merge_keys_secure(target, data)
+        return
+    # Profiles are a Unix provisioning feature; this fallback keeps offline
+    # tooling functional where POSIX directory-relative APIs do not exist.
+    if target.is_symlink() or target.parent.is_symlink():
+        raise ProfileError(f"refusing a link in {target}")
+    target.write_bytes(data)
+    home = target.parent.parent
+    with contextlib.suppress(OSError):
+        owner = home.stat()
+        for path in (target.parent, target):
+            os.chown(path, owner.st_uid, owner.st_gid)
         os.chmod(target.parent, 0o700)
         os.chmod(target, 0o600)
-    except OSError:
-        pass
 
 
 def apply(
@@ -556,22 +912,41 @@ def apply(
     packages: bool = True,
     keep_hostname: bool = False,
     run: Run = _run,
+    *,
+    _snapshot: bool = True,
 ) -> list[str]:
     """Set the system under root up from the profile. Returns what was done."""
+    if _snapshot:
+        # Profile metadata, restored files and package/system actions must all
+        # come from the same immutable bytes, even for a user-writable source.
+        with backup.snapshot_archive(archive) as staged:
+            return apply(
+                staged,
+                root,
+                packages,
+                keep_hostname,
+                run,
+                _snapshot=False,
+            )
+    root = root.resolve()
     prof, manifest = read_archive(archive)
     live_root = root == Path("/")
     done: list[str] = []
     keys = next((Path(i["path"]) for i in manifest["items"] if i["name"] == "ssh-keys"), None)
-    keys_before = _read(_under(root, keys)) if keys else ""
-    written = backup.restore(archive, root)
-    if keys and _under(root, keys).exists():
+    keys_before = _read_authorized_keys(_under(root, keys)) if keys else ""
+    written = backup._restore_snapshot(archive, root)
+    if keys:
         merge_keys(_under(root, keys), keys_before)
     done.append(f"{len(written)} file(s) written")
     done += apply_system(prof.get("system") or {}, root, live_root, run, keep_hostname)
     etc_copy = _under(root, ETC_COPY)
-    etc_copy.parent.mkdir(parents=True, exist_ok=True)
     keep = {k: prof[k] for k in ("format", "name", "system", "packages") if k in prof}
-    etc_copy.write_text(yaml.safe_dump(keep, sort_keys=False))
+    _atomic_text(
+        etc_copy,
+        yaml.safe_dump(keep, sort_keys=False),
+        mode=0o644,
+        root_owned=True,
+    )
     # A configured box (stations file written by setup) runs sdrbox at boot.
     if _under(root, "/etc/sdrbox/.configured").exists():
         if live_root:
@@ -583,8 +958,7 @@ def apply(
     missing = [p for p in prof.get("packages") or [] if not installed(p, root, run)]
     if missing:
         pend = _under(root, PACKAGES_PENDING)
-        pend.parent.mkdir(parents=True, exist_ok=True)
-        pend.write_text("\n".join(missing) + "\n")
+        _write_private(pend, "\n".join(missing) + "\n")
         if packages and live_root and Path("/run/systemd/system").exists():
             run(["systemctl", "start", "--no-block", "sdrbox-profile-packages.service"])
             done.append(f"installing {len(missing)} package(s) once online: {' '.join(missing)}")
@@ -602,7 +976,11 @@ def apply(
 
 
 def install_packages(run: Run = _run, pending: Path = PACKAGES_PENDING) -> tuple[bool, str]:
-    pkgs = [p for p in _read(pending).split() if PKG_RE.match(p)]
+    pkgs = [p for p in _read(pending).split() if PKG_RE.fullmatch(p)]
+    if len(pkgs) > MAX_PROFILE_PACKAGES or any(
+        len(package.encode()) > MAX_PACKAGE_NAME_BYTES for package in pkgs
+    ):
+        return False, "pending package list exceeds the safety limit"
     if not pkgs:
         pending.unlink(missing_ok=True)
         return True, "nothing to install"
@@ -616,7 +994,7 @@ def install_packages(run: Run = _run, pending: Path = PACKAGES_PENDING) -> tuple
             if run(["apt-get", "install", "-y", "-q", p], env=env).returncode != 0:
                 failed.append(p)
         if failed:
-            pending.write_text("\n".join(failed) + "\n")
+            _write_private(pending, "\n".join(failed) + "\n")
             return False, f"could not install: {' '.join(failed)}"
     pending.unlink(missing_ok=True)
     return True, f"installed {' '.join(pkgs)}"
@@ -653,8 +1031,8 @@ def configured() -> bool:
 def candidates(run: Run = _run, mount_disk: bool = True) -> list[tuple[Path, str]]:
     """Profiles a boot may apply, best first, as (path, where)."""
     found: list[tuple[Path, str]] = []
-    if PENDING.is_file():
-        found.append((PENDING, "pending (/var/lib/sdrbox)"))
+    if PENDING.is_file() and not PENDING.is_symlink():
+        found.append((PENDING, f"pending ({PENDING.parent})"))
     live = is_live()
     if disk_profiles_enabled(live):
         dev = storage.find_device()
@@ -685,9 +1063,28 @@ def candidates(run: Run = _run, mount_disk: bool = True) -> list[tuple[Path, str
                     found.append((copy, f"live stick ({CFG_LABEL})"))
     if not configured():
         pi = PI_BOOT / storage.BOOT_PROFILE
-        if pi.is_file():
+        if pi.is_file() and not pi.is_symlink():
             found.append((pi, "boot partition"))
     return found
+
+
+def _check_automatic_destinations(manifest: dict) -> None:
+    allowed = {(item.name, str(item.path), item.kind) for item in automatic_items()}
+    for entry in manifest["items"]:
+        destination = (entry["name"], entry["path"], entry["kind"])
+        if destination not in allowed:
+            raise ProfileError("custom profile destinations require manual review")
+    if any(
+        PurePosixPath(name).parts in HOST_LOCAL_PROFILE_MEMBERS
+        for name in manifest["checksums"]
+        if isinstance(name, str)
+    ):
+        raise ProfileError("host-local TX enablement cannot be applied automatically")
+
+
+def _private_automatic_source(path: Path, where: str) -> bool:
+    """Sources that persist on an installed system cross the sdr/root boundary."""
+    return path == PENDING or (where == "data disk" and not is_live())
 
 
 def autoapply(out, run: Run = _run, wait: float = 0) -> int:
@@ -704,32 +1101,27 @@ def autoapply(out, run: Run = _run, wait: float = 0) -> int:
         out.write("no profile to apply\n")
         return 0
     path, where = found[0]
-    if already_applied(path):
-        out.write(f"profile from {where} already applied\n")
-        return 0
     try:
-        if path == PENDING:
-            done = apply(path, run=run)
-        else:
-            # Freeze the removable input while validating and restoring it.
-            with tempfile.TemporaryDirectory() as folder:
-                staged = Path(folder) / storage.BOOT_PROFILE
-                _publish(path, staged, private=True)
-                _, manifest = read_archive(staged)
-                allowed = {
-                    (i.name, str(i.path), i.kind)
-                    for i in items(Path("/etc/sdrbox/stations.yaml"), True, True)
-                }
-                for entry in manifest["items"]:
-                    if (entry["name"], entry["path"], entry["kind"]) not in allowed:
-                        raise ProfileError("custom profile destinations require manual review")
-                done = apply(staged, run=run)
+        # Open once without following links, then freeze into a root-private
+        # snapshot *before* hashing or parsing. Persistent installed-system
+        # sources must additionally be root-owned and non-writable to `sdr`.
+        with backup.snapshot_archive(
+            path,
+            max_bytes=MAX_AUTOMATIC_ARCHIVE_BYTES,
+            require_root_private=_private_automatic_source(path, where),
+        ) as staged:
+            if already_applied(staged):
+                out.write(f"profile from {where} already applied\n")
+                return 0
+            _, manifest = read_archive(staged, automatic=True)
+            _check_automatic_destinations(manifest)
+            done = apply(staged, run=run, _snapshot=False)
     except (ProfileError, backup.RestoreError, OSError) as exc:
         out.write(f"error: profile from {where}: {exc}\n")
         return 1
     out.write(f"applied profile from {where}: {'; '.join(done)}\n")
     if path == PENDING:
-        PENDING.replace(STATE / "profile-applied.tar.gz")
+        PENDING.replace(APPLIED_ARCHIVE)
     return 0
 
 
@@ -761,7 +1153,7 @@ def cmd_export(args, out) -> int:
         return 2
     try:
         manifest = export(Path(args.config), path, name, pkgs, args.with_data, args.with_secrets)
-    except (ProfileError, OSError) as exc:
+    except (ProfileError, backup.RestoreError, OSError) as exc:
         out.write(f"error: {exc}\n")
         return 1
     out.write(
@@ -806,8 +1198,9 @@ def describe(prof: dict, manifest: dict, out) -> None:
 
 def cmd_show(args, out) -> int:
     try:
-        prof, manifest = read_archive(Path(args.file))
-    except ProfileError as exc:
+        with backup.snapshot_archive(Path(args.file)) as staged:
+            prof, manifest = read_archive(staged)
+    except (ProfileError, backup.RestoreError) as exc:
         out.write(f"error: {exc}\n")
         return 2
     describe(prof, manifest, out)
@@ -817,18 +1210,21 @@ def cmd_show(args, out) -> int:
 def cmd_apply(args, out) -> int:
     path, root = Path(args.file), Path(args.root)
     try:
-        prof, manifest = read_archive(path)
-        steps = backup.plan_restore(path, root)
-    except (ProfileError, backup.RestoreError) as exc:
-        out.write(f"error: {exc}\n")
-        return 2
-    if args.dry_run:
-        describe(prof, manifest, out)
-        for _, target in steps:
-            out.write(f"would write {target}\n")
-        return 0
-    try:
-        done = apply(path, root, packages=not args.no_packages, keep_hostname=args.keep_hostname)
+        with backup.snapshot_archive(path) as staged:
+            prof, manifest = read_archive(staged)
+            steps = backup.plan_restore(staged, root)
+            if args.dry_run:
+                describe(prof, manifest, out)
+                for _, target in steps:
+                    out.write(f"would write {target}\n")
+                return 0
+            done = apply(
+                staged,
+                root,
+                packages=not args.no_packages,
+                keep_hostname=args.keep_hostname,
+                _snapshot=False,
+            )
     except (ProfileError, backup.RestoreError, OSError) as exc:
         out.write(f"error: {exc}\n")
         return 1
@@ -848,7 +1244,11 @@ def cmd_find(args, out) -> int:
     if not found:
         out.write("no profile where a boot looks\n")
     for path, where in found:
-        state = "applied" if already_applied(path) else "not applied yet"
+        try:
+            with backup.snapshot_archive(path, max_bytes=MAX_AUTOMATIC_ARCHIVE_BYTES) as staged:
+                state = "applied" if already_applied(staged) else "not applied yet"
+        except (ProfileError, backup.RestoreError, OSError) as exc:
+            state = f"unsafe or unreadable: {exc}"
         out.write(f"{where:<28} {path}  ({state})\n")
     return 0
 

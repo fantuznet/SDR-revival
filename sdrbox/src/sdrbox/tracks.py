@@ -30,7 +30,6 @@ Everything is read from the message store; nothing is sent anywhere.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
 import re
@@ -41,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from . import positions
+from .fileio import FileBoundaryError, read_tail_lines
 from .store import KINDS, classify
 
 MAX_WINDOW = 7 * 86400
@@ -52,6 +52,9 @@ TOGETHER_MIN = 3  # ... this many times
 CATCH_MATCH_S = 1.5  # hunter catch <-> decode
 CATCH_MATCH_HZ = 300e3
 TPMS_WORDS = ("tpms", "tyre", "tire")
+MAX_CATCHES = 500
+HUNT_LOG_TAIL_BYTES = 2 * 1024 * 1024
+HUNT_LOG_LINE_BYTES = 64 * 1024
 
 # (key in the decoder's JSON, unit) best first. readsb/dump1090 "rssi" is
 # dBFS, rtl_433 -M level gives rssi/snr/noise in dB, acarsdec "level" dB,
@@ -580,22 +583,32 @@ def one(rows: list[tuple], kind: str, ident: str, now: float, window: float) -> 
     }
 
 
-def read_catches(hunt_dir: Path, limit: int = 500) -> list[dict]:
-    try:
-        from sdrdsp.gadgets import hunt
-    except ImportError:
-        hunt = None
+def read_catches(hunt_dir: Path, limit: int = MAX_CATCHES) -> list[dict]:
+    """Read the newest bounded hunter records without trusting the log file."""
+
+    limit = min(max(0, int(limit)), MAX_CATCHES)
+    if not limit:
+        return []
     path = Path(hunt_dir) / "hunt.jsonl"
-    if hunt is not None:
-        return hunt.read_log(path, limit)
     try:
-        lines = path.read_text().splitlines()[-limit:]
-    except OSError:
+        lines = read_tail_lines(path, HUNT_LOG_TAIL_BYTES, limit)
+    except (FileBoundaryError, OSError):
         return []
     out = []
     for ln in lines:
-        with contextlib.suppress(ValueError):
-            out.append(json.loads(ln))
+        if len(ln) > HUNT_LOG_LINE_BYTES:
+            continue
+        try:
+            row = json.loads(ln)
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        if ("time" in row and _num(row["time"]) is None) or (
+            "freq" in row and _num(row["freq"]) is None
+        ):
+            continue
+        out.append(row)
     return out[::-1]
 
 
