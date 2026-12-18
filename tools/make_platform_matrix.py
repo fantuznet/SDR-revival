@@ -38,14 +38,14 @@ def render(text: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    old = DOC.read_text()
+    old = DOC.read_text(encoding="utf-8")
     new = render(old)
     if "--check" in argv:
         if new != old:
             print(f"{DOC.relative_to(ROOT)} is stale: run python3 tools/make_platform_matrix.py")
             return 1
         return 0
-    DOC.write_text(new)
+    DOC.write_text(new, encoding="utf-8")
     return 0
 
 

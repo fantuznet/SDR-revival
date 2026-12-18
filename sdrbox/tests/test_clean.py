@@ -279,6 +279,6 @@ def test_save_does_not_follow_the_old_predictable_temporary_name(tmp_path):
 
 def test_save_portable_fallback_does_not_require_fchmod(tmp_path, monkeypatch):
     monkeypatch.setattr(clean.backup, "_secure_dirfd_available", lambda: False)
-    monkeypatch.delattr(clean.os, "fchmod")
+    monkeypatch.delattr(clean.os, "fchmod", raising=False)
     clean.save(clean.Report(notes=["portable"]), tmp_path)
     assert json.loads((tmp_path / clean.REPORT).read_text())["notes"] == ["portable"]

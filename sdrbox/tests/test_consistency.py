@@ -10,12 +10,12 @@ from __future__ import annotations
 import importlib.util
 import re
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
 
-from sdrbox import __version__, cli
+from sdrbox import __version__, cli, remotes
 from sdrbox import config as cfg
 
 pytestmark = pytest.mark.consistency
@@ -42,7 +42,7 @@ def test_every_sdrbox_subcommand_has_help_that_renders():
 
 def _yaml_blocks():
     for path in _cli_docs().markdown_files():
-        text = path.read_text(errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"^```ya?ml\n(.*?)^```", text, re.M | re.S):
             block = m.group(1)
             if re.search(r"^devices:", block, re.M) and re.search(r"^stations:", block, re.M):
@@ -52,8 +52,12 @@ def _yaml_blocks():
 
 
 @pytest.mark.parametrize("block", list(_yaml_blocks()))
-def test_stations_files_in_the_docs_parse(block):
-    """A complete stations file shown in the docs is one sdrbox accepts."""
+def test_stations_files_in_the_docs_parse(block, monkeypatch):
+    """A complete Linux stations file shown in the docs is one sdrbox accepts."""
+    # Documentation examples target the Linux appliance. Validate their path
+    # syntax as POSIX even when this consistency suite runs on Windows; runtime
+    # configuration continues to require a native absolute path.
+    monkeypatch.setattr(remotes, "Path", PurePosixPath)
     cfg.parse(yaml.safe_load(block))
 
 
@@ -67,17 +71,22 @@ def test_example_stations_file_is_valid_and_complete():
 def test_versions_agree():
     """pyproject, the sdrbox and sdrdsp packages and the build script read
     the same version (build-debs.sh takes it from sdrbox/__init__.py)."""
-    py = tomllib.loads((ROOT / "sdrbox/pyproject.toml").read_text())["project"]["version"]
-    dsp = re.search(r'__version__ = "([^"]+)"', (ROOT / "sdrdsp/__init__.py").read_text())[1]
+    py = tomllib.loads((ROOT / "sdrbox/pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+    dsp = re.search(
+        r'__version__ = "([^"]+)"',
+        (ROOT / "sdrdsp/__init__.py").read_text(encoding="utf-8"),
+    )[1]
     assert py == __version__ == dsp
-    changelog = (ROOT / "CHANGELOG.md").read_text()
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     released = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.M)
     assert released and released[0] == __version__, (released[:1], __version__)
 
 
 def test_pytest_markers_are_documented():
     """Every marker registered in pyproject.toml is explained in docs/testing.md."""
-    conf = tomllib.loads((ROOT / "sdrbox/pyproject.toml").read_text())
+    conf = tomllib.loads((ROOT / "sdrbox/pyproject.toml").read_text(encoding="utf-8"))
     markers = [m.split(":")[0] for m in conf["tool"]["pytest"]["ini_options"]["markers"]]
-    testing = (ROOT / "docs/testing.md").read_text()
+    testing = (ROOT / "docs/testing.md").read_text(encoding="utf-8")
     assert [m for m in markers if f"`{m}`" not in testing] == []

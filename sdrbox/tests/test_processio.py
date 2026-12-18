@@ -11,9 +11,17 @@ from sdrbox import oscompat
 def test_bounded_lines_handles_chunks_final_line_and_invalid_utf8():
     stream = io.BytesIO(b"one\r\ntw\xffo\nfinal")
     assert list(bounded_output_lines(stream, maximum=16, chunk_size=3)) == [
-        "one\r",
+        "one",
         "tw\ufffdo",
         "final",
+    ]
+
+
+def test_bounded_lines_strips_only_terminal_carriage_returns():
+    stream = io.BytesIO(b"progress\rupdate\r\ntail\r")
+    assert list(bounded_output_lines(stream, maximum=32, chunk_size=4)) == [
+        "progress\rupdate",
+        "tail",
     ]
 
 

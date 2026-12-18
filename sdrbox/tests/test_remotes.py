@@ -28,6 +28,12 @@ def test_parse_remotes():
     assert remotes.parse({"x": {"host": "h", "port": 1234, "dashboard": 80}})[0].port == 1234
 
 
+def test_dashboard_ca_requires_a_native_absolute_path(tmp_path):
+    ca = str((tmp_path / "dashboard-ca.pem").resolve())
+    got = remotes.parse({"pi": {"host": "h", "dashboard_ca": ca}})
+    assert got[0].dashboard_ca == ca
+
+
 @pytest.mark.parametrize(
     ("raw", "msg"),
     [

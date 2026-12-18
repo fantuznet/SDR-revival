@@ -89,7 +89,7 @@ def differences(prog: str, parser: argparse.ArgumentParser) -> list[str]:
     problems = []
     shown: set[tuple[str, ...]] = set()
     for path in markdown_files():
-        text = path.read_text(errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
         rel = path.relative_to(ROOT)
         for cmd, nxt, snippet in uses(text, prog):
             if cmd in NOT_COMMANDS.get(prog, set()):

@@ -1,5 +1,6 @@
 import io
 import json
+import stat
 import sys
 import threading
 import time
@@ -403,6 +404,7 @@ def test_annotation_publication_is_private_atomic_and_preserves_mode(tmp_path, m
     path = write_capture(tmp_path, rate=48000, seconds=0.01)
     cap = wb.describe(path)
     path.chmod(0o640)
+    expected_mode = stat.S_IMODE(path.stat().st_mode)
     victim = tmp_path / "victim"
     victim.write_text("do not overwrite")
     collision = tmp_path / ".sdrbox-ann-deadbeef.tmp"
@@ -411,12 +413,12 @@ def test_annotation_publication_is_private_atomic_and_preserves_mode(tmp_path, m
     with pytest.raises(wb.WorkbenchError, match="private annotation staging"):
         wb.write_annotations(cap, [], "run:1")
     assert victim.read_text() == "do not overwrite"
-    assert path.stat().st_mode & 0o777 == 0o640
+    assert stat.S_IMODE(path.stat().st_mode) == expected_mode
 
     monkeypatch.setattr(wb.secrets, "token_hex", lambda _n: "fresh")
     monkeypatch.setattr(wb, "_annotation_dirfd_available", lambda: False)
     assert wb.write_annotations(cap, [], "run:1") == 0
-    assert path.stat().st_mode & 0o777 == 0o640
+    assert stat.S_IMODE(path.stat().st_mode) == expected_mode
     assert not (tmp_path / ".sdrbox-ann-fresh.tmp").exists()
 
 

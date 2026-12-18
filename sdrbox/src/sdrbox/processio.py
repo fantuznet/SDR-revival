@@ -57,6 +57,16 @@ def bounded_output_lines(
     """
     if maximum < 0 or chunk_size <= 0:
         raise ValueError("output limits must be positive")
+
+    def decoded(line: bytearray) -> str:
+        # Pipes are opened in binary mode so Windows CRLF remains visible.
+        # A caller asking for newline-stripped lines should not have to carry
+        # a platform-specific trailing CR through log matching and JSON
+        # parsing. Preserve embedded carriage returns used by progress output.
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        return line.decode("utf-8", "replace")
+
     pending = bytearray()
     while raw := _read(stream, chunk_size):
         chunk = _bytes(raw)
@@ -70,11 +80,11 @@ def bounded_output_lines(
             pending.extend(part)
             if newline < 0:
                 break
-            yield pending.decode("utf-8", "replace")
+            yield decoded(pending)
             pending.clear()
             start = newline + 1
     if pending:
-        yield pending.decode("utf-8", "replace")
+        yield decoded(pending)
 
 
 @dataclass(frozen=True)

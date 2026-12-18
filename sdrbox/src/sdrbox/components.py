@@ -72,7 +72,7 @@ def parse(text: str) -> list[Component]:
 
 
 def load(path: Path | None = None) -> list[Component]:
-    return parse((path or TABLE).read_text())
+    return parse((path or TABLE).read_text(encoding="utf-8"))
 
 
 def by_id(cid: str, table: list[Component] | None = None) -> Component:
@@ -91,7 +91,7 @@ def detect_platform() -> str:
     if _windows():
         return "win"
     try:
-        marker = PLATFORM_FILE.read_text().strip().lower()
+        marker = PLATFORM_FILE.read_text(encoding="utf-8").strip().lower()
     except OSError:
         marker = ""
     if marker in PLATFORMS:
