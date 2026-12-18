@@ -61,6 +61,12 @@ The dashboard cache is limited to 1 GiB and reserves 128 MiB of free space.
 Choose a smaller radius if the area needs too many tiles. After a timeout
 or interrupted download, check local coverage and request the remainder.
 
+For dense areas, the box checks the terrain work for the map and band
+comparison together before tracing paths. If it exceeds the sample or mask
+budget, both views use the unshaded estimate and show a warning. Cached
+elevation, survey readings and listings remain available. Reduce the radius
+or grid detail and press **Show** to try shadows again.
+
 If an empty area displays an unsolicited demo or a missing-layer error,
 check that **sdrbox and sdrdsp come from the same release**. Restart the
 dashboard after updating both and reload the page. A browser refresh alone
@@ -113,12 +119,57 @@ fetch` keeps the data in that user's `~/.cache/sdrdsp/context` unless
 `--dir /var/lib/sdrbox/context` (or `$SDRDSP_CONTEXT`) says otherwise, and
 the dashboard does not see it: getting the data from the panel avoids that.
 
+## Regional repeaters and survey profiles
+
+In **Spectrum & RF → RF map**, pick the area and press **Get open data
+for this area**. The same Overpass request includes sites tagged
+`communication:amateur_radio=yes` or `amateur_radio=repeater`. Coverage
+depends on local contributors. A site tag alone supplies no output
+frequency or evidence of a working repeater. If you already have an
+older area, use **Refresh this area** to update it.
+
+Open **HAM repeaters and sites → Import repeater CSV…** to add a local
+club or regulator directory that you have permission to use. Supply the
+**output** frequency heard by the receiver, in MHz. Use a UTF-8 file
+with a header, decimal degrees and optional mode. Here is a fictional
+two-band example.
+
+```csv
+callsign,lat,lon,freq_mhz,mode
+TEST-1,46.51,7.01,145.625,FM
+TEST-1,46.51,7.01,439.500,DMR
+```
+
+The CLI equivalent is `sdrdsp rfmap import repeaters sites.csv`.
+The limit is 2 MiB per file and 10,000 listings after merging. A bad
+row rejects the import before replacing the existing list. Records match
+on callsign, output frequency and coordinates rounded to five decimal
+places. **Kept areas → Forget** removes the imported directory.
+OpenStreetMap data stays with the downloaded area.
+
+- Diamonds show the nearest 256 listings inside the map square, including
+  sites without frequency data. Gold marks an exact frequency match, cyan
+  another listed frequency, and violet an OpenStreetMap site. Use the table
+  for overlapping sites or on touch screens.
+- Filter by **All bands**, **Current band** or **Exact frequency**.
+  The band filter uses broad international ranges for browsing. Check
+  local band plans separately. Selecting an output changes the map and
+  checks receiver availability. It neither starts a capture nor transmits.
+- Use **Measure here** at the receiver's actual position. **Survey profile**
+  lists the latest 64 frequency and receiver setups in the map square,
+  with the reading count, median, most recent floor and any clipping
+  warning. Select a frequency to revisit it. A reading covers 1 MHz and
+  cannot identify a specific transmitter.
+- Imported listings never add invented power to the noise model.
+  Simulated readings remain labelled in profiles and CSV exports. When a
+  band contains real readings, the heatmap excludes simulated points.
+
 ## Measured points
 
 Open data says where noise *should* be; readings say where it *is*.
 `sdrdsp.rfmap.measured` keeps noise-floor readings (dBFS from `sdrdsp
 noisemap`, with radio, gain, place and time) in `rfmap/measurements.json`
-and bends the estimate towards them: per group (same radio, gain and band)
+and bends the estimate towards them: per group (same radio, gain, antenna label, power state and band)
 each reading's residual against the estimate, minus the group's median,
 is spread with a Gaussian of a few cells (at least 700 m) and added to
 `noise_db`; the score is recomputed from it. A group needs two readings to

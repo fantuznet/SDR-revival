@@ -11,11 +11,32 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Plot regional HAM repeaters from a CSV and tagged OpenStreetMap sites.
+  Review the survey profile by frequency, receiver, gain, antenna and power.
+- Check available receivers and recent GPS fixes in RF Map. Override bias
+  power for a single calibration and force power off for a survey reading.
+
 ### Changed
 
 - Check a pasted token with **Show token** on all four dashboard login
   forms. Login ignores surrounding whitespace and explains how to recover
   from a mismatch, a busy server or a connection failure.
+- Selectively probe local Soapy receiver drivers and configured remote
+  nodes. Limit memory, concurrent commands and waits for control helpers.
+- GPS now inherits explicit radio power. **Before connecting a different
+  antenna**, set `gps: {bias_tee: false}` to disable it. An explicit off
+  wins. Multi-receiver jobs match power settings by receiver identity.
+- RF Map asks before pausing a station. Walking surveys use free radios.
+
+### Fixed
+
+- Detect Airspy R2 and Mini carrier sample rates. Explain unavailable
+  receivers, missing location permission and unusable calibration readings.
+- Keep dense maps usable without shadows when the combined terrain work
+  exceeds its budget. Check playback progress and report stalls in the
+  Windows bundle smoke test.
 
 ## [0.13.0] - 2026-12-18
 

@@ -720,7 +720,11 @@ def test_rfmap_measured_points_build_the_map(page, server):
     go(page, "spectrum")
     show(page, "#rm-card")
     expect(page.locator("#rm-note")).to_contain_text("Nothing known", timeout=30000)
-    # Radios busy with a station are offered too: it pauses for each reading.
+    # Keep an idle simulated radio throughout the repeated readings.
+    api(server, "/api/devices/hackrf/free", "POST")
+    page.click("#rm-m-refresh")
+    expect(page.locator('#rm-m-radio option[value="hackrf"]')).to_contain_text("free")
+    page.select_option("#rm-m-radio", "hackrf")
     expect(page.locator("#rm-m-radio option:not([disabled])").first).to_be_attached(timeout=15000)
     page.select_option("#rm-m-where", "click")
     for x, y in ((180, 160), (380, 400), (280, 280)):

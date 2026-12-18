@@ -2,7 +2,7 @@
 
 # Reuse the dashboard's browser and server fixtures.
 # ruff: noqa: F811
-from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
+from test_dashboard import api, expect, go, log_in, page, server, show  # noqa: F401
 
 
 def test_fox_explains_insecure_context_and_keeps_manual_input(page):
@@ -39,7 +39,9 @@ def test_fox_position_cannot_overwrite_manual_edits(page):
     expect(page.locator("#fx-lat")).to_have_attribute("data-where", "phone")
 
 
-def test_survey_location_failures_keep_manual_recovery_and_release_the_watch(page):
+def test_survey_location_failures_keep_manual_recovery_and_release_the_watch(page, server):
+    # Walking surveys require an idle receiver. The demo autostarts all six.
+    api(server, "/api/devices/hackrf/free", "POST")
     log_in(page)
     page.add_init_script("""
         window.fixes = 0;

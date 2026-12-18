@@ -546,7 +546,7 @@ data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
-- **Import a file…** adds a transmitter list CSV, an OpenCelliD or WiGLE
+- **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD or WiGLE
   export (WiFi counts only are kept), or an Overpass JSON answer. Imports
   add to what is there (the same transmitter twice counts once); **replace
   what is there** starts that kind afresh. For a box that is never online,
@@ -562,8 +562,8 @@ panel is always where the panel reads it; `sdrdsp rfmap fetch` run by hand
 as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
-`POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass|measurements&replace=0`
-(the file as the body, streamed to a private temporary file, up to 64 MB),
+`POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements&replace=0`
+(streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
 One fetch, import or other store mutation runs at a time; a concurrent import
@@ -583,10 +583,19 @@ seconds. The reading is placed:
 - **at the box**: the box's last GPS fix (GPS panel) when it is less than
   10 minutes old, else the box's position.
 
-A radio that runs a station is offered too ("paused for each reading"):
-that station stops for the reading and starts again, as the Antenna
-survey does. Radios on edge nodes and radios that don't reach the
-frequency are greyed out.
+**Check radios** rescans the receivers and checks for a recent GPS fix.
+The dashboard prefers a free receiver. The full 1 MHz must fit inside
+the hardware's direct tuning range. Remote, disconnected, leased or
+unsupported radios show why they cannot take a reading. If a station is
+using the receiver, **Pause this station once for a reading** allows a
+single interruption. The dashboard tries to restart it after capture.
+Choose a free receiver for a walking survey.
+
+Use the **Antenna** label to distinguish setups. For switchable ports
+**Force off** overrides the configured bias tee during capture. A resumed
+station uses its own setting. Confirm that the connected equipment accepts
+DC before using a powered socket. A driver may leave power on after a job.
+See [antenna power](bias-tee.md) before swapping equipment.
 
 **Start walking** repeats a reading every 10 to 60 s once this device
 has moved 10 to 100 m. The browser needs location permission over trusted
@@ -596,8 +605,8 @@ the location watch on **Stop walking** or when leaving the page. Keep the
 page open and screen on during a walk.
 
 How readings shape the map: a reading is dBFS from one radio at one gain,
-so readings are compared only with others from the same radio, gain and
-band, against their median. Near readings the heatmap follows them,
+so readings are compared only with others from the same radio, gain,
+antenna label, bias setting and band, against their median. Near readings the heatmap follows them,
 far from any it is the open-data estimate; one lone reading is drawn but
 changes nothing (two or more shape the map). Readings alone already make a
 map ("built from N measured points only"); with open data, they correct it
@@ -616,6 +625,13 @@ asks twice). `GET /api/rfmap/radios?freq=`, `POST /api/rfmap/measure`
 `{"device", "freq", "lat"?, "lon"?, "source"?, "acc_m"?, "take_over"?}`,
 `GET /api/rfmap/measurements.csv`. With `sdrbox --simulate`, readings are
 simulated (a made-up noise field) and marked so.
+
+The optional `antenna` label accepts up to 48 printable characters.
+Use `bias_tee: false` to force an eligible port off for one reading.
+The measurement endpoint cannot enable an unconfigured power supply.
+For a configured powered port send `confirm_dc: true` and the current
+`receiver_id` returned by the radios endpoint. Refresh after a receiver
+change. See [regional repeaters and profiles](rf-map.md#regional-repeaters-and-survey-profiles).
 
 ### Surveying another spot
 

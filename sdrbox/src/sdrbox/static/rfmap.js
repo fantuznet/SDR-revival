@@ -24,7 +24,7 @@
   const {esc, api, hz} = sdrbox;
   const versionHint = "This RF map needs matching sdrbox and sdrdsp versions. Update both packages together, restart the dashboard and reload this page.";
   const BANDS = [["3.6M", "80 m"], ["7.1M", "40 m"], ["14.2M", "20 m"], ["50.2M", "6 m"], ["98M", "FM broadcast"],
-    ["125M", "Airband"], ["145M", "2 m"], ["435M", "70 cm"], ["1090M", "ADS-B"], ["1420.4M", "Hydrogen line"], ["2440M", "2.4 GHz"]];
+    ["125M", "Airband"], ["145M", "2 m"], ["223M", "1.25 m"], ["435M", "70 cm"], ["927M", "33 cm"], ["1296M", "23 cm"], ["1090M", "ADS-B"], ["1420.4M", "Hydrogen line"], ["2440M", "2.4 GHz"]];
   const LAYERS = {
     score: {label: "Quietness score (green = quiet)", unit: "", good: true},
     elevation_m: {label: "Terrain elevation", unit: "m", terrain: true},
@@ -83,12 +83,20 @@
           <option value="click">where I click on the map</option>
           <option value="box">at the box (GPS fix or its position)</option>
         </select>
-        <button class="primary small" id="rm-m-go" title="One noise reading at the map's frequency (receive only, about 2 s)">Measure here</button>
+        <button class="small" id="rm-m-refresh" title="Rescan USB and check the box position">Check radios</button>
+        <button disabled class="primary small" id="rm-m-go" title="One noise reading at the map's frequency (receive only, about 2 s)">Measure here</button>
         <span class="muted">walk:</span>
         <select id="rm-m-every" aria-label="Seconds between readings" style="flex:none">${[10, 20, 30, 60].map((v) => `<option value="${v}" ${v === 20 ? "selected" : ""}>every ${v} s</option>`).join("")}</select>
         <select id="rm-m-move" aria-label="Distance before the next reading" style="flex:none">${[10, 25, 50, 100].map((v) => `<option value="${v}" ${v === 25 ? "selected" : ""}>after ${v} m</option>`).join("")}</select>
         <button class="small" id="rm-m-walk" title="Take a reading every so often while this device moves (keep the page open)">Start walking</button>
         <a class="small" id="rm-m-csv" href="/api/rfmap/measurements.csv" download>readings as CSV</a>
+        <span id="rm-m-info" class="muted"></span>
+        <label id="rm-bias" hidden>Bias tee
+          <select id="rm-bias-mode" autocomplete="off"><option value="">Radio setting</option><option value="off">Force off</option></select>
+        </label>
+        <label class="warn-text" id="rm-dc" hidden><input id="rm-dc-ok" type="checkbox" autocomplete="off"> This antenna accepts DC. Power may stay on after capture.</label>
+        <label id="rm-pause" hidden><input id="rm-pause-ok" type="checkbox" autocomplete="off"> Pause this station once for a reading</label>
+        <label>Antenna <input id="rm-antenna" size="12" maxlength="48" placeholder="optional label"></label>
         <span id="rm-m-status" class="muted" role="status"></span>
         <span id="rm-m-err" class="err" role="alert"></span>
       </div>
@@ -123,6 +131,7 @@
         <div id="rm-import" hidden style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
           <select id="rm-import-kind" aria-label="What the file is" style="flex:none">
             <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
+            <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode)</option>
             <option value="opencellid">OpenCelliD CSV export</option>
             <option value="wigle">WiGLE CSV export (counts only are kept)</option>
             <option value="overpass">Overpass JSON (for a box that is never online)</option>
@@ -136,6 +145,23 @@
         <div id="rm-areas" hidden style="margin-top:6px"></div>
         <div class="err small" id="rm-data-err" role="alert"></div>
       </div>
+      <details class="small" id="rm-ham">
+        <summary>HAM repeaters and sites <span class="muted" id="rm-ham-count"></span></summary>
+        <p>Diamonds show directory listings and amateur sites tagged on OpenStreetMap.
+          Select an output frequency to change the map. Only a survey takes a reading.</p>
+        <div class="row" style="flex-wrap:wrap">
+          <label><input type="checkbox" id="rm-ham-show" checked> Plot sites</label>
+          <label>Show <select id="rm-ham-band"><option value="all">All bands</option><option value="band">Current band</option><option value="exact">Exact frequency</option></select></label>
+          <button id="rm-ham-import">Import repeater CSV…</button>
+        </div>
+        <div id="rm-ham-table" style="max-height:220px;overflow:auto"></div>
+      </details>
+      <details class="small" id="rm-profile">
+        <summary>Survey profile <span class="muted" id="rm-profile-count"></span></summary>
+        <p>Noise floor by receiver setup and centre frequency across this map. Levels are relative to the receiver’s full scale. A 1 MHz reading cannot confirm a particular repeater is active.</p>
+        <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
+      </details>
+      <div id="rm-shade-warning" class="warn-text small" role="status"></div>
       <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
         <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
         <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
@@ -381,6 +407,7 @@
     }
     drawSurvey(ctx, cv, p);
     drawPoints(ctx, p);
+    drawRepeaters(ctx, p);
     // The box itself (or the spot being mapped).
     if (placed || !blank) {
       const cx = p.x(map.centre[1]), cy = p.y(map.centre[0]);
@@ -407,6 +434,69 @@
       $("rm-legend").innerHTML += `<div class="muted">Dots: measured readings, ${["green", "yellow", "red"].map((c, k) => `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #1d2330;background:${pointColour(-6 + 6 * k)}"></span> ${["6 dB quieter", "the survey's median", "6 dB noisier"][k]}`).join(", ")}.</div>`;
     }
   }
+
+  // Directory entries have no assumed power and do not feed the RF model.
+  const hamBands = [[28, 29.7], [50, 54], [70, 71], [144, 148], [219, 225], [420, 450],
+    [902, 928], [1240, 1300], [2300, 2450], [3300, 3500], [5650, 5925]];
+  let repeaters = [], repeaterMarks = [];
+  function selectedSites() {
+    const filter = $("rm-ham-band").value;
+    const band = hamBands.find(([lo, hi]) => map.freq >= lo * 1e6 && map.freq <= hi * 1e6);
+    return (map.repeaters?.sites || []).filter(site => filter === "all" || site.freq === map.freq ||
+      (filter === "band" && band && site.freq >= band[0] * 1e6 && site.freq <= band[1] * 1e6));
+  }
+  function drawRepeaters(ctx, p) {
+    repeaterMarks = [];
+    if (!$("rm-ham-show").checked) return;
+    ctx.save();
+    for (const site of repeaters) {
+      const x = p.x(site.lon), y = p.y(site.lat);
+      repeaterMarks.push({site, x, y});
+      ctx.beginPath();
+      ctx.moveTo(x, y - 8); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 7, y); ctx.closePath();
+      ctx.fillStyle = site.freq === map.freq ? "#ffcc4d" : site.freq ? "#6ee7ff" : "#e4defe";
+      ctx.fill(); ctx.strokeStyle = "#17223c"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function frequencyButton(freq) {
+    return `<button class="small" data-rx="${Number(freq)}">${Number(freq) / 1e6} MHz</button>`;
+  }
+  function fillDirectory() {
+    repeaters = selectedSites();
+    const total = map.repeaters?.total || 0, kept = map.repeaters?.sites?.length || 0;
+    $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " from nearest " + kept + " of " + total : ""}`;
+    $("rm-ham-table").innerHTML = repeaters.length
+      ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th></tr>" +
+        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "OSM · unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td></tr>`).join("") + "</table>"
+      : "<p>No matching sites here. Get open data or import a CSV with output frequencies.</p>";
+  }
+  function fillProfile() {
+    const rows = map.profile?.rows || [], total = map.profile?.total || 0;
+    $("rm-profile-count").textContent = total ? `· ${rows.length} of ${total} setups and frequencies` : "· no readings here";
+    $("rm-profile-table").innerHTML = rows.length
+      ? "<table><tr><th>Centre</th><th>Receiver</th><th>Samples</th><th>Median</th><th>Latest</th></tr>" +
+        rows.map(r => {
+          const setup = [r.device, r.antenna, r.gain == null ? "" : r.gain + " dB", r.bias_tee == null ? "" : r.bias_tee ? "DC on" : "DC off", r.simulated ? "simulated" : ""].filter(Boolean).join(" · ");
+          return `<tr><td>${frequencyButton(r.freq)}</td><td>${esc(setup)}</td><td>${esc(r.count)}</td><td>${esc(r.median_db)} dBFS</td>
+            <td>${esc(r.latest_db)} dBFS${r.clip_pct >= 0.01 ? " · clipping" : ""}<br>${esc(new Date(r.time * 1000).toLocaleString())}</td></tr>`;
+        }).join("") + "</table>" : "<p>Use Measure here or import measured points to build a profile.</p>";
+  }
+  $("rm-ham-import").addEventListener("click", () => {
+    $("rm-import").hidden = false;
+    $("rm-import-kind").value = "repeaters";
+    $("rm-import-replace").checked = false;
+    $("rm-import-file").focus();
+  });
+  $("rm-ham-show").addEventListener("change", draw);
+  $("rm-ham-band").addEventListener("change", () => { if (map) { fillDirectory(); draw(); } });
+  for (const id of ["rm-ham-table", "rm-profile-table"]) $(id).addEventListener("click", e => {
+    const freq = Number(e.target.closest("button[data-rx]")?.dataset.rx);
+    if (!(freq >= 9000 && freq <= 6e9)) return;
+    $("rm-freq").value = freq / 1e6 + "M";
+    $("rm-band").value = BANDS.some(([f]) => f === $("rm-freq").value) ? $("rm-freq").value : "";
+    load();
+  });
 
   // ---- the last antenna survey: its direction ring as wedges from the box ----
   // Shows which way the antenna is blocked against the streets and buildings
@@ -459,51 +549,139 @@
   }
   function dotAt(x, y) { return dots.find((d) => Math.hypot(d.x - x, d.y - y) < 8); }
 
-  let radios = [];
-  async function loadRadios() {
-    // A previous selection may be rebuilt after a measurement. Do not let a
-    // fast second click race the in-flight refresh and observe an empty value.
-    $("rm-m-go").disabled = true;
-    try {
-      const r = await api("/api/rfmap/radios?" + new URLSearchParams({freq: $("rm-freq").value.trim()}));
-      if (!r.ok) return;
-      radios = (await r.json()).radios;
-    } catch { return; }
-    const keep = $("rm-m-radio").value;
-    $("rm-m-radio").innerHTML = radios.length
-      ? radios.map((x) => `<option value="${esc(x.device)}" ${x.ok || x.take_over ? "" : "disabled"}>${esc(x.device)}${x.ok ? " (free)" : x.take_over ? ` (${esc(x.why)}: paused for each reading)` : " (" + esc(x.why) + ")"}</option>`).join("")
-      : `<option value="">no radio configured</option>`;
-    const usable = (x) => x.ok || x.take_over;
-    // A free radio first; a busy one pauses its station for each reading.
-    const best = radios.find((x) => x.ok) || radios.find(usable);
-    if (radios.some((x) => x.device === keep && usable(x))) $("rm-m-radio").value = keep;
-    else if (best) $("rm-m-radio").value = best.device;
-    $("rm-m-go").disabled = !best;
+  let radios = [], radioRequest = 0, radioFrequency = "", selection = "";
+  let surveyRevision = 0;
+  function cancelPendingPosition() {
+    surveyRevision++;
+    if (clickArmed) $("rm-canvas").style.cursor = "";
+    clickArmed = false;
   }
+  const chosenRadio = () => radios.find(r => r.device === $("rm-m-radio").value);
+  function updateSurvey() {
+    const radio = chosenRadio();
+    const id = radio?.receiver_id || radio?.device || "";
+    if (selection !== id) {
+      selection = id;
+      cancelPendingPosition();
+      $("rm-dc-ok").checked = $("rm-pause-ok").checked = false;
+      $("rm-bias-mode").value = "";
+      if (walk) {
+        stopWalk();
+        $("rm-m-status").textContent = "Receiver changed. Walking survey stopped.";
+      }
+    }
+    const power = radio?.bias && !(radio.bias_control && $("rm-bias-mode").value === "off");
+    $("rm-bias").hidden = !radio?.bias_control;
+    $("rm-bias-mode").options[0].textContent = radio?.bias ? "Radio · on" : "Radio · off";
+    $("rm-dc").hidden = !power;
+    $("rm-pause").hidden = !radio?.take_over;
+    const blocked = !radio || (power && !$("rm-dc-ok").checked) ||
+      radioFrequency !== $("rm-freq").value.trim() || $("rm-demo").checked;
+    $("rm-m-go").disabled = reading || blocked || !(radio?.ok || (radio?.take_over && $("rm-pause-ok").checked));
+    $("rm-m-walk").disabled = !walk && (blocked || !radio?.ok);
+    $("rm-m-info").textContent = $("rm-demo").checked ? "Leave demo town to survey a real position." :
+      !radio ? "No receiver available for this band." :
+      [radio.driver, "gain " + radio.gain + " dB", power ? "DC on " + (radio.volts || "") : "", radio.why].filter(Boolean).join(" · ");
+  }
+  async function loadRadios() {
+    const request = ++radioRequest;
+    const freq = $("rm-freq").value.trim();
+    radioFrequency = "";
+    $("rm-m-go").disabled = true;
+    if (!walk) $("rm-m-walk").disabled = true;
+    $("rm-pause-ok").checked = false;
+    let j;
+    try {
+      const r = await api("/api/rfmap/radios?" + new URLSearchParams({freq}));
+      j = await r.json();
+      if (!r.ok || !Array.isArray(j.radios)) throw new Error(j.detail || versionHint);
+    } catch (e) {
+      if (request === radioRequest) {
+        stopWalk();
+        $("rm-m-walk").disabled = true;
+        $("rm-m-info").textContent = "Could not check receivers. " + e.message;
+      }
+      return;
+    }
+    if (request !== radioRequest || $("rm-freq").value.trim() !== freq) return;
+    radioFrequency = freq;
+    radios = j.radios;
+    const keep = $("rm-m-radio").value;
+    const receiver = $("rm-m-radio");
+    receiver.replaceChildren(...radios.map(x => {
+      const option = new Option(x.device + (x.ok ? " (free)" : " (" + x.why + ")"), x.device);
+      option.disabled = !(x.ok || x.take_over);
+      return option;
+    }));
+    if (!radios.length) receiver.add(new Option("No receiver configured", ""));
+    const best = radios.find(x => x.ok && !x.bias) || radios.find(x => x.ok) || radios.find(x => x.take_over);
+    const retained = radios.find(x => x.device === keep && (x.ok || x.take_over));
+    receiver.value = retained?.device || best?.device || "";
+    const position = $("rm-m-where").querySelector('[value="box"]');
+    position.textContent = j.position_source === "gps" ? "at the box (recent GPS fix)" :
+      j.position_source === "box" ? "at the box (saved position)" : "at the box (no position)";
+    position.disabled = !j.position_source;
+    if (walk && !chosenRadio()?.ok) {
+      stopWalk();
+      $("rm-m-status").textContent = "Receiver unavailable. Walking survey stopped.";
+    }
+    updateSurvey();
+  }
+  $("rm-m-refresh").addEventListener("click", async () => {
+    const button = $("rm-m-refresh");
+    button.disabled = true;
+    $("rm-m-err").textContent = "";
+    try {
+      const result = await api("/api/refresh", {method: "POST"});
+      if (!result.ok) throw new Error("HTTP " + result.status);
+      await loadRadios();
+    } catch (error) {
+      $("rm-m-err").textContent = "Radio scan failed. " + error.message;
+    } finally { button.disabled = false; }
+  });
+  for (const id of ["rm-m-radio", "rm-bias-mode", "rm-pause-ok", "rm-dc-ok", "rm-m-where", "rm-antenna"]) {
+    $(id).addEventListener("change", () => {
+      if (id === "rm-bias-mode" || id === "rm-antenna") $("rm-dc-ok").checked = false;
+      stopWalk();
+      cancelPendingPosition();
+      $("rm-m-err").textContent = $("rm-m-status").textContent = "";
+      updateSurvey();
+    });
+  }
+  $("rm-freq").addEventListener("input", () => {
+    stopWalk();
+    updateSurvey();
+    if (!radioFrequency || radioFrequency !== $("rm-freq").value.trim())
+      $("rm-m-info").textContent = "Press Show to check receivers at this frequency.";
+  });
 
   let reading = false, readings = 0, clickArmed = false;
   async function measureAt(where) {
-    if (reading) return false;
+    if (reading || $("rm-m-go").disabled) return false;
+    const radio = chosenRadio();
     const device = $("rm-m-radio").value;
     if (!device) { $("rm-m-err").textContent = "No free radio reaches this frequency."; return false; }
     reading = true;
     $("rm-m-err").textContent = "";
     $("rm-m-status").textContent = "Reading…";
     try {
-      // Picking a radio is the go-ahead to pause its station if it has one
-      // by now (the list says so): stations come and go between readings.
-      const r = await api("/api/rfmap/measure", {method: "POST", json: {device, freq: $("rm-freq").value.trim(), take_over: true, ...where}});
+      const body = {device, freq: radioFrequency, antenna: $("rm-antenna").value.trim(),
+        receiver_id: radio.receiver_id, take_over: !!radio.take_over && !walk && $("rm-pause-ok").checked,
+        confirm_dc: $("rm-dc-ok").checked, ...where};
+      if (radio.bias_control && $("rm-bias-mode").value === "off") body.bias_tee = false;
+      $("rm-pause-ok").checked = false;
+      $("rm-m-go").disabled = true;
+      const r = await api("/api/rfmap/measure", {method: "POST", json: body});
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { $("rm-m-err").textContent = j.detail || r.statusText; $("rm-m-status").textContent = ""; loadRadios(); return false; }
       readings++;
-      loadRadios();
       const pt = j.point;
       $("rm-m-status").textContent = `${readings} reading${readings > 1 ? "s" : ""} now · last ${pt.floor_db} dBFS at ${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)} (${pt.source}${pt.simulated ? ", simulated" : ""}${pt.paused ? `, ${pt.paused.join(", ")} paused and restarted` : ""}) · ${j.total} kept`;
       if (pt.restart_errors) $("rm-m-err").textContent = "Could not start again: " + pt.restart_errors.join("; ");
       load();
       return true;
     } catch (e) { $("rm-m-err").textContent = "sdrbox did not answer: " + e.message; return false; }
-    finally { reading = false; }
+    finally { reading = false; if (radioFrequency) updateSurvey(); else if (!inflight) loadRadios(); }
   }
 
   const manualSurvey = ' For a single reading choose “where I click on the map” or “at the box”.';
@@ -514,8 +692,13 @@
   let locating = false;
   $("rm-m-go").addEventListener("click", async () => {
     const how = $("rm-m-where").value;
+    const revision = surveyRevision;
     $("rm-m-err").textContent = "";
     if (how === "click") {
+      if (!map || (!map.has_location && !map.spot) || map.source === "demo") {
+        $("rm-m-err").textContent = "Pick a real spot and wait for its map first.";
+        return;
+      }
       clickArmed = true;
       $("rm-m-status").textContent = "Click the map where the reading is from.";
       $("rm-canvas").style.cursor = "crosshair";
@@ -526,9 +709,9 @@
     locating = true;
     try {
       const pos = await sdrboxLocation.current();
-      if ($("rm-m-where").value === how) await measureAt(deviceFix(pos));
+      if (revision === surveyRevision) await measureAt(deviceFix(pos));
     } catch (e) {
-      if ($("rm-m-where").value === how) $("rm-m-err").textContent = e.message + manualSurvey;
+      if (revision === surveyRevision) $("rm-m-err").textContent = e.message + manualSurvey;
     } finally { locating = false; }
   });
 
@@ -546,7 +729,7 @@
   }
   window.addEventListener("pagehide", stopWalk);
   $("rm-m-walk").addEventListener("click", () => {
-    if (walk) { stopWalk(); $("rm-m-status").textContent = "Walking survey stopped."; return; }
+    if (walk) { stopWalk(); updateSurvey(); $("rm-m-status").textContent = "Walking survey stopped."; return; }
     const blocked = sdrboxLocation.problem();
     if (blocked) { $("rm-m-err").textContent = blocked + manualSurvey; return; }
     $("rm-m-err").textContent = "";
@@ -778,7 +961,7 @@
   }
 
   $("rm-canvas").addEventListener("click", (ev) => {
-    if (pick || !clickArmed || !map) return;
+    if (pick || !clickArmed || !map || map.source === "demo") return;
     clickArmed = false;
     $("rm-canvas").style.cursor = "";
     const r = $("rm-canvas").getBoundingClientRect(), b = map.bounds;
@@ -866,6 +1049,14 @@
       tip.style.top = y + 12 + "px";
       return;
     }
+    const sites = repeaterMarks.filter(r => Math.hypot(r.x - x * k, r.y - y * k) <= 10);
+    if (sites.length) {
+      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "OSM · amateur site", site.mode].filter(Boolean).join(" · ")).join(" / ");
+      tip.hidden = false;
+      tip.style.left = Math.max(0, Math.min(x + 12, w - 260)) + "px";
+      tip.style.top = y + 12 + "px";
+      return;
+    }
     const here = $("rm-overlay").checked ? stationsAt(x * k, y * k) : [];
     if (here.length) {
       tip.innerHTML = (here.length > 1 ? `<b>${here.length} stations here</b><br>` : "") +
@@ -894,6 +1085,9 @@
 
   function fill() {
     const m = map;
+    fillDirectory();
+    fillProfile();
+    $("rm-shade-warning").textContent = m.terrain_warning || "";
     const terrain = m.terrain;
     $("rm-terrain-note").textContent = !terrain ? "" :
       !terrain.available_tiles ? "No local elevation tiles. Open Terrain tiles to download this area." :
@@ -903,8 +1097,14 @@
     $("rm-note").textContent = m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : "");
     $("rm-note").className = m.needs_data || (m.data && m.data.fraction < 0.98 && m.source !== "demo") ? "note warn" : "muted small";
     const ms = m.measured || {points: []};
+    if (ms.omitted_simulated) $("rm-note").textContent += " Simulated readings excluded from the heatmap.";
+    else if (ms.points.some(p => p.simulated)) $("rm-note").textContent += " Survey readings are simulated.";
     if (m.source === "none") {
-      if (terrain?.available_tiles) {
+      if (m.repeaters?.total) {
+        $("rm-note").textContent = "Directory sites only. Add open data or readings to estimate RF conditions.";
+        $("rm-summary").textContent = m.repeaters.total + " amateur radio listings in this area.";
+        $("rm-sites").innerHTML = '<tr><td class="empty">No RF data in this area.</td></tr>';
+      } else if (terrain?.available_tiles) {
         $("rm-note").textContent = "";
         $("rm-summary").textContent = "Elevation only. Add open data or measured points to estimate RF conditions.";
         $("rm-sites").innerHTML = '<tr><td class="empty">No RF data in this area.</td></tr>';
@@ -917,7 +1117,7 @@
       return;
     }
     const env = Object.entries(m.environment_cells).filter(([, c]) => c).map(([k, c]) => `${k} ${Math.round(100 * c / (m.cells * m.cells))} %`).join(", ");
-    $("rm-summary").innerHTML = `<b>${esc(hz(m.freq))}</b>: at the box score <b>${m.here.score}</b>, noise ${m.here.noise_db} dB above thermal ·
+    $("rm-summary").innerHTML = `<b>${esc(hz(m.freq))}</b>: score at map centre <b>${m.here.score}</b>, noise ${m.here.noise_db} dB above thermal ·
       ${m.scene.emitters} transmitters, ${m.scene.lines} lines, ${m.scene.areas} built-up areas, ${m.scene.wifi} WiFi cells in the data ·
       <b>${ms.points.length}</b> measured point${ms.points.length === 1 ? "" : "s"} in this band${ms.used ? ` (${ms.used} shaping the map)` : ms.points.length ? " (one per radio and gain: two or more shape the map)" : ""}${ms.other_band ? `, ${ms.other_band} in other bands` : ""} ·
       <span class="muted">${esc(env)}</span>`;
@@ -1027,6 +1227,10 @@
   $("rm-import-go").addEventListener("click", async () => {
     const f = $("rm-import-file").files[0];
     if (!f) { $("rm-data-err").textContent = "Choose a file first."; return; }
+    if ($("rm-import-kind").value === "repeaters" && f.size > 2 * 1024 * 1024) {
+      $("rm-data-err").textContent = "Choose a regional repeater directory up to 2 MiB.";
+      return;
+    }
     const q = new URLSearchParams({kind: $("rm-import-kind").value, replace: $("rm-import-replace").checked ? "1" : "0"});
     const j = await dataCall("/api/rfmap/import?" + q, {method: "POST", body: f, headers: {"Content-Type": "application/octet-stream"}}, "Importing " + f.name);
     if (j) {
@@ -1157,7 +1361,7 @@
     $("rm-tip").hidden = true;
     draw();
     $("rm-err").textContent = reason;
-    for (const id of ["rm-summary", "rm-note", "rm-legend", "rm-sites", "rm-strip",
+    for (const id of ["rm-ham-count", "rm-ham-table", "rm-profile-count", "rm-profile-table", "rm-shade-warning", "rm-summary", "rm-note", "rm-legend", "rm-sites", "rm-strip",
                       "rm-terrain-note", "rm-map-note", "rm-attrib"]) $(id).replaceChildren();
     $("rm-data-text").textContent = "No current RF map. Check the settings and press Show to retry.";
     $("rm-query").removeAttribute("href");
@@ -1167,6 +1371,12 @@
 
   async function load() {
     if (inflight) inflight.abort();
+    cancelPendingPosition();
+    if (radioFrequency !== $("rm-freq").value.trim() || $("rm-demo").checked) {
+      stopWalk();
+      updateSurvey();
+    }
+    loadRadios();
     const ctl = new AbortController();
     inflight = ctl;
     $("rm-err").textContent = "";
@@ -1208,7 +1418,6 @@
       fill();
       checkTerrain();
       loadData();
-      loadRadios();
     } catch (e) {
       if (inflight !== ctl) return;
       clearMap(ctl.signal.aborted
