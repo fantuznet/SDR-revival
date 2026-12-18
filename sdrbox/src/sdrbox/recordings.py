@@ -572,6 +572,37 @@ def _load_meta_fd(fd: int, budget: _MetadataBudget | None = None) -> dict[str, A
     return _decode_meta(raw)
 
 
+def _descriptor_matches_bytes(fd: int, expected: bytes) -> bool:
+    """Compare one writer-excluded descriptor with bounded expected bytes.
+
+    This is used across the Windows writable-handle close/reopen boundary.
+    Closing the last writer can legitimately advance NTFS USN and ChangeTime,
+    so those tokens are not comparable across the close. The reopened handle
+    excludes writers; exact bytes plus stable descriptor state therefore give
+    a deterministic boundary without weakening the publication race check.
+    """
+
+    if len(expected) > MAX_METADATA_BYTES:
+        return False
+    before = os.fstat(fd)
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size != len(expected):
+        return False
+    position = os.lseek(fd, 0, os.SEEK_CUR)
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        offset = 0
+        while offset < len(expected):
+            chunk = os.read(fd, min(64 * 1024, len(expected) - offset))
+            if not chunk or chunk != expected[offset : offset + len(chunk)]:
+                return False
+            offset += len(chunk)
+        if os.read(fd, 1):
+            return False
+        return fileio._same_file(before, os.fstat(fd))
+    finally:
+        os.lseek(fd, position, os.SEEK_SET)
+
+
 def _load_meta(meta: Path, budget: _MetadataBudget | None = None) -> dict[str, Any]:
     """Read one SigMF document without allowing metadata to exhaust memory."""
 
@@ -1116,7 +1147,6 @@ class Recordings:
                                 os.utime(_entry_path(opened, temp_name), ns=timestamps)
                             os.fsync(temp_fd)
                             temporary = os.fstat(temp_fd)
-                            temporary_change = fileio.descriptor_change_token(temp_fd)
                             named = _entry_stat(opened, temp_name)
                             if (
                                 not stat.S_ISREG(named.st_mode)
@@ -1147,9 +1177,18 @@ class Recordings:
                                     source_path, delete_access=True
                                 )
                                 try:
-                                    if not backup._same_inode(temporary, os.fstat(source_fd)) or (
-                                        fileio.descriptor_change_token(source_fd)
-                                        != temporary_change
+                                    reopened = os.fstat(source_fd)
+                                    if (
+                                        not stat.S_ISREG(reopened.st_mode)
+                                        or not backup._same_inode(temporary, reopened)
+                                        or temporary.st_size != reopened.st_size
+                                        or reopened.st_nlink != 1
+                                        or temporary.st_nlink != 1
+                                        or getattr(temporary, "st_birthtime_ns", None)
+                                        != getattr(reopened, "st_birthtime_ns", None)
+                                        or stat.S_IMODE(temporary.st_mode)
+                                        != stat.S_IMODE(reopened.st_mode)
+                                        or not _descriptor_matches_bytes(source_fd, encoded)
                                     ):
                                         raise RecordingsError(
                                             "temporary metadata file changed before publication"

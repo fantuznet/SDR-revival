@@ -342,7 +342,12 @@ def rename_open_file(fd: int, destination: Path, *, replace: bool = False) -> No
 
 
 def delete_open_file(fd: int) -> None:
-    """Delete the exact open Windows file using POSIX disposition semantics."""
+    """Mark the exact open Windows file for deletion.
+
+    The namespace entry can remain visible until this descriptor closes on
+    some Windows/filesystem combinations. Callers retain the identity pin for
+    their whole transaction and close it before reporting completion.
+    """
 
     if not _IS_WINDOWS:  # pragma: no cover - portable callers use unlink
         raise OSError("handle-based deletion is only available on Windows")

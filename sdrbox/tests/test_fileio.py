@@ -257,6 +257,7 @@ def test_windows_change_token_and_exact_handle_deletion(tmp_path):
         os.close(fd)
 
     fd = fileio.open_readonly_shared(path, delete_access=True)
+    fd_open = True
     try:
         with pytest.raises(OSError):
             path.write_bytes(b"writer")
@@ -264,9 +265,15 @@ def test_windows_change_token_and_exact_handle_deletion(tmp_path):
         fileio.rename_open_file(fd, staged)
         assert not path.exists() and staged.exists()
         fileio.delete_open_file(fd)
+        # FileDispositionInfoEx can defer namespace removal until the exact
+        # pinned handle closes. Production callers close before reporting the
+        # transaction complete.
+        os.close(fd)
+        fd_open = False
         assert not staged.exists()
     finally:
-        os.close(fd)
+        if fd_open:
+            os.close(fd)
 
 
 def test_bounded_json_object_returns_pinned_identity(tmp_path):

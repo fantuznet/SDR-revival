@@ -657,6 +657,66 @@ def test_keep_rejects_final_entry_swap_and_preserves_external_metadata(
     assert json.loads(outside.read_text()) == {"global": {"outside": True}}
 
 
+def test_keep_rejects_exact_temp_change_during_windows_reopen(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
+    target = data / "recordings/aprs/c.sigmf-meta"
+    original = target.read_bytes()
+    altered = False
+
+    def open_with_gap_change(path, *, delete_access=False):
+        nonlocal altered
+        path = Path(path)
+        if delete_access and ".sdrbox-" in path.name:
+            current = path.stat()
+            raw = path.read_bytes()
+            path.write_bytes((b"X" if raw[:1] != b"X" else b"Y") + raw[1:])
+            os.utime(path, ns=(current.st_atime_ns, current.st_mtime_ns))
+            altered = True
+        return os.open(path, os.O_RDONLY)
+
+    # Emulate the Windows stat domains and close/reopen branch while retaining
+    # portable filesystem calls. The same-size rewrite restores mtime and keeps
+    # the inode, so only the exact bounded byte comparison detects it.
+    monkeypatch.setattr(recordings, "_IS_WINDOWS", True)
+    monkeypatch.setattr(recordings.fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(recordings.fileio, "open_readonly_shared", open_with_gap_change)
+    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: "stable")
+    monkeypatch.setattr(
+        recordings.fileio,
+        "rename_open_file",
+        lambda *_args, **_kwargs: pytest.fail("altered temp file must not be published"),
+    )
+
+    with pytest.raises(recordings.RecordingsError, match="temporary metadata file changed"):
+        rec.keep(rid)
+    assert altered
+    assert target.read_bytes() == original
+    assert not list(target.parent.glob(".*.sdrbox-*"))
+
+
+def test_metadata_descriptor_exact_comparison_is_bounded_and_preserves_offset(tmp_path):
+    expected = b"metadata" * (16 * 1024)
+    target = tmp_path / "metadata.json"
+    target.write_bytes(expected)
+    fd = os.open(target, os.O_RDONLY)
+    try:
+        os.lseek(fd, 17, os.SEEK_SET)
+        assert recordings._descriptor_matches_bytes(fd, expected)
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 17
+    finally:
+        os.close(fd)
+    target.write_bytes(expected[:-1] + b"X")
+    fd = os.open(target, os.O_RDONLY)
+    try:
+        os.lseek(fd, 17, os.SEEK_SET)
+        assert not recordings._descriptor_matches_bytes(fd, expected)
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 17
+    finally:
+        os.close(fd)
+
+
 def test_sigmf_delete_rolls_back_first_stage_when_second_stage_fails(tmp_path, monkeypatch):
     data = _data(tmp_path)
     rec = recordings.Recordings(data)
