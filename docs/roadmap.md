@@ -18,10 +18,11 @@ are defined in [Support and qualification levels](support-levels.md).
   and evidence wording ([#133](https://github.com/fantuznet/SDR-revival/issues/133)).
   The gate is complete only when current-head CI and security checks pass and
   the issues close after merge.
-- Enable GitHub private vulnerability reporting
-  ([#134](https://github.com/fantuznet/SDR-revival/issues/134)). This is an
-  owner setting, followed by a private-advisory dry run and an update to the
-  public reporting instructions.
+- Close the private-reporting follow-up
+  ([#134](https://github.com/fantuznet/SDR-revival/issues/134)) after this PR
+  lands. GitHub private vulnerability reporting is enabled and the policy now
+  links its private advisory form; the remaining gate is verifying that route
+  from a reporter account and merging the updated public instructions.
 - Complete the phone secure-context path
   ([#112](https://github.com/fantuznet/SDR-revival/issues/112)). Packaged HTTPS
   supplies the transport; certificate trust and phone geolocation still need
