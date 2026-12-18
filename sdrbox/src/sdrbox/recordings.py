@@ -1140,13 +1140,6 @@ class Recordings:
                                         raise RecordingsError(
                                             "temporary metadata file changed before publication"
                                         )
-                                    if (
-                                        fileio.descriptor_change_token(source_fd)
-                                        != temporary_change
-                                    ):
-                                        raise RecordingsError(
-                                            "temporary metadata file changed before publication"
-                                        )
                                     fileio.rename_open_file(
                                         source_fd,
                                         _entry_path(opened, opened.name),
