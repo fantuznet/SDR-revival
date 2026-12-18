@@ -129,28 +129,48 @@ class TileSource:
             "cached": self.cache is not None,
         }
 
-    def _url(self, z: int, x: int, y: int) -> str:
+    @staticmethod
+    def _component(value: int) -> str:
+        """Canonical decimal basename for one already range-checked coordinate."""
+
+        text = f"{value:d}"
+        safe = os.path.basename(text)
+        if safe != text or not safe.isascii() or not safe.isdecimal():
+            raise ValueError("map tile coordinate is not a decimal path component")
+        return safe
+
+    def _url(self, z: str, x: str, y: str) -> str:
         return self.template.replace("{s}", "a").format(z=z, x=x, y=y)
 
     def valid(self, z: int, x: int, y: int) -> bool:
-        return 0 <= z <= self.max_zoom and 0 <= x < 2**z and 0 <= y < 2**z
+        return (
+            type(z) is int
+            and type(x) is int
+            and type(y) is int
+            and 0 <= z <= self.max_zoom
+            and 0 <= x < 2**z
+            and 0 <= y < 2**z
+        )
 
     def get(self, z: int, x: int, y: int) -> tuple[bytes, str] | None:
         if not self.valid(z, x, y):
             return None
+        z_name, x_name, y_name = (
+            self._component(z),
+            self._component(x),
+            self._component(y),
+        )
         if not self.remote:
-            return self._read(Path(self._url(z, x, y)))
-        path = self.cache / str(z) / str(x) / f"{y}.tile" if self.cache else None
-        cached = self._read(path) if path else None
+            return self._read(Path(self._url(z_name, x_name, y_name)))
+        path = self.cache / z_name / x_name / f"{y_name}.tile" if self.cache else None
+        cached_file = self._read_pinned(path) if path else None
+        cached = cached_file[:2] if cached_file else None
         if cached:
-            try:
-                fresh_enough = time.time() - path.stat().st_mtime < MIN_AGE_S
-            except OSError:
-                fresh_enough = False
+            fresh_enough = time.time() - cached_file[2].st_mtime < MIN_AGE_S
             if fresh_enough:
                 self.stats["hits"] += 1
                 return cached
-        fresh = self._fetch(z, x, y)
+        fresh = self._fetch(z_name, x_name, y_name)
         if fresh:
             if path:
                 self._store(path, fresh[0])
@@ -160,17 +180,22 @@ class TileSource:
         return cached
 
     @staticmethod
-    def _read(path: Path | None) -> tuple[bytes, str] | None:
+    def _read_pinned(path: Path | None) -> tuple[bytes, str, os.stat_result] | None:
         if path is None:
             return None
         try:
-            data = read_regular_bytes(path, MAX_TILE_BYTES).data
+            result = read_regular_bytes(path, MAX_TILE_BYTES)
         except (FileBoundaryError, OSError):
             return None
-        kind = sniff(data)
-        return (data, kind) if kind else None
+        kind = sniff(result.data)
+        return (result.data, kind, result.stat) if kind else None
 
-    def _fetch(self, z: int, x: int, y: int) -> tuple[bytes, str] | None:
+    @staticmethod
+    def _read(path: Path | None) -> tuple[bytes, str] | None:
+        pinned = TileSource._read_pinned(path)
+        return pinned[:2] if pinned else None
+
+    def _fetch(self, z: str, x: str, y: str) -> tuple[bytes, str] | None:
         if time.time() < self._offline_until:
             return None
         req = urllib.request.Request(self._url(z, x, y), headers={"User-Agent": USER_AGENT})

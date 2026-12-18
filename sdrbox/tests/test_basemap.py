@@ -138,6 +138,27 @@ def test_folder_of_tiles_and_off(tmp_path, monkeypatch):
     assert off.get("/api/basemap/4/8/5").status_code == 204
 
 
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        (True, 0, 0),
+        (1, "../outside", 0),
+        (1, 0, "0/../../outside"),
+        (object(), 0, 0),
+    ],
+)
+def test_tile_coordinates_must_be_canonical_bounded_integers(tmp_path, coordinates):
+    source = basemap.TileSource(str(tmp_path / "tiles"), None)
+    assert source.get(*coordinates) is None
+
+
+def test_tile_component_is_a_decimal_basename():
+    for value in (0, 1, 22, 4_194_303):
+        component = basemap.TileSource._component(value)
+        assert component == str(value)
+        assert Path(component).name == component and component.isascii() and component.isdecimal()
+
+
 def test_defaults_to_openstreetmap_with_credit(tmp_path, monkeypatch):
     monkeypatch.delenv("SDRBOX_MAP_TILES", raising=False)
     src = basemap.source_from_args(SimpleNamespace(), tmp_path)

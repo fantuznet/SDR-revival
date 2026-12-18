@@ -47,6 +47,55 @@ def test_regular_reader_rejects_sparse_oversize_and_symlink(tmp_path):
         fileio.read_regular_bytes(link, 1024)
 
 
+@pytest.mark.skipif(not fileio._dirfd_available(), reason="POSIX dirfd APIs are unavailable")
+def test_regular_reader_parent_swap_stays_on_held_directory(tmp_path, monkeypatch):
+    parent = tmp_path / "decoder"
+    parent.mkdir()
+    source = parent / "state.json"
+    source.write_bytes(b"inside")
+    parked = tmp_path / "parked"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / source.name
+    victim.write_bytes(b"outside")
+    real_open = fileio.os.open
+    swapped = False
+
+    def race_open(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal swapped
+        if path == source.name and dir_fd is not None and not swapped:
+            swapped = True
+            parent.rename(parked)
+            parent.symlink_to(outside, target_is_directory=True)
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(fileio.os, "open", race_open)
+    assert fileio.read_regular_bytes(source, 64).data == b"inside"
+    assert victim.read_bytes() == b"outside"
+
+
+@pytest.mark.skipif(not fileio._dirfd_available(), reason="POSIX dirfd APIs are unavailable")
+def test_regular_reader_rejects_symlinked_parent(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "state.json").write_text("{}")
+    linked = tmp_path / "linked"
+    linked.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(fileio.FileBoundaryError, match="parent"):
+        fileio.read_regular_bytes(linked / "state.json", 64)
+
+
+def test_portable_regular_reader_fallback_remains_available(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    path.write_bytes(b"portable")
+    monkeypatch.setattr(fileio, "_dirfd_available", lambda: False)
+
+    assert fileio.read_regular_bytes(path, 64).data == b"portable"
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are not available")
 def test_regular_reader_rejects_fifo_without_opening_it(tmp_path):
     fifo = tmp_path / "decoder.json"

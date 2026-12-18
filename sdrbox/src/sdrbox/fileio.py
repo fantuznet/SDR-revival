@@ -8,6 +8,7 @@ miss, rather than blocking or making process memory depend on the file size.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
@@ -39,21 +40,92 @@ def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
+def _same_directory(before: os.stat_result, after: os.stat_result) -> bool:
+    return (
+        stat.S_ISDIR(before.st_mode)
+        and stat.S_ISDIR(after.st_mode)
+        and before.st_dev == after.st_dev
+        and before.st_ino == after.st_ino
+    )
+
+
+def _dirfd_available() -> bool:
+    needed = (os.open, os.stat)
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and all(function in os.supports_dir_fd for function in needed)
+    )
+
+
+def _safe_component(component: str) -> str:
+    """Return one basename-only component (also a CodeQL path sanitizer)."""
+
+    safe = os.path.basename(component)
+    if safe != component or safe in ("", ".", "..") or os.sep in safe:
+        raise FileBoundaryError(f"unsafe path component {component!r}")
+    if os.altsep and os.altsep in safe:
+        raise FileBoundaryError(f"unsafe path component {component!r}")
+    return safe
+
+
+@contextlib.contextmanager
+def _open_parent(path: Path):
+    """Hold every POSIX ancestor without following a renamed link."""
+
+    absolute = Path(os.path.abspath(path))
+    name = _safe_component(absolute.name)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    directory_fd = os.open(os.sep, flags)
+    try:
+        for raw in absolute.parent.parts[1:]:
+            component = _safe_component(raw)
+            before = os.stat(component, dir_fd=directory_fd, follow_symlinks=False)
+            child_fd = os.open(component, flags, dir_fd=directory_fd)
+            opened = os.fstat(child_fd)
+            if not _same_directory(before, opened):
+                os.close(child_fd)
+                raise FileBoundaryError(f"directory changed while opening {path}")
+            os.close(directory_fd)
+            directory_fd = child_fd
+        yield directory_fd, name
+    except OSError as exc:
+        raise FileBoundaryError(f"cannot safely open parent of {path}: {exc}") from exc
+    finally:
+        os.close(directory_fd)
+
+
 def _open_regular(path: Path) -> tuple[int, os.stat_result]:
     """Open the final regular file without following a link where supported."""
 
-    try:
-        before = path.stat(follow_symlinks=False)
-    except OSError as exc:
-        raise FileBoundaryError(f"cannot inspect {path}: {exc}") from exc
-    if not stat.S_ISREG(before.st_mode):
-        raise FileBoundaryError(f"{path} is not a regular file")
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as exc:
-        raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
+    if _dirfd_available():
+        with _open_parent(path) as (parent_fd, name):
+            try:
+                before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                if not stat.S_ISREG(before.st_mode):
+                    raise FileBoundaryError(f"{path} is not a regular file")
+                fd = os.open(name, flags, dir_fd=parent_fd)
+            except OSError as exc:
+                raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
+    else:
+        # Portable fallback. The final basename is validated and links in the
+        # observed parent chain are rejected; POSIX uses the stronger held-fd
+        # path above, while Windows has no Python dirfd API.
+        absolute = Path(os.path.abspath(path))
+        _safe_component(absolute.name)
+        try:
+            for parent in (absolute, *absolute.parents[:-1]):
+                if parent.is_symlink():
+                    raise FileBoundaryError(f"refusing a link in {path}")
+            before = absolute.stat(follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode):
+                raise FileBoundaryError(f"{path} is not a regular file")
+            fd = os.open(absolute, flags)
+        except OSError as exc:
+            raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
     try:
         opened = os.fstat(fd)
     except OSError as exc:
