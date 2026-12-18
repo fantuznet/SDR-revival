@@ -89,16 +89,6 @@ def anchored_path(root: Path, path: Path) -> Path:
     return Path(candidate)
 
 
-def _portable_anchored_path(root: Path, path: Path) -> Path:
-    """Rebuild an anchored path from its trusted root and basename components."""
-
-    base = Path(os.path.abspath(root))
-    candidate = anchored_path(base, path)
-    relative = candidate.relative_to(base)
-    components = [_safe_component(component) for component in relative.parts]
-    return base.joinpath(*components)
-
-
 @contextlib.contextmanager
 def open_directory_fd(path: Path):
     """Hold one existing POSIX directory through a no-follow component walk."""
@@ -134,43 +124,67 @@ def _open_parent(path: Path):
         yield directory_fd, name
 
 
-def _open_regular(path: Path, root: Path | None = None) -> tuple[int, os.stat_result]:
-    """Open the final regular file without following a link where supported."""
+def _open_regular_dirfd(path: Path, flags: int) -> tuple[int, os.stat_result]:
+    """Open a regular file relative to its held, no-follow POSIX parent."""
 
-    trusted_root = root
-    if trusted_root is not None:
-        path = anchored_path(root, path)
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    if dirfd_available():
-        with _open_parent(path) as (parent_fd, name):
-            try:
-                before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISREG(before.st_mode):
-                    raise FileBoundaryError(f"{path} is not a regular file")
-                fd = os.open(name, flags, dir_fd=parent_fd)
-            except OSError as exc:
-                raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
-    else:
-        # Portable fallback. The final basename is validated and links in the
-        # observed parent chain are rejected; POSIX uses the stronger held-fd
-        # path above, while Windows has no Python dirfd API.
-        absolute = (
-            _portable_anchored_path(trusted_root, path)
-            if trusted_root is not None
-            else Path(os.path.abspath(path))
-        )
-        _safe_component(absolute.name)
+    with _open_parent(path) as (parent_fd, name):
         try:
-            for parent in (absolute, *absolute.parents[:-1]):
-                if parent.is_symlink():
-                    raise FileBoundaryError(f"refusing a link in {path}")
-            before = absolute.stat(follow_symlinks=False)
+            before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             if not stat.S_ISREG(before.st_mode):
                 raise FileBoundaryError(f"{path} is not a regular file")
-            fd = os.open(absolute, flags)
+            fd = os.open(name, flags, dir_fd=parent_fd)
         except OSError as exc:
             raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
+    return fd, before
+
+
+def _open_regular_portable(path: Path, flags: int) -> tuple[int, os.stat_result]:
+    """Open one intentional portable path; no request-derived root is accepted."""
+
+    absolute = Path(os.path.abspath(path))
+    _safe_component(absolute.name)
+    try:
+        for parent in (absolute, *absolute.parents[:-1]):
+            if parent.is_symlink():
+                raise FileBoundaryError(f"refusing a link in {path}")
+        before = absolute.stat(follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            raise FileBoundaryError(f"{path} is not a regular file")
+        fd = os.open(absolute, flags)
+    except OSError as exc:
+        raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
+    return fd, before
+
+
+def _open_regular_portable_rooted(root: Path, path: Path, flags: int) -> tuple[int, os.stat_result]:
+    """Open a portable path rebuilt only below its explicit trusted root."""
+
+    base = Path(os.path.abspath(root))
+    candidate = anchored_path(base, path)
+    relative = candidate.relative_to(base)
+    components = []
+    for raw in relative.parts:
+        component = os.path.basename(raw)
+        if component != raw or component in ("", ".", ".."):
+            raise FileBoundaryError(f"unsafe path component {raw!r}")
+        components.append(component)
+    absolute = base.joinpath(*components)
+    try:
+        for parent in (absolute, *absolute.parents[:-1]):
+            if parent.is_symlink():
+                raise FileBoundaryError(f"refusing a link in {path}")
+        before = absolute.stat(follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            raise FileBoundaryError(f"{path} is not a regular file")
+        fd = os.open(absolute, flags)
+    except OSError as exc:
+        raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
+    return fd, before
+
+
+def _finish_regular_open(path: Path, fd: int, before: os.stat_result) -> tuple[int, os.stat_result]:
+    """Verify that an opened descriptor still names the inspected file."""
+
     try:
         opened = os.fstat(fd)
     except OSError as exc:
@@ -182,13 +196,34 @@ def _open_regular(path: Path, root: Path | None = None) -> tuple[int, os.stat_re
     return fd, opened
 
 
-def read_regular_bytes(path: Path, maximum: int, *, root: Path | None = None) -> FileData:
-    """Read one stable regular file with an exact retained-byte ceiling."""
+def _open_regular(path: Path) -> tuple[int, os.stat_result]:
+    """Open one intentional path; rooted request paths use the separate helper."""
 
-    if maximum < 0:
-        raise ValueError("maximum must be non-negative")
-    path = Path(path)
-    fd, opened = _open_regular(path, root)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    if dirfd_available():
+        fd, before = _open_regular_dirfd(path, flags)
+    else:
+        fd, before = _open_regular_portable(path, flags)
+    return _finish_regular_open(path, fd, before)
+
+
+def _open_regular_rooted(root: Path, path: Path) -> tuple[int, os.stat_result]:
+    """Open one path only after anchoring it below an explicit trusted root."""
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    if dirfd_available():
+        safe = anchored_path(root, path)
+        fd, before = _open_regular_dirfd(safe, flags)
+    else:
+        fd, before = _open_regular_portable_rooted(root, path, flags)
+    return _finish_regular_open(path, fd, before)
+
+
+def _read_opened_regular(path: Path, maximum: int, fd: int, opened: os.stat_result) -> FileData:
+    """Read and revalidate an already boundary-checked regular-file descriptor."""
+
     try:
         if opened.st_size > maximum:
             raise FileBoundaryError(f"{path} exceeds the {maximum}-byte limit")
@@ -206,6 +241,32 @@ def read_regular_bytes(path: Path, maximum: int, *, root: Path | None = None) ->
         return FileData(bytes(data), after)
     finally:
         os.close(fd)
+
+
+def read_regular_bytes(path: Path, maximum: int) -> FileData:
+    """Read one intentional stable regular file with an exact byte ceiling."""
+
+    if maximum < 0:
+        raise ValueError("maximum must be non-negative")
+    path = Path(path)
+    fd, opened = _open_regular(path)
+    return _read_opened_regular(path, maximum, fd, opened)
+
+
+def read_regular_bytes_rooted(root: Path, path: Path, maximum: int) -> FileData:
+    """Read one stable regular file constrained below ``root``.
+
+    This is deliberately a separate entry point from :func:`read_regular_bytes`:
+    request-derived paths can only reach the rooted opener and never merge into
+    the portable intentional-path reader.
+    """
+
+    if maximum < 0:
+        raise ValueError("maximum must be non-negative")
+    root = Path(root)
+    path = Path(path)
+    fd, opened = _open_regular_rooted(root, path)
+    return _read_opened_regular(path, maximum, fd, opened)
 
 
 def read_json_object(path: Path, maximum: int) -> tuple[dict[str, Any], os.stat_result]:

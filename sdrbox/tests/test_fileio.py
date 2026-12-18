@@ -104,9 +104,23 @@ def test_anchored_reader_rejects_lexical_escape(tmp_path):
     outside = tmp_path / "outside.bin"
     outside.write_bytes(b"outside")
 
-    assert fileio.read_regular_bytes(inside, 64, root=root).data == b"inside"
+    assert fileio.read_regular_bytes_rooted(root, inside, 64).data == b"inside"
     with pytest.raises(fileio.FileBoundaryError, match="outside trusted root"):
-        fileio.read_regular_bytes(outside, 64, root=root)
+        fileio.read_regular_bytes_rooted(root, outside, 64)
+
+
+def test_portable_rooted_reader_rebuilds_only_below_trusted_root(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    inside = root / "nested" / "inside.bin"
+    inside.parent.mkdir(parents=True)
+    inside.write_bytes(b"inside")
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside")
+    monkeypatch.setattr(fileio, "dirfd_available", lambda: False)
+
+    assert fileio.read_regular_bytes_rooted(root, inside, 64).data == b"inside"
+    with pytest.raises(fileio.FileBoundaryError, match="outside trusted root"):
+        fileio.read_regular_bytes_rooted(root, outside, 64)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are not available")

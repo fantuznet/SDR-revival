@@ -41,6 +41,7 @@ from .fileio import (
     dirfd_available,
     open_directory_fd,
     read_regular_bytes,
+    read_regular_bytes_rooted,
 )
 
 OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -179,12 +180,12 @@ class TileSource:
             self._component(y),
         )
         if not self.remote:
-            return self._read(
+            return self._read_rooted(
+                self.local_root,
                 Path(self._url(z_name, x_name, y_name)),
-                root=self.local_root,
             )
         path = self.cache / z_name / x_name / f"{y_name}.tile" if self.cache else None
-        cached_file = self._read_pinned(path, root=self.cache) if path else None
+        cached_file = self._read_pinned_rooted(self.cache, path) if path else None
         cached = cached_file[:2] if cached_file else None
         if cached:
             fresh_enough = time.time() - cached_file[2].st_mtime < MIN_AGE_S
@@ -201,21 +202,37 @@ class TileSource:
         return cached
 
     @staticmethod
-    def _read_pinned(
-        path: Path | None, *, root: Path | None = None
-    ) -> tuple[bytes, str, os.stat_result] | None:
+    def _read_pinned(path: Path | None) -> tuple[bytes, str, os.stat_result] | None:
         if path is None:
             return None
         try:
-            result = read_regular_bytes(path, MAX_TILE_BYTES, root=root)
+            result = read_regular_bytes(path, MAX_TILE_BYTES)
         except (FileBoundaryError, OSError):
             return None
         kind = sniff(result.data)
         return (result.data, kind, result.stat) if kind else None
 
     @staticmethod
-    def _read(path: Path | None, *, root: Path | None = None) -> tuple[bytes, str] | None:
-        pinned = TileSource._read_pinned(path, root=root)
+    def _read_pinned_rooted(
+        root: Path, path: Path | None
+    ) -> tuple[bytes, str, os.stat_result] | None:
+        if path is None:
+            return None
+        try:
+            result = read_regular_bytes_rooted(root, path, MAX_TILE_BYTES)
+        except (FileBoundaryError, OSError):
+            return None
+        kind = sniff(result.data)
+        return (result.data, kind, result.stat) if kind else None
+
+    @staticmethod
+    def _read(path: Path | None) -> tuple[bytes, str] | None:
+        pinned = TileSource._read_pinned(path)
+        return pinned[:2] if pinned else None
+
+    @staticmethod
+    def _read_rooted(root: Path, path: Path | None) -> tuple[bytes, str] | None:
+        pinned = TileSource._read_pinned_rooted(root, path)
         return pinned[:2] if pinned else None
 
     def _fetch(self, z: str, x: str, y: str) -> tuple[bytes, str] | None:
