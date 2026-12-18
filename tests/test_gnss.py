@@ -189,6 +189,71 @@ def test_nmea_satellites(tmp_path):
     assert receiver.nmea_satellites(tmp_path / "missing.nmea") == []
 
 
+def nmea(payload):
+    checksum = 0
+    for c in payload.encode("ascii"):
+        checksum ^= c
+    return f"${payload}*{checksum:02X}\r\n"
+
+
+def test_nmea_rejects_invalid_sentences_and_keeps_last_complete_sky(tmp_path, monkeypatch):
+    path = tmp_path / "test.nmea"
+    good = "GNGGA,140102.20,3445.000,S,05830.000,W,1,05,1.3,12.7,M,-5.0,M,,"
+    bad = [
+        good.replace(",S,", ",NORTH,"),
+        good.replace("3445", "9060"),
+        good.replace("05830", "18001"),
+        good.replace("3445", "3460"),
+        good.replace("140102", "250000"),
+        good.replace(",1,05", ",0,05"),
+        good.replace(",1,05", ",6,05"),
+        good.replace(",1,05", ",1,03"),
+        good.replace("12.7", "NaN"),
+        good.replace("1.3", "inf"),
+        good.replace("-5.0,M", "-5.0,F"),
+    ]
+    first = nmea("GPGSV,2,1,05,01,64,103,52,11,43,136,49,17,39,299,49,20,76,333,48")
+    path.write_bytes(
+        (
+            nmea(good)
+            + nmea(good).replace("3445", "3446")  # bad checksum
+            + "".join(nmea(line) for line in bad)
+            + nmea("GPGSV,1,1,01,23,40,120,41")
+            + first
+            + nmea("GNGSV,2,2,05,32,57,047,48")  # different talker
+            + first
+            + nmea("GPGSV,2,2,05,32,57,047,48").replace("48*", "46*")
+        ).encode("ascii")
+    )
+    fixes, satellites = receiver.read_nmea(path)
+    assert len(fixes) == 1
+    assert fixes[0]["lat"] == -34.75 and fixes[0]["lon"] == -58.5
+    assert fixes[0]["alt"] == pytest.approx(7.7)
+    assert [s["prn"] for s in satellites] == [23]
+    monkeypatch.setattr(receiver, "NMEA_MAX_BYTES", path.stat().st_size - 1)
+    assert receiver.read_nmea(path) == ([], [])
+
+
+def test_gnss_invalid_positions_ignored_and_antimeridian_spread():
+    good = receiver.parse_output(OUTPUT)["fixes"]
+    assert receiver.parse_output(OUTPUT.replace("41.27", "91.27"))["fixes"] == []
+    assert receiver.parse_output(OUTPUT.replace("41.27", ".."))["fixes"] == []
+    assert receiver.parse_output(OUTPUT.replace("5 observations", "2 observations"))["fixes"] == []
+    summary = receiver.summarise([dict(good[0], lon=x) for x in (179.999999, -179.999999)])
+    assert abs(summary["lon"]) == 180 and summary["spread_m"] < 1
+
+
+def test_nmea_bounded_tail_and_input_lines(tmp_path, monkeypatch):
+    path = tmp_path / "test.nmea"
+    sentence = "GPGGA,110000.0,4100.0,N,00230.0,E,1,07,0.9,22.3,M,19.4,M,,"
+    lines = [nmea(sentence.replace("110000", f"1100{i:02d}")) for i in range(5)]
+    lines.append(nmea(sentence + "x" * receiver.NMEA_MAX_LINE))
+    path.write_bytes("".join(lines).encode("ascii"))
+    monkeypatch.setattr(receiver, "NMEA_MAX_FIXES", 2)
+    fixes, _ = receiver.read_nmea(path)
+    assert [f["when"] for f in fixes] == ["110003.0", "110004.0"]
+
+
 FAKE_GNSS_SDR = r"""#!{py}
 import sys, pathlib
 conf = [a for a in sys.argv if a.startswith("--config_file=")][0].split("=", 1)[1]
@@ -197,8 +262,12 @@ out = pathlib.Path(lines["PVT.output_path"])
 if "{mode}" == "nofix":
     print("Tracking of GPS L1 C/A signal started on channel 0 for satellite GPS PRN 07 (Block IIR-M)")
     sys.exit(0)
-(out / "fix.nmea").write_text(open("{nmea}").read())
+(out / lines["PVT.nmea_dump_filename"]).write_text(open("{nmea}").read())
 (out / "GSDR1.26N").write_text(open("{nav}").read())
+if "{mode}" == "nmea":
+    sys.exit(0)
+if "{mode}" == "failed":
+    sys.exit(5)
 for i in range(12):
     print(f"Position at 2026-Dec-16 15:00:{{i:02d}}.000000 UTC using 6 observations is "
           f"Lat = 46.50000{{i % 3}} [deg], Long = 7.000000 [deg], Height = 480.0 [m]")
@@ -227,11 +296,30 @@ def test_fix_with_a_stand_in_gnss_sdr(tmp_path):
     res = receiver.fix(meta, tmp_path / "w", binary=fake_binary(tmp_path))
     assert res["ok"] and res["position"]["lat"] == pytest.approx(46.500001, abs=2e-6)
     assert res["position"]["fixes"] == 12 and len(res["satellites"]) == 5
+    assert res["position"]["source"] == "console"
     assert res["nav_files"] and (tmp_path / "w" / "gnss-sdr.conf").exists()
     res = receiver.fix(meta, tmp_path / "w2", binary=fake_binary(tmp_path, "nofix"))
     assert not res["ok"] and "40 s" in res["why"]  # 0.05 s of signal
     with pytest.raises(receiver.ReceiverError, match="centred"):
         receiver.fix(l1_recording(tmp_path, freq=1.2e9, name="off"), tmp_path / "w3", binary="x")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")
+def test_fix_from_checksummed_nmea_only_and_no_stale_reuse(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    meta = l1_recording(tmp_path)
+    result = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "nmea"))
+    assert result["ok"]
+    pos = result["position"]
+    assert pos["source"] == "nmea-gga"
+    assert pos["lat"] == pytest.approx(41.27474, abs=1e-5)
+    assert pos["lon"] == pytest.approx(1.98749, abs=1e-5)
+    assert pos["sats"] == 5 and pos["hdop"] == 4.4
+    assert pos["fixes"] == 3 and len(result["satellites"]) == 5
+    nofix = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "nofix"))
+    assert not nofix["ok"] and not nofix["satellites"]
+    failed = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "failed"))
+    assert not failed["ok"] and "status 5" in failed["why"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")

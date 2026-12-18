@@ -6,10 +6,10 @@ sticks. GPS gives the box three things, all receive only:
 
 - **Satellites**: which ones are heard, how strongly (C/N0), and where they
   are in the sky.
-- **A clock reference for every radio**: each radio's crystal error in ppm,
-  measured against the satellites' atomic clocks to a few parts per billion.
-  No 10 MHz input is needed; one second of signal is enough once an
-  ephemeris is on the box.
+- **A clock reference for every radio**. Estimate each receiver's crystal
+  error in ppm using satellite Doppler. A one-second snapshot can suffice
+  with a recent ephemeris, a known position and enough strong satellites.
+  No 10 MHz input is needed.
 - **The box's position**: a fix from [GNSS-SDR](https://gnss-sdr.org)
   (60 s of signal), which can become the stations file's `location:` with
   one click.
@@ -30,16 +30,23 @@ Puck antennas for cars cost a few francs and work well with a view of the sky.
 | bladeRF x115 | **none** | VCTCXO, about 1-2 ppm | use a powered splitter or an external bias tee |
 | RTL-SDR Blog V3 / V4 | bias tee, 4.5 V | TCXO, about 1 ppm | other sticks need an external bias tee |
 
-The bias tee stays **off** unless you list the radio under `gps: bias_tee:`.
-Putting 3-5 V into a passive antenna, a DC-shorted loop or a filter that
-does not expect it is not something sdrbox does on its own.
+The dashboard requests bias power only for radios listed under
+`gps: bias_tee:` or when that setting is `true`. It warns when this differs
+from an explicit radio default. The two settings remain independent.
+Hardware can retain power from an earlier job. Check the actual antenna and
+[bias tee](bias-tee.md) before connecting a new load. The standalone
+`sdrdsp gps record` and `snap` commands request power by default on supported
+radios. Pass `--no-bias-tee` to omit that request.
 
 ## In the dashboard
 
 The **GPS** panel shows:
 
-- a sky plot: satellites above the horizon (from the ephemeris), filled in
-  green when the last snapshot heard them;
+- a sky plot showing satellites above the horizon, filled in green when the
+  last snapshot heard them. Hover over a satellite for C/N₀ when available.
+  Before a sky prediction is possible, the first fix may supply an **NMEA
+  GSV** receiver view. The antenna survey needs predicted satellites too,
+  so it excludes this view from its coverage estimates.
 - per radio: satellites heard, the clock error measured against GPS (with
   its uncertainty) next to the `ppm:` the radio runs with, and when it was
   last measured;
@@ -47,12 +54,48 @@ The **GPS** panel shows:
 - **Get position**: 60 s of L1 and a GNSS-SDR fix;
 - **Apply ±x ppm**: writes the measured clock error into the radio's `ppm:`
   in the stations file (needs `sdrbox serve --allow-edit`);
-- **Use as station location**: sets `location:` from the fix, the same as
-  picking the spot on the RF map.
+- **Use as station location** saves the fix through the same permissions
+  and storage as the [RF map](rf-map.md). The dashboard location file can
+  be writable even when editing the stations file is disabled.
 
-A radio on the external 10 MHz reference (`clock: external`) is shown as
-**locked** when GPS measures it within 0.2 ppm, **not locked** otherwise; its
-`ppm:` stays 0.
+For an external 10 MHz reference (`clock: external`), an ephemeris-based
+measurement within 0.2 ppm displays **locked**. A rough Doppler estimate
+displays **lock unknown**. The radio's `ppm:` stays 0.
+
+### Set the RF map origin from the dashboard
+
+1. Open **Tracking → GPS**. On an idle radio with a safely powered GPS
+   antenna and a clear sky view, select **Get position**. Allow time for
+   recording and decoding. A disabled button can mean a busy radio or
+   missing GNSS-SDR.
+2. Check the radio, age, coordinates and satellite count. A single reading
+   cannot establish repeatability. For multiple readings, the horizontal
+   spread describes their scatter, not absolute accuracy. A failed attempt
+   leaves the previous fix visible with a reason. Retry before saving.
+3. Select **Use as station location**, then **Open RF map**. **Clock
+   reference only** means the last fix can help clock measurements but
+   has not been saved as the station location. Only save a fix from an
+   antenna located at this station.
+4. Select **Measure clock** again after the first fix to use the newly
+   decoded ephemeris. Apply a correction only after checking repeatability.
+
+### How GNSS-SDR output is checked
+
+The decoder prefers valid console positions from a successful run. If its
+console format changes, the same recording can still yield a fix from the
+receiver's checksummed GPGGA or GNGGA sentences. The panel labels this
+source **NMEA GGA** and shows the median horizontal dilution of precision
+(HDOP). Lower HDOP indicates better satellite geometry. It has no unit and
+does not measure position error in metres.
+
+The fallback requires at least four satellites, valid UTC time, geographic
+coordinates, usable HDOP and a GNSS solution. It adds geoid separation to
+altitude above mean sea level for the ellipsoidal height. Only a complete
+checksummed GSV sequence supplies satellite details. The reader skips dumps
+above 1 MiB and sentences over 160 bytes, keeping up to 4,096 GGA positions.
+It uses a fresh output filename when the work directory contains an earlier
+dump. This is another way to read GNSS-SDR output, with the same GPS L1
+signal and receiver requirements.
 
 ## Whenever a radio is idle
 

@@ -11,11 +11,11 @@ L1, recorded and read by `sdrdsp gps snap`:
     now and then a position fix (60 s, GNSS-SDR), which also brings the
       ephemeris the clock measurement needs (kept in <data dir>/gps/nav)
 
-The panel shows the sky, each radio's measured clock next to the `ppm:` it
-runs with, and the latest fix; "Apply" writes a measured ppm into the
-stations file and "Use as station location" sets `location:` (both need
-`sdrbox serve --allow-edit`). Every clock measurement also goes into the
-calibration log, so `sdrbox calibrate log` shows each crystal's drift.
+The panel shows the sky, each radio's measured clock next to its `ppm:`
+and the latest fix. "Apply" writes the measured ppm to the stations file
+with `sdrbox serve --allow-edit`. "Use as station location" follows the RF
+map's location policy. Real ephemeris-based measurements also go into the
+calibration log so `sdrbox calibrate log` shows each crystal's drift.
 
 A snapshot borrows the radio like the live spectrum does (lease "gps
 capture") and gives way at once when a station starts on it. Receive only.
@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import shutil
 import stat
@@ -199,6 +200,27 @@ class Settings:
         }
 
 
+def _position(entry: dict) -> dict | None:
+    """Keep invalid or simulated coordinates out of the station location."""
+    fix = entry.get("fix")
+    if not isinstance(fix, dict) or fix.get("ok") is not True:
+        return None
+    point = fix.get("position")
+    if not isinstance(point, dict):
+        return None
+    lat, lon, alt, sats = (point.get(k) for k in ("lat", "lon", "alt", "sats"))
+    if not all(type(v) in (float, int) for v in (lat, lon, alt)) or type(sats) is not int:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 4 <= sats <= 32):
+        return None
+    if not math.isfinite(alt):
+        return None
+    view = {**point, "time": entry.get("time"), "device": entry.get("device")}
+    if entry.get("simulated") or fix.get("simulated"):
+        view["simulated"] = True
+    return view
+
+
 def compact(res: dict, device: str, driver: str) -> dict:
     """What the results log keeps of one `sdrdsp gps snap` result."""
     snap = res.get("snapshot") or {}
@@ -232,6 +254,8 @@ def compact(res: dict, device: str, driver: str) -> dict:
             for k in ("ok", "position", "tracked", "satellites", "why", "simulated")
             if k in fix
         }
+        if out["fix"].get("ok") and not _position(out):
+            out["fix"] = {"ok": False, "why": "invalid GPS coordinates or satellite count"}
     if res.get("recording"):
         out["recording"] = res["recording"]
     return out
@@ -275,7 +299,10 @@ class Capture:
         else:
             for line in reversed((out or "").splitlines()):
                 try:
-                    res = json.loads(line)
+                    obj = json.loads(line)
+                    if not isinstance(obj, dict):
+                        continue
+                    res = obj
                     break
                 except ValueError:
                     continue
@@ -342,6 +369,7 @@ class GpsExtension(Extension):
         self.capture: Capture | None = None
         self.latest: dict[str, dict] = {}  # device -> last snapshot
         self.last_fix: dict | None = None
+        self.fix_failure: dict | None = None
         self.last_try: dict[str, float] = {}
         self.last_fix_try: dict[str, float] = {}
         self.yielded: dict[str, float] = {}  # device key -> when a station asked for it
@@ -408,7 +436,7 @@ class GpsExtension(Extension):
         for line in _result_tail(self.results):
             try:
                 self._remember(json.loads(line))
-            except (UnicodeDecodeError, ValueError, TypeError, AttributeError):
+            except (UnicodeDecodeError, ValueError, TypeError, AttributeError, OverflowError):
                 continue
 
     def _remember(self, entry: dict) -> None:
@@ -428,11 +456,17 @@ class GpsExtension(Extension):
                     "sigma_ppm": clk.get("sigma_ppm"),
                 }
             )
-        fix = entry.get("fix") or {}
-        if fix.get("ok") and fix.get("position"):
-            self.last_fix = {**fix["position"], "time": entry["time"], "device": dev}
-            if fix.get("simulated"):
-                self.last_fix["simulated"] = True
+        fix = entry.get("fix")
+        if isinstance(fix, dict):
+            if position := _position(entry):
+                self.last_fix = position
+                self.fix_failure = None
+            else:
+                self.fix_failure = {
+                    "time": entry.get("time"),
+                    "device": dev,
+                    "why": fix.get("why") or "invalid GPS coordinates or satellite count",
+                }
         self.last_try[dev] = max(self.last_try.get(dev, 0), entry.get("time", 0))
         if "fix" in entry:
             self.last_fix_try[dev] = max(self.last_fix_try.get(dev, 0), entry.get("time", 0))
@@ -505,6 +539,7 @@ class GpsExtension(Extension):
                 "present": dev is not None,
                 "listed": s.radios is None or name in s.radios,
                 "bias_tee": s.bias_for(name),
+                "radio_bias_tee": getattr(r.spec, "bias_tee", None),
                 "ppm": getattr(r.spec, "ppm", 0.0),
                 "clock": getattr(r.spec, "clock", "internal"),
             }
@@ -532,7 +567,7 @@ class GpsExtension(Extension):
                     item["measured_ppm"] = clk["ppm"]
                     item["sigma_ppm"] = clk.get("sigma_ppm")
                     item["method"] = clk.get("method")
-                    if item["clock"] == "external":
+                    if item["clock"] == "external" and clk.get("method") == "ephemeris":
                         item["locked"] = abs(clk["ppm"]) <= LOCKED_PPM
             out.append(item)
         return out
@@ -694,12 +729,18 @@ class GpsExtension(Extension):
         driver = r.device.driver if r is not None and r.device else ""
         if self.simulated:
             res = {**res, "simulated": True}
-        entry = compact(res, cap.device, driver)
-        entry["seconds"] = round(time.time() - cap.started, 1)
         # Write everything (results file, calibration log, feed) before clearing
         # the capture: anything that waits for the capture to end (tests,
         # `sdrbox gps status` right after) reads it all.
         try:
+            try:
+                entry = compact(res, cap.device, driver)
+                json.dumps(entry, allow_nan=False)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                entry = compact({"error": "invalid GPS decoder output"}, cap.device, driver)
+            if cap.fix and "error" in entry and "fix" not in entry:
+                entry["fix"] = {"ok": False, "why": entry["error"]}
+            entry["seconds"] = round(time.time() - cap.started, 1)
             self._append(entry)
             with self._lock:
                 self._remember(entry)
@@ -720,13 +761,13 @@ class GpsExtension(Extension):
         return True
 
     def apply_ppm(self, name: str) -> dict:
-        if (self.latest.get(name) or {}).get("simulated"):
+        last = self.latest.get(name) or {}
+        if self.simulated or last.get("simulated"):
             raise GpsError(f"the measurement on {name} is simulated; nothing to apply", 409)
         if self.stations_file is None:
             raise GpsError("changing the stations file needs sdrbox serve --allow-edit", 403)
         if reason := self.stations_file.writable():
             raise GpsError(reason, 403)
-        last = self.latest.get(name) or {}
         clk = last.get("clock") or {}
         if clk.get("method") != "ephemeris" or clk.get("ppm") is None:
             raise GpsError(
@@ -769,7 +810,9 @@ class GpsExtension(Extension):
             "sky_time": newest.get("time") if newest else None,
             "sky_device": newest.get("device") if newest else None,
             "fix": self.last_fix,
+            "fix_failure": self.fix_failure,
             "location": {"lat": loc[0], "lon": loc[1], "alt": loc[2]} if loc else None,
+            "location_from_fix": bool(loc and not getattr(self.manager.settings, "location", None)),
             "editable": self.stations_file is not None and self.stations_file.writable() is None,
             "nav_files": len(navs),
             "nav_newest": max((p.stat().st_mtime for p in navs), default=None),
@@ -872,9 +915,8 @@ def cmd_gps(args, out) -> int:
     fix = None
     for e in entries:
         latest[e.get("device", "?")] = e
-        f = e.get("fix") or {}
-        if f.get("ok"):
-            fix = {**f["position"], "device": e.get("device"), "time": e.get("time")}
+        if position := _position(e):
+            fix = position
     if args.json:
         out.write(json.dumps({"latest": latest, "fix": fix}, indent=2) + "\n")
         return 0
@@ -895,8 +937,9 @@ def cmd_gps(args, out) -> int:
         )
     out.write("\n".join(lines) + "\n")
     if fix:
+        label = "Latest simulated fix" if fix.get("simulated") else "Latest fix"
         out.write(
-            f"Latest fix: {fix['lat']:.6f}, {fix['lon']:.6f}, {fix.get('alt', 0):.0f} m "
+            f"{label}: {fix['lat']:.6f}, {fix['lon']:.6f}, {fix.get('alt', 0):.0f} m "
             f"({fix.get('sats')} satellites, spread {fix.get('spread_m')} m, {fix['device']})\n"
         )
     return 0

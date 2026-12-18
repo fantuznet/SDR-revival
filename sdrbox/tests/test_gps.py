@@ -286,6 +286,59 @@ def test_fix_result_and_location(setup, monkeypatch):
     assert air["clock"] == "external" and air["locked"] is False  # -4.2 ppm: not locked
 
 
+def test_real_fix_quality_and_failure_survive_clock_snapshots(setup, monkeypatch):
+    m, ext, fake, tmp = setup
+    monkeypatch.setattr(ext, "_gnss_sdr", lambda: True)
+    pos = {
+        "lat": -34.75,
+        "lon": -58.5,
+        "alt": 7.7,
+        "sats": 5,
+        "fixes": 3,
+        "source": "nmea-gga",
+        "hdop": 1.3,
+        "spread_m": 3.7,
+    }
+    good = {"ok": True, "position": pos}
+    for fix in (good, {"ok": False, "why": "no signal"}, None):
+        fake.env["GPS_RESULT"] = json.dumps(snap(ppm=0.03, method="doppler-median", fix=fix))
+        ext.request("airspy", fix=fix is not None)
+        assert done(ext)
+    again = gps.GpsExtension(m, calibration_log=tmp / "cal.jsonl", popen=fake, simulate=False)
+    view = again.view()
+    assert view["fix"]["source"] == "nmea-gga" and view["fix"]["hdop"] == 1.3
+    assert view["fix_failure"]["why"] == "no signal"
+    assert "locked" not in next(r for r in view["radios"] if r["name"] == "airspy")
+    fake.env["GPS_RESULT"] = json.dumps(snap(fix=good))
+    ext.request("airspy", fix=True)
+    assert done(ext) and ext.view()["fix_failure"] is None
+
+
+def test_simulation_marker_and_invalid_recorded_fixes(setup):
+    _m, ext, _fake, _tmp = setup
+    pos = {"lat": 0, "lon": 0, "alt": 0, "sats": 5}
+    entry = {"device": "hackrf", "time": 42, "fix": {"ok": True, "position": pos}}
+    ext._remember(dict(entry, simulated=True))
+    assert ext.last_fix["simulated"]
+    for invalid in [dict(pos, sats=2), dict(pos, lat=91), dict(pos, alt=float("inf")), {}, None]:
+        ext._remember({**entry, "fix": {"ok": True, "position": invalid}})
+        assert ext.last_fix["simulated"]
+    assert ext.view()["fix_failure"]["why"]
+
+
+def test_invalid_decoder_message_does_not_stick_capture(setup):
+    m, ext, fake, _tmp = setup
+    for result in (["not a GPS result"], {"snapshot": {"heard": 1, "satellites": [None]}}):
+        fake.env["GPS_RESULT"] = json.dumps(result)
+        ext.request("hackrf")
+        assert done(ext)
+        assert ext.latest["hackrf"]["error"]
+        assert m.leases.holder("hackrf:h1") is None
+    fake.env["GPS_RESULT"] = json.dumps(snap())
+    ext.request("hackrf")
+    assert done(ext) and ext.latest["hackrf"]["heard"] == 6
+
+
 def test_apply_ppm(setup):
     m, ext, fake, tmp = setup
     with pytest.raises(gps.GpsError) as e:

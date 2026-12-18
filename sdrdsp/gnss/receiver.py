@@ -13,11 +13,16 @@ no transmit path.
 
 from __future__ import annotations
 
+import io
 import math
+import os
 import re
+import secrets
 import shutil
+import stat
 import statistics
 import subprocess
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,6 +34,9 @@ ITEM = {  # SigMF datatype -> (GNSS-SDR item_type, data type adapter)
     "cf32_le": ("gr_complex", "Pass_Through"),
 }
 FIRST_FIX_S = 40.0  # GNSS-SDR needs this much signal before it can fix
+NMEA_MAX_BYTES = 1 << 20
+NMEA_MAX_LINE = 160
+NMEA_MAX_FIXES = 4096
 POSITION = re.compile(
     r"Position at (?P<when>\S+ \S+) UTC using (?P<n>\d+) observations is "
     r"Lat = (?P<lat>-?[\d.]+) \[deg\], Long = (?P<lon>-?[\d.]+) \[deg\], "
@@ -60,7 +68,15 @@ def internal_rate(rate: float) -> tuple[float, bool]:
     return rate / k, True
 
 
-def config(data: Path, datatype: str, rate: float, out: Path, doppler_max: float = 10_000.0) -> str:
+def config(
+    data: Path,
+    datatype: str,
+    rate: float,
+    out: Path,
+    doppler_max: float = 10_000.0,
+    *,
+    nmea_name: str = "fix.nmea",
+) -> str:
     """The GNSS-SDR configuration for one recording centred on L1."""
     if datatype not in ITEM:
         raise ReceiverError(
@@ -120,7 +136,7 @@ def config(data: Path, datatype: str, rate: float, out: Path, doppler_max: float
         "PVT.output_rate_ms=1000",
         "PVT.display_rate_ms=1000",
         f"PVT.output_path={out}",
-        "PVT.nmea_dump_filename=fix.nmea",
+        f"PVT.nmea_dump_filename={nmea_name}",
         "PVT.flag_nmea_tty_port=false",
         "PVT.flag_rtcm_server=false",
         "PVT.flag_rtcm_tty_port=false",
@@ -129,20 +145,21 @@ def config(data: Path, datatype: str, rate: float, out: Path, doppler_max: float
     return "\n".join(lines) + "\n"
 
 
+def _valid_fix(lat: float, lon: float, alt: float, sats: int) -> bool:
+    return -90 <= lat <= 90 and -180 <= lon <= 180 and math.isfinite(alt) and 4 <= sats <= 32
+
+
 def parse_output(text: str) -> dict:
     """Positions, tracked satellites and C/N0 from GNSS-SDR's console output."""
     text = ANSI.sub("", text)
     fixes = []
     for m in POSITION.finditer(text):
-        fixes.append(
-            {
-                "when": m["when"],
-                "sats": int(m["n"]),
-                "lat": float(m["lat"]),
-                "lon": float(m["lon"]),
-                "alt": float(m["alt"]),
-            }
-        )
+        try:
+            lat, lon, alt, sats = float(m["lat"]), float(m["lon"]), float(m["alt"]), int(m["n"])
+        except ValueError:
+            continue
+        if _valid_fix(lat, lon, alt, sats):
+            fixes.append({"when": m["when"], "sats": sats, "lat": lat, "lon": lon, "alt": alt})
     tracked = sorted({int(p) for p in TRACKING.findall(text)})
     cn0: dict[int, int] = {}
     for prn, v in CN0.findall(text):
@@ -152,7 +169,8 @@ def parse_output(text: str) -> dict:
 
 def _dist_m(a: tuple[float, float], b: tuple[float, float]) -> float:
     k = 111_320.0
-    return math.hypot((a[0] - b[0]) * k, (a[1] - b[1]) * k * math.cos(math.radians(a[0])))
+    dlon = math.remainder(a[1] - b[1], 360)
+    return math.hypot((a[0] - b[0]) * k, dlon * k * math.cos(math.radians(a[0])))
 
 
 def summarise(fixes: list[dict]) -> dict | None:
@@ -162,11 +180,14 @@ def summarise(fixes: list[dict]) -> dict | None:
     # The first seconds of a solution wander; use the later half when there are many.
     use = fixes[len(fixes) // 2 :] if len(fixes) >= 10 else fixes
     lat = statistics.median(f["lat"] for f in use)
-    lon = statistics.median(f["lon"] for f in use)
+    # A stationary antenna can see both sides of the antimeridian.
+    origin = use[0]["lon"]
+    delta = statistics.median(math.remainder(f["lon"] - origin, 360) for f in use)
+    lon = math.remainder(origin + delta, 360)
     alt = statistics.median(f["alt"] for f in use)
     d = sorted(_dist_m((f["lat"], f["lon"]), (lat, lon)) for f in use)
     spread = d[min(len(d) - 1, int(0.95 * len(d)))]
-    return {
+    summary = {
         "lat": round(lat, 6),
         "lon": round(lon, 6),
         "alt": round(alt, 1),
@@ -176,47 +197,111 @@ def summarise(fixes: list[dict]) -> dict | None:
         "first": fixes[0]["when"],
         "last": fixes[-1]["when"],
     }
+    if "hdop" in use[0]:
+        summary["hdop"] = round(statistics.median(f["hdop"] for f in use), 2)
+    return summary
+
+
+def _degrees(value: str, hemisphere: str, positive: str, negative: str) -> float:
+    width = 2 if positive == "N" else 3
+    if hemisphere not in (positive, negative) or not re.fullmatch(
+        rf"[0-9]{{{width}}}[0-5][0-9](?:\.[0-9]+)?", value
+    ):
+        raise ValueError("invalid NMEA coordinate")
+    degrees = int(value[:width]) + float(value[width:]) / 60
+    return degrees if hemisphere == positive else -degrees
+
+
+def _gga(parts: list[str]) -> dict:
+    # Accept satellite solutions only. NMEA quality 6–8 includes dead
+    # reckoning, manual input and simulation.
+    if parts[6] not in {"1", "2", "4", "5"} or parts[10] != "M" or parts[12] != "M":
+        raise ValueError("no GNSS position with height in metres")
+    if not re.fullmatch(r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:\.\d+)?", parts[1]):
+        raise ValueError("invalid GGA UTC")
+    lat = _degrees(parts[2], parts[3], "N", "S")
+    lon = _degrees(parts[4], parts[5], "E", "W")
+    sats, hdop = int(parts[7]), float(parts[8])
+    # Convert mean sea level height to ellipsoidal height for the clock model.
+    alt = float(parts[9]) + float(parts[11])
+    if not _valid_fix(lat, lon, alt, sats) or not 0 < hdop < 99.99:
+        raise ValueError("invalid GGA fix")
+    return {"lat": lat, "lon": lon, "alt": alt, "when": parts[1], "sats": sats, "hdop": hdop}
+
+
+def read_nmea(path: Path) -> tuple[list[dict], list[dict]]:
+    """Valid GGA positions and last complete GSV sky from a bounded NMEA dump."""
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with open(path, "rb", opener=lambda name, mode: os.open(name, mode | flags)) as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return [], []
+            data = fh.read(NMEA_MAX_BYTES + 1)
+    except OSError:
+        return [], []
+    if len(data) > NMEA_MAX_BYTES:
+        return [], []
+    fixes: deque[dict] = deque(maxlen=NMEA_MAX_FIXES)
+    block: dict[int, dict] = {}
+    last: list[dict] = []
+    expected = None
+    for raw in io.BytesIO(data):
+        if not raw.startswith((b"$GPGGA,", b"$GNGGA,", b"$GPGSV,", b"$GNGSV,")):
+            continue
+        if len(raw) > NMEA_MAX_LINE:
+            expected = None
+            continue
+        sentence, _, check = raw[1:].rstrip(b"\r\n").partition(b"*")
+        if not re.fullmatch(rb"[0-9A-Fa-f]{2}", check):
+            expected = None
+            continue
+        checksum = 0
+        for byte in sentence:
+            checksum ^= byte
+        if checksum != int(check, 16):
+            expected = None
+            continue
+        try:
+            parts = sentence.decode("ascii").split(",")
+            if parts[0].endswith("GGA"):
+                fixes.append(_gga(parts))
+                continue
+            total, idx, count = map(int, parts[1:4])
+            groups = min(4, count - (idx - 1) * 4)
+            if (
+                not 1 <= idx <= total <= 8
+                or total != (count + 3) // 4
+                or (len(parts) - 4) // 4 != groups
+            ):
+                expected = None
+                continue
+            if idx == 1:
+                block = {}
+            elif expected != (parts[0], total, idx, count):
+                expected = None
+                continue
+            for k in range(4, len(parts) - 3, 4):
+                prn = int(parts[k])
+                el, az = int(parts[k + 1]), int(parts[k + 2])
+                cn0 = int(parts[k + 3]) if parts[k + 3] else None
+                if not (1 <= prn <= 32 and 0 <= el <= 90 and 0 <= az <= 359):
+                    raise ValueError("invalid GPS satellite")
+                if cn0 is not None and not 0 <= cn0 <= 99:
+                    raise ValueError("invalid C/N0")
+                block[prn] = {"prn": prn, "elevation": el, "azimuth": az, "cn0_dbhz": cn0}
+            if idx == total:
+                expected = None
+                if len(block) == count:
+                    last = [block[k] for k in sorted(block)]
+            else:
+                expected = (parts[0], total, idx + 1, count)
+        except (IndexError, ValueError):
+            expected = None
+    return list(fixes), last
 
 
 def nmea_satellites(path: Path) -> list[dict]:
-    """Elevation, azimuth and SNR of every satellite in the last GSV block."""
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return []
-    block: dict[int, dict] = {}
-    last: dict[int, dict] = {}
-    for ln in lines:
-        if not ln.startswith(("$GPGSV", "$GNGSV")):
-            continue
-        parts = ln.split("*")[0].split(",")
-        try:
-            total, idx = int(parts[1]), int(parts[2])
-        except (IndexError, ValueError):
-            continue
-        if idx == 1:
-            block = {}
-        for k in range(4, len(parts) - 3, 4):
-            try:
-                prn = int(parts[k])
-            except ValueError:
-                continue
-
-            def num(s: str) -> float | None:
-                try:
-                    return float(s)
-                except ValueError:
-                    return None
-
-            block[prn] = {
-                "prn": prn,
-                "elevation": num(parts[k + 1]),
-                "azimuth": num(parts[k + 2]),
-                "cn0_dbhz": num(parts[k + 3]),
-            }
-        if idx == total:
-            last = dict(block)
-    return [last[k] for k in sorted(last)]
+    return read_nmea(path)[1]
 
 
 def fix(
@@ -243,11 +328,22 @@ def fix(
     data = meta["data"]
     bps = sigmf_io.DATATYPES[meta["datatype"]][0]
     seconds = data.stat().st_size / bps / meta["sample_rate"]
-    work = Path(workdir)
+    work = Path(workdir).resolve()
     work.mkdir(parents=True, exist_ok=True)
+    # Never accept a fix left behind by a previous run in a reused workdir.
+    nmea = work / "fix.nmea"
+    if os.path.lexists(nmea):
+        nmea = work / f"fix-{secrets.token_hex(8)}.nmea"
     conf = work / "gnss-sdr.conf"
     conf.write_text(
-        config(data.resolve(), meta["datatype"], meta["sample_rate"], work, doppler_max)
+        config(
+            data.resolve(),
+            meta["datatype"],
+            meta["sample_rate"],
+            work,
+            doppler_max,
+            nmea_name=nmea.name,
+        )
     )
     timeout = timeout or 120 + 3 * seconds
     try:
@@ -264,9 +360,13 @@ def fix(
     out = (proc.stdout or "") + "\n" + (proc.stderr or "")
     (work / "gnss-sdr.out").write_text(ANSI.sub("", out))
     parsed = parse_output(out)
-    position = summarise(parsed["fixes"])
+    # GNSS-SDR's console wording varies. Prefer it when available and never
+    # count the same observations twice by combining the two streams.
+    gga, sats = read_nmea(nmea)
+    position = summarise(parsed["fixes"] or gga) if proc.returncode == 0 else None
+    if position is not None:
+        position["source"] = "console" if parsed["fixes"] else "nmea-gga"
     navs = sorted(p for p in work.iterdir() if re.search(r"\.(\d\dN|\d\dP|rnx)$", p.name))
-    sats = nmea_satellites(work / "fix.nmea")
     result = {
         "ok": position is not None,
         "seconds": round(seconds, 1),
@@ -280,7 +380,9 @@ def fix(
     }
     if position is None:
         tail = [ln for ln in ANSI.sub("", out).splitlines() if ln.strip()][-3:]
-        if seconds < FIRST_FIX_S:
+        if proc.returncode:
+            why = f"GNSS-SDR exited with status {proc.returncode}"
+        elif seconds < FIRST_FIX_S:
             why = f"{seconds:.0f} s of signal: GNSS-SDR needs about {FIRST_FIX_S:.0f} s for a fix"
         elif not parsed["tracked"]:
             why = "no satellite tracked: antenna, bias tee (active antenna) or gain?"
