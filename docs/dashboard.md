@@ -477,7 +477,8 @@ with trails and a time slider. See [traffic-map.md](traffic-map.md).
 
 ## RF map panel
 
-The **RF map** panel shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
+The **RF map** panel lives on **Spectrum & RF** at
+`/spectrum#p-rf-map`. It shows `sdrdsp rfmap` ([rf-map.md](rf-map.md)): the
 estimated noise around the box for one frequency, on a grid around the
 stations file's `location:`. Pick a band (80 m to 2.4 GHz) or type a
 frequency, a radius (2 to 40 km) and the detail, then a layer: the
@@ -537,7 +538,7 @@ panel is always where the panel reads it; `sdrdsp rfmap fetch` run by hand
 as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
-`POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0`
+`POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass|measurements&replace=0`
 (the file as the body, streamed to a private temporary file, up to 64 MB),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.

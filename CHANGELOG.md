@@ -55,6 +55,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Demo dashboard presentation: the Spectrum & RF replay now keeps the RF map's
+  empty real-data view distinct from its explicit made-up town, its browser
+  test exercises both states, and the dashboard screenshot can be regenerated
+  after the themed-page split instead of waiting for a Tracking-only panel.
 - ADS-B merging: the merged readsb no longer keeps exiting. A station whose
   gain sdrbox manages (no `gain:` set) is started through `sdrbox gain
   launch`, which rebuilt its command without the merging settings, so its
@@ -119,7 +123,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   **Lab** (`/lab`), plus **Map** and **Transmit**, which now carry the same
   tabs. Each page loads only its own panels; `/track#p-tdoa` opens a panel
   from anywhere. A panel's extension names its page (`page = "track"`).
-  The demo website's dashboard replay has the same pages.
+  The demo website's dashboard replay has the same six themed controller
+  pages; the dedicated Map and Transmit pages remain live-only.
 - One install and update procedure for a Debian 13 or Ubuntu 26.04 PC,
   `sudo ./scripts/01-install.sh --with-debs`, at the top of the README and
   of [docs/install.md](docs/install.md), with a table of the other routes
