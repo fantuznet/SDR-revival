@@ -562,6 +562,52 @@ def test_dab_needs_dab():
     assert dabcal.channel_hz("12c") == 227.36e6 and dabcal.channel_hz("200M") == 200e6
 
 
+def test_dab_scan_rejects_a_strong_tone_and_bounds_correlation(monkeypatch):
+    # A CW signal can give almost perfect prefix correlation at every offset.
+    tone = np.exp(2j * np.pi * np.arange(500_000) / 16).astype(np.complex64)
+    assert dabcal.scan_score(tone) == 0
+    assert dabcal.measure(tone, 227.36e6).ppm is None
+    sizes = []
+    original = dabcal.cp_metric
+
+    def tracked(x):
+        sizes.append(len(x))
+        return original(x)
+
+    monkeypatch.setattr(dabcal, "cp_metric", tracked)
+    x = dabcal.synthesize(0.5, 227.36e6, 5.2)
+    assert dabcal.measure(x, 227.36e6).ppm == pytest.approx(5.2, abs=0.05)
+    assert len(sizes) >= 4 and max(sizes) <= dabcal.FRAME + 40
+
+
+@pytest.mark.parametrize(
+    ("stats", "reason"),
+    [({"overflows": 1}, "discontinuous"), ({"rate_configured": 2.4e6}, "sample rate")],
+)
+def test_dab_radio_settings_and_dropped_samples(monkeypatch, stats, reason):
+    from sdrdsp import bench
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        assert settings["biastee"] == "true"
+        assert keep == int(2 * dabcal.RATE)
+        return bench.StreamStats(**stats), np.zeros(0, np.complex64)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    with pytest.raises(SystemExit, match=reason):
+        main(
+            [
+                "calibrate",
+                "dab",
+                "rtlsdr:serial=123",
+                "12C",
+                "--seconds",
+                "2",
+                "--setting",
+                "biastee=true",
+            ]
+        )
+
+
 def test_dab_command_line(tmp_path, capsys):
     main(["calibrate", "dab", "simulate", "--only", "7D,12C", "--simulate-ppm", "1.7"])
     out = last_json(capsys)

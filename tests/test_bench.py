@@ -47,9 +47,47 @@ def test_find_carrier_outside_the_spectrum():
 
 
 def test_ppm_sign_convention():
-    # A clock 2 ppm fast at 100 MHz tunes 200 Hz high: the carrier shows 200 Hz low.
-    assert bench.ppm_error(99_800.0, 100_000.0, 100e6) == pytest.approx(2.0)
-    assert bench.ppm_error(100_100.0, 100_000.0, 100e6) == pytest.approx(-1.0)
+    # The synthesizer and sample clock both run fast for a positive ppm.
+    assert bench.ppm_error(99_800.0, 100_000.0, 100e6) == pytest.approx(200e6 / 100_099_800)
+    assert bench.ppm_error(100_100.0, 100_000.0, 100e6) == pytest.approx(-100e6 / 100_100_100)
+
+
+@pytest.mark.parametrize("carrier", [2.5e6, 600e3])
+def test_shared_clock_at_low_rf(carrier):
+    tuned = carrier - 100e3
+    actual = (carrier - tuned * 1.000020) / 1.000020
+    assert bench.ppm_error(actual, 100e3, tuned) == pytest.approx(20.0)
+    st, x = bench.stream_simulated(tuned, 1e6, 2, carrier=carrier, clock_ppm=20)
+    out = bench.summarize("s", "s", tuned, 1e6, None, st, x, carrier)
+    assert out["ppm"] == pytest.approx(20.0, abs=0.1)
+
+
+def test_carrier_search_rejects_dc_and_unconfirmed_rates():
+    # At 2.4 GHz the 50 ppm search reaches the zero-IF spike, 100 kHz away.
+    n, rate = 65_536, 8e6
+    carrier, tuned = 2.4e9, 2.4e9 - 100_000
+    st = bench.StreamStats(samples=n, elapsed=n / rate, rate_configured=rate)
+
+    def measured(x):
+        return bench.summarize("d", "hackrf", tuned, rate, None, st, x, carrier)["ppm"]
+
+    assert measured(np.ones(n, np.complex64)) is None
+    assert measured(tone(rate, n, 500)) is None
+    x = tone(rate, n, carrier / 1.000002 - tuned) + 1
+    assert measured(x) == pytest.approx(2, abs=0.05)
+    st.rate_configured = None
+    assert measured(x) is None
+    st.rate_configured = 10e6
+    assert measured(x) is None
+    st.rate_configured = rate
+    st.elapsed *= 1.01
+    assert measured(x) is None
+
+
+@pytest.mark.parametrize("off", [95_000, 105_000])
+def test_carrier_search_rejects_edge_maxima(off):
+    x = tone(1_024_000, 65_536, off)
+    assert bench.find_carrier(x, 1_024_000, 100_000, 5_000) is None
 
 
 def test_simulated_stream_round_trip():
@@ -98,6 +136,9 @@ class FakeSoapy:
     def setSampleRate(self, d, ch, r):
         self.calls.append(("rate", r))
 
+    def getSampleRate(self, d, ch):
+        return self.rate
+
     def setFrequency(self, d, ch, f):
         self.calls.append(("freq", f))
 
@@ -143,6 +184,7 @@ def test_stream_soapy_counts_problems(monkeypatch):
         "driver=rtlsdr", 100e6, 1_024_000, 20.0, {"biastee": "true"}, 0.05, keep=5000, soapy=fake
     )
     assert (st.overflows, st.timeouts, st.errors) == (2, 1, 1)
+    assert st.rate_configured == fake.rate
     assert st.samples > 0 and st.elapsed >= 0.05
     assert len(data) == 5000
     names = [c[0] for c in fake.calls]

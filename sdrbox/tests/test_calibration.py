@@ -77,7 +77,9 @@ def test_plans_for_real_radios(conf):
     assert any("airspy: cannot record at 2.048 MS/s" in s for s in skipped)
     assert any(s.startswith("ghost:") for s in skipped)
     plans, _ = cal.ppm_plans(c, r, ["airspy"], dab=None, carrier=145e6, seconds=5, simulate=False)
-    assert plans[0].argv[-2:] == ["--carrier", "145000000"] and "144900000" in plans[0].argv
+    carrier_argv = plans[0].argv
+    assert carrier_argv[carrier_argv.index("--carrier") + 1] == "145000000"
+    assert "144900000" in carrier_argv and "biastee=false" in carrier_argv
     plans, _ = cal.ppm_plans(c, r, ["rtl"], dab="scan", carrier=None, seconds=5, simulate=True)
     assert "--scan" in plans[0].argv and "simulate" in plans[0].argv
     assert "--simulate-ppm" in plans[0].argv
@@ -307,3 +309,372 @@ def test_routes_and_status(tmp_path):
     parser = cli.build_parser()
     args = parser.parse_args(["serve"])
     assert args.calibration_log == str(cal.DEFAULT_LOG)
+
+
+MEASURE = "/api/calibration/measure"
+APPLY = "/api/calibration/apply"
+DAB = {"method": "dab", "device": "rtl", "channel": "scan"}
+CARRIER = {"method": "carrier", "device": "rtl", "carrier": "145M"}
+DAB_RESULT = {
+    "channel": "12C",
+    "frames": 17,
+    "quality": 0.9,
+    "ppm": 2.345,
+    "agree": True,
+    "ppm_timing": 2.33,
+    "ppm_timing_err": 0.017,
+    "ppm_carrier": 2.345,
+}
+CARRIER_RESULT = {
+    "carrier": 145e6,
+    "rate": 2.4e6,
+    "rate_configured": 2.4e6,
+    "rate_error_pct": 0,
+    "carrier_offset_hz": 100_037,
+    "ppm": -0.254,
+    "carrier_snr_db": 20,
+    "errors": 0,
+    "timeouts": 0,
+    "overflows": 0,
+}
+
+
+@pytest.fixture
+def dashboard(conf, tmp_path, monkeypatch):
+    """Real manager/lease/editor with stub radio enumeration and DSP capture."""
+    from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
+    from sdrbox.manager import Manager
+
+    devices = [Device.from_kwargs(item) for item in DEMO_DEVICES]
+    log = tmp_path / "clock.jsonl"
+    result = dict(DAB_RESULT)
+    calls = []
+
+    async def capture(request, argv):
+        calls.append(argv)
+        return result
+
+    monkeypatch.setattr(cal, "_capture", capture)
+
+    def setup(*, edit=True, demo=False):
+        backend = (
+            SimulatedBackend(DEMO_DEVICES) if demo else SimpleNamespace(enumerate=lambda: devices)
+        )
+        m = Manager(cfg.load(conf), backend)
+        args = SimpleNamespace(calibration_log=log, config=conf, allow_edit=edit)
+        ext = cal.make_extension(args, m.config, m)
+        app = FastAPI()
+        ext.routes(app)
+        return SimpleNamespace(
+            client=TestClient(app), log=log, manager=m, result=result, calls=calls
+        )
+
+    return setup
+
+
+def test_measure_log_apply_and_reload(dashboard, conf):
+    ctx = dashboard()
+    client = ctx.client
+    response = client.post(MEASURE, json=DAB)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["reference"] == "12C" and data["ppm"] == 2.345
+    assert "--scan" in ctx.calls[0] and ctx.manager.leases.all() == {}
+    assert cal.read(ctx.log)[0]["detail"]["ppm_timing_err"] == 0.017
+    report = client.get("/api/calibration/history.json")
+    assert report.headers["content-disposition"] == 'attachment; filename="calibration.json"'
+    assert report.json() == {"measurements": cal.read(ctx.log)}
+    assert "receipt" not in report.text
+    assert cfg.load(conf).devices["rtl"].ppm == 1.5
+    assert client.post(APPLY, json={"device": "rtl", "ppm": 9}).status_code == 409
+    body = {"device": "rtl", "receipt": data["receipt"], "ppm": 9}
+    assert client.post(APPLY, json={**body, "device": "nesdr"}).status_code == 409
+    assert client.post(APPLY, json=body).json() == {"device": "rtl", "ppm": 2.345}
+    assert client.post(APPLY, json=body).status_code == 409
+    assert ctx.manager.resolved["rtl"].spec.ppm == 2.345
+    assert cfg.load(conf).devices["rtl"].ppm == 2.345
+    assert cfg.load(conf).devices["nesdr"].ppm == 0.0
+    assert cfg.load(next(conf.parent.glob("*.bak"))).devices["rtl"].ppm == 1.5
+    after = dashboard().client.get("/api/calibration").json()
+    assert after["clocks"]["rtl"]["source"] == "DAB+ 12C"
+    assert next(r for r in after["radios"] if r["device"] == "rtl")["ppm"] == 2.345
+
+
+def test_apply_refreshes_the_radio_inventory(dashboard, conf):
+    ctx = dashboard()
+    recent = ctx.client.post(MEASURE, json=DAB).json()
+    ctx.manager.backend.enumerate = lambda: []
+    assert ctx.client.post(APPLY, json=recent).status_code == 422
+    assert cfg.load(conf).devices["rtl"].ppm == 1.5
+
+
+def test_stale_measurements_cannot_overwrite_edits(dashboard, conf, monkeypatch):
+    c = dashboard().client
+    old = c.post(MEASURE, json=DAB).json()
+    current = c.post(MEASURE, json=DAB).json()
+    assert c.post(APPLY, json=old).status_code == 409
+    conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.0"))
+    assert c.post(APPLY, json=current).status_code == 422
+    assert cfg.load(conf).devices["rtl"].ppm == 1
+    monkeypatch.setattr(cal, "APPLY_SECONDS", -1)
+    assert c.post(APPLY, json=current).status_code == 409
+
+
+def test_measurement_respects_device_and_mode(dashboard, conf):
+    demo = dashboard(demo=True)
+    reading = demo.client.post(MEASURE, json=DAB).json()
+    assert reading["simulated"] and not demo.log.exists() and not demo.calls
+    assert demo.client.post(APPLY, json=reading).status_code == 403
+    ctx = dashboard(edit=False)
+    readonly = ctx.client.post(MEASURE, json=DAB).json()
+    assert "receipt" not in readonly and "--allow-edit" in readonly["reason"]
+    assert ctx.client.post(APPLY, json=readonly).status_code == 403
+    ctx = dashboard()
+    ctx.result.clear()
+    ctx.result.update(CARRIER_RESULT)
+    c = ctx.client
+    locked = c.post(MEASURE, json={**CARRIER, "device": "airspy"}).json()
+    assert "receipt" not in locked and "External clock" in locked["reason"]
+    assert c.post(APPLY, json=locked).status_code == 409
+    data = c.post(MEASURE, json=CARRIER).json()
+    assert "144900000" in ctx.calls[-1] and data["reference"] == 145e6
+    assert c.post(APPLY, json=data).status_code == 200
+    assert cfg.load(conf).devices["rtl"].ppm == -0.254
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {**DAB, "device": "missing"},
+        {**DAB, "device": "ghost"},
+        {**DAB, "device": "airspy"},
+        {**DAB, "seconds": 120},
+        {**DAB, "channel": "--scan"},
+        {**DAB, "channel": []},
+        {**CARRIER, "carrier": "7.85M"},
+        {**CARRIER, "carrier": "nan"},
+        {**CARRIER, "carrier": "6G"},
+    ],
+)
+def test_refuse_unsupported_references_before_opening_device(dashboard, request_body):
+    ctx = dashboard()
+    assert ctx.client.post(MEASURE, json=request_body).status_code == 422
+    assert not ctx.calls and not ctx.log.exists()
+
+
+@pytest.mark.parametrize(
+    ("body", "result"),
+    [
+        (DAB, {**DAB_RESULT, "agree": False}),
+        (DAB, {**DAB_RESULT, "ppm_timing_err": 0.4}),
+        (DAB, {**DAB_RESULT, "frames": 2}),
+        (DAB, {**DAB_RESULT, "ppm": float("nan")}),
+        (DAB, {**DAB_RESULT, "channel": "bad"}),
+        (DAB, {**DAB_RESULT, "ppm": 201}),
+        (CARRIER, {**CARRIER_RESULT, "carrier_snr_db": 9}),
+        (CARRIER, {**CARRIER_RESULT, "rate_configured": 3e6}),
+        (CARRIER, {**CARRIER_RESULT, "rate_configured": None}),
+        (CARRIER, {**CARRIER_RESULT, "rate_error_pct": 2.0}),
+        (CARRIER, {**CARRIER_RESULT, "carrier_offset_hz": 0}),
+        (CARRIER, {**CARRIER_RESULT, "overflows": 1}),
+    ],
+)
+def test_bad_capture_releases_lease_without_saving(dashboard, body, result):
+    ctx = dashboard()
+    ctx.result.clear()
+    ctx.result.update(result)
+    assert ctx.client.post(MEASURE, json=body).status_code == 422
+    assert ctx.manager.leases.all() == {}
+    assert not ctx.log.exists()
+
+
+def test_busy_radio_and_log_limit(dashboard, monkeypatch):
+    ctx = dashboard()
+    key = ctx.manager.device_key("rtl")
+    ctx.manager.leases.acquire(key, "gps")
+    assert ctx.client.post(MEASURE, json=DAB).status_code == 409
+    assert not ctx.calls and ctx.manager.leases.holder(key) == "gps"
+    ctx.manager.leases.release(key, "gps")
+    monkeypatch.setattr(cal, "MAX_LOG_BYTES", 32)
+    assert ctx.client.post(MEASURE, json=DAB).status_code == 507
+    assert not cal.read(ctx.log)
+    assert ctx.manager.leases.all() == {}
+
+
+def test_measurements_serialize_across_radios(dashboard, monkeypatch):
+    import asyncio
+    import concurrent.futures
+    import threading
+
+    ctx = dashboard()
+    entered, resume = threading.Event(), threading.Event()
+
+    async def wait(request, argv):
+        entered.set()
+        await asyncio.to_thread(resume.wait, 5)
+        return DAB_RESULT
+
+    monkeypatch.setattr(cal, "_capture", wait)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        running = executor.submit(ctx.client.post, MEASURE, json=DAB)
+        try:
+            assert entered.wait(3)
+            assert ctx.manager.leases.holder(ctx.manager.device_key("rtl")) == cal.OWNER
+            assert ctx.client.post(MEASURE, json={**DAB, "device": "nesdr"}).status_code == 409
+            assert ctx.client.post(APPLY, json={}).status_code == 409
+        finally:
+            resume.set()
+        assert running.result().status_code == 200
+    assert not ctx.manager.leases.all()
+
+
+def test_child_output_timeout_and_disconnect(monkeypatch):
+    import asyncio
+    import sys
+
+    from fastapi import HTTPException
+
+    async def capture(command, disconnected=False):
+        async def check():
+            return disconnected
+
+        return await cal._capture(
+            SimpleNamespace(is_disconnected=check),
+            ["env", "PYTHONPATH=.", sys.executable, "-c", command, "calibrate"],
+        )
+
+    assert asyncio.run(capture("""print('{"event":"calibration","ppm":2}')"""))["ppm"] == 2
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(capture("print('x' * 100000)"))
+    assert exc.value.status_code == 502
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(capture("import time; time.sleep(20)", True))
+    assert exc.value.status_code == 409
+    monkeypatch.setattr(cal, "CAPTURE_TIMEOUT", 0.1)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(capture("import time; time.sleep(20)"))
+    assert exc.value.status_code == 504
+
+
+def test_dashboard_log_window_and_cli_write_failure(tmp_path, conf, monkeypatch):
+    log = tmp_path / "test.jsonl"
+    for n in range(5):
+        cal.append(log, {"kind": "ppm", "time": n, "device": "rtl", "ppm": n})
+    monkeypatch.setattr(cal, "VIEW_LINES", 2)
+    assert [e["ppm"] for e in cal.read(log, recent=True)] == [3, 4]
+    assert len(cal.read(log)) == 5
+    code, text = run(
+        conf,
+        log / "bad",
+        "ppm",
+        "rtl",
+        "--dab",
+        "12C",
+        runner=fake_runner([{"event": "calibration", **DAB_RESULT}]),
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1 and "Could not write" in text
+
+
+def test_dab_uses_radio_settings_and_direct_sampling_for_hf(dashboard, conf):
+    conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, bias_tee: true"))
+    ctx = dashboard()
+    assert ctx.client.post(MEASURE, json=DAB).status_code == 200
+    assert "biastee=true" in ctx.calls[0]
+    conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, options: {direct_samp: 2}"))
+    ctx = dashboard()
+    ctx.result.update(CARRIER_RESULT, carrier=7.85e6)
+    assert ctx.client.post(MEASURE, json={**CARRIER, "carrier": "7.85M"}).status_code == 200
+    assert "direct_samp=2" in ctx.calls[-1] and "7750000" in ctx.calls[-1]
+
+
+def test_hackrf_search_stays_above_dc_at_high_rf(dashboard, conf):
+    conf.write_text(STATIONS.replace("driver: hackrf, serial: nope", "driver: hackrf"))
+    ctx = dashboard()
+    ctx.result.update(CARRIER_RESULT, carrier=2.4e9, carrier_offset_hz=144_610)
+    request = {**CARRIER, "device": "ghost", "carrier": "2.4G"}
+    measurement = ctx.client.post(MEASURE, json=request).json()
+    assert "2399856000" in ctx.calls[0]
+    assert measurement["reference"] == 2.4e9 and measurement["receipt"]
+
+
+@pytest.mark.parametrize("xb, supported", [("disabled", False), ("bypass", False), ("auto", True)])
+def test_dab_on_bladerf_needs_a_converter(dashboard, conf, xb, supported):
+    conf.write_text(
+        STATIONS.replace("hackrf, serial: nope}", "bladerf}, options: {xb200: " + xb + "}")
+    )
+    ctx = dashboard()
+    radios = ctx.client.get("/api/calibration").json()["radios"]
+    assert next(r for r in radios if r["device"] == "ghost")["dab"] is supported
+
+
+def test_helper_process_through_fastapi_without_a_radio(conf, tmp_path, monkeypatch):
+    """Run the full argv, pipes, timeout and HTTP path with a tiny stub sdrdsp module."""
+    import sys
+
+    from sdrbox.commands import Settings
+    from sdrbox.inventory import DEMO_DEVICES, Device
+    from sdrbox.manager import Manager
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sdrdsp.py").write_text(
+        "import sys\nassert sys.argv[1:3] == ['calibrate','dab']\n"
+        "assert sys.argv[3] == 'rtlsdr:serial=00000001'\n"
+        f"print({json.dumps({'event': 'calibration', **DAB_RESULT})!r})\n"
+    )
+    fake = SimpleNamespace(enumerate=lambda: [Device.from_kwargs(d) for d in DEMO_DEVICES])
+    m = Manager(cfg.load(conf), fake, Settings(sdrdsp_dir=tmp_path, sdrdsp_python=sys.executable))
+    ext = cal.make_extension(SimpleNamespace(calibration_log=tmp_path / "log.jsonl"), m.config, m)
+    app = FastAPI()
+    ext.routes(app)
+    response = TestClient(app).post(MEASURE, json=DAB)
+    assert response.status_code == 200, response.text
+    assert response.json()["reference"] == "12C"
+    assert not m.leases.all()
+
+
+def test_clock_report_only_exports_safe_fields():
+    entry = {
+        "kind": "ppm",
+        "method": "gps",
+        "time": 1234,
+        "device": "roof",
+        "serial": "not-for-export",
+        "receipt": "not-for-export",
+        "raw": "not-for-export",
+        "detail": {"sigma_ppm": 0.002, "token": "not-for-export", "quality": float("nan")},
+        "ppm": 0.138,
+    }
+    result = cal._portable_history([entry, {"kind": "noise"}, {"method": "gps", "kind": "ppm"}])
+    assert len(result) == 1 and "not-for-export" not in json.dumps(result)
+    assert result[0]["detail"] == {"sigma_ppm": 0.002}
+
+
+def test_cli_never_logs_failed_or_synthetic_measurements_by_default(conf, tmp_path, monkeypatch):
+    log = tmp_path / "default.log"
+    monkeypatch.setattr(cal, "DEFAULT_LOG", log)
+    code, text = run(
+        conf,
+        log,
+        "ppm",
+        "rtl",
+        "--dab",
+        "12C",
+        runner=fake_runner([{"event": "calibration", **DAB_RESULT}]),
+        monkeypatch=monkeypatch,
+    )
+    assert code == 0 and "Simulation only" in text and not log.exists()
+    custom = tmp_path / "failed.log"
+    code, text = run(
+        conf,
+        custom,
+        "ppm",
+        "rtl",
+        "--dab",
+        "12C",
+        runner=lambda *_: (1, json.dumps({"event": "calibration", **DAB_RESULT})),
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1 and "no measurement" in text and not custom.exists()
+    assert run(conf, custom, "ppm", "rtl", "--dab", "12C", "--seconds", "nan")[0] == 2
+    assert run(conf, custom, "ppm", "rtl", "--carrier", "77.5k")[0] == 2

@@ -1,16 +1,81 @@
 # Calibration
 
-How far off is each radio's clock, does it drift, which gain suits which
-band, and which antenna is best where. Everything is measured by
-`sdrbox calibrate`, logged, shown on the dashboard, and summed up in a
-report for the [calibration report](templates/calibration-report.md) issue.
-Built and tested against simulated radios; not yet run on the real ones.
+Measure receiver clock error and drift, compare antennas and choose gain
+per band. The dashboard and `sdrbox calibrate` share a measurement log.
+The CLI also generates a [calibration report](templates/calibration-report.md).
+Automated checks use simulated radios and synthetic signals. Physical
+receiver qualification is still pending.
+
+## Measure and save in the dashboard
+
+1. Open **Spectrum & RF → Calibration** (`/spectrum#p-calibration`).
+   Choose a free local radio with a serial number. Check antenna power
+   before attaching equipment. DAB acquisition now honors the radio's
+   [bias tee](bias-tee.md) and driver settings, including on the CLI.
+2. Choose **DAB+ · Band III** and **Scan Band III** or a known local channel.
+   Alternatively, select **Known carrier** and enter a verified frequency.
+   Press **Measure**. DAB captures last 2 or 5 seconds per measurement.
+   The carrier check runs for 2 seconds and analyzes up to the first
+   4,194,304 samples to bound memory use. Scanning takes
+   longer than a single capture. Only one calibration runs at a time.
+   **Cancel** stops the capture. The helper has a 90 second deadline.
+3. Review the offset and its reference. DAB shows the selected channel,
+   frame count, prefix correlation and timing estimate. A carrier
+   measurement shows signal-to-noise ratio. Repeat after warm-up and
+   cross-check a second reference before changing a correction.
+4. Accepted real readings are saved in history even when station editing
+   is disabled. **Download recent clock history (JSON)** exports clock
+   measurements including GPS. A simulation shows an example only.
+5. To change the receiver configuration, enable
+   [station editing](dashboard.md#editing-stations) and use **Save … ppm**
+   after measuring. The editor validates the stations file, creates a
+   backup, writes the selected device's `ppm` and reloads the configuration.
+   A receiver with an external clock keeps zero. If the device changes,
+   the settings change or you leave the page, measure again before saving.
+
+The controller accepts only the latest verified dashboard measurement per
+radio, for 30 minutes or until a restart. It keeps at most 16 pending
+corrections. A downloaded file cannot supply a correction. Editing is off by
+default. The dashboard view and JSON export cover up to the last 2,048 log
+lines within the most recent 1 MiB. If the log reaches 8 MiB, archive it
+before taking more readings from this panel. The CLI reads the full log.
+
+### Choosing a reference
+
+The known-carrier field accepts a frequency such as `145M` or `10 MHz`.
+Suggestions include international time broadcasts WWV, WWVH and CHU.
+Reception depends on region, propagation and antenna. These short readings
+use only the carrier frequency. Ionospheric Doppler, fading, nearby tones
+and oscillator drift can bias the estimate, particularly on HF. A high
+signal-to-noise ratio alone cannot identify the transmitter.
+
+HF reception needs compatible hardware. For example, a supported RTL-SDR
+with direct sampling already configured can use an HF reference. The
+dashboard keeps the reference at least 100 kHz above the tuning centre.
+Above 1.67 GHz it increases the offset to 60 ppm of the reference frequency
+to keep the search clear of DC. It checks the radio's range without switching signal
+paths or compensating for an external converter's oscillator. DAB requires
+normal Band III reception at 2.048 MS/s.
+
+The estimator assumes the ADC and tuner share a clock. It divides the
+difference between expected and observed offsets by the tuned frequency
+plus the observed offset. Accounting for both clocks matters most on HF.
+The carrier check subtracts the DC mean before windowing and rejects
+peaks near DC or at a search edge. Both methods require a driver sample
+rate readback within 1 Hz of the request. The carrier check also requires
+the sustained sample rate to be within 0.5%. A mismatched rate can mimic
+a clock error, for example when a driver selects another supported rate.
+
+GSM (2G) frequency correction bursts and UMTS (3G) pilot channels require
+their own synchronizers. Their channel centres are unsuitable inputs to a
+continuous-carrier estimator. No cellular signal decoding is performed.
 
 ## Clock error (ppm)
 
 Every radio's frequency comes from a crystal that is a few ppm off (an old
 NESDR can be 30 ppm off; the RTL-SDR Blog V3's TCXO about 1 ppm). At
-1090 MHz, 1 ppm is 1.09 kHz. Three ways to measure it, best first:
+1090 MHz, 1 ppm is 1.09 kHz. The following are reference choices and
+indicative targets. Accuracy depends on the signal and the hardware.
 
 | Method | Needs | Accuracy | Command |
 | --- | --- | --- | --- |
@@ -25,14 +90,11 @@ gets it without a `ppm:` line: `sdrbox firmware calibrate airspy --from-log
 `sdrbox firmware status` shows whether each Airspy R2 and HackRF is really
 on the 10 MHz reference.
 
-**GPS is the most precise without a clock input**, once a GPS antenna is
-on the radio: the GPS panel measures each idle radio in the background and
-logs it here ([gps.md](gps.md#how-the-clock-measurement-works)).
-**DAB+ is the one to start with** when there is no GPS antenna: no extra hardware. DAB+ transmitters run
-on GPS-disciplined clocks (their single-frequency networks need it), so
-each ensemble is a frequency and timing reference far better than any
-radio here. Switzerland has no 2G left for kalibrate, but DAB+ covers the
-country. One recording gives two independent answers:
+With a suitable antenna the **GPS** panel can measure idle radios in the
+background and [log precise readings](gps.md#how-the-clock-measurement-works).
+**DAB+** is a practical starting point where a local ensemble is available.
+Single-frequency networks need tight frequency and timing synchronization.
+One recording gives two related estimates.
 
 - **timing**: every 96 ms frame starts with the same phase reference
   symbol. A radio whose clock runs fast counts too many samples per frame.
@@ -42,10 +104,14 @@ country. One recording gives two independent answers:
   phase between the two gives the frequency offset within +-500 Hz, and
   the timing answer picks which 1 kHz step it is in.
 
-On all four radio types here the tuner and the ADC share one crystal, so
-the two answers must agree. If they do not, something sits in between: a
-converter's own oscillator, or a clock input that is half working. The
-Airspy R2 cannot record at 2.048 MS/s, so it is measured with a carrier
+When the tuner and ADC share one crystal, the two estimates should agree.
+Disagreement can point to a converter's oscillator, a bad reference input
+or poor reception. The dashboard rejects dropped samples, a weak prefix
+correlation (below 0.15), fewer than four frames, a timing uncertainty above
+0.2 ppm or disagreement beyond the larger of 0.2 ppm and three timing
+standard errors. The scan rejects steady tones with high correlation
+across the entire symbol. The Airspy R2 cannot record at 2.048 MS/s,
+so it is measured with a carrier
 (or locked to the GPSDO).
 
 ```sh
@@ -63,11 +129,12 @@ or a radio that did not switch over) and the check fails. Without sdrbox:
 
 ## Drift log
 
-Each measurement is appended to `/var/lib/sdrbox/calibration/log.jsonl`
+Real clock measurements are appended to `/var/lib/sdrbox/calibration/log.jsonl`
 (JSON lines; it goes into `sdrbox backup`). `sdrbox calibrate log` shows
 per radio the latest value, the range seen, and the drift per day once
 measurements span an hour or more. The dashboard's Calibration panel shows
-the same with a small chart.
+recent measurements with a small chart. Use a separate `--log` for simulated
+CLI clock readings to keep them out of the default log.
 
 Crystals drift most in the first 10 to 20 minutes after power-up and with
 room temperature. To see it, measure at power-up and every 10 minutes for

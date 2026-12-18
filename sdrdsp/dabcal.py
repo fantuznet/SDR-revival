@@ -111,17 +111,20 @@ def cp_metric(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def null_starts(x: np.ndarray) -> list[int]:
     """Start of each frame's null symbol (power dip), one per whole frame."""
-    p = np.abs(np.asarray(x, np.complex128)) ** 2
-    c = np.concatenate([[0], np.cumsum(p)])
-    win = c[TNULL:] - c[:-TNULL]  # energy of TNULL samples from each n
-    if len(win) < FRAME:
+
+    # Only the initial search needs a whole frame. Keep the double-precision
+    # scratch arrays bounded even for a long recording.
+    def minimum(lo, hi):
+        p = np.abs(np.asarray(x[lo : hi + TNULL - 1], np.complex128)) ** 2
+        c = np.concatenate([[0], np.cumsum(p)])
+        return lo + int(np.argmin(c[TNULL:] - c[:-TNULL]))
+
+    if len(x) < FRAME + TNULL - 1:
         return []
-    first = int(np.argmin(win[:FRAME]))
     out = []
-    pos = first
+    pos = minimum(0, FRAME)
     while pos + FRAME <= len(x):
-        lo, hi = max(0, pos - 400), min(len(win), pos + 400)
-        pos = lo + int(np.argmin(win[lo:hi]))
+        pos = minimum(max(0, pos - 400), pos + 400)
         out.append(pos)
         pos += FRAME
     return out
@@ -150,12 +153,17 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     if abs(rate - RATE) > 1:
         raise ValueError(f"record at 2.048 MS/s for DAB (got {rate / 1e6:g} MS/s)")
     x = np.asarray(x, np.complex64)
-    gamma, norm = cp_metric(x)
-    nulls = null_starts(x)
+    nulls = []
     phases, quality = [], []
-    for n0 in nulls:
+    for n0 in null_starts(x):
+        # Prefix windows only need samples from this frame and 40 samples
+        # of overlap. A whole 10 s capture at double precision can exceed 2 GiB.
+        gamma, norm = cp_metric(x[n0 : n0 + FRAME + 40])
+        if _continuous_tone(norm):
+            continue
+        nulls.append(n0)
         for sym in range(SYMBOLS):
-            k = n0 + TNULL + sym * TS
+            k = TNULL + sym * TS
             lo, hi = k - 40, k + 40
             if lo < 0 or hi >= len(norm):
                 continue
@@ -256,10 +264,16 @@ def synthesize(
     return (x * 0.2).astype(np.complex64)
 
 
+def _continuous_tone(norm: np.ndarray) -> bool:
+    # A strong CW tone (including a DC spike) correlates at *every* lag
+    # position. A real DAB prefix peaks only near each symbol boundary.
+    return bool(np.median(norm[::16]) > 0.5)
+
+
 def scan_score(x: np.ndarray) -> float:
     """How DAB-like a short recording is: median prefix correlation at symbol peaks."""
     _, norm = cp_metric(x)
-    if len(norm) < TS * 4:
+    if len(norm) < TS * 4 or _continuous_tone(norm):
         return 0.0
     n = len(norm) // TS
     peaks = [norm[i * TS : (i + 1) * TS].max() for i in range(n)]
@@ -291,11 +305,21 @@ def cmd_dab(args) -> int:
         spec = parse_spec(args.device)
         dev = spec.device
         gain = dev.default_gain if args.gain is None else args.gain
+        settings = dict(dev.settings)
+        for pair in args.setting or []:
+            key, sep, value = pair.partition("=")
+            if not key or not sep:
+                raise SystemExit("--setting needs key=value")
+            settings[key] = value
 
         def grab(freq, secs):
-            _, data = stream_soapy(
-                spec.soapy_args(), freq, RATE, gain, dict(dev.settings), secs, keep=int(secs * RATE)
+            stats, data = stream_soapy(
+                spec.soapy_args(), freq, RATE, gain, settings, secs, keep=int(secs * RATE)
             )
+            if stats.errors or stats.overflows or stats.timeouts:
+                raise SystemExit("error: discontinuous DAB capture, check USB load and sample rate")
+            if stats.rate_configured is None or abs(stats.rate_configured - RATE) > 1:
+                raise SystemExit("error: driver did not confirm the DAB sample rate of 2.048 MS/s")
             return data
 
     channel = args.channel
@@ -326,5 +350,6 @@ def add_parser(sub) -> None:
     d.add_argument("--only", help="channels to scan, e.g. 7D,12C,12D")
     d.add_argument("--seconds", type=float, default=5.0)
     d.add_argument("--gain", type=float)
+    d.add_argument("--setting", action="append", metavar="KEY=VALUE", help="Soapy setting")
     d.add_argument("--simulate-ppm", type=float, default=0.0, help=argparse.SUPPRESS)
     d.set_defaults(fn=cmd_dab)
