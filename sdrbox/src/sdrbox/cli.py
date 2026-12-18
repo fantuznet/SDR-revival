@@ -14,7 +14,7 @@ import yaml
 
 from . import __version__, extensions
 from . import config as cfg
-from .inventory import DEMO_DEVICES, Backend, SimulatedBackend
+from .inventory import DEMO_DEVICES, Backend, Device, SimulatedBackend, discover_radios
 from .paths import native
 from .units import format_hz
 
@@ -42,14 +42,22 @@ def _table(rows: list[list[str]], out) -> None:
         out.write("  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip() + "\n")
 
 
-def _remotes(args) -> list:
-    from .remotes import from_config_file
+def discover(args, conf: cfg.Config | None = None) -> list[Device]:
+    """Find local radios and explicitly configured nodes without scanning the LAN."""
+    from .remotes import of as remotes_of
 
-    return from_config_file(args.config) if args.simulate is None else []
+    if args.simulate is not None:
+        return make_backend(args.simulate).enumerate()
+    if conf is None:
+        try:
+            conf = cfg.load(args.config)
+        except cfg.ConfigError:  # sdrbox devices works before initial setup
+            return make_backend(None).enumerate()
+    return discover_radios(make_backend(None, remotes_of(conf)), conf)
 
 
 def cmd_devices(args, out) -> int:
-    found = make_backend(args.simulate, _remotes(args)).enumerate()
+    found = discover(args)
     if not found:
         out.write("No SDRs found. Check `lsusb` and ./scripts/02-check-devices.sh\n")
         return 1
@@ -158,7 +166,7 @@ def cmd_status(args, out) -> int:
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
-    found = make_backend(args.simulate, _remotes(args)).enumerate()
+    found = discover(args, conf)
     resolved = cfg.resolve(conf, found)
     rows = [["NAME", "DEVICE", "STATE", "JOB"]]
     for name, r in resolved.items():

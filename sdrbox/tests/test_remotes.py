@@ -264,8 +264,10 @@ def test_soapy_backend_adds_node_radios(monkeypatch):
 
     def enumerate_(args=None):
         calls.append(args)
-        if args is None:
+        if args["driver"] == "rtlsdr":
             return [{"driver": "rtlsdr", "serial": "1"}, {"driver": "remote", "remote": URL}]
+        if args["driver"] != "remote":
+            return []
         if args["remote"] == URL:
             return [{"driver": "remote", "remote:driver": "airspy", "remote": URL, "serial": "a7"}]
         raise RuntimeError("node down")
@@ -275,4 +277,6 @@ def test_soapy_backend_adds_node_radios(monkeypatch):
     nodes = remotes.parse({"pi4": {"host": "sdrbox-pi.local"}, "gone": "10.9.9.9"})
     found = SoapyBackend(nodes).enumerate()
     assert [d.key for d in found] == ["rtlsdr:1", "airspy:a7@pi4"]
-    assert calls[1] == {"driver": "remote", "remote": URL, "remote:timeout": "2000000"}
+    assert [q for q in calls if q["driver"] == "remote"] == [
+        {"driver": "remote", "remote": node.url, "remote:timeout": "2000000"} for node in nodes
+    ]

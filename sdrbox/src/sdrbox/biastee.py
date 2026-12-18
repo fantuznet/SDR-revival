@@ -394,7 +394,7 @@ def cmd_bias(args, out) -> int:
         out.write(f"error: {exc}\n")
         return 2
     if args.bias_cmd == "status":
-        found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+        found = cli.discover(args, conf)
         cli._table(status_rows(conf, cfg.resolve(conf, found)), out)
         out.write(
             "Off unless the stations file says bias_tee: true (on the radio or a station). "
@@ -406,7 +406,7 @@ def cmd_bias(args, out) -> int:
     if spec is None:
         out.write(f"error: unknown device {args.device!r} (see sdrbox status)\n")
         return 2
-    found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+    found = cli.discover(args, conf)
     r = cfg.resolve(conf, found)[args.device]
     if r.device is None:
         out.write(f"error: {args.device}: {r.problem}\n")

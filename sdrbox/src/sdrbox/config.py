@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 from . import biastee, sdrdsp_jobs
-from .inventory import Device
+from .inventory import Device, local_drivers
 from .paths import native
 from .units import parse_hz
 
@@ -327,6 +327,7 @@ def parse(data: dict[str, Any]) -> Config:
     from . import alerts, remotes
 
     try:
+        local_drivers(devices.values())
         remotes.parse(sections.get("remotes"))
         alerts.parse(sections.get("alerts"))
     except ValueError as exc:
