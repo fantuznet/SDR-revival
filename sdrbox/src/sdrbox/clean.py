@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import backup, storage, wear
+from . import backup, fileio, storage, wear
 from .paths import native
 
 STATE = native("/var/lib/sdrbox")
@@ -51,6 +51,7 @@ SMALL_DISK_SHARE = 0.15
 MAX_CLEAN_ENTRIES = 100_000
 MAX_CLEAN_DEPTH = 128
 MAX_SIGMF_METADATA_BYTES = 1024 * 1024
+_IS_WINDOWS = os.name == "nt"
 
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -100,13 +101,64 @@ class _FileRef:
     inode: int
     size: int
     mtime: float
+    mtime_ns: int
+    change_ns: int
+    birth_ns: int | None
+    links: int
 
 
-def _same_ref(ref: _FileRef, current: os.stat_result) -> bool:
+def _generation_ns(current: os.stat_result) -> int | None:
+    return getattr(current, "st_birthtime_ns", None) if _IS_WINDOWS else None
+
+
+def _same_ref_path(ref: _FileRef, current: os.stat_result) -> bool:
     return (
         stat.S_ISREG(current.st_mode)
         and current.st_dev == ref.device
         and current.st_ino == ref.inode
+        and current.st_size == ref.size
+        and current.st_mtime_ns == ref.mtime_ns
+        and current.st_nlink == ref.links
+        and (
+            _generation_ns(current) == ref.birth_ns
+            if _IS_WINDOWS
+            else current.st_ctime_ns == ref.change_ns
+        )
+    )
+
+
+def _same_ref_opened(ref: _FileRef, current: os.stat_result) -> bool:
+    return _same_ref_path(ref, current) and current.st_ctime_ns == ref.change_ns
+
+
+def _file_ref(path: Path, current: os.stat_result) -> _FileRef:
+    """Build a cleanup decision snapshot with a true Windows change time."""
+
+    change_ns = current.st_ctime_ns
+    birth_ns = _generation_ns(current)
+    if _IS_WINDOWS:
+        try:
+            fd = fileio.open_readonly_shared(path)
+        except OSError as exc:
+            raise CleanBoundaryError(f"cannot pin {path} during housekeeping scan: {exc}") from exc
+        try:
+            opened = os.fstat(fd)
+            if not fileio._same_open_target(current, opened):
+                raise CleanBoundaryError(f"{path} changed during housekeeping scan")
+            change_ns = opened.st_ctime_ns
+            birth_ns = _generation_ns(opened)
+        finally:
+            os.close(fd)
+    return _FileRef(
+        path,
+        current.st_dev,
+        current.st_ino,
+        current.st_size,
+        current.st_mtime,
+        current.st_mtime_ns,
+        change_ns,
+        birth_ns,
+        current.st_nlink,
     )
 
 
@@ -214,24 +266,24 @@ def _open_ref(ref: _FileRef):
     if backup._secure_dirfd_available():
         with backup._open_parent_fd(ref.path, create=False) as parent_fd:
             current = os.stat(ref.path.name, dir_fd=parent_fd, follow_symlinks=False)
-            if not _same_ref(ref, current):
+            if not _same_ref_path(ref, current):
                 raise CleanBoundaryError(f"{ref.path} changed after housekeeping scan")
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             flags |= getattr(os, "O_CLOEXEC", 0)
             fd = os.open(ref.path.name, flags, dir_fd=parent_fd)
             try:
-                if not _same_ref(ref, os.fstat(fd)):
+                if not _same_ref_opened(ref, os.fstat(fd)):
                     raise CleanBoundaryError(f"{ref.path} changed while being opened")
                 yield fd, parent_fd
             finally:
                 os.close(fd)
         return
     current = ref.path.stat(follow_symlinks=False)
-    if not _same_ref(ref, current):
+    if not _same_ref_path(ref, current):
         raise CleanBoundaryError(f"{ref.path} changed after housekeeping scan")
-    fd = os.open(ref.path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    fd = fileio.open_readonly_shared(ref.path)
     try:
-        if not _same_ref(ref, os.fstat(fd)):
+        if not _same_ref_opened(ref, os.fstat(fd)):
             raise CleanBoundaryError(f"{ref.path} changed while being opened")
         yield fd, None
     finally:
@@ -281,11 +333,7 @@ def _scan_files(top: Path, budget: list[int]) -> list[_FileRef]:
                     continue
                 if name.startswith(".") or not stat.S_ISREG(current.st_mode):
                     continue
-                found.append(
-                    _FileRef(
-                        path, current.st_dev, current.st_ino, current.st_size, current.st_mtime
-                    )
-                )
+                found.append(_file_ref(path, current))
         return found
 
     dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -318,15 +366,7 @@ def _scan_files(top: Path, budget: list[int]) -> list[_FileRef]:
                 finally:
                     os.close(child_fd)
             elif stat.S_ISREG(before.st_mode) and not name.startswith("."):
-                found.append(
-                    _FileRef(
-                        top / Path(*relative, name),
-                        before.st_dev,
-                        before.st_ino,
-                        before.st_size,
-                        before.st_mtime,
-                    )
-                )
+                found.append(_file_ref(top / Path(*relative, name), before))
 
     try:
         with backup._directory_source(top) as root_fd:

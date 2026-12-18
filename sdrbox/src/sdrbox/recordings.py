@@ -50,7 +50,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import backup
+from . import backup, fileio
+
+_IS_WINDOWS = os.name == "nt"
 
 FOLDERS: dict[str, str] = {
     "iq": "Raw IQ from recorder stations",
@@ -136,6 +138,7 @@ class _File:
     modified: float
     modified_ns: int
     changed_ns: int
+    birth_ns: int | None
     device: int
     inode: int
     mode: int
@@ -154,16 +157,22 @@ class _HeldFile:
     ancestor_inodes: tuple[tuple[int, int], ...]
 
 
-def _same_file(ref: _File, current: os.stat_result) -> bool:
+def _same_path_file(ref: _File, current: os.stat_result) -> bool:
     return (
         stat.S_ISREG(current.st_mode)
         and current.st_dev == ref.device
         and current.st_ino == ref.inode
         and current.st_size == ref.size
         and current.st_mtime_ns == ref.modified_ns
-        and current.st_ctime_ns == ref.changed_ns
+        and _same_path_change(ref, current)
         and current.st_nlink == ref.links == 1
     )
+
+
+def _same_open_file(ref: _File, current: os.stat_result) -> bool:
+    """Revalidate both pathname identity and the descriptor change stamp."""
+
+    return _same_path_file(ref, current) and current.st_ctime_ns == ref.changed_ns
 
 
 def _same_staged_file(ref: _File, current: os.stat_result) -> bool:
@@ -175,8 +184,59 @@ def _same_staged_file(ref: _File, current: os.stat_result) -> bool:
         and current.st_ino == ref.inode
         and current.st_size == ref.size
         and current.st_mtime_ns == ref.modified_ns
+        and _recording_generation_ns(current) == ref.birth_ns
         and current.st_nlink == ref.links == 1
     )
+
+
+def _recording_generation_ns(current: os.stat_result) -> int | None:
+    """A generation stamp comparable between Windows stat and fstat.
+
+    On Windows CPython exposes creation time as pathname ``st_ctime`` and the
+    filesystem change time as descriptor ``st_ctime``.  Birth time is stable
+    in both views and, together with the volume/file ID, detects replacement.
+    POSIX retains its stronger metadata-change check.
+    """
+
+    if _IS_WINDOWS:
+        return getattr(current, "st_birthtime_ns", None)
+    return None
+
+
+def _same_path_change(ref: _File, current: os.stat_result) -> bool:
+    if _IS_WINDOWS:
+        return _recording_generation_ns(current) == ref.birth_ns
+    return current.st_ctime_ns == ref.changed_ns
+
+
+def _scan_entry_stat(entry: os.DirEntry) -> os.stat_result:
+    """Return a complete identity snapshot for one scanned entry.
+
+    Windows ``DirEntry.stat(follow_symlinks=False)`` is populated from
+    FindFirstFile data: its device, file ID and link count are zero.  A real
+    pathname stat supplies the values required by preview tokens and later
+    mutation revalidation.
+    """
+
+    if _IS_WINDOWS:
+        return os.stat(entry.path, follow_symlinks=False)
+    return entry.stat(follow_symlinks=False)
+
+
+def _scan_entry_identity(entry: os.DirEntry) -> tuple[os.stat_result, int, int | None]:
+    """Capture path identity plus a true descriptor change timestamp."""
+
+    current = _scan_entry_stat(entry)
+    if not _IS_WINDOWS:
+        return current, current.st_ctime_ns, None
+    fd = fileio.open_readonly_shared(Path(entry.path))
+    try:
+        opened = os.fstat(fd)
+        if not fileio._same_open_target(current, opened):
+            raise fileio.FileBoundaryError(f"{entry.path} changed during recording scan")
+        return current, opened.st_ctime_ns, _recording_generation_ns(opened)
+    finally:
+        os.close(fd)
 
 
 def _relative_parts(relative: str) -> tuple[str, ...]:
@@ -258,14 +318,14 @@ def _open_recording(data: Path, relative: str, expected: _File, *, require_unkep
                 if directory != data and require_unkept and os.path.lexists(directory / ".keep"):
                     raise RecordingsError(f"{relative}: protected by a .keep file")
             current = target.stat(follow_symlinks=False)
-            if not _same_file(expected, current) or target.is_symlink():
+            if not _same_path_file(expected, current) or target.is_symlink():
                 raise RecordingsError(f"{relative}: recording changed after preview")
-            fd = os.open(target, flags)
+            fd = fileio.open_readonly_shared(target)
         except OSError as exc:
             raise RecordingsError(f"{relative}: cannot safely open recording: {exc}") from exc
         try:
             opened = os.fstat(fd)
-            if not _same_file(expected, opened) or not backup._same_inode(current, opened):
+            if not _same_open_file(expected, opened) or not backup._same_inode(current, opened):
                 raise RecordingsError(f"{relative}: recording changed while being opened")
             yield _HeldFile(
                 -1,
@@ -278,7 +338,8 @@ def _open_recording(data: Path, relative: str, expected: _File, *, require_unkep
                 tuple(ancestor_inodes),
             )
         finally:
-            os.close(fd)
+            with contextlib.suppress(OSError):
+                os.close(fd)
         return
     with _open_allowed_parent(data, relative, require_unkept=require_unkept) as (
         parent_fd,
@@ -287,14 +348,14 @@ def _open_recording(data: Path, relative: str, expected: _File, *, require_unkep
     ):
         try:
             current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-            if not _same_file(expected, current):
+            if not _same_path_file(expected, current):
                 raise RecordingsError(f"{relative}: recording changed after preview")
             fd = os.open(name, flags, dir_fd=parent_fd)
         except OSError as exc:
             raise RecordingsError(f"{relative}: cannot safely open recording: {exc}") from exc
         try:
             opened = os.fstat(fd)
-            if not _same_file(expected, opened) or not backup._same_inode(current, opened):
+            if not _same_open_file(expected, opened) or not backup._same_inode(current, opened):
                 raise RecordingsError(f"{relative}: recording changed while being opened")
             yield _HeldFile(
                 parent_fd,
@@ -488,7 +549,7 @@ def _load_meta(meta: Path, budget: _MetadataBudget | None = None) -> dict[str, A
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = os.open(meta, flags)
+        fd = fileio.open_readonly_shared(meta) if _IS_WINDOWS else os.open(meta, flags)
     except OSError as exc:
         raise _MetadataError(f"metadata cannot be read: {exc}") from exc
     try:
@@ -579,8 +640,8 @@ def scan_folder(
                 if entry.name.startswith("."):
                     continue
                 try:
-                    st = entry.stat(follow_symlinks=False)
-                except OSError:
+                    st, changed_ns, birth_ns = _scan_entry_identity(entry)
+                except (OSError, fileio.FileBoundaryError):
                     status.reasons.add("unreadable")
                     continue
                 p = Path(entry.path)
@@ -590,7 +651,8 @@ def scan_folder(
                         st.st_size,
                         st.st_mtime,
                         st.st_mtime_ns,
-                        st.st_ctime_ns,
+                        changed_ns,
+                        birth_ns,
                         st.st_dev,
                         st.st_ino,
                         st.st_mode,
@@ -693,7 +755,7 @@ def _token(items: Iterable[dict]) -> str:
         for relative, ref in sorted(i.get("_refs", {}).items()):
             h.update(
                 f"{relative}:{ref.device}:{ref.inode}:{ref.mode}:{ref.links}:"
-                f"{ref.size}:{ref.modified_ns}:{ref.changed_ns}\n".encode()
+                f"{ref.size}:{ref.modified_ns}:{ref.changed_ns}:{ref.birth_ns}\n".encode()
             )
     return h.hexdigest()[:16]
 
@@ -862,7 +924,7 @@ class Recordings:
                 for rel, opened in zip(item["files"], held, strict=True):
                     expected = item["_refs"][rel]
                     current = _entry_stat(opened, opened.name)
-                    if not _same_file(expected, current) or not backup._same_inode(
+                    if not _same_path_file(expected, current) or not backup._same_inode(
                         opened.current, current
                     ):
                         raise RecordingsError(f"{rel}: recording changed before deletion")
@@ -968,6 +1030,7 @@ class Recordings:
                             if opened.parent_fd >= 0
                             else os.open(_entry_path(opened, temp_name), flags, 0o600)
                         )
+                        temp_open = True
                         try:
                             with os.fdopen(os.dup(temp_fd), "wb") as fh:
                                 fh.write(encoded)
@@ -997,12 +1060,20 @@ class Recordings:
                             ):
                                 raise RecordingsError("temporary metadata file was replaced")
                             current = _entry_stat(opened, opened.name)
-                            if not _same_file(expected, current) or not backup._same_inode(
+                            if not _same_path_file(expected, current) or not backup._same_inode(
                                 opened.current, current
                             ):
                                 raise RecordingsError(
                                     f"{relative}: metadata changed before publication"
                                 )
+                            # Windows CRT-created handles do not necessarily
+                            # share delete access.  The destination recording
+                            # remains pinned by its explicitly shared handle;
+                            # close only the fully written/revalidated temp
+                            # source before the atomic replacement.
+                            if _IS_WINDOWS:
+                                os.close(temp_fd)
+                                temp_open = False
                             _entry_replace(opened, temp_name, opened.name)
                             temp_name = ""
                             installed = _entry_stat(opened, opened.name)
@@ -1012,7 +1083,8 @@ class Recordings:
                                 with contextlib.suppress(OSError):
                                     os.fsync(opened.parent_fd)
                         finally:
-                            os.close(temp_fd)
+                            if temp_open:
+                                os.close(temp_fd)
                             if temp_name:
                                 with contextlib.suppress(FileNotFoundError):
                                     _entry_unlink(opened, temp_name)

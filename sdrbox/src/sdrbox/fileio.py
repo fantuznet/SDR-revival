@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 READ_CHUNK = 64 * 1024
+_IS_WINDOWS = os.name == "nt"
 
 
 class FileBoundaryError(ValueError):
@@ -29,15 +30,104 @@ class FileData:
     stat: os.stat_result
 
 
-def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
+def _same_regular_state(before: os.stat_result, after: os.stat_result) -> bool:
     return (
         stat.S_ISREG(after.st_mode)
         and before.st_dev == after.st_dev
         and before.st_ino == after.st_ino
         and before.st_size == after.st_size
         and before.st_mtime_ns == after.st_mtime_ns
-        and before.st_ctime_ns == after.st_ctime_ns
+        and before.st_nlink == after.st_nlink
     )
+
+
+def _same_open_target(before: os.stat_result, opened: os.stat_result) -> bool:
+    """Compare a pathname stat with the descriptor opened from that name.
+
+    CPython intentionally exposes different ``st_ctime`` values for these two
+    calls on Windows 3.12: ``stat(path)`` preserves the legacy creation time,
+    while ``fstat(fd)`` exposes the NTFS change time.  File ID, volume, birth
+    time and the content metadata are shared by both views, so use those for
+    this one cross-API comparison.  POSIX retains the stricter ctime check.
+    """
+
+    if not _same_regular_state(before, opened):
+        return False
+    if not _IS_WINDOWS:
+        return before.st_ctime_ns == opened.st_ctime_ns
+    before_birth = getattr(before, "st_birthtime_ns", None)
+    opened_birth = getattr(opened, "st_birthtime_ns", None)
+    return before_birth is None or opened_birth is None or before_birth == opened_birth
+
+
+def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
+    """Compare two descriptor snapshots, including the real change time."""
+
+    return _same_regular_state(before, after) and before.st_ctime_ns == after.st_ctime_ns
+
+
+def open_readonly_shared(path: Path) -> int:
+    """Open a read-only file descriptor that does not block Windows rename/delete.
+
+    CRT ``open`` handles do not reliably include ``FILE_SHARE_DELETE``.  A
+    recording held for identity validation would then prevent the very atomic
+    rename/unlink operation it was intended to protect.  Native Windows opens
+    explicitly share read, write and delete; POSIX keeps its no-follow open.
+    The caller must still compare the returned descriptor with a pre-open
+    pathname snapshot and close it.
+    """
+
+    path = Path(path)
+    if not _IS_WINDOWS:
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        return os.open(path, flags)
+
+    # Keep ctypes/msvcrt imports out of POSIX service startup.
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    close_handle = ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    generic_read = 0x80000000
+    share_read_write_delete = 0x00000001 | 0x00000002 | 0x00000004
+    open_existing = 3
+    # Open the final reparse point itself.  A pre-open link check plus the
+    # post-open file-ID comparison below then rejects a swapped-in link.
+    open_reparse_point = 0x00200000
+    sequential_scan = 0x08000000
+    handle = create_file(
+        os.fspath(path),
+        generic_read,
+        share_read_write_delete,
+        None,
+        open_existing,
+        open_reparse_point | sequential_scan,
+        None,
+    )
+    invalid_handle = ctypes.c_void_p(-1).value
+    if handle == invalid_handle:
+        error = ctypes.get_last_error()
+        raise OSError(error, ctypes.FormatError(error), os.fspath(path))
+    try:
+        return msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except BaseException:
+        close_handle(handle)
+        raise
 
 
 def _same_directory(before: os.stat_result, after: os.stat_result) -> bool:
@@ -150,7 +240,7 @@ def _open_regular_portable(path: Path, flags: int) -> tuple[int, os.stat_result]
         before = absolute.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
             raise FileBoundaryError(f"{path} is not a regular file")
-        fd = os.open(absolute, flags)
+        fd = open_readonly_shared(absolute) if _IS_WINDOWS else os.open(absolute, flags)
     except OSError as exc:
         raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
     return fd, before
@@ -176,7 +266,7 @@ def _open_regular_portable_rooted(root: Path, path: Path, flags: int) -> tuple[i
         before = absolute.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
             raise FileBoundaryError(f"{path} is not a regular file")
-        fd = os.open(absolute, flags)
+        fd = open_readonly_shared(absolute) if _IS_WINDOWS else os.open(absolute, flags)
     except OSError as exc:
         raise FileBoundaryError(f"cannot safely open {path}: {exc}") from exc
     return fd, before
@@ -190,7 +280,7 @@ def _finish_regular_open(path: Path, fd: int, before: os.stat_result) -> tuple[i
     except OSError as exc:
         os.close(fd)
         raise FileBoundaryError(f"cannot inspect opened file {path}: {exc}") from exc
-    if not _same_file(before, opened):
+    if not _same_open_target(before, opened):
         os.close(fd)
         raise FileBoundaryError(f"{path} changed while it was opened")
     return fd, opened

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -390,6 +391,59 @@ def test_scan_and_overview(tmp_path):
         rec.items("projects")
 
 
+def test_windows_recording_scan_uses_full_path_identity(tmp_path, monkeypatch):
+    target = tmp_path / "capture.cu8"
+    target.write_bytes(b"capture")
+
+    class CachedWindowsEntry:
+        path = str(target)
+
+        @staticmethod
+        def stat(*, follow_symlinks):
+            assert not follow_symlinks
+            # FindFirstFile-backed DirEntry snapshots omit these identity
+            # fields on Windows, even though a real os.stat provides them.
+            return SimpleNamespace(st_dev=0, st_ino=0, st_nlink=0)
+
+    monkeypatch.setattr(recordings, "_IS_WINDOWS", True)
+    current = recordings._scan_entry_stat(CachedWindowsEntry())
+
+    assert current.st_ino == target.stat().st_ino
+    assert current.st_nlink == 1
+
+
+def test_windows_recording_identity_uses_birthtime_across_stat_apis(monkeypatch):
+    monkeypatch.setattr(recordings, "_IS_WINDOWS", True)
+    ref = recordings._File(
+        path=Path("capture.cu8"),
+        size=8,
+        modified=0.0,
+        modified_ns=99,
+        changed_ns=456,
+        birth_ns=123,
+        device=7,
+        inode=11,
+        mode=stat.S_IFREG | 0o600,
+        links=1,
+    )
+
+    def view(change):
+        return SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o600,
+            st_dev=7,
+            st_ino=11,
+            st_size=8,
+            st_mtime_ns=99,
+            st_ctime_ns=change,
+            st_birthtime_ns=123,
+            st_nlink=1,
+        )
+
+    assert recordings._same_path_file(ref, view(123))
+    assert recordings._same_open_file(ref, view(456))
+    assert not recordings._same_open_file(ref, view(457))
+
+
 def test_plan_and_delete_are_safe(tmp_path):
     d = _data(tmp_path)
     rec = recordings.Recordings(d)
@@ -514,6 +568,20 @@ def test_delete_token_detects_same_size_and_mtime_aba(tmp_path):
     with pytest.raises(recordings.RecordingsError, match="changed"):
         rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
     assert target.read_bytes() == b"A" * before.st_size
+
+
+def test_delete_token_detects_in_place_rewrite_with_restored_mtime(tmp_path):
+    data = _data(tmp_path)
+    rec = recordings.Recordings(data)
+    plan = rec.plan(older_than_s=10 * 86400, folders=["iq"])
+    target = data / "iq/2026-11-01/a.cu8"
+    before = target.stat()
+    target.write_bytes(b"B" * before.st_size)
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    with pytest.raises(recordings.RecordingsError, match="changed"):
+        rec.delete(plan["token"], older_than_s=10 * 86400, folders=["iq"])
+    assert target.read_bytes() == b"B" * before.st_size
 
 
 def test_keep_parent_swap_cannot_overwrite_external_metadata(tmp_path, monkeypatch):

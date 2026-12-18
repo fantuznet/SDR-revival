@@ -1,9 +1,55 @@
 import json
 import os
+import stat
+from types import SimpleNamespace
 
 import pytest
 
 from sdrbox import fileio
+
+
+def _fake_stat(**changes):
+    values = {
+        "st_mode": stat.S_IFREG | 0o600,
+        "st_dev": 7,
+        "st_ino": 11,
+        "st_size": 20,
+        "st_mtime_ns": 30,
+        "st_ctime_ns": 40,
+        "st_birthtime_ns": 10,
+        "st_nlink": 1,
+    }
+    values.update(changes)
+    return SimpleNamespace(**values)
+
+
+def test_windows_path_and_descriptor_stats_use_their_shared_identity(monkeypatch):
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    path_view = _fake_stat(st_ctime_ns=10)
+    handle_view = _fake_stat(st_ctime_ns=99)
+
+    # CPython 3.12 intentionally reports birth time through pathname ctime,
+    # but the NTFS change time through descriptor ctime.
+    assert fileio._same_open_target(path_view, handle_view)
+    assert not fileio._same_open_target(path_view, _fake_stat(st_ctime_ns=99, st_birthtime_ns=12))
+    # Two descriptor snapshots still retain the stronger change-time check.
+    assert not fileio._same_file(handle_view, _fake_stat(st_ctime_ns=100))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows shared-delete handle semantics")
+def test_windows_read_handle_does_not_block_atomic_replacement(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_bytes(b"old")
+    replacement = tmp_path / "replacement.json"
+    replacement.write_bytes(b"new")
+
+    fd = fileio.open_readonly_shared(path)
+    try:
+        os.replace(replacement, path)
+        assert path.read_bytes() == b"new"
+        assert os.read(fd, 3) == b"old"
+    finally:
+        os.close(fd)
 
 
 def test_bounded_json_object_returns_pinned_identity(tmp_path):

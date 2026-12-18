@@ -217,6 +217,18 @@ def test_recording_parent_swap_cannot_delete_outside(tmp_path):
     assert (parked / recording.name).read_text() == "inside"
 
 
+def test_recording_changed_after_candidate_scan_is_not_deleted(tmp_path):
+    top = tmp_path / "recordings"
+    recording = old(top / "old.cs16", hours=10, text="inside")
+    ref = clean.candidates([top])[0][2][0]
+    before = recording.stat()
+    recording.write_text("beside")  # same byte length
+    os.utime(recording, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert not clean._delete_ref(ref)
+    assert recording.read_text() == "beside"
+
+
 def test_recording_scan_has_an_entry_budget(tmp_path, monkeypatch):
     top = tmp_path / "recordings"
     old(top / "one", hours=10, text="1")
