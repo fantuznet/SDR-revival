@@ -68,7 +68,7 @@ AIS-catcher -r CS16 . -s 288000`.
 | `freq` | `162M` (AIS-catcher listens to both channels around it; anything else is refused) |
 | `gain` | RTL-SDR: tuner gain in dB (default auto). Airspy: linearity step 0 to 21. HackRF: LNA 0 to 40 dB (default 32) |
 | `vga_gain`, `amp` | HackRF: baseband gain 0 to 62 dB (default 40), RF amplifier on |
-| `bias_tee` | `true` powers a mast preamplifier (RTL-SDR Blog V3, Airspy) |
+| `bias_tee` | `true` powers a mast preamplifier (RTL-SDR Blog V3/V4, Airspy, HackRF; not the bladeRF x115), [bias-tee.md](bias-tee.md) |
 | `map_port` | AIS-catcher's ship map, default `8100` (`http://<box>:8100`); `0` turns it off |
 | `rate` | radio sample rate, when the default does not suit |
 
@@ -83,7 +83,7 @@ list: it answers on the local network only ([security.md](security.md)).
 | `freq` | any of the channels, e.g. `131.725M` (shown in the dashboard) |
 | `channels` | the channels to decode, up to 8 within 2 MHz; default `[131.525M, 131.725M, 131.825M]` (Europe). In North America e.g. `[129.125M, 130.025M, 130.450M, 131.550M]` |
 | `gain` | RTL-SDR: dB (default AGC). Airspy: linearity 0 to 21 (default 18) |
-| `bias_tee` | `true` for a mast preamplifier (RTL-SDR, Airspy) |
+| `bias_tee` | `true` for a mast preamplifier (RTL-SDR Blog V3/V4, Airspy, HackRF), [bias-tee.md](bias-tee.md) |
 | `station_id` | name acarsdec puts in each message (default: the station name) |
 
 ## Antennas

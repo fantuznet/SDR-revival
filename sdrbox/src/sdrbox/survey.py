@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import coverage
+from . import biastee, coverage
 from .paths import native
 
 OWNER = "antenna survey"
@@ -679,7 +679,11 @@ class Survey:
                 continue
             else:
                 target = f"{r.device.driver}:serial={r.device.serial}"
-                settings = [x for k, v in r.spec.options.items() for x in ("--setting", f"{k}={v}")]
+                settings = [
+                    x
+                    for k, v in biastee.device_settings(r.spec, r.device.driver).items()
+                    for x in ("--setting", f"{k}={v}")
+                ]
             key = None
             if not run["demo"]:
                 try:

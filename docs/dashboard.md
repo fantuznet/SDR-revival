@@ -679,7 +679,10 @@ the page. The same lines come from
 
 With editing on, the Stations panel gets **Add station** and an **Edit**
 button per row: device, job, frequency, sample rate, gain, decoder,
-OpenWebRX+ profiles, start at boot, and any other keys as `key: value` lines.
+OpenWebRX+ profiles, **bias tee** (as the radio says, on or off for this
+station; [bias-tee.md](bias-tee.md)), start at boot, and any other keys as
+`key: value` lines. A station with the bias tee on shows a **bias tee** tag
+in the Stations panel and on its radio's card.
 
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing

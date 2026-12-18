@@ -27,6 +27,8 @@ import math
 import time
 from typing import Any
 
+from . import biastee
+
 OWNER = "rf map survey"
 TIMEOUT_S = 90.0
 SPAN_HZ = 1e6
@@ -172,7 +174,11 @@ class Measurer:
             target, settings = "simulate", []
         else:
             target = f"{r.device.driver}:serial={r.device.serial}"
-            settings = [x for k, v in r.spec.options.items() for x in ("--setting", f"{k}={v}")]
+            settings = [
+                x
+                for k, v in biastee.device_settings(r.spec, r.device.driver).items()
+                for x in ("--setting", f"{k}={v}")
+            ]
         key = None
         for name in paused:
             self.manager.stop_station(name)

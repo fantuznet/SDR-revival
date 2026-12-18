@@ -1,0 +1,142 @@
+# Bias tee (antenna port power)
+
+A bias tee puts a few volts of DC on the radio's antenna socket, up the coax,
+to power an LNA on the mast, an active antenna (GPS, active loop or whip) or
+a converter such as the SpyVerter. sdrbox keeps it **off** unless the stations
+file asks for it, and then switches it the same way for every job on that
+radio: decoders, sdrdsp, OpenWebRX+, recordings, gain tuning, the spectrum
+view, the survey and the bench.
+
+> **Never switch it on with a DC-shorted antenna** connected straight to the
+> radio: many loops, folded dipoles and ADS-B ground planes, some filters and
+> splitters are a short at DC. The bias tee then drives current into a short;
+> the radios have little or no protection (the RTL-SDR Blog V3 page warns that
+> days of short can damage its regulator). Some gear behind the socket (a
+> signal generator, another radio's output, a DC-coupled attenuator) does not
+> want DC either. Use it only when the device at the other end takes power.
+
+## Which radio can
+
+Checked against the vendors' documentation and the driver source, for the
+radios in this box (older revisions included):
+
+| Radio | Bias tee | Voltage | Current | Notes |
+| --- | --- | --- | --- | --- |
+| Airspy R2 (and Mini) | **yes**, software switched | 4.5 V | about 50 mA (Airspy publishes no limit; 50 mA is the figure users quote) | Powers the SpyVerter R2, which passes VHF straight through only when unpowered |
+| HackRF One, every revision | **yes**, "antenna port power" | 3.0-3.3 V | 50 mA max | Works in HackRF mode with a PortaPack/Mayhem too. 3.3 V is too little for some 5 V LNAs |
+| RTL-SDR Blog V3 and V4 | **yes**, software switched | 4.5 V | 180 mA | Also "always on" from the EEPROM (`sdrbox rtl-eeprom bias`), Blog driver only |
+| NooElec NESDR / NESDR SMArt | **no** | | | Only NooElec's SMArTee models have one, 4.5 V always on, not switchable |
+| Generic RTL2832U sticks | **no** | | | |
+| bladeRF x40 / x115 (bladeRF 1) | **no** | | | libbladeRF refuses `bladerf_set_bias_tee` on anything but a bladeRF 2.0. Use an external bias tee or a powered splitter |
+| bladeRF 2.0 micro (xA4, xA9) | **yes** (RX and TX ports) | | | Nuand's BT-100 / BT-200 amplifiers run from it |
+
+Sources: [Airspy R2](https://airspy.com/airspy-r2/) ("4.5v software switched
+Bias-Tee"), [FlightAware forum on the Airspy's current](https://discussions.flightaware.com/t/airspy-and-bias-tee/51220),
+[HackRF One](https://hackrf.readthedocs.io/en/latest/hackrf_one.html) ("antenna
+port power, max 50 mA at 3.0 to 3.3 V"), [RTL-SDR Blog V3 guide](https://www.rtl-sdr.com/v3)
+(4.5 V, 180 mA), [RTL-SDR Blog V4 datasheet](https://www.rtl-sdr.com/wp-content/uploads/2024/12/RTLSDR_V4_Datasheet_V_1_0.pdf),
+[NooElec NESDR SMArt series](https://support.nooelec.com/hc/en-us/articles/360005807694-NESDR-SMArt-Series),
+[NooElec NESDR SMArTee](https://www.nooelec.com/store/sdr/nesdr-smartee.html) (4.5 V, 250 mA, always on),
+libbladeRF `bladerf_set_bias_tee` (bladeRF2.h, `CHECK_BOARD_IS_BLADERF2` in
+`board/bladerf2/bladerf2.c`), [bladeRF 2.0 micro accessories](https://www.nuand.com/?p=9599).
+
+`sdrbox bias-tee info` prints the same table; the dashboard's **About this
+radio** shows it per radio with the setting in use.
+
+### The converter boards
+
+- **SpyVerter R2** (Airspy): powered by the Airspy's bias tee. With
+  `upconverter: spyverter` on the Airspy and no `bias_tee:` anywhere, the
+  OpenWebRX+ bridge powers it on the HF bands and leaves it unpowered on VHF,
+  so VHF goes straight through ([openwebrx-devices.md](openwebrx-devices.md)).
+  Other jobs on that radio need `bias_tee: true` on the station that listens
+  on HF.
+- **XB-200 / XB-300** (bladeRF): powered from the bladeRF's expansion header,
+  not from a bias tee. The XB-300's LNA is switched by its own commands.
+- **Upconverters with their own supply** (Ham It Up and similar): USB or
+  barrel powered, no bias tee needed; keep it off.
+- **Dish LNBs** need 13/18 V and more current than any of these radios give:
+  an external LNB supply with a DC block towards the radio
+  ([rf-frontend.md](rf-frontend.md)).
+
+## Switching it on
+
+On the radio, for every job on it (an LNA on the mast that is always there):
+
+```yaml
+devices:
+  rtl-adsb: {match: {driver: rtlsdr, serial: "00001090"}, bias_tee: true}
+  airspy:   {match: {driver: airspy}, bias_tee: true}
+stations:
+  adsb: {device: rtl-adsb, run: decoder, decoder: readsb, freq: 1090M}
+  wide: {device: airspy, run: openwebrx, profiles: [ham]}
+```
+
+On one station only (an antenna that is swapped, or a test):
+
+```yaml
+devices:
+  hackrf: {match: {driver: hackrf}}
+stations:
+  ais: {device: hackrf, run: decoder, decoder: ais-catcher, freq: 162M, bias_tee: true}
+```
+
+A station's `bias_tee:` wins over its radio's, so `bias_tee: false` on one
+station keeps the port unpowered while it runs even if the radio says true.
+In the dashboard's station editor the **Bias tee** field does the same (as
+the radio says / on / off); a station with it on shows a **bias tee** tag on
+the Overview.
+
+The old spellings in a radio's `options:` (`biastee: true`, `bias_tx: true`,
+`biastee_rx: true`) still work: sdrbox reads them as the radio's `bias_tee:`
+and passes the right SoapySDR key for the driver. They used to reach only
+sdrdsp jobs; decoders and OpenWebRX+ ignored them.
+
+The GPS panel has its own list (`gps: bias_tee: [radio]`, [gps.md](gps.md)):
+the GPS antenna is often a different antenna on the same socket.
+
+By hand, on a radio no station is using:
+
+```sh
+sdrbox bias-tee status          # each radio: has one, its setting, stations that use it
+sdrbox bias-tee set airspy on   # stays on until switched off or unplugged
+sdrbox bias-tee set airspy off
+```
+
+## What sdrbox does with it
+
+None of the drivers switches the bias tee off when a program closes the
+radio (libairspy, libhackrf and librtlsdr leave it as it was), and some
+programs switch it off unless told otherwise (`airspy_rx` without `-b 1`).
+So sdrbox sets it explicitly before each station starts: the launch hook runs
+`sdrbox bias-tee launch` (SoapySDR `writeSetting`), then the program. A job
+that asked for it on and could not get it does not start.
+
+| Path | How the setting reaches the radio |
+| --- | --- |
+| Every station that opens the radio (decoders, sdrdsp, recordings) | Set on or off just before the program starts, on Airspy and HackRF always, on an RTL stick when it is a Blog stick or the file mentions a bias tee for it; left alone on generic sticks and on the bladeRF unless asked |
+| readsb (RTL, HackRF), airspy_adsb, AIS-catcher, acarsdec | Their own flag as well: `--enable-biastee`, `-b`, `BIASTEE on`, `-B 1` |
+| sdrdsp jobs and decoders fed by sdrdsp (Dire Wolf, multimon-ng, AIS/ACARS slices) | `--setting biastee=true` (Airspy, RTL), `bias_tx=true` (HackRF), `biastee_rx=true` (bladeRF 2.0) |
+| Recordings (`record-iq.sh`) | `airspy_rx -b`, `hackrf_transfer -p`; refused on a bladeRF x115 |
+| OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it) |
+| Gain auto-tuning, spectrum view, survey, bench, calibration | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
+| bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |
+| sdrdsp `multi` (receivers.toml) | Not touched: set it in the receivers file |
+| TX console | Never: the bias tee stays out of transmit jobs |
+
+## How other projects expose it
+
+- **OpenWebRX+**: a `bias_tee` checkbox per device and per profile (rtl_sdr,
+  rtl_sdr_soapy, airspy, hackrf, sdrplay; none for the bladeRF). sdrbox writes
+  those fields.
+- **SDR++ / SDR#**: a checkbox per source, applied while that source is open.
+- **readsb / dump1090-fa / AIS-catcher / acarsdec**: a start flag per program.
+- **SoapySDR**: a setting whose name each module chooses (`biastee`,
+  `bias_tx`, `biastee_rx`): the reason sdrbox has one word, `bias_tee`, and
+  spells it per driver.
+- **rtl_biast / rtl_eeprom -b** (RTL-SDR Blog): switch it now, or always on
+  from the EEPROM.
+
+sdrbox follows the same idea with one setting per radio and per station, and
+adds the one thing none of them does: an explicit off before the next job,
+since the state survives the program that set it.

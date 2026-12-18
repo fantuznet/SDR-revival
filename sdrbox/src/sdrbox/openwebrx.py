@@ -48,6 +48,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from . import biastee
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
@@ -292,6 +293,8 @@ RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
 XB200_LOW = 60_000  # bladeRF with the XB-200 transverter
 # Options OpenWebRX+ has its own fields for; other device options go into the Soapy string.
 OWRX_FIELDS = {"bias_tee", "direct_sampling", "rf_gain", "antenna", "ppm"}
+# OpenWebRX+ types with a bias_tee field (owrx/source/*.py): not the bladeRF.
+OWRX_BIAS_TEE = ("rtlsdr", "airspy", "hackrf", "sdrplay")
 
 
 def _truthy(v: Any) -> bool:
@@ -454,10 +457,11 @@ def render_device(
             f"station {st.name!r}: no OpenWebRX+ type for driver {driver!r} "
             f"(known: {', '.join(sorted(DEVICE_TYPES))})"
         )
-    opts: dict[str, Any] = {**spec.options}
-    for key in ("bias_tee", "direct_sampling"):
-        if key in st.extra:
-            opts[key] = st.extra[key]
+    # The bias tee is its own field below (biastee.wanted), never a Soapy device arg.
+    opts: dict[str, Any] = biastee.strip_settings({**spec.options})
+    if "direct_sampling" in st.extra:
+        opts["direct_sampling"] = st.extra["direct_sampling"]
+    bias, bias_set = biastee.wanted(st, spec), biastee.explicit(st, spec)
     warnings: list[str] = []
     entry: dict[str, Any] = {
         "name": f"{spec.name} (sdrbox: {st.name})",
@@ -501,8 +505,19 @@ def render_device(
             f"upconverter {format_hz(lo)}; using the station's"
         )
         lo = st.offset
-    if "bias_tee" in opts:
-        entry["bias_tee"] = _truthy(opts["bias_tee"])
+    if bias and driver not in OWRX_BIAS_TEE:
+        raise RenderError(
+            f"station {st.name!r}: OpenWebRX+ cannot switch a bias tee on {driver} "
+            "(and the bladeRF x115 has none); set bias_tee: false or use an external bias tee"
+        )
+    if driver in OWRX_BIAS_TEE and (bias_set or driver in ("airspy", "hackrf")):
+        # Written out even when off: a port left powered by an earlier job is switched off.
+        entry["bias_tee"] = bias
+    if bias_set and lo == SPYVERTER_LO and driver == "airspy":
+        warnings.append(
+            f"{st.name}: bias_tee: {'true' if bias else 'false'} is used on every band; "
+            "without it sdrbox powers the SpyVerter on HF only and lets VHF through unpowered"
+        )
     for key in ("antenna", "ppm"):
         if key in opts:
             entry[key] = opts[key] if key == "antenna" else int(opts[key])
@@ -538,9 +553,10 @@ def render_device(
             # Every profile says whether it goes through the converter, so
             # switching bands in OpenWebRX+ switches the LO with it.
             out["lfo_offset"] = lo if converted else 0
-            if lo == SPYVERTER_LO and driver == "airspy":
+            if lo == SPYVERTER_LO and driver == "airspy" and not bias_set:
                 # The SpyVerter runs from the Airspy's bias tee and passes VHF
-                # straight through when unpowered.
+                # straight through when unpowered. A bias_tee: in the stations
+                # file wins (an LNA in front needs it on every band).
                 out["bias_tee"] = converted
         if direct and RTL_DIRECT[0] <= center <= RTL_DIRECT[1] and not converted and not down:
             out["direct_sampling"] = direct

@@ -426,6 +426,8 @@ def path_tag(offset: int = 0, settings: dict | None = None) -> str:
         tags.append("direct")
     if s.get("xb200") not in (None, "", "disabled", "bypass"):
         tags.append("xb200")
-    if s.get("biastee") in ("true", "1", "on"):
+    # The bias tee powers an LNA in front of the radio: another path. Each
+    # driver spells it its own way (sdrbox/biastee.py).
+    if any(s.get(k) in ("true", "1", "on") for k in ("biastee", "bias_tx", "biastee_rx")):
         tags.append("biastee")
     return "+".join(tags)

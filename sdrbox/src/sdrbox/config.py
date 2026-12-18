@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from . import sdrdsp_jobs
+from . import biastee, sdrdsp_jobs
 from .inventory import Device
 from .paths import native
 from .units import parse_hz
@@ -37,6 +37,10 @@ class DeviceSpec:
     # LO of an upconverter fitted in front of the radio (Hz), 0 = none. Only
     # what is written here counts: nothing assumes a SpyVerter is fitted.
     upconverter: int = 0
+    # Antenna port power for every job on this radio: True, False, or None
+    # when the file says nothing (off). A station's own bias_tee: wins
+    # (sdrbox/biastee.py, docs/bias-tee.md).
+    bias_tee: bool | None = None
 
     def matches(self, device: Device) -> bool:
         return all(device.get(k) == v for k, v in self.match.items())
@@ -149,6 +153,10 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
             sdrdsp_jobs.validate(raw)
         except ValueError as exc:
             raise ConfigError(f"station {name!r}: {exc}") from None
+    try:
+        biastee.parse_flag(f"station {name!r}", raw.get("bias_tee"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
     gain = raw.get("gain")
     gain_mode = None
     if isinstance(gain, str) and gain.strip().lower() in GAIN_MODES:
@@ -281,17 +289,27 @@ def parse(data: dict[str, Any]) -> Config:
         if not isinstance(raw, dict) or not isinstance(raw.get("match"), dict) or not raw["match"]:
             raise ConfigError(f"device {name!r}: needs a non-empty 'match' mapping")
         ppm = _ppm(name, raw.get("ppm", 0))
+        options = {
+            str(k): str(v)
+            for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
+        }
+        try:
+            # biastee / bias_tx / biastee_rx in options: the old spelling
+            options, from_options = biastee.split_options(f"device {name!r}", options)
+            bias = biastee.parse_flag(f"device {name!r}", raw.get("bias_tee"))
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
+        if bias is None:
+            bias = from_options
         devices[name] = DeviceSpec(
             name=name,
             match={str(k): str(v) for k, v in raw["match"].items()},
-            options={
-                str(k): str(v)
-                for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
-            },
+            options=options,
             ppm=ppm,
             power=_power(name, raw.get("power")),
             clock=_clock(name, raw, ppm),
             upconverter=_upconverter(name, raw.get("upconverter")),
+            bias_tee=bias,
         )
     stations = {
         name: _station(name, raw, devices)

@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import oscompat, sdrdsp_jobs
+from . import biastee, oscompat, sdrdsp_jobs
 from .config import DeviceSpec, Station, decoder_name
 from .inventory import Device
 from .paths import native
@@ -187,8 +187,8 @@ def _readsb(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str
         dev.serial,
         *_gain(st, "--gain"),
         *_ppm(spec, "--ppm"),
-        # Powers an LNA or filtered preamp on the coax (RTL-SDR Blog V3 only).
-        *(["--enable-biastee"] if st.extra.get("bias_tee") else []),
+        # Powers an LNA or filtered preamp on the coax (RTL-SDR Blog V3/V4).
+        *(["--enable-biastee"] if biastee.wanted(st, spec) else []),
         *where,
         "--net",
         "--net-bo-port",
@@ -227,7 +227,7 @@ def _readsb_hackrf(
         str(vga // 2 * 2),
         *(["--hackrf-enable-ampgain"] if st.extra.get("amp") else []),
         # Antenna port power (3.3 V, 50 mA) for a mast LNA.
-        *(["--enable-biastee"] if st.extra.get("bias_tee") else []),
+        *(["--enable-biastee"] if biastee.wanted(st, spec) else []),
         *where,
         "--net",
         "--net-bo-port",
@@ -272,7 +272,7 @@ def _readsb_airspy(
         gain,
         "-m",
         str(int(st.extra.get("mlat_freq", 12))),
-        *(["-b"] if st.extra.get("bias_tee") else []),
+        *(["-b"] if biastee.wanted(st, spec) else []),
         "-c",
         f"127.0.0.1:{airspy_in(spec, s)}:beast",
     ]
@@ -309,6 +309,12 @@ def _readsb_bladerf(
     bladerf-adsb --dest` put the verified adsb<size>.rbf. bladeRF_adsb opens
     the first bladeRF on USB, so keep one bladeRF on a box running this."""
     _local_only(st, dev, "bladeRF_adsb")
+    if biastee.wanted(st, spec):
+        raise CommandError(
+            f"station {st.name!r}: bladeRF_adsb loads its own FPGA image and cannot keep a "
+            "bias tee on (the bladeRF x40/x115 has none); power the LNA with an external "
+            "bias tee and set bias_tee: false"
+        )
     if st.gain is not None:
         raise CommandError(
             f"station {st.name!r}: on a bladeRF set lna (min|mid|max) and vga1/vga2, not gain"
@@ -492,7 +498,7 @@ def _sdrdsp_pipe(
         str(freq),
         *tail,
         *(["--center", str(parse_hz(center))] if center is not None else []),
-        *sdrdsp_jobs.hardware_flags(st, spec),
+        *sdrdsp_jobs.hardware_flags(st, spec, dev.driver),
     ]
     sdrdsp_jobs.assert_receive_only(argv)
     py = shlex.quote(s.sdrdsp_python)
@@ -581,7 +587,7 @@ def _ais_catcher(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> lis
         out += ["-N", str(int(port))]
     if s.location:
         out += ["-Z", f"{s.location[0]:.5f}", f"{s.location[1]:.5f}"]
-    bias = ["BIASTEE", "on"] if st.extra.get("bias_tee") else []
+    bias = ["BIASTEE", "on"] if biastee.wanted(st, spec) else []
     native = not dev.remote and st.extra.get("source") is None and not st.offset
     if native and dev.driver == "rtlsdr":
         gain = f"{st.gain:g}" if st.gain is not None else "auto"
@@ -683,7 +689,7 @@ def _acarsdec(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
     channels, read by acarsdec's --iqfile on stdin."""
     chans = _acars_channels(st)
     head = ["acarsdec", "--output", "json:file", "-i", str(st.extra.get("station_id", st.name))]
-    bias = ["-B", "1"] if st.extra.get("bias_tee") else []
+    bias = ["-B", "1"] if biastee.wanted(st, spec) else []
     native = not dev.remote and st.extra.get("source") is None and not st.offset
     if native and dev.driver == "rtlsdr":
         gain = ["-g", f"{st.gain:g}"] if st.gain is not None else []
@@ -734,10 +740,13 @@ DECODERS = {
 }
 
 
-def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
+def recorder(st: Station, dev: Device, s: Settings, spec: DeviceSpec | None = None) -> list[str]:
     _local_only(st, dev, "record-iq.sh")
     seconds = int(st.extra.get("seconds", 60))
     gain = f"{st.gain:g}" if st.gain is not None else ""
+    # airspy_rx switches the bias tee off unless told (-b 1): the 7th argument
+    # "bias" makes the script pass it on (airspy_rx -b 1, hackrf_transfer -p 1).
+    bias = spec is not None and biastee.wanted(st, spec)
     return [
         *(["sh"] if oscompat.WINDOWS else []),  # a bash script: no #! on Windows
         str(s.scripts_dir / "record-iq.sh"),
@@ -747,6 +756,7 @@ def recorder(st: Station, dev: Device, s: Settings) -> list[str]:
         str(seconds),
         gain,
         st.name,
+        *(["bias"] if bias else []),
     ]
 
 
@@ -829,6 +839,8 @@ def build(
 ) -> list[str] | None:
     """Command for the station, or None when sdrbox only holds the device."""
     s = s or Settings()
+    if st.run not in ("free", "openwebrx") and (why := biastee.problem(st, spec, dev.driver)):
+        raise CommandError(why)
     argv = _build(st, dev, spec, s)
     if st.run == "sdrdsp":
         try:  # checked on the complete command line, extra args included
@@ -845,7 +857,7 @@ def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]
     if st.run in ("free", "openwebrx"):
         return None
     if st.run == "recorder":
-        return recorder(st, dev, s) + extra
+        return recorder(st, dev, s, spec) + extra
     if st.run == "sdrdsp":
         try:
             return sdrdsp_jobs.build(st, dev, spec, s) + extra

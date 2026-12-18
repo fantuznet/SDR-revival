@@ -104,6 +104,10 @@
     <label for="f-gain">Gain (dB)</label><input id="f-gain" type="number" step="0.1">
     <label for="f-decoder">Decoder</label><input id="f-decoder" list="f-decoders" placeholder="direwolf, ais-catcher, acarsdec, readsb…"><datalist id="f-decoders"></datalist>
     <label for="f-profiles">OpenWebRX+ profiles</label><input id="f-profiles" placeholder="2m, 70cm">
+    <label for="f-bias">Bias tee</label><select id="f-bias" title="DC on the antenna port. Never on a DC-shorted antenna (loop, folded dipole, many ADS-B antennas).">
+      <option value="">As the radio says (off unless bias_tee: true on it)</option>
+      <option value="on">On: power the LNA / active antenna while this runs</option>
+      <option value="off">Off for this station</option></select>
     <label for="f-autostart">Start at boot</label><input id="f-autostart" type="checkbox" style="width:auto;justify-self:start">
     <label for="f-more">More keys (YAML)</label><textarea id="f-more" placeholder="mode: nbfm&#10;squelch: -45"></textarea>
   </form>
@@ -343,7 +347,7 @@ function render(s) {
     return `<div class="card">
       <div class="dev-head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>
       <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
-      <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b><br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
+      <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
         <select class="device-choice" data-device="${esc(d.name)}" ${d.present && opts ? "" : "disabled"}>${opts}</select>
         <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
@@ -354,7 +358,7 @@ function render(s) {
 
   sdrboxPatch($("stations"), "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
     s.stations.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
+      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
       <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
       <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
@@ -508,7 +512,8 @@ $("log-dlg").addEventListener("close", () => { logOpen = null; });
 
 // Station editor (sdrbox serve --allow-edit): the server checks every change
 // like `sdrbox check`, keeps a backup, and restarts only that station.
-const KNOWN = ["device", "run", "freq", "rate", "gain", "decoder", "profiles", "autostart"];
+const KNOWN = ["device", "run", "freq", "rate", "gain", "decoder", "profiles", "autostart", "bias_tee"];
+const BIAS_TITLE = "DC on the antenna port for an LNA, active antenna or converter. Never on a DC-shorted antenna (loop, folded dipole, many ADS-B antennas): docs/bias-tee.md";
 let editing = null, editConf = null;
 function yamlLine(k, v) { return k + ": " + (typeof v === "string" && /^[\w.+-]+$/.test(v) ? v : JSON.stringify(v)); }
 function parseMore(text) {
@@ -538,6 +543,7 @@ async function editStation(name) {
   $("f-freq").value = st.freq ?? ""; $("f-rate").value = st.rate ?? ""; $("f-gain").value = st.gain ?? "";
   $("f-decoder").value = st.decoder ?? ""; $("f-profiles").value = (st.profiles || []).join(", ");
   $("f-autostart").checked = st.autostart ?? true;
+  $("f-bias").value = st.bias_tee === true ? "on" : st.bias_tee === false ? "off" : "";
   $("f-more").value = Object.entries(st).filter(([k]) => !KNOWN.includes(k) && k !== "args").map(([k, v]) => yamlLine(k, v)).join("\n");
   $("edit-note").textContent = `Saved to ${editConf.path} with a backup of the old file.` + (st.args ? " Its args are kept; edit them in the file." : "");
   $("edit-err").textContent = ""; $("edit-delete").hidden = !name;
@@ -555,6 +561,7 @@ async function saveStation() {
       profiles: $("f-profiles").value.split(",").map((p) => p.trim()).filter(Boolean),
       autostart: $("f-autostart").checked, ...parseMore($("f-more").value),
     };
+    if ($("f-bias").value) station.bias_tee = $("f-bias").value === "on";
   } catch (e) { $("edit-err").textContent = e.message; return; }
   const name = $("f-name").value.trim();
   const body = {station};

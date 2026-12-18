@@ -1,0 +1,455 @@
+"""Bias tee: DC power on a radio's antenna port, one setting for every job.
+
+A bias tee feeds a few volts up the coax to an LNA on the mast, an active
+antenna or a converter (the SpyVerter). It is OFF unless the stations file
+asks for it: on a DC-shorted antenna (a loop, many folded dipoles and ADS-B
+ground planes, some filters) it drives current into a short, and some gear
+behind the antenna port does not want DC at all.
+
+Where it is set (docs/bias-tee.md):
+
+    devices:
+      airspy: {match: {driver: airspy}, bias_tee: true}    # LNA on the mast: every job
+    stations:
+      adsb:   {device: rtl-v3, ..., bias_tee: true}         # only while this station runs
+      wide:   {device: airspy, ..., bias_tee: false}        # this one never, whatever the radio says
+
+A station's `bias_tee:` wins over its radio's; with neither it is off. The
+older spellings in a radio's `options:` (biastee, bias_tx, biastee_rx) still
+count and are turned into the right SoapySDR key for the radio's driver.
+
+What each radio can do (checked against the vendors' documentation and
+driver source, see docs/bias-tee.md for the links):
+
+    Airspy R2 / Mini   4.5 V, software switched (about 50 mA; Airspy gives no limit)
+    HackRF One         3.0-3.3 V, max 50 mA, software switched ("antenna port power")
+    RTL-SDR Blog V3/V4 4.5 V, 180 mA, software switched
+    other RTL sticks   none (NooElec SMArTee: 4.5 V always on, cannot be switched)
+    bladeRF 2.0 micro  yes (biastee_rx); bladeRF 1 (x40, x115): none at all
+
+None of the drivers switches it off when a program closes the radio, so a
+job that leaves it on hands a powered antenna port to the next one. sdrbox
+therefore sets it explicitly, on or off, just before each station starts
+(`sdrbox bias-tee launch`, a launch hook), on radios that have one.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from .extensions import Extension
+
+# SoapySDR setting that switches it, per driver (SoapyAirspy, SoapyRTLSDR,
+# SoapyHackRF, SoapyBladeRF).
+SOAPY_KEY = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
+# Every spelling found in a radio's options or a station's settings.
+SOAPY_KEYS = ("biastee", "bias_tx", "biastee_rx", "bias_tee")
+
+
+@dataclass(frozen=True)
+class Support:
+    can: str  # "yes", "some" (depends on the model), "no" or "unknown"
+    volts: str
+    current: str
+    models: str
+    note: str = ""
+
+
+SUPPORT: dict[str, Support] = {
+    "airspy": Support(
+        "yes",
+        "4.5 V",
+        "about 50 mA (Airspy publishes no limit)",
+        "Airspy R2 and Airspy Mini",
+        "powers the SpyVerter; the SpyVerter R2 passes VHF straight through only when unpowered",
+    ),
+    "hackrf": Support(
+        "yes",
+        "3.0-3.3 V",
+        "50 mA max",
+        "HackRF One, all revisions (in HackRF mode, also with a PortaPack/Mayhem)",
+        "called antenna port power; 3.3 V is too little for some 5 V LNAs",
+    ),
+    "rtlsdr": Support(
+        "some",
+        "4.5 V",
+        "180 mA",
+        "RTL-SDR Blog V3 and V4 only",
+        "generic sticks and NooElec NESDR / SMArt have none; NooElec SMArTee has 4.5 V "
+        "always on (not switchable, 250 mA); declare bias_tee on the device if yours has one",
+    ),
+    "bladerf": Support(
+        "some",
+        "board supply",
+        "see Nuand",
+        "bladeRF 2.0 micro (xA4/xA9) only",
+        "the bladeRF 1 (x40, x115) has no bias tee: use an external bias tee or powered splitter",
+    ),
+}
+
+
+def support(driver: str) -> Support:
+    """What sdrbox knows about the bias tee of a driver's radios ("unknown"
+    for drivers it does not drive itself: the stations file's word counts)."""
+    return SUPPORT.get(
+        driver, Support("unknown", "", "", "", f"sdrbox does not know the bias tee of {driver}")
+    )
+
+
+def truthy(value: Any) -> bool:
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def parse_flag(what: str, raw: Any) -> bool | None:
+    """A `bias_tee:` value: true/false (yes/no, on/off), None when left out."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{what}: bias_tee is true or false, got {raw!r}")
+
+
+def split_options(what: str, options: dict[str, str]) -> tuple[dict[str, str], bool | None]:
+    """(options without any bias-tee key, the bias tee they asked for or None)."""
+    found: bool | None = None
+    rest: dict[str, str] = {}
+    for key, value in options.items():
+        if key.lower() in SOAPY_KEYS:
+            found = parse_flag(f"{what}: options: {key}", value)
+        else:
+            rest[key] = value
+    return rest, found
+
+
+def station_flag(st) -> bool | None:
+    """The station's own choice: bias_tee:, or a bias key in its settings:, else None."""
+    raw = st.extra.get("bias_tee")
+    if raw is not None:
+        return parse_flag(f"station {st.name!r}", raw)
+    for key, value in (st.extra.get("settings") or {}).items():
+        if str(key).lower() in SOAPY_KEYS:
+            return parse_flag(f"station {st.name!r}: settings: {key}", value)
+    return None
+
+
+def wanted(st, spec) -> bool:
+    """Whether the antenna port is powered while station `st` runs on radio `spec`."""
+    own = station_flag(st)
+    if own is not None:
+        return own
+    return bool(getattr(spec, "bias_tee", None))
+
+
+def explicit(st, spec) -> bool:
+    """Whether the stations file says anything about it for this station."""
+    return station_flag(st) is not None or getattr(spec, "bias_tee", None) is not None
+
+
+def soapy_setting(driver: str, on: bool) -> dict[str, str]:
+    """The SoapySDR setting for it on this driver, {} when the driver has none."""
+    key = SOAPY_KEY.get(driver)
+    return {key: "true" if on else "false"} if key else {}
+
+
+def strip_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in settings.items() if str(k).lower() not in SOAPY_KEYS}
+
+
+def radio_settings(st, spec, driver: str) -> dict[str, str]:
+    """The radio's SoapySDR settings for station `st` with the bias tee as wanted:
+    options, then the station's settings, bias spelt for the driver. The bias
+    key is there only when it is on, or explicitly off, so a radio without one
+    is not asked to switch it."""
+    raw = {**spec.options, **{str(k): v for k, v in (st.extra.get("settings") or {}).items()}}
+    out = {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in raw.items()}
+    out = strip_settings(out)
+    on = wanted(st, spec)
+    if on or (explicit(st, spec) and support(driver).can == "yes"):
+        out.update(soapy_setting(driver, on))
+    return out
+
+
+def device_settings(spec, driver: str) -> dict[str, str]:
+    """A radio's options with its own bias tee (views that open the radio
+    without a station: spectrum, survey, bench, calibration, gain tuning)."""
+    out = strip_settings({str(k): str(v) for k, v in spec.options.items()})
+    if getattr(spec, "bias_tee", None):
+        out.update(soapy_setting(driver, True))
+    return out
+
+
+def problem(st, spec, driver: str) -> str | None:
+    """Why this station cannot have the bias tee it asks for, or None."""
+    if not wanted(st, spec):
+        return None
+    if driver and driver not in SOAPY_KEY:
+        return (
+            f"station {st.name!r}: sdrbox cannot switch a bias tee on {driver}; "
+            "set bias_tee: false and power the antenna another way"
+        )
+    return None
+
+
+def controllable(driver: str, dev, spec, config=None) -> bool:
+    """Whether sdrbox may switch this radio's bias tee before a job (off too).
+
+    Airspy and HackRF always have one. An RTL stick only when it is known to
+    have one: an RTL-SDR Blog stick by its USB strings, or the stations file
+    declares one on the radio or on any of its stations; generic sticks use
+    the same pin for other things or not at all, so sdrbox leaves them alone.
+    A bladeRF only when it is asked to switch it on (a bladeRF 1 has none).
+    """
+    if driver in ("airspy", "hackrf"):
+        return True
+    if driver == "rtlsdr":
+        if getattr(spec, "bias_tee", None) is not None:
+            return True
+        if dev is not None:
+            made = " ".join(str(dev.get(k) or "") for k in ("manufacturer", "product", "label"))
+            if "blog" in made.lower():
+                return True
+        if config is not None:
+            return any(station_flag(s) for s in config.stations_for(spec.name))
+        return False
+    return False
+
+
+def launch_argv(python: str, args: str, driver: str, on: bool, argv: list[str]) -> list[str]:
+    """`argv`, run after the radio's bias tee is set on or off."""
+    key = SOAPY_KEY[driver]
+    return [
+        python,
+        "-m",
+        "sdrbox",
+        "bias-tee",
+        "launch",
+        "--args",
+        args,
+        "--key",
+        key,
+        "--state",
+        "on" if on else "off",
+        "--",
+        *argv,
+    ]
+
+
+# Stations whose program never opens the radio itself, or not here.
+_NO_RADIO = ("openwebrx", "free")
+
+
+class BiasTee(Extension):
+    """Launch hook: before a station starts, set its radio's bias tee as the
+    stations file says (on, or off where the radio has one)."""
+
+    name = "bias_tee"
+
+    def __init__(self, manager) -> None:
+        self.manager = manager
+
+    def attach(self, manager) -> None:
+        manager.launch_hooks.append(self.hook)
+
+    def hook(self, st, resolved, argv: list[str] | None) -> list[str] | None:
+        if argv is None or self.manager.settings.demo or st.run in _NO_RADIO:
+            return argv
+        if st.extra.get("source") is not None:
+            return argv  # plays a recording
+        dev, spec = resolved.device, resolved.spec
+        if dev is None or dev.serial.startswith("SIM"):
+            return argv
+        driver = dev.driver
+        on = wanted(st, spec)
+        if why := problem(st, spec, driver):
+            raise ValueError(why)
+        if driver not in SOAPY_KEY:
+            return argv
+        if not on and not controllable(driver, dev, spec, self.manager.config):
+            return argv
+        if driver == "bladerf" and not on:
+            return argv  # bladeRF 1 has none; a 2.0 starts with it off
+        return launch_argv(sys.executable, dev.soapy_args(), driver, on, argv)
+
+
+def make_extension(args, config, manager):
+    if not hasattr(manager, "launch_hooks"):
+        return None
+    return BiasTee(manager)
+
+
+# -- CLI ---------------------------------------------------------------------------
+
+
+def write_setting(args: str, key: str, value: str, tries: int = 10, wait: float = 0.5) -> str:
+    """Open the radio through SoapySDR, write one setting, close it. The
+    radio may still be held by the job just stopped: try for a few seconds.
+    Returns the value read back ('' when the driver cannot read it)."""
+    import SoapySDR
+
+    last: Exception | None = None
+    for _ in range(tries):
+        try:
+            sdr = SoapySDR.Device(args)
+        except RuntimeError as exc:  # busy, or gone for a moment
+            last = exc
+            time.sleep(wait)
+            continue
+        try:
+            sdr.writeSetting(key, value)
+            try:
+                back = str(sdr.readSetting(key))
+            except Exception:
+                back = ""
+        finally:
+            del sdr
+        return back
+    raise RuntimeError(f"could not open {args}: {last}")
+
+
+def cmd_launch(args, out) -> int:
+    value = "true" if args.state == "on" else "false"
+    try:
+        back = write_setting(args.args, args.key, value)
+    except ImportError:
+        back = None
+        sys.stderr.write("sdrbox bias-tee: no SoapySDR Python bindings, bias tee left as it is\n")
+    except Exception as exc:
+        if args.state == "on":
+            sys.stderr.write(f"sdrbox bias-tee: could not switch the bias tee on: {exc}\n")
+            return 1
+        sys.stderr.write(f"sdrbox bias-tee: could not make sure it is off: {exc}\n")
+        back = None
+    if back not in (None, "") and back != value:
+        msg = f"sdrbox bias-tee: asked {args.key}={value}, radio reports {back}\n"
+        sys.stderr.write(msg)
+        if args.state == "on":
+            return 1
+    if back is not None:
+        sys.stderr.write(f"sdrbox bias-tee: {args.key}={value} on {args.args}\n")
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        return 0
+    return run_program(cmd)
+
+
+def run_program(cmd: list[str]) -> int:
+    """Become `cmd` (POSIX exec), or run it and return its exit code."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        if os.name == "posix":
+            os.execvp(cmd[0], cmd)  # the supervisor's process becomes the program
+            return 127  # not reached
+        # Windows has no exec: an emulated one would end this process early
+        # and the supervisor would restart a job that still runs.
+        return subprocess.call(cmd)
+    except FileNotFoundError:
+        sys.stderr.write(f"{cmd[0]}: command not found\n")
+        return 127
+
+
+def status_rows(conf, resolved: dict) -> list[list[str]]:
+    rows = [["RADIO", "DRIVER", "BIAS TEE", "RADIO SETTING", "STATIONS WITH IT ON"]]
+    for name, spec in conf.devices.items():
+        r = resolved.get(name)
+        driver = (r.device.driver if r and r.device else "") or spec.match.get("driver", "?")
+        sup = support(driver)
+        have = {"yes": "yes", "some": "some models", "no": "none"}.get(sup.can, "unknown")
+        setting = {None: "off (not set)", True: "ON", False: "off"}[spec.bias_tee]
+        on = [s.name for s in conf.stations_for(name) if wanted(s, spec)]
+        rows.append([name, driver, have, setting, ", ".join(on) or "-"])
+    return rows
+
+
+def cmd_bias(args, out) -> int:
+    from . import cli
+    from . import config as cfg
+
+    if args.bias_cmd == "launch":
+        return cmd_launch(args, out)
+    if args.bias_cmd == "info":
+        for driver, sup in SUPPORT.items():
+            out.write(
+                f"{driver}: {sup.can}; {sup.models}; {sup.volts}, {sup.current}"
+                + (f"; {sup.note}" if sup.note else "")
+                + "\n"
+            )
+        return 0
+    try:
+        conf = cfg.load(args.config)
+    except cfg.ConfigError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if args.bias_cmd == "status":
+        found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+        cli._table(status_rows(conf, cfg.resolve(conf, found)), out)
+        out.write(
+            "Off unless the stations file says bias_tee: true (on the radio or a station). "
+            "Never on a DC-shorted antenna. docs/bias-tee.md\n"
+        )
+        return 0
+    # set DEVICE on|off: by hand, on a free radio
+    spec = conf.devices.get(args.device)
+    if spec is None:
+        out.write(f"error: unknown device {args.device!r} (see sdrbox status)\n")
+        return 2
+    found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+    r = cfg.resolve(conf, found)[args.device]
+    if r.device is None:
+        out.write(f"error: {args.device}: {r.problem}\n")
+        return 1
+    driver = r.device.driver
+    if driver not in SOAPY_KEY:
+        out.write(f"error: {args.device}: {support(driver).note}\n")
+        return 1
+    if args.simulate is not None:
+        out.write(f"(simulated) {args.device}: {SOAPY_KEY[driver]}={args.value}\n")
+        return 0
+    value = "true" if args.value == "on" else "false"
+    try:
+        back = write_setting(r.device.soapy_args(), SOAPY_KEY[driver], value, tries=1)
+    except Exception as exc:
+        out.write(f"error: {exc} (is a station using it? free it first)\n")
+        return 1
+    out.write(
+        f"{args.device}: bias tee {args.value}"
+        + (f" (radio reports {back})" if back else "")
+        + "\n"
+    )
+    if args.value == "on":
+        out.write("It stays on until switched off, the radio is unplugged, or a job switches it.\n")
+    return 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("bias-tee", help="antenna port power (bias tee): status, info, set")
+    bsub = p.add_subparsers(dest="bias_cmd", required=True)
+    bsub.add_parser(
+        "status", help="each radio: has one, its setting, stations using it"
+    ).set_defaults(func=cmd_bias)
+    bsub.add_parser("info", help="which radios have one, voltage and current").set_defaults(
+        func=cmd_bias
+    )
+    s = bsub.add_parser("set", help="switch it on or off now, on a free radio")
+    s.add_argument("device")
+    s.add_argument("value", choices=("on", "off"))
+    s.set_defaults(func=cmd_bias)
+    la = bsub.add_parser("launch", help="(internal) set it, then run a program")
+    la.add_argument("--args", required=True, help="SoapySDR device string")
+    la.add_argument("--key", required=True, choices=sorted(set(SOAPY_KEY.values())))
+    la.add_argument("--state", required=True, choices=("on", "off"))
+    la.add_argument("cmd", nargs=argparse.REMAINDER)
+    la.set_defaults(func=cmd_bias)

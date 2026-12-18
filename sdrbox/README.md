@@ -97,6 +97,7 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox doctor [-o FILE \| --stdout]` | Read-only diagnostic report of the whole box, to attach to an issue |
 | `sdrbox token [--file]` | Create the dashboard login token (`/etc/sdrbox/token`) |
 | `sdrbox bench [names] [--together] [--carrier F] [--seconds N]` | Bring-up test per radio: dropped samples, rate, level, clock ppm ([docs/bringup.md](../docs/bringup.md)) |
+| `sdrbox bias-tee status`, `sdrbox bias-tee info`, `sdrbox bias-tee set <device> on\|off` | Antenna port power: which radio has one (voltage, current), its setting, switch it by hand on a free radio. `sdrbox bias-tee launch` is what the launch hook runs before a job ([docs/bias-tee.md](../docs/bias-tee.md)) |
 | `sdrbox rtl-serial [set <index> <serial>]` | List RTL stick serials, flag duplicates, write a new serial (one stick plugged in) |
 | `sdrbox adsb [env --write FILE]` | Check the ADS-B station; write the map's settings ([docs/adsb.md](../docs/adsb.md)) |
 | `sdrbox power-cycle <device> [--dry-run]` | Switch the radio's USB port off and on (uhubctl; `power:` in the stations file) |
@@ -110,11 +111,18 @@ Add `--simulate demo` (or a YAML list of fake devices) to any command.
 
 | `decoder:` | Program | Devices |
 | --- | --- | --- |
-| `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR |
+| `readsb` | readsb (ADS-B; Beast on 30005 for the map, `bias_tee`, `beast_port`) | RTL-SDR, Airspy (airspy_adsb), HackRF, bladeRF (bladeRF_adsb) |
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
 | `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others via SoapySDR) |
-| `direwolf` | rtl_fm into Direwolf (APRS) | RTL-SDR |
-| `multimon` | rtl_fm into multimon-ng (POCSAG, set `modes:`) | RTL-SDR |
+| `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS) | any |
+| `multimon` | rtl_fm (RTL) or sdrdsp (others) into multimon-ng (POCSAG, set `modes:`) | any |
+| `ais-catcher` | AIS-catcher (ships, map on :8100) | any ([docs/ais-acars.md](../docs/ais-acars.md)) |
+| `acarsdec` | acarsdec (aircraft messages) | any |
+
+Any station, and any device, takes `bias_tee: true` to power an LNA or
+active antenna on the antenna socket; off by default, never on a DC-shorted
+antenna. Which radios have one and how each job gets it:
+[docs/bias-tee.md](../docs/bias-tee.md).
 
 `run: recorder` uses `scripts/record-iq.sh` (SigMF). Any station can add
 `args: [...]` for extra flags. Decoders that print JSON lines (rtl_433,
