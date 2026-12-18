@@ -853,6 +853,8 @@ class TxConsole:
                     "resumed": resumed.get("resumed", []),
                     "output": self._audit_output(tx),
                 }
+                if resumed.get("errors"):
+                    ended_data["resume_errors"] = resumed["errors"]
                 if tx.output_error:
                     ended_data["output_error"] = tx.output_error
                 self.audit("ended", **ended_data)
