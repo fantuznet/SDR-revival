@@ -1,7 +1,7 @@
 # Security hardening review
 
 This page is the durable follow-up register for the security and resource
-boundary review performed for the changes under **Unreleased** in the
+boundary review performed for the changes under **0.12.0** in the
 changelog. It intentionally describes controls and verification, not exploit
 recipes. Report a suspected vulnerability through the process in
 [`SECURITY.md`](../SECURITY.md), not in a public issue.
