@@ -244,6 +244,36 @@ def test_store_reserves_cache_budget_before_each_write(tmp_path):
     assert len(list(src.cache.rglob("*.tile"))) <= 3
 
 
+def test_store_is_anchored_to_cache_and_rejects_symlinked_parent(tmp_path):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    src.cache.mkdir(parents=True)
+    (src.cache / "1").symlink_to(outside, target_is_directory=True)
+
+    src._store(src.cache / "1/0/0.tile", png())
+    src._store(tmp_path / "escaped/0.tile", png())
+
+    assert not (outside / "0/0.tile").exists()
+    assert not (tmp_path / "escaped/0.tile").exists()
+
+
+def test_portable_cache_store_remains_anchored_and_atomic(tmp_path, monkeypatch):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    monkeypatch.setattr(basemap, "dirfd_available", lambda: False)
+    target = src.cache / "1/0/0.tile"
+
+    src._store(target, png())
+
+    assert target.read_bytes() == png()
+    assert not list(src.cache.rglob("*.part"))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (src.cache / "2").symlink_to(outside, target_is_directory=True)
+    src._store(src.cache / "2/0/0.tile", png())
+    assert not (outside / "0/0.tile").exists()
+
+
 # ------------------------------------------------------------ the box's position
 
 STATIONS = """\

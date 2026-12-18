@@ -47,7 +47,7 @@ def test_regular_reader_rejects_sparse_oversize_and_symlink(tmp_path):
         fileio.read_regular_bytes(link, 1024)
 
 
-@pytest.mark.skipif(not fileio._dirfd_available(), reason="POSIX dirfd APIs are unavailable")
+@pytest.mark.skipif(not fileio.dirfd_available(), reason="POSIX dirfd APIs are unavailable")
 def test_regular_reader_parent_swap_stays_on_held_directory(tmp_path, monkeypatch):
     parent = tmp_path / "decoder"
     parent.mkdir()
@@ -76,7 +76,7 @@ def test_regular_reader_parent_swap_stays_on_held_directory(tmp_path, monkeypatc
     assert victim.read_bytes() == b"outside"
 
 
-@pytest.mark.skipif(not fileio._dirfd_available(), reason="POSIX dirfd APIs are unavailable")
+@pytest.mark.skipif(not fileio.dirfd_available(), reason="POSIX dirfd APIs are unavailable")
 def test_regular_reader_rejects_symlinked_parent(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -84,16 +84,29 @@ def test_regular_reader_rejects_symlinked_parent(tmp_path):
     linked = tmp_path / "linked"
     linked.symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(fileio.FileBoundaryError, match="parent"):
+    with pytest.raises(fileio.FileBoundaryError, match="safely open"):
         fileio.read_regular_bytes(linked / "state.json", 64)
 
 
 def test_portable_regular_reader_fallback_remains_available(tmp_path, monkeypatch):
     path = tmp_path / "state.json"
     path.write_bytes(b"portable")
-    monkeypatch.setattr(fileio, "_dirfd_available", lambda: False)
+    monkeypatch.setattr(fileio, "dirfd_available", lambda: False)
 
     assert fileio.read_regular_bytes(path, 64).data == b"portable"
+
+
+def test_anchored_reader_rejects_lexical_escape(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    inside = root / "inside.bin"
+    inside.write_bytes(b"inside")
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside")
+
+    assert fileio.read_regular_bytes(inside, 64, root=root).data == b"inside"
+    with pytest.raises(fileio.FileBoundaryError, match="outside trusted root"):
+        fileio.read_regular_bytes(outside, 64, root=root)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are not available")

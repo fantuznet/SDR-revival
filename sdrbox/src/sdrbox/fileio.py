@@ -49,7 +49,7 @@ def _same_directory(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
-def _dirfd_available() -> bool:
+def dirfd_available() -> bool:
     needed = (os.open, os.stat)
     return (
         os.name == "posix"
@@ -70,16 +70,44 @@ def _safe_component(component: str) -> str:
     return safe
 
 
+def anchored_path(root: Path, path: Path) -> Path:
+    """Normalize ``path`` and require it to stay below the trusted ``root``.
+
+    The lexical boundary is followed by no-link component traversal on POSIX
+    and explicit link rejection in the portable fallback.  Keeping the
+    normalization and prefix guard here also makes the trust transition
+    visible to static path-injection analysis.
+    """
+
+    base = os.path.abspath(os.fspath(root))
+    candidate = os.path.abspath(os.fspath(path))
+    if candidate == base:
+        return Path(base)
+    prefix = base.rstrip("/\\") + os.sep
+    if not candidate.startswith(prefix):
+        raise FileBoundaryError(f"{path} is outside trusted root {root}")
+    return Path(candidate)
+
+
+def _portable_anchored_path(root: Path, path: Path) -> Path:
+    """Rebuild an anchored path from its trusted root and basename components."""
+
+    base = Path(os.path.abspath(root))
+    candidate = anchored_path(base, path)
+    relative = candidate.relative_to(base)
+    components = [_safe_component(component) for component in relative.parts]
+    return base.joinpath(*components)
+
+
 @contextlib.contextmanager
-def _open_parent(path: Path):
-    """Hold every POSIX ancestor without following a renamed link."""
+def open_directory_fd(path: Path):
+    """Hold one existing POSIX directory through a no-follow component walk."""
 
     absolute = Path(os.path.abspath(path))
-    name = _safe_component(absolute.name)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     directory_fd = os.open(os.sep, flags)
     try:
-        for raw in absolute.parent.parts[1:]:
+        for raw in absolute.parts[1:]:
             component = _safe_component(raw)
             before = os.stat(component, dir_fd=directory_fd, follow_symlinks=False)
             child_fd = os.open(component, flags, dir_fd=directory_fd)
@@ -89,19 +117,32 @@ def _open_parent(path: Path):
                 raise FileBoundaryError(f"directory changed while opening {path}")
             os.close(directory_fd)
             directory_fd = child_fd
-        yield directory_fd, name
+        yield directory_fd
     except OSError as exc:
-        raise FileBoundaryError(f"cannot safely open parent of {path}: {exc}") from exc
+        raise FileBoundaryError(f"cannot safely open directory {path}: {exc}") from exc
     finally:
         os.close(directory_fd)
 
 
-def _open_regular(path: Path) -> tuple[int, os.stat_result]:
+@contextlib.contextmanager
+def _open_parent(path: Path):
+    """Hold every POSIX ancestor without following a renamed link."""
+
+    absolute = Path(os.path.abspath(path))
+    name = _safe_component(absolute.name)
+    with open_directory_fd(absolute.parent) as directory_fd:
+        yield directory_fd, name
+
+
+def _open_regular(path: Path, root: Path | None = None) -> tuple[int, os.stat_result]:
     """Open the final regular file without following a link where supported."""
 
+    trusted_root = root
+    if trusted_root is not None:
+        path = anchored_path(root, path)
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
-    if _dirfd_available():
+    if dirfd_available():
         with _open_parent(path) as (parent_fd, name):
             try:
                 before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
@@ -114,7 +155,11 @@ def _open_regular(path: Path) -> tuple[int, os.stat_result]:
         # Portable fallback. The final basename is validated and links in the
         # observed parent chain are rejected; POSIX uses the stronger held-fd
         # path above, while Windows has no Python dirfd API.
-        absolute = Path(os.path.abspath(path))
+        absolute = (
+            _portable_anchored_path(trusted_root, path)
+            if trusted_root is not None
+            else Path(os.path.abspath(path))
+        )
         _safe_component(absolute.name)
         try:
             for parent in (absolute, *absolute.parents[:-1]):
@@ -137,13 +182,13 @@ def _open_regular(path: Path) -> tuple[int, os.stat_result]:
     return fd, opened
 
 
-def read_regular_bytes(path: Path, maximum: int) -> FileData:
+def read_regular_bytes(path: Path, maximum: int, *, root: Path | None = None) -> FileData:
     """Read one stable regular file with an exact retained-byte ceiling."""
 
     if maximum < 0:
         raise ValueError("maximum must be non-negative")
     path = Path(path)
-    fd, opened = _open_regular(path)
+    fd, opened = _open_regular(path, root)
     try:
         if opened.st_size > maximum:
             raise FileBoundaryError(f"{path} exceeds the {maximum}-byte limit")
