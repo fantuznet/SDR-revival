@@ -36,7 +36,9 @@ The GPS list can request power on additional radios. Set
 `gps: {bias_tee: false}` to disable it for all GPS snapshots, including
 radios with a powered default. A radio with `bias_tee: false` also stays
 off when listed under GPS. Overview and Tracking warn about conflicts.
-Station-specific overrides apply only to their own jobs.
+Station-specific overrides apply only to their own jobs. Before switching
+power on or off, the dashboard requires a usable serial number from the
+driver. A display label alone cannot identify the antenna port.
 
 Without a power request, the dashboard sends an explicit off setting on
 Airspy, HackRF and known switchable RTL sticks. The bladeRF GPS profile uses

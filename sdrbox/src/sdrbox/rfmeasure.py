@@ -121,10 +121,10 @@ class Measurer:
         self.clock = clock
         self._identity_key = secrets.token_bytes(32)
 
-    def _receiver_id(self, name, resolved) -> str:
+    def _receiver_id(self, name, resolved, stations) -> str:
         # The same dashboard name can resolve to a new USB radio on hotplug.
-        # Bind the operator's DC confirmation to the actual radio and config.
-        key = repr((name, resolved.device.key, resolved.spec))
+        # Consent to pause a station also expires if the radio changes jobs.
+        key = repr((name, resolved.device.key, resolved.spec, tuple(sorted(stations))))
         return hmac.digest(self._identity_key, key.encode(), "sha256").hex()
 
     @property
@@ -138,10 +138,9 @@ class Measurer:
         except Exception:
             return []
 
-    def _busy(self, name: str) -> str | None:
-        jobs = self._stations(name)
+    def _busy(self, name: str, jobs: list[str]) -> str | None:
         if jobs:
-            return jobs[0]
+            return ", ".join(jobs)
         try:
             return self.manager.leases.holder(self.manager.device_key(name))
         except Exception:
@@ -159,8 +158,8 @@ class Measurer:
             # noisemap tunes the full span on the radio. It does not apply a
             # separate upconverter LO, even when a station can use one.
             reach = ranges(driver, dict(r.spec.options))
-            busy = self._busy(name)
-            stations = self._stations(name) if busy else []
+            stations = self._stations(name)
+            busy = self._busy(name, stations)
             why = ""
             if dev is None:
                 why = r.problem or "not plugged in"
@@ -171,7 +170,7 @@ class Measurer:
                 why = f"busy with {busy}: release the radio first"
             elif driver not in NOISE_GAIN:
                 why = "noise readings are unavailable on this driver"
-            elif not self.demo and (not dev.has_serial or any(c in dev.serial for c in ",=\0")):
+            elif not self.demo and not dev.selectable_by_serial:
                 why = "choose a radio with a unique serial number"
             elif freq is not None and not any(
                 lo <= freq - SPAN_HZ / 2 and freq + SPAN_HZ / 2 <= hi for lo, hi in reach
@@ -193,7 +192,7 @@ class Measurer:
                     "gain": NOISE_GAIN.get(driver, 20.0),
                     "bias_control": can_switch,
                     "bias": bool(r.spec.bias_tee),
-                    "receiver_id": self._receiver_id(name, r) if dev else None,
+                    "receiver_id": self._receiver_id(name, r, stations) if dev else None,
                     "volts": biastee.support(driver).volts,
                     "busy": busy,
                     "ok": not why,
@@ -279,8 +278,12 @@ class Measurer:
         if r is None or r != resolved or r.device is None:
             raise MeasureError("receiver changed, refresh the radio list", 409)
         powered = body.get("bias_tee", rx["bias"])
-        if (powered or "receiver_id" in body) and body.get("receiver_id") != rx["receiver_id"]:
-            raise MeasureError("Radio changed. Refresh the panel and check antenna power.", 409)
+        if self._receiver_id(device, r, paused) != rx["receiver_id"] or (
+            (powered or "receiver_id" in body) and body.get("receiver_id") != rx["receiver_id"]
+        ):
+            raise MeasureError(
+                "Radio or station changed. Refresh the panel and check antenna power.", 409
+            )
         if powered and body.get("confirm_dc") is not True:
             raise MeasureError("Confirm that the connected equipment accepts DC power.")
         if antenna:
@@ -334,9 +337,11 @@ class Measurer:
                 "rf map survey",
                 *settings,
             ]
+            # The paused jobs have stopped. Recheck the receiver with the original
+            # list, without giving permission to interrupt any new jobs.
             if (
                 self.manager.resolved.get(device) != r
-                or self._receiver_id(device, r) != rx["receiver_id"]
+                or self._receiver_id(device, r, paused) != rx["receiver_id"]
             ):
                 raise MeasureError("receiver changed, refresh the radio list", 409)
             code, out = self.runner(argv, TIMEOUT_S)

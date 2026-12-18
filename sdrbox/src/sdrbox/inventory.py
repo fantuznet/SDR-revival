@@ -68,9 +68,18 @@ class Device:
     serial_fallback: bool = False
 
     @property
-    def has_serial(self) -> bool:
-        """Only a reported serial can identify a radio for antenna power control."""
-        return not self.serial_fallback and bool(self.serial.strip())
+    def selectable_by_serial(self) -> bool:
+        """A label or ambiguous Soapy argument cannot select a receiver for DC power."""
+        return (
+            not self.serial_fallback
+            and bool(self.serial)
+            and all(
+                value == value.strip()
+                and value.isprintable()
+                and not {",", "="}.intersection(value)
+                for value in (self.serial, self.remote)
+            )
+        )
 
     @property
     def key(self) -> str:

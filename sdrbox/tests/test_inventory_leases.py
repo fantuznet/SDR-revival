@@ -24,11 +24,11 @@ def test_device_from_soapy_kwargs():
 
 
 def test_inventory_fallback_does_not_imply_a_hardware_serial():
-    assert Device.from_kwargs({"driver": "airspy", "serial": "123"}).has_serial
+    assert Device.from_kwargs({"driver": "airspy", "serial": "123"}).selectable_by_serial
     for key in ("label", "device_id"):
         dev = Device.from_kwargs({"driver": "airspy", key: "radio"})
-        assert dev.key == "airspy:radio" and not dev.has_serial
-    assert not Device("airspy", " ").has_serial
+        assert dev.key == "airspy:radio" and not dev.selectable_by_serial
+    assert not Device("airspy", " ").selectable_by_serial
 
 
 def test_lease_one_owner():

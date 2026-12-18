@@ -658,6 +658,18 @@ class GpsExtension(Extension):
             return None
         return sample
 
+    def _power_problem(self, radio: Resolved, power: bool) -> str | None:
+        """Both switching on and forcing off must address the intended receiver."""
+        dev = radio.device
+        if (
+            dev
+            and not self.simulated
+            and not dev.selectable_by_serial
+            and (power or biastee.controllable(dev.driver, dev, radio.spec, self.manager.config))
+        ):
+            return "GPS needs a reported serial number to switch antenna power safely."
+        return None
+
     def radios(self) -> list[dict]:
         """Every radio and whether it can take a GPS snapshot now."""
         s = self.settings
@@ -680,10 +692,10 @@ class GpsExtension(Extension):
                 "ppm": getattr(r.spec, "ppm", 0.0),
                 "clock": getattr(r.spec, "clock", "internal"),
             }
-            why = None
+            why = self._power_problem(r, power)
             if dev is None:
                 why = r.problem or "not connected"
-            elif not sim:
+            elif not sim and not why:
                 jobs = self.manager.supervisor.active_on(dev.key)
                 holder = self.manager.leases.holder(dev.key)
                 if jobs:
@@ -808,6 +820,8 @@ class GpsExtension(Extension):
             duration = s.fix_seconds if fix_seconds is None else fix_seconds
             argv += ["--fix-seconds", f"{duration:g}"]
         power, _ = s.antenna(r, driver)
+        if problem := self._power_problem(r, power):
+            raise GpsError(problem, 409)
         if not power:
             argv.append("--no-bias-tee")
             # Merely omitting the GNSS power request can leave a previous

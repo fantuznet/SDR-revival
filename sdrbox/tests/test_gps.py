@@ -707,3 +707,29 @@ def test_snapshot_power_matches_status(setup, name, radio, gps_bias, powered, wa
         _, argv = ext.plan(name, fix=fix)
         assert ("--no-bias-tee" not in argv) is powered
         assert [v for v in argv if v.startswith("bias")] == ([off_setting] if off_setting else [])
+
+
+@pytest.mark.parametrize("power", [True, False])
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {"serial_fallback": True},
+        {"serial": ""},
+        {"serial": "h1,extra=value"},
+        {"extra": (("remote", "tcp://pi:55132,serial=other"),)},
+    ],
+)
+def test_gps_cannot_switch_power_on_ambiguous_receiver(setup, power, identity):
+    manager, ext, fake, _ = setup
+    radio = manager.resolved["airspy"]
+    manager.config.sections["gps"] = {"radios": ["airspy"]}
+    manager.resolved["airspy"] = replace(
+        radio, spec=replace(radio.spec, bias_tee=power), device=replace(radio.device, **identity)
+    )
+    row = next(item for item in ext.radios() if item["name"] == "airspy")
+    assert not row["idle"] and "serial number" in row["why"]
+    assert ext._due(ext.started_at + 86400) is None
+    for fix in (False, True):
+        with pytest.raises(gps.GpsError, match="serial number"):
+            ext.request("airspy", fix=fix)
+    assert not ext.queue and not fake.calls and not manager.leases.all()

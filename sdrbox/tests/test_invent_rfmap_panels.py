@@ -917,3 +917,16 @@ def test_survey_bias_confirmation_cannot_transfer_to_another_receiver():
     radio.spec = replace(radio.spec, upconverter=120_000_000)
     assert client.post(url, json=body).status_code == 409
     assert not manager.log and not ext._measuring.locked()
+
+
+def test_survey_pause_consent_expires_when_another_station_takes_over():
+    from sdrbox import rfmeasure
+
+    manager = _radio_manager(busy=True)
+    survey = rfmeasure.Measurer(manager)
+    enabled = next(row for row in survey.radios(145e6) if row["device"] == "hackrf")
+    manager.supervisor.active_on("hackrf")[0].name = "new-station"
+    with pytest.raises(rfmeasure.MeasureError, match="station changed") as err:
+        survey.measure("hackrf", 145e6, {"take_over": True, "receiver_id": enabled["receiver_id"]})
+    assert err.value.status == 409
+    assert not manager.log and not manager.leases.all()
