@@ -6,6 +6,10 @@
 release_path_for_tag() (
   set -o pipefail
   local id
+  if [[ $# != 1 || ( $1 != --required && $1 != --allow-missing ) ]]; then
+    echo "Expected --required or --allow-missing for release lookup" >&2
+    return 2
+  fi
   # Keep only tag/ID pairs from each page. Stop at 100 pages of 100 releases,
   # rejecting overflow so a partial lookup can never authorize creation.
   id=$(gh api --paginate "repos/${GH_REPO:?}/releases?per_page=100" \
@@ -20,7 +24,7 @@ release_path_for_tag() (
       elif length == 1 and (.[0] | type) == "number" then .[0]
       else error("ambiguous or invalid release ID for " + $tag) end
     ') || return 1
-  if [[ $id == absent && ${1:-} == --allow-missing ]]; then
+  if [[ $id == absent && $1 == --allow-missing ]]; then
     return 0
   fi
   [[ $id =~ ^[1-9][0-9]*$ ]] || { echo "Missing or invalid release ID for $RELEASE_TAG" >&2; return 1; }

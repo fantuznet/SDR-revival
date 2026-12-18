@@ -224,7 +224,7 @@ jobs:
           done
           cd ..
           source scripts/ci/release-lookup.sh
-          release_path=$(release_path_for_tag)
+          release_path=$(release_path_for_tag --required)
           read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
             || { echo "::error::Refusing to add assets after a release is published"; exit 1; }

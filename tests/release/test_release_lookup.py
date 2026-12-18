@@ -44,7 +44,7 @@ class ReleaseLookup(unittest.TestCase):
                 "-c",
                 script,
                 "lookup",
-                "--allow-missing" if allow_missing else "",
+                "--allow-missing" if allow_missing else "--required",
                 "write" if write else "read",
             ],
             cwd=ROOT,
@@ -101,7 +101,8 @@ class WorkflowLookup(unittest.TestCase):
         for name in ("pi-image.yml", "live-image.yml", "release.yml"):
             source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             before_confirmation = source.split("Confirm the immutable release is public")[0]
-            self.assertIn("release_path_for_tag", before_confirmation)
+            self.assertIn("release_path_for_tag --required", before_confirmation)
+            self.assertNotIn("release_path_for_tag)", before_confirmation)
             self.assertNotIn("/releases/tags/", before_confirmation)
             self.assertEqual(
                 source.count("release_path_for_tag --allow-missing"), int(name == "release.yml")

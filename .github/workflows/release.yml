@@ -181,7 +181,7 @@ jobs:
             assert_remote_tag
             gh release create "$RELEASE_TAG" --draft --verify-tag \
               "${prerelease[@]}" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
-            release_path=$(release_path_for_tag)
+            release_path=$(release_path_for_tag --required)
           fi
           # Clobber is permitted only while the release is a private draft.
           # Check between files because gh implements a multi-file upload as
@@ -282,7 +282,7 @@ jobs:
               || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
           }
           source scripts/ci/release-lookup.sh
-          release_path=$(release_path_for_tag)
+          release_path=$(release_path_for_tag --required)
           assert_remote_tag
           version="${RELEASE_TAG#v}"
           zip="tested/sdrbox-windows-x64-$version.zip"
@@ -347,7 +347,7 @@ jobs:
           [[ $current_tag_sha == "$GITHUB_SHA" ]] \
             || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
           source scripts/ci/release-lookup.sh
-          release_path=$(release_path_for_tag)
+          release_path=$(release_path_for_tag --required)
           read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .tag_name "$RUNNER_TEMP/release.json") == "$RELEASE_TAG" ]] \
             || { echo "::error::GitHub release points at the wrong tag"; exit 1; }
@@ -437,7 +437,7 @@ jobs:
           VERIFIED_RELEASE: ${{ steps.finalize.outputs.release_path }}
         run: |
           source scripts/ci/release-lookup.sh
-          release_path=$(release_path_for_tag)
+          release_path=$(release_path_for_tag --required)
           [[ $release_path == "$VERIFIED_RELEASE" ]] \
             || { echo "::error::The release changed during attestation"; exit 1; }
           assert_draft_release "$release_path"
