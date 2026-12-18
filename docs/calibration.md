@@ -54,8 +54,8 @@ with direct sampling already configured can use an HF reference. The
 dashboard keeps the reference at least 100 kHz above the tuning centre.
 Above 1.67 GHz it increases the offset to 60 ppm of the reference frequency
 to keep the search clear of DC. It checks the radio's range without switching signal
-paths or compensating for an external converter's oscillator. DAB requires
-normal Band III reception at 2.048 MS/s.
+paths or compensating for an external converter's oscillator. DAB needs
+Band III reception and a supported sample rate.
 
 The estimator assumes the ADC and tuner share a clock. It divides the
 difference between expected and observed offsets by the tuned frequency
@@ -81,7 +81,7 @@ indicative targets. Accuracy depends on the signal and the hardware.
 | --- | --- | --- | --- |
 | Lock the radio to the 10 MHz GPS reference | A radio with a clock input (HackRF, bladeRF, Airspy R2) | Better than 0.01 ppm; then nothing to correct | [bring-up, clock reference](bringup.md#clock-reference); mark it `clock: external` |
 | GPS satellites | An active GPS antenna on the radio (bias tee), one position fix for the ephemeris | A few parts per billion in 1 s | GPS panel, **Measure clock** ([gps.md](gps.md)); runs by itself on idle radios |
-| DAB+ broadcast | A Band III antenna (any VHF antenna), a radio that records at 2.048 MS/s | About 0.01 ppm in 10 s | `sdrbox calibrate ppm --dab scan` |
+| DAB+ broadcast | A Band III antenna and a receiver supporting 2.048 MS/s or an Airspy R2 or Mini | Check the reported timing uncertainty and carrier agreement | `sdrbox calibrate ppm --dab scan` |
 | A carrier you trust | A generator, or the HackRF on the GPSDO sending CW into a dummy load | Depends on the carrier; the GPSDO-locked HackRF is as good as the GPSDO | `sdrbox calibrate ppm --carrier 145.000M` |
 
 An Airspy can also keep its correction in its own flash, so every program
@@ -106,25 +106,56 @@ One recording gives two related estimates.
 
 When the tuner and ADC share one crystal, the two estimates should agree.
 Disagreement can point to a converter's oscillator, a bad reference input
-or poor reception. The dashboard rejects dropped samples, a weak prefix
+or poor reception. The dashboard and CLI reject dropped samples, a weak prefix
 correlation (below 0.15), fewer than four frames, a timing uncertainty above
 0.2 ppm or disagreement beyond the larger of 0.2 ppm and three timing
 standard errors. The scan rejects steady tones with high correlation
-across the entire symbol. The Airspy R2 cannot record at 2.048 MS/s,
-so it is measured with a carrier
-(or locked to the GPSDO).
+across the entire symbol.
+
+The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
+DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy
+to filter and convert the samples to 2.048 MS/s. Conversion uses the
+nominal rate ratio to preserve the clock error being measured. Live Airspy
+captures are limited to 10 seconds per measurement, other radios to 20.
+File input still requires 2.048 MS/s. Synthetic signals cover both Airspy
+rates in automated tests. Verify reception on hardware before relying on
+a correction.
 
 ```sh
 sudo systemctl stop sdrbox                  # radios are opened directly
 sudo sdrbox calibrate ppm --dab scan        # every radio, strongest ensemble
+sudo sdrbox calibrate ppm airspy --dab scan --seconds 5
 sudo sdrbox calibrate ppm rtl-adsb --dab 12C --seconds 20
 sudo sdrbox calibrate ppm hackrf --carrier 145.000M
 ```
 
-The table says, per radio, the value to put in the stations file
-(`devices: <name>: ppm:`). A radio marked `clock: external` must read
-within 0.2 ppm, otherwise it is not locked to the reference (cable, level,
-or a radio that did not switch over) and the check fails. Without sdrbox:
+Release the radio from any other program before testing. If you stopped
+the service, run `sudo systemctl start sdrbox` afterwards.
+When your account has USB access
+and can write the chosen log you can run calibration without `sudo`.
+PulseAudio and RtAudio diagnostics can come from the SoapySDR audio
+plugin during discovery. The CLI queries configured drivers only when
+every radio has a `match.driver`. A driverless match still requires a
+full scan to detect ambiguous devices.
+
+Read the verdict before changing `devices: <name>: ppm:`.
+
+- **INCONCLUSIVE** means the capture could not establish a reliable offset.
+  A timing estimate alone can select the wrong 1 kHz carrier step. Check
+  reception and retry on a known ensemble, for example
+  `sudo sdrbox calibrate ppm hackrf --dab 5C --seconds 20` for channel 5C.
+- **FAIL** for a radio marked `clock: external` means a validated reading
+  exceeded ±0.2 ppm. Check the 10 MHz input, cable, signal level and clock
+  selection. Keep the configured correction at zero. This comparison cannot
+  establish whether the radio's PLL has locked.
+- **PASS** and **WARN** indicate usable measurements. A warning suggests
+  reviewing an internal clock correction after another measurement.
+
+Both **INCONCLUSIVE** and **FAIL** return a nonzero exit status. Neither
+adds a reading to the calibration log. A scan can still save successful
+readings from other devices. The summary counts only successful writes.
+
+For a standalone DAB measurement without sdrbox, use
 `python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan`.
 
 ## Drift log
@@ -148,7 +179,16 @@ an hour, for example from a systemd timer or cron:
 
 ## Gain and noise-floor maps
 
+Run `sdrbox calibrate noise` to see configured names before opening a
+radio. A device name alone runs a preview. To save results for comparison,
+give the antenna a descriptive label. The label identifies a physical
+setup in the log. It cannot switch an antenna port or control its power.
+Check the radio's bias tee setting before connecting an antenna.
+
 ```sh
+sdrbox calibrate noise airspy                          # preview, no log write
+sdrbox calibrate noise airspy --antenna bench          # save as "bench"
+sdrbox calibrate noise airspy --rate 3M --gains 5,10,15 # Mini, explicit rate
 sudo sdrbox calibrate noise rtl-aprs --antenna roof-collinear \
     --bands 88M:108M,144M:146M,430M:440M --gains 0,10,20,30,40
 ```
@@ -161,9 +201,18 @@ scale. The floor rising with gain until it stops rising faster than the
 gain is where the antenna's own noise takes over: more gain past that point
 adds nothing but overload risk.
 
-`sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio and
-keeps the result in the calibration log. On a radio sdrbox does not manage
-(or with `simulate`), run it directly:
+`sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio.
+The Airspy default gains are 0, 5, 10, 15 and 20 dB. The helper queries
+the receiver for its lowest supported native sample rate. Use `--rate`
+to request a specific rate. A mismatch or interrupted capture fails the
+sweep. Compare labelled results at matching sample rates and gains. Older
+results without rate metadata are compared only with each other.
+
+Each sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
+The sample limits are 4,194,304 per capture and 268,435,456 per sweep.
+Total requested dwell time is capped at 300 seconds. Reduce the bands
+or gains if a sweep exceeds these limits. On a radio sdrbox does not
+manage (or with `simulate`), run the helper directly.
 
 ```sh
 python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna gps-patch

@@ -17,6 +17,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   survey area, view elevation offline and clear dashboard downloads.
 - Measure DAB or known carriers in the Calibration panel. Export clock
   history and save a verified result to a matching receiver configuration.
+- Airspy R2 and Mini DAB calibration uses native receive rates. Preview
+  noise with `sdrbox calibrate noise airspy` or add `--antenna bench` to
+  save readings for comparison.
 - Select a receiver on the antenna coverage map, expand the display,
   compare compatible surveys and export results as CSV or JSON.
 
@@ -40,6 +43,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Carrier estimates exclude the receiver's DC peak and account for a
   shared sampling clock. Airspy firmware corrections reject simulated
   and incompatible log entries.
+- The CLI distinguishes inconclusive DAB measurements from an external
+  reference mismatch and keeps both out of the calibration log. Driver
+  discovery skips unrelated audio plugins for fully specified stations.
 - Release preparation waits for GitHub to list a newly created draft before
   uploading assets, with four bounded retries and a single creation attempt.
 

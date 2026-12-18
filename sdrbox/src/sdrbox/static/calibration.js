@@ -94,7 +94,7 @@
         carrier: $("cal-carrier").value, seconds: Number($("cal-duration").value)});
       const d = result.detail;
       const quality = result.method === "dab"
-        ? `DAB+ ${result.reference} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
+        ? `DAB+ ${result.reference}${d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : ""} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
         : `${hz(result.reference)} · carrier SNR ${d.carrier_snr_db.toFixed(1)} dB`;
       const note = result.reason || "Saved in history. Verify the reference before applying to the stations file.";
       const state = result.simulated ? "" : result.lock_warning ? "warn" : "ok";
@@ -170,9 +170,9 @@
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")
       : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
-      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB:
+      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.simulated ? " (simulated)" : ""}:
           ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB)`).join(" · ")}</div>`).join("")
-      : '<span class="muted">Antenna ranking appears once two antennas are measured on one radio (<code>sdrbox calibrate noise</code>).</span>';
+      : '<span class="muted">Compare two labelled antennas on the same radio at matching rates and gains. Example <code>sdrbox calibrate noise airspy --antenna roof</code></span>';
   }
 
   sdrbox.panels.push({ render() { if (Date.now() - last > 60000) return load(); } });
