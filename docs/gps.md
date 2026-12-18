@@ -170,8 +170,20 @@ not written to the calibration log.
 
 The sign is the box's convention everywhere (`sdrdsp bench`,
 `sdrbox calibrate`, the stations file): **positive = the radio's clock runs
-fast**. A recording made with a correction (`--ppm`) is accounted for: the
-result is the radio's whole error, the value for `ppm:`.
+fast**. The result is the radio's whole error, the value for `ppm:`.
+
+Dashboard measurements and `gps snap` capture uncorrected IQ. A configured
+`ppm:` or `gps snap --ppm` centres the Doppler search in software. This
+prevents a driver that ignores or rounds a requested correction from
+biasing the next measurement. Saved snapshots retain the search hint in
+`sdrbox:gps_ppm_hint`. GNSS-SDR searches symmetrically around zero, so a
+large clock offset can make position fixes slower. If the estimate is
+stale, try a snapshot without the hint to use the radio's default search.
+
+Standalone `gps record --ppm` still requests a driver correction. For
+these recordings `gps satellites` adds the recorded `sdrbox:ppm` back to
+the residual. If the radio ignored or rounded that setting, specify
+`--applied-ppm` with the actual value, for example `--applied-ppm 0`.
 
 ## On the command line
 

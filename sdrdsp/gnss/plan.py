@@ -6,9 +6,9 @@ it from their bias tee; the bladeRF x115 has none, so it needs a powered
 splitter or an external bias tee (docs/gps.md).
 
 `ppm_spread` is how far an uncalibrated radio's clock may be off: the
-acquisition searches that much wider (20 ppm is 31.5 kHz at L1). Once
-`sdrdsp gps satellites` has measured the clock, the radio's `ppm:` corrects
-it and the search shrinks.
+acquisition searches that much wider (20 ppm is 31.5 kHz at L1). With
+a known `ppm:`, snapshots centre a narrower search on the expected shift
+while retaining the full clock error in the recorded signal.
 """
 
 from __future__ import annotations

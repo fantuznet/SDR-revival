@@ -355,7 +355,7 @@ def test_cli_radios_simulate_snap_wrap(tmp_path, capsys):
     code, doc = run_cli(["gps", "satellites", doc["path"], "--nav", doc["nav"], "--lat", "46.5",
                          "--lon", "7.0", "--ppm-spread", "3", "--fine-seconds", "0.25"], capsys)  # fmt: skip
     assert code == 0 and doc["clock"]["ppm"] == pytest.approx(2.0, abs=0.005)
-    code, doc = run_cli(["gps", "snap", "hackrf", "--out", str(tmp_path / "snap"), "--simulate",
+    code, doc = run_cli(["gps", "snap", "hackrf", "--out", str(tmp_path / "snap"), "--simulate", "--ppm", "1.5",
                          "--fix-seconds", "60", "--seconds", "0.4"], capsys)  # fmt: skip
     assert code == 0 and doc["simulated"] and doc["recording"] is None
     assert doc["snapshot"]["clock"]["ppm"] == pytest.approx(3.1, abs=0.01)
@@ -408,6 +408,67 @@ def test_record_builds_the_sdrdsp_command(tmp_path, monkeypatch):
     Done.returncode = 1
     with pytest.raises(RuntimeError, match="record failed"):
         gcli.record("airspy", tmp_path, 1.0)
+
+
+def test_snapshot_centres_search_without_applying_driver_ppm(tmp_path, monkeypatch, capsys):
+    """A driver that ignores or rounds corrections must not bias the saved clock."""
+    from types import SimpleNamespace
+
+    when = datetime(2026, 12, 16, 15, 10, tzinfo=UTC)
+    nav = simulate.constellation(when)
+    nav_file = tmp_path / "sky.rnx"
+    nav_file.write_text(simulate.rinex_nav(nav))
+    hint, true_ppm = -12.1, -12.3
+    spans = []
+
+    def record(argv, **kwargs):
+        assert "--ppm" not in argv  # Neither corrected nor rounded by the radio.
+        fields = dict(a.split("=", 1) for i, a in enumerate(argv) if argv[i - 1] == "--meta")
+        assert float(fields["gps_ppm_hint"]) == hint
+        path = Path(argv[argv.index("--out") + 1]) / "test"
+        meta, _ = simulate.recording(path, when, clock_ppm=true_ppm, seconds=0.4, nav=nav)
+        doc = json.loads(meta.read_text())
+        doc["global"].update(sigmf_io.namespaced({**fields, "driver": "hackrf", "ppm": 0.0}))
+        meta.write_text(json.dumps(doc))
+        event = {"event": "recording", "path": str(meta)}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(event), stderr="")
+
+    def fix(meta, work, width, timeout=None):
+        spans.append(width)
+        return {"ok": True}
+
+    monkeypatch.setattr(gcli.subprocess, "run", record)
+    monkeypatch.setattr(receiver, "fix", fix)
+    code, doc = run_cli(
+        [
+            "gps", "snap", "hackrf", "--out", str(tmp_path), "--ppm", str(hint), "--keep-iq",
+            "--nav", str(nav_file), "--lat", "46.5", "--lon", "7.0", "--alt", "500",
+            "--fix-seconds", "60",
+        ],
+        capsys,
+    )  # fmt: skip
+    assert code == 0 and doc["fix"]["ok"]
+    snap = doc["snapshot"]
+    assert snap["clock"]["method"] == "ephemeris"
+    assert snap["clock"]["ppm"] == pytest.approx(true_ppm, abs=0.005)
+    assert snap["clock"]["applied_ppm"] == 0
+    assert snap["search_centre_hz"] == round(-hint * plan.L1 / 1e6)
+    assert snap["search_hz"] == round(plan.PLANS["hackrf"].search_hz(calibrated=True))
+    replay = gcli.satellites(doc["recording"], [nav_file], 46.5, 7.0, 500)
+    assert replay["clock"] == snap["clock"]
+    assert run_cli(["gps", "fix", doc["recording"]], capsys)[0] == 0
+    assert len(spans) == 2
+    for span in spans:
+        assert span == pytest.approx(snap["search_hz"] + abs(snap["search_centre_hz"]), abs=1)
+
+
+def test_snapshot_refuses_invalid_search_hint_before_capture(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(gcli, "record", lambda *a, **kw: pytest.fail("unexpected radio access"))
+    for hint in ("nan", "201"):
+        code, doc = run_cli(
+            ["gps", "snap", "hackrf", "--out", str(tmp_path), "--ppm", hint], capsys
+        )
+        assert code == 2 and "clock estimate" in doc["error"]
 
 
 def test_simulated_fix_needs_four():

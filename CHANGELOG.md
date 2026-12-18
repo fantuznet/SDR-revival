@@ -33,8 +33,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - RF map version mismatches and failed refreshes now clear obsolete data
   and explain how to recover. Walking surveys wait for a fresh location.
-- GPS validates position and satellite messages. Clock saves recheck the
-  receiver and reject stale, simulated and unreliable readings.
+- GPS validates position and satellite messages. Snapshots use the saved
+  correction to centre the software search so a driver ignoring or
+  rounding it cannot bias the result. Clock saves recheck the receiver
+  and reject stale, simulated and unreliable readings.
 - Carrier estimates exclude the receiver's DC peak and account for a
   shared sampling clock. Airspy firmware corrections reject simulated
   and incompatible log entries.
