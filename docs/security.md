@@ -61,7 +61,18 @@ set only the main box's fixed management or VPN address, as an exact `/32` or
 SDR_SOAPYREMOTE_NETS="10.8.0.1/32"
 ```
 
-Then activate the guarded service:
+**Upgrading a Raspberry Pi from 0.11 or earlier?** A package-only upgrade
+can disable the old unit without replacing it. From the new release checkout,
+run the edge installer before enabling radio sharing. It installs both
+guarded units and enables sharing only with a valid peer policy.
+
+```bash
+sudo ./scripts/01-install.sh --edge --with-debs
+./scripts/01-install.sh --check --edge --with-debs
+```
+
+On a current edge installation, after setting the peers in
+`/etc/sdr-box.conf`, activate the guarded service if it is disabled.
 
 ```bash
 sudo systemctl enable --now sdr-box-firewall
@@ -84,8 +95,8 @@ encryption: prefer WireGuard or another managed VPN and do not port-forward
 On upgrade, an old `55132` entry in `SDR_FIREWALL_PORTS` is accepted for
 configuration compatibility but deliberately grants no access. The edge
 installer stops and disables a previously enabled server until
-`SDR_SOAPYREMOTE_NETS` contains an exact peer; add the peer and rerun the
-installer or enable `sdr-soapyremote` explicitly.
+`SDR_SOAPYREMOTE_NETS` contains an exact peer. After changing the peers,
+rerun the edge installer to apply the new policy.
 
 ## Logins
 
