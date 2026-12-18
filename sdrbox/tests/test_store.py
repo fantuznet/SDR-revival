@@ -14,10 +14,13 @@ from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.store import (
+    DIREWOLF_LEVEL_TTL_S,
     AircraftPoller,
+    DirewolfLines,
     Store,
     StoreExtension,
     classify,
+    line_parser,
     make_extension,
     parse_direwolf,
     parse_multimon,
@@ -369,6 +372,40 @@ def test_extension_stores_events_and_text_lines(mgr, store):
     kinds = sorted(m["kind"] for m in store.search()["items"])
     assert kinds == ["adsb", "aprs", "pager"]
     assert [m["station"] for m in mgr.feed][-2:] == ["aprs", "pagers"]
+
+
+def test_extension_gives_each_aprs_frame_its_direwolf_level(mgr, store):
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    job = type("J", (), {"name": "aprs"})()
+    mgr._on_line(job, "HB9XYZ-9 audio level = 47(13/11)   [NONE]   ___|||||")
+    mgr._on_line(job, "[0.4] HB9XYZ-9>APRS,WIDE1-1:!4700.00N/00800.00E>x")
+    mgr._on_line(job, "[0.4] HB9ABC>APRS:>no level line before this one")
+    frames = {m["ident"]: m["data"] for m in store.search(kind="aprs")["items"]}
+    assert frames["HB9XYZ-9"]["audio_level"] == 47 and frames["HB9XYZ-9"]["heard"] == "HB9XYZ-9"
+    assert "audio_level" not in frames["HB9ABC"]
+
+
+def test_direwolf_level_lines():
+    now = [100.0]
+    lines = DirewolfLines(clock=lambda: now[0])
+    assert (
+        lines("Digipeater WIDE2 (probably HB9AA-2) audio level = 28(10/6)   [SINGLE]   __||")
+        is None
+    )
+    frame = lines("[0.3] HB9XYZ-9>APRS,HB9AA-2,WIDE2*:>via a digi")
+    assert frame["src"] == "HB9XYZ-9" and frame["heard"] == "HB9AA-2"
+    assert (frame["audio_level"], frame["audio_mark"], frame["audio_space"]) == (28, 10, 6)
+    assert frame["fixed"] == "SINGLE"
+    assert "audio_level" not in lines("[0.3] HB9XYZ-9>APRS:>the level is used once")
+    lines("N0CALL audio level = 51")  # one number: PSK, the FM demodulator "B"
+    now[0] += DIREWOLF_LEVEL_TTL_S + 1  # too late: it belonged to a frame Dire Wolf dropped
+    assert "audio_level" not in lines("N0CALL>APRS:>later")
+    lines("N0CALL audio level = 51")
+    assert lines("N0CALL>APRS:>now")["audio_level"] == 51
+    assert lines("Dire Wolf version 1.7") is None
+    assert line_parser("direwolf") is not line_parser("direwolf")  # one per station
+    assert line_parser("multimon") is parse_multimon and line_parser("rtl_433") is None
 
 
 def test_extension_polls_running_adsb_jobs_and_purges(mgr, store, tmp_path):

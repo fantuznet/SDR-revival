@@ -202,6 +202,9 @@ def test_parse_output():
     assert wb.parse_output("N0CALL-9>APRS,WIDE1-1:>hello", "direwolf")["src"] == "N0CALL-9"
     assert wb.parse_output("Dire Wolf version 1.7", "direwolf") is None
     assert wb.parse_output("anything", "rtl_433") is None
+    lines = wb.line_parser("direwolf")  # one per replay: the level before each frame
+    assert wb.parse_output("N0CALL-9 audio level = 50(12/12)   [NONE]", "direwolf", lines) is None
+    assert wb.parse_output("N0CALL-9>APRS:>hi", "direwolf", lines)["audio_level"] == 50
 
 
 class FakeManager:
@@ -661,7 +664,7 @@ def test_cli(tmp_path, monkeypatch):
     lines = ['{"event": "morse", "text": "CQ", "t": 0.25, "duration_s": 0.1}']
     monkeypatch.setattr(wb, "replay_plan", fake_plan(lines))
     monkeypatch.setattr(
-        wb, "parse_output", lambda line, dec: json.loads(line) if "{" in line else None
+        wb, "parse_output", lambda line, dec, lines=None: json.loads(line) if "{" in line else None
     )
     code, text = run(*base, "replay", str(path), "--station", "cw")
     assert code == 0 and "run 1: done, 1 decodes" in text

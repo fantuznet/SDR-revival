@@ -58,13 +58,17 @@ HUNT_LOG_LINE_BYTES = 64 * 1024
 
 # (key in the decoder's JSON, unit) best first. readsb/dump1090 "rssi" is
 # dBFS, rtl_433 -M level gives rssi/snr/noise in dB, acarsdec "level" dB,
-# AIS-catcher "signalpower" dB.
+# AIS-catcher "signalpower" dB, Dire Wolf an audio level on its own scale
+# (about 50 is ideal; comparable between packets of one receiver, not in dB),
+# sdrdsp's own pager decoders "level_db" (dB below full scale).
 LEVEL_KEYS = (
     ("rssi", "dBFS"),
     ("signalpower", "dB"),
     ("level", "dB"),
     ("signal_db", "dB"),
     ("power_db", "dB"),
+    ("level_db", "dBFS"),
+    ("audio_level", "audio"),
 )
 SNR_KEYS = ("snr", "snr_db")
 

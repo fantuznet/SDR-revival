@@ -57,7 +57,7 @@ from typing import Any
 from . import __version__, oscompat
 from .extensions import Extension
 from .paths import native
-from .store import TEXT_PARSERS, Store, classify
+from .store import TEXT_PARSERS, Store, classify, line_parser
 
 # SigMF datatype -> bytes per complex sample
 BYTES_PER_SAMPLE = {
@@ -591,7 +591,8 @@ def replay_plan(st, capture: dict, settings: Any, realtime: bool = False) -> tup
     return oscompat.shell_argv(pipe), st.decoder
 
 
-def parse_output(line: str, decoder: str) -> dict | None:
+def parse_output(line: str, decoder: str, parser=None) -> dict | None:
+    """One decoder line to a message; parser: a store.line_parser() kept for the run."""
     line = line.strip()
     if not line:
         return None
@@ -601,7 +602,7 @@ def parse_output(line: str, decoder: str) -> dict | None:
         except ValueError:
             return None
         return msg if isinstance(msg, dict) else None
-    parser = TEXT_PARSERS.get(decoder)
+    parser = parser or TEXT_PARSERS.get(decoder)
     return parser(line) if parser else None
 
 
@@ -777,10 +778,11 @@ class Replays:
 
         err_t = threading.Thread(target=drain_err, name=f"replay-stderr-{run_id}", daemon=True)
         err_t.start()
+        lines = line_parser(decoder)  # Dire Wolf: the audio level before each frame
         try:
             try:
                 for line in _bounded_binary_lines(proc.stdout):
-                    msg = parse_output(line, decoder)
+                    msg = parse_output(line, decoder, lines)
                     if msg is None:
                         continue
                     kinds[classify(msg, None if decoder == "sdrdsp" else decoder)[0]] += 1

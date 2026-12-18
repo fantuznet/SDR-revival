@@ -292,7 +292,59 @@ def parse_multimon(line: str) -> dict | None:
     return None
 
 
+# Dire Wolf prints how loud each frame was on the line just before it:
+#   HB9XYZ-9 audio level = 45(12/10)   [NONE]   ___|||||
+#   Digipeater WIDE2 (probably HB9AA-2) audio level = 28(10/6)   [SINGLE]   __|||
+# (heard: who was actually received; mark/space: the two tones; [..]: bits
+# Dire Wolf had to fix). The scale is Dire Wolf's own, about 50 is ideal.
+_DW_LEVEL = re.compile(
+    r"^(?:\[[\d.]+\]\s*)?(?:Digipeater )?(?P<heard>[A-Za-z0-9-]+)"
+    r"(?: \(probably (?P<probably>[A-Za-z0-9-]+)\))? audio level = (?P<level>\d+)"
+    r"(?:\((?P<mark>[+-]?\d+)/(?P<space>[+-]?\d+)\))?(?:\s+\[(?P<fix>[^\]]{1,16})\])?"
+)
+DIREWOLF_LEVEL_TTL_S = 2.0  # a level line goes with a frame printed this soon after
+
+
+class DirewolfLines:
+    """Dire Wolf's frames (parse_direwolf), each with the audio level printed before it.
+
+    One instance per station: it keeps only the last level line, for at most
+    DIREWOLF_LEVEL_TTL_S, and hands it to the next frame (APRS half of #113)."""
+
+    def __init__(self, ttl: float = DIREWOLF_LEVEL_TTL_S, clock=time.monotonic):
+        self.ttl, self.clock = ttl, clock
+        self._pending: tuple[float, dict] | None = None
+
+    def __call__(self, line: str) -> dict | None:
+        m = _DW_LEVEL.match(line.strip())
+        if m:
+            level: dict[str, Any] = {"audio_level": int(m["level"]), "heard": m["heard"].upper()}
+            if m["probably"]:
+                level["heard"] = m["probably"].upper()  # a WIDEn-N digipeater: its last hop
+            if m["mark"] is not None:
+                level["audio_mark"], level["audio_space"] = int(m["mark"]), int(m["space"])
+            if m["fix"]:
+                level["fixed"] = m["fix"].strip()
+            self._pending = (self.clock(), level)
+            return None
+        frame = parse_direwolf(line)
+        if frame is None:
+            return None
+        pending, self._pending = self._pending, None
+        if pending and self.clock() - pending[0] <= self.ttl:
+            frame.update(pending[1])
+        return frame
+
+
 TEXT_PARSERS = {"direwolf": parse_direwolf, "multimon": parse_multimon}
+# Decoders whose lines need a little memory (one parser per station or run).
+LINE_PARSERS = {"direwolf": DirewolfLines}
+
+
+def line_parser(decoder: str | None):
+    """A parser for one station's (or one replay's) lines, or None."""
+    factory = LINE_PARSERS.get(decoder or "")
+    return factory() if factory else TEXT_PARSERS.get(decoder or "")
 
 
 # -- times ----------------------------------------------------------------
@@ -892,6 +944,7 @@ class StoreExtension(Extension):
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
         self.errors = 0
+        self._parsers: dict[tuple[str, str], Any] = {}  # one per configured station
 
     def _decoder(self, station: str) -> str | None:
         st = self.manager.config.stations.get(station) if self.manager else None
@@ -910,7 +963,11 @@ class StoreExtension(Extension):
         self.store.add(station, data, received, self._decoder(station), run_id=run_id)
 
     def on_line(self, station: str, received: float, line: str) -> None:
-        parser = TEXT_PARSERS.get(self._decoder(station) or "")
+        decoder = self._decoder(station) or ""
+        key = (station, decoder)
+        if key not in self._parsers:
+            self._parsers[key] = line_parser(decoder)
+        parser = self._parsers[key]
         msg = parser(line) if parser else None
         if msg is not None:
             # Through the manager so the feed and other features see it too;
