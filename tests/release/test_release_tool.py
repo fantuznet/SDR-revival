@@ -4,6 +4,7 @@ python3 -m unittest discover -s tests/release -v
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -296,6 +297,7 @@ class ReleaseAssets(unittest.TestCase):
             f"sdrdsp_{version}_all.deb",
             f"sdrbox-{version}-py3-none-any.whl",
             f"sdrbox-{version}.tar.gz",
+            f"sdr-box-{version}.spdx.json",
             f"sdrdsp-vulkan_{version}_amd64.deb",
             f"sdrdsp-vulkan_{version}_arm64.deb",
             f"sdrbox-windows-x64-{version}.zip",
@@ -310,8 +312,9 @@ class ReleaseAssets(unittest.TestCase):
                 image = f"sdr-box-{version}-live-{distro}-test-{arch}.iso"
                 names.extend((image, image + ".sha256"))
         if include_manifest:
-            names.append("SHA256SUMS")
+            names.extend((release.RELEASE_MANIFEST, release.CHECKSUM_MANIFEST))
         return {
+            "tag_name": f"v{version}",
             "assets": [
                 {
                     "name": name,
@@ -320,7 +323,7 @@ class ReleaseAssets(unittest.TestCase):
                     "state": "uploaded",
                 }
                 for index, name in enumerate(names, 1)
-            ]
+            ],
         }
 
     def test_complete_cross_platform_layout_is_required(self):
@@ -330,13 +333,47 @@ class ReleaseAssets(unittest.TestCase):
         release.verify_release_layout("v0.2.0", data, allow_missing_manifest=True)
         with self.assertRaisesRegex(release.ReleaseError, "checksum manifest"):
             release.verify_release_layout("v0.2.0", data)
+        data["assets"] = [
+            item for item in data["assets"] if item["name"] != release.RELEASE_MANIFEST
+        ]
+        with self.assertRaisesRegex(release.ReleaseError, "release manifest"):
+            release.verify_release_layout("v0.2.0", data)
 
     def test_remote_manifest_uses_github_digests_and_excludes_itself(self):
         data = self.complete_release()
         text = release.remote_manifest(data)
         self.assertNotIn("SHA256SUMS", text)
+        self.assertIn(release.RELEASE_MANIFEST, text)
         names = [line.split("  ")[1] for line in text.splitlines()]
         self.assertEqual(names, sorted(names, key=lambda name: name.encode()))
+
+    def test_json_release_manifest_is_deterministic_and_avoids_metadata_cycle(self):
+        data = self.complete_release()
+        commit = "A" * 40
+        first = release.release_manifest("v0.2.0", "owner/repo", commit, data)
+        data["assets"].reverse()
+        second = release.release_manifest("v0.2.0", "owner/repo", commit, data)
+        self.assertEqual(first, second)
+        document = json.loads(first)
+        self.assertEqual(document["schema_version"], 1)
+        self.assertEqual(document["commit"], commit.lower())
+        self.assertEqual(document["repository"], "owner/repo")
+        self.assertEqual(document["tag"], "v0.2.0")
+        names = [item["name"] for item in document["assets"]]
+        self.assertEqual(names, sorted(names, key=lambda name: name.encode()))
+        self.assertNotIn(release.RELEASE_MANIFEST, names)
+        self.assertNotIn(release.CHECKSUM_MANIFEST, names)
+        self.assertTrue(all(set(item) == {"name", "sha256", "size"} for item in document["assets"]))
+
+    def test_json_release_manifest_rejects_untrusted_remote_metadata(self):
+        data = self.complete_release()
+        with self.assertRaisesRegex(release.ReleaseError, "different tag"):
+            release.release_manifest("v0.2.1", "owner/repo", "a" * 40, data)
+        with self.assertRaisesRegex(release.ReleaseError, "full hexadecimal"):
+            release.release_manifest("v0.2.0", "owner/repo", "a" * 41, data)
+        data["assets"][0]["size"] = -1
+        with self.assertRaisesRegex(release.ReleaseError, "invalid size"):
+            release.release_manifest("v0.2.0", "owner/repo", "a" * 40, data)
 
 
 if __name__ == "__main__":
@@ -375,7 +412,7 @@ class LiveImageAssets(unittest.TestCase):
         self.assertIn("Ubuntu 26.04, 64-bit ARM", release.label_for(assets[0]))
         self.assertIn("SHA-256", release.label_for(assets[1]))
         block = release.downloads_block("o/r", "v0.6.0", assets)
-        self.assertIn("Verify packages and the commit log", block)
+        self.assertIn("Verify packages, metadata and the commit log", block)
         self.assertIn("sha256sum --check IMAGE.sha256", block)
         rows = [r.split("`")[1] for r in block.splitlines() if r.startswith("| [")]
         self.assertEqual(rows, [assets[4], assets[2], assets[3], assets[0], assets[1]])

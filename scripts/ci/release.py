@@ -7,6 +7,9 @@
     release.py notes --tag v0.2.0 --repo owner/name [--assets DIR]
                                           print the GitHub release notes
     release.py manifest --assets DIR       print deterministic SHA256SUMS
+    release.py release-manifest --tag TAG --repo OWNER/REPO --commit SHA
+                        --release-json FILE
+                                          print deterministic JSON inventory
     release.py verify-assets --assets DIR --release-json release.json
                                           compare local bytes with GitHub
 
@@ -34,6 +37,9 @@ TAG_RE = re.compile(rf"v({SEMVER})")
 HEADING_RE = re.compile(r"^## \[(?P<name>[^\]]+)\](?: - (?P<date>\S+))?\s*$")
 DOWNLOADS_START = "<!-- sdr-box-downloads:start -->"
 DOWNLOADS_END = "<!-- sdr-box-downloads:end -->"
+RELEASE_MANIFEST = "RELEASE-MANIFEST.json"
+CHECKSUM_MANIFEST = "SHA256SUMS"
+MANIFEST_METADATA = {RELEASE_MANIFEST, CHECKSUM_MANIFEST}
 
 ASSET_LABELS = [
     (
@@ -52,6 +58,14 @@ ASSET_LABELS = [
     ),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
+    (
+        re.compile(r"^sdr-box-.*\.spdx\.json$"),
+        "SPDX JSON software bill of materials for the tagged source tree",
+    ),
+    (
+        re.compile(rf"^{re.escape(RELEASE_MANIFEST)}$"),
+        "Machine-readable release inventory: tag, commit, sizes and SHA-256 digests",
+    ),
     (
         re.compile(r"-live-debian-.*-amd64\.iso$"),
         "Live USB image, Debian 13, Intel/AMD 64-bit PCs: try, keep changes, install (image/README.md)",
@@ -199,7 +213,7 @@ def asset_files(directory: Path, *, include_manifest: bool = True) -> list[Path]
         raise ReleaseError(f"asset directory does not exist: {directory}")
     files = []
     for path in directory.iterdir():
-        if path.name == "SHA256SUMS" and not include_manifest:
+        if path.name == CHECKSUM_MANIFEST and not include_manifest:
             continue
         if path.is_symlink() or not path.is_file():
             raise ReleaseError(f"release asset is not a regular file: {path}")
@@ -223,6 +237,66 @@ def manifest(directory: Path) -> str:
     if not files:
         raise ReleaseError(f"no release assets in {directory}")
     return "".join(f"{file_sha256(path)}  {path.name}\n" for path in files)
+
+
+def release_manifest(tag: str, repo: str, commit: str, release_data: dict) -> str:
+    """Return a deterministic JSON inventory of release payload assets.
+
+    Metadata files are excluded to avoid a digest cycle. ``SHA256SUMS`` covers
+    the JSON document after it is uploaded, so the two formats form one
+    verifiable release inventory without either file hashing itself.
+    """
+    if not TAG_RE.fullmatch(tag):
+        raise ReleaseError(f"tag {tag!r} is not v<SemVer>")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ReleaseError(f"repository {repo!r} is not owner/name")
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", commit):
+        raise ReleaseError("commit must be a full hexadecimal object ID")
+    if release_data.get("tag_name") != tag:
+        raise ReleaseError("GitHub release JSON refers to a different tag")
+
+    raw_assets = release_data.get("assets")
+    if not isinstance(raw_assets, list):
+        raise ReleaseError("GitHub release JSON has no assets list")
+    assets: list[dict[str, int | str]] = []
+    names: set[str] = set()
+    for item in raw_assets:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ReleaseError("GitHub release JSON has an invalid asset")
+        name = item["name"]
+        if name in names:
+            raise ReleaseError(f"GitHub release contains duplicate asset {name!r}")
+        names.add(name)
+        if name in MANIFEST_METADATA:
+            continue
+        if "\n" in name or "\r" in name:
+            raise ReleaseError(f"release asset has a newline in its name: {name!r}")
+        if item.get("state") != "uploaded":
+            raise ReleaseError(f"GitHub asset {name!r} is not fully uploaded")
+        size = item.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise ReleaseError(f"GitHub asset {name!r} has an invalid size")
+        digest = str(item.get("digest", ""))
+        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            raise ReleaseError(f"GitHub asset {name!r} has no SHA-256 digest")
+        assets.append(
+            {
+                "name": name,
+                "sha256": digest.split(":", 1)[1].lower(),
+                "size": size,
+            }
+        )
+    if not assets:
+        raise ReleaseError("GitHub release has no payload assets")
+    assets.sort(key=lambda item: str(item["name"]).encode())
+    document = {
+        "assets": assets,
+        "commit": commit.lower(),
+        "repository": repo,
+        "schema_version": 1,
+        "tag": tag,
+    }
+    return json.dumps(document, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
 
 
 def verify_release_assets(
@@ -281,6 +355,7 @@ def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifes
         "sdrdsp deb": rf"^sdrdsp_{version}_all\.deb$",
         "sdrbox wheel": rf"^sdrbox-{version}-py3-none-any\.whl$",
         "sdrbox source": rf"^sdrbox-{version}\.tar\.gz$",
+        "SPDX SBOM": rf"^sdr-box-{version}\.spdx\.json$",
         "Vulkan amd64": rf"^sdrdsp-vulkan_{version}_amd64\.deb$",
         "Vulkan arm64": rf"^sdrdsp-vulkan_{version}_arm64\.deb$",
         "Windows zip": rf"^sdrbox-windows-x64-{version}\.zip$",
@@ -299,7 +374,8 @@ def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifes
             patterns[label] = stem + "$"
             patterns[f"{label} checksum"] = stem + r"\.sha256$"
     if not allow_missing_manifest:
-        patterns["unified checksum manifest"] = r"^SHA256SUMS$"
+        patterns["machine-readable release manifest"] = rf"^{re.escape(RELEASE_MANIFEST)}$"
+        patterns["unified checksum manifest"] = rf"^{re.escape(CHECKSUM_MANIFEST)}$"
 
     raw_assets = release_data.get("assets")
     if not isinstance(raw_assets, list):
@@ -323,7 +399,7 @@ def verify_release_layout(tag: str, release_data: dict, *, allow_missing_manifes
         if len(found) != 1:
             raise ReleaseError(f"release needs exactly one {label}; found {len(found)}")
         claimed.add(found[0])
-    allowed_unclaimed = {"SHA256SUMS"} if allow_missing_manifest else set()
+    allowed_unclaimed = MANIFEST_METADATA if allow_missing_manifest else set()
     unexpected = sorted(set(names) - claimed - allowed_unclaimed)
     if unexpected:
         raise ReleaseError(f"GitHub release has unexpected assets: {', '.join(unexpected)}")
@@ -339,7 +415,7 @@ def remote_manifest(release_data: dict) -> str:
         name = item.get("name") if isinstance(item, dict) else None
         if not isinstance(name, str):
             raise ReleaseError("GitHub release JSON has an invalid asset")
-        if name == "SHA256SUMS":
+        if name == CHECKSUM_MANIFEST:
             continue
         digest = str(item.get("digest", ""))
         if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
@@ -371,15 +447,15 @@ def downloads_block(repo: str, tag: str, assets: list[str]) -> str:
         return (hits[0] if hits else len(ASSET_LABELS), name)
 
     # Packages first, in the order of ASSET_LABELS, then anything else.
-    files = sorted((a for a in assets if a not in {"SHA256SUMS", "COMMIT-LOG.txt"}), key=order)
+    files = sorted((a for a in assets if a not in {CHECKSUM_MANIFEST, "COMMIT-LOG.txt"}), key=order)
     rows = [DOWNLOADS_START, "## Downloads", ""]
     if files:
         rows += ["| File | What it is |", "| --- | --- |"]
         rows += [f"| {link(a)} | {label_for(a)} |" for a in files]
         rows.append("")
     rows += [
-        f"Verify packages and the commit log against {link('SHA256SUMS')} with "
-        "`sha256sum --check --ignore-missing SHA256SUMS`.",
+        f"Verify packages, metadata and the commit log against {link(CHECKSUM_MANIFEST)} with "
+        f"`sha256sum --check --ignore-missing {CHECKSUM_MANIFEST}`.",
         "For each disk image, download its matching `.sha256` file and run "
         "`sha256sum --check IMAGE.sha256` in the same directory, replacing IMAGE with the full filename.",
         f"{link('COMMIT-LOG.txt')} lists every commit in this release. Install the packages with",
@@ -486,6 +562,13 @@ def main(argv: list[str] | None = None) -> int:
     layout.add_argument("--allow-missing-manifest", action="store_true")
     remote = sub.add_parser("remote-manifest", help="build SHA256SUMS from GitHub digests")
     remote.add_argument("--release-json", type=Path, required=True)
+    inventory = sub.add_parser(
+        "release-manifest", help="build deterministic JSON inventory from GitHub digests"
+    )
+    inventory.add_argument("--tag", required=True)
+    inventory.add_argument("--repo", required=True, help="owner/name")
+    inventory.add_argument("--commit", required=True, help="full tagged commit object ID")
+    inventory.add_argument("--release-json", type=Path, required=True)
     ap.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     try:
@@ -524,6 +607,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.tag, data, allow_missing_manifest=args.allow_missing_manifest
             )
             print(f"{args.tag}: complete release asset matrix")
+        elif args.cmd == "release-manifest":
+            data = json.loads(args.release_json.read_text(encoding="utf-8"))
+            sys.stdout.write(release_manifest(args.tag, args.repo, args.commit, data))
         else:
             data = json.loads(args.release_json.read_text(encoding="utf-8"))
             sys.stdout.write(remote_manifest(data))

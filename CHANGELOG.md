@@ -13,9 +13,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
-- [SECURITY.md](SECURITY.md), with the supported-version policy, a
-  detail-free request route for arranging private vulnerability disclosure,
+- [SECURITY.md](SECURITY.md), with the supported-version policy, GitHub private
+  vulnerability reporting as the primary route, a detail-free contact fallback,
   disclosure expectations and safe research boundaries.
+- Release evidence now includes a tagged-source SPDX JSON SBOM, a deterministic
+  machine-readable release inventory and GitHub build-provenance attestations
+  covering every published asset and the unified checksum manifest itself.
 - [docs/support-levels.md](docs/support-levels.md), which distinguishes an
   implemented path from simulated, packaged, recorded-signal, physical-device
   and endurance evidence, with a qualification-record template.

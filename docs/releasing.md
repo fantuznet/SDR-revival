@@ -15,7 +15,31 @@ job leaves a private draft rather than a partial public release.
 | `sdrdsp-vulkan_…deb` | Optional acceleration packages for amd64 and arm64 |
 | `sdrbox-X.Y.Z-py3-none-any.whl`, `sdrbox-X.Y.Z.tar.gz` | the sdrbox controller as a wheel and source distribution |
 | `COMMIT-LOG.txt` | every commit since the previous tag |
-| `SHA256SUMS` | SHA-256 of every downloadable release asset except the manifest itself |
+| `sdr-box-X.Y.Z.spdx.json` | SPDX JSON dependency inventory of the exact tagged source tree |
+| `RELEASE-MANIFEST.json` | deterministic machine-readable tag, commit, filename, size and SHA-256 inventory |
+| `SHA256SUMS` | SHA-256 of every other downloadable release asset, including the JSON inventory and SBOM |
+
+The SBOM deliberately describes the project source and dependency manifests at
+the release tag. It does not claim to enumerate every operating-system package
+inside the live/Pi images, host firmware, separately installed decoder service,
+or hardware component. `RELEASE-MANIFEST.json` inventories all payload assets
+but excludes itself and `SHA256SUMS` to avoid a digest cycle. The checksum file
+then covers the JSON document and every other asset.
+
+GitHub build-provenance attestations cover every subject in `SHA256SUMS` and a
+separate attestation covers `SHA256SUMS` itself. After downloading an asset,
+verify both its bytes and its repository provenance:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify ./sdrbox-X.Y.Z-py3-none-any.whl \
+  --repo fantuznet/SDR-revival
+gh attestation verify ./SHA256SUMS --repo fantuznet/SDR-revival
+```
+
+Repeat `gh attestation verify` for each downloaded asset. An attestation binds
+the digest to this repository's release workflow; it does not make unreviewed
+source or third-party dependencies intrinsically safe.
 
 The notes start with the introduction of the CHANGELOG section, then a
 **Downloads** table linking each file, then the Added / Changed / Fixed lists,
@@ -91,10 +115,10 @@ like any other tag.
 | --- | --- |
 | Validate tag, version and changelog | `scripts/ci/release.py check`: the tag is `v` + the version in `sdrbox/pyproject.toml`, and `CHANGELOG.md` has a dated `## [X.Y.Z]` section; the tagged commit is on the default branch |
 | Full CI on the tagged commit | the whole [CI](../.github/workflows/ci.yml), the same jobs as the **CI gate** |
-| Build core packages | `.deb` files, wheel and sdist, `COMMIT-LOG.txt` and their checksums |
+| Build core packages | `.deb` files, wheel and sdist, `COMMIT-LOG.txt`, a tagged-source SPDX SBOM and their checksums; the pinned Syft archive is verified before execution |
 | Prepare private draft | verifies the core bundle and uploads it; a re-run may replace files only while the release remains private |
 | Build and attach platform artifacts | Pi and live images upload to the draft; Windows and Vulkan reuse the artifacts already tested by full CI |
-| Verify and publish | requires the expected asset matrix, recomputes the final manifest from remote assets, checks filenames, versions and digests, then changes the draft to public once |
+| Verify, attest and publish | requires the expected asset matrix, reconstructs both final manifests from GitHub-recorded sizes/digests, attests every asset, then changes the draft to public once |
 
 Every pull request also runs `release.py lint`, so a malformed CHANGELOG is
 caught before release day.
@@ -135,10 +159,13 @@ compare link.
   on purpose: no package or image is public unless every required CI and image
   job passed on the tagged commit. The standalone image workflows remain
   available for an explicit repair while that release is still a draft.
+- **SBOM or attestation failed**: the release remains a private draft. Fix the
+  pinned scanner, permissions or GitHub attestation service and re-run the
+  failed jobs; do not publish the draft manually without this evidence.
 - **The workflow is re-run after publication**: it validates the complete
-  immutable asset matrix and checksum manifest, without uploading, replacing
-  or deleting any release asset. Fix incorrect published bytes in a new patch
-  release.
+  immutable asset matrix and both manifests, without uploading, replacing or
+  deleting any release asset. Attestations were required before the original
+  publication. Fix incorrect published bytes in a new patch release.
 - **A bad release went out**: do not move the tag. Mark the GitHub release as
   a pre-release or delete it, fix on `main`, and release the next patch
   version.

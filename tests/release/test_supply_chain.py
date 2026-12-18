@@ -258,6 +258,25 @@ class BuildBackendProvenance(unittest.TestCase):
         self.assertIn('requires = ["setuptools>=77"]', build_requires)
         self.assertNotRegex(build_requires, r"setuptools\s*==")
 
+    def test_release_sbom_and_provenance_are_pinned_and_cover_every_asset(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        publish = workflow.split("\n  publish:", 1)[1]
+        self.assertIn(
+            "SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8",
+            workflow,
+        )
+        self.assertIn("SYFT_VERSION: 1.58.0", workflow)
+        self.assertIn('echo "$SYFT_SHA256  $archive" | sha256sum --check --strict', workflow)
+        self.assertIn("sdr-box-${RELEASE_TAG#v}.spdx.json", workflow)
+        self.assertIn("attestations: write", publish)
+        self.assertIn("id-token: write", publish)
+        attest = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+        self.assertEqual(publish.count(attest), 2)
+        self.assertIn("subject-checksums: ${{ runner.temp }}/SHA256SUMS", publish)
+        self.assertIn("subject-path: ${{ runner.temp }}/SHA256SUMS", publish)
+        self.assertLess(publish.index("diff -u"), publish.index("subject-checksums:"))
+        self.assertLess(publish.index("subject-path:"), publish.index("--draft=false"))
+
 
 if __name__ == "__main__":
     unittest.main()

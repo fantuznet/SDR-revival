@@ -79,6 +79,26 @@ jobs:
           range=${prev:+$prev..}$RELEASE_TAG
           { echo "SDR box $RELEASE_TAG ($GITHUB_SHA)"; echo "Commits: ${range}"; echo
             git log --no-color --format='commit %H%nAuthor: %an%nDate:   %ad%n%n%w(0,4,4)%B' "$range"; } > release/COMMIT-LOG.txt
+      - name: Materialize the exact tagged source for the SBOM
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom-source"
+          set -o pipefail
+          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/sbom-source"
+      - name: Generate the tagged-source SPDX SBOM with a pinned scanner
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          SYFT_VERSION: 1.58.0
+        run: |
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            --output "$archive"
+          echo "$SYFT_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" syft
+          "$RUNNER_TEMP/syft" scan "dir:$RUNNER_TEMP/sbom-source" \
+            --source-name SDR-revival --source-version "${RELEASE_TAG#v}" \
+            --output "spdx-json=release/sdr-box-${RELEASE_TAG#v}.spdx.json"
       - name: SHA256SUMS over every release file
         working-directory: release
         run: |
@@ -302,7 +322,9 @@ jobs:
       group: release-publication-${{ github.repository }}
       cancel-in-progress: false
     permissions:
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -311,7 +333,8 @@ jobs:
           persist-credentials: false
       - name: Harden against mirror and registry outages
         uses: ./.github/actions/harden
-      - name: Verify the matrix, finalize checksums and publish once
+      - name: Verify the matrix and finalize both manifests
+        id: finalize
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -330,6 +353,20 @@ jobs:
             --release-json "$RUNNER_TEMP/release.json" "${missing[@]}"
 
           if [[ $draft == true ]]; then
+            python3 scripts/ci/release.py release-manifest --tag "$RELEASE_TAG" \
+              --repo "$GH_REPO" --commit "$GITHUB_SHA" \
+              --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/RELEASE-MANIFEST.json"
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to change a published release"; exit 1; }
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved before JSON manifest upload"; exit 1; }
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/RELEASE-MANIFEST.json" --clobber
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved during JSON manifest upload"; exit 1; }
+
+            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
             python3 scripts/ci/release.py remote-manifest \
               --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/SHA256SUMS"
             # A retry may already have a manifest, but only a private draft can
@@ -348,14 +385,26 @@ jobs:
               --release-json "$RUNNER_TEMP/release.json"
           fi
 
-          # The manifest itself must equal the digest list GitHub computed for
-          # every other uploaded asset.
+          # Both manifests must equal data reconstructed from GitHub's recorded
+          # sizes and digests. SHA256SUMS includes RELEASE-MANIFEST.json; the
+          # JSON manifest excludes both metadata files to avoid a digest cycle.
+          python3 scripts/ci/release.py release-manifest --tag "$RELEASE_TAG" \
+            --repo "$GH_REPO" --commit "$GITHUB_SHA" \
+            --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/expected-RELEASE-MANIFEST.json"
+          inventory_id=$(jq -er '.assets[] | select(.name == "RELEASE-MANIFEST.json") | .id' \
+            "$RUNNER_TEMP/release.json")
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GH_REPO/releases/assets/$inventory_id" > "$RUNNER_TEMP/actual-RELEASE-MANIFEST.json"
+          diff -u "$RUNNER_TEMP/expected-RELEASE-MANIFEST.json" \
+            "$RUNNER_TEMP/actual-RELEASE-MANIFEST.json"
+
           python3 scripts/ci/release.py remote-manifest \
             --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/expected-SHA256SUMS"
-          manifest_id=$(jq -r '.assets[] | select(.name == "SHA256SUMS") | .id' "$RUNNER_TEMP/release.json")
+          manifest_id=$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' \
+            "$RUNNER_TEMP/release.json")
           gh api -H 'Accept: application/octet-stream' \
-            "repos/$GH_REPO/releases/assets/$manifest_id" > "$RUNNER_TEMP/actual-SHA256SUMS"
-          diff -u "$RUNNER_TEMP/expected-SHA256SUMS" "$RUNNER_TEMP/actual-SHA256SUMS"
+            "repos/$GH_REPO/releases/assets/$manifest_id" > "$RUNNER_TEMP/SHA256SUMS"
+          diff -u "$RUNNER_TEMP/expected-SHA256SUMS" "$RUNNER_TEMP/SHA256SUMS"
 
           if [[ $draft == true ]]; then
             mkdir "$RUNNER_TEMP/assets"
@@ -363,14 +412,41 @@ jobs:
               | while IFS= read -r name; do touch "$RUNNER_TEMP/assets/$name"; done
             python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GH_REPO" \
               --assets "$RUNNER_TEMP/assets" > "$RUNNER_TEMP/notes.md"
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Release became public during publication"; exit 1; }
-            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
-            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
-              || { echo "::error::The release tag moved during publication"; exit 1; }
-            gh release edit "$RELEASE_TAG" --title "SDR box ${RELEASE_TAG#v}" \
-              --notes-file "$RUNNER_TEMP/notes.md" --draft=false
           fi
+          echo "was_draft=$draft" >> "$GITHUB_OUTPUT"
+      - name: Attest every release payload and metadata asset
+        if: steps.finalize.outputs.was_draft == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/SHA256SUMS
+      - name: Attest the unified checksum manifest
+        if: steps.finalize.outputs.was_draft == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/SHA256SUMS
+      - name: Publish the attested draft
+        if: steps.finalize.outputs.was_draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+            || { echo "::error::Release became public during publication"; exit 1; }
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+            || { echo "::error::The release tag moved during publication"; exit 1; }
+          gh release edit "$RELEASE_TAG" --title "SDR box ${RELEASE_TAG#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" --draft=false
+      - name: Confirm the immutable release is public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+            || { echo "::error::The release tag moved after verification"; exit 1; }
           gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq \
             'if .draft then error("release is still a draft") else "published " + .html_url end'
       - name: Link the release
