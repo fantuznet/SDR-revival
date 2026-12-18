@@ -392,11 +392,14 @@ def make_extension(args, config, manager):
                         403, "SatNOGS lookup is disabled in offline and demo modes."
                     )
                 with self.lock:
-                    if not any(p.get("norad") == norad for p in self.passes):
+                    # The route selects a pass. Only use its catalogue ID from
+                    # the loaded orbital elements when contacting the provider.
+                    selected = next((p for p in self.passes if p.get("norad") == norad), None)
+                    if selected is None:
                         raise HTTPException(404, "Choose a satellite from the current pass list.")
                 # Never hold the dashboard snapshot lock across a remote request.
                 try:
-                    return self.catalogue.lookup(norad)
+                    return self.catalogue.lookup(selected["norad"])
                 except LookupError as exc:
                     raise HTTPException(503, str(exc)) from exc
 

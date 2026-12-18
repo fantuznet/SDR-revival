@@ -1,6 +1,8 @@
 """Ham directory links and opt-in satellite catalogue using offline fixtures."""
 
 # ruff: noqa: F811
+from urllib.parse import urlsplit
+
 from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
 
 
@@ -8,7 +10,7 @@ def test_nearby_repeater_links_and_satellite_downlinks(page):
     log_in(page)
     lookups = []
     requested = []
-    page.on("request", lambda r: requested.append(r.url))
+    page.on("request", lambda r: requested.append(urlsplit(r.url)))
 
     def snapshot(route):
         route.fulfill(
@@ -92,7 +94,9 @@ def test_nearby_repeater_links_and_satellite_downlinks(page):
     expect(page.locator("#rm-freq")).to_have_value("145.625M")
     expect(page.locator("#rm-card")).to_be_in_viewport()
     assert "/spectrum?rx_hz=145625000#p-rf-map" in page.url
-    assert not any("db.satnogs.org" in url or "/api/rfmap/measure" in url for url in requested)
+    assert not any(
+        url.hostname == "db.satnogs.org" or url.path == "/api/rfmap/measure" for url in requested
+    )
 
 
 def test_ham_directory_shortcut_opens_import_and_ignores_invalid_frequency(page):

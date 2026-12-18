@@ -164,8 +164,9 @@ def test_worker_bounds_safe_failure_and_retry(monkeypatch, response):
     now = [100.0]
     monkeypatch.setattr(ham, "monotonic", lambda: now[0])
 
-    def fake(argv, *, timeout, stdout_limit, stderr_limit):
-        assert argv[-1] == str(ISS) and timeout == 10
+    def fake(argv, *, env, timeout, stdout_limit, stderr_limit):
+        assert argv == [ham.sys.executable, "-I", "-S", ham.__file__]
+        assert env["SDRBOX_SATNOGS_NORAD"] == str(ISS) and timeout == 10
         assert stdout_limit == ham.MAX_BYTES and stderr_limit == 4096
         calls.append(argv)
         if len(calls) == 1:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -70,7 +71,8 @@ def _fetch(norad: int) -> str:
     from .processio import bounded_run
 
     result = bounded_run(
-        [sys.executable, "-I", "-S", __file__, str(norad)],
+        [sys.executable, "-I", "-S", __file__],
+        env={**os.environ, "SDRBOX_SATNOGS_NORAD": str(norad)},
         timeout=TOTAL_TIMEOUT,
         stdout_limit=MAX_BYTES,
         stderr_limit=4096,
@@ -201,6 +203,12 @@ class Catalogue:
 
 if __name__ == "__main__":
     try:
-        sys.stdout.buffer.write(_download(int(sys.argv[1])))
+        identifier = os.environ.get("SDRBOX_SATNOGS_NORAD", "")
+        if not 1 <= len(identifier) <= 9 or not identifier.isascii() or not identifier.isdecimal():
+            raise ValueError
+        number = int(identifier)
+        if number == 0:
+            raise ValueError
+        sys.stdout.buffer.write(_download(number))
     except (ValueError, OSError):
         sys.exit(1)
