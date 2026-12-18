@@ -304,6 +304,14 @@ def _safe_root_directory(info) -> bool:
     )
 
 
+def _private_root_directory(info) -> bool:
+    """A root-owned directory in which another user cannot create entries."""
+
+    import stat
+
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
 def read_token(path: str | None, out) -> str | None:
     """Read one small regular token without following a final symlink."""
     if not path:
@@ -404,7 +412,10 @@ def cmd_token(args, out) -> int:
             parent_info = os.fstat(parent_fd)
             if not stat.S_ISDIR(parent_info.st_mode):
                 raise OSError(f"token parent is not a directory: {path.parent}")
-            if is_root and not _safe_root_directory(parent_info):
+            # Sticky directories such as /tmp are safe traversal boundaries,
+            # but not safe destinations: another user could pre-create the
+            # requested basename and make --if-missing retain a known token.
+            if is_root and not _private_root_directory(parent_info):
                 raise OSError(
                     f"refusing root token creation in writable/unowned directory {path.parent}"
                 )

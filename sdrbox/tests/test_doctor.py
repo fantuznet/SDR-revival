@@ -149,6 +149,12 @@ def test_root_directory_policy_accepts_only_root_sticky_writable_boundaries():
     )
     assert not cli._safe_root_directory(SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0))
 
+    assert cli._private_root_directory(SimpleNamespace(st_mode=directory, st_uid=0))
+    assert not cli._private_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=0)
+    )
+    assert not cli._private_root_directory(SimpleNamespace(st_mode=directory, st_uid=1000))
+
 
 def test_token_atomic_failure_keeps_the_old_file(tmp_path, monkeypatch):
     path = tmp_path / "token"
