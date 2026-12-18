@@ -15,7 +15,8 @@ python3 -m sdrdsp rfmap tdoa --freq 1090M --nodes 3 --toml nodes.toml
 ```
 
 The dashboard's [RF map panel](dashboard.md#rf-map-panel) draws the same
-layers in the browser, per band, with the quiet sites on top.
+layers in the browser, per band, with the quiet sites on top. Open it directly
+at `https://<box>:8080/spectrum#p-rf-map`.
 
 ## Data
 

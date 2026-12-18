@@ -110,11 +110,14 @@ controller and browser workflows, not physical radio qualification.
 The [demo website](https://fantuznet.github.io/SDR-revival/) replays the
 box on synthetic signals in your browser: the real dashboard, a TDOA hunt
 on a map, ADS-B aircraft, a waterfall and every invention. All places are
-made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
+made up. On its
+[Spectrum & RF page](https://fantuznet.github.io/SDR-revival/dashboard/spectrum.html#p-rf-map),
+select **made-up demo town** to explore the RF map. How the site is built:
+[docs/demo-site.md](docs/demo-site.md).
 
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
 | --- | --- |
-| ![Replay of five synthetic receiver cards, station controls and decoded messages](docs/img/demo-dashboard.png) | ![Synthetic TDOA map with four receiver nodes, hyperbolas and a computed fix](docs/img/demo-tdoa.png) |
+| ![Replay of six synthetic receiver cards, station controls and decoded messages](docs/img/demo-dashboard.png) | ![Synthetic TDOA map with four receiver nodes, hyperbolas and a computed fix](docs/img/demo-tdoa.png) |
 | [**ADS-B aircraft**](https://fantuznet.github.io/SDR-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/SDR-revival/signals.html) |
 | ![Polar plot of synthetic ADS-B aircraft with callsigns, altitude, heading and range](docs/img/demo-adsb.png) | ![Synthetic 2 m waterfall with carriers and an annotated signal list](docs/img/demo-signals.png) |
 

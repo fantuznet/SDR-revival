@@ -7,7 +7,8 @@ station's `location:`, for a chosen frequency, with the suggested quiet
 sites, the transmitters and lines on top, and a strip of the same spot
 across the bands. The data is whatever `sdrdsp rfmap fetch` / `import` put
 in the store (default <context store>/rfmap); without it, or without a
-location, the panel shows sdrdsp's made-up demo town and says so.
+location, the panel shows what is missing. The made-up town is shown only
+when the user explicitly selects it (`demo=1`).
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
                  &lat=..&lon=..   map another spot than the box (a site to survey)
@@ -16,7 +17,8 @@ location, the panel shows sdrdsp's made-up demo town and says so.
                                  much of that map it covers
     POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
                                  data once from Overpass (default: the box)
-    POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass&replace=0
+    POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass|measurements
+                           &replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
     GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)

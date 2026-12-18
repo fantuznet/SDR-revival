@@ -50,6 +50,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("site", help="folder built by tools/make_site.py")
     ap.add_argument("--scale", type=float, default=2, help="device pixel ratio (default 2)")
+    ap.add_argument(
+        "--only",
+        action="append",
+        choices=[name for name, *_ in SHOTS],
+        help="capture only this image (repeatable; default: every image)",
+    )
     args = ap.parse_args()
     httpd = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), functools.partial(Quiet, directory=args.site)
@@ -63,11 +69,17 @@ def main() -> None:
         )
         page.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
         for name, path, pos, clicks in SHOTS:
+            if args.only and name not in args.only:
+                continue
             page.goto(f"{base}/{path}")
             page.wait_for_load_state("networkidle")
             if path.startswith("dashboard"):
-                page.wait_for_selector("#tdoa-map circle")
-                page.wait_for_timeout(6000)  # a few TDOA fixes into the recording
+                # Since the dashboard split into themed pages, Overview no
+                # longer loads the Tracking-only TDOA panel. Wait for content
+                # that belongs to the page this screenshot actually captures.
+                page.wait_for_selector("#devices .card")
+                page.wait_for_selector("#feed .msg")
+                page.wait_for_timeout(6000)  # a few replay frames
                 page.locator("#replay-pause").click()
             else:
                 page.wait_for_selector(".leaflet-container, canvas")
