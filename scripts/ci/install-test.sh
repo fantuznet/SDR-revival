@@ -109,8 +109,15 @@ case "$MODE" in
     ok "apt install ($(grep -c '^Setting up' /tmp/apt.log) packages set up)"
     ;;
   installer)
+    # Reproduce a reused checkout. This invalid old package must never
+    # reach apt and must not be deleted to make the install succeed.
+    mkdir -p "$REPO/dist"
+    STALE=$(mktemp "$REPO/dist/sdrbox_0.8.0+XXXXXX_all.deb")
+    printf 'old local build\n' >"$STALE"
     # ADS-B and AIS/ACARS have their own CI jobs (they build from source).
     SDRBOX_YES=1 "$REPO/scripts/01-install.sh" --no-docker --no-gui --with-debs --skip-extras adsb,ais-acars
+    check "installer preserved prior packages" grep -qx 'old local build' "$STALE"
+    rm -f -- "$STALE"
     VERSION=$(dpkg-deb -f "$REPO"/dist/sdrbox_*_all.deb Version)
     check "blacklist installed by the sdr-box package" test -f /usr/lib/modprobe.d/sdr-box-blacklist.conf
     check "blacklist keeps the kernel Airspy and HackRF drivers off" \
@@ -171,15 +178,23 @@ case "$MODE" in
     # (a build from another branch, an older version scheme) must still work:
     # build-debs.sh --install and 01-install.sh --with-debs allow downgrades.
     echo 'APT::Install-Recommends "false";' > /etc/apt/apt.conf.d/99ci-no-recommends  # no nuand.com downloads
-    DOWN_DIR=/tmp/down-debs
+    DOWN_DIR=$(mktemp -d)
+    # A matching filename can survive a previous GPU-enabled build.
+    STALE_GPU="$DOWN_DIR/sdrdsp-vulkan_${VERSION%+ci}~down_$(dpkg --print-architecture).deb"
+    printf 'previous Vulkan build\n' >"$STALE_GPU"
     "$REPO/scripts/build-debs.sh" --out "$DOWN_DIR" --version-suffix "~down" --no-vulkan --install >/tmp/apt.log 2>&1 \
       || { tail -n 60 /tmp/apt.log; die "reinstalling an older-sorting build failed"; }
     rm -f /etc/apt/apt.conf.d/99ci-no-recommends
+    check "no Vulkan install without a fresh build" grep -qx 'previous Vulkan build' "$STALE_GPU"
     DOWN_VERSION=$(dpkg-deb -f "$DOWN_DIR"/sdrbox_*_all.deb Version)
     check "an older-sorting build of this checkout installs over $VERSION" \
       bash -c "[[ \$(dpkg-query -W -f='\${Version}' sdrbox) == '$DOWN_VERSION' ]]"
     check "the installer said it was going back" grep -q "newer than this checkout's $DOWN_VERSION" /tmp/apt.log
     check "the admin's stations file survived going back" cmp /etc/sdrbox/stations.yaml /tmp/stations.before
+    if (verify_installed_debs "$REPO"/dist/sdrbox_*_all.deb) >/tmp/version-mismatch.log 2>&1; then
+      die "verified the wrong installed version after downgrade"
+    fi
+    check "version mismatch identifies installed build" grep -Fq "installed $DOWN_VERSION" /tmp/version-mismatch.log
     ;;
   *) die "Unknown mode: $MODE (debs, installer or upgrade)" ;;
 esac
@@ -187,6 +202,7 @@ esac
 info "Files and users"
 for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check \
          /usr/lib/python3/dist-packages/sdrbox/cli.py /usr/lib/python3/dist-packages/sdrbox/static/index.html \
+         /usr/lib/python3/dist-packages/sdrbox/static/gnss.js /usr/lib/python3/dist-packages/sdrbox/static/rfmap.js \
          /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh /usr/lib/sdr-box/scripts/direwolf-rx.conf \
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \

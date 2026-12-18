@@ -171,9 +171,10 @@ they fit: [docs/install.md](docs/install.md#which-procedure-debian-13-or-ubuntu-
 `./scripts/build-debs.sh --install` builds and installs only the three
 packages (no Docker, backports or decoders): it suits a box the line above
 already set up. It asks for sudo and installs from a copy in `/tmp`.
-Installing straight from `dist/` with `sudo apt install ./dist/*.deb` works
-too; from a private home folder apt adds "Download is performed unsandboxed
-as root ... couldn't be accessed by user '_apt'", which is harmless.
+The installer keeps earlier builds in `dist/` and passes only the current
+build to APT. For a manual install, select the three matching package
+filenames explicitly. Check the installed versions with
+`dpkg-query -W sdr-box sdrbox sdrdsp`.
 
 | Package | What it installs |
 | --- | --- |

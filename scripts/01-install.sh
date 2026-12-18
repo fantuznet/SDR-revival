@@ -285,14 +285,18 @@ fi
 
 if [[ $WANT_DEBS == 1 ]]; then
   info "Building and installing the sdr-box packages"
-  if [[ $WANT_GPU == 1 && $FULL_DEBS == 1 ]]; then ./build-debs.sh --out ../dist --vulkan
-  else ./build-debs.sh --out ../dist --no-vulkan; fi
-  if [[ $FULL_DEBS == 1 ]]; then DEBS=(../dist/sdr-box_*.deb ../dist/sdrbox_*.deb ../dist/sdrdsp_*.deb)
-    [[ $WANT_GPU == 1 ]] && DEBS+=(../dist/sdrdsp-vulkan_*_"$(dpkg --print-architecture)".deb)
-  else DEBS=(../dist/sdrbox_*.deb); fi
-  # From a folder apt's _apt user can read (no "unsandboxed" notice).
-  mapfile -t DEBS < <(stage_debs "${DEBS[@]}")
-  trap 'rm -rf "${DEBS[0]%/*}"' EXIT
+  # Build in a fresh directory. dist/ is an archive and can contain any
+  # number of older, newer or unrelated packages from previous runs.
+  DEB_DIR=$(mktemp -d /tmp/sdr-box-debs.XXXXXX)
+  trap 'rm -rf -- "$DEB_DIR"' EXIT
+  if [[ $WANT_GPU == 1 && $FULL_DEBS == 1 ]]; then ./build-debs.sh --out "$DEB_DIR" --vulkan
+  else ./build-debs.sh --out "$DEB_DIR" --no-vulkan; fi
+  mkdir -p ../dist
+  install -m 0644 "$DEB_DIR"/*.deb ../dist/
+  # The edge installer only needs the controller. Grant _apt read access.
+  if [[ $FULL_DEBS == 1 ]]; then DEBS=("$DEB_DIR"/*.deb)
+  else DEBS=("$DEB_DIR"/sdrbox_*_all.deb); fi
+  chmod 0755 "$DEB_DIR"
   note_downgrades "${DEBS[@]}"
   # Install this checkout's build even when an older-sorting version is all
   # it is (a build from another branch or an older version scheme).
@@ -304,6 +308,7 @@ if [[ $WANT_DEBS == 1 ]]; then
     warn "Skipping what failed to install: ${BROKEN[*]}"
     apt-get install -y -qq --allow-downgrades "${DEBS[@]}" "${BROKEN[@]/%/-}"
   fi
+  verify_installed_debs "${DEBS[@]}"
   ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: https://$(hostname):8080)"
 fi
 if [[ $FULL_DEBS == 0 ]]; then

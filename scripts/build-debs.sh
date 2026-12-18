@@ -27,10 +27,8 @@
 # SOURCE_DATE_EPOCH (default: the last commit time), owners are root:root and
 # file order is fixed, so two builds of one commit give identical files.
 #
-# Install: scripts/build-debs.sh --install, or
-#   sudo apt install ./dist/sdr-box_*.deb ./dist/sdrbox_*.deb ./dist/sdrdsp_*.deb
-#   (from a home folder apt notes "Download is performed unsandboxed as root";
-#   harmless, --install avoids it)
+# Install: scripts/build-debs.sh --install selects only this build, even
+# if dist/ contains other versions or a previous Vulkan build.
 set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 # shellcheck source=lib.sh
@@ -85,6 +83,7 @@ BUILD_DATE=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" -R)
 umask 022
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
+BUILT=()
 
 # Package names from a config/packages list, comma-separated, minus any given.
 deps_from() { # deps_from <list> [exclude...]
@@ -133,6 +132,7 @@ build() { # build <package> <root> [arch]
   find "$root" -exec touch --no-dereference -d "@$SOURCE_DATE_EPOCH" {} +
   local deb="$OUT/${pkg}_${VERSION}_${arch}.deb"
   dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
+  BUILT+=("$deb")
   ok "$(basename "$deb")  $(du -h "$deb" | cut -f1)"
 }
 
@@ -268,20 +268,22 @@ stage_doc "$R" sdr-box
 build sdr-box "$R"
 
 if [[ $INSTALL == 1 ]]; then
-  DEBS=()
-  for f in "$OUT/sdr-box_${VERSION}_all.deb" "$OUT/sdrbox_${VERSION}_all.deb" "$OUT/sdrdsp_${VERSION}_all.deb" \
-           "$OUT/sdrdsp-vulkan_${VERSION}_$(dpkg --print-architecture).deb"; do
-    [[ -f "$f" ]] && DEBS+=("$f")
-  done
-  [[ ${#DEBS[@]} -gt 0 ]] || die "Nothing to install in $OUT"
   SUDO=(); [[ $EUID == 0 ]] || SUDO=(sudo)
-  mapfile -t STAGED < <(stage_debs "${DEBS[@]}")
-  info "Installing ${DEBS[*]##*/}"
-  note_downgrades "${DEBS[@]}"
+  # _apt cannot read packages under a private home directory. Only copy
+  # files produced in this run, including Vulkan only if actually built.
+  STAGE=$(mktemp -d /tmp/sdr-box-debs.XXXXXX)
+  trap 'rm -rf -- "$WORK" "$STAGE"' EXIT
+  install -m 0644 "${BUILT[@]}" "$STAGE/"
+  chmod 0755 "$STAGE"
+  STAGED=("$STAGE"/*.deb)
+  info "Installing ${STAGED[*]##*/}"
+  note_downgrades "${STAGED[@]}"
   # This checkout's build is what was asked for, even if older than what is
   # installed (another branch, an older scheme): apt refuses that under -y.
-  rc=0; "${SUDO[@]}" apt-get install -y --allow-downgrades "${STAGED[@]}" || rc=$?
-  rm -rf "${STAGED[0]%/*}"
-  exit "$rc"
+  "${SUDO[@]}" apt-get install -y --allow-downgrades "${STAGED[@]}"
+  verify_installed_debs "${STAGED[@]}"
+  exit 0
 fi
-info "Install with: $0 --install (or sudo apt install $OUT/sdr-box_${VERSION}_all.deb $OUT/sdrbox_${VERSION}_all.deb $OUT/sdrdsp_${VERSION}_all.deb; GPU: add $OUT/sdrdsp-vulkan_${VERSION}_*.deb)"
+if [[ "$OUT" == "$REPO/dist" ]]; then
+  info "Install with: $0 --install (or sudo apt install ${BUILT[*]})"
+fi

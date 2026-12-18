@@ -41,6 +41,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The Debian installer ignores older files in `dist/` and verifies the
+  installed package versions before reporting success. A previous Vulkan
+  build stays out of installs that skip GPU acceleration.
 - RF map version mismatches and failed refreshes now clear obsolete data
   and explain how to recover. Walking surveys wait for a fresh location.
 - GPS validates position and satellite messages. Snapshots use the saved
