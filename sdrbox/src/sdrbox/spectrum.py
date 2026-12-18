@@ -34,6 +34,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import biastee
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
@@ -446,7 +447,7 @@ class SpectrumExtension(Extension):
                 argv += ["--gain", f"{float(gain):g}"]
             except ValueError:
                 raise SpectrumError("gain must be a number of dB or auto") from None
-        for k, v in (getattr(r.spec, "options", {}) or {}).items():
+        for k, v in biastee.device_settings(r.spec, driver).items():
             v = str(v).lower() if str(v).lower() in ("true", "false") else v
             argv += ["--setting", f"{k}={v}"]
         # The radio's clock correction and its upconverter, as its stations get them:

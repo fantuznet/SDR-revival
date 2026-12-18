@@ -9,7 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from . import commands
+from . import biastee, commands
 from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend
 from .leases import LeaseManager
@@ -313,6 +313,7 @@ class Manager:
         quick = [q for n, q in self.quick.items() if n not in self.config.stations]
         for st in [*self.config.stations.values(), *quick]:
             job = jobs.get(st.name)
+            spec = self.config.devices.get(st.device)
             stations.append(
                 {
                     "name": st.name,
@@ -324,6 +325,8 @@ class Manager:
                     "profiles": list(st.profiles),
                     "extra": st.extra,
                     "autostart": st.autostart,
+                    # antenna port powered while it runs (station or radio bias_tee:)
+                    "bias_tee": bool(spec and biastee.wanted(st, spec)),
                     "quick": st.name in self.quick and st.name not in self.config.stations,
                     "state": job.state if job else "stopped",
                     "job": job.summary() if job else None,

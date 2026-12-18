@@ -82,10 +82,15 @@ openwebrx:
 `sdrbox serve --openwebrx-settings FILE` overrides the path;
 `--no-openwebrx-bridge` turns the bridge off.
 
-A station's `gain` becomes `rf_gain`, and
-`bias_tee` / `direct_sampling` (on the station or in the device's
-`options`) become the OpenWebRX+ fields of the same name. Other device
-`options` (for example `xb200: auto`) are added to the SoapySDR device string.
+A station's `gain` becomes `rf_gain`, and `direct_sampling` (on the station
+or in the device's `options`) becomes the OpenWebRX+ field of the same name.
+`bias_tee` (on the station, or on the device as `bias_tee:` or the old
+`options: {biastee: true}`) becomes OpenWebRX+'s `bias_tee` field; on an
+Airspy or a HackRF it is written as `false` when off, so a port an earlier
+job left powered is switched off. OpenWebRX+ has no bias tee switch for the
+bladeRF: the bridge refuses `bias_tee: true` there ([bias-tee.md](bias-tee.md)).
+Other device `options` (for example `xb200: auto`) are added to the SoapySDR
+device string.
 
 ## Profiles
 
@@ -144,7 +149,8 @@ devices:
 With an upconverter declared, every band up to 60 MHz gets its own
 `lfo_offset` (the LO) and, for a SpyVerter on an Airspy, `bias_tee: true` to
 power it; every band above gets `lfo_offset: 0` and `bias_tee: false`, so the
-converter is bypassed. Switching bands in OpenWebRX+ switches the LO with
+converter is bypassed. A `bias_tee:` in the stations file (an LNA in front
+of the SpyVerter) overrides this on every band, with a warning. Switching bands in OpenWebRX+ switches the LO with
 it. A station `offset:` on a device that declares no upconverter is ignored
 with a warning (it used to put HF bands on an Airspy that could not hear
 them). A negative station `offset:` is a downconverter (a dish LNB) and

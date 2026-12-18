@@ -11,7 +11,40 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- `bias_tee:` on a radio in the stations file, a **Bias tee** field in the
+  dashboard's station editor, a **bias tee** tag on stations and radio cards
+  that power the antenna socket, the setting in **About this radio**, and
+  `sdrbox bias-tee status|info|set`. Which radio has one, voltage, current
+  and how each job gets it: [docs/bias-tee.md](docs/bias-tee.md).
+
+### Fixed
+
+- Bias tee (antenna port power) honoured everywhere a radio is opened. Before,
+  `bias_tee: true` on a station reached only readsb, airspy_adsb,
+  AIS-catcher and acarsdec, and `options: {biastee: true}` on a radio only
+  sdrdsp jobs: OpenWebRX+ got it as a SoapySDR device argument it ignores
+  (an Airspy's LNA or SpyVerter stayed unpowered), the HackRF needs
+  `bias_tx` not `biastee`, recordings ran `airspy_rx` without `-b` (which
+  switches it off), and gain tuning measured without the LNA powered. Now
+  one `bias_tee:` on a radio (every job) or a station (wins) reaches
+  decoders, sdrdsp, OpenWebRX+ (its own field, per band with a SpyVerter),
+  recordings, gain tuning, spectrum, survey, bench and calibration, spelt
+  per driver (`biastee`, `bias_tx`, `biastee_rx`). The old `options:`
+  spellings still work.
+- The bias tee is switched off before a job that does not want it: no
+  driver switches it off when a program closes the radio, so a port an
+  earlier job powered stayed powered (`sdrbox bias-tee launch`, run by a
+  launch hook on Airspy, HackRF and RTL-SDR Blog sticks). A job that asked
+  for it on and could not get it does not start.
+- `bias_tee: true` is refused where it cannot work: on the bladeRF x115
+  (bladeRF 1 has no bias tee; also `bladeRF_adsb` and OpenWebRX+'s bladeRF
+  source), and on drivers sdrbox cannot switch.
+- Stale hardware claims: the RTL-SDR Blog V4 has a bias tee like the V3
+  (4.5 V, 180 mA); the NESDR and bladeRF x115 have none; the Airspy's
+  50 mA is a user figure, Airspy publishes none; sdrbox/README's decoder
+  table listed readsb, Dire Wolf and multimon-ng as RTL-SDR only.
 
 ## [0.11.0] - 2026-12-17
 

@@ -61,7 +61,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
-from . import gainmodel, gainstore, sdrdsp_jobs
+from . import biastee, gainmodel, gainstore, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
@@ -108,9 +108,10 @@ def station_freq(st: Station) -> float | None:
     return None
 
 
-def station_settings(st: Station, spec: DeviceSpec) -> dict[str, str]:
-    raw = {**spec.options, **{str(k): v for k, v in (st.extra.get("settings") or {}).items()}}
-    return {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in raw.items()}
+def station_settings(st: Station, spec: DeviceSpec, driver: str = "") -> dict[str, str]:
+    """The radio's SoapySDR settings for the station, bias tee included: an
+    LNA on the mast changes the gain a band wants, so tuning runs with it."""
+    return biastee.radio_settings(st, spec, driver or spec.match.get("driver", ""))
 
 
 def where(st: Station, spec: DeviceSpec) -> tuple[str, str, float | None, int]:
@@ -466,7 +467,7 @@ class Gain(Extension):
             "around": dec.around,
             "policy": policy,
             "candidates": candidates(driver, rungs) if dec.needs_tune else [],
-            "soapy_settings": station_settings(st, resolved.spec),
+            "soapy_settings": station_settings(st, resolved.spec, driver),
         }
         path = write_plan(self.plans, plan)
         return [sys.executable, "-m", "sdrbox", "gain", "launch", str(path)]
@@ -797,7 +798,7 @@ class Gain(Extension):
                 f"{device} is busy with {', '.join(busy)}: tick 'pause the station' to tune now"
             )
         offset = int(r.spec.upconverter or 0)
-        settings = {**r.spec.options}
+        settings = biastee.device_settings(r.spec, driver)
         band = gainmodel.band_of(freq)
         bkey = gainstore.band_key(band, gainmodel.path_tag(offset, settings))
         rungs = ladder_for(driver, policy)
@@ -1086,7 +1087,9 @@ def cmd_gain(args, out) -> int:
     freq = float(parse_freq(args.freq))
     offset = int(r.spec.upconverter or 0)
     band = gainmodel.band_of(freq)
-    bkey = gainstore.band_key(band, gainmodel.path_tag(offset, r.spec.options))
+    bkey = gainstore.band_key(
+        band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
+    )
     rungs = ladder_for(driver, policy)
     cands = candidates(driver, rungs)
     argv = tune_argv(
@@ -1098,7 +1101,7 @@ def cmd_gain(args, out) -> int:
         mode="full" if args.full else "quick",
         around=None,
         policy=policy,
-        settings=dict(r.spec.options),
+        settings=biastee.device_settings(r.spec, driver),
         band=gainmodel.band_range(band),
     )
     try:
