@@ -25,6 +25,8 @@ import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .processio import run_control
+
 MODEL_FILES = (Path("/proc/device-tree/model"), Path("/sys/firmware/devicetree/base/model"))
 
 # Bytes per complex sample on the USB link, per driver.
@@ -174,7 +176,7 @@ def assess(board: Board, conf, drivers: dict[str, str]) -> list[Finding]:
     return out
 
 
-def throttled(runner=subprocess.run) -> str | None:
+def throttled(runner=run_control) -> str | None:
     """Raspberry Pi undervoltage/throttling flags from `vcgencmd get_throttled`.
 
     Returns None when not on a Pi, "" when all is well, else a description.
@@ -183,9 +185,7 @@ def throttled(runner=subprocess.run) -> str | None:
     if shutil.which("vcgencmd") is None:
         return None
     try:
-        res = runner(
-            ["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=5, check=False
-        )
+        res = runner(["vcgencmd", "get_throttled"], timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return None
     try:

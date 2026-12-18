@@ -29,6 +29,8 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from .processio import run_control
+
 # rtl_test / rtl_eeprom list sticks as "  0:  Realtek, RTL2838UHIDIR, SN: 00000001".
 LINE_RE = re.compile(r"^\s*(\d+):\s+(.*?),\s*(.*?),\s*SN:\s*(\S*)\s*$")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9]{1,8}$")
@@ -38,14 +40,7 @@ Runner = Callable[[Sequence[str], float, str | None], tuple[int, str]]
 
 def run(argv: Sequence[str], timeout: float, stdin: str | None = None) -> tuple[int, str]:
     try:
-        proc = subprocess.run(
-            list(argv),
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        proc = run_control(argv, timeout, confirmation=stdin, finish_on_overflow=stdin is not None)
     except subprocess.TimeoutExpired:
         return 124, f"no answer after {timeout:g} s"
     except OSError as exc:

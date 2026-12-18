@@ -38,6 +38,7 @@ from typing import Any
 
 from . import backup, fileio, storage, wear
 from .paths import native
+from .processio import run_admin as _run
 
 STATE = native("/var/lib/sdrbox")
 REPORT = "clean.json"
@@ -54,15 +55,6 @@ MAX_SIGMF_METADATA_BYTES = 1024 * 1024
 _IS_WINDOWS = os.name == "nt"
 
 Run = Callable[..., subprocess.CompletedProcess]
-
-
-def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600, **kw)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]}: timed out")
 
 
 @dataclass

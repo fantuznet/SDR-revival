@@ -23,6 +23,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from .processio import run_control
+
 FIELDS = (
     "index",
     "name",
@@ -56,7 +58,7 @@ def _run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     if shutil.which(argv[0]) is None:
         return 127, ""
     try:
-        p = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        p = run_control(argv, timeout)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return p.returncode, p.stdout + p.stderr

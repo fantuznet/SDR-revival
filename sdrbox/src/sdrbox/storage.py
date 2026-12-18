@@ -50,6 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import wear
+from .processio import run_admin as _run
 
 LABEL = "SDRBOX-DATA"
 MARK = ".sdrbox-data"
@@ -76,13 +77,6 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 class StorageError(RuntimeError):
     pass
-
-
-def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, **kw)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
 
 
 def data_dir(conf: Path = BOX_CONF) -> Path:

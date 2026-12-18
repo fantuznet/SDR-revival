@@ -65,7 +65,7 @@ from . import biastee, gainmodel, gainstore, oscompat, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
 from .inventory import Device
-from .processio import bounded_communicate
+from .processio import bounded_communicate, run_control
 from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
@@ -210,7 +210,9 @@ def tune_argv(python: str, target: str, freq: float, rate: int, cands: list[dict
     return argv
 
 
-def run_tune(argv: list[str], sdrdsp_dir: Path, timeout: float, popen=None) -> dict:
+def run_tune(
+    argv: list[str], sdrdsp_dir: Path, timeout: float, popen=None, *, supervised: bool = False
+) -> dict:
     """Run sdrdsp autotune; its final JSON, or GainError."""
     env = {**os.environ}
     env["PYTHONPATH"] = str(sdrdsp_dir) + (
@@ -219,14 +221,11 @@ def run_tune(argv: list[str], sdrdsp_dir: Path, timeout: float, popen=None) -> d
     env.pop("SDRDSP_GAIN_ELEMENTS", None)
     try:
         # cwd "/": the repository's gnuradio/ folder must not shadow GNU Radio
-        proc = (popen or subprocess.run)(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=env,
-            cwd=os.path.abspath(os.sep),
-        )
+        cwd = os.path.abspath(os.sep)
+        if popen is None:
+            proc = run_control(argv, timeout, env=env, cwd=cwd, supervised=supervised)
+        else:
+            proc = popen(argv, timeout=timeout, env=env, cwd=cwd)
     except FileNotFoundError:
         raise GainError(f"{argv[0]} not found (SDRBOX_SDRDSP_PYTHON)") from None
     except subprocess.TimeoutExpired:
@@ -332,7 +331,13 @@ def launch(path: Path, out=sys.stdout, execute=None, runner=None) -> int:
         result, why = None, ""
         for attempt in range(3):  # the radio may still be closing after a handover
             try:
-                result = run_tune(argv, settings.sdrdsp_dir, plan["policy"]["tune_timeout"], runner)
+                result = run_tune(
+                    argv,
+                    settings.sdrdsp_dir,
+                    plan["policy"]["tune_timeout"],
+                    runner,
+                    supervised=True,
+                )
                 break
             except GainError as exc:
                 why = str(exc)
@@ -853,8 +858,6 @@ class Gain(Extension):
         sdrdsp_dir = self.manager.settings.sdrdsp_dir
 
         def popen(a, **kw):
-            kw.pop("capture_output", None)
-            kw.pop("text", None)
             t = kw.pop("timeout")
             try:
                 proc = self.slot.start(

@@ -13,7 +13,7 @@ import contextlib
 import os
 import subprocess
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +21,12 @@ from . import oscompat
 
 READ_CHUNK = 64 * 1024
 MAX_LINE_BYTES = 32 * 1024
+CONTROL_STDOUT_MAX = 2 * 1024 * 1024
+CONTROL_STDERR_MAX = 512 * 1024
+CONTROL_SLOTS = 8
+_control_slots = threading.BoundedSemaphore(CONTROL_SLOTS)
+ADMIN_TIMEOUT = 600
+PACKAGE_TIMEOUT = 3600
 
 
 class OutputLineTooLong(RuntimeError):
@@ -103,29 +109,107 @@ def bounded_run(
     stdout_limit: int,
     stderr_limit: int,
     popen: Callable[..., Any] = subprocess.Popen,
+    cwd: str | None = None,
+    env: Mapping[str, str] | None = None,
+    confirmation: str | None = None,
+    supervised: bool = False,
+    finish_on_overflow: bool = False,
+    status_only: bool = False,
 ) -> ProcessOutput:
-    """Run an argv with bounded binary pipes and a separately killable group.
+    """Run a command in a killable group, without inheriting terminal input.
 
-    This is the safe default for short control commands whose output is only
-    diagnostic. The process has no inherited stdin, and a timeout or output
-    overflow terminates its complete process group rather than leaving a
-    helper or grandchild holding either pipe open.
+    A prelaunch tuner stays in its supervisor's group so stopping the station
+    reaches the tuner too. Only rtl_eeprom needs an explicit, two-byte reply.
+    For operations such as firmware writes, discard excess diagnostics until
+    completion or the original deadline instead of interrupting a write.
     """
+    if confirmation not in (None, "y\n"):
+        raise ValueError("unexpected control command input")
+    if stdout_limit < 0 or stderr_limit < 0 or (timeout is not None and timeout < 0):
+        raise ValueError("output limits and timeout must be non-negative")
+    output = subprocess.DEVNULL if status_only else subprocess.PIPE
     proc = popen(
         list(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL if confirmation is None else subprocess.PIPE,
+        stdout=output,
+        stderr=output,
         bufsize=0,
-        **oscompat.GROUP,
+        cwd=cwd,
+        env=env,
+        **({} if supervised else oscompat.GROUP),
     )
-    return bounded_communicate(
-        proc,
-        timeout,
-        stdout_limit=stdout_limit,
-        stderr_limit=stderr_limit,
-        stop=lambda: oscompat.signal_group(proc.pid, oscompat.SIGKILL),
-    )
+
+    def stop() -> None:
+        if supervised:
+            proc.kill()
+        else:
+            oscompat.signal_group(proc.pid, oscompat.SIGKILL)
+
+    try:
+        if confirmation is not None:
+            # This is always smaller than an empty pipe's capacity.
+            with proc.stdin, contextlib.suppress(BrokenPipeError):
+                proc.stdin.write(confirmation.encode("ascii"))
+        return bounded_communicate(
+            proc,
+            timeout,
+            stdout_limit=stdout_limit,
+            stderr_limit=stderr_limit,
+            stop=stop,
+            finish_on_overflow=finish_on_overflow,
+        )
+    except BaseException:
+        with contextlib.suppress(OSError):
+            stop()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+        raise
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run_control(
+    argv: Sequence[str], timeout: float, **options: Any
+) -> subprocess.CompletedProcess[str]:
+    """Text adapter for local controls. Never parse partial output as success."""
+    if not _control_slots.acquire(blocking=False):
+        return subprocess.CompletedProcess(argv, 125, "", "control command limit reached")
+    try:
+        result = bounded_run(
+            argv,
+            timeout,
+            stdout_limit=CONTROL_STDOUT_MAX,
+            stderr_limit=CONTROL_STDERR_MAX,
+            **options,
+        )
+    finally:
+        _control_slots.release()
+    if result.timed_out:
+        raise subprocess.TimeoutExpired(argv, timeout)
+    if result.error:
+        return subprocess.CompletedProcess(argv, 125, "", result.error)
+    return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
+
+
+def run_admin(cmd: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    """Shared noninteractive maintenance runner for profiles, storage and cleanup."""
+    # Package installation can legitimately print many MiB. Only its exit
+    # status is inspected, so skip both pipes entirely.
+    packages = cmd[:2] in (["apt-get", "update"], ["apt-get", "install"])
+    try:
+        return run_control(
+            cmd,
+            timeout=PACKAGE_TIMEOUT if packages else ADMIN_TIMEOUT,
+            status_only=packages,
+            finish_on_overflow=True,
+            **options,
+        )
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"{cmd[0]}: timed out")
 
 
 def bounded_communicate(
@@ -135,11 +219,12 @@ def bounded_communicate(
     stdout_limit: int,
     stderr_limit: int,
     stop: Callable[[], None] | None = None,
+    finish_on_overflow: bool = False,
 ) -> ProcessOutput:
     """Drain both pipes with exact retained-byte ceilings.
 
     ``timeout`` is a total process wait (``None`` keeps the caller's existing
-    lifetime policy).  On timeout, overflow, or a pipe read failure, ``stop``
+    lifetime policy).  On timeout, fatal overflow or a pipe read failure, ``stop``
     is called once; it should terminate the complete process group when the
     child can launch descendants.  Output at or below each limit is retained
     in full, which preserves JSON-at-the-end protocols.
@@ -169,24 +254,27 @@ def bounded_communicate(
             with contextlib.suppress(OSError, ProcessLookupError):
                 proc.kill()
 
-    def fail(message: str) -> None:
+    def fail(message: str, *, terminate: bool = True) -> None:
         with lock:
             if not errors:
                 errors.append(message)
-        stop_once()
+        if terminate:
+            stop_once()
 
     def drain(name: str, stream: Any) -> None:
         target, limit = buffers[name], limits[name]
-        total = 0
+        overflow = False
         try:
             while raw := _read(stream, READ_CHUNK):
+                if overflow:
+                    continue
                 chunk = _bytes(raw)
-                total += len(chunk)
                 room = max(0, limit - len(target))
                 if room:
                     target.extend(chunk[:room])
-                if total > limit:
-                    fail(f"child {name} exceeded {limit} bytes")
+                if len(chunk) > room:
+                    overflow = True
+                    fail(f"child {name} exceeded {limit} bytes", terminate=not finish_on_overflow)
         except (OSError, ValueError) as exc:
             fail(f"cannot read child {name}: {exc}")
 
