@@ -8,6 +8,7 @@
 #
 # Modes:
 #   debs       (default) build dist/*.deb, apt install them, check, purge
+#   postrm     exercise managed/operator TLS purge policy only (no apt install)
 #   installer  run scripts/01-install.sh --no-docker --no-gui --with-debs, check,
 #              then 01-install.sh --check and uninstall.sh --packages
 #   upgrade    install the previous packages, change config and state, upgrade
@@ -34,8 +35,56 @@ check() { # check <description> <command...>
 }
 absent() { [[ ! -e "$1" && ! -L "$1" ]]; }
 
+postrm_tls_purge_test() (
+  set -euo pipefail
+  local root tls victim
+  root=$(mktemp -d)
+  trap 'rm -rf "$root"' EXIT
+  tls="$root/etc/sdrbox/tls"
+
+  # Exact material produced by `sdrbox certificate` is package-managed and is
+  # removed on purge, including its otherwise-empty configuration directory.
+  install -d -m 0755 "$root/etc/sdrbox"
+  install -d -m 0750 "$tls"
+  printf '%s\n' '{"key_spki_sha256":"00","managed_by":"sdrbox","version":1}' > "$tls/.sdrbox-managed-certificate.json"
+  chmod 0600 "$tls/.sdrbox-managed-certificate.json"
+  install -m 0644 /dev/null "$tls/server.crt"
+  install -m 0640 /dev/null "$tls/server.key"
+  install -m 0600 /dev/null "$tls/.sdrbox-certificate.lock"
+  DPKG_ROOT="$root" sh "$REPO/packaging/deb/sdrbox/postrm" purge
+  absent "$root/etc/sdrbox"
+
+  # Markerless operator material is not package-owned and must survive.
+  install -d -m 0755 "$root/etc/sdrbox"
+  install -d -m 0750 "$tls"
+  printf '%s\n' operator-certificate > "$tls/server.crt"
+  printf '%s\n' operator-key > "$tls/server.key"
+  chmod 0644 "$tls/server.crt"
+  chmod 0640 "$tls/server.key"
+  DPKG_ROOT="$root" sh "$REPO/packaging/deb/sdrbox/postrm" purge
+  grep -qx operator-certificate "$tls/server.crt"
+  grep -qx operator-key "$tls/server.key"
+
+  # A marker symlink is never followed and cannot opt operator files into
+  # deletion, even when its target contains otherwise-valid marker JSON.
+  victim="$root/operator-marker"
+  printf '%s\n' '{"managed_by":"sdrbox","version":1}' > "$victim"
+  ln -s "$victim" "$tls/.sdrbox-managed-certificate.json"
+  DPKG_ROOT="$root" sh "$REPO/packaging/deb/sdrbox/postrm" purge
+  grep -qx operator-certificate "$tls/server.crt"
+  grep -qx operator-key "$tls/server.key"
+  test -f "$victim"
+)
+
 detect_distro
 info "Install test ($MODE) on $PRETTY_NAME"
+
+if [[ "$MODE" == postrm ]]; then
+  check "postrm removes only marker-qualified managed TLS" postrm_tls_purge_test
+  [[ $FAILS == 0 ]] || die "$FAILS check(s) failed"
+  ok "All postrm checks passed ($PRETTY_NAME)"
+  exit 0
+fi
 
 # The radio firmware/FPGA packages download from nuand.com in their postinst;
 # keep CI independent of that site in the package test.
@@ -355,6 +404,7 @@ check "sdrbox doctor writes a report" \
   bash -c 'cd /tmp && sdrbox doctor -o /tmp/doctor.md && grep -q "^## Summary" /tmp/doctor.md && grep -q "^## USB devices" /tmp/doctor.md'
 
 if [[ "$MODE" == debs ]]; then
+  check "postrm removes only marker-qualified managed TLS" postrm_tls_purge_test
   if [[ "${SDRBOX_LINTIAN:-1}" == 1 ]]; then
     info "lintian"
     apt-get install -y -qq --no-install-recommends lintian >/dev/null
