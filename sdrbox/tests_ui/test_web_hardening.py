@@ -64,6 +64,51 @@ def test_dashboard_treats_device_names_as_data(dashboard_server):
         browser.close()
 
 
+def test_map_treats_decoded_aircraft_labels_as_data(dashboard_server):
+    attack = '<img src=x onerror="window.__sdrbox_xss=1">'
+
+    def add_hostile_aircraft(route):
+        response = route.fetch()
+        if response.status != 200:
+            route.fulfill(response=response)
+            return
+        payload = response.json()
+        payload.setdefault("layers", {}).setdefault("adsb", []).append(
+            {
+                "id": "hostile-aircraft",
+                "layer": "adsb",
+                "ident": "TEST<script>",
+                "label": attack,
+                "points": [[payload["until"], 47.37, 8.54, 1200]],
+                "stations": ["simulated"],
+                "count": 1,
+            }
+        )
+        route.fulfill(response=response, json=payload)
+
+    with playwright.sync_playwright() as pw:
+        browser, page = launch(pw)
+        page.add_init_script("window.__sdrbox_xss = 0")
+        page.route("**/api/map/traffic?*", add_hostile_aircraft)
+        page.goto(dashboard_server["url"] + "/map")
+        login(page)
+
+        row = page.locator('tr[data-id="hostile-aircraft"]')
+        expect(row).to_be_visible()
+        expect(row).to_contain_text(attack)
+        assert row.locator("img, script").count() == 0
+        assert page.evaluate("window.__sdrbox_xss") == 0
+
+        # The result list is a keyboard control, not only a mouse target.
+        row.focus()
+        row.press("Enter")
+        expect(page.locator("#detail")).to_be_visible()
+        expect(page.locator("#detail")).to_contain_text(attack)
+        assert page.locator("#detail img, #detail script").count() == 0
+        assert page.evaluate("window.__sdrbox_xss") == 0
+        browser.close()
+
+
 def test_kiosk_can_log_in_again_after_its_stream_is_closed(dashboard_server):
     with playwright.sync_playwright() as pw:
         browser, page = launch(pw)

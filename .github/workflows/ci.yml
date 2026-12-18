@@ -252,9 +252,9 @@ jobs:
         run: scripts/ci/install-test.sh upgrade
 
   ui:
-    # The dashboard in headless Chromium against simulated radios: login,
-    # live updates, start/stop, job log, station editor. Catches what the
-    # API tests cannot see (the page's own JavaScript).
+    # The full dashboard suite runs in headless Chromium against simulated
+    # radios. A small Firefox/WebKit pass crosses the session, storage, live
+    # update and responsive-map boundaries without tripling the full suite.
     name: Dashboard in a browser
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -274,10 +274,15 @@ jobs:
       - name: Install sdrbox and the pinned browser driver
         run: |
           python -m pip install -q -e './sdrbox[web,sat]' -r .github/ui-requirements.txt
-          python -m playwright install --with-deps chromium
-      - name: Browser tests
+          python -m playwright install --with-deps chromium firefox webkit
+      - name: Full Chromium browser tests
         working-directory: sdrbox
         run: python -m pytest -q tests_ui
+      - name: Firefox and WebKit smoke tests
+        working-directory: sdrbox
+        env:
+          SDRBOX_SMOKE_BROWSERS: firefox,webkit
+        run: python -m pytest -q tests_ui/test_cross_browser.py
       - name: Screenshots of failures
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

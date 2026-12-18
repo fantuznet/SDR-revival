@@ -23,7 +23,7 @@ take about an hour of runner time spread over a dozen parallel jobs.
 | Folder | Runner | What it covers |
 | --- | --- | --- |
 | `sdrbox/tests/` | `cd sdrbox && pytest` | the controller: stations file, inventory, leases, supervisor, health, store, scheduler, OpenWebRX+ bridge, backups, TDOA, web API, CLI |
-| `sdrbox/tests_ui/` | `cd sdrbox && pytest tests_ui` | the dashboard and the demo site in headless Chromium |
+| `sdrbox/tests_ui/` | `cd sdrbox && pytest tests_ui` | full dashboard/demo-site coverage in headless Chromium; focused Firefox/WebKit compatibility smoke in CI |
 | `tests/` | `make -C gnuradio check` | sdrdsp: flowgraphs compiled with `grcc`, every receive chain on synthetic recordings, TX guard, accelerator (CPU and Vulkan), TDOA and calibration maths, inventions |
 | `tests/smoke/` | `tests/smoke/run.sh` | `scripts/05-smoke-test.sh` against stub radio tools |
 | `tests/release/` | `python3 -m unittest discover -s tests/release` | release notes and asset tooling; the CI hardening (`test_ci_harden.py`) |
