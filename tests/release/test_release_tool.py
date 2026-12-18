@@ -326,6 +326,14 @@ class ReleaseAssets(unittest.TestCase):
             ],
         }
 
+    def test_every_download_table_row_has_a_description(self):
+        assets = [item["name"] for item in self.complete_release()["assets"]]
+        block = release.downloads_block("o/r", "v0.2.0", assets)
+        for name in assets:
+            if name not in {"COMMIT-LOG.txt", release.CHECKSUM_MANIFEST}:
+                self.assertTrue(release.label_for(name), name)
+                self.assertIn(f"[`{name}`]", block)
+
     def test_complete_cross_platform_layout_is_required(self):
         data = self.complete_release()
         release.verify_release_layout("v0.2.0", data)

@@ -11,8 +11,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.12.0] - 2026-12-18
+
 ### Added
 
+- The packaged dashboard prepares a token and self-signed certificate at
+  startup. Use `sdrbox certificate` to manage the certificate and check its
+  [fingerprint](docs/dashboard.md#https-and-certificates) before signing in.
 - [SECURITY.md](SECURITY.md), with the supported-version policy, GitHub private
   vulnerability reporting as the primary route, a detail-free contact fallback,
   disclosure expectations and safe research boundaries.
@@ -30,6 +37,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- The packaged dashboard uses HTTPS on port 8080. Update saved URLs, kiosk
+  settings and remote trust configuration. Network logins require TLS by
+  default. The dashboard limits concurrent connections, event streams,
+  request bodies and login attempts.
+- SoapyRemote is disabled until explicitly enabled. A legacy web firewall
+  entry for 55132 no longer grants access. Configure individual trusted peers
+  in `SDR_SOAPYREMOTE_NETS` using the [edge instructions](docs/security.md#soapyremote-exact-peers-only).
+- TDOA recordings default to 8 GiB per run. Node spool usage, map caches,
+  RF map imports, replay concurrency and decoder output have explicit limits.
 - Backup, restore and unattended profiles now stage one immutable archive,
   enforce compressed/member/expanded metadata budgets, stream regular files,
   reject link and parent-swap races, and publish restored/output files
@@ -55,6 +71,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- The transmit console signals stop before writing the audit record and
+  surfaces audit failures. The HackRF amplifier setting now reaches the
+  backend when explicitly enabled.
+- Release jobs locate draft assets by numeric release ID and check the
+  draft state before uploading. Browser tests use local orbital data and
+  offline maps so upstream network delays cannot hold up test teardown.
 - Demo dashboard presentation: the Spectrum & RF replay now keeps the RF map's
   empty real-data view distinct from its explicit made-up town, its browser
   test exercises both states, and the dashboard screenshot can be regenerated
@@ -67,7 +89,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   launcher also dropped a radio's `bias_tee:`, and now keeps every setting.
   When the merged readsb does exit, the health check and the journal now say
   why, in readsb's own words.
-- Bias tee (antenna port power) honoured everywhere a radio is opened. Before,
+- More receiver jobs honour the bias tee (antenna port power) setting. Before,
   `bias_tee: true` on a station reached only readsb, airspy_adsb,
   AIS-catcher and acarsdec, and `options: {biastee: true}` on a radio only
   sdrdsp jobs: OpenWebRX+ got it as a SoapySDR device argument it ignores
@@ -78,7 +100,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   decoders, sdrdsp, OpenWebRX+ (its own field, per band with a SpyVerter),
   recordings, gain tuning, spectrum, survey, bench and calibration, spelt
   per driver (`biastee`, `bias_tx`, `biastee_rx`). The old `options:`
-  spellings still work.
+  spellings still work. Check existing settings before the upgrade, especially
+  for DC-shorted antennas. The GPS panel and `sdrdsp multi` retain separate
+  settings.
 - The bias tee is switched off before a job that does not want it: no
   driver switches it off when a program closes the radio, so a port an
   earlier job powered stayed powered (`sdrbox bias-tee launch`, run by a

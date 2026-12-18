@@ -73,6 +73,12 @@ same full-CI run. The release workflow promotes those exact artifacts into the
 private draft instead of rebuilding them. This keeps the tested bytes and the
 published bytes identical.
 
+For a new release, the workflow finds the private draft in the authenticated
+release list and verifies its numeric ID and tag before each upload. A failed
+or ambiguous lookup stops publication. Pi and live images build in parallel.
+The Windows and Vulkan upload waits for the Pi upload and full CI so that
+no more than two jobs from one release compete for the publication lock.
+
 ## Cut a release
 
 1. Make sure `main` is green (the **CI gate** check).

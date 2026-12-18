@@ -157,10 +157,7 @@ jobs:
             [[ "$current_tag_sha" == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
           }
-          assert_draft_release() {
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Refusing to change a published release"; exit 1; }
-          }
+          source scripts/ci/release-lookup.sh
           assert_remote_tag
           title="SDR box ${RELEASE_TAG#v}"
           python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GH_REPO" \
@@ -168,7 +165,9 @@ jobs:
           prerelease=()
           [[ "$RELEASE_TAG" == *-* ]] && prerelease=(--prerelease)
           refresh_notes=false
-          if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json" 2>/dev/null; then
+          release_path=$(release_path_for_tag --allow-missing)
+          if [[ -n $release_path ]]; then
+            read_release "$release_path" > "$RUNNER_TEMP/release.json"
             if [[ $(jq -r .draft "$RUNNER_TEMP/release.json") != true ]]; then
               # A completed re-run is read-only. An incomplete published release
               # also fails here instead of silently changing its bytes.
@@ -182,6 +181,7 @@ jobs:
             assert_remote_tag
             gh release create "$RELEASE_TAG" --draft --verify-tag \
               "${prerelease[@]}" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+            release_path=$(release_path_for_tag --required)
           fi
           # Clobber is permitted only while the release is a private draft.
           # Check between files because gh implements a multi-file upload as
@@ -190,18 +190,18 @@ jobs:
           core_assets=(bundle/release/*)
           ((${#core_assets[@]})) || { echo "::error::core release bundle is empty"; exit 1; }
           for asset in "${core_assets[@]}"; do
-            assert_draft_release
+            assert_draft_release "$release_path"
             assert_remote_tag
             gh release upload "$RELEASE_TAG" "$asset" --clobber
           done
           assert_remote_tag
           if [[ $refresh_notes == true ]]; then
-            assert_draft_release
+            assert_draft_release "$release_path"
             assert_remote_tag
             gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           assert_remote_tag
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .tag_name "$RUNNER_TEMP/release.json") == "$RELEASE_TAG" ]] \
             || { echo "::error::GitHub release points at the wrong tag"; exit 1; }
           [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
@@ -240,7 +240,9 @@ jobs:
     # Full CI already built, installed and smoke-tested these. Promote those
     # exact artifacts instead of spending another Windows/Vulkan build cycle.
     name: Attach tested Windows and Vulkan packages to the draft
-    needs: [prepare, ci]
+    # The publication group has one pending slot. Wait for the Pi upload so
+    # the Windows, Pi and live-image jobs can never all compete for it at once.
+    needs: [prepare, ci, pi-images]
     if: needs.prepare.outputs.already_published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -279,10 +281,8 @@ jobs:
             [[ "$current_tag_sha" == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
           }
-          assert_draft_release() {
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Refusing to change a published release"; exit 1; }
-          }
+          source scripts/ci/release-lookup.sh
+          release_path=$(release_path_for_tag --required)
           assert_remote_tag
           version="${RELEASE_TAG#v}"
           zip="tested/sdrbox-windows-x64-$version.zip"
@@ -290,7 +290,7 @@ jobs:
           (cd tested && sha256sum --check --strict "$(basename "$zip.sha256")")
           compgen -G 'tested/sdrdsp-vulkan_*_amd64.deb' >/dev/null
           compgen -G 'tested/sdrdsp-vulkan_*_arm64.deb' >/dev/null
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
             || { echo "::error::Refusing to change a published release"; exit 1; }
           python3 scripts/ci/release.py verify-assets --assets tested \
@@ -298,13 +298,13 @@ jobs:
             --missing-out "$RUNNER_TEMP/missing"
           while IFS= read -r name; do
             if [[ -n $name ]]; then
-              assert_draft_release
+              assert_draft_release "$release_path"
               assert_remote_tag
               gh release upload "$RELEASE_TAG" "tested/$name"
             fi
           done < "$RUNNER_TEMP/missing"
           assert_remote_tag
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           python3 scripts/ci/release.py verify-assets --assets tested \
             --release-json "$RUNNER_TEMP/release.json" --allow-extra
 
@@ -313,9 +313,12 @@ jobs:
     needs: [prepare, ci, tested-packages, pi-images, live-images]
     if: >-
       ${{ always() && needs.prepare.result == 'success' && needs.ci.result == 'success' &&
-          (needs.tested-packages.result == 'success' || needs.tested-packages.result == 'skipped') &&
-          (needs.pi-images.result == 'success' || needs.pi-images.result == 'skipped') &&
-          (needs.live-images.result == 'success' || needs.live-images.result == 'skipped') }}
+          ((needs.prepare.outputs.already_published == 'true' &&
+            needs.tested-packages.result == 'skipped' && needs.pi-images.result == 'skipped' &&
+            needs.live-images.result == 'skipped') ||
+           (needs.prepare.outputs.already_published == 'false' &&
+            needs.tested-packages.result == 'success' && needs.pi-images.result == 'success' &&
+            needs.live-images.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -343,7 +346,9 @@ jobs:
           current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
           [[ $current_tag_sha == "$GITHUB_SHA" ]] \
             || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          source scripts/ci/release-lookup.sh
+          release_path=$(release_path_for_tag --required)
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .tag_name "$RUNNER_TEMP/release.json") == "$RELEASE_TAG" ]] \
             || { echo "::error::GitHub release points at the wrong tag"; exit 1; }
           draft=$(jq -r .draft "$RUNNER_TEMP/release.json")
@@ -356,8 +361,7 @@ jobs:
             python3 scripts/ci/release.py release-manifest --tag "$RELEASE_TAG" \
               --repo "$GH_REPO" --commit "$GITHUB_SHA" \
               --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/RELEASE-MANIFEST.json"
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Refusing to change a published release"; exit 1; }
+            assert_draft_release "$release_path"
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved before JSON manifest upload"; exit 1; }
@@ -366,13 +370,12 @@ jobs:
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved during JSON manifest upload"; exit 1; }
 
-            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+            read_release "$release_path" > "$RUNNER_TEMP/release.json"
             python3 scripts/ci/release.py remote-manifest \
               --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/SHA256SUMS"
             # A retry may already have a manifest, but only a private draft can
             # replace it. No published release asset is ever clobbered.
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Refusing to change a published release"; exit 1; }
+            assert_draft_release "$release_path"
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved before manifest upload"; exit 1; }
@@ -380,7 +383,7 @@ jobs:
             current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
             [[ $current_tag_sha == "$GITHUB_SHA" ]] \
               || { echo "::error::The release tag moved during manifest upload"; exit 1; }
-            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+            read_release "$release_path" > "$RUNNER_TEMP/release.json"
             python3 scripts/ci/release.py verify-layout --tag "$RELEASE_TAG" \
               --release-json "$RUNNER_TEMP/release.json"
           fi
@@ -414,6 +417,7 @@ jobs:
               --assets "$RUNNER_TEMP/assets" > "$RUNNER_TEMP/notes.md"
           fi
           echo "was_draft=$draft" >> "$GITHUB_OUTPUT"
+          echo "release_path=$release_path" >> "$GITHUB_OUTPUT"
       - name: Attest every release payload and metadata asset
         if: steps.finalize.outputs.was_draft == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -430,9 +434,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          VERIFIED_RELEASE: ${{ steps.finalize.outputs.release_path }}
         run: |
-          [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-            || { echo "::error::Release became public during publication"; exit 1; }
+          source scripts/ci/release-lookup.sh
+          release_path=$(release_path_for_tag --required)
+          [[ $release_path == "$VERIFIED_RELEASE" ]] \
+            || { echo "::error::The release changed during attestation"; exit 1; }
+          assert_draft_release "$release_path"
           current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
           [[ $current_tag_sha == "$GITHUB_SHA" ]] \
             || { echo "::error::The release tag moved during publication"; exit 1; }

@@ -157,6 +157,10 @@ is busy for remote use.
 
 ## Using the Pi's radios from the main box
 
+If upgrading from 0.11 or earlier, [replace the legacy service with the
+edge installer](security.md#soapyremote-exact-peers-only) before enabling
+SoapyRemote. A package-only upgrade leaves the old unit in place.
+
 The Pi installs `sdr-soapyremote.service` (SoapySDRServer, port 55132), but
 leaves it disabled until you name an exact trusted peer. On the Pi, set the
 main box's fixed management or VPN address (not the whole LAN) and enable it:

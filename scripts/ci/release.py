@@ -56,6 +56,8 @@ ASSET_LABELS = [
         re.compile(r"^sdrdsp-vulkan_.*_arm64\.deb$"),
         "Optional GPU accelerator for sdrdsp, 64-bit ARM such as the Pi 4 (Vulkan; docs/gpu.md)",
     ),
+    (re.compile(r"^sdrbox-windows-x64-.*\.zip$"), "Portable SDR box bundle for Windows x64"),
+    (re.compile(r"^sdrbox-windows-x64-.*\.zip\.sha256$"), "SHA-256 for the Windows x64 bundle"),
     (re.compile(r"\.whl$"), "sdrbox wheel, for pip"),
     (re.compile(r"\.tar\.gz$"), "sdrbox source distribution"),
     (
@@ -91,8 +93,8 @@ ASSET_LABELS = [
         re.compile(r"-pi-ubuntu-.*\.img\.xz$"),
         "Raspberry Pi 3 / 4 SD-card image, Ubuntu Server 26.04 (docs/raspberry-pi.md)",
     ),
-    (re.compile(r"\.img\.xz\.sha256$"), "SHA-256 of the SD-card image above"),
-    (re.compile(r"\.iso\.sha256$"), "SHA-256 of the live USB image above"),
+    (re.compile(r"\.img\.xz\.sha256$"), "SHA-256 for the matching SD-card image"),
+    (re.compile(r"\.iso\.sha256$"), "SHA-256 for the matching live USB image"),
 ]
 
 
