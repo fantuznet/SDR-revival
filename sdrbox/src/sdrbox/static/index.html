@@ -10,12 +10,9 @@
   /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
-  #overview > .card { overflow-x: auto; }
+  #overview > .card, #hw-card .cols > div { overflow-x: auto; }
+  #gn-card input[type=range] { min-width: 0; }
   #devices .card { overflow-wrap: anywhere; }
-  @media (max-width: 480px) {
-    .card { padding: 10px; }
-    .form { grid-template-columns: minmax(0, 1fr); }
-  }
   /* A page with nothing in the side column uses the whole width. */
   main.one { grid-template-columns: minmax(0, 1fr); }
   main.one > #side-col { display: none; }
@@ -45,6 +42,10 @@
   .form { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: center; }
   .form input:not([type=checkbox]), .form textarea, .form select { width: 100%; }
   .form textarea { min-height: 70px; }
+  @media (max-width: 480px) {
+    .card { padding: 10px; }
+    .form { grid-template-columns: minmax(0, 1fr); }
+  }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .actions .left { margin-right: auto; }
   .err { min-height: 1.2em; margin-top: 8px; }
@@ -213,10 +214,22 @@ const folded = (() => {
   }
 })();
 function slug(text) { return "p-" + text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
+// Allow only page headings, registered panel roots and the terrain shortcut.
+// The URL never supplies a DOM selector, element ID or markup.
+const destinations = new Map();
+if (HOME) {
+  for (const id of ["top-receivers", "top-stations", "top-health", "top-feed"]) {
+    destinations.set("#" + id, document.getElementById(id));
+  }
+}
+function fragmentTarget() {
+  const key = location.hash;
+  return key.length <= 99 ? destinations.get(key) : undefined;
+}
 // Let real links update history and keep modified clicks working. A target
 // can arrive later when its panel script loads, or be inside a folded panel.
 function showFragment() {
-  const target = $(location.hash.slice(1));
+  const target = fragmentTarget();
   const panel = target?.closest(".panel");
   for (const link of $("jump").children) {
     if (link.hash === "#" + (panel || target)?.id) {
@@ -224,20 +237,26 @@ function showFragment() {
       sdrboxNav.reveal(link);
     } else link.removeAttribute("aria-current");
   }
-  if (!target || (!panel && !target.matches("h2[id^='top-']"))) return;
+  if (!target) return;
   if (panel?.classList.contains("folded")) panel.querySelector("button.fold").click();
   if (target.matches("details")) target.open = true;
-  const heading = target.matches("details") ? target.querySelector("summary") : panel?.querySelector("h2") || target;
+  const heading = (target.matches("details") && target.querySelector("summary")) || panel?.querySelector("h2") || target;
   if (heading.matches("h2")) heading.tabIndex = -1;
   heading.focus({preventScroll: true});
   target.scrollIntoView({block: "start"});
 }
 window.addEventListener("hashchange", showFragment);
-$("jump").addEventListener("click", (e) => {
-  // Following the same link twice does not trigger hashchange.
-  if (e.target.hash === location.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) showFragment();
+document.addEventListener("click", (e) => {
+  // Following the same panel link twice (including from another panel)
+  // does not trigger hashchange. Respect modified clicks and custom actions.
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const link = e.target.closest('a[href^="#"]');
+  if (link?.hash && link.hash === location.hash && !link.target && fragmentTarget()) {
+    e.preventDefault();
+    showFragment();
+  }
 });
-if (HOME && location.hash.startsWith("#top-")) requestAnimationFrame(showFragment);
+if (fragmentTarget()) requestAnimationFrame(showFragment);
 function adopt(box) {
   // A fold button on the panel's heading, and a link in the jump bar.
   const h = box.querySelector("h2");
@@ -261,7 +280,11 @@ function adopt(box) {
   a.href = "#" + box.id; a.textContent = name;
   $("jump").appendChild(a);
   $("jump").hidden = false;
-  if (box.contains($(location.hash.slice(1)))) requestAnimationFrame(showFragment);
+  if (/^p-[a-z0-9-]{1,96}$/.test(box.id)) destinations.set("#" + box.id, box);
+  const terrain = box.querySelector("details#rm-terrain-tools");
+  if (terrain) destinations.set("#rm-terrain-tools", terrain);
+  const target = fragmentTarget();
+  if (target && box.contains(target)) requestAnimationFrame(showFragment);
 }
 const realPush = sdrbox.panels.push.bind(sdrbox.panels);
 sdrbox.panels.push = (p) => {

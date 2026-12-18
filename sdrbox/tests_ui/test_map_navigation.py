@@ -14,6 +14,12 @@ def test_mobile_navigation_and_panel_history(page):
     log_in(page)
     expect(page.locator("#stations tr").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 375
+    page.locator("#add-station").click()
+    expect(page.locator("#edit-dlg")).to_be_visible()
+    assert page.locator("#f-device").bounding_box()["width"] >= 275
+    page.keyboard.press("Escape")
+    page.locator('#jump a[href="#top-stations"]').click()
+    expect(page.locator("#top-stations")).to_be_focused()
     tabs = page.locator("#pages a:not([hidden])")
     tabs.first.press("End")
     expect(tabs.last).to_be_focused()
@@ -78,6 +84,11 @@ def test_terrain_link_opens_folded_map_and_focuses_tools(page, server):
     page.set_viewport_size({"width": 375, "height": 667})
     log_in(page)
     page.evaluate("localStorage.setItem('sdrbox.folded', JSON.stringify(['p-rf-map']))")
+    # A real control ID outside the navigation allowlist cannot unfold a panel.
+    page.goto(server["url"] + "/spectrum#rm-locate")
+    expect(page.locator("#sv-wizard")).to_be_attached()
+    expect(page.locator("#p-rf-map button.fold")).to_have_attribute("aria-expanded", "false")
+    page.goto(server["url"])
     page.goto(server["url"] + "/spectrum#rm-terrain-tools")
     summary = page.locator("#rm-terrain-tools summary")
     expect(summary).to_be_focused()
@@ -91,6 +102,12 @@ def test_terrain_link_opens_folded_map_and_focuses_tools(page, server):
     page.go_back()
     expect(summary).to_be_focused()
     expect(page.locator("#rm-terrain-check")).to_be_visible()
+    # The survey shortcut may point to the current fragment after folding.
+    expect(page.locator("#rm-terrain-area")).to_be_enabled()
+    page.locator("#p-rf-map button.fold").click()
+    page.locator("#sv-tiles").click()
+    expect(summary).to_be_focused()
+    expect(page.locator("#rm-terrain-area")).to_have_value("50k")
 
 
 def test_large_rf_map_and_controls_fit_together(page, server):
