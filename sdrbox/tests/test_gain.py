@@ -507,3 +507,38 @@ def test_tune_now_runs_sdrdsp_on_the_simulator(api):
     assert res["band_key"] == "2m" and res["label"].endswith("dB") and res["steps"]
     rec = api.ext.store.record("rtlsdr:00000003", "2m")
     assert rec["method"] == "quick" and rec["measure"]["rise_db"] >= 0
+
+
+def test_launch_plan_keeps_adsb_merging_and_bias_tee(tmp_path):
+    """Regression: the launcher dropped adsb_hub, adsb_slots and the radio's
+    bias_tee, so a gain-managed ADS-B station served Beast on 30005 itself and
+    the merged readsb, which needs that port, kept exiting."""
+    from dataclasses import asdict
+
+    from sdrbox.commands import Settings, build
+    from sdrbox.config import Device, DeviceSpec, Station
+
+    st = Station(name="adsb", device="rtl", run="decoder", freq=1090e6, decoder="readsb")
+    dev = Device("rtlsdr", "00000001", "RTL")
+    spec = DeviceSpec(name="rtl", match={"driver": "rtlsdr"}, bias_tee=True, power=("1-1", "2"))
+    settings = Settings(
+        demo=False,
+        data_dir=tmp_path,
+        location=(46.0, 6.0),
+        adsb_hub=True,
+        adsb_hub_port=30005,
+        adsb_slots={"airspy": 0, "rtl": 2},
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(
+        json.dumps(
+            {"station": asdict(st), "device": asdict(dev), "spec": asdict(spec),
+             "settings": asdict(settings)},
+            default=str,
+        )
+    )  # fmt: skip
+    _, st2, dev2, spec2, settings2 = gain._load_plan(path)
+    assert spec2 == spec and settings2 == settings
+    cmd = build(st2, dev2, spec2, settings2)
+    assert cmd[cmd.index("--net-bo-port") + 1] == "30202"
+    assert "--enable-biastee" in cmd
