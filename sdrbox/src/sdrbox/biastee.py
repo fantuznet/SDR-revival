@@ -342,12 +342,17 @@ def cmd_launch(args, out) -> int:
         cmd = cmd[1:]
     if not cmd:
         return 0
+    return run_program(cmd)
+
+
+def run_program(cmd: list[str]) -> int:
+    """Become `cmd` (POSIX exec), or run it and return its exit code."""
     sys.stdout.flush()
     sys.stderr.flush()
     try:
         if os.name == "posix":
             os.execvp(cmd[0], cmd)  # the supervisor's process becomes the program
-            return 127  # not reached (only when execvp is replaced in tests)
+            return 127  # not reached
         # Windows has no exec: an emulated one would end this process early
         # and the supervisor would restart a job that still runs.
         return subprocess.call(cmd)

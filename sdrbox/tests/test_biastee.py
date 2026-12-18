@@ -265,10 +265,10 @@ def fake_soapy(monkeypatch, fail=False, reads="true"):
 def test_launch_sets_it_then_runs_the_program(monkeypatch):
     written = fake_soapy(monkeypatch)
     ran = []
-    monkeypatch.setattr(biastee.os, "execvp", lambda f, a: ran.append(a))
+    monkeypatch.setattr(biastee, "run_program", lambda a: ran.append(a) or 0)
     args = SimpleNamespace(args="driver=airspy,serial=a7", key="biastee", state="on",
                            cmd=["--", "prog", "x"])  # fmt: skip
-    assert biastee.cmd_launch(args, None) == 127
+    assert biastee.cmd_launch(args, None) == 0
     assert written == [("driver=airspy,serial=a7", "biastee", "true")]
     assert ran == [["prog", "x"]]
 
@@ -276,7 +276,7 @@ def test_launch_sets_it_then_runs_the_program(monkeypatch):
 def test_launch_refuses_to_start_when_on_failed(monkeypatch):
     fake_soapy(monkeypatch, fail=True)
     monkeypatch.setattr(biastee.time, "sleep", lambda s: None)
-    monkeypatch.setattr(biastee.os, "execvp", lambda f, a: pytest.fail("must not run"))
+    monkeypatch.setattr(biastee, "run_program", lambda a: pytest.fail("must not run"))
     args = SimpleNamespace(args="driver=bladerf", key="biastee_rx", state="on", cmd=["prog"])
     assert biastee.cmd_launch(args, None) == 1
 
@@ -285,7 +285,7 @@ def test_launch_runs_anyway_when_off_could_not_be_checked(monkeypatch):
     fake_soapy(monkeypatch, fail=True)
     monkeypatch.setattr(biastee.time, "sleep", lambda s: None)
     ran = []
-    monkeypatch.setattr(biastee.os, "execvp", lambda f, a: ran.append(a))
+    monkeypatch.setattr(biastee, "run_program", lambda a: ran.append(a) or 0)
     args = SimpleNamespace(args="driver=airspy", key="biastee", state="off", cmd=["prog"])
     biastee.cmd_launch(args, None)
     assert ran == [["prog"]]
@@ -310,3 +310,9 @@ def test_cli_status_and_info(tmp_path):
     out = __import__("io").StringIO()
     assert main(["bias-tee", "info"], out) == 0
     assert "bladeRF 1 (x40, x115) has no bias tee" in out.getvalue()
+
+
+def test_run_program_returns_the_exit_code_without_exec(monkeypatch):
+    monkeypatch.setattr(biastee.os, "name", "nt")
+    assert biastee.run_program([sys.executable, "-c", "raise SystemExit(3)"]) == 3
+    assert biastee.run_program(["no-such-program-xyz"]) == 127
