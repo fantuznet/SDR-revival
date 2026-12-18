@@ -806,6 +806,16 @@ token on its first start (without printing it to the journal). Read it with
 With a token, the page asks for it once per browser and keeps a login cookie
 for 30 days.
 
+Copy the complete line, including any hyphens and underscores. **Show token**
+lets you check the pasted text in private. Submitting hides it again and
+removes surrounding whitespace. Internal spaces are significant. If login
+fails, check the address, clear any saved password and read the current
+token on the box. A custom `--token-file` overrides the packaged path.
+
+If the token has been shared, replace it when the radios are idle. This
+restarts the dashboard, interrupts running jobs and signs out all browsers.
+Keep the replacement private and update any clients that use the old value.
+
 ```bash
 sudo sdrbox token               # writes /etc/sdrbox/token (root:plugdev, 0640), prints it
 sudo systemctl restart sdrbox

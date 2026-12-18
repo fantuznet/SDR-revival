@@ -793,12 +793,8 @@
     pan((n + s) / 2, (e + w) / 2);
   }
 
+  bindDashboardLogin(start);
   window.sdrmap = {
-    async login() {
-      const r = await api("/api/login", {method: "POST", json: {token: $("login-token").value}});
-      if (!r.ok) { $("login-err").textContent = "Wrong token"; return; }
-      $("login").hidden = true; start();
-    },
     state: () => ({view: {...view}, traffic, sats, home, survey: !!survey, adsbrange: !!adsbcmp, counts: counts(), replay}),
   };
 

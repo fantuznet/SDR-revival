@@ -168,7 +168,7 @@ def log_in(page):
     expect(page.locator("#login")).to_be_visible()
     page.fill("#login-token", "wrong")
     page.click("#login button[type=submit]")
-    expect(page.locator("#login-err")).to_have_text("wrong token")
+    expect(page.locator("#login-err")).to_contain_text("Wrong token")
     page.fill("#login-token", TOKEN)
     page.click("#login button[type=submit]")
     expect(page.locator("#login")).to_be_hidden()

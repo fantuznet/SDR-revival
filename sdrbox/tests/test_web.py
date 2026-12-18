@@ -218,6 +218,14 @@ def test_token_login_cookie_and_bearer(token_client):
     assert c.get("/api/status").status_code == 401
 
 
+def test_login_trims_edges_only_and_rejects_invalid_input(token_client):
+    for wrong in ("s3cret- token", "s3cret–token", 123, None):
+        response = token_client.post("/api/login", json={"token": wrong})
+        assert response.status_code == 401
+        assert "set-cookie" not in response.headers
+    assert token_client.post("/api/login", json={"token": "  s3cret-token\r\n"}).status_code == 200
+
+
 def test_https_login_cookie_is_secure(token_client):
     r = token_client.post("https://testserver/api/login", json={"token": "s3cret-token"})
     assert r.status_code == 200 and "Secure" in r.headers["set-cookie"]

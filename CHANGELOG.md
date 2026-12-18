@@ -11,7 +11,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- Check a pasted token with **Show token** on all four dashboard login
+  forms. Login ignores surrounding whitespace and explains how to recover
+  from a mismatch, a busy server or a connection failure.
 
 ## [0.13.0] - 2026-12-18
 
