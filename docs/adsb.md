@@ -204,6 +204,15 @@ adsb:
   window: 900          # seconds the comparison looks back
 ```
 
+If the health check says **the merged readsb keeps exiting**, the reason
+follows it, in readsb's own words, and the same line goes to the journal
+(`journalctl -u sdrbox | grep "merged readsb"`). The usual one is a port
+already taken ("Address already in use"): `ss -ltnp | grep 3000` names the
+program holding it. Up to 0.11.0, a station whose gain sdrbox manages (no
+`gain:` set) served Beast on 30005 itself instead of its own feeder port, so
+the merged readsb could never start; a station's log line `invoked by:
+readsb ... --net-bo-port 30005` shows that case.
+
 ### Comparing the receivers
 
 The dashboard's **ADS-B receivers** panel puts the running receivers side

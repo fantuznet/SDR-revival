@@ -2,6 +2,7 @@ import io
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -315,3 +316,19 @@ def test_hub_stops_an_unterminated_output_flood(tmp_path):
     assert wait_for(lambda: hub.proc is not None and hub.proc.poll() is not None)
     assert wait_for(lambda: any("output refused" in line for line in hub.log))
     assert hub.problem and "exceeded" in hub.problem
+
+
+def test_hub_says_why_readsb_exited(tmp_path, capsys):
+    """A taken port was reported only as "keeps exiting"; now readsb's own
+    error reaches the health check and the journal."""
+    err = "Error opening the listening port 30005 (Beast TCP output): bind: Address already in use"
+    hub = adsb.Hub(["sh", "-c", f"echo starting; echo '{err}'; exit 1", str(tmp_path / "j")])
+    hub.ensure(0.0)
+    hub.proc.wait(5)
+    time.sleep(0.2)  # the reader thread drains the pipe
+    hub.ensure(1.0)
+    assert hub.exit_reason.startswith("opening the listening port 30005")
+    assert "ss -ltnp" in hub.exit_reason
+    assert hub.summary()["exit_reason"] == hub.exit_reason
+    assert "merged readsb exited (1): opening the listening port 30005" in capsys.readouterr().err
+    assert adsb.exit_reason(["readsb starting up.", "Normal exit."]) is None
