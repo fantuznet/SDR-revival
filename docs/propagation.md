@@ -19,8 +19,12 @@ project's made-up point (46.5, 7.0). Your real position stays in
 
 ## Terrain
 
-Heights come from one-degree tiles in `/var/lib/sdrbox/dem` (or
-`$SDRDSP_DEM`):
+Use [Terrain tiles in the dashboard](rf-map.md#download-terrain-in-the-dashboard)
+to prepare an area without a shell. The dashboard and command-line tools
+read the same one-degree tiles when running with the same DEM directory.
+`$SDRDSP_DEM` overrides the default of `/var/lib/sdrbox/dem` when the box
+directory is writable, otherwise `~/.cache/sdrdsp/dem`. Manually supplied
+files take priority over dashboard downloads in `dashboard-glo30/`.
 
 - **Copernicus GLO-30** (30 m, free licence, no account) from the
   [public AWS bucket](https://registry.opendata.aws/copernicus-dem/);
@@ -31,6 +35,14 @@ Heights come from one-degree tiles in `/var/lib/sdrbox/dem` (or
 The GeoTIFF reader is numpy and zlib only (tiles or strips, Deflate,
 predictors 2 and 3), checked against a real Copernicus tile, so no GDAL
 is needed. `--demo-terrain` uses a made-up valley, ridge and peak instead.
+
+The reader accepts grids up to 4,096 samples per side, GeoTIFFs up to
+96 MiB and decoded blocks up to 16 MiB. A visibility calculation samples
+at most 8,192 points per path in batches of up to 65,536 points across
+paths. The RF map and band comparison share visibility results and a
+budget of 256 million samples and 4,096 distinct masks. Reduce the area
+or detail if the map reaches either limit. A terrain grid must have 2 to
+1,024 cells per side and stay clear of the poles.
 
 | Command | What it gives |
 | --- | --- |

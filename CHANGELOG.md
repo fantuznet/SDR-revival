@@ -11,8 +11,33 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Download Copernicus terrain from the RF map, check a 50 km antenna
+  survey area, view elevation offline and clear dashboard downloads.
+- Measure DAB or known carriers in the Calibration panel. Export clock
+  history and save a verified result to a matching receiver configuration.
+- Select a receiver on the antenna coverage map, expand the display,
+  compare compatible surveys and export results as CSV or JSON.
+
+### Changed
+
+- Larger responsive RF and traffic maps, keyboard navigation and section
+  links that work with browser history.
+- Terrain shadows reuse calculations across bands and limit memory and
+  sampling work. Surveys skip incomplete skylines.
+- DAB acquisition respects configured antenna power and driver settings.
+  Check bias tee safety before connecting an antenna.
+
 ### Fixed
 
+- RF map version mismatches and failed refreshes now clear obsolete data
+  and explain how to recover. Walking surveys wait for a fresh location.
+- GPS validates position and satellite messages. Clock saves recheck the
+  receiver and reject stale, simulated and unreliable readings.
+- Carrier estimates exclude the receiver's DC peak and account for a
+  shared sampling clock. Airspy firmware corrections reject simulated
+  and incompatible log entries.
 - Release preparation waits for GitHub to list a newly created draft before
   uploading assets, with four bounded retries and a single creation attempt.
 

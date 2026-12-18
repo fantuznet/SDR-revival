@@ -969,7 +969,9 @@
     const meas = data.measurements || {count: 0};
     if (meas.count) text += `, ${meas.count} measured point${meas.count > 1 ? "s" : ""}`;
     if (cov && !$("rm-demo").checked) {
-      if (n || imp.length) text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
+      if (n || imp.length || $("rm-layer").value !== "elevation_m") {
+        text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
+      }
       $("rm-fetch").textContent = cov.fraction >= 0.98 ? "Refresh this area" : "Get open data for this area";
       $("rm-fetch").classList.toggle("primary", cov.fraction < 0.98);
     }

@@ -37,6 +37,11 @@ from its page. Links to a panel work from anywhere:
 `https://<box>:8080/track#p-tdoa` opens the Tracking page at the TDOA panel,
 unfolded.
 
+Use Left and Right to move focus along the tab bar, Home or End to reach
+the edges and Enter to follow a link. Section links open folded panels.
+Browser Back returns to the previous section, including after checking
+terrain from an antenna survey.
+
 Why these groups: similar tools split by job rather than by component.
 OpenWebRX+ keeps the receiver, the map and the settings apart; tar1090 is a
 page for aircraft only; Home Assistant and Grafana dashboards put each area
@@ -463,10 +468,20 @@ at most).
 The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
 MHz in a sky plot, each radio's clock error measured against GPS next to the
 `ppm:` it runs with, and the latest position fix. Snapshots run by
-themselves on idle radios (every 30 min); **Measure clock** and **Get
-position** ask for one now, **Apply** writes a measured ppm to the stations
-file and **Use as station location** sets `location:` (both with
-`--allow-edit`). A snapshot gives way when a station starts on its radio.
+themselves on idle radios every 30 minutes. **Measure clock** and **Get
+position** request one now. **Apply** needs a recent, reliable result from
+the same radio and `--allow-edit` to write its correction. **Use as station
+location** follows the RF map's location permissions and can save a fix
+to the dashboard location file even when station editing is disabled.
+A snapshot gives way when a station starts on its radio.
+
+## Calibration panel
+
+Open **Spectrum & RF → Calibration** to measure a free radio against DAB
+or a continuous carrier. Check the antenna and bias tee first. A real
+measurement goes to the clock log. Review it before choosing **Save** to
+update the stations file. See [Calibration](calibration.md) for supported
+references, quality checks and history export.
 
 ## Traffic map
 
@@ -495,12 +510,16 @@ The heatmap is built from what the box knows about the area: open data
 readings ([Measured points](#measured-points-a-real-survey)). Nothing is
 made up: with neither, or without a position, the panel shows the real map
 alone and says what is missing. **made-up demo town** shows sdrdsp's demo
-scene on purpose (to try the panel), **terrain** shadows transmitters with
-the terrain tiles, **measured points** shows or hides the readings.
-Terrain shading is slow (about 10 s per map on a fast PC, minutes at the
-finest detail on an old one): the panel shows how long it has been working,
-**Cancel** stops it, and choosing another band or option replaces the map
-being computed instead of queueing behind it (here and on the box).
+scene on purpose. **Measured points** shows or hides the readings.
+
+To view terrain alone, choose a location and open **Terrain tiles**.
+Use **Download missing tiles** or **Show elevation**. The
+[dashboard walkthrough](rf-map.md#download-terrain-in-the-dashboard)
+covers offline use, coverage, storage and privacy. **Terrain shadows**
+uses local elevations to model obstructions between transmitters and
+receivers. Large areas, dense transmitter lists and fine grids take
+longer. **Cancel** stops a calculation. Changing a band or map option
+replaces the current calculation.
 `GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`
 (`&lat=..&lon=..` for another spot than the box), `POST /api/rfmap/cancel`.
 
@@ -564,9 +583,12 @@ that station stops for the reading and starts again, as the Antenna
 survey does. Radios on edge nodes and radios that don't reach the
 frequency are greyed out.
 
-**Start walking** repeats it while this device moves: every 10 to 60 s,
-once it has moved 10 to 100 m since the last reading. Keep the page open
-(and the screen on) while walking; **Stop walking** ends it.
+**Start walking** repeats a reading every 10 to 60 s once this device
+has moved 10 to 100 m. The browser needs location permission over trusted
+HTTPS or localhost. If that is unavailable, use **where I click on the
+map** for individual readings. Walking waits for a fresh fix and releases
+the location watch on **Stop walking** or when leaving the page. Keep the
+page open and screen on during a walk.
 
 How readings shape the map: a reading is dBFS from one radio at one gain,
 so readings are compared only with others from the same radio, gain and
@@ -836,6 +858,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/spectrum` | the views running now, their pages and rows |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
+| `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
+| `GET /api/calibration/history.json` | download recent clock history, including GPS |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 | `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |
@@ -849,7 +873,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
 | `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
-| `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=&lat=&lon=` | the RF map layers, quiet sites and band strip ([RF map panel](#rf-map-panel)) |
+| `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=&elevation=&lat=&lon=` | RF layers, quiet sites and band strip. Use `elevation=1` for local heights, `terrain=1` to model shadows ([RF map panel](#rf-map-panel)) |
+| `GET`, `POST`, `DELETE /api/rfmap/terrain?lat=&lon=&radius=` | check local tiles, download missing tiles or clear dashboard downloads in this area |
+| `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
