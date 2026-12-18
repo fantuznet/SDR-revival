@@ -130,6 +130,13 @@ def test_windows_usn_parses_supported_record_versions(monkeypatch, major):
     assert fileio._windows_usn(7) == 42
 
 
+@pytest.mark.parametrize("usn", [0, -1])
+def test_windows_usn_treats_nonpositive_records_as_unavailable(monkeypatch, usn):
+    monkeypatch.setattr(fileio, "_windows_api", lambda: _fake_windows_usn_api(_usn_record(2, usn)))
+
+    assert fileio._windows_usn(7) is None
+
+
 def test_windows_usn_distinguishes_unsupported_from_malformed_and_io_errors(monkeypatch):
     monkeypatch.setattr(fileio, "_windows_api", lambda: _fake_windows_usn_api(error=50))
     assert fileio._windows_usn(7) is None

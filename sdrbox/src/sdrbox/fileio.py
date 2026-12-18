@@ -202,10 +202,12 @@ def _bounded_content_fingerprint(fd: int, current: os.stat_result) -> str:
 def _windows_usn(fd: int) -> int | None:
     """Read the NTFS/ReFS update sequence number.
 
-    Filesystems without a per-file USN are an expected compatibility case and
-    return ``None``.  Permission, I/O and malformed-record failures remain
-    errors: silently downgrading those would turn a fail-closed identity check
-    into a best-effort one.
+    Filesystems without a positive per-file USN are an expected compatibility
+    case and return ``None``. Permission, I/O and malformed-record failures
+    remain errors: silently downgrading those would turn a fail-closed identity
+    check into a best-effort one. An administrator can delete and recreate the
+    volume journal (and raw-volume writers can bypass it); those privileged
+    mutations are outside this service-owned-file race boundary.
     """
 
     api = _windows_api()
@@ -241,7 +243,10 @@ def _windows_usn(fd: int) -> int | None:
     usn_offset = 24 if major == 2 else 40 if major == 3 else -1
     if record_length > len(raw) or usn_offset < 0 or usn_offset + 8 > record_length:
         raise OSError("filesystem returned an invalid file USN record")
-    return int.from_bytes(raw[usn_offset : usn_offset + 8], "little", signed=True)
+    usn = int.from_bytes(raw[usn_offset : usn_offset + 8], "little", signed=True)
+    # Microsoft permits a successful record with File.Usn == 0 when no usable
+    # journal is active. Negative values are not valid change tokens either.
+    return usn if usn > 0 else None
 
 
 def _windows_change_time(fd: int) -> int:
