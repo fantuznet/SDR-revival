@@ -363,11 +363,14 @@ ONCE = [
     "/api/runs?limit=40",
     "/api/perf",
     "/api/calibration",
-    # Invent and RF map panels: the catalogue and the default map (the
-    # query exactly as rfmap.js asks for it).
+    # Invent and RF map panels: the catalogue, the empty real-data view and
+    # the explicit made-up town (the exact queries rfmap.js asks for). Keep
+    # both RF-map states: replay.js otherwise falls back by path and would
+    # answer the demo request with the recorded no-data response.
     "/api/invent",
     "/api/invent/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
+    "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",

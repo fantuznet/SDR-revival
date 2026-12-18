@@ -145,3 +145,18 @@ def test_dashboard_replay_is_the_real_page(open_page):
     expect(pg).to_have_url(re.compile(r"dashboard/track\.html$"))
     expect(pg.locator("#tdoa-map circle").first).to_be_attached()
     expect(pg.locator("#devices")).to_be_hidden()
+
+
+def test_dashboard_spectrum_replays_rfmap_demo(open_page):
+    """The replay keeps the empty real view and explicit demo town distinct."""
+    pg = open_page("dashboard/spectrum.html")
+    expect(pg.locator('#pages a[data-page="spectrum"]')).to_have_attribute("aria-current", "page")
+    expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
+
+    pg.locator("#rm-demo").check()
+    expect(pg.locator("#rm-note")).to_contain_text("Made-up demo town", timeout=10_000)
+    expect(pg.locator("#rm-summary")).to_contain_text("at the box score")
+    assert pg.locator("#rm-sites tr").count() > 1
+
+    pg.locator("#rm-demo").uncheck()
+    expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
