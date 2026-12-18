@@ -720,11 +720,13 @@ def noise_advice(noise: dict[str, list[dict]]) -> list[str]:
                     f"{device}: samples clip in {band[0] / 1e6:g}-{band[1] / 1e6:g} MHz at gain "
                     f"{row['gain']:g}: a strong nearby signal overloads it. Lower the gain or add a band filter."
                 )
-            by_band.setdefault(band, []).append((device, row))
-    for band, rows in by_band.items():
-        drivers = {r.get("driver") for _, r in rows}
-        if len(rows) < 2 or len(drivers) != 1:
-            continue  # dBFS of different radio types do not compare
+            # Different gain, bandwidth or antenna power can change the noise
+            # floor without any change in the local RF environment.
+            key = (band, row.get("driver"), row.get("gain"), row.get("rate"), row.get("bias_tee"))
+            by_band.setdefault(key, []).append((device, row))
+    for (band, *_), rows in by_band.items():
+        if len(rows) < 2:
+            continue
         rows.sort(key=lambda x: x[1]["floor_db"])
         (qd, q), (nd, nz) = rows[0], rows[-1]
         if nz["floor_db"] - q["floor_db"] >= 6:

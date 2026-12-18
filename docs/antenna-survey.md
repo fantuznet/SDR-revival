@@ -65,6 +65,15 @@ pagers, 2.4 GHz) and satellites (Meteor/NOAA weather 137 MHz, amateur
 satellites and the ISS on 2 m and 70 cm, GPS L1, GLONASS L1, Inmarsat,
 Iridium, HRPT). A radio skips the bands it cannot reach and says which.
 
+Noise checks use the radio's configured [bias tee](bias-tee.md). Check the
+DC warning before starting. A connected active antenna must accept the
+receiver's voltage. Power may remain on after a survey. On supported
+radios with no configured power request the sweep explicitly switches
+the port off, even after a powered station. These checks tune the receiver
+directly and do not compensate for an external upconverter's oscillator.
+Noise comparisons match the driver, band, gain, sample rate and requested
+antenna power.
+
 **extra bands** takes more, separated by commas or semicolons, as people
 write them: `144:146` or `144-146` (plain numbers are MHz), `430M..440M`,
 `137 to 138`, `144-146 MHz`, one frequency (`1090`, checked ±100 kHz), or a

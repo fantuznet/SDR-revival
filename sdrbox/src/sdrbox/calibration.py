@@ -223,10 +223,15 @@ def _carrier_offset(carrier: float) -> int:
     return max(100_000, round(carrier * 60e-6))
 
 
+def _identifiable(dev) -> bool:
+    """A display label cannot safely select a radio for an antenna-power change."""
+    return dev.has_serial and not any(c in dev.serial for c in ",=\0")
+
+
 def _radio_settings(config: cfg.Config, r: cfg.Resolved, bias: bool | None) -> dict[str, str]:
     """Apply a single-receiver override, never infer DC needs from signal quality."""
     dev = r.device
-    if dev.remote or not dev.serial or "," in dev.serial or dev.get("in_use"):
+    if dev.remote or not _identifiable(dev) or dev.get("in_use"):
         raise ValueError("Choose a free local radio with a unique serial number.")
     can_switch = biastee.controllable(dev.driver, dev, r.spec, config)
     if bias is not None and (not isinstance(bias, bool) or not can_switch):
@@ -1079,7 +1084,7 @@ def make_extension(args, config, manager):
                             if r.device
                             and not r.device.remote
                             and r.device.driver in bench.RANGE
-                            and r.device.serial
+                            and _identifiable(r.device)
                         ],
                     )
                 return overview
@@ -1104,7 +1109,7 @@ def make_extension(args, config, manager):
                     not r
                     or not r.device
                     or r.device.remote
-                    or not r.device.serial
+                    or not _identifiable(r.device)
                     or r.device.driver not in bench.RANGE
                 ):
                     raise HTTPException(422, "Choose a connected local radio with a serial number.")
@@ -1121,17 +1126,18 @@ def make_extension(args, config, manager):
                     dab, carrier, seconds = _reference(r, body)
                     bias = body.get("bias_tee")
                     _radio_settings(manager.config, r, bias)
-                    if bias is True and not allow_power(r):
+                    power = _bias_state(r, bias)
+                    if power and not allow_power(r):
                         raise HTTPException(
                             403, "Powering this antenna port requires --allow-edit."
                         )
-                    if (bias is True or "receiver_id" in body) and body.get(
-                        "receiver_id"
-                    ) != receiver_id(r):
+                    if (power or "receiver_id" in body) and body.get("receiver_id") != receiver_id(
+                        r
+                    ):
                         raise ValueError(
                             "Radio changed. Refresh the panel and check antenna power."
                         )
-                    if bias is True and body.get("confirm_dc") is not True:
+                    if power and body.get("confirm_dc") is not True:
                         raise ValueError("Confirm that the connected equipment accepts DC power.")
                     pending.pop(name, None)
                     if simulated:
@@ -1158,7 +1164,7 @@ def make_extension(args, config, manager):
                         finally:
                             manager.leases.release(key, OWNER)
                     reading = _measurement(r, data, dab=dab, carrier=carrier, simulated=simulated)
-                    reading["bias_tee"] = _bias_state(r, bias)
+                    reading["bias_tee"] = power
                     why = None
                     lock_warning = (
                         r.spec.clock == "external" and abs(reading["ppm"]) > bench.LOCKED_PPM_FAIL

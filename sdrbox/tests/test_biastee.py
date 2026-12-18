@@ -339,6 +339,11 @@ def test_multi_hook_sets_each_resolved_radio_and_limits_station_override():
 def test_multi_bias_limits_and_identity_checks():
     c = conf("airspy", {"bias_tee": True}, run="sdrdsp", command="multi", receivers="r.toml")
     st = c.stations["s"]
+    for key in ("label", "device_id"):
+        with pytest.raises(ValueError, match="serial"):
+            biastee.multi_bias(
+                st, cfg.resolve(c, [Device.from_kwargs({"driver": "airspy", key: "a7"})])
+            )
     for serial in ("", "a,driver=hackrf", "x" * 256):
         with pytest.raises(ValueError, match=r"serial|too long"):
             biastee.multi_bias(st, cfg.resolve(c, [Device("airspy", serial)]))

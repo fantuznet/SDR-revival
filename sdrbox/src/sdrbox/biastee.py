@@ -262,7 +262,7 @@ def multi_bias(st, radios) -> list[str]:
             on = wanted(st, spec)
         if on is None:
             continue
-        if not dev.serial or any(c in dev.serial + dev.remote for c in ",=\0"):
+        if not dev.has_serial or any(c in dev.serial + dev.remote for c in ",=\0"):
             raise ValueError(f"multi bias tee needs an unambiguous serial for {name}")
         target = f"{dev.driver}:serial={dev.serial}"
         if dev.remote:

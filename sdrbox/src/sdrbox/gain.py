@@ -284,7 +284,11 @@ def _load_plan(path: Path):
     st = Station(**{**plan["station"], "profiles": tuple(plan["station"].get("profiles", ()))})
     d = plan["device"]
     dev = Device(
-        d["driver"], d["serial"], d.get("label", ""), tuple(map(tuple, d.get("extra", ())))
+        d["driver"],
+        d["serial"],
+        d.get("label", ""),
+        tuple(map(tuple, d.get("extra", ()))),
+        serial_fallback=d.get("serial_fallback", False),
     )
     s = dict(plan["spec"])
     if s.get("power"):

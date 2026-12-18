@@ -66,6 +66,13 @@ shorted antenna, a signal generator or an unprotected receiver.
 Power shown in history records the requested setting. It cannot establish
 the actual voltage at the connector.
 
+API clients should read the receiver's `receiver_id` from
+`GET /api/calibration` and send it with `confirm_dc: true` when posting
+a powered capture to `/api/calibration/measure`. This includes inherited
+power. Set `bias_tee: false` to override a powered setting on a supported
+receiver. Refresh the identity after a restart, configuration change or
+radio swap.
+
 ### Choosing a reference
 
 The known-carrier field accepts a frequency such as `145M` or `10 MHz`.

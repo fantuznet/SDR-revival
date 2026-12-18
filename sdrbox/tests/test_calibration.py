@@ -640,8 +640,14 @@ def test_dashboard_log_window_and_cli_write_failure(tmp_path, conf, monkeypatch)
 
 def test_dab_uses_radio_settings_and_direct_sampling_for_hf(dashboard, conf):
     conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, bias_tee: true"))
-    ctx = dashboard()
-    assert ctx.client.post(MEASURE, json=DAB).status_code == 200
+    ctx = dashboard(edit=False)
+    radios = ctx.client.get("/api/calibration").json()["radios"]
+    radio_id = next(r["receiver_id"] for r in radios if r["device"] == "rtl")
+    for bad in ({}, {"receiver_id": radio_id}, {"receiver_id": "stale", "confirm_dc": True}):
+        assert ctx.client.post(MEASURE, json={**DAB, **bad}).status_code == 422
+    assert not ctx.calls and not ctx.manager.leases.all()
+    confirmed = {**DAB, "bias_tee": None, "receiver_id": radio_id, "confirm_dc": True}
+    assert ctx.client.post(MEASURE, json=confirmed).status_code == 200
     assert "biastee=true" in ctx.calls[0]
     conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, options: {direct_samp: 2}"))
     ctx = dashboard()
@@ -909,3 +915,30 @@ def test_capture_diagnostics_separate_probe_signal_and_rate_failures():
     assert "2.5 or 3" in cal._capture_error("Airspy driver did not advertise a supported rate")
     assert "USB" in cal._capture_error("error: discontinuous DAB capture")
     assert cal._capture_error("unknown driver output") is None
+
+
+@pytest.mark.parametrize(
+    "identity", [{"label": "Airspy R2"}, {"device_id": "0"}, {"serial": "x,y"}]
+)
+def test_reject_display_identity_before_power_or_capture(dashboard, identity):
+    from sdrbox.inventory import Device
+
+    ctx = dashboard()
+    config = ctx.manager.config
+    ctx.manager.resolved = cfg.resolve(
+        config, [Device.from_kwargs({"driver": "airspy", **identity})]
+    )
+    assert not ctx.client.get("/api/calibration").json()["radios"]
+    assert ctx.client.post(MEASURE, json={**DAB, "device": "airspy"}).status_code == 422
+    plans, reasons = cal.ppm_plans(
+        config,
+        ctx.manager.resolved,
+        ["airspy"],
+        dab="scan",
+        carrier=None,
+        seconds=5,
+        simulate=False,
+        bias=True,
+    )
+    assert not plans and "serial" in reasons[0]
+    assert not ctx.calls and not ctx.log.exists()

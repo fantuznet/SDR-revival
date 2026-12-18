@@ -103,7 +103,8 @@
     const val = (v) => (v == null ? "" : esc(String(v)));
     return `<tr data-dev="${esc(r.device)}">
       <td><label><input type="checkbox" class="sv-use" ${!prev.off && (prev.device || !ov.last_setup) ? "checked" : ""} ${r.problem ? "disabled" : ""}> <b>${esc(r.device)}</b></label>
-        <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div></td>
+        <div class="muted">${esc(r.driver)}${r.problem ? " · " + esc(r.problem) : ""}</div><div class="muted">now: ${busyText}</div>
+        ${r.bias_tee ? '<div class="note warn">Noise check uses antenna DC. Check the load before starting.</div>' : ""}</td>
       <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
       <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:200px">${types}</select>
@@ -124,7 +125,7 @@
   }
 
   function buildWizard() {
-    const key = JSON.stringify(ov.radios.map((r) => [r.device, r.problem, r.running.map((j) => j.station + j.state)]));
+    const key = JSON.stringify(ov.radios.map((r) => [r.device, r.problem, r.bias_tee, r.running.map((j) => j.station + j.state)]));
     if (key === radiosKey) return;
     const first = !radiosKey;
     radiosKey = key;
@@ -430,7 +431,7 @@
   // ---- result text ----
   function noiseRows(noise) {
     return (noise || []).map((n) => n.error ? `<div class="muted">noise: ${esc(n.error)}</div>`
-      : `<div>noise ${(n.band[0] / 1e6).toFixed(1)}-${(n.band[1] / 1e6).toFixed(1)} MHz: floor ${n.floor_db} dBFS · ${n.signals} signals · gain ${n.gain}${n.clip_pct >= 0.01 ? ` · <b style="color:var(--fail)">clipping ${n.clip_pct} %</b>` : ""}</div>`).join("");
+      : `<div>noise ${(n.band[0] / 1e6).toFixed(1)}-${(n.band[1] / 1e6).toFixed(1)} MHz: floor ${esc(n.floor_db)} dBFS · ${esc(n.signals)} signals · gain ${esc(n.gain)}${n.rate ? " · " + n.rate / 1e6 + " MS/s" : ""}${n.bias_tee == null ? "" : " · bias tee " + (n.bias_tee ? "on" : "off")}${n.clip_pct >= 0.01 ? ` · <b style="color:var(--fail)">clipping ${esc(n.clip_pct)} %</b>` : ""}</div>`).join("");
   }
 
   function receiverCard(r, noise) {

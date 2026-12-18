@@ -8,7 +8,7 @@ rest of sdrbox can be developed and tested without hardware.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -65,6 +65,13 @@ class Device:
     label: str = ""
     extra: tuple[tuple[str, str], ...] = field(default_factory=tuple)
 
+    serial_fallback: bool = False
+
+    @property
+    def has_serial(self) -> bool:
+        """Only a reported serial can identify a radio for antenna power control."""
+        return not self.serial_fallback and bool(self.serial.strip())
+
     @property
     def key(self) -> str:
         """Stable identity: driver plus serial number (plus '@node' on an edge node)."""
@@ -102,9 +109,20 @@ class Device:
     def from_kwargs(cls, kwargs: dict[str, str]) -> Device:
         kw = {str(k): str(v) for k, v in kwargs.items()}
         driver = kw.pop("driver", "unknown")
-        serial = kw.pop("serial", "") or kw.get("device_id", "") or kw.get("label", "")
+        reported = kw.pop("serial", "")
+        if kwargs.get("serial") is None:
+            reported = ""
+        # A label still helps inventory display and matching, but must never
+        # silently become a serial-number selector for an electrical switch.
+        serial = reported or kw.get("device_id", "") or kw.get("label", "")
         label = kw.pop("label", "")
-        return cls(driver=driver, serial=serial, label=label, extra=tuple(sorted(kw.items())))
+        return cls(
+            driver=driver,
+            serial=serial,
+            label=label,
+            extra=tuple(sorted(kw.items())),
+            serial_fallback=not reported,
+        )
 
 
 @dataclass(frozen=True)
@@ -181,7 +199,7 @@ def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) 
 def _in_use(dev: Device) -> Device:
     extra = dict(dev.extra)
     extra["in_use"] = "1"
-    return Device(dev.driver, dev.serial, dev.label, tuple(sorted(extra.items())))
+    return replace(dev, extra=tuple(sorted(extra.items())))
 
 
 class Backend(Protocol):
