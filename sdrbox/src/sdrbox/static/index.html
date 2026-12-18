@@ -218,7 +218,7 @@ const folded = (() => {
   }
 })();
 function slug(text) { return "p-" + text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
-// Allow only page headings, registered panel roots and the terrain shortcut.
+// Allow only page headings, registered panel roots and named RF Map shortcuts.
 // The URL never supplies a DOM selector, element ID or markup.
 const destinations = new Map();
 if (HOME) {
@@ -285,8 +285,9 @@ function adopt(box) {
   $("jump").appendChild(a);
   $("jump").hidden = false;
   if (/^p-[a-z0-9-]{1,96}$/.test(box.id)) destinations.set("#" + box.id, box);
-  const terrain = box.querySelector("details#rm-terrain-tools");
-  if (terrain) destinations.set("#rm-terrain-tools", terrain);
+  for (const section of box.querySelectorAll("details#rm-terrain-tools, details#rm-ham")) {
+    destinations.set("#" + section.id, section);
+  }
   const target = fragmentTarget();
   if (target && box.contains(target)) requestAnimationFrame(showFragment);
 }

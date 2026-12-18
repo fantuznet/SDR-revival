@@ -65,6 +65,13 @@
         #hw-card .banner.info { background:color-mix(in srgb, var(--accent) 12%, transparent); }
         #hw-card .grid td { padding:0; border:none; height:16px; min-width:12px; }
         #hw-card .grid th { padding:0 4px 0 0; border:none; font-weight:400; white-space:nowrap; }
+        #hw-card .hw-list { max-height:18rem; overflow:auto; margin:6px 0; }
+        #hw-card .hw-list th { position:sticky; top:0; background:var(--bg); }
+        #hw-card .hw-list td { overflow-wrap:anywhere; }
+        #hw-card .hw-list td a { white-space:nowrap; }
+        #hw-local { padding:8px 10px; margin-bottom:8px; border-radius:8px; background:var(--bg); }
+        #hw-local summary { font-weight:600; }
+        #hw-card .cols > div { min-width:0; }
         #hw-card .cols { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
         #hw-card details summary { cursor:pointer; }
         #hw-card .age { font-size:11px; color:var(--muted); }
@@ -76,7 +83,7 @@
       <div class="row" style="margin:0 0 6px;align-items:center;flex-wrap:wrap">
         <span class="muted small" id="hw-status" role="status">Loading…</span>
         <span style="flex:1"></span>
-        <button id="hw-refresh" class="small" title="Fetch every space weather source now">Refresh now</button>
+        <button id="hw-refresh" class="small" title="Fetch space weather now">Refresh now</button>
       </div>
       <div class="err small" id="hw-err" role="alert"></div>
       <div id="hw-where" class="small">
@@ -99,6 +106,17 @@
         </details>
         <div id="hw-where-msg" role="status"></div>
       </div>
+      <details id="hw-local">
+        <summary>Nearby repeaters <span class="muted small" id="hw-count"></span></summary>
+        <div class="row small" style="margin:8px 0;gap:10px;flex-wrap:wrap">
+          <input id="hw-filter" type="search" maxlength="64" placeholder="Call, MHz or mode" aria-label="Filter repeaters">
+          <a id="hw-directory" href="/spectrum#rm-ham">Manage directory in RF Map</a>
+          <span id="hw-local-note" role="status"></span>
+        </div>
+        <div class="hw-list" id="hw-sites"></div>
+        <div class="small muted">Select an output to map its frequency around the box. Callsign matches can be on any band.
+          A survey measures the noise floor across 1 MHz. Neither confirms repeater activity.</div>
+      </details>
       <div id="hw-body"></div>
       <h3>References</h3>
       <div class="cols small" id="hw-refs"></div>
@@ -244,13 +262,74 @@
     </div>`;
   }
 
+  // Directory and reception data stay on the box. Only pass a frequency
+  // to the map, never a callsign, transmitter position or capture command.
+  const spectrum = window.SDRBOX_REPLAY ? "spectrum.html" : "/spectrum";
+  $("hw-directory").href = spectrum + "#rm-ham";
+  function localSites(res) {
+    const local = res?.nearby, sites = local?.sites || [];
+    const filter = $("hw-filter").value.trim().toLowerCase();
+    const rows = sites.filter(s => [s.name, s.freq / 1e6, s.mode].join(" ").toLowerCase().includes(filter));
+    $("hw-count").textContent = local ? "· " + sites.length + (sites.length < local.total ? " of " + local.total : "") + " within 100 km" : "";
+    $("hw-local-note").textContent = local?.note || (local ? "" : "Checking the station directory…");
+    $("hw-filter").hidden = !sites.length;
+    const table = rows.map(s => {
+      const output = Number(s.freq);
+      const reading = s.survey ? num(s.survey.floor_db, 1) + " dBFS · " + ago(s.survey.time, res.now) : "—";
+      return `<tr><td><b>${esc(s.name)}</b></td>
+        <td><a href="${spectrum}?rx_hz=${output}#p-rf-map" title="View frequency in RF Map">${output / 1e6} MHz</a></td>
+        <td>${esc(s.mode || "—")}</td><td>${num(s.km, 1)} km · ${num(s.bearing)}°</td>
+        <td>${esc(s.heard.join(", ") || "—")}</td><td>${reading}</td></tr>`;
+    }).join("");
+    sdrbox.patch($("hw-sites"), table
+      ? `<table class="small"><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Range · true bearing</th>
+        <th>Call in logs · 24 h</th><th>Latest local survey</th></tr>${table}</table>`
+      : sites.length ? "No matching repeaters. Try a different filter." : "");
+  }
+  $("hw-filter").addEventListener("input", () => localSites(data));
+
+  let lookingUp = false, catalogue = null;
   function passes(res) {
     const p = res.passes || [];
-    const rows = p.slice(0, 8).map((x) => `<tr><td>${esc(x.satellite)}</td><td>${local(x.aos)} ${day(x.aos)}</td><td>${num(x.max_elevation, 0)}°</td><td>${num(x.minutes, 0)} min</td></tr>`).join("");
+    const rows = p.map(x => `<tr><td>${esc(x.satellite)}</td><td>${local(x.aos)} ${day(x.aos)}</td><td>${num(x.max_elevation, 0)}°</td><td>${num(x.minutes, 0)} min</td></tr>`).join("");
+    const satellites = new Map(p.filter(x => Number.isSafeInteger(x.norad)).map(x => [x.norad, x.satellite]));
+    if (!satellites.has(catalogue?.norad) || !res.can_lookup_downlinks) catalogue = null;
+    const controls = res.can_lookup_downlinks && !window.SDRBOX_REPLAY && satellites.size
+      ? `<div class="small muted">Look up downlinks by NORAD number. SatNOGS DB sees the number and the box’s network address.</div>
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin:6px 0">
+        ${[...satellites].map(([id, name]) => `<button class="small" data-downlinks="${id}" ${lookingUp ? "disabled" : ""}>Downlinks · ${esc(name)}</button>`).join("")}</div>` : "";
+    const result = catalogue?.downlinks?.map(d => `<tr>
+      <td>${d.freq / 1e6}${d.high ? "–" + d.high / 1e6 : ""} MHz</td>
+      <td>${esc(d.mode || "—")}</td><td>${esc(d.description)}</td></tr>`).join("");
+    const channels = catalogue
+      ? `<b>${esc(satellites.get(catalogue.norad))} · NORAD ${catalogue.norad}</b> · ${esc(catalogue.note)}
+        ${result ? `<div class="hw-list"><table class="small"><tr><th>Downlink</th><th>Mode</th><th>Description</th></tr>${result}</table></div>` : ""}
+        ${catalogue.fetched ? `<div class="age">Filtered catalogue from <a href="https://db.satnogs.org/about/" target="_blank" rel="noopener noreferrer">SatNOGS DB</a>
+        (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>) · fetched ${ago(catalogue.fetched, res.now)}</div>` : ""}` : "";
     return `<h3>Satellite passes, next 24 h</h3>
-      ${rows ? `<table class="small"><tr><th>Satellite</th><th>Rises</th><th>Max</th><th>Length</th></tr>${rows}</table>` : `<div class="small muted">${esc(res.passes_note || "No passes above the minimum elevation.")}</div>`}
-      ${rows && res.passes_note ? `<div class="age">${esc(res.passes_note)}</div>` : ""}`;
+      ${rows ? `<div class="hw-list"><table class="small"><tr><th>Satellite</th><th>Rises</th><th>Max</th><th>Length</th></tr>${rows}</table></div>` : `<div class="small muted">${esc(res.passes_note || "No passes above the minimum elevation.")}</div>`}
+      ${rows && res.passes_note ? `<div class="age">${esc(res.passes_note)}</div>` : ""}
+      ${controls}<div class="small" id="hw-downlinks" role="status">${lookingUp ? "Looking up downlinks…" : channels}</div>`;
   }
+
+  $("hw-body").addEventListener("click", async (event) => {
+    const norad = Number(event.target.closest("button[data-downlinks]")?.dataset.downlinks);
+    if (lookingUp || !data?.can_lookup_downlinks || !data.passes.some(p => p.norad === norad)) return;
+    lookingUp = true;
+    draw();
+    try {
+      const signal = window.AbortSignal?.timeout?.(TIMEOUT_MS);
+      const r = await api("/api/hamwx/downlinks/" + norad, {method:"POST", signal});
+      const reply = await r.json();
+      if (!r.ok || reply.norad !== norad) throw new Error(reply.detail || "Downlinks unavailable.");
+      catalogue = reply;
+    } catch (e) {
+      catalogue = {norad, note: e.message || "SatNOGS lookup failed. Try again later."};
+    } finally {
+      lookingUp = false;
+      draw();
+    }
+  });
 
   function stats(res) {
     const s = res.stats, r = res.radio || {};
@@ -469,6 +548,7 @@
   function draw() {
     const res = data;
     if (!res) return;
+    localSites(res);
     const sw = res.spacewx, nowSec = res.now;
     const fails = sw ? Object.values(sw.sources).filter((s) => s.error).length : 0;
     $("hw-status").textContent = !sw
@@ -503,7 +583,7 @@
     try {
       const r = await api("/api/hamwx/refresh", {method: "POST"});
       if (!r.ok) { $("hw-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
-      $("hw-status").textContent = "Fetching every source now…";
+      $("hw-status").textContent = "Fetching space weather now…";
       setTimeout(load, 8000); setTimeout(load, 25000);
     } finally { setTimeout(() => { btn.disabled = false; }, 5000); }
   });

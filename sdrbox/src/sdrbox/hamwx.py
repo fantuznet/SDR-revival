@@ -11,14 +11,15 @@ What a radio amateur checks before (and while) operating, on one card:
     WSPR spots per band, APRS stations                   WSPR / APRS logs
     references (band plans, rules, services)             static/hamwx.js
 
-Nothing is fetched or computed while a request waits: a background thread
+The regular snapshot never waits on external services. A background thread
 refreshes the space weather (each source at its own pace, see
 sdrdsp.spacewx.SOURCES), the passes and the statistics, and the API hands
 out the latest snapshot at once with the time each part was made. With no
 network the panel shows the cached copy and says how old it is.
 
     GET  /api/hamwx            the latest snapshot
-    POST /api/hamwx/refresh    fetch every source now (at most once a minute)
+    POST /api/hamwx/refresh    refresh weather (at most once a minute)
+    POST /api/hamwx/downlinks/{norad}   optional SatNOGS DB lookup for a listed pass
 
 Settings in the stations file (all optional):
 
@@ -41,6 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import hamdownlinks, hamlocal
 from .invent import PanelError, sdrdsp_json
 from .paths import native
 
@@ -140,7 +142,9 @@ def box_stats(store: Any, stations: dict, now: float, hours: int = 24) -> dict |
     }
 
 
-def radio_stats(wspr_log: Path, aprs_log: Path, now: float) -> dict | None:
+def radio_stats(
+    wspr_log: Path, aprs_log: Path, now: float, *, wspr_calls: set[str] | None = None
+) -> dict | None:
     """WSPR spots per band and per hour, APRS stations and packets, from the decoder logs."""
     from .radiolog import _modules, tail_lines
 
@@ -152,7 +156,9 @@ def radio_stats(wspr_log: Path, aprs_log: Path, now: float) -> dict | None:
     lines = tail_lines(wspr_log)
     if lines:
         spots = [s for s in (wspr.parse_all_wspr(ln, "", "") for ln in lines) if s]
-        recent = [s for s in spots if now - s["time"] <= 86400]
+        recent = [s for s in spots if 0 <= now - s["time"] <= 86400]
+        if wspr_calls is not None:
+            wspr_calls.update(s["tx_call"].upper() for s in recent if len(s["tx_call"]) <= 24)
         per_band: dict[str, dict] = {}
         for s in recent:
             b = per_band.setdefault(wspr.band(s["mhz"]), {"spots": 0, "calls": set()})
@@ -188,6 +194,12 @@ def make_extension(args, config, manager):
         cache_dir = SPACEWX_DIR
     from_dir = getattr(args, "spacewx_from_dir", None)
     offline = bool(getattr(args, "spacewx_offline", False))
+    allow_lookup = not (
+        offline
+        or from_dir
+        or getattr(settings, "demo", False)
+        or getattr(args, "simulate", None) is not None
+    )
     wspr_log = Path(getattr(args, "wspr_log", None) or "/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
     aprs_log = Path(getattr(args, "aprs_log", None) or "/var/lib/sdrbox/aprs/packets.log")
     observatory = getattr(args, "magnetic_observatory", None) or (
@@ -206,6 +218,8 @@ def make_extension(args, config, manager):
             self.spacewx_at = 0.0
             self.stats: dict | None = None
             self.radio: dict | None = None
+            self.nearby: dict | None = None
+            self.catalogue = hamdownlinks.Catalogue()
             self.stats_at = 0.0
             self.passes: list[dict] = []
             self.passes_note: str | None = None
@@ -228,7 +242,10 @@ def make_extension(args, config, manager):
 
         def moved(self, _where) -> None:
             """New position: weather, observatory and passes for the new place."""
-            self.passes_at = 0.0
+            with self.lock:
+                self.passes_at = 0.0
+                self.passes = []
+                self.nearby = None
             self._moved.set()
             self._force.set()
 
@@ -264,12 +281,19 @@ def make_extension(args, config, manager):
                 stats = box_stats(store, stations, now)
             except Exception as exc:  # a locked or broken database must not stop the panel
                 stats = {"error": str(exc)}
+            calls: set[str] = set()
             try:
-                radio = radio_stats(wspr_log, aprs_log, now)
+                radio = radio_stats(wspr_log, aprs_log, now, wspr_calls=calls)
             except Exception as exc:
                 radio = {"error": str(exc)}
+            location = self.location()
+            try:
+                nearby = hamlocal.nearby(args, manager, now, wspr_calls=calls)
+            except Exception:  # Keep other panels available if a local source fails.
+                nearby = {"sites": [], "total": 0, "note": "Local repeater data unavailable."}
             with self.lock:
                 self.stats, self.radio, self.stats_at = stats, radio, now
+                self.nearby = nearby if self.location() == location else None
 
         def update_passes(self) -> None:
             now = time.time()
@@ -285,7 +309,8 @@ def make_extension(args, config, manager):
             except Exception as exc:
                 passes, note = [], f"pass prediction failed: {exc}"
             with self.lock:
-                self.passes, self.passes_note, self.passes_at = passes, note, now
+                if self.location() == location:
+                    self.passes, self.passes_note, self.passes_at = passes, note, now
 
         def _loop(self) -> None:
             # The cached copy first (instant, no network), then a real refresh.
@@ -302,14 +327,14 @@ def make_extension(args, config, manager):
                     self._moved.clear()
                     self._force.clear()
                     force = False
-                    next_wx = next_passes = 0.0
+                    next_wx = next_stats = next_passes = 0.0
+                if now >= next_stats:
+                    self.update_stats()
+                    next_stats = time.time() + STATS_EVERY_S
                 if force or now >= next_wx:
                     self._force.clear()
                     self.update_spacewx(force=force)
                     next_wx = time.time() + SPACEWX_EVERY_S
-                if now >= next_stats:
-                    self.update_stats()
-                    next_stats = time.time() + STATS_EVERY_S
                 if now >= next_passes:
                     self.update_passes()
                     next_passes = time.time() + PASSES_EVERY_S
@@ -344,6 +369,8 @@ def make_extension(args, config, manager):
                     "busy": self.busy,
                     "stats": self.stats,
                     "radio": self.radio,
+                    "nearby": self.nearby,
+                    "can_lookup_downlinks": allow_lookup,
                     "stats_at": self.stats_at or None,
                     "passes": self.passes,
                     "passes_note": self.passes_note,
@@ -357,6 +384,21 @@ def make_extension(args, config, manager):
             @app.get("/api/hamwx")
             def hamwx():
                 return self.snapshot()
+
+            @app.post("/api/hamwx/downlinks/{norad}")
+            def downlinks(norad: int):
+                if not allow_lookup:
+                    raise HTTPException(
+                        403, "SatNOGS lookup is disabled in offline and demo modes."
+                    )
+                with self.lock:
+                    if not any(p.get("norad") == norad for p in self.passes):
+                        raise HTTPException(404, "Choose a satellite from the current pass list.")
+                # Never hold the dashboard snapshot lock across a remote request.
+                try:
+                    return self.catalogue.lookup(norad)
+                except LookupError as exc:
+                    raise HTTPException(503, str(exc)) from exc
 
             @app.post("/api/hamwx/refresh")
             def hamwx_refresh():
@@ -399,6 +441,7 @@ def predict_passes(
             out.append(
                 {
                     "satellite": name,
+                    "norad": orbit.catnr,
                     "aos": p.aos.isoformat(),
                     "los": p.los.isoformat(),
                     "max_elevation": p.max_elevation,
