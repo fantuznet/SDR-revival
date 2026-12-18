@@ -3,6 +3,7 @@ import io
 import threading
 import time
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -575,13 +576,19 @@ def run(*argv):
 
 
 @needs_sgp4
-def test_cli_schedule_list(tmp_path):
+def test_cli_schedule_list(tmp_path, monkeypatch):
+    # A 48-hour window after Friday's airband run contains no weekday evenings.
+    # Plan from the Thursday of the bundled TLE epoch in a fixed wall-clock zone.
+    monkeypatch.setattr("sdrbox.scheduler.Scheduler", partial(Scheduler, clock=Clock(T0), tz=UTC))
     code, text = run(
         "--config", str(EXAMPLE), "--simulate", "demo", "schedule", "list",
         "--tle-file", str(DATA / "sats.tle"), "--hours", "48", "--utc",
     )  # fmt: skip
     assert code == 0, text
-    assert "meteor-passes" in text and "METEOR-M2-" in text and "evening-airband" in text
+    assert "meteor-passes" in text and "METEOR-M2-" in text
+    assert any(
+        "2026-12-10 18:00:00" in row and "evening-airband" in row for row in text.splitlines()
+    )
     plain = tmp_path / "s.yaml"
     plain.write_text("devices: {}\nstations: {}\n")
     assert run("--config", str(plain), "schedule", "list") == (
