@@ -640,8 +640,14 @@ def test_dashboard_log_window_and_cli_write_failure(tmp_path, conf, monkeypatch)
 
 def test_dab_uses_radio_settings_and_direct_sampling_for_hf(dashboard, conf):
     conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, bias_tee: true"))
-    ctx = dashboard()
-    assert ctx.client.post(MEASURE, json=DAB).status_code == 200
+    ctx = dashboard(edit=False)
+    radios = ctx.client.get("/api/calibration").json()["radios"]
+    radio_id = next(r["receiver_id"] for r in radios if r["device"] == "rtl")
+    for bad in ({}, {"receiver_id": radio_id}, {"receiver_id": "stale", "confirm_dc": True}):
+        assert ctx.client.post(MEASURE, json={**DAB, **bad}).status_code == 422
+    assert not ctx.calls and not ctx.manager.leases.all()
+    confirmed = {**DAB, "bias_tee": None, "receiver_id": radio_id, "confirm_dc": True}
+    assert ctx.client.post(MEASURE, json=confirmed).status_code == 200
     assert "biastee=true" in ctx.calls[0]
     conf.write_text(STATIONS.replace("ppm: 1.5", "ppm: 1.5, options: {direct_samp: 2}"))
     ctx = dashboard()
@@ -811,3 +817,128 @@ def test_cli_never_logs_failed_or_synthetic_measurements_by_default(conf, tmp_pa
     assert code == 1 and "no measurement" in text and not custom.exists()
     assert run(conf, custom, "ppm", "rtl", "--dab", "12C", "--seconds", "nan")[0] == 2
     assert run(conf, custom, "ppm", "rtl", "--carrier", "77.5k")[0] == 2
+
+
+def test_airspy_power_on_is_scoped_to_one_confirmed_receiver(dashboard, conf):
+    conf.write_text(STATIONS.replace("clock: external", "clock: external, upconverter: spyverter"))
+    ctx = dashboard()
+    radios = ctx.client.get("/api/calibration").json()["radios"]
+    airspy = next(r for r in radios if r["device"] == "airspy")
+    assert airspy["bias_control"] and airspy["spyverter"] and not airspy["bias"]
+    assert airspy["volts"] == "4.5 V" and not airspy["busy"]
+    assert not next(r for r in radios if r["device"] == "nesdr")["bias_control"]
+    body = {
+        **DAB,
+        "device": "airspy",
+        "bias_tee": True,
+        "receiver_id": airspy["receiver_id"],
+        "confirm_dc": True,
+    }
+    for bad in (
+        {"bias_tee": "yes"},
+        {"bias_tee": 1},
+        {"receiver_id": "earlier-radio"},
+        {"confirm_dc": 1},
+        {"device": "nesdr"},
+    ):
+        assert ctx.client.post(MEASURE, json={**body, **bad}).status_code == 422
+    assert not ctx.calls and not ctx.log.exists()
+    ctx.result.update(ppm=0.02, ppm_timing=0.02, ppm_carrier=0.02, capture_rate=2.5e6)
+    assert ctx.client.post(MEASURE, json=body).status_code == 200
+    assert "biastee=true" in ctx.calls[-1] and "biastee=false" not in ctx.calls[-1]
+    assert ctx.client.post(MEASURE, json={**DAB, "device": "airspy"}).status_code == 200
+    assert "biastee=false" in ctx.calls[-1]
+    assert [e["bias_tee"] for e in cal.read(ctx.log)] == [True, False]
+    exported = ctx.client.get("/api/calibration/history.json").json()["measurements"]
+    assert exported == cal.read(ctx.log) and "receiver_id" not in exported[0]
+    assert cfg.load(conf).devices["airspy"].bias_tee is None
+    readonly = dashboard(edit=False)
+    assert readonly.client.post(MEASURE, json=body).status_code == 403
+
+
+def test_busy_inventory_and_explicit_off_on_configured_antenna(dashboard, conf):
+    conf.write_text(STATIONS.replace("clock: external", "clock: external, bias_tee: true"))
+    ctx = dashboard(edit=False)
+    key = ctx.manager.device_key("airspy")
+    ctx.manager.leases.acquire(key, "spectrum")
+    radios = ctx.client.get("/api/calibration").json()["radios"]
+    assert next(r for r in radios if r["device"] == "airspy")["busy"]
+    ctx.manager.leases.release(key, "spectrum")
+    ctx.result.update(CARRIER_RESULT)
+    response = ctx.client.post(MEASURE, json={**CARRIER, "device": "airspy", "bias_tee": False})
+    assert response.status_code == 200
+    assert "biastee=false" in ctx.calls[-1] and "biastee=true" not in ctx.calls[-1]
+    assert cfg.load(conf).devices["airspy"].bias_tee is True
+
+
+def test_cli_power_and_out_of_band_guard(conf, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_backend", lambda _: cli.SimulatedBackend(cli.DEMO_DEVICES))
+    log = tmp_path / "log.jsonl"
+    runner = fake_runner(
+        [
+            {"event": "calibration", **DAB_RESULT, "capture_rate": 3e6},
+            {
+                "event": "noisemap",
+                "suggested_gain": 15,
+                **noise("airspy", "bench", 15, 3, -50, -90),
+            },
+            {"event": "noisemap", "suggested_gain": 15, **noise("airspy", "roof", 15, 3, -50, -90)},
+        ]
+    )
+    monkeypatch.setattr(cal.bench, "run", runner)
+
+    def real(*argv):
+        out = io.StringIO()
+        args = cli.build_parser().parse_args(
+            ["--config", str(conf), "calibrate", "--log", str(log), *argv]
+        )
+        return args.func(args, out), out.getvalue()
+
+    assert real("ppm", "--dab", "scan", "--bias-tee")[0] == 2
+    assert real("ppm", "airspy", "rtl", "--dab", "scan", "--bias-tee")[0] == 2
+    assert real("ppm", "airspy", "--carrier", "10M")[0] == 1
+    assert real("noise", "nesdr", "--bias-tee")[0] == 2
+    assert not runner.calls
+    _, text = real("ppm", "airspy", "--dab", "scan", "--bias-tee")
+    assert "Power may persist" in text and "3 MS/s" in text
+    assert "biastee=true" in runner.calls[-1]
+    assert real("noise", "airspy", "--bias-tee", "--antenna", "bench")[0] == 0
+    assert "biastee=true" in runner.calls[-1]
+    assert real("noise", "airspy", "--antenna", "roof")[0] == 0
+    assert "biastee=false" in runner.calls[-1]
+    assert not cal.ranking(cal.read(log))
+
+
+def test_capture_diagnostics_separate_probe_signal_and_rate_failures():
+    assert "OpenWebRX+" in cal._capture_error("Could not query Airspy sample rates: no match")
+    assert "SpyVerter" in cal._capture_error("error: no DAB ensemble found")
+    assert "2.5 or 3" in cal._capture_error("Airspy driver did not advertise a supported rate")
+    assert "USB" in cal._capture_error("error: discontinuous DAB capture")
+    assert cal._capture_error("unknown driver output") is None
+
+
+@pytest.mark.parametrize(
+    "identity", [{"label": "Airspy R2"}, {"device_id": "0"}, {"serial": "x,y"}]
+)
+def test_reject_display_identity_before_power_or_capture(dashboard, identity):
+    from sdrbox.inventory import Device
+
+    ctx = dashboard()
+    config = ctx.manager.config
+    ctx.manager.resolved = cfg.resolve(
+        config, [Device.from_kwargs({"driver": "airspy", **identity})]
+    )
+    assert not ctx.client.get("/api/calibration").json()["radios"]
+    assert ctx.client.post(MEASURE, json={**DAB, "device": "airspy"}).status_code == 422
+    plans, reasons = cal.ppm_plans(
+        config,
+        ctx.manager.resolved,
+        ["airspy"],
+        dab="scan",
+        carrier=None,
+        seconds=5,
+        simulate=False,
+        bias=True,
+    )
+    assert not plans and "serial" in reasons[0]
+    assert not ctx.calls and not ctx.log.exists()

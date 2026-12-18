@@ -116,8 +116,8 @@
   .spark { width: 100%; height: 30%; margin-top: auto; }
 
   #login { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; justify-content: center; }
-  #login form { width: min(460px, 92vw); display: grid; gap: 14px; }
-  #login input { font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  #login form { max-height: 96vh; overflow: auto; overflow-wrap: anywhere; width: min(460px, 92vw); display: grid; gap: 14px; }
+  #login input { min-width: 0; font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
   #toast { position: fixed; left: 50%; bottom: calc(var(--nav) + 16px); transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 18px; z-index: 5; }
   @media (max-width: 480px) {
     :root { --bar: 52px; --nav: 64px; }
@@ -204,14 +204,15 @@
 <div id="login" hidden>
   <form id="login-form">
     <b style="font-size:22px">sdrbox kiosk</b>
-    <span class="muted">This box needs its dashboard token. The kiosk service passes it by itself when it can read /etc/sdrbox/token (docs/kiosk.md).</span>
-    <input id="login-token" type="password" autocomplete="current-password" placeholder="token">
+    <div class="muted small">On the box, read the dashboard token with <code>sudo cat /etc/sdrbox/token</code></div>
+    <input id="login-token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Token" required>
     <button class="primary" type="submit">Log in</button>
-    <span id="login-err" style="color:var(--fail)"></span>
+    <span role="alert" id="login-err" style="color:var(--fail)"></span>
   </form>
 </div>
 <div id="toast" hidden></div>
 
+<script src="/static/login.js"></script>
 <script src="/static/dom.js"></script>
 <script>
 // OpenWebRX+ is given as http://<box host name>:8073; other computers often
@@ -778,16 +779,7 @@ function showLogin() {
   if (live) { live.close(); live = null; }
   clearInterval(poller); poller = null;
 }
-$("login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const ok = await login($("login-token").value);
-  if (!ok) { $("login-err").textContent = "wrong token"; return; }
-  $("login").hidden = true; $("login-token").value = ""; $("login-err").textContent = ""; begin();
-});
-async function login(token) {
-  const r = await fetch("/api/login", {method: "POST", headers: {"X-Sdrbox": "1", "Content-Type": "application/json"}, body: JSON.stringify({token})});
-  return r.ok;
-}
+bindDashboardLogin(begin);
 
 let begun = false;
 function begin() {
@@ -806,7 +798,7 @@ function begin() {
   // swapped for the login cookie and dropped from the address bar.
   const m = /(?:^|[#&])token=([^&]+)/.exec(location.hash);
   if (m) {
-    await login(decodeURIComponent(m[1])).catch(() => false);
+    await postDashboardToken(decodeURIComponent(m[1])).catch(() => false);
     history.replaceState(null, "", location.pathname + location.search);
   }
   const auth = await (await fetch("/api/auth")).json().catch(() => ({}));

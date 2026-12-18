@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import biastee, coverage
+from . import coverage
 from .paths import native
 
 OWNER = "antenna survey"
@@ -435,6 +435,7 @@ class Survey:
                 {
                     "device": name,
                     "driver": entry.get("driver") or "",
+                    "bias_tee": bool(r.spec.bias_tee),
                     "problem": None if r.device is not None else r.problem,
                     "remote": bool(r.device is not None and r.device.remote),
                     "running": self._running_on(name),
@@ -686,7 +687,7 @@ class Survey:
 
     # -- noise ----------------------------------------------------------------
     def _noise(self, run: dict, rows: list[dict]) -> None:
-        from .calibration import _prefix
+        from .calibration import _prefix, _radio_settings
         from .capabilities import ranges
 
         extra = [NOISE_BANDS[k][2:] for k in run["setup"].get("noise_presets", [])]
@@ -696,8 +697,10 @@ class Survey:
             wanted = ([JOB_BAND[rx["job"]]] if rx["job"] in JOB_BAND else []) + extra
             wanted = list(dict.fromkeys(wanted))
             r = self.manager.resolved.get(dev)
-            driver = r.spec.match.get("driver", "") if r else ""
-            reach = ranges(driver, dict(r.spec.options), r.spec.upconverter) if r else []
+            driver = r.device.driver if r and r.device else ""
+            # The noise helper tunes RF directly. It cannot automatically
+            # translate an external converter's LO like a station can.
+            reach = ranges(driver, dict(r.spec.options)) if r else []
             bands = [
                 b for b in wanted if not reach or any(lo <= b[0] and b[1] <= hi for lo, hi in reach)
             ]
@@ -716,13 +719,19 @@ class Survey:
             elif r.device.remote:
                 run["noise"][dev] = [{"error": "radio on an edge node: run the noise check there"}]
                 continue
+            elif driver not in NOISE_GAIN:
+                run["noise"][dev] = [{"error": "Noise checks are unavailable for this driver."}]
+                continue
             else:
+                try:
+                    # Apply the same explicit DC policy as a calibration sweep.
+                    # A previous station can leave a controllable port powered.
+                    options = _radio_settings(self.manager.config, r, None)
+                except ValueError as exc:
+                    run["noise"][dev] = [{"error": str(exc)}]
+                    continue
                 target = f"{r.device.driver}:serial={r.device.serial}"
-                settings = [
-                    x
-                    for k, v in biastee.device_settings(r.spec, r.device.driver).items()
-                    for x in ("--setting", f"{k}={v}")
-                ]
+                settings = [x for k, v in options.items() for x in ("--setting", f"{k}={v}")]
             key = None
             if not run["demo"]:
                 try:
@@ -732,6 +741,9 @@ class Survey:
                     run["noise"][dev] = [{"error": f"radio busy: {exc}"}]
                     continue
             try:
+                if not run["demo"] and (key != r.device.key or r != self.manager.resolved.get(dev)):
+                    run["noise"][dev] = [{"error": "Receiver changed. Start a new survey."}]
+                    continue
                 argv = [
                     *_prefix(None, None),
                     "noisemap",
@@ -750,6 +762,11 @@ class Survey:
             finally:
                 if key:
                     self.manager.leases.release(key, OWNER)
+            if code:
+                run["noise"][dev] = [
+                    {"error": f"Noise check failed (exit {code}). Check the radio and sample rate."}
+                ]
+                continue
             got = []
             for line in out.splitlines():
                 if line.startswith('{"event": "noisemap"'):
@@ -759,6 +776,10 @@ class Survey:
                             {
                                 "band": row["band"],
                                 "gain": row["gain"],
+                                "rate": row.get("rate"),
+                                "bias_tee": bool(r.spec.bias_tee)
+                                if r and not run["demo"]
+                                else None,
                                 "floor_db": row["floor_db"],
                                 "peak_db": row["peak_db"],
                                 "signals": row["signals"],
@@ -767,8 +788,7 @@ class Survey:
                             }
                         )
             if not got:
-                tail = (out.strip().splitlines() or [f"exit {code}"])[-1]
-                got = [{"error": f"noise check failed: {tail}"}]
+                got = [{"error": "No noise readings returned. Check the sdrdsp installation."}]
             if skipped:
                 got.append(_skipped(skipped))
             run["noise"][dev] = got

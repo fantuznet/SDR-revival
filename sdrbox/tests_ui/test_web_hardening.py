@@ -164,3 +164,33 @@ def test_https_kiosk_never_embeds_http_auxiliary_service(dashboard_server):
         assert "cannot embed" in result["note"]
         assert page.locator("iframe[src^='http:']").count() == 0
         browser.close()
+
+
+@pytest.mark.parametrize("path", ["/", "/map", "/tx", "/kiosk"])
+def test_first_login_on_small_screen(dashboard_server, path):
+    with playwright.sync_playwright() as pw:
+        browser, page = launch(pw, viewport={"width": 360, "height": 400})
+        page.goto(dashboard_server["url"] + path)
+        panel = page.locator("#login")
+        expect(panel).to_be_visible()
+        field = panel.locator("#login-token")
+        expect(field).to_have_attribute("type", "password")
+        field.fill("   ")
+        panel.locator("[type=submit]").click()
+        expect(panel.locator("#login-err")).to_contain_text("Paste")
+        panel.locator("summary").click()
+        expect(panel.locator("details")).to_contain_text("systemctl restart sdrbox")
+        assert panel.locator("form").evaluate("f => f.scrollWidth <= f.clientWidth")
+        field.fill("  " + TOKEN + "  ")
+        panel.get_by_role("button", name="Show token").click()
+        expect(field).to_have_attribute("type", "text")
+        panel.get_by_role("button", name="Hide token").click()
+        expect(field).to_have_attribute("type", "password")
+        panel.get_by_role("button", name="Show token").click()
+        with page.expect_request("**/api/login") as submitted:
+            field.press("Enter")
+        assert submitted.value.post_data_json == {"token": TOKEN}
+        expect(panel).to_be_hidden()
+        expect(field).to_have_attribute("type", "password")
+        expect(field).to_have_value("")
+        browser.close()

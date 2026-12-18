@@ -556,11 +556,14 @@ def test_rfmap_fetch_needs_a_place_and_reports_offline(tmp_path, monkeypatch):
 
 
 def _radio_manager(demo=False, location=(46.51, 7.0), busy=False, gps=None):
+    from sdrbox.config import DeviceSpec
+    from sdrbox.inventory import Device
     from sdrbox.leases import LeaseManager
 
     def radio(driver, serial, remote=False, plugged=True):
-        spec = SimpleNamespace(match={"driver": driver}, options={}, upconverter=0)
-        dev = SimpleNamespace(driver=driver, serial=serial, remote=remote) if plugged else None
+        spec = DeviceSpec(driver, {"driver": driver})
+        extra = (("remote", "tcp://pi:55132"),) if remote else ()
+        dev = Device(driver, serial, extra=extra) if plugged else None
         return SimpleNamespace(spec=spec, device=dev, problem=None if plugged else "not found")
 
     resolved = {
@@ -689,3 +692,241 @@ def test_rfmap_measure_route_in_demo_mode(tmp_path):
     )
     assert imp.status_code == 200 and imp.json()["total"] == 4  # the same readings: kept once
     assert c.delete("/api/rfmap/data/measurements").json()["removed"]
+
+
+def test_survey_reports_only_available_position_sources():
+    gps = SimpleNamespace(last_fix={"time": 998, "lat": 52, "lon": 6})
+    manager = _radio_manager(gps=gps)
+    ext = rfmap.make_extension(SimpleNamespace(), None, manager)
+    ext.measurer.clock = lambda: 1000
+    app = FastAPI()
+    ext.routes(app)
+    client = TestClient(app)
+    url = "/api/rfmap/radios"
+    response = client.get(url).json()
+    assert response["position_source"] == "gps"
+    assert "lat" not in response and "lon" not in response
+    assert ext.measurer.position({})["source"] == "gps"
+    for bad in (
+        {"lat": 91},
+        {"lon": "nan"},
+        {"time": 400},
+        {"time": 1001},
+        {"time": None},
+        {"time": "broken"},
+        {"lat": True},
+        {"simulated": True},
+    ):
+        gps.last_fix = {"time": 998, "lat": 52, "lon": 6, **bad}
+        assert client.get(url).json()["position_source"] == "box"
+        assert ext.measurer.position({})["source"] == "box"
+    manager.settings.location = (51, 181)
+    assert client.get(url).json()["position_source"] is None
+    manager.settings.location = None
+    assert client.get(url).json()["position_source"] is None
+    for invalid in ("0", "7G", "nan", "3" * 49):
+        assert client.get(url, params={"freq": invalid}).status_code == 422
+
+
+def test_survey_uses_resolved_hardware_and_explicit_bias_defaults():
+    from dataclasses import replace
+
+    from sdrbox.inventory import Device
+
+    from sdrbox import rfmeasure
+
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        return 0, 'log\n{"event":"noisemap","floor_db":-72.5}'
+
+    man = _radio_manager()
+    air = man.resolved["gone"]
+    air.device = Device("airspy", "123")
+    air.spec = replace(air.spec, match={"serial": "123"}, bias_tee=True)
+    m = rfmeasure.Measurer(man, runner=runner)
+    radios = {r["device"]: r for r in m.radios(145e6)}
+    assert radios["gone"]["bias_control"] and radios["gone"]["bias"]
+    assert radios["gone"]["driver"] == "airspy" and radios["gone"]["gain"] == 15
+    assert not radios["rtl"]["bias_control"] and not radios["pi"]["bias_control"]
+    confirmed = {"confirm_dc": True, "receiver_id": radios["gone"]["receiver_id"]}
+    assert m.measure("gone", 145e6, confirmed)["bias_tee"] is True
+    assert "biastee=true" in calls[-1]
+    point = m.measure("gone", 145e6, {"antenna": "  rooftop  ", "bias_tee": False})
+    assert point["antenna"] == "rooftop" and point["bias_tee"] is False
+    assert "biastee=false" in calls[-1] and "biastee=true" not in calls[-1]
+    assert air.spec.bias_tee is True
+    assert m.measure("hackrf", 145e6, {})["bias_tee"] is False
+    assert "bias_tx=false" in calls[-1]
+    assert "bias_tee" not in m.measure("rtl", 145e6, {})
+    assert "--setting" not in calls[-1]
+    man.resolved["hackrf"].device = Device("hackrf", "1", extra=(("in_use", "1"),))
+    man.resolved["rtl"].device = Device("rtlsdr", "a,other")
+    radios = {r["device"]: r for r in m.radios(24e6)}
+    assert not radios["gone"]["ok"]  # the lower edge of the sweep is below 24 MHz
+    assert not radios["rtl"]["ok"] and not radios["hackrf"]["take_over"]
+    with pytest.raises(rfmeasure.MeasureError, match="busy"):
+        m.measure("hackrf", 145e6, {"take_over": True})
+    air.device = Device.from_kwargs({"driver": "airspy", "label": "123"})
+    with pytest.raises(rfmeasure.MeasureError, match="serial"):
+        m.measure("gone", 145e6, confirmed)
+    assert len(calls) == 4
+
+
+def test_survey_rejects_unsafe_options_before_pausing():
+    manager = _radio_manager(busy=True)
+    ext = rfmap.make_extension(SimpleNamespace(), None, manager)
+    app = FastAPI()
+    ext.routes(app)
+    client = TestClient(app)
+    url = "/api/rfmap/measure"
+    for bad in (
+        {"bias_tee": True},
+        {"bias_tee": "false"},
+        {"bias_tee": 0},
+        {"device": "rtl", "bias_tee": False},
+        {"take_over": "true"},
+        {"take_over": 1},
+        {"lat": 1, "lon": 2, "acc_m": "NaN"},
+        {"lat": True, "lon": 2},
+        {"antenna": "a" * 49},
+        {"antenna": "a\nb"},
+        {"antenna": 8},
+    ):
+        body = {"device": "hackrf", "freq": "145M", "take_over": True, **bad}
+        assert client.post(url, json=body).status_code == 422
+    assert not manager.log and not ext._measuring.locked()
+    assert ext._data_gate.acquire(blocking=False)
+    try:
+        assert (
+            client.post(
+                url, json={"device": "hackrf", "freq": "145M", "take_over": True}
+            ).status_code
+            == 409
+        )
+        assert not manager.log and not ext._measuring.locked()
+    finally:
+        ext._data_gate.release()
+
+
+@pytest.mark.parametrize(
+    ("code", "output"),
+    [
+        (1, '{"event": "noisemap", "floor_db": -80}\nUSB failure'),
+        (0, '{"event": "noisemap"}'),
+        (0, '{"event":"noisemap","floor_db":NaN}'),
+        (0, '{"event":"noisemap","floor_db":true}'),
+        (0, '{"event":"noisemap","floor_db":-80,"signals":-1}'),
+        (0, '{"event":"noisemap","floor_db":-80,"clip_pct":101}'),
+        (0, '{"event":"noisemap","floor_db":-80,"peak_db":"NaN"}'),
+        (0, '{"event":"noisemap","floor_db":-80}\n' * 2),
+        (0, '{"event": "noisemap", "floor_db":'),
+    ],
+)
+def test_survey_rejects_failed_rows_and_resumes_station(code, output):
+    from sdrbox import rfmeasure
+
+    manager = _radio_manager(busy=True)
+    m = rfmeasure.Measurer(manager, runner=lambda argv, timeout: (code, output))
+    with pytest.raises(rfmeasure.MeasureError) as err:
+        m.measure("hackrf", 145e6, {"take_over": True})
+    assert err.value.status == 502
+    assert manager.log == [("stop", "adsb"), ("start", "adsb")]
+    assert manager.leases.holder("hackrf") is None
+
+
+def test_cancelled_survey_holds_radio_and_writer_until_finished(monkeypatch):
+    manager = _radio_manager(busy=True)
+    ext = rfmap.make_extension(SimpleNamespace(), None, manager)
+    app = FastAPI()
+    ext.routes(app)
+    endpoint = next(r.endpoint for r in app.routes if r.path == "/api/rfmap/measure")
+    started, finish = threading.Event(), threading.Event()
+    saved = []
+
+    def runner(argv, timeout):
+        started.set()
+        assert finish.wait(5)
+        return 0, '{"event":"noisemap","floor_db":-80}'
+
+    def save(argv, timeout, slot):
+        assert slot is ext.data_slot
+        assert ext._measuring.locked() and not ext._data_gate.acquire(blocking=False)
+        saved.append(json.loads(argv[1]))
+        return {"total": 1}
+
+    ext.measurer.runner = runner
+    monkeypatch.setattr(rfmap, "sdrdsp_json", save)
+
+    class Request:
+        async def json(self):
+            return {"device": "hackrf", "freq": "145M", "take_over": True, "antenna": "roof"}
+
+    async def scenario():
+        job = asyncio.create_task(endpoint(Request()))
+        assert await asyncio.to_thread(started.wait, 5)
+        try:
+            job.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await job
+            assert manager.leases.holder("hackrf")
+            assert not ext._data_gate.acquire(blocking=False)
+            with pytest.raises(HTTPException) as exc:
+                await endpoint(Request())
+            assert exc.value.status_code == 409
+        finally:
+            finish.set()
+        for _ in range(200):
+            if not ext._measuring.locked():
+                break
+            await asyncio.sleep(0.01)
+        assert not ext._measuring.locked() and ext._data_gate.acquire(blocking=False)
+        ext._data_gate.release()
+        assert manager.leases.holder("hackrf") is None
+        assert manager.log == [("stop", "adsb"), ("start", "adsb")]
+        assert len(saved) == 1 and saved[0]["antenna"] == "roof"
+
+    asyncio.run(scenario())
+
+
+def test_survey_bias_confirmation_cannot_transfer_to_another_receiver():
+    from dataclasses import replace
+
+    from sdrbox.inventory import Device
+
+    manager = _radio_manager(busy=True)
+    radio = manager.resolved["hackrf"]
+    radio.spec = replace(radio.spec, bias_tee=True)
+    ext = rfmap.make_extension(SimpleNamespace(), None, manager)
+    app = FastAPI()
+    ext.routes(app)
+    client = TestClient(app)
+    options = client.get("/api/rfmap/radios").json()["radios"]
+    receiver_id = next(row["receiver_id"] for row in options if row["device"] == "hackrf")
+    body = {"device": "hackrf", "freq": "145M", "take_over": True}
+    url = "/api/rfmap/measure"
+    assert client.post(url, json={**body, "confirm_dc": True}).status_code == 409
+    body["receiver_id"] = receiver_id
+    for value in (False, 1, "true", None):
+        assert client.post(url, json={**body, "confirm_dc": value}).status_code == 422
+    body["confirm_dc"] = True
+    radio.device = Device("hackrf", "replacement")
+    assert client.post(url, json=body).status_code == 409
+    radio.device = Device("hackrf", "abcd")
+    radio.spec = replace(radio.spec, upconverter=120_000_000)
+    assert client.post(url, json=body).status_code == 409
+    assert not manager.log and not ext._measuring.locked()
+
+
+def test_survey_pause_consent_expires_when_another_station_takes_over():
+    from sdrbox import rfmeasure
+
+    manager = _radio_manager(busy=True)
+    survey = rfmeasure.Measurer(manager)
+    enabled = next(row for row in survey.radios(145e6) if row["device"] == "hackrf")
+    manager.supervisor.active_on("hackrf")[0].name = "new-station"
+    with pytest.raises(rfmeasure.MeasureError, match="station changed") as err:
+        survey.measure("hackrf", 145e6, {"take_over": True, "receiver_id": enabled["receiver_id"]})
+    assert err.value.status == 409
+    assert not manager.log and not manager.leases.all()

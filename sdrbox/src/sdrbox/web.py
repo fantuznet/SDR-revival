@@ -516,7 +516,12 @@ def create_app(
             body = await request.json()
         except ValueError:
             body = {}
-        given = str(body.get("token", "")) if isinstance(body, dict) else ""
+        given = body.get("token") if isinstance(body, dict) else None
+        # Mirror read_token() on disk. Invalid input must follow the same delayed
+        # rejection path as a mismatch, including pasted non-ASCII characters.
+        candidate = (
+            given.strip().encode("utf-8", "surrogatepass") if isinstance(given, str) else b""
+        )
         if token is None:
             return {"ok": True}
         # Reserve before comparing: otherwise a saturated delay budget would
@@ -525,7 +530,7 @@ def create_app(
         if not await login_budget.acquire():
             raise HTTPException(429, "too many login attempts", headers={"Retry-After": "1"})
         try:
-            if not (token and hmac.compare_digest(given, token)):
+            if not (token and hmac.compare_digest(candidate, token.encode())):
                 await asyncio.sleep(0.5)  # slow down guessing without unbounded sleepers
                 raise HTTPException(401, "wrong token")
         finally:

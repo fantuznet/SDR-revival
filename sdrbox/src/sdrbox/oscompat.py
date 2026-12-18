@@ -20,11 +20,13 @@ import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 
 WINDOWS = sys.platform == "win32"
 SIGKILL = getattr(signal, "SIGKILL", 9)
 SIGTERM = signal.SIGTERM
 SIGINT = signal.SIGINT
+TASKKILL_TIMEOUT = 2
 
 if WINDOWS:
     GROUP: dict = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
@@ -46,7 +48,7 @@ def sample_out(rate: int | str | None = None) -> str:
     return f"fd:{SAMPLE_FD}" + (f":{rate}" if rate is not None else "")
 
 
-def signal_group(pid: int, sig: int) -> None:
+def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:
     """Send ``sig`` to the process group led by ``pid`` (see the module docstring)."""
     if not WINDOWS:
         with contextlib.suppress(ProcessLookupError):
@@ -58,12 +60,26 @@ def signal_group(pid: int, sig: int) -> None:
             return
         except OSError:
             pass  # no console to share (started from a service): end the tree instead
-    subprocess.run(
-        ["taskkill", "/T", "/F", "/PID", str(pid)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=TASKKILL_TIMEOUT,
+        )
+        if result.returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    # A missing, failed or wedged taskkill must not prevent reaping the
+    # leader. Prefer Popen.kill's process handle where available.
+    with contextlib.suppress(OSError):
+        if fallback is not None:
+            fallback()
+        else:
+            os.kill(pid, SIGTERM)
 
 
 def shell_argv(script: str) -> list[str]:

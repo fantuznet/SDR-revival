@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .processio import run_control
 
 TIMEOUT = 20.0
 MAX_LINES = 300
@@ -169,14 +170,7 @@ def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     if shutil.which(argv[0]) is None:
         return 127, f"({argv[0]} is not installed)"
     try:
-        proc = subprocess.run(
-            list(argv),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        proc = run_control(argv, timeout)
     except subprocess.TimeoutExpired:
         return 124, f"(no answer after {timeout:g} s)"
     except OSError as exc:

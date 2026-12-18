@@ -1,13 +1,17 @@
-"""CLI calibration discovery with a fake Soapy registry and USB inventory."""
+"""Dashboard, CLI and calibration discovery with a fake Soapy registry and USB inventory."""
 
 import io
 import sys
 from types import SimpleNamespace
 
 import pytest
+from sdrbox.manager import Manager
 
 from sdrbox import cli, inventory
 from sdrbox import config as cfg
+
+SUPPORTED = ["airspy", "airspyhf", "bladerf", "hackrf", "rtlsdr", "sdrplay"]
+NORMAL_QUERIES = [{"driver": d} for d in SUPPORTED]
 
 
 @pytest.fixture
@@ -24,6 +28,8 @@ def discovery(monkeypatch):
             {"driver": "airspy", "serial": "1"},
             {"driver": "audio", "serial": "0"},
             {"driver": "remote", "serial": "3"},
+            {"driver": "airspy", "remote": "tcp://unconfigured", "serial": "4"},
+            {"driver": "lime", "serial": "5"},
         ]
 
     fake = SimpleNamespace(Device=SimpleNamespace(enumerate=find))
@@ -84,7 +90,7 @@ def test_driverless_match_falls_back_to_normal_discovery(discovery):
         }
     )
     found = inventory.calibration_radios(backend, conf)
-    assert discovery == [None, None]
+    assert discovery == NORMAL_QUERIES * 2
     assert found == full
     assert "matches 2 devices" in cfg.resolve(conf, found)["first"].problem
 
@@ -98,3 +104,51 @@ def test_scoped_discovery_propagates_driver_errors(monkeypatch, discovery):
     conf = cfg.parse({"devices": {"radio": {"match": {"driver": "hackrf"}}}})
     with pytest.raises(RuntimeError, match="USB driver failed"):
         inventory.calibration_radios(inventory.SoapyBackend(), conf)
+
+
+def test_periodic_refresh_avoids_desktop_and_network_plugins(discovery):
+    conf = cfg.parse(
+        {
+            "devices": {
+                "busy": {"match": {"driver": "hackrf"}},
+                "custom": {"match": {"driver": "lime"}},
+                "far": {"match": {"driver": "uhd", "node": "pi4"}},
+                "audio": {"match": {"driver": "audio"}},
+                "remote": {"match": {"driver": "remote"}},
+            }
+        }
+    )
+    mgr = Manager(conf, inventory.SoapyBackend())
+    assert mgr.refresh()["busy"].device.get("in_use") == "1"
+    assert mgr.resolved["custom"].device.key == "lime:5"
+    expected = [{"driver": d} for d in sorted([*SUPPORTED, "lime"])]
+    assert discovery == expected * 2
+    discovery.clear()
+    mgr.reload(cfg.parse({}))
+    assert discovery == NORMAL_QUERIES
+
+
+@pytest.mark.parametrize("command", ["devices", "status"])
+def test_cli_discovers_configured_custom_drivers(tmp_path, discovery, command):
+    path = tmp_path / "stations.yaml"
+    path.write_text("devices: {extra: {match: {driver: lime}}}")
+    out = io.StringIO()
+    assert cli.main(["--config", str(path), command], out) == 0
+    assert "lime" in out.getvalue()
+    assert discovery == [{"driver": d} for d in sorted([*SUPPORTED, "lime"])]
+
+
+def test_first_setup_uses_only_supported_local_drivers(tmp_path, discovery):
+    out = io.StringIO()
+    assert cli.main(["--config", str(tmp_path / "missing.yaml"), "devices"], out) == 0
+    assert "airspy" in out.getvalue()
+    assert discovery == NORMAL_QUERIES
+
+
+def test_discovery_budgets():
+    extra = {str(i): {"match": {"driver": f"custom{i}"}} for i in range(32)}
+    cfg.parse({"devices": extra})
+    with pytest.raises(cfg.ConfigError, match="driver"):
+        cfg.parse({"devices": {**extra, "one_more": {"match": {"driver": "extra"}}}})
+    with pytest.raises(cfg.ConfigError, match="driver"):
+        cfg.parse({"devices": {"long": {"match": {"driver": "x" * 65}}}})

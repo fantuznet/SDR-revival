@@ -53,6 +53,9 @@ def test_location_permission_and_fix_quality(dashboard_page, mode):  # noqa: F81
             ],
         }
         if mode == "failed":
+            response["radios"][0].update(
+                radio_bias_tee=False, bias_warning="Check <power> conflict"
+            )
             response["fix_failure"] = {"device": "rtl", "time": now, "why": "No fix <signal>"}
         route.fulfill(json=response)
 
@@ -72,6 +75,9 @@ def test_location_permission_and_fix_quality(dashboard_page, mode):  # noqa: F81
     expect(fix).to_contain_text("Clock reference only")
     expect(page.locator("#gps-radios")).to_contain_text("lock unknown")
     expect(page.locator("#gps-radios")).to_contain_text("Check antenna power")
+    if mode == "failed":
+        expect(page.locator("#gps-radios")).to_contain_text("Check <power> conflict")
+        expect(page.locator("#gps-radios power")).to_have_count(0)
     expect(page.locator("#gps-note")).to_contain_text("only on demand")
     expect(page.locator("[data-gps-fix]")).to_have_attribute("title", "75 s of L1, then GNSS-SDR")
     use = fix.get_by_role("button", name="Use as station location")

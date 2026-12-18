@@ -202,6 +202,7 @@ esac
 info "Files and users"
 for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check \
          /usr/lib/python3/dist-packages/sdrbox/cli.py /usr/lib/python3/dist-packages/sdrbox/static/index.html \
+         /usr/lib/python3/dist-packages/sdrbox/static/login.js /usr/lib/python3/dist-packages/sdrdsp/rfmap/repeaters.py \
          /usr/lib/python3/dist-packages/sdrbox/static/gnss.js /usr/lib/python3/dist-packages/sdrbox/static/rfmap.js \
          /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh /usr/lib/sdr-box/scripts/direwolf-rx.conf \
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \

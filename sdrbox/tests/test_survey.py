@@ -952,3 +952,80 @@ def test_real_gps_sky_view_asks_snapshots_and_reads_them(box, tmp_path):
     assert m.gps.asked == ["hackrf"] and sky["snapshots"] == 3
     west = [g for g in sky["gaps"] if g["from_deg"] >= 180]
     assert west and west[0]["status"] == "silent"
+
+
+@pytest.mark.parametrize(
+    "name,bias,expected",
+    [
+        ("airspy", None, "biastee=false"),
+        ("airspy", True, "biastee=true"),
+        ("hackrf", False, "bias_tx=false"),
+        ("nesdr", None, None),
+    ],
+)
+def test_noise_sweep_uses_resolved_driver_and_requested_power(box, name, bias, expected):
+    manager, eng = box(demo=False)
+    radio = manager.resolved[name]
+    # Matching by serial alone should still pick the attached driver's gain and power key.
+    spec = dataclasses.replace(radio.spec, match={"serial": radio.device.serial}, bias_tee=bias)
+    manager.resolved[name] = dataclasses.replace(radio, spec=spec)
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "144:146"}}
+    eng._noise(run, [{"device": name, "job": "noise", "antenna": {"label": "roof"}}])
+    (cmd,) = eng.fake_runner.calls
+    assert cmd[cmd.index("--gains") + 1] == f"{survey.NOISE_GAIN[radio.device.driver]:g}"
+    actual = [arg for arg in cmd if arg.startswith("bias")]
+    assert actual == ([expected] if expected else [])
+    assert run["noise"][name][0]["bias_tee"] is bool(bias)
+    assert manager.leases.all() == {}
+
+
+def test_survey_noise_ignores_mismatched_receivers_and_releases_lease(box, monkeypatch):
+    manager, eng = box(demo=False)
+    rx = [{"device": "airspy", "job": "noise", "antenna": {"label": "roof"}}]
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "144:146"}}
+    original = manager.device_key("airspy")
+    monkeypatch.setattr(manager, "device_key", lambda _: original + "-replacement")
+    eng._noise(run, rx)
+    assert "changed" in run["noise"]["airspy"][0]["error"]
+    assert not manager.leases.all() and not eng.fake_runner.calls
+    monkeypatch.setattr(manager, "device_key", lambda _: original)
+    eng.runner = lambda *_: (1, 'driver failed\n{"event": "noisemap"}')
+    eng._noise(run, rx)
+    assert "failed" in run["noise"]["airspy"][0]["error"]
+    assert not manager.leases.all()
+
+
+def test_survey_does_not_compare_powered_and_unpowered_noise_floors():
+    sample = {
+        "band": [144e6, 146e6],
+        "driver": "airspy",
+        "gain": 15,
+        "bias_tee": False,
+        "rate": 2.5e6,
+        "floor_db": -80,
+    }
+    other = {**sample, "floor_db": -65}
+    assert coverage.noise_advice({"one": [sample], "two": [other]})
+    for change in ({"bias_tee": True}, {"rate": 3e6}, {"gain": 10}):
+        assert not coverage.noise_advice({"one": [sample], "two": [{**other, **change}]})
+
+
+def test_survey_noise_requires_serial_and_does_not_translate_external_lo(box):
+    from sdrbox.inventory import Device
+
+    manager, eng = box(demo=False)
+    rx = [{"device": "airspy", "job": "noise", "antenna": {"label": "roof"}}]
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "10:11"}}
+    old = manager.resolved["airspy"]
+    manager.resolved["airspy"] = dataclasses.replace(
+        old, spec=dataclasses.replace(old.spec, upconverter=120_000_000)
+    )
+    eng._noise(run, rx)
+    assert "outside" in run["noise"]["airspy"][0]["error"]
+    manager.resolved["airspy"] = dataclasses.replace(
+        old, device=Device.from_kwargs({"driver": "airspy", "label": "Airspy R2"})
+    )
+    run["setup"]["noise_bands"] = "144:146"
+    eng._noise(run, rx)
+    assert "serial" in run["noise"]["airspy"][0]["error"]
+    assert not manager.leases.all() and not eng.fake_runner.calls

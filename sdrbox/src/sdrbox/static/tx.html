@@ -104,14 +104,15 @@
   </section>
 </main>
 <div id="login" hidden>
-  <form class="card" onsubmit="event.preventDefault(); login()">
+  <form class="card">
     <h3 style="margin:0">sdrbox</h3>
-    <div class="muted small">The TX page needs the dashboard token (on the box: <code>sudo cat /etc/sdrbox/token</code>).</div>
-    <input id="login-token" type="password" autocomplete="current-password" aria-label="Token" required>
+    <div class="muted small">On the box, read the dashboard token with <code>sudo cat /etc/sdrbox/token</code></div>
+    <input id="login-token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Token" required>
     <div class="err" id="login-err" role="alert"></div>
     <button class="primary" type="submit">Log in</button>
   </form>
 </div>
+<script src="/static/login.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -138,12 +139,7 @@ async function api(url, opts = {}) {
 }
 async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
 function showLogin() { $("login").hidden = false; $("login-token").focus(); clearInterval(timer); timer = null; }
-async function login() {
-  const r = await api("/api/login", {method: "POST", json: {token: $("login-token").value}});
-  if (!r.ok) { $("login-err").textContent = await detail(r); return; }
-  $("login").hidden = true; $("login-token").value = ""; $("login-err").textContent = "";
-  begin();
-}
+bindDashboardLogin(begin);
 async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
 
 function device() { return (state?.devices || []).find((d) => d.name === $("t-device").value); }

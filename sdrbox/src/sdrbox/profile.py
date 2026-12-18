@@ -63,6 +63,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from . import __version__, backup, storage
+from .processio import run_admin as _run
 
 FORMAT = 1
 PROFILE_MEMBER = "profile.yaml"
@@ -116,13 +117,6 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 class ProfileError(ValueError):
     pass
-
-
-def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, **kw)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
 
 
 def _under(root: Path, path: Path | str) -> Path:

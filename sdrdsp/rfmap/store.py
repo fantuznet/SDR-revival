@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import sources
+from . import repeaters, sources
 
 # Bigger areas make Overpass queries that the public server refuses or
 # times out on (land use around a city is tens of MB).
@@ -35,7 +35,7 @@ MAX_RADIUS_M = 40_000.0
 MIN_RADIUS_M = 1_000.0
 # Open data changes slowly: suggest a refresh after this, never force it.
 STALE_DAYS = 90
-IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass", "measurements")
+IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
 _ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 
@@ -270,7 +270,9 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
             )
         total = add_points(folder, pts, replace=replace)
         return {"kind": kind, "added": len(pts), "total": total, "file": "measurements.json"}
-    if kind == "transmitters":
+    if kind == "repeaters":
+        recs, name, key = repeaters.parse(text), "repeaters.json", repeaters.key
+    elif kind == "transmitters":
         recs, name, key = sources.parse_transmitters(text), "transmitters.json", _emitter_key
     elif kind == "opencellid":
         recs, name, key = sources.parse_opencellid(text), "opencellid.json", _emitter_key
@@ -290,11 +292,14 @@ def import_text(folder: Path, kind: str, text: str, replace: bool = False) -> di
         raise ValueError(f"no {kind} records in this file (see docs/rf-map.md for the columns)")
     old = [] if replace else (_read(folder / name, []) or [])
     merged = _merge(old if isinstance(old, list) else [], recs, key)
+    if kind == "repeaters" and len(merged) > repeaters.MAX_ROWS:
+        raise ValueError(f"at most {repeaters.MAX_ROWS} repeaters in the local directory")
     _write(folder / name, merged)
     return {"kind": kind, "added": len(recs), "total": len(merged), "file": name}
 
 
 IMPORT_FILES = {
+    "repeaters": "repeaters.json",
     "transmitters": "transmitters.json",
     "opencellid": "opencellid.json",
     "wifi": "wifi.json",
@@ -309,6 +314,10 @@ def _point_key(p: dict) -> tuple:
         round(p["freq"]),
         round(p.get("time", 0), 1),
         p.get("device"),
+        p.get("gain"),
+        p.get("antenna"),
+        p.get("bias_tee"),
+        bool(p.get("simulated")),
     )
 
 

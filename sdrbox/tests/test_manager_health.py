@@ -15,6 +15,7 @@ LONG = py("import json,time\nprint(json.dumps({'msg':'hello'}),flush=True)\ntime
 def fake_decoders(monkeypatch):
     monkeypatch.setitem(commands.DECODERS, "readsb", lambda st, dev, spec, s: LONG)
     monkeypatch.setitem(commands.DECODERS, "rtl_433", lambda st, dev, spec, s: LONG)
+    monkeypatch.setitem(commands.DECODERS, "direwolf", lambda st, dev, spec, s: LONG)
     monkeypatch.setitem(
         commands.DECODERS, "crash", lambda st, dev, spec, s: py("raise SystemExit(1)")
     )

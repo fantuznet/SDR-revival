@@ -133,16 +133,6 @@ def of(conf) -> list[Remote]:
     return parse(conf.sections.get("remotes"))
 
 
-def from_config_file(path: str) -> list[Remote]:
-    """Remotes from a stations file, or none when it is missing or broken."""
-    from . import config as cfg
-
-    try:
-        return of(cfg.load(path))
-    except cfg.ConfigError:
-        return []
-
-
 def tcp_open(host: str, port: int, timeout: float = 3.0) -> str | None:
     """None when the port accepts a connection, else why not."""
     try:

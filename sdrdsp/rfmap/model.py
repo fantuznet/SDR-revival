@@ -28,7 +28,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..propagation.terrain import VisibilityBudget, grid_around, visible_from
+from ..propagation.terrain import (
+    VisibilityBudget,
+    VisibilityLimit,
+    distance_m,
+    grid_around,
+    visibility_samples,
+    visible_from,
+)
 
 # ITU-R P.372 Table 2: Fam = c - d log10(f / MHz), dB above kT0b.
 P372 = {
@@ -41,6 +48,11 @@ GALACTIC = (52.0, 23.0)
 CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
 CITY_LANDUSE = {"industrial", "commercial", "retail"}
 MAX_VISIBILITY_MASKS = 4096
+
+
+def _check_mask_capacity(used: int) -> None:
+    if used >= MAX_VISIBILITY_MASKS:
+        raise VisibilityLimit("Too many terrain paths. Choose a smaller area or turn off terrain.")
 
 
 class VisibilityCache:
@@ -56,10 +68,7 @@ class VisibilityCache:
     def mask(self, site, grid, lat, lon, rx_agl):
         key = (site, grid, rx_agl)
         if key not in self._masks:
-            if len(self._masks) >= MAX_VISIBILITY_MASKS:
-                raise ValueError(
-                    "Too many terrain paths. Choose a smaller area or turn off terrain."
-                )
+            _check_mask_capacity(len(self._masks))
             self._masks[key] = visible_from(self.dem, site, lat, lon, rx_agl, budget=self.budget)
         return self._masks[key]
 
@@ -81,10 +90,46 @@ class Scene:
     areas: list[dict] = field(default_factory=list)
     wifi: list[dict] = field(default_factory=list)  # {"lat", "lon", "count", "area_km2"?}
 
+    # Separate from emitters: never assign power or assume activity from a directory.
+    repeaters: list[dict] = field(default_factory=list)
+
     def merge(self, other: dict) -> Scene:
-        for k in ("emitters", "lines", "areas", "wifi"):
+        for k in ("emitters", "lines", "areas", "wifi", "repeaters"):
             getattr(self, k).extend(other.get(k, []))
         return self
+
+
+def _on_band(emitter: dict, freq: float) -> bool:
+    return any(lo <= freq <= hi for lo, hi in emitter.get("bands", []))
+
+
+def _strong(emitter: dict) -> bool:
+    return (
+        any(lo < 1.8e9 and hi > 24e6 for lo, hi in emitter.get("bands", []))
+        and emitter["kind"] != "wifi"
+    )
+
+
+def check_visibility(scene: Scene, lat0: float, lon0: float, radius: float, grids) -> None:
+    """Price every distinct site/grid before reading a single terrain profile.
+
+    All dashboard bands share a centre, radius and antenna heights. The real
+    cache still enforces its own limits independently of this dry run.
+    """
+    budget = VisibilityBudget()
+    seen = set()
+    for cells, freqs in grids:
+        lat, lon = grid_around(lat0, lon0, radius, cells)
+        for e in scene.emitters:
+            if not (_strong(e) or any(_on_band(e, freq) for freq in freqs)):
+                continue
+            key = (e["lat"], e["lon"], cells)
+            if key in seen:
+                continue
+            _check_mask_capacity(len(seen))
+            dist = distance_m(e["lat"], e["lon"], lat, lon)
+            budget.reserve(visibility_samples(dist) * lat.size)
+            seen.add(key)
 
 
 @dataclass
@@ -244,8 +289,8 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     overload = np.full(LA.shape, -200.0)
     for e in scene.emitters:
         bands = e.get("bands", [])
-        on_band = any(lo <= freq <= hi for lo, hi in bands)
-        strong = any(lo < 1.8e9 and hi > 24e6 for lo, hi in bands) and e["kind"] != "wifi"
+        on_band = _on_band(e, freq)
+        strong = _strong(e)
         if not (on_band or strong):
             continue
         ex, ey = xy(e["lat"], e["lon"])

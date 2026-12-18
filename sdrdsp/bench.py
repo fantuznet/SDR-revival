@@ -285,7 +285,7 @@ def summarize(
 
 
 def cmd_bench(args) -> int:
-    from .devices import parse_spec
+    from .devices import airspy_rate, check_tuning, parse_spec
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
@@ -313,11 +313,20 @@ def cmd_bench(args) -> int:
         if spec.kind == "file":
             raise SystemExit("bench needs a radio (or 'simulate'), not a recording")
         dev = spec.device
-        rate = parse_hz(args.rate) if args.rate else dev.default_rate
+        # The same driver serves the R2 and Mini. A Mini can silently keep
+        # 6 MS/s when asked for the R2's 2.5 MS/s, invalidating a ppm result.
+        if args.rate:
+            rate = parse_hz(args.rate)
+        elif dev.driver == "airspy":
+            rate = airspy_rate(spec.soapy_args())
+        else:
+            rate = dev.default_rate
         gain = dev.default_gain if args.gain is None else args.gain
-        lo, hi = dev.rx_range
-        if not lo <= freq <= hi and not settings:
-            raise SystemExit(f"{dev.label} tunes {lo / 1e6:.0f}-{hi / 1e6:.0f} MHz")
+        # Setting a bias tee does not extend the radio's tuning range.
+        try:
+            check_tuning(spec.kind, freq, rate, settings)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
         st, data = stream_soapy(
             spec.soapy_args(), freq, rate, gain, {**dev.settings, **settings}, args.seconds
         )
@@ -330,7 +339,7 @@ def add_parser(sub) -> None:
     b = sub.add_parser("bench", help="stream test: dropped samples, real rate, noise, clock ppm")
     b.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
     b.add_argument("freq", help="tune here, e.g. 100M")
-    b.add_argument("--rate", help="sample rate (default per device)")
+    b.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise per device)")
     b.add_argument("--gain", type=float, help="gain in dB (default per device)")
     b.add_argument("--setting", action="append", metavar="KEY=VALUE", help="Soapy setting")
     b.add_argument("--seconds", type=float, default=10.0, help="how long to stream")

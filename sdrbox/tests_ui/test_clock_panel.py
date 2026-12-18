@@ -85,3 +85,24 @@ def test_save_requires_explicit_action_for_the_measured_radio(page):  # noqa: F8
     expect(page.locator("#cal-status")).to_contain_text("backed up and reloaded")
     assert requests == [{"device": "nesdr", "receipt": "measured"}]
     expect(save).to_be_hidden()
+
+
+def test_power_consent_resets_between_captures_and_radios(page):  # noqa: F811
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#p-calibration")
+    page.select_option("#cal-radio", "airspy")
+    expect(page.locator("#cal-hint")).to_contain_text("Airspy")
+    page.select_option("#cal-bias", "on")
+    expect(page.locator("#cal-warning")).to_contain_text("4.5 V")
+    expect(page.locator("#cal-start")).to_be_disabled()
+    page.check("#cal-confirm")
+    page.click("#cal-start")
+    expect(page.locator("#cal-status")).to_contain_text("Simulation only")
+    expect(page.locator("#cal-start")).to_be_disabled()
+    page.check("#cal-confirm")
+    page.select_option("#cal-radio", "hackrf")
+    expect(page.locator("#cal-bias")).to_have_value("")
+    expect(page.locator("#cal-confirm")).not_to_be_checked()
+    page.select_option("#cal-radio", "nesdr")
+    expect(page.locator("#cal-power")).to_be_hidden()

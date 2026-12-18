@@ -19,13 +19,16 @@ when the user explicitly selects it (`demo=1`).
                                  much of that map it covers
     POST /api/rfmap/fetch        {"lat", "lon", "radius"}: get the area's open
                                  data once from Overpass (default: the box)
-    POST /api/rfmap/import?kind=transmitters|opencellid|wigle|overpass|measurements
+    POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements
                            &replace=0
                                  the file as the request body: added to the store
     DELETE /api/rfmap/data/{name}  forget an area or an imported kind
     GET /api/rfmap/radios?freq=145M  radios that can take a reading (free, reach it)
-    POST /api/rfmap/measure      {"device", "freq", "lat"?, "lon"?, "source"?, "acc_m"?}:
-                                 one noise reading here (sdrbox.rfmeasure), kept
+    POST /api/rfmap/measure      {"device", "freq", "lat"?, "lon"?, "source"?, "acc_m"?}
+                                 optional antenna label, bias_tee=false to force
+                                 DC off, take_over=true to pause a station.
+                                 Configured power requires receiver_id from
+                                 /radios and confirm_dc=true.
     GET /api/rfmap/measurements.csv  every measured point, for a spreadsheet
     GET /api/rfmap/query?lat=..&lon=..&radius=15k
                                  the Overpass query for that area, to run on
@@ -64,7 +67,8 @@ TIMEOUT_S = 180.0
 # Overpass retries busy answers with pauses: up to about three minutes.
 FETCH_TIMEOUT_S = 300.0
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
-IMPORT_KINDS = ("transmitters", "opencellid", "wigle", "overpass", "measurements")
+MAX_REPEATER_BYTES = 2 << 20
+IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
 
 
@@ -451,14 +455,15 @@ def make_extension(args, config, manager):
                     fd, tmp = tempfile.mkstemp(prefix="sdrbox-rfmap-", suffix=".import")
                     temp_owned = True
                     total = 0
+                    limit = MAX_REPEATER_BYTES if kind == "repeaters" else MAX_IMPORT_BYTES
                     with os.fdopen(fd, "wb") as fh:
                         fd = -1
                         async for chunk in request.stream():
                             total += len(chunk)
-                            if total > MAX_IMPORT_BYTES:
+                            if total > limit:
                                 raise HTTPException(
                                     413,
-                                    f"file too big (over {MAX_IMPORT_BYTES >> 20} MB)",
+                                    f"file too big (over {limit >> 20} MiB)",
                                 )
                             if chunk:
                                 write = asyncio.create_task(asyncio.to_thread(fh.write, chunk))
@@ -502,46 +507,72 @@ def make_extension(args, config, manager):
             import_file.__annotations__["request"] = Request
             app.post("/api/rfmap/import")(import_file)
 
-            @app.get("/api/rfmap/radios")
-            def rfmap_radios(freq: str = "145M"):
+            def survey_frequency(value):
                 from .units import parse_hz
 
                 try:
-                    hz = parse_hz(freq)
-                except (TypeError, ValueError):
-                    raise HTTPException(422, f"cannot read frequency {freq!r}") from None
-                return {"freq": hz, "radios": self.measurer.radios(hz)}
+                    if isinstance(value, str) and len(value) > 48:
+                        raise ValueError
+                    hz = parse_hz(value)
+                except (TypeError, ValueError, OverflowError):
+                    raise HTTPException(422, "cannot read frequency") from None
+                if not 9e3 <= hz <= 6e9:
+                    raise HTTPException(422, "frequency must be between 9 kHz and 6 GHz")
+                return hz
+
+            @app.get("/api/rfmap/radios")
+            def rfmap_radios(freq: str = "145M"):
+                hz = survey_frequency(freq)
+                position = self.measurer.auto_position()
+                return {
+                    "freq": hz,
+                    "radios": self.measurer.radios(hz),
+                    "position_source": position["source"] if position else None,
+                }
 
             async def measure(request: Request):
+                import json
+
                 from .rfmeasure import MeasureError
-                from .units import parse_hz
 
                 try:
                     body = await request.json()
-                except ValueError:
+                except (ValueError, RecursionError):
                     raise HTTPException(400, "body must be JSON") from None
-                if not isinstance(body, dict) or not body.get("device"):
+                device = body.get("device") if isinstance(body, dict) else None
+                if not isinstance(device, str) or not 1 <= len(device) <= 128:
                     raise HTTPException(400, 'body must be {"device": .., "freq": ..}')
-                try:
-                    hz = parse_hz(str(body.get("freq") or ""))
-                except (TypeError, ValueError):
-                    raise HTTPException(
-                        422, f"cannot read frequency {body.get('freq')!r}"
-                    ) from None
+                hz = survey_frequency(body.get("freq"))
+
+                def measure_and_save():
+                    try:
+                        point = self.measurer.measure(device, hz, body)
+                        saved = self.data(
+                            ["rfmap-point", json.dumps(point, allow_nan=False)], pre_reserved=True
+                        )
+                        return {"point": point, "total": saved["total"]}
+                    finally:
+                        self._data_gate.release()
+                        self._measuring.release()
+
+                # Reserve both slots before interrupting a station. The worker
+                # owns them through capture, station resumption and persistence,
+                # even if the browser disconnects while the radio is in use.
                 if not self._measuring.acquire(blocking=False):
                     raise HTTPException(409, "a reading is under way: wait for it")
+                if not self._data_gate.acquire(blocking=False):
+                    self._measuring.release()
+                    raise HTTPException(409, "the RF map data is busy: try again in a moment")
                 try:
-                    point = await asyncio.to_thread(
-                        self.measurer.measure, str(body["device"]), hz, body
-                    )
+                    worker = asyncio.get_running_loop().run_in_executor(None, measure_and_save)
+                except BaseException:
+                    self._data_gate.release()
+                    self._measuring.release()
+                    raise
+                try:
+                    return await finish_data(worker)
                 except MeasureError as exc:
                     raise HTTPException(exc.status, str(exc)) from None
-                finally:
-                    self._measuring.release()
-                import json as _json
-
-                saved = await run_data(["rfmap-point", _json.dumps(point)])
-                return {"point": point, "total": saved["total"]}
 
             measure.__annotations__["request"] = Request
             app.post("/api/rfmap/measure")(measure)

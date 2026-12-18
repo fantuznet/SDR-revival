@@ -30,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .processio import run_control
+
 TABLE = Path(__file__).with_name("components.txt")
 PLATFORMS = ("pc", "live", "pi", "win")
 LEVELS = ("base", "opt", "no")
@@ -115,9 +117,9 @@ def _py_module(name: str) -> bool:
     from .sdrdsp_jobs import default_python
 
     try:
-        r = subprocess.run(
+        r = run_control(
             [default_python(), "-c", f"import {name}"],
-            capture_output=True,
+            status_only=True,
             timeout=20,
             cwd="/",  # not the repository, whose gnuradio/ folder would import
         )

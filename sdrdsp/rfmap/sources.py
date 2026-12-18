@@ -60,6 +60,8 @@ def overpass_query(south: float, west: float, north: float, east: float) -> str:
 (
   nwr["man_made"~"^(mast|tower|antenna|communications_tower)$"]{b};
   nwr["tower:type"="communication"]{b};
+  nwr["communication:amateur_radio"="yes"]{b};
+  nwr["amateur_radio"="repeater"]{b};
   nwr["aeroway"~"^(aerodrome|heliport)$"]{b};
   nwr["navigationaid"]{b};
   nwr["airmark"="beacon"]{b};
@@ -149,6 +151,15 @@ def parse_overpass(data: dict) -> dict[str, list[dict]]:
         c = _centre(el)
         if c is None:
             continue
+        if (
+            tags.get("communication:amateur_radio") == "yes"
+            or tags.get("amateur_radio") == "repeater"
+        ):
+            # OSM often identifies a site without a reliable output frequency.
+            label = str(tags.get("ref") or name or "Amateur radio site")[:64]
+            out.setdefault("repeaters", []).append(
+                {"name": label, "lat": c[0], "lon": c[1], "source": "osm"}
+            )
         if tags.get("aeroway") in ("aerodrome", "heliport"):
             kind = "airport"
         elif tags.get("navigationaid") or tags.get("airmark") == "beacon":

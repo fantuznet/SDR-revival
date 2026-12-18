@@ -47,3 +47,35 @@ defects:
 Review this register at every release. A newly reproduced security defect is
 not a documentation follow-up: handle it privately, add a failing regression,
 fix it, and publish an advisory when appropriate.
+
+## Local command output
+
+The controller audit for [#135](https://github.com/fantuznet/SDR-revival/issues/135)
+covers the 14 former `capture_output=True` calls in `sdrbox`. The following
+commands use the shared process reader in `processio.py`.
+
+| Callers | Input and treatment |
+| --- | --- |
+| Board, doctor, GPU, tuning, RTL enumeration | Hardware, driver and OS diagnostics. Oversized responses fail before parsing. |
+| Gain prelaunch and CLI, benchmark and Git probes | Local programs and structured results. A partial result cannot supply a gain setting or benchmark. Prelaunch stays in the station's process group. |
+| Firmware and RTL EEPROM | Vendor tools may be writing hardware. Excess output is discarded until the tool exits or reaches its deadline. The response is rejected on overflow. |
+| Storage, profiles, wear offload and cleanup | Local utilities handling disks, services and packages. Maintenance commands have a 600-second deadline. Package update and installation allow one hour per command. |
+| Component import checks, package update and installation | Only the exit status matters. Both streams go directly to the null device. |
+
+Each controller process admits up to eight of these commands concurrently.
+Each capture retains at most 2 MiB of standard output and 512 KiB of standard
+error, a combined limit of 20 MiB of raw data across active captures.
+Invalid UTF-8 is replaced. On a reported output overflow during a write,
+check the device or system state before repeating the operation. A write
+may already have completed.
+
+`sdrbox/tests/test_control_output.py` exercises simulated commands, including
+timeouts, malformed bytes, capacity exhaustion and a child that inherits
+both pipes. The Windows and Linux controller jobs run these tests.
+
+Separate follow-up work covers the standalone `sdrdsp` package. It has no
+runtime dependency on the controller. Its own captures include CPU, GPU and
+VOLK probes, decoder benchmarks, WSPR, GNSS recording and processing, and
+Windows feed shutdown. A limit on the controller's pipes cannot bound memory
+inside these tools. The Git tag lookup and mutation-report reader under
+`scripts/ci` run only on build hosts.

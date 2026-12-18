@@ -56,6 +56,7 @@ from typing import Any
 from . import __version__
 from .extensions import Extension
 from .paths import native
+from .processio import run_control
 
 LOCAL_AREAS = ("api", "storage")
 SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
@@ -171,10 +172,8 @@ def _git_commit() -> str | None:
         except OSError:
             return None
     try:
-        res = subprocess.run(
+        res = run_control(
             ["git", "-C", str(repo), "rev-parse", "--short=12", "HEAD"],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
@@ -484,9 +483,7 @@ Runner = Callable[[Sequence[str], float], tuple[int, str, str]]
 
 def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
-        )
+        p = run_control(argv, timeout)
     except FileNotFoundError as exc:
         return 127, "", str(exc)
     except subprocess.TimeoutExpired:

@@ -104,5 +104,10 @@ th { font-weight: 600; font-size: 12px; color: var(--muted); }
 
 /* Log-in screen (pages with a dashboard token) */
 #login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; }
-#login .card { width: min(360px, 92vw); }
+#login .card { width: min(420px, 92vw); max-height: 96vh; overflow: auto; overflow-wrap: anywhere; }
+#login details { margin-top: 12px; color: var(--muted); }
+#login summary { cursor: pointer; color: var(--accent); }
+#login button[type=submit] { margin-left: 8px; }
+#login .err { display: inline; }
+#login .err:not(:empty) { display: block; margin: 8px 0; }
 #login input { width: 100%; margin: 10px 0; }

@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from . import biastee, commands
 from .config import Config, Resolved, Station, resolve, unconfigured
-from .inventory import Backend
+from .inventory import Backend, discover_radios
 from .leases import LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
 
@@ -77,7 +77,7 @@ class Manager:
 
     # -- devices ---------------------------------------------------------
     def refresh(self) -> dict[str, Resolved]:
-        found = self.backend.enumerate()
+        found = discover_radios(self.backend, self.config)
         with self._lock:
             self.resolved = resolve(self.config, found)
             self._unnamed = unconfigured(self.config, found)

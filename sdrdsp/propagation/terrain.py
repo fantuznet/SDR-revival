@@ -19,7 +19,12 @@ MAX_GRID_SIDE = 1024
 # Bound the number of points in each DEM interpolation, including the DEM's
 # own temporary arrays. One float64 array at this size takes 512 KiB.
 VISIBILITY_BATCH = 65_536
+VISIBILITY_STEP = 60.0
 MAX_PROFILE_SAMPLES = 8192  # ~490 km at the default 60 m spacing
+
+
+class VisibilityLimit(ValueError):
+    """A valid terrain request exceeds a path, work or storage limit."""
 
 
 @dataclass
@@ -30,7 +35,7 @@ class VisibilityBudget:
 
     def reserve(self, samples: int) -> None:
         if samples > self.remaining:
-            raise ValueError(
+            raise VisibilityLimit(
                 "Terrain shading needs too many samples. Choose a smaller area, "
                 "reduce the grid detail or turn off terrain."
             )
@@ -163,13 +168,25 @@ def horizon(
     return az, out
 
 
+def visibility_samples(dist: np.ndarray, step: float = VISIBILITY_STEP) -> int:
+    """Same profile length for every cell, both in preflight and when sampling."""
+    samples = float(np.max(dist)) / step
+    if not math.isfinite(samples):
+        raise ValueError("Invalid terrain path distance")
+    if samples > MAX_PROFILE_SAMPLES:
+        raise VisibilityLimit(
+            "Terrain path needs too many samples. Check the transmitter coordinates or increase the step."
+        )
+    return max(8, int(samples))
+
+
 def visible_from(
     dem,
     site,
     LA: np.ndarray,
     LO: np.ndarray,
     target_agl: float = 2.0,
-    step: float = 60.0,
+    step: float = VISIBILITY_STEP,
     k: float = 4 / 3,
     *,
     budget: VisibilityBudget | None = None,
@@ -187,12 +204,7 @@ def visible_from(
     agl = site[2] if len(site) > 2 else 10.0
     lat, lon = LA.ravel(), LO.ravel()
     dist = distance_m(lat0, lon0, lat, lon)
-    samples = float(np.max(dist)) / step
-    if not math.isfinite(samples) or samples > MAX_PROFILE_SAMPLES:
-        raise ValueError(
-            "Terrain path needs too many samples. Check the transmitter coordinates or increase the step."
-        )
-    n = max(8, int(samples))
+    n = visibility_samples(dist, step)
     (budget or VisibilityBudget()).reserve(n * lat.size)
     h_site = float(np.asarray(dem.height(lat0, lon0)).reshape(-1)[0]) + agl
     # Keep the original sampling positions for every ray. Sizing the profile

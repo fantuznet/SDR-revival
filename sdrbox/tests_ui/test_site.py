@@ -155,7 +155,7 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
 
     pg.locator("#rm-demo").check()
     expect(pg.locator("#rm-note")).to_contain_text("Made-up demo town", timeout=10_000)
-    expect(pg.locator("#rm-summary")).to_contain_text("at the box score")
+    expect(pg.locator("#rm-summary")).to_contain_text("score at map centre")
     assert pg.locator("#rm-sites tr").count() > 1
 
     pg.locator("#rm-demo").uncheck()

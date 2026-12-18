@@ -143,3 +143,31 @@
   }
   window.sdrboxFeedRow = row;
 })();
+
+// The RF map and Fox hunt ask only after a click. Check capability without
+// prompting and keep permission failures distinct from a slow location fix.
+window.sdrboxLocation = (() => {
+  function problem(error) {
+    if (!window.isSecureContext) return "Device location needs trusted HTTPS or localhost. Open the box's HTTPS address (normally port 8080) and verify its certificate.";
+    if (!navigator.geolocation) return "This browser does not provide device location.";
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    if (policy?.allowsFeature?.("geolocation") === false) return "Page policy blocks location. Open the dashboard directly and check the proxy's Permissions-Policy.";
+    if (!error) return "";
+    if (error.code === 1 || error.name === "SecurityError") return "Location permission denied. Allow location for this site and browser in your device settings, then retry.";
+    if (error.code === 2) return "Position unavailable. Check device location services and signal reception, then retry.";
+    if (error.code === 3) return "Position timed out. Wait for a location fix and retry.";
+    return "Could not get this device's position. Check your browser's location settings.";
+  }
+
+  async function current() {
+    const blocked = problem();
+    if (blocked) throw new Error(blocked);
+    try {
+      return await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject,
+          {enableHighAccuracy: true, timeout: 15000, maximumAge: 5000});
+      });
+    } catch (e) { throw new Error(problem(e)); }
+  }
+  return {problem, current};
+})();

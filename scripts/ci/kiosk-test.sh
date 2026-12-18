@@ -280,9 +280,11 @@ check "re-run keeps the settings" bash -c \
 
 # ------------------------------------------------------------------ 4. end to end
 info "cage (headless) + sdr-kiosk-web open the kiosk page"
-SITE="$W/site"; mkdir -p "$SITE/api"
+SITE="$W/site"; mkdir -p "$SITE/api" "$SITE/static"
 # .html, so the stand-in server sends it as text/html like sdrbox does.
 cp "$REPO/sdrbox/src/sdrbox/static/kiosk.html" "$SITE/kiosk.html"
+# Serve the same shared scripts as the dashboard's /static mount.
+cp "$REPO/sdrbox/src/sdrbox/static/"*.js "$SITE/static/"
 echo '{"required": false, "ok": true}' > "$SITE/api/auth"
 port=18081
 (cd "$SITE" && exec python3 -m http.server "$port" --bind 127.0.0.1) > "$W/http.log" 2>&1 &
@@ -294,6 +296,7 @@ su sdr -s /bin/bash -c "export HOME=/home/sdr XDG_RUNTIME_DIR=$run WLR_BACKENDS=
   WLR_LIBINPUT_NO_DEVICES=1 LIBGL_ALWAYS_SOFTWARE=1; timeout 60 /usr/lib/sdr-box/kiosk/sdr-kiosk" > "$W/kiosk.log" 2>&1 &
 kiosk=$!
 for _ in $(seq 60); do grep -q 'GET /api/auth' "$W/http.log" && break; sleep 1; done
+check "the shared login helper loaded" grep -qE 'GET /static/login.js HTTP/[^ ]+" 200' "$W/http.log"
 check "the page loaded and its script called /api/auth" grep -q 'GET /api/auth' "$W/http.log"
 check "the page swapped the token for a login" grep -q 'POST /api/login' "$W/http.log"
 check "the token is not on any command line" bash -c \

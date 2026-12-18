@@ -245,6 +245,34 @@ def launch_argv(python: str, args: str, driver: str, on: bool, argv: list[str]) 
     ]
 
 
+# Cap argv growth even if a catalogue contains far more radios than this job.
+MAX_MULTI_BIAS = 64
+MAX_SELECTOR_BYTES = 256
+
+
+def multi_bias(st, radios) -> list[str]:
+    """Send only exact hardware identities. A station override is local to its radio."""
+    args = []
+    for name, radio in radios.items():
+        dev, spec = radio.device, radio.spec
+        if dev is None or dev.serial.startswith("SIM") or dev.driver not in SOAPY_KEY:
+            continue
+        on = spec.bias_tee
+        if name == st.device and explicit(st, spec):
+            on = wanted(st, spec)
+        if on is None:
+            continue
+        if not dev.selectable_by_serial:
+            raise ValueError(f"multi bias tee needs an unambiguous serial for {name}")
+        target = f"{dev.driver}:serial={dev.serial}"
+        if dev.remote:
+            target += f",remote={dev.remote}"
+        if len(args) >= 3 * MAX_MULTI_BIAS or len(target.encode()) > MAX_SELECTOR_BYTES:
+            raise ValueError("multi bias tee receiver list or identifier is too long")
+        args.extend(["--receiver-bias", target, "on" if on else "off"])
+    return args
+
+
 # Stations whose program never opens the radio itself, or not here.
 _NO_RADIO = ("openwebrx", "free")
 
@@ -273,6 +301,12 @@ class BiasTee(Extension):
         on = wanted(st, spec)
         if why := problem(st, spec, driver):
             raise ValueError(why)
+        if st.run == "sdrdsp" and st.extra.get("command") == "multi":
+            # Only the flowgraph knows which receivers will actually open.
+            # Never energise the primary socket ahead of TOML validation.
+            argv = [*argv, *multi_bias(st, self.manager.resolved)]
+            if explicit(st, spec):
+                return argv
         if driver not in SOAPY_KEY:
             return argv
         if not on and not controllable(driver, dev, spec, self.manager.config):
@@ -394,7 +428,7 @@ def cmd_bias(args, out) -> int:
         out.write(f"error: {exc}\n")
         return 2
     if args.bias_cmd == "status":
-        found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+        found = cli.discover(args, conf)
         cli._table(status_rows(conf, cfg.resolve(conf, found)), out)
         out.write(
             "Off unless the stations file says bias_tee: true (on the radio or a station). "
@@ -406,7 +440,7 @@ def cmd_bias(args, out) -> int:
     if spec is None:
         out.write(f"error: unknown device {args.device!r} (see sdrbox status)\n")
         return 2
-    found = cli.make_backend(args.simulate, cli._remotes(args)).enumerate()
+    found = cli.discover(args, conf)
     r = cfg.resolve(conf, found)[args.device]
     if r.device is None:
         out.write(f"error: {args.device}: {r.problem}\n")

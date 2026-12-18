@@ -65,6 +65,15 @@ pagers, 2.4 GHz) and satellites (Meteor/NOAA weather 137 MHz, amateur
 satellites and the ISS on 2 m and 70 cm, GPS L1, GLONASS L1, Inmarsat,
 Iridium, HRPT). A radio skips the bands it cannot reach and says which.
 
+Noise checks use the radio's configured [bias tee](bias-tee.md). Check the
+DC warning before starting. A connected active antenna must accept the
+receiver's voltage. Power may remain on after a survey. On supported
+radios with no configured power request the sweep explicitly switches
+the port off, even after a powered station. These checks tune the receiver
+directly and do not compensate for an external upconverter's oscillator.
+Noise comparisons match the driver, band, gain, sample rate and requested
+antenna power.
+
 **extra bands** takes more, separated by commas or semicolons, as people
 write them: `144:146` or `144-146` (plain numbers are MHz), `430M..440M`,
 `137 to 138`, `144-146 MHz`, one frequency (`1090`, checked ±100 kHz), or a
@@ -97,8 +106,8 @@ antenna sees only a narrow patch of sky. The panel draws a sky plot: centre
 straight up, edge the horizon, filled dots heard, hollow dots not heard.
 
 The orbits come with the first position fix (GPS panel, **Fix**, needs
-GNSS-SDR); without them the survey says so. An active GPS antenna needs its
-bias tee (`gps: bias_tee:` in the stations file). What it shows at
+GNSS-SDR); without them the survey says so. An active GPS antenna needs
+external power or a compatible [bias tee](gps.md#the-antenna). What it shows at
 1575 MHz is a good guide for other satellite bands on the same antenna
 mount (weather satellites, Inmarsat, Iridium), though not a measurement of
 them.

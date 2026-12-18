@@ -316,3 +316,37 @@ def test_run_program_returns_the_exit_code_without_exec(monkeypatch):
     monkeypatch.setattr(biastee.os, "name", "nt")
     assert biastee.run_program([sys.executable, "-c", "raise SystemExit(3)"]) == 3
     assert biastee.run_program(["no-such-program-xyz"]) == 127
+
+
+def test_multi_hook_sets_each_resolved_radio_and_limits_station_override():
+    c = conf("airspy", {"bias_tee": True}, run="sdrdsp", command="multi",
+             receivers="r.toml", bias_tee=False, freq="145M")  # fmt: skip
+    c.devices["other"] = cfg.DeviceSpec("other", {"driver": "hackrf"}, bias_tee=True)
+    c.devices["missing"] = cfg.DeviceSpec("missing", {"driver": "bladerf"}, bias_tee=True)
+    remote = Device("hackrf", "h7", extra=(("remote", "tcp://pi:55132"),))
+    resolved = cfg.resolve(c, [AIR, remote])
+    manager = SimpleNamespace(settings=S, config=c, resolved=resolved)
+    st = c.stations["s"]
+    assert gain.tunable(st, AIR) == "sdrdsp multi: no single frequency"
+    argv = commands.build(st, AIR, c.devices["d"], S)
+    assert biastee.BiasTee(manager).hook(st, resolved["d"], argv) == [
+        *argv,
+        "--receiver-bias", "airspy:serial=a7", "off",
+        "--receiver-bias", "hackrf:serial=h7,remote=tcp://pi:55132", "on",
+    ]  # fmt: skip
+
+
+def test_multi_bias_limits_and_identity_checks():
+    c = conf("airspy", {"bias_tee": True}, run="sdrdsp", command="multi", receivers="r.toml")
+    st = c.stations["s"]
+    for key in ("label", "device_id"):
+        with pytest.raises(ValueError, match="serial"):
+            biastee.multi_bias(
+                st, cfg.resolve(c, [Device.from_kwargs({"driver": "airspy", key: "a7"})])
+            )
+    for serial in ("", "a,driver=hackrf", "x" * 256):
+        with pytest.raises(ValueError, match=r"serial|too long"):
+            biastee.multi_bias(st, cfg.resolve(c, [Device("airspy", serial)]))
+    r = cfg.resolve(c, [AIR])["d"]
+    with pytest.raises(ValueError, match="too long"):
+        biastee.multi_bias(st, {str(i): r for i in range(biastee.MAX_MULTI_BIAS + 1)})

@@ -5,7 +5,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from test_dashboard import expect, go, log_in, page, server, show  # noqa: F401
+from test_dashboard import api, expect, go, log_in, page, server, show  # noqa: F401
 
 
 def test_terrain_from_an_empty_map(page, server):
@@ -60,7 +60,7 @@ def test_terrain_from_an_empty_map(page, server):
     page.select_option("#rm-terrain-area", "50k")
     expect(status).to_contain_text("2 missing", timeout=15000)
     page.check("#rm-demo")
-    expect(page.locator("#rm-summary")).to_contain_text("at the box score", timeout=20000)
+    expect(page.locator("#rm-summary")).to_contain_text("score at map centre", timeout=20000)
     expect(page.locator("#rm-terrain-fetch")).to_be_disabled()
     assert calls == [{"lat": ["46.5"], "lon": ["7.5"], "radius": ["15k"]}]
 
@@ -108,7 +108,8 @@ def test_browser_position_selects_the_terrain_area_without_downloading(page):
     expect(page.locator("#rm-terrain-fetch")).to_be_enabled()
 
 
-def test_manual_location_stays_available_when_phone_gps_requires_https(page):
+def test_manual_location_stays_available_when_phone_gps_requires_https(page, server):
+    api(server, "/api/devices/hackrf/free", "POST")
     log_in(page)
     page.add_init_script("Object.defineProperty(window, 'isSecureContext', {value: false});")
     go(page, "spectrum")
@@ -125,7 +126,8 @@ def test_manual_location_stays_available_when_phone_gps_requires_https(page):
     expect(page.locator("#rm-spot-text")).to_contain_text("46.50000")
 
 
-def test_survey_does_not_reuse_old_location_or_leave_watchers(page):
+def test_survey_does_not_reuse_old_location_or_leave_watchers(page, server):
+    api(server, "/api/devices/hackrf/free", "POST")
     log_in(page)
     page.add_init_script("""
         window.released = [];

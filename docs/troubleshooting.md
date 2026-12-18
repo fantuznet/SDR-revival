@@ -16,6 +16,7 @@ with a summary of every probe that failed or is missing.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| A local SDR appears in `SoapySDRUtil --find` but is missing from `sdrbox devices` | Routine inventory probes the [supported drivers](../sdrbox/README.md) and explicitly configured local drivers | Add its SoapySDR driver to the device match in `stations.yaml`, for example `match: {driver: lime}`, then run `sdrbox status` |
 | `lsusb` does not list it | cable, hub or power | Plug it straight into a rear port, try another cable. HackRF and bladeRF draw more than a passive hub gives |
 | RTL stick in `lsusb`, but `rtl_test` says "usb_claim_interface error -6" | the kernel DVB-T driver took it | The blacklist is missing or not loaded yet: `./scripts/01-install.sh --check`, then reboot. `lsmod \| grep dvb` must be empty |
 | Airspy in `lsusb`, `airspy_info` fails; `dmesg` shows `airspy 1-1:1.0: Registered as swradio0` | the kernel's V4L2 Airspy driver took it | Unload it now with `sudo modprobe -r airspy` (no reboot needed), then make sure the blacklist has `blacklist airspy`: `./scripts/01-install.sh --check` (re-run `01-install.sh` or upgrade the `sdr-box` package if not). `lsmod \| grep airspy` must be empty. `sdrbox doctor` names the driver that holds each radio |

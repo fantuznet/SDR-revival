@@ -60,6 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import airspy_cal
+from .processio import run_control
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 Fetcher = Callable[[str], bytes]
@@ -201,7 +202,7 @@ def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     if shutil.which(argv[0]) is None:
         return 127, f"({argv[0]} is not installed)"
     try:
-        p = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        p = run_control(argv, timeout, finish_on_overflow=True)
     except subprocess.TimeoutExpired:
         return 124, f"({argv[0]} timed out after {timeout:.0f} s)"
     return p.returncode, (p.stdout + p.stderr).strip()

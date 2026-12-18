@@ -8,14 +8,42 @@ rest of sdrbox can be developed and tested without hardware.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from .config import Config
+    from .config import Config, DeviceSpec
 
 SYSFS_USB = Path("/sys/bus/usb/devices")
+
+# Keep the normal scan aligned with OpenWebRX+ device types. A bare Soapy
+# find also starts desktop audio, LAN discovery and unrelated SDR plugins.
+LOCAL_DRIVERS = ("airspy", "airspyhf", "bladerf", "hackrf", "rtlsdr", "sdrplay")
+MAX_EXTRA_DRIVERS = 32
+MAX_DRIVER_BYTES = 64
+
+
+def local_drivers(
+    devices: Iterable[DeviceSpec], *, configured_only: bool = False
+) -> tuple[str, ...]:
+    """Resolve the bounded set of local drivers, including explicit custom ones."""
+    drivers = set() if configured_only else set(LOCAL_DRIVERS)
+    for spec in devices:
+        if spec.match.get("node") or spec.match.get("remote"):
+            continue
+        driver = spec.match.get("driver")
+        if not driver:
+            # A serial-only match must still detect ambiguity across radios.
+            drivers.update(LOCAL_DRIVERS)
+        elif driver not in {"audio", "remote"}:
+            if len(driver.encode()) > MAX_DRIVER_BYTES:
+                raise ValueError(f"device {spec.name!r}: driver exceeds {MAX_DRIVER_BYTES} bytes")
+            drivers.add(driver)
+            if len(drivers.difference(LOCAL_DRIVERS)) > MAX_EXTRA_DRIVERS:
+                raise ValueError(f"at most {MAX_EXTRA_DRIVERS} extra local drivers")
+    return tuple(sorted(drivers))
+
 
 # Radios whose SoapySDR module opens them to list them. SoapyHackRF's find
 # claims each HackRF to read its board ID and serial; a HackRF another
@@ -36,6 +64,22 @@ class Device:
     serial: str
     label: str = ""
     extra: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+
+    serial_fallback: bool = False
+
+    @property
+    def selectable_by_serial(self) -> bool:
+        """A label or ambiguous Soapy argument cannot select a receiver for DC power."""
+        return (
+            not self.serial_fallback
+            and bool(self.serial)
+            and all(
+                value == value.strip()
+                and value.isprintable()
+                and not {",", "="}.intersection(value)
+                for value in (self.serial, self.remote)
+            )
+        )
 
     @property
     def key(self) -> str:
@@ -74,9 +118,20 @@ class Device:
     def from_kwargs(cls, kwargs: dict[str, str]) -> Device:
         kw = {str(k): str(v) for k, v in kwargs.items()}
         driver = kw.pop("driver", "unknown")
-        serial = kw.pop("serial", "") or kw.get("device_id", "") or kw.get("label", "")
+        reported = kw.pop("serial", "")
+        if kwargs.get("serial") is None:
+            reported = ""
+        # A label still helps inventory display and matching, but must never
+        # silently become a serial-number selector for an electrical switch.
+        serial = reported or kw.get("device_id", "") or kw.get("label", "")
         label = kw.pop("label", "")
-        return cls(driver=driver, serial=serial, label=label, extra=tuple(sorted(kw.items())))
+        return cls(
+            driver=driver,
+            serial=serial,
+            label=label,
+            extra=tuple(sorted(kw.items())),
+            serial_fallback=not reported,
+        )
 
 
 @dataclass(frozen=True)
@@ -153,7 +208,7 @@ def add_busy(found: list[Device], usb: list[UsbRadio], seen: dict[str, Device]) 
 def _in_use(dev: Device) -> Device:
     extra = dict(dev.extra)
     extra["in_use"] = "1"
-    return Device(dev.driver, dev.serial, dev.label, tuple(sorted(extra.items())))
+    return replace(dev, extra=tuple(sorted(extra.items())))
 
 
 class Backend(Protocol):
@@ -213,20 +268,21 @@ class SoapyBackend:
     def enumerate(self, *, local_drivers: tuple[str, ...] | None = None) -> list[Device]:
         found = []
         find = self._soapy.Device.enumerate
-        queries = (None,) if local_drivers is None else local_drivers
+        queries = LOCAL_DRIVERS if local_drivers is None else local_drivers
         for driver in queries:
-            results = find() if driver is None else find({"driver": driver})
+            if not driver or driver in {"audio", "remote"}:
+                continue
+            results = find({"driver": driver})
             for result in results:
                 dev = Device.from_kwargs({k: result[k] for k in result})
                 # Some plugins return extra entries. Remote radios come only
                 # from configured nodes, and audio interfaces are not SDRs.
-                if dev.driver in {"remote", "audio"} or (driver and dev.driver != driver):
+                if dev.driver != driver or dev.remote or dev.get("node"):
                     continue
                 found.append(dev)
-        usb = usb_radios(self.usb_root)
-        if local_drivers is not None:
-            usb = [d for d in usb if d.driver in local_drivers]
-        found = add_busy(found, usb, self._seen)
+        if any(driver in queries for driver in OPEN_TO_LIST.values()):
+            usb = [d for d in usb_radios(self.usb_root) if d.driver in queries]
+            found = add_busy(found, usb, self._seen)
         for r in self._remotes:
             try:
                 results = self._soapy.Device.enumerate(
@@ -241,18 +297,19 @@ class SoapyBackend:
         return found
 
 
-def calibration_radios(backend: Backend, config: Config) -> list[Device]:
-    """Skip unrelated Soapy plugins, including desktop audio, for CLI calibration.
-
-    Resolve all configured names, even for a single-radio command. A match
-    without a driver needs full discovery to detect conflicts across drivers.
-    """
+def discover_radios(
+    backend: Backend, config: Config, *, configured_only: bool = False
+) -> list[Device]:
+    """Include custom local drivers from the current stations file on every refresh."""
     if not isinstance(backend, SoapyBackend):
         return backend.enumerate()
-    drivers = {s.match.get("driver", "") for s in config.devices.values()}
-    if "" in drivers:
-        return backend.enumerate()
-    return backend.enumerate(local_drivers=tuple(sorted(drivers - {"remote", "audio"})))
+    drivers = local_drivers(config.devices.values(), configured_only=configured_only)
+    return backend.enumerate(local_drivers=drivers)
+
+
+def calibration_radios(backend: Backend, config: Config) -> list[Device]:
+    """Resolve all configured names to detect conflicts, even for one-radio commands."""
+    return discover_radios(backend, config, configured_only=True)
 
 
 # Typical set for this box, used by `--simulate` with no file.

@@ -25,12 +25,7 @@ docs/gpu.md):
 import tomllib
 from pathlib import Path
 
-from gnuradio import gr
-
-from .chains import Receiver
 from .devices import parse_spec
-from .sinks import audio_sink
-from .sources import open_source
 from .units import parse_hz
 
 
@@ -45,6 +40,62 @@ def load_config(path):
         if dev.startswith("file:") and not Path(dev[5:]).is_absolute():
             r["device"] = "file:" + str(base / dev[5:])
     return cfg
+
+
+BIAS_KEYS = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
+MAX_MULTI_BIAS = 64
+MAX_SELECTOR_BYTES = 256
+
+
+def _identity(spec):
+    """Match by driver and exact serial, scoped to the same local or remote host."""
+    fields = {}
+    for pair in spec.args.split(","):
+        key, _, value = pair.partition("=")
+        if key not in ("serial", "remote") or not value or "=" in value or key in fields:
+            raise ValueError("receiver bias requires driver:serial=ID with optional ,remote=URL")
+        fields[key] = value
+    if "serial" not in fields or len(str(spec).encode()) > MAX_SELECTOR_BYTES:
+        raise ValueError("receiver bias requires a bounded serial number")
+    return spec.kind, fields["serial"], fields.get("remote")
+
+
+def apply_bias(cfg, rules):
+    """Validate all conflicts before opening any radio. Unrelated receivers keep TOML."""
+    if not rules:
+        return
+    if len(rules) > MAX_MULTI_BIAS:
+        raise ValueError("too many receiver bias settings")
+    overrides = {}
+    drivers = set()
+    for target, state in rules:
+        spec = parse_spec(target)
+        if spec.kind not in BIAS_KEYS or state not in ("on", "off"):
+            raise ValueError("--receiver-bias needs a radio and on or off")
+        identity = _identity(spec)
+        if identity in overrides:
+            raise ValueError(f"duplicate bias setting for {target}")
+        overrides[identity] = state == "on"
+        drivers.add(spec.kind)
+    for receiver in cfg["receiver"]:
+        if receiver.get("enabled", True) is False:
+            continue
+        spec = parse_spec(receiver["device"])
+        if spec.kind not in drivers:
+            continue
+        on = overrides.get(_identity(spec))
+        if on is None:
+            continue
+        settings = receiver.setdefault("settings", {})
+        for key in list(settings):
+            if key.lower() in (*BIAS_KEYS.values(), "bias_tee"):
+                accepted = ("true", "on", "yes", "1") if on else ("false", "off", "no", "0")
+                if str(settings[key]).strip().lower() not in accepted:
+                    raise ValueError(f"conflicting bias tee for {spec}, check receiver settings")
+                del settings[key]
+        # The bladeRF x115 does not implement the bladeRF 2 switch.
+        if on or spec.kind != "bladerf":
+            settings[BIAS_KEYS[spec.kind]] = "true" if on else "false"
 
 
 def _fastconv(src, chans, mode):
@@ -69,7 +120,12 @@ def build(cfg, events=None, accel_mode=None):
     may choose its own with events = "..." (and threshold = dBFS).
     accel_mode: auto/vulkan/cpu/off (default: cfg's accel, $SDRDSP_ACCEL, auto).
     """
+    from gnuradio import gr
+
     from . import accel
+    from .chains import Receiver
+    from .sinks import audio_sink
+    from .sources import open_source
 
     mode = accel.resolve_mode(accel_mode or cfg.get("accel"))
     tb = gr.top_block("sdrdsp multi")

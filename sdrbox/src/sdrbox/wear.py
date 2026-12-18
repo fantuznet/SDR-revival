@@ -31,6 +31,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from .processio import run_admin as _run
+
 BOX_CONF = Path("/etc/sdr-box.conf")
 DEFAULT_DB = Path("/var/lib/sdrbox/messages.db")
 STATE = "state"
@@ -48,13 +50,6 @@ MEDIA_NAMES = {
 SERVICE = "sdrbox.service"
 
 Run = Callable[..., subprocess.CompletedProcess]
-
-
-def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, **kw)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not installed")
 
 
 def conf_value(key: str, default: str, conf: Path = BOX_CONF) -> str:

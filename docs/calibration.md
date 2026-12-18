@@ -10,8 +10,10 @@ receiver qualification is still pending.
 
 1. Open **Spectrum & RF → Calibration** (`/spectrum#p-calibration`).
    Choose a free local radio with a serial number. Check antenna power
-   before attaching equipment. DAB acquisition now honors the radio's
-   [bias tee](bias-tee.md) and driver settings, including on the CLI.
+   before attaching equipment. Busy receivers are labelled in the list.
+   **Rescan USB** updates the inventory after you plug in a radio.
+   Calibration uses the radio's configured [bias tee](bias-tee.md) and
+   driver settings unless you override antenna power for this measurement.
 2. Choose **DAB+ · Band III** and **Scan Band III** or a known local channel.
    Alternatively, select **Known carrier** and enter a verified frequency.
    Press **Measure**. DAB captures last 2 or 5 seconds per measurement.
@@ -39,6 +41,37 @@ corrections. A downloaded file cannot supply a correction. Editing is off by
 default. The dashboard view and JSON export cover up to the last 2,048 log
 lines within the most recent 1 MiB. If the log reaches 8 MiB, archive it
 before taking more readings from this panel. The CLI reads the full log.
+
+### Antenna power
+
+**Bias tee** offers the configured setting, **Off** or **On** for an
+Airspy, HackRF or a switchable RTL-SDR identified by its Blog USB strings
+or configuration. A radio without a power setting defaults to off.
+The dashboard requires `--allow-edit` to override off with on for a real
+receiver. Confirm that the antenna takes DC before each powered capture.
+Choosing a different radio clears the override. The stations file stays
+unchanged. The CLI offers the same overrides for one named receiver.
+
+```sh
+sudo sdrbox calibrate ppm airspy --dab scan --no-bias-tee
+sudo sdrbox calibrate noise airspy --antenna passive --no-bias-tee
+# Only for a connected LNA rated for this receiver's antenna voltage
+sudo sdrbox calibrate noise airspy --antenna powered-lna --bias-tee
+sudo sdrbox bias-tee set airspy off
+```
+
+**Power may remain on after completion, cancellation or failure.**
+Switch it off before reconnecting equipment. Never feed DC into a
+shorted antenna, a signal generator or an unprotected receiver.
+Power shown in history records the requested setting. It cannot establish
+the actual voltage at the connector.
+
+API clients should read the receiver's `receiver_id` from
+`GET /api/calibration` and send it with `confirm_dc: true` when posting
+a powered capture to `/api/calibration/measure`. This includes inherited
+power. Set `bias_tee: false` to override a powered setting on a supported
+receiver. Refresh the identity after a restart, configuration change or
+radio swap.
 
 ### Choosing a reference
 
@@ -121,6 +154,24 @@ File input still requires 2.048 MS/s. Synthetic signals cover both Airspy
 rates in automated tests. Verify reception on hardware before relying on
 a correction.
 
+### Airspy troubleshooting
+
+- DAB, carrier checks and noise sweeps query the receiver's advertised
+  sample rates. A Mini may reject the R2's 2.5 MS/s and keep sampling at
+  6 MS/s. Carrier checks now choose the lowest supported rate automatically.
+  Check the capture rate in the result before applying a correction.
+- If the rate query fails, free the receiver in Overview and close any
+  other software using it. Check the SoapyAirspy driver and USB access,
+  then use **Rescan USB**. A failed query and an unsupported rate are
+  different conditions.
+- If no ensemble is found, try a known local channel and a Band III
+  antenna. The SpyVerter R2 passes VHF through when unpowered. Use
+  `--no-bias-tee` and check for an external supply. A missing broadcast
+  cannot establish a clock error.
+- If the example configuration still says `clock: external`, verify the
+  10 MHz source is connected. Use `clock: internal` for a standalone
+  receiver running on its own crystal.
+
 ```sh
 sudo systemctl stop sdrbox                  # radios are opened directly
 sudo sdrbox calibrate ppm --dab scan        # every radio, strongest ensemble
@@ -133,10 +184,10 @@ Release the radio from any other program before testing. If you stopped
 the service, run `sudo systemctl start sdrbox` afterwards.
 When your account has USB access
 and can write the chosen log you can run calibration without `sudo`.
-PulseAudio and RtAudio diagnostics can come from the SoapySDR audio
-plugin during discovery. The CLI queries configured drivers only when
-every radio has a `match.driver`. A driverless match still requires a
-full scan to detect ambiguous devices.
+Discovery skips desktop audio and automatic network discovery. The CLI
+queries configured drivers only when every radio has a `match.driver`.
+A driverless match also checks all supported local SDR drivers to catch
+ambiguous devices.
 
 Read the verdict before changing `devices: <name>: ppm:`.
 
@@ -205,8 +256,9 @@ adds nothing but overload risk.
 The Airspy default gains are 0, 5, 10, 15 and 20 dB. The helper queries
 the receiver for its lowest supported native sample rate. Use `--rate`
 to request a specific rate. A mismatch or interrupted capture fails the
-sweep. Compare labelled results at matching sample rates and gains. Older
-results without rate metadata are compared only with each other.
+sweep. Compare labelled results at matching sample rates, antenna power
+settings and gains. Older results without power or rate metadata stay
+in separate groups.
 
 Each sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
 The sample limits are 4,194,304 per capture and 268,435,456 per sweep.

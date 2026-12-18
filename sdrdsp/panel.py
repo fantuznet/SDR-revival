@@ -181,7 +181,7 @@ def rfmap(
     dem_dir: str | None = None,
     elevation: bool = False,
 ) -> dict:
-    from .rfmap import cli, measured, model
+    from .rfmap import cli, measured, model, repeaters
     from .rfmap import store as rstore
 
     placed = lat is not None and lon is not None and not use_demo
@@ -189,7 +189,9 @@ def rfmap(
     scene = None
     data = None
     pts: list[dict] = []
+    near: list[dict] = []
     other_band = 0
+    omitted_simulated = 0
     if folder is None:
         from .context.store import default_dir
 
@@ -210,6 +212,10 @@ def rfmap(
         near = rstore.points(folder, bounds)
         pts = [p for p in near if measured.same_band(p["freq"], freq)]
         other_band = len(near) - len(pts)
+        if any(not p.get("simulated") for p in pts):
+            observed = [p for p in pts if not p.get("simulated")]
+            omitted_simulated = len(pts) - len(observed)
+            pts = observed
         has_open = bool(scene.emitters or scene.lines or scene.areas or scene.wifi)
         if not has_open and not pts:
             source = "none"
@@ -244,6 +250,16 @@ def rfmap(
 
         reader = DEM(dem_dir or default_dem(), fetch=False)
     dem = reader if terrain else None
+    strip_cells = 21
+    terrain_warning = ""
+    if dem is not None:
+        grids = ((cells, (freq,)), (strip_cells, tuple(f for _, f in STRIP)))
+        try:
+            model.check_visibility(scene, lat, lon, radius, grids)
+        except model.VisibilityLimit as exc:
+            # Keep elevation available, but never mix shaded and unshaded bands.
+            terrain_warning = f"Terrain shadows skipped for the map and band comparison. {exc}"
+            dem = None
     visibility = model.VisibilityCache(dem) if dem is not None else None
     m = model.build(scene, lat, lon, freq, radius, cells, dem, visibility=visibility)
     fused = measured.fuse(m, pts)
@@ -273,14 +289,15 @@ def rfmap(
     ][:MAX_LINES]
     centre = cells // 2
     strip = []
+    mid = strip_cells // 2
     for label, f in STRIP:
-        s = model.build(scene, lat, lon, f, radius, 21, dem, visibility=visibility)
+        s = model.build(scene, lat, lon, f, radius, strip_cells, dem, visibility=visibility)
         strip.append(
             {
                 "band": label,
                 "freq": f,
-                "score": round(float(s.score[10, 10]), 2),
-                "noise_db": round(float(s.noise_db[10, 10]), 1),
+                "score": round(float(s.score[mid, mid]), 2),
+                "noise_db": round(float(s.noise_db[mid, mid]), 1),
                 "best": round(float(s.score.max()), 2),
             }
         )
@@ -310,14 +327,20 @@ def rfmap(
     return {
         "source": source,
         "terrain": coverage,
+        "terrain_warning": terrain_warning,
         "note": note,
         "data": data,
         "needs_data": data is not None and source in ("none", "measured"),
+        "repeaters": repeaters.nearby(scene.repeaters, bounds, lat, lon)
+        if placed
+        else {"total": 0, "sites": []},
+        "profile": measured.profile(near),
         "measured": {
             "points": fused["points"],
             "groups": fused["groups"],
             "used": fused["used"],
             "other_band": other_band,
+            "omitted_simulated": omitted_simulated,
         },
         "folder": str(folder),
         "freq": freq,
@@ -365,7 +388,13 @@ def rfmap_data(a) -> dict:
     )
     if a.what == "rfmap-import":
         try:
-            text = Path(a.input).read_text(encoding="utf-8", errors="replace")
+            from .rfmap import repeaters
+
+            text = (
+                repeaters.read_csv(Path(a.input))
+                if a.kind == "repeaters"
+                else Path(a.input).read_text(encoding="utf-8", errors="replace")
+            )
             res = rstore.import_text(folder, a.kind, text, a.replace)
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None

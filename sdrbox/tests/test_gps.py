@@ -682,3 +682,54 @@ def test_status_command(setup):
     out = io.StringIO()
     gps.cmd_gps(args, out)
     assert json.loads(out.getvalue())["fix"]["sats"] == 7
+
+
+@pytest.mark.parametrize(
+    "name,radio,gps_bias,powered,warning,off_setting",
+    [
+        ("airspy", True, ["hackrf"], True, "", None),
+        ("airspy", True, False, False, "GPS disables", "biastee=false"),
+        ("hackrf", False, ["hackrf"], False, "radio disables", "bias_tx=false"),
+        ("hackrf", None, [], False, "", "bias_tx=false"),
+        ("rtl", None, [], False, "", None),
+        ("far", None, True, False, "external", None),
+    ],
+)
+def test_snapshot_power_matches_status(setup, name, radio, gps_bias, powered, warning, off_setting):
+    manager, ext, _, _ = setup
+    manager.config.sections["gps"] = {"bias_tee": gps_bias}
+    r = manager.resolved[name]
+    manager.resolved[name] = replace(r, spec=replace(r.spec, bias_tee=radio))
+    row = next(item for item in ext.radios() if item["name"] == name)
+    assert row["bias_tee"] is powered
+    assert warning in row["bias_warning"] if warning else not row["bias_warning"]
+    for fix in (False, True):
+        _, argv = ext.plan(name, fix=fix)
+        assert ("--no-bias-tee" not in argv) is powered
+        assert [v for v in argv if v.startswith("bias")] == ([off_setting] if off_setting else [])
+
+
+@pytest.mark.parametrize("power", [True, False])
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {"serial_fallback": True},
+        {"serial": ""},
+        {"serial": "h1,extra=value"},
+        {"extra": (("remote", "tcp://pi:55132,serial=other"),)},
+    ],
+)
+def test_gps_cannot_switch_power_on_ambiguous_receiver(setup, power, identity):
+    manager, ext, fake, _ = setup
+    radio = manager.resolved["airspy"]
+    manager.config.sections["gps"] = {"radios": ["airspy"]}
+    manager.resolved["airspy"] = replace(
+        radio, spec=replace(radio.spec, bias_tee=power), device=replace(radio.device, **identity)
+    )
+    row = next(item for item in ext.radios() if item["name"] == "airspy")
+    assert not row["idle"] and "serial number" in row["why"]
+    assert ext._due(ext.started_at + 86400) is None
+    for fix in (False, True):
+        with pytest.raises(gps.GpsError, match="serial number"):
+            ext.request("airspy", fix=fix)
+    assert not ext.queue and not fake.calls and not manager.leases.all()

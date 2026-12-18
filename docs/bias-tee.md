@@ -92,8 +92,10 @@ The old spellings in a radio's `options:` (`biastee: true`, `bias_tx: true`,
 and passes the right SoapySDR key for the driver. They used to reach only
 sdrdsp jobs; decoders and OpenWebRX+ ignored them.
 
-The GPS panel has its own list (`gps: bias_tee: [radio]`, [gps.md](gps.md)):
-the GPS antenna is often a different antenna on the same socket.
+[GPS](gps.md#the-antenna) snapshots inherit the radio setting.
+`gps: {bias_tee: [radio]}` requests power for additional radios. Explicit
+`false` on the radio or GPS setting wins. Check the power hint before
+swapping an antenna, especially with automatic captures enabled.
 
 By hand, on a radio no station is using:
 
@@ -114,15 +116,34 @@ that asked for it on and could not get it does not start.
 
 | Path | How the setting reaches the radio |
 | --- | --- |
-| Every station that opens the radio (decoders, sdrdsp, recordings) | Set on or off just before the program starts, on Airspy and HackRF always, on an RTL stick when it is a Blog stick or the file mentions a bias tee for it; left alone on generic sticks and on the bladeRF unless asked |
+| Single-radio stations (decoders, sdrdsp, recordings) | Set on or off just before the program starts, on Airspy and HackRF always, on an RTL stick when it is a Blog stick or the file mentions a bias tee for it; left alone on generic sticks and on the bladeRF unless asked |
 | readsb (RTL, HackRF), airspy_adsb, AIS-catcher, acarsdec | Their own flag as well: `--enable-biastee`, `-b`, `BIASTEE on`, `-B 1` |
 | sdrdsp jobs and decoders fed by sdrdsp (Dire Wolf, multimon-ng, AIS/ACARS slices) | `--setting biastee=true` (Airspy, RTL), `bias_tx=true` (HackRF), `biastee_rx=true` (bladeRF 2.0) |
 | Recordings (`record-iq.sh`) | `airspy_rx -b`, `hackrf_transfer -p`; refused on a bladeRF x115 |
 | OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it) |
-| Gain auto-tuning, spectrum view, survey, bench, calibration | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
+| Gain auto-tuning, spectrum view, survey, bench | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
+| [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Clock panel requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
 | bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |
-| sdrdsp `multi` (receivers.toml) | Not touched: set it in the receivers file |
+| sdrdsp `multi` (receivers.toml) | Pass explicit settings to each matching receiver by driver, serial and remote address |
+| GPS snapshot | Inherit radio power and check the GPS settings. An explicit off wins |
 | TX console | Never: the bias tee stays out of transmit jobs |
+
+## Several receivers in one job
+
+For a managed `sdrdsp multi` station, use a serial in `receivers.toml`,
+for example `device = "airspy:serial=YOUR_SERIAL"`. Include the exact
+`,remote=tcp://pi:55132` suffix for a receiver on that node. The station
+override applies only to its selected radio. Other matched receivers
+inherit their own explicit radio settings. This does not reserve additional
+radios. Keep them free of other jobs.
+
+The controller passes up to 64 explicit settings via
+`--receiver-bias DEVICE on|off`, each selector at most 256 bytes. When
+there is a setting for a driver, every enabled receiver of that driver
+needs a serial and may optionally specify a remote address. Ambiguous
+selectors and conflicting TOML power settings stop the flowgraph before
+any source opens. Unmatched receivers retain their TOML settings.
+Standalone `sdrdsp multi` without these flags keeps its existing behaviour.
 
 ## How other projects expose it
 

@@ -107,6 +107,13 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 
 Add `--simulate demo` (or a YAML list of fake devices) to any command.
 
+The dashboard, `sdrbox devices` and `sdrbox status` query the local SoapySDR
+drivers `airspy`, `airspyhf`, `bladerf`, `hackrf`, `rtlsdr` and `sdrplay`.
+For other hardware, set `match.driver` on the device in the stations file
+(up to 32 extra local driver names of 64 bytes each). These refreshes skip
+desktop audio and automatic network discovery. Only configured
+[`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
+
 ## Decoders it knows
 
 | `decoder:` | Program | Devices |
