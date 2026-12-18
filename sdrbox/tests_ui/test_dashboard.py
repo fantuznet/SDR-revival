@@ -39,13 +39,14 @@ def free_port() -> int:
 def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("ui")
     stations = tmp / "stations.yaml"
-    # The example's evening schedule starts airband on weekdays 18:00-20:00,
-    # which would take the Start buttons away from the start/stop tests when
-    # CI runs in that window: these tests drive the stations by hand.
     data = yaml.safe_load(EXAMPLE.read_text())
-    data["schedules"] = {
-        k: v for k, v in data["schedules"].items() if v.get("station") != "airband"
-    }
+    # Tests drive stations by hand. Neither a Meteor pass nor the evening
+    # airband schedule may take a receiver while a browser is using it.
+    for schedule in data["schedules"].values():
+        schedule["enabled"] = False
+    # The scheduler and Ham panel otherwise fetch live orbital elements.
+    # Their shutdown waits can together exceed the server's teardown budget.
+    data["satellites"] = {"tle_file": str(EXAMPLE.parents[1] / "tests" / "data" / "sats.tle")}
     data["licence"] = {"country": "CH", "callsign": "HB9GUS"}  # the TX page needs it
     data["tx_console"] = {"allow_amp": True}  # exercise the opt-in HackRF amplifier control
     # Edge nodes for the RF map: one at the box's own spot, one with no place
@@ -56,6 +57,7 @@ def server(tmp_path_factory):
     }
     stations.write_text(yaml.safe_dump(data, sort_keys=False))
     (tmp / "backups").mkdir()
+    (tmp / "tiles").mkdir()
     (tmp / "token").write_text(TOKEN + "\n")
     port = free_port()
     # The server's output goes to a file, not a pipe: nobody reads a pipe while
@@ -93,6 +95,11 @@ def server(tmp_path_factory):
             str(tmp / "survey"),
             "--rfmap-dir",
             str(tmp / "rfmap"),
+            # Exercise offline maps. The overlay test supplies synthetic tiles.
+            "--map-tiles",
+            str(tmp / "tiles"),
+            "--map-attribution",
+            "Test tile credit",
             "--spacewx-dir",
             str(tmp / "spacewx"),
             "--spacewx-from-dir",
@@ -113,19 +120,29 @@ def server(tmp_path_factory):
         },
     )
     url = f"http://127.0.0.1:{port}"
-    for _ in range(100):
-        try:
-            urllib.request.urlopen(url + "/api/auth", timeout=1)
-            break
-        except OSError:
-            if proc.poll() is not None:
-                pytest.fail(log.read_text())
-            time.sleep(0.1)
-    yield {"url": url, "stations": stations, "backups": tmp / "backups", "data": tmp / "data"}
-    proc.terminate()
-    proc.wait(10)
     log_fh.close()
-    print(log.read_text()[-4000:])  # shown by pytest when a test failed
+    try:
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(url + "/api/auth", timeout=1):
+                    break
+            except OSError:
+                if proc.poll() is not None:
+                    pytest.fail("dashboard exited during startup")
+                time.sleep(0.1)
+        else:
+            pytest.fail("dashboard did not become ready")
+        yield {"url": url, "stations": stations, "backups": tmp / "backups", "data": tmp / "data"}
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+            pytest.fail("dashboard did not shut down within 10 s")
+        finally:
+            print(log.read_text()[-4000:])  # captured if startup or shutdown failed
 
 
 @pytest.fixture
@@ -567,7 +584,7 @@ def test_rfmap_real_map_and_position(page, server):
     page.uncheck("#rm-overlay")
     # Default: the real map above the heatmap, blended in, credited.
     expect(page.locator("#rm-map")).to_have_value("over")
-    expect(page.locator("#rm-attrib")).to_contain_text("OpenStreetMap")
+    expect(page.locator("#rm-attrib")).to_contain_text("Test tile credit")
     page.wait_for_function("() => document.getElementById('rm-map-note').textContent === ''")
     assert tiles and all("/api/basemap/" in u for u in tiles)
     expect(page.locator("#rm-map-pct")).to_have_text("60 %")
