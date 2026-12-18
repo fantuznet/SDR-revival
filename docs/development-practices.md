@@ -40,9 +40,11 @@ tested are different claims. Documentation, badges and release notes must say
 which evidence exists.
 
 - Debian 13 and Ubuntu 26.04 package jobs are first-class automated targets.
-- Windows behavior that depends on the installer, drivers, GUI or process
-  control is verified on a Windows runner or sandbox when available; passing
-  Linux tests is not enough.
+- Use a GitHub Windows runner for compilation and automated unit/integration
+  coverage. Use a clean Windows Sandbox for installer install/upgrade/uninstall,
+  service elevation, GUI/process-tree behavior and migration from a retained
+  prior release. If that environment is unavailable, record the untested gate
+  and risk explicitly; passing Linux tests is not enough.
 - Physical USB, RF, realtime-priority and multi-radio behavior is recorded on
   the relevant hardware issue or qualification record. Ask for access to the
   Debian hardware host only when simulated/container evidence cannot answer
@@ -53,9 +55,12 @@ which evidence exists.
 ## Change and issue workflow
 
 1. Work on a branch; do not push directly to `main`.
-2. Checkpoint meaningful work early: create a commit, push the branch and open
-   a draft pull request. Continue through additional reviewable commits. A
-   local-only workspace is not a durable checkpoint.
+2. Checkpoint the first coherent slice after its focused tests and lint: create
+   a commit, push the branch and open a draft pull request. Record the branch,
+   PR and exact head SHA, then continue through additional reviewable commits.
+   A local-only workspace is not a durable checkpoint. If authorized GitHub
+   access is unavailable, preserve a recoverable local bundle and report why
+   the durable remote checkpoint is blocked.
 3. Use one coherent pull request per requested work wave. Do not mix unrelated
    cleanup merely because it is nearby. If the user asks for one integrated PR,
    group the changes by boundary in its description and commit history.
@@ -97,6 +102,8 @@ repeatable evidence.
   with keys tied to their lockfiles/toolchain.
 - Keep quick pull-request checks and longer main/nightly benchmarks separate so
   concurrency cancellation cannot discard the evidence being collected.
+- Required results must belong to the current head SHA after every rebase or
+  update. A green run for an older commit is not handoff evidence.
 - Treat a red or missing required job as work to investigate, not noise to
   waive. Resolve failures before handoff; document an external outage or
   hardware-only limitation explicitly.
@@ -107,10 +114,11 @@ on matrices GitHub will run more faithfully.
 
 ## Security engineering
 
-1. Follow [`SECURITY.md`](../SECURITY.md). Keep suspected vulnerability details
-   in a private Security Advisory or agreed private channel. Public issues and
-   PRs describe remediation and operator impact without publishing an exploit
-   before coordinated disclosure.
+1. Follow [`SECURITY.md`](../SECURITY.md). Keep unpatched exploitable details,
+   secrets and reproduction material in a private Security Advisory or agreed
+   private channel. Routine hardening and reviewable remediation remain
+   technically clear in public PRs without publishing a working exploit before
+   coordinated disclosure.
 2. Default to least privilege, loopback or authenticated encrypted transport.
    Unsafe compatibility modes must be explicit, narrowly scoped and visibly
    warned; they must never be silently selected after a failure.
@@ -139,8 +147,16 @@ on matrices GitHub will run more faithfully.
 - Concurrency limits include queued work and late/cancelled operations. A
   timeout that leaves a worker, socket, subprocess, temp file or recording
   alive is not a complete budget.
+- Reserve aggregate capacity before accepting a body, allocating its spool or
+  starting its worker. Enforce per-item and aggregate limits, and release every
+  reservation in a `finally`-equivalent path after success, error, disconnect
+  or cancellation.
 - Store durable benchmark studies in issues/docs and keep machine-readable
   benchmark outputs as CI artifacts when useful.
+- For hot-path changes, run only a small local smoke benchmark for immediate
+  feedback. Run the repeatable multi-platform, concurrency and retained-
+  baseline matrix on GitHub, preserving raw output with the exact commit,
+  runner image and toolchain as artifacts.
 
 ## UI, API and documentation
 
@@ -165,6 +181,7 @@ A change is ready for maintainers to merge when:
 - focused local checks and lint are clean;
 - the draft PR explains behavior, compatibility and test evidence;
 - required GitHub CI and security checks are green;
+- those checks apply to the current head SHA, not a stale pre-update revision;
 - relevant issues/comments and documentation are updated;
 - release assets, if requested, are built once, verified, immutable and tied to
   the exact tag commit;
