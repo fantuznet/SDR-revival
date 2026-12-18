@@ -16,10 +16,12 @@ whole country. Two independent measurements come out of one recording:
 
 On all four radios here the tuner and the ADC share one crystal, so both
 should agree; if they do not, something (a converter LO, a bad reference
-input) is in between. Record at 2.048 MS/s (DAB mode I native rate):
+input) is in between. Analyse at 2.048 MS/s (DAB mode I native rate).
+Live Airspy R2 and Mini streams are converted from 2.5 and 3 MS/s.
 
     sdrdsp calibrate dab rtlsdr:serial=00000001 --scan        strongest ensemble
     sdrdsp calibrate dab hackrf 12C --seconds 10
+    sdrdsp calibrate dab airspy 12C --seconds 5
     sdrdsp calibrate dab simulate 12C --simulate-ppm 2.5      no radio needed
     sdrdsp calibrate dab file:dab.sigmf-meta                  a recording
 
@@ -37,6 +39,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 RATE = 2.048e6
+AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
 TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
 TG = 504  # cyclic prefix
 TS = TU + TG
@@ -294,13 +297,22 @@ def cmd_dab(args) -> int:
         )
         print(json.dumps({**result.to_dict(), "device": args.device}))
         return 0
+    if not 0 < seconds <= 20:
+        raise ValueError("DAB capture needs a positive duration of at most 20 seconds")
+    channel = args.channel
+    names = ()
+    if args.scan or not channel:
+        names = args.only.split(",", len(CHANNELS)) if args.only else list(CHANNELS)
+        if len(names) > len(CHANNELS):
+            raise ValueError("DAB scan exceeds the number of channels in Band III")
+    capture_rate = RATE
     if args.device == "simulate":
 
         def grab(freq, secs):
             return synthesize(secs, freq, args.simulate_ppm, seed=int(freq) % 1000)
     else:
         from .bench import stream_soapy
-        from .devices import parse_spec
+        from .devices import airspy_rate, parse_spec
 
         spec = parse_spec(args.device)
         dev = spec.device
@@ -311,21 +323,45 @@ def cmd_dab(args) -> int:
             if not key or not sep:
                 raise SystemExit("--setting needs key=value")
             settings[key] = value
+        if dev.driver == "airspy":
+            if seconds > AIRSPY_MAX_SECONDS:
+                raise ValueError("Airspy DAB capture is limited to 10 seconds. Use --seconds 10.")
+            try:
+                from scipy.signal import resample_poly
+            except ImportError:
+                raise ValueError("Airspy DAB requires SciPy in the sdrdsp environment.") from None
+            capture_rate = airspy_rate(spec.soapy_args())
+            if capture_rate not in (2.5e6, 3e6):
+                raise ValueError("Airspy DAB needs an advertised 2.5 or 3 MS/s rate.")
 
         def grab(freq, secs):
             stats, data = stream_soapy(
-                spec.soapy_args(), freq, RATE, gain, settings, secs, keep=int(secs * RATE)
+                spec.soapy_args(),
+                freq,
+                capture_rate,
+                gain,
+                settings,
+                secs,
+                keep=int(secs * capture_rate),
             )
             if stats.errors or stats.overflows or stats.timeouts:
                 raise SystemExit("error: discontinuous DAB capture, check USB load and sample rate")
-            if stats.rate_configured is None or abs(stats.rate_configured - RATE) > 1:
-                raise SystemExit("error: driver did not confirm the DAB sample rate of 2.048 MS/s")
+            if stats.rate_configured is None or not math.isclose(
+                stats.rate_configured, capture_rate, abs_tol=1
+            ):
+                raise SystemExit(
+                    f"error: driver did not confirm the DAB sample rate of {capture_rate / 1e6:g} MS/s"
+                )
+            if capture_rate != RATE:
+                if len(data) < secs * capture_rate * 0.95:
+                    raise SystemExit("error: discontinuous DAB capture, too few Airspy samples")
+                # The *nominal* rate ratio preserves the oscillator error. A
+                # wall-clock rate here would bias the frame timing estimate.
+                return resample_poly(data, int(RATE), int(capture_rate))
             return data
 
-    channel = args.channel
     scores = {}
-    if args.scan or not channel:
-        names = args.only.split(",") if args.only else list(CHANNELS)
+    if names:
         for ch in names:
             scores[ch] = round(scan_score(grab(channel_hz(ch), 0.15)), 3)
         channel = max(scores, key=scores.get)
@@ -333,7 +369,12 @@ def cmd_dab(args) -> int:
             raise SystemExit("error: no DAB ensemble found (antenna for Band III connected?)")
     freq = channel_hz(channel)
     result = measure(grab(freq, seconds), freq)
-    out = {**result.to_dict(), "device": args.device, "channel": channel.upper()}
+    out = {
+        **result.to_dict(),
+        "device": args.device,
+        "channel": channel.upper(),
+        "capture_rate": capture_rate,
+    }
     if scores:
         out["scan"] = scores
     print(json.dumps(out))
@@ -344,11 +385,11 @@ def add_parser(sub) -> None:
     p = sub.add_parser("calibrate", help="clock error (ppm) from a GPS-locked broadcast")
     csub = p.add_subparsers(dest="cal_cmd", required=True)
     d = csub.add_parser("dab", help="from a DAB+ ensemble (timing and carrier)")
-    d.add_argument("device", help="rtlsdr[:serial=..], hackrf, bladerf, simulate, file:<x>")
+    d.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, simulate, file:<x>")
     d.add_argument("channel", nargs="?", help="e.g. 12C, or a frequency (default: --scan)")
     d.add_argument("--scan", action="store_true", help="measure on the strongest ensemble")
     d.add_argument("--only", help="channels to scan, e.g. 7D,12C,12D")
-    d.add_argument("--seconds", type=float, default=5.0)
+    d.add_argument("--seconds", type=float, default=5.0, help="up to 20 s (10 s on Airspy)")
     d.add_argument("--gain", type=float)
     d.add_argument("--setting", action="append", metavar="KEY=VALUE", help="Soapy setting")
     d.add_argument("--simulate-ppm", type=float, default=0.0, help=argparse.SUPPRESS)

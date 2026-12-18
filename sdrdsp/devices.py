@@ -97,6 +97,21 @@ RATE_LIMITS = {
 }
 
 
+def airspy_rate(soapy_args: str) -> float:
+    """Choose the lowest native receive rate advertised by this R2 or Mini."""
+    try:
+        import SoapySDR as soapy
+
+        radio = soapy.Device(soapy_args)
+        rates = [float(r) for r in radio.listSampleRates(soapy.SOAPY_SDR_RX, 0)]
+    except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"Could not query Airspy sample rates: {exc}") from None
+    for rate in AIRSPY_RATES:
+        if any(abs(r - rate) < 1 for r in rates):
+            return rate
+    raise ValueError("The Airspy driver did not advertise a supported R2 or Mini sample rate.")
+
+
 def rate_problem(kind: str, rate: float) -> str:
     """'' when the radio's driver takes this sample rate, else why not."""
     if kind == "airspy":
