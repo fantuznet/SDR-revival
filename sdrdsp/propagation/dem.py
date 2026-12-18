@@ -326,6 +326,7 @@ class DEM:
         self._tiles: OrderedDict[tuple[int, int], Grid | None] = OrderedDict()
         self.available_tiles: set[tuple[int, int]] = set()
         self.missing_tiles: set[tuple[int, int]] = set()
+        self.has_voids = False  # A sampled location lacked data inside a present tile.
         self._cache = cache
         self._open = opener or urllib.request.urlopen
 
@@ -371,6 +372,16 @@ class DEM:
             self._tiles.popitem(last=False)
         return g
 
+    def _sample(self, grid: Grid, lat, lon, missing: float) -> np.ndarray:
+        # Keep this flag across all rays and map layers. A missing *tile*
+        # already has its own count, even when its fill value is also NaN.
+        out = grid.sample(lat, lon)
+        void = ~np.isfinite(out)
+        if void.any():
+            self.has_voids = True
+            out[void] = missing
+        return out
+
     def height(self, lat, lon, *, missing: float = 0.0) -> np.ndarray:
         """Bilinear heights in metres. Use missing=np.nan to preserve gaps for display."""
         lat, lon = np.broadcast_arrays(
@@ -387,7 +398,7 @@ class DEM:
             g = self.tile(la, lo - 180)
             if g is None:
                 return np.full(lat.shape, missing, float)
-            out = g.sample(lat, lon)
+            out = self._sample(g, lat, lon, missing)
         else:
             out = np.full(lat.shape, missing, float)
             flat_lat, flat_lon, flat_out = lat.reshape(-1), lon.reshape(-1), out.reshape(-1)
@@ -396,8 +407,7 @@ class DEM:
                 g = self.tile(la, lo - 180)
                 if g is not None:
                     m = keys == key
-                    flat_out[m] = g.sample(flat_lat[m], flat_lon[m])
-        out[~np.isfinite(out)] = missing
+                    flat_out[m] = self._sample(g, flat_lat[m], flat_lon[m], missing)
         return out
 
 

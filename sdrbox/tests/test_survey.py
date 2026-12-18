@@ -612,6 +612,7 @@ def test_real_survey_reads_the_store_and_terrain(box):
         "adsb": 120
     }  # aprs ran on rtl-3, not in the survey
     assert res["terrain"] and r["sectors"][0]["skyline_deg"] == 0.2 and res["ground_m"] == 410.0
+    assert res["terrain_status"] == "unverified"  # Older panel without coverage metadata.
     assert calls[0][:1] == ["horizon"] and "--agl" in calls[0]
 
 
@@ -648,10 +649,47 @@ def test_terrain_coverage_is_explicit_when_a_neighbouring_tile_is_missing(box, a
     ground, sky = eng._terrain(run, HOME)
     assert run["terrain_status"] == ("partial" if available else "unavailable")
     assert "50 km" in run["notes"][0]
-    if available:
-        assert ground == 340 and sky[5][0] == 0.8
-    else:
-        assert ground == 410 and sky is None
+    assert ground == (340 if available else 410)
+    assert sky is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "status", "expected_ground"),
+    [
+        ({}, "available", 0),
+        ({"has_voids": True}, "partial", 0),
+        ({"ground_m": float("nan")}, "unavailable", 410),
+        ({"skylines": {"5": [0.5] * 35}}, "partial", 0),
+        ({"skylines": {"5": [0.5] * 35 + [None]}}, "partial", 0),
+    ],
+)
+def test_survey_skips_incomplete_skylines_and_handles_small_coordinates(
+    box, changes, status, expected_ground
+):
+    def panel(argv, timeout):
+        # Negative scientific notation can look like an option to argparse.
+        assert argv[argv.index("--lat") + 1] == "-0.000001000"
+        assert argv[argv.index("--lon") + 1] == "-0.000002000"
+        return {
+            "ground_m": 0,
+            "skylines": {"5": [0.5] * 36},
+            "available_tiles": 4,
+            "missing_tiles": 0,
+            "has_voids": False,
+            **changes,
+        }
+
+    _, eng = box(demo=False, panel=panel)
+    run = {
+        "setup": {"terrain": True, "receivers": [{"antenna": {"height_m": 5}}]},
+        "demo": False,
+        "notes": [],
+    }
+    ground, sky = eng._terrain(run, (-1e-6, -2e-6))
+    assert ground == expected_ground and run["terrain_status"] == status
+    assert sky == ({5: [0.5] * 36} if status == "available" else None)
+    if status == "partial":
+        assert "without skyline corrections" in run["notes"][0]
 
 
 def test_no_position_or_store_refused(box):

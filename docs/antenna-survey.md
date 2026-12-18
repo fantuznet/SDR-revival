@@ -173,11 +173,12 @@ coordinates match the box. If you were mapping another spot, choose
 line alternative is `sdrdsp prop dem-fetch --lat .. --lon .. --radius 50k`
 ([propagation guide](propagation.md)).
 
-**Partial** means the skyline includes areas with missing tiles. Missing
-heights count as sea level, so the expected range can be too optimistic.
-If tiles are unavailable or terrain is off, the survey uses the configured
-`location: alt:` for ground height, or sea level if altitude is unknown.
-Older results without tile counts can show **unverified**.
+**Partial** means a tile, height sample or skyline sector was missing.
+The survey keeps a reliable site height but skips the incomplete skyline
+when estimating range. If the site height itself is missing or terrain is
+off, the survey uses the configured `location: alt:` or assumes sea level
+when altitude is unknown. Older results without tile or gap checks can
+show **unverified**.
 
 ### The advice
 

@@ -826,9 +826,9 @@ class Survey:
                 [
                     "horizon",
                     "--lat",
-                    str(home[0]),
+                    f"{home[0]:.9f}",
                     "--lon",
-                    str(home[1]),
+                    f"{home[1]:.9f}",
                     "--agl",
                     ",".join(f"{h:g}" for h in heights),
                     "--step",
@@ -840,20 +840,42 @@ class Survey:
             run["terrain_status"] = "unavailable"
             run["notes"].append(f"Terrain: {exc} Check 50 km coverage in RF map → Terrain.")
             return ground or 0.0, None
-        sky = {float(k): v for k, v in (res.get("skylines") or {}).items()}
-        if res.get("available_tiles") == 0 or not sky:
+        measured = coverage._num(res.get("ground_m"))
+        rows = res.get("skylines")
+        if (
+            res.get("available_tiles") == 0
+            or measured is None
+            or not isinstance(rows, dict)
+            or not rows
+        ):
             run["terrain_status"] = "unavailable"
             run["notes"].append("No skyline available. Check 50 km coverage in RF map → Terrain.")
             return ground or 0.0, None
-        if res.get("missing_tiles"):
+        # Match the panel's height keys back to the requested heights. Never feed
+        # a skyline with gaps (filled as sea level by the model) into range advice.
+        sky = {}
+        for h in heights:
+            row = rows.get(f"{h:g}")
+            if isinstance(row, list) and len(row) == 360 // coverage.STEP_DEG:
+                angles = [coverage._num(v) for v in row]
+                if None not in angles:
+                    sky[h] = angles
+        if res.get("missing_tiles") or res.get("has_voids") or len(sky) != len(heights):
             run["terrain_status"] = "partial"
-            run["notes"].append(
-                f"Partial terrain in the 50 km skyline. Missing tiles: {res['missing_tiles']}. "
-                "Missing heights count as sea level. Check coverage in RF map → Terrain."
+            reason = (
+                f"Missing tiles: {res['missing_tiles']}."
+                if res.get("missing_tiles")
+                else "Some elevation samples are missing."
             )
-        else:
-            run["terrain_status"] = "available" if "missing_tiles" in res else "unverified"
-        return float(res.get("ground_m", ground or 0.0)), sky
+            run["notes"].append(
+                f"Partial terrain in the 50 km skyline. {reason} "
+                "Using the measured ground height without skyline corrections. "
+                "Check coverage in RF map → Terrain."
+            )
+            return measured, None
+        verified = res.get("missing_tiles") == 0 and res.get("has_voids") is False
+        run["terrain_status"] = "available" if verified else "unverified"
+        return measured, sky
 
     def analyse(self, run: dict, until: float | None = None, live: bool = False) -> dict:
         home = self._origin(run)
@@ -874,9 +896,13 @@ class Survey:
             ground, sky = 0.0, None
         else:
             ground, sky = self._terrain(run, home)
-            if ground == 0.0 and sky is None and run.get("ground_m") is None:
+            if (
+                ground == 0.0
+                and run["terrain_status"] in ("off", "demo", "unavailable")
+                and run.get("ground_m") is None
+            ):
                 run["notes"].append(
-                    "Ground height unknown (no terrain tiles, no location: alt:): aircraft "
+                    "Ground height unknown (no usable elevation or location: alt:): aircraft "
                     "horizons assume the antenna stands at sea level."
                 )
         res = coverage.analyse(

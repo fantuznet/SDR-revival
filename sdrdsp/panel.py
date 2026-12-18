@@ -305,6 +305,7 @@ def rfmap(
             "available_tiles": len(reader.available_tiles),
             "missing_tiles": len(reader.missing_tiles),
             "missing_cells": int(np.count_nonzero(~np.isfinite(heights))),
+            "has_voids": reader.has_voids,
         }
     return {
         "source": source,
@@ -449,7 +450,12 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
         )
     if step <= 0 or 360 % step:
         raise PanelError("step must divide 360")
-    ground = float(np.asarray(dem.height(lat, lon)).reshape(-1)[0])
+    ground = float(dem.height(lat, lon, missing=np.nan)[0])
+    if not math.isfinite(ground):
+        raise PanelError(
+            "The terrain tile has no ground height at the antenna. Check the position "
+            "and use an elevation tile covering that point."
+        )
     az = np.arange(0, 360, 2.0)
     per = len(az) * step // 360 if step >= 2 else 1
     out = {}
@@ -467,6 +473,7 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
         "dem_dir": str(folder),
         "missing_tiles": len(dem.missing_tiles),
         "available_tiles": len(dem.available_tiles),
+        "has_voids": dem.has_voids,
     }
 
 
