@@ -235,14 +235,18 @@ def cmd_pocsag(args) -> None:
     if args.action == "decode":
         bauds = pocsag.BAUDS if args.baud == "auto" else (int(args.baud),)
         res = pocsag.decode_file(
-            args.file, parse_hz(args.freq) if args.freq else None, bauds, args.max_seconds
+            args.file,
+            parse_hz(args.freq) if args.freq else None,
+            bauds,
+            args.max_seconds,
+            args.charset,
         )
         for p in res["pages"]:
             print(
-                json.dumps(p)
+                json.dumps(p, ensure_ascii=False)
                 if args.json
                 else f"{p['time']:8.2f} s  {p['protocol']}  RIC {p['ric']} "
-                f"func {p['function']} ({p['kind']}): {p['text']}"
+                f"func {p['function']} ({p['kind']}): {p['text']}{_repairs(p)}"
             )
         if res["truncated"]:
             _err(f"read only the first {res['seconds']:g} s (--max-seconds)")
@@ -255,6 +259,16 @@ def cmd_pocsag(args) -> None:
     args.freq_hz = parse_hz(args.freq)
     bw = 2 * (pocsag.DEVIATION + args.baud) + 2e3
     print(txpath.send(args, iq, bw, fm=True, what=f"POCSAG page to RIC {args.ric}"))
+
+
+def _repairs(page: dict) -> str:
+    """'  [3 bits fixed, 1 codeword unreadable]' when the page needed help."""
+    notes = []
+    if page.get("errors"):
+        notes.append(f"{page['errors']} bit{'s' * (page['errors'] != 1)} fixed")
+    if page.get("bad"):
+        notes.append(f"{page['bad']} codeword{'s' * (page['bad'] != 1)} unreadable")
+    return f"  [{', '.join(notes)}]" if notes else ""
 
 
 def cmd_chat(args) -> None:
@@ -427,6 +441,12 @@ def add_parser(sub) -> None:
         type=float,
         default=3600.0,
         help="read at most this much of the recording",
+    )
+    d.add_argument(
+        "--charset",
+        choices=["US", "DE"],
+        default="US",
+        help="DE: [ \\ ] { | } ~ as Ä Ö Ü ä ö ü ß, as German pagers show them",
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_pocsag)
