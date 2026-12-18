@@ -21,6 +21,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- ADS-B merging: the merged readsb no longer keeps exiting. A station whose
+  gain sdrbox manages (no `gain:` set) is started through `sdrbox gain
+  launch`, which rebuilt its command without the merging settings, so its
+  readsb served Beast on 30005, the merged readsb's port, and the merged
+  readsb exited at every start with "Address already in use". The same
+  launcher also dropped a radio's `bias_tee:`, and now keeps every setting.
+  When the merged readsb does exit, the health check and the journal now say
+  why, in readsb's own words.
 - Bias tee (antenna port power) honoured everywhere a radio is opened. Before,
   `bias_tee: true` on a station reached only readsb, airspy_adsb,
   AIS-catcher and acarsdec, and `options: {biastee: true}` on a radio only

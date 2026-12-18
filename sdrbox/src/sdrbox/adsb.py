@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -316,6 +317,22 @@ def argparse_hidden() -> str:
 # -- the merged readsb and the comparison, inside `sdrbox serve` -----------------
 
 
+def exit_reason(lines: list[str]) -> str | None:
+    """Why readsb stopped, in its own words: its last "Error" line, with a
+    hint when a port is taken (another readsb, a dump1090, or an ADS-B station
+    started by an sdrbox older than its stations file serving 30005 itself)."""
+    errors = [ln.strip() for ln in lines if "error" in ln.lower()]
+    if not errors:
+        return None
+    why = errors[-1].removeprefix("Error: ").removeprefix("Error ")
+    if "Address already in use" in why:
+        why += (
+            " (another program holds the port: `ss -ltnp` names it; an ADS-B station"
+            " must serve its own feeder port, 30200 and up, not the merged one)"
+        )
+    return why
+
+
 class Hub:
     """Runs the merged readsb while any ADS-B station runs."""
 
@@ -326,6 +343,7 @@ class Hub:
         self.restarts = 0
         self.started_at = 0.0
         self.problem: str | None = None
+        self.exit_reason: str | None = None  # readsb's own words, last exit
         self._next_try = 0.0
 
     @property
@@ -336,7 +354,15 @@ class Hub:
         if self.running or now < self._next_try:
             return
         if self.proc is not None:  # it exited: back off, then try again
+            self.exit_reason = exit_reason(list(self.log))
             self.log.append(f"merged readsb exited ({self.proc.returncode})")
+            # Into the journal too: the log above lives only in this process.
+            print(
+                f"sdrbox: merged readsb exited ({self.proc.returncode})"
+                + (f": {self.exit_reason}" if self.exit_reason else ""),
+                file=sys.stderr,
+                flush=True,
+            )
             self.restarts += 1
             self.proc = None
             self._next_try = now + min(60.0, 2.0 * 2 ** min(self.restarts, 5))
@@ -383,6 +409,7 @@ class Hub:
             "pid": self.proc.pid if self.running and self.proc else None,
             "restarts": self.restarts,
             "problem": self.problem,
+            "exit_reason": self.exit_reason,
             "command": self.argv,
             "log_tail": list(self.log)[-10:],
         }
@@ -615,7 +642,10 @@ def make_extension(args, config, manager):
             state = self.hub_state()
             if state in ("idle", "simulated", "running"):
                 return []
-            detail = (self.hub.problem if self.hub else None) or "the merged readsb keeps exiting"
+            hub = self.hub
+            detail = (hub.problem if hub else None) or "the merged readsb keeps exiting"
+            if hub and not hub.problem and hub.exit_reason:
+                detail += f": {hub.exit_reason}"
             return [Result("adsb", "merged readsb", "WARN", detail)]
 
         def payload(self) -> dict:

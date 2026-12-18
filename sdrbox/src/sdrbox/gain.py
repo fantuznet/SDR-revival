@@ -57,7 +57,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -270,6 +270,12 @@ def write_plan(folder: Path, plan: dict) -> Path:
 
 
 def _load_plan(path: Path):
+    """The plan written by Gain.hook, back as the objects commands.build takes.
+
+    Every field written comes back: a field left out here silently falls back
+    to its default in the launched program (adsb_hub once did, and every
+    gain-managed ADS-B station took the merged readsb's port 30005).
+    """
     from .commands import Settings
 
     plan = json.loads(path.read_text(encoding="utf-8"))
@@ -278,26 +284,23 @@ def _load_plan(path: Path):
     dev = Device(
         d["driver"], d["serial"], d.get("label", ""), tuple(map(tuple, d.get("extra", ())))
     )
-    s = plan["spec"]
-    spec = DeviceSpec(
-        name=s["name"],
-        match=s["match"],
-        options=s.get("options", {}),
-        ppm=s.get("ppm", 0.0),
-        power=tuple(s["power"]) if s.get("power") else None,
-        clock=s.get("clock", "internal"),
-        upconverter=s.get("upconverter", 0),
-    )
-    ss = plan["settings"]
-    settings = Settings(
-        scripts_dir=Path(ss["scripts_dir"]),
-        data_dir=Path(ss["data_dir"]),
-        demo=False,
-        sdrdsp_dir=Path(ss["sdrdsp_dir"]),
-        sdrdsp_python=ss["sdrdsp_python"],
-        location=tuple(ss["location"]) if ss.get("location") else None,
-    )
+    s = dict(plan["spec"])
+    if s.get("power"):
+        s["power"] = tuple(s["power"])
+    spec = DeviceSpec(**{k: v for k, v in s.items() if k in _field_names(DeviceSpec)})
+    ss = dict(plan["settings"])
+    for key in ("scripts_dir", "data_dir", "sdrdsp_dir"):
+        if ss.get(key) is not None:
+            ss[key] = Path(ss[key])
+    if ss.get("location"):
+        ss["location"] = tuple(ss["location"])
+    ss["demo"] = False
+    settings = Settings(**{k: v for k, v in ss.items() if k in _field_names(Settings)})
     return plan, st, dev, spec, settings
+
+
+def _field_names(cls) -> set[str]:
+    return {f.name for f in fields(cls)}
 
 
 def launch(path: Path, out=sys.stdout, execute=None, runner=None) -> int:
