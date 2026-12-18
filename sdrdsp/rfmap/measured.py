@@ -24,6 +24,8 @@ repainting a whole area. A group with one reading only adds its point.
 
 from __future__ import annotations
 
+import csv
+import io
 import math
 import statistics
 import time
@@ -36,6 +38,7 @@ MIN_LENGTH_M = 700.0
 PRIOR = 0.5
 SHOW_WEIGHT = 0.25  # the measured layer shows only cells this close to readings
 MAX_POINTS = 20_000
+MAX_PROFILE_ROWS = 64
 FIELDS = ("lat", "lon", "freq", "floor_db")
 
 
@@ -52,6 +55,8 @@ def clean(p: dict, now: float | None = None) -> dict:
     if not (-250 <= out["floor_db"] <= 50) or not math.isfinite(out["floor_db"]):
         raise ValueError("floor_db must be dBFS (about -150 to 0)")
     out["time"] = float(p.get("time") or (now if now is not None else time.time()))
+    if not math.isfinite(out["time"]):
+        raise ValueError("invalid measurement time")
     for k in ("device", "driver", "source", "antenna"):
         if p.get(k) not in (None, ""):
             out[k] = str(p[k])[:60]
@@ -64,8 +69,15 @@ def clean(p: dict, now: float | None = None) -> dict:
                 continue
             if math.isfinite(f):
                 out[k] = f
-    if p.get("simulated"):
-        out["simulated"] = True
+    for key in ("simulated", "bias_tee"):
+        if p.get(key) in ("", None):
+            continue
+        state = str(p[key]).lower()
+        if state not in ("true", "false", "0", "1"):
+            raise ValueError(f"invalid {key} flag")
+        enabled = state in ("true", "1")
+        if enabled or key == "bias_tee":
+            out[key] = enabled
     return out
 
 
@@ -73,12 +85,9 @@ def parse_csv(text: str) -> list[dict]:
     """lat,lon,freq_mhz,floor_db[,time,device,gain,source] (floor_db may be
     called noise_dbfs or noise_db): another tool's readings, or this box's
     export."""
-    import csv
-    import io
-
     out = []
     for row in csv.DictReader(io.StringIO(text)):
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+        row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
         floor = row.get("floor_db") or row.get("noise_dbfs") or row.get("noise_db")
         try:
             freq = float(row.get("freq_mhz") or "nan") * 1e6
@@ -95,14 +104,59 @@ def parse_csv(text: str) -> list[dict]:
 
 def to_csv(points: list[dict]) -> str:
     cols = ("time", "lat", "lon", "freq_mhz", "floor_db", "device", "driver", "gain", "source",
-            "acc_m", "peak_db", "signals", "clip_pct")  # fmt: skip
-    lines = [",".join(cols)]
+            "acc_m", "peak_db", "signals", "clip_pct", "antenna", "bias_tee", "simulated")  # fmt: skip
+    stream = io.StringIO()
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow(cols)
     for p in points:
         row = {**p, "freq_mhz": p["freq"] / 1e6}
-        lines.append(
-            ",".join("" if row.get(c) is None else str(row[c]).replace(",", " ") for c in cols)
+        # Labels can come from imports. Keep them text in spreadsheet applications.
+        for key in ("antenna", "source", "device", "driver"):
+            label = str(row.get(key) or "").replace("\r", " ").replace("\n", " ")
+            row[key] = "'" + label if label.lstrip().startswith(("=", "+", "-", "@")) else label
+        writer.writerow(row.get(c) for c in cols)
+    return stream.getvalue()
+
+
+def setup(p: dict) -> tuple:
+    return (
+        p.get("device") or p.get("driver") or "?",
+        p.get("gain"),
+        p.get("antenna", ""),
+        p.get("bias_tee"),
+        bool(p.get("simulated")),
+    )
+
+
+def profile(points: list[dict]) -> dict:
+    """Noise at each sampled centre frequency in this window, newest groups first."""
+    groups: dict[tuple, list[float]] = {}
+    latest = {}
+    for point in points:
+        key = (point["freq"], *setup(point))
+        groups.setdefault(key, []).append(point["floor_db"])
+        if key not in latest or latest[key]["time"] <= point["time"]:
+            latest[key] = point
+    rows = []
+    for key in sorted(groups, key=lambda k: -latest[k]["time"])[:MAX_PROFILE_ROWS]:
+        freq, device, gain, antenna, bias, simulated = key
+        levels = groups[key]
+        rows.append(
+            {
+                "freq": freq,
+                "device": device,
+                "gain": gain,
+                "antenna": antenna,
+                "bias_tee": bias,
+                "simulated": simulated,
+                "count": len(levels),
+                "median_db": round(statistics.median(levels), 1),
+                "latest_db": latest[key]["floor_db"],
+                "time": latest[key]["time"],
+                "clip_pct": latest[key].get("clip_pct"),
+            }
         )
-    return "\n".join(lines) + "\n"
+    return {"total": len(groups), "rows": rows}
 
 
 def same_band(f: float, freq: float) -> bool:
@@ -112,8 +166,7 @@ def same_band(f: float, freq: float) -> bool:
 def group_key(p: dict) -> tuple:
     # Bands about an octave-twelfth wide: readings at 144 and 146 MHz go together.
     return (
-        p.get("device") or p.get("driver") or "?",
-        p.get("gain"),
+        *setup(p),
         round(math.log(p["freq"]) / 0.11),
     )
 

@@ -132,8 +132,55 @@ def test_panel_reuses_one_terrain_mask_for_the_whole_strip(tmp_path, monkeypatch
     monkeypatch.setattr(model, "visible_from", counted)
     result = panel.rfmap(145e6, 46.5, 7.5, 2000, 31, 3, 250, tmp_path, False, True, str(tmp_path))
     assert result["terrain"]["available_tiles"] == 1
+    assert not result["terrain_warning"]
     assert len(result["strip"]) == len(panel.STRIP)
     assert grids == [(31, 31), (21, 21)]
+
+
+def test_dense_city_returns_unshaded_map_and_strip_without_sampling_paths(tmp_path, monkeypatch):
+    # At 25 km the 61x61 main grid alone fits. The shared 21x21 band strip
+    # takes the whole request over 256 million samples.
+    sites = [transmitter(7.5 + i / 20000) for i in range(110)]
+    (tmp_path / "transmitters.json").write_text(json.dumps(sites))
+    np.full((10, 10), 500, dtype=">i2").tofile(tmp_path / "N46E007.hgt")
+    model.check_visibility(model.Scene(emitters=sites), 46.5, 7.5, 25000, [(61, (125e6,))])
+
+    def no_paths(*args, **kwargs):
+        pytest.fail("An over-budget map should skip shadow calculations before DEM sampling")
+
+    monkeypatch.setattr(model, "visible_from", no_paths)
+    args = (125e6, 46.5, 7.5, 25000, 61, 3, 250, tmp_path, False)
+    actual = panel.rfmap(*args, terrain=True, dem_dir=str(tmp_path))
+    expected = panel.rfmap(*args, elevation=True, dem_dir=str(tmp_path))
+    assert "too many samples" in actual.pop("terrain_warning")
+    assert not expected.pop("terrain_warning")
+    assert actual == expected
+    assert len(actual["emitters"]) == len(sites)
+    assert actual["layers"]["elevation_m"][30][30] == 500
+    assert len(actual["strip"]) == len(panel.STRIP)
+
+
+def test_panel_mask_limit_counts_only_distinct_relevant_geometry(tmp_path, monkeypatch):
+    monkeypatch.setattr(model, "MAX_VISIBILITY_MASKS", 1)
+    sites = [transmitter(7.5), transmitter(7.5), dict(transmitter(7.51), bands=[])]
+    (tmp_path / "transmitters.json").write_text(json.dumps(sites))
+
+    def request(cells):
+        return panel.rfmap(
+            125e6, 46.5, 7.5, 2000, cells, 3, 250, tmp_path, False, True, str(tmp_path)
+        )
+
+    assert not request(21)["terrain_warning"]
+    assert "Too many terrain paths" in request(31)["terrain_warning"]
+    # A transmitter relevant only to one strip band needs a separate mask.
+    sites.append(dict(transmitter(7.52), bands=[[2.4e9, 2.5e9]]))
+    (tmp_path / "transmitters.json").write_text(json.dumps(sites))
+    assert "Too many terrain paths" in request(21)["terrain_warning"]
+
+
+def test_panel_does_not_hide_unrelated_geometry_errors(tmp_path):
+    with pytest.raises(ValueError, match="pole"):
+        panel.rfmap(125e6, 89.99, 7.5, 25000, 61, 3, 250, tmp_path, False, True, str(tmp_path))
 
 
 def test_failed_profile_is_never_returned_as_a_cached_map():

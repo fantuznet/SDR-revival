@@ -31,7 +31,7 @@ from .. import site
 from ..context.store import Store
 from ..inventions._common import rounded
 from ..units import parse_hz
-from . import model, sources, store
+from . import model, repeaters, sources, store
 
 
 def _print(obj) -> None:
@@ -66,6 +66,8 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
             and bounds["west"] - margin <= r["lon"] <= bounds["east"] + margin
         )
 
+    if (folder / "repeaters.json").is_file():
+        sc.repeaters.extend(r for r in store._read(folder / "repeaters.json", []) if near(r, 0))
     for name in ("transmitters.json", "opencellid.json"):
         p = folder / name
         if p.is_file():
@@ -212,13 +214,14 @@ def cmd_rfmap(args) -> int:
     if a == "import":
         if len(args.inputs) != 2:
             print(
-                "import needs a type (transmitters, opencellid, wigle, overpass) and a file",
+                "import needs a type (repeaters, transmitters, opencellid, wigle, overpass, measurements) and a file",
                 file=sys.stderr,
             )
             return 2
         kind, path = args.inputs
         try:
-            res = store.import_text(folder, kind, Path(path).read_text(), args.replace)
+            text = repeaters.read_csv(Path(path)) if kind == "repeaters" else Path(path).read_text()
+            res = store.import_text(folder, kind, text, args.replace)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
