@@ -1,5 +1,7 @@
-// Pagers panel: POCSAG pages. Listen live on a radio (multimon-ng, POCSAG
-// 512/1200/2400 and optionally FLEX, DAPNET 439.9875 MHz by default), see
+// Pagers panel: POCSAG, FLEX and 5-tone pages. Listen live on a radio
+// (multimon-ng: POCSAG 512/1200/2400 by default, FLEX, FLEX_NEXT, ZVEI, CCIR,
+// EEA and EIA as far as the installed multimon-ng has them; DAPNET 439.9875
+// MHz by default), see
 // the latest pages and who is paged most, decode a SigMF recording with
 // sdrdsp's own POCSAG decoder, or run the self-test (made-up pages through
 // noise, read back). Receive only.
@@ -10,7 +12,7 @@
   const {esc, api, hz} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Pagers <span class="sub">POCSAG decoder, receive only</span></h2>
+  box.innerHTML = `<h2>Pagers <span class="sub">POCSAG, FLEX and 5-tone, receive only</span></h2>
     <div class="card" id="pg-card">
       <div class="small" id="pg-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:6px 0 10px">
@@ -145,7 +147,7 @@
 
   $("pg-start").addEventListener("click", async () => {
     const modes = [...$("pg-modes").querySelectorAll("input:checked")].map((c) => c.value);
-    if (!modes.length) { $("pg-err").textContent = "Pick at least one speed."; return; }
+    if (!modes.length) { $("pg-err").textContent = "Pick at least one mode."; return; }
     await run($("pg-start"), "Starting", "/api/pagers/start", {device: $("pg-radio").value, freq: $("pg-freq").value.trim(), modes});
     load();
   });

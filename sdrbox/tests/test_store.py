@@ -177,13 +177,90 @@ def test_parse_multimon():
         "address": 1234567,
         "function": 0,
         "type": "alpha",
-        "message": "  FIRE ALARM<NUL>",
+        "message": "FIRE ALARM",  # multimon-ng's padding and trailing fill dropped
     }
     assert parse_multimon("POCSAG512: Address:   12  Function: 3")["address"] == 12
     m = parse_multimon("FLEX|2026-12-10 10:00:00|1600/2/K/A|07.120|001234567|ALN|Test|msg")
-    assert m["protocol"] == "FLEX" and m["address"] == 1234567 and m["message"] == "Test|msg"
+    assert m["protocol"] == "FLEX1600" and m["address"] == 1234567 and m["message"] == "Test|msg"
     assert parse_multimon("multimon-ng 1.3.0") is None
     assert parse_multimon("FLEX|short") is None
+
+
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        # POCSAG: lost address, --timestamp and --label prefixes, -v3 certainty
+        (
+            "POCSAG1200: Address:       -  Function: -  Alpha:   ...rest of it",
+            {"address": None, "function": None, "message": "...rest of it"},
+        ),
+        (
+            "2026-12-18 21:10:04: POCSAG2400: Address: 2000000  Function: 1  Numeric: 0123 456",
+            {"protocol": "POCSAG2400", "type": "numeric", "message": "0123 456"},
+        ),
+        (
+            "rx1: POCSAG1200: Address:   88  Function: 3  Certainty:    12  Alpha:     two spaces",
+            {"address": 88, "message": "  two spaces"},
+        ),
+        (
+            "POCSAG512: Address:   99  Function: 3  Skyper:  ABC",
+            {"type": "skyper", "message": "ABC"},
+        ),
+        # FLEX: with and without time, numeric and tone, old "FLEX:" lines, groups
+        (
+            "FLEX|1600/2/K/A|07.120|001234567|ALN|no time",
+            {"protocol": "FLEX1600", "phase": "A", "message": "no time"},
+        ),
+        (
+            "FLEX|1600/2/A|07.120|[001234567]|NUM 0123 456",
+            {"address": 1234567, "type": "numeric", "message": "0123 456"},
+        ),
+        ("FLEX|3200/4/C|01.002|[000123456]|TON ", {"protocol": "FLEX3200", "type": "tone"}),
+        (
+            "FLEX: 2026-12-10 10:00:00 1600/2/A 07.120 [001234567] NUM 911",
+            {"type": "numeric", "message": "911"},
+        ),
+        (
+            "FLEX: 2017-01-01 12:00:00 1600/2/K/A 05.012 [001234567] ALN old style",
+            {"type": "alpha", "message": "old style"},
+        ),
+        (
+            "FLEX|2026-12-10 10:00:00|1600/2/K/A|07.120|002029568 001234567|ALN|group",
+            {"address": 2029568, "capcodes": [2029568, 1234567], "message": "group"},
+        ),
+        # FLEX_NEXT: text with a pipe, a short tone message, a partial page
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.A|0001234567|S|ALN|K.0/1.N1|a|b",
+            {"protocol": "FLEX1600", "address": 1234567, "message": "a|b"},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.B|0001234567|S|SMSG|K.TON|",
+            {"type": "tone", "phase": "B", "message": ""},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|6400/4|02.044.D|0001234567|L|ALN|PARTIAL.N2|half",
+            {"protocol": "FLEX6400", "partial": True, "message": "half"},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.A|0001234567|S|SEC:ALN|K.0/1.N1|x",
+            {"type": "secure"},
+        ),
+        # 5-tone: E repeats the digit before it
+        ("ZVEI1: 12E45", {"protocol": "ZVEI1", "address": "12245", "tones": "12E45"}),
+        ("CCIR: 2E3E4", {"address": "22334", "type": "tone"}),
+    ],
+)
+def test_parse_multimon_every_line_format(line, want):
+    m = parse_multimon(line)
+    assert m is not None, line
+    assert {k: m.get(k) for k in want} == want
+
+
+def test_parse_multimon_leaves_out_what_is_not_a_page():
+    assert parse_multimon("FLEX_NEXT|2026-12-10|1600/2|07.120.A|0000000000|B|FLEXTIME|DY|x") is None
+    assert parse_multimon("Enabled demodulators: POCSAG512 FLEX ZVEI1") is None
+    assert parse_multimon("ZVEI1: ") is None
+    assert parse_multimon("FLEX|1600/2/A|07.120|[]|NUM 1") is None
 
 
 def test_parse_time():

@@ -128,9 +128,37 @@ _DIREWOLF = re.compile(
 _APRS_POS = re.compile(
     r"^[!=/@](?:\d{6}[hz/])?(?P<lat>\d{4}\.\d{2})(?P<ns>[NS]).(?P<lon>\d{5}\.\d{2})(?P<ew>[EW])"
 )
+# multimon-ng lines start with its mode name, after an optional --label and
+# --timestamp prefix ("2026-12-18 21:10:04: POCSAG1200: Address: ...").
+_MM_START = re.compile(
+    r"(POCSAG\d+: |FLEX_NEXT\||FLEX\||FLEX: |(?:ZVEI[123]|DZVEI|PZVEI|EEA|EIA|CCIR): ?[0-9A-F])"
+)
 _POCSAG = re.compile(
-    r"^(?P<protocol>POCSAG\d+):\s+Address:\s*(?P<address>\d+)\s+Function:\s*(?P<function>\d+)"
-    r"(?:\s+(?P<type>Alpha|Numeric):\s?(?P<message>.*))?$"
+    r"^(?P<protocol>POCSAG\d+):\s+Address:\s*(?P<address>\d+|-)\s+Function:\s*(?P<function>\d+|-)"
+    r"\s*(?:Certainty:\s*-?\d+\s+)?(?:(?P<type>Alpha|Numeric|Skyper):(?P<message>.*))?$"
+)
+# The padding multimon-ng puts after "Alpha:", "Numeric:" and "Skyper:".
+_POCSAG_PAD = {"alpha": 3, "numeric": 1, "skyper": 2}
+_TRAILING_FILL = re.compile(r"(?:<(?:NUL|EOT|ETX)>)+$")
+_FLEX_SPEED = re.compile(
+    r"^(?P<baud>\d{3,4})/(?P<levels>\d)(?:/(?P<frag>[A-Z]))?(?:/(?P<phase>[A-D]))?$"
+)
+_FLEX_COLON = re.compile(
+    r"^FLEX:\s+(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+)?(?P<speed>\d{3,4}/\d(?:/[A-Z])*)\s+"
+    r"(?P<cf>\d+\.\d+)\s+\[(?P<cap>[\d ]+)\]\s+(?P<type>[A-Z]{3})(?: (?P<message>.*))?$"
+)
+_FLEX_TYPES = {
+    "ALN": "alpha",
+    "NUM": "numeric",
+    "SNUM": "numeric",
+    "NNUM": "numeric",
+    "TON": "tone",
+    "BIN": "binary",
+    "HEX": "binary",
+    "UNK": "unknown",
+}
+_SELCALL = re.compile(
+    r"^(?P<protocol>ZVEI[123]|DZVEI|PZVEI|EEA|EIA|CCIR):\s*(?P<tones>[0-9A-F]+)\s*$"
 )
 
 
@@ -154,29 +182,113 @@ def parse_direwolf(line: str) -> dict | None:
     return out
 
 
+def _flex_speed(text: str) -> dict:
+    m = _FLEX_SPEED.match(text.strip())
+    if not m:
+        return {}
+    out: dict[str, Any] = {"protocol": f"FLEX{m['baud']}", "levels": int(m["levels"])}
+    if m["phase"] or (m["frag"] and not m["phase"] and len(text.split("/")) == 3):
+        out["phase"] = m["phase"] or m["frag"]
+    return out
+
+
+def _flex_type(tag: str, info: str = "") -> str:
+    tag = tag.strip()
+    if tag == "SMSG":  # FLEX_NEXT short message: "K.TON" or "K.NUM" in the next field
+        return "tone" if info.endswith("TON") else "numeric"
+    if tag.startswith("SEC:"):
+        return "secure"
+    if tag.startswith(("OPR/", "SYS:")):
+        return "system"
+    return _FLEX_TYPES.get(tag, tag.lower())
+
+
+def _capcodes(field: str) -> list[int]:
+    return [int(c) for c in field.strip("[] ").split() if c.isdigit()]
+
+
+def _flex_page(head: dict, caps: list[int], kind: str, message: str) -> dict | None:
+    if not caps or not head:
+        return None
+    out = {**head, "address": caps[0], "type": kind, "message": message.rstrip()}
+    if len(caps) > 1:
+        out["capcodes"] = caps  # a group page: every member capcode
+    return out
+
+
+def _parse_flex(line: str) -> dict | None:
+    """Every FLEX line multimon-ng prints (FLEX and FLEX_NEXT, with or without time)."""
+    if line.startswith("FLEX: "):
+        m = _FLEX_COLON.match(line)
+        if not m:
+            return None
+        head = _flex_speed(m["speed"])
+        return _flex_page(head, _capcodes(m["cap"]), _flex_type(m["type"]), m["message"] or "")
+    parts = line.split("|")
+    if parts[0] == "FLEX_NEXT":
+        # FLEX_NEXT|time|1600/2|07.120.A|capcodes|addr|type|fragment|message
+        if len(parts) < 8 or parts[6] == "FLEXTIME":  # the network's clock, not a page
+            return None
+        head = _flex_speed(parts[2])
+        if head:
+            head["phase"] = parts[3].rsplit(".", 1)[-1]
+        kind = _flex_type(parts[6], parts[7])
+        if "PARTIAL" in parts[7]:
+            head = {**head, "partial": True}
+        return _flex_page(head, _capcodes(parts[4]), kind, "|".join(parts[8:]))
+    # FLEX|[time|]1600/2/K/A|07.120|capcode[ capcode ...]|ALN|message
+    # FLEX|1600/2/A|07.120|[capcode]|NUM 0123
+    i = 2 if len(parts) > 1 and re.match(r"\d{4}-\d\d-\d\d", parts[1]) else 1
+    if len(parts) < i + 4:
+        return None
+    head = _flex_speed(parts[i])
+    caps = _capcodes(parts[i + 2])
+    rest = parts[i + 3 :]
+    tag, _, first = rest[0].partition(" ")
+    message = "|".join(rest[1:]) if not first and len(rest) > 1 else "|".join([first, *rest[1:]])
+    return _flex_page(head, caps, _flex_type(tag), message)
+
+
+def expand_selcall(tones: str) -> str:
+    """5-tone digits as sent: "E" repeats the digit before it (1E345 is 11345)."""
+    out = []
+    for t in tones:
+        out.append(out[-1] if t == "E" and out else t)
+    return "".join(out)
+
+
 def parse_multimon(line: str) -> dict | None:
-    """A POCSAG line (`-t raw -a POCSAG1200`) or a FLEX pipe line from multimon-ng."""
-    line = line.strip()
+    """A POCSAG, FLEX, FLEX_NEXT or 5-tone (ZVEI, CCIR, EEA ...) line from multimon-ng."""
+    start = _MM_START.search(line)
+    if not start:
+        return None
+    line = line[start.start() :].strip()
     m = _POCSAG.match(line)
     if m:
         out: dict[str, Any] = {
             "protocol": m["protocol"],
-            "address": int(m["address"]),
-            "function": int(m["function"]),
+            "address": int(m["address"]) if m["address"] != "-" else None,
+            "function": int(m["function"]) if m["function"] != "-" else None,
         }
         if m["type"]:
-            out["type"] = m["type"].lower()
-            out["message"] = m["message"].rstrip()
+            kind = m["type"].lower()
+            msg = m["message"]
+            pad = _POCSAG_PAD[kind]
+            msg = msg[pad:] if msg[:pad] == " " * pad else msg.lstrip(" ")
+            out["type"] = kind
+            out["message"] = _TRAILING_FILL.sub("", msg.rstrip())
         return out
     if line.startswith("FLEX"):
-        parts = line.split("|")
-        if len(parts) >= 7 and parts[4].strip().isdigit():
-            return {
-                "protocol": parts[0].rstrip(":"),
-                "address": int(parts[4]),
-                "type": parts[5].strip().lower(),
-                "message": "|".join(parts[6:]).strip(),
-            }
+        return _parse_flex(line)
+    m = _SELCALL.match(line)
+    if m:
+        return {
+            "protocol": m["protocol"],
+            "address": expand_selcall(m["tones"]),
+            "tones": m["tones"],
+            "type": "tone",
+            "message": "",
+        }
     return None
 
 
