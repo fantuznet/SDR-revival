@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import stat
@@ -23,6 +24,50 @@ def _fake_stat(**changes):
     return SimpleNamespace(**values)
 
 
+def _fake_windows_usn_api(raw: bytes = b"", *, error: int = 0):
+    class FakeCtypes:
+        create_string_buffer = staticmethod(ctypes.create_string_buffer)
+        byref = staticmethod(ctypes.byref)
+
+        @staticmethod
+        def get_last_error():
+            return error
+
+    def device_io_control(
+        _handle,
+        _code,
+        _input,
+        _input_size,
+        output,
+        output_size,
+        returned,
+        _overlapped,
+    ):
+        if error:
+            return False
+        assert len(raw) <= output_size
+        ctypes.memmove(output, raw, len(raw))
+        ctypes.cast(returned, ctypes.POINTER(ctypes.c_uint32))[0] = len(raw)
+        return True
+
+    return SimpleNamespace(
+        ctypes=FakeCtypes,
+        DWORD=ctypes.c_uint32,
+        msvcrt=SimpleNamespace(get_osfhandle=lambda fd: fd),
+        device_io_control=device_io_control,
+    )
+
+
+def _usn_record(major: int, usn: int) -> bytes:
+    length = 64 if major == 2 else 80
+    offset = 24 if major == 2 else 40
+    raw = bytearray(length)
+    raw[0:4] = length.to_bytes(4, "little")
+    raw[4:6] = major.to_bytes(2, "little")
+    raw[offset : offset + 8] = usn.to_bytes(8, "little", signed=True)
+    return bytes(raw)
+
+
 def test_windows_path_and_descriptor_stats_use_their_shared_identity(monkeypatch):
     monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
     path_view = _fake_stat(st_ctime_ns=10)
@@ -36,6 +81,133 @@ def test_windows_path_and_descriptor_stats_use_their_shared_identity(monkeypatch
     assert not fileio._same_file(handle_view, _fake_stat(st_ctime_ns=100))
 
 
+def test_bounded_fingerprint_detects_same_size_rewrite_and_preserves_position(tmp_path):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"before")
+    fd = fileio.open_readonly_shared(path)
+    try:
+        os.lseek(fd, 3, os.SEEK_SET)
+        before = fileio._bounded_content_fingerprint(fd, os.fstat(fd))
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 3
+        path.write_bytes(b"beside")
+        after = fileio._bounded_content_fingerprint(fd, os.fstat(fd))
+        assert after != before
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 3
+    finally:
+        os.close(fd)
+
+
+def test_large_file_fingerprint_fails_before_reading_past_budget(tmp_path, monkeypatch):
+    path = tmp_path / "large.bin"
+    with path.open("wb") as stream:
+        stream.seek(1024 * 1024 * 1024)
+        stream.write(b"tail")
+    fd = os.open(path, os.O_RDONLY)
+    real_read = fileio.os.read
+    requested = 0
+
+    def bounded_read(target_fd, amount):
+        nonlocal requested
+        if target_fd == fd:
+            requested += amount
+        return real_read(target_fd, amount)
+
+    monkeypatch.setattr(fileio.os, "read", bounded_read)
+    try:
+        with pytest.raises(OSError, match="bounded hash budget"):
+            fileio._bounded_content_fingerprint(fd, os.fstat(fd))
+    finally:
+        os.close(fd)
+    assert requested == 0
+
+
+@pytest.mark.parametrize("major", [2, 3])
+def test_windows_usn_parses_supported_record_versions(monkeypatch, major):
+    monkeypatch.setattr(
+        fileio, "_windows_api", lambda: _fake_windows_usn_api(_usn_record(major, 42))
+    )
+
+    assert fileio._windows_usn(7) == 42
+
+
+def test_windows_usn_distinguishes_unsupported_from_malformed_and_io_errors(monkeypatch):
+    monkeypatch.setattr(fileio, "_windows_api", lambda: _fake_windows_usn_api(error=50))
+    assert fileio._windows_usn(7) is None
+
+    malformed = bytearray(_usn_record(2, 42))
+    malformed[4:6] = (99).to_bytes(2, "little")
+    monkeypatch.setattr(fileio, "_windows_api", lambda: _fake_windows_usn_api(bytes(malformed)))
+    with pytest.raises(OSError, match="invalid file USN record"):
+        fileio._windows_usn(7)
+
+    monkeypatch.setattr(fileio, "_windows_api", lambda: _fake_windows_usn_api(error=5))
+    monkeypatch.setattr(fileio, "_windows_error", lambda _path=None: OSError(5, "access denied"))
+    with pytest.raises(OSError, match="access denied"):
+        fileio._windows_usn(7)
+
+
+def test_windows_change_token_uses_journal_without_content_read(tmp_path, monkeypatch):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"small recording")
+    fd = os.open(path, os.O_RDONLY)
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(fileio, "_windows_change_time", lambda _fd: 101)
+    monkeypatch.setattr(fileio, "_windows_usn", lambda _fd: 202)
+
+    def unexpected_hash(_fd, _stat):
+        raise AssertionError("journal-backed files must not be read for a fingerprint")
+
+    monkeypatch.setattr(fileio, "_bounded_content_fingerprint", unexpected_hash)
+    try:
+        assert fileio.descriptor_change_token(fd) == "windows:101:202:journal"
+    finally:
+        os.close(fd)
+
+
+def test_windows_change_token_falls_back_to_exact_small_digest(tmp_path, monkeypatch):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"before")
+    fd = os.open(path, os.O_RDONLY)
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(fileio, "_windows_change_time", lambda _fd: 101)
+    monkeypatch.setattr(fileio, "_windows_usn", lambda _fd: None)
+    try:
+        before = fileio.descriptor_change_token(fd)
+        path.write_bytes(b"beside")
+        assert fileio.descriptor_change_token(fd) != before
+    finally:
+        os.close(fd)
+
+
+def test_windows_change_token_rejects_large_file_without_journal(tmp_path, monkeypatch):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"x" * (fileio.VERSION_FULL_HASH_BYTES + 1))
+    fd = os.open(path, os.O_RDONLY)
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(fileio, "_windows_change_time", lambda _fd: 101)
+    monkeypatch.setattr(fileio, "_windows_usn", lambda _fd: None)
+    try:
+        with pytest.raises(OSError, match="file-change journal"):
+            fileio.descriptor_change_token(fd)
+    finally:
+        os.close(fd)
+
+
+def test_windows_change_token_rejects_journal_availability_transition(tmp_path, monkeypatch):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"small recording")
+    fd = os.open(path, os.O_RDONLY)
+    values = iter([None, 202])
+    monkeypatch.setattr(fileio, "_IS_WINDOWS", True)
+    monkeypatch.setattr(fileio, "_windows_change_time", lambda _fd: 101)
+    monkeypatch.setattr(fileio, "_windows_usn", lambda _fd: next(values))
+    try:
+        with pytest.raises(OSError, match="changed while its version token"):
+            fileio.descriptor_change_token(fd)
+    finally:
+        os.close(fd)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows native handle semantics")
 def test_windows_open_handles_support_pinned_atomic_replacement(tmp_path):
     path = tmp_path / "state.json"
@@ -45,12 +217,21 @@ def test_windows_open_handles_support_pinned_atomic_replacement(tmp_path):
 
     fd = fileio.open_readonly_shared(path, delete_access=True)
     replacement_fd = fileio.open_readonly_shared(replacement, delete_access=True)
+    replacement_open = True
     try:
         fileio.rename_open_file(replacement_fd, path, replace=True)
+        # The renamed source handle still requests DELETE access. An ordinary
+        # CRT reader does not share that access, so inspect it through the pin
+        # and close only this source handle first. The replaced destination's
+        # distinct old-file snapshot remains pinned throughout.
+        assert os.read(replacement_fd, 3) == b"new"
+        os.close(replacement_fd)
+        replacement_open = False
         assert path.read_bytes() == b"new"
         assert os.read(fd, 3) == b"old"
     finally:
-        os.close(replacement_fd)
+        if replacement_open:
+            os.close(replacement_fd)
         os.close(fd)
 
 

@@ -1,6 +1,7 @@
 """Sensors panel, callsign log and the recordings cleanup (panels, API, CLI)."""
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -419,7 +420,7 @@ def test_windows_recording_identity_uses_birthtime_across_stat_apis(monkeypatch)
         size=8,
         modified=0.0,
         modified_ns=99,
-        changed_ns=456,
+        changed_ns="token-456",
         birth_ns=123,
         device=7,
         inode=11,
@@ -440,10 +441,28 @@ def test_windows_recording_identity_uses_birthtime_across_stat_apis(monkeypatch)
         )
 
     assert recordings._same_path_file(ref, view(123))
-    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: 456)
+    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: "token-456")
     assert recordings._same_open_file(ref, view(123), 42)
-    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: 457)
+    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: "token-457")
     assert not recordings._same_open_file(ref, view(123), 42)
+
+
+def test_recording_scan_reports_missing_large_file_change_journal(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    folder = data / "iq"
+    folder.mkdir(parents=True)
+    (folder / "capture.cu8").write_bytes(b"capture")
+
+    def no_journal(_entry):
+        raise OSError(errno.ENOTSUP, "file-change journal required")
+
+    monkeypatch.setattr(recordings, "_scan_entry_identity", no_journal)
+    rec = recordings.Recordings(data)
+
+    overview = rec.overview()
+    iq = next(item for item in overview["folders"] if item["name"] == "iq")
+    assert iq["truncated"]
+    assert iq["scan"]["reasons"] == ["filesystem change journal required"]
 
 
 def test_plan_and_delete_are_safe(tmp_path):
@@ -643,17 +662,17 @@ def test_sigmf_delete_rolls_back_first_stage_when_second_stage_fails(tmp_path, m
     rec = recordings.Recordings(data)
     rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
     plan = rec.plan(ids=[rid])
-    original = recordings._entry_rename
+    original = recordings._stage_recording
     calls = 0
 
-    def fail_second(opened, source, destination):
+    def fail_second(opened, destination):
         nonlocal calls
         calls += 1
         if calls == 2:
             raise OSError("simulated second-member staging failure")
-        original(opened, source, destination)
+        original(opened, destination)
 
-    monkeypatch.setattr(recordings, "_entry_rename", fail_second)
+    monkeypatch.setattr(recordings, "_stage_recording", fail_second)
     result = rec.delete(plan["token"], ids=[rid])
     assert result["deleted"] == 0 and result["errors"]
     assert (data / "recordings/aprs/c.sigmf-data").exists()
@@ -687,18 +706,22 @@ def test_delete_revalidates_sigmf_protection_from_held_metadata(tmp_path, monkey
     rec = recordings.Recordings(data)
     rid = next(item["id"] for item in rec.items("recordings") if item["name"] == "aprs/c.sigmf")
     plan = rec.plan(ids=[rid])
-    original = recordings._open_recording
+    original = recordings._load_meta_fd
+    reads = 0
 
-    @contextlib.contextmanager
-    def annotate_after_open(root, relative, expected, **kwargs):
-        with original(root, relative, expected, **kwargs) as opened:
-            if relative.endswith(".sigmf-meta"):
-                meta = json.loads((data / relative).read_text())
-                meta["annotations"] = [{"core:sample_start": 0}]
-                (data / relative).write_text(json.dumps(meta))
-            yield opened
+    def becomes_annotated(fd, *args, **kwargs):
+        nonlocal reads
+        doc = original(fd, *args, **kwargs)
+        reads += 1
+        # The first held read permits staging; the commit-time read sees a
+        # newly protected document. On Windows an actual pathname writer is
+        # correctly excluded by the destructive handle, so model the observed
+        # held-file state rather than depending on an invalid sharing pattern.
+        if reads >= 2:
+            doc["annotations"] = [{"core:sample_start": 0}]
+        return doc
 
-    monkeypatch.setattr(recordings, "_open_recording", annotate_after_open)
+    monkeypatch.setattr(recordings, "_load_meta_fd", becomes_annotated)
     result = rec.delete(plan["token"], ids=[rid])
     assert result["deleted"] == 0 and any("annotated" in error for error in result["errors"])
     assert (data / "recordings/aprs/c.sigmf-data").exists()

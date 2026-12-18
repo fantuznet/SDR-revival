@@ -37,6 +37,7 @@ in the stations file.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -137,7 +138,7 @@ class _File:
     size: int
     modified: float
     modified_ns: int
-    changed_ns: int
+    changed_ns: str
     birth_ns: int | None
     device: int
     inode: int
@@ -206,7 +207,7 @@ def _recording_generation_ns(current: os.stat_result) -> int | None:
 def _same_path_change(ref: _File, current: os.stat_result) -> bool:
     if _IS_WINDOWS:
         return _recording_generation_ns(current) == ref.birth_ns
-    return current.st_ctime_ns == ref.changed_ns
+    return f"posix:{current.st_ctime_ns}" == ref.changed_ns
 
 
 def _scan_entry_stat(entry: os.DirEntry) -> os.stat_result:
@@ -223,12 +224,12 @@ def _scan_entry_stat(entry: os.DirEntry) -> os.stat_result:
     return entry.stat(follow_symlinks=False)
 
 
-def _scan_entry_identity(entry: os.DirEntry) -> tuple[os.stat_result, int, int | None]:
+def _scan_entry_identity(entry: os.DirEntry) -> tuple[os.stat_result, str, int | None]:
     """Capture path identity plus a true descriptor change timestamp."""
 
     current = _scan_entry_stat(entry)
     if not _IS_WINDOWS:
-        return current, current.st_ctime_ns, None
+        return current, f"posix:{current.st_ctime_ns}", None
     fd = fileio.open_readonly_shared(Path(entry.path))
     try:
         opened = os.fstat(fd)
@@ -462,8 +463,21 @@ def _stage_name(opened: _HeldFile) -> str:
     raise RecordingsError(f"cannot reserve a deletion stage for {opened.path}")
 
 
+def _stage_recording(opened: _HeldFile, staged_name: str) -> None:
+    """Atomically move one pinned recording to its hidden deletion name."""
+
+    if _IS_WINDOWS and opened.parent_fd < 0:
+        fileio.rename_open_file(
+            opened.fd,
+            _entry_path(opened, staged_name),
+            replace=False,
+        )
+    else:
+        _entry_rename(opened, opened.name, staged_name)
+
+
 def _rollback_staged(
-    staged: list[tuple[str, _HeldFile, str, _File, int | None]],
+    staged: list[tuple[str, _HeldFile, str, _File, str | None]],
 ) -> list[str]:
     """Put validated staged files back without overwriting a raced entry."""
 
@@ -655,7 +669,14 @@ def scan_folder(
                     continue
                 try:
                     st, changed_ns, birth_ns = _scan_entry_identity(entry)
-                except (OSError, fileio.FileBoundaryError):
+                except OSError as exc:
+                    status.reasons.add(
+                        "filesystem change journal required"
+                        if exc.errno == errno.ENOTSUP
+                        else "unreadable"
+                    )
+                    continue
+                except fileio.FileBoundaryError:
                     status.reasons.add("unreadable")
                     continue
                 p = Path(entry.path)
@@ -933,7 +954,7 @@ class Recordings:
                 stack.close()
                 errors.append(str(exc))
                 continue
-            staged: list[tuple[str, _HeldFile, str, _File, int | None]] = []
+            staged: list[tuple[str, _HeldFile, str, _File, str | None]] = []
             try:
                 for rel, opened in zip(item["files"], held, strict=True):
                     expected = item["_refs"][rel]
@@ -945,14 +966,7 @@ class Recordings:
                     ):
                         raise RecordingsError(f"{rel}: recording changed before deletion")
                     staged_name = _stage_name(opened)
-                    if _IS_WINDOWS and opened.parent_fd < 0:
-                        fileio.rename_open_file(
-                            opened.fd,
-                            _entry_path(opened, staged_name),
-                            replace=False,
-                        )
-                    else:
-                        _entry_rename(opened, opened.name, staged_name)
+                    _stage_recording(opened, staged_name)
                     # Append before querying the post-rename token so even a
                     # token API failure is rolled back through the exact held
                     # handle rather than leaving an untracked tombstone.

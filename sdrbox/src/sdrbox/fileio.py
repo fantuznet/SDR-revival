@@ -9,7 +9,9 @@ miss, rather than blocking or making process memory depend on the file size.
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
+import hashlib
 import json
 import os
 import stat
@@ -19,6 +21,12 @@ from typing import Any
 
 READ_CHUNK = 64 * 1024
 _IS_WINDOWS = os.name == "nt"
+# Windows metadata version fields are not consistent across all filesystems
+# and virtualization layers. Small files receive an exact bounded digest;
+# large files require an NTFS/ReFS USN and fail closed when none is available.
+# Entry-count ceilings bound worst-case hashing to 50 MiB (recordings) or
+# 100 MiB (housekeeping), rather than hashing multi-gigabyte IQ files.
+VERSION_FULL_HASH_BYTES = 1024
 
 
 class FileBoundaryError(ValueError):
@@ -132,15 +140,29 @@ def _windows_api():
         wintypes.DWORD,
     )
     set_information.restype = wintypes.BOOL
+    device_io_control = ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl
+    device_io_control.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    )
+    device_io_control.restype = wintypes.BOOL
     return SimpleNamespace(
         ctypes=ctypes,
         msvcrt=msvcrt,
+        DWORD=wintypes.DWORD,
         FileBasicInfo=FileBasicInfo,
         FileRenameInfo=FileRenameInfo,
         create_file=create_file,
         close_handle=close_handle,
         get_information=get_information,
         set_information=set_information,
+        device_io_control=device_io_control,
     )
 
 
@@ -150,17 +172,79 @@ def _windows_error(path: Path | None = None) -> OSError:
     return OSError(error, api.ctypes.FormatError(error), os.fspath(path) if path else None)
 
 
-def descriptor_change_token(fd: int) -> int:
-    """Return a metadata-change token that an mtime restore does not hide.
+def _bounded_content_fingerprint(fd: int, current: os.stat_result) -> str:
+    """Hash one small file in full without moving the caller's descriptor."""
 
-    Python 3.12's Windows ``fstat().st_ctime`` may retain legacy creation-time
-    semantics depending on its code path.  Query ``FILE_BASIC_INFO.ChangeTime``
-    from the already pinned handle instead; NTFS updates it for any content or
-    metadata mutation, including a same-size rewrite followed by ``utime``.
+    size = current.st_size
+    if size > VERSION_FULL_HASH_BYTES:
+        raise OSError(
+            errno.ENOTSUP,
+            "an exact content digest would exceed the bounded hash budget",
+        )
+    digest = hashlib.blake2b(digest_size=20)
+    identity = f"{current.st_dev}:{current.st_ino}:{size}".encode()
+    digest.update(identity)
+    position = os.lseek(fd, 0, os.SEEK_CUR)
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        remaining = size
+        while remaining:
+            data = os.read(fd, min(READ_CHUNK, remaining))
+            if not data:
+                raise OSError("file changed while its exact digest was read")
+            digest.update(data)
+            remaining -= len(data)
+    finally:
+        os.lseek(fd, position, os.SEEK_SET)
+    return digest.hexdigest()
+
+
+def _windows_usn(fd: int) -> int | None:
+    """Read the NTFS/ReFS update sequence number.
+
+    Filesystems without a per-file USN are an expected compatibility case and
+    return ``None``.  Permission, I/O and malformed-record failures remain
+    errors: silently downgrading those would turn a fail-closed identity check
+    into a best-effort one.
     """
 
-    if not _IS_WINDOWS:
-        return os.fstat(fd).st_ctime_ns
+    api = _windows_api()
+    # A USN record contains metadata plus one filename component; 4 KiB is
+    # comfortably above the Windows maximum filename record while avoiding a
+    # 64 KiB allocation for every entry in a large recordings inventory.
+    output = api.ctypes.create_string_buffer(4096)
+    returned = api.DWORD()
+    handle = api.msvcrt.get_osfhandle(fd)
+    if not api.device_io_control(
+        handle,
+        0x000900EB,  # FSCTL_READ_FILE_USN_DATA
+        None,
+        0,
+        output,
+        len(output),
+        api.ctypes.byref(returned),
+        None,
+    ):
+        error = api.ctypes.get_last_error()
+        # ERROR_INVALID_FUNCTION / NOT_SUPPORTED / INVALID_PARAMETER are the
+        # normal responses on filesystems that do not implement this FSCTL.
+        # The two journal errors are transient but also mean that no stable
+        # USN can be used; large files consequently fail closed below.
+        if error in {1, 50, 87, 1178, 1179}:
+            return None
+        raise _windows_error()
+    raw = output.raw[: returned.value]
+    if len(raw) < 32:
+        raise OSError("filesystem returned a truncated file USN record")
+    record_length = int.from_bytes(raw[0:4], "little")
+    major = int.from_bytes(raw[4:6], "little")
+    usn_offset = 24 if major == 2 else 40 if major == 3 else -1
+    if record_length > len(raw) or usn_offset < 0 or usn_offset + 8 > record_length:
+        raise OSError("filesystem returned an invalid file USN record")
+    return int.from_bytes(raw[usn_offset : usn_offset + 8], "little", signed=True)
+
+
+def _windows_change_time(fd: int) -> int:
     api = _windows_api()
     info = api.FileBasicInfo()
     handle = api.msvcrt.get_osfhandle(fd)
@@ -172,6 +256,53 @@ def descriptor_change_token(fd: int) -> int:
     ):
         raise _windows_error()
     return int(info.ChangeTime)
+
+
+def descriptor_change_token(fd: int) -> str:
+    """Return an exact, bounded version token for a pinned file.
+
+    POSIX ctime provides the version boundary directly.  On Windows, an
+    NTFS/ReFS per-file USN provides the constant-time boundary for large IQ
+    files.  Files small enough for the named hash budget are read completely,
+    which also supports filesystems without a USN.  A large file without a USN
+    is rejected rather than represented by a probabilistic content sample.
+    """
+
+    current = os.fstat(fd)
+    if not _IS_WINDOWS:
+        return f"posix:{current.st_ctime_ns}"
+    change_before = _windows_change_time(fd)
+    usn_before = _windows_usn(fd)
+    # A working per-file journal is both exact and constant-time. Only take
+    # the complete small-file digest when that primitive is unavailable.
+    fingerprint_before = (
+        _bounded_content_fingerprint(fd, current)
+        if usn_before is None and current.st_size <= VERSION_FULL_HASH_BYTES
+        else None
+    )
+    if usn_before is None and fingerprint_before is None:
+        raise OSError(
+            errno.ENOTSUP,
+            "large-file revalidation requires a filesystem file-change journal",
+        )
+    after = os.fstat(fd)
+    change_after = _windows_change_time(fd)
+    usn_after = _windows_usn(fd)
+    fingerprint_after = (
+        _bounded_content_fingerprint(fd, after)
+        if usn_before is None and after.st_size <= VERSION_FULL_HASH_BYTES
+        else None
+    )
+    if (
+        not _same_regular_state(current, after)
+        or change_before != change_after
+        or usn_before != usn_after
+        or fingerprint_before != fingerprint_after
+    ):
+        raise OSError("file changed while its version token was read")
+    usn = "none" if usn_after is None else str(usn_after)
+    fingerprint = "journal" if fingerprint_after is None else fingerprint_after
+    return f"windows:{change_after}:{usn}:{fingerprint}"
 
 
 def rename_open_file(fd: int, destination: Path, *, replace: bool = False) -> None:

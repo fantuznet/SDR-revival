@@ -102,7 +102,7 @@ class _FileRef:
     size: int
     mtime: float
     mtime_ns: int
-    change_ns: int
+    change_ns: str
     birth_ns: int | None
     links: int
 
@@ -122,7 +122,7 @@ def _same_ref_path(ref: _FileRef, current: os.stat_result) -> bool:
         and (
             _generation_ns(current) == ref.birth_ns
             if _IS_WINDOWS
-            else current.st_ctime_ns == ref.change_ns
+            else f"posix:{current.st_ctime_ns}" == ref.change_ns
         )
     )
 
@@ -134,7 +134,7 @@ def _same_ref_opened(ref: _FileRef, current: os.stat_result, fd: int) -> bool:
 def _file_ref(path: Path, current: os.stat_result) -> _FileRef:
     """Build a cleanup decision snapshot with a true Windows change time."""
 
-    change_ns = current.st_ctime_ns
+    change_ns = f"posix:{current.st_ctime_ns}"
     birth_ns = _generation_ns(current)
     if _IS_WINDOWS:
         try:
