@@ -116,7 +116,8 @@ security updates.
 
 ## Verify release downloads
 
-Official releases publish three complementary records:
+New releases produced by the current workflow publish three complementary
+records:
 
 - `SHA256SUMS` covers every downloadable asset other than itself;
 - `RELEASE-MANIFEST.json` records the exact tag, repository, commit, filenames,

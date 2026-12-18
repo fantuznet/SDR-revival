@@ -80,8 +80,9 @@ have had a reasonable opportunity to update. The advisory should credit the
 reporter unless they prefer otherwise, identify affected versions, describe
 practical mitigations and link the fixing commit and release.
 
-Each release publishes `SHA256SUMS`, a machine-readable
-`RELEASE-MANIFEST.json` and an SPDX JSON SBOM. Release checksums detect
+Releases produced by the current workflow publish `SHA256SUMS`, a
+machine-readable `RELEASE-MANIFEST.json` and an SPDX JSON SBOM. Release
+checksums detect
 accidental corruption; the build-provenance attestations additionally bind
 artifact digests to this repository's GitHub Actions workflow. Verify a
 downloaded asset with:
