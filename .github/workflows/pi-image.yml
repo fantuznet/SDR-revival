@@ -153,10 +153,6 @@ jobs:
             [[ "$current_tag_sha" == "$head_sha" ]] \
               || { echo "::error::The release tag moved away from the built commit"; exit 1; }
           }
-          assert_draft_release() {
-            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
-              || { echo "::error::Refusing to add assets after a release is published"; exit 1; }
-          }
           assert_remote_tag
           python3 scripts/ci/release.py check --tag "$RELEASE_TAG"
           cd images
@@ -171,7 +167,9 @@ jobs:
             sha256sum "$f" | diff -u "$f.sha256" -
           done
           cd ..
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          source scripts/ci/release-lookup.sh
+          release_path=$(release_path_for_tag)
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
             || { echo "::error::Refusing to add assets after a release is published"; exit 1; }
           python3 scripts/ci/release.py verify-assets --assets images \
@@ -179,13 +177,13 @@ jobs:
             --missing-out "$RUNNER_TEMP/missing"
           while IFS= read -r name; do
             if [[ -n $name ]]; then
-              assert_draft_release
+              assert_draft_release "$release_path"
               assert_remote_tag
               gh release upload "$RELEASE_TAG" "images/$name"
             fi
           done < "$RUNNER_TEMP/missing"
           assert_remote_tag
-          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          read_release "$release_path" > "$RUNNER_TEMP/release.json"
           python3 scripts/ci/release.py verify-assets --assets images \
             --release-json "$RUNNER_TEMP/release.json" --allow-extra
 
