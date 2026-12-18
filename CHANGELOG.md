@@ -42,6 +42,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Keep the TDOA node's recording ID and disk reservation until cleanup
+  finishes. Reject overlapping captures on the same receiver.
 - Detect Airspy R2 and Mini carrier sample rates. Explain unavailable
   receivers, missing location permission and unusable calibration readings.
 - Keep dense maps usable without shadows when the combined terrain work
