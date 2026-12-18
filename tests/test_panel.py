@@ -65,6 +65,7 @@ def test_horizon_per_sector_sees_the_ridge(tmp_path):
 
     write_hgt(tmp_path, 46, 7, ridge)
     res = panel.horizon(46.5, 7.5, [5.0, 60.0], 10, str(tmp_path))
+    assert res["available_tiles"] == 1 and res["missing_tiles"] > 0
     assert res["step_deg"] == 10 and abs(res["ground_m"] - 500) < 2
     low, high = res["skylines"]["5"], res["skylines"]["60"]
     assert len(low) == 36
@@ -76,4 +77,29 @@ def test_horizon_per_sector_sees_the_ridge(tmp_path):
 
 def test_horizon_without_tiles_says_how_to_get_them(tmp_path, capsys):
     assert panel.main(["horizon", "--lat", "46.5", "--lon", "7.5", "--dem", str(tmp_path)]) == 1
-    assert "dem-fetch" in json.loads(capsys.readouterr().out)["error"]
+    message = json.loads(capsys.readouterr().out)["error"]
+    assert "dem-fetch" in message and "Terrain tiles" in message
+
+
+def test_elevation_independent_of_rf_data_and_sea_level(tmp_path):
+    from test_propagation import write_hgt
+
+    write_hgt(tmp_path, 46, 7, lambda lat, lon: lat * 0)
+    result = panel.rfmap(
+        145e6,
+        46.5,
+        7.0,
+        10_000,
+        21,
+        3,
+        2000,
+        tmp_path,
+        False,
+        dem_dir=str(tmp_path),
+        elevation=True,
+    )
+    assert result["source"] == "none"
+    assert result["terrain"] == {"available_tiles": 1, "missing_tiles": 1, "missing_cells": 210}
+    row = result["layers"]["elevation_m"][10]
+    assert row[:10] == [None] * 10 and row[10:] == [0] * 11
+    json.dumps(result, allow_nan=False)

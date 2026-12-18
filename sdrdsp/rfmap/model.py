@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..propagation.terrain import grid_around, visible_from
+from ..propagation.terrain import VisibilityBudget, grid_around, visible_from
 
 # ITU-R P.372 Table 2: Fam = c - d log10(f / MHz), dB above kT0b.
 P372 = {
@@ -40,6 +40,28 @@ P372 = {
 GALACTIC = (52.0, 23.0)
 CATEGORY_CODE = {"quiet rural": 0, "rural": 1, "residential": 2, "city": 3}
 CITY_LANDUSE = {"industrial", "commercial", "retail"}
+MAX_VISIBILITY_MASKS = 4096
+
+
+class VisibilityCache:
+    """Reuse a site's shadow across bands and co-located transmitters in one map request."""
+
+    def __init__(self, dem):
+        self.dem = dem
+        self.budget = VisibilityBudget()
+        # Each boolean cell costs at least eight samples against the shared
+        # budget. This bounds array storage to 32 MB, even on very small maps.
+        self._masks: dict[tuple, np.ndarray] = {}
+
+    def mask(self, site, grid, lat, lon, rx_agl):
+        key = (site, grid, rx_agl)
+        if key not in self._masks:
+            if len(self._masks) >= MAX_VISIBILITY_MASKS:
+                raise ValueError(
+                    "Too many terrain paths. Choose a smaller area or turn off terrain."
+                )
+            self._masks[key] = visible_from(self.dem, site, lat, lon, rx_agl, budget=self.budget)
+        return self._masks[key]
 
 
 def fam_db(category: str, freq: float) -> float:
@@ -87,7 +109,9 @@ def _local(lat0: float, lon0: float):
     ky = 110_574.0
 
     def xy(lat, lon):
-        return (np.asarray(lon, float) - lon0) * kx, (np.asarray(lat, float) - lat0) * ky
+        dl = np.asarray(lon, float) - lon0
+        dl = np.where(np.abs(dl) > 180, (dl + 180) % 360 - 180, dl)
+        return dl * kx, (np.asarray(lat, float) - lat0) * ky
 
     return xy
 
@@ -108,6 +132,8 @@ def _inside(px: np.ndarray, py: np.ndarray, ring: np.ndarray) -> np.ndarray:
 
 def _blur(a: np.ndarray, cells: int) -> np.ndarray:
     """Box blur of (2 cells + 1) width, edges handled by normalising."""
+    # A wider kernel contains the same neighbours and only adds zero padding.
+    cells = min(cells, max(a.shape) - 1)
     if cells <= 0:
         return a
     k = 2 * cells + 1
@@ -154,7 +180,14 @@ def _psum(*dbs) -> np.ndarray:
 
 
 def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 15_000.0,
-          cells: int = 61, dem=None, emitter_agl: float = 30.0, rx_agl: float = 5.0) -> RFMap:  # fmt: skip
+          cells: int = 61, dem=None, emitter_agl: float = 30.0, rx_agl: float = 5.0,
+          *, visibility: VisibilityCache | None = None) -> RFMap:  # fmt: skip
+    if radius <= 0:
+        raise ValueError("RF map radius must be positive")
+    if visibility is not None and visibility.dem is not dem:
+        raise ValueError("Visibility cache belongs to a different terrain source")
+    if dem is not None and visibility is None:
+        visibility = VisibilityCache(dem)
     LA, LO = grid_around(lat0, lon0, radius, cells)
     xy = _local(lat0, lon0)
     px, py = xy(LA, LO)
@@ -198,13 +231,11 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
         if len(pts) == 1:
             d = np.hypot(px - lx[0], py - ly[0])
         else:
-            d = np.min(
-                [
-                    _seg_dist(px, py, lx[i], ly[i], lx[i + 1], ly[i + 1])
-                    for i in range(len(pts) - 1)
-                ],
-                axis=0,
-            )
+            # Keep one grid instead of stacking one per segment of a long way.
+            d = np.full(LA.shape, np.inf)
+            for i in range(len(pts) - 1):
+                segment = _seg_dist(px, py, lx[i], ly[i], lx[i + 1], ly[i + 1])
+                np.minimum(d, segment, out=d)
         lines = _psum(lines, line_noise_db(ln["kind"], float(ln.get("kv") or 110), d, freq))
     lines = np.where(lines < 0.5, 0.0, lines)
 
@@ -212,17 +243,23 @@ def build(scene: Scene, lat0: float, lon0: float, freq: float, radius: float = 1
     inband = np.full(LA.shape, -200.0)
     overload = np.full(LA.shape, -200.0)
     for e in scene.emitters:
+        bands = e.get("bands", [])
+        on_band = any(lo <= freq <= hi for lo, hi in bands)
+        strong = any(lo < 1.8e9 and hi > 24e6 for lo, hi in bands) and e["kind"] != "wifi"
+        if not (on_band or strong):
+            continue
         ex, ey = xy(e["lat"], e["lon"])
         d = np.maximum(np.hypot(px - ex, py - ey), 30.0)
-        f_e = float(np.mean(e["bands"][0])) if e.get("bands") else freq
+        f_e = float(np.mean(bands[0]))
         p = e.get("eirp_dbm", 50.0) - 20 * np.log10(4 * math.pi * d * f_e / 299_792_458.0)
-        if dem is not None:
-            vis = visible_from(dem, (e["lat"], e["lon"], emitter_agl), LA, LO, rx_agl)
+        if visibility is not None:
+            site = (e["lat"], e["lon"], emitter_agl)
+            vis = visibility.mask(site, (lat0, lon0, radius, cells), LA, LO, rx_agl)
             p = np.where(vis, p, p - 25.0)  # rough diffraction shadow
-        if any(lo <= freq <= hi for lo, hi in e.get("bands", [])):
+        if on_band:
             pf = p + 20 * math.log10(f_e / freq)  # same EIRP at the receive frequency
             inband = np.maximum(inband, pf)
-        if any(lo < 1.8e9 and hi > 24e6 for lo, hi in e.get("bands", [])) and e["kind"] != "wifi":
+        if strong:
             overload = _psum(overload, p)
 
     # WiFi density (networks per km^2).

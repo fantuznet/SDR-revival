@@ -15,6 +15,26 @@ import numpy as np
 
 R_EARTH = 6_371_000.0
 C = 299_792_458.0
+MAX_GRID_SIDE = 1024
+# Bound the number of points in each DEM interpolation, including the DEM's
+# own temporary arrays. One float64 array at this size takes 512 KiB.
+VISIBILITY_BATCH = 65_536
+MAX_PROFILE_SAMPLES = 8192  # ~490 km at the default 60 m spacing
+
+
+@dataclass
+class VisibilityBudget:
+    """Cumulative work for a map, including the dashboard's band comparison."""
+
+    remaining: int = 256_000_000
+
+    def reserve(self, samples: int) -> None:
+        if samples > self.remaining:
+            raise ValueError(
+                "Terrain shading needs too many samples. Choose a smaller area, "
+                "reduce the grid detail or turn off terrain."
+            )
+        self.remaining -= samples
 
 
 def distance_m(lat1, lon1, lat2, lon2) -> np.ndarray:
@@ -143,35 +163,69 @@ def horizon(
     return az, out
 
 
-def visible_from(dem, site, LA: np.ndarray, LO: np.ndarray, target_agl: float = 2.0,
-                 step: float = 60.0, k: float = 4 / 3) -> np.ndarray:  # fmt: skip
+def visible_from(
+    dem,
+    site,
+    LA: np.ndarray,
+    LO: np.ndarray,
+    target_agl: float = 2.0,
+    step: float = 60.0,
+    k: float = 4 / 3,
+    *,
+    budget: VisibilityBudget | None = None,
+) -> np.ndarray:
     """Boolean grid: which (LA, LO) points, target_agl above ground, see the site.
 
     One profile per point, vectorised along each profile. Straight lines in
     lat/lon stand in for great circles, which is exact enough within ~50 km.
     """
+    if LA.shape != LO.shape or not 0 < LA.size <= MAX_GRID_SIDE**2:
+        raise ValueError("Invalid terrain visibility grid")
+    if not math.isfinite(step) or step <= 0 or not math.isfinite(k) or k <= 0:
+        raise ValueError("Terrain spacing and radius factor must be finite and positive")
     lat0, lon0 = site[0], site[1]
     agl = site[2] if len(site) > 2 else 10.0
+    lat, lon = LA.ravel(), LO.ravel()
+    dist = distance_m(lat0, lon0, lat, lon)
+    samples = float(np.max(dist)) / step
+    if not math.isfinite(samples) or samples > MAX_PROFILE_SAMPLES:
+        raise ValueError(
+            "Terrain path needs too many samples. Check the transmitter coordinates or increase the step."
+        )
+    n = max(8, int(samples))
+    (budget or VisibilityBudget()).reserve(n * lat.size)
     h_site = float(np.asarray(dem.height(lat0, lon0)).reshape(-1)[0]) + agl
-    h_cell = np.asarray(dem.height(LA, LO), float).reshape(LA.shape) + target_agl
-    dist = distance_m(lat0, lon0, LA, LO)
-    n = max(8, int(float(np.max(dist)) / step))
+    # Keep the original sampling positions for every ray. Sizing the profile
+    # separately for each batch would change the result at narrow ridges.
     f = np.linspace(0, 1, n)[1:-1]
-    pl = lat0 + (LA[..., None] - lat0) * f
-    po = lon0 + (LO[..., None] - lon0) * f
-    g = np.asarray(dem.height(pl, po), float).reshape(pl.shape)
-    dd = dist[..., None] * f
-    g = g + dd * (dist[..., None] - dd) / (2 * k * R_EARTH)
-    ray = h_site + (h_cell[..., None] - h_site) * f
-    visible = np.all(ray > g, axis=-1)
+    visible = np.empty(lat.size, dtype=bool)
+    batch = VISIBILITY_BATCH // len(f)
+    for start in range(0, lat.size, batch):
+        part = slice(start, start + batch)
+        h_cell = np.asarray(dem.height(lat[part], lon[part]), float).reshape(-1) + target_agl
+        pl = lat0 + (lat[part, None] - lat0) * f
+        # Interpolate across the dateline by the short path. DEM.height
+        # normalises the resulting continuous longitudes at the tile boundary.
+        dl = lon[part, None] - lon0
+        dl = np.where(np.abs(dl) > 180, (dl + 180) % 360 - 180, dl)
+        po = lon0 + dl * f
+        g = np.asarray(dem.height(pl, po), float).reshape(pl.shape)
+        dd = dist[part, None] * f
+        g = g + dd * (dist[part, None] - dd) / (2 * k * R_EARTH)
+        ray = h_site + (h_cell[:, None] - h_site) * f
+        visible[part] = np.all(ray > g, axis=-1)
     visible[dist < 1] = True
-    return visible
+    return visible.reshape(LA.shape)
 
 
 def grid_around(
     lat0: float, lon0: float, radius: float, cells: int
 ) -> tuple[np.ndarray, np.ndarray]:
+    if not 2 <= cells <= MAX_GRID_SIDE:
+        raise ValueError(f"Terrain grid needs 2 to {MAX_GRID_SIDE} cells per side")
     dlat = radius / 111_200.0
+    if not math.isfinite(lon0) or not 0 <= dlat < 90 - abs(lat0):
+        raise ValueError("Use a finite centre and radius with a grid that stays clear of the poles")
     dlon = radius / (111_200.0 * math.cos(math.radians(lat0)))
     lats = np.linspace(lat0 + dlat, lat0 - dlat, cells)
     lons = np.linspace(lon0 - dlon, lon0 + dlon, cells)

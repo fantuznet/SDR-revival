@@ -179,10 +179,12 @@ def rfmap(
     use_demo: bool,
     terrain: bool = False,
     dem_dir: str | None = None,
+    elevation: bool = False,
 ) -> dict:
     from .rfmap import cli, measured, model
     from .rfmap import store as rstore
 
+    placed = lat is not None and lon is not None and not use_demo
     source, note = "store", ""
     scene = None
     data = None
@@ -235,13 +237,15 @@ def rfmap(
             )
         elif data["stale"]:
             note = f"The open data for this area is {data['age_days']:.0f} days old: refresh it when online."
-    dem = None
-    if terrain:
+    reader = None
+    if (elevation or terrain) and placed:
         from .propagation.cli import dem_dir as default_dem
         from .propagation.dem import DEM
 
-        dem = DEM(dem_dir or default_dem(), fetch=False)
-    m = model.build(scene, lat, lon, freq, radius, cells, dem)
+        reader = DEM(dem_dir or default_dem(), fetch=False)
+    dem = reader if terrain else None
+    visibility = model.VisibilityCache(dem) if dem is not None else None
+    m = model.build(scene, lat, lon, freq, radius, cells, dem, visibility=visibility)
     fused = measured.fuse(m, pts)
     sites = model.suggest(m, count, min_sep) if source != "none" else []
     north, south = float(m.lat[0, 0]), float(m.lat[-1, 0])
@@ -270,7 +274,7 @@ def rfmap(
     centre = cells // 2
     strip = []
     for label, f in STRIP:
-        s = model.build(scene, lat, lon, f, radius, 21, dem)
+        s = model.build(scene, lat, lon, f, radius, 21, dem, visibility=visibility)
         strip.append(
             {
                 "band": label,
@@ -291,8 +295,20 @@ def rfmap(
         "category": _grid(m.category.astype(float)),
         "measured_db": _grid(fused["layer"]),
     }
+    coverage = None
+    if reader is not None:
+        # A missing sample must not look like a measured sea-level elevation.
+        # Keep the fast, non-terrain map path completely offline and unchanged.
+        heights = reader.height(m.lat, m.lon, missing=np.nan)
+        layers["elevation_m"] = _grid(heights)
+        coverage = {
+            "available_tiles": len(reader.available_tiles),
+            "missing_tiles": len(reader.missing_tiles),
+            "missing_cells": int(np.count_nonzero(~np.isfinite(heights))),
+        }
     return {
         "source": source,
+        "terrain": coverage,
         "note": note,
         "data": data,
         "needs_data": data is not None and source in ("none", "measured"),
@@ -424,10 +440,12 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
 
     folder = Path(dem_dir) if dem_dir else default_dem()
     dem = DEM(folder, fetch=False)
-    if dem.path_for(math.floor(lat), math.floor(lon)) is None:
+    if dem.path_for(math.floor(lat), math.floor(lon) if lon != 180 else -180) is None:
         raise PanelError(
-            f"No terrain tiles for this place in {folder}: run "
-            f"`sdrdsp prop dem-fetch --lat {lat:.3f} --lon {lon:.3f}` once (needs internet)."
+            "No terrain tiles for this place. Open Spectrum & RF → RF map → Terrain tiles, "
+            "select the 50 km survey area and download missing tiles. "
+            f"The command-line alternative is `sdrdsp prop dem-fetch --lat {lat:.3f} "
+            f"--lon {lon:.3f} --radius 50k`."
         )
     if step <= 0 or 360 % step:
         raise PanelError("step must divide 360")
@@ -442,7 +460,14 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
         else:
             sky = np.interp(np.arange(0, 360, step), az, ang)
         out[f"{agl:g}"] = [round(float(v), 3) for v in sky]
-    return {"ground_m": round(ground, 1), "step_deg": step, "skylines": out, "dem_dir": str(folder)}
+    return {
+        "ground_m": round(ground, 1),
+        "step_deg": step,
+        "skylines": out,
+        "dem_dir": str(folder),
+        "missing_tiles": len(dem.missing_tiles),
+        "available_tiles": len(dem.available_tiles),
+    }
 
 
 def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> dict:
@@ -524,7 +549,13 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     m.add_argument("--demo", action="store_true", help="the made-up demo scene")
     m.add_argument("--terrain", action="store_true", help="shadow transmitters with the DEM")
+    m.add_argument("--elevation", action="store_true", help="sample local elevation tiles")
     m.add_argument("--dem", help="terrain tiles folder")
+    tile = sub.add_parser("rfmap-terrain")
+    tile.add_argument("action", choices=("status", "fetch", "clear"))
+    tile.add_argument("--lat", type=float, required=True)
+    tile.add_argument("--lon", type=float, required=True)
+    tile.add_argument("--radius", required=True)
     for name in ("rfmap-data", "rfmap-fetch", "rfmap-query"):
         q = sub.add_parser(name)
         q.add_argument("--lat", type=float)
@@ -567,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         out = _answer(a)
-    except PanelError as exc:
+    except (PanelError, ValueError) as exc:
         json.dump({"error": str(exc)}, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return 1
@@ -608,6 +639,22 @@ def _answer(a) -> dict:
                 observatory=spacewx.default_observatory(a.observatory),
             )
         )
+    elif a.what == "rfmap-terrain":
+        from .propagation import tiles
+        from .propagation.cli import dem_dir
+
+        try:
+            area = (dem_dir(), a.lat, a.lon, _metres(a.radius))
+            if a.action == "clear":
+                out = tiles.clear(*area)
+            else:
+                out = tiles.prepare(*area, fetch=a.action == "fetch")
+        except OSError:
+            raise PanelError(
+                "Cannot access the terrain cache. Check storage and permissions."
+            ) from None
+        except ValueError as exc:
+            raise PanelError(str(exc)) from None
     elif a.what.startswith("rfmap-"):
         out = rfmap_data(a)
     else:
@@ -624,6 +671,7 @@ def _answer(a) -> dict:
             a.demo,
             a.terrain,
             a.dem,
+            a.elevation,
         )
     return out
 
