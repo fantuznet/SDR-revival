@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.13.0] - 2026-12-18
+
 ### Added
 
 - Run a GPS L1 position fix with GNSS-SDR or check satellites and clock
