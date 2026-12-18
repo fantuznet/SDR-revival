@@ -88,3 +88,40 @@ def test_location_permission_and_fix_quality(dashboard_page, mode):  # noqa: F81
         expect(use).to_have_count(0)
         expect(fix).to_contain_text("Location locked" if mode == "locked" else "No fix <signal>")
         assert not saved
+
+
+def test_gps_apply_only_for_current_candidate(dashboard_page):  # noqa: F811
+    page = dashboard_page
+    writes = []
+
+    def gps(route):
+        measured = {
+            "driver": "hackrf",
+            "idle": True,
+            "method": "ephemeris",
+            "measured_ppm": -3.2,
+            "last": {"time": time.time(), "heard": 5},
+        }
+        current = {**measured, "name": "live"}
+        if not writes:
+            current["apply_receipt"] = "first"
+        else:
+            current["ppm"] = measured["measured_ppm"]
+        route.fulfill(json={"editable": True, "radios": [current, {**measured, "name": "history"}]})
+
+    def apply(route):
+        writes.append(route.request.post_data_json)
+        route.fulfill(json={"device": "live", "ppm": -3.2})
+
+    page.route("**/api/gps", gps)
+    page.route("**/api/gps/apply-ppm", apply)
+    log_in(page)
+    go(page, "track")
+    show(page, "#gps-radios")
+    buttons = page.locator("[data-gps-apply]")
+    expect(buttons).to_have_count(1)
+    expect(buttons).to_have_attribute("data-gps-apply", "live")
+    buttons.click()
+    expect(page.locator("#gps-msg")).to_contain_text("written to the stations file")
+    expect(buttons).to_have_count(0)
+    assert writes == [{"device": "live", "receipt": "first"}]

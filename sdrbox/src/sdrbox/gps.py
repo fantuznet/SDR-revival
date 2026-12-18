@@ -23,7 +23,7 @@ capture") and gives way at once when a station starts on it. Receive only.
     GET  /api/gps                    radios, sky, clocks, fix, history
     POST /api/gps/capture            {"device": "hackrf", "fix": false}
     POST /api/gps/cancel
-    POST /api/gps/apply-ppm          {"device": "hackrf"}
+    POST /api/gps/apply-ppm          {"device": "hackrf", "receipt": "<apply_receipt>"}
 
 Settings in the stations file (all optional):
 
@@ -45,6 +45,7 @@ import contextlib
 import json
 import math
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -52,10 +53,15 @@ import tempfile
 import threading
 import time
 from collections import deque
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import oscompat
+from .config import Resolved
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
@@ -76,6 +82,7 @@ RESULTS_MAX_BYTES = KEEP_RESULTS * 4000
 RESULTS_TARGET_BYTES = 6 << 20
 RESULT_LINE_MAX = 64 << 10
 LOCKED_PPM = 0.2  # clock: external radios must read within this
+APPLY_SECONDS = 30 * 60
 HISTORY = 50
 GPS_STDOUT_MAX = 2 * 1024 * 1024
 GPS_STDERR_MAX = 512 * 1024
@@ -261,12 +268,47 @@ def compact(res: dict, device: str, driver: str) -> dict:
     return out
 
 
+@dataclass(frozen=True)
+class _Reading:
+    """One live calibration candidate. Never reconstructed from the results log."""
+
+    radio: Resolved
+    ppm: float
+    when: float
+    receipt: str
+
+
+def _precise_clock(entry: dict) -> bool:
+    """The decoder needs at least two consistent ephemeris matches for a clock."""
+    clock = entry.get("clock")
+    fix = entry.get("fix") or {}
+    if (
+        "error" in entry
+        or entry.get("simulated")
+        or fix.get("simulated")
+        or fix.get("ok") is False
+        or not isinstance(clock, dict)
+        or clock.get("method") != "ephemeris"
+    ):
+        return False
+    ppm, sigma, count = (clock.get(k) for k in ("ppm", "sigma_ppm", "satellites"))
+    return (
+        type(ppm) in (int, float)
+        and -200 <= ppm <= 200
+        and type(sigma) in (int, float)
+        and 0 <= sigma <= 0.05
+        and type(count) is int
+        and 2 <= count <= 32
+    )
+
+
 class Capture:
     """One running `sdrdsp gps snap`."""
 
-    def __init__(self, device: str, key: str, fix: bool, argv: list[str], popen, on_exit):
-        self.device = device
-        self.key = key
+    def __init__(self, radio: Resolved, fix: bool, argv: list[str], popen, on_exit):
+        self.radio = deepcopy(radio)
+        self.device = radio.spec.name
+        self.key = radio.device.key
         self.fix = fix
         self.argv = argv
         self.started = time.time()
@@ -281,7 +323,7 @@ class Capture:
             # GNSS-SDR) under it too, so the radio is closed at once.
             **oscompat.GROUP,
         )
-        self.thread = threading.Thread(target=self._wait, name=f"gps {device}", daemon=True)
+        self.thread = threading.Thread(target=self._wait, name=f"gps {self.device}", daemon=True)
         self.thread.start()
 
     def _wait(self) -> None:
@@ -368,6 +410,7 @@ class GpsExtension(Extension):
         self.queue: deque[tuple[str, bool]] = deque()
         self.capture: Capture | None = None
         self.latest: dict[str, dict] = {}  # device -> last snapshot
+        self._pending: dict[str, _Reading] = {}
         self.last_fix: dict | None = None
         self.fix_failure: dict | None = None
         self.last_try: dict[str, float] = {}
@@ -445,6 +488,7 @@ class GpsExtension(Extension):
             return
         if "heard" in entry or "error" in entry:
             self.latest[dev] = entry
+            self._pending.pop(dev, None)
         clk = entry.get("clock") or {}
         if clk.get("ppm") is not None:
             self.history.append(
@@ -523,6 +567,21 @@ class GpsExtension(Extension):
         )
 
     # -- radios ----------------------------------------------------------------
+    def _reading(self, radio: Resolved) -> _Reading | None:
+        """A receiver's name alone cannot identify it across hot swaps and edits."""
+        sample = self._pending.get(radio.spec.name)
+        if (
+            not sample
+            or time.monotonic() - sample.when > APPLY_SECONDS
+            or not radio.device
+            or not radio.device.serial
+            or radio.device.key != sample.radio.device.key
+            or radio.device.remote != sample.radio.device.remote
+            or radio.spec != sample.radio.spec
+        ):
+            return None
+        return sample
+
     def radios(self) -> list[dict]:
         """Every radio and whether it can take a GPS snapshot now."""
         s = self.settings
@@ -559,7 +618,16 @@ class GpsExtension(Extension):
                     why = "a station is taking it over"
             item["why"] = why
             item["idle"] = why is None
-            last = self.latest.get(name)
+            with self._lock:
+                last = self.latest.get(name)
+                reading = self._reading(r)
+                if (
+                    reading
+                    and not sim
+                    and not why
+                    and not (self.capture and self.capture.key == dev.key)
+                ):
+                    item["apply_receipt"] = reading.receipt
             if last:
                 item["last"] = last
                 clk = last.get("clock") or {}
@@ -615,6 +683,10 @@ class GpsExtension(Extension):
 
     def plan(self, name: str, fix: bool) -> tuple[str, list[str]]:
         """(device key, argv) for a snapshot on radio `name`."""
+        r, argv = self._plan(name, fix)
+        return r.device.key, argv
+
+    def _plan(self, name: str, fix: bool) -> tuple[Resolved, list[str]]:
         r = self.manager.resolved.get(name)
         if r is None:
             raise GpsError(f"unknown device {name!r}", 404)
@@ -661,7 +733,7 @@ class GpsExtension(Extension):
             # A radio on the 10 MHz reference reads (nearly) 0 in the demo too.
             off = 0.01 if getattr(r.spec, "clock", "") == "external" else 3.1
             argv += ["--simulate", "--simulate-ppm", f"{off:g}"]
-        return dev.key, argv
+        return r, argv
 
     def request(self, name: str, fix: bool = False) -> dict:
         """Queue a snapshot (or fix) on a radio; it starts within a tick."""
@@ -693,8 +765,10 @@ class GpsExtension(Extension):
                 return
             name, fix = job
             try:
-                key, argv = self.plan(name, fix)
+                radio, argv = self._plan(name, fix)
+                key = radio.device.key
             except GpsError as exc:
+                self._pending.pop(name, None)
                 self.latest[name] = {"time": now, "device": name, "error": str(exc)}
                 self.last_try[name] = now  # else it is "due" again on every tick
                 return
@@ -712,7 +786,8 @@ class GpsExtension(Extension):
                 except DeviceBusy:
                     return
             try:
-                self.capture = Capture(name, key, fix, argv, self.popen, self._done)
+                self._pending.pop(name, None)
+                self.capture = Capture(radio, fix, argv, self.popen, self._done)
             except OSError as exc:
                 if hold:
                     self.manager.leases.release(key, OWNER)
@@ -725,8 +800,7 @@ class GpsExtension(Extension):
     def _done(self, cap: Capture, res: dict) -> None:
         if not self.simulated:
             self.manager.leases.release(cap.key, OWNER)
-        r = self.manager.resolved.get(cap.device)
-        driver = r.device.driver if r is not None and r.device else ""
+        driver = cap.radio.device.driver
         if self.simulated:
             res = {**res, "simulated": True}
         # Write everything (results file, calibration log, feed) before clearing
@@ -742,9 +816,14 @@ class GpsExtension(Extension):
                 entry["fix"] = {"ok": False, "why": entry["error"]}
             entry["seconds"] = round(time.time() - cap.started, 1)
             self._append(entry)
+            precise = _precise_clock(entry)
             with self._lock:
                 self._remember(entry)
-            if not entry.get("simulated"):
+                if precise and cap.radio.spec.clock != "external" and cap.radio.device.serial:
+                    self._pending[cap.device] = _Reading(
+                        cap.radio, entry["clock"]["ppm"], time.monotonic(), secrets.token_hex(16)
+                    )
+            if precise:
                 self._log_clock(entry)
             self.manager.feed.append(
                 {"station": f"gps@{cap.device}", "received": time.time(), "data": _feed_line(entry)}
@@ -760,32 +839,67 @@ class GpsExtension(Extension):
         cap.stop("cancelled")
         return True
 
-    def apply_ppm(self, name: str) -> dict:
-        last = self.latest.get(name) or {}
-        if self.simulated or last.get("simulated"):
-            raise GpsError(f"the measurement on {name} is simulated; nothing to apply", 409)
-        if self.stations_file is None:
-            raise GpsError("changing the stations file needs sdrbox serve --allow-edit", 403)
-        if reason := self.stations_file.writable():
-            raise GpsError(reason, 403)
-        clk = last.get("clock") or {}
-        if clk.get("method") != "ephemeris" or clk.get("ppm") is None:
-            raise GpsError(
-                f"no precise GPS clock measurement for {name} yet (needs a fix first, for the "
-                "ephemeris)",
-                409,
-            )
+    def apply_ppm(self, name: str, receipt: str | None = None) -> dict:
         from .editor import EditError
 
+        with self._lock:
+            if self.simulated or self.latest.get(name, {}).get("simulated"):
+                raise GpsError(f"the measurement on {name} is simulated; nothing to apply", 409)
+            if self.stations_file is None:
+                raise GpsError("changing the stations file needs sdrbox serve --allow-edit", 403)
+            if reason := self.stations_file.writable():
+                raise GpsError(reason, 403)
+            radio = self.manager.resolved.get(name)
+            if radio and radio.spec.clock == "external":
+                raise GpsError(f"{name} uses an external clock. Its ppm stays zero.", 422)
+            sample = self._reading(radio) if radio else None
+            # Device-only API clients request the latest eligible reading. The
+            # panel also sends a receipt to refuse a click on a replaced result.
+            if not sample or (receipt is not None and receipt != sample.receipt):
+                raise GpsError(
+                    f"No current precise measurement for {name}. Measure the clock again "
+                    "with a recent ephemeris on the same connected radio.",
+                    409,
+                )
+            key = radio.device.key
+            if self.manager.supervisor.active_on(key) or self.manager.leases.holder(key):
+                raise GpsError(f"{name} is busy. Free the radio before applying.", 409)
+            owner = "gps apply"
+            try:
+                self.manager.leases.acquire(key, owner)
+            except DeviceBusy:
+                raise GpsError(f"{name} is busy. Free the radio before applying.", 409) from None
         try:
-            saved = self.stations_file.set_device_ppm(name, clk["ppm"])
-        except EditError as exc:
+            # Check for an unplug between inventory updates. Never call manager
+            # refresh/reload under the capture lock: a station may be preempting us.
+            try:
+                self.manager.refresh()
+            except (OSError, RuntimeError) as exc:
+                raise GpsError(f"Could not verify the radio: {exc}", 409) from None
+            with self._lock:
+                radio = self.manager.resolved.get(name)
+                if not radio or self._reading(radio) is not sample:
+                    raise GpsError("Radio or measurement changed. Measure the clock again.", 409)
+                if (
+                    radio.device.get("in_use")
+                    or self.manager.supervisor.active_on(key)
+                    or time.time() - self.yielded.get(key, 0) < YIELD_S
+                    or (self.capture and self.capture.key == key)
+                ):
+                    raise GpsError(f"{name} is busy. Free the radio before applying.", 409)
+                saved = self.stations_file.set_device_ppm(
+                    name, sample.ppm, expected_spec=sample.radio.spec
+                )
+                del self._pending[name]
+            if hasattr(self.manager, "reload"):
+                self.manager.reload(saved.config)
+        except (EditError, yaml.YAMLError, OSError) as exc:
             raise GpsError(str(exc), 422) from None
-        if hasattr(self.manager, "reload"):
-            self.manager.reload(saved.config)
+        finally:
+            self.manager.leases.release(key, owner)
         return {
             "device": name,
-            "ppm": round(clk["ppm"], 3),
+            "ppm": saved.config.devices[name].ppm,
             "backup": str(saved.backup) if saved.backup else None,
         }
 
@@ -845,7 +959,7 @@ class GpsExtension(Extension):
         @app.post("/api/gps/apply-ppm")
         def gps_apply(body: dict = Body(...)):  # noqa: B008 - FastAPI idiom
             try:
-                return self.apply_ppm(str(body.get("device", "")))
+                return self.apply_ppm(str(body.get("device", "")), body.get("receipt"))
             except GpsError as exc:
                 raise HTTPException(exc.status, str(exc)) from None
 

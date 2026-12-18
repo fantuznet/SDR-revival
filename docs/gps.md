@@ -53,7 +53,9 @@ The **GPS** panel shows:
 - **Measure clock**: one second of L1 on that radio, now;
 - **Get position**: 60 s of L1 and a GNSS-SDR fix;
 - **Apply ±x ppm**: writes the measured clock error into the radio's `ppm:`
-  in the stations file (needs `sdrbox serve --allow-edit`);
+  in the stations file (needs `sdrbox serve --allow-edit`). The button
+  appears for a difference greater than 0.05 ppm on an idle radio with
+  an internal clock and a serial number.
 - **Use as station location** saves the fix through the same permissions
   and storage as the [RF map](rf-map.md). The dashboard location file can
   be writable even when editing the stations file is disabled.
@@ -61,6 +63,16 @@ The **GPS** panel shows:
 For an external 10 MHz reference (`clock: external`), an ephemeris-based
 measurement within 0.2 ppm displays **locked**. A rough Doppler estimate
 displays **lock unknown**. The radio's `ppm:` stays 0.
+
+Apply uses a single reading from the current server session, valid for
+30 minutes. A restart, a new snapshot or a successful save retires it.
+History remains visible. To apply a correction, measure again with a recent
+ephemeris. The decoder must match at least two satellites and report a
+clock uncertainty of at most 0.05 ppm. Failed and simulated captures are
+excluded. Before writing, sdrbox rechecks the receiver identity, whether
+the radio is free and whether its settings still match the stations file.
+The dashboard sends the reading's `apply_receipt` with the device name so
+a new automatic snapshot cannot silently replace the value you clicked.
 
 ### Set the RF map origin from the dashboard
 

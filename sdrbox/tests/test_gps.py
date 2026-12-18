@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -351,6 +352,8 @@ def test_apply_ppm(setup):
     saved = yaml.safe_load((tmp / "stations.yaml").read_text())
     assert saved["devices"]["hackrf"]["ppm"] == -4.2
     assert m.config.devices["hackrf"].ppm == -4.2
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf")
     ext.latest["airspy"] = ext.latest["hackrf"] | {"device": "airspy"}
     with pytest.raises(gps.GpsError) as e:
         ext.apply_ppm("airspy")
@@ -359,6 +362,100 @@ def test_apply_ppm(setup):
     with pytest.raises(gps.GpsError) as e:
         ro.apply_ppm("hackrf")
     assert e.value.status == 403
+
+
+def _receipt(ext, name="hackrf"):
+    return next(r for r in ext.radios() if r["name"] == name).get("apply_receipt")
+
+
+def test_clock_history_expiry_and_replaced_reading(setup):
+    m, ext, fake, tmp = setup
+    ext.request("hackrf")
+    assert done(ext)
+    receipt = _receipt(ext)
+    assert receipt and receipt not in ext.results.read_text()
+    again = gps.GpsExtension(m, stations_file=ext.stations_file, popen=fake, simulate=False)
+    assert again.latest["hackrf"]["clock"]["ppm"] == -4.2 and not _receipt(again)
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        again.apply_ppm("hackrf")
+    prior = ext._pending["hackrf"]
+    ext._pending["hackrf"] = replace(prior, when=prior.when - gps.APPLY_SECONDS - 1)
+    assert not _receipt(ext)
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf", receipt)
+    fake.env["GPS_RESULT"] = json.dumps(snap(ppm=2.5))
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext) != receipt
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf", receipt)
+    assert not list((tmp / "backups").iterdir())
+    assert ext.apply_ppm("hackrf", _receipt(ext))["ppm"] == 2.5
+
+
+def test_clock_rechecks_hardware_before_save(setup):
+    m, ext, _fake, tmp = setup
+    # This name can resolve to another receiver without the file changing.
+    path = tmp / "stations.yaml"
+    config = yaml.safe_load(path.read_text())
+    del config["devices"]["hackrf"]["match"]["serial"]
+    path.write_text(yaml.safe_dump(config))
+    m.reload(cfg.load(path))
+    ext.request("hackrf")
+    assert done(ext)
+    receipt = _receipt(ext)
+    assert receipt
+    m.backend.unplug("hackrf:h1")
+    m.backend.plug(driver="hackrf", serial="h2")
+    # No manual inventory refresh before the click.
+    with pytest.raises(gps.GpsError, match="changed"):
+        ext.apply_ppm("hackrf", receipt)
+    assert not _receipt(ext) and not m.leases.all()
+    assert cfg.load(path).devices["hackrf"].ppm == 1.5
+
+
+def test_clock_rechecks_busy_and_station_file(setup):
+    m, ext, _fake, tmp = setup
+    ext.request("rtl")
+    assert done(ext) and _receipt(ext, "rtl")
+    m.start_station("aprs")
+    assert not _receipt(ext, "rtl")
+    with pytest.raises(gps.GpsError, match="busy"):
+        ext.apply_ppm("rtl")
+    m.stop_station("aprs")
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext)
+    path = tmp / "stations.yaml"
+    changed = yaml.safe_load(path.read_text())
+    changed["devices"]["hackrf"]["ppm"] = 2.7
+    path.write_text(yaml.safe_dump(changed))
+    with pytest.raises(gps.GpsError, match="settings changed"):
+        ext.apply_ppm("hackrf")
+    assert not m.leases.all() and not list((tmp / "backups").iterdir())
+    assert cfg.load(path).devices["hackrf"].ppm == 2.7
+    m.reload(cfg.load(path))
+    assert not _receipt(ext)
+
+
+def test_unreliable_or_failed_clock_replaces_prior_candidate(setup):
+    _m, ext, fake, tmp = setup
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext)
+    uncertain = snap()
+    uncertain["snapshot"]["clock"]["sigma_ppm"] = 1.5
+    for result in (
+        snap(heard=1),
+        uncertain,
+        snap() | {"error": "partial output"},
+        snap() | {"simulated": True},
+        snap(method="doppler-median"),
+    ):
+        fake.env["GPS_RESULT"] = json.dumps(result)
+        ext.request("hackrf")
+        assert done(ext) and not _receipt(ext)
+        with pytest.raises(gps.GpsError):
+            ext.apply_ppm("hackrf")
+    assert not list((tmp / "backups").iterdir())
+    assert len((tmp / "cal.jsonl").read_text().splitlines()) == 1
 
 
 def test_editor_set_device_ppm(tmp_path):
@@ -387,7 +484,9 @@ def test_api(setup):
     assert c.post("/api/gps/capture", json={"device": "nope"}).status_code == 404
     assert c.post("/api/gps/capture", json={"device": "hackrf"}).status_code == 200
     assert done(ext)
-    assert c.post("/api/gps/apply-ppm", json={"device": "hackrf"}).json()["ppm"] == -4.2
+    sample = {"device": "hackrf", "receipt": _receipt(ext), "ppm": 11}
+    assert c.post("/api/gps/apply-ppm", json=sample | {"receipt": "stale"}).status_code == 409
+    assert c.post("/api/gps/apply-ppm", json=sample).json()["ppm"] == -4.2
     assert c.post("/api/gps/cancel").json() == {"cancelled": False}
     assert ext.status() is None
 

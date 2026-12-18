@@ -126,8 +126,12 @@
       let act = busy ? `<span class="small">${run.fix ? "fixing" : "listening"}… ${Math.round(run.seconds)} s</span> <button data-gps-cancel="1" type="button">Stop</button>`
         : `<button data-gps-snap="${esc(r.name)}" type="button" ${can ? "" : "disabled"}>Measure clock</button>
            <button data-gps-fix="${esc(r.name)}" type="button" ${can && v.gnss_sdr ? "" : "disabled"} title="${v.gnss_sdr ? fixSeconds() + " s of L1, then GNSS-SDR" : "needs GNSS-SDR (sdrbox extras install more-decoders)"}">Get position</button>`;
-      if (r.method === "ephemeris" && !l.simulated && !v.simulated && v.editable && r.clock !== "external" && Math.abs(r.measured_ppm - (r.ppm || 0)) > 0.05)
-        act += ` <button data-gps-apply="${esc(r.name)}" type="button">Apply ${sign(r.measured_ppm, 3)} ppm</button>`;
+      if (r.method === "ephemeris" && !l.simulated && !v.simulated && v.editable && r.clock !== "external" && Math.abs(r.measured_ppm - (r.ppm || 0)) > 0.05) {
+        if (r.apply_receipt && r.idle && !busy)
+          act += ` <button data-gps-apply="${esc(r.name)}" data-receipt="${esc(r.apply_receipt)}" type="button">Apply ${sign(r.measured_ppm, 3)} ppm</button>`;
+        else if (can)
+          why += '<div class="small muted">Applying requires a fresh precise measurement on this radio with a serial number.</div>';
+      }
       return `<tr><td>${esc(r.name)} <span class="muted small">${esc(r.driver)}${r.bias_tee ? ", bias tee" : ""}</span>${why}</td>
         <td>${heard}</td><td>${clockCell(r)}</td><td class="small" style="white-space:nowrap">${ago(l.time)}</td><td style="white-space:nowrap">${act}</td></tr>`;
     });
@@ -179,7 +183,7 @@
     if (b.dataset.gpsSnap) await act("/api/gps/capture", {device: b.dataset.gpsSnap, fix: false}, `Listening on ${b.dataset.gpsSnap}…`);
     else if (b.dataset.gpsFix) await act("/api/gps/capture", {device: b.dataset.gpsFix, fix: true}, `Recording ${fixSeconds()} s on ${b.dataset.gpsFix} for a fix…`);
     else if (b.dataset.gpsCancel) await act("/api/gps/cancel", {}, "Stopped.");
-    else if (b.dataset.gpsApply) await act("/api/gps/apply-ppm", {device: b.dataset.gpsApply}, `ppm of ${b.dataset.gpsApply} written to the stations file.`);
+    else if (b.dataset.gpsApply) await act("/api/gps/apply-ppm", {device: b.dataset.gpsApply, receipt: b.dataset.receipt}, `ppm of ${b.dataset.gpsApply} written to the stations file.`);
     else if (b.dataset.gpsUse && locationPolicy?.editable && view?.fix && !view.fix_failure && !view.fix.simulated && !view.simulated) {
       const f = view.fix;
       const r = await api("/api/location", {method: "PUT", json: {lat: f.lat, lon: f.lon, alt: f.alt}}).catch((er) => ({ok: false, statusText: er.message}));
