@@ -1379,9 +1379,7 @@ def _latest_measurement(log: Path, device: str) -> dict | None:
     from . import calibration
 
     rows = [
-        e
-        for e in calibration.read(log)
-        if e.get("kind") == "ppm" and e.get("device") == device
+        e for e in calibration.read(log) if e.get("kind") == "ppm" and e.get("device") == device
     ]
     if not rows:
         return None

@@ -46,8 +46,7 @@
       <div id="rm-tools">
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         ${sel("rm-band", "Band", BANDS.map(([f, n]) => `<option value="${f}" ${f === "145M" ? "selected" : ""}>${n} (${f.replace("M", " MHz")})</option>`).join("") + `<option value="">Other…</option>`)}
-        <input id="rm-freq" value="145M" aria-label="Frequency" size="8"
-          style="width:90px">
+        <input id="rm-freq" value="145M" aria-label="Frequency" size="8">
         ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
         ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
@@ -109,12 +108,15 @@
         <div id="rm-terrain-target" class="muted"></div>
         <div id="rm-terrain-status" role="status" aria-live="polite"></div>
         <div id="rm-terrain-error" class="err" role="alert"></div>
+        <p class="muted">Downloaded terrain views are produced using Copernicus WorldDEM-30
+          © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under
+          COPERNICUS by the European Union and ESA; all rights reserved.</p>
       </details>
       <div id="rm-terrain-note" class="small muted" role="status"></div>
       <div id="rm-data" class="small" style="margin:0 0 8px">
         <div id="rm-data-line" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <span id="rm-data-text" class="muted">Open data on the box: checking…</span>
-          <button class="small" id="rm-fetch" title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
+          <button class="small" id="rm-fetch" disabled title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
           <button class="small" id="rm-import-open" title="Add a transmitter list, OpenCelliD or WiGLE export, or an Overpass file">Import a file…</button>
           <button class="small" id="rm-areas-open" aria-expanded="false">Kept areas</button>
         </div>
@@ -129,7 +131,7 @@
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,text/csv,application/json">
           <label class="small"><input type="checkbox" id="rm-import-replace"> replace what is there</label>
           <button class="primary small" id="rm-import-go">Import</button>
-          <a id="rm-query" class="small" href="#" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
+          <a id="rm-query" class="small" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
         </div>
         <div id="rm-areas" hidden style="margin-top:6px"></div>
         <div class="err small" id="rm-data-err" role="alert"></div>
@@ -884,9 +886,9 @@
     const terrain = m.terrain;
     $("rm-terrain-note").textContent = !terrain ? "" :
       !terrain.available_tiles ? "No local elevation tiles. Open Terrain tiles to download this area." :
-      terrain.missing_tiles || terrain.missing_cells
+      terrain.missing_tiles || terrain.missing_cells || terrain.has_voids
         ? `Partial terrain · ${terrain.missing_tiles} missing tiles · ${terrain.missing_cells} map cells without elevation. Shadows assume 0 m in gaps.`
-        : `Elevation available · ${terrain.available_tiles} local tile(s).`;
+        : `Elevation available · ${terrain.available_tiles} local tile${terrain.available_tiles === 1 ? "" : "s"}.`;
     $("rm-note").textContent = m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : "");
     $("rm-note").className = m.needs_data || (m.data && m.data.fraction < 0.98 && m.source !== "demo") ? "note warn" : "muted small";
     const ms = m.measured || {points: []};
@@ -942,17 +944,21 @@
   const ago = (d) => (d == null ? "" : d < 1 ? "today" : d < 2 ? "yesterday" : `${Math.round(d)} days ago`);
 
   async function loadData() {
+    const current = map;
+    let result;
     try {
       const r = await api("/api/rfmap/data?" + where());
-      const result = r.ok ? await r.json() : null;
-      data = Array.isArray(result?.areas) ? result : null;
-    } catch { data = null; }
+      if (r.ok) result = await r.json();
+    } catch { /* showData reports the missing inventory. */ }
+    if (current !== map) return;
+    data = Array.isArray(result?.areas) ? result : null;
     showData();
   }
 
   function showData() {
     const cov = map && map.data, has = map && (map.has_location || spot);
-    $("rm-query").href = "/api/rfmap/query?" + where();
+    if (has && !$("rm-demo").checked) $("rm-query").href = "/api/rfmap/query?" + where();
+    else $("rm-query").removeAttribute("href");
     $("rm-fetch").disabled = !has || $("rm-demo").checked;
     $("rm-fetch").title = has ? "Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box"
       : "Set the box's position or pick a spot first";
@@ -963,7 +969,7 @@
     const meas = data.measurements || {count: 0};
     if (meas.count) text += `, ${meas.count} measured point${meas.count > 1 ? "s" : ""}`;
     if (cov && !$("rm-demo").checked) {
-      text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
+      if (n || imp.length) text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
       $("rm-fetch").textContent = cov.fraction >= 0.98 ? "Refresh this area" : "Get open data for this area";
       $("rm-fetch").classList.toggle("primary", cov.fraction < 0.98);
     }
@@ -1063,7 +1069,9 @@
     $("rm-terrain-clear").hidden = !terrainInfo?.removable;
     $("rm-terrain-clear").disabled = terrainBusy;
     $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available;
-    $("rm-terrain-area").disabled = terrainBusy;
+    // A survey shortcut may change the area while a local check is pending.
+    // Its stale response is ignored and the new query runs in finally.
+    $("rm-terrain-area").disabled = terrainBusy === "POST" || terrainBusy === "DELETE";
   }
 
   function showElevation() {
@@ -1082,7 +1090,7 @@
     if (method === "DELETE" && !confirm("Remove the dashboard downloads for this area? Other maps and surveys may share these tiles. Manually installed tiles are kept.")) return;
     const status = $("rm-terrain-status"), error = $("rm-terrain-error");
     const download = method === "POST";
-    terrainBusy = true;
+    terrainBusy = method;
     updateTileTools();
     $("rm-terrain-stop").hidden = !download;
     error.textContent = "";
@@ -1130,13 +1138,17 @@
     if (!r?.ok) $("rm-terrain-error").textContent = "Could not stop the download. Check the connection.";
   });
 
-  function incompatibleMap(reason) {
+  function clearMap(reason) {
     map = null;
+    data = null;
+    $("rm-tip").hidden = true;
     draw();
     $("rm-err").textContent = reason;
     for (const id of ["rm-summary", "rm-note", "rm-legend", "rm-sites", "rm-strip",
                       "rm-terrain-note", "rm-map-note", "rm-attrib"]) $(id).replaceChildren();
-    $("rm-data-text").textContent = "RF map format unavailable.";
+    $("rm-data-text").textContent = "No current RF map. Check the settings and press Show to retry.";
+    $("rm-query").removeAttribute("href");
+    $("rm-fetch").disabled = true;
     updateTileTools();
   }
 
@@ -1163,20 +1175,17 @@
       if (elevation) q.set("elevation", "1");
       const r = await api("/api/rfmap?" + q, {signal: ctl.signal});
       if (inflight !== ctl) return;  // a newer request took over
-      if (r.status === 499) { $("rm-err").textContent = "Cancelled."; return; }
+      if (r.status === 499) return clearMap("Cancelled.");
       if (!r.ok) {
         const reason = (await r.json().catch(() => ({}))).detail || r.statusText;
         if (inflight !== ctl) return;
-        $("rm-err").textContent = reason;
-        if (String(reason).includes("older RF map format")) incompatibleMap(reason);
-        return;
+        return clearMap(reason);
       }
       const next = await r.json();
       if (inflight !== ctl) return;
       if ((next.source === "demo" && !demo) || !Array.isArray(next.layers?.measured_db) ||
           !Array.isArray(next.measured?.points) || !Array.isArray(next.layers?.score)) {
-        incompatibleMap(versionHint);
-        return;
+        return clearMap(versionHint);
       }
       map = next;
       hiSite = -1;
@@ -1189,9 +1198,9 @@
       loadRadios();
     } catch (e) {
       if (inflight !== ctl) return;
-      $("rm-err").textContent = ctl.signal.aborted
+      clearMap(ctl.signal.aborted
         ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 200 s: try less detail or without terrain." : "Cancelled.")
-        : "sdrbox did not answer: " + e.message;
+        : "sdrbox did not answer: " + e.message);
     } finally {
       clearTimeout(timer);
       if (inflight === ctl) {

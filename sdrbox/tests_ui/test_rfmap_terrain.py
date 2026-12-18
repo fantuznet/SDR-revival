@@ -91,6 +91,23 @@ def test_older_dsp_without_measured_noise_does_not_break_the_panel(page):
     expect(page.locator("#rm-err")).to_be_empty()
 
 
+def test_browser_position_selects_the_terrain_area_without_downloading(page):
+    page.context.grant_permissions(["geolocation"])
+    # Use a different one-degree square from the shared server's HGT fixture.
+    page.context.set_geolocation({"latitude": 28.27, "longitude": -16.64})
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    page.click("#rm-locate")
+    page.click("#rm-here")
+    expect(page.locator("#rm-lat")).to_have_value("28.27")
+    page.click("#rm-spot-go")
+    page.click("#rm-terrain-tools summary")
+    expect(page.locator("#rm-terrain-target")).to_contain_text("28.27, -16.64")
+    expect(page.locator("#rm-terrain-status")).to_contain_text("1 missing", timeout=20000)
+    expect(page.locator("#rm-terrain-fetch")).to_be_enabled()
+
+
 def test_manual_location_stays_available_when_phone_gps_requires_https(page):
     log_in(page)
     page.add_init_script("Object.defineProperty(window, 'isSecureContext', {value: false});")

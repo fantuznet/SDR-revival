@@ -521,6 +521,11 @@ def test_rfmap_panel(page):
     page.fill("#rm-freq", "99G")
     page.click("#rm-go")
     expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+    expect(page.locator("#rm-summary")).to_be_empty()
+    expect(page.locator("#rm-legend")).to_be_empty()
+    expect(page.locator("#rm-fetch")).to_be_disabled()
+    expect(page.locator("#rm-terrain-fetch")).to_be_disabled()
+    assert page.locator("#rm-query").get_attribute("href") is None
     page.fill("#rm-freq", "145M")
     page.select_option("#rm-band", "145M")
     page.uncheck("#rm-demo")

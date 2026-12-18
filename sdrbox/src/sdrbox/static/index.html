@@ -58,6 +58,9 @@
   /* Give the map a square of its own, with controls beside it when they fit. */
   #rm-card { container-type: inline-size; }
   #rm-tools, #rm-display { min-width: 0; overflow-wrap: anywhere; }
+  #rm-note:empty { display: none; }
+  #rm-band { max-width: 168px; }
+  #rm-freq { width: 80px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
   #rm-display { max-width: clamp(560px, 78svh, 840px); margin-inline: auto; }
   #rm-tools:has(#rm-pick:not([hidden])) + #rm-display #rm-canvas { touch-action: none; }
   @container (min-width: 980px) {

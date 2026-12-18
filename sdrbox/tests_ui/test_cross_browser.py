@@ -48,11 +48,26 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             expect(page.locator("#live")).to_have_text("live", timeout=15000)
             expect(page.locator("#devices .card").first).to_be_visible()
 
-            # The same authenticated browser context must carry the session to
-            # another application page and retain usable primary controls at a
-            # narrow viewport.
-            page.goto(dashboard_server["url"] + "/map")
-            page.wait_for_function("() => window.sdrmap?.state().traffic !== null")
+            # Follow the survey shortcut on a phone. Only check the simulated
+            # box's local tile inventory, even if a control changes in future.
+            page.route(
+                "**/api/rfmap/terrain*",
+                lambda route: route.continue_() if route.request.method == "GET" else route.abort(),
+            )
+            page.click('a[data-page="spectrum"]')
+            survey = page.locator('#jump a[href="#p-antenna-survey"]')
+            survey.click()
+            page.click("#sv-tiles")
+            expect(page.locator("#rm-terrain-tools summary")).to_be_focused()
+            expect(page.locator("#rm-terrain-area")).to_have_value("50k")
+            expect(page.locator("#rm-terrain-status")).to_contain_text("missing", timeout=15000)
+            page.go_back()
+            expect(survey).to_have_attribute("aria-current", "location")
+            expect(page.locator("#p-antenna-survey h2").first).to_be_in_viewport()
+
+            # Carry the session across another page using the narrow tab strip.
+            page.click("#map-link")
+            page.wait_for_function("() => window.sdrmap?.state().traffic != null")
             expect(page.locator("#map")).to_be_visible()
             expect(page.locator("#zin")).to_have_attribute("aria-label", "Zoom in")
             assert page.locator("#mapbox").bounding_box()["height"] >= 280
