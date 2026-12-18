@@ -34,7 +34,7 @@
   <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
   <br>
-  <a href="https://fantuznet.github.io/sdr-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
   <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows-portable_zip-0078D4" alt="Windows portable" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/issues"><img src="https://img.shields.io/github/issues/fantuznet/sdr-revival" alt="Open issues" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/milestone/1"><img src="https://img.shields.io/github/milestones/progress-percent/fantuznet/sdr-revival/1?label=hardware%20bring-up" alt="Hardware bring-up milestone" height="20"></a>
@@ -72,10 +72,10 @@ for packages. Checksums detect download corruption; they are not signatures.
 archives are for building the software yourself, not prebuilt installations.
 
 <p align="center">
-  <a href="https://fantuznet.github.io/SDR-revival/#waterfall"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
   <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
   <br>
-  <a href="https://fantuznet.github.io/SDR-revival/#waterfall">Try the tuner</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
 </p>
 
 SDR box is a local-first controller that assigns several software-defined
@@ -96,6 +96,15 @@ and [qualification levels](docs/support-levels.md).
 > [Support and qualification levels](docs/support-levels.md) and the
 > [hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1).
 
+## Interface at a glance
+
+These current interface captures use simulated data. They demonstrate the
+controller and browser workflows, not physical radio qualification.
+
+| [Controller dashboard](docs/dashboard.md) | [Live spectrum](docs/dashboard.md#live-spectrum) | [Touch kiosk](docs/kiosk.md) |
+| --- | --- | --- |
+| ![sdrbox dashboard showing six simulated receivers, station controls, decoded messages and the OpenWebRX+ bridge](docs/img/sdrbox-dashboard.png) | ![Live spectrum and waterfall of a simulated 2 m band with tuner controls and peak hold](docs/img/live-spectrum.png) | ![Touch kiosk receiver, map and screensaver views on an 800×480 display](docs/img/kiosk.png) |
+
 ## See it working, no radio needed
 
 The [demo website](https://fantuznet.github.io/SDR-revival/) replays the
@@ -105,9 +114,9 @@ made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
 
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
 | --- | --- |
-| ![Dashboard replay](docs/img/demo-dashboard.png) | ![TDOA hunt](docs/img/demo-tdoa.png) |
+| ![Replay of five synthetic receiver cards, station controls and decoded messages](docs/img/demo-dashboard.png) | ![Synthetic TDOA map with four receiver nodes, hyperbolas and a computed fix](docs/img/demo-tdoa.png) |
 | [**ADS-B aircraft**](https://fantuznet.github.io/SDR-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/SDR-revival/signals.html) |
-| ![ADS-B](docs/img/demo-adsb.png) | ![Waterfall](docs/img/demo-signals.png) |
+| ![Polar plot of synthetic ADS-B aircraft with callsigns, altitude, heading and range](docs/img/demo-adsb.png) | ![Synthetic 2 m waterfall with carriers and an annotated signal list](docs/img/demo-signals.png) |
 
 ## Try it from a USB stick
 
@@ -249,6 +258,7 @@ Start with the page for the task at hand:
 
 | Task | Start here |
 | --- | --- |
+| See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) |
 | Choose a platform and understand what has actually been tested | [Support and qualification levels](docs/support-levels.md), then [Platforms and radios](docs/platforms.md) |
 | Install or update a Linux PC | [Installation](docs/install.md) |
 | Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |
