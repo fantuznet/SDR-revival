@@ -38,6 +38,38 @@ Hardware can retain power from an earlier job. Check the actual antenna and
 `sdrdsp gps record` and `snap` commands request power by default on supported
 radios. Pass `--no-bias-tee` to omit that request.
 
+## One run from Overview
+
+Open **Overview → GNSS-SDR** (`/#p-gnss-sdr`) and choose an idle radio.
+Check the antenna power hint before connecting hardware. The box uses the
+GPS bias tee settings above. Choose a measurement and press **Run**.
+
+![Overview showing the GNSS-SDR command and a simulated bladeRF position fix](img/gnss-sdr.png)
+
+- **Position fix** records GPS L1 and runs GNSS-SDR locally. The default
+  recording lasts 60 seconds. The menu also offers shorter presets from
+  45, 60 and 90 seconds within the operator's `gps.fix_seconds` limit.
+  Decoding takes additional time. Allow roughly 500–600 MB of IQ data
+  for a 60 second run plus free space for the decoder. The box checks the
+  recording destination before starting. A longer capture may help a cold
+  start when the antenna has a clear view of the sky.
+- **Satellites and clock** takes a short snapshot without GNSS-SDR.
+  This remains available if the decoder is missing. To enable position
+  fixes, run `sudo sdrbox extras install more-decoders` on the box.
+
+**Command details** shows the selected `sdrdsp gps snap` options and the
+GNSS-SDR invocation with local paths and identifiers omitted. The dashboard
+builds the command from the configured radio and a fixed set of choices.
+It accepts no shell input, configuration uploads or output paths.
+
+Overview starts immediately or explains why the receiver is busy. **Stop**
+targets the displayed run, including a capture started on Tracking. Check
+the timestamp, satellite count, position or clock estimate after the run.
+**Simulated** results exercise the interface without a radio or GNSS-SDR.
+Open **Sky plot and calibration** to inspect signal levels and explicitly
+save a position or eligible correction. Running a capture alone leaves
+the station configuration unchanged.
+
 ## In the dashboard
 
 The **GPS** panel shows:

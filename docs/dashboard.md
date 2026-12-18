@@ -20,7 +20,7 @@ the demo website is this page fed a recording of
 
 | Tab | Address | Panels |
 | --- | --- | --- |
-| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), Schedule, OpenWebRX+ bridge |
+| **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration |
@@ -465,6 +465,11 @@ at most).
 
 ## GPS panel
 
+For a single run, open **Overview → GNSS-SDR** at `/#p-gnss-sdr`.
+Choose an idle radio, select **Position fix** or **Satellites and clock**
+and press **Run**. **Sky plot and calibration** opens **Tracking → GPS**
+at `/track#p-gps`. The two panels share the same receiver and results.
+
 The **GPS** panel ([gps.md](gps.md)) shows the satellites heard on 1575.42
 MHz in a sky plot, each radio's clock error measured against GPS next to the
 `ppm:` it runs with, and the latest position fix. Snapshots run by
@@ -872,7 +877,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/hamwx` | space weather, band outlook, sun, passes and box statistics ([Ham info panel](#ham-info-panel)) |
 | `POST /api/hamwx/refresh` | fetch every space-weather source now (at most once a minute) |
 | `GET /api/gps` | GPS radios, sky, clocks, latest fix, history ([GPS panel](#gps-panel)) |
-| `POST /api/gps/capture`, `/api/gps/cancel`, `/api/gps/apply-ppm` | a snapshot or fix now `{"device": .., "fix": false}`, stop it, write a measured ppm |
+| `POST /api/gps/capture` | request a snapshot or fix. Overview sends e.g. `{"device":"bladerf","fix":true,"immediate":true,"fix_seconds":45}`. Omit `fix_seconds` for the configured duration. Omit `immediate` to allow queuing |
+| `POST /api/gps/cancel` | send `{"id":"…"}` from `running.id` to stop that run only. A stale ID returns 409 |
+| `POST /api/gps/apply-ppm` | write a verified clock correction with its radio name and receipt |
 | `GET /api/rfmap?freq=&radius=&cells=&count=&demo=&terrain=&elevation=&lat=&lon=` | RF layers, quiet sites and band strip. Use `elevation=1` for local heights, `terrain=1` to model shadows ([RF map panel](#rf-map-panel)) |
 | `GET`, `POST`, `DELETE /api/rfmap/terrain?lat=&lon=&radius=` | check local tiles, download missing tiles or clear dashboard downloads in this area |
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |

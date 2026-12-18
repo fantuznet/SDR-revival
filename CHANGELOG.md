@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Run a GPS L1 position fix with GNSS-SDR or check satellites and clock
+  error from Overview. Inspect the command settings, stop a specific run
+  and open Tracking to review the sky or save a result.
 - Download Copernicus terrain from the RF map, check a 50 km antenna
   survey area, view elevation offline and clear dashboard downloads.
 - Measure DAB or known carriers in the Calibration panel. Export clock

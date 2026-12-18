@@ -123,7 +123,7 @@
       let why = r.why ? `<div class="small muted">${esc(r.why)}</div>` : "";
       if (typeof r.radio_bias_tee === "boolean" && r.radio_bias_tee !== r.bias_tee)
         why += `<div class="small"><b>Check antenna power.</b> GPS requests bias ${r.bias_tee ? "on" : "off"}, radio default ${r.radio_bias_tee ? "on" : "off"}.</div>`;
-      let act = busy ? `<span class="small">${run.fix ? "fixing" : "listening"}… ${Math.round(run.seconds)} s</span> <button data-gps-cancel="1" type="button">Stop</button>`
+      let act = busy ? `<span class="small">${run.fix ? "fixing" : "listening"}… ${Math.round(run.seconds)} s</span> <button data-gps-cancel="${esc(run.id || "")}" type="button" ${run.id ? "" : "disabled"}>Stop</button>`
         : `<button data-gps-snap="${esc(r.name)}" type="button" ${can ? "" : "disabled"}>Measure clock</button>
            <button data-gps-fix="${esc(r.name)}" type="button" ${can && v.gnss_sdr ? "" : "disabled"} title="${v.gnss_sdr ? fixSeconds() + " s of L1, then GNSS-SDR" : "needs GNSS-SDR (sdrbox extras install more-decoders)"}">Get position</button>`;
       if (r.method === "ephemeris" && !l.simulated && !v.simulated && v.editable && r.clock !== "external" && Math.abs(r.measured_ppm - (r.ppm || 0)) > 0.05) {
@@ -182,7 +182,7 @@
     if (!b) return;
     if (b.dataset.gpsSnap) await act("/api/gps/capture", {device: b.dataset.gpsSnap, fix: false}, `Listening on ${b.dataset.gpsSnap}…`);
     else if (b.dataset.gpsFix) await act("/api/gps/capture", {device: b.dataset.gpsFix, fix: true}, `Recording ${fixSeconds()} s on ${b.dataset.gpsFix} for a fix…`);
-    else if (b.dataset.gpsCancel) await act("/api/gps/cancel", {}, "Stopped.");
+    else if (b.dataset.gpsCancel) await act("/api/gps/cancel", {id: b.dataset.gpsCancel}, "Stopped.");
     else if (b.dataset.gpsApply) await act("/api/gps/apply-ppm", {device: b.dataset.gpsApply, receipt: b.dataset.receipt}, `ppm of ${b.dataset.gpsApply} written to the stations file.`);
     else if (b.dataset.gpsUse && locationPolicy?.editable && view?.fix && !view.fix_failure && !view.fix.simulated && !view.simulated) {
       const f = view.fix;

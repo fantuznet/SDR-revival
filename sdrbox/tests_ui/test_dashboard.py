@@ -1416,6 +1416,7 @@ def test_panels_share_one_look(server, scheme):
                 assert box not in seen, f"{box} on {seen[box]} and {name}"
                 seen[box] = name
         assert seen.get("p-message-log") == "decode"
+        assert seen.get("p-gnss-sdr") == "home", seen
         assert seen.get("p-gps") == "track", seen
         # The other pages take the same colours from the same file.
         for path in ("/map", "/tx"):
