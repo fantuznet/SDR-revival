@@ -207,7 +207,7 @@ info "Giving $TARGET_USER access to the SDRs (plugdev group)"
 getent group plugdev >/dev/null || groupadd plugdev
 if user_exists "$TARGET_USER"; then usermod -aG plugdev "$TARGET_USER"
 else warn "User $TARGET_USER does not exist yet; add it to group plugdev when it is created"; fi
-[[ $WANT_DEBS == 1 ]] || install -m 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules
+[[ $WANT_DEBS == 1 ]] || install -D -m 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules
 if [[ -d /run/udev ]]; then
   udevadm control --reload-rules
   udevadm trigger
