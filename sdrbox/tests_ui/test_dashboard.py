@@ -117,6 +117,7 @@ def server(tmp_path_factory):
             **os.environ,
             "SDRBOX_SDRDSP_PYTHON": sys.executable,
             "SDRBOX_SDRDSP_DIR": str(Path(__file__).resolve().parents[2]),
+            "SDRDSP_DEM": str(tmp / "dem"),
         },
     )
     url = f"http://127.0.0.1:{port}"

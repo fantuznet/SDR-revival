@@ -9,7 +9,13 @@
 <style>
   /* Dashboard layout; colours, type and controls come from base.css. */
   main { padding: 20px 24px; display: grid; gap: 20px; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
+  #overview > .card { overflow-x: auto; }
+  #devices .card { overflow-wrap: anywhere; }
+  @media (max-width: 480px) {
+    .card { padding: 10px; }
+    .form { grid-template-columns: minmax(0, 1fr); }
+  }
   /* A page with nothing in the side column uses the whole width. */
   main.one { grid-template-columns: minmax(0, 1fr); }
   main.one > #side-col { display: none; }
@@ -42,10 +48,25 @@
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   .actions .left { margin-right: auto; }
   .err { min-height: 1.2em; margin-top: 8px; }
-  #jump { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--card); font-size: 12px; position: sticky; top: 0; z-index: 5; }
-  #jump a { white-space: nowrap; }
+  /* Both rows stay reachable when the map or a long table fills the screen. */
+  html { scroll-padding-top: calc(var(--nav-height, 72px) + 8px); }
+  #navigation { position: sticky; top: 0; z-index: 5; }
+  #jump a { font-size: 12px; padding: 7px 10px; white-space: nowrap; }
+  #jump a[aria-current] { background: var(--bg); color: var(--text); }
   #jump a:hover { text-decoration: underline; }
-  .panel { scroll-margin-top: 40px; }
+  /* Give the map a square of its own, with controls beside it when they fit. */
+  #rm-card { container-type: inline-size; }
+  #rm-tools, #rm-display { min-width: 0; overflow-wrap: anywhere; }
+  #rm-display { max-width: clamp(560px, 78svh, 840px); margin-inline: auto; }
+  #rm-tools:has(#rm-pick:not([hidden])) + #rm-display #rm-canvas { touch-action: none; }
+  @container (min-width: 980px) {
+    #rm-workspace {
+      display: grid; gap: 16px;
+      grid-template-columns: minmax(0, 1fr) min(64%, clamp(560px, 78svh, 840px));
+      align-items: start;
+    }
+    #rm-display { width: 100%; }
+  }
   #panels-main > * > h2, #panels-side > * > h2 { margin-top: 22px; }
   .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
@@ -63,9 +84,11 @@
   <button onclick="post('/api/refresh')">Rescan USB</button>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
-<nav class="pages" id="pages"></nav>
+<div id="navigation">
+  <nav class="pages" id="pages"></nav>
+  <nav id="jump" aria-label="Panels on this page" hidden></nav>
+</div>
 <script src="/static/nav.js"></script>
-<nav id="jump" aria-label="Panels on this page" hidden></nav>
 <main>
   <section id="main-col">
     <div id="overview" hidden>
@@ -142,6 +165,11 @@ const HOME = PAGE === "home";
 document.title = HOME ? "sdrbox" : "sdrbox · " + sdrboxNav.label(PAGE);
 $("overview").hidden = $("overview-side").hidden = !HOME;
 if (HOME) $("jump").innerHTML = '<a href="#top-receivers">Receivers</a><a href="#top-stations">Stations</a><a href="#top-health">Health</a><a href="#top-feed">Decoded</a>';
+$("jump").hidden = !HOME;
+sdrboxNav.shortcuts($("jump"));
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--nav-height", $("navigation").offsetHeight + "px");
+}).observe($("navigation"));
 function layout() {
   // One column when the side column has nothing to show.
   $("main-col").parentElement.classList.toggle("one", !HOME && !$("panels-side").children.length);
@@ -185,6 +213,31 @@ const folded = (() => {
   }
 })();
 function slug(text) { return "p-" + text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
+// Let real links update history and keep modified clicks working. A target
+// can arrive later when its panel script loads, or be inside a folded panel.
+function showFragment() {
+  const target = $(location.hash.slice(1));
+  const panel = target?.closest(".panel");
+  for (const link of $("jump").children) {
+    if (link.hash === "#" + (panel || target)?.id) {
+      link.setAttribute("aria-current", "location");
+      sdrboxNav.reveal(link);
+    } else link.removeAttribute("aria-current");
+  }
+  if (!target || (!panel && !target.matches("h2[id^='top-']"))) return;
+  if (panel?.classList.contains("folded")) panel.querySelector("button.fold").click();
+  if (target.matches("details")) target.open = true;
+  const heading = target.matches("details") ? target.querySelector("summary") : panel?.querySelector("h2") || target;
+  if (heading.matches("h2")) heading.tabIndex = -1;
+  heading.focus({preventScroll: true});
+  target.scrollIntoView({block: "start"});
+}
+window.addEventListener("hashchange", showFragment);
+$("jump").addEventListener("click", (e) => {
+  // Following the same link twice does not trigger hashchange.
+  if (e.target.hash === location.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) showFragment();
+});
+if (HOME && location.hash.startsWith("#top-")) requestAnimationFrame(showFragment);
 function adopt(box) {
   // A fold button on the panel's heading, and a link in the jump bar.
   const h = box.querySelector("h2");
@@ -204,20 +257,11 @@ function adopt(box) {
   });
   h.appendChild(b);
   set(folded.has(box.id));
-  // A link from another page (/track#p-tdoa) lands on its panel, unfolded.
-  if (location.hash === "#" + box.id) {
-    if (box.classList.contains("folded")) b.click();
-    requestAnimationFrame(() => box.scrollIntoView({block: "start"}));
-  }
   const a = document.createElement("a");
   a.href = "#" + box.id; a.textContent = name;
-  a.addEventListener("click", (e) => {
-    e.preventDefault();
-    if (box.classList.contains("folded")) b.click();
-    box.scrollIntoView({behavior: "smooth", block: "start"});
-  });
   $("jump").appendChild(a);
   $("jump").hidden = false;
+  if (box.contains($(location.hash.slice(1)))) requestAnimationFrame(showFragment);
 }
 const realPush = sdrbox.panels.push.bind(sdrbox.panels);
 sdrbox.panels.push = (p) => {
@@ -251,7 +295,9 @@ function loadPanels(urls) {
   for (const u of urls || []) {
     if (sdrbox.loaded.has(u)) continue;
     sdrbox.loaded.add(u);
-    const el = document.createElement("script"); el.src = u; el.defer = true;
+    // Fetch in parallel but execute in extension order, so panel links
+    // and their destinations don't move around between visits.
+    const el = document.createElement("script"); el.async = false; el.src = u;
     // A new panel (e.g. the feature menus) changes what the cards show: draw everything once more.
     el.onload = () => { if (lastStatus) apply(lastStatus, undefined, null); };
     document.body.appendChild(el);

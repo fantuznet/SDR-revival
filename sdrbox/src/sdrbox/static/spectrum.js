@@ -33,6 +33,12 @@
             Math.round(255 * Math.min(1, Math.max(0, x < 0.5 ? 0.25 + x : 1.4 - 1.4 * x)))];
   });
   let sources = null, es = null, head = null, peak = null, last = null, wanted = false;
+  // A receiver chosen on Overview preselects the source, never starts it.
+  let requested = null;
+  if (location.hash.startsWith("#p-live-spectrum?")) {
+    requested = new URLSearchParams(location.hash.slice("#p-live-spectrum?".length)).get("radio");
+    history.replaceState(null, "", "#p-live-spectrum");
+  }
 
   const mhz = (f) => (f / 1e6).toFixed(3);
   const sel = () => {
@@ -53,7 +59,19 @@
     const caps = sources.captures.map((c) => `<option value="capture:${esc(c.id)}">${esc(c.name)} · ${mhz(c.frequency || 0)} MHz</option>`).join("");
     sdrbox.patch($("sp-source"), (dev ? `<optgroup label="Radios${sources.simulated ? " (simulated)" : ""}">${dev}</optgroup>` : "") +
       (caps ? `<optgroup label="Recordings">${caps}</optgroup>` : ""));
-    if (keep && [...$("sp-source").options].some((o) => o.value === keep && !o.disabled)) $("sp-source").value = keep;
+    if (requested) {
+      const radio = sources.devices.find((d) => d.name === requested);
+      if (radio?.ok) {
+        $("sp-source").value = "device:" + radio.name;
+        requested = null;
+        info("Press Start to view the selected radio.");
+        pickDefaults();
+      } else {
+        // Do not quietly offer to start some other radio.
+        $("sp-source").selectedIndex = -1;
+        info((radio?.why || "Requested radio unavailable") + ". Choose another source or free the radio.", true);
+      }
+    } else if (keep && [...$("sp-source").options].some((o) => o.value === keep && !o.disabled)) $("sp-source").value = keep;
     else {
       const first = [...$("sp-source").options].find((o) => !o.disabled);
       if (first) $("sp-source").value = first.value;
@@ -94,7 +112,7 @@
   }
 
   async function start() {
-    const s = sel(); if (!s) return;
+    const s = sel(); if (requested || !s?.item) return;
     if (es) { es.close(); es = null; }
     const q = new URLSearchParams({source: s.v, bins: $("sp-bins").value, fps: "10"});
     if (s.kind === "device") {
@@ -210,7 +228,14 @@
     });
   }
 
-  $("sp-source").addEventListener("change", () => { pickDefaults(); });
+  $("sp-source").addEventListener("change", () => {
+    if (requested) {
+      requested = null;
+      $("sp-go").disabled = !$("sp-source").value;
+      info("Press Start to view the selected source.");
+    }
+    pickDefaults();
+  });
   $("sp-go").addEventListener("click", start);
   $("sp-stop").addEventListener("click", () => stop("Stopped."));
   $("sp-freq").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
@@ -222,7 +247,7 @@
   });
   window.addEventListener("pagehide", () => { if (es) es.close(); });
 
-  let lastLoad = 0;
+  let lastLoad = Date.now();
   sdrbox.panels.push({
     async render() {
       // The radios' busy state changes with the stations; refresh now and then.

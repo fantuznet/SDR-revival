@@ -25,14 +25,50 @@
   const href = (k) => files ? (k === "home" ? "index.html" : k + ".html") : (k === "home" ? "/" : "/" + k);
 
   const nav = document.getElementById("pages");
+  // Move just the horizontal strip. scrollIntoView here would also move a
+  // page that has already landed at its requested panel.
+  function reveal(link) {
+    if (!link) return;
+    const strip = link.parentElement;
+    const {left, right} = link.getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    if (left < bounds.left || right > bounds.right) {
+      strip.scrollLeft += (left + right - bounds.left - bounds.right) / 2;
+    }
+  }
+  function shortcuts(strip) {
+    strip.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const links = [...strip.querySelectorAll("a[href]:not([hidden])")];
+      const i = links.indexOf(event.target);
+      if (i < 0) return;
+      const last = links.length - 1;
+      let next;
+      switch (event.key) {
+        case "ArrowLeft": next = i ? i - 1 : last; break;
+        case "ArrowRight": next = i === last ? 0 : i + 1; break;
+        case "Home": next = 0; break;
+        case "End": next = last; break;
+        default: return;
+      }
+      event.preventDefault();
+      links[next].focus({preventScroll: true});
+      reveal(links[next]);
+    });
+    new ResizeObserver(() => reveal(strip.querySelector("a[aria-current]"))).observe(strip);
+  }
   if (nav) {
     nav.setAttribute("aria-label", "Pages");
     nav.innerHTML = PAGES.filter(([k]) => !(files && (k === "map" || k === "tx"))).map(([k, label, title]) =>
       `<a href="${href(k)}" data-page="${k}" title="${title}"${k === "map" ? ' id="map-link"' : ""}${k === "tx" ? ' id="tx-link"' : ""}${k === current ? ' aria-current="page"' : ""}${k === "tx" && current !== "tx" ? " hidden" : ""}>${label.replace("&", "&amp;")}</a>`).join("");
   }
 
+  if (nav) shortcuts(nav);
+
   window.sdrboxNav = {
     current,
+    shortcuts,
+    reveal,
     pages: PAGES.map(([k, label]) => ({key: k, label, href: href(k)})),
     label: (k) => (PAGES.find((p) => p[0] === k) || [k, k])[1],
     href,

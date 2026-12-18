@@ -23,9 +23,16 @@ line, for HF).
 
 ## Using it
 
+- **Expand map** hides the controls to give the map the whole area below the
+  tabs. **Show controls** or **Escape** brings them back. The centre, zoom,
+  layer choices and replay position stay in place when you switch layouts.
+  On phones the controls sit below the map.
 - Drag to move, wheel, double-click or **+ / −** to zoom; **⌂** goes back to
   the box, **⤢** fits everything on the map. The address keeps the view, so
   a bookmark opens the same place.
+- With the map focused, use the arrow keys to pan, **Shift** with an arrow
+  for a larger step, **+ / −** to zoom and **Home** to return to the box.
+  Manual panning releases **follow**.
 - **Time**: how far back (15 min to 7 days), how long the trails are, and a
   slider to go back in the window; **▶** replays the whole window in 30 s.
   Markers fade with age.
@@ -42,6 +49,12 @@ The base map comes from sdrbox's tile proxy (`/api/basemap`, see
 [dashboard.md](dashboard.md#rf-map-panel)): a box without internet shows the
 tiles it cached before, or the traffic on a plain background. `sdrbox serve
 --map-tiles off` turns tiles off.
+
+The map fits the available screen and caps its drawing buffer at the pixel
+count of a 4K display (3840 × 2160). Each browser tab requests up to eight
+tiles at once from the box. Very wide views use a coarser street layer to
+keep the visible tile count at or below 160. This leaves the receiver and
+traffic coordinates unchanged.
 
 ## Data
 
