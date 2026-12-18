@@ -30,11 +30,19 @@ Puck antennas for cars cost a few francs and work well with a view of the sky.
 | bladeRF x115 | **none** | VCTCXO, about 1-2 ppm | use a powered splitter or an external bias tee |
 | RTL-SDR Blog V3 / V4 | bias tee, 4.5 V | TCXO, about 1 ppm | other sticks need an external bias tee |
 
-The dashboard requests bias power only for radios listed under
-`gps: bias_tee:` or when that setting is `true`. It warns when this differs
-from an explicit radio default. The two settings remain independent.
-Hardware can retain power from an earlier job. Check the actual antenna and
-[bias tee](bias-tee.md) before connecting a new load. The standalone
+**Check antenna power before upgrading or swapping antennas.** Both scheduled
+and on-demand dashboard snapshots inherit `bias_tee: true` from the radio.
+The GPS list can request power on additional radios. Set
+`gps: {bias_tee: false}` to disable it for all GPS snapshots, including
+radios with a powered default. A radio with `bias_tee: false` also stays
+off when listed under GPS. Overview and Tracking warn about conflicts.
+Station-specific overrides apply only to their own jobs.
+
+Without a power request, the dashboard sends an explicit off setting on
+Airspy, HackRF and known switchable RTL sticks. The bladeRF GPS profile uses
+external power. These are software requests. Hardware can retain power from
+an earlier job. Verify the [bias tee](bias-tee.md) before connecting a new
+load. The standalone
 `sdrdsp gps record` and `snap` commands request power by default on supported
 radios. Pass `--no-bias-tee` to omit that request.
 

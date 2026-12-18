@@ -70,6 +70,7 @@ def _status():
 def test_missing_decoder_offers_snapshot_and_reports_capture_error(page):
     status = _status()
     status["gnss_sdr"] = False
+    status["radios"][0].update(bias_tee=False, bias_warning="Check <power> conflict")
     page.route("**/api/gps", lambda route: route.fulfill(json=status))
     page.route(
         "**/api/gps/capture",
@@ -79,6 +80,9 @@ def test_missing_decoder_offers_snapshot_and_reports_capture_error(page):
     expect(page.locator("#gnss-mode")).to_have_value("snap")
     expect(page.locator("#gnss-hint")).to_contain_text("GNSS-SDR")
     expect(page.locator("#gnss-hint")).to_contain_text("more-decoders")
+    expect(page.locator("#gnss-hint")).to_contain_text("Check <power> conflict")
+    expect(page.locator("#gnss-hint power")).to_have_count(0)
+    expect(page.locator("#gnss-command")).to_contain_text("--no-bias-tee")
     expect(page.locator("#gnss-stop")).to_be_hidden()
     with page.expect_request("**/api/gps/capture") as capture:
         page.click("#gnss-start")

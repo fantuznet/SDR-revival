@@ -163,9 +163,10 @@ def _threshold(args):
 
 
 def cmd_multi(args):
-    from .multi import build, load_config
+    from .multi import apply_bias, build, load_config
 
     cfg = load_config(args.config)
+    apply_bias(cfg, args.receiver_bias)
     tb, receivers = build(cfg, events=args.events, accel_mode=args.accel)
     for name, engine, _ in tb.accel:
         why = f" ({engine.failure})" if engine.failure else ""
@@ -580,6 +581,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     mu = sub.add_parser("multi", help="several receivers and channels from one TOML file")
     mu.add_argument("config")
+    mu.add_argument(
+        "--receiver-bias",
+        action="append",
+        nargs=2,
+        metavar=("DEVICE", "STATE"),
+        default=[],
+        help="bias tee on or off for one driver:serial=... receiver (repeatable)",
+    )
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")
     mu.add_argument(

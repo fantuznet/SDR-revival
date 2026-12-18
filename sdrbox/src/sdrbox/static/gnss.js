@@ -97,7 +97,8 @@
       if (queued) hints.push("Run when the queue clears.");
       if (view.simulated) hints.push("Simulation skips the hardware and GNSS-SDR.");
       else {
-        if (r.driver === "bladerf") hints.push("Use an external supply for the active antenna on a bladeRF x115.");
+        if (r.bias_warning) hints.push(r.bias_warning);
+        else if (r.driver === "bladerf") hints.push("Use an external supply for the active antenna on a bladeRF x115.");
         else hints.push(r.bias_tee ? "GPS requests antenna power. Check bias tee compatibility." :
           "GPS does not request antenna power. Check the active antenna supply.");
         if (view.settings.keep_iq) hints.push("IQ recordings are kept on disk.");

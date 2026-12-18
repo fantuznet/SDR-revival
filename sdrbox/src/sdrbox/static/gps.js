@@ -8,7 +8,7 @@
     <div class="card">
       <div class="muted small">Use an idle radio on GPS L1 (1575.42 MHz) to check its clock or find the station.
         Power an active antenna externally or with a compatible bias tee.
-        Check <code>gps: bias_tee: [radio]</code> before connecting the antenna.</div>
+        Check the radio and GPS <code>bias_tee</code> settings before connecting an antenna. Explicit off wins.</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:8px">
         <div id="gps-sky" aria-label="GPS sky view"></div>
         <div style="flex:1 1 420px;min-width:0">
@@ -121,7 +121,9 @@
       const busy = run && run.device === r.name;
       const can = r.idle && !run;
       let why = r.why ? `<div class="small muted">${esc(r.why)}</div>` : "";
-      if (typeof r.radio_bias_tee === "boolean" && r.radio_bias_tee !== r.bias_tee)
+      if (r.bias_warning)
+        why += `<div class="small"><b>Check antenna power.</b> ${esc(r.bias_warning)}</div>`;
+      else if (typeof r.radio_bias_tee === "boolean" && r.radio_bias_tee !== r.bias_tee)
         why += `<div class="small"><b>Check antenna power.</b> GPS requests bias ${r.bias_tee ? "on" : "off"}, radio default ${r.radio_bias_tee ? "on" : "off"}.</div>`;
       let act = busy ? `<span class="small">${run.fix ? "fixing" : "listening"}… ${Math.round(run.seconds)} s</span> <button data-gps-cancel="${esc(run.id || "")}" type="button" ${run.id ? "" : "disabled"}>Stop</button>`
         : `<button data-gps-snap="${esc(r.name)}" type="button" ${can ? "" : "disabled"}>Measure clock</button>

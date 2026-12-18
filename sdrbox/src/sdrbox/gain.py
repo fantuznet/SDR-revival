@@ -140,7 +140,7 @@ def tunable(st: Station, dev: Device | None) -> str | None:
         return "plays a recording"
     if dev.driver not in gainmodel.DRIVERS:
         return f"no gain model for {dev.driver}"
-    if st.run == "sdrdsp" and st.extra.get("command") == "multi" and not st.freq:
+    if st.run == "sdrdsp" and st.extra.get("command") == "multi":
         return "sdrdsp multi: no single frequency"
     if station_freq(st) is None:
         return "no frequency"

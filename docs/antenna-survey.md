@@ -97,8 +97,8 @@ antenna sees only a narrow patch of sky. The panel draws a sky plot: centre
 straight up, edge the horizon, filled dots heard, hollow dots not heard.
 
 The orbits come with the first position fix (GPS panel, **Fix**, needs
-GNSS-SDR); without them the survey says so. An active GPS antenna needs its
-bias tee (`gps: bias_tee:` in the stations file). What it shows at
+GNSS-SDR); without them the survey says so. An active GPS antenna needs
+external power or a compatible [bias tee](gps.md#the-antenna). What it shows at
 1575 MHz is a good guide for other satellite bands on the same antenna
 mount (weather satellites, Inmarsat, Iridium), though not a measurement of
 them.

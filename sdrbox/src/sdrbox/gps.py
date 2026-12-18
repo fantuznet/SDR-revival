@@ -36,8 +36,8 @@ Settings in the stations file (all optional):
       bias_tee: [hackrf]         # radios with an ACTIVE GPS antenna to power
       keep_iq: false             # keep the recordings (data dir/recordings/gps)
 
-The bias tee stays off unless the radio is listed: 3-5 V into a passive
-antenna or a DC-shorted loop is not something to do by default.
+Snapshots inherit a radio's bias_tee. A GPS list can request power for
+additional radios. Explicit off on either side always wins.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ from typing import Any
 
 import yaml
 
-from . import oscompat
+from . import biastee, oscompat
 from .config import Resolved
 from .extensions import Extension
 from .inventory import SimulatedBackend
@@ -206,6 +206,18 @@ class Settings:
 
     def bias_for(self, device: str) -> bool:
         return self.bias if isinstance(self.bias, bool) else device in self.bias
+
+    def antenna(self, radio: Resolved, driver: str) -> tuple[bool, str]:
+        """Effective GPS power and any safety warning, shared by status and capture."""
+        requested = self.bias_for(radio.spec.name)
+        default = radio.spec.bias_tee
+        if requested and default is False:
+            return False, "GPS requests power but this radio disables it. Bias tee stays off."
+        if default and self.bias is False:
+            return False, "GPS disables this radio's default antenna power. Bias tee stays off."
+        if driver == "bladerf" and (requested or default):
+            return False, "The GPS capture profile needs external antenna power for bladeRF."
+        return bool(requested or default), ""
 
     def as_dict(self) -> dict:
         return {
@@ -656,12 +668,14 @@ class GpsExtension(Extension):
             driver = r.spec.match.get("driver") or (dev.driver if dev else "")
             if driver not in DRIVERS:
                 continue
+            power, warning = s.antenna(r, driver)
             item: dict[str, Any] = {
                 "name": name,
                 "driver": driver,
                 "present": dev is not None,
                 "listed": s.radios is None or name in s.radios,
-                "bias_tee": s.bias_for(name),
+                "bias_tee": power,
+                "bias_warning": warning,
                 "radio_bias_tee": getattr(r.spec, "bias_tee", None),
                 "ppm": getattr(r.spec, "ppm", 0.0),
                 "clock": getattr(r.spec, "clock", "internal"),
@@ -793,10 +807,15 @@ class GpsExtension(Extension):
                 raise GpsError(f"Configured fix duration is at most {s.fix_seconds:g} s.", 422)
             duration = s.fix_seconds if fix_seconds is None else fix_seconds
             argv += ["--fix-seconds", f"{duration:g}"]
-        if not s.bias_for(name):
+        power, _ = s.antenna(r, driver)
+        if not power:
             argv.append("--no-bias-tee")
-        for k, v in (getattr(r.spec, "options", {}) or {}).items():
-            if k in ("bias_tee", "biastee", "bias_tx", "upconverter"):
+            # Merely omitting the GNSS power request can leave a previous
+            # station's DC supply enabled. Leave generic RTL GPIOs alone.
+            if biastee.controllable(driver, dev, r.spec, self.manager.config):
+                argv += ["--setting", f"{biastee.SOAPY_KEY[driver]}=false"]
+        for k, v in biastee.strip_settings(r.spec.options).items():
+            if k == "upconverter":
                 continue
             argv += ["--setting", f"{k}={str(v).lower() if isinstance(v, bool) else v}"]
         if s.keep_iq:
