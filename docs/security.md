@@ -114,6 +114,32 @@ every Monday; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`. For the OS, enable `unattended-upgrades` for
 security updates.
 
+## Verify release downloads
+
+Official releases publish three complementary records:
+
+- `SHA256SUMS` covers every downloadable asset other than itself;
+- `RELEASE-MANIFEST.json` records the exact tag, repository, commit, filenames,
+  sizes and SHA-256 digests;
+- `sdr-box-X.Y.Z.spdx.json` inventories the tagged source and dependencies in
+  SPDX JSON format.
+
+GitHub build-provenance attestations cover the files listed by `SHA256SUMS`
+and the checksum file itself. After downloading an asset, verify both its
+digest and its origin:
+
+```bash
+sha256sum --ignore-missing --check SHA256SUMS
+gh attestation verify PATH --repo fantuznet/SDR-revival
+```
+
+The checksum command must report the asset you intended to verify; a checksum
+file with no matching local file proves nothing. The manifest and SBOM make a
+release inspectable, while the attestation proves which repository workflow
+produced those bytes. None of them establishes that the software is free of
+vulnerabilities. See [Releasing](releasing.md) for the full asset matrix and
+verification procedure.
+
 ## Backups
 
 `sdrbox backup` writes one archive with everything that is not in a package:
