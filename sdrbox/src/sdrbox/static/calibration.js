@@ -23,9 +23,16 @@
             </datalist>
           </label>
           <label>Capture<br><select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
+          <label id="cal-power">Bias tee<br><select id="cal-bias" autocomplete="off">
+            <option value="">Radio setting</option>
+            <option value="off">Off</option>
+            <option value="on">On · antenna DC</option>
+          </select></label>
           <button id="cal-start" class="primary" type="button">Measure</button>
           <button id="cal-stop" type="button" hidden>Cancel</button>
         </div>
+        <label id="cal-warning" hidden><input type="checkbox" id="cal-confirm" autocomplete="off">
+          This antenna accepts <span id="cal-volts"></span> DC. Power can stay on after capture.</label>
         <div id="cal-hint" class="small muted"></div>
         <div id="cal-status" role="status" class="small"></div>
         <button type="button" id="cal-save" hidden>Save correction</button>
@@ -40,6 +47,12 @@
   let radios = [], controller = null, result = null, saving = false;
   const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(3);
   const device = () => radios.find(r => r.device === $("cal-radio").value);
+  const powered = () => $("cal-bias").value ? $("cal-bias").value === "on" : !!device()?.bias;
+
+  function resetPower() {
+    $("cal-bias").value = "";
+    $("cal-confirm").checked = false;
+  }
 
   function update() {
     const radio = device(), busy = !!controller || saving;
@@ -52,15 +65,30 @@
     for (const el of box.querySelectorAll("select,input")) el.disabled = busy;
     if (!useDab) $("cal-duration").value = "2";
     $("cal-duration").disabled = busy || !useDab;
-    $("cal-start").disabled = busy || !radio;
+    $("cal-power").hidden = !radio?.bias_control;
+    $("cal-bias").options[0].textContent = radio?.bias ? "Radio · on" : "Radio · off";
+    $("cal-bias").options[2].disabled = !radio?.allow_power;
+    $("cal-volts").textContent = radio?.volts || "antenna";
+    $("cal-warning").hidden = !powered();
+    $("cal-start").disabled = busy || !radio || radio.busy || (powered() && !$("cal-confirm").checked);
     $("cal-save").disabled = busy;
     $("cal-stop").hidden = !controller;
     const hint = useDab
       ? "Use a VHF antenna. Scanning can take up to 90 seconds."
       : "Use a verified unmodulated carrier. WWV and CHU need HF reception. A cellular channel centre is not a reference tone.";
-    $("cal-hint").textContent = radio
-      ? `Configured ${sign(radio.ppm)} ppm · ${radio.clock} clock. ${radio.bias ? "Bias tee enabled. Check the antenna before measuring. " : ""}${hint}`
-      : "No supported local radio with a serial number is connected.";
+    const hints = [];
+    if (radio) {
+      hints.push(`Configured ${sign(radio.ppm)} ppm · ${radio.clock} clock.`);
+      if (radio.busy) hints.push("Radio busy. Free it in Overview, then return to Calibration.");
+      if (radio.driver === "airspy") hints.push("Airspy sample rate detected at capture.");
+      if (radio.spyverter && useDab) hints.push("Turn off SpyVerter R2 power for VHF pass-through.");
+      if (radio.bias_control && !radio.allow_power) hints.push("Switching power on requires --allow-edit.");
+      if (powered()) hints.push("Never feed DC into a short or signal generator. Switch power off before rewiring.");
+      hints.push(hint);
+    } else {
+      hints.push("No supported local radio with a serial number is connected. Try Rescan USB.");
+    }
+    $("cal-hint").textContent = hints.join(" ");
   }
 
   function message(text, status = "") {
@@ -82,20 +110,26 @@
     return data;
   }
 
+  $("cal-radio").addEventListener("input", resetPower);
+  $("cal-bias").addEventListener("input", () => { $("cal-confirm").checked = false; });
   $("cal-controls").addEventListener("input", clearResult);
   $("cal-stop").onclick = () => controller?.abort();
   $("cal-start").onclick = async () => {
+    if ($("cal-start").disabled) return;
     controller = new AbortController();
     clearResult();
     const channel = $("cal-channel").value, method = $("cal-method").value;
     message(method === "dab" && channel === "scan" ? "Scanning DAB ensembles…" : "Measuring clock…");
     try {
       result = await submit("measure", {device: device().device, method, channel,
+        receiver_id: device().receiver_id, confirm_dc: $("cal-confirm").checked,
+        bias_tee: $("cal-bias").value ? powered() : null,
         carrier: $("cal-carrier").value, seconds: Number($("cal-duration").value)});
       const d = result.detail;
+      const rate = d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : "";
       const quality = result.method === "dab"
-        ? `DAB+ ${result.reference}${d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : ""} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
-        : `${hz(result.reference)} · carrier SNR ${d.carrier_snr_db.toFixed(1)} dB`;
+        ? `DAB+ ${result.reference}${rate} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
+        : `${hz(result.reference)}${rate} · carrier SNR ${d.carrier_snr_db.toFixed(1)} dB`;
       const note = result.reason || "Saved in history. Verify the reference before applying to the stations file.";
       const state = result.simulated ? "" : result.lock_warning ? "warn" : "ok";
       message(`${result.device} · ${sign(result.ppm)} ppm · ${quality}. ${note}`, state);
@@ -105,6 +139,7 @@
       message(error.name === "AbortError" ? "Calibration cancelled." : error.message, "warn");
     } finally {
       controller = null;
+      $("cal-confirm").checked = false;
       update();
       last = 0;
     }
@@ -149,10 +184,15 @@
     if (!r.ok) return;
     const res = await r.json();
     if (!controller && !saving && !window.SDRBOX_REPLAY && res.radios) {
-      const previous = $("cal-radio").value;
+      const previous = $("cal-radio").value, previousId = device()?.receiver_id;
       radios = res.radios;
-      sdrbox.patch($("cal-radio"), radios.map(r => `<option value="${esc(r.device)}">${esc(r.device)}</option>`).join(""));
+      sdrbox.patch($("cal-radio"), radios.map(r => `<option value="${esc(r.device)}">${esc(r.device)}${r.busy ? " · busy" : ""}</option>`).join(""));
       if (radios.some(r => r.device === previous)) $("cal-radio").value = previous;
+      else if (radios.some(r => !r.busy)) $("cal-radio").value = radios.find(r => !r.busy).device;
+      if (previousId !== device()?.receiver_id) {
+        resetPower();
+        if (result) clearResult();
+      }
       if ($("cal-channel").options.length === 1) {
         for (const ch of res.channels) $("cal-channel").add(new Option(ch, ch));
       }
@@ -170,10 +210,19 @@
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")
       : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
-      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.simulated ? " (simulated)" : ""}:
+      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.bias_tee == null ? "" : " · bias tee " + (g.bias_tee ? "on" : "off")}${g.simulated ? " (simulated)" : ""}:
           ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB)`).join(" · ")}</div>`).join("")
       : '<span class="muted">Compare two labelled antennas on the same radio at matching rates and gains. Example <code>sdrbox calibrate noise airspy --antenna roof</code></span>';
   }
 
-  sdrbox.panels.push({ render() { if (Date.now() - last > 60000) return load(); } });
+  let inventory = "", loading = false;
+  sdrbox.panels.push({ async render(status) {
+    if (loading || controller || saving) return;
+    // React to the existing dashboard event stream without opening USB devices.
+    const revision = JSON.stringify(status.devices?.map(d => [d.name, d.key, d.in_use, d.active]));
+    if (revision === inventory && Date.now() - last <= (device()?.busy ? 5000 : 60000)) return;
+    inventory = revision;
+    loading = true;
+    try { await load(); } finally { loading = false; }
+  } });
 })();

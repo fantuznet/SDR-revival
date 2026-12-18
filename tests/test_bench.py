@@ -349,3 +349,49 @@ def test_guard_https_uses_an_explicit_ca_file(monkeypatch, tmp_path):
     monkeypatch.setenv("SDRBOX_CA_CERT", str(tmp_path / "missing"))
     with pytest.raises(OSError, match="not a readable file"):
         txguard._urlopen(urllib.request.Request("https://127.0.0.1:8080"), 2)
+
+
+@pytest.mark.parametrize("rate", [2.5e6, 3e6])
+def test_airspy_carrier_uses_advertised_rate_and_checks_tuning(monkeypatch, capsys, rate):
+    from sdrdsp import devices
+    from sdrdsp.__main__ import main
+
+    calls = []
+
+    def stream(args, freq, actual, gain, settings, seconds):
+        assert actual == rate and args == "driver=airspy,serial=42"
+        calls.append(settings)
+        return bench.stream_simulated(freq, actual, 0.1, carrier=freq + 100e3, clock_ppm=1.25)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: rate)
+    argv = [
+        "bench",
+        "airspy:serial=42",
+        "144.9M",
+        "--carrier",
+        "145M",
+        "--setting",
+        "biastee=false",
+    ]
+    main(argv)
+    out = json.loads(capsys.readouterr().out)
+    assert out["rate"] == rate and out["ppm"] == pytest.approx(1.25, abs=0.05)
+    argv[2] = "9.9M"
+    with pytest.raises(SystemExit, match="tunes"):
+        main(argv)
+    assert calls == [{"biastee": "false"}]
+
+
+def test_airspy_discrete_ranges_do_not_guess_unsupported_rates(monkeypatch):
+    from sdrdsp import devices
+
+    spans = [SimpleNamespace(minimum=lambda: 2.4e6, maximum=lambda: 10e6)]
+    radio = SimpleNamespace(getSampleRateRange=lambda rx, ch: spans)
+    monkeypatch.setitem(
+        sys.modules, "SoapySDR", SimpleNamespace(SOAPY_SDR_RX=0, Device=lambda _: radio)
+    )
+    with pytest.raises(ValueError, match="did not advertise"):
+        devices.airspy_rate("driver=airspy")
+    spans.append(SimpleNamespace(minimum=lambda: 3e6, maximum=lambda: 3e6))
+    assert devices.airspy_rate("driver=airspy") == 3e6

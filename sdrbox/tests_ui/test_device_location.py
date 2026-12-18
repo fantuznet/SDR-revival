@@ -55,6 +55,8 @@ def test_survey_location_failures_keep_manual_recovery_and_release_the_watch(pag
     """)
     go(page, "spectrum")
     show(page, "#rm-card")
+    # The initial DSP result changes the layout under a narrow viewport.
+    expect(page.locator("#rm-summary")).not_to_be_empty(timeout=20000)
     assert page.evaluate("window.fixes") == 0
     page.click("#rm-m-go")
     expect(page.locator("#rm-m-err")).to_contain_text("Location permission denied")

@@ -99,11 +99,22 @@ RATE_LIMITS = {
 
 def airspy_rate(soapy_args: str) -> float:
     """Choose the lowest native receive rate advertised by this R2 or Mini."""
+    from itertools import islice
+
     try:
         import SoapySDR as soapy
 
         radio = soapy.Device(soapy_args)
-        rates = [float(r) for r in radio.listSampleRates(soapy.SOAPY_SDR_RX, 0)]
+        rx = soapy.SOAPY_SDR_RX
+        # Newer modules can implement only getSampleRateRange. Accept only
+        # discrete rates. A broad range cannot identify which model is attached.
+        rates = []
+        if hasattr(radio, "listSampleRates"):
+            rates = [float(r) for r in islice(radio.listSampleRates(rx, 0), 64)]
+        if not rates and hasattr(radio, "getSampleRateRange"):
+            for span in islice(radio.getSampleRateRange(rx, 0), 64):
+                if span.minimum() == span.maximum():
+                    rates.append(float(span.minimum()))
     except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
         raise ValueError(f"Could not query Airspy sample rates: {exc}") from None
     for rate in AIRSPY_RATES:
