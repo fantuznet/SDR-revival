@@ -2,12 +2,13 @@
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
 import textwrap
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash")
@@ -17,6 +18,12 @@ WINDOWS_BUILD = ROOT / "packaging/windows/build.ps1"
 WINDOWS_ENV = ROOT / "packaging/windows/environment.yml"
 PYPROJECT = ROOT / "sdrbox/pyproject.toml"
 RELEASE_REQUIREMENTS = ROOT / ".github/release-requirements.txt"
+
+
+def _bash_path(path: PurePath) -> str:
+    """Quote one native path for Bash, including Git Bash on Windows."""
+
+    return shlex.quote(path.as_posix())
 
 
 class SdrppPins(unittest.TestCase):
@@ -53,6 +60,10 @@ class SdrppPins(unittest.TestCase):
 
 @unittest.skipUnless(BASH, "Bash required")
 class SdrppInstaller(unittest.TestCase):
+    def test_bash_path_quotes_windows_paths_without_losing_separators(self):
+        path = PureWindowsPath("D:/a/SDR revival/scripts/lib.sh")
+        self.assertEqual(_bash_path(path), "'D:/a/SDR revival/scripts/lib.sh'")
+
     def run_installer(self, downloaded: bytes, expected: bytes, *, package_arch: str = "all"):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
@@ -67,11 +78,11 @@ class SdrppInstaller(unittest.TestCase):
                 textwrap.dedent(
                     f"""\
                     set -euo pipefail
-                    source {LIB!s}
-                    export SDRBOX_SDRPP_PINS={pins!s}
-                    export PAYLOAD={payload!s}
-                    export INSTALLED={installed!s}
-                    export PACKAGE_ARCH={package_arch!s}
+                    source {_bash_path(LIB)}
+                    export SDRBOX_SDRPP_PINS={_bash_path(pins)}
+                    export PAYLOAD={_bash_path(payload)}
+                    export INSTALLED={_bash_path(installed)}
+                    export PACKAGE_ARCH={shlex.quote(package_arch)}
                     DISTRO=ubuntu
                     CODENAME=resolute
                     dpkg() {{ [[ $1 == --print-architecture ]] && echo amd64; }}
