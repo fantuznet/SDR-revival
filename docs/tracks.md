@@ -80,8 +80,8 @@ phone or laptop:
    40 dB, the scale of `sdrdsp gadget fox` ([gadgets.md](gadgets.md#fox-hunt-meter)).
 3. Turn the antenna to the loudest direction and press **Mark** with the
    bearing (0 = north, 90 = east) and the place: typed, **My position**
-   (the phone's GPS; browsers only allow it over https or on the box
-   itself) or **Box position**. The level, floor and peak go with it.
+   (the [browser's location](#phone-location-for-fox-hunts-and-rf-surveys))
+   or **Box position**. The level, floor and peak go with it.
 4. After two bearings from different places the panel draws the lines and
    **where they cross** (least squares over all bearings), with how far
    the lines miss the crossing. A bearing that points away from the
@@ -99,6 +99,41 @@ its frequency to the meter.
 
 In the last metres the meter saturates: add an attenuator, or turn so your
 body shields the antenna and listen for the dip.
+
+## Phone location for fox hunts and RF surveys
+
+The phone locates the browser. If the radio stays at the box, use **Box
+position** or **at the box** to place a measurement there. Walk with the
+receiver for a walking survey. The dashboard requests a location only when
+you use a device position control or start walking.
+
+1. On the box's console or over trusted SSH, check the certificate fingerprint
+   and the names and addresses it covers.
+
+   ```sh
+   sudo openssl x509 -in /etc/sdrbox/tls/server.crt -noout -fingerprint -sha256 -ext subjectAltName
+   ```
+
+2. On the phone use `https://<box>:8080` with a name or address listed on
+   the certificate. Before login, compare the SHA-256 fingerprint shown by
+   the browser with the box's output. If the browser supports trusting an
+   individual certificate for this site, pin the verified public certificate.
+   Keep `server.key` on the box. A warning bypass may still block location.
+   On phones that require a trusted certificate authority, use a certificate
+   issued by one the device trusts. See [Dashboard TLS](dashboard.md#https-and-certificates).
+3. In **Tracking → Fox hunt**, tap **My position** and grant location access.
+   Check the coordinates before pressing **Mark**. For an RF map check,
+   use **Spectrum & RF → RF map → Pick a spot… → Use this device's position**.
+   Verify the coordinates and cancel to leave the saved station unchanged.
+4. If permission is denied, check the site's location permissions and the
+   phone's location settings for the browser. If a fix times out or is
+   unavailable, move to an area with better reception and retry. A walking
+   survey stops on a location error. Start it again after the issue clears.
+
+Plain HTTP over a LAN usually blocks device location. The localhost exception
+only works on the machine hosting the dashboard. You can still enter coordinates
+in **Fox hunt** or **Pick a spot…**, or select **where I click on the map**
+for a single survey reading.
 
 ## How other projects do it
 

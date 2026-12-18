@@ -506,23 +506,15 @@
     finally { reading = false; }
   }
 
-  function positionProblem() {
-    if (!window.isSecureContext) return "Phone location needs trusted HTTPS or localhost. Open the dashboard over HTTPS or pick a spot manually.";
-    return navigator.geolocation ? "" : "Location is unavailable in this browser. Pick a spot manually.";
+  const manualSurvey = ' For a single reading choose “where I click on the map” or “at the box”.';
+  function deviceFix(pos) {
+    return {lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"};
   }
 
-  function devicePosition() {
-    return new Promise((ok, fail) => {
-      if (positionProblem()) return fail(new Error(positionProblem()));
-      navigator.geolocation.getCurrentPosition(
-        (pos) => ok({lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"}),
-        (e) => fail(new Error(e.message + " (browsers give their position only over https or on localhost)")),
-        {enableHighAccuracy: true, timeout: 15000, maximumAge: 5000});
-    });
-  }
-
+  let locating = false;
   $("rm-m-go").addEventListener("click", async () => {
     const how = $("rm-m-where").value;
+    $("rm-m-err").textContent = "";
     if (how === "click") {
       clickArmed = true;
       $("rm-m-status").textContent = "Click the map where the reading is from.";
@@ -530,8 +522,14 @@
       return;
     }
     if (how === "box") return measureAt({});
-    try { await measureAt(await devicePosition()); }
-    catch (e) { $("rm-m-err").textContent = "No position from this device: " + e.message + ". Pick \"where I click on the map\" instead."; }
+    if (locating) return;
+    locating = true;
+    try {
+      const pos = await sdrboxLocation.current();
+      if ($("rm-m-where").value === how) await measureAt(deviceFix(pos));
+    } catch (e) {
+      if ($("rm-m-where").value === how) $("rm-m-err").textContent = e.message + manualSurvey;
+    } finally { locating = false; }
   });
 
   // Walking survey: watch this device's position and take a reading every
@@ -539,7 +537,7 @@
   let walk = null;
   function stopWalk() {
     if (!walk) return;
-    navigator.geolocation.clearWatch(walk.watch);
+    if (walk.watch != null) navigator.geolocation.clearWatch(walk.watch);
     clearTimeout(walk.first);
     clearInterval(walk.timer);
     walk = null;
@@ -548,18 +546,26 @@
   }
   window.addEventListener("pagehide", stopWalk);
   $("rm-m-walk").addEventListener("click", () => {
-    if (walk) { stopWalk(); $("rm-m-status").textContent += " · walk stopped"; return; }
-    if (positionProblem()) { $("rm-m-err").textContent = positionProblem(); return; }
+    if (walk) { stopWalk(); $("rm-m-status").textContent = "Walking survey stopped."; return; }
+    const blocked = sdrboxLocation.problem();
+    if (blocked) { $("rm-m-err").textContent = blocked + manualSurvey; return; }
     $("rm-m-err").textContent = "";
     const session = {fix: null, last: null};
     walk = session;
-    walk.watch = navigator.geolocation.watchPosition(
-      (pos) => { if (walk === session) {
-        walk.fix = {lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"};
+    const failed = (e) => {
+      if (walk !== session) return;
+      stopWalk();
+      $("rm-m-status").textContent = "Walking survey stopped.";
+      $("rm-m-err").textContent = sdrboxLocation.problem(e) + manualSurvey;
+    };
+    try {
+      session.watch = navigator.geolocation.watchPosition((pos) => {
+        if (walk !== session) return;
+        walk.fix = deviceFix(pos);
         walk.fixTime = pos.timestamp;
-      } },
-      (e) => { if (walk !== session) return; $("rm-m-err").textContent = "No position from this device: " + e.message + " Check HTTPS and location permission."; stopWalk(); },
-      {enableHighAccuracy: true, maximumAge: 5000});
+      }, failed, {enableHighAccuracy: true, maximumAge: 5000, timeout: 30000});
+    } catch (e) { failed(e); return; }
+    if (walk !== session) { navigator.geolocation.clearWatch(session.watch); return; }
     const tick = async () => {
       if (walk !== session || !walk.fix || reading) return;
       if (Date.now() - walk.fixTime > 30000) {
@@ -822,13 +828,18 @@
     if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) { $("rm-pick-err").textContent = ""; setMark(la, lo, true); }
     else { pick.mark = null; $("rm-pick-err").textContent = "lat -90..90, lon -180..180"; queueDraw(); }
   });
-  $("rm-here").addEventListener("click", () => {
-    if (positionProblem()) { $("rm-pick-err").textContent = positionProblem(); return; }
-    const target = pick;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => { if (pick && pick === target) { pick.r = 1500; setMark(pos.coords.latitude, pos.coords.longitude, true); } },
-      (e) => { $("rm-pick-err").textContent = "No position from this device: " + e.message + " (browsers only allow it over https or on localhost)."; },
-      {enableHighAccuracy: true, timeout: 15000});
+  $("rm-here").addEventListener("click", async () => {
+    const target = pick, mark = pick.mark;
+    $("rm-here").disabled = true;
+    $("rm-pick-err").textContent = "";
+    try {
+      const pos = await sdrboxLocation.current();
+      if (pick !== target || pick.mark !== mark) return;
+      pick.r = 1500;
+      setMark(pos.coords.latitude, pos.coords.longitude, true);
+    } catch (e) {
+      if (pick === target && pick.mark === mark) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
+    } finally { $("rm-here").disabled = false; }
   });
 
   function cellAt(ev) {

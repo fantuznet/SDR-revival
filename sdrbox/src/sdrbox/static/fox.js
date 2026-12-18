@@ -42,6 +42,7 @@
         <input id="fx-note" placeholder="note" style="flex:1;min-width:100px">
         <button class="primary" id="fx-mark">Mark</button>
       </div>
+      <div class="small muted" id="fx-location" role="status"></div>
       <div class="err small" id="fx-err"></div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px" id="fx-grid">
         <div><div id="fx-est" class="small"></div><svg id="fx-plot" viewBox="0 0 300 300" style="width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:6px" role="img" aria-label="Readings and bearings"></svg></div>
@@ -206,7 +207,6 @@
     sdrbox.patch($("fx-hunts"), view.hunts.map((h) => `<option value="${esc(h.name)}">${h.readings} readings</option>`).join(""));
     if (document.activeElement !== $("fx-hunt")) $("fx-hunt").value = view.hunt;
     $("fx-home").disabled = !view.home;
-    $("fx-here").hidden = !(window.isSecureContext && navigator.geolocation);
     const e = view.estimate, s = view.strongest;
     let est = "";
     if (e && e.ok) {
@@ -273,14 +273,33 @@
   $("fx-mark").addEventListener("click", mark);
   $("fx-beep").addEventListener("change", (e) => beepOn(e.target.checked));
   $("fx-hunt").addEventListener("change", () => load($("fx-hunt").value.trim()));
-  for (const k of ["lat", "lon"]) $("fx-" + k).addEventListener("input", () => { $("fx-lat").dataset.where = "typed"; });
+  // Manual input wins if a position request is still waiting for permission.
+  let positionRevision = 0;
+  function positionSource(source) {
+    positionRevision++;
+    $("fx-location").textContent = "";
+    $("fx-lat").dataset.where = source;
+  }
+  for (const k of ["lat", "lon"]) $("fx-" + k).addEventListener("input", () => positionSource("typed"));
   $("fx-home").addEventListener("click", () => {
     if (!view || !view.home) return;
-    $("fx-lat").value = view.home.lat; $("fx-lon").value = view.home.lon; $("fx-lat").dataset.where = "box";
+    $("fx-lat").value = view.home.lat; $("fx-lon").value = view.home.lon; positionSource("box");
   });
-  $("fx-here").addEventListener("click", () => navigator.geolocation.getCurrentPosition(
-    (p) => { $("fx-lat").value = p.coords.latitude.toFixed(6); $("fx-lon").value = p.coords.longitude.toFixed(6); $("fx-lat").dataset.where = "phone"; },
-    (err) => { $("fx-err").textContent = `No position: ${err.message}`; }, {enableHighAccuracy: true, timeout: 15000}));
+  $("fx-here").addEventListener("click", async () => {
+    const revision = positionRevision;
+    $("fx-here").disabled = true;
+    $("fx-location").textContent = "Waiting for this device's position…";
+    try {
+      const pos = await sdrboxLocation.current();
+      if (positionRevision !== revision) return;
+      $("fx-lat").value = pos.coords.latitude.toFixed(6);
+      $("fx-lon").value = pos.coords.longitude.toFixed(6);
+      positionSource("phone");
+    } catch (e) {
+      if (positionRevision === revision) $("fx-location").textContent = e.message +
+        (view?.home ? " Enter coordinates or choose Box position." : " Enter coordinates manually.");
+    } finally { $("fx-here").disabled = false; }
+  });
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-forget]");
     if (b) { forget(parseInt(b.dataset.forget, 10)); return; }
