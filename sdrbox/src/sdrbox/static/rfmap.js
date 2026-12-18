@@ -676,8 +676,17 @@
       if (!r.ok) { $("rm-m-err").textContent = j.detail || r.statusText; $("rm-m-status").textContent = ""; loadRadios(); return false; }
       readings++;
       const pt = j.point;
-      $("rm-m-status").textContent = `${readings} reading${readings > 1 ? "s" : ""} now · last ${pt.floor_db} dBFS at ${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)} (${pt.source}${pt.simulated ? ", simulated" : ""}${pt.paused ? `, ${pt.paused.join(", ")} paused and restarted` : ""}) · ${j.total} kept`;
-      if (pt.restart_errors) $("rm-m-err").textContent = "Could not start again: " + pt.restart_errors.join("; ");
+      const failed = pt.restart_errors?.length;
+      const paused = pt.paused?.length ? `, ${pt.paused.join(", ")} paused${failed ? "" : " and restarted"}` : "";
+      $("rm-m-status").textContent = `${readings} reading${readings > 1 ? "s" : ""} now · last ${pt.floor_db} dBFS at ${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)} (${pt.source}${pt.simulated ? ", simulated" : ""}${paused}) · ${j.total} kept`;
+      if (failed) $("rm-m-err").textContent = "Could not start again: " + pt.restart_errors.join("; ");
+      // A mobile or GPS reading can be the first known position. Use it
+      // for this view without moving a saved station or a user-picked spot.
+      if (!spot && !pick && !map?.has_location && !map?.spot && !$("rm-demo").checked &&
+          (pt.source === "device" || pt.source === "gps")) {
+        spot = [pt.lat, pt.lon];
+        showSpot();
+      }
       load();
       return true;
     } catch (e) { $("rm-m-err").textContent = "sdrbox did not answer: " + e.message; return false; }

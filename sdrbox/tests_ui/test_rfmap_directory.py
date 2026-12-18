@@ -57,3 +57,40 @@ def test_repeaters_and_survey_profile_from_the_dashboard(page, server):
     page.set_viewport_size({"width": 375, "height": 700})
     assert page.locator("#rm-card").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
     assert api(server, "/api/rfmap/data")["imports"]["repeaters"] == 2
+
+
+def test_first_mobile_reading_centres_view_without_saving_and_reports_resume_failure(page, server):
+    # The fixture includes a fixed box position. Simulate a first visit
+    # without one, and a station failing to resume after a successful capture.
+    # The survey, point storage and reload use the real controller and DSP.
+    def unplaced(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "has_location": False})
+
+    def failed_restart(route):
+        response = route.fetch()
+        result = response.json()
+        result["point"]["restart_errors"] = ["explore: receiver unavailable"]
+        route.fulfill(response=response, json=result)
+
+    before = api(server, "/api/location")["location"]
+    log_in(page)
+    page.route("**/api/rfmap?*", unplaced)
+    page.route("**/api/rfmap/measure", failed_restart)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "geolocation", {value: {
+          getCurrentPosition(ok) { ok({coords:{latitude:46.21,longitude:6.1,accuracy:5}}); }
+        }});
+    """)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    expect(page.locator("#rm-summary")).not_to_be_empty(timeout=20000)
+    page.select_option("#rm-m-radio", "hackrf")
+    page.check("#rm-pause-ok")
+    page.click("#rm-m-go")
+    expect(page.locator("#rm-m-err")).to_contain_text("receiver unavailable", timeout=20000)
+    expect(page.locator("#rm-m-status")).to_contain_text("paused")
+    expect(page.locator("#rm-m-status")).not_to_contain_text("restarted")
+    expect(page.locator("#rm-spot-text")).to_contain_text("46.21000, 6.10000")
+    expect(page.locator("#rm-summary")).to_contain_text("1 measured point", timeout=20000)
+    assert api(server, "/api/location")["location"] == before

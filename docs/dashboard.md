@@ -588,8 +588,11 @@ The dashboard prefers a free receiver. The full 1 MHz must fit inside
 the hardware's direct tuning range. Remote, disconnected, leased or
 unsupported radios show why they cannot take a reading. If a station is
 using the receiver, **Pause this station once for a reading** allows a
-single interruption. The dashboard tries to restart it after capture.
-Choose a free receiver for a walking survey.
+single interruption. Changing stations invalidates that permission.
+The dashboard reports a failed restart separately from a saved reading.
+Choose a free receiver for a walking survey. If the box has no saved
+position, the first device or GPS reading centres the map for this view.
+It leaves the station coordinates unchanged.
 
 Use the **Antenna** label to distinguish setups. For switchable ports
 **Force off** overrides the configured bias tee during capture. A resumed
@@ -630,8 +633,9 @@ The optional `antenna` label accepts up to 48 printable characters.
 Use `bias_tee: false` to force an eligible port off for one reading.
 The measurement endpoint cannot enable an unconfigured power supply.
 For a configured powered port send `confirm_dc: true` and the current
-`receiver_id` returned by the radios endpoint. Refresh after a receiver
-change. See [regional repeaters and profiles](rf-map.md#regional-repeaters-and-survey-profiles).
+`receiver_id` returned by the radios endpoint. Include this identifier
+with `take_over: true` to limit permission to the displayed station.
+Refresh after a receiver or station change. See [regional repeaters and profiles](rf-map.md#regional-repeaters-and-survey-profiles).
 
 ### Surveying another spot
 
