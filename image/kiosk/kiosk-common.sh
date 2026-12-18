@@ -8,7 +8,7 @@ KIOSK_CONF="${SDR_KIOSK_CONF:-/etc/sdr-box/kiosk.conf}"
 # shellcheck disable=SC2034  # used by sdr-kiosk
 KIOSK_PYTHON="${SDR_KIOSK_PYTHON:-/usr/bin/python3}"
 KIOSK_KEYS=(kiosk panel rotate touch_params spi_overlay overlays video_mode output touch_matrix
-            url token_file mode idle slide_seconds slides control dim cursor browser)
+            url token_file tls_ca_file mode idle slide_seconds slides control dim cursor browser)
 KIOSK_PANELS="${SDR_KIOSK_PANELS:-$(dirname "${BASH_SOURCE[0]}")/panels.txt}"
 # One overlay with its options, as config.txt takes it after dtoverlay=.
 OVERLAY_RE='[a-z0-9][a-z0-9_-]*(,[a-z0-9_.-]+(=[A-Za-z0-9_.-]+)?)*'
@@ -25,6 +25,7 @@ declare -gA KIOSK_PATTERN=(
   [touch_matrix]='^(-?[0-9]+(\.[0-9]+)?( -?[0-9]+(\.[0-9]+)?){5})?$'
   [url]='^https?://[][A-Za-z0-9.:_-]+(/[A-Za-z0-9._~/%-]*)?$'
   [token_file]='^(/[A-Za-z0-9._/-]+)?$'
+  [tls_ca_file]='^(/[A-Za-z0-9._/-]+)?$'
   [mode]='^(ui|screensaver|ui-only)$'
   [idle]='^[0-9]{1,5}$'
   [slide_seconds]='^[0-9]{1,3}$'
@@ -38,7 +39,8 @@ declare -gA KIOSK_PATTERN=(
 declare -gA KIOSK_DEFAULT=(
   [kiosk]=auto [panel]=auto [rotate]=0 [touch_params]="" [spi_overlay]="" [overlays]=""
   [video_mode]="" [output]=auto [touch_matrix]=""
-  [url]="http://127.0.0.1:8080/kiosk" [token_file]=/etc/sdrbox/token
+  [url]="https://127.0.0.1:8080/kiosk" [token_file]=/etc/sdrbox/token
+  [tls_ca_file]=/etc/sdrbox/tls/server.crt
   [mode]=ui [idle]=120 [slide_seconds]=12 [slides]="overview,decodes,map,waterfall,activity,system"
   [control]=1 [dim]="" [cursor]=0 [browser]=auto
 )

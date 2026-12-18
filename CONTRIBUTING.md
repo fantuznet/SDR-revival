@@ -5,6 +5,10 @@ dashboard, the `sdrdsp` GNU Radio tools, packaging and the USB installer.
 Changes come in through pull requests to `main`; nothing is pushed to `main`
 directly.
 
+The durable project-management, testing, security, performance and release
+agreement is [Project engineering practices](docs/development-practices.md).
+Coding agents also read the repository-level [AGENTS.md](AGENTS.md).
+
 ## Working on it
 
 ```sh
@@ -47,7 +51,7 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Package install | `scripts/ci/install-test.sh`: build the `.deb` files, `apt install` them in a clean container, check files, user, `sdrbox check`/`status`/`setup`/`doctor`/`token`, `systemd-analyze verify`, the dashboard with and without a login token, lintian, then purge |
 | Package upgrade | `install-test.sh upgrade`: install the latest release (or this tree as an older version before the first release), edit the stations file, upgrade; the edit and `/var/lib/sdrbox` must survive |
 | Installer script | `scripts/01-install.sh --no-docker --no-gui --with-debs` in a clean container, the same checks, then `01-install.sh --check` and `uninstall.sh --packages` |
-| Dashboard in a browser | headless Chromium against `--simulate demo`: login, live updates, start/stop, job log, add/edit/delete a station (`sdrbox/tests_ui`) |
+| Dashboard in a browser | Full headless Chromium suite against `--simulate demo` (login, live updates, controls and editing), plus focused Firefox/WebKit session, storage and responsive-layout smoke tests (`sdrbox/tests_ui`) |
 | Smoke test and release tooling | `scripts/05-smoke-test.sh` against stub radio tools (PASS and FAIL paths, never transmits), `scripts/ci/release.py` tests, CHANGELOG format |
 | Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
 
@@ -69,11 +73,19 @@ tests are laid out, the markers, and how to add one: [docs/testing.md](docs/test
 External links are checked weekly ([links.yml](.github/workflows/links.yml)),
 and Dependabot proposes GitHub Actions and Python updates every Monday.
 
-The dashboard test needs a browser:
+The full local dashboard test needs Chromium; CI adds economical Firefox and
+WebKit smoke coverage:
 
 ```sh
 pip install -r .github/ui-requirements.txt && python -m playwright install chromium
 (cd sdrbox && pytest -q tests_ui)
+```
+
+Run the compatibility smoke tests locally with, for example:
+
+```sh
+python -m playwright install firefox webkit
+(cd sdrbox && SDRBOX_SMOKE_BROWSERS=firefox,webkit pytest -q tests_ui/test_cross_browser.py)
 ```
 
 ## Reporting hardware results and bugs

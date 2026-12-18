@@ -149,6 +149,113 @@ def test_root_owned_files_go_back_to_sdr(box, monkeypatch):
     assert rep.owners_fixed >= 4
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0 or not clean.backup._secure_dirfd_available(),
+    reason="needs root and POSIX dir-fd APIs",
+)
+def test_hand_back_parent_swap_cannot_chown_outside(tmp_path, monkeypatch):
+    top = tmp_path / "owned"
+    child = top / "child"
+    child.mkdir(parents=True)
+    (child / "inside").write_text("inside")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "inside"
+    sentinel.write_text("outside")
+    outside_uid = sentinel.stat().st_uid
+    parked = top / "child-parked"
+    real_open = clean.os.open
+    raced = False
+
+    def swap_child(path, flags, *args, **kwargs):
+        nonlocal raced
+        if path == "child" and kwargs.get("dir_fd") is not None and not raced:
+            raced = True
+            child.rename(parked)
+            child.symlink_to(outside, target_is_directory=True)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(clean.backup, "_secure_dirfd_available", lambda: True)
+    monkeypatch.setattr(clean.os, "open", swap_child)
+    clean.hand_back([top], 4242, 4343)
+    assert sentinel.read_text() == "outside"
+    assert sentinel.stat().st_uid == outside_uid
+    assert (parked / "inside").stat().st_uid == 0
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0 or not clean.backup._secure_dirfd_available(),
+    reason="needs root and POSIX dir-fd APIs",
+)
+def test_hand_back_does_not_transfer_a_hardlinked_outside_inode(tmp_path):
+    outside = tmp_path / "outside"
+    outside.write_text("root-owned")
+    top = tmp_path / "owned"
+    top.mkdir()
+    os.link(outside, top / "linked")
+    clean.hand_back([top], 4242, 4343)
+    assert outside.stat().st_uid == 0
+    assert (top / "linked").stat().st_uid == 0
+
+
+@pytest.mark.skipif(not clean.backup._secure_dirfd_available(), reason="needs POSIX dir-fd APIs")
+def test_recording_parent_swap_cannot_delete_outside(tmp_path):
+    top = tmp_path / "recordings"
+    child = top / "child"
+    recording = old(child / "old.cs16", hours=10, text="inside")
+    refs = clean.candidates([top])
+    assert len(refs) == 1 and refs[0][2][0].path == recording
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / recording.name
+    sentinel.write_text("outside")
+    parked = top / "child-parked"
+    child.rename(parked)
+    child.symlink_to(outside, target_is_directory=True)
+    assert not clean._delete_ref(refs[0][2][0])
+    assert sentinel.read_text() == "outside"
+    assert (parked / recording.name).read_text() == "inside"
+
+
+def test_recording_changed_after_candidate_scan_is_not_deleted(tmp_path):
+    top = tmp_path / "recordings"
+    recording = old(top / "old.cs16", hours=10, text="inside")
+    ref = clean.candidates([top])[0][2][0]
+    before = recording.stat()
+    recording.write_text("beside")  # same byte length
+    os.utime(recording, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert not clean._delete_ref(ref)
+    assert recording.read_text() == "beside"
+
+
+def test_recording_scan_has_an_entry_budget(tmp_path, monkeypatch):
+    top = tmp_path / "recordings"
+    old(top / "one", hours=10, text="1")
+    old(top / "two", hours=10, text="2")
+    monkeypatch.setattr(clean, "MAX_CLEAN_ENTRIES", 1)
+    with pytest.raises(clean.CleanBoundaryError, match="after 1 entries"):
+        clean.candidates([top])
+
+
+@pytest.mark.parametrize(
+    "metadata", ["not json", "{broken", "[]", '{"global": ["not", "a", "mapping"]}']
+)
+def test_corrupt_sigmf_metadata_fails_closed(tmp_path, metadata):
+    top = tmp_path / "recordings"
+    old(top / "capture.sigmf-data", hours=10, text="samples")
+    old(top / "capture.sigmf-meta", hours=10, text=metadata)
+    assert clean.candidates([top]) == []
+
+
+def test_oversized_sigmf_metadata_fails_closed(tmp_path, monkeypatch):
+    top = tmp_path / "recordings"
+    old(top / "capture.sigmf-data", hours=10, text="samples")
+    old(top / "capture.sigmf-meta", hours=10, text='{"global": {}}')
+    monkeypatch.setattr(clean, "MAX_SIGMF_METADATA_BYTES", 4)
+    assert clean.candidates([top]) == []
+
+
 def test_cli_needs_root_unless_dry_run(box, monkeypatch):
     data, _conf, state = box
     monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
@@ -171,3 +278,19 @@ def test_doctor_text_mentions_the_last_run(box, monkeypatch):
     clean.save(clean.Report(notes=["journal trimmed"], still_low=["/"]), state)
     text = clean.doctor_text(state)
     assert "journal trimmed" in text and "WARN still low" in text
+
+
+def test_save_does_not_follow_the_old_predictable_temporary_name(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep me")
+    (tmp_path / f"{clean.REPORT}.tmp").symlink_to(victim)
+    clean.save(clean.Report(notes=["safe"]), tmp_path)
+    assert victim.read_text() == "keep me"
+    assert json.loads((tmp_path / clean.REPORT).read_text())["notes"] == ["safe"]
+
+
+def test_save_portable_fallback_does_not_require_fchmod(tmp_path, monkeypatch):
+    monkeypatch.setattr(clean.backup, "_secure_dirfd_available", lambda: False)
+    monkeypatch.delattr(clean.os, "fchmod", raising=False)
+    clean.save(clean.Report(notes=["portable"]), tmp_path)
+    assert json.loads((tmp_path / clean.REPORT).read_text())["notes"] == ["portable"]

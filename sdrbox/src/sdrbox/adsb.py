@@ -27,11 +27,13 @@ ignores, so it never lands in the public repository:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -39,8 +41,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import config as cfg
+from . import oscompat
 from .adsbcompare import Comparison, format_table
 from .commands import BEAST_PORT, FEEDER_PORT, beast_port, live_json_dir, location_of
+from .fileio import FileBoundaryError, read_json_object
+from .processio import OutputLineTooLong, bounded_output_lines
 
 ADSB_DECODERS = ("readsb", "dump1090")
 MAP_PORT = 8078
@@ -48,6 +53,33 @@ HUB_IN_PORT = 30004
 HUB_NAME = "adsb-merged"  # its aircraft.json: live_json_dir(settings, HUB_NAME)
 # Radios a local ADS-B decoder can drive (commands._readsb / _dump1090).
 ADSB_DRIVERS = ("rtlsdr", "airspy", "hackrf", "bladerf")
+ENV_MODE = 0o640
+AIRCRAFT_JSON_MAX_BYTES = 8 * 1024 * 1024
+AIRCRAFT_JSON_MAX_ENTRIES = 10_000
+
+
+def write_env(path: Path, text: str) -> None:
+    """Atomically replace the map environment with exact private permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1  # fdopen owns it from here
+        with fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, ENV_MODE)
+        os.replace(tmp, path)
+    except BaseException:
+        # If fdopen failed it did not take ownership. Leave the previous
+        # destination intact and remove only our same-directory temporary.
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def is_adsb(st: cfg.Station | None) -> bool:
@@ -198,10 +230,13 @@ RUN_DIRS = (Path("/run/sdrbox-jobs/decoded"),)
 
 def read_json(path: Path) -> dict | None:
     try:
-        doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+        doc, _identity = read_json_object(path, AIRCRAFT_JSON_MAX_BYTES)
+    except (FileBoundaryError, OSError):
         return None
-    return doc if isinstance(doc, dict) else None
+    aircraft = doc.get("aircraft", [])
+    if not isinstance(aircraft, list) or len(aircraft) > AIRCRAFT_JSON_MAX_ENTRIES:
+        return None
+    return doc
 
 
 def find_json(station: str, data_dir: Path) -> Path:
@@ -268,10 +303,7 @@ def cmd_adsb(args, out) -> int:
     if args.action == "env" and args.write:
         path = Path(args.write)
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-            with os.fdopen(fd, "w") as fh:
-                fh.write(text)
+            write_env(path, text)
         except OSError as exc:
             out.write(f"error: cannot write {path}: {exc}\n")
             return 1
@@ -379,8 +411,7 @@ class Hub:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                start_new_session=True,
+                **oscompat.GROUP,
             )
         except OSError as exc:
             self.problem = f"cannot start the merged readsb: {exc}"
@@ -390,18 +421,24 @@ class Hub:
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
     def _read(self, proc: subprocess.Popen) -> None:
-        for line in proc.stdout or []:
-            self.log.append(line.rstrip()[:300])
+        try:
+            for line in bounded_output_lines(proc.stdout):
+                self.log.append(line.rstrip()[:300])
+        except (OutputLineTooLong, OSError) as exc:
+            self.problem = f"merged readsb output refused: {exc}"
+            self.log.append(self.problem)
+            oscompat.signal_group(proc.pid, oscompat.SIGKILL)
 
     def stop(self) -> None:
         proc, self.proc = self.proc, None
         if proc is None or proc.poll() is not None:
             return
-        proc.terminate()
+        oscompat.signal_group(proc.pid, oscompat.SIGTERM)
         try:
             proc.wait(5)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            oscompat.signal_group(proc.pid, oscompat.SIGKILL)
+            proc.wait()
 
     def summary(self) -> dict:
         return {

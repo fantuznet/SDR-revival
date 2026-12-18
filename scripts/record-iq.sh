@@ -26,8 +26,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # shellcheck source=lib.sh
 source ./lib.sh
 CONF="${SDRBOX_CONF:-/etc/sdr-box.conf}"
-# shellcheck source=../config/sdr-box.conf
-[[ -f "$CONF" ]] && source "$CONF"
+load_sdr_box_conf "$CONF"
 SDR_DATA="${SDR_DATA:-$HOME/sdr-data}"; MIN_FREE_GB="${MIN_FREE_GB:-20}"
 
 [[ $# -ge 4 ]] || { sed -n '2,26p' "$0"; exit 1; }

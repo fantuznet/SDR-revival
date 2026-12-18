@@ -112,7 +112,9 @@ def test_adsb_shows_aircraft(open_page):
 def test_signals_waterfall_scrolls(open_page):
     pg = open_page("signals.html")
     expect(pg.locator("#scene tr")).to_have_count(6)  # header + 5 emitters
-    pg.wait_for_function("document.querySelector('.player span').textContent.startsWith('1.')")
+    pg.wait_for_function(
+        "() => document.querySelector('.player span').textContent.startsWith('1.')"
+    )
     lit = pg.evaluate(
         "() => { const c = document.getElementById('wf'), d = c.getContext('2d')"
         ".getImageData(0, 0, c.width, 40).data; let n = 0;"

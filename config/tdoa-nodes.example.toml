@@ -34,8 +34,12 @@ alt = 440
 device = "driver=remote,remote=tcp://192.0.2.23:55132,remote:driver=rtlsdr"
 # A node far away (over WireGuard, docs/wireguard.md) records on its own
 # instead of streaming: sdrbox asks its agent and downloads the file.
-# agent = "http://10.8.0.4:8080"
+# A raw VPN address must be in the node certificate's IP SAN. On that node:
+# sudo sdrbox certificate --ip-san 10.8.0.4 && sudo systemctl restart sdrbox
+# Then verify and securely copy /etc/sdrbox/tls/server.crt to the coordinator.
+# agent = "https://10.8.0.4:8080"
 # token_file = "/etc/sdrbox/tokens/pi-west"
+# ca_cert = "/etc/sdrbox/certs/pi-west.crt" # copied self-signed leaf cert or its CA
 beast = "192.0.2.23:30005"
 
 # A transmitter at a known place inside the same recording: its known time

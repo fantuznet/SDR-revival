@@ -3,9 +3,15 @@
 name: sdrbox-windows
 channels:
   - conda-forge
+  # Do not silently mix packages from a runner's configured default channels.
+  - nodefaults
 dependencies:
   - python >=3.11,<3.14
   - pip
+  # Build sdrbox without pip creating an unrecorded PyPI build environment.
+  # These exact conda-forge packages are also captured in conda-explicit.txt.
+  - setuptools=84.2.1
+  - wheel=0.48.0
   # GNU Radio and the radio drivers (with their command-line tools:
   # rtl_test, rtl_fm, hackrf_info, airspy_info, bladeRF-cli, SoapySDRUtil)
   - gnuradio >=3.10,<3.11

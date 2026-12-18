@@ -196,3 +196,17 @@ def test_run_helper():
     assert power.run(["echo", "ok"], 5) == (0, "ok")
     assert power.run(["/nonexistent"], 5)[0] == 127
     assert power.run(["sleep", "3"], 0.1)[0] == 124
+
+
+def test_run_helper_bounds_flood_timeout_and_invalid_utf8():
+    code, detail = power.run(
+        py(f"import os; os.write(1, b'x' * {power.POWER_STDOUT_LIMIT + 1})"), 5
+    )
+    assert code == 125 and "exceeded" in detail
+    assert len(detail.encode()) <= power.POWER_DETAIL_LIMIT
+
+    code, detail = power.run(py("import time; time.sleep(60)"), 0.05)
+    assert code == 124 and "second limit" in detail
+
+    code, detail = power.run(py("import os,sys; os.write(2, b'bad-\\xff-line\\n'); sys.exit(3)"), 5)
+    assert code == 3 and "bad-\ufffd-line" in detail

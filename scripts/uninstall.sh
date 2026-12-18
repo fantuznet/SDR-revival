@@ -36,7 +36,9 @@ FILES=(
   /etc/systemd/system/sdr-box-firewall.service
   /etc/systemd/system/sdrbox-backup.service
   /etc/systemd/system/sdrbox-backup.timer
+  /usr/lib/sdr-box/scripts/lib.sh
   /usr/lib/sdr-box/scripts/firewall.sh
+  /usr/lib/sdr-box/scripts/soapyremote-guard.sh
   /etc/apt/sources.list.d/sdr-box-backports.sources
   /etc/tmpfiles.d/sdr-box.conf
   /etc/tmpfiles.d/sdr-edge.conf

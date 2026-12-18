@@ -1,0 +1,12 @@
+# Immutable GitHub release-asset snapshots used by scripts/lib.sh.
+#
+# distro  codename  dpkg-arch  asset-id  sha256  asset-name
+#
+# Upstream publishes current Linux packages under a mutable `nightly` release.
+# GitHub asset IDs are immutable: replacing a nightly asset creates a new ID,
+# so an upstream refresh makes this download fail closed until this table and
+# its checksum are deliberately updated together.
+debian trixie amd64 765069023 281d192a8b9db198b49d72268125a82c1396600733a8e00bf770ebbfac87f825 sdrpp_debian_trixie_amd64.deb
+debian trixie arm64 765069016 34f3bd825a7756dcfe22580df9ad6327b855d650fa66daca6a17b6a5382d82c7 sdrpp_debian_trixie_aarch64.deb
+ubuntu resolute amd64 765069147 09ea3bf9cd1708c32100969a79c01a4dfea02bd8b28b53fdbcc44b7b0ee4358f sdrpp_ubuntu_resolute_amd64.deb
+ubuntu resolute arm64 765069143 ee4e66541fc4c95143b7da1bc23ecfb583462137bfdc18d1a47a82f53cbd0e8b sdrpp_ubuntu_resolute_aarch64.deb

@@ -34,16 +34,16 @@
   <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-weekly-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/commits/main"><img src="https://img.shields.io/github/last-commit/fantuznet/sdr-revival/main" alt="Last commit" height="20"></a>
   <br>
-  <a href="https://fantuznet.github.io/sdr-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/"><img src="https://img.shields.io/badge/demo-live_dashboard-0A7BBB?logo=githubpages&amp;logoColor=white" alt="Live demo" height="20"></a>
   <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows-portable_zip-0078D4" alt="Windows portable" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/issues"><img src="https://img.shields.io/github/issues/fantuznet/sdr-revival" alt="Open issues" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/milestone/1"><img src="https://img.shields.io/github/milestones/progress-percent/fantuznet/sdr-revival/1?label=hardware%20bring-up" alt="Hardware bring-up milestone" height="20"></a>
   <a href="https://github.com/fantuznet/sdr-revival/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/fantuznet/sdr-revival" alt="Commit activity" height="20"></a>
   <br>
-  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/RTL--SDR-supported-2E7D32" alt="RTL-SDR" height="20"></a>
-  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/Airspy_R2-supported-2E7D32" alt="Airspy" height="20"></a>
-  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/HackRF_One-supported-2E7D32" alt="HackRF" height="20"></a>
-  <a href="docs/hardware.md"><img src="https://img.shields.io/badge/bladeRF_x115-supported-2E7D32" alt="bladeRF" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/RTL--SDR-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="RTL-SDR implemented; physical bring-up in progress" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/Airspy_R2-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="Airspy R2 implemented; physical bring-up in progress" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="HackRF One implemented; physical qualification pending" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/bladeRF_x115-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="bladeRF x115 implemented; physical qualification pending" height="20"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
 </p>
 <!-- project-badges:end -->
@@ -52,29 +52,58 @@
   <a href="https://github.com/fantuznet/SDR-revival/releases"><img src="https://img.shields.io/badge/Download-Releases-16794b?style=for-the-badge&amp;logo=github" alt="Download from GitHub Releases"></a>
 </p>
 
-In [Releases](https://github.com/fantuznet/SDR-revival/releases), open **Assets** on the latest stable version. Choose the file for your machine and download its matching checksum.
+In [Releases](https://github.com/fantuznet/SDR-revival/releases), open
+**Assets** on the latest stable version. Choose the file for your machine and
+download its matching checksum. Release automation keeps a new release as a
+private draft until the core packages, Windows bundle and image matrix have
+been verified, so a published latest release should contain the complete set.
 
 | I want to | Choose |
 | --- | --- |
+| Explore without installing or owning a radio | [Browser demo](https://fantuznet.github.io/SDR-revival/) with synthetic signals |
 | Try the desktop from a USB stick | [Debian or Ubuntu live ISO](image/README.md#live-usb-image) ending in `amd64.iso` for Intel/AMD PCs or `arm64.iso` for ARM UEFI machines |
 | Set up a Raspberry Pi | [Raspberry Pi OS or Ubuntu](docs/raspberry-pi.md) with `-pi-` in the name and the extension `.img.xz` |
 | Add SDR box to an existing Linux system | [Debian packages](docs/install.md) ending in `_all.deb` for Debian 13 or Ubuntu 26.04 |
+| Try it on Windows 10 or 11 | [Portable x64 bundle](docs/windows.md) named `sdrbox-windows-x64-<version>.zip` |
 
-Use the image's `.sha256` file for a USB stick or SD card and `SHA256SUMS` for packages. **Writing an image erases the selected drive.** GitHub's **Source code** archives are for building the software yourself.
+Use the image's `.sha256` file for a USB stick or SD card and `SHA256SUMS`
+for packages. Checksums detect download corruption; they are not signatures.
+**Writing an image erases the selected drive.** GitHub's **Source code**
+archives are for building the software yourself, not prebuilt installations.
 
 <p align="center">
-  <a href="https://fantuz.github.io/SDR-revival/#waterfall"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
   <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
   <br>
-  <a href="https://fantuz.github.io/SDR-revival/#waterfall">Try the tuner</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
 </p>
 
-One Intel i5 PC running five receivers at once, with one
-web UI (OpenWebRX+) and tools for exploring, satellites and ham-band transmit.
-
-Plan, device comparison and what each device can decode: see the project plan doc ("SDR Box plan: multi-SDR Linux setup").
+SDR box is a local-first controller that assigns several software-defined
+radios to existing receivers and decoders, supervises them, and presents their
+health and decoded data in one dashboard. `sdrdsp` is the optional GNU Radio
+DSP and experimentation layer. The Intel i5 and five named radios form the
+reference appliance, not a minimum requirement. See the
+[architecture](docs/architecture.md), [platform and radio matrix](docs/platforms.md)
+and [qualification levels](docs/support-levels.md).
 
 ![Architecture: radios on USB, sdrbox gives each one a job, one dashboard controls them](docs/img/architecture.svg)
+
+> [!IMPORTANT]
+> The software, packages and images are extensively tested in CI with
+> simulated radios and recordings. Physical qualification is still in
+> progress and applies to a named device, host, driver and operation—not every
+> combination that the code can address. See
+> [Support and qualification levels](docs/support-levels.md) and the
+> [hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1).
+
+## Interface at a glance
+
+These current interface captures use simulated data. They demonstrate the
+controller and browser workflows, not physical radio qualification.
+
+| [Controller dashboard](docs/dashboard.md) | [Live spectrum](docs/dashboard.md#live-spectrum) | [Touch kiosk](docs/kiosk.md) |
+| --- | --- | --- |
+| ![sdrbox dashboard showing six simulated receivers, station controls, decoded messages and the OpenWebRX+ bridge](docs/img/sdrbox-dashboard.png) | ![Live spectrum and waterfall of a simulated 2 m band with tuner controls and peak hold](docs/img/live-spectrum.png) | ![Touch kiosk receiver, map and screensaver views on an 800×480 display](docs/img/kiosk.png) |
 
 ## See it working, no radio needed
 
@@ -85,14 +114,15 @@ made up. How it is built: [docs/demo-site.md](docs/demo-site.md).
 
 | [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | [TDOA hunt on a map](https://fantuznet.github.io/SDR-revival/tdoa.html) |
 | --- | --- |
-| ![Dashboard replay](docs/img/demo-dashboard.png) | ![TDOA hunt](docs/img/demo-tdoa.png) |
+| ![Replay of five synthetic receiver cards, station controls and decoded messages](docs/img/demo-dashboard.png) | ![Synthetic TDOA map with four receiver nodes, hyperbolas and a computed fix](docs/img/demo-tdoa.png) |
 | [**ADS-B aircraft**](https://fantuznet.github.io/SDR-revival/adsb.html) | [**Waterfall of the 2 m band**](https://fantuznet.github.io/SDR-revival/signals.html) |
-| ![ADS-B](docs/img/demo-adsb.png) | ![Waterfall](docs/img/demo-signals.png) |
+| ![Polar plot of synthetic ADS-B aircraft with callsigns, altitude, heading and range](docs/img/demo-adsb.png) | ![Synthetic 2 m waterfall with carriers and an annotated signal list](docs/img/demo-signals.png) |
 
 ## Try it from a USB stick
 
-Every [release](https://github.com/fantuznet/sdr-revival/releases/latest) carries live USB images of the whole
-box for Debian 13 and Ubuntu 26.04 (amd64 and arm64): write one to a stick,
+Each published [release](https://github.com/fantuznet/sdr-revival/releases/latest)
+includes verified live USB images of the whole box for Debian 13 and Ubuntu
+26.04 (amd64 and arm64): write one to a stick,
 boot, plug in the radios and open the dashboard. Keep changes on the stick
 if you like, and install to a disk from the boot menu when you are happy.
 No password is baked in; see [image/README.md](image/README.md#live-usb-image).
@@ -102,22 +132,36 @@ The GPU accelerator (Vulkan) is built in. Plug in a disk labelled
 permanent install or Raspberry Pi card. Import from a data disk is opt-in
 ([docs/storage-and-profiles.md](docs/storage-and-profiles.md)).
 
-## Quick start
+## Stable Linux quick start
 
-On a Debian 13 or Ubuntu 26.04 PC, one command installs the whole box and
-the same command updates it (enable universe on Ubuntu first:
-`sudo add-apt-repository universe`):
+On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
+than mutable `main`. Check the latest stable tag on the
+[Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
+`v0.11.0` below when a newer release is available. On Ubuntu, enable universe
+first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.11.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box/openwebrx && docker compose up -d && docker exec -it openwebrx openwebrx admin adduser <name>
 ```
 
-To update: `cd ~/sdr-box && git pull && sudo ./scripts/01-install.sh --with-debs`.
-It rebuilds the packages from the checkout and re-applies the OpenWebRX+
-compose file. Check either with `./scripts/01-install.sh --check --with-debs`.
+To update, fetch the tags, review the next release's notes, switch explicitly
+to that tag, then rerun the installer:
+
+```bash
+cd ~/sdr-box
+SDRBOX_RELEASE=v0.11.0          # replace with the reviewed newer release tag
+git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
+git switch --detach "$SDRBOX_RELEASE"
+sudo ./scripts/01-install.sh --with-debs
+./scripts/01-install.sh --check --with-debs
+```
+
+The installer rebuilds the packages from that checkout and re-applies the
+OpenWebRX+ compose file. Running directly from `main` is the development path;
+use it only when you intend to test unreleased changes.
 The other routes (packages only, release `.deb` files, images) and when
 they fit: [docs/install.md](docs/install.md#which-procedure-debian-13-or-ubuntu-2604-pc).
 
@@ -147,15 +191,22 @@ the optional GPU accelerator `sdrdsp-vulkan` (amd64 and arm64, add `--gpu`;
 `dpkg-deb` (no debhelper), reproducible from a commit, and CI installs them in
 clean Debian and Ubuntu containers on every pull request.
 
-Then open `http://<box>:8080` for the dashboard and `http://<box>:8073` for
-OpenWebRX+. If something is off, run `sudo sdrbox doctor` and see
+Then open `https://<box>:8080` for the dashboard and `http://<box>:8073` for
+OpenWebRX+. The package creates a self-signed dashboard certificate, so verify
+its fingerprint and trust it explicitly as described in
+[Dashboard TLS](docs/dashboard.md#https-and-certificates); it encrypts the
+login but is not a public identity. If something is off, run `sudo sdrbox
+doctor` and see
 [docs/troubleshooting.md](docs/troubleshooting.md). Prefer to see each step?
 [docs/install.md](docs/install.md) runs the scripts one at a time, with a
 check after each.
 
-## Supported systems
+## CI package targets
 
-Two first-class targets, kept in step and both tested:
+Two first-class Linux package targets are kept in step and tested in clean CI
+containers. That proves package installation and simulated execution, not
+every physical radio, kernel and USB-controller combination; see
+[qualification levels](docs/support-levels.md).
 
 | | Ubuntu 26.04 LTS | Debian 13 (trixie) |
 | --- | --- | --- |
@@ -173,7 +224,10 @@ base package is missing on either. Distribution differences are handled in
 
 ## Hardware
 
-| Device | Role |
+This is the intended reference arrangement. It is not a claim that every row
+has completed physical qualification; follow the linked support record above.
+
+| Device | Reference role |
 | --- | --- |
 | RTL-SDR Blog V3 | OpenWebRX+: ADS-B 1090 MHz, 24 hours |
 | NooElec NESDR | OpenWebRX+: airband or marine VHF |
@@ -200,9 +254,27 @@ make -C gnuradio check                                          # compile + 56 o
 
 ## Documentation
 
+Start with the page for the task at hand:
+
+| Task | Start here |
+| --- | --- |
+| See current priorities and follow-up issues | [Project roadmap](docs/roadmap.md) |
+| Choose a platform and understand what has actually been tested | [Support and qualification levels](docs/support-levels.md), then [Platforms and radios](docs/platforms.md) |
+| Install or update a Linux PC | [Installation](docs/install.md) |
+| Boot a live system, prepare a Pi or use Windows | [USB images](image/README.md), [Raspberry Pi](docs/raspberry-pi.md), [Windows](docs/windows.md) |
+| Configure and operate the controller | [Dashboard](docs/dashboard.md), [Controller reference](sdrbox/README.md), [Troubleshooting](docs/troubleshooting.md) |
+| Bring up a physical radio | [Bring-up plan](docs/bringup.md), [Hardware reference](docs/hardware.md), [Inventory](docs/inventory.md) |
+| Understand deployment security or report a vulnerability | [Security and backups](docs/security.md), [Hardening review and follow-ups](docs/security-review.md), [Security policy](SECURITY.md) |
+| Develop or release the project | [Contributing](CONTRIBUTING.md), [Architecture](docs/architecture.md), [Releasing](docs/releasing.md) |
+
+Detailed reference:
+
 | Page | What is in it |
 | --- | --- |
-| [docs/platforms.md](docs/platforms.md) | **Every feature, on every platform and radio**: what the PC install, the live USB and the Pi images carry (one shared list), `sdrbox extras` to add the rest, and what each of the four radios can do |
+| [docs/support-levels.md](docs/support-levels.md) | The difference between implementation, simulated/recorded tests, packaging, physical qualification and endurance evidence |
+| [docs/security-review.md](docs/security-review.md) | P0/P1 remediation evidence and the remaining security qualification/defence-in-depth register |
+| [docs/development-practices.md](docs/development-practices.md) | Project-management, testing/CI, security, performance, documentation and release working agreement |
+| [docs/platforms.md](docs/platforms.md) | **Capability matrix by platform and radio**: what the PC install, live USB, Pi images and Windows bundle carry, `sdrbox extras`, and which hardware paths are implemented; qualification is tracked separately |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
@@ -211,7 +283,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
 | [docs/architecture.md](docs/architecture.md) | How sdrbox is built |
-| [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver, TX sequence, roadmap (Mermaid) |
+| [docs/diagrams.md](docs/diagrams.md) | System, software layers, receive chain, multi-receiver and TX sequence (Mermaid) |
 | [docs/bringup.md](docs/bringup.md) | **The first run on the radios**: steps with pass marks, `sdrbox bench`, the 10 MHz GPSDO as clock reference |
 | [docs/windows.md](docs/windows.md) | **Windows (portable zip)**: sdrbox, dashboard, sdrdsp, GNU Radio, SoapySDR and the four radios' drivers, decoders with Windows builds; Zadig setup, where files go, what works |
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | **Raspberry Pi 3 / 4 edge node**: what each Pi can carry (bladeRF only on a Pi 4), SD-card images (Raspberry Pi OS or Ubuntu), the Pi's radios used from the main box |
@@ -247,6 +319,7 @@ make -C gnuradio check                                          # compile + 56 o
 | [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, the sdrbox and Raspberry Pi watchdogs |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
+| [SECURITY.md](SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |
 | [docs/regions.md](docs/regions.md) | Several countries at once (CH, FR built in): profiles, presets, receive rules; TX stays with the licence |
 | [docs/hardware.md](docs/hardware.md) | The radios, the rest of the inventory (antennas, GPSDO, test gear), coverage chart, TX bench, USB layout, makers' links |
 | [docs/firmware.md](docs/firmware.md) | Firmware versions and recovery |
@@ -273,16 +346,20 @@ and confirm step and a STOP button ([docs/transmit.md](docs/transmit.md)).
 
 ## Status
 
-Mostly tested in CI against simulated radios, recordings and containers.
-Real-hardware runs have started: a Debian 13 install on the box with an
-RTL-SDR and an Airspy R2 found bugs that are fixed (0.10.0, 0.10.1 and
-0.11.0); the bladeRF and HackRF still need their first run. Expect small fixes there (tool output formats
-vary between versions).
-The first run is tracked in the
-[Hardware bring-up milestone](https://github.com/fantuznet/sdr-revival/milestones),
-one issue per radio, following [docs/bringup.md](docs/bringup.md); report
-results with the "Hardware report" issue form, the `sdrbox bench` table and a
-`sdrbox doctor` report attached.
+The controller, packages, portable bundle and images have broad automated
+coverage against simulated radios, recordings and containers. Initial Debian
+13 runs with an RTL-SDR and Airspy R2 have produced useful evidence and fixes;
+that does not yet qualify every operation on those devices. The bladeRF and
+HackRF reference paths, all-radio endurance, physical Windows use, Pi boots and
+arm64 live boots still need recorded results.
+
+The current evidence and the exact meaning of each status are in
+[Support and qualification levels](docs/support-levels.md). The
+[Hardware bring-up milestone](https://github.com/fantuznet/sdr-revival/milestone/1)
+tracks one issue per radio and the all-radio run. Follow
+[the bring-up plan](docs/bringup.md) and attach a `sdrbox bench` table plus a
+reviewed `sdrbox doctor` report; a code path existing is not by itself a
+physical support claim.
 
 ## Licence
 

@@ -41,51 +41,9 @@ jobs:
     needs: validate
     uses: ./.github/workflows/ci.yml
 
-  vulkan-debs:
-    # sdrdsp-vulkan is native code: one package per architecture, built on
-    # Debian 13 (the oldest C library of the supported systems, so it also
-    # installs on Ubuntu 26.04 and Raspberry Pi OS) and self-tested on lavapipe.
-    name: Build sdrdsp-vulkan (${{ matrix.arch }})
-    needs: validate
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/debian:trixie
-    steps:
-      - name: Checkout the tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Harden against mirror and registry outages
-        uses: ./.github/actions/harden
-      - name: Build and self-test the package
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            git make gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers dpkg-dev
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          make -C native/vulkan test
-          scripts/build-debs.sh --vulkan-only --out vulkan-dist
-          ls -l vulkan-dist
-          test -f vulkan-dist/sdrdsp-vulkan_*_${{ matrix.arch }}.deb
-      - name: Keep the package for the build job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vulkan-deb-${{ matrix.arch }}-${{ github.sha }}
-          path: vulkan-dist/*.deb
-          if-no-files-found: error
-          retention-days: 14
-
   build:
-    name: Build packages, checksums and notes
-    needs: [validate, vulkan-debs]
+    name: Build core packages and checksums
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -109,16 +67,10 @@ jobs:
           else
             echo "::warning::scripts/build-debs.sh not found; this release has no .deb files"
           fi
-      - name: Add the sdrdsp-vulkan packages (amd64, arm64)
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: vulkan-deb-*-${{ github.sha }}
-          path: release
-          merge-multiple: true
       - name: Build the sdrbox sdist and wheel
         run: |
           python -m pip install -q -r .github/release-requirements.txt
-          python -m build --sdist --wheel --outdir release sdrbox
+          python -m build --no-isolation --sdist --wheel --outdir release sdrbox
       - name: Commit log since the previous release
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -127,129 +79,377 @@ jobs:
           range=${prev:+$prev..}$RELEASE_TAG
           { echo "SDR box $RELEASE_TAG ($GITHUB_SHA)"; echo "Commits: ${range}"; echo
             git log --no-color --format='commit %H%nAuthor: %an%nDate:   %ad%n%n%w(0,4,4)%B' "$range"; } > release/COMMIT-LOG.txt
+      - name: Materialize the exact tagged source for the SBOM
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom-source"
+          set -o pipefail
+          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/sbom-source"
+      - name: Generate the tagged-source SPDX SBOM with a pinned scanner
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          SYFT_VERSION: 1.58.0
+        run: |
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            --output "$archive"
+          echo "$SYFT_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" syft
+          "$RUNNER_TEMP/syft" scan "dir:$RUNNER_TEMP/sbom-source" \
+            --source-name SDR-revival --source-version "${RELEASE_TAG#v}" \
+            --output "spdx-json=release/sdr-box-${RELEASE_TAG#v}.spdx.json"
       - name: SHA256SUMS over every release file
         working-directory: release
         run: |
           sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS
-      - name: Release notes from CHANGELOG.md
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --assets release > "$RUNNER_TEMP/notes.md"
-          mkdir -p release-meta && mv "$RUNNER_TEMP/notes.md" release-meta/notes.md
-          cat release-meta/notes.md >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the release bundle for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle-${{ github.sha }}
-          path: |
-            release/
-            release-meta/
+          path: release/
           retention-days: 14
 
-  publish:
-    name: Publish the GitHub release
-    needs: [validate, ci, build]
+  prepare:
+    # Core assets go into a hidden draft. Large image jobs upload to that draft
+    # independently, avoiding a second 15+ GB copy on one runner. Nothing is
+    # public until the final job has verified every expected asset and digest.
+    name: Prepare the draft release
+    needs: [validate, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      already_published: ${{ steps.draft.outputs.already_published }}
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Download the core bundle built in this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle-${{ github.sha }}
+          path: bundle/release
+      - name: Verify the core bundle before upload
+        run: |
+          (cd bundle/release && sha256sum --check --strict SHA256SUMS)
+          rm bundle/release/SHA256SUMS
+      - name: Create or safely refresh the hidden draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assert_remote_tag() {
+            local current_tag_sha
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ "$current_tag_sha" == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
+          }
+          assert_draft_release() {
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to change a published release"; exit 1; }
+          }
+          assert_remote_tag
+          title="SDR box ${RELEASE_TAG#v}"
+          python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GH_REPO" \
+            --assets bundle/release > "$RUNNER_TEMP/notes.md"
+          prerelease=()
+          [[ "$RELEASE_TAG" == *-* ]] && prerelease=(--prerelease)
+          refresh_notes=false
+          if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json" 2>/dev/null; then
+            if [[ $(jq -r .draft "$RUNNER_TEMP/release.json") != true ]]; then
+              # A completed re-run is read-only. An incomplete published release
+              # also fails here instead of silently changing its bytes.
+              python3 scripts/ci/release.py verify-assets --assets bundle/release \
+                --release-json "$RUNNER_TEMP/release.json" --allow-extra
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            refresh_notes=true
+          else
+            assert_remote_tag
+            gh release create "$RELEASE_TAG" --draft --verify-tag \
+              "${prerelease[@]}" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          # Clobber is permitted only while the release is a private draft.
+          # Check between files because gh implements a multi-file upload as
+          # separate API calls and GitHub cannot bind those calls to one SHA.
+          shopt -s nullglob
+          core_assets=(bundle/release/*)
+          ((${#core_assets[@]})) || { echo "::error::core release bundle is empty"; exit 1; }
+          for asset in "${core_assets[@]}"; do
+            assert_draft_release
+            assert_remote_tag
+            gh release upload "$RELEASE_TAG" "$asset" --clobber
+          done
+          assert_remote_tag
+          if [[ $refresh_notes == true ]]; then
+            assert_draft_release
+            assert_remote_tag
+            gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          assert_remote_tag
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          [[ $(jq -r .tag_name "$RUNNER_TEMP/release.json") == "$RELEASE_TAG" ]] \
+            || { echo "::error::GitHub release points at the wrong tag"; exit 1; }
+          [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
+            || { echo "::error::Release became public before validation finished"; exit 1; }
+          python3 scripts/ci/release.py verify-assets --assets bundle/release \
+            --release-json "$RUNNER_TEMP/release.json" --allow-extra
+          echo "already_published=false" >> "$GITHUB_OUTPUT"
+
+  pi-images:
+    # The two credential-free SD-card images upload to the hidden draft. The
+    # reusable workflow also remains available to repair an incomplete draft.
+    name: Raspberry Pi images
+    needs: prepare
+    if: needs.prepare.outputs.already_published != 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/pi-image.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      refresh_notes: false
+
+  live-images:
+    # Four live images are built and checked independently, then uploaded to
+    # the same hidden draft. Public users never see the partial matrix.
+    name: Live USB images
+    needs: prepare
+    if: needs.prepare.outputs.already_published != 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/live-image.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+      refresh_notes: false
+
+  tested-packages:
+    # Full CI already built, installed and smoke-tested these. Promote those
+    # exact artifacts instead of spending another Windows/Vulkan build cycle.
+    name: Attach tested Windows and Vulkan packages to the draft
+    needs: [prepare, ci]
+    if: needs.prepare.outputs.already_published != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     concurrency:
       group: release-publication-${{ github.repository }}
       cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      - name: Download the bundle built in this run
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Download the tested Windows bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-bundle-${{ github.sha }}
-          path: bundle
-      - name: Verify the checksums before publishing
-        working-directory: bundle/release
-        run: sha256sum --check --strict SHA256SUMS
-      - name: Create the release, or update its files and notes on a re-run
+          name: sdrbox-windows-x64
+          path: tested
+      - name: Download the tested Vulkan packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vulkan-deb-*-${{ github.sha }}
+          path: tested
+          merge-multiple: true
+      - name: Verify and add only missing draft assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          title="SDR box ${RELEASE_TAG#v}"
-          prerelease=()
-          [[ "$RELEASE_TAG" == *-* ]] && prerelease=(--prerelease)
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" bundle/release/* --clobber
-            gh release edit "$RELEASE_TAG" --title "$title" --notes-file bundle/release-meta/notes.md
-          else
-            gh release create "$RELEASE_TAG" bundle/release/* --verify-tag "${prerelease[@]}" \
-              --title "$title" --notes-file bundle/release-meta/notes.md
+          assert_remote_tag() {
+            local current_tag_sha
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ "$current_tag_sha" == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
+          }
+          assert_draft_release() {
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to change a published release"; exit 1; }
+          }
+          assert_remote_tag
+          version="${RELEASE_TAG#v}"
+          zip="tested/sdrbox-windows-x64-$version.zip"
+          [[ -f "$zip" && -f "$zip.sha256" ]] || { echo "::error::missing Windows bundle"; exit 1; }
+          (cd tested && sha256sum --check --strict "$(basename "$zip.sha256")")
+          compgen -G 'tested/sdrdsp-vulkan_*_amd64.deb' >/dev/null
+          compgen -G 'tested/sdrdsp-vulkan_*_arm64.deb' >/dev/null
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
+            || { echo "::error::Refusing to change a published release"; exit 1; }
+          python3 scripts/ci/release.py verify-assets --assets tested \
+            --release-json "$RUNNER_TEMP/release.json" --allow-missing --allow-extra \
+            --missing-out "$RUNNER_TEMP/missing"
+          while IFS= read -r name; do
+            if [[ -n $name ]]; then
+              assert_draft_release
+              assert_remote_tag
+              gh release upload "$RELEASE_TAG" "tested/$name"
+            fi
+          done < "$RUNNER_TEMP/missing"
+          assert_remote_tag
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          python3 scripts/ci/release.py verify-assets --assets tested \
+            --release-json "$RUNNER_TEMP/release.json" --allow-extra
+
+  publish:
+    name: Verify and publish the complete release
+    needs: [prepare, ci, tested-packages, pi-images, live-images]
+    if: >-
+      ${{ always() && needs.prepare.result == 'success' && needs.ci.result == 'success' &&
+          (needs.tested-packages.result == 'success' || needs.tested-packages.result == 'skipped') &&
+          (needs.pi-images.result == 'success' || needs.pi-images.result == 'skipped') &&
+          (needs.live-images.result == 'success' || needs.live-images.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Verify the matrix and finalize both manifests
+        id: finalize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+            || { echo "::error::The release tag moved away from the tested commit"; exit 1; }
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          [[ $(jq -r .tag_name "$RUNNER_TEMP/release.json") == "$RELEASE_TAG" ]] \
+            || { echo "::error::GitHub release points at the wrong tag"; exit 1; }
+          draft=$(jq -r .draft "$RUNNER_TEMP/release.json")
+          missing=()
+          [[ $draft == true ]] && missing=(--allow-missing-manifest)
+          python3 scripts/ci/release.py verify-layout --tag "$RELEASE_TAG" \
+            --release-json "$RUNNER_TEMP/release.json" "${missing[@]}"
+
+          if [[ $draft == true ]]; then
+            python3 scripts/ci/release.py release-manifest --tag "$RELEASE_TAG" \
+              --repo "$GH_REPO" --commit "$GITHUB_SHA" \
+              --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/RELEASE-MANIFEST.json"
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to change a published release"; exit 1; }
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved before JSON manifest upload"; exit 1; }
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/RELEASE-MANIFEST.json" --clobber
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved during JSON manifest upload"; exit 1; }
+
+            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+            python3 scripts/ci/release.py remote-manifest \
+              --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/SHA256SUMS"
+            # A retry may already have a manifest, but only a private draft can
+            # replace it. No published release asset is ever clobbered.
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to change a published release"; exit 1; }
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved before manifest upload"; exit 1; }
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+              || { echo "::error::The release tag moved during manifest upload"; exit 1; }
+            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+            python3 scripts/ci/release.py verify-layout --tag "$RELEASE_TAG" \
+              --release-json "$RUNNER_TEMP/release.json"
           fi
+
+          # Both manifests must equal data reconstructed from GitHub's recorded
+          # sizes and digests. SHA256SUMS includes RELEASE-MANIFEST.json; the
+          # JSON manifest excludes both metadata files to avoid a digest cycle.
+          python3 scripts/ci/release.py release-manifest --tag "$RELEASE_TAG" \
+            --repo "$GH_REPO" --commit "$GITHUB_SHA" \
+            --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/expected-RELEASE-MANIFEST.json"
+          inventory_id=$(jq -er '.assets[] | select(.name == "RELEASE-MANIFEST.json") | .id' \
+            "$RUNNER_TEMP/release.json")
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GH_REPO/releases/assets/$inventory_id" > "$RUNNER_TEMP/actual-RELEASE-MANIFEST.json"
+          diff -u "$RUNNER_TEMP/expected-RELEASE-MANIFEST.json" \
+            "$RUNNER_TEMP/actual-RELEASE-MANIFEST.json"
+
+          python3 scripts/ci/release.py remote-manifest \
+            --release-json "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/expected-SHA256SUMS"
+          manifest_id=$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' \
+            "$RUNNER_TEMP/release.json")
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GH_REPO/releases/assets/$manifest_id" > "$RUNNER_TEMP/SHA256SUMS"
+          diff -u "$RUNNER_TEMP/expected-SHA256SUMS" "$RUNNER_TEMP/SHA256SUMS"
+
+          if [[ $draft == true ]]; then
+            mkdir "$RUNNER_TEMP/assets"
+            jq -r '.assets[].name' "$RUNNER_TEMP/release.json" \
+              | while IFS= read -r name; do touch "$RUNNER_TEMP/assets/$name"; done
+            python3 scripts/ci/release.py notes --tag "$RELEASE_TAG" --repo "$GH_REPO" \
+              --assets "$RUNNER_TEMP/assets" > "$RUNNER_TEMP/notes.md"
+          fi
+          echo "was_draft=$draft" >> "$GITHUB_OUTPUT"
+      - name: Attest every release payload and metadata asset
+        if: steps.finalize.outputs.was_draft == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/SHA256SUMS
+      - name: Attest the unified checksum manifest
+        if: steps.finalize.outputs.was_draft == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/SHA256SUMS
+      - name: Publish the attested draft
+        if: steps.finalize.outputs.was_draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+            || { echo "::error::Release became public during publication"; exit 1; }
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+            || { echo "::error::The release tag moved during publication"; exit 1; }
+          gh release edit "$RELEASE_TAG" --title "SDR box ${RELEASE_TAG#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" --draft=false
+      - name: Confirm the immutable release is public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ $current_tag_sha == "$GITHUB_SHA" ]] \
+            || { echo "::error::The release tag moved after verification"; exit 1; }
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq \
+            'if .draft then error("release is still a draft") else "published " + .html_url end'
       - name: Link the release
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: echo "[Release $RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)" >> "$GITHUB_STEP_SUMMARY"
-
-  pi-images:
-    # The Raspberry Pi SD-card images (no password inside), built on arm64
-    # and attached once the release exists; the notes are refreshed to list them.
-    name: Raspberry Pi images
-    needs: publish
-    permissions:
-      contents: write
-    uses: ./.github/workflows/pi-image.yml
-    with:
-      release_tag: ${{ github.ref_name }}
-
-  live-images:
-    # The live USB images (Debian 13 and Ubuntu 26.04, amd64 and arm64; no
-    # password inside), booted in QEMU, then attached; the notes are
-    # refreshed to list them.
-    name: Live USB images
-    needs: publish
-    permissions:
-      contents: write
-    uses: ./.github/workflows/live-image.yml
-    with:
-      release_tag: ${{ github.ref_name }}
-
-  windows-zip:
-    # The portable Windows zip (docs/windows.md), built and smoke-tested on a
-    # Windows runner, then attached with its .sha256.
-    name: Windows zip
-    needs: publish
-    permissions:
-      contents: read
-    uses: ./.github/workflows/windows.yml
-    with:
-      release_tag: ${{ github.ref_name }}
-
-  windows-attach:
-    name: Attach the Windows zip
-    needs: windows-zip
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - name: Download the zip
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sdrbox-windows-x64
-          path: dist
-      - name: Verify and upload it to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
-          tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
-          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
-          cd dist
-          ls -l
-          version="${RELEASE_TAG#v}"
-          f="sdrbox-windows-x64-$version.zip"
-          [[ -f "$f" && -f "$f.sha256" ]] || { echo "::error::missing $f (sdrbox version differs from the tag?)"; exit 1; }
-          sha256sum "$f" | diff -u <(cat "$f.sha256"; echo) -
-          gh release view "$RELEASE_TAG" >/dev/null
-          gh release upload "$RELEASE_TAG" "$f" "$f.sha256" --clobber

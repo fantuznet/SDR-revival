@@ -17,8 +17,7 @@ detect_distro
 
 info "Settings file"
 [[ -f /etc/sdr-box.conf ]] || install -m 0644 "$REPO/config/sdr-box.conf" /etc/sdr-box.conf
-# shellcheck source=../config/sdr-box.conf
-source /etc/sdr-box.conf
+load_sdr_box_conf /etc/sdr-box.conf
 ok "/etc/sdr-box.conf (data in $SDR_DATA)"
 
 apt-get update -qq
@@ -64,12 +63,14 @@ systemctl enable --now chrony >/dev/null 2>&1 || true
 chronyc tracking 2>/dev/null | grep -E 'System time|Leap status' | sed 's/^/  /' || true
 
 info "Firewall: web ports for the local network only (docs/security.md)"
+install -D -m 0644 "$REPO/scripts/lib.sh" /usr/lib/sdr-box/scripts/lib.sh
 install -D -m 0755 "$REPO/scripts/firewall.sh" /usr/lib/sdr-box/scripts/firewall.sh
+install -D -m 0755 "$REPO/scripts/soapyremote-guard.sh" /usr/lib/sdr-box/scripts/soapyremote-guard.sh
 install -D -m 0644 "$REPO/systemd/sdr-box-firewall.service" /etc/systemd/system/sdr-box-firewall.service
 systemctl daemon-reload
 if [[ "${SDR_FIREWALL:-1}" == 1 ]] && have nft; then
   systemctl enable --now sdr-box-firewall.service >/dev/null && systemctl restart sdr-box-firewall.service
-  ok "Ports ${SDR_FIREWALL_PORTS:-8073 8080 8078 8100 30003 30004 30005 30200-30399 55132} open to ${SDR_ALLOWED_NETS:-private networks} only"
+  ok "Web ports ${SDR_FIREWALL_PORTS:-8073 8080 8078 8100 30003 30004 30005 30200-30399} open to ${SDR_ALLOWED_NETS:-private networks} only; SoapyRemote has its own exact-peer policy"
 else
   systemctl disable --now sdr-box-firewall.service >/dev/null 2>&1 || true
   warn "Firewall off (SDR_FIREWALL=${SDR_FIREWALL:-} or nft missing): web ports open to every network"

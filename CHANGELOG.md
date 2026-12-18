@@ -13,11 +13,45 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- [SECURITY.md](SECURITY.md), with the supported-version policy, GitHub private
+  vulnerability reporting as the primary route, a detail-free contact fallback,
+  disclosure expectations and safe research boundaries.
+- Release evidence now includes a tagged-source SPDX JSON SBOM, a deterministic
+  machine-readable release inventory and GitHub build-provenance attestations
+  covering every published asset and the unified checksum manifest itself.
+- [docs/support-levels.md](docs/support-levels.md), which distinguishes an
+  implemented path from simulated, packaged, recorded-signal, physical-device
+  and endurance evidence, with a qualification-record template.
 - `bias_tee:` on a radio in the stations file, a **Bias tee** field in the
   dashboard's station editor, a **bias tee** tag on stations and radio cards
   that power the antenna socket, the setting in **About this radio**, and
   `sdrbox bias-tee status|info|set`. Which radio has one, voltage, current
   and how each job gets it: [docs/bias-tee.md](docs/bias-tee.md).
+
+### Changed
+
+- Backup, restore and unattended profiles now stage one immutable archive,
+  enforce compressed/member/expanded metadata budgets, stream regular files,
+  reject link and parent-swap races, and publish restored/output files
+  atomically. Root-consumed profile state moved to the root-only
+  `/var/lib/sdrbox-profile` spool.
+- Portable profiles no longer carry `/etc/default/sdrbox` or
+  `/etc/sdrbox/tx-enabled`; network, disk-import and transmit authorization
+  remain deliberate per-machine choices.
+- Root housekeeping now traverses service-owned trees through bounded,
+  no-follow directory descriptors. A renamed parent cannot redirect owner
+  repair or recording deletion, and unreadable SigMF metadata fails closed.
+- The README now labels hardware paths by their actual evidence instead of
+  calling every implemented radio “supported”, uses the organization demo as
+  the canonical site, includes Windows in the download chooser, puts the
+  qualification caveat near the introduction and provides a task-based
+  documentation index.
+- The primary Linux instructions now install from an explicit stable release
+  tag. Following mutable `main` remains documented as the development route.
+- Architecture, controller and diagram documentation now describe current
+  supervised `sdrdsp` jobs, the dashboard authentication boundary and partial
+  real-hardware evidence without retaining obsolete “not yet merged” or
+  blanket “not tested on hardware” claims.
 
 ### Fixed
 

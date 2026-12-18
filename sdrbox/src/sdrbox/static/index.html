@@ -175,7 +175,15 @@ async function renderPanel(p, status) {
   try { await p.render(status); } catch (e) { console.error(e); }
 }
 const FOLDED_KEY = "sdrbox.folded";
-const folded = new Set(JSON.parse(localStorage.getItem(FOLDED_KEY) || "[]"));
+const folded = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLDED_KEY) || "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((v) => typeof v === "string") : []);
+  } catch (e) {
+    try { localStorage.removeItem(FOLDED_KEY); } catch (ignored) { /* storage disabled */ }
+    return new Set();
+  }
+})();
 function slug(text) { return "p-" + text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 function adopt(box) {
   // A fold button on the panel's heading, and a link in the jump bar.
@@ -191,7 +199,7 @@ function adopt(box) {
     const f = !box.classList.contains("folded");
     set(f);
     if (f) folded.add(box.id); else folded.delete(box.id);
-    localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]));
+    try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded])); } catch (e) { /* private mode */ }
     if (!f && lastStatus) for (const [p, bx] of panelBox) if (bx === box) renderPanel(p, lastStatus);
   });
   h.appendChild(b);
@@ -283,8 +291,8 @@ async function logout() { await api("/api/logout", {method: "POST"}); showLogin(
 
 // Start what a radio's dropdown shows: one of its stations, or a feature
 // from its menu (static/features.js).
-function startChoice(dev) {
-  const v = $("sel-" + dev).value;
+function startChoice(dev, select) {
+  const v = select.value;
   if (v.startsWith("feature:") && sdrbox.startFeature) return sdrbox.startFeature(dev, v.slice(8));
   if (v.startsWith("feature:") || v.startsWith("info:")) return;
   post("/api/stations/" + encodeURIComponent(v) + "/start");
@@ -341,9 +349,9 @@ function render(s) {
       <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
       <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
-        <select id="sel-${esc(d.name)}" onchange="chosen['${esc(d.name)}'] = this.value" ${d.present && opts ? "" : "disabled"}>${opts}</select>
-        <button class="primary" ${d.present && opts ? "" : "disabled"} data-dev="${esc(d.name)}" onclick="startChoice(this.dataset.dev)">Start</button>
-        <button ${d.active ? "" : "disabled"} onclick="post('/api/devices/${encodeURIComponent(d.name)}/free')">Free</button>
+        <select class="device-choice" data-device="${esc(d.name)}" ${d.present && opts ? "" : "disabled"}>${opts}</select>
+        <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
+        <button ${d.active ? "" : "disabled"} data-action="free" data-device="${esc(d.name)}">Free</button>
       </div>
     </div>`;
   }).join(""));
@@ -354,10 +362,10 @@ function render(s) {
       <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
       <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
       <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
-            ? `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/stop')">Stop</button>`
-            : `<button onclick="post('/api/stations/${encodeURIComponent(x.name)}/start')">Start</button>`}
-          ${x.job && x.job.command ? `<button data-log="${esc(x.name)}" onclick="openLog(this.dataset.log)">Log</button>` : ""}
-          ${s.editable && !x.quick ? `<button data-edit="${esc(x.name)}" onclick="editStation(this.dataset.edit)">Edit</button>` : ""}</td></tr>`).join(""));
+            ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
+            : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}
+          ${x.job && x.job.command ? `<button data-action="log" data-station="${esc(x.name)}">Log</button>` : ""}
+          ${s.editable && !x.quick ? `<button data-action="edit" data-station="${esc(x.name)}">Edit</button>` : ""}</td></tr>`).join(""));
   $("add-station").hidden = !s.editable;
 
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
@@ -365,6 +373,28 @@ function render(s) {
     s.health.map((h) => `<tr><td>${esc(h.device)}</td><td>${esc(h.check)}</td>
       <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join(""));
 }
+
+$("devices").addEventListener("change", (e) => {
+  const select = e.target.closest("select.device-choice");
+  if (select) chosen[select.dataset.device] = select.value;
+});
+$("devices").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-action]");
+  if (!button) return;
+  if (button.dataset.action === "start") {
+    startChoice(button.dataset.device, button.closest(".row").querySelector("select"));
+  } else if (button.dataset.action === "free") {
+    post(`/api/devices/${encodeURIComponent(button.dataset.device)}/free`);
+  }
+});
+$("stations").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-action]");
+  if (!button) return;
+  const name = button.dataset.station;
+  if (button.dataset.action === "log") openLog(name);
+  else if (button.dataset.action === "edit") editStation(name);
+  else post(`/api/stations/${encodeURIComponent(name)}/${button.dataset.action}`);
+});
 
 function renderFeed(items) {
   if (!HOME || !items || !items.length) return;
@@ -428,8 +458,8 @@ function start() {
   stopLive();
   if (!window.EventSource) { poll(); return; }
   let opened = false;
-  live = new EventSource("/api/events?delta=1");
-  live.addEventListener("status", (ev) => {
+  const source = live = new EventSource("/api/events?delta=1");
+  source.addEventListener("status", (ev) => {
     opened = true; setLive("live", true); $("error").textContent = "";
     const d = JSON.parse(ev.data);
     state = d.status; feedState = d.feed;
@@ -437,7 +467,7 @@ function start() {
     missed = false;
     apply(state, d.feed);
   });
-  live.addEventListener("delta", (ev) => {
+  source.addEventListener("delta", (ev) => {
     if (!state) return;
     const d = JSON.parse(ev.data);
     state = {...state, ...d.status};
@@ -450,12 +480,15 @@ function start() {
     apply(state, missed ? feedState : d.feed, keys);
     missed = false;
   });
-  live.onerror = async () => {
+  source.onerror = async () => {
+    if (live !== source) return;
     setLive("reconnecting", false);
-    if (opened) return;  // EventSource retries by itself (and sends the full status again)
-    stopLive();
     const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
-    if (auth.required && !auth.ok) showLogin(); else poll();
+    if (live !== source) return;
+    if (auth.required && !auth.ok) { showLogin(); return; }
+    // An opened EventSource retries by itself. A stream rejected before its
+    // first event (for example by the client budget) falls back to polling.
+    if (!opened || source.readyState === EventSource.CLOSED) { stopLive(); poll(); }
   };
 }
 

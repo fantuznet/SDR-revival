@@ -3,26 +3,31 @@
 The box is meant for a home network. These are the defaults and what to
 change if it ever faces anything else.
 
+The implementation-level findings, regression evidence and remaining
+qualification work from the latest hardening review are tracked in
+[Security hardening review](security-review.md). Vulnerability reports follow
+the private process in [`SECURITY.md`](../SECURITY.md), not public issues.
+
 ## Web ports: local network only
 
 | Port | Service |
 | --- | --- |
-| 8080 | sdrbox dashboard and API |
+| 8080 | sdrbox dashboard and API (HTTPS in the packaged service) |
 | 8073 | OpenWebRX+ |
 | 8078 | Aircraft map, tar1090 ([adsb.md](adsb.md)) |
 | 8100 | Ship map, AIS-catcher's web server ([ais-acars.md](ais-acars.md)) |
 | 30005 | merged readsb Beast output (the map reads it; feeders may too) |
 | 30003, 30004 | merged readsb SBS output and Beast input for other feeders |
 | 30200-30399 | each ADS-B receiver's own Beast port, and the Airspy's link to its readsb |
-| 55132 | SoapyRemote (only if you run it) |
+| 55132 | SoapyRemote (separate exact-peer policy; disabled by default) |
 
 ufw alone does not protect OpenWebRX+: Docker publishes container ports
 with its own forwarding rules, which skip ufw's chains. The box therefore
 ships its own nftables table, `inet sdr_box`, loaded by
 `sdr-box-firewall.service` from `scripts/firewall.sh`. It filters in the
 prerouting hook before Docker's port forwarding and drops connections to
-those ports from any address outside `SDR_ALLOWED_NETS`. SSH and everything
-else are not touched.
+those web and decoder ports from any address outside `SDR_ALLOWED_NETS`.
+SSH and everything else are not touched.
 
 ```bash
 sudo systemctl status sdr-box-firewall      # 04-workstation.sh enables it
@@ -33,18 +38,68 @@ sudo /usr/lib/sdr-box/scripts/firewall.sh show
 Settings are in `/etc/sdr-box.conf` (`SDR_FIREWALL`, `SDR_ALLOWED_NETS`,
 `SDR_FIREWALL_PORTS`); after a change, `sudo systemctl restart
 sdr-box-firewall`. The default allows the private ranges (10/8, 172.16/12,
-192.168/16), CGNAT and Tailscale (100.64/10), and IPv6 link-local and ULA. CI
-proves the behaviour in two network namespaces
+192.168/16), CGNAT and Tailscale (100.64/10), and IPv6 link-local and ULA for
+those web and decoder ports. CI proves the behaviour in two network namespaces
 (`scripts/ci/firewall-test.sh`). Packages install the unit without enabling
 it: `sudo systemctl enable --now sdr-box-firewall`.
 
+## SoapyRemote: exact peers only
+
+SoapyRemote has **no authentication**. It gives its client direct SoapySDR
+access, including transmit on a capable HackRF or bladeRF; that path does not
+pass through sdrbox's TX enable file or band guard. Treat an allowed client as
+an operator with physical radio access. Do not expose port 55132 to a whole
+LAN or to the internet.
+
+Port 55132 is therefore not governed by the broad `SDR_ALLOWED_NETS` setting.
+It is loopback-only when `SDR_SOAPYREMOTE_NETS` is empty. On each edge node,
+set only the main box's fixed management or VPN address, as an exact `/32` or
+`/128` (space-separated for more than one peer):
+
+```ini
+# On the edge node; this is the main box's WireGuard address.
+SDR_SOAPYREMOTE_NETS="10.8.0.1/32"
+```
+
+Then activate the guarded service:
+
+```bash
+sudo systemctl enable --now sdr-box-firewall
+sudo systemctl enable --now sdr-soapyremote
+```
+
+The service refuses to run if the firewall is disabled or the policy is
+malformed, and reapplies the current nftables policy before every start. Its
+lifecycle is bound to the firewall: stopping or restarting the firewall also
+stops or restarts SoapyRemote, and the helper refuses to remove the table
+under a running radio server. A manual start with no remote peer configured is
+network-restricted to
+localhost, but it still lets **every local process** access the radio server
+and its TX-capable devices; use that mode only on a trusted single-user
+appliance. Fresh installs and images do not enable it. The source-address
+filter is a containment boundary, not a replacement for authenticated
+encryption: prefer WireGuard or another managed VPN and do not port-forward
+55132.
+
+On upgrade, an old `55132` entry in `SDR_FIREWALL_PORTS` is accepted for
+configuration compatibility but deliberately grants no access. The edge
+installer stops and disables a previously enabled server until
+`SDR_SOAPYREMOTE_NETS` contains an exact peer; add the peer and rerun the
+installer or enable `sdr-soapyremote` explicitly.
+
 ## Logins
 
-- Dashboard: `sudo sdrbox token` creates `/etc/sdrbox/token`; from then on
-  the dashboard asks for it and scripts send it as a bearer token
-  ([dashboard.md](dashboard.md)). Without a token anyone on the LAN can stop
-  and start stations, so create one, and always with `--allow-edit`. The TX
-  page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a token.
+- Dashboard: the package creates `/etc/sdrbox/token` and a self-signed TLS
+  pair before its LAN listener starts. Retrieve the token with `sudo cat
+  /etc/sdrbox/token`; verify and pin the certificate as described in
+  [Dashboard TLS](dashboard.md#https-and-certificates). TLS prevents a LAN
+  observer from replaying the bearer token or 30-day session cookie. The
+  self-signed certificate is encryption, not public identity, until it is
+  verified. `sdrbox serve` refuses non-loopback token authentication over
+  plain HTTP unless `--allow-plaintext-auth` explicitly accepts that risk.
+  The TX page (`--allow-tx`, [transmit.md](transmit.md)) stays off without a
+  token. HSTS is deliberately not emitted for a self-signed/private service,
+  so a mistaken trust decision does not pin an unusable origin in a browser.
 - OpenWebRX+: its own users (`docker exec -it openwebrx openwebrx admin adduser
   <name>`).
 - Remote access: a VPN (WireGuard, Tailscale) rather than a port forward.
@@ -59,11 +114,39 @@ every Monday; to update by hand, change the tag and run `docker compose pull
 && docker compose up -d`. For the OS, enable `unattended-upgrades` for
 security updates.
 
+## Verify release downloads
+
+New releases produced by the current workflow publish three complementary
+records:
+
+- `SHA256SUMS` covers every downloadable asset other than itself;
+- `RELEASE-MANIFEST.json` records the exact tag, repository, commit, filenames,
+  sizes and SHA-256 digests;
+- `sdr-box-X.Y.Z.spdx.json` inventories the tagged source and dependencies in
+  SPDX JSON format.
+
+GitHub build-provenance attestations cover the files listed by `SHA256SUMS`
+and the checksum file itself. After downloading an asset, verify both its
+digest and its origin:
+
+```bash
+sha256sum --ignore-missing --check SHA256SUMS
+gh attestation verify PATH --repo fantuznet/SDR-revival
+```
+
+The checksum command must report the asset you intended to verify; a checksum
+file with no matching local file proves nothing. The manifest and SBOM make a
+release inspectable, while the attestation proves which repository workflow
+produced those bytes. None of them establishes that the software is free of
+vulnerabilities. See [Releasing](releasing.md) for the full asset matrix and
+verification procedure.
+
 ## Backups
 
 `sdrbox backup` writes one archive with everything that is not in a package:
-the stations file and the rest of `/etc/sdrbox` (token included, so the
-archive is readable by its owner only), `/etc/sdr-box.conf`, the TX band
+the stations file and the rest of `/etc/sdrbox` (dashboard token and TLS
+private key included, so the archive is readable by its owner only),
+`/etc/sdr-box.conf`, the TX band
 list, OpenWebRX+'s settings and users, and a consistent copy of the message
 database. Recordings are left out; they have their own retention.
 
@@ -78,10 +161,19 @@ sudo sdrbox restore FILE                            # replaced files are kept as
 Each archive records a SHA-256 for every file and the result of SQLite's
 integrity check on the database copy; `sdrbox backup` reads the archive back
 before it reports success (and exits 1 if anything is wrong, so the timer's
-status shows it). `restore` refuses a damaged or edited archive before it
-writes anything, and writes each file through a temporary name. Symlinks
-and other non-regular files in the backed-up folders are skipped and listed.
+status shows it). These checks detect corruption, not who created an archive:
+only restore backups you trust. `restore` refuses damaged, oversized and
+internally inconsistent archives before it writes anything, streams their
+members with bounded expansion, and writes each file through a temporary name.
+Symlinks and other non-regular files in the backed-up folders are skipped and listed.
 Run `--verify` on the copy you keep off the box, too.
+
+Manual backup verification permits up to 16 GiB compressed or in one member,
+32 GiB expanded and 50,000 members. Those deliberately generous ceilings
+accommodate a long-running station's message database; streaming keeps memory
+bounded, while restore remains an explicit trusted-administrator operation.
+Unattended boot profiles use the much tighter limits documented in
+[Storage and box profiles](storage-and-profiles.md).
 
 `04-workstation.sh` enables the timer. Copy `/var/backups/sdrbox` off the
 box now and then: a backup on the same disk does not survive the disk.

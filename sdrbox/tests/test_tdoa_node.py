@@ -2,7 +2,9 @@
 
 import json
 import re
+import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,14 +83,34 @@ def test_parse_node_section():
     assert tdoa_node.parse(None) is None
     nc = tdoa_node.parse({"device": "rtl", "name": "pi-far", "max_seconds": 5, "format": "ci8"})
     assert (nc.device, nc.name, nc.max_seconds, nc.format) == ("rtl", "pi-far", 5.0, "ci8")
+    sized = tdoa_node.parse(
+        {
+            "device": "rtl",
+            "max_record_bytes": "32 MiB",
+            "max_records": 4,
+            "max_spool_bytes": "128 MiB",
+            "min_free_bytes": "64 MiB",
+        }
+    )
+    assert sized.max_record_bytes == 32 << 20
+    assert sized.max_records == 4 and sized.max_spool_bytes == 128 << 20
     assert tdoa_node.parse({"device": "rtl"}).name  # host name by default
     for bad, msg in [
         ({}, "needs device"),
         ({"device": "rtl", "colour": 1}, "unknown key"),
         ({"device": "rtl", "format": "wav"}, "format"),
         ({"device": "rtl", "name": "a b"}, "name may use"),
+        ({"device": "rtl", "name": "bad\n"}, "name may use"),
         ({"device": "rtl", "max_seconds": 100}, "max_seconds"),
         ({"device": "rtl", "max_seconds": "x"}, "tdoa_node:"),
+        ({"device": "rtl", "max_rate": "nan"}, "tdoa_node"),
+        ({"device": "rtl", "max_record_bytes": "1 KiB"}, "max_record_bytes"),
+        ({"device": "rtl", "max_records": 0}, "max_records"),
+        (
+            {"device": "rtl", "max_record_bytes": "4 MiB", "max_spool_bytes": "2 MiB"},
+            "at least max_record_bytes",
+        ),
+        ({"device": "rtl", "min_free_bytes": (1 << 40) + 1}, "min_free_bytes"),
     ]:
         with pytest.raises(cfg.ConfigError, match=msg):
             tdoa_node.parse(bad)
@@ -147,7 +169,7 @@ def test_agent_records_at_the_agreed_time_and_hands_the_file_over(tmp_path):
     with pytest.raises(ValueError, match="exists already"):
         agent.request({"id": "run-1", "freq": "1M", "start_at": at})
     assert agent.delete("run-1") and not (tmp_path / "data" / "tdoa-node" / "run-1").exists()
-    assert not agent.delete("run-1")
+    assert agent.delete("run-1")  # idempotent and preserves a cancellation tombstone
 
 
 def test_agent_refuses_bad_requests(tmp_path):
@@ -155,10 +177,13 @@ def test_agent_refuses_bad_requests(tmp_path):
     now = time.time()
     for body, msg in [
         ({"id": "../x", "freq": "1M", "start_at": now + 1}, "id:"),
+        ({"id": "bad\n", "freq": "1M", "start_at": now + 1}, "id:"),
         ({"id": "a", "start_at": now + 1}, "missing freq"),
         ({"id": "a", "freq": "lots", "start_at": now + 1}, "."),
+        ({"id": "a", "freq": 0, "start_at": now + 1}, "freq must be positive"),
         ({"id": "a", "freq": "1M", "start_at": now + 1, "seconds": 9}, "between 0.05 and 5"),
         ({"id": "a", "freq": "1M", "start_at": now + 1, "rate": "50M"}, "rate must be"),
+        ({"id": "a", "freq": "1M", "start_at": now + 1, "gain": float("nan")}, "gain"),
         ({"id": "a", "freq": "1M", "start_at": now + 1, "format": "wav"}, "format"),
         ({"id": "a", "freq": "1M", "start_at": now - 10}, "in the past"),
         ({"id": "a", "freq": "1M", "start_at": now + 1000}, "ahead"),
@@ -178,11 +203,20 @@ def test_agent_busy_radio_missing_radio_and_failed_recording(tmp_path):
     agent.manager.leases.release(key, "adsb")
     rec = wait_done(agent, agent.request(body).id)
     assert rec.state == "failed" and rec.error == "error: radio not found"
-    assert not agent.delete("zzz")
+    assert agent.delete("zzz")
     agent.nc.device = "airspy"
     with pytest.raises(RuntimeError, match="no device named"):
         agent.request({**body, "id": "b"})
     assert agent.status()["problem"] == "no device named 'airspy'"
+
+
+def test_agent_retains_only_a_bounded_failure_tail(tmp_path):
+    agent = agent_for(tmp_path, lambda _argv, _timeout: (1, "x" * (tdoa_node.ERROR_MAX * 4)))
+    rec = wait_done(
+        agent,
+        agent.request({"id": "bad", "freq": "1M", "start_at": time.time() + 1}).id,
+    )
+    assert rec.state == "failed" and len(rec.error) == tdoa_node.ERROR_MAX
 
 
 def test_agent_drops_recordings_nobody_fetched(tmp_path):
@@ -192,6 +226,80 @@ def test_agent_drops_recordings_nobody_fetched(tmp_path):
     now[0] += tdoa_node.KEEP + 10
     agent.cleanup()
     assert agent.recordings == {}
+
+
+def test_agent_bounds_retained_spool_and_actual_worker_output(tmp_path):
+    base = tdoa_node.SIGMF_META_MAX + 1024
+    agent = agent_for(
+        tmp_path / "fill",
+        max_record_bytes=1024,
+        max_records=4,
+        max_spool_bytes=base + 16,
+        min_free_bytes=0,
+    )
+    now = time.time()
+    body = {"freq": "1M", "rate": 100, "seconds": 0.1, "start_at": now + 1}
+    first = wait_done(agent, agent.request({**body, "id": "one"}).id)
+    assert first.state == "done"
+    agent.nc.max_records = 1
+    with pytest.raises(ValueError, match="retains at most 1"):
+        agent.request({**body, "id": "two"})
+    agent.nc.max_records = 4
+    with pytest.raises(ValueError, match="max_spool_bytes"):
+        agent.request({**body, "id": "two"})
+    assert agent.delete("one")
+    assert wait_done(agent, agent.request({**body, "id": "two"}).id).state == "done"
+
+    def oversized(folder, node, _argv):
+        (folder / f"{node}.sigmf-data").write_bytes(b"x" * 2048)
+        (folder / f"{node}.sigmf-meta").write_text("{}")
+
+    over = agent_for(
+        tmp_path / "oversized",
+        NodeRunner(write=oversized),
+        max_record_bytes=1024,
+        max_spool_bytes=2 << 20,
+        min_free_bytes=0,
+    )
+    rec = wait_done(over, over.request({**body, "id": "large"}).id)
+    assert rec.state == "failed" and "produced 2048 bytes" in rec.error
+    assert not rec.folder.exists()
+
+
+def test_agent_reserves_capacity_and_cancels_late_posts(tmp_path, monkeypatch):
+    agent = agent_for(
+        tmp_path,
+        max_record_bytes=1024,
+        max_spool_bytes=2 << 20,
+        min_free_bytes=1000,
+    )
+    usage = shutil.disk_usage(agent.root)
+    monkeypatch.setattr(
+        tdoa_node.shutil,
+        "disk_usage",
+        lambda _path: type(usage)(usage.total, usage.used, 1200),
+    )
+    body = {
+        "id": "space",
+        "freq": "1M",
+        "rate": 100,
+        "seconds": 0.1,
+        "start_at": time.time() + 1,
+    }
+    with pytest.raises(ValueError, match="free bytes"):
+        agent.request(body)
+    assert agent.delete("late")
+    with pytest.raises(ValueError, match="cancelled"):
+        agent.request({**body, "id": "late"})
+    assert "late" not in agent.recordings
+
+
+def test_agent_cleans_inaccessible_restart_spool(tmp_path):
+    stale = tmp_path / "data" / "tdoa-node" / "old-run"
+    stale.mkdir(parents=True)
+    (stale / "pi-far.sigmf-data").write_bytes(b"old")
+    agent_for(tmp_path)
+    assert not stale.exists()
 
 
 def test_agent_status_reports_clock_and_radio(tmp_path):
@@ -228,7 +336,7 @@ def test_routes(tmp_path):
     assert client.get("/api/tdoa-node/record/r1/other").status_code == 404
     assert client.get("/api/tdoa-node/record/r9").status_code == 404
     assert client.delete("/api/tdoa-node/record/r1").json() == {"deleted": "r1"}
-    assert client.delete("/api/tdoa-node/record/r1").status_code == 409
+    assert client.delete("/api/tdoa-node/record/r1").status_code == 200
     assert client.post("/api/tdoa-node/record", content=b"[1]").status_code == 400
     assert client.post("/api/tdoa-node/record", content=b"{nope").status_code == 400
     assert client.post("/api/tdoa-node/record", json={"id": "x"}).status_code == 400
@@ -291,6 +399,7 @@ lon = 8.05
 alt = 455
 agent = "http://far.example:8080/"
 token_file = "{token}"
+ca_cert = "/ca.crt"
 [references.dab]
 lat = 47.06
 lon = 8.08
@@ -388,13 +497,111 @@ def test_hunter_cancels_when_a_node_refuses(nodes, tmp_path):
     assert h.run()["error"] == "node east: timed out"
 
 
+def test_hunter_rejects_run_budget_before_starting_any_radio(nodes, tmp_path):
+    client, _ext = node_app(tmp_path / "node")
+    bridge = Bridge(client)
+    runner = PcRunner()
+    hc = tdoa.HuntConfig(
+        nodes=nodes,
+        freq=194.064e6,
+        rate=2.4e6,
+        seconds=1,
+        every=10,
+        lead=1.0,
+        max_run_bytes=1 << 20,
+    )
+    h = tdoa.Hunter(
+        hc, data_dir=tmp_path / "pc", fixes=tmp_path / "fx.jsonl", runner=runner, http=bridge
+    )
+    result = h.run()
+    assert "max_run_bytes" in result["error"]
+    assert bridge.calls == [] and runner.calls == []
+
+
+def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
+    import threading
+
+    agents = [
+        {"name": f"n{i}", "agent": f"http://n{i}.example", "token_file": ""} for i in range(64)
+    ]
+    calls = []
+    lock = threading.Lock()
+
+    def slow(method, url, token, body, timeout):
+        with lock:
+            calls.append((method, body and body["start_at"], timeout))
+        time.sleep(0.2)  # deliberately ignores its requested per-call timeout
+        return 0, b"slow node"
+
+    monkeypatch.setattr(tdoa, "AGENT_CONTROL_TIMEOUT", 0.02)
+    monkeypatch.setattr(tdoa, "AGENT_FANOUT_DEADLINE", 0.05)
+    monkeypatch.setattr(tdoa, "AGENT_CLEANUP_DEADLINE", 0.05)
+    h = tdoa.Hunter(
+        tdoa.HuntConfig(nodes=tmp_path / "unused", freq=1e8),
+        data_dir=tmp_path,
+        http=slow,
+    )
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="deadline exceeded"):
+        h._ask_agents(agents, "run", time.time() + 2)
+    elapsed = time.monotonic() - started
+    assert elapsed < 0.4  # independent of 64 × the slow-node delay
+    time.sleep(0.25)  # let deliberately non-cooperative callbacks leave the daemon pool
+    posted_starts = {start for method, start, _ in calls if method == "POST"}
+    assert len(posted_starts) == 1  # every attempted node receives one shared start time
+    calls.clear()
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="deadline exceeded"):
+        h._fetch_agents([(agent, None, "run") for agent in agents], tmp_path / "downloads")
+    assert time.monotonic() - started < 0.2
+    assert any(method == "GET" for method, *_ in calls)
+    time.sleep(0.25)
+
+
 def test_hunter_reports_a_failed_remote_recording(nodes, tmp_path):
-    client, _ext = node_app(tmp_path / "node", runner=NodeRunner(code=1))
+    client, ext = node_app(tmp_path / "node", runner=NodeRunner(code=1))
     hc = tdoa.HuntConfig(nodes=nodes, freq=194.064e6, seconds=0.2, every=10, lead=0.5)
     h = tdoa.Hunter(
         hc, data_dir=tmp_path / "pc", runner=PcRunner(), http=Bridge(client), fixes=tmp_path / "f"
     )
     assert h.run() == {"error": "node east: error: radio not found"}
+    assert ext.agent.recordings == {}
+
+
+def test_hunter_cleans_remote_after_local_or_download_failure(nodes, tmp_path):
+    for failure in ("local", "download"):
+        client, ext = node_app(tmp_path / failure)
+        bridge = Bridge(client)
+
+        class FailingLocal(PcRunner):
+            def __call__(self, argv, timeout):
+                if argv[argv.index("tdoa") + 1] == "capture":
+                    self.calls.append(list(argv))
+                    return 1, "local recording failed"
+                return super().__call__(argv, timeout)
+
+        downloader = None
+        runner = FailingLocal() if failure == "local" else PcRunner()
+        if failure == "download":
+
+            def downloader(*args):
+                return 502, b"truncated transfer"
+
+        h = tdoa.Hunter(
+            tdoa.HuntConfig(nodes=nodes, freq=194.064e6, seconds=0.2, every=10, lead=0.5),
+            data_dir=tmp_path / f"pc-{failure}",
+            fixes=tmp_path / f"{failure}.jsonl",
+            runner=runner,
+            http=bridge,
+            downloader=downloader,
+        )
+        result = h.run()
+        assert "error" in result
+        assert any(method == "DELETE" for method, *_ in bridge.calls)
+        end = time.monotonic() + 5
+        while ext.agent.recordings and time.monotonic() < end:
+            time.sleep(0.01)
+        assert ext.agent.recordings == {}
 
 
 def test_hunter_with_only_agents_skips_the_local_capture(tmp_path):
@@ -509,6 +716,32 @@ def test_http_helper_against_a_real_server(tmp_path):
             self.wfile.write(b'{"state": "waiting"}')
 
         def do_GET(self):
+            if self.path == "/data":
+                body = b"recording"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/large":
+                body = b"x" * 100
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/stream-large":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"x" * 100)
+                return
+            if self.path == "/truncated":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"short")
+                self.close_connection = True
+                return
             self.send_response(404)
             self.end_headers()
             self.wfile.write(b'{"detail": "no recording x"}')
@@ -523,9 +756,186 @@ def test_http_helper_against_a_real_server(tmp_path):
     assert seen == {"auth": "Bearer tok", "csrf": "1", "body": {"a": 1}}
     status, body = tdoa.http("GET", url + "/r/x", None, None, 5)
     assert status == 404 and tdoa._detail(status, body) == "no recording x"
+    target = tmp_path / "record.sigmf-data"
+    assert tdoa.download(url + "/data", None, target, 5, 100) == (200, b"")
+    assert target.read_bytes() == b"recording"
+    too_large = tmp_path / "large.sigmf-data"
+    status, body = tdoa.download(url + "/large", None, too_large, 5, 10)
+    assert status == 413 and b"exceeds 10 bytes" in body
+    assert not too_large.exists() and list(tmp_path.glob("tmp*")) == []
+    # A lying or absent Content-Length is still bounded while streaming. An
+    # interrupted transfer never replaces an existing complete recording.
+    too_large.write_bytes(b"existing")
+    status, body = tdoa.download(url + "/stream-large", None, too_large, 5, 10)
+    assert status == 413 and b"exceeds 10 bytes" in body
+    assert too_large.read_bytes() == b"existing" and list(tmp_path.glob("tmp*")) == []
+    status, body = tdoa.download(url + "/truncated", None, too_large, 5, 100)
+    assert status == 502 and b"incomplete download" in body
+    assert too_large.read_bytes() == b"existing" and list(tmp_path.glob("tmp*")) == []
     srv.shutdown()
     assert tdoa.http("GET", url, None, None, 1)[0] == 0
     assert tdoa._detail(500, b"oops") == "oops" and tdoa._detail(0, b"") == "no answer"
+
+
+def test_node_token_file_is_small_regular_and_not_a_link_or_fifo(tmp_path):
+    node = {"name": "remote", "token_file": str(tmp_path / "token")}
+    (tmp_path / "token").write_text("secret\n")
+    assert tdoa._token(node) == "secret"
+    (tmp_path / "token").write_bytes(b"x" * (tdoa.TOKEN_MAX_BYTES + 1))
+    with pytest.raises(RuntimeError, match="exceeds"):
+        tdoa._token(node)
+    (tmp_path / "target").write_text("secret")
+    (tmp_path / "token").unlink()
+    (tmp_path / "token").symlink_to(tmp_path / "target")
+    with pytest.raises(RuntimeError, match=r"symbolic links|Too many levels"):
+        tdoa._token(node)
+    if hasattr(__import__("os"), "mkfifo"):
+        (tmp_path / "token").unlink()
+        __import__("os").mkfifo(tmp_path / "token")
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="regular file"):
+            tdoa._token(node)
+        assert time.monotonic() - started < 1
+
+
+def test_http_absolute_deadline_stops_a_trickle_peer():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Trickle(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.02)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Trickle)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    started = time.monotonic()
+    status, body = tdoa.http("GET", f"http://127.0.0.1:{srv.server_port}/", None, None, 0.1)
+    elapsed = time.monotonic() - started
+    srv.shutdown()
+    assert status == 0 and elapsed < 0.6
+    assert any(word in body.lower() for word in (b"timed out", b"closed", b"deadline"))
+
+
+def test_http_never_reconnects_after_watchdog_closes_the_connected_socket(monkeypatch):
+    calls = {"connect": 0, "request": 0, "sent": 0}
+
+    class Sock:
+        def shutdown(self, _how):
+            pass
+
+        def close(self):
+            pass
+
+    class Connection:
+        def __init__(self, host, port, timeout):
+            self.sock = None
+            self.auto_open = 1
+
+        def connect(self):
+            calls["connect"] += 1
+            self.sock = Sock()
+
+        def request(self, method, path, body=None, headers=None):
+            calls["request"] += 1
+            self.sock = None  # watchdog closes in the post-check/pre-send gap
+            if self.auto_open:
+                self.connect()
+            if self.sock is None:
+                raise tdoa.http_client.NotConnected()
+            calls["sent"] += 1
+
+        def getresponse(self):
+            raise AssertionError("request must not be sent")
+
+        def close(self):
+            self.sock = None
+
+    monkeypatch.setattr(tdoa.http_client, "HTTPConnection", Connection)
+    assert tdoa.http("POST", "http://node.invalid/r", None, {"id": "late"}, 1)[0] == 0
+    assert calls == {"connect": 1, "request": 1, "sent": 0}
+    status, body = tdoa.http("GET", "http://:pw@node.invalid/", None, None, 1)
+    assert status == 0 and b"without user information" in body
+
+
+def test_https_node_uses_its_configured_ca(tmp_path, monkeypatch):
+    seen = {}
+
+    class Context:
+        def load_verify_locations(self, *, cadata):
+            seen["cadata"] = cadata
+
+    marker = Context()
+
+    class TLSConnection:
+        def __init__(self, host, port, timeout, context):
+            self.sock = None
+            seen.update(host=host, port=port, context=context)
+
+        def connect(self):
+            raise OSError("test stop")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tdoa.ssl, "create_default_context", lambda: marker)
+    monkeypatch.setattr(tdoa.http_client, "HTTPSConnection", TLSConnection)
+    ca = tmp_path / "ca.crt"
+    ca.write_text("TEST CA")
+    assert tdoa.http("GET", "https://node.example:8080/x", None, None, 1, str(ca))[0] == 0
+    assert seen == {
+        "cadata": "TEST CA",
+        "host": "node.example",
+        "port": 8080,
+        "context": marker,
+    }
+    status, body = tdoa.http("GET", "http://node.example/x", None, None, 1, "/ca.crt")
+    assert status == 0 and b"only valid for an https" in body
+
+
+def test_repeated_node_health_has_one_bounded_daemon_pool(tmp_path, monkeypatch):
+    gate = threading.Event()
+    entered = 0
+    lock = threading.Lock()
+
+    def stuck(_method, _url, _token, _body, _timeout):
+        nonlocal entered
+        with lock:
+            entered += 1
+        gate.wait(5)
+        return 0, b"late"
+
+    nodes = tmp_path / "nodes.toml"
+    nodes.write_text(
+        "".join(
+            f'[nodes.n{i}]\nlat = 47\nlon = 8\nagent = "http://n{i}.invalid"\n' for i in range(64)
+        )
+    )
+    monkeypatch.setattr(tdoa, "AGENT_FANOUT_DEADLINE", 0.02)
+    hunter = tdoa.Hunter(tdoa.HuntConfig(nodes=nodes, freq=1e8), data_dir=tmp_path, http=stuck)
+    for _ in range(4):
+        rows = hunter.nodes_health()
+        assert len(rows) == 64 and all(not row["ok"] for row in rows)
+    workers = [thread for thread in threading.enumerate() if thread.name.startswith("tdoa-agent-")]
+    assert len(workers) == tdoa.AGENT_WORKERS and all(thread.daemon for thread in workers)
+    assert entered <= tdoa.AGENT_WORKERS
+    assert tdoa._agent_pool().tasks.qsize() <= tdoa.AGENT_QUEUE_MAX
+    gate.set()
+    end = time.monotonic() + 2
+    while tdoa._agent_pool().tasks.unfinished_tasks and time.monotonic() < end:
+        time.sleep(0.01)
+    assert tdoa._agent_pool().tasks.unfinished_tasks == 0
 
 
 def test_unreadable_token_file(nodes, tmp_path):
@@ -629,6 +1039,7 @@ def test_dashboard_routes_for_nodes(nodes, tmp_path, monkeypatch):
     assert c.get("/api/tdoa/nodes").json() == {"nodes": [{"name": "pc", "ok": True}]}
     places = {n["name"]: n for n in c.get("/api/tdoa").json()["nodes"]}
     assert places["east"]["mode"] == "agent" and "token_file" not in places["east"]
+    assert "ca_cert" not in places["east"]
     nodes.write_text("[nodes")
     monkeypatch.undo()
     assert c.get("/api/tdoa/nodes").status_code == 503
@@ -647,3 +1058,12 @@ def test_nodes_health_odd_entries(tmp_path):
     p.write_text("")
     assert h.nodes_health() == []
     assert tdoa.http("GET", "http://127.0.0.1:9/x", None, None, 1)[0] == 0
+
+    p.write_text('[nodes.bad]\nlat = 47\nlon = 8\nagent = "http://bad.invalid"\n')
+    h.http = lambda *args: (200, b"[]")
+    row = h.nodes_health()[0]
+    assert not row["ok"] and row["error"] == "invalid node status object"
+    h.http = lambda *args: (200, b'{"time": NaN, "clock": {}}')
+    assert h.nodes_health()[0]["error"] == "invalid node clock value"
+    h.http = lambda *args: (200, json.dumps({"time": time.time(), "clock": []}).encode())
+    assert h.nodes_health()[0]["error"] == "invalid node clock status"

@@ -546,9 +546,9 @@
     const list = items().filter((it) => on[it.layer]).sort((a, b) => a.age - b.age);
     $("list-n").textContent = list.length ? `(${list.length})` : "";
     $("list-body").innerHTML = list.slice(0, 300).map((it) => {
-      const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${tr.label} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
+      const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${esc(tr.label)} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
       const far = Number.isFinite(tr.km) ? ` · ${tr.km} km` : "";
-      return `<tr data-id="${esc(tr.id)}" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
+      return `<tr data-id="${esc(tr.id)}" tabindex="0" role="button" class="${tr.id === selected ? "sel" : ""}"><td><span class="dot" style="background:${LAYERS[it.layer].colour}"></span>${name}<div class="muted small">${ago(it.age)}${far}</div></td></tr>`;
     }).join("") || `<tr><td class="empty">${traffic ? "Nothing with a position in this window." : "Loading…"}</td></tr>`;
   }
   function field(k, v) { return v == null || v === "" ? "" : `<dt>${esc(k)}</dt><dd>${v}</dd>`; }
@@ -582,6 +582,11 @@
     const it = items().find((x) => x.tr.id === selected);
     if (it) { view.lat = it.p[1]; view.lon = it.p[2]; moved = true; }
     renderSide(); queue();
+  });
+  $("list-body").addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr[data-id]")) {
+      e.preventDefault(); e.target.click();
+    }
   });
   $("filter").addEventListener("input", () => { renderSide(); queue(); });
   $("window").addEventListener("change", () => { save(); replay = null; syncTime(); loadTraffic(); });

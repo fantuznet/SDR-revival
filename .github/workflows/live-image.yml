@@ -24,10 +24,14 @@ on:
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
       - scripts/lib.sh
+      - scripts/firewall.sh
+      - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
       - scripts/ci/live-image-check.sh
       - scripts/ci/live-boot-test.sh
       - scripts/ci/live-perf-report.sh
+      - systemd/sdr-box-firewall.service
+      - config/sdr-box.conf
       - .github/workflows/live-image.yml
   workflow_dispatch:
     inputs:
@@ -45,19 +49,27 @@ on:
         description: Attach the images to this release (e.g. v0.6.0); empty to keep them as artifacts
         type: string
         default: ''
+      refresh_notes:
+        description: Refresh the release notes after attaching images
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       release_tag:
         description: Release to attach the images to
         type: string
-        required: true
+        default: ''
+      refresh_notes:
+        description: Refresh the release notes after attaching images
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: live-image-${{ github.ref }}-${{ inputs.release_tag }}
-  cancel-in-progress: true
+  group: live-image-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_tag || 'artifact' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   image:
@@ -160,9 +172,18 @@ jobs:
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    concurrency:
+      group: release-publication-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - name: Checkout the matching source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
       - name: Download the images
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -176,8 +197,22 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
-          tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
-          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
+          git fetch --force --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          tag_sha=$(git rev-parse "${RELEASE_TAG}^{commit}")
+          head_sha=$(git rev-parse 'HEAD^{commit}')
+          [[ "$tag_sha" == "$head_sha" ]] || { echo "::error::Choose the release tag as the build ref"; exit 1; }
+          assert_remote_tag() {
+            local current_tag_sha
+            current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+            [[ "$current_tag_sha" == "$head_sha" ]] \
+              || { echo "::error::The release tag moved away from the built commit"; exit 1; }
+          }
+          assert_draft_release() {
+            [[ $(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .draft) == true ]] \
+              || { echo "::error::Refusing to add assets after a release is published"; exit 1; }
+          }
+          assert_remote_tag
+          python3 scripts/ci/release.py check --tag "$RELEASE_TAG"
           cd images
           ls -l
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
@@ -191,12 +226,30 @@ jobs:
             [[ -f "$f" && -f "$f.sha256" ]] || exit 1
             sha256sum "$f" | diff -u "$f.sha256" -
           done
-          gh release view "$RELEASE_TAG" >/dev/null
-          gh release upload "$RELEASE_TAG" ./*.iso ./*.sha256 --clobber
+          cd ..
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          [[ $(jq -r .draft "$RUNNER_TEMP/release.json") == true ]] \
+            || { echo "::error::Refusing to add assets after a release is published"; exit 1; }
+          python3 scripts/ci/release.py verify-assets --assets images \
+            --release-json "$RUNNER_TEMP/release.json" --allow-missing --allow-extra \
+            --missing-out "$RUNNER_TEMP/missing"
+          while IFS= read -r name; do
+            if [[ -n $name ]]; then
+              assert_draft_release
+              assert_remote_tag
+              gh release upload "$RELEASE_TAG" "images/$name"
+            fi
+          done < "$RUNNER_TEMP/missing"
+          assert_remote_tag
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          python3 scripts/ci/release.py verify-assets --assets images \
+            --release-json "$RUNNER_TEMP/release.json" --allow-extra
 
   notes:
     name: Release notes list the images
-    if: ${{ !cancelled() && inputs.release_tag != '' && needs.attach.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && inputs.release_tag != '' && inputs.refresh_notes &&
+          needs.attach.result == 'success' }}
     needs: attach
     permissions:
       contents: write

@@ -239,6 +239,15 @@ def test_storage_mount_runs_attach(monkeypatch, tmp_path):
     monkeypatch.setattr(wear, "attach", attach)
     monkeypatch.setattr(storage, "_inspect", lambda *a, **k: ())
     monkeypatch.setattr(storage, "owner_ids", lambda: (os.getuid(), os.getgid()))
+    # Production must leave the auto-apply profile directory root-owned.  An
+    # unprivileged test runner cannot make that ownership transition, so keep
+    # the current owner while exercising the rest of the mount transaction.
+    real_fchown = os.fchown
+    monkeypatch.setattr(
+        storage.os,
+        "fchown",
+        lambda fd, uid, gid: real_fchown(fd, -1 if uid == 0 else uid, gid),
+    )
     proc = tmp_path / "mounts"
     proc.write_text("")
     target = tmp_path / "t"

@@ -38,6 +38,7 @@ from . import biastee
 from .extensions import Extension
 from .inventory import SimulatedBackend
 from .leases import DeviceBusy
+from .processio import MAX_LINE_BYTES, OutputLineTooLong, bounded_output_lines
 from .sdrdsp_jobs import DRIVERS
 from .units import parse_freq, parse_hz
 
@@ -52,12 +53,28 @@ RANGE = {
 DEFAULT_RATE = {"rtlsdr": 2.4e6, "airspy": 2.5e6, "hackrf": 8e6, "bladerf": 5e6}
 DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 433.92e6}
 MAX_RATE = 20e6
+MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
 BINS = (256, 512, 1024, 2048, 4096)
 MAX_FEEDS = 4  # a Pi 3 copes with this many at 10 rows/s
+MAX_VIEWERS = 16  # bound per-page queues even when every page shares one feed
 LINGER_S = 5.0  # keep a source running this long after its last page left
 QUEUE_ROWS = 40  # rows a slow page may fall behind before it loses old ones
+STDERR_LINES = 5
+STDERR_LINE_CHARS = 2048
 
 Popen = Callable[..., Any]
+
+
+async def _run_with_finalizer(response, scope, receive, send, finalize) -> None:
+    """Run an ASGI response and always release its already-acquired lease.
+
+    A generator-level ``finally`` is too late when sending response headers
+    itself fails: in that case Starlette never starts iterating the generator.
+    """
+    try:
+        await response(scope, receive, send)
+    finally:
+        finalize()
 
 
 def view_rates(driver: str) -> list[float]:
@@ -118,14 +135,16 @@ class Feed:
         self.stopping: str | None = None
         self.linger: threading.Timer | None = None
         self._lock = threading.Lock()
-        self._err: collections.deque = collections.deque(maxlen=5)
+        self._err: collections.deque = collections.deque(maxlen=STDERR_LINES)
+        self._pipe_error: str | None = None
         self.proc = popen(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+            # Bounded binary parsing below avoids TextIOWrapper.readline()
+            # retaining an unlimited unterminated child line.
+            bufsize=0,
         )
         self._err_reader = threading.Thread(
             target=self._read_err, name=f"spectrum-err {key}", daemon=True
@@ -135,9 +154,21 @@ class Feed:
         self._reader.start()
 
     def _read_err(self) -> None:
-        for line in self.proc.stderr:
-            if line.strip():
-                self._err.append(line.strip())
+        try:
+            for line in bounded_output_lines(self.proc.stderr):
+                if line.strip():
+                    self._err.append(line.strip()[:STDERR_LINE_CHARS])
+        except OutputLineTooLong:
+            self._fail_pipe(f"sdrdsp stderr line exceeded {MAX_OUTPUT_LINE_BYTES} bytes")
+        except OSError as exc:
+            self._fail_pipe(f"cannot read sdrdsp stderr: {exc}")
+
+    def _fail_pipe(self, reason: str) -> None:
+        with self._lock:
+            if self._pipe_error is None:
+                self._pipe_error = reason
+        with contextlib.suppress(OSError):
+            self.proc.kill()
 
     def _send(self, event: str, data: str) -> None:
         with self._lock:
@@ -147,27 +178,34 @@ class Feed:
 
     def _read(self) -> None:
         last: tuple[str, str] | None = None
-        for line in self.proc.stdout:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                kind = json.loads(line).get("type")
-            except (ValueError, AttributeError):
-                continue
-            if kind == "start":
-                self.header = json.dumps({**json.loads(line), **self.params})
-                self._send("start", self.header)
-            elif kind == "row":
-                self.rows += 1
-                self._send("row", line)
-            elif kind in ("end", "error"):
-                last = (kind, line)
+        try:
+            for line in bounded_output_lines(self.proc.stdout):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    kind = json.loads(line).get("type")
+                except (ValueError, AttributeError):
+                    continue
+                if kind == "start":
+                    self.header = json.dumps({**json.loads(line), **self.params})
+                    self._send("start", self.header)
+                elif kind == "row":
+                    self.rows += 1
+                    self._send("row", line)
+                elif kind in ("end", "error"):
+                    last = (kind, line)
+        except OutputLineTooLong:
+            self._fail_pipe(f"sdrdsp stdout line exceeded {MAX_OUTPUT_LINE_BYTES} bytes")
+        except OSError as exc:
+            self._fail_pipe(f"cannot read sdrdsp stdout: {exc}")
         with contextlib.suppress(Exception):
             self.proc.wait(timeout=5)
         # The reason is on stderr, which may still be on its way in.
         self._err_reader.join(timeout=2)
-        if self.stopping:
+        if self._pipe_error:
+            last = ("error", json.dumps({"type": "error", "error": self._pipe_error}))
+        elif self.stopping:
             last = ("end", json.dumps({"type": "end", "reason": self.stopping}))
         elif last is None or (last[0] != "error" and self.proc.returncode not in (0, None)):
             why = self._err[-1] if self._err else f"sdrdsp exited with {self.proc.returncode}"
@@ -236,6 +274,7 @@ class SpectrumExtension(Extension):
         manager: Any,
         popen: Popen = subprocess.Popen,
         max_feeds: int = MAX_FEEDS,
+        max_viewers: int = MAX_VIEWERS,
         linger: float = LINGER_S,
         catalog: Any = None,
         simulate: bool | None = None,
@@ -246,9 +285,11 @@ class SpectrumExtension(Extension):
         self._simulate = simulate
         self.popen = popen
         self.max_feeds = max_feeds
+        self.max_viewers = max(0, max_viewers)
         self.linger = linger
         self._catalog = catalog
         self.feeds: dict[str, Feed] = {}
+        self._viewers: set[Viewer] = set()
         self._lock = threading.RLock()
 
     # -- wiring ------------------------------------------------------------
@@ -299,6 +340,16 @@ class SpectrumExtension(Extension):
         dk = feed.params.get("device_key")
         if dk and not feed.params.get("simulated"):
             self.manager.leases.release(dk, OWNER)
+
+    def _add_viewer_locked(self, feed: Feed) -> Viewer:
+        """Attach one bounded viewer while ``self._lock`` is held."""
+        if len(self._viewers) >= self.max_viewers:
+            raise SpectrumError(
+                f"{self.max_viewers} spectrum viewers already open; close one first", 429
+            )
+        viewer = feed.add()
+        self._viewers.add(viewer)
+        return viewer
 
     # -- sources -----------------------------------------------------------
     @staticmethod
@@ -464,7 +515,7 @@ class SpectrumExtension(Extension):
         with self._lock:
             old = self.feeds.get(key)
             if old is not None and old.argv == argv and not (old.done or old.stopping):
-                return old, old.add()
+                return old, self._add_viewer_locked(old)
             if old is not None:
                 self.feeds.pop(key, None)
         if old is not None:
@@ -473,7 +524,11 @@ class SpectrumExtension(Extension):
         with self._lock:
             feed = self.feeds.get(key)
             if feed is not None and not (feed.done or feed.stopping):
-                return feed, feed.add()  # another page opened it meanwhile
+                return feed, self._add_viewer_locked(feed)  # opened meanwhile
+            if len(self._viewers) >= self.max_viewers:
+                raise SpectrumError(
+                    f"{self.max_viewers} spectrum viewers already open; close one first", 429
+                )
             if len(self.feeds) >= self.max_feeds:
                 raise SpectrumError(
                     f"{self.max_feeds} spectrum views already run; close one first", 429
@@ -499,15 +554,50 @@ class SpectrumExtension(Extension):
                     self.manager.leases.release(dk, OWNER)
                 raise SpectrumError(f"cannot run sdrdsp: {exc}", 500) from None
             self.feeds[key] = feed
-            return feed, feed.add()
+            # Feed starts its readers in __init__; a child that fails at once
+            # can finish before registration and therefore before _exited can
+            # remove it. Keep its terminal event for the viewer, not a stale
+            # entry in the active-feed registry.
+            if feed.done is not None:
+                self.feeds.pop(key, None)
+            return feed, self._add_viewer_locked(feed)
 
     def close(self, feed: Feed, viewer: Viewer) -> None:
+        with self._lock:
+            if viewer not in self._viewers:
+                return
+            self._viewers.remove(viewer)
         feed.remove(viewer, self.linger, lambda: feed.stop("no viewers"))
+
+    async def open_for_stream(self, source: str, q: dict) -> tuple[Feed, Viewer]:
+        """Open off-loop, transferring or cleaning ownership on cancellation."""
+        worker = asyncio.create_task(asyncio.to_thread(self.open, source, q))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # `to_thread` keeps running after its waiter is cancelled. Shield it
+            # and hand any eventual viewer straight back instead of leaking the
+            # viewer queue, feed and (for hardware) device lease.
+            def cleanup(done):
+                with contextlib.suppress(Exception):
+                    feed, viewer = done.result()
+                    self.close(feed, viewer)
+
+            worker.add_done_callback(cleanup)
+            raise
 
     # -- API ---------------------------------------------------------------
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException, Request
         from fastapi.responses import StreamingResponse
+
+        class SpectrumStreamingResponse(StreamingResponse):
+            def __init__(self, *args, finalize, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.finalize = finalize
+
+            async def __call__(self, scope, receive, send):
+                await _run_with_finalizer(super().__call__, scope, receive, send, self.finalize)
 
         @app.get("/api/spectrum")
         def spectrum_status():
@@ -520,34 +610,32 @@ class SpectrumExtension(Extension):
         async def spectrum_stream(request: Request, source: str, once: bool = False):
             q = dict(request.query_params)
             try:
-                feed, viewer = await asyncio.to_thread(self.open, source, q)
+                feed, viewer = await self.open_for_stream(source, q)
             except SpectrumError as exc:
                 raise HTTPException(exc.status, str(exc)) from None
 
             async def events():
                 yield "retry: 5000\n\n"
                 quiet = 0.0
-                try:
-                    while True:
-                        item = await asyncio.to_thread(viewer.get, 1.0)
-                        if item is None:
-                            quiet += 1.0
-                            if await request.is_disconnected():
-                                return
-                            if quiet >= 15:
-                                quiet = 0.0
-                                yield ": keep-alive\n\n"
-                            continue
-                        quiet = 0.0
-                        event, data = item
-                        yield f"event: {event}\ndata: {data}\n\n"
-                        if event in ("end", "error") or (once and event == "row"):
+                while True:
+                    item = await asyncio.to_thread(viewer.get, 1.0)
+                    if item is None:
+                        quiet += 1.0
+                        if await request.is_disconnected():
                             return
-                finally:
-                    self.close(feed, viewer)
+                        if quiet >= 15:
+                            quiet = 0.0
+                            yield ": keep-alive\n\n"
+                        continue
+                    quiet = 0.0
+                    event, data = item
+                    yield f"event: {event}\ndata: {data}\n\n"
+                    if event in ("end", "error") or (once and event == "row"):
+                        return
 
-            return StreamingResponse(
+            return SpectrumStreamingResponse(
                 events(),
+                finalize=lambda: self.close(feed, viewer),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )

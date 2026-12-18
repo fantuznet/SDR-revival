@@ -2,9 +2,10 @@
 
 Releases are Git tags `vX.Y.Z` ([Semantic Versioning](https://semver.org/)).
 Pushing a tag runs the [release workflow](../.github/workflows/release.yml),
-which publishes a GitHub release with the packages, checksums and notes taken
-from [CHANGELOG.md](../CHANGELOG.md). The package checks and full CI must
-pass before publication. The image jobs run separately.
+which prepares a private draft, runs the full CI and platform-image matrix,
+verifies every expected artifact, and only then publishes the complete GitHub
+release with checksums and notes from [CHANGELOG.md](../CHANGELOG.md). A failed
+job leaves a private draft rather than a partial public release.
 
 ## What a release contains
 
@@ -14,7 +15,31 @@ pass before publication. The image jobs run separately.
 | `sdrdsp-vulkan_…deb` | Optional acceleration packages for amd64 and arm64 |
 | `sdrbox-X.Y.Z-py3-none-any.whl`, `sdrbox-X.Y.Z.tar.gz` | the sdrbox controller as a wheel and source distribution |
 | `COMMIT-LOG.txt` | every commit since the previous tag |
-| `SHA256SUMS` | SHA-256 of every file above |
+| `sdr-box-X.Y.Z.spdx.json` | SPDX JSON dependency inventory of the exact tagged source tree |
+| `RELEASE-MANIFEST.json` | deterministic machine-readable tag, commit, filename, size and SHA-256 inventory |
+| `SHA256SUMS` | SHA-256 of every other downloadable release asset, including the JSON inventory and SBOM |
+
+The SBOM deliberately describes the project source and dependency manifests at
+the release tag. It does not claim to enumerate every operating-system package
+inside the live/Pi images, host firmware, separately installed decoder service,
+or hardware component. `RELEASE-MANIFEST.json` inventories all payload assets
+but excludes itself and `SHA256SUMS` to avoid a digest cycle. The checksum file
+then covers the JSON document and every other asset.
+
+GitHub build-provenance attestations cover every subject in `SHA256SUMS` and a
+separate attestation covers `SHA256SUMS` itself. After downloading an asset,
+verify both its bytes and its repository provenance:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify ./sdrbox-X.Y.Z-py3-none-any.whl \
+  --repo fantuznet/SDR-revival
+gh attestation verify ./SHA256SUMS --repo fantuznet/SDR-revival
+```
+
+Repeat `gh attestation verify` for each downloaded asset. An attestation binds
+the digest to this repository's release workflow; it does not make unreviewed
+source or third-party dependencies intrinsically safe.
 
 The notes start with the introduction of the CHANGELOG section, then a
 **Downloads** table linking each file, then the Added / Changed / Fixed lists,
@@ -25,13 +50,15 @@ announcement, add `docs/releases/vX.Y.Z.md`; it replaces the CHANGELOG text
 Each release also gets the two Raspberry Pi SD-card images
 (`sdr-box-X.Y.Z-pi-raspios-….img.xz`, `…-pi-ubuntu-….img.xz`, each with a
 `.sha256`). release.yml calls the [Pi image workflow](../.github/workflows/pi-image.yml)
-once the release is published. It builds them on arm64 without any password
-or key inside (`--first-boot-credentials`), attaches them, and refreshes
-the notes so the Downloads table lists them. This takes about 15 minutes
-after the packages. To attach images to an existing release, run
+after creating the private draft. It builds them on arm64 without any password
+or key inside (`--first-boot-credentials`) and uploads them to that draft.
+To repair images on an existing private draft, run
 **Actions → Raspberry Pi image → Run workflow** with *release_tag*. For both
 Pi and live images, select the matching tag as the workflow ref. Uploads
-require the build commit to match the tag.
+require the build commit to match the tag. A same-name asset must already have
+the same GitHub-computed digest: recovery runs add missing files but never
+replace bytes. Published releases reject any further asset upload; issue a new
+patch release instead.
 
 The release also includes four live USB ISOs with checksum files for Debian
 13 and Ubuntu 26.04 on amd64 and arm64. The two separate unattended installer
@@ -41,10 +68,10 @@ builds and checks them with disposable credentials and discards them. Use
 personal build.
 
 The portable Windows zip (`sdrbox-windows-x64-X.Y.Z.zip` and its `.sha256`,
-[windows.md](windows.md)) is built and smoke-tested on a Windows runner by the
-[Windows workflow](../.github/workflows/windows.yml) once the release is
-published, then attached (about 20 minutes). Every CI run builds the same
-zip; the CI gate requires it.
+[windows.md](windows.md)) and both Vulkan packages are built and tested by the
+same full-CI run. The release workflow promotes those exact artifacts into the
+private draft instead of rebuilding them. This keeps the tested bytes and the
+published bytes identical.
 
 ## Cut a release
 
@@ -73,8 +100,9 @@ zip; the CI gate requires it.
    git push origin vX.Y.Z
    ```
 
-7. Watch **Actions → Release**. When it finishes, the release page links every
-   file. Test-install the `.deb` files on the box, or in a container:
+7. Watch **Actions → Release**. Maintainers may see the private draft while the
+   platform matrix runs; other users cannot. When it finishes, the release page
+   links every file. Test-install the `.deb` files on the box, or in a container:
    `sudo apt install ./sdr-box_*.deb ./sdrbox_*.deb ./sdrdsp_*.deb`.
 
 Pre-releases: a tag with a suffix, such as `v0.3.0-rc.1`, is published as a
@@ -87,11 +115,20 @@ like any other tag.
 | --- | --- |
 | Validate tag, version and changelog | `scripts/ci/release.py check`: the tag is `v` + the version in `sdrbox/pyproject.toml`, and `CHANGELOG.md` has a dated `## [X.Y.Z]` section; the tagged commit is on the default branch |
 | Full CI on the tagged commit | the whole [CI](../.github/workflows/ci.yml), the same jobs as the **CI gate** |
-| Build packages, checksums and notes | `.deb` files (skipped with a warning if `scripts/build-debs.sh` is missing), wheel and sdist, `COMMIT-LOG.txt`, `SHA256SUMS`, notes |
-| Publish the GitHub release | the only job with `contents: write`; re-checks `SHA256SUMS`, then creates the release (or, on a re-run, replaces its files and notes) |
+| Build core packages | `.deb` files, wheel and sdist, `COMMIT-LOG.txt`, a tagged-source SPDX SBOM and their checksums; the pinned Syft archive is verified before execution |
+| Prepare private draft | verifies the core bundle and uploads it; a re-run may replace files only while the release remains private |
+| Build and attach platform artifacts | Pi and live images upload to the draft; Windows and Vulkan reuse the artifacts already tested by full CI |
+| Verify, attest and publish | requires the expected asset matrix, reconstructs both final manifests from GitHub-recorded sizes/digests, attests every asset, then changes the draft to public once |
 
 Every pull request also runs `release.py lint`, so a malformed CHANGELOG is
 caught before release day.
+
+Every job that writes release metadata or assets serialises on one repository
+publication lock and re-resolves the remote tag immediately before and after
+its writes. GitHub does not offer a transaction that combines a tag lookup and
+a release-asset upload, so a very small per-API-call race cannot be eliminated
+in workflow code. Protect release tags from updates and deletion in the
+repository ruleset; never move a published release tag.
 
 ## Change the notes of a published release
 
@@ -110,14 +147,25 @@ compare link.
 
 - **Validation failed**: fix the version or CHANGELOG on `main`, delete the
   tag (`git push --delete origin vX.Y.Z && git tag -d vX.Y.Z`) and tag again.
-- **A later job failed**: re-run the workflow; publishing is idempotent.
+- **A later job failed**: the release remains a private draft. Re-run the
+  failed jobs. Image and tested-package retries upload only missing files and
+  reject a same-name digest mismatch. Core files and the final manifest may be
+  refreshed only while the release remains private. An already published
+  release is verified rather than overwritten.
 - **A job failed on an outside outage** (a mirror mid-sync, a registry
   refusing pulls, after CI's own retries): open the run and choose **Re-run
   failed jobs**. Only the failed legs run again, and publishing, the images
-  and the notes follow once they pass. The release is all or nothing on
-  purpose: no package is published unless every CI job passed on the tagged
-  commit. Images that failed alone can also be attached later with the image
-  workflows' **Run workflow** and *release_tag*.
+  and final publication follow once they pass. The release is all or nothing
+  on purpose: no package or image is public unless every required CI and image
+  job passed on the tagged commit. The standalone image workflows remain
+  available for an explicit repair while that release is still a draft.
+- **SBOM or attestation failed**: the release remains a private draft. Fix the
+  pinned scanner, permissions or GitHub attestation service and re-run the
+  failed jobs; do not publish the draft manually without this evidence.
+- **The workflow is re-run after publication**: it validates the complete
+  immutable asset matrix and both manifests, without uploading, replacing or
+  deleting any release asset. Attestations were required before the original
+  publication. Fix incorrect published bytes in a new patch release.
 - **A bad release went out**: do not move the tag. Mark the GitHub release as
   a pre-release or delete it, fix on `main`, and release the next patch
   version.

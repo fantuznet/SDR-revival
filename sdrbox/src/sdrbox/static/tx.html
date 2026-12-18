@@ -279,7 +279,8 @@ async function load() {
 function requestBody() {
   return {
     device: $("t-device").value, mode: $("t-mode").value, freq: $("t-freq").value.trim(),
-    gain: +$("t-gain").value,  // freq goes as typed: sdrbox reads 432.5 as MHz too amp: $("t-amp").checked && !$("t-amp").hidden,
+    // Frequency goes as typed: sdrbox reads a plain 432.5 as MHz too.
+    gain: +$("t-gain").value, amp: $("t-amp").checked && !$("t-amp").hidden,
     text: $("t-text").value, aprs_text: $("t-aprs").value, packets: +$("t-packets").value || 1,
     recording: $("t-rec").value, dummy_load: $("t-dummy").checked,
   };

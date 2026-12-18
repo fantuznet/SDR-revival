@@ -1,10 +1,11 @@
 name: Release notes
 
 # Rewrite the notes of a published release without rebuilding or moving its
-# tag: Actions > Release notes > Run workflow, enter the tag. The CHANGELOG
-# section and version come from the tagged commit; the notes tool and any
-# hand-written docs/releases/<tag>.md come from the default branch, so
-# curated notes can be added after the tag. Files are left untouched.
+# tag: Actions > Release notes > Run workflow, enter the tag. Notes metadata is
+# intentionally mutable after publication; release asset bytes are not. The
+# CHANGELOG section and version come from the remotely pinned tagged commit;
+# the notes tool and any hand-written docs/releases/<tag>.md come from the
+# default branch, so curated notes can be added after the tag.
 on:
   workflow_dispatch:
     inputs:
@@ -38,17 +39,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Build the notes from the tagged tree
+      - name: Pin the remote tag and build notes from that exact tree
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $RELEASE_TAG"; exit 1; }
-          git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null || { echo "no tag $RELEASE_TAG"; exit 1; }
+          remote_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ "$remote_tag_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot resolve tag $RELEASE_TAG"; exit 1; }
+          git fetch --force --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          local_tag_sha=$(git rev-parse "${RELEASE_TAG}^{commit}")
+          [[ "$local_tag_sha" == "$remote_tag_sha" ]] \
+            || { echo "::error::The release tag moved while notes were prepared"; exit 1; }
           gh release view "$RELEASE_TAG" >/dev/null || { echo "no release for $RELEASE_TAG"; exit 1; }
+          echo "RELEASE_TAG_SHA=$remote_tag_sha" >> "$GITHUB_ENV"
           tree="$RUNNER_TEMP/tagged"
-          git worktree add --detach "$tree" "$RELEASE_TAG"
+          git worktree add --detach "$tree" "$remote_tag_sha"
           mkdir -p "$tree/docs/releases" "$RUNNER_TEMP/assets"
           cp scripts/ci/release.py "$tree/scripts/ci/release.py"
           [[ -f "docs/releases/$RELEASE_TAG.md" ]] && cp "docs/releases/$RELEASE_TAG.md" "$tree/docs/releases/"
@@ -62,4 +69,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          current_tag_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ "$current_tag_sha" == "$RELEASE_TAG_SHA" ]] \
+            || { echo "::error::The release tag moved before its notes were updated"; exit 1; }
+          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"

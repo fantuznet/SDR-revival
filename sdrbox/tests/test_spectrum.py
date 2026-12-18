@@ -1,7 +1,9 @@
 """Live spectrum view: sdrdsp spectrum feeds shared between pages, leases, API."""
 
+import asyncio
 import json
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -196,6 +198,20 @@ def test_feed_is_shared_takes_the_lease_and_stops_after_the_last_page(setup):
     assert m.leases.holder("rtlsdr:1") is None
 
 
+def test_viewer_budget_is_atomic_and_released(setup):
+    _m, ext = setup
+    ext.max_viewers = 1
+    feed, viewer = ext.open("device:rtl", {})
+    with pytest.raises(sp.SpectrumError, match="1 spectrum viewers already open") as error:
+        ext.open("device:rtl", {})
+    assert error.value.status == 429
+    ext.close(feed, viewer)
+    ext.close(feed, viewer)  # cleanup is deliberately idempotent
+    feed2, viewer2 = ext.open("device:rtl", {})
+    assert feed2 is feed
+    ext.close(feed2, viewer2)
+
+
 def test_page_coming_back_within_linger_keeps_the_feed(setup):
     _, ext = setup
     feed, a = ext.open("device:rtl", {})
@@ -286,6 +302,38 @@ def test_errors_reach_the_page_and_limits(setup):
     assert m.leases.holder("rtlsdr:1") is None
 
 
+@pytest.mark.parametrize("pipe", ["stdout", "stderr"])
+def test_unterminated_spectrum_child_line_is_bounded_and_killed(setup, pipe):
+    _m, ext = setup
+    target = "sys.stdout.buffer" if pipe == "stdout" else "sys.stderr.buffer"
+    code = (
+        "import sys,time\n"
+        f"{target}.write(b'x' * ({sp.MAX_OUTPUT_LINE_BYTES} + 1))\n"
+        f"{target}.flush()\n"
+        "time.sleep(60)\n"
+    )
+    ext.popen = lambda argv, **kwargs: subprocess.Popen([PY, "-c", code], **kwargs)
+    feed, viewer = ext.open("device:rtl", {})
+    error = json.loads(drain(viewer, "error")[-1][1])["error"]
+    assert f"sdrdsp {pipe} line exceeded {sp.MAX_OUTPUT_LINE_BYTES} bytes" == error
+    assert wait_for(lambda: feed.proc.poll() is not None and not ext.feeds, 5)
+    ext.close(feed, viewer)
+
+
+def test_spectrum_stderr_tail_has_line_and_count_caps(setup):
+    _m, ext = setup
+    code = (
+        "import sys\nfor i in range(20): print(str(i) + 'x' * 5000, file=sys.stderr)\nsys.exit(1)\n"
+    )
+    ext.popen = lambda argv, **kwargs: subprocess.Popen([PY, "-c", code], **kwargs)
+    feed, viewer = ext.open("device:rtl", {})
+    drain(viewer, "error")
+    assert len(feed._err) == sp.STDERR_LINES
+    assert all(len(line) <= sp.STDERR_LINE_CHARS for line in feed._err)
+    assert wait_for(lambda: not ext.feeds, 5)
+    ext.close(feed, viewer)
+
+
 def test_recording_end_is_passed_on(setup):
     _, ext = setup
     ext.popen = lambda argv, **kw: fake_popen([*argv, "--rows", "2"], **kw)
@@ -332,6 +380,76 @@ def test_api(setup):
     assert '"label": "rtl"' in body
     # The feed may close between the two reads: compare the shape, not the moment.
     assert set(c.get("/api/spectrum").json()) == set(ext.status())
+    assert wait_for(lambda: not ext.feeds, 5)
+
+
+def test_api_header_send_failure_releases_spectrum_viewer(setup):
+    """A disconnect while sending headers must not bypass generator cleanup."""
+    from starlette.requests import ClientDisconnect
+
+    _m, ext = setup
+    app = FastAPI()
+    ext.routes(app)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/spectrum/stream",
+        "raw_path": b"/api/spectrum/stream",
+        "query_string": b"source=device%3Artl&once=true",
+        "root_path": "",
+        "headers": [(b"host", b"testserver")],
+        "client": ("127.0.0.1", 1234),
+        "server": ("127.0.0.1", 80),
+    }
+
+    async def call():
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                raise OSError("client disappeared")
+
+        await app(scope, receive, send)
+
+    with pytest.raises(ClientDisconnect):
+        asyncio.run(call())
+    assert ext._viewers == set()
+
+
+def test_cancelled_open_eventually_releases_worker_result(setup):
+    """Cancelling a to-thread waiter cannot orphan its later viewer/lease."""
+    _m, ext = setup
+    started, proceed, finished = threading.Event(), threading.Event(), threading.Event()
+    real_open = ext.open
+
+    def blocked_open(source, query):
+        started.set()
+        assert proceed.wait(5)
+        result = real_open(source, query)
+        finished.set()
+        return result
+
+    ext.open = blocked_open
+
+    async def call():
+        task = asyncio.create_task(ext.open_for_stream("device:rtl", {}))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        proceed.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await asyncio.to_thread(finished.wait, 5)
+        for _ in range(100):
+            if not ext._viewers:
+                break
+            await asyncio.sleep(0.01)
+        assert ext._viewers == set()
+
+    asyncio.run(call())
     assert wait_for(lambda: not ext.feeds, 5)
 
 

@@ -1,6 +1,6 @@
 # Transmitting from the dashboard
 
-The dashboard has a TX page at `http://<box>:8080/tx` (the **Transmit** tab
+The dashboard has a TX page at `https://<box>:8080/tx` (the **Transmit** tab
 in the row of page tabs). It sends from the HackRF or the bladeRF, only on the bands of
 the TX allowlist, with your callsign, for a limited time, and it writes down
 every step. It is for licensed amateurs: in Switzerland, an HB9 licence on

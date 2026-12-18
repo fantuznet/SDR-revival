@@ -16,6 +16,164 @@ die()   { fail "$*"; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die "Run this with sudo."; }
 have()      { command -v "$1" >/dev/null 2>&1; }
 
+# Read the data-only settings shared by the root-run setup/firewall scripts and
+# the recording helper.  This file used to be sourced as shell code.  Besides
+# making a typo surprisingly powerful, that meant a writable or restored
+# configuration could run commands as root.  Keep the deliberately small file
+# format (NAME=value, optional single/double quotes and comments), but never
+# evaluate its contents.
+_sdr_box_conf_trim() {
+  local value=$1
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+_sdr_box_conf_value() {
+  local file=$1 number=$2 raw value tail quote
+  raw=$(_sdr_box_conf_trim "$3")
+  if [[ -z $raw ]]; then
+    printf ''
+    return 0
+  fi
+  quote=${raw:0:1}
+  if [[ $quote == "'" || $quote == '"' ]]; then
+    tail=${raw:1}
+    if [[ $tail != *"$quote"* ]]; then
+      echo "$file:$number: unterminated quoted value" >&2
+      return 2
+    fi
+    value=${tail%%"$quote"*}
+    tail=${tail#*"$quote"}
+    tail=$(_sdr_box_conf_trim "$tail")
+    if [[ -n $tail && $tail != \#* ]]; then
+      echo "$file:$number: text after quoted value" >&2
+      return 2
+    fi
+  else
+    # An inline comment needs whitespace before '#'; '#' remains valid in a
+    # quoted value.  Unquoted values themselves may not contain whitespace.
+    if [[ $raw =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
+      raw=${BASH_REMATCH[1]}
+    fi
+    raw=$(_sdr_box_conf_trim "$raw")
+    if [[ $raw == *[[:space:]]* || $raw == *\'* || $raw == *\"* ]]; then
+      echo "$file:$number: quote values that contain whitespace" >&2
+      return 2
+    fi
+    value=$raw
+  fi
+  # These constructs are never evaluated, but rejecting them makes a copied
+  # shell fragment fail visibly instead of becoming a surprising literal path.
+  if [[ $value == *'$('* || $value == *'${'* || $value == *'$['* || $value == *'`'* ]]; then
+    echo "$file:$number: shell expansion is not valid configuration data" >&2
+    return 2
+  fi
+  printf '%s' "$value"
+}
+
+_sdr_box_conf_validate() {
+  local file=$1 number=$2 key=$3 value=$4 item
+  case "$key" in
+    SDR_DATA)
+      [[ $value =~ ^/[A-Za-z0-9._+@/:=-]+$ ]] || {
+        echo "$file:$number: SDR_DATA must be an absolute path without whitespace" >&2
+        return 2
+      }
+      ;;
+    IQ_RETENTION_DAYS|DECODED_RETENTION_DAYS|MIN_FREE_GB)
+      [[ $value =~ ^[0-9]+$ ]] || {
+        echo "$file:$number: $key must be a non-negative integer" >&2
+        return 2
+      }
+      ;;
+    SDR_OFFLOAD)
+      [[ $value == auto || $value == 0 || $value == 1 ]] || {
+        echo "$file:$number: SDR_OFFLOAD must be auto, 0 or 1" >&2
+        return 2
+      }
+      ;;
+    SDR_DISK_HINT|CPU_PERFORMANCE|SDR_FIREWALL)
+      [[ $value == 0 || $value == 1 ]] || {
+        echo "$file:$number: $key must be 0 or 1" >&2
+        return 2
+      }
+      ;;
+    SDR_ALLOWED_NETS)
+      for item in $value; do
+        [[ $item =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || {
+          echo "$file:$number: invalid network in SDR_ALLOWED_NETS: $item" >&2
+          return 2
+        }
+      done
+      ;;
+    SDR_SOAPYREMOTE_NETS)
+      for item in $value; do
+        [[ $item =~ ^[0-9A-Fa-f:.]+/(32|128)$ ]] || {
+          echo "$file:$number: SDR_SOAPYREMOTE_NETS accepts exact IPv4 /32 or IPv6 /128 peers only: $item" >&2
+          return 2
+        }
+        if [[ ! -x /usr/bin/python3 ]] || ! /usr/bin/python3 -I -c '
+import ipaddress
+import sys
+
+network = ipaddress.ip_network(sys.argv[1], strict=True)
+if network.prefixlen != network.max_prefixlen:
+    raise ValueError("not an exact host prefix")
+' "$item" 2>/dev/null; then
+          echo "$file:$number: invalid exact peer in SDR_SOAPYREMOTE_NETS: $item" >&2
+          return 2
+        fi
+      done
+      ;;
+    SDR_FIREWALL_PORTS)
+      for item in $value; do
+        [[ $item =~ ^[0-9]+(-[0-9]+)?$ ]] || {
+          echo "$file:$number: invalid port or range in SDR_FIREWALL_PORTS: $item" >&2
+          return 2
+        }
+        local first=${item%%-*} last=${item##*-}
+        if (( 10#$first < 1 || 10#$first > 65535 || 10#$last < 1 || 10#$last > 65535 || 10#$first > 10#$last )); then
+          echo "$file:$number: port or range outside 1-65535 in SDR_FIREWALL_PORTS: $item" >&2
+          return 2
+        fi
+        if [[ $item != 55132 ]] && (( 10#$first <= 55132 && 10#$last >= 55132 )); then
+          echo "$file:$number: SDR_FIREWALL_PORTS range $item includes reserved SoapyRemote port 55132; use SDR_SOAPYREMOTE_NETS" >&2
+          return 2
+        fi
+      done
+      ;;
+    *)
+      echo "$file:$number: unknown setting $key" >&2
+      return 2
+      ;;
+  esac
+}
+
+load_sdr_box_conf() {
+  local file=${1:-/etc/sdr-box.conf} line key raw value number=0
+  [[ -e $file ]] || return 0
+  [[ -f $file && -r $file ]] || {
+    echo "$file: configuration is not a readable regular file" >&2
+    return 2
+  }
+  while IFS= read -r line || [[ -n $line ]]; do
+    number=$((number + 1))
+    line=${line%$'\r'}
+    line=$(_sdr_box_conf_trim "$line")
+    [[ -z $line || $line == \#* ]] && continue
+    if [[ ! $line =~ ^([A-Z][A-Z0-9_]*)[[:space:]]*=(.*)$ ]]; then
+      echo "$file:$number: expected NAME=value" >&2
+      return 2
+    fi
+    key=${BASH_REMATCH[1]}
+    raw=${BASH_REMATCH[2]}
+    value=$(_sdr_box_conf_value "$file" "$number" "$raw") || return
+    _sdr_box_conf_validate "$file" "$number" "$key" "$value" || return
+    printf -v "$key" '%s' "$value"
+  done < "$file"
+}
+
 confirm() {
   # confirm "Question?"  -> returns 0 on yes. SDRBOX_YES=1 skips the prompt.
   [[ "${SDRBOX_YES:-0}" == 1 ]] && return 0
@@ -212,7 +370,11 @@ install_docker() {
 }
 
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
-# Fallback: the upstream nightly .deb for this release, then the previous LTS.
+# Fallback: an immutable snapshot of an upstream release asset, identified by
+# GitHub asset ID and checked against scripts/sdrpp-pins.txt before apt sees it.
+# Upstream updates the files behind its `nightly` tag in place; never download
+# that mutable URL here. Updating SDR++ is an explicit review of the asset ID,
+# filename and SHA-256 together.
 # The desktop SDR apps (config/packages/desktop.list). SDR++ is only in
 # backports on Debian 13 (else upstream's .deb); the rest is in the main archive.
 # Needs setup_repos first (BACKPORTS).
@@ -228,18 +390,50 @@ install_desktop() {
 }
 
 install_sdrpp_upstream() {
-  local base=https://github.com/AlexandreRouma/SDRPlusPlus/releases/download/nightly
-  local tmp rel; tmp=$(mktemp -d)
-  for rel in "$CODENAME" noble; do
-    if curl -fsSL -o "$tmp/sdrpp.deb" "$base/sdrpp_${DISTRO}_${rel}_amd64.deb"; then
-      info "Installing SDR++ nightly built for ${DISTRO} ${rel}"
-      if apt-get install -y -qq "$tmp/sdrpp.deb" >/dev/null 2>&1; then ok "SDR++ installed"; rm -rf "$tmp"; return 0; fi
-      warn "The ${rel} build did not install cleanly"
-    fi
-  done
+  local pins arch row asset sha name url tmp file got_arch got_package
+  pins="${SDRBOX_SDRPP_PINS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sdrpp-pins.txt}"
+  arch=$(dpkg --print-architecture)
+  [[ -r $pins ]] || die "SDR++ pin table is missing: $pins (refusing an unverified download)"
+  row=$(awk -v d="$DISTRO" -v c="$CODENAME" -v a="$arch" \
+    '$1 == d && $2 == c && $3 == a {print $4, $5, $6}' "$pins")
+  if [[ -z $row ]]; then
+    warn "No verified SDR++ package is pinned for ${DISTRO} ${CODENAME} ${arch}; not installing one"
+    warn "Use the distribution package or build a reviewed commit explicitly with sdr-build"
+    return 0
+  fi
+  read -r asset sha name <<<"$row"
+  [[ $asset =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{64}$ && $name != */* ]] \
+    || die "Bad SDR++ entry for ${DISTRO} ${CODENAME} ${arch} in $pins"
+  url="https://api.github.com/repos/AlexandreRouma/SDRPlusPlus/releases/assets/$asset"
+  tmp=$(mktemp -d); file="$tmp/$name"
+  if ! curl --fail --location --silent --show-error --retry 3 \
+      -H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28' \
+      -o "$file" "$url"; then
+    rm -rf "$tmp"
+    die "Could not download the pinned SDR++ asset $asset; not falling back to mutable nightly bytes"
+  fi
+  if ! printf '%s  %s\n' "$sha" "$file" | sha256sum --check --status; then
+    rm -rf "$tmp"
+    die "SDR++ asset $asset failed its SHA-256 check; not installing it"
+  fi
+  got_package=$(dpkg-deb -f "$file" Package 2>/dev/null || true)
+  got_arch=$(dpkg-deb -f "$file" Architecture 2>/dev/null || true)
+  # Upstream currently labels these packages Architecture: all even though the
+  # asset filename identifies the reviewed CPU build.  Accept Debian's `all`
+  # marker as well as an explicit target architecture; reject every other
+  # architecture before apt is allowed to inspect the package.
+  if [[ $got_package != sdrpp || ( $got_arch != all && $got_arch != "$arch" ) ]]; then
+    rm -rf "$tmp"
+    die "SDR++ asset $asset is package '$got_package' for '$got_arch', expected sdrpp for '$arch'"
+  fi
+  info "Installing verified SDR++ snapshot ($name, asset $asset)"
+  if apt-get install -y -qq "$file" >/dev/null 2>&1; then
+    rm -rf "$tmp"
+    ok "SDR++ installed (verified SHA-256)"
+    return 0
+  fi
   rm -rf "$tmp"
-  warn "SDR++ not installed. Build it: sdr-build https://github.com/AlexandreRouma/SDRPlusPlus"
-  return 0
+  die "The verified SDR++ package did not install cleanly"
 }
 
 # The workstation's Python venv (04-workstation.sh). It sees the system site

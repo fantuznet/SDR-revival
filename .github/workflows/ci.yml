@@ -252,9 +252,9 @@ jobs:
         run: scripts/ci/install-test.sh upgrade
 
   ui:
-    # The dashboard in headless Chromium against simulated radios: login,
-    # live updates, start/stop, job log, station editor. Catches what the
-    # API tests cannot see (the page's own JavaScript).
+    # The full dashboard suite runs in headless Chromium against simulated
+    # radios. A small Firefox/WebKit pass crosses the session, storage, live
+    # update and responsive-map boundaries without tripling the full suite.
     name: Dashboard in a browser
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -274,10 +274,15 @@ jobs:
       - name: Install sdrbox and the pinned browser driver
         run: |
           python -m pip install -q -e './sdrbox[web,sat]' -r .github/ui-requirements.txt
-          python -m playwright install --with-deps chromium
-      - name: Browser tests
+          python -m playwright install --with-deps chromium firefox webkit
+      - name: Full Chromium browser tests
         working-directory: sdrbox
         run: python -m pytest -q tests_ui
+      - name: Firefox and WebKit smoke tests
+        working-directory: sdrbox
+        env:
+          SDRBOX_SMOKE_BROWSERS: firefox,webkit
+        run: python -m pytest -q tests_ui/test_cross_browser.py
       - name: Screenshots of failures
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -323,6 +328,8 @@ jobs:
         uses: ./.github/actions/harden
       - name: Hardware smoke test with stubbed SDR tools
         run: tests/smoke/run.sh
+      - name: Root-side configuration is parsed as data, never shell code
+        run: scripts/ci/config-parser-test.sh
       - name: Release tooling tests
         run: python3 -m unittest discover -s tests/release -v
       - name: CHANGELOG.md is well formed
@@ -383,6 +390,7 @@ jobs:
     # ephemeris that fix decoded. Not part of the CI gate: it downloads 1.1 GB
     # from SourceForge, and an outage there must not block merges.
     name: GPS fix on a real recording (${{ matrix.image }})
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -624,6 +632,19 @@ jobs:
         uses: ./.github/actions/harden
       - name: Build, install, check and purge sdrdsp-vulkan
         run: scripts/ci/vulkan-test.sh
+      - name: Keep the tested Debian package for this tagged release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && startsWith(matrix.image, 'debian') }}
+        run: |
+          mkdir -p vulkan-dist
+          cp /tmp/dist/sdrdsp-vulkan_*_${{ matrix.arch }}.deb vulkan-dist/
+      - name: Upload the exact package that passed the install tests
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && startsWith(matrix.image, 'debian') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vulkan-deb-${{ matrix.arch }}-${{ github.sha }}
+          path: vulkan-dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
 
   perf:
     # Benchmarks on Debian/Ubuntu x Intel/ARM, a fifth of the work: every

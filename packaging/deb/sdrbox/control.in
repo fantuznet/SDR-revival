@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
-Depends: python3 (>= 3.11), python3-yaml, python3-fastapi, python3-uvicorn, python3-soapysdr, systemd | systemd-standalone-sysusers | systemd-sysusers
+Depends: python3 (>= 3.11), python3-yaml, python3-fastapi, python3-uvicorn, python3-soapysdr, openssl, iproute2, systemd | systemd-standalone-sysusers | systemd-sysusers
 Recommends: python3-sgp4, soapysdr-module-rtlsdr, soapysdr-module-airspy, soapysdr-module-hackrf, soapysdr-module-bladerf, rtl-sdr, rtl-433, multimon-ng, direwolf, systemd-zram-generator, exfatprogs, dosfstools
 Suggests: sdr-box, docker.io
 Section: hamradio

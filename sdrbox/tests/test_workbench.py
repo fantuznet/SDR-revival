@@ -1,6 +1,8 @@
 import io
 import json
+import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -82,6 +84,89 @@ def test_describe_and_catalog(tmp_path):
         cat.resolve("nothing-here")
     path.unlink()
     assert cat.scan() == []
+
+
+def test_capture_catalogue_bounds_depth_count_and_metadata(tmp_path, monkeypatch):
+    root = tmp_path / "recordings"
+    for i in range(5):
+        write_capture(root / f"r{i}", name=f"r{i}", seconds=0.01)
+    deep = root / "a" / "b"
+    write_capture(deep, name="deep", seconds=0.01)
+    monkeypatch.setattr(wb, "CATALOG_MAX_FILES", 2)
+    monkeypatch.setattr(wb, "CATALOG_MAX_ENTRIES", 100)
+    monkeypatch.setattr(wb, "CATALOG_MAX_DIRS", 20)
+    monkeypatch.setattr(wb, "CATALOG_MAX_DEPTH", 1)
+    cat = wb.Catalog([root])
+    items = cat.scan()
+    assert len(items) <= 2 and cat.partial
+    assert "file limit" in cat.reason and "depth limit" in cat.reason
+    assert all(item["name"] != "deep" for item in items)
+    assert cat.stats["entries"] <= wb.CATALOG_MAX_ENTRIES
+
+    huge = root / "huge.sigmf-meta"
+    huge.write_bytes(b"{" + b"x" * 1024 + b"}")
+    monkeypatch.setattr(wb, "CAPTURE_META_MAX", 128)
+    with pytest.raises(wb.WorkbenchError, match="exceeds"):
+        wb.describe(huge)
+    malformed = root / "malformed.sigmf-meta"
+    malformed.write_text("[]")
+    with pytest.raises(wb.WorkbenchError, match="JSON object"):
+        wb.describe(malformed)
+
+
+def test_capture_catalogue_has_aggregate_metadata_budget_and_finite_numbers(tmp_path, monkeypatch):
+    root = tmp_path / "recordings"
+    first = write_capture(root / "a", name="a", seconds=0.01)
+    write_capture(root / "b", name="b", seconds=0.01)
+    monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", first.stat().st_size)
+    cat = wb.Catalog([root])
+    items = cat.scan()
+    assert len(items) == 1
+    assert cat.partial and "metadata byte limit" in cat.reason
+    assert cat.stats["metadata_bytes"] <= wb.CATALOG_MAX_META_BYTES
+
+    raw = json.loads(first.read_text())
+    raw["global"]["core:sample_rate"] = float("nan")
+    first.write_text(json.dumps(raw))
+    with pytest.raises(wb.WorkbenchError, match="sample rate"):
+        wb.describe(first)
+    raw["global"]["core:sample_rate"] = 1.2e6
+    raw["captures"][0]["core:frequency"] = float("inf")
+    first.write_text(json.dumps(raw))
+    with pytest.raises(wb.WorkbenchError, match="frequency"):
+        wb.describe(first)
+
+
+def test_capture_catalogue_charges_opened_file_not_discovery_size(tmp_path, monkeypatch):
+    root = tmp_path / "recordings"
+    path = write_capture(root, name="raced", seconds=0.01)
+    initial = path.stat().st_size
+    monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", initial + 8)
+    cat = wb.Catalog([root])
+    discover = cat._candidates
+
+    def grow_after_discovery(deadline):
+        found = discover(deadline)
+        path.write_bytes(path.read_bytes() + b" " * 64)
+        return found
+
+    monkeypatch.setattr(cat, "_candidates", grow_after_discovery)
+    assert cat.scan() == []
+    assert cat.partial and "metadata byte limit" in cat.reason
+    assert cat.stats["metadata_bytes"] == 0
+
+
+def test_capture_metadata_rejects_links(tmp_path):
+    path = write_capture(tmp_path / "recording", seconds=0.01)
+    linked = tmp_path / "linked.sigmf-meta"
+    linked.hardlink_to(path)
+    with pytest.raises(wb.WorkbenchError, match="single-link"):
+        wb.describe(path)
+    linked.unlink()
+    symlink = tmp_path / "symlink.sigmf-meta"
+    symlink.symlink_to(path)
+    with pytest.raises(wb.WorkbenchError, match="symbolic link"):
+        wb.describe(symlink)
 
 
 def test_replay_plans(tmp_path, conf):
@@ -173,12 +258,66 @@ def test_replay_limits_and_stop(tmp_path, conf, monkeypatch):
     assert store.run(ids[0])["state"] == "stopped"
 
 
+def test_replay_capacity_is_reserved_atomically(tmp_path, conf, monkeypatch):
+    store = Store(tmp_path / "db.sqlite")
+    cap = wb.describe(write_capture(tmp_path / "rec", seconds=0.1))
+    slow = [sys.executable, "-c", "import time; time.sleep(30)"]
+    monkeypatch.setattr(wb, "replay_plan", lambda *a, **k: (slow, "sdrdsp"))
+    replays = wb.Replays(store, SETTINGS)
+    gate = threading.Barrier(8)
+    ids, errors = [], []
+
+    def start():
+        gate.wait()
+        try:
+            ids.append(replays.start(FakeManager(conf), "cw", cap))
+        except wb.WorkbenchError as exc:
+            errors.append(str(exc))
+
+    threads = [threading.Thread(target=start) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(ids) == wb.MAX_REPLAYS and len(errors) == 8 - wb.MAX_REPLAYS
+    assert all("already running" in error for error in errors)
+    assert wait_for(lambda: all(i in replays._procs for i in ids))
+    for run_id in ids:
+        assert replays.stop(run_id)
+    assert wait_for(lambda: not replays.active(), timeout=10)
+
+
 def test_replay_missing_program(tmp_path, conf, monkeypatch):
     store = Store(tmp_path / "db.sqlite")
     cap = wb.describe(write_capture(tmp_path / "rec", seconds=0.1))
     monkeypatch.setattr(wb, "replay_plan", lambda *a, **k: (["/no/such/tool"], "sdrdsp"))
-    run_id = wb.Replays(store, SETTINGS).start(FakeManager(conf), "cw", cap, wait=True)
+    replays = wb.Replays(store, SETTINGS)
+    run_id = replays.start(FakeManager(conf), "cw", cap, wait=True)
     assert store.run(run_id)["state"] == "failed" and store.run(run_id)["stats"]["error"]
+    assert replays.active() == [] and replays._starting == 0
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_replay_kills_a_child_with_an_unbounded_output_line(tmp_path, conf, monkeypatch, stream):
+    store = Store(tmp_path / "db.sqlite")
+    cap = wb.describe(write_capture(tmp_path / "rec", seconds=0.1))
+    monkeypatch.setattr(wb, "REPLAY_LINE_MAX", 1024)
+    noisy = [
+        sys.executable,
+        "-c",
+        f"import sys,time; sys.{stream}.buffer.write(b'x'*4096); "
+        f"sys.{stream}.buffer.flush(); time.sleep(30)",
+    ]
+    monkeypatch.setattr(wb, "replay_plan", lambda *a, **k: (noisy, "sdrdsp"))
+    replays = wb.Replays(store, SETTINGS)
+    started = time.monotonic()
+    run_id = replays.start(FakeManager(conf), "cw", cap, wait=True)
+    run = store.run(run_id)
+    assert time.monotonic() - started < 5
+    assert run["state"] == "failed"
+    assert "output line exceeds 1024 bytes" in "\n".join(run["stats"]["log_tail"])
+    assert replays.active() == [] and replays._starting == 0
+    assert not [t for t in threading.enumerate() if t.name == f"replay-stderr-{run_id}"]
 
 
 def msg(t, kind="aprs", data=None, run=None, time_=None):
@@ -219,6 +358,21 @@ def test_compare_live_runs_only_overlap():
     assert far["common"] == 0 and far["only_b"] == 1
 
 
+def test_compare_repeated_keys_is_bounded_and_validates_limits():
+    n = 10_000
+    a = [msg(i, data={"src": "SAME", "t": i * 0.01}) for i in range(n)]
+    b = [msg(i, data={"src": "SAME", "t": i * 0.01 + 0.001}) for i in range(n)]
+    started = time.monotonic()
+    result = wb.compare_runs(runrow(1), a, runrow(2), b)
+    assert result["common"] == n and result["only_a"] == result["only_b"] == 0
+    assert time.monotonic() - started < 3  # guards against the former O(n^2) scan
+    for bad in (-1, float("nan"), wb.MAX_COMPARE_TOLERANCE_S + 1):
+        with pytest.raises(wb.WorkbenchError, match="tolerance"):
+            wb.compare_runs(runrow(1), [], runrow(2), [], bad)
+    with pytest.raises(wb.WorkbenchError, match="limited"):
+        wb.compare_runs(runrow(1), [a[0]] * (wb.MAX_COMPARE_MESSAGES + 1), runrow(2), [])
+
+
 def test_message_key_ignores_levels_and_time():
     m1 = msg(1, data={"src": "A", "t": 1, "rssi": -3})
     m2 = msg(1, data={"src": "A", "t": 9, "rssi": -9})
@@ -246,6 +400,46 @@ def test_annotations(tmp_path):
     assert raw["global"]["core:extensions"][0]["name"] == "sdrbox"
 
 
+def test_annotation_publication_is_private_atomic_and_preserves_mode(tmp_path, monkeypatch):
+    path = write_capture(tmp_path, rate=48000, seconds=0.01)
+    cap = wb.describe(path)
+    path.chmod(0o640)
+    expected_mode = stat.S_IMODE(path.stat().st_mode)
+    victim = tmp_path / "victim"
+    victim.write_text("do not overwrite")
+    collision = tmp_path / ".sdrbox-ann-deadbeef.tmp"
+    collision.symlink_to(victim)
+    monkeypatch.setattr(wb.secrets, "token_hex", lambda _n: "deadbeef")
+    with pytest.raises(wb.WorkbenchError, match="private annotation staging"):
+        wb.write_annotations(cap, [], "run:1")
+    assert victim.read_text() == "do not overwrite"
+    assert stat.S_IMODE(path.stat().st_mode) == expected_mode
+
+    monkeypatch.setattr(wb.secrets, "token_hex", lambda _n: "fresh")
+    monkeypatch.setattr(wb, "_annotation_dirfd_available", lambda: False)
+    assert wb.write_annotations(cap, [], "run:1") == 0
+    assert stat.S_IMODE(path.stat().st_mode) == expected_mode
+    assert not (tmp_path / ".sdrbox-ann-fresh.tmp").exists()
+
+
+def test_annotation_publication_rejects_metadata_identity_race(tmp_path, monkeypatch):
+    path = write_capture(tmp_path, rate=48000, seconds=0.01)
+    cap = wb.describe(path)
+    original = wb._json_object
+
+    def swap_after_read(meta, limit=None):
+        raw = original(meta, limit)
+        replacement = meta.with_name("replacement.sigmf-meta")
+        replacement.write_text(json.dumps(raw))
+        replacement.replace(meta)
+        return raw
+
+    monkeypatch.setattr(wb, "_json_object", swap_after_read)
+    with pytest.raises(wb.WorkbenchError, match="changed while reading"):
+        wb.write_annotations(cap, [], "run:1")
+    assert not list(tmp_path.glob(".sdrbox-ann-*.tmp"))
+
+
 def test_waterfall_runner(tmp_path):
     cap = wb.describe(write_capture(tmp_path, seconds=0.01))
     calls = []
@@ -258,6 +452,35 @@ def test_waterfall_runner(tmp_path):
     assert calls[0][5:7] == ["waterfall", cap["path"]] and calls[0][-2:] == ["--seconds", "2.0"]
     with pytest.raises(wb.WorkbenchError, match="boom"):
         wb.waterfall(cap, SETTINGS, runner=lambda a, t: (1, "", "Traceback\nboom"))
+
+
+def test_waterfall_worker_kills_output_overflow(monkeypatch):
+    monkeypatch.setattr(wb, "WATERFALL_STDOUT_MAX", 1024)
+    code, out, err = wb._run(
+        [
+            sys.executable,
+            "-c",
+            "import sys,time; sys.stdout.write('x'*4096); sys.stdout.flush(); time.sleep(5)",
+        ],
+        10,
+    )
+    assert code == 1 and len(out.encode()) <= 1024
+    assert "stdout exceeded the 1024-byte limit" in err
+    assert not [t for t in threading.enumerate() if t.name.startswith("waterfall-")]
+
+
+def test_waterfall_request_budget():
+    assert wb.waterfall_request(256, 512, 0, None) == (256, 512, 0.0, None)
+    for args, match in (
+        ((0, 512, 0, None), "rows"),
+        ((1, 8, 0, None), "bins"),
+        ((2000, 4096, 0, None), r"rows \* bins"),
+        ((1, 16, -1, None), "start"),
+        ((1, 16, float("inf"), None), "start"),
+        ((1, 16, 0, 0), "seconds"),
+    ):
+        with pytest.raises(wb.WorkbenchError, match=match):
+            wb.waterfall_request(*args)
 
 
 @pytest.fixture
@@ -319,7 +542,7 @@ def test_dangling_runs_are_closed(tmp_path):
     assert s.runs()[0]["state"] == "interrupted"
 
 
-def test_api(served):
+def test_api(served, monkeypatch):
     c = served
     caps = c.get("/api/captures").json()
     assert caps["items"][0]["name"] == "aprs"
@@ -331,6 +554,24 @@ def test_api(served):
     assert c.get(f"/api/captures/{cid}/waterfall?rows=10").json()["rows"] == 1
     c.get(f"/api/captures/{cid}/waterfall?rows=10")
     assert len(c.calls) == 1  # cached
+    assert c.get(f"/api/captures/{cid}/waterfall?rows=0").status_code == 422
+    assert c.get(f"/api/captures/{cid}/waterfall?rows=2000&bins=4096").status_code == 422
+    c.ext._wf_slots.acquire()
+    c.ext._wf_slots.acquire()
+    try:
+        assert c.get(f"/api/captures/{cid}/waterfall?rows=11").status_code == 429
+    finally:
+        c.ext._wf_slots.release()
+        c.ext._wf_slots.release()
+    monkeypatch.setattr(wb, "WATERFALL_CACHE_BYTES", 1024)
+    c.ext.runner = lambda a, t: (
+        0,
+        json.dumps({"rows": 1, "data": "", "other": "x" * 2048}),
+        "",
+    )
+    oversized = c.get(f"/api/captures/{cid}/waterfall?rows=12")
+    assert oversized.status_code == 200
+    assert not any(item.get("other") for item, _ in c.ext._wf_cache.values())
     assert c.get("/api/captures/nope").status_code == 404
     # Replays in demo mode run the stand-in job: a few sample decodes.
     r = c.post(f"/api/captures/{cid}/replay", json={"station": "aprs"})
@@ -345,11 +586,42 @@ def test_api(served):
     assert wait_for(lambda: c.store.run(second)["state"] != "running", timeout=20)
     cmp = c.get(f"/api/runs/compare?a={run_id}&b={second}").json()
     assert cmp["a"]["id"] == run_id and "| decodes |" in cmp["text"]
+    assert c.get(f"/api/runs/compare?a={run_id}&b={second}&tolerance=-1").status_code == 422
+    c.ext._compare_slots.acquire()
+    c.ext._compare_slots.acquire()
+    try:
+        assert c.get(f"/api/runs/compare?a={run_id}&b={second}").status_code == 429
+    finally:
+        c.ext._compare_slots.release()
+        c.ext._compare_slots.release()
     assert c.get("/api/runs/compare?a=1&b=999").status_code == 404
     assert len(c.get("/api/runs?kind=replay").json()["items"]) == 2
     assert c.get("/api/runs/999").status_code == 404
     assert c.post(f"/api/runs/{run_id}/stop").status_code == 409
     assert c.ext.status()["captures"] == 1
+
+
+def test_capture_api_reports_partial_catalogue_and_fails_closed(served, monkeypatch):
+    root = served.ext.catalog.dirs[0]
+    write_capture(root / "second", name="second", seconds=0.01)
+    monkeypatch.setattr(wb, "CATALOG_MAX_FILES", 1)
+    response = served.get("/api/captures")
+    assert response.status_code == 200
+    listing = response.json()
+    assert listing["partial"] and len(listing["items"]) == 1
+    assert "file limit" in listing["reason"]
+    missing = served.get("/api/captures/not-in-bounded-view")
+    assert missing.status_code == 503 and "partial" in missing.json()["detail"]
+
+
+def test_run_detail_route_has_absolute_materialization_cap(served, monkeypatch):
+    run_id = served.store.start_run("replay", "aprs", "capture", {})
+    served.store.add("aprs", {"src": "A"}, run_id=run_id)
+    served.store.add("aprs", {"src": "B"}, run_id=run_id)
+    monkeypatch.setattr(wb, "MAX_RUN_VIEW_MESSAGES", 1)
+    response = served.get(f"/api/runs/{run_id}?limit=999")
+    assert response.status_code == 200
+    assert len(response.json()["items"]) == 1
 
 
 def test_api_without_store(tmp_path):

@@ -1,0 +1,64 @@
+# Support and qualification levels
+
+SDR box separates **implemented** from **physically qualified**. A program can
+compile, pass simulated transport tests and still need adjustment for a real
+radio, USB controller, driver or antenna. The levels below make that evidence
+visible instead of treating every code path as equally proven.
+
+## Evidence levels
+
+| Level | Meaning | Evidence |
+| --- | --- | --- |
+| Implemented | Code, configuration and documentation exist | review and static checks |
+| Simulated | Unit, property or integration tests exercise synthetic devices or recordings | reproducible CI run |
+| Packaged | Installation, upgrade and basic execution pass on a named operating system and architecture | package/image CI artifact |
+| Recorded signal | A real captured signal passes through the relevant decoder path | recording provenance and test result |
+| Physical device | The named hardware, firmware, driver, OS and operation have been tested | qualification record |
+| Endurance | The physical configuration completes the stated duration and load without unacceptable loss or recovery failure | dated soak report and thresholds |
+
+“Implemented” is not a promise that a physical combination has been tested.
+Green **qualified** wording is reserved for a recorded physical result.
+Qualification belongs to the exact device revision, firmware, driver, host,
+OS/kernel and operation in the record. It is useful evidence for nearby
+combinations, not an automatic guarantee for them.
+
+## Current project evidence
+
+This table is a project snapshot, not a permanent compatibility promise. The
+[hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
+and linked records are authoritative for physical results.
+
+| Area | Implemented | Simulated / CI | Physical qualification |
+| --- | --- | --- | --- |
+| sdrbox controller and dashboard | implemented | Linux and Windows tests; simulated radios and browser tests | in progress |
+| Debian 13 / Ubuntu 26.04 packages | implemented | clean install, upgrade and purge in containers | initial Debian 13 host operation; full workstation record pending ([#8](https://github.com/fantuznet/SDR-revival/issues/8)) |
+| Live USB images | implemented | build and QEMU/configuration checks | boot, installer and device records required |
+| Raspberry Pi images | implemented | build and image-configuration checks | Pi 3/4 boot, thermal and USB records required |
+| Windows portable bundle | implemented | build and headless smoke tests | real-radio Windows records required |
+| RTL-SDR paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#9](https://github.com/fantuznet/SDR-revival/issues/9) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+| Airspy R2 paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#10](https://github.com/fantuznet/SDR-revival/issues/10), [#115](https://github.com/fantuznet/SDR-revival/issues/115) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+| HackRF One paths | implemented | simulated RX/TX guard tests | complete [#12](https://github.com/fantuznet/SDR-revival/issues/12), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+| bladeRF x115 paths | implemented | simulated RX/TX guard tests | complete [#11](https://github.com/fantuznet/SDR-revival/issues/11), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+| Multi-radio operation | implemented | simulated concurrency and fault tests | partial host evidence; complete [#8](https://github.com/fantuznet/SDR-revival/issues/8) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+
+## Physical qualification record
+
+Add one record per tested combination. Do not replace an older result when the
+OS, driver or firmware changes.
+
+| Field | Record |
+| --- | --- |
+| Date and tester | ISO date; GitHub account or callsign if public |
+| Device identity | model, hardware revision and redacted/partial serial |
+| Host | CPU/board, RAM, USB controller and hub topology |
+| Software | OS/kernel, SDR box version/commit, driver, firmware/gateware |
+| Operation | station/decoder, centre frequency, sample format and rate, duration |
+| Performance | sustained read rate, dropped samples, CPU/RAM, temperature |
+| Recovery | unplug/replug, decoder failure, cancellation and service restart result |
+| Evidence | `sdrbox doctor`, relevant logs and safe recording/checksum |
+| Outcome | pass, conditional pass or fail, with explicit thresholds |
+
+For the reference five-radio appliance, qualification is complete only after
+the individual device records and an all-devices endurance run meet their
+declared thresholds. See [Bring-up](bringup.md) and
+[Inventory](inventory.md).

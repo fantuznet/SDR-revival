@@ -9,11 +9,11 @@ up (the example nodes file and the inventions' scenes).
 
 | Page | What it replays | Made by |
 | --- | --- | --- |
-| Dashboard replay | The real sdrbox dashboard, fed a 45 s recording of `sdrbox serve --simulate demo`: every page of it with its tabs (Overview with receivers, stations, health and decodes; Tracking with the TDOA panel; Lab with captures and runs; and the rest). Buttons are read-only. | `record_dashboard()` + `site/assets/replay.js` |
-| TDOA hunt | A car with a transmitter drives a loop; four nodes record it once a minute and `sdrdsp tdoa locate` finds it. Hyperbolas, 1-sigma ellipses, true route, the expected-error map, the measured delays and clock offsets. | `tdoa.simulate` + `tdoa.locate` + `tdoa.plan` |
-| ADS-B | Made-up flights encoded as Mode S position frames, decoded back by `sdrdsp.modes`; the nodes' clocks fitted from the aircraft (`adsb-sync`) and the multilateration error by range. | `mlat.simulate` + `modes.Tracker` + `mlat.analyse` |
-| Signals | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall. | `testsignal.make_iq` + `waterfall.compute` |
-| Inventions | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New inventions appear by themselves. | `sdrdsp.inventions` |
+| [Dashboard replay](https://fantuznet.github.io/SDR-revival/dashboard/) | The real sdrbox dashboard, fed a 45 s recording of `sdrbox serve --simulate demo`: every page of it with its tabs (Overview with receivers, stations, health and decodes; Tracking with the TDOA panel; Lab with captures and runs; and the rest). Buttons are read-only. | `record_dashboard()` + `site/assets/replay.js` |
+| [TDOA hunt](https://fantuznet.github.io/SDR-revival/tdoa.html) | A car with a transmitter drives a loop; four nodes record it once a minute and `sdrdsp tdoa locate` finds it. Hyperbolas, 1-sigma ellipses, true route, the expected-error map, the measured delays and clock offsets. | `tdoa.simulate` + `tdoa.locate` + `tdoa.plan` |
+| [ADS-B](https://fantuznet.github.io/SDR-revival/adsb.html) | Made-up flights encoded as Mode S position frames, decoded back by `sdrdsp.modes`; the nodes' clocks fitted from the aircraft (`adsb-sync`) and the multilateration error by range. | `mlat.simulate` + `modes.Tracker` + `mlat.analyse` |
+| [Signals](https://fantuznet.github.io/SDR-revival/signals.html) | A 2 m band scene (CW beacon, APRS, 1750 Hz tone, weak carrier, wideband FM burst) scrolling as a waterfall. | `testsignal.make_iq` + `waterfall.compute` |
+| [Inventions](https://fantuznet.github.io/SDR-revival/inventions.html) | Every `sdrdsp invent demo`, with charts; the ISM census (estimated and true positions) and drone Remote ID on a map. New inventions appear by themselves. | `sdrdsp.inventions` |
 
 Maps use OpenStreetMap tiles when the browser can reach them and a plain
 grid otherwise (Leaflet 1.9.4 is in `site/vendor/`, no CDN).

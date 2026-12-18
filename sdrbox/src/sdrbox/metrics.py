@@ -28,10 +28,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__, wear
+from . import __version__, oscompat, wear
 from .extensions import Extension
 from .health import Result
 from .paths import native
+from .processio import OutputLineTooLong, bounded_output_lines
 
 OVERFLOW_RE = re.compile(
     r"^\s*[OD]+\s*$"  # SoapySDR/UHD print one O (overflow) or D (drop) per event
@@ -185,15 +186,21 @@ class MetricsExtension(Extension):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
-                text=True,
+                **oscompat.GROUP,
             )
         except OSError as exc:
             self.usb_recent.append({"time": time.time(), "line": f"kernel log unavailable: {exc}"})
             return
-        for line in self._proc.stdout:  # type: ignore[union-attr]
-            if self._stop.is_set():
-                break
-            self.kernel_line(line)
+        try:
+            for line in bounded_output_lines(self._proc.stdout):
+                if self._stop.is_set():
+                    break
+                self.kernel_line(line)
+        except (OutputLineTooLong, OSError) as exc:
+            self.usb_recent.append(
+                {"time": time.time(), "line": f"kernel log output refused: {exc}"}
+            )
+            oscompat.signal_group(self._proc.pid, oscompat.SIGKILL)
 
     # -- extension ----------------------------------------------------------
     def start(self) -> None:
@@ -204,11 +211,12 @@ class MetricsExtension(Extension):
     def stop(self) -> None:
         self._stop.set()
         if self._proc and self._proc.poll() is None:
-            self._proc.terminate()
+            oscompat.signal_group(self._proc.pid, oscompat.SIGTERM)
             try:
                 self._proc.wait(2)
             except subprocess.TimeoutExpired:
-                self._proc.kill()
+                oscompat.signal_group(self._proc.pid, oscompat.SIGKILL)
+                self._proc.wait()
 
     def temperature(self, max_age: float = 30.0) -> float | None:
         now = time.monotonic()

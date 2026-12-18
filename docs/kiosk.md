@@ -106,8 +106,9 @@ directly. Each value is checked; a bad one is ignored and logged
 | `video_mode` | | force a mode, such as `1024x600@60` (with an HDMI panel also at boot) |
 | `output` | `auto` | the screen to use when several are connected: `auto` (a panel before HDMI), `DSI-1`, `HDMI-A-1`, `HDMI-A-2`... |
 | `touch_matrix` | | libinput calibration matrix for USB touch, six numbers |
-| `url` | `http://127.0.0.1:8080/kiosk` | what to show: this box, or another box, such as `http://sdrbox.local:8080/kiosk` |
+| `url` | `https://127.0.0.1:8080/kiosk` | what to show: this box, or another box, such as `https://sdrbox.local:8080/kiosk` |
 | `token_file` | `/etc/sdrbox/token` | the dashboard token, when the dashboard has a login |
+| `tls_ca_file` | `/etc/sdrbox/tls/server.crt` | exact certificate/CA used to verify HTTPS; for another box, securely copy and pin that box's certificate here |
 | `mode` | `ui` | `ui`: touch screens with the screensaver after `idle`; `screensaver`: rolling data only; `ui-only`: never the screensaver |
 | `idle` | `120` | seconds without a touch before the screensaver (`0`: never) |
 | `slide_seconds` | `12` | seconds per screensaver slide |
@@ -118,7 +119,17 @@ directly. Each value is checked; a bad one is ignored and logged
 | `browser` | `auto` | `auto`/`webkit`: the built-in web view; `chromium` or `cog` if installed |
 
 A Pi that is an edge node often has few decoders of its own; point `url` at
-the main box to show everything there.
+the main box to show everything there. Its own default certificate is never
+trusted for a remote URL. Copy the main box's certificate over a trusted
+channel and set `tls_ca_file` to that copy; the launcher passes an exact SPKI
+pin to Chromium and a CA file to WebKit/Cog/curl rather than disabling
+certificate checks.
+
+Automatic token login is available only with the default WebKit view, which
+receives the fragment through a private environment variable and immediately
+exchanges it for an HttpOnly cookie. Chromium and Cog require manual login:
+their URL is visible in the process list, so the launcher deliberately never
+puts a bearer token there.
 
 ## What runs
 
@@ -154,13 +165,13 @@ sudo scripts/07-kiosk.sh remove             # take it off (settings kept)
 
 ## Login token
 
-When the dashboard has a token (`sudo sdrbox token`), the kiosk service
-reads it from `token_file` and passes it to the page once, in the address
-fragment; the page swaps it for the login cookie and drops it from the
-address. The built-in web view gets the address in its environment, so the
-token never shows in the process list or the journal (the file itself is
-readable by group `plugdev`). With `browser=chromium` or `cog` the address
-is on the browser's command line, where local users can see it.
+When the dashboard has a token (`sudo sdrbox token`), the default WebKit view
+reads it from `token_file` and receives it once through its environment in an
+address fragment; the page swaps it for an HttpOnly login cookie and drops it
+from the address. It never appears in the command line or journal (the file
+itself is readable by group `plugdev`). Chromium and Cog accept their address
+only on the command line, so the launcher deliberately does **not** append the
+bearer token for those browsers; log in manually or use `browser=webkit`.
 
 When `url` points at another box, this box's own token is not sent there:
 copy that box's token into a file and point `token_file` at it.

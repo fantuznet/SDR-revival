@@ -12,7 +12,7 @@ simulated recordings; not yet run on real nodes.
 | --- | --- | --- | --- |
 | A radio on the PC | The PC records it | none | `device = "rtlsdr:serial=..."` |
 | A Pi on the same LAN | The PC streams it live through SoapyRemote | ~10 MB/s for the whole run (2.4 MS/s) | `device = "driver=remote,remote=tcp://..."` |
-| A node anywhere (LAN or VPN) | The node records itself at an agreed time; the PC downloads the file | the file once: ~5-10 MB per second recorded | `agent = "http://10.8.0.2:8080"` |
+| A node anywhere (LAN or VPN) | The node records itself at an agreed time; the PC downloads the file | the file once: ~5-10 MB per second recorded | `agent = "https://10.8.0.2:8080"` |
 
 The third way is the one for WireGuard. The PC picks a start time a few
 seconds ahead, every agent node records its own radio at that moment (and
@@ -97,11 +97,12 @@ Notes:
 - **MTU:** 1420 suits Ethernet and most fibre. Over PPPoE, LTE or a tunnel
   in a tunnel, lower it (1380, then 1280) if large downloads stall while
   ping works.
-- **Firewall:** the sdrbox firewall (`scripts/firewall.sh`) only lets
-  private networks reach the dashboard and SoapyRemote ports, and its
-  default `SDR_ALLOWED_NETS` already includes `10.0.0.0/8`. If you chose
-  another VPN subnet, add it there. The WireGuard port itself is not
-  touched by it.
+- **Firewall:** the sdrbox firewall (`scripts/firewall.sh`) lets the networks
+  in `SDR_ALLOWED_NETS` reach the dashboard; its default already includes
+  `10.0.0.0/8`. SoapyRemote is deliberately narrower: on each node put the
+  hub/main box's exact VPN address in `SDR_SOAPYREMOTE_NETS` (for example
+  `10.8.0.1/32`), never the whole `/24`. The WireGuard port itself is not
+  touched by this table.
 - Pick a subnet that neither your LAN nor the node's LAN uses.
 
 ## 2. Clocks: chrony everywhere
@@ -167,11 +168,31 @@ sudo sdrbox check
 sudo systemctl restart sdrbox
 ```
 
-The node then answers on its dashboard port (8080) under
+The node then answers on its configured HTTPS listener (port 8080 by default) under
 `/api/tdoa-node`; see `sdrbox.tdoa_node` for the full API. It only ever
 records: nothing is transmitted, the radio is leased like a station
 takes it (a busy radio answers "busy" instead of being shared), and the
 files are deleted once the PC has fetched them (or after an hour).
+
+The example below addresses this node by its stable WireGuard IP. Add that
+address to the managed certificate before copying it to the PC:
+
+```sh
+# on pi-north
+sudo sdrbox certificate --ip-san 10.8.0.2
+sudo systemctl restart sdrbox
+openssl x509 -in /etc/sdrbox/tls/server.crt -noout -fingerprint -sha256
+```
+
+Issuing the certificate changes its fingerprint. Verify the new fingerprint
+over a trusted local/SSH session, then securely copy
+`/etc/sdrbox/tls/server.crt` to
+`/etc/sdrbox/certs/pi-north.crt` on the PC. Future packaged
+`certificate --if-missing` runs preserve this configured SAN. Repeat the
+explicit `--ip-san` command and re-copy the certificate if the VPN address
+changes. A stable DNS name is also supported with `--dns-san`; use that name
+in `agent` and resolve it to the VPN address through private DNS or
+`/etc/hosts`.
 
 ## 4. The PC
 
@@ -190,9 +211,17 @@ In the nodes file (`/etc/sdrbox/tdoa-nodes.toml`):
 lat = 47.0300
 lon = 8.0100
 alt = 460
-agent = "http://10.8.0.2:8080"
+agent = "https://10.8.0.2:8080"
 token_file = "/etc/sdrbox/tokens/pi-north"
+ca_cert = "/etc/sdrbox/certs/pi-north.crt" # copied self-signed leaf cert, or its CA
 ```
+
+HTTPS uses normal hostname/IP and certificate verification: a raw IP in
+`agent` must be present in the certificate's IP SAN. `ca_cert` names the copied
+self-signed leaf certificate, or the CA certificate that issued it; it is used
+for status, control and recording downloads. Plain HTTP remains available only
+when the node listener was explicitly configured without TLS (for example
+inside an already protected test network).
 
 and, if needed, in the `tdoa:` section of the stations file:
 

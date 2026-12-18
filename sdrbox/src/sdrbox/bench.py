@@ -36,9 +36,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import biastee, sdrdsp_jobs
+from . import biastee, oscompat, sdrdsp_jobs
 from . import config as cfg
 from .paths import native
+from .processio import bounded_communicate
 from .units import format_hz, parse_freq, parse_hz
 
 DEFAULT_REPORT_DIR = native("/var/lib/sdrbox/bench")
@@ -55,6 +56,8 @@ RATE_FAIL_PCT = 0.5
 PPM_DRIFT_WARN = 1.0
 # A radio on the 10 MHz reference reads within this of 0 ppm when it is locked.
 LOCKED_PPM_FAIL = 0.2
+BENCH_STDOUT_MAX = 2 * 1024 * 1024
+BENCH_STDERR_MAX = 512 * 1024
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 
@@ -84,19 +87,27 @@ class Outcome:
 
 def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             list(argv),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
             stdin=subprocess.DEVNULL,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **oscompat.GROUP,
         )
-    except subprocess.TimeoutExpired:
-        return 124, f"no answer after {timeout:g} s"
     except OSError as exc:
         return 126, f"cannot run: {exc}"
-    return proc.returncode, proc.stdout + proc.stderr
+    result = bounded_communicate(
+        proc,
+        timeout,
+        stdout_limit=BENCH_STDOUT_MAX,
+        stderr_limit=BENCH_STDERR_MAX,
+        stop=lambda: oscompat.signal_group(proc.pid, oscompat.SIGKILL),
+    )
+    if result.timed_out:
+        return 124, f"no answer after {timeout:g} s"
+    if result.error:
+        return 125, result.error
+    return result.returncode, result.stdout + result.stderr
 
 
 def plan(

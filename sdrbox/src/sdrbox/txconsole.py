@@ -54,6 +54,13 @@ from typing import Any
 from . import oscompat, units
 from .config import ConfigError
 from .paths import native
+from .processio import (
+    MAX_LINE_BYTES,
+    OutputLineTooLong,
+    ProcessOutput,
+    bounded_communicate,
+    bounded_output_lines,
+)
 from .units import format_hz
 
 OWNER = "TX console"
@@ -77,6 +84,16 @@ TEXT_MAX = 40
 BEACON_TEXT = re.compile(r"[A-Za-z0-9 /?.,=-]*")
 STOP_GRACE = 3.0  # seconds between Ctrl-C and kill
 START_SLACK = 15.0  # radio start-up on top of the planned length
+TX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
+TX_RETAINED_LINE_BYTES = 4 * 1024
+TX_AUDIT_OUTPUT_BYTES = 16 * 1024
+TX_OUTPUT_DRAIN_GRACE = 0.5
+TX_CONTROL_STDOUT_BYTES = 64 * 1024
+TX_CONTROL_STDERR_BYTES = 16 * 1024
+TX_CONTROL_ERROR_BYTES = 4 * 1024
+TX_BANDS_TIMEOUT = 30.0
+TX_CHECK_TIMEOUT = 60.0
+TX_CONTROL_JOBS = 2
 
 # Stand-in for sdrdsp under --simulate: says what it would do, sends nothing.
 SIMULATED = r"""
@@ -99,6 +116,10 @@ class ConsoleError(Exception):
     def __init__(self, message: str, status: int = 409):
         super().__init__(message)
         self.status = status
+
+
+class _ControlBusy(RuntimeError):
+    """The small TX preflight process budget is already in use."""
 
 
 @dataclass(frozen=True)
@@ -159,6 +180,35 @@ def _now_iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
 
 
+def _bounded_utf8(text: str, maximum: int) -> str:
+    """Keep a display string inside an encoded-byte budget."""
+    raw = text.encode("utf-8", "replace")
+    if len(raw) <= maximum:
+        return text
+    suffix = b"... [truncated]"
+    if maximum <= len(suffix):
+        return suffix[:maximum].decode("ascii", "ignore")
+    return raw[: maximum - len(suffix)].decode("utf-8", "ignore") + suffix.decode()
+
+
+def _bounded_json_text(text: str, maximum: int) -> str:
+    """Truncate text until its JSON string representation fits ``maximum``."""
+    if len(json.dumps(text, ensure_ascii=True).encode("utf-8")) <= maximum:
+        return text
+    suffix = "... [truncated]"
+    if len(json.dumps(suffix).encode("utf-8")) > maximum:
+        return ""
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = text[:middle] + suffix
+        if len(json.dumps(candidate, ensure_ascii=True).encode("utf-8")) <= maximum:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + suffix
+
+
 @dataclass
 class Armed:
     id: str
@@ -181,6 +231,9 @@ class Transmission:
     stop_reason: str | None = None
     ended: float | None = None
     exit_code: int | None = None
+    audit_error: str | None = None
+    output_error: str | None = None
+    output_done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def view(self, now: float) -> dict:
         r = self.armed.request
@@ -199,6 +252,8 @@ class Transmission:
             "on_air": self.ended is None,
             "stop_reason": self.stop_reason,
             "exit_code": self.exit_code,
+            "audit_error": self.audit_error,
+            "output_error": self.output_error,
             "lines": list(self.lines)[-20:],
         }
 
@@ -214,7 +269,7 @@ class TxConsole:
         token_set: bool,
         switch: Path | None = None,
         popen: Callable[..., Any] = subprocess.Popen,
-        run: Callable[..., Any] = subprocess.run,
+        control_popen: Callable[..., Any] = subprocess.Popen,
         clock: Callable[[], float] = time.time,
         simulate: bool | None = None,
     ):
@@ -225,17 +280,23 @@ class TxConsole:
         self.switch = TX_SWITCH if switch is None else switch
         self.token_set = token_set
         self.popen = popen
-        self.run = run
+        self.control_popen = control_popen
         self.clock = clock
         self._simulate = simulate
         self.armed: dict[str, Armed] = {}
         self.current: Transmission | None = None
         self.last: Transmission | None = None
         self._lock = threading.RLock()
+        # Serialises stop, watchdog signals and finalisation without holding
+        # the state lock while guard.end() restarts receive stations.
+        # RLock also keeps a synchronous manager listener safe if it inspects
+        # or controls the console while guard.end() emits station events.
+        self._transition_lock = threading.RLock()
         self._bands: list | None = None
         self._bands_file: str | None = None
         self._bands_error: str | None = None
         self._bands_retry = 0.0
+        self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
 
     # -- what is allowed ----------------------------------------------------
     @property
@@ -342,28 +403,75 @@ class TxConsole:
             return self._bands or []
         base, cwd = self._sdrdsp()
         try:
-            res = self.run([*base, "tx-bands"], cwd=cwd, capture_output=True, text=True, timeout=30)
+            res = self._control([*base, "tx-bands"], cwd, TX_BANDS_TIMEOUT)
+            if res.returncode:
+                raise RuntimeError(self._control_detail(res))
             data = json.loads(res.stdout)
+            if not isinstance(data, dict) or not isinstance(data.get("bands"), list):
+                raise ValueError("tx-bands did not return a bands object")
             self._bands, self._bands_file = data["bands"], data.get("file")
             self._bands_error = None
-        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
-            self._bands_retry = time.monotonic() + BANDS_RETRY
-            self._bands_error = f"cannot run sdrdsp ({' '.join(base)} tx-bands): {exc}"
+        except (OSError, RuntimeError, ValueError) as exc:
+            # Capacity is transient; an actual command/format failure is held
+            # briefly because the dashboard polls this method.
+            if not isinstance(exc, _ControlBusy):
+                self._bands_retry = time.monotonic() + BANDS_RETRY
+            detail = _bounded_utf8(str(exc) or type(exc).__name__, TX_CONTROL_ERROR_BYTES)
+            self._bands_error = f"cannot run sdrdsp ({' '.join(base)} tx-bands): {detail}"
         return self._bands or []
+
+    def _control(self, argv: list[str], cwd: Path | None, timeout: float) -> ProcessOutput:
+        """Run a short sdrdsp query with bounded pipes and an absolute lifetime."""
+        if not self._control_slots.acquire(blocking=False):
+            raise _ControlBusy(
+                f"{TX_CONTROL_JOBS} TX preflight commands are already running; retry shortly"
+            )
+        try:
+            proc = self.control_popen(
+                argv,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+                **oscompat.GROUP,
+            )
+            result = bounded_communicate(
+                proc,
+                timeout,
+                stdout_limit=TX_CONTROL_STDOUT_BYTES,
+                stderr_limit=TX_CONTROL_STDERR_BYTES,
+                stop=lambda: oscompat.signal_group(proc.pid, oscompat.SIGKILL),
+            )
+            if result.error:
+                raise RuntimeError(result.error)
+            return result
+        finally:
+            self._control_slots.release()
+
+    @staticmethod
+    def _control_detail(result: ProcessOutput) -> str:
+        """A safe diagnostic from an already bounded child result."""
+        text = (result.stderr or result.stdout).strip()
+        line = text.splitlines()[-1] if text else f"exit {result.returncode}"
+        return _bounded_utf8(line, TX_CONTROL_ERROR_BYTES)
 
     def _check(self, argv: list[str]) -> dict:
         base, cwd = self._sdrdsp()
         try:
-            res = self.run(
-                [*base, *argv, "--check"], cwd=cwd, capture_output=True, text=True, timeout=60
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ConsoleError(f"cannot run sdrdsp to check the request: {exc}", 503) from None
+            res = self._control([*base, *argv, "--check"], cwd, TX_CHECK_TIMEOUT)
+        except _ControlBusy as exc:
+            raise ConsoleError(str(exc), 429) from None
+        except (OSError, RuntimeError) as exc:
+            detail = _bounded_utf8(str(exc) or type(exc).__name__, TX_CONTROL_ERROR_BYTES)
+            raise ConsoleError(f"cannot run sdrdsp to check the request: {detail}", 503) from None
         try:
             plan = json.loads(res.stdout.strip().splitlines()[-1])
+            if not isinstance(plan, dict):
+                raise ValueError("plan is not an object")
         except (ValueError, IndexError):
-            tail = (res.stderr or res.stdout or "").strip().splitlines()[-1:] or ["no output"]
-            raise ConsoleError(f"sdrdsp refused: {tail[0]}", 422) from None
+            detail = self._control_detail(res) if (res.stderr or res.stdout) else "no output"
+            raise ConsoleError(f"sdrdsp refused: {detail}", 422) from None
         if not plan.get("ok"):
             raise ConsoleError(f"refused: {plan.get('refused', 'unknown reason')}", 422)
         return plan
@@ -605,7 +713,10 @@ class TxConsole:
                 argv,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
+                # A text iterator's readline grows without limit when a broken
+                # transmitter never writes a newline. Drain bounded bytes in
+                # _read(), like the ordinary decoder supervisor does.
+                bufsize=0,
                 **oscompat.GROUP,  # Ctrl-C from Stop reaches sdrdsp only
             )
         except Exception as exc:
@@ -637,11 +748,54 @@ class TxConsole:
     def _read(self, tx: Transmission) -> None:
         out = getattr(tx.proc, "stdout", None)
         if out is None:
+            tx.output_done.set()
             return
-        with contextlib.suppress(Exception):
-            for line in out:
+        try:
+            for line in bounded_output_lines(out, TX_OUTPUT_LINE_BYTES):
                 if line := line.rstrip():
-                    tx.lines.append(line)
+                    with self._lock:
+                        tx.lines.append(_bounded_utf8(line, TX_RETAINED_LINE_BYTES))
+        except OutputLineTooLong as exc:
+            detail = str(exc).replace("decoder output", "transmitter output")
+            self._output_failure(tx, detail)
+        except (OSError, ValueError) as exc:
+            self._output_failure(tx, f"cannot read transmitter output: {exc}")
+        finally:
+            tx.output_done.set()
+
+    def _output_failure(self, tx: Transmission, detail: str) -> None:
+        """Fail closed on an output-contract violation and make it observable."""
+        detail = _bounded_utf8(detail, TX_RETAINED_LINE_BYTES)
+        with self._lock:
+            if tx.output_error is None:
+                tx.output_error = detail
+            if tx.stop_reason is None:
+                tx.stop_reason = "transmitter output failure"
+            tx.lines.append(
+                _bounded_utf8(f"ERROR: {detail}; transmitter stopped", TX_RETAINED_LINE_BYTES)
+            )
+        # This is deliberately outside the state lock. Stopping RF must never
+        # wait for a page, audit write or output reader.
+        self._signal(tx, oscompat.SIGKILL)
+
+    def _audit_output(self, tx: Transmission) -> list[str]:
+        """A newest-prioritised selection whose JSON representation has a hard cap."""
+        with self._lock:
+            recent = list(tx.lines)[-5:]
+        remaining = TX_AUDIT_OUTPUT_BYTES - 2  # JSON list brackets
+        selected: list[str] = []
+        for line in reversed(recent):
+            if remaining <= 3:
+                break
+            value = _bounded_json_text(line, remaining)
+            encoded = len(json.dumps(value, ensure_ascii=True).encode("utf-8"))
+            if selected:
+                encoded += 1  # comma
+            if encoded > remaining:
+                break
+            selected.append(value)
+            remaining -= encoded
+        return list(reversed(selected))
 
     def _signal(self, tx: Transmission, sig: int) -> None:
         with contextlib.suppress(OSError, ProcessLookupError):
@@ -655,57 +809,103 @@ class TxConsole:
         interrupted_at = None
         while tx.proc.poll() is None:
             now = self.clock()
-            if tx.stop_reason is None and now >= tx.until:
-                tx.stop_reason = "max_seconds"
-            if tx.stop_reason is not None:
-                if interrupted_at is None:
-                    interrupted_at = now
-                    self._signal(tx, signal.SIGINT)
-                elif now - interrupted_at >= STOP_GRACE:
-                    self._signal(tx, oscompat.SIGKILL)
+            with self._transition_lock:
+                with self._lock:
+                    if tx.stop_reason is None and now >= tx.until:
+                        tx.stop_reason = "max_seconds"
+                    stopping = tx.stop_reason is not None
+                if stopping:
+                    if interrupted_at is None:
+                        interrupted_at = now
+                        self._signal(tx, signal.SIGINT)
+                    elif now - interrupted_at >= STOP_GRACE:
+                        self._signal(tx, oscompat.SIGKILL)
             time.sleep(tick)
+        if not tx.output_done.wait(TX_OUTPUT_DRAIN_GRACE):
+            # A descendant may have inherited stdout after the transmitter
+            # exited. End the whole process group; never wait indefinitely for
+            # an audit tail or let that descendant retain the pipe forever.
+            self._output_failure(tx, "transmitter output pipe did not close after exit")
+            tx.output_done.wait(0.1)
         self._finish(tx, leased)
 
     def _finish(self, tx: Transmission, leased: bool) -> None:
-        tx.ended = self.clock()
-        tx.exit_code = tx.proc.poll()
-        if leased:
-            self.manager.leases.release(tx.armed.device_key, OWNER)
-        resumed = self.guard.end(f"TX console: {tx.stop_reason or 'transmission ended'}")
-        with self._lock:
-            if self.current is tx:
-                self.current = None
-            self.last = tx
-        with contextlib.suppress(ConsoleError):
-            self.audit(
-                "ended",
-                arm_id=tx.armed.id,
-                device=tx.armed.device,
-                freq=tx.armed.request["freq"],
-                mode=tx.armed.request["mode"],
-                seconds=round(tx.ended - tx.started, 1),
-                exit_code=tx.exit_code,
-                stopped=tx.stop_reason,
-                resumed=resumed.get("resumed", []),
-                output=list(tx.lines)[-5:],
-            )
+        ended = self.clock()
+        exit_code = tx.proc.poll()
+        if tx.output_error and exit_code == 0:
+            exit_code = 1
+        # Stop and completion share the transition lock. Do not expose
+        # current=None until the `ended` audit has either been fsynced or its
+        # failure has been made visible in the final state and feed event.
+        with self._transition_lock:
+            if leased:
+                self.manager.leases.release(tx.armed.device_key, OWNER)
+            resumed = self.guard.end(f"TX console: {tx.stop_reason or 'transmission ended'}")
+            try:
+                ended_data = {
+                    "arm_id": tx.armed.id,
+                    "device": tx.armed.device,
+                    "freq": tx.armed.request["freq"],
+                    "mode": tx.armed.request["mode"],
+                    "seconds": round(ended - tx.started, 1),
+                    "exit_code": exit_code,
+                    "stopped": tx.stop_reason,
+                    "resumed": resumed.get("resumed", []),
+                    "output": self._audit_output(tx),
+                }
+                if tx.output_error:
+                    ended_data["output_error"] = tx.output_error
+                self.audit("ended", **ended_data)
+            except ConsoleError as exc:
+                ended_error = str(exc)
+                tx.audit_error = (
+                    f"{tx.audit_error}; {ended_error}" if tx.audit_error else ended_error
+                )
+            with self._lock:
+                tx.ended = ended
+                tx.exit_code = exit_code
+                if self.current is tx:
+                    self.current = None
+                self.last = tx
         self.manager.publish(
             "sdrbox",
-            {"event": "tx", "state": "off air", "exit_code": tx.exit_code, "why": tx.stop_reason},
+            {
+                "event": "tx",
+                "state": "off air",
+                "exit_code": tx.exit_code,
+                "why": tx.stop_reason,
+                "audit_error": tx.audit_error,
+                "output_error": tx.output_error,
+            },
         )
 
     def stop(self, client: str, reason: str = "stopped by hand") -> dict:
-        with self._lock:
-            tx = self.current
-            self.armed.clear()
-        if tx is None:
-            return {"on_air": False}
-        if tx.stop_reason is None:
-            tx.stop_reason = reason
-            self._signal(tx, signal.SIGINT)
-        with contextlib.suppress(ConsoleError):
-            self.audit("stop", client=client, arm_id=tx.armed.id, reason=reason)
-        return tx.view(self.clock())
+        with self._transition_lock:
+            with self._lock:
+                tx = self.current
+                self.armed.clear()
+                if tx is None:
+                    return {"on_air": False}
+                stopping = tx.stop_reason is not None
+            if not stopping:
+                # Stop RF first: a slow or unavailable audit filesystem must
+                # never prolong a transmission.  The transition lock keeps
+                # _finish() out until the stop audit attempt below completes,
+                # so a fast child still cannot publish `ended` ahead of it.
+                with self._lock:
+                    tx.stop_reason = reason
+                self._signal(tx, signal.SIGINT)
+                try:
+                    self.audit("stop", client=client, arm_id=tx.armed.id, reason=reason)
+                except ConsoleError as exc:
+                    # Stopping is the safety-critical action, so an unavailable
+                    # audit disk must not prevent it. Keep that loss visible in
+                    # the immediate response and in the final state instead.
+                    with self._lock:
+                        tx.audit_error = str(exc)
+            with self._lock:
+                view = tx.view(self.clock())
+        return view
 
     def shutdown(self) -> None:
         tx = self.current
@@ -762,12 +962,18 @@ class TxConsole:
         }
 
     def summary(self) -> dict:
-        cur = self.current
-        return {
+        with self._lock:
+            cur, last = self.current, self.last
+        out = {
             "enabled": not self.reasons(),
             "on_air": bool(cur),
             "freq": format_hz(cur.armed.request["freq"]) if cur else None,
         }
+        if last and last.audit_error:
+            out["audit_error"] = last.audit_error
+        if last and last.output_error:
+            out["output_error"] = last.output_error
+        return out
 
     # -- API ---------------------------------------------------------------------
     def routes(self, app: Any) -> None:

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sqlite3
 import threading
 import time
 
@@ -76,6 +77,17 @@ def test_add_search_filters(store):
     assert store.search(since=t0 + 15, until=t0 + 35)["total"] == 2
     page = store.search(limit=2, offset=2)
     assert page["total"] == 5 and [m["kind"] for m in page["items"]] == ["aprs", "ism"]
+
+
+def test_materialized_query_and_panel_row_limits_are_absolute(store, monkeypatch):
+    run_id = store.start_run("replay", "ism", "capture", {})
+    for i in range(4):
+        store.add("ism", {**ISM, "id": i}, 100 + i, "rtl_433", run_id=run_id)
+    monkeypatch.setattr(store_mod, "MAX_MATERIALIZED", 2)
+    monkeypatch.setattr(store_mod, "MAX_PANEL_ROWS", 2)
+    assert len(store.search(limit=999)["items"]) == 2
+    assert len(store.run_messages(run_id, 999)) == 2
+    assert len(store.rows("ism", 0, 999)) == 2
 
 
 def test_like_fallback_matches_fts(tmp_path):
@@ -216,6 +228,20 @@ def test_aircraft_poller_dedupes(store, tmp_path):
     assert poller._last == {}
 
 
+def test_aircraft_poller_rejects_oversize_and_linked_decoder_files(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(store_mod, "AIRCRAFT_JSON_MAX_BYTES", 64)
+    poller = AircraftPoller(store)
+    path = tmp_path / "aircraft.json"
+    path.write_bytes(b'{"aircraft":[]}' + b" " * 128)
+    assert poller.poll_file("adsb", path) == 0
+    target = tmp_path / "target.json"
+    _aircraft(target, 1000, [ADSB])
+    path.unlink()
+    path.symlink_to(target)
+    assert poller.poll_file("adsb", path) == 0
+    assert store.count() == 0
+
+
 SECTIONS = {
     "devices": {
         "rtl1": {"match": {"driver": "rtlsdr", "serial": "00000001"}},
@@ -344,6 +370,15 @@ def test_api_messages(client):
     assert client.get("/static/store.js").status_code == 200
 
 
+def test_api_csv_stream_crosses_keyset_pages(client, store):
+    store.add_many([("bulk", {"text": f"row {i}"}, float(i), None) for i in range(1005)])
+    response = client.get("/api/messages/export.csv?station=bulk&limit=2000")
+    assert response.status_code == 200
+    lines = response.text.strip().splitlines()
+    assert len(lines) == 1006 and lines[0].startswith("time,station,kind")
+    assert all(",bulk," in line for line in lines[1:])
+
+
 class Args:
     db = None
     no_store = False
@@ -421,6 +456,32 @@ def test_csv_cells_never_start_a_formula():
     assert Store._csv_cell("@SUM") == "'@SUM"
     assert Store._csv_cell("DLH4AB") == "DLH4AB"
     assert Store._csv_cell("") == ""
+
+
+def test_csv_stream_is_a_bounded_snapshot(tmp_path):
+    store = Store(tmp_path / "messages.db")
+    try:
+        store.add_many([("a", {"text": f"row {i}"}, float(i), None) for i in range(1005)])
+        stream = store.iter_csv(limit=2000)
+        assert next(stream).startswith("time,station,kind")
+        first = next(stream)  # fetches the first bounded keyset page
+        store.add("c", {"text": "after snapshot"}, 3000.0)
+        # The paused response has no live read transaction, so it cannot pin
+        # the WAL or stop a checkpoint while the client is slow.
+        with sqlite3.connect(store.path) as probe:
+            assert probe.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+        text = first + "".join(stream)
+        assert text.count("\n") == 1005
+        assert "after snapshot" not in text
+        cancelled = store.iter_csv(limit=100)
+        next(cancelled)  # header
+        next(cancelled)  # fetches one bounded page
+        cancelled.close()
+        # Closing a cancelled response releases its independent connection.
+        with sqlite3.connect(store.path) as probe:
+            assert probe.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    finally:
+        store.close()
 
 
 def test_classify_acars():

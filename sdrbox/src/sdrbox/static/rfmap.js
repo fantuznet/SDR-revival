@@ -424,6 +424,9 @@
 
   let radios = [];
   async function loadRadios() {
+    // A previous selection may be rebuilt after a measurement. Do not let a
+    // fast second click race the in-flight refresh and observe an empty value.
+    $("rm-m-go").disabled = true;
     try {
       const r = await api("/api/rfmap/radios?" + new URLSearchParams({freq: $("rm-freq").value.trim()}));
       if (!r.ok) return;

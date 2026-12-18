@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ipaddress
+import socket
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -88,6 +92,66 @@ def _describe(station: cfg.Station | None) -> str:
     return f"{station.name}: {station.run} {detail}".rstrip()
 
 
+def loopback_bind(host: str) -> bool:
+    """Whether a listener is confined to this computer."""
+    value = host.strip().lower().strip("[]")
+    if value == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
+def trusted_hosts(bind: str, extra: list[str] | tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Host headers expected for a local or wildcard listener.
+
+    Wildcard binds cannot tell us every DNS alias. The machine name, its
+    mDNS spelling and locally resolved addresses cover normal LAN use;
+    --trusted-host adds reverse-proxy or site-specific names explicitly.
+    """
+    found = {"localhost", "127.0.0.1", "::1"}
+
+    def add(value: str | None) -> None:
+        value = (value or "").strip().lower().rstrip(".").strip("[]")
+        if value and not any(c.isspace() for c in value):
+            found.add(value)
+
+    wildcard = bind in ("0.0.0.0", "::", "[::]")
+    if not wildcard:
+        add(bind)
+    # Never make startup depend on DNS/NSS. Literal destination IPs are
+    # checked against the ASGI socket by TrustedHosts; site aliases are
+    # explicit --trusted-host entries.
+    names = {socket.gethostname()}
+    for name in names:
+        add(name)
+        if name and "." not in name:
+            add(name + ".local")
+    for value in extra:
+        add(value)
+    return tuple(sorted(found))
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def http_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise argparse.ArgumentTypeError("must be an http(s) URL without user information")
+    return value
+
+
 def cmd_status(args, out) -> int:
     try:
         conf = cfg.load(args.config)
@@ -113,13 +177,50 @@ def cmd_serve(args, out) -> int:
     except cfg.ConfigError as exc:
         out.write(f"error: {exc}\n")
         return 2
+    import ssl
+
     import uvicorn
 
+    from .certificates import CertificateError, validate_server_pair
     from .commands import Settings, location_of
     from .manager import Manager
     from .web import create_app
 
     token = read_token(args.token_file, out)
+    tls = bool(args.ssl_certfile or args.ssl_keyfile)
+    if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
+        out.write("error: --ssl-certfile and --ssl-keyfile must be supplied together.\n")
+        return 2
+    if tls:
+        try:
+            validate_server_pair(args.ssl_certfile, args.ssl_keyfile)
+        except CertificateError as exc:
+            out.write(f"error: {exc}\n")
+            return 2
+    if token is None and not loopback_bind(args.host) and not args.allow_open_network:
+        out.write(
+            f"error: refusing an unauthenticated dashboard on {args.host}. "
+            "Create a token with `sudo sdrbox token`, bind to 127.0.0.1, or "
+            "explicitly accept the risk with --allow-open-network.\n"
+        )
+        return 2
+    if token is None and args.allow_open_network:
+        out.write(
+            "warning: dashboard authentication is disabled on a network listener; "
+            "anyone who can reach it can control the radios.\n"
+        )
+    if token is not None and not loopback_bind(args.host) and not tls:
+        if not args.allow_plaintext_auth:
+            out.write(
+                f"error: refusing token authentication over plaintext HTTP on {args.host}; "
+                "use --ssl-certfile and --ssl-keyfile, bind to 127.0.0.1, or explicitly "
+                "accept credential replay risk with --allow-plaintext-auth.\n"
+            )
+            return 2
+        out.write(
+            "warning: token authentication is crossing a plaintext network listener; "
+            "LAN observers can replay the token or session cookie.\n"
+        )
     stations_file = None
     if args.allow_edit:
         from .editor import StationsFile
@@ -159,26 +260,94 @@ def cmd_serve(args, out) -> int:
         extensions=exts,
         token=token,
         stations_file=stations_file,
+        trusted_hosts=trusted_hosts(args.host, args.trusted_host),
+        secure_cookie=args.secure_cookie or tls,
+        max_event_clients=args.event_clients,
     )
     # Open dashboards hold /api/events streams; without a time limit they
     # would keep sdrbox (and its jobs) from stopping until systemd kills it.
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info", timeout_graceful_shutdown=2)
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        log_level="info",
+        timeout_graceful_shutdown=2,
+        limit_concurrency=args.http_concurrency,
+        backlog=args.http_backlog,
+        ssl_certfile=args.ssl_certfile,
+        ssl_keyfile=args.ssl_keyfile,
+        ssl_version=ssl.PROTOCOL_TLS_SERVER,
+    )
     return 0
 
 
 DEFAULT_TOKEN_FILE = native("/etc/sdrbox/token")
+DEFAULT_TLS_CERT_FILE = native("/etc/sdrbox/tls/server.crt")
+DEFAULT_TLS_KEY_FILE = native("/etc/sdrbox/tls/server.key")
+
+
+def _safe_root_directory(info) -> bool:
+    """A root-controlled directory, or a root sticky boundary such as /tmp.
+
+    Sticky directories prevent an unprivileged user from replacing another
+    owner's entries. Every descendant is still opened without following links
+    and must itself be root-owned and non-writable, so accepting `/tmp` here
+    does not accept an attacker-owned child.
+    """
+    import stat
+
+    writable = bool(info.st_mode & 0o022)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == 0
+        and (not writable or bool(info.st_mode & stat.S_ISVTX))
+    )
+
+
+def _private_root_directory(info) -> bool:
+    """A root-owned directory in which another user cannot create entries."""
+
+    import stat
+
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
 
 
 def read_token(path: str | None, out) -> str | None:
-    """The dashboard token, or None (no login) when the file is absent or empty."""
+    """Read one small regular token without following a final symlink."""
     if not path:
         return None
+    import os
+    import stat
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    handle = -1
     try:
-        text = Path(path).read_text().strip()
+        before = os.lstat(path)
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError("not a regular file")
+        handle = os.open(path, flags)
+        opened = os.fstat(handle)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise OSError("token path changed while opening")
+        raw = os.read(handle, 4097)
+        if len(raw) > 4096:
+            raise OSError("larger than 4096 bytes")
+        text = raw.decode().strip()
     except FileNotFoundError:
         return None
-    except PermissionError:
-        sys.exit(f"error: cannot read the token file {path} (it must be readable by this user)")
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.exit(f"error: cannot safely read the token file {path}: {exc}")
+    finally:
+        if handle >= 0:
+            os.close(handle)
     if text:
         out.write(f"Dashboard login required (token from {path})\n")
     return text or None
@@ -188,28 +357,293 @@ def cmd_token(args, out) -> int:
     """Write a new random dashboard token, readable by root and group plugdev."""
     import os
     import secrets
+    import stat
+    import tempfile
 
     path = Path(args.file)
-    value = secrets.token_urlsafe(24)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(value + "\n")
-    os.chmod(path, 0o640)
-    try:
-        import grp
+    if not path.name or path.name in (".", ".."):
+        out.write(f"error: invalid token path {path}\n")
+        return 2
 
-        os.chown(path, -1, grp.getgrnam(args.group).gr_gid)
-    except ImportError:
-        pass  # Windows: the file sits in the user's own profile
-    except (KeyError, PermissionError):
-        out.write(f"note: could not give group {args.group} read access to {path}\n")
-    out.write(f"{value}\n")
-    out.write(
-        f"Wrote {path}. Restart the dashboard to use it: sudo systemctl restart sdrbox\n"
-        "Log in with this token in the browser; scripts send it as "
-        "'Authorization: Bearer <token>'.\n"
-    )
+    # On POSIX, keep the parent open and do every lookup/replacement relative
+    # to that descriptor. A custom --file under a renamed/symlinked parent can
+    # then never redirect root's reads, chmod/chown or atomic replacement.
+    anchored = os.name != "nt" and os.open in os.supports_dir_fd
+    is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    parent_fd: int | None = None
+    parent_info = None
+
+    def open_root_parent() -> int:
+        """Open/create a root-owned parent without following any symlink."""
+        absolute = Path(os.path.abspath(path.parent))
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        handle = os.open(absolute.anchor or "/", flags)
+        walked = Path(absolute.anchor)
+        try:
+            for part in absolute.parts[1:]:
+                walked /= part
+                try:
+                    child = os.open(part, flags, dir_fd=handle)
+                except FileNotFoundError:
+                    os.mkdir(part, 0o755, dir_fd=handle)
+                    child = os.open(part, flags, dir_fd=handle)
+                info = os.fstat(child)
+                if not _safe_root_directory(info):
+                    os.close(child)
+                    raise OSError(f"unsafe token directory component {walked}")
+                os.close(handle)
+                handle = child
+            return handle
+        except BaseException:
+            os.close(handle)
+            raise
+
+    try:
+        if anchored and is_root:
+            parent_fd = open_root_parent()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if anchored and parent_fd is None:
+            parent_fd = os.open(
+                path.parent,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+            )
+        if parent_fd is not None:
+            parent_info = os.fstat(parent_fd)
+            if not stat.S_ISDIR(parent_info.st_mode):
+                raise OSError(f"token parent is not a directory: {path.parent}")
+            # Sticky directories such as /tmp are safe traversal boundaries,
+            # but not safe destinations: another user could pre-create the
+            # requested basename and make --if-missing retain a known token.
+            if is_root and not _private_root_directory(parent_info):
+                raise OSError(
+                    f"refusing root token creation in writable/unowned directory {path.parent}"
+                )
+    except OSError as exc:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        out.write(f"error: cannot safely open token directory {path.parent}: {exc}\n")
+        return 2
+
+    def entry_stat(name: str):
+        if parent_fd is not None:
+            return os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        return (path.parent / name).lstat()
+
+    def entry_open(name: str, flags: int, mode: int = 0o600) -> int:
+        if parent_fd is not None:
+            return os.open(name, flags, mode, dir_fd=parent_fd)
+        return os.open(path.parent / name, flags, mode)
+
+    def existing() -> tuple[int | None, str | None]:
+        try:
+            before = entry_stat(path.name)
+        except FileNotFoundError:
+            return None, None
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError(f"refusing non-regular token path {path}")
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        try:
+            handle = entry_open(path.name, flags)
+        except OSError as exc:
+            raise OSError(f"cannot safely open token path {path}: {exc}") from exc
+        try:
+            info = os.fstat(handle)
+            if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != (
+                before.st_dev,
+                before.st_ino,
+            ):
+                raise OSError(f"token path changed while opening {path}")
+            raw = os.read(handle, 4097)
+            try:
+                text = raw.decode().strip() if len(raw) <= 4096 else ""
+            except UnicodeDecodeError:
+                text = ""
+            return handle, text
+        except BaseException:
+            os.close(handle)
+            raise
+
+    def root_ownership() -> tuple[int, int] | None:
+        if not hasattr(os, "geteuid") or os.geteuid() != 0:
+            return None
+        try:
+            import grp
+
+            return 0, grp.getgrnam(args.group).gr_gid
+        except ImportError:
+            return None  # Windows
+        except KeyError as exc:
+            raise OSError(f"group {args.group!r} does not exist") from exc
+
+    def work() -> int:
+        existing_fd: int | None = None
+        try:
+            existing_fd, old = existing()
+            ownership = root_ownership()
+        except OSError as exc:
+            if existing_fd is not None:
+                os.close(existing_fd)
+            out.write(f"error: {exc}\n")
+            return 2
+        if args.if_missing and old:
+            try:
+                assert existing_fd is not None
+                if hasattr(os, "fchmod"):
+                    os.fchmod(existing_fd, 0o640)
+                if ownership is not None:
+                    os.fchown(existing_fd, *ownership)
+                current, opened = entry_stat(path.name), os.fstat(existing_fd)
+                if not stat.S_ISREG(current.st_mode) or (
+                    current.st_dev,
+                    current.st_ino,
+                ) != (opened.st_dev, opened.st_ino):
+                    raise OSError("token path changed while setting permissions")
+            except OSError as exc:
+                out.write(f"error: cannot set token permissions on {path}: {exc}\n")
+                return 2
+            finally:
+                os.close(existing_fd)
+            return 0
+        if existing_fd is not None:
+            os.close(existing_fd)
+
+        value = secrets.token_urlsafe(24)
+        fd = -1
+        temporary: str | None = None
+        temporary_info = None
+        try:
+            if parent_fd is None:  # Windows fallback: same-folder atomic replacement.
+                fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+                temporary = Path(temp_path).name
+            else:
+                for _ in range(100):
+                    temporary = f".{path.name}.{secrets.token_hex(8)}"
+                    try:
+                        fd = entry_open(
+                            temporary,
+                            os.O_WRONLY
+                            | os.O_CREAT
+                            | os.O_EXCL
+                            | getattr(os, "O_CLOEXEC", 0)
+                            | getattr(os, "O_NOFOLLOW", 0),
+                        )
+                        break
+                    except FileExistsError:
+                        continue
+                else:
+                    raise OSError("cannot allocate a private temporary token file")
+            with os.fdopen(fd, "w") as fh:
+                fd = -1
+                fh.write(value + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fh.fileno(), 0o640)
+                if ownership is not None:
+                    os.fchown(fh.fileno(), *ownership)
+                temporary_info = os.fstat(fh.fileno())
+
+            check_fd, _ = existing()
+            if check_fd is not None:
+                os.close(check_fd)
+            current_temp = entry_stat(temporary)
+            if (
+                temporary_info is None
+                or not stat.S_ISREG(current_temp.st_mode)
+                or (
+                    current_temp.st_dev,
+                    current_temp.st_ino,
+                )
+                != (temporary_info.st_dev, temporary_info.st_ino)
+            ):
+                raise OSError("temporary token file changed before replacement")
+            if parent_fd is not None:
+                current_parent = os.stat(path.parent, follow_symlinks=False)
+                if parent_info is None or (
+                    current_parent.st_dev,
+                    current_parent.st_ino,
+                ) != (parent_info.st_dev, parent_info.st_ino):
+                    raise OSError("token parent changed before replacement")
+                os.replace(
+                    temporary,
+                    path.name,
+                    src_dir_fd=parent_fd,
+                    dst_dir_fd=parent_fd,
+                )
+                visible_parent = os.stat(path.parent, follow_symlinks=False)
+                if (
+                    visible_parent.st_dev,
+                    visible_parent.st_ino,
+                ) != (parent_info.st_dev, parent_info.st_ino):
+                    raise OSError("token parent changed during replacement")
+            else:
+                os.replace(path.parent / temporary, path)
+            temporary = None
+            if parent_fd is not None:
+                os.fsync(parent_fd)
+            else:
+                with contextlib.suppress(OSError, AttributeError):
+                    directory = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
+        except OSError as exc:
+            out.write(f"error: cannot write token atomically at {path}: {exc}\n")
+            return 2
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            if temporary:
+                with contextlib.suppress(OSError):
+                    if parent_fd is not None:
+                        os.unlink(temporary, dir_fd=parent_fd)
+                    else:
+                        os.unlink(path.parent / temporary)
+
+        if not args.quiet:
+            out.write(f"{value}\n")
+            out.write(
+                f"Wrote {path}. Restart the dashboard to use it: sudo systemctl restart sdrbox\n"
+                "Log in with this token in the browser; scripts send it as "
+                "'Authorization: Bearer <token>'.\n"
+            )
+        return 0
+
+    try:
+        return work()
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+
+
+def cmd_certificate(args, out) -> int:
+    """Create, validate or renew the packaged dashboard's TLS pair."""
+    from .certificates import CertificateError, ensure_certificate
+
+    try:
+        ensure_certificate(
+            Path(args.cert_file),
+            Path(args.key_file),
+            group=args.group,
+            if_missing=args.if_missing,
+            force=args.force,
+            days=args.days,
+            renew_before_days=args.renew_before_days,
+            dns_sans=tuple(args.dns_san),
+            ip_sans=tuple(args.ip_san),
+            quiet=args.quiet,
+            out=out,
+        )
+    except (CertificateError, OSError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
     return 0
 
 
@@ -229,13 +663,70 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_status
     )
     serve = sub.add_parser("serve", help="run jobs and the dashboard")
-    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="listen address (default 127.0.0.1; network binds need a token)",
+    )
     serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument(
+        "--trusted-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional accepted HTTP Host name (repeat for aliases or a reverse proxy)",
+    )
+    serve.add_argument(
+        "--allow-open-network",
+        action="store_true",
+        help="allow a non-loopback listener without a login token (unsafe)",
+    )
+    serve.add_argument(
+        "--allow-plaintext-auth",
+        action="store_true",
+        help="allow token login over non-loopback HTTP (unsafe compatibility mode)",
+    )
+    serve.add_argument(
+        "--ssl-certfile",
+        help="PEM TLS certificate (must be supplied with --ssl-keyfile)",
+    )
+    serve.add_argument(
+        "--ssl-keyfile",
+        help="PEM TLS private key (must be supplied with --ssl-certfile)",
+    )
+    serve.add_argument(
+        "--secure-cookie",
+        action="store_true",
+        help="mark login cookies Secure when HTTPS terminates at a reverse proxy",
+    )
+    serve.add_argument(
+        "--event-clients",
+        type=positive_int,
+        default=32,
+        metavar="N",
+        help="maximum simultaneous dashboard event streams (default 32)",
+    )
+    serve.add_argument(
+        "--http-concurrency",
+        type=positive_int,
+        default=256,
+        metavar="N",
+        help="maximum concurrent HTTP connections/tasks (default 256)",
+    )
+    serve.add_argument(
+        "--http-backlog",
+        type=positive_int,
+        default=256,
+        metavar="N",
+        help="maximum queued TCP connections awaiting acceptance (default 256)",
+    )
     serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
     serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")
     serve.add_argument("--health-log", default=str(native("/var/log/sdr-box/health.log")))
     serve.add_argument("--data-dir", help="recordings and decoder output (default /srv/sdr)")
-    serve.add_argument("--openwebrx-url", default=None, help="link shown on the dashboard")
+    serve.add_argument(
+        "--openwebrx-url", type=http_url, default=None, help="HTTP(S) link shown on the dashboard"
+    )
     serve.add_argument(
         "--token-file",
         default=str(DEFAULT_TOKEN_FILE),
@@ -260,7 +751,49 @@ def build_parser() -> argparse.ArgumentParser:
     tok = sub.add_parser("token", help="create a dashboard login token")
     tok.add_argument("--file", default=str(DEFAULT_TOKEN_FILE))
     tok.add_argument("--group", default="plugdev", help="group that may read the token file")
+    tok.add_argument(
+        "--if-missing",
+        action="store_true",
+        help="leave a valid non-empty existing token unchanged",
+    )
+    tok.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     tok.set_defaults(func=cmd_token)
+    certificate = sub.add_parser(
+        "certificate", help="create or renew a self-signed dashboard TLS certificate"
+    )
+    certificate.add_argument("--cert-file", default=str(DEFAULT_TLS_CERT_FILE))
+    certificate.add_argument("--key-file", default=str(DEFAULT_TLS_KEY_FILE))
+    certificate.add_argument(
+        "--group", default="sdrbox-tls", help="group that may read the private key"
+    )
+    certificate.add_argument(
+        "--if-missing",
+        action="store_true",
+        help="keep a valid pair unless it is near expiry or needs managed repair",
+    )
+    certificate.add_argument(
+        "--force",
+        action="store_true",
+        help="replace even operator-provided or corrupt material (changes its fingerprint)",
+    )
+    certificate.add_argument("--days", type=positive_int, default=397)
+    certificate.add_argument("--renew-before-days", type=int, default=30)
+    certificate.add_argument(
+        "--dns-san",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional DNS name in a newly issued certificate (repeatable)",
+    )
+    certificate.add_argument(
+        "--ip-san",
+        action="append",
+        default=[],
+        metavar="ADDRESS",
+        help="additional LAN/VPN IP in a newly issued certificate (repeatable)",
+    )
+    certificate.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    certificate.set_defaults(func=cmd_certificate)
     for mod in extensions.modules():
         if hasattr(mod, "add_serve_args"):
             mod.add_serve_args(serve)

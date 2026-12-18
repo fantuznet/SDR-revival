@@ -2,13 +2,12 @@ import argparse
 import io
 import json
 import os
-import subprocess
 import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import wait_for
+from helpers import py, wait_for
 from sdrbox.cli import main
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, Device, SimulatedBackend
@@ -436,11 +435,11 @@ class FakeRunner:
         self.returncode = returncode
         self.raises = raises
 
-    def __call__(self, argv, **kw):
+    def __call__(self, argv, timeout):
         self.calls.append(argv)
         if self.raises:
             raise self.raises
-        return subprocess.CompletedProcess(argv, self.returncode, "", "Error: no such container")
+        return self.returncode, "Error: no such container"
 
 
 @pytest.fixture
@@ -530,6 +529,22 @@ def test_bridge_restart_command_missing(setup):
     manager.start_station("wide")
     bridge.sync()
     assert bridge.last_restart["ok"] is False and "docker" in bridge.last_restart["detail"]
+
+
+def test_restart_runner_bounds_flood_timeout_and_invalid_utf8():
+    code, detail = ow.run_restart(
+        py(f"import os; os.write(1, b'x' * {ow.RESTART_STDOUT_LIMIT + 1})"), 5
+    )
+    assert code == 125 and "exceeded" in detail
+    assert len(detail.encode()) <= ow.RESTART_DETAIL_LIMIT
+
+    code, detail = ow.run_restart(py("import time; time.sleep(60)"), 0.05)
+    assert code == 124 and "second limit" in detail
+
+    code, detail = ow.run_restart(
+        py("import os,sys; os.write(2, b'bad-\\xff-line\\n'); sys.exit(3)"), 5
+    )
+    assert code == 3 and "bad-\ufffd-line" in detail
 
 
 def test_bridge_without_restart_command(setup):

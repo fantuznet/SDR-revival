@@ -42,7 +42,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-${{ github.event_name }}-${{ github.ref }}
+  # A main push starts this full run and CI calls the same workflow with
+  # quick=true. Without the mode in the key, the quick child cancelled the
+  # full run as soon as it started, so main never recorded full benchmarks.
+  group: perf-${{ github.event_name }}-${{ github.ref }}-${{ inputs.quick && 'quick' || 'full' }}
   cancel-in-progress: true
 
 jobs:

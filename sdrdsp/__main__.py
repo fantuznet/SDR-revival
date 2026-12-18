@@ -754,7 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tx.add_argument(
         "--sdrbox",
-        default=os.environ.get("SDRBOX_URL", "http://127.0.0.1:8080"),
+        default=os.environ.get("SDRBOX_URL", "https://127.0.0.1:8080"),
         help="sdrbox that pauses nearby receive radios during the test (TX guard)",
     )
     tx.add_argument(

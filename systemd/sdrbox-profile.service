@@ -1,9 +1,9 @@
 # sdrbox: apply a box profile found at boot (sdrbox profile --help).
-# Looks at /var/lib/sdrbox/pending-profile.tar.gz; on a live USB session also
+# Looks at /var/lib/sdrbox-profile/pending-profile.tar.gz; on a live USB session also
 # at an opted-in data disk and the boot stick's SDRBOXCFG
 # partition; on a box not yet configured (a fresh Raspberry Pi card) also at
 # /boot/firmware/sdrbox-profile.tar.gz. Applies a profile once (its sha256 is
-# kept in /var/lib/sdrbox/profile.applied), before first-boot setup, sdrbox
+# kept in /var/lib/sdrbox-profile/profile.applied), before first-boot setup, sdrbox
 # and the desktop start.
 [Unit]
 Description=sdrbox: apply a box profile found at boot
@@ -13,6 +13,9 @@ Before=sdrbox-firstboot.service sdrbox.service display-manager.service ssh.servi
 
 [Service]
 Type=oneshot
+StateDirectory=sdrbox-profile
+StateDirectoryMode=0700
+UMask=0077
 ExecStart=/usr/bin/sdrbox profile autoapply --wait 6
 TimeoutStartSec=120
 StandardOutput=journal+console

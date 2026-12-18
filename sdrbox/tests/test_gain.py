@@ -446,6 +446,26 @@ def test_observe_never_restarts(box, monkeypatch):
     assert ext.refine(now=30 * 3600.0) == [] and restarted == []
 
 
+def test_dashboard_tune_refuses_unbounded_child_output(box, monkeypatch):
+    _manager, ext = box
+    monkeypatch.setattr(gain, "TUNE_STDOUT_MAX", 256)
+    argv = [sys.executable, "-c", "import os; os.write(1, b'x' * 4096)"]
+    with pytest.raises(gain.GainError, match=r"output refused.*stdout exceeded 256"):
+        ext._run_slot(argv, 5)
+    assert not ext.slot.busy()
+
+
+def test_dashboard_tune_decodes_invalid_diagnostic_bytes(box):
+    _manager, ext = box
+    result = {**RESULT, "event": "autotune"}
+    script = (
+        "import os; "
+        "os.write(2, b'bad\\xff diagnostic\\n'); "
+        f"print({json.dumps(json.dumps(result))})"
+    )
+    assert ext._run_slot([sys.executable, "-c", script], 5)["event"] == "autotune"
+
+
 # -- dashboard API -------------------------------------------------------------------------------
 
 

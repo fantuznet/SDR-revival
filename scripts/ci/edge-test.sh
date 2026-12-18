@@ -45,7 +45,18 @@ check "SoapySDRServer, rtl_433, direwolf, bladeRF-cli on PATH" \
 check "SoapySDR modules for all four radios" \
   bash -c 'SoapySDRUtil --info | grep -q rtlsdr && SoapySDRUtil --info | grep -q airspy &&
            SoapySDRUtil --info | grep -q hackrf && SoapySDRUtil --info | grep -q bladerf'
-check "sdr-soapyremote.service enabled" test -L /etc/systemd/system/multi-user.target.wants/sdr-soapyremote.service
+check "sdr-soapyremote.service installed but disabled without an exact peer" bash -c \
+  'test -f /etc/systemd/system/sdr-soapyremote.service && ! systemctl is-enabled --quiet sdr-soapyremote.service'
+check "SoapyRemote stop/restart lifecycle is bound to its firewall" bash -c \
+  'grep -qx "BindsTo=sdr-box-firewall.service" /etc/systemd/system/sdr-soapyremote.service &&
+   grep -qx "PartOf=sdr-box-firewall.service" /etc/systemd/system/sdr-soapyremote.service'
+check "SoapyRemote guard permits only local use with the default empty allowlist" \
+  /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet
+check "automatic activation refuses the default empty allowlist" bash -c \
+  '! /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet --require-peer'
+check "distribution SoapyRemote units disabled" bash -c \
+  '! systemctl is-enabled --quiet soapyremote-server.service && ! systemctl is-enabled --quiet SoapySDRServer.service'
+check "sdr-box firewall enabled" test -L /etc/systemd/system/multi-user.target.wants/sdr-box-firewall.service
 check "usbfs limit lifted at boot" grep -q usbfs_memory_mb /etc/tmpfiles.d/sdr-edge.conf
 check "socket buffers for SoapyRemote" test -f /etc/sysctl.d/60-sdr-soapyremote.conf
 check "kernel driver blacklist" test -f /etc/modprobe.d/sdr-box-blacklist.conf
@@ -60,6 +71,14 @@ if have systemd-analyze; then
   check "systemd-analyze verify sdr-soapyremote.service" \
     systemd-analyze verify /etc/systemd/system/sdr-soapyremote.service
 fi
+
+info "Deliberate SoapyRemote activation"
+sed -i 's|^SDR_SOAPYREMOTE_NETS=.*|SDR_SOAPYREMOTE_NETS="192.0.2.10/32"|' /etc/sdr-box.conf
+SDRBOX_YES=1 SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --no-extras
+check "exact peer lets a deliberate reinstall enable SoapyRemote" \
+  systemctl is-enabled --quiet sdr-soapyremote.service
+check "installed guard accepts the exact peer" \
+  /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet --require-peer
 check "01-install.sh --edge --check: nothing missing" \
   env SDRBOX_USER=sdr "$REPO/scripts/01-install.sh" --edge --with-debs --skip-extras "$SKIP" --check
 

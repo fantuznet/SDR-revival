@@ -20,6 +20,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .fileio import FileBoundaryError, read_regular_bytes
+
 # Common names -> NORAD catalog number, so "METEOR-M2-3" and "ISS" just work.
 # NOAA 15/18/19 were switched off in 2025; they stay here so old configs
 # still resolve, but they no longer transmit.
@@ -37,6 +39,7 @@ CELESTRAK_GP = "https://celestrak.org/NORAD/elements/gp.php"
 # more often; 12 hours is plenty for pass prediction.
 DEFAULT_MAX_AGE = 12 * 3600
 MIN_MAX_AGE = 2 * 3600
+ELEMENT_MAX_BYTES = 1024 * 1024
 
 
 class SatError(RuntimeError):
@@ -322,7 +325,10 @@ class ElementSource:
     def orbits(self, names: Iterable[str]) -> dict[str, Orbit]:
         names = list(names)
         if self.file:
-            pool = parse_elements(self.file.read_text())
+            try:
+                pool = parse_elements(_read_text(self.file))
+            except (FileBoundaryError, UnicodeDecodeError) as exc:
+                raise SatError(f"cannot safely read element file {self.file}: {exc}") from exc
             return {n: o for n in names if (o := find(pool, n)) is not None}
         out = {}
         for n in names:
@@ -346,14 +352,23 @@ class ElementSource:
 
     def _cached(self, name: str) -> str | None:
         path = self.cache_dir / f"{_norm(name) or 'sat'}.json" if self.cache_dir else None
-        if path and path.exists() and self._now() - path.stat().st_mtime < self.max_age:
-            return path.read_text()
+        cached = None
+        if path:
+            try:
+                cached = _read_text(path)
+                fresh = self._now() - path.stat().st_mtime < self.max_age
+            except (FileBoundaryError, OSError, UnicodeDecodeError):
+                cached, fresh = None, False
+            if cached is not None and fresh:
+                return cached
         try:
             text = self._fetch(self.url(name))
+            if len(text.encode("utf-8")) > ELEMENT_MAX_BYTES:
+                raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
             json.loads(text)  # CelesTrak answers "No GP data found" in plain text
         except Exception as exc:
             self.errors.append(f"{name}: download failed: {exc}")
-            return path.read_text() if path and path.exists() else None
+            return cached
         if path:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -366,4 +381,11 @@ class ElementSource:
 def _http_get(url: str) -> str:  # pragma: no cover - network
     req = urllib.request.Request(url, headers={"User-Agent": "sdrbox"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode()
+        data = r.read(ELEMENT_MAX_BYTES + 1)
+    if len(data) > ELEMENT_MAX_BYTES:
+        raise SatError(f"element response exceeds {ELEMENT_MAX_BYTES} bytes")
+    return data.decode()
+
+
+def _read_text(path: Path) -> str:
+    return read_regular_bytes(path, ELEMENT_MAX_BYTES).data.decode("utf-8")

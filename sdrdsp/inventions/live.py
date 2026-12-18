@@ -40,7 +40,7 @@ import numpy as np
 
 from ._common import rounded
 
-DEFAULT_SDRBOX = "http://127.0.0.1:8080"
+DEFAULT_SDRBOX = "https://127.0.0.1:8080"
 DC_OFFSET_HZ = 250_000
 
 
@@ -296,15 +296,15 @@ class Busy(RuntimeError):
     """The radio is held by an sdrbox station."""
 
 
-def _get(url: str, path: str, opener=urllib.request.urlopen) -> dict | list | None:
+def _get(url: str, path: str, opener=None) -> dict | list | None:
     """GET from sdrbox; None when no sdrbox answers (it is optional)."""
-    from ..txguard import _token
+    from ..txguard import _token, _urlopen
 
     req = urllib.request.Request(url.rstrip("/") + path)
     if tok := _token():
         req.add_header("Authorization", f"Bearer {tok}")
     try:
-        with opener(req, timeout=5) as resp:
+        with (opener or _urlopen)(req, timeout=5) as resp:
             return json.loads(resp.read().decode() or "null")
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -536,7 +536,7 @@ def follow_lines(path: str, poll: float = 0.5, stop: Callable[[], bool] = lambda
             time.sleep(poll)
 
 
-def station_lines(url: str, station: str, poll: float = 5.0, opener=urllib.request.urlopen):
+def station_lines(url: str, station: str, poll: float = 5.0, opener=None):
     """Decoded messages of an sdrbox station (/api/feed), as JSON lines."""
     seen = 0.0
     while True:

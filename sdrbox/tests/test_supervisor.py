@@ -1,7 +1,11 @@
+import json
+
 import pytest
 from helpers import py, wait_for
 from sdrbox.leases import DeviceBusy, LeaseManager
-from sdrbox.supervisor import Supervisor
+from sdrbox.supervisor import MAX_CACHED_MESSAGE_BYTES, Job, Supervisor
+
+from sdrbox import supervisor
 
 
 @pytest.fixture
@@ -29,6 +33,42 @@ def test_runs_and_collects_json(sup):
     assert sup.leases.holder("rtlsdr:1") == "ism"
     sup.stop("ism")
     assert job.state == "stopped" and sup.leases.holder("rtlsdr:1") is None
+
+
+def test_message_history_has_entry_and_byte_budgets(sup):
+    job = Job("messages", "device", None)
+    payload = "x" * 20_000
+    for i in range(200):
+        line = json.dumps({"i": i, "payload": payload})
+        sup._line(job, line)
+
+    assert job._message_bytes <= MAX_CACHED_MESSAGE_BYTES
+    assert len(job.messages) <= job.messages.maxlen
+    assert job.messages[-1]["i"] == 199
+    assert job.messages[0]["i"] > 0
+
+
+def test_pipe_read_error_fails_cleanly_and_releases_lease(monkeypatch):
+    class BrokenPipe:
+        def read(self, _size):
+            raise OSError("simulated pipe failure")
+
+    class Process:
+        pid = 12345
+        stdout = BrokenPipe()
+
+        @staticmethod
+        def wait():
+            return 0
+
+    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *_a, **_kw: Process())
+    monkeypatch.setattr(supervisor, "_signal_group", lambda *_a, **_kw: None)
+    local = Supervisor(LeaseManager())
+    job = local.start("broken", "device", ["decoder"], restart=False)
+
+    assert wait_for(lambda: job.state == "failed")
+    assert any("cannot read decoder output" in line for line in job.log)
+    assert local.leases.holder("device") is None
 
 
 def test_restarts_then_gives_up(sup):

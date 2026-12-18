@@ -17,24 +17,21 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .fileio import FileBoundaryError, read_tail_lines
 from .paths import native
 
 WSPR_LOG = native("/var/lib/sdrbox/wspr/ALL_WSPR.TXT")
 APRS_LOG = native("/var/lib/sdrbox/aprs/packets.log")
 TAIL_BYTES = 2_000_000  # logs grow forever; the panel looks at the recent end
+TAIL_RECORDS = 20_000
 
 
 def tail_lines(path: Path, limit: int = TAIL_BYTES) -> list[str]:
     try:
-        with path.open("rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - limit))
-            data = f.read()
-    except OSError:
+        raw = read_tail_lines(path, max(0, min(int(limit), TAIL_BYTES)), TAIL_RECORDS)
+    except (FileBoundaryError, OSError, ValueError):
         return []
-    lines = data.decode("utf-8", "replace").splitlines()
-    return lines[1:] if size > limit else lines  # first line may be cut
+    return [line.decode("utf-8", "replace") for line in raw]
 
 
 def _modules():

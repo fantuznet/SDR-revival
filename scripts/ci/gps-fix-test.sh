@@ -26,10 +26,26 @@ fi
 gnss-sdr --version 2>&1 | tail -1
 
 data=${GPS_DATA:-$(mktemp -d)}
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
 tgz="$data/$NAME.tar.gz"
-if [[ ! -s $tgz ]]; then
-  curl -fsSL --retry 4 --retry-delay 10 -o "$tgz" "$URL"
+partial="$data/.$NAME.tar.gz.partial.$$"
+cleanup() {
+  rm -rf "$tmp"
+  rm -f "$partial"
+}
+trap cleanup EXIT
+
+# SourceForge occasionally closes this 1.1 GiB transfer early. Retry every
+# transport error, but never expose a partial file under the cache name. A
+# corrupt cache entry is replaced rather than causing every later run to fail.
+if [[ ! -s $tgz ]] || ! echo "$SHA256  $tgz" | sha256sum -c - >/dev/null 2>&1; then
+  rm -f "$partial"
+  curl --fail --location --silent --show-error \
+    --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 900 \
+    --connect-timeout 30 --max-time 900 \
+    -o "$partial" "$URL"
+  echo "$SHA256  $partial" | sha256sum -c -
+  mv -f "$partial" "$tgz"
 fi
 echo "$SHA256  $tgz" | sha256sum -c -
 # 4 MS/s x 4 bytes: only the first SECONDS_USED seconds are unpacked.

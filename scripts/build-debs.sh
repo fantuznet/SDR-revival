@@ -182,7 +182,7 @@ sys.exit(main())
 EOF
 chmod 0755 "$R/usr/bin/sdrbox"
 install -d "$R/usr/lib/sdr-box/scripts"
-for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh 08-nvidia.sh 09-sd-card.sh suite-restart.sh; do
+for s in lib.sh record-iq.sh 02-check-devices.sh firewall.sh soapyremote-guard.sh 08-nvidia.sh 09-sd-card.sh suite-restart.sh; do
   install -m 0755 "$REPO/scripts/$s" "$R/usr/lib/sdr-box/scripts/$s"
 done
 chmod 0644 "$R/usr/lib/sdr-box/scripts/lib.sh"

@@ -138,6 +138,27 @@ def test_folder_of_tiles_and_off(tmp_path, monkeypatch):
     assert off.get("/api/basemap/4/8/5").status_code == 204
 
 
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        (True, 0, 0),
+        (1, "../outside", 0),
+        (1, 0, "0/../../outside"),
+        (object(), 0, 0),
+    ],
+)
+def test_tile_coordinates_must_be_canonical_bounded_integers(tmp_path, coordinates):
+    source = basemap.TileSource(str(tmp_path / "tiles"), None)
+    assert source.get(*coordinates) is None
+
+
+def test_tile_component_is_a_decimal_basename():
+    for value in (0, 1, 22, 4_194_303):
+        component = basemap.TileSource._component(value)
+        assert component == str(value)
+        assert Path(component).name == component and component.isascii() and component.isdecimal()
+
+
 def test_defaults_to_openstreetmap_with_credit(tmp_path, monkeypatch):
     monkeypatch.delenv("SDRBOX_MAP_TILES", raising=False)
     src = basemap.source_from_args(SimpleNamespace(), tmp_path)
@@ -164,6 +185,93 @@ def test_prune_keeps_the_newest(tmp_path):
         os.utime(p, (1000 + i, 1000 + i))
     assert src.prune() == 2
     assert sorted(p.name for p in src.cache.rglob("*.tile")) == ["2.tile", "3.tile", "4.tile"]
+
+
+def test_tile_reads_and_downloads_are_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "large.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * basemap.MAX_TILE_BYTES)
+    assert basemap.TileSource._read(path) is None
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, amount):
+            assert amount == basemap.MAX_TILE_BYTES + 1
+            return b"\x89PNG\r\n\x1a\n" + b"x" * (amount - 8)
+
+    monkeypatch.setattr(basemap.urllib.request, "urlopen", lambda *_a, **_kw: Response())
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    assert src.get(1, 0, 0) is None
+    assert src.stats["failed"] == 1
+
+
+def test_prune_enforces_file_count_and_bounded_catalogue(tmp_path, monkeypatch):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path, cache_mb=1)
+    src.cache_files = 3
+    folder = src.cache / "1" / "0"
+    folder.mkdir(parents=True)
+    for i in range(5):
+        p = folder / f"{i}.tile"
+        p.write_bytes(png())
+        import os
+
+        os.utime(p, (1000 + i, 1000 + i))
+    assert src.prune() == 2
+    assert sorted(p.name for p in folder.glob("*.tile")) == ["2.tile", "3.tile", "4.tile"]
+
+    monkeypatch.setattr(basemap, "MAX_CACHE_SCAN_ENTRIES", 3)
+    assert src.prune() >= 1
+    assert src._cache_saturated
+    before = set(src.cache.rglob("*.tile"))
+    src._store(folder / "new.tile", png())
+    assert set(src.cache.rglob("*.tile")) == before
+
+
+def test_store_reserves_cache_budget_before_each_write(tmp_path):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path, cache_mb=1)
+    too_large = b"\x89PNG\r\n\x1a\n" + b"x" * basemap.MAX_TILE_BYTES
+    src._store(src.cache / "1" / "0" / "large.tile", too_large)
+    assert not list(src.cache.rglob("*.tile"))
+
+    tile = png() + b"x" * (256 * 1024)
+    for i in range(199):
+        src._store(src.cache / "1" / str(i) / "0.tile", tile)
+        assert sum(path.stat().st_size for path in src.cache.rglob("*.tile")) <= src.cache_bytes
+    assert len(list(src.cache.rglob("*.tile"))) <= 3
+
+
+def test_store_is_anchored_to_cache_and_rejects_symlinked_parent(tmp_path):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    src.cache.mkdir(parents=True)
+    (src.cache / "1").symlink_to(outside, target_is_directory=True)
+
+    src._store(src.cache / "1/0/0.tile", png())
+    src._store(tmp_path / "escaped/0.tile", png())
+
+    assert not (outside / "0/0.tile").exists()
+    assert not (tmp_path / "escaped/0.tile").exists()
+
+
+def test_portable_cache_store_remains_anchored_and_atomic(tmp_path, monkeypatch):
+    src = basemap.TileSource("https://example.org/{z}/{x}/{y}.png", tmp_path / "cache")
+    monkeypatch.setattr(basemap, "dirfd_available", lambda: False)
+    target = src.cache / "1/0/0.tile"
+
+    src._store(target, png())
+
+    assert target.read_bytes() == png()
+    assert not list(src.cache.rglob("*.part"))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (src.cache / "2").symlink_to(outside, target_is_directory=True)
+    src._store(src.cache / "2/0/0.tile", png())
+    assert not (outside / "0/0.tile").exists()
 
 
 # ------------------------------------------------------------ the box's position

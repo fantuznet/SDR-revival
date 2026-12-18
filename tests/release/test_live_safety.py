@@ -61,13 +61,21 @@ class LiveSafety(unittest.TestCase):
             ),
         ):
             workflow = (ROOT / f".github/workflows/{kind}-image.yml").read_text(encoding="utf-8")
-            checks = workflow[
-                workflow.index("tag_sha=$(") : workflow.index('gh release view "$RELEASE_TAG"')
-            ]
+            start = workflow.index("tag_sha=$(")
+            checks = workflow[start : workflow.index("          cd ..", start)]
             setup = (
                 """
                 set -eu
+                git() {
+                    [[ $1 == fetch ]] && return 0
+                    if [[ $1 == rev-parse && $2 == HEAD* ]]; then
+                        echo "$GITHUB_SHA"
+                    else
+                        echo tagged
+                    fi
+                }
                 gh() { [[ $1 == api ]] && echo tagged; }
+                python3() { :; }
                 GITHUB_SHA=tagged GH_REPO=test/repo RELEASE_TAG=v0.7.0 GITHUB_EVENT_NAME=push
                 mkdir images
                 cd images

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=SDR box dashboard
-Comment=Open the SDR box dashboard (http://localhost:8080)
-Exec=xdg-open http://localhost:8080
+Comment=Open the encrypted SDR box dashboard (https://localhost:8080)
+Exec=xdg-open https://localhost:8080
 Icon=applications-internet
 Categories=HamRadio;Network;
 Terminal=false

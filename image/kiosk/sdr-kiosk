@@ -118,6 +118,28 @@ token() {
   return 0
 }
 
+# A local self-signed dashboard is trusted only through its exact certificate.
+# For a remote box the default local certificate is never reused: configure a
+# copied/pinned remote certificate explicitly, or rely on normal system trust.
+tls_ca_file() {
+  local f="${K[tls_ca_file]}"
+  [[ "${K[url]}" == https://* && -n "$f" ]] || return 1
+  if ! url_is_local && [[ "$f" == "${KIOSK_DEFAULT[tls_ca_file]}" ]]; then
+    return 1
+  fi
+  [[ -r "$f" ]] || { kiosk_log "TLS CA certificate $f is not readable"; return 1; }
+  printf '%s\n' "$f"
+}
+
+chromium_spki() {
+  local cert=$1
+  command -v openssl >/dev/null 2>&1 || return 1
+  openssl x509 -in "$cert" -pubkey -noout 2>/dev/null \
+    | openssl pkey -pubin -outform DER 2>/dev/null \
+    | openssl dgst -sha256 -binary 2>/dev/null \
+    | base64 | tr -d '\n'
+}
+
 # The web view: sdr-kiosk-web (WebKitGTK, the same on every system) unless
 # browser= picks chromium or cog.
 browser() {
@@ -153,9 +175,14 @@ case "${1:-}" in
     echo "displays connected: ${outs[*]}"
     [[ ${#outs[@]} -eq 0 ]] || echo "shows on: $(pick_output "${outs[@]}")"
     echo "touch screens: $(touchscreens | paste -sd',' - || true)"
-    echo "browser: $(browser || echo 'none installed (sudo scripts/07-kiosk.sh install)')"
+    chosen="$(browser || true)"
+    echo "browser: ${chosen:-none installed (sudo scripts/07-kiosk.sh install)}"
     echo "opens: $(page_url)"
-    echo "token: $(token_policy || true)"
+    if [[ -n "$chosen" && "$chosen" != webkit ]] && token_policy >/dev/null; then
+      echo "token: not passed automatically to $chosen (log in manually or use browser=webkit)"
+    else
+      echo "token: $(token_policy || true)"
+    fi
     if why=$(should_run); then echo "runs: yes ($why)"; else echo "runs: no ($why)"; fi
     exit 0 ;;
   --inside) ;;   # below: inside cage
@@ -184,26 +211,41 @@ if [[ "${1:-}" == --inside ]]; then
   fi
   url="$(page_url)"
   why="$(token_policy || true)"; kiosk_log "token: $why"
-  tok="$(token)"; [[ -n "$tok" ]] && url+="#token=$tok"
   b="$(browser)" || { kiosk_log "no browser: sudo scripts/07-kiosk.sh install"; exit 1; }
+  tok="$(token)"
+  if [[ -n "$tok" && "$b" == webkit ]]; then
+    url+="#token=$tok"
+  elif [[ -n "$tok" ]]; then
+    kiosk_log "$b cannot receive the token without exposing it in the process list; log in manually or use browser=webkit"
+  fi
   state="${XDG_STATE_HOME:-$HOME/.local/state}/sdr-kiosk"
   mkdir -p "$state"
+  ca="$(tls_ca_file || true)"
   case $b in
     # The address goes in the environment, not the command line: with the
     # token in it, the process list would show it to every local user.
-    webkit) SDR_KIOSK_URL="$url" exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web" ;;
-    cog) exec cog --platform=wl "$url" ;;
+    webkit)
+      if [[ -n "$ca" ]]; then
+        G_TLS_CA_FILE="$ca" SDR_KIOSK_URL="$url" exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web"
+      fi
+      SDR_KIOSK_URL="$url" exec "$KIOSK_PYTHON" "$HERE/sdr-kiosk-web" ;;
+    cog)
+      if [[ -n "$ca" ]]; then G_TLS_CA_FILE="$ca" exec cog --platform=wl "$url"; fi
+      exec cog --platform=wl "$url" ;;
   esac
-  # chromium and cog take the address only on the command line, so a local
-  # user can see the token in the process list while it runs (docs/kiosk.md).
+  # Chromium and Cog take their address on the command line. The launcher
+  # never appends a bearer token for them; WebKit receives it privately in
+  # the environment and immediately swaps it for an HttpOnly cookie.
   # Small boards: a little memory for caches, no prompts, no gestures that
   # leave the page (swipe back, pinch).
+  pin=""; [[ -z "$ca" ]] || pin="$(chromium_spki "$ca" || true)"
+  pin_args=(); [[ -z "$pin" ]] || pin_args+=(--ignore-certificate-errors-spki-list="$pin")
   exec "$b" --kiosk --ozone-platform=wayland --user-data-dir="$state/chromium" \
     --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble \
     --password-store=basic --disable-pinch --overscroll-history-navigation=0 \
     --disable-features=Translate,TouchpadOverscrollHistoryNavigation,MediaRouter \
     --check-for-update-interval=31536000 --disk-cache-size=33554432 \
-    --renderer-process-limit=2 --touch-events=enabled "$url"
+    --renderer-process-limit=2 --touch-events=enabled "${pin_args[@]}" "$url"
 fi
 
 # ---------------------------------------------------------------- start
@@ -212,7 +254,11 @@ browser >/dev/null || { kiosk_log "no browser: sudo scripts/07-kiosk.sh install"
 # Wait for the dashboard (sdrbox starts at the same time, or the kiosk shows
 # another box that may still be booting).
 url="$(page_url)"; waited=0
-until curl -fsS -o /dev/null --max-time 4 "$url"; do
+while :; do
+  # The managed certificate may be provisioned after this service starts
+  # (first boot, or sdrbox enabled later). Re-evaluate trust on every retry.
+  curl_tls=(); ca="$(tls_ca_file || true)"; [[ -z "$ca" ]] || curl_tls+=(--cacert "$ca")
+  curl -fsS -o /dev/null --max-time 4 "${curl_tls[@]}" "$url" && break
   (( waited % 60 == 0 )) && kiosk_log "waiting for $url"
   sleep 5; waited=$((waited + 5))
 done

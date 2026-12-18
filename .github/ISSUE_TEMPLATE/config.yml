@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/fantuznet/SDR-revival/security/advisories/new
+    about: Do not publish vulnerability details, secrets or affected-host information in an issue.
   - name: Troubleshooting guide
     url: https://github.com/fantuznet/sdr-revival/blob/main/docs/troubleshooting.md
     about: Common first-run problems (USB, drivers, firmware, OpenWebRX+) and their fixes.

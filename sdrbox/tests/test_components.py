@@ -81,7 +81,7 @@ def test_windows_zip_carries_its_base_components():
     """The win column matches what packaging/windows puts in the zip."""
     base = {c.id for c in comp.load() if c.level("win") == "base"}
     assert base == {"sdrdsp", "decoders", "ais-acars"}
-    pins = json.loads((ROOT / "packaging/windows/decoders.json").read_text())
+    pins = json.loads((ROOT / "packaging/windows/decoders.json").read_text(encoding="utf-8"))
     exes = {d["exe"].removesuffix(".exe") for d in pins["decoders"]}
     for cid in base - {"sdrdsp"}:
         assert comp.by_id(cid).proves[0] in exes, cid
@@ -94,10 +94,10 @@ def test_platform_detection(monkeypatch, tmp_path):
     assert comp.detect_platform() == "live"
     monkeypatch.delenv("SDRBOX_PLATFORM")
     marker = tmp_path / "platform"
-    marker.write_text("pi\n")
+    marker.write_text("pi\n", encoding="utf-8")
     monkeypatch.setattr(comp, "PLATFORM_FILE", marker)
     assert comp.detect_platform() == "pi"
-    marker.write_text("nonsense")
+    marker.write_text("nonsense", encoding="utf-8")
     monkeypatch.setenv("SDRBOX_BOARD", "pi4")
     assert comp.detect_platform() == "pi"
     monkeypatch.setenv("SDRBOX_BOARD", "pc")
@@ -211,7 +211,7 @@ def test_install_column_points_at_real_things():
     ],
 )
 def test_every_platform_installs_from_the_table(script, platform):
-    text = (ROOT / script).read_text()
+    text = (ROOT / script).read_text(encoding="utf-8")
     assert re.search(rf'components\.sh"? install-defaults .*"?{re.escape(platform)}"?', text), (
         script
     )
@@ -220,7 +220,7 @@ def test_every_platform_installs_from_the_table(script, platform):
 @pytest.mark.checkout
 @pytest.mark.parametrize("script", ["image/live/chroot-setup.sh", "image/pi/chroot-setup.sh"])
 def test_images_fail_when_a_default_is_missing(script):
-    text = (ROOT / script).read_text()
+    text = (ROOT / script).read_text(encoding="utf-8")
     assert "sdrbox extras check --platform" in text
 
 
@@ -299,5 +299,5 @@ def test_platforms_page_is_up_to_date():
     spec = importlib.util.spec_from_file_location("mpm", ROOT / "tools/make_platform_matrix.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    text = mod.DOC.read_text()
+    text = mod.DOC.read_text(encoding="utf-8")
     assert mod.render(text) == text, "run: python3 tools/make_platform_matrix.py"

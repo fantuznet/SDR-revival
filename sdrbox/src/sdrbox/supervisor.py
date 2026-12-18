@@ -20,6 +20,12 @@ from dataclasses import dataclass, field
 
 from . import oscompat
 from .leases import LeaseManager
+from .processio import (
+    MAX_LINE_BYTES,
+    READ_CHUNK,
+    OutputLineTooLong,
+    bounded_output_lines,
+)
 
 BACKOFF = (1, 2, 5, 10, 30)
 # A run at least this long counts as healthy: the crash streak starts again,
@@ -39,6 +45,15 @@ NOT_FOUND = re.compile(
 # seconds without counting towards giving up.
 HANDOVER = 45.0
 HANDOVER_RETRY = 2.0
+# Decoder output is an input boundary: a broken child can otherwise write one
+# unterminated line until TextIOWrapper.readline() consumes all available RAM.
+# Real decoder events are normally a few hundred bytes; 32 KiB leaves generous
+# room for diagnostic and JSON records while bounding each retained message.
+MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
+OUTPUT_READ_CHUNK = READ_CHUNK
+MAX_LOG_LINE_CHARS = 8 * 1024
+MAX_CACHED_MESSAGES = 100
+MAX_CACHED_MESSAGE_BYTES = 1024 * 1024
 
 
 @dataclass
@@ -55,8 +70,24 @@ class Job:
     started_at: float = field(default_factory=time.time)
     handover_until: float = 0.0  # time.monotonic() until which exits are free retries
     log: deque = field(default_factory=lambda: deque(maxlen=200))
-    messages: deque = field(default_factory=lambda: deque(maxlen=500))
+    messages: deque = field(default_factory=lambda: deque(maxlen=MAX_CACHED_MESSAGES))
+    _message_sizes: deque = field(default_factory=deque, repr=False)
+    _message_bytes: int = field(default=0, repr=False)
     missing: str | None = None  # a program the job needs that is not installed
+
+    def cache_message(self, message: dict, encoded_bytes: int) -> None:
+        """Keep a small recent sample without retaining an input-sized history."""
+        if encoded_bytes > MAX_CACHED_MESSAGE_BYTES:
+            return
+        while self.messages and (
+            len(self.messages) >= MAX_CACHED_MESSAGES
+            or self._message_bytes + encoded_bytes > MAX_CACHED_MESSAGE_BYTES
+        ):
+            self.messages.popleft()
+            self._message_bytes -= self._message_sizes.popleft()
+        self.messages.append(message)
+        self._message_sizes.append(encoded_bytes)
+        self._message_bytes += encoded_bytes
 
     def summary(self) -> dict:
         return {
@@ -182,13 +213,9 @@ class Supervisor:
                     job.argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
-                    # Decoders print raw bytes now and then (a corrupt frame,
-                    # a Latin-1 name): a strict decoder would kill this reader
-                    # and leave the job "running" with nobody reading its pipe.
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
+                    # Read bounded binary chunks below. Text readline() grows
+                    # without limit when a broken decoder never writes '\n'.
+                    bufsize=0,
                     **oscompat.GROUP,
                 )
             except OSError as exc:
@@ -203,9 +230,23 @@ class Supervisor:
                         _signal_group(proc, signal.SIGTERM)
                 job.pid, job.state = proc.pid, "running"
                 began = time.monotonic()
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    self._line(job, line.rstrip("\n"))
+                output_error = False
+                try:
+                    for line in bounded_output_lines(proc.stdout):  # type: ignore[arg-type]
+                        self._line(job, line)
+                except OutputLineTooLong as exc:
+                    output_error = True
+                    job.log.append(f"{exc}; decoder stopped")
+                    _signal_group(proc, oscompat.SIGKILL)
+                except OSError as exc:
+                    output_error = True
+                    job.log.append(f"cannot read decoder output: {exc}; decoder stopped")
+                    _signal_group(proc, oscompat.SIGKILL)
                 code = proc.wait()
+                if output_error and code == 0:
+                    # The child may have exited between the oversized write and
+                    # our signal. It still violated the output contract.
+                    code = 1
                 with self._lock:
                     self._procs.pop(job.name, None)
                 if time.monotonic() - began >= self.stable_after:
@@ -249,7 +290,11 @@ class Supervisor:
         self.leases.release(job.device, job.name)
 
     def _line(self, job: Job, line: str) -> None:
-        job.log.append(line)
+        if len(line) > MAX_LOG_LINE_CHARS:
+            removed = len(line) - MAX_LOG_LINE_CHARS
+            job.log.append(f"{line[:MAX_LOG_LINE_CHARS]}... [{removed} chars truncated]")
+        else:
+            job.log.append(line)
         if "found" in line or "No such file" in line:
             m = NOT_FOUND.match(line.strip())
             if m:
@@ -260,7 +305,7 @@ class Supervisor:
             except ValueError:
                 msg = None
             if isinstance(msg, dict):
-                job.messages.append(msg)
+                job.cache_message(msg, len(line.encode("utf-8")))
                 if self.on_message:
                     self.on_message(job, msg)
                 return

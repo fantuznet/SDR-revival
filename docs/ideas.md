@@ -1,9 +1,11 @@
 # Ideas from the community
 
-Techniques and features seen in other SDR projects and write-ups (December
-2026), what this box took from them, and what is still open. A backlog, not
-a promise: each open item says what it would need. Experiments of our own,
-with code you can run today, are in [inventions.md](inventions.md).
+Techniques and features seen in other SDR projects and write-ups, what this
+box took from them, and what is still open. This is a longer-horizon idea
+backlog, not a delivery promise; accepted work and its current order live in
+the [project roadmap](roadmap.md). Each open item below says what it would
+need. Experiments of our own, with code you can run today, are in
+[inventions.md](inventions.md).
 
 ## Taken
 

@@ -259,8 +259,9 @@ ssh_key=ssh-ed25519 AAAA... you@laptop   # repeat for more keys; with a key, SSH
 ```
 
 Every live boot reads the file again. It stays on the stick, so prefer a
-key if others may borrow it. The console shows the dashboard address
-(`http://<address>:8080`), reachable from your LAN only (firewall).
+key if others may borrow it. The console shows the encrypted dashboard address
+(`https://<hostname>:8080`), reachable from your LAN only (firewall). Verify
+the displayed box's self-signed certificate before trusting it.
 
 ### Boot menu
 
@@ -420,8 +421,9 @@ What the script does:
    (readsb, `airspy_adsb`, `bladeRF_adsb` and the bladeRF 1 ADS-B FPGA
    images), then removes the compiler and headers that only the build needed
    ([purge-build-tools.sh](purge-build-tools.sh)). It also enables the
-   first-boot wizard, the SoapyRemote server and the firewall, and removes
-   the SSH host keys (the Pi makes its own at first boot).
+   first-boot wizard and the firewall, installs SoapyRemote disabled until an
+   exact management/VPN peer is configured, and removes the SSH host keys (the
+   Pi makes its own at first boot).
 3. Writes `user-data`, `network-config` and `meta-data` for cloud-init to the
    boot partition (hostname, time zone, keyboard, Wi-Fi). Both systems read
    them at first boot, and you can edit them on the card before that.

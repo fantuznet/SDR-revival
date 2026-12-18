@@ -1,10 +1,13 @@
 import io
 import os
+import stat
+from types import SimpleNamespace
 
+import pytest
 from sdrbox.cli import main, read_token
 from sdrbox.doctor import Probe
 
-from sdrbox import doctor
+from sdrbox import cli, doctor
 
 
 def fake_runner(calls):
@@ -79,7 +82,15 @@ def test_cli_doctor_writes_file(tmp_path, example_config_path, monkeypatch):
 def test_token_command_and_reading(tmp_path):
     out = io.StringIO()
     path = tmp_path / "token"
-    assert main(["token", "--file", str(path), "--group", "no-such-group-xyz"], out) == 0
+    group = "no-such-group-xyz"
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        import grp
+
+        assert main(["token", "--file", str(path), "--group", group], out) == 2
+        assert "does not exist" in out.getvalue()
+        group = grp.getgrgid(os.getgid()).gr_name
+        out = io.StringIO()
+    assert main(["token", "--file", str(path), "--group", group], out) == 0
     value = path.read_text().strip()
     assert len(value) >= 30 and value in out.getvalue()
     assert oct(path.stat().st_mode & 0o777) == "0o640"
@@ -88,6 +99,103 @@ def test_token_command_and_reading(tmp_path):
     (tmp_path / "empty").write_text("\n")
     assert read_token(str(tmp_path / "empty"), io.StringIO()) is None
     assert read_token(None, io.StringIO()) is None
+
+    before = path.read_text()
+    quiet = io.StringIO()
+    assert main(["token", "--file", str(path), "--if-missing", "--quiet"], quiet) == 0
+    assert path.read_text() == before and quiet.getvalue() == ""
+
+    empty = tmp_path / "empty"
+    assert main(["token", "--file", str(empty), "--if-missing", "--quiet"], io.StringIO()) == 0
+    assert read_token(str(empty), io.StringIO())
+    assert oct(empty.stat().st_mode & 0o777) == "0o640"
+
+    target = tmp_path / "target"
+    target.write_text("do-not-change\n")
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    out = io.StringIO()
+    assert main(["token", "--file", str(link), "--if-missing"], out) == 2
+    assert "non-regular" in out.getvalue() and target.read_text() == "do-not-change\n"
+    if getattr(os, "O_NOFOLLOW", 0):
+        with pytest.raises(SystemExit, match="cannot safely read"):
+            read_token(str(link), io.StringIO())
+
+    oversized = tmp_path / "oversized"
+    oversized.write_bytes(b"x" * 4097)
+    with pytest.raises(SystemExit, match="larger than 4096 bytes"):
+        read_token(str(oversized), io.StringIO())
+
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "fifo"
+        os.mkfifo(fifo)
+        with pytest.raises(SystemExit, match="not a regular file"):
+            read_token(str(fifo), io.StringIO())
+
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    assert main(["token", "--file", str(directory)], io.StringIO()) == 2
+
+
+def test_root_directory_policy_accepts_only_root_sticky_writable_boundaries():
+    directory = stat.S_IFDIR | 0o755
+    assert cli._safe_root_directory(SimpleNamespace(st_mode=directory, st_uid=0))
+    assert cli._safe_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=0)
+    )
+    assert not cli._safe_root_directory(SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0))
+    assert not cli._safe_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=1000)
+    )
+    assert not cli._safe_root_directory(SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0))
+
+    assert cli._private_root_directory(SimpleNamespace(st_mode=directory, st_uid=0))
+    assert not cli._private_root_directory(
+        SimpleNamespace(st_mode=stat.S_IFDIR | stat.S_ISVTX | 0o777, st_uid=0)
+    )
+    assert not cli._private_root_directory(SimpleNamespace(st_mode=directory, st_uid=1000))
+
+
+def test_token_atomic_failure_keeps_the_old_file(tmp_path, monkeypatch):
+    path = tmp_path / "token"
+    path.write_text("\n")
+    real_replace = os.replace
+
+    def fail_replace(source, destination, **kwargs):
+        if destination in (path, path.name):
+            raise OSError("injected replacement failure")
+        return real_replace(source, destination, **kwargs)
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    out = io.StringIO()
+    assert main(["token", "--file", str(path), "--if-missing", "--quiet"], out) == 2
+    assert "injected replacement failure" in out.getvalue()
+    assert path.read_text() == "\n"
+    assert list(tmp_path.glob(".token.*")) == []
+
+
+def test_token_parent_rename_cannot_redirect_replacement(tmp_path, monkeypatch):
+    parent = tmp_path / "tokens"
+    moved = tmp_path / "moved-tokens"
+    parent.mkdir()
+    path = parent / "token"
+    path.write_text("\n")
+    real_replace = os.replace
+
+    def race_replace(source, destination, **kwargs):
+        parent.rename(moved)
+        parent.mkdir()
+        path.write_text("attacker-file\n")
+        return real_replace(source, destination, **kwargs)
+
+    monkeypatch.setattr(os, "replace", race_replace)
+    out = io.StringIO()
+    assert main(["token", "--file", str(path), "--if-missing", "--quiet"], out) == 2
+    assert "token parent changed during replacement" in out.getvalue()
+    assert path.read_text() == "attacker-file\n"
+    # The held directory descriptor keeps the secret write in the original
+    # directory, never in the attacker's replacement path.
+    assert read_token(str(moved / "token"), io.StringIO())
 
 
 def test_usb_links_flags_slow_ports(tmp_path):

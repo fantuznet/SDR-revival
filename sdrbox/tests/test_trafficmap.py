@@ -219,6 +219,27 @@ def test_live_aircraft_reads_fresh_positions(tmp_path):
     assert [(r["ident"], r["label"], r["time"]) for r in rows] == [("abc", "X1", 998)]
 
 
+def test_live_aircraft_ignores_malformed_numeric_fields(tmp_path):
+    p = tmp_path / "aircraft.json"
+    p.write_text(
+        json.dumps(
+            {
+                "now": "not-a-time",
+                "aircraft": [
+                    {"hex": "bad", "lat": 47, "seen_pos": "not-a-number"},
+                    {"hex": "negative", "lat": 47, "seen_pos": -1},
+                    {"hex": "infinite", "lat": 47, "seen_pos": "Infinity"},
+                    {"hex": "fresh", "lat": 47, "seen_pos": 2},
+                ],
+            }
+        )
+    )
+
+    rows = trafficmap.live_aircraft({"adsb": p}, 1000)
+
+    assert [(row["ident"], row["time"]) for row in rows] == [("fresh", 998)]
+
+
 # -- satellites -----------------------------------------------------------
 
 ISS = (

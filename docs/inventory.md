@@ -5,20 +5,28 @@ traced through bring-up and calibration. The radios' specifications are in
 [hardware](hardware.md); how they are wired in [RF chain](rf-chain.md).
 Fill in the blanks as items are unpacked; put photos in
 [images/photos](images/photos/README.md) and link them in the last column.
+The status is a qualification state, not merely whether software support
+exists; definitions and the record template are in
+[support-levels.md](support-levels.md). Redact full serials from public reports
+when they are not needed.
 
 ## Radios
 
 | Item | Serial (`sdrbox devices`) | Revision | Firmware / gateware | Clock | Stations file name | Status | Photo |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RTL-SDR Blog V3 | | V3 | (none) | TCXO, measured | | not yet tested | |
-| NooElec NESDR | | (model on the label) | (none) | crystal, measured | | not yet tested | |
-| RTL-SDR #3 | | | (none) | measured | | not yet tested | |
-| Airspy R2 | | R2 | (`airspy_info`) | 10 MHz header, to verify | | not yet tested | |
-| SpyVerter R2 | (none) | R2 | (none) | own oscillator | | not yet tested | |
-| bladeRF x115 | | bladeRF 1 | (`bladeRF-cli -e version`) | VCTCXO, tamer | | not yet tested | |
-| XB-200 | (none) | | (none) | | | not yet tested | |
-| XB-300 | (none) | | (none) | | | not yet tested | |
-| HackRF One + PortaPack | | r1–r8 (`hackrf_info`) | Mayhem (version) | CLKIN 10 MHz | | not yet tested | |
+| RTL-SDR Blog V3 | | V3 | (none) | TCXO, measured | | initial Debian evidence; full record pending | |
+| NooElec NESDR | | (model on the label) | (none) | crystal, measured | | qualification pending | |
+| RTL-SDR #3 | | | (none) | measured | | qualification pending | |
+| Airspy R2 | | R2 | (`airspy_info`) | 10 MHz header, to verify | | initial Debian evidence; full record pending | |
+| SpyVerter R2 | (none) | R2 | (none) | own oscillator | | qualification pending | |
+| bladeRF x115 | | bladeRF 1 | (`bladeRF-cli -e version`) | VCTCXO, tamer | | qualification pending | |
+| XB-200 | (none) | | (none) | | | qualification pending | |
+| XB-300 | (none) | | (none) | | | qualification pending | |
+| HackRF One + PortaPack | | r1–r8 (`hackrf_info`) | Mayhem (version) | CLKIN 10 MHz | | qualification pending | |
+
+The initial Debian entries summarize the host observations in
+[issue #8](https://github.com/fantuznet/SDR-revival/issues/8); they remain
+partial until the device-specific fields and bring-up checks are recorded.
 
 The serial is how sdrbox tells radios apart: set each RTL stick's own with
 `sdrbox rtl-serial` before putting it in the stations file.

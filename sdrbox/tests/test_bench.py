@@ -1,4 +1,5 @@
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -226,12 +227,18 @@ def test_save_reports_unwritable_folder(tmp_path):
     assert bench.save({}, blocker / "sub") is None
 
 
-def test_run_reports_missing_program_and_timeout():
+def test_run_reports_missing_program_timeout_and_output_flood(monkeypatch):
     code, _ = bench.run(["/nonexistent/prog"], 1)
     assert code == 126
     code, _ = bench.run(["sleep", "5"], 0.2)
     assert code == 124
     assert bench.run(["echo", "hi"], 5) == (0, "hi\n")
+    monkeypatch.setattr(bench, "BENCH_STDOUT_MAX", 1024)
+    code, output = bench.run(
+        [sys.executable, "-c", "import os,time; os.write(1,b'x'*2048); time.sleep(60)"],
+        5,
+    )
+    assert code == 125 and output == "child stdout exceeded 1024 bytes"
 
 
 def test_judge_radio_on_the_10_mhz_reference():

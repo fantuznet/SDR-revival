@@ -59,9 +59,13 @@ check "login user $USERNAME, in groups sudo and plugdev" \
 check "no build secrets left in the image" \
   bash -c "! test -e '$R/opt/sdr-box/media/image.env' && ! test -e '$R/opt/sdr-box/media/authorized_keys'"
 check "no SSH host keys baked in (made at first boot)" bash -c "! ls '$R'/etc/ssh/ssh_host_* 2>/dev/null"
-for u in ssh sdr-ssh-hostkeys sdr-soapyremote sdrbox-firstboot sdrbox-profile sdr-box-firewall; do
+for u in ssh sdr-ssh-hostkeys sdrbox-firstboot sdrbox-profile sdr-box-firewall; do
   check "$u.service enabled" bash -c "ls '$R'/etc/systemd/system/*.wants/$u.service '$R'/etc/systemd/system/*.wants/$u.socket 2>/dev/null | grep -q ."
 done
+check "SoapyRemote disabled until an exact management peer is configured" bash -c \
+  "! ls '$R'/etc/systemd/system/*.wants/sdr-soapyremote.service 2>/dev/null | grep -q ."
+check "SoapyRemote exact-peer guard installed and default policy refuses activation" bash -c \
+  "test -x '$R/usr/lib/sdr-box/scripts/soapyremote-guard.sh' && ! chroot '$R' /usr/lib/sdr-box/scripts/soapyremote-guard.sh --quiet --require-peer"
 check "health-check timer enabled" test -L "$R/etc/systemd/system/timers.target.wants/sdr-healthcheck.timer"
 check "no policy-rc.d left behind" test ! -e "$R/usr/sbin/policy-rc.d"
 check "resolv.conf restored" bash -c "! test -e '$R/etc/resolv.conf.sdrbox' && ! test -L '$R/etc/resolv.conf.sdrbox'"
@@ -125,7 +129,7 @@ check "cage, wlr-randr and WebKitGTK in the image" bash -c \
 check "kiosk waits for a touch screen by default (none in a chroot)" bash -c \
   "! chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --check"
 check "kiosk address is the local dashboard" bash -c \
-  "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --print-url | grep -q '^http://127.0.0.1:8080/kiosk?mode=ui'"
+  "chroot '$R' /usr/lib/sdr-box/kiosk/sdr-kiosk --print-url | grep -q '^https://127.0.0.1:8080/kiosk?mode=ui'"
 check "the boot file leaves config.txt alone by default" bash -c \
   "cp '$R/boot/firmware/config.txt' /tmp/config.before && chroot '$R' env SDR_KIOSK_STATE=/tmp /usr/lib/sdr-box/kiosk/sdr-kiosk-setup --dry-run >/dev/null && cmp /tmp/config.before '$R/boot/firmware/config.txt'"
 check "the Pi firmware turns display auto-detection on (official DSI panels)" grep -q '^display_auto_detect=1' "$R/boot/firmware/config.txt"

@@ -19,6 +19,7 @@ Boot menu:
 Data disk: label a USB disk SDRBOX-DATA (sudo sdrbox storage prepare /dev/sdX1)
 and recordings, captures and profiles go there instead of RAM.
 
-Dashboard: http://<address shown on the console>:8080 from your LAN.
+Dashboard: https://<hostname shown on the console>:8080 from your LAN.
+Verify the self-signed certificate fingerprint before trusting it.
 Docs: https://github.com/fantuznet/sdr-revival/blob/main/image/README.md
       https://github.com/fantuznet/sdr-revival/blob/main/docs/storage-and-profiles.md

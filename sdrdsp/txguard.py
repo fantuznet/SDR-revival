@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-DEFAULT_URL = "http://127.0.0.1:8080"
+DEFAULT_URL = "https://127.0.0.1:8080"
 TOKEN_FILE = Path("/etc/sdrbox/token")
+CA_FILE = Path("/etc/sdrbox/tls/server.crt")
 
 
 class GuardUnavailable(RuntimeError):
@@ -31,7 +33,19 @@ def _token(token_file: Path = TOKEN_FILE) -> str | None:
         return None
 
 
-def _post(url: str, path: str, body: dict, opener=urllib.request.urlopen, token=None) -> dict:
+def _urlopen(request, timeout: float):
+    """Verify HTTPS with the explicit operator CA or packaged leaf cert."""
+    if request.full_url.startswith("https://"):
+        configured = os.environ.get("SDRBOX_CA_CERT")
+        cafile = Path(configured) if configured else CA_FILE
+        if configured and not cafile.is_file():
+            raise OSError(f"SDRBOX_CA_CERT is not a readable file: {cafile}")
+        context = ssl.create_default_context(cafile=str(cafile) if cafile.is_file() else None)
+        return urllib.request.urlopen(request, timeout=timeout, context=context)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _post(url: str, path: str, body: dict, opener=None, token=None) -> dict:
     req = urllib.request.Request(
         url.rstrip("/") + path,
         data=json.dumps(body).encode(),
@@ -41,7 +55,7 @@ def _post(url: str, path: str, body: dict, opener=urllib.request.urlopen, token=
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
-        with opener(req, timeout=15) as resp:
+        with (opener or _urlopen)(req, timeout=15) as resp:
             return json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         raise GuardUnavailable(f"sdrbox answered {exc.code} on {path}") from None
@@ -49,10 +63,10 @@ def _post(url: str, path: str, body: dict, opener=urllib.request.urlopen, token=
         raise GuardUnavailable(f"sdrbox not reachable at {url}: {exc}") from None
 
 
-def begin(url: str, freq: float, device: str, seconds: float, opener=urllib.request.urlopen):
+def begin(url: str, freq: float, device: str, seconds: float, opener=None):
     body = {"freq": int(freq), "device": device, "seconds": seconds}
     return _post(url, "/api/tx/begin", body, opener, _token())
 
 
-def end(url: str, opener=urllib.request.urlopen) -> dict:
+def end(url: str, opener=None) -> dict:
     return _post(url, "/api/tx/end", {}, opener, _token())

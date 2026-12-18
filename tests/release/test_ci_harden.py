@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APT_RETRY = ROOT / "scripts/ci/apt-retry.sh"
 HARDEN = ROOT / "scripts/ci/harden.sh"
 RETRY = ROOT / "scripts/ci/retry.sh"
+GPS_FIX = ROOT / "scripts/ci/gps-fix-test.sh"
 # The CI scripts run on Linux runners only (the Windows bundle's tests skip them).
 BASH = shutil.which("bash") if sys.platform.startswith("linux") else None
 
@@ -209,6 +210,19 @@ class Retry(unittest.TestCase):
 
 class Workflows(unittest.TestCase):
     """Every Linux job hardens itself, and no job container comes from Docker Hub."""
+
+    def test_large_gps_fixture_download_is_retried_and_published_atomically(self):
+        text = GPS_FIX.read_text(encoding="utf-8")
+        self.assertIn("--retry-all-errors", text)
+        self.assertIn("--connect-timeout", text)
+        self.assertIn("--max-time", text)
+        self.assertIn('partial="$data/.$NAME.tar.gz.partial.$$"', text)
+        verify = 'echo "$SHA256  $partial" | sha256sum -c -'
+        publish = 'mv -f "$partial" "$tgz"'
+        self.assertIn(verify, text)
+        self.assertIn(publish, text)
+        self.assertLess(text.index(verify), text.index(publish))
+        self.assertNotIn('-o "$tgz" "$URL"', text)
 
     def test_job_containers_avoid_docker_hub_and_every_checkout_is_hardened(self):
         for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
