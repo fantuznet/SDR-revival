@@ -11,6 +11,8 @@ location, the panel shows what is missing. The made-up town is shown only
 when the user explicitly selects it (`demo=1`).
 
     GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0
+    GET/POST/DELETE /api/rfmap/terrain?lat=46.5&lon=7.5&radius=15k
+    POST /api/rfmap/terrain/cancel
                  &lat=..&lon=..   map another spot than the box (a site to survey)
     GET /api/rfmap/data?lat=..&lon=..&radius=15k
                                  what the store holds (areas, imports) and how
@@ -149,6 +151,9 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             # Store changes (get an area, import, forget): one at a time.
             self.data_slot = Slot()
+            self.terrain_slot = Slot()
+            self._terrain_gate = threading.BoundedSemaphore(1)
+            self._terrain_generation = 0
             # Reserve before an upload is read, not only when its eventual
             # import subprocess starts. This bounds concurrent ingestion and
             # coordinates it with fetch/forget store mutations.
@@ -178,6 +183,18 @@ def make_extension(args, config, manager):
                 if not reads and owns_gate:
                     self._data_gate.release()
 
+        def tiles(self, argv: list[str]) -> dict:
+            # Keep the reservation until the child is reaped, even on client
+            # disconnect. A partial fetch may have installed complete tiles.
+            try:
+                return sdrdsp_json(
+                    argv, FETCH_TIMEOUT_S if argv[1] == "fetch" else 30.0, slot=self.terrain_slot
+                )
+            finally:
+                if argv[1] != "status":
+                    self._terrain_generation += 1
+                self._terrain_gate.release()
+
         def _store_stamp(self) -> float:
             """Newest change in the store, so an import shows up at once."""
             if not store:
@@ -196,9 +213,22 @@ def make_extension(args, config, manager):
             demo: bool,
             terrain: bool,
             spot: tuple[float, float] | None = None,
+            elevation: bool = False,
         ) -> dict:
             here = spot or location()
-            key = (freq, radius, cells, count, demo, terrain, here, self._store_stamp())
+            generation = self._terrain_generation if terrain or elevation else 0
+            key = (
+                freq,
+                radius,
+                cells,
+                count,
+                demo,
+                terrain,
+                elevation,
+                generation,
+                here,
+                self._store_stamp(),
+            )
             now = time.time()
             hit = self._cache.get(key)
             if hit and now - hit[0] < CACHE_S:
@@ -217,12 +247,21 @@ def make_extension(args, config, manager):
             if demo:
                 argv.append("--demo")
             elif here:
-                argv += ["--lat", str(here[0]), "--lon", str(here[1])]
+                argv += ["--lat", f"{here[0]:.6f}", "--lon", f"{here[1]:.6f}"]
             if store:
                 argv += ["--dir", str(store)]
             if terrain:
                 argv.append("--terrain")
+            if elevation:
+                argv.append("--elevation")
             res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True)
+            if (res.get("source") == "demo" and not demo) or "measured_db" not in (
+                res.get("layers") or {}
+            ):
+                raise PanelError(
+                    "The SDR DSP helper returned an older RF map format. Update sdrbox and "
+                    "sdrdsp together, restart the dashboard and reload this page."
+                )
             res["time"] = now
             res["spot"] = spot is not None
             if len(self._cache) >= CACHE_MAX:
@@ -241,6 +280,7 @@ def make_extension(args, config, manager):
                 count: int = 5,
                 demo: bool = False,
                 terrain: bool = False,
+                elevation: bool = False,
                 lat: float | None = None,
                 lon: float | None = None,
             ):
@@ -259,7 +299,15 @@ def make_extension(args, config, manager):
                 spot = check_spot(lat, lon)
                 try:
                     res = await asyncio.to_thread(
-                        self.compute, str(int(hz)), radius, cells, count, demo, terrain, spot
+                        self.compute,
+                        str(int(hz)),
+                        radius,
+                        cells,
+                        count,
+                        demo,
+                        terrain,
+                        spot,
+                        elevation,
                     )
                 except PanelError as exc:
                     raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
@@ -279,7 +327,7 @@ def make_extension(args, config, manager):
                 spot = check_spot(lat, lon) or location()
                 argv = ["--radius", radius]
                 if spot:
-                    argv += ["--lat", str(spot[0]), "--lon", str(spot[1])]
+                    argv += ["--lat", f"{spot[0]:.6f}", "--lon", f"{spot[1]:.6f}"]
                 return argv
 
             async def finish_data(worker, status=422):
@@ -307,6 +355,50 @@ def make_extension(args, config, manager):
             async def run_data(argv, timeout=60.0, status=422):
                 worker = asyncio.create_task(asyncio.to_thread(self.data, argv, timeout))
                 return await finish_data(worker, status)
+
+            async def terrain_request(action, lat, lon, radius):
+                # Always use an explicit centre. A station may have moved
+                # between displaying the area and confirming a download.
+                here = check_spot(lat, lon)
+                if here is None or radius not in (*RADII, "50k"):
+                    raise HTTPException(422, "Select a map area or the 50 km survey area.")
+                argv = [
+                    "rfmap-terrain",
+                    action,
+                    "--lat",
+                    f"{here[0]:.6f}",
+                    "--lon",
+                    f"{here[1]:.6f}",
+                    "--radius",
+                    radius,
+                ]
+                if not self._terrain_gate.acquire(blocking=False):
+                    raise HTTPException(
+                        409,
+                        "Terrain tiles are busy. Try again when the current operation finishes.",
+                    )
+                try:
+                    worker = asyncio.create_task(asyncio.to_thread(self.tiles, argv))
+                except BaseException:
+                    self._terrain_gate.release()
+                    raise
+                return await finish_data(worker)
+
+            @app.get("/api/rfmap/terrain")
+            async def terrain_status(lat: float, lon: float, radius: str):
+                return await terrain_request("status", lat, lon, radius)
+
+            @app.post("/api/rfmap/terrain")
+            async def terrain_fetch(lat: float, lon: float, radius: str):
+                return await terrain_request("fetch", lat, lon, radius)
+
+            @app.delete("/api/rfmap/terrain")
+            async def terrain_clear(lat: float, lon: float, radius: str):
+                return await terrain_request("clear", lat, lon, radius)
+
+            @app.post("/api/rfmap/terrain/cancel")
+            def cancel_terrain():
+                return {"cancelled": self.terrain_slot.cancel()}
 
             @app.get("/api/rfmap/data")
             async def rfmap_data(

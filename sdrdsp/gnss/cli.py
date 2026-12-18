@@ -75,6 +75,17 @@ def recording_time(meta: dict) -> datetime | None:
         return None
 
 
+def _search_centre(hint_ppm) -> float:
+    """A fast receiver clock shifts every GPS carrier down by the same amount."""
+    try:
+        ppm = float(hint_ppm)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Invalid GPS clock estimate") from None
+    if not -200 <= ppm <= 200:
+        raise ValueError("GPS clock estimate must be within ±200 ppm")
+    return -ppm * plan.L1 / 1e6
+
+
 def satellites(
     meta_path: str | Path,
     nav: list[Path] | None = None,
@@ -101,9 +112,10 @@ def satellites(
             applied_ppm = float(g.get("sdrbox:ppm") or 0.0)
         except (TypeError, ValueError):
             applied_ppm = 0.0
+    centre_hz = 0.0 if applied_ppm else _search_centre(g.get("sdrbox:gps_ppm_hint", 0))
     if ppm_spread is None:
         p = plan.PLANS.get(driver)
-        ppm_spread = (1.0 if applied_ppm else p.ppm_spread) if p else 20.0
+        ppm_spread = 1.0 if centre_hz or (p and applied_ppm) else (p.ppm_spread if p else 20.0)
     start = int(SKIP_S * rate)
     count = int((fine_seconds + 0.05) * rate)
     iq = sigmf_io.read_samples(meta_path, start, count)
@@ -123,7 +135,9 @@ def satellites(
             {p["prn"] for p in predicted if p["elevation"] > -5} | (set(range(1, 33)) - known)
         )
     search = plan.BASE_SEARCH_HZ + ppm_spread * plan.L1 / 1e6
-    found = acquire.satellites(iq, rate, prns=prns, search_hz=search, fine_seconds=fine_seconds)
+    found = acquire.satellites(
+        iq, rate, prns=prns, search_hz=search, centre_hz=centre_hz, fine_seconds=fine_seconds
+    )
     pred = {p["prn"]: p for p in predicted or []}
     for s in found:
         p = pred.get(s["prn"])
@@ -149,6 +163,7 @@ def satellites(
         "driver": driver or None,
         "sample_rate": rate,
         "search_hz": round(search),
+        "search_centre_hz": round(centre_hz),
         "satellites": found,
         "heard": len([s for s in found if not s["weak"]]),
         "sky": sky,
@@ -299,9 +314,10 @@ def cmd_fix(args) -> int:
     meta = sigmf_io.read_meta(args.recording)
     g = meta["raw"]["global"]
     spread = plan.PLANS.get(g.get("sdrbox:driver", ""), plan.PLANS["bladerf"]).ppm_spread
-    if g.get("sdrbox:ppm"):
+    centre = 0.0 if g.get("sdrbox:ppm") else _search_centre(g.get("sdrbox:gps_ppm_hint", 0))
+    if centre or g.get("sdrbox:ppm"):
         spread = 1.0
-    doppler = args.doppler_max or plan.BASE_SEARCH_HZ + spread * plan.L1 / 1e6
+    doppler = args.doppler_max or abs(centre) + plan.BASE_SEARCH_HZ + spread * plan.L1 / 1e6
     work = Path(args.workdir or f"{sigmf_io.paths(args.recording)[1].with_suffix('')}.fix")
     res = receiver.fix(args.recording, work, doppler, args.timeout)
     res["kind"] = "fix"
@@ -371,32 +387,35 @@ def _snap(args, run: Path) -> dict:
         if lat is None:
             lat, lon = 46.5, 7.0
     else:
+        # A driver may ignore or round a requested correction. Keep snapshot
+        # IQ uncorrected and use the prior only to centre the Doppler search.
+        fields = [f"station={args.station}"] if args.station else []
+        if args.ppm:
+            _search_centre(args.ppm)  # validate before opening the radio
+            fields.append(f"gps_ppm_hint={args.ppm}")
         meta = record(
             args.radio,
             run,
             seconds,
             parse_hz(args.rate) if args.rate else None,
             args.gain,
-            args.ppm,
+            0.0,
             not args.no_bias_tee,
             args.setting,
-            meta=[f"station={args.station}"] if args.station else None,
+            meta=fields,
         )
         nav = args.nav
     res: dict = {"kind": "snap", "radio": args.radio, "recording": str(meta)}
     try:
-        res["snapshot"] = satellites(
-            meta, _nav_files(nav), lat, lon, alt, applied_ppm=args.ppm or 0.0
-        )
+        res["snapshot"] = satellites(meta, _nav_files(nav), lat, lon, alt, applied_ppm=0.0)
     except (ValueError, OSError) as exc:
         res["snapshot"] = {"error": str(exc)}
     if fix_s and not args.simulate:
         try:
-            res["fix"] = receiver.fix(
-                meta,
-                run / "fix",
-                res["snapshot"].get("search_hz", 30_000),
-            )
+            # GNSS-SDR uses a symmetric search around zero for the same raw IQ.
+            snap = res["snapshot"]
+            span = snap.get("search_hz", 30_000) + abs(snap.get("search_centre_hz", 0))
+            res["fix"] = receiver.fix(meta, run / "fix", span)
         except (receiver.ReceiverError, OSError, ValueError) as exc:
             res["fix"] = {"ok": False, "why": str(exc)}
         # Keep the ephemeris the fix decoded for later clock snapshots.
@@ -473,7 +492,7 @@ def _wrapped(fn):
     def go(args):
         try:
             rc = fn(args)
-        except (RuntimeError, receiver.ReceiverError, OSError) as exc:
+        except (RuntimeError, receiver.ReceiverError, OSError, ValueError) as exc:
             _out({"error": str(exc)})
             raise SystemExit(2) from exc
         if rc:
@@ -505,7 +524,12 @@ def add_parser(sub) -> None:
         sp.add_argument("radio", help="airspy, hackrf, bladerf, rtlsdr[:serial=..]")
         sp.add_argument("--rate", help="sample rate (default per radio)")
         sp.add_argument("--gain", type=float, help="gain in dB (default per radio)")
-        sp.add_argument("--ppm", type=float, default=0.0, help="the radio's known clock error")
+        sp.add_argument(
+            "--ppm",
+            type=float,
+            default=0.0,
+            help="known clock error (search hint for snap, driver correction request for record)",
+        )
         sp.add_argument(
             "--no-bias-tee", action="store_true", help="do not power the antenna from the radio"
         )

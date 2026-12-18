@@ -1,18 +1,131 @@
-// Calibration panel: each radio's clock error over time (from `sdrbox calibrate ppm`)
-// with a small drift chart, and the antenna ranking from `sdrbox calibrate noise`.
+// Measurements log a reading first. Only an explicit save changes the stations file.
 (() => {
   const {esc, api, hz} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Calibration</h2>
     <div class="card">
-      <div class="muted small">Clock error per radio (ppm, positive = clock fast). Measure with
-        <code>sudo sdrbox calibrate ppm --dab scan</code>.</div>
-      <table id="cal-clocks"></table>
+      <div class="muted small">Clock error in parts per million (ppm). Positive means the clock runs fast.
+        Choose a free local receiver. A measurement leaves the current correction unchanged.</div>
+      <div id="cal-controls" hidden>
+        <div style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:10px 0">
+          <label>Radio<br><select id="cal-radio"></select></label>
+          <label>Reference<br><select id="cal-method">
+            <option value="dab">DAB+ · Band III</option>
+            <option value="carrier">Known carrier</option></select></label>
+          <label id="cal-dab">Channel<br><select id="cal-channel"><option value="scan">Scan Band III</option></select></label>
+          <label id="cal-frequency" hidden>Carrier frequency<br>
+            <input id="cal-carrier" list="cal-presets" placeholder="e.g. 145M" maxlength="24" size="13">
+            <datalist id="cal-presets">
+              <option value="2.5M">WWV / WWVH</option><option value="5M">WWV / WWVH</option>
+              <option value="10M">WWV / WWVH</option><option value="15M">WWV / WWVH</option>
+              <option value="20M">WWV</option><option value="3.33M">CHU</option>
+              <option value="7.85M">CHU</option><option value="14.67M">CHU</option>
+            </datalist>
+          </label>
+          <label>Capture<br><select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
+          <button id="cal-start" class="primary" type="button">Measure</button>
+          <button id="cal-stop" type="button" hidden>Cancel</button>
+        </div>
+        <div id="cal-hint" class="small muted"></div>
+        <div id="cal-status" role="status" class="small"></div>
+        <button type="button" id="cal-save" hidden>Save correction</button>
+      </div>
+      <div style="overflow-x:auto"><table id="cal-clocks"></table></div>
+      <a class="small" id="cal-download" href="/api/calibration/history.json" download hidden>Download recent clock history (JSON)</a>
       <div id="cal-antennas" class="small" style="margin-top:10px"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let last = 0;
+  let radios = [], controller = null, result = null, saving = false;
+  const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(3);
+  const device = () => radios.find(r => r.device === $("cal-radio").value);
+
+  function update() {
+    const radio = device(), busy = !!controller || saving;
+    const dab = $("cal-method").options[0];
+    dab.disabled = !radio?.dab;
+    if (dab.disabled) $("cal-method").value = "carrier";
+    const useDab = $("cal-method").value === "dab";
+    $("cal-dab").hidden = !useDab;
+    $("cal-frequency").hidden = useDab;
+    for (const el of box.querySelectorAll("select,input")) el.disabled = busy;
+    if (!useDab) $("cal-duration").value = "2";
+    $("cal-duration").disabled = busy || !useDab;
+    $("cal-start").disabled = busy || !radio;
+    $("cal-save").disabled = busy;
+    $("cal-stop").hidden = !controller;
+    const hint = useDab
+      ? "Use a VHF antenna. Scanning can take up to 90 seconds."
+      : "Use a verified unmodulated carrier. WWV and CHU need HF reception. A cellular channel centre is not a reference tone.";
+    $("cal-hint").textContent = radio
+      ? `Configured ${sign(radio.ppm)} ppm · ${radio.clock} clock. ${radio.bias ? "Bias tee enabled. Check the antenna before measuring. " : ""}${hint}`
+      : "No supported local radio with a serial number is connected.";
+  }
+
+  function message(text, status = "") {
+    $("cal-status").className = text ? "note " + status : "";
+    $("cal-status").textContent = text;
+  }
+
+  function clearResult() {
+    result = null;
+    $("cal-save").hidden = true;
+    message("");
+    update();
+  }
+
+  async function submit(action, json) {
+    const response = await api("/api/calibration/" + action, {method: "POST", json, signal: controller?.signal});
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check the calibration settings.");
+    return data;
+  }
+
+  $("cal-controls").addEventListener("input", clearResult);
+  $("cal-stop").onclick = () => controller?.abort();
+  $("cal-start").onclick = async () => {
+    controller = new AbortController();
+    clearResult();
+    const channel = $("cal-channel").value, method = $("cal-method").value;
+    message(method === "dab" && channel === "scan" ? "Scanning DAB ensembles…" : "Measuring clock…");
+    try {
+      result = await submit("measure", {device: device().device, method, channel,
+        carrier: $("cal-carrier").value, seconds: Number($("cal-duration").value)});
+      const d = result.detail;
+      const quality = result.method === "dab"
+        ? `DAB+ ${result.reference}${d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : ""} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
+        : `${hz(result.reference)} · carrier SNR ${d.carrier_snr_db.toFixed(1)} dB`;
+      const note = result.reason || "Saved in history. Verify the reference before applying to the stations file.";
+      const state = result.simulated ? "" : result.lock_warning ? "warn" : "ok";
+      message(`${result.device} · ${sign(result.ppm)} ppm · ${quality}. ${note}`, state);
+      $("cal-save").hidden = !result.receipt;
+      if (result.receipt) $("cal-save").textContent = `Save ${sign(result.ppm)} ppm for ${result.device}`;
+    } catch (error) {
+      message(error.name === "AbortError" ? "Calibration cancelled." : error.message, "warn");
+    } finally {
+      controller = null;
+      update();
+      last = 0;
+    }
+  };
+
+  $("cal-save").onclick = async () => {
+    if (!result?.receipt || result.device !== device()?.device) return;
+    saving = true;
+    update();
+    try {
+      const saved = await submit("apply", {device: result.device, receipt: result.receipt});
+      clearResult();
+      message(`Saved ${sign(saved.ppm)} ppm for ${saved.device}. Stations file backed up and reloaded.`, "ok");
+    } catch (error) {
+      message(error.message, "warn");
+    } finally {
+      saving = false;
+      update();
+      last = 0;
+    }
+  };
 
   // A small line of the ppm history; the zero line is drawn when it is in range.
   function spark(history) {
@@ -35,17 +148,31 @@
     const r = await api("/api/calibration");
     if (!r.ok) return;
     const res = await r.json();
+    if (!controller && !saving && !window.SDRBOX_REPLAY && res.radios) {
+      const previous = $("cal-radio").value;
+      radios = res.radios;
+      sdrbox.patch($("cal-radio"), radios.map(r => `<option value="${esc(r.device)}">${esc(r.device)}</option>`).join(""));
+      if (radios.some(r => r.device === previous)) $("cal-radio").value = previous;
+      if ($("cal-channel").options.length === 1) {
+        for (const ch of res.channels) $("cal-channel").add(new Option(ch, ch));
+      }
+      if (result && result.device !== device()?.device) clearResult();
+      $("cal-controls").hidden = false;
+      update();
+    }
     const rows = Object.entries(res.clocks);
+    $("cal-download").hidden = !rows.length || !!window.SDRBOX_REPLAY;
     $("cal-clocks").innerHTML = rows.length
-      ? "<tr><th>Radio</th><th>Latest</th><th>Range</th><th>Drift/day</th><th>History</th></tr>" +
-        rows.map(([dev, s]) => `<tr><td>${esc(dev)}</td><td>${s.latest >= 0 ? "+" : ""}${s.latest.toFixed(3)}</td>
+      ? "<tr><th>Radio</th><th>Latest</th><th>Reference</th><th>Range</th><th>Drift/day</th><th>History</th></tr>" +
+        rows.map(([dev, s]) => `<tr><td>${esc(dev)}</td><td>${sign(s.latest)}<br><span class="muted small">${esc(new Date(s.latest_time * 1000).toLocaleString())}</span></td>
+          <td>${esc(s.source || "—")}</td>
           <td class="small">${s.min.toFixed(2)} … ${s.max.toFixed(2)} (${s.count})</td>
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")
       : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
-      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${g.gain} dB:
-          ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${a.signals} signals, +${a.margin_db} dB)`).join(" · ")}</div>`).join("")
-      : '<span class="muted">Antenna ranking appears once two antennas are measured on one radio (<code>sdrbox calibrate noise</code>).</span>';
+      ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.simulated ? " (simulated)" : ""}:
+          ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB)`).join(" · ")}</div>`).join("")
+      : '<span class="muted">Compare two labelled antennas on the same radio at matching rates and gains. Example <code>sdrbox calibrate noise airspy --antenna roof</code></span>';
   }
 
   sdrbox.panels.push({ render() { if (Date.now() - last > 60000) return load(); } });

@@ -175,9 +175,11 @@ sdrbox firmware calibrate airspy --clear            # erase it
 
 The sign is the rtl_sdr one used everywhere in sdrbox (the stations file's
 `ppm:`): positive when the crystal runs fast. `--from-log` adds the latest
-`sdrbox calibrate ppm` result to what is stored, because a measurement of
-an Airspy that already corrects itself shows only what is left; it refuses
-a measurement older than the stored value. Then **remove `ppm:` for that
+logged residual to the stored correction. It refuses an older reading, a
+simulated result, an explicitly different driver or invalid values. Older
+logs may lack driver or simulation metadata. Verify that the device name
+still refers to the same physical Airspy and measure again if unsure.
+Then **remove `ppm:` for that
 Airspy from the stations file**, or it is corrected twice (`status` warns).
 
 Writing has the same guards as `flash`: the radio must be free, you type the

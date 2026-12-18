@@ -34,7 +34,7 @@
     labels: "Names next to markers",
   };
   const KEY = "sdrbox.map";
-  const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } })();
+  const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } })();
   const on = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, prefs.layers?.[k] ?? true]));
   const over = Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, prefs.overlays?.[k] ?? (k !== "grid")]));
   function save() {
@@ -43,7 +43,10 @@
         basemap: $("basemap").value, opacity: +$("opacity").value}));
     } catch { /* private mode */ }
   }
-  for (const k of ["window", "trail", "basemap", "opacity"]) if (prefs[k] != null) $(k).value = prefs[k];
+  for (const k of ["window", "trail", "basemap"]) {
+    if ([...$(k).options].some((o) => o.value === prefs[k])) $(k).value = prefs[k];
+  }
+  if (Number.isFinite(prefs.opacity)) $("opacity").value = prefs.opacity;
 
   // ---- API ----
   async function api(url, opts = {}) {
@@ -65,9 +68,10 @@
   let W = 0, H = 0, dpr = 1;
   const view = {lat: 47.37, lon: 8.54, z: 9};
   const fromHash = () => {
-    const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),([\d.]+)/);
-    if (m) { view.lat = +m[1]; view.lon = +m[2]; view.z = +m[3]; return true; }
-    return false;
+    const m = location.hash.match(/^#(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/);
+    if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180 || +m[3] < 1 || +m[3] > 19) return false;
+    view.lat = +m[1]; view.lon = +m[2]; view.z = +m[3];
+    return true;
   };
   const hashed = fromHash();
   const worldX = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
@@ -85,14 +89,33 @@
   });
   const kmPerPx = () => 40075.016686 * Math.cos(rad(view.lat)) / (256 * 2 ** view.z);
 
+  // Budget a 4K backing store even on much larger or high-DPI displays.
+  // Drawing and pointer coordinates remain in CSS pixels.
+  const MAX_PIXELS = 3840 * 2160, MAX_EDGE = 8192;
   function resize() {
     const r = cv.getBoundingClientRect();
-    dpr = window.devicePixelRatio || 1;
-    W = Math.max(50, r.width); H = Math.max(50, r.height);
-    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    W = Math.max(1, r.width); H = Math.max(1, r.height);
+    dpr = Math.min(window.devicePixelRatio || 1, MAX_EDGE / Math.max(W, H), Math.sqrt(MAX_PIXELS / (W * H)));
+    const w = Math.max(1, Math.floor(W * dpr)), h = Math.max(1, Math.floor(H * dpr));
+    if (cv.width !== w) cv.width = w;
+    if (cv.height !== h) cv.height = h;
     queue();
   }
+  new ResizeObserver(resize).observe(cv);
   window.addEventListener("resize", resize);
+  const expand = $("map-expand");
+  expand.onclick = () => {
+    const wide = $("wrap").classList.toggle("expanded");
+    $("side").hidden = wide;
+    expand.setAttribute("aria-expanded", String(!wide));
+    expand.textContent = wide ? "Show controls" : "Expand map";
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("side").hidden && $("login").hidden) {
+      expand.click();
+      expand.focus();
+    }
+  });
 
   // ---- geometry ----
   function dest(lat, lon, km, brg) {
@@ -139,35 +162,57 @@
   // ---- base map tiles ----
   let basemap = null;
   const tiles = new Map();
+  const TILE_CACHE = 600, TILE_REQUESTS = 8, VISIBLE_TILES = 160;
+  let loading = 0;
   function tile(z, x, y) {
     const key = `${z}/${x}/${y}`;
     let t = tiles.get(key);
     if (t && !(t.state === "none" && Date.now() - t.at > 60000)) return t;
+    // A completion requests a redraw. Skip work for offscreen tiles when
+    // panning faster than the tile server or image decoder can keep up.
+    if (loading >= TILE_REQUESTS) return null;
+    if (tiles.size >= TILE_CACHE) {
+      for (const [oldKey, old] of tiles) {
+        if (old.state === "loading") continue;
+        old.img?.close();
+        tiles.delete(oldKey);
+        break;
+      }
+    }
+    loading++;
     t = {state: "loading"};
     tiles.set(key, t);
-    if (tiles.size > 600) tiles.delete(tiles.keys().next().value);
     api("/api/basemap/" + key).then(async (r) => {
       if (r.status !== 200) throw new Error("no tile");
       t.img = await createImageBitmap(await r.blob());
       t.state = "ok";
-    }).catch(() => { t.state = "none"; t.at = Date.now(); }).finally(queue);
+    }).catch(() => { t.state = "none"; t.at = Date.now(); }).finally(() => { loading--; queue(); });
     return t;
   }
   function drawTiles() {
     if ($("basemap").value === "off" || !basemap?.enabled) return "";
-    const zi = Math.max(basemap.min_zoom ?? 0, Math.min(basemap.max_zoom ?? 19, Math.round(view.z)));
+    // On wide displays use the next coarser level when the visible tiles
+    // would otherwise thrash the cache. Panning and marker precision stay unchanged.
+    const minZ = basemap.min_zoom ?? 0;
+    let zi = Math.max(minZ, Math.min(basemap.max_zoom ?? 19, Math.round(view.z)));
+    while (zi > minZ) {
+      const size = 256 * 2 ** (view.z - zi);
+      if ((Math.ceil(W / size) + 1) * (Math.ceil(H / size) + 1) <= VISIBLE_TILES) break;
+      zi--;
+    }
     const scale = 2 ** (view.z - zi);
     const cx = worldX(view.lon, zi), cy = worldY(view.lat, zi);
     const n = 2 ** zi, size = 256 * scale;
     const x0 = Math.floor((cx - W / 2 / scale) / 256), x1 = Math.floor((cx + W / 2 / scale) / 256);
     const y0 = Math.max(0, Math.floor((cy - H / 2 / scale) / 256)), y1 = Math.min(n - 1, Math.floor((cy + H / 2 / scale) / 256));
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > VISIBLE_TILES) return "Zoom in to see the street map.";
     let want = 0, got = 0, waiting = 0;
     ctx.save();
     ctx.globalAlpha = +$("opacity").value / 100;
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
       want++;
       const t = tile(zi, ((x % n) + n) % n, y);
-      if (t.state === "loading") { waiting++; continue; }
+      if (!t || t.state === "loading") { waiting++; continue; }
       if (t.state !== "ok") continue;
       ctx.drawImage(t.img, W / 2 + (x * 256 - cx) * scale, H / 2 + (y * 256 - cy) * scale, size + 0.5, size + 0.5);
       got++;
@@ -484,6 +529,12 @@
   }
 
   function draw() {
+    const list = items().filter((it) => on[it.layer]);
+    if (follow && selected) {
+      // Tiles, coverage and markers must all use the same centre this frame.
+      const f = list.find((it) => it.tr.id === selected);
+      if (f) { view.lat = f.p[1]; view.lon = f.p[2]; }
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     hits.length = 0;
@@ -496,11 +547,6 @@
     drawAdsbRange();
     drawSats();
     drawWspr();
-    const list = items().filter((it) => on[it.layer]);
-    if (follow && selected) {
-      const f = list.find((it) => it.tr.id === selected);
-      if (f) { view.lat = f.p[1]; view.lon = f.p[2]; }
-    }
     drawTracks(list);
     const span = +(traffic?.window || 3600);
     for (const it of list.sort((a, b) => b.age - a.age)) {
@@ -514,9 +560,16 @@
     }
     drawNodes();
     $("attrib").innerHTML = $("basemap").value !== "off" && basemap?.enabled ? (basemap.attribution || "") : "";
-    if (!hashed || moved) history.replaceState(null, "", `#${view.lat.toFixed(4)},${view.lon.toFixed(4)},${view.z.toFixed(2)}`);
+    // Avoid writing history on every frame while dragging or replaying.
+    if ((!hashed || moved) && !saveView && location.hash !== bookmark()) {
+      saveView = setTimeout(() => {
+        saveView = null;
+        history.replaceState(null, "", bookmark());
+      }, 400);
+    }
   }
-  let moved = false;
+  let moved = false, saveView = null;
+  const bookmark = () => `#${view.lat.toFixed(4)},${view.lon.toFixed(4)},${view.z.toFixed(2)}`;
 
   // ---- sidebar ----
   function counts() {
@@ -529,10 +582,10 @@
   }
   function renderSide() {
     const c = counts();
-    $("layers").innerHTML = Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${on[k] ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join("");
-    $("overlays").innerHTML = Object.entries(OVERLAYS).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join("");
+    sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${on[k] ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join(""));
+    sdrboxPatch($("overlays"), Object.entries(OVERLAYS).map(([k, l]) =>
+      `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
     const total = Object.entries(c).filter(([k]) => !["nodes", "sats"].includes(k)).reduce((a, [, v]) => a + v, 0);
     $("summary").textContent = traffic ? `${total} positioned in the ${$("window").selectedOptions[0].text}` : "loading…";
     renderList();
@@ -630,11 +683,19 @@
 
   // ---- pan, zoom, hover, click ----
   let drag = null;
+  function pan(lat, lon) {
+    view.lon = Math.min(180, Math.max(-180, lon));
+    view.lat = Math.min(85.05, Math.max(-85.05, lat));
+    follow = false;
+    if ($("d-follow")) $("d-follow").checked = false;
+    moved = true; queue(); $("tip").hidden = true;
+  }
   function zoomAt(x, y, dz) {
     const before = unproject(x, y);
     view.z = Math.max(1, Math.min(basemap?.max_zoom ?? 19, view.z + dz));
     const after = unproject(x, y);
-    view.lon -= after.lon - before.lon; view.lat -= after.lat - before.lat;
+    view.lon = Math.min(180, Math.max(-180, view.lon - (after.lon - before.lon)));
+    view.lat = Math.min(85.05, Math.max(-85.05, view.lat - (after.lat - before.lat)));
     moved = true; queue();
   }
   cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, -Math.sign(e.deltaY) * 0.5); }, {passive: false});
@@ -644,11 +705,9 @@
     const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     if (drag && e.buttons) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("drag"); follow = false; }
+      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("drag"); }
       if (drag.moved) {
-        view.lon = lonOf(worldX(drag.lon, view.z) - dx, view.z);
-        view.lat = latOf(worldY(drag.lat, view.z) - dy, view.z);
-        moved = true; queue(); $("tip").hidden = true;
+        pan(latOf(worldY(drag.lat, view.z) - dy, view.z), lonOf(worldX(drag.lon, view.z) - dx, view.z));
       }
       return;
     }
@@ -661,9 +720,23 @@
     drag = null;
   });
   cv.addEventListener("pointerleave", () => { $("tip").hidden = true; });
+  cv.addEventListener("lostpointercapture", () => { drag = null; cv.classList.remove("drag"); });
+  cv.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = event.shiftKey ? 160 : 48;
+    const offset = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[event.key];
+    if (offset) {
+      const point = unproject(W / 2 + offset[0], H / 2 + offset[1]);
+      pan(point.lat, point.lon);
+    } else if (event.key === "+" || event.key === "=") $("zin").click();
+    else if (event.key === "-") $("zout").click();
+    else if (event.key === "Home") $("home").click();
+    else return;
+    event.preventDefault();
+  });
   $("zin").onclick = () => zoomAt(W / 2, H / 2, 1);
   $("zout").onclick = () => zoomAt(W / 2, H / 2, -1);
-  $("home").onclick = () => { if (home) { view.lat = home[0]; view.lon = home[1]; view.z = Math.max(view.z, 9); moved = true; queue(); } };
+  $("home").onclick = () => { if (home) { view.z = Math.max(view.z, 9); pan(home[0], home[1]); } };
   $("fit").onclick = () => fit(true);
 
   function nearest(x, y) {
@@ -714,11 +787,10 @@
     if (!force && hashed) return;
     const la = pts.map((p) => p[0]), lo = pts.map((p) => p[1]);
     const n = Math.max(...la), s = Math.min(...la), e = Math.max(...lo), w = Math.min(...lo);
-    view.lat = (n + s) / 2; view.lon = (e + w) / 2;
     let z = 14;
     while (z > 2 && (worldX(e, z) - worldX(w, z) > W * 0.85 || worldY(s, z) - worldY(n, z) > H * 0.85)) z -= 0.5;
     view.z = z;
-    moved = true; queue();
+    pan((n + s) / 2, (e + w) / 2);
   }
 
   window.sdrmap = {

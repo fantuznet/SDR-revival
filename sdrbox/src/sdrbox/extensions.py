@@ -90,6 +90,7 @@ class Extension:
     name: str = "extension"
     script: str | None = None  # file in static/ the dashboard loads as a panel
     page: str = "home"  # which dashboard page shows the panel (a key of PAGES)
+    home_script: str | None = None  # optional compact controls for the same extension
 
     def attach(self, manager: Any) -> None:
         pass

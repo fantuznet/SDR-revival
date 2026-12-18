@@ -189,6 +189,71 @@ def test_nmea_satellites(tmp_path):
     assert receiver.nmea_satellites(tmp_path / "missing.nmea") == []
 
 
+def nmea(payload):
+    checksum = 0
+    for c in payload.encode("ascii"):
+        checksum ^= c
+    return f"${payload}*{checksum:02X}\r\n"
+
+
+def test_nmea_rejects_invalid_sentences_and_keeps_last_complete_sky(tmp_path, monkeypatch):
+    path = tmp_path / "test.nmea"
+    good = "GNGGA,140102.20,3445.000,S,05830.000,W,1,05,1.3,12.7,M,-5.0,M,,"
+    bad = [
+        good.replace(",S,", ",NORTH,"),
+        good.replace("3445", "9060"),
+        good.replace("05830", "18001"),
+        good.replace("3445", "3460"),
+        good.replace("140102", "250000"),
+        good.replace(",1,05", ",0,05"),
+        good.replace(",1,05", ",6,05"),
+        good.replace(",1,05", ",1,03"),
+        good.replace("12.7", "NaN"),
+        good.replace("1.3", "inf"),
+        good.replace("-5.0,M", "-5.0,F"),
+    ]
+    first = nmea("GPGSV,2,1,05,01,64,103,52,11,43,136,49,17,39,299,49,20,76,333,48")
+    path.write_bytes(
+        (
+            nmea(good)
+            + nmea(good).replace("3445", "3446")  # bad checksum
+            + "".join(nmea(line) for line in bad)
+            + nmea("GPGSV,1,1,01,23,40,120,41")
+            + first
+            + nmea("GNGSV,2,2,05,32,57,047,48")  # different talker
+            + first
+            + nmea("GPGSV,2,2,05,32,57,047,48").replace("48*", "46*")
+        ).encode("ascii")
+    )
+    fixes, satellites = receiver.read_nmea(path)
+    assert len(fixes) == 1
+    assert fixes[0]["lat"] == -34.75 and fixes[0]["lon"] == -58.5
+    assert fixes[0]["alt"] == pytest.approx(7.7)
+    assert [s["prn"] for s in satellites] == [23]
+    monkeypatch.setattr(receiver, "NMEA_MAX_BYTES", path.stat().st_size - 1)
+    assert receiver.read_nmea(path) == ([], [])
+
+
+def test_gnss_invalid_positions_ignored_and_antimeridian_spread():
+    good = receiver.parse_output(OUTPUT)["fixes"]
+    assert receiver.parse_output(OUTPUT.replace("41.27", "91.27"))["fixes"] == []
+    assert receiver.parse_output(OUTPUT.replace("41.27", ".."))["fixes"] == []
+    assert receiver.parse_output(OUTPUT.replace("5 observations", "2 observations"))["fixes"] == []
+    summary = receiver.summarise([dict(good[0], lon=x) for x in (179.999999, -179.999999)])
+    assert abs(summary["lon"]) == 180 and summary["spread_m"] < 1
+
+
+def test_nmea_bounded_tail_and_input_lines(tmp_path, monkeypatch):
+    path = tmp_path / "test.nmea"
+    sentence = "GPGGA,110000.0,4100.0,N,00230.0,E,1,07,0.9,22.3,M,19.4,M,,"
+    lines = [nmea(sentence.replace("110000", f"1100{i:02d}")) for i in range(5)]
+    lines.append(nmea(sentence + "x" * receiver.NMEA_MAX_LINE))
+    path.write_bytes("".join(lines).encode("ascii"))
+    monkeypatch.setattr(receiver, "NMEA_MAX_FIXES", 2)
+    fixes, _ = receiver.read_nmea(path)
+    assert [f["when"] for f in fixes] == ["110003.0", "110004.0"]
+
+
 FAKE_GNSS_SDR = r"""#!{py}
 import sys, pathlib
 conf = [a for a in sys.argv if a.startswith("--config_file=")][0].split("=", 1)[1]
@@ -197,8 +262,12 @@ out = pathlib.Path(lines["PVT.output_path"])
 if "{mode}" == "nofix":
     print("Tracking of GPS L1 C/A signal started on channel 0 for satellite GPS PRN 07 (Block IIR-M)")
     sys.exit(0)
-(out / "fix.nmea").write_text(open("{nmea}").read())
+(out / lines["PVT.nmea_dump_filename"]).write_text(open("{nmea}").read())
 (out / "GSDR1.26N").write_text(open("{nav}").read())
+if "{mode}" == "nmea":
+    sys.exit(0)
+if "{mode}" == "failed":
+    sys.exit(5)
 for i in range(12):
     print(f"Position at 2026-Dec-16 15:00:{{i:02d}}.000000 UTC using 6 observations is "
           f"Lat = 46.50000{{i % 3}} [deg], Long = 7.000000 [deg], Height = 480.0 [m]")
@@ -227,11 +296,30 @@ def test_fix_with_a_stand_in_gnss_sdr(tmp_path):
     res = receiver.fix(meta, tmp_path / "w", binary=fake_binary(tmp_path))
     assert res["ok"] and res["position"]["lat"] == pytest.approx(46.500001, abs=2e-6)
     assert res["position"]["fixes"] == 12 and len(res["satellites"]) == 5
+    assert res["position"]["source"] == "console"
     assert res["nav_files"] and (tmp_path / "w" / "gnss-sdr.conf").exists()
     res = receiver.fix(meta, tmp_path / "w2", binary=fake_binary(tmp_path, "nofix"))
     assert not res["ok"] and "40 s" in res["why"]  # 0.05 s of signal
     with pytest.raises(receiver.ReceiverError, match="centred"):
         receiver.fix(l1_recording(tmp_path, freq=1.2e9, name="off"), tmp_path / "w3", binary="x")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")
+def test_fix_from_checksummed_nmea_only_and_no_stale_reuse(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    meta = l1_recording(tmp_path)
+    result = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "nmea"))
+    assert result["ok"]
+    pos = result["position"]
+    assert pos["source"] == "nmea-gga"
+    assert pos["lat"] == pytest.approx(41.27474, abs=1e-5)
+    assert pos["lon"] == pytest.approx(1.98749, abs=1e-5)
+    assert pos["sats"] == 5 and pos["hdop"] == 4.4
+    assert pos["fixes"] == 3 and len(result["satellites"]) == 5
+    nofix = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "nofix"))
+    assert not nofix["ok"] and not nofix["satellites"]
+    failed = receiver.fix(meta, "relative", binary=fake_binary(tmp_path, "failed"))
+    assert not failed["ok"] and "status 5" in failed["why"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="stand-in gnss-sdr is a POSIX script")
@@ -267,7 +355,7 @@ def test_cli_radios_simulate_snap_wrap(tmp_path, capsys):
     code, doc = run_cli(["gps", "satellites", doc["path"], "--nav", doc["nav"], "--lat", "46.5",
                          "--lon", "7.0", "--ppm-spread", "3", "--fine-seconds", "0.25"], capsys)  # fmt: skip
     assert code == 0 and doc["clock"]["ppm"] == pytest.approx(2.0, abs=0.005)
-    code, doc = run_cli(["gps", "snap", "hackrf", "--out", str(tmp_path / "snap"), "--simulate",
+    code, doc = run_cli(["gps", "snap", "hackrf", "--out", str(tmp_path / "snap"), "--simulate", "--ppm", "1.5",
                          "--fix-seconds", "60", "--seconds", "0.4"], capsys)  # fmt: skip
     assert code == 0 and doc["simulated"] and doc["recording"] is None
     assert doc["snapshot"]["clock"]["ppm"] == pytest.approx(3.1, abs=0.01)
@@ -320,6 +408,67 @@ def test_record_builds_the_sdrdsp_command(tmp_path, monkeypatch):
     Done.returncode = 1
     with pytest.raises(RuntimeError, match="record failed"):
         gcli.record("airspy", tmp_path, 1.0)
+
+
+def test_snapshot_centres_search_without_applying_driver_ppm(tmp_path, monkeypatch, capsys):
+    """A driver that ignores or rounds corrections must not bias the saved clock."""
+    from types import SimpleNamespace
+
+    when = datetime(2026, 12, 16, 15, 10, tzinfo=UTC)
+    nav = simulate.constellation(when)
+    nav_file = tmp_path / "sky.rnx"
+    nav_file.write_text(simulate.rinex_nav(nav))
+    hint, true_ppm = -12.1, -12.3
+    spans = []
+
+    def record(argv, **kwargs):
+        assert "--ppm" not in argv  # Neither corrected nor rounded by the radio.
+        fields = dict(a.split("=", 1) for i, a in enumerate(argv) if argv[i - 1] == "--meta")
+        assert float(fields["gps_ppm_hint"]) == hint
+        path = Path(argv[argv.index("--out") + 1]) / "test"
+        meta, _ = simulate.recording(path, when, clock_ppm=true_ppm, seconds=0.4, nav=nav)
+        doc = json.loads(meta.read_text())
+        doc["global"].update(sigmf_io.namespaced({**fields, "driver": "hackrf", "ppm": 0.0}))
+        meta.write_text(json.dumps(doc))
+        event = {"event": "recording", "path": str(meta)}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(event), stderr="")
+
+    def fix(meta, work, width, timeout=None):
+        spans.append(width)
+        return {"ok": True}
+
+    monkeypatch.setattr(gcli.subprocess, "run", record)
+    monkeypatch.setattr(receiver, "fix", fix)
+    code, doc = run_cli(
+        [
+            "gps", "snap", "hackrf", "--out", str(tmp_path), "--ppm", str(hint), "--keep-iq",
+            "--nav", str(nav_file), "--lat", "46.5", "--lon", "7.0", "--alt", "500",
+            "--fix-seconds", "60",
+        ],
+        capsys,
+    )  # fmt: skip
+    assert code == 0 and doc["fix"]["ok"]
+    snap = doc["snapshot"]
+    assert snap["clock"]["method"] == "ephemeris"
+    assert snap["clock"]["ppm"] == pytest.approx(true_ppm, abs=0.005)
+    assert snap["clock"]["applied_ppm"] == 0
+    assert snap["search_centre_hz"] == round(-hint * plan.L1 / 1e6)
+    assert snap["search_hz"] == round(plan.PLANS["hackrf"].search_hz(calibrated=True))
+    replay = gcli.satellites(doc["recording"], [nav_file], 46.5, 7.0, 500)
+    assert replay["clock"] == snap["clock"]
+    assert run_cli(["gps", "fix", doc["recording"]], capsys)[0] == 0
+    assert len(spans) == 2
+    for span in spans:
+        assert span == pytest.approx(snap["search_hz"] + abs(snap["search_centre_hz"]), abs=1)
+
+
+def test_snapshot_refuses_invalid_search_hint_before_capture(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(gcli, "record", lambda *a, **kw: pytest.fail("unexpected radio access"))
+    for hint in ("nan", "201"):
+        code, doc = run_cli(
+            ["gps", "snap", "hackrf", "--out", str(tmp_path), "--ppm", hint], capsys
+        )
+        assert code == 2 and "clock estimate" in doc["error"]
 
 
 def test_simulated_fix_needs_four():

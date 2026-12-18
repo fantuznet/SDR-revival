@@ -18,6 +18,54 @@ The dashboard's [RF map panel](dashboard.md#rf-map-panel) draws the same
 layers in the browser, per band, with the quiet sites on top. Open it directly
 at `https://<box>:8080/spectrum#p-rf-map`.
 
+## Download terrain in the dashboard
+
+1. Open **Spectrum & RF → RF map**. Leave **made-up demo town** off.
+   Use the station location, or choose **Pick a spot…**, enter latitude
+   and longitude and press **Map this spot**. This leaves the saved station
+   location unchanged. You can also use the browser's position on trusted
+   HTTPS or localhost.
+2. Open **Terrain tiles** (`/spectrum#rm-terrain-tools`). Check the displayed
+   coordinates and choose **Current map** or **50 km antenna survey**.
+   **Check tiles** reads local coverage. It costs no network download.
+3. Press **Download missing tiles**. The box checks each file before keeping
+   it, then displays **Terrain elevation**. For cached data press **Show
+   elevation**. No transmitter list, survey readings or radio are required.
+   The display uses a sampling grid. A high point between cells can be
+   higher than the maximum on the legend.
+4. For RF estimates, add [open data](dashboard.md#open-data-for-the-area)
+   or measured points and select an RF layer. **Terrain shadows** models
+   obstructions using the local heights. Gaps are transparent on the
+   elevation layer. RF shadow calculations assume sea level in gaps, so
+   check partial coverage before interpreting them. An [antenna
+   survey](antenna-survey.md) skips an incomplete skyline.
+
+![Dashboard elevation map around Teide on Tenerife using one downloaded tile](img/rfmap-terrain.png)
+
+Terrain view produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and
+© Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the
+European Union and ESA; all rights reserved.
+
+Only the download button asks the [public Copernicus
+GLO-30 bucket](https://registry.opendata.aws/copernicus-dem/) for elevation.
+AWS receives one-degree tile names and the box's network address. Street
+maps and Overpass use separate data sources. The box needs internet access
+and a writable [terrain directory](propagation.md#terrain) for the initial
+download. Cached heights work offline. **Cancel download** keeps completed
+tiles. **Clear downloaded tiles here** removes dashboard downloads for this
+area after confirmation. Nearby areas may share them. Manually installed
+tiles are preserved.
+
+Each request allows up to 12 tiles, 96 MiB per tile and 384 MiB in total.
+The dashboard cache is limited to 1 GiB and reserves 128 MiB of free space.
+Choose a smaller radius if the area needs too many tiles. After a timeout
+or interrupted download, check local coverage and request the remainder.
+
+If an empty area displays an unsolicited demo or a missing-layer error,
+check that **sdrbox and sdrdsp come from the same release**. Restart the
+dashboard after updating both and reload the page. A browser refresh alone
+cannot update the DSP helper.
+
 ## Data
 
 | Source | What it adds | Terms |

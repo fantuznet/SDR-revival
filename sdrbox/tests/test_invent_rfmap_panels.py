@@ -304,6 +304,72 @@ def test_rfmap_demo_without_data(tmp_path):
     )
 
 
+def test_rfmap_rejects_implicit_demo_and_old_helper(tmp_path, monkeypatch):
+    _ext, c = _app(rfmap, tmp_path, location=(46.5, 7.5))
+    for response in (
+        {"source": "demo", "layers": {"measured_db": [[None]]}},
+        {"source": "store", "layers": {"score": [[1]]}},
+    ):
+        monkeypatch.setattr(rfmap, "sdrdsp_json", lambda *a, result=response, **kw: result)
+        reply = c.get("/api/rfmap")
+        assert reply.status_code == 422
+        assert "sdrbox and sdrdsp" in reply.json()["detail"]
+
+
+def test_terrain_status_area_input_and_offline_reuse(tmp_path, monkeypatch):
+    monkeypatch.setenv("SDRDSP_DEM", str(tmp_path / "dem"))
+    ext, c = _app(rfmap, tmp_path, location=None, rfmap_dir=str(tmp_path / "rf"))
+    url = "/api/rfmap/terrain"
+    args = {"lat": "46.5", "lon": "7.5", "radius": "2k"}
+    for params in ({}, {**args, "lat": "nan"}, {**args, "lon": "181"}, {**args, "radius": "90k"}):
+        assert c.post(url, params=params, headers=CSRF).status_code == 422
+    assert c.get(url, params=args).json()["missing"] == 1
+    assert not (tmp_path / "dem").exists()
+    assert c.get(url, params={**args, "lat": "-0.000001"}).status_code == 200
+    # Seed an operator's existing local tile. No fetch is needed.
+    (tmp_path / "dem").mkdir()
+    path = tmp_path / "dem/N46E007.hgt"
+    path.write_bytes(b"\x01\x9a" * 25)
+    reply = c.post(url, params=args, headers=CSRF)
+    assert reply.json()["available"] == 1 and reply.json()["downloaded"] == 0
+    assert c.get(url, params={**args, "radius": "50k"}).json()["total"] > 1
+    assert c.delete(url, params=args, headers=CSRF).json()["removed"] == 0
+    assert path.exists()
+    result = c.get("/api/rfmap", params={**args, "elevation": 1}).json()
+    assert result["layers"]["elevation_m"][0][0] == 410.0
+    assert c.post(url + "/cancel", headers=CSRF).json() == {"cancelled": False}
+    assert not ext.terrain_slot.busy()
+
+
+def test_terrain_exclusive_reservation_and_generation_after_failure(tmp_path, monkeypatch):
+    ext, c = _app(rfmap, tmp_path)
+    url = "/api/rfmap/terrain?lat=46.5&lon=7.5&radius=15k"
+    started, release = threading.Event(), threading.Event()
+
+    def download(args, timeout, slot):
+        assert args[:2] == ["rfmap-terrain", "fetch"]
+        assert timeout == rfmap.FETCH_TIMEOUT_S and slot is ext.terrain_slot
+        started.set()
+        assert release.wait(5)
+        raise invent.PanelError("cancelled")
+
+    monkeypatch.setattr(rfmap, "sdrdsp_json", download)
+    replies = []
+    worker = threading.Thread(target=lambda: replies.append(c.post(url, headers=CSRF)))
+    worker.start()
+    try:
+        assert started.wait(3)
+        assert c.delete(url, headers=CSRF).status_code == 409
+        assert c.get(url).status_code == 409
+    finally:
+        release.set()
+        worker.join(5)
+    assert replies[0].json()["detail"] == "cancelled"
+    assert ext._terrain_generation == 1
+    assert ext._terrain_gate.acquire(blocking=False)
+    ext._terrain_gate.release()
+
+
 def test_rfmap_uses_the_store_and_location(tmp_path):
     store = tmp_path / "rfmap"
     store.mkdir()

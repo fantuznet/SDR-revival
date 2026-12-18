@@ -44,3 +44,23 @@ assert_draft_release() (
   set -o pipefail
   read_release "$1" | jq -e 'if .draft then true else error("Refusing to change a published release") end' >/dev/null
 )
+
+# GitHub may acknowledge creation before the authenticated list shows the draft.
+# Only a successful, complete list without this tag is safe to retry.
+wait_for_created_draft() (
+  local delay path
+  for delay in 0 1 2 4 8; do
+    if ((delay)); then
+      echo "Waiting ${delay}s for GitHub to list the new $RELEASE_TAG draft" >&2
+      sleep "$delay" || return 1
+    fi
+    path=$(release_path_for_tag --allow-missing) || return 1
+    if [[ -n $path ]]; then
+      assert_draft_release "$path" || return 1
+      echo "$path"
+      return 0
+    fi
+  done
+  echo "GitHub still has not listed the $RELEASE_TAG draft. Re-run the failed jobs." >&2
+  return 1
+)

@@ -10,7 +10,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from .config import Config
 
 SYSFS_USB = Path("/sys/bus/usb/devices")
 
@@ -207,14 +210,23 @@ class SoapyBackend:
         self._seen: dict[str, Device] = {}
         self.usb_root = SYSFS_USB
 
-    def enumerate(self) -> list[Device]:
+    def enumerate(self, *, local_drivers: tuple[str, ...] | None = None) -> list[Device]:
         found = []
-        for result in self._soapy.Device.enumerate():
-            found.append(Device.from_kwargs({k: result[k] for k in result}))
-        # Soapy's "remote" and "audio" drivers are not SDR hardware; remote
-        # radios come only from the nodes named in the stations file.
-        found = [d for d in found if d.driver not in {"remote", "audio"}]
-        found = add_busy(found, usb_radios(self.usb_root), self._seen)
+        find = self._soapy.Device.enumerate
+        queries = (None,) if local_drivers is None else local_drivers
+        for driver in queries:
+            results = find() if driver is None else find({"driver": driver})
+            for result in results:
+                dev = Device.from_kwargs({k: result[k] for k in result})
+                # Some plugins return extra entries. Remote radios come only
+                # from configured nodes, and audio interfaces are not SDRs.
+                if dev.driver in {"remote", "audio"} or (driver and dev.driver != driver):
+                    continue
+                found.append(dev)
+        usb = usb_radios(self.usb_root)
+        if local_drivers is not None:
+            usb = [d for d in usb if d.driver in local_drivers]
+        found = add_busy(found, usb, self._seen)
         for r in self._remotes:
             try:
                 results = self._soapy.Device.enumerate(
@@ -227,6 +239,20 @@ class SoapyBackend:
                 if dev is not None:
                     found.append(dev)
         return found
+
+
+def calibration_radios(backend: Backend, config: Config) -> list[Device]:
+    """Skip unrelated Soapy plugins, including desktop audio, for CLI calibration.
+
+    Resolve all configured names, even for a single-radio command. A match
+    without a driver needs full discovery to detect conflicts across drivers.
+    """
+    if not isinstance(backend, SoapyBackend):
+        return backend.enumerate()
+    drivers = {s.match.get("driver", "") for s in config.devices.values()}
+    if "" in drivers:
+        return backend.enumerate()
+    return backend.enumerate(local_drivers=tuple(sorted(drivers - {"remote", "audio"})))
 
 
 # Typical set for this box, used by `--simulate` with no file.

@@ -1,4 +1,4 @@
-"""TDOA, ADS-B clock sync, DAB+ clock measurement and noise maps (numpy only)."""
+"""TDOA, ADS-B clock sync, DAB+ clock measurement and noise maps."""
 
 import json
 import math
@@ -560,6 +560,138 @@ def test_dab_needs_dab():
     with pytest.raises(ValueError, match=r"2\.048 MS/s"):
         dabcal.measure(noise, 227.36e6, rate=2.4e6)
     assert dabcal.channel_hz("12c") == 227.36e6 and dabcal.channel_hz("200M") == 200e6
+
+
+def test_dab_scan_rejects_a_strong_tone_and_bounds_correlation(monkeypatch):
+    # A CW signal can give almost perfect prefix correlation at every offset.
+    tone = np.exp(2j * np.pi * np.arange(500_000) / 16).astype(np.complex64)
+    assert dabcal.scan_score(tone) == 0
+    assert dabcal.measure(tone, 227.36e6).ppm is None
+    sizes = []
+    original = dabcal.cp_metric
+
+    def tracked(x):
+        sizes.append(len(x))
+        return original(x)
+
+    monkeypatch.setattr(dabcal, "cp_metric", tracked)
+    x = dabcal.synthesize(0.5, 227.36e6, 5.2)
+    assert dabcal.measure(x, 227.36e6).ppm == pytest.approx(5.2, abs=0.05)
+    assert len(sizes) >= 4 and max(sizes) <= dabcal.FRAME + 40
+
+
+@pytest.mark.parametrize(
+    ("stats", "reason"),
+    [({"overflows": 1}, "discontinuous"), ({"rate_configured": 2.4e6}, "sample rate")],
+)
+def test_dab_radio_settings_and_dropped_samples(monkeypatch, stats, reason):
+    from sdrdsp import bench
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        assert settings["biastee"] == "true"
+        assert keep == int(2 * dabcal.RATE)
+        return bench.StreamStats(**stats), np.zeros(0, np.complex64)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    with pytest.raises(SystemExit, match=reason):
+        main(
+            [
+                "calibrate",
+                "dab",
+                "rtlsdr:serial=123",
+                "12C",
+                "--seconds",
+                "2",
+                "--setting",
+                "biastee=true",
+            ]
+        )
+
+
+@pytest.mark.parametrize(("native", "ppm"), [(2.5e6, -12.7), (3e6, 4.8)])
+def test_airspy_dab_scan_and_measure_preserve_clock(monkeypatch, capsys, native, ppm):
+    from sdrdsp import bench, devices
+
+    signal = pytest.importorskip("scipy.signal")
+    # Build the native IQ by Fourier interpolation, independent of the
+    # polyphase conversion used by the capture path.
+    iq = signal.resample(dabcal.synthesize(0.5, 227.36e6, ppm), int(native * 0.5))
+    probes, captures = [], []
+
+    def probe(driver):
+        probes.append(driver)
+        return native
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        assert driver == "driver=airspy,serial=123"
+        assert rate == native and keep == int(native * secs)
+        assert settings["biastee"] == "false"
+        captures.append(freq)
+        data = iq[:keep] if freq == 227.36e6 else np.zeros(keep, np.complex64)
+        return bench.StreamStats(samples=keep, elapsed=secs, rate_configured=native), data
+
+    monkeypatch.setattr(devices, "airspy_rate", probe)
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    main(
+        [
+            "calibrate", "dab", "airspy:serial=123", "--scan", "--only", "5C,12C",
+            "--seconds", "0.5", "--setting", "biastee=false",
+        ]
+    )  # fmt: skip
+    output = last_json(capsys)
+    assert probes == ["driver=airspy,serial=123"]
+    assert captures == [178.352e6, 227.36e6, 227.36e6]
+    assert output["channel"] == "12C" and output["capture_rate"] == native
+    assert output["agree"] and output["ppm"] == pytest.approx(ppm, abs=0.05)
+    assert output["ppm_timing"] == pytest.approx(ppm, abs=0.3)
+
+
+def test_airspy_dab_bounds_before_capture(monkeypatch):
+    from sdrdsp import bench, devices
+
+    args = ["calibrate", "dab", "airspy", "5C"]
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: pytest.fail("unexpected probe"))
+    with pytest.raises(SystemExit, match="--seconds 10"):
+        main([*args, "--seconds", "11"])
+    for duration in ("nan", "0", "21"):
+        with pytest.raises(SystemExit, match="positive duration"):
+            main([*args, "--seconds", duration])
+    with pytest.raises(SystemExit, match="number of channels"):
+        main([*args, "--scan", "--only", "5C," * len(dabcal.CHANNELS) + "5C"])
+    pytest.importorskip("scipy.signal")
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: 10e6)
+    monkeypatch.setattr(bench, "stream_soapy", lambda *a, **kw: pytest.fail("unexpected capture"))
+    with pytest.raises(SystemExit, match="advertised"):
+        main(args)
+
+
+def test_airspy_dab_missing_scipy_is_actionable(monkeypatch):
+    import sys
+
+    from sdrdsp import devices
+
+    monkeypatch.setitem(sys.modules, "scipy.signal", None)
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: pytest.fail("unexpected probe"))
+    with pytest.raises(SystemExit, match="Airspy DAB requires SciPy"):
+        main(["calibrate", "dab", "airspy", "5C"])
+
+
+@pytest.mark.parametrize(
+    ("configured", "reason"),
+    [(None, "sample rate"), (6e6, "sample rate"), (3e6, "too few")],
+)
+def test_airspy_dab_rejects_unverified_or_short_capture(monkeypatch, configured, reason):
+    from sdrdsp import bench, devices
+
+    pytest.importorskip("scipy.signal")
+    monkeypatch.setattr(devices, "airspy_rate", lambda _: 3e6)
+
+    def stream(*args, **kwargs):
+        return bench.StreamStats(rate_configured=configured), np.zeros(0, np.complex64)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    with pytest.raises(SystemExit, match=reason):
+        main(["calibrate", "dab", "airspy", "5C"])
 
 
 def test_dab_command_line(tmp_path, capsys):

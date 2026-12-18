@@ -65,6 +65,8 @@ def test_horizon_per_sector_sees_the_ridge(tmp_path):
 
     write_hgt(tmp_path, 46, 7, ridge)
     res = panel.horizon(46.5, 7.5, [5.0, 60.0], 10, str(tmp_path))
+    assert res["available_tiles"] == 1 and res["missing_tiles"] > 0
+    assert res["has_voids"] is False
     assert res["step_deg"] == 10 and abs(res["ground_m"] - 500) < 2
     low, high = res["skylines"]["5"], res["skylines"]["60"]
     assert len(low) == 36
@@ -76,4 +78,72 @@ def test_horizon_per_sector_sees_the_ridge(tmp_path):
 
 def test_horizon_without_tiles_says_how_to_get_them(tmp_path, capsys):
     assert panel.main(["horizon", "--lat", "46.5", "--lon", "7.5", "--dem", str(tmp_path)]) == 1
-    assert "dem-fetch" in json.loads(capsys.readouterr().out)["error"]
+    message = json.loads(capsys.readouterr().out)["error"]
+    assert "dem-fetch" in message and "Terrain tiles" in message
+
+
+def test_horizon_rejects_an_unknown_antenna_height(tmp_path, capsys):
+    from test_propagation import write_hgt
+
+    write_hgt(tmp_path, 0, 7, lambda lat, lon: lat * 0 - 32768)
+    assert panel.main(["horizon", "--lat", "0.5", "--lon", "7.5", "--dem", str(tmp_path)]) == 1
+    assert "no ground height" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_horizon_reports_sampled_voids_with_all_tiles_present(tmp_path):
+    import numpy as np
+    from test_propagation import write_hgt
+
+    # Near the equator all the 50 km rays stay in this one tile.
+    write_hgt(tmp_path, 0, 7, lambda lat, lon: np.where(lon > 7.6, -32768, 0))
+    res = panel.horizon(0.5, 7.5, [5.0], 10, str(tmp_path))
+    assert res["available_tiles"] == 1 and res["missing_tiles"] == 0
+    assert res["ground_m"] == 0 and res["has_voids"] is True
+    json.dumps(res, allow_nan=False)
+
+
+def test_elevation_independent_of_rf_data_and_sea_level(tmp_path):
+    from test_propagation import write_hgt
+
+    write_hgt(tmp_path, 46, 7, lambda lat, lon: lat * 0)
+    result = panel.rfmap(
+        145e6,
+        46.5,
+        7.0,
+        10_000,
+        21,
+        3,
+        2000,
+        tmp_path,
+        False,
+        dem_dir=str(tmp_path),
+        elevation=True,
+    )
+    assert result["source"] == "none"
+    assert result["terrain"] == {
+        "available_tiles": 1,
+        "missing_tiles": 1,
+        "missing_cells": 210,
+        "has_voids": False,
+    }
+    row = result["layers"]["elevation_m"][10]
+    assert row[:10] == [None] * 10 and row[10:] == [0] * 11
+    json.dumps(result, allow_nan=False)
+
+
+def test_rfmap_reports_voids_between_otherwise_valid_cells(tmp_path):
+    import numpy as np
+
+    mast = {"lat": 46.5, "lon": 7.5, "bands": [[100e6, 200e6]], "kind": "comms"}
+    (tmp_path / "transmitters.json").write_text(json.dumps([mast]))
+    grid = np.full((601, 601), 500, dtype=">i2")
+    grid[:, 303] = -32768  # East of the mast, before the first 1 km grid point.
+    grid.tofile(tmp_path / "N46E007.hgt")
+    res = panel.rfmap(145e6, 46.5, 7.5, 10_000, 21, 3, 250, tmp_path, False, True, str(tmp_path))
+    assert res["terrain"] == {
+        "available_tiles": 1,
+        "missing_tiles": 0,
+        "missing_cells": 0,
+        "has_voids": True,
+    }
+    json.dumps(res, allow_nan=False)

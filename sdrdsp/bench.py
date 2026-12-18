@@ -44,6 +44,9 @@ class StreamStats:
     overflows: int = 0
     timeouts: int = 0
     errors: int = 0
+    rate_configured: float | None = (
+        None  # actual driver setting, independent of wall-clock throughput
+    )
 
 
 def noise_dbfs(x: np.ndarray) -> float:
@@ -57,7 +60,9 @@ def dc_dbfs(x: np.ndarray) -> float:
     return round(20 * math.log10(m), 2) if m > 0 else -200.0
 
 
-def spectrum(x: np.ndarray, rate: float, nfft: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+def spectrum(
+    x: np.ndarray, rate: float, nfft: int | None = None, *, remove_dc: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
     """Averaged power spectrum (Welch, Hann window): (freqs Hz, power dB), DC in the middle."""
     if nfft is None:
         nfft = min(NFFT_MAX, 1 << max(8, int(math.log2(max(len(x), 256) / 4))))
@@ -66,8 +71,12 @@ def spectrum(x: np.ndarray, rate: float, nfft: int | None = None) -> tuple[np.nd
     blocks = len(x) // nfft
     acc = np.zeros(nfft)
     for i in range(blocks):
-        seg = x[i * nfft : (i + 1) * nfft] * win
-        acc += np.abs(np.fft.fft(seg)) ** 2
+        seg = x[i * nfft : (i + 1) * nfft]
+        if remove_dc:
+            # Subtract before windowing, one Welch block at a time. Removing
+            # only the FFT centre bin leaves the Hann sidelobes in the search.
+            seg = seg - complex(np.mean(seg, dtype=np.complex128))
+        acc += np.abs(np.fft.fft(seg * win)) ** 2
     acc = np.fft.fftshift(acc / max(blocks, 1))
     freqs = np.fft.fftshift(np.fft.fftfreq(nfft, 1 / rate))
     return freqs, 10 * np.log10(acc + 1e-30)
@@ -81,19 +90,24 @@ def find_carrier(
     The peak is refined by fitting a parabola through the three highest bins,
     so the result is far finer than one FFT bin.
     """
-    freqs, pdb = spectrum(x, rate)
+    if len(x) < 4 or not 0 < abs(expected) < rate / 2:
+        return None
+    freqs, pdb = spectrum(x, rate, remove_dc=True)
     df = freqs[1] - freqs[0]
     mask = np.abs(freqs - expected) <= search
     if not mask.any():
         return None
     idx = np.flatnonzero(mask)
     k = int(idx[np.argmax(pdb[idx])])
-    delta = 0.0
-    if 0 < k < len(pdb) - 1:
-        a, b, c = pdb[k - 1], pdb[k], pdb[k + 1]
-        den = a - 2 * b + c
-        if den != 0:
-            delta = 0.5 * (a - c) / den
+    # At high tuning frequencies a 50 ppm search can reach the DC spike.
+    # A maximum at either search boundary may be an out-of-band sidelobe.
+    if k == idx[0] or k == idx[-1] or abs(freqs[k]) <= max(1000, 3 * df):
+        return None
+    a, b, c = pdb[k - 1], pdb[k], pdb[k + 1]
+    den = a - 2 * b + c
+    if not den < 0:
+        return None
+    delta = 0.5 * (a - c) / den
     snr = float(pdb[k] - np.median(pdb))
     return float(freqs[k] + delta * df), round(snr, 1)
 
@@ -101,10 +115,13 @@ def find_carrier(
 def ppm_error(measured: float, expected: float, tuned: float) -> float:
     """Clock error in ppm from where a known carrier showed up.
 
-    A clock fast by e ppm tunes the radio e ppm high, so the carrier lands
-    tuned * e lower than expected.
+    The tuner and ADC share a clock. With fractional error e, the observed
+    baseband frequency is (tuned + expected) / (1 + e) - tuned. The ADC
+    term matters on HF where the baseband offset is a large fraction of RF.
     """
-    return -(measured - expected) / tuned * 1e6
+    if tuned + measured <= 0:
+        raise ValueError("carrier must be above zero Hz")
+    return (expected - measured) / (tuned + measured) * 1e6
 
 
 # -------------------------------------------------------------------- sources
@@ -130,6 +147,10 @@ def stream_soapy(
         sdr.writeSetting(k, str(v))
     sdr.setSampleRate(rx, 0, rate)
     sdr.setFrequency(rx, 0, freq)
+    try:
+        configured = float(sdr.getSampleRate(rx, 0))
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        configured = None
     if gain is not None:
         if sdr.hasGainMode(rx, 0):
             sdr.setGainMode(rx, 0, False)
@@ -142,7 +163,9 @@ def stream_soapy(
     buf = np.empty(mtu, np.complex64)
     kept: list[np.ndarray] = []
     have = 0
-    st = StreamStats()
+    st = StreamStats(
+        rate_configured=configured if configured and math.isfinite(configured) else None
+    )
     sdr.activateStream(stream)
     try:
         t_start = time.monotonic()
@@ -199,10 +222,12 @@ def stream_simulated(
     x = (rng.normal(0, sigma, n) + 1j * rng.normal(0, sigma, n)).astype(np.complex64)
     if carrier is not None:
         # A fast clock tunes the radio high: the carrier lands lower.
-        off = (carrier - freq) - freq * clock_ppm * 1e-6
+        off = carrier / (1 + clock_ppm * 1e-6) - freq
         t = np.arange(n) / rate
         x += (0.1 * np.exp(2j * np.pi * off * t)).astype(np.complex64)
-    st = StreamStats(samples=int(rate * seconds), elapsed=seconds, overflows=overflows)
+    st = StreamStats(
+        samples=int(rate * seconds), elapsed=seconds, overflows=overflows, rate_configured=rate
+    )
     return st, x
 
 
@@ -248,7 +273,13 @@ def summarize(
             off, snr = hit
             out["carrier_offset_hz"] = round(off, 2)
             out["carrier_snr_db"] = snr
-            if snr >= 10:  # weaker than that is noise, not a carrier
+            if (
+                snr >= 10
+                and st.rate_configured is not None
+                and abs(st.rate_configured - rate) <= 1
+                and abs(measured - rate) <= rate * 0.005
+                and freq + off > 0
+            ):
                 out["ppm"] = round(ppm_error(off, expected, freq), 3)
     return out
 

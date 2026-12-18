@@ -22,10 +22,12 @@
 // wedges from the box: green heard well, orange short, red nothing.
 (() => {
   const {esc, api, hz} = sdrbox;
+  const versionHint = "This RF map needs matching sdrbox and sdrdsp versions. Update both packages together, restart the dashboard and reload this page.";
   const BANDS = [["3.6M", "80 m"], ["7.1M", "40 m"], ["14.2M", "20 m"], ["50.2M", "6 m"], ["98M", "FM broadcast"],
     ["125M", "Airband"], ["145M", "2 m"], ["435M", "70 cm"], ["1090M", "ADS-B"], ["1420.4M", "Hydrogen line"], ["2440M", "2.4 GHz"]];
   const LAYERS = {
     score: {label: "Quietness score (green = quiet)", unit: "", good: true},
+    elevation_m: {label: "Terrain elevation", unit: "m", terrain: true},
     measured_db: {label: "Measured noise (dB against the survey's median)", unit: "dB", sparse: true},
     noise_db: {label: "Noise above thermal", unit: "dB"},
     manmade_db: {label: "Man-made noise (land use)", unit: "dB"},
@@ -40,10 +42,11 @@
   const sel = (id, label, opts) => `<select id="${id}" aria-label="${label}" style="flex:none">${opts}</select>`;
   box.innerHTML = `<h2>RF map <span class="sub">where it is noisy, where it is quiet</span></h2>
     <div class="card" id="rm-card">
+      <div id="rm-workspace">
+      <div id="rm-tools">
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         ${sel("rm-band", "Band", BANDS.map(([f, n]) => `<option value="${f}" ${f === "145M" ? "selected" : ""}>${n} (${f.replace("M", " MHz")})</option>`).join("") + `<option value="">Other…</option>`)}
-        <input id="rm-freq" value="145M" aria-label="Frequency" size="8"
-          style="width:90px">
+        <input id="rm-freq" value="145M" aria-label="Frequency" size="8">
         ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
         ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
@@ -54,7 +57,7 @@
         <label class="small"><input type="checkbox" id="rm-overlay" checked> transmitters, lines, sites</label>
         <label class="small"><input type="checkbox" id="rm-points" checked> measured points</label>
         <label class="small" title="A made-up town, to try the panel without any data"><input type="checkbox" id="rm-demo"> made-up demo town</label>
-        <label class="small" title="Shadow transmitters behind hills with the terrain tiles (sdrdsp terrain)"><input type="checkbox" id="rm-terrain"> terrain <span class="muted">(slow)</span></label>
+        <label class="small" title="Model transmitter shadows using local elevation tiles"><input type="checkbox" id="rm-terrain"> terrain shadows <span class="muted">(slow)</span></label>
         <label class="small" title="Directions where the last antenna survey heard well (green), short (orange) or nothing (red), from the box outward"><input type="checkbox" id="rm-survey"> antenna survey</label>
       </div>
       <div class="row" id="rm-maprow" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
@@ -89,10 +92,31 @@
         <span id="rm-m-status" class="muted" role="status"></span>
         <span id="rm-m-err" class="err" role="alert"></span>
       </div>
+      <details id="rm-terrain-tools" class="small" style="margin:0 0 8px">
+        <summary>Terrain tiles · elevation and antenna surveys</summary>
+        <p>Check local coverage at the mapped position. Downloading sends the one-degree tile names
+          to the public Copernicus GLO-30 bucket on AWS. Tiles stay on this box for offline use.</p>
+        <div class="row" style="flex-wrap:wrap;gap:6px">
+          <label>Area <select id="rm-terrain-area"><option value="map">Current map</option>
+            <option value="50k">50 km antenna survey</option></select></label>
+          <button id="rm-terrain-check" disabled>Check tiles</button>
+          <button class="primary" id="rm-terrain-fetch" disabled>Download missing tiles</button>
+          <button id="rm-terrain-stop" hidden>Cancel download</button>
+          <button id="rm-elevation" disabled>Show elevation</button>
+          <button id="rm-terrain-clear" hidden>Clear downloaded tiles here</button>
+        </div>
+        <div id="rm-terrain-target" class="muted"></div>
+        <div id="rm-terrain-status" role="status" aria-live="polite"></div>
+        <div id="rm-terrain-error" class="err" role="alert"></div>
+        <p class="muted">Downloaded terrain views are produced using Copernicus WorldDEM-30
+          © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under
+          COPERNICUS by the European Union and ESA; all rights reserved.</p>
+      </details>
+      <div id="rm-terrain-note" class="small muted" role="status"></div>
       <div id="rm-data" class="small" style="margin:0 0 8px">
         <div id="rm-data-line" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <span id="rm-data-text" class="muted">Open data on the box: checking…</span>
-          <button class="small" id="rm-fetch" title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
+          <button class="small" id="rm-fetch" disabled title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
           <button class="small" id="rm-import-open" title="Add a transmitter list, OpenCelliD or WiGLE export, or an Overpass file">Import a file…</button>
           <button class="small" id="rm-areas-open" aria-expanded="false">Kept areas</button>
         </div>
@@ -107,7 +131,7 @@
           <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,text/csv,application/json">
           <label class="small"><input type="checkbox" id="rm-import-replace"> replace what is there</label>
           <button class="primary small" id="rm-import-go">Import</button>
-          <a id="rm-query" class="small" href="#" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
+          <a id="rm-query" class="small" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
         </div>
         <div id="rm-areas" hidden style="margin-top:6px"></div>
         <div class="err small" id="rm-data-err" role="alert"></div>
@@ -126,12 +150,16 @@
       <div class="muted small" id="rm-note" role="status"></div>
       <div class="err small" id="rm-err" role="alert"></div>
       <div class="busy-note" id="rm-busy" hidden></div>
-      <div style="position:relative;max-width:560px">
-        <canvas id="rm-canvas" width="560" height="560" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg);touch-action:none"></canvas>
+      </div>
+      <div id="rm-display">
+      <div style="position:relative">
+        <canvas id="rm-canvas" width="840" height="840" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg)"></canvas>
         <div id="rm-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
       </div>
-      <div id="rm-attrib" class="muted small" style="max-width:560px;text-align:right"></div>
-      <div id="rm-legend" class="small" style="max-width:560px;margin-top:4px"></div>
+      <div id="rm-attrib" class="muted small" style="text-align:right"></div>
+      <div id="rm-legend" class="small" style="margin-top:4px"></div>
+      </div>
+      </div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
       <h3>Quietest places</h3>
       <div style="max-height:200px;overflow:auto"><table id="rm-sites"></table></div>
@@ -267,10 +295,11 @@
     draw();
   }
 
-  function colour(t, good) {
+  function colour(t, good, terrain = false) {
     // 0..1 -> green (quiet) .. yellow .. red (noisy); good: high values are quiet.
     t = Math.max(0, Math.min(1, good ? 1 - t : t));
-    const stops = [[26, 152, 80], [254, 224, 139], [215, 48, 39]];
+    const stops = terrain ? [[27, 82, 91], [211, 176, 111], [250, 251, 244]]
+      : [[26, 152, 80], [254, 224, 139], [215, 48, 39]];
     const [a, b, u] = t < 0.5 ? [stops[0], stops[1], t * 2] : [stops[1], stops[2], (t - 0.5) * 2];
     return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * u)).join(",")})`;
   }
@@ -295,8 +324,13 @@
     marks = []; dots = [];  // hover targets of this drawing only
     if (pick) return drawPick(cv, ctx);
     if (!map) return;
-    const key = $("rm-layer").value, L = LAYERS[key], grid = map.layers[key], n = grid.length;
-    const blank = map.source === "none";  // nothing known here yet: the real map alone
+    const key = $("rm-layer").value, L = LAYERS[key], grid = map.layers[key];
+    if (!Array.isArray(grid) || !grid.length || grid.some(row => !Array.isArray(row) || row.length !== grid.length)) {
+      $("rm-legend").textContent = L.terrain ? "Choose a real spot and check Terrain tiles." : versionHint;
+      return;
+    }
+    const n = grid.length;
+    const blank = L.terrain ? !grid.some(row => row.some(Number.isFinite)) : map.source === "none";
     const [lo, hi] = range(grid), cw = cv.width / n;
     const p = project(map, cv), why = mapOff(), mode = why ? "off" : $("rm-map").value;
     const a = blank ? 1 : mapPct() / 100, heat = mode === "off" ? 1 : heatPct() / 100;
@@ -311,8 +345,8 @@
     const octx = off.getContext("2d");
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const v = grid[i][j];
-      if (v == null && L.sparse) continue;  // far from any reading: nothing to say
-      octx.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(hi > lo ? (v - lo) / (hi - lo) : 0.5, L.good);
+      if (v == null && (L.sparse || L.terrain)) continue;
+      octx.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(hi > lo ? (v - lo) / (hi - lo) : 0.5, L.good, L.terrain);
       octx.fillRect(j, i, 1, 1);
     }
     if (!blank) {
@@ -355,7 +389,10 @@
     }
     // Real places only: not on the made-up demo town.
     if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
-    if (blank) { $("rm-legend").innerHTML = ""; return; }
+    if (blank) {
+      $("rm-legend").textContent = L.terrain ? "No elevation samples here. Open Terrain tiles to check coverage." : "";
+      return;
+    }
     if (L.sparse && lo === 0 && hi === 0 && !(map.measured && map.measured.points.length)) {
       $("rm-legend").innerHTML = `<div class="muted">No readings in this band yet: take some (Survey) to fill this layer.</div>`;
       return;
@@ -364,8 +401,8 @@
     $("rm-legend").innerHTML = L.discrete
       ? Object.entries(map.categories).map(([c, name]) => `<span style="display:inline-block;width:10px;height:10px;background:${CAT_COLOURS[c]};margin:0 4px 0 10px"></span>${esc(name)}`).join("")
       : `<div style="display:flex;align-items:center;gap:6px"><span>${esc(fmt(lo))}</span>
-          <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good)).join(",")})"></span>
-          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
+          <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good, L.terrain)).join(",")})"></span>
+          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
     if (map.measured && map.measured.points.length && $("rm-points").checked) {
       $("rm-legend").innerHTML += `<div class="muted">Dots: measured readings, ${["green", "yellow", "red"].map((c, k) => `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #1d2330;background:${pointColour(-6 + 6 * k)}"></span> ${["6 dB quieter", "the survey's median", "6 dB noisier"][k]}`).join(", ")}.</div>`;
     }
@@ -469,9 +506,14 @@
     finally { reading = false; }
   }
 
+  function positionProblem() {
+    if (!window.isSecureContext) return "Phone location needs trusted HTTPS or localhost. Open the dashboard over HTTPS or pick a spot manually.";
+    return navigator.geolocation ? "" : "Location is unavailable in this browser. Pick a spot manually.";
+  }
+
   function devicePosition() {
     return new Promise((ok, fail) => {
-      if (!navigator.geolocation) return fail(new Error("this browser can't tell its position"));
+      if (positionProblem()) return fail(new Error(positionProblem()));
       navigator.geolocation.getCurrentPosition(
         (pos) => ok({lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"}),
         (e) => fail(new Error(e.message + " (browsers give their position only over https or on localhost)")),
@@ -498,28 +540,39 @@
   function stopWalk() {
     if (!walk) return;
     navigator.geolocation.clearWatch(walk.watch);
+    clearTimeout(walk.first);
     clearInterval(walk.timer);
     walk = null;
     $("rm-m-walk").textContent = "Start walking";
     $("rm-m-walk").classList.remove("danger");
   }
+  window.addEventListener("pagehide", stopWalk);
   $("rm-m-walk").addEventListener("click", () => {
     if (walk) { stopWalk(); $("rm-m-status").textContent += " · walk stopped"; return; }
-    if (!navigator.geolocation) { $("rm-m-err").textContent = "This browser can't tell its position: a walking survey needs it (https or localhost)."; return; }
-    walk = {fix: null, last: null};
+    if (positionProblem()) { $("rm-m-err").textContent = positionProblem(); return; }
+    $("rm-m-err").textContent = "";
+    const session = {fix: null, last: null};
+    walk = session;
     walk.watch = navigator.geolocation.watchPosition(
-      (pos) => { if (walk) walk.fix = {lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"}; },
-      (e) => { $("rm-m-err").textContent = "No position from this device: " + e.message + " (https or localhost only)."; stopWalk(); },
+      (pos) => { if (walk === session) {
+        walk.fix = {lat: pos.coords.latitude, lon: pos.coords.longitude, acc_m: pos.coords.accuracy, source: "device"};
+        walk.fixTime = pos.timestamp;
+      } },
+      (e) => { if (walk !== session) return; $("rm-m-err").textContent = "No position from this device: " + e.message + " Check HTTPS and location permission."; stopWalk(); },
       {enableHighAccuracy: true, maximumAge: 5000});
     const tick = async () => {
-      if (!walk || !walk.fix || reading) return;
+      if (walk !== session || !walk.fix || reading) return;
+      if (Date.now() - walk.fixTime > 30000) {
+        $("rm-m-status").textContent = "Walking survey paused until a fresh position is available.";
+        return;
+      }
       const f = walk.fix, l = walk.last, min = +$("rm-m-move").value;
       const moved = l ? Math.hypot((f.lat - l.lat) * 110574, (f.lon - l.lon) * 111320 * Math.cos(f.lat * Math.PI / 180)) : Infinity;
       if (moved < min) { $("rm-m-status").textContent = `Walking: ${Math.round(moved)} m since the last reading, next after ${min} m.`; return; }
-      if (await measureAt(f) && walk) walk.last = f;
+      if (await measureAt(f) && walk === session) walk.last = f;
     };
     walk.timer = setInterval(tick, +$("rm-m-every").value * 1000);
-    setTimeout(tick, 1500);
+    walk.first = setTimeout(tick, 1500);
     $("rm-m-walk").textContent = "Stop walking";
     $("rm-m-walk").classList.add("danger");
     $("rm-m-status").textContent = "Walking survey: waiting for this device's position…";
@@ -664,6 +717,7 @@
     if (reason) $("rm-pick-err").textContent = "Can't save the box's position from here: " + reason + " (Map this spot still works).";
     $("rm-save").disabled = !!reason;
     $("rm-pick").hidden = false; $("rm-locate").hidden = true;
+    updateTileTools();
     $("rm-canvas").style.cursor = "crosshair";
     $("rm-tip").hidden = true;
     queueDraw();
@@ -675,6 +729,7 @@
     $("rm-canvas").style.cursor = "";
     $("rm-map-note").textContent = "";
     if (quiet) return;
+    checkTerrain();
     if (map) fill(); else draw();
   }
 
@@ -762,14 +817,16 @@
   $("rm-zin").addEventListener("click", () => zoom(1 / 2));
   $("rm-zout").addEventListener("click", () => zoom(2));
   for (const id of ["rm-lat", "rm-lon"]) $(id).addEventListener("change", () => {
-    const la = parseFloat($("rm-lat").value), lo = parseFloat($("rm-lon").value);
+    const coord = (name) => $(name).value.trim() ? Number($(name).value) : NaN;
+    const la = coord("rm-lat"), lo = coord("rm-lon");
     if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) { $("rm-pick-err").textContent = ""; setMark(la, lo, true); }
-    else $("rm-pick-err").textContent = "lat -90..90, lon -180..180";
+    else { pick.mark = null; $("rm-pick-err").textContent = "lat -90..90, lon -180..180"; queueDraw(); }
   });
   $("rm-here").addEventListener("click", () => {
-    if (!navigator.geolocation) { $("rm-pick-err").textContent = "This browser can't tell its position."; return; }
+    if (positionProblem()) { $("rm-pick-err").textContent = positionProblem(); return; }
+    const target = pick;
     navigator.geolocation.getCurrentPosition(
-      (pos) => { pick.r = 1500; setMark(pos.coords.latitude, pos.coords.longitude, true); },
+      (pos) => { if (pick && pick === target) { pick.r = 1500; setMark(pos.coords.latitude, pos.coords.longitude, true); } },
       (e) => { $("rm-pick-err").textContent = "No position from this device: " + e.message + " (browsers only allow it over https or on localhost)."; },
       {enableHighAccuracy: true, timeout: 15000});
   });
@@ -808,13 +865,16 @@
       return;
     }
     const lat = b.north - (i / (n - 1)) * (b.north - b.south), lon = b.west + (j / (n - 1)) * (b.east - b.west);
-    const v = (k) => map.layers[k][i][j];
+    const v = (k) => map.layers[k]?.[i]?.[j];
     const show = (k, u) => (v(k) == null ? "none" : `${v(k)}${u}`);
-    tip.innerHTML = `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>
+    const coords = `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>`;
+    tip.innerHTML = coords + ($("rm-layer").value === "elevation_m"
+      ? `Elevation ${esc(show("elevation_m", " m"))}`
+      : `
       Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
       Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, lines ${show("lines_db", " dB")})<br>
       In band ${show("inband_dbm", " dBm")} · overload ${show("overload_dbm", " dBm")}<br>
-      WiFi ${show("wifi_per_km2", "/km²")}`;
+      WiFi ${show("wifi_per_km2", "/km²")}`);
     tip.hidden = false;
     tip.style.left = Math.min(x + 12, w - 200) + "px";
     tip.style.top = y + 12 + "px";
@@ -823,12 +883,24 @@
 
   function fill() {
     const m = map;
+    const terrain = m.terrain;
+    $("rm-terrain-note").textContent = !terrain ? "" :
+      !terrain.available_tiles ? "No local elevation tiles. Open Terrain tiles to download this area." :
+      terrain.missing_tiles || terrain.missing_cells || terrain.has_voids
+        ? `Partial terrain · ${terrain.missing_tiles} missing tiles · ${terrain.missing_cells} map cells without elevation. Shadows assume 0 m in gaps.`
+        : `Elevation available · ${terrain.available_tiles} local tile${terrain.available_tiles === 1 ? "" : "s"}.`;
     $("rm-note").textContent = m.note || (m.source === "demo" ? "Made-up demo town, not your surroundings." : "");
     $("rm-note").className = m.needs_data || (m.data && m.data.fraction < 0.98 && m.source !== "demo") ? "note warn" : "muted small";
     const ms = m.measured || {points: []};
     if (m.source === "none") {
-      $("rm-summary").innerHTML = `<b>${esc(hz(m.freq))}</b>: no map yet. Get the open data, import a file, or take readings (Survey).`;
-      $("rm-sites").innerHTML = `<tr><td class="empty">No map yet.</td></tr>`;
+      if (terrain?.available_tiles) {
+        $("rm-note").textContent = "";
+        $("rm-summary").textContent = "Elevation only. Add open data or measured points to estimate RF conditions.";
+        $("rm-sites").innerHTML = '<tr><td class="empty">No RF data in this area.</td></tr>';
+      } else {
+        $("rm-summary").innerHTML = `<b>${esc(hz(m.freq))}</b>: no map yet. Get the open data, import a file, or take readings (Survey).`;
+        $("rm-sites").innerHTML = '<tr><td class="empty">No map yet.</td></tr>';
+      }
       $("rm-strip").innerHTML = "";
       draw();
       return;
@@ -864,7 +936,7 @@
   // lists, OpenCelliD, WiGLE counts, or an Overpass answer got elsewhere).
   let data = null;
   function where() {
-    const c = spot || (map && map.source !== "demo" ? map.centre : null);
+    const c = spot || (map?.has_location && map.source !== "demo" ? map.centre : null);
     const q = new URLSearchParams({radius: $("rm-radius").value});
     if (c) { q.set("lat", c[0]); q.set("lon", c[1]); }
     return q;
@@ -872,27 +944,34 @@
   const ago = (d) => (d == null ? "" : d < 1 ? "today" : d < 2 ? "yesterday" : `${Math.round(d)} days ago`);
 
   async function loadData() {
+    const current = map;
+    let result;
     try {
       const r = await api("/api/rfmap/data?" + where());
-      data = r.ok ? await r.json() : null;
-    } catch { data = null; }
+      if (r.ok) result = await r.json();
+    } catch { /* showData reports the missing inventory. */ }
+    if (current !== map) return;
+    data = Array.isArray(result?.areas) ? result : null;
     showData();
   }
 
   function showData() {
     const cov = map && map.data, has = map && (map.has_location || spot);
-    $("rm-query").href = "/api/rfmap/query?" + where();
+    if (has && !$("rm-demo").checked) $("rm-query").href = "/api/rfmap/query?" + where();
+    else $("rm-query").removeAttribute("href");
     $("rm-fetch").disabled = !has || $("rm-demo").checked;
     $("rm-fetch").title = has ? "Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box"
       : "Set the box's position or pick a spot first";
-    if (!data) { $("rm-data-text").textContent = "Open data on the box: unknown (sdrdsp not reachable?)."; return; }
+    if (!data) { $("rm-data-text").textContent = "Could not read stored areas. Check the dashboard connection and sdrdsp installation."; return; }
     const n = data.areas.length, imp = Object.entries(data.imports || {}).filter(([, c]) => c);
     let text = n ? `Open data on the box: ${n} area${n > 1 ? "s" : ""}` : "No open data on the box yet";
     if (imp.length) text += (n ? ", " : " · imported: ") + imp.map(([k, c]) => `${c} ${k}`).join(", ");
     const meas = data.measurements || {count: 0};
     if (meas.count) text += `, ${meas.count} measured point${meas.count > 1 ? "s" : ""}`;
     if (cov && !$("rm-demo").checked) {
-      text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
+      if (n || imp.length || $("rm-layer").value !== "elevation_m") {
+        text += cov.fraction >= 0.98 ? ` · covers this map (${ago(cov.age_days)})` : cov.fraction > 0 ? ` · covers ${Math.round(cov.fraction * 100)} % of this map` : " · none for this map";
+      }
       $("rm-fetch").textContent = cov.fraction >= 0.98 ? "Refresh this area" : "Get open data for this area";
       $("rm-fetch").classList.toggle("primary", cov.fraction < 0.98);
     }
@@ -964,12 +1043,127 @@
   // Cancel stops it. Terrain shading can take minutes on a slow PC, so the
   // panel says how long it has been working.
   let inflight = null, stopBusy = null;
+  // Keep the download tied to the area the user inspected. A new area
+  // requires its own local check. Map and layer changes never fetch tiles.
+  let terrainArea = "", terrainBusy = false, terrainInfo = null;
+  function tileQuery() {
+    if (window.SDRBOX_REPLAY || !map || $("rm-demo").checked || map.source === "demo" ||
+        !(spot || map.has_location) || pick) return "";
+    const params = where();
+    if ($("rm-terrain-area").value === "50k") params.set("radius", "50k");
+    return params.toString();
+  }
+  function updateTileTools() {
+    const query = tileQuery();
+    if (terrainArea !== query) {
+      terrainArea = query;
+      terrainInfo = null;
+      $("rm-terrain-status").textContent = "";
+      $("rm-terrain-error").textContent = "";
+    }
+    const target = new URLSearchParams(query);
+    $("rm-terrain-target").textContent = window.SDRBOX_REPLAY
+      ? "Terrain downloads require a live dashboard."
+      : query ? `${target.get("lat")}, ${target.get("lon")} · ${target.get("radius").replace("k", " km")} radius`
+      : "Choose Pick a spot, then Map this spot, or set the box position. Turn off the demo town.";
+    $("rm-terrain-check").disabled = terrainBusy || !query;
+    $("rm-terrain-fetch").disabled = terrainBusy || !terrainInfo?.missing;
+    $("rm-terrain-clear").hidden = !terrainInfo?.removable;
+    $("rm-terrain-clear").disabled = terrainBusy;
+    $("rm-elevation").disabled = terrainBusy || !terrainInfo?.available;
+    // A survey shortcut may change the area while a local check is pending.
+    // Its stale response is ignored and the new query runs in finally.
+    $("rm-terrain-area").disabled = terrainBusy === "POST" || terrainBusy === "DELETE";
+  }
+
+  function showElevation() {
+    $("rm-layer").value = "elevation_m";
+    load();
+  }
+
+  async function terrainCall(method) {
+    updateTileTools();
+    const query = terrainArea;
+    if (terrainBusy || !query) return;
+    if ((method === "POST" && !terrainInfo?.missing) || (method === "DELETE" && !terrainInfo?.removable)) {
+      checkTerrain();
+      return;
+    }
+    if (method === "DELETE" && !confirm("Remove the dashboard downloads for this area? Other maps and surveys may share these tiles. Manually installed tiles are kept.")) return;
+    const status = $("rm-terrain-status"), error = $("rm-terrain-error");
+    const download = method === "POST";
+    terrainBusy = method;
+    updateTileTools();
+    $("rm-terrain-stop").hidden = !download;
+    error.textContent = "";
+    status.textContent = download ? "Downloading and checking elevation tiles…" :
+      method === "DELETE" ? "Clearing downloaded tiles…" : "Checking local tiles…";
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), download ? 310000 : 40000);
+    try {
+      const r = await api("/api/rfmap/terrain?" + query, {method, signal: ctl.signal});
+      const j = await r.json().catch(() => ({}));
+      if (tileQuery() !== query) return;
+      if (!r.ok || !Array.isArray(j.tiles)) throw new Error(r.status === 404 ? versionHint : j.detail || "Could not check terrain.");
+      terrainInfo = j;
+      const cacheMB = (j.cache_bytes / 1048576).toFixed(1);
+      status.textContent = `${j.available} of ${j.total} local · ${j.missing} missing · ${cacheMB} MiB cached` +
+        (j.downloaded ? ` · ${j.downloaded} downloaded` : "") + (j.removed ? ` · ${j.removed} removed` : "");
+      error.textContent = j.errors.join(" ");
+      if (download && j.available) showElevation();
+      if (method === "DELETE" && ($("rm-terrain").checked || $("rm-layer").value === "elevation_m")) load();
+    } catch (e) {
+      if (tileQuery() !== query) return;
+      terrainInfo = null;
+      status.textContent = "";
+      error.textContent = (ctl.signal.aborted ? "Terrain request timed out." : e.message) + " Check tiles to see what was saved.";
+    } finally {
+      clearTimeout(timer);
+      terrainBusy = false;
+      $("rm-terrain-stop").hidden = true;
+      updateTileTools();
+      if (terrainArea !== query) checkTerrain();
+    }
+  }
+  function checkTerrain() {
+    updateTileTools();
+    if ($("rm-terrain-tools").open && !terrainInfo) terrainCall("GET");
+  }
+  $("rm-terrain-tools").addEventListener("toggle", checkTerrain);
+  $("rm-terrain-area").addEventListener("change", checkTerrain);
+  $("rm-terrain-check").addEventListener("click", () => terrainCall("GET"));
+  $("rm-terrain-fetch").addEventListener("click", () => terrainCall("POST"));
+  $("rm-terrain-clear").addEventListener("click", () => terrainCall("DELETE"));
+  $("rm-elevation").addEventListener("click", showElevation);
+  $("rm-terrain-stop").addEventListener("click", async () => {
+    const r = await api("/api/rfmap/terrain/cancel", {method: "POST"}).catch(() => null);
+    if (!r?.ok) $("rm-terrain-error").textContent = "Could not stop the download. Check the connection.";
+  });
+
+  function clearMap(reason) {
+    map = null;
+    data = null;
+    $("rm-tip").hidden = true;
+    draw();
+    $("rm-err").textContent = reason;
+    for (const id of ["rm-summary", "rm-note", "rm-legend", "rm-sites", "rm-strip",
+                      "rm-terrain-note", "rm-map-note", "rm-attrib"]) $(id).replaceChildren();
+    $("rm-data-text").textContent = "No current RF map. Check the settings and press Show to retry.";
+    $("rm-query").removeAttribute("href");
+    $("rm-fetch").disabled = true;
+    updateTileTools();
+  }
+
   async function load() {
     if (inflight) inflight.abort();
     const ctl = new AbortController();
     inflight = ctl;
     $("rm-err").textContent = "";
-    const terrain = $("rm-terrain").checked;
+    const demo = $("rm-demo").checked;
+    if (demo && $("rm-layer").value === "elevation_m") $("rm-layer").value = "score";
+    $("rm-terrain").disabled = demo;
+    const terrain = !demo && $("rm-terrain").checked;
+    const elevation = !demo && $("rm-layer").value === "elevation_m";
     if (!stopBusy) stopBusy = sdrbox.running ? sdrbox.running($("rm-go"), "Working") : () => {};
     $("rm-cancel").hidden = false;
     $("rm-busy").hidden = false;
@@ -980,23 +1174,35 @@
       const q = new URLSearchParams({freq: $("rm-freq").value.trim(), radius: $("rm-radius").value, cells: $("rm-cells").value,
         demo: $("rm-demo").checked ? "1" : "0", terrain: terrain ? "1" : "0"});
       if (spot && !$("rm-demo").checked) { q.set("lat", spot[0]); q.set("lon", spot[1]); }
+      if (elevation) q.set("elevation", "1");
       const r = await api("/api/rfmap?" + q, {signal: ctl.signal});
       if (inflight !== ctl) return;  // a newer request took over
-      if (r.status === 499) { $("rm-err").textContent = "Cancelled."; return; }
-      if (!r.ok) { $("rm-err").textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
-      map = await r.json();
+      if (r.status === 499) return clearMap("Cancelled.");
+      if (!r.ok) {
+        const reason = (await r.json().catch(() => ({}))).detail || r.statusText;
+        if (inflight !== ctl) return;
+        return clearMap(reason);
+      }
+      const next = await r.json();
+      if (inflight !== ctl) return;
+      if ((next.source === "demo" && !demo) || !Array.isArray(next.layers?.measured_db) ||
+          !Array.isArray(next.measured?.points) || !Array.isArray(next.layers?.score)) {
+        return clearMap(versionHint);
+      }
+      map = next;
       hiSite = -1;
       await loadStations();
       if ($("rm-survey").checked) loadSurvey();
       if (inflight !== ctl) return;
       fill();
+      checkTerrain();
       loadData();
       loadRadios();
     } catch (e) {
       if (inflight !== ctl) return;
-      $("rm-err").textContent = ctl.signal.aborted
+      clearMap(ctl.signal.aborted
         ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 200 s: try less detail or without terrain." : "Cancelled.")
-        : "sdrbox did not answer: " + e.message;
+        : "sdrbox did not answer: " + e.message);
     } finally {
       clearTimeout(timer);
       if (inflight === ctl) {
@@ -1018,7 +1224,12 @@
   $("rm-cancel").addEventListener("click", cancel);
   for (const id of ["rm-radius", "rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
   $("rm-demo").addEventListener("change", () => { if ($("rm-demo").checked && spot) { spot = null; showSpot(); } });
-  $("rm-layer").addEventListener("change", draw);
+  $("rm-layer").addEventListener("change", () => {
+    if ($("rm-layer").value !== "elevation_m") return draw();
+    $("rm-demo").checked = false;
+    $("rm-terrain-tools").open = true;
+    showElevation();
+  });
   $("rm-overlay").addEventListener("change", draw);
   $("rm-points").addEventListener("change", draw);
   $("rm-survey").addEventListener("change", () => { surveyAt = 0; loadSurvey(); });

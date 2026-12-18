@@ -12,8 +12,8 @@ Measurements run `sdrdsp calibrate dab`, `sdrdsp bench --carrier` and
 `sdrdsp noisemap` on each radio and are appended to the calibration log
 (/var/lib/sdrbox/calibration/log.jsonl, one JSON object per line), so the
 history survives upgrades and goes into `sdrbox backup`. A radio set to
-`clock: external` (on the 10 MHz GPS reference) must read within 0.2 ppm;
-more means it is not locked. The others get the value to put in the
+`clock: external` (on the 10 MHz GPS reference) must read within 0.2 ppm.
+The check does not directly measure PLL lock. The others get the value to put in the
 stations file.
 
 Radios are opened directly, so stop sdrbox first or free the radio from the
@@ -22,51 +22,81 @@ dashboard. Nothing is transmitted.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
+import os
+import secrets
+import subprocess
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
 
-from . import bench, biastee, sdrdsp_jobs
+from . import bench, biastee, oscompat, sdrdsp_jobs
 from . import config as cfg
+from .editor import EditError, StationsFile
+from .inventory import SimulatedBackend
+from .leases import DeviceBusy
 from .paths import native
+from .processio import bounded_communicate
 from .units import format_hz, parse_freq
 
 DEFAULT_LOG = native("/var/lib/sdrbox/calibration/log.jsonl")
-DAB_RATE = 2.048e6
-# Radios whose sample rate cannot be 2.048 MS/s (DAB needs it).
-NO_DAB = ("airspy",)
 DEFAULT_BANDS = "88M:108M,144M:146M,430M:440M"
+DAB_CHANNELS = [
+    f"{n}{letter}"
+    for n in range(5, 14)
+    for letter in ("ABCDEF" if n == 13 else "ANBCD" if n >= 10 else "ABCD")
+]
+OWNER = "clock calibration"
+MAX_LOG_BYTES = 8 * 1024 * 1024
+VIEW_BYTES = 1024 * 1024
+VIEW_LINES = 2048
+MAX_PENDING = 16
+APPLY_SECONDS = 30 * 60
+CAPTURE_TIMEOUT = 90
 
 
 # --------------------------------------------------------------------- the log
 
 
-def append(log: Path, entry: dict) -> bool:
+def append(log: Path, entry: dict, *, limit: int | None = None) -> bool:
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "a") as fh:
-            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        record = (json.dumps(entry, sort_keys=True, allow_nan=False) + "\n").encode()
+        with open(log, "ab") as fh:
+            if limit is not None and fh.tell() + len(record) > limit:
+                return False
+            fh.write(record)
         return True
-    except OSError:
+    except (ValueError, OSError):
         return False
 
 
-def read(log: Path) -> list[dict]:
+def read(log: Path, *, recent: bool = False) -> list[dict]:
     out = []
     try:
-        with open(log) as fh:
-            for line in fh:
+        with open(log, "rb") as fh:
+            lines = fh
+            if recent:
+                offset = max(0, fh.seek(0, os.SEEK_END) - VIEW_BYTES)
+                fh.seek(offset)
+                lines = fh.read(VIEW_BYTES).splitlines()[int(bool(offset)) :]
+                lines = lines[-VIEW_LINES:]
+            for line in lines:
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    out.append(json.loads(line))
-                except ValueError:
+                    item = json.loads(line)
+                    if isinstance(item, dict):
+                        out.append(item)
+                except (ValueError, RecursionError):
                     continue  # a line cut short by a crash: skip it
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         pass
     return out
 
@@ -74,9 +104,27 @@ def read(log: Path) -> list[dict]:
 def drift(entries: Sequence[dict]) -> dict[str, dict]:
     """Per radio: latest ppm, spread, and drift in ppm per day (least squares)."""
     by_dev: dict[str, list[tuple[float, float]]] = {}
+    latest = {}
     for e in entries:
-        if e.get("kind") == "ppm" and e.get("ppm") is not None:
-            by_dev.setdefault(e["device"], []).append((float(e["time"]), float(e["ppm"])))
+        dev = e.get("device")
+        if e.get("kind") != "ppm" or not isinstance(dev, str):
+            continue
+        try:
+            t, ppm = float(e.get("time")), float(e.get("ppm"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (0 <= t < 1e11 and abs(ppm) <= 1e6):
+            continue
+        by_dev.setdefault(dev, []).append((t, ppm))
+        if dev not in latest or t >= latest[dev][0]:
+            ref = e.get("reference")
+            if e.get("method") == "carrier" and type(ref) in (float, int) and 0 < ref < 1e12:
+                source = format_hz(ref)
+            elif isinstance(ref, str):
+                source = ("DAB+ " if e.get("method") == "dab" else "") + ref[:60]
+            else:
+                source = "—"
+            latest[dev] = (t, ("Simulated · " if e.get("simulated") else "") + source)
     out = {}
     for dev, pts in by_dev.items():
         pts.sort()
@@ -93,6 +141,7 @@ def drift(entries: Sequence[dict]) -> dict[str, dict]:
             "count": n,
             "latest": round(ps[-1], 3),
             "latest_time": ts[-1],
+            "source": latest[dev][1],
             "min": round(min(ps), 3),
             "max": round(max(ps), 3),
             "per_day": per_day,
@@ -109,16 +158,18 @@ def ranking(entries: Sequence[dict]) -> list[dict]:
     then the higher strongest signal over the floor. A lower floor with
     fewer signals is a quiet antenna, not a good one.
     """
-    latest: dict[tuple, dict] = {}
+    groups: dict[tuple, dict[str, dict[float, dict]]] = {}
     for e in entries:
         if e.get("kind") == "noise" and e.get("antenna"):
-            key = (e["device"], tuple(e["band"]), e["antenna"], float(e["gain"]))
-            latest[key] = e  # later measurements replace earlier ones
-    groups: dict[tuple, dict[str, dict[float, dict]]] = {}
-    for (dev, band, ant, gain), e in latest.items():
-        groups.setdefault((dev, band), {}).setdefault(ant, {})[gain] = e
+            # Bin widths and noise floors depend on the sampling rate. Older
+            # logs omit it, so keep those together and separate from new runs.
+            rate = e.get("rate") or 0
+            if type(rate) not in (float, int) or not 0 <= rate <= 100e6:
+                continue
+            key = (e["device"], tuple(e["band"]), rate, bool(e.get("simulated")))
+            groups.setdefault(key, {}).setdefault(e["antenna"], {})[float(e["gain"])] = e
     out = []
-    for (dev, band), ants in sorted(groups.items()):
+    for (dev, band, rate, simulated), ants in sorted(groups.items()):
         if len(ants) < 2:
             continue
         common = set.intersection(*(set(g) for g in ants.values()))
@@ -138,7 +189,16 @@ def ranking(entries: Sequence[dict]) -> list[dict]:
                 }
             )
         rows.sort(key=lambda r: (-r["signals"], -r["margin_db"]))
-        out.append({"device": dev, "band": list(band), "gain": gain, "antennas": rows})
+        out.append(
+            {
+                "device": dev,
+                "band": list(band),
+                "gain": gain,
+                "antennas": rows,
+                "rate": rate or None,
+                "simulated": simulated,
+            }
+        )
     return out
 
 
@@ -149,6 +209,11 @@ def _prefix(sdrdsp_dir: Path | None, python: str | None) -> list[str]:
     sdrdsp_dir = sdrdsp_dir or sdrdsp_jobs.default_repo_dir()
     python = python or sdrdsp_jobs.default_python()
     return ["env", f"PYTHONPATH={sdrdsp_dir}", python, "-m", "sdrdsp"]
+
+
+def _carrier_offset(carrier: float) -> int:
+    """Leave room for the entire ±50 ppm search above the DC spike."""
+    return max(100_000, round(carrier * 60e-6))
 
 
 def ppm_plans(
@@ -168,6 +233,12 @@ def ppm_plans(
         raise ValueError(f"unknown device {', '.join(unknown)} (see the stations file)")
     if bool(dab) == bool(carrier):
         raise ValueError("give either --dab CHANNEL (or 'scan') or --carrier FREQ")
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("give a positive, finite capture duration")
+    if dab and seconds > 20:
+        raise ValueError("DAB capture is limited to 20 seconds or 10 seconds on Airspy")
+    if carrier is not None and carrier <= 100e3:
+        raise ValueError("the carrier must be above the 100 kHz tuning offset")
     pre = _prefix(sdrdsp_dir, python)
     plans, skipped = [], []
     for name in names or list(config.devices):
@@ -178,19 +249,25 @@ def ppm_plans(
         dev = r.device
         target = "simulate" if simulate else f"{dev.driver}:serial={dev.serial}"
         if dab:
-            if dev.driver in NO_DAB and not simulate:
-                skipped.append(f"{name}: cannot record at 2.048 MS/s; use --carrier")
+            if not simulate and not _dab_supported(r):
+                skipped.append(f"{name}: Band III unavailable with these settings, use --carrier")
+                continue
+            if dev.driver == "airspy" and seconds > 10 and not simulate:
+                skipped.append(f"{name}: Airspy DAB captures are limited to 10 s, use --seconds 10")
                 continue
             argv = [*pre, "calibrate", "dab", target, "--seconds", f"{seconds:g}"]
             argv += ["--scan"] if dab.lower() == "scan" else [dab]
             freq = 0.0
         else:
-            freq = carrier - 100e3  # keep the carrier off the DC spike
+            freq = carrier - _carrier_offset(carrier)
             argv = [*pre, "bench", target, f"{freq:.0f}", "--seconds", f"{seconds:g}"]
             argv += ["--carrier", f"{carrier:.0f}"]
-            if not simulate:
-                for key, value in biastee.device_settings(r.spec, r.device.driver).items():
-                    argv += ["--setting", f"{key}={value}"]
+        if not simulate:
+            settings = biastee.device_settings(r.spec, dev.driver)
+            if not r.spec.bias_tee and biastee.controllable(dev.driver, dev, r.spec, config):
+                settings.update(biastee.soapy_setting(dev.driver, False))
+            for key, value in settings.items():
+                argv += ["--setting", f"{key}={value}"]
         if simulate:
             # A different, repeatable clock error per radio for the demo.
             argv += ["--simulate-ppm", f"{(sum(map(ord, name)) % 40 - 20) / 10:g}"]
@@ -204,9 +281,9 @@ def _json_line(output: str, event: str) -> dict | None:
         if line.startswith("{"):
             try:
                 d = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
-            if d.get("event") == event:
+            if isinstance(d, dict) and d.get("event") == event:
                 return d
     return None
 
@@ -217,8 +294,11 @@ def judge_ppm(name: str, spec: cfg.DeviceSpec | None, ppm: float | None) -> tupl
     configured = spec.ppm if spec else 0.0
     if spec is not None and spec.clock == "external":
         if abs(ppm) > bench.LOCKED_PPM_FAIL:
-            return "FAIL", f"{ppm:+.2f} ppm: not locked to the 10 MHz reference"
-        return "PASS", f"{ppm:+.3f} ppm, locked to the reference"
+            return "FAIL", (
+                f"Outside ±{bench.LOCKED_PPM_FAIL:g} ppm. Check 10 MHz input, cable and clock "
+                "selection. Keep ppm at zero."
+            )
+        return "PASS", f"Within ±{bench.LOCKED_PPM_FAIL:g} ppm of the reference"
     if abs(ppm - configured) > bench.PPM_DRIFT_WARN:
         return "WARN", f"set `ppm: {ppm:.1f}` under devices: {name} (now {configured:g})"
     return "PASS", f"stations file has {configured:g}"
@@ -226,10 +306,11 @@ def judge_ppm(name: str, spec: cfg.DeviceSpec | None, ppm: float | None) -> tupl
 
 def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     from .cli import make_backend
+    from .inventory import calibration_radios
 
     conf = cfg.load(args.config)
     carrier = parse_freq(args.carrier) if args.carrier else None
-    resolved = cfg.resolve(conf, make_backend(args.simulate).enumerate())
+    resolved = cfg.resolve(conf, calibration_radios(make_backend(args.simulate), conf))
     plans, skipped = ppm_plans(
         conf,
         resolved,
@@ -242,7 +323,12 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     if not plans:
         out.write("No radio to measure: " + ("; ".join(skipped) or "none configured") + "\n")
         return 1
-    method = f"DAB+ {args.dab}" if args.dab else f"carrier {format_hz(carrier)}"
+    dab = (args.dab or "").upper()
+    if dab == "SCAN":
+        dab = "scan"
+    method = f"DAB+ {dab}" if dab else f"carrier {format_hz(carrier)}"
+    if args.simulate is not None:
+        out.write("Simulated measurements. These results do not test hardware.\n")
     out.write(f"Measuring {len(plans)} radio(s) against {method}, {args.seconds:g} s each...\n")
     outcomes = bench.execute(
         plans, runner=runner or bench.run, timeout_extra=120.0 if args.dab else 60.0
@@ -251,75 +337,119 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     worst = 0
     log = Path(args.log)
     previous = drift(read(log))
+    written = 0
     for o in outcomes:
-        data = _json_line(o.output, "calibration" if args.dab else "bench")
-        ppm = data.get("ppm") if data else None
-        status, detail = judge_ppm(o.device, conf.devices.get(o.device), ppm)
-        if data and args.dab:
-            detail += f"; {data.get('channel')}, timing {data.get('ppm_timing')}"
-            if data.get("agree") is False:
-                detail += ", timing and carrier disagree (converter or bad reference input?)"
-                status = "WARN" if status == "PASS" else status
-        if ppm is not None and o.device in previous:
-            detail += f"; last {previous[o.device]['latest']:+.2f}"
-        worst = max(worst, {"PASS": 0, "WARN": 0, "FAIL": 1}[status])
-        shown = f"{ppm:+.3f}" if ppm is not None else "-"
-        lines.append(f"| {o.device} ({o.driver}) | {method} | {shown} | {status} | {detail} |")
-        if ppm is not None:
-            append(
-                log,
-                {
-                    "kind": "ppm",
-                    "time": round(time.time(), 1),
-                    "device": o.device,
-                    "driver": o.driver,
-                    "method": "dab" if args.dab else "carrier",
-                    "reference": (data.get("channel") if args.dab else carrier),
-                    "ppm": ppm,
-                    "detail": {
-                        k: data.get(k)
-                        for k in ("ppm_timing", "ppm_timing_err", "quality", "carrier_snr_db")
-                        if k in data
-                    },
-                },
+        data = _json_line(o.output, "calibration" if dab else "bench")
+        radio = f"{o.device} ({o.driver})"
+        try:
+            if o.exit_code and dab and (reason := _dab_error(o.output)):
+                raise ValueError(reason)
+            if not data or o.exit_code:
+                hint = "Band III antenna and sample rate" if dab else "carrier and sample rate"
+                raise ValueError(f"no measurement. Check {hint} and USB load.")
+            # A timing-only DAB result can contain a plausible-looking ppm.
+            # Apply the same evidence checks as the interactive Save path.
+            reading = _measurement(
+                resolved[o.device],
+                data,
+                dab=dab,
+                carrier=carrier,
+                simulated=args.simulate is not None,
             )
+        except ValueError as exc:
+            detail = str(exc)
+            channel = data.get("channel") if data else None
+            if dab and channel in DAB_CHANNELS:
+                retry = 10 if o.driver == "airspy" else 20
+                detail += f" Try --dab {channel} --seconds {retry} with a Band III antenna."
+            lines.append(f"| {radio} | {method} | - | INCONCLUSIVE | {detail} |")
+            worst = 1
+            continue
+        ppm = reading["ppm"]
+        status, detail = judge_ppm(o.device, conf.devices[o.device], ppm)
+        if dab:
+            detail += (
+                f" ({reading['reference']}, timing {reading['detail']['ppm_timing']:+.3f} ppm)"
+            )
+        if o.device in previous:
+            detail += f"; last {previous[o.device]['latest']:+.2f}"
+        lines.append(f"| {radio} | {method} | {ppm:+.3f} | {status} | {detail} |")
+        if status == "FAIL":
+            # A reference mismatch is diagnostic, never a correction for --from-log.
+            worst = 1
+        elif args.simulate is None or log != DEFAULT_LOG:
+            reading["simulated"] = args.simulate is not None
+            if append(log, reading):
+                written += 1
+            else:
+                out.write(f"Could not write {o.device} to the calibration log {log}.\n")
+                worst = 1
     for s in skipped:
         lines.append(f"| {s.split(':')[0]} | {method} | - | SKIP | {s.split(':', 1)[1].strip()} |")
     out.write("\n".join(lines) + "\n")
-    out.write(f"Logged to {log} (see `sdrbox calibrate log`).\n")
+    if args.simulate is not None and log == DEFAULT_LOG:
+        out.write("Simulation only. Choose a separate --log to keep these readings.\n")
+    elif written:
+        noun = "measurement" if written == 1 else "measurements"
+        out.write(f"Logged {written} {noun} to {log}.\n")
+    else:
+        out.write("No measurements logged.\n")
     return worst
 
 
 def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
     from .cli import make_backend
+    from .inventory import calibration_radios
 
     conf = cfg.load(args.config)
     if args.device not in conf.devices:
-        out.write(f"error: unknown device {args.device}\n")
+        if args.device:
+            out.write(f"Unknown device {args.device}.\n")
+        names = list(conf.devices)
+        if not names:
+            out.write("No radios are configured in the stations file.\n")
+        else:
+            out.write(f"Choose a configured radio from {', '.join(names)}.\n")
+            out.write(f"Try `sdrbox calibrate noise {names[0]}` for a preview.\n")
+            if args.device is None:
+                return 0
         return 2
-    r = cfg.resolve(conf, make_backend(args.simulate).enumerate())[args.device]
+    label = args.antenna.strip() if args.antenna is not None else None
+    if label is not None and (not label or not label.isprintable() or len(label) > 100):
+        raise ValueError("--antenna needs a printable label of 1 to 100 characters")
+    r = cfg.resolve(conf, calibration_radios(make_backend(args.simulate), conf))[args.device]
     if r.device is None:
         out.write(f"error: {args.device}: {r.problem}\n")
         return 1
     target = "simulate" if args.simulate else f"{r.device.driver}:serial={r.device.serial}"
-    argv = [
-        *_prefix(None, None),
-        "noisemap",
-        target,
-        "--bands",
-        args.bands,
-        "--gains",
-        args.gains,
-        "--antenna",
-        args.antenna,
-    ]
+    argv = [*_prefix(None, None), "noisemap", target, "--bands", args.bands]
+    if args.gains is not None:
+        argv += ["--gains", args.gains]
+    if args.rate is not None:
+        argv += ["--rate", args.rate]
+    if label:
+        argv += ["--antenna", label]
     if not args.simulate:
         for key, value in biastee.device_settings(r.spec, r.device.driver).items():
             argv += ["--setting", f"{key}={value}"]
-    out.write(f"Sweeping {args.device} with antenna {args.antenna!r}: {args.bands}...\n")
+    log = Path(args.log)
+    save = bool(label) and (args.simulate is None or log != DEFAULT_LOG)
+    if not label:
+        out.write("Preview only. Add --antenna bench to save results under that label.\n")
+    elif not save:
+        out.write("Simulation only. Choose a separate --log to keep these readings.\n")
+    out.write(f"Sweeping {args.device} over {args.bands}...\n")
     code, output = (runner or bench.run)(argv, 900.0)
-    rows = [json.loads(ln) for ln in output.splitlines() if ln.startswith('{"event": "noisemap"')]
-    if not rows:
+    rows = []
+    for line in output.splitlines():
+        if line.lstrip().startswith("{"):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("event") == "noisemap":
+                rows.append(row)
+    if code or not rows:
         tail = (output.strip().splitlines() or ["no output"])[-1]
         out.write(f"error: noisemap failed (exit {code}): {tail}\n")
         return 1
@@ -328,20 +458,25 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     now = round(time.time(), 1)
+    saved = 0
     for row in rows:
         band = f"{format_hz(row['band'][0])}-{format_hz(row['band'][1])}"
         lines.append(
             f"| {band} | {row['gain']:g} dB | {row['floor_db']} dB | {row['peak_db']} dB | "
             f"{row['signals']} | {row['clip_pct']} % | {row['suggested_gain']} |"
         )
-        append(
-            Path(args.log),
+        if not save:
+            continue
+        saved += append(
+            log,
             {
                 "kind": "noise",
                 "time": now,
                 "device": args.device,
                 "driver": r.device.driver,
-                "antenna": args.antenna,
+                "antenna": label,
+                "rate": row.get("rate"),
+                "simulated": args.simulate is not None,
                 **{
                     k: row[k]
                     for k in ("band", "gain", "floor_db", "peak_db", "signals", "clip_pct")
@@ -350,7 +485,12 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
             },
         )
     out.write("\n".join(lines) + "\n")
-    out.write("Measure the other antennas the same way, then `sdrbox calibrate antennas`.\n")
+    if save:
+        if saved != len(rows):
+            out.write(f"Saved {saved} of {len(rows)} readings. Check write access to {log}.\n")
+            return 1
+        out.write(f"Saved {saved} readings for {label!r} to {log}.\n")
+        out.write("Measure the other antennas the same way, then `sdrbox calibrate antennas`.\n")
     return 0
 
 
@@ -360,8 +500,10 @@ def antennas_markdown(ranks: Sequence[dict]) -> str:
     lines = []
     for g in ranks:
         band = f"{format_hz(g['band'][0])}-{format_hz(g['band'][1])}"
+        rate = f" at {g['rate'] / 1e6:g} MS/s" if g.get("rate") else ""
+        mode = " (simulated)" if g.get("simulated") else ""
         lines += [
-            f"**{band}** on {g['device']} at {g['gain']:g} dB",
+            f"**{band}** on {g['device']} at {g['gain']:g} dB{rate}{mode}",
             "",
             "| Rank | Antenna | Signals | Strongest over floor | Floor |",
             "| --- | --- | --- | --- | --- |",
@@ -464,7 +606,7 @@ def cmd_calibrate(args, out) -> int:
         else:
             out.write(text)
         return 0
-    except (cfg.ConfigError, ValueError, yaml.YAMLError) as exc:
+    except (cfg.ConfigError, ValueError, yaml.YAMLError, OSError) as exc:
         out.write(f"error: {exc}\n")
         return 2
 
@@ -482,10 +624,13 @@ def add_commands(sub) -> None:
     lg.add_argument("device", nargs="*")
     lg.add_argument("--json", action="store_true")
     nz = csub.add_parser("noise", help="noise floor and gain map of one radio with one antenna")
-    nz.add_argument("device")
-    nz.add_argument("--antenna", required=True, help="label, e.g. roof-dipole")
+    nz.add_argument("device", nargs="?", help="configured radio name (omit to list choices)")
+    nz.add_argument(
+        "--antenna", help="label for saved readings, e.g. roof-dipole (omit for preview)"
+    )
     nz.add_argument("--bands", default=DEFAULT_BANDS)
-    nz.add_argument("--gains", default="0,10,20,30,40")
+    nz.add_argument("--gains", help="comma-separated gains in dB (default depends on radio)")
+    nz.add_argument("--rate", help="sample rate, e.g. 2.5M for an Airspy R2 or 3M for a Mini")
     an = csub.add_parser("antennas", help="rank the measured antennas per band")
     an.add_argument("--json", action="store_true")
     rp = csub.add_parser("report", help="calibration report in Markdown")
@@ -497,32 +642,475 @@ def add_commands(sub) -> None:
 # ---------------------------------------------------------------- dashboard/API
 
 
+def _dab_error(output: str) -> str | None:
+    if "Airspy DAB requires SciPy" in output or "No module named 'scipy'" in output:
+        return "Install SciPy for Airspy DAB or choose a known carrier."
+    if any(
+        reason in output
+        for reason in (
+            "Airspy DAB needs",
+            "Could not query Airspy",
+            "Airspy driver did not advertise",
+        )
+    ):
+        return "Airspy did not advertise 2.5 or 3 MS/s. Check the driver or use a carrier."
+    if "discontinuous DAB" in output:
+        return "DAB samples dropped. Check USB load and sample rate."
+    if "did not confirm the DAB sample rate" in output:
+        return "The radio did not confirm the capture rate. Choose a carrier."
+    return None
+
+
+async def _capture(request, argv: list[str]) -> dict:
+    """Run the same receive-only helper as the CLI, retaining the lease until reaped."""
+    from fastapi import HTTPException
+
+    # Supply PYTHONPATH directly, including on Windows where "env" is absent.
+    try:
+        proc = subprocess.Popen(
+            argv[2:],
+            env={**os.environ, "PYTHONPATH": argv[1].removeprefix("PYTHONPATH=")},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **oscompat.GROUP,
+        )
+    except OSError:
+        raise HTTPException(503, "Cannot start the sdrdsp interpreter.") from None
+
+    def stop():
+        if proc.poll() is None:
+            try:
+                oscompat.signal_group(proc.pid, oscompat.SIGKILL)
+            except OSError:
+                proc.kill()
+
+    task = asyncio.create_task(
+        asyncio.to_thread(
+            bounded_communicate,
+            proc,
+            CAPTURE_TIMEOUT,
+            stdout_limit=64 * 1024,
+            stderr_limit=64 * 1024,
+            stop=stop,
+        )
+    )
+    try:
+        while not task.done():
+            await asyncio.wait([task], timeout=0.25)
+            if await request.is_disconnected():
+                raise HTTPException(409, "Calibration cancelled.")
+    finally:
+        if not task.done():
+            stop()
+            await asyncio.shield(task)
+    result = task.result()
+    if result.timed_out:
+        raise HTTPException(504, "Calibration timed out. Try a single DAB channel.")
+    if result.error:
+        raise HTTPException(502, "Calibration helper exceeded its output budget or a pipe failed.")
+    if result.returncode:
+        if argv[5] == "calibrate" and (reason := _dab_error(result.stderr)):
+            raise HTTPException(422, reason)
+        if "No module named" in result.stderr:
+            raise HTTPException(503, "Install sdrdsp and the radio driver on this box.")
+        raise HTTPException(422, "Check the antenna, channel, sample rate and radio availability.")
+    return _json_line(result.stdout, "calibration" if argv[5] == "calibrate" else "bench") or {}
+
+
+def _measurement(
+    resolved: cfg.Resolved, data: dict, *, dab: str, carrier: int | None, simulated: bool = False
+) -> dict:
+    """Keep only checked scalar data, never raw helper output, in history or the UI."""
+
+    def number(key):
+        value = data.get(key)
+        if type(value) not in (int, float) or not -1e10 < value < 1e10:
+            raise ValueError("No reliable clock measurement. Check signal strength and reference.")
+        return value
+
+    if not dab:
+        if data.get("rate_configured") is None:
+            raise ValueError("No sample rate readback. Check the driver and sdrdsp version.")
+        if (
+            number("rate") <= 0
+            or abs(number("rate_configured") - number("rate")) > 1
+            or abs(number("rate_error_pct")) > bench.RATE_FAIL_PCT
+        ):
+            raise ValueError(
+                "Sample rate mismatch. Check the radio's supported rates and USB load."
+            )
+    ppm = number("ppm")
+    if abs(ppm) > 200:
+        raise ValueError("Implausible clock offset. Check the reference frequency.")
+    if dab:
+        ref = data.get("channel")
+        if (dab == "scan" and ref not in DAB_CHANNELS) or (dab != "scan" and ref != dab):
+            raise ValueError("The DAB channel did not match the request.")
+        if data.get("ppm_carrier") is None:
+            raise ValueError("DAB timing alone cannot confirm the clock offset.")
+        keys = ("quality", "frames", "ppm_timing", "ppm_timing_err", "ppm_carrier")
+        detail = {k: number(k) for k in keys}
+        if resolved.device.driver == "airspy" and not simulated:
+            if data.get("capture_rate") not in (2_500_000, 3_000_000):
+                raise ValueError("Unconfirmed Airspy DAB rate. Update sdrbox and sdrdsp together.")
+            detail["capture_rate"] = data["capture_rate"]
+        if not 0.15 <= detail["quality"] <= 1 or detail["frames"] < 4:
+            raise ValueError("Weak or short DAB signal. Try a different ensemble.")
+        if (
+            data.get("agree") is not True
+            or not 0 <= detail["ppm_timing_err"] <= 0.2
+            or abs(ppm - detail["ppm_timing"]) > max(0.201, 3 * detail["ppm_timing_err"] + 0.003)
+            or ppm != detail["ppm_carrier"]
+        ):
+            raise ValueError("DAB timing and carrier disagree or timing is too uncertain.")
+        detail["agree"] = True
+    else:
+        ref = carrier
+        detail = {"carrier_snr_db": number("carrier_snr_db")}
+        if (
+            number("carrier") != carrier
+            or detail["carrier_snr_db"] < 10
+            or abs(number("carrier_offset_hz")) <= 1_000
+        ):
+            raise ValueError("No clear carrier on this frequency. Check the reference and antenna.")
+        if any(data.get(k) != 0 for k in ("errors", "overflows", "timeouts")):
+            raise ValueError("Carrier capture interrupted. Check USB load.")
+    return {
+        "kind": "ppm",
+        "time": round(time.time(), 1),
+        "device": resolved.spec.name,
+        "driver": resolved.device.driver,
+        "method": "dab" if dab else "carrier",
+        "reference": ref,
+        "ppm": round(ppm, 3),
+        "detail": detail,
+    }
+
+
+def _direct_sampling(r: cfg.Resolved) -> bool:
+    return r.device.driver == "rtlsdr" and str(r.spec.options.get("direct_samp")) in ("1", "2")
+
+
+def _dab_supported(r: cfg.Resolved) -> bool:
+    if r.device.driver == "bladerf" and str(r.spec.options.get("xb200", "disabled")).lower() in (
+        "",
+        "disabled",
+        "bypass",
+    ):
+        return False
+    return r.device.driver in ("airspy", "rtlsdr", "bladerf", "hackrf") and not _direct_sampling(r)
+
+
+def _reference(r: cfg.Resolved, body: dict) -> tuple[str, int | None, int]:
+    seconds = body.get("seconds", 2)
+    if type(seconds) is not int or seconds not in (2, 5):
+        raise ValueError("Choose a 2 or 5 second capture.")
+    driver = r.device.driver
+    if body.get("method") == "dab":
+        if not _dab_supported(r):
+            raise ValueError("This configuration cannot receive Band III. Choose a carrier.")
+        channel = body.get("channel")
+        if channel != "scan" and channel not in DAB_CHANNELS:
+            raise ValueError("Choose a Band III DAB channel or scan.")
+        return channel, None, seconds
+    value = body.get("carrier")
+    if body.get("method") != "carrier" or not isinstance(value, str) or len(value) > 24:
+        raise ValueError("Choose a DAB channel or a known carrier.")
+    try:
+        carrier = parse_freq(value)
+    except (ValueError, OverflowError):
+        raise ValueError("Enter a carrier frequency, for example 145M.") from None
+    lo, hi = bench.RANGE[driver]
+    if _direct_sampling(r):
+        lo, hi = 500e3, 28.8e6
+    if not lo <= carrier - _carrier_offset(carrier) < carrier <= hi:
+        raise ValueError(
+            f"Choose a reference between {format_hz(lo + 100e3)} and {format_hz(hi)} "
+            "to allow at least 100 kHz tuning offset."
+        )
+    return "", carrier, seconds
+
+
+def _demo_reading(r: cfg.Resolved, dab: str, carrier: int | None, seconds: int) -> dict:
+    # A deterministic demonstration, including on a controller without sdrdsp.
+    ppm = 0.01 if r.spec.clock == "external" else (sum(map(ord, r.spec.name)) % 40 - 20) / 10
+    if dab:
+        return {
+            "ppm": ppm,
+            "channel": "12C" if dab == "scan" else dab,
+            "quality": 0.96,
+            "frames": int(seconds / 0.096) - 1,
+            "ppm_timing": ppm,
+            "ppm_timing_err": 0.015,
+            "ppm_carrier": ppm,
+            "agree": True,
+        }
+    return {
+        "ppm": ppm,
+        "carrier": carrier,
+        "rate": 2.4e6,
+        "rate_configured": 2.4e6,
+        "rate_error_pct": 0,
+        "carrier_offset_hz": _carrier_offset(carrier),
+        "carrier_snr_db": 30,
+        "errors": 0,
+        "overflows": 0,
+        "timeouts": 0,
+    }
+
+
+def _portable_history(entries: list[dict]) -> list[dict]:
+    """Export clocks without hardware selectors, raw tool output or apply receipts."""
+    fields = ("kind", "time", "device", "driver", "method", "reference", "ppm", "simulated")
+    detail_fields = (
+        "frames",
+        "quality",
+        "agree",
+        "ppm_timing",
+        "ppm_timing_err",
+        "ppm_carrier",
+        "carrier_snr_db",
+        "sigma_ppm",
+    )
+    measurements = []
+    for point in entries:
+        if point.get("kind") != "ppm" or point.get("method") not in ("dab", "carrier", "gps"):
+            continue
+        report = {}
+        for key in fields:
+            value = point.get(key)
+            if isinstance(value, str):
+                report[key] = value[:80]
+            elif isinstance(value, (int, float)) and abs(value) < 1e11:
+                report[key] = value
+        details = point.get("detail")
+        if isinstance(details, dict):
+            report["detail"] = {
+                k: details[k]
+                for k in detail_fields
+                if isinstance(details.get(k), (int, float)) and abs(details[k]) < 1e9
+            }
+        if {"device", "ppm", "time"} <= report.keys():
+            measurements.append(report)
+    return measurements
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
     log = Path(getattr(args, "calibration_log", None) or DEFAULT_LOG)
 
+    stations = None
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+        stations = StationsFile(Path(args.config), getattr(args, "backup_dir", None))
+    simulated = manager is not None and (
+        getattr(getattr(manager, "settings", None), "demo", False)
+        or isinstance(getattr(manager, "backend", None), SimulatedBackend)
+    )
+    busy = threading.Lock()
+    pending: dict[str, tuple[str, float, cfg.Resolved, dict]] = {}
+
     class Calibration(Extension):
         name = "calibration"
         script = "calibration.js"
         page = "spectrum"
-        _cache: tuple[float, list[dict]] = (-1.0, [])
+        _cache = (None, [])
+        _reading = threading.Lock()
 
         def entries(self) -> list[dict]:
-            """The log, read again only when it changed (status is polled often)."""
-            try:
-                mtime = log.stat().st_mtime
-            except OSError:
-                return []
-            if mtime != self._cache[0]:
-                self._cache = (mtime, read(log))
-            return self._cache[1]
+            """Bound the dashboard working set, leaving the full log for CLI reports."""
+            with self._reading:
+                try:
+                    stat = log.stat()
+                    stamp = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+                    if stamp != self._cache[0]:
+                        self._cache = (stamp, read(log, recent=True))
+                except OSError:
+                    return []
+                return self._cache[1]
 
         def routes(self, app):
+            from fastapi import HTTPException, Request
+
             @app.get("/api/calibration")
             def calibration():
                 entries = self.entries()
-                return {"clocks": drift(entries), "antennas": ranking(entries)}
+                overview = {"clocks": drift(entries), "antennas": ranking(entries)}
+                if manager is not None:
+                    overview.update(
+                        simulated=simulated,
+                        channels=DAB_CHANNELS,
+                        radios=[
+                            {
+                                "device": name,
+                                "ppm": r.spec.ppm,
+                                "clock": r.spec.clock,
+                                "bias": bool(r.spec.bias_tee),
+                                "dab": _dab_supported(r),
+                            }
+                            for name, r in getattr(manager, "resolved", {}).items()
+                            if r.device
+                            and not r.device.remote
+                            and r.device.driver in bench.RANGE
+                            and r.device.serial
+                        ],
+                    )
+                return overview
+
+            @app.get("/api/calibration/history.json")
+            def history():
+                from fastapi.responses import JSONResponse
+
+                measurements = _portable_history(self.entries())
+                return JSONResponse(
+                    {"measurements": measurements},
+                    headers={
+                        "Content-Disposition": 'attachment; filename="calibration.json"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+
+            def idle_radio(body):
+                name = body.get("device")
+                r = getattr(manager, "resolved", {}).get(name) if isinstance(name, str) else None
+                if (
+                    not r
+                    or not r.device
+                    or r.device.remote
+                    or not r.device.serial
+                    or r.device.driver not in bench.RANGE
+                ):
+                    raise HTTPException(422, "Choose a connected local radio with a serial number.")
+                dev = r.device
+                if not simulated and (
+                    dev.get("in_use")
+                    or manager.supervisor.active_on(dev.key)
+                    or manager.leases.holder(dev.key)
+                ):
+                    raise HTTPException(409, "The radio is busy. Free it before calibrating.")
+                return r
+
+            async def measure(request: Request, body: dict):
+                if not busy.acquire(blocking=False):
+                    raise HTTPException(409, "A calibration is already in progress.")
+                try:
+                    r = idle_radio(body)
+                    name = r.spec.name
+                    dab, carrier, seconds = _reference(r, body)
+                    pending.pop(name, None)
+                    if simulated:
+                        data = _demo_reading(r, dab, carrier, seconds)
+                    else:
+                        plans, skipped = ppm_plans(
+                            manager.config,
+                            {name: r},
+                            [name],
+                            dab=dab,
+                            carrier=carrier,
+                            seconds=seconds,
+                            simulate=False,
+                            sdrdsp_dir=manager.settings.sdrdsp_dir,
+                            python=manager.settings.sdrdsp_python,
+                        )
+                        if not plans:
+                            raise ValueError(skipped[0])
+                        key = r.device.key
+                        manager.leases.acquire(key, OWNER)
+                        try:
+                            data = await _capture(request, plans[0].argv)
+                        finally:
+                            manager.leases.release(key, OWNER)
+                    reading = _measurement(r, data, dab=dab, carrier=carrier, simulated=simulated)
+                    why = None
+                    lock_warning = (
+                        r.spec.clock == "external" and abs(reading["ppm"]) > bench.LOCKED_PPM_FAIL
+                    )
+                    if simulated:
+                        why = "Simulation only. No reading logged or applied."
+                    elif lock_warning:
+                        why = (
+                            "External clock. No reading logged. "
+                            + judge_ppm(name, r.spec, reading["ppm"])[1]
+                        )
+                    elif not append(log, reading, limit=MAX_LOG_BYTES):
+                        raise HTTPException(
+                            507,
+                            "Could not log calibration. Check permissions and archive logs over 8 MiB.",
+                        )
+                    elif r.spec.clock == "external":
+                        why = "Saved in history. External clock. Keep ppm at zero."
+                    elif stations is None:
+                        why = "Saved in history. Applying this to the radio requires --allow-edit."
+                    elif stations.writable():
+                        why = (
+                            "Saved in history. The stations file or its backup folder is read-only."
+                        )
+                    elif reading["ppm"] == r.spec.ppm:
+                        why = "Saved in history. This correction is already configured."
+                    result = {
+                        **reading,
+                        "simulated": simulated,
+                        "reason": why,
+                        "lock_warning": lock_warning,
+                    }
+                    if not why:
+                        if len(pending) >= MAX_PENDING:
+                            pending.pop(next(iter(pending)))
+                        receipt = secrets.token_hex(16)
+                        pending[name] = (receipt, time.monotonic(), r, reading)
+                        result["receipt"] = receipt
+                    return result
+                except DeviceBusy:
+                    raise HTTPException(409, "Radio already in use.") from None
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                finally:
+                    busy.release()
+
+            # FastAPI needs the locally imported Request at route registration.
+            measure.__annotations__["request"] = Request
+            app.post("/api/calibration/measure")(measure)
+
+            @app.post("/api/calibration/apply")
+            def apply(body: dict):
+                if not busy.acquire(blocking=False):
+                    raise HTTPException(409, "A calibration is already in progress.")
+                try:
+                    if simulated or stations is None:
+                        raise HTTPException(403, "Saving needs a real radio and --allow-edit.")
+                    r = idle_radio(body)
+                    name = r.spec.name
+                    sample = pending.get(name)
+                    if not sample or sample[0] != body.get("receipt"):
+                        raise HTTPException(
+                            409, "This measurement was replaced or expired. Measure again."
+                        )
+                    _, when, old, reading = sample
+                    manager.refresh()
+                    r = idle_radio(body)
+                    if (
+                        time.monotonic() - when > APPLY_SECONDS
+                        or r.device.key != old.device.key
+                        or r.spec != old.spec
+                    ):
+                        raise HTTPException(
+                            409, "Measurement expired or radio changed. Measure again."
+                        )
+                    # Never trust a correction supplied by a browser or imported log.
+                    saved = stations.set_device_ppm(name, reading["ppm"], expected_spec=r.spec)
+                    del pending[name]
+                    manager.reload(saved.config)
+                    return {"device": name, "ppm": saved.config.devices[name].ppm}
+                except (EditError, yaml.YAMLError, OSError) as exc:
+                    raise HTTPException(
+                        422,
+                        str(exc)
+                        if isinstance(exc, EditError)
+                        else "Check the stations file and backup folder.",
+                    ) from None
+                finally:
+                    busy.release()
 
         def status(self):
             stats = drift(self.entries())

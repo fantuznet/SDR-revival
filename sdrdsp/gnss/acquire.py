@@ -32,13 +32,15 @@ def coarse(
 ) -> tuple[list[dict], np.ndarray, float]:
     """Acquisition around centre_hz +- search_hz. Returns (found, decimated iq, its rate)."""
     x, r = gps_tof.decimate(np.asarray(iq, np.complex128), rate)
+    # Only the coarse search uses the shifted window. Fine Doppler needs
+    # the original IQ and absolute frequencies, including the clock error.
+    window = x[: ms * round(r * 1e-3)]
     if centre_hz:
-        x = x * np.exp(-2j * np.pi * centre_hz * np.arange(len(x)) / r)
+        window = window * np.exp(-2j * np.pi * centre_hz * np.arange(len(window)) / r)
     found = gps_tof.acquire(
-        x, r, prns=prns, ms=ms, search_hz=search_hz, step_hz=500.0, threshold=threshold
+        window, r, prns=prns, ms=ms, search_hz=search_hz, step_hz=500.0, threshold=threshold
     )
     if centre_hz:
-        x = x * np.exp(2j * np.pi * centre_hz * np.arange(len(x)) / r)
         for s in found:
             s["doppler_hz"] += centre_hz
     return found, x, r

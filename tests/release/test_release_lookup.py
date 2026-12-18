@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -95,8 +96,91 @@ class ReleaseLookup(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
+    def wait_for_draft(self, absent, *, page=None, detail=DRAFT, status=0):
+        # Each lookup runs in a subshell. Files stand in for elapsed time and
+        # the number of list requests, so no test waits or contacts GitHub.
+        script = """
+            set -eu
+            source scripts/ci/release-lookup.sh
+            sleep() { echo "$1" >> "$TMP/delays"; }
+            gh() {
+              case "$*" in
+                "api --paginate "*)
+                  echo list >> "$TMP/calls"
+                  if (( $(wc -l < "$TMP/calls") <= ABSENT )); then
+                    echo '[]'
+                  else
+                    echo "$PAGE"
+                    return "$STATUS"
+                  fi ;;
+                "api repos/org/project/releases/41") echo "$DETAIL" ;;
+                *) return 2 ;;
+              esac
+            }
+            wait_for_created_draft
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            delays = Path(tmp) / "delays"
+            delays.touch()
+            result = subprocess.run(
+                [BASH, "-c", script],
+                cwd=ROOT,
+                env={
+                    **os.environ,
+                    "TMP": tmp,
+                    "ABSENT": str(absent),
+                    "PAGE": json.dumps([DRAFT] if page is None else page),
+                    "DETAIL": json.dumps(detail),
+                    "STATUS": str(status),
+                    "GH_REPO": "org/project",
+                    "RELEASE_TAG": DRAFT["tag_name"],
+                },
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
+            return (
+                result,
+                delays.read_text().splitlines(),
+                (Path(tmp) / "calls").read_text().count("list"),
+            )
+
+    def test_new_draft_visibility_window(self):
+        for absent in (0, 2, 4, 5):
+            with self.subTest(absent=absent):
+                result, delays, calls = self.wait_for_draft(absent)
+                self.assertEqual(calls, min(absent + 1, 5))
+                self.assertEqual(delays, ["1", "2", "4", "8"][:absent])
+                if absent == 5:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "repos/org/project/releases/41\n")
+
+    def test_wait_never_retries_a_failed_or_unsafe_lookup(self):
+        for options in (
+            {"page": [], "status": 1},
+            {"page": {}},
+            {"page": [DRAFT, DRAFT]},
+            {"detail": dict(DRAFT, draft=False)},
+            {"detail": dict(DRAFT, tag_name="v2.0.0")},
+        ):
+            with self.subTest(options=options):
+                result, delays, calls = self.wait_for_draft(0, **options)
+                self.assertEqual((calls, delays), (1, []))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
 
 class WorkflowLookup(unittest.TestCase):
+    def test_only_one_create_before_wait(self):
+        source = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertEqual(source.count("gh release create "), 1)
+        self.assertEqual(source.count("wait_for_created_draft"), 1)
+        self.assertLess(source.index("gh release create "), source.index("wait_for_created_draft"))
+        self.assertLess(source.index("wait_for_created_draft"), source.index("gh release upload "))
+
     def test_only_the_published_confirmation_uses_the_by_tag_endpoint(self):
         for name in ("pi-image.yml", "live-image.yml", "release.yml"):
             source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")

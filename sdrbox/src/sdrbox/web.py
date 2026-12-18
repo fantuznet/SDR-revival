@@ -553,16 +553,23 @@ def create_app(
         )
         return resp
 
+    # Register the optional Overview controls only for enabled extensions.
+    # Keep one copy of each extension, its device leases and its API routes.
+    panel_pages = {
+        f"/static/{e.home_script}": "home" for e in extensions if getattr(e, "home_script", None)
+    }
+    panel_pages.update(
+        {f"/static/{e.script}": getattr(e, "page", "home") for e in extensions if e.script}
+    )
+
     def status_payload() -> dict:
         snap = manager.snapshot()
         for st in snap["stations"]:
             st["job"] = light_job(st.get("job"), st.get("state", ""))
         snap["health"] = state["health"]
         snap["openwebrx_url"] = openwebrx_url
-        snap["panels"] = [f"/static/{e.script}" for e in extensions if e.script]
-        snap["panel_pages"] = {
-            f"/static/{e.script}": getattr(e, "page", "home") for e in extensions if e.script
-        }
+        snap["panels"] = list(panel_pages)
+        snap["panel_pages"] = panel_pages
         for ext in extensions:
             extra = ext.status()
             if extra is not None:

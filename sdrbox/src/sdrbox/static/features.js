@@ -38,7 +38,12 @@
     if (id === "explore") return post(`/api/devices/${d}/free`);
     if (id === "spectrum") {
       const src = document.getElementById("sp-source"), card = document.getElementById("sp-card");
-      if (!src || !card) return;
+      if (!src || !card) {
+        // The receiver menu lives on Overview. Keep the receiver name
+        // in the fragment so it stays out of HTTP requests and logs.
+        location.assign(sdrboxNav.href("spectrum") + "#p-live-spectrum?radio=" + d);
+        return;
+      }
       const want = "device:" + device, o = [...src.options].find((x) => x.value === want);
       if (o && !o.disabled) { src.value = want; src.dispatchEvent(new Event("change")); }
       else document.getElementById("error").textContent =

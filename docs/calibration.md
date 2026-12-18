@@ -1,22 +1,87 @@
 # Calibration
 
-How far off is each radio's clock, does it drift, which gain suits which
-band, and which antenna is best where. Everything is measured by
-`sdrbox calibrate`, logged, shown on the dashboard, and summed up in a
-report for the [calibration report](templates/calibration-report.md) issue.
-Built and tested against simulated radios; not yet run on the real ones.
+Measure receiver clock error and drift, compare antennas and choose gain
+per band. The dashboard and `sdrbox calibrate` share a measurement log.
+The CLI also generates a [calibration report](templates/calibration-report.md).
+Automated checks use simulated radios and synthetic signals. Physical
+receiver qualification is still pending.
+
+## Measure and save in the dashboard
+
+1. Open **Spectrum & RF → Calibration** (`/spectrum#p-calibration`).
+   Choose a free local radio with a serial number. Check antenna power
+   before attaching equipment. DAB acquisition now honors the radio's
+   [bias tee](bias-tee.md) and driver settings, including on the CLI.
+2. Choose **DAB+ · Band III** and **Scan Band III** or a known local channel.
+   Alternatively, select **Known carrier** and enter a verified frequency.
+   Press **Measure**. DAB captures last 2 or 5 seconds per measurement.
+   The carrier check runs for 2 seconds and analyzes up to the first
+   4,194,304 samples to bound memory use. Scanning takes
+   longer than a single capture. Only one calibration runs at a time.
+   **Cancel** stops the capture. The helper has a 90 second deadline.
+3. Review the offset and its reference. DAB shows the selected channel,
+   frame count, prefix correlation and timing estimate. A carrier
+   measurement shows signal-to-noise ratio. Repeat after warm-up and
+   cross-check a second reference before changing a correction.
+4. Accepted real readings are saved in history even when station editing
+   is disabled. **Download recent clock history (JSON)** exports clock
+   measurements including GPS. A simulation shows an example only.
+5. To change the receiver configuration, enable
+   [station editing](dashboard.md#editing-stations) and use **Save … ppm**
+   after measuring. The editor validates the stations file, creates a
+   backup, writes the selected device's `ppm` and reloads the configuration.
+   A receiver with an external clock keeps zero. If the device changes,
+   the settings change or you leave the page, measure again before saving.
+
+The controller accepts only the latest verified dashboard measurement per
+radio, for 30 minutes or until a restart. It keeps at most 16 pending
+corrections. A downloaded file cannot supply a correction. Editing is off by
+default. The dashboard view and JSON export cover up to the last 2,048 log
+lines within the most recent 1 MiB. If the log reaches 8 MiB, archive it
+before taking more readings from this panel. The CLI reads the full log.
+
+### Choosing a reference
+
+The known-carrier field accepts a frequency such as `145M` or `10 MHz`.
+Suggestions include international time broadcasts WWV, WWVH and CHU.
+Reception depends on region, propagation and antenna. These short readings
+use only the carrier frequency. Ionospheric Doppler, fading, nearby tones
+and oscillator drift can bias the estimate, particularly on HF. A high
+signal-to-noise ratio alone cannot identify the transmitter.
+
+HF reception needs compatible hardware. For example, a supported RTL-SDR
+with direct sampling already configured can use an HF reference. The
+dashboard keeps the reference at least 100 kHz above the tuning centre.
+Above 1.67 GHz it increases the offset to 60 ppm of the reference frequency
+to keep the search clear of DC. It checks the radio's range without switching signal
+paths or compensating for an external converter's oscillator. DAB needs
+Band III reception and a supported sample rate.
+
+The estimator assumes the ADC and tuner share a clock. It divides the
+difference between expected and observed offsets by the tuned frequency
+plus the observed offset. Accounting for both clocks matters most on HF.
+The carrier check subtracts the DC mean before windowing and rejects
+peaks near DC or at a search edge. Both methods require a driver sample
+rate readback within 1 Hz of the request. The carrier check also requires
+the sustained sample rate to be within 0.5%. A mismatched rate can mimic
+a clock error, for example when a driver selects another supported rate.
+
+GSM (2G) frequency correction bursts and UMTS (3G) pilot channels require
+their own synchronizers. Their channel centres are unsuitable inputs to a
+continuous-carrier estimator. No cellular signal decoding is performed.
 
 ## Clock error (ppm)
 
 Every radio's frequency comes from a crystal that is a few ppm off (an old
 NESDR can be 30 ppm off; the RTL-SDR Blog V3's TCXO about 1 ppm). At
-1090 MHz, 1 ppm is 1.09 kHz. Three ways to measure it, best first:
+1090 MHz, 1 ppm is 1.09 kHz. The following are reference choices and
+indicative targets. Accuracy depends on the signal and the hardware.
 
 | Method | Needs | Accuracy | Command |
 | --- | --- | --- | --- |
 | Lock the radio to the 10 MHz GPS reference | A radio with a clock input (HackRF, bladeRF, Airspy R2) | Better than 0.01 ppm; then nothing to correct | [bring-up, clock reference](bringup.md#clock-reference); mark it `clock: external` |
 | GPS satellites | An active GPS antenna on the radio (bias tee), one position fix for the ephemeris | A few parts per billion in 1 s | GPS panel, **Measure clock** ([gps.md](gps.md)); runs by itself on idle radios |
-| DAB+ broadcast | A Band III antenna (any VHF antenna), a radio that records at 2.048 MS/s | About 0.01 ppm in 10 s | `sdrbox calibrate ppm --dab scan` |
+| DAB+ broadcast | A Band III antenna and a receiver supporting 2.048 MS/s or an Airspy R2 or Mini | Check the reported timing uncertainty and carrier agreement | `sdrbox calibrate ppm --dab scan` |
 | A carrier you trust | A generator, or the HackRF on the GPSDO sending CW into a dummy load | Depends on the carrier; the GPSDO-locked HackRF is as good as the GPSDO | `sdrbox calibrate ppm --carrier 145.000M` |
 
 An Airspy can also keep its correction in its own flash, so every program
@@ -25,14 +90,11 @@ gets it without a `ppm:` line: `sdrbox firmware calibrate airspy --from-log
 `sdrbox firmware status` shows whether each Airspy R2 and HackRF is really
 on the 10 MHz reference.
 
-**GPS is the most precise without a clock input**, once a GPS antenna is
-on the radio: the GPS panel measures each idle radio in the background and
-logs it here ([gps.md](gps.md#how-the-clock-measurement-works)).
-**DAB+ is the one to start with** when there is no GPS antenna: no extra hardware. DAB+ transmitters run
-on GPS-disciplined clocks (their single-frequency networks need it), so
-each ensemble is a frequency and timing reference far better than any
-radio here. Switzerland has no 2G left for kalibrate, but DAB+ covers the
-country. One recording gives two independent answers:
+With a suitable antenna the **GPS** panel can measure idle radios in the
+background and [log precise readings](gps.md#how-the-clock-measurement-works).
+**DAB+** is a practical starting point where a local ensemble is available.
+Single-frequency networks need tight frequency and timing synchronization.
+One recording gives two related estimates.
 
 - **timing**: every 96 ms frame starts with the same phase reference
   symbol. A radio whose clock runs fast counts too many samples per frame.
@@ -42,32 +104,68 @@ country. One recording gives two independent answers:
   phase between the two gives the frequency offset within +-500 Hz, and
   the timing answer picks which 1 kHz step it is in.
 
-On all four radio types here the tuner and the ADC share one crystal, so
-the two answers must agree. If they do not, something sits in between: a
-converter's own oscillator, or a clock input that is half working. The
-Airspy R2 cannot record at 2.048 MS/s, so it is measured with a carrier
-(or locked to the GPSDO).
+When the tuner and ADC share one crystal, the two estimates should agree.
+Disagreement can point to a converter's oscillator, a bad reference input
+or poor reception. The dashboard and CLI reject dropped samples, a weak prefix
+correlation (below 0.15), fewer than four frames, a timing uncertainty above
+0.2 ppm or disagreement beyond the larger of 0.2 ppm and three timing
+standard errors. The scan rejects steady tones with high correlation
+across the entire symbol.
+
+The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
+DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy
+to filter and convert the samples to 2.048 MS/s. Conversion uses the
+nominal rate ratio to preserve the clock error being measured. Live Airspy
+captures are limited to 10 seconds per measurement, other radios to 20.
+File input still requires 2.048 MS/s. Synthetic signals cover both Airspy
+rates in automated tests. Verify reception on hardware before relying on
+a correction.
 
 ```sh
 sudo systemctl stop sdrbox                  # radios are opened directly
 sudo sdrbox calibrate ppm --dab scan        # every radio, strongest ensemble
+sudo sdrbox calibrate ppm airspy --dab scan --seconds 5
 sudo sdrbox calibrate ppm rtl-adsb --dab 12C --seconds 20
 sudo sdrbox calibrate ppm hackrf --carrier 145.000M
 ```
 
-The table says, per radio, the value to put in the stations file
-(`devices: <name>: ppm:`). A radio marked `clock: external` must read
-within 0.2 ppm, otherwise it is not locked to the reference (cable, level,
-or a radio that did not switch over) and the check fails. Without sdrbox:
+Release the radio from any other program before testing. If you stopped
+the service, run `sudo systemctl start sdrbox` afterwards.
+When your account has USB access
+and can write the chosen log you can run calibration without `sudo`.
+PulseAudio and RtAudio diagnostics can come from the SoapySDR audio
+plugin during discovery. The CLI queries configured drivers only when
+every radio has a `match.driver`. A driverless match still requires a
+full scan to detect ambiguous devices.
+
+Read the verdict before changing `devices: <name>: ppm:`.
+
+- **INCONCLUSIVE** means the capture could not establish a reliable offset.
+  A timing estimate alone can select the wrong 1 kHz carrier step. Check
+  reception and retry on a known ensemble, for example
+  `sudo sdrbox calibrate ppm hackrf --dab 5C --seconds 20` for channel 5C.
+- **FAIL** for a radio marked `clock: external` means a validated reading
+  exceeded ±0.2 ppm. Check the 10 MHz input, cable, signal level and clock
+  selection. Keep the configured correction at zero. This comparison cannot
+  establish whether the radio's PLL has locked.
+- **PASS** and **WARN** indicate usable measurements. A warning suggests
+  reviewing an internal clock correction after another measurement.
+
+Both **INCONCLUSIVE** and **FAIL** return a nonzero exit status. Neither
+adds a reading to the calibration log. A scan can still save successful
+readings from other devices. The summary counts only successful writes.
+
+For a standalone DAB measurement without sdrbox, use
 `python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan`.
 
 ## Drift log
 
-Each measurement is appended to `/var/lib/sdrbox/calibration/log.jsonl`
+Real clock measurements are appended to `/var/lib/sdrbox/calibration/log.jsonl`
 (JSON lines; it goes into `sdrbox backup`). `sdrbox calibrate log` shows
 per radio the latest value, the range seen, and the drift per day once
 measurements span an hour or more. The dashboard's Calibration panel shows
-the same with a small chart.
+recent measurements with a small chart. Use a separate `--log` for simulated
+CLI clock readings to keep them out of the default log.
 
 Crystals drift most in the first 10 to 20 minutes after power-up and with
 room temperature. To see it, measure at power-up and every 10 minutes for
@@ -81,7 +179,16 @@ an hour, for example from a systemd timer or cron:
 
 ## Gain and noise-floor maps
 
+Run `sdrbox calibrate noise` to see configured names before opening a
+radio. A device name alone runs a preview. To save results for comparison,
+give the antenna a descriptive label. The label identifies a physical
+setup in the log. It cannot switch an antenna port or control its power.
+Check the radio's bias tee setting before connecting an antenna.
+
 ```sh
+sdrbox calibrate noise airspy                          # preview, no log write
+sdrbox calibrate noise airspy --antenna bench          # save as "bench"
+sdrbox calibrate noise airspy --rate 3M --gains 5,10,15 # Mini, explicit rate
 sudo sdrbox calibrate noise rtl-aprs --antenna roof-collinear \
     --bands 88M:108M,144M:146M,430M:440M --gains 0,10,20,30,40
 ```
@@ -94,9 +201,18 @@ scale. The floor rising with gain until it stops rising faster than the
 gain is where the antenna's own noise takes over: more gain past that point
 adds nothing but overload risk.
 
-`sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio and
-keeps the result in the calibration log. On a radio sdrbox does not manage
-(or with `simulate`), run it directly:
+`sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio.
+The Airspy default gains are 0, 5, 10, 15 and 20 dB. The helper queries
+the receiver for its lowest supported native sample rate. Use `--rate`
+to request a specific rate. A mismatch or interrupted capture fails the
+sweep. Compare labelled results at matching sample rates and gains. Older
+results without rate metadata are compared only with each other.
+
+Each sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
+The sample limits are 4,194,304 per capture and 268,435,456 per sweep.
+Total requested dwell time is capped at 300 seconds. Reduce the bands
+or gains if a sweep exceeds these limits. On a radio sdrbox does not
+manage (or with `simulate`), run the helper directly.
 
 ```sh
 python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna gps-patch

@@ -272,6 +272,29 @@ def test_calibrate_from_log_adds_to_stored_value(tmp_path):
     assert "stored +1000 ppb + measured -400 ppb" in text
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"simulated": True},
+        {"driver": "rtlsdr"},
+        {"time": 1e30},
+        {"time": None},
+        {"ppm": None},
+        {"ppm": float("nan")},
+        {"ppm": float("inf")},
+        {"ppm": True},
+    ],
+)
+def test_calibrate_from_log_does_not_skip_an_unsafe_latest_reading(tmp_path, change):
+    radio = Radio(record(1000, stamp=1))
+    old = {"kind": "ppm", "device": "airspy", "driver": "airspy", "time": 100, "ppm": 0.1}
+    latest = {**old, "time": time.time(), **change}
+    (tmp_path / "log.jsonl").write_text(json.dumps(old) + "\n" + json.dumps(latest) + "\n")
+    code, text = calibrate(tmp_path, radio, from_log="airspy", confirm="AACD")
+    assert code == 1, text
+    assert not hasattr(radio, "written")
+
+
 def test_calibrate_from_log_refuses_stale_or_missing(tmp_path):
     radio = Radio(record(1000, stamp=int(time.time())))
     log = tmp_path / "log.jsonl"

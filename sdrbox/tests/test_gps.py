@@ -3,7 +3,9 @@
 import io
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -89,13 +91,13 @@ class Fake:
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
-        import os
-
-        return subprocess.Popen([PY, "-c", FAKE, *argv], env={**os.environ, **self.env}, **kw)
+        kw["env"].update(self.env)
+        return subprocess.Popen([PY, "-c", FAKE, *argv], **kw)
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(gps.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 << 30))
     conf_path = tmp_path / "stations.yaml"
     conf_path.write_text(yaml.safe_dump(STATIONS))
     (tmp_path / "backups").mkdir()
@@ -286,6 +288,64 @@ def test_fix_result_and_location(setup, monkeypatch):
     assert air["clock"] == "external" and air["locked"] is False  # -4.2 ppm: not locked
 
 
+def test_real_fix_quality_and_failure_survive_clock_snapshots(setup, monkeypatch):
+    m, ext, fake, tmp = setup
+    monkeypatch.setattr(ext, "_gnss_sdr", lambda: True)
+    pos = {
+        "lat": -34.75,
+        "lon": -58.5,
+        "alt": 7.7,
+        "sats": 5,
+        "fixes": 3,
+        "source": "nmea-gga",
+        "hdop": 1.3,
+        "spread_m": 3.7,
+    }
+    good = {"ok": True, "position": pos}
+    for fix in (good, {"ok": False, "why": "no signal"}, None):
+        fake.env["GPS_RESULT"] = json.dumps(snap(ppm=0.03, method="doppler-median", fix=fix))
+        ext.request("airspy", fix=fix is not None)
+        assert done(ext)
+    again = gps.GpsExtension(m, calibration_log=tmp / "cal.jsonl", popen=fake, simulate=False)
+    view = again.view()
+    assert view["fix"]["source"] == "nmea-gga" and view["fix"]["hdop"] == 1.3
+    assert view["fix_failure"]["why"] == "no signal"
+    assert "locked" not in next(r for r in view["radios"] if r["name"] == "airspy")
+    fake.env["GPS_RESULT"] = json.dumps(snap(fix=good))
+    ext.request("airspy", fix=True)
+    assert done(ext) and ext.view()["fix_failure"] is None
+
+
+def test_simulation_marker_and_invalid_recorded_fixes(setup):
+    _m, ext, _fake, _tmp = setup
+    pos = {"lat": 0, "lon": 0, "alt": 0, "sats": 5}
+    entry = {"device": "hackrf", "time": 42, "fix": {"ok": True, "position": pos}}
+    ext._remember(dict(entry, simulated=True))
+    assert ext.last_fix["simulated"]
+    for invalid in [dict(pos, sats=2), dict(pos, lat=91), dict(pos, alt=float("inf")), {}, None]:
+        ext._remember({**entry, "fix": {"ok": True, "position": invalid}})
+        assert ext.last_fix["simulated"]
+    assert ext.view()["fix_failure"]["why"]
+
+
+def test_invalid_decoder_message_does_not_stick_capture(setup):
+    m, ext, fake, _tmp = setup
+    for result in (
+        ["not a GPS result"],
+        {"snapshot": {"heard": 1, "satellites": [None]}},
+        {"snapshot": {"heard": "many"}},
+        {"snapshot": {"clock": "unknown"}},
+    ):
+        fake.env["GPS_RESULT"] = json.dumps(result)
+        ext.request("hackrf")
+        assert done(ext)
+        assert ext.latest["hackrf"]["error"]
+        assert m.leases.holder("hackrf:h1") is None
+    fake.env["GPS_RESULT"] = json.dumps(snap())
+    ext.request("hackrf")
+    assert done(ext) and ext.latest["hackrf"]["heard"] == 6
+
+
 def test_apply_ppm(setup):
     m, ext, fake, tmp = setup
     with pytest.raises(gps.GpsError) as e:
@@ -298,6 +358,8 @@ def test_apply_ppm(setup):
     saved = yaml.safe_load((tmp / "stations.yaml").read_text())
     assert saved["devices"]["hackrf"]["ppm"] == -4.2
     assert m.config.devices["hackrf"].ppm == -4.2
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf")
     ext.latest["airspy"] = ext.latest["hackrf"] | {"device": "airspy"}
     with pytest.raises(gps.GpsError) as e:
         ext.apply_ppm("airspy")
@@ -306,6 +368,100 @@ def test_apply_ppm(setup):
     with pytest.raises(gps.GpsError) as e:
         ro.apply_ppm("hackrf")
     assert e.value.status == 403
+
+
+def _receipt(ext, name="hackrf"):
+    return next(r for r in ext.radios() if r["name"] == name).get("apply_receipt")
+
+
+def test_clock_history_expiry_and_replaced_reading(setup):
+    m, ext, fake, tmp = setup
+    ext.request("hackrf")
+    assert done(ext)
+    receipt = _receipt(ext)
+    assert receipt and receipt not in ext.results.read_text()
+    again = gps.GpsExtension(m, stations_file=ext.stations_file, popen=fake, simulate=False)
+    assert again.latest["hackrf"]["clock"]["ppm"] == -4.2 and not _receipt(again)
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        again.apply_ppm("hackrf")
+    prior = ext._pending["hackrf"]
+    ext._pending["hackrf"] = replace(prior, when=prior.when - gps.APPLY_SECONDS - 1)
+    assert not _receipt(ext)
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf", receipt)
+    fake.env["GPS_RESULT"] = json.dumps(snap(ppm=2.5))
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext) != receipt
+    with pytest.raises(gps.GpsError, match="Measure the clock again"):
+        ext.apply_ppm("hackrf", receipt)
+    assert not list((tmp / "backups").iterdir())
+    assert ext.apply_ppm("hackrf", _receipt(ext))["ppm"] == 2.5
+
+
+def test_clock_rechecks_hardware_before_save(setup):
+    m, ext, _fake, tmp = setup
+    # This name can resolve to another receiver without the file changing.
+    path = tmp / "stations.yaml"
+    config = yaml.safe_load(path.read_text())
+    del config["devices"]["hackrf"]["match"]["serial"]
+    path.write_text(yaml.safe_dump(config))
+    m.reload(cfg.load(path))
+    ext.request("hackrf")
+    assert done(ext)
+    receipt = _receipt(ext)
+    assert receipt
+    m.backend.unplug("hackrf:h1")
+    m.backend.plug(driver="hackrf", serial="h2")
+    # No manual inventory refresh before the click.
+    with pytest.raises(gps.GpsError, match="changed"):
+        ext.apply_ppm("hackrf", receipt)
+    assert not _receipt(ext) and not m.leases.all()
+    assert cfg.load(path).devices["hackrf"].ppm == 1.5
+
+
+def test_clock_rechecks_busy_and_station_file(setup):
+    m, ext, _fake, tmp = setup
+    ext.request("rtl")
+    assert done(ext) and _receipt(ext, "rtl")
+    m.start_station("aprs")
+    assert not _receipt(ext, "rtl")
+    with pytest.raises(gps.GpsError, match="busy"):
+        ext.apply_ppm("rtl")
+    m.stop_station("aprs")
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext)
+    path = tmp / "stations.yaml"
+    changed = yaml.safe_load(path.read_text())
+    changed["devices"]["hackrf"]["ppm"] = 2.7
+    path.write_text(yaml.safe_dump(changed))
+    with pytest.raises(gps.GpsError, match="settings changed"):
+        ext.apply_ppm("hackrf")
+    assert not m.leases.all() and not list((tmp / "backups").iterdir())
+    assert cfg.load(path).devices["hackrf"].ppm == 2.7
+    m.reload(cfg.load(path))
+    assert not _receipt(ext)
+
+
+def test_unreliable_or_failed_clock_replaces_prior_candidate(setup):
+    _m, ext, fake, tmp = setup
+    ext.request("hackrf")
+    assert done(ext) and _receipt(ext)
+    uncertain = snap()
+    uncertain["snapshot"]["clock"]["sigma_ppm"] = 1.5
+    for result in (
+        snap(heard=1),
+        uncertain,
+        snap() | {"error": "partial output"},
+        snap() | {"simulated": True},
+        snap(method="doppler-median"),
+    ):
+        fake.env["GPS_RESULT"] = json.dumps(result)
+        ext.request("hackrf")
+        assert done(ext) and not _receipt(ext)
+        with pytest.raises(gps.GpsError):
+            ext.apply_ppm("hackrf")
+    assert not list((tmp / "backups").iterdir())
+    assert len((tmp / "cal.jsonl").read_text().splitlines()) == 1
 
 
 def test_editor_set_device_ppm(tmp_path):
@@ -334,9 +490,156 @@ def test_api(setup):
     assert c.post("/api/gps/capture", json={"device": "nope"}).status_code == 404
     assert c.post("/api/gps/capture", json={"device": "hackrf"}).status_code == 200
     assert done(ext)
-    assert c.post("/api/gps/apply-ppm", json={"device": "hackrf"}).json()["ppm"] == -4.2
+    sample = {"device": "hackrf", "receipt": _receipt(ext), "ppm": 11}
+    assert c.post("/api/gps/apply-ppm", json=sample | {"receipt": "stale"}).status_code == 409
+    assert c.post("/api/gps/apply-ppm", json=sample).json()["ppm"] == -4.2
     assert c.post("/api/gps/cancel").json() == {"cancelled": False}
     assert ext.status() is None
+
+
+@pytest.fixture
+def gps_api(setup, monkeypatch):
+    _, ext, _, _ = setup
+    monkeypatch.setattr(ext, "_gnss_sdr", lambda: True)
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as client:
+        yield client
+
+
+def test_immediate_fix_exclusive_and_cancel_by_id(setup, gps_api):
+    m, ext, fake, _tmp = setup
+    fake.env["GPS_HANG"] = "1"
+    payload = {"device": "hackrf", "fix": True, "immediate": True, "fix_seconds": 45}
+    reply = gps_api.post("/api/gps/capture", json=payload).json()
+    run = reply["running"]
+    assert run["fix"] and run["fix_seconds"] == 45 and reply["queued"] is None
+    assert (
+        run["id"]
+        == ext.status()["running"]["id"]
+        == gps_api.get("/api/gps").json()["running"]["id"]
+    )
+    argv = fake.calls[-1]
+    assert argv[:3] == ["python3", "-m", "sdrdsp"]
+    assert argv[argv.index("--fix-seconds") + 1] == "45"
+    assert m.leases.holder("hackrf:h1") == gps.OWNER
+    assert gps_api.post("/api/gps/capture", json=payload).status_code == 409
+    assert not ext.queue and len(fake.calls) == 1
+
+    for bad in ({"id": None}, {"id": 1}, {"id": ""}, {"run_id": run["id"]}, []):
+        assert gps_api.post("/api/gps/cancel", json=bad).status_code == 422
+    null = gps_api.post(
+        "/api/gps/cancel", content="null", headers={"Content-Type": "application/json"}
+    )
+    assert null.status_code == 422
+    assert gps_api.post("/api/gps/cancel", json={"id": "stale"}).status_code == 409
+    assert ext.capture and ext.capture.id == run["id"]
+    cancel = {"id": run["id"]}
+    assert gps_api.post("/api/gps/cancel", json=cancel).json() == {"cancelled": True}
+    assert done(ext) and not m.leases.all()
+    last = ext.latest["hackrf"]
+    assert last["run_id"] == run["id"] and not last["fix"]["ok"]
+    assert "cancelled" in last["fix"]["why"]
+
+    # A stale tab must not cancel the next capture, even on the same device.
+    again = gps_api.post("/api/gps/capture", json={"device": "hackrf", "immediate": True}).json()
+    assert again["running"]["id"] != run["id"] and again["running"]["fix_seconds"] == 0
+    assert gps_api.post("/api/gps/cancel", json=cancel).status_code == 409
+    assert gps_api.post("/api/gps/cancel").json() == {"cancelled": True}
+    assert done(ext) and not m.leases.all()
+    assert gps_api.post("/api/gps/cancel", json=cancel).status_code == 409
+
+
+def test_immediate_respects_queued_survey_and_operator_default(setup, gps_api):
+    m, ext, fake, _tmp = setup
+    m.config.sections["gps"]["fix_seconds"] = 75
+    ext.queue.append(("rtl", False))
+    payload = {"device": "hackrf", "fix": True, "immediate": True}
+    assert gps_api.post("/api/gps/capture", json=payload).status_code == 409
+    assert list(ext.queue) == [("rtl", False)] and not fake.calls
+    ext.tick()
+    assert done(ext) and ext.latest["rtl"]["heard"] == 6
+    fix = {"ok": True, "position": {"lat": 46.5, "lon": 7.0, "alt": 450, "sats": 6}}
+    fake.env["GPS_RESULT"] = json.dumps(snap(fix=fix))
+    for override, duration in (({}, 75), ({"fix_seconds": 60}, 60)):
+        run = gps_api.post("/api/gps/capture", json=payload | override).json()["running"]
+        assert run["fix_seconds"] == duration
+        assert done(ext)
+        radios = gps_api.get("/api/gps").json()["radios"]
+        last = next(r["last"] for r in radios if r["name"] == "hackrf")
+        assert last["run_id"] == run["id"] and last["fix"]["ok"]
+    assert ext.view()["settings"]["fix_seconds"] == 75
+    m.config.sections["gps"]["fix_seconds"] = 90
+    run = gps_api.post("/api/gps/capture", json=payload | {"fix_seconds": 90}).json()["running"]
+    assert run["fix_seconds"] == 90 and done(ext)
+
+
+def test_immediate_rejects_malformed_and_excessive_requests(setup, gps_api):
+    m, ext, fake, _tmp = setup
+    payload = {"device": "hackrf", "fix": True, "immediate": True, "fix_seconds": 45}
+    for invalid in (
+        {"device": ["hackrf"]},
+        {"device": ""},
+        {"fix": "false"},
+        {"fix": False},
+        {"immediate": "true"},
+        {"immediate": False},
+        {"fix_seconds": 90},  # station limit is 60 s
+        {"fix_seconds": 46},
+        {"fix_seconds": 60.0},
+        {"fix_seconds": True},
+        {"fix_seconds": None},
+        {"keep_iq": True},
+    ):
+        assert gps_api.post("/api/gps/capture", json=payload | invalid).status_code == 422
+    assert not fake.calls and not ext.queue and not m.leases.all()
+
+
+def test_immediate_storage_and_launcher_failures_leave_no_lease(setup, gps_api, monkeypatch):
+    m, ext, _fake, _tmp = setup
+    payload = {"device": "hackrf", "fix": True, "immediate": True}
+    monkeypatch.setattr(gps.shutil, "disk_usage", lambda path: SimpleNamespace(free=400 << 20))
+    reply = gps_api.post("/api/gps/capture", json=payload)
+    assert reply.status_code == 507 and "MiB" in reply.json()["detail"]
+    assert not ext.capture and not m.leases.all()
+
+    def unavailable(*args, **kwargs):
+        raise OSError("missing interpreter")
+
+    monkeypatch.setattr(ext, "popen", unavailable)
+    reply = gps_api.post("/api/gps/capture", json=payload | {"fix": False})
+    assert reply.status_code == 503 and "missing interpreter" in reply.json()["detail"]
+    assert not ext.capture and not m.leases.all()
+
+
+def test_capture_timeout_cleans_only_current_temporary_files(setup, monkeypatch):
+    m, ext, fake, _tmp = setup
+    fake.env["GPS_HANG"] = "1"
+    monkeypatch.setattr(gps, "SNAPSHOT_TIMEOUT_S", 1)
+    run = ext.request("hackrf", immediate=True)["running"]
+    own = ext.dir / "tmp" / f".snap-{ext.capture.proc.pid}"
+    other = own.with_name(".snap-elsewhere")
+    own.mkdir()
+    (own / "iq").write_text("partial recording")
+    other.mkdir()
+    assert done(ext) and not m.leases.all()
+    assert ext.latest["hackrf"]["run_id"] == run["id"]
+    assert "1-second limit" in ext.latest["hackrf"]["error"]
+    assert not own.exists() and other.is_dir()
+
+
+def test_stop_cannot_launch_another_queued_capture(setup):
+    m, ext, fake, _tmp = setup
+    fake.env["GPS_HANG"] = "1"
+    run = ext.request("hackrf", immediate=True)["running"]
+    ext.request("rtl")
+    assert list(ext.queue) == [("rtl", False)]
+    ext.stop()
+    ext.tick()
+    assert done(ext) and not m.leases.all() and len(fake.calls) == 1
+    assert ext.latest["hackrf"]["run_id"] == run["id"]
+    with pytest.raises(gps.GpsError, match="shutting down"):
+        ext.request("hackrf", immediate=True)
 
 
 def test_simulated_runs_without_lease(tmp_path):

@@ -3,9 +3,10 @@
 Which antenna hears how far, and in which direction. The survey uses the
 traffic the radios decode anyway: aircraft (ADS-B), ships (AIS) and APRS
 stations report their position, so each decode is a target at a known
-bearing and distance from the box. Collected for a while and sorted into
-10° sectors, they show each antenna's real coverage, its gaps and its
-pattern, and what several antennas cover together. Receive only.
+bearing and distance from the box. The survey sorts them into 10° sectors
+and plots the furthest reception in each direction. The resulting area is
+an estimate. Traffic density, altitude, weather and listening time affect
+it, and reception inside the outline can vary. The survey only receives.
 
 ![Antenna survey panel, demo traffic](img/antenna-survey.png)
 
@@ -18,14 +19,16 @@ hundreds of km (aircraft at 300 km are normal), from measurements, for
 several radios and bands at once, and it is a run with questions, a timer
 and before/after comparisons. Those do not fit one map at one frequency, so
 the survey is its own panel. What the two share is the direction of a gap
-near the box: the RF map's **antenna survey** checkbox lays the last
-survey's direction ring over the local map as wedges from the box (green
+near the box. The RF map's **antenna survey** checkbox lays the latest
+coverage ring for this site and mode over the local map as wedges (green
 heard well, orange short, red nothing heard), so a gap lines up with the
 building, roof or hill next to the antenna.
 
 ## Running a survey
 
-Dashboard, **Antenna survey**, **New survey**. For each radio:
+Open **Spectrum & RF → Antenna survey → New survey**. Set the box's
+position in **RF map** first. The survey keeps that position and configured
+altitude from when it starts, including after a restart. For each radio:
 
 - **Listens to**: aircraft (ADS-B 1090 MHz), ships (AIS 162 MHz), APRS
   (144.800 MHz), GPS satellites (the sky view, below), whatever already runs
@@ -41,10 +44,16 @@ Dashboard, **Antenna survey**, **New survey**. For each radio:
   and its beamwidth (a typical value is filled in), the height above ground
   and where it sits (above the roof line, below it, attic, window, indoors).
 
-Then the time to listen (1 minute to 2 hours; aircraft need about 15 minutes
-for a full ring), the **noise check**, **terrain** and what to **compare
-with** (by default the last survey with the same radios). The answers are
-kept for next time, and a refresh of the radio list keeps what is typed.
+Choose the listening time (1 minute to 2 hours), **noise check**, **terrain**
+and what to **compare with**. For aircraft, try 15 minutes first. The
+wizard keeps the answers for next time. **Finish now and analyse** ends
+listening early. The history lists elapsed listening time.
+
+Automatic comparison searches earlier surveys at the same box coordinates
+and in the same mode (real or simulated). It matches radios by device name
+and the traffic types actually heard. The earlier area must be positive.
+Selecting a survey explicitly uses the same rules. Keep the listening
+window and radio settings similar when judging a change in antenna or gain.
 
 ### Bands for the noise check
 
@@ -113,6 +122,30 @@ them.
   better and worse, and what changed in the antenna answers.
 - **Every direction**: the table behind the map.
 
+### Reviewing and downloading a survey
+
+In **Earlier surveys**, select **Show**. Choose a receiver under **Coverage**
+to see its own outline, direction ring and range scale. **All receivers**
+restores the combined view. **Large map** places the results below the
+map. Hover or tap a direction for ranges. When a comparison exists, enable
+**previous survey (dashed)** to fit both outlines on the same scale.
+
+After analysis, **Sectors CSV** downloads 36 rows per displayed receiver.
+The columns include the sector bounds, report count (`n`), distinct targets,
+measured and expected range, horizon percentage, median signal level where
+available, skyline and status. The table omits coordinates and target IDs.
+Review your own radio and antenna labels before sharing. The dashboard limits
+the CSV to 1,048,576 characters. Select one receiver for a smaller file.
+
+**Survey JSON** downloads the complete saved run for all receivers. Keep it
+private. It can contain precise box and target positions, target IDs, radio
+names and setup details. A later noise-only or GPS sky survey leaves the
+latest coverage ring available to the other maps.
+
+Coverage analysis reads up to the latest 25,000 stored ADS-B, AIS and APRS
+messages in the listening window. When there are more, the saved result
+and command-line analysis report the limit.
+
 ### How a sector is judged
 
 | Status | Meaning |
@@ -120,17 +153,32 @@ them.
 | good | normal for this antenna |
 | weak (short) | under half this antenna's own median range: something is in the way |
 | silent (nothing heard) | no target although the neighbouring sectors hear traffic (aircraft only) |
-| few | fewer than 3 targets: not enough to say |
+| few | fewer than 3 distinct targets, even if each one reported many times |
 | none | no traffic in that direction |
 
-Each sector also has the **radio horizon** for its targets: the distance
+If no sector has three distinct targets, the panel still shows the measured
+ranges but withholds the antenna verdict.
+
+Each sector also has the **radio horizon** for its targets, the distance
 at which they drop below the horizon from the antenna's height (4/3 earth;
 aircraft at the 90th percentile of the altitudes heard there, ships with
-their antenna at 10 m). With terrain tiles on the box
-(`sdrdsp prop dem-fetch --lat .. --lon ..`, [propagation.md](propagation.md))
-the skyline per sector shortens it, and a gap where the terrain rises is
-said to be hills, not the antenna. Without tiles the ground height comes
-from `location: alt:` in the stations file.
+their antenna at 10 m). With elevation tiles on the box, a raised skyline
+can shorten the expected range and suggest terrain as one cause of a gap.
+
+Before starting, follow **Check terrain tiles (50 km)** to **RF map**.
+Confirm that **50 km antenna survey** is selected and that the displayed
+coordinates match the box. If you were mapping another spot, choose
+**Back to the box**. Select **Download missing tiles** and return to
+**Antenna survey** with **terrain** checked. The survey reads local tiles only. The command
+line alternative is `sdrdsp prop dem-fetch --lat .. --lon .. --radius 50k`
+([propagation guide](propagation.md)).
+
+**Partial** means a tile, height sample or skyline sector was missing.
+The survey keeps a reliable site height but skips the incomplete skyline
+when estimating range. If the site height itself is missing or terrain is
+off, the survey uses the configured `location: alt:` or assumes sea level
+when altitude is unknown. Older results without tile or gap checks can
+show **unverified**.
 
 ### The advice
 
@@ -171,7 +219,7 @@ last survey's antenna answers (an all-round antenna at 5 m otherwise).
 | `POST /api/survey/start` | the answers (JSON as the panel sends it) |
 | `POST /api/survey/finish` | stop listening now and analyse |
 | `POST /api/survey/abandon` | stop without a result |
-| `GET /api/survey/layer[?id=]` | the latest finished survey in a small form for maps; 204 when there is none |
+| `GET /api/survey/layer[?id=]` | coverage from the latest positioned traffic at this site in this mode, or the requested saved survey by ID. Returns 204 when the default view has no coverage |
 | `GET /api/survey/{id}` | one survey in full |
 | `DELETE /api/survey/{id}` | delete one |
 

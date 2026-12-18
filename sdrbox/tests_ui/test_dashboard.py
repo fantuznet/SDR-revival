@@ -117,6 +117,7 @@ def server(tmp_path_factory):
             **os.environ,
             "SDRBOX_SDRDSP_PYTHON": sys.executable,
             "SDRBOX_SDRDSP_DIR": str(Path(__file__).resolve().parents[2]),
+            "SDRDSP_DEM": str(tmp / "dem"),
         },
     )
     url = f"http://127.0.0.1:{port}"
@@ -520,6 +521,11 @@ def test_rfmap_panel(page):
     page.fill("#rm-freq", "99G")
     page.click("#rm-go")
     expect(page.locator("#rm-err")).to_contain_text("between 9 kHz and 6 GHz")
+    expect(page.locator("#rm-summary")).to_be_empty()
+    expect(page.locator("#rm-legend")).to_be_empty()
+    expect(page.locator("#rm-fetch")).to_be_disabled()
+    expect(page.locator("#rm-terrain-fetch")).to_be_disabled()
+    assert page.locator("#rm-query").get_attribute("href") is None
     page.fill("#rm-freq", "145M")
     page.select_option("#rm-band", "145M")
     page.uncheck("#rm-demo")
@@ -1410,6 +1416,7 @@ def test_panels_share_one_look(server, scheme):
                 assert box not in seen, f"{box} on {seen[box]} and {name}"
                 seen[box] = name
         assert seen.get("p-message-log") == "decode"
+        assert seen.get("p-gnss-sdr") == "home", seen
         assert seen.get("p-gps") == "track", seen
         # The other pages take the same colours from the same file.
         for path in ("/map", "/tx"):

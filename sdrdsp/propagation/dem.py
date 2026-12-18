@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import struct
 import urllib.request
 import zlib
@@ -31,6 +32,11 @@ COPERNICUS = {
     30: "https://copernicus-dem-30m.s3.amazonaws.com/{name}/{name}.tif",
     90: "https://copernicus-dem-90m.s3.amazonaws.com/{name}/{name}.tif",
 }
+MANAGED = "dashboard-glo30"
+MAX_TILE_BYTES = 96 << 20
+MAX_GRID_SIDE = 4096
+MAX_BLOCK_BYTES = 16 << 20
+MAX_TAG_BYTES = 256 << 10
 
 
 def copernicus_name(lat: int, lon: int, res: int = 30) -> str:
@@ -74,10 +80,11 @@ class Grid:
 def read_hgt(path) -> Grid:
     """SRTM .hgt: big-endian int16, square, -32768 = void, named after its SW corner."""
     path = Path(path)
-    raw = np.fromfile(path, ">i2")
-    n = round(math.sqrt(raw.size))
-    if n * n != raw.size:
-        raise ValueError(f"{path.name}: not a square .hgt ({raw.size} samples)")
+    size = path.stat().st_size
+    n = math.isqrt(size // 2)
+    if not 2 <= n <= MAX_GRID_SIDE or 2 * n * n != size:
+        raise ValueError(f"{path.name}: expected a square .hgt up to {MAX_GRID_SIDE} per side")
+    raw = np.fromfile(path, ">i2", count=n * n)
     data = raw.reshape(n, n).astype(np.float32)
     data[data == -32768] = np.nan
     name = path.stem.upper()
@@ -109,22 +116,28 @@ def _tiff_tags(buf: bytes) -> tuple[str, dict]:
         raise ValueError("not a classic TIFF (BigTIFF is not supported)")
     off = struct.unpack(e + "I", buf[4:8])[0]
     count = struct.unpack(e + "H", buf[off : off + 2])[0]
+    if count > 256 or off + 2 + 12 * count > len(buf):
+        raise ValueError("invalid GeoTIFF directory")
     tags = {}
+    remaining = MAX_TAG_BYTES
     for i in range(count):
         p = off + 2 + 12 * i
         tag, typ, n = struct.unpack(e + "HHI", buf[p : p + 8])
         size = _SIZES.get(typ, 1) * n
+        if size > remaining:
+            raise ValueError("GeoTIFF metadata too large")
+        remaining -= size
         where = p + 8 if size <= 4 else struct.unpack(e + "I", buf[p + 8 : p + 12])[0]
         raw = buf[where : where + size]
         if typ == 2:
             tags[tag] = raw.rstrip(b"\0").decode("latin-1")
         elif typ in (5, 10):
-            v = struct.unpack(e + "I" * (2 * n), raw)
+            v = struct.unpack(f"{e}{2 * n}I", raw)
             tags[tag] = [v[j] / v[j + 1] for j in range(0, len(v), 2)]
         elif typ == 7:
             tags[tag] = raw
         else:
-            tags[tag] = list(struct.unpack(e + _TYPES[typ][-1] * n, raw))
+            tags[tag] = list(struct.unpack(f"{e}{n}{_TYPES[typ][-1]}", raw))
     return e, tags
 
 
@@ -144,9 +157,22 @@ def _undo_predictor(block: bytes, rows: int, cols: int, bps: int, fmt: str, pred
 
 def read_geotiff(path) -> Grid:
     """Single-band GeoTIFF in geographic coordinates (as Copernicus DEM tiles are)."""
-    buf = Path(path).read_bytes()
+    with Path(path).open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > MAX_TILE_BYTES:
+            raise ValueError("GeoTIFF exceeds the tile size limit")
+        buf = f.read(size)
+    try:
+        return _read_geotiff(buf)
+    except (struct.error, zlib.error, KeyError, IndexError, TypeError, ArithmeticError) as exc:
+        raise ValueError("invalid or truncated GeoTIFF") from exc
+
+
+def _read_geotiff(buf: bytes) -> Grid:
     e, t = _tiff_tags(buf)
     width, height = t[256][0], t[257][0]
+    if not all(isinstance(n, int) and 1 <= n <= MAX_GRID_SIDE for n in (width, height)):
+        raise ValueError("invalid GeoTIFF dimensions")
     bits = t.get(258, [16])[0]
     comp = t.get(259, [1])[0]
     pred = t.get(317, [1])[0]
@@ -160,31 +186,45 @@ def read_geotiff(path) -> Grid:
         raise ValueError(f"unsupported sample format: {bits} bits, format {sfmt}")
     if comp not in (1, 8, 32946):
         raise ValueError(f"unsupported compression {comp} (only none and Deflate)")
+    if pred not in (1, 2, 3):
+        raise ValueError(f"unsupported GeoTIFF predictor {pred}")
     bps = bits // 8
-    out = np.empty((height, width), np.float32)
-
-    def chunk(i, offsets, counts):
-        raw = buf[offsets[i] : offsets[i] + counts[i]]
-        return zlib.decompress(raw) if comp != 1 else raw
-
-    if 322 in t:
+    tiled = 322 in t
+    if tiled:
         tw, th = t[322][0], t[323][0]
-        across = (width + tw - 1) // tw
-        for i, _ in enumerate(t[324]):
-            r0, c0 = (i // across) * th, (i % across) * tw
-            if r0 >= height:
-                continue
-            tile = _undo_predictor(chunk(i, t[324], t[325]), th, tw, bps, fmt, pred, e)
-            h, w = min(th, height - r0), min(tw, width - c0)
-            out[r0 : r0 + h, c0 : c0 + w] = tile[:h, :w]
+        offsets, counts = t[324], t[325]
     else:
-        rps = t.get(278, [height])[0]
-        for i, _ in enumerate(t[273]):
-            r0 = i * rps
-            rows = min(rps, height - r0)
-            out[r0 : r0 + rows] = _undo_predictor(
-                chunk(i, t[273], t[279]), rows, width, bps, fmt, pred, e
-            )
+        tw, th = width, min(height, t.get(278, [height])[0])
+        offsets, counts = t[273], t[279]
+    if not all(isinstance(n, int) and n > 0 for n in (tw, th)) or tw * th * bps > MAX_BLOCK_BYTES:
+        raise ValueError("invalid GeoTIFF block size")
+    across = (width + tw - 1) // tw
+    blocks = across * ((height + th - 1) // th)
+    if len(offsets) != blocks or len(counts) != blocks or blocks * tw * th > 2 * MAX_GRID_SIDE**2:
+        raise ValueError("invalid GeoTIFF block count")
+    if not all(isinstance(n, int) and n > 0 for n in counts) or sum(counts) > len(buf):
+        raise ValueError("invalid GeoTIFF block lengths")
+    if any(
+        offset < 0 or size > len(buf) - offset for offset, size in zip(offsets, counts, strict=True)
+    ):
+        raise ValueError("invalid GeoTIFF block offset")
+    data = memoryview(buf)
+    out = np.empty((height, width), np.float32)
+    for i, (offset, size) in enumerate(zip(offsets, counts, strict=True)):
+        r0, c0 = (i // across) * th, (i % across) * tw
+        h, w = min(th, height - r0), min(tw, width - c0)
+        rows = th if tiled else h
+        expected = rows * tw * bps
+        raw = data[offset : offset + size]
+        if comp != 1:
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(raw, expected + 1)
+            if not decoder.eof:
+                raise ValueError("oversized or truncated GeoTIFF block")
+        if len(raw) != expected:
+            raise ValueError("wrong GeoTIFF block length")
+        tile = _undo_predictor(raw, rows, tw, bps, fmt, pred, e)
+        out[r0 : r0 + h, c0 : c0 + w] = tile[:h, :w]
     nodata = t.get(42113)
     if nodata:
         with contextlib.suppress(ValueError):
@@ -192,6 +232,8 @@ def read_geotiff(path) -> Grid:
     sx, sy = t[33550][0], t[33550][1]
     tie = t[33922]
     lon_tl, lat_tl = tie[3] - tie[0] * sx, tie[4] + tie[1] * sy
+    if sx <= 0 or sy <= 0 or not all(map(math.isfinite, (sx, sy, lon_tl, lat_tl))):
+        raise ValueError("invalid GeoTIFF coordinates")
     keys = t.get(34735, [])
     point = any(keys[j] == 1025 and keys[j + 3] == 2 for j in range(4, len(keys), 4))
     if point:  # tie point is a pixel centre
@@ -282,14 +324,22 @@ class DEM:
         self.fetch = fetch
         self.res = res
         self._tiles: OrderedDict[tuple[int, int], Grid | None] = OrderedDict()
+        self.available_tiles: set[tuple[int, int]] = set()
+        self.missing_tiles: set[tuple[int, int]] = set()
+        self.has_voids = False  # A sampled location lacked data inside a present tile.
         self._cache = cache
         self._open = opener or urllib.request.urlopen
 
     def path_for(self, lat: int, lon: int) -> Path | None:
-        for name in (copernicus_name(lat, lon, self.res) + ".tif", hgt_name(lat, lon)):
+        tif = copernicus_name(lat, lon, self.res) + ".tif"
+        for name in (tif, hgt_name(lat, lon)):
             p = self.folder / name
             if p.is_file():
                 return p
+        managed = self.folder / MANAGED
+        p = managed / tif
+        if self.res == 30 and not managed.is_symlink() and not p.is_symlink() and p.is_file():
+            return p
         return None
 
     def download(self, lat: int, lon: int) -> Path:
@@ -303,7 +353,9 @@ class DEM:
         return dest
 
     def tile(self, lat: int, lon: int) -> Grid | None:
-        key = (lat, lon)
+        key = (int(lat), int(lon))
+        if not (-90 <= key[0] <= 90 and -180 <= key[1] < 180):
+            raise ValueError("terrain coordinate out of bounds")
         if key in self._tiles:
             self._tiles.move_to_end(key)
             return self._tiles[key]
@@ -314,24 +366,49 @@ class DEM:
             except OSError:
                 p = None  # sea tiles do not exist in the bucket
         g = None if p is None else (read_hgt(p) if p.suffix == ".hgt" else read_geotiff(p))
+        (self.missing_tiles if g is None else self.available_tiles).add(key)
         self._tiles[key] = g
         while len(self._tiles) > self._cache:
             self._tiles.popitem(last=False)
         return g
 
-    def height(self, lat, lon) -> np.ndarray:
-        lat = np.atleast_1d(np.asarray(lat, float))
-        lon = np.atleast_1d(np.asarray(lon, float))
+    def _sample(self, grid: Grid, lat, lon, missing: float) -> np.ndarray:
+        # Keep this flag across all rays and map layers. A missing *tile*
+        # already has its own count, even when its fill value is also NaN.
+        out = grid.sample(lat, lon)
+        void = ~np.isfinite(out)
+        if void.any():
+            self.has_voids = True
+            out[void] = missing
+        return out
+
+    def height(self, lat, lon, *, missing: float = 0.0) -> np.ndarray:
+        """Bilinear heights in metres. Use missing=np.nan to preserve gaps for display."""
+        lat, lon = np.broadcast_arrays(
+            np.atleast_1d(np.asarray(lat, float)), np.asarray(lon, float)
+        )
+        if not np.isfinite(lon).all() or not np.all(np.abs(lat) <= 90):
+            raise ValueError("terrain coordinate out of bounds")
         # A grid crossing the antimeridian uses continuous longitudes, tiles do not.
         lon = np.where((lon < -180) | (lon >= 180), (lon + 180) % 360 - 180, lon)
-        out = np.zeros(lat.shape, float)
-        keys = np.stack([np.floor(lat), np.floor(lon)], -1).astype(int).reshape(-1, 2)
-        flat_lat, flat_lon, flat_out = lat.reshape(-1), lon.reshape(-1), out.reshape(-1)
-        for key in {tuple(k) for k in keys.tolist()}:
-            m = (keys[:, 0] == key[0]) & (keys[:, 1] == key[1])
-            g = self.tile(*key)
-            flat_out[m] = 0.0 if g is None else g.sample(flat_lat[m], flat_lon[m])
-        return np.nan_to_num(out, nan=0.0)
+        # A scalar tile code avoids making one Python list and tuple per sample.
+        keys = (np.floor(lat).astype(np.int32) * 360 + np.floor(lon).astype(np.int32) + 180).ravel()
+        if keys.size and keys.min() == keys.max():
+            la, lo = divmod(int(keys[0]), 360)
+            g = self.tile(la, lo - 180)
+            if g is None:
+                return np.full(lat.shape, missing, float)
+            out = self._sample(g, lat, lon, missing)
+        else:
+            out = np.full(lat.shape, missing, float)
+            flat_lat, flat_lon, flat_out = lat.reshape(-1), lon.reshape(-1), out.reshape(-1)
+            for key in np.unique(keys):
+                la, lo = divmod(int(key), 360)
+                g = self.tile(la, lo - 180)
+                if g is not None:
+                    m = keys == key
+                    flat_out[m] = self._sample(g, flat_lat[m], flat_lon[m], missing)
+        return out
 
 
 class SyntheticDEM:
