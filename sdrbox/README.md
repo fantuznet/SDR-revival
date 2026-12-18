@@ -29,7 +29,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[web,test,sat]'
 Install the packages (from the repository root):
 
 ```bash
-./scripts/build-debs.sh && sudo apt install ./dist/*.deb
+./scripts/build-debs.sh --install
 sudo sdrbox setup       # finds the radios, asks a few questions, writes /etc/sdrbox/stations.yaml
 sdrbox status           # which device is plugged in and what it will run
 sudo systemctl enable --now sdrbox

@@ -140,11 +140,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.12.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.13.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.12.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.13.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box/openwebrx && docker compose up -d && docker exec -it openwebrx openwebrx admin adduser <name>
@@ -155,7 +155,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.12.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.13.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -171,9 +171,10 @@ they fit: [docs/install.md](docs/install.md#which-procedure-debian-13-or-ubuntu-
 `./scripts/build-debs.sh --install` builds and installs only the three
 packages (no Docker, backports or decoders): it suits a box the line above
 already set up. It asks for sudo and installs from a copy in `/tmp`.
-Installing straight from `dist/` with `sudo apt install ./dist/*.deb` works
-too; from a private home folder apt adds "Download is performed unsandboxed
-as root ... couldn't be accessed by user '_apt'", which is harmless.
+The installer keeps earlier builds in `dist/` and passes only the current
+build to APT. For a manual install, select the three matching package
+filenames explicitly. Check the installed versions with
+`dpkg-query -W sdr-box sdrbox sdrdsp`.
 
 | Package | What it installs |
 | --- | --- |

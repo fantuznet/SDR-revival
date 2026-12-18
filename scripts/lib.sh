@@ -492,11 +492,6 @@ PY
   return 0
 }
 
-# apt downloads local .deb files as user _apt. A file under a home folder
-# that is not world-readable (Debian's default 0700) makes apt print
-# "Download is performed unsandboxed as root ... couldn't be accessed by
-# user '_apt'". Copy the files to a fresh /tmp folder _apt can read and print
-# the new paths, one per line. Remove the folder afterwards: rm -rf "${path%/*}".
 # note_downgrades <deb...>: say which installed packages are newer than the
 # .debs about to replace them (installers pass --allow-downgrades: the
 # checkout being installed wins over a build from another branch).
@@ -513,12 +508,14 @@ note_downgrades() {
   return 0
 }
 
-stage_debs() {
-  local d f
-  d=$(mktemp -d /tmp/sdr-box-debs.XXXXXX)
-  chmod 0755 "$d"
+# An apt exit status alone cannot tell us which version was configured.
+verify_installed_debs() {
+  local f pkg expected actual
   for f in "$@"; do
-    install -m 0644 "$f" "$d/"
-    echo "$d/${f##*/}"
+    pkg=$(dpkg-deb -f "$f" Package) || die "Cannot read package name from $f"
+    expected=$(dpkg-deb -f "$f" Version) || die "Cannot read version from $f"
+    actual=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$pkg" 2>/dev/null) || actual=missing
+    [[ "$actual" == "installed $expected" ]] ||
+      die "$pkg should be installed at $expected, but dpkg reports: $actual"
   done
 }

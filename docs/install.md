@@ -11,11 +11,11 @@ universe first with `sudo add-apt-repository universe`.
 ### Install a stable release
 
 Check the [Releases page](https://github.com/fantuznet/SDR-revival/releases)
-and replace `v0.12.0` below when a newer stable version is available. Read its
+and replace `v0.13.0` below when a newer stable version is available. Read its
 upgrade notes before switching an existing box.
 
 ```bash
-git clone --branch v0.12.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.13.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box/openwebrx && docker compose up -d
@@ -27,7 +27,7 @@ docker exec -it openwebrx openwebrx admin adduser <name>
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.12.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.13.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
@@ -49,7 +49,7 @@ The other routes, and when they fit:
 | Release-tag checkout plus `sudo ./scripts/01-install.sh --with-debs` (above) | a stable full PC install or update | nothing |
 | `main` checkout plus the same command | testing unreleased development changes | nothing, but the revision is not a stable release |
 | `./scripts/build-debs.sh --install` | Debian/Ubuntu already set up by the line above, and you only want new packages | Docker, backports, contrib, the components (decoders, ADS-B), the compose update |
-| The `_all.deb` files of a [release](https://github.com/fantuznet/sdr-revival/releases) (`sudo apt install ./*.deb`) | no git checkout, a fixed release | as for `build-debs.sh`; update by installing the next release's files |
+| The three `_all.deb` files of a [release](https://github.com/fantuznet/sdr-revival/releases) in an empty directory | no git checkout, a fixed release | as for `build-debs.sh`. Follow the release notes to install all three together |
 | Live USB, Raspberry Pi images | see [image/README.md](../image/README.md), [raspberry-pi.md](raspberry-pi.md) | |
 | `sudo ./scripts/01-install.sh` without `--with-debs` | the scripts only, no controller or dashboard | sdrbox, sdrdsp, the dashboard |
 
@@ -104,6 +104,12 @@ sudo ./scripts/01-install.sh
 `--with-debs`), so it compares against what you asked for.
 
 ### Updating a development checkout
+
+The installer stages just the packages built by the current run and checks
+their installed versions with dpkg. Earlier files in `dist/` can stay in
+place. If an older installer reported several versions of each package,
+run `dpkg-query -W sdr-box sdrbox sdrdsp` on the workstation and rerun
+the installer from the desired tag to bring the versions into agreement.
 
 On `main`, `git pull`, then run `sudo ./scripts/01-install.sh --with-debs` again
 ([above](#which-procedure-debian-13-or-ubuntu-2604-pc)). The
