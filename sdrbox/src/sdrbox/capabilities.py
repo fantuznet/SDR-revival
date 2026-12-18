@@ -47,7 +47,7 @@ CAPS: dict[str, Caps] = {
         (24e6, 1766e6),
         (1.024e6, 1.4e6, 1.8e6, 2.048e6, 2.4e6),
         8,
-        bias_tee="RTL-SDR Blog V3/V4 only (4.5 V, 180 mA); generic sticks and NESDR SMArt: none",
+        bias_tee="RTL-SDR Blog V3/V4 only (4.5 V, 180 mA); generic sticks have none",
         converters=("Blog V3 direct sampling: 0.5-28.8 MHz (direct_sampling: 2)",),
     ),
     "airspy": Caps(
