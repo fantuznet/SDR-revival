@@ -307,6 +307,7 @@ class Folder:
 
 def summary(run: dict) -> dict:
     res = run.get("result") or {}
+    until = run.get("listened_until")
     return {
         "id": run["id"],
         "name": run.get("name") or "",
@@ -316,6 +317,7 @@ def summary(run: dict) -> dict:
         "ends": run.get("ends"),
         "finished": run.get("finished"),
         "duration_s": run["setup"]["duration_s"],
+        "listened_s": max(0, round(until - run["started"])) if until is not None else None,
         "radios": [r["device"] for r in run["setup"]["receivers"]],
         "area_km2": (res.get("composite") or {}).get("area_km2"),
         "verdicts": {
@@ -361,6 +363,18 @@ class Survey:
         if here:
             return (float(here[0]), float(here[1]))
         return (46.5, 7.0) if self.demo else None
+
+    def _ground(self) -> float | None:
+        conf = getattr(self.manager, "config", None)
+        loc = (getattr(conf, "sections", None) or {}).get("location") or {}
+        return coverage._num(loc.get("alt")) if isinstance(loc, dict) else None
+
+    def _origin(self, run: dict) -> tuple[float, float]:
+        # Older runs did not record the site until analysis.
+        home = run.get("home") or self.home()
+        if home is None:
+            raise SurveyError("Cannot analyse this survey without a box position.")
+        return home[0], home[1]
 
     def store(self):
         return getattr(self.manager, "message_store", None)
@@ -432,7 +446,8 @@ class Survey:
     # -- start ----------------------------------------------------------------
     def start(self, raw: Any) -> dict:
         setup = parse_setup(raw, list(self.manager.resolved))
-        if self.home() is None:
+        home = self.home()
+        if home is None:
             raise SurveyError(
                 "the box has no position: set it in the RF map panel (Set the box's position) "
                 "or as location: in the stations file; coverage is measured from there"
@@ -448,6 +463,9 @@ class Survey:
                 "name": setup["name"] or time.strftime("Survey %d %b %H:%M", time.localtime(now)),
                 "state": "listening",
                 "demo": self.demo,
+                # Changing location in the RF map must not move a running survey.
+                "home": home,
+                "ground_m": self._ground(),
                 "setup": setup,
                 "created": now,
                 "started": now,
@@ -461,15 +479,24 @@ class Survey:
                 "notes": [],
                 "result": None,
             }
-            self._start_jobs(run)
-            self.run = run
             self._wake.clear()
             self._abandon = False
             self._live = None
-            self.folder.remember(raw if isinstance(raw, dict) else {})
-            self.folder.save(run)
-            self._thread = threading.Thread(target=self._main, name="survey", daemon=True)
-            self._thread.start()
+            try:
+                self._start_jobs(run)
+                self.folder.save(run)
+                self.folder.remember(raw)
+                self.run = run
+                self._thread = threading.Thread(target=self._main, name="survey", daemon=True)
+                self._thread.start()
+            except Exception as exc:
+                self._stop_jobs(run)
+                self._restore(run)
+                self.run = None
+                self._thread = None
+                if isinstance(exc, OSError):
+                    raise SurveyError("Could not start the survey. Check survey storage.") from exc
+                raise
         return run
 
     def _start_jobs(self, run: dict) -> None:
@@ -532,6 +559,8 @@ class Survey:
     def _main(self) -> None:
         run = self.run
         assert run is not None
+        state = "failed"
+        stopped = False
         try:
             noise_only = [rx for rx in run["setup"]["receivers"] if rx["job"] == "noise"]
             if run["setup"]["noise"] and noise_only:
@@ -544,14 +573,15 @@ class Survey:
                 if self.clock() >= run["ends"]:
                     break
             with self._lock:
-                if self._abandon:
-                    run["state"] = "abandoned"
-                else:
-                    run["state"] = "analysing"
+                run["state"] = "analysing"
                 run["listened_until"] = min(self.clock(), run["ends"])
-                self.folder.save(run)
+                if not self._abandon:
+                    self.folder.save(run)
             self._stop_jobs(run)
-            if run["state"] == "analysing":
+            stopped = True
+            if self._abandon:
+                state = "abandoned"
+            else:
                 if run["setup"]["noise"]:
                     # Only radios this survey freed: the others still run their stations.
                     freed = {run["stations"][n] for n in run["started_here"]} | set(
@@ -564,16 +594,25 @@ class Survey:
                     ]
                     self._noise(run, after)
                 run["result"] = self.analyse(run)
-                run["state"] = "done"
+                state = "done"
         except Exception as exc:  # report it in the panel rather than die silently
-            run["state"] = "failed"
             run["notes"].append(f"survey failed: {exc}")
         finally:
+            if not stopped:
+                self._stop_jobs(run)
             self._restore(run)
             run["finished"] = self.clock()
             with self._lock:
-                self.folder.save(run)
-                self.folder.prune()
+                # The panel fetches a saved result immediately on seeing "done".
+                # Only publish that state after the file is atomically replaced.
+                try:
+                    self.folder.save({**run, "state": state})
+                except OSError:
+                    state = "failed"
+                    run["notes"].append("Could not save the survey. Check survey storage.")
+                run["state"] = state
+                with contextlib.suppress(OSError):
+                    self.folder.prune()
 
     def _ask_gps(self, run: dict, asked: dict[str, float]) -> None:
         """A snapshot on each sky-view radio every GPS_EVERY_S (the GPS
@@ -735,7 +774,7 @@ class Survey:
             run["noise"][dev] = got
 
     # -- analysis -------------------------------------------------------------
-    def observations(self, run: dict, until: float) -> list[dict]:
+    def observations(self, run: dict, until: float, *, live: bool = False) -> list[dict]:
         if run["demo"]:
             rx = {r["device"]: r["antenna"] for r in run["setup"]["receivers"]}
             kinds = {
@@ -743,17 +782,19 @@ class Survey:
                 for r in run["setup"]["receivers"]
             }
             seconds = max(0.001, until - run["started"])
-            obs = coverage.demo_observations(self.home(), rx, kinds, run["started"], seconds)
+            obs = coverage.demo_observations(self._origin(run), rx, kinds, run["started"], seconds)
             return [o for o in obs if o["ts"] <= until]
         store = self.store()
         if store is None:
             return []
-        from .store import MAX_EXPORT
+        from .store import MAX_MATERIALIZED
 
-        items = store.search(
-            kind=",".join(coverage.KINDS), since=run["started"], until=until, limit=MAX_EXPORT
-        )["items"]
-        return coverage.observations(items)
+        page = store.search(
+            kind=",".join(coverage.KINDS), since=run["started"], until=until, limit=MAX_MATERIALIZED
+        )
+        if not live and page["total"] > len(page["items"]):
+            run["notes"].append(_sample_note(page))
+        return coverage.observations(page["items"])
 
     def _station_map(self, run: dict, obs: list[dict]) -> dict[str, str]:
         mapping = dict(run["stations"])
@@ -769,12 +810,12 @@ class Survey:
         return mapping
 
     def _terrain(self, run: dict, home: tuple[float, float]) -> tuple[float, dict | None]:
-        conf = getattr(self.manager, "config", None)
-        loc = (getattr(conf, "sections", None) or {}).get("location") or {}
-        ground = coverage._num(loc.get("alt")) if isinstance(loc, dict) else None
+        ground = run["ground_m"] if "ground_m" in run else self._ground()
         if not run["setup"]["terrain"]:
+            run["terrain_status"] = "off"
             return ground or 0.0, None
         if run["demo"]:
+            run["terrain_status"] = "demo"
             run["notes"].append("Demo: no terrain (the made-up traffic has no real hills).")
             return ground or 0.0, None
         heights = sorted({float(r["antenna"]["height_m"]) for r in run["setup"]["receivers"]})
@@ -796,15 +837,28 @@ class Survey:
                 300.0,
             )
         except PanelError as exc:
-            run["notes"].append(f"Terrain: {exc}")
+            run["terrain_status"] = "unavailable"
+            run["notes"].append(f"Terrain: {exc} Check 50 km coverage in RF map → Terrain.")
             return ground or 0.0, None
         sky = {float(k): v for k, v in (res.get("skylines") or {}).items()}
+        if res.get("available_tiles") == 0 or not sky:
+            run["terrain_status"] = "unavailable"
+            run["notes"].append("No skyline available. Check 50 km coverage in RF map → Terrain.")
+            return ground or 0.0, None
+        if res.get("missing_tiles"):
+            run["terrain_status"] = "partial"
+            run["notes"].append(
+                f"Partial terrain in the 50 km skyline. Missing tiles: {res['missing_tiles']}. "
+                "Missing heights count as sea level. Check coverage in RF map → Terrain."
+            )
+        else:
+            run["terrain_status"] = "available" if "missing_tiles" in res else "unverified"
         return float(res.get("ground_m", ground or 0.0)), sky
 
     def analyse(self, run: dict, until: float | None = None, live: bool = False) -> dict:
-        home = self.home()
+        home = self._origin(run)
         until = run.get("listened_until") or until or self.clock()
-        obs = self.observations(run, until)
+        obs = self.observations(run, until, live=live)
         receivers = {
             r["device"]: r["antenna"]
             for r in run["setup"]["receivers"]
@@ -820,7 +874,7 @@ class Survey:
             ground, sky = 0.0, None
         else:
             ground, sky = self._terrain(run, home)
-            if ground == 0.0 and sky is None:
+            if ground == 0.0 and sky is None and run.get("ground_m") is None:
                 run["notes"].append(
                     "Ground height unknown (no terrain tiles, no location: alt:): aircraft "
                     "horizons assume the antenna stands at sea level."
@@ -831,31 +885,57 @@ class Survey:
         if live:
             return res
         res["noise_advice"] = coverage.noise_advice(run.get("noise") or {})
-        before = self._previous(run)
-        res["compare"] = coverage.compare(res, before) if before else None
+        res["terrain_status"] = run["terrain_status"]
+        res["compare"] = self._comparison(run, res)
         res["id"], res["name"], res["finished"] = run["id"], run["name"], self.clock()
         return res
 
-    def _previous(self, run: dict) -> dict | None:
+    def _comparison(self, run: dict, result: dict) -> dict | None:
         how = run["setup"]["compare"]
-        if how == "none":
+        if how == "none" or not result["receivers"]:
             return None
+        if how == "auto":
+            candidates = self.folder.all()
+        else:
+            try:
+                candidates = [self.folder.load(how)]
+            except SurveyError:
+                run["notes"].append("The selected survey is no longer available for comparison.")
+                return None
+        for old in candidates:
+            previous = old.get("result") or {}
+            if old["id"] == run["id"] or old.get("state") != "done":
+                continue
+            if old.get("demo") != run["demo"] or previous.get("home") != result["home"]:
+                continue
+            if previous.get("step_deg") != result["step_deg"]:
+                continue
+            comparison = coverage.compare(result, previous)
+            if comparison["receivers"]:
+                return comparison
         if how != "auto":
-            with contextlib.suppress(SurveyError):
-                old = self.folder.load(how)
-                return old.get("result")
-            return None
-        mine = {r["device"] for r in run["setup"]["receivers"]}
-        for old in self.folder.all():
-            if old["id"] == run["id"] or old.get("state") != "done" or not old.get("result"):
-                continue
-            if old.get("demo") != run["demo"]:
-                continue
-            if mine & {r["device"] for r in old["result"].get("receivers", [])}:
-                return old["result"]
+            run["notes"].append(
+                "No comparable coverage. Choose a survey at the same site in the same mode "
+                "with a shared radio, matching traffic types and a previous area above zero."
+            )
         return None
 
     # -- views ----------------------------------------------------------------
+    def latest_coverage(self) -> dict | None:
+        """A sky-view or noise-only run must not hide the last coverage map."""
+        home = self.home()
+        if not home:
+            return None
+        for run in self.folder.all():
+            if run["state"] != "done" or run.get("demo") != self.demo:
+                continue
+            result = run.get("result") or {}
+            if result.get("home") != {"lat": home[0], "lon": home[1]}:
+                continue
+            if any(r["decodes"] for r in result.get("receivers", [])):
+                return run
+        return None
+
     def current(self) -> dict | None:
         """The run in progress (or just finished) with a live preview."""
         run = self.run
@@ -1005,10 +1085,7 @@ def make_extension(args, config, manager):
             @app.get("/api/survey/layer")
             def layer(id: str | None = None):
                 try:
-                    if id:
-                        run = folder.load(id)
-                    else:
-                        run = next((r for r in folder.all() if r.get("state") == "done"), None)
+                    run = folder.load(id) if id else eng.latest_coverage()
                 except SurveyError as exc:
                     raise HTTPException(404, str(exc)) from None
                 if not run or not run.get("result"):
@@ -1053,7 +1130,16 @@ def add_serve_args(parser) -> None:
 # ---------------------------------------------------------------- CLI
 
 
+def _sample_note(page: dict) -> str:
+    return (
+        f"Coverage uses the latest {len(page['items']):,} of {page['total']:,} messages. "
+        "Shorten the listening window for complete coverage of stored traffic."
+    )
+
+
 def _print(res: dict, out) -> None:
+    if res.get("sample_note"):
+        out.write(res["sample_note"] + "\n")
     for r in res["receivers"]:
         ant = r["antenna"]
         out.write(
@@ -1114,7 +1200,7 @@ def cmd_survey(args, out) -> int:
     # radio from the last answers, else an all-round one at 5 m.
     from . import config as cfg
     from .commands import location_of
-    from .store import MAX_EXPORT, _open_for_cli
+    from .store import MAX_MATERIALIZED, _open_for_cli
 
     conf = cfg.load(args.config)
     home = location_of(conf.sections)
@@ -1126,8 +1212,8 @@ def cmd_survey(args, out) -> int:
         out.write("No message database yet (sdrbox serve creates it).\n")
         return 1
     since = time.time() - args.hours * 3600
-    items = store.search(kind=",".join(coverage.KINDS), since=since, limit=MAX_EXPORT)["items"]
-    obs = coverage.observations(items)
+    page = store.search(kind=",".join(coverage.KINDS), since=since, limit=MAX_MATERIALIZED)
+    obs = coverage.observations(page["items"])
     mapping = {n: st.device for n, st in conf.stations.items()}
     for o in obs:  # quick stations are named <feature>@<device>
         name = o.get("station") or ""
@@ -1151,6 +1237,8 @@ def cmd_survey(args, out) -> int:
     res = coverage.analyse(
         obs, home, receivers, mapping, ground_m=coverage._num(loc.get("alt")) or 0.0
     )
+    if page["total"] > len(page["items"]):
+        res["sample_note"] = _sample_note(page)
     if args.json:
         out.write(json.dumps(res) + "\n")
     else:

@@ -351,7 +351,9 @@ def analyse_receiver(
         if o["kind"] == "adsb":
             s["alts"].append(o.get("alt_m"))
     main_kind = max(kinds, key=kinds.get) if kinds else None
-    populated = [s["range_km"] for s in sec if s["n"] >= FEW]
+    # A single aircraft can report many times while crossing one sector.
+    # Keep its range, but do not mistake repetitions for independent targets.
+    populated = [s["range_km"] for s in sec if len(s["idents"]) >= FEW]
     median = statistics.median(populated) if populated else None
     uniform = main_kind == "adsb"  # aircraft are everywhere; ships and APRS are not
     sectors = []
@@ -359,10 +361,10 @@ def analyse_receiver(
         kind = max(s["kinds"], key=s["kinds"].get) if s["kinds"] else main_kind
         sky = skyline[i] if skyline else None
         expected = _expected(kind, s["alts"], ant, ground_m, sky) if kind else None
-        near = [sec[(i + k) % n]["n"] >= FEW for k in (-2, -1, 1, 2)]
+        near = [len(sec[(i + k) % n]["idents"]) >= FEW for k in (-2, -1, 1, 2)]
         if s["n"] == 0:
             status = "silent" if uniform and sum(near) >= 3 else "none"
-        elif s["n"] < FEW:
+        elif len(s["idents"]) < FEW:
             status = "few"
         elif median and s["range_km"] < WEAK * median:
             status = "weak"
@@ -406,6 +408,16 @@ def analyse_receiver(
             "Nothing with a position was decoded on this radio: check that its decoder ran "
             "(Stations), the antenna is connected, and there was traffic to hear."
         )
+        return out
+    if not populated:
+        out["advice"].append(
+            f"Too few distinct targets for an antenna verdict. Listen longer until at least "
+            f"{FEW} targets have been heard in a sector."
+        )
+        if relayed:
+            out["advice"].append(
+                f"Skipped {relayed} relayed APRS positions (digipeater or internet)."
+            )
         return out
     out["pattern"] = _pattern(sectors, ant, step)
     gaps = _gaps(sectors, step)
@@ -576,7 +588,7 @@ def _advice(r: dict, ant: dict, kind: str, ground_m: float, terrain: bool) -> tu
         )
     width = sectors[0]["to_deg"] - sectors[0]["from_deg"]
     bad = sum(((g["to_deg"] - g["from_deg"]) % 360 or 360) // width for g in r["gaps"])
-    known = sum(1 for s in sectors if s["status"] != "none")
+    known = sum(1 for s in sectors if s["status"] not in ("none", "few"))
     if not known:
         verdict = "no data"
     elif bad == 0 and (reach is None or reach >= 40):
@@ -660,7 +672,8 @@ def compare(now: dict, before: dict) -> dict:
     rows = []
     for r in now.get("receivers", []):
         o = old.get(r["device"])
-        if o is None or not o.get("area_km2"):
+        # Never rate the same radio's AIS range against e.g. its ADS-B range.
+        if not o or not o.get("area_km2") or o["kinds"].keys() != r["kinds"].keys():
             continue
         better = worse = 0
         for s, t in zip(r["sectors"], o["sectors"], strict=False):
@@ -669,7 +682,7 @@ def compare(now: dict, before: dict) -> dict:
                 better += 1
             elif b > 1.2 * a + 1:
                 worse += 1
-        keys = ("type", "heading", "height_m", "place")
+        keys = ("type", "heading", "beamwidth", "height_m", "place", "label")
         changed = [
             k for k in keys if (r.get("antenna") or {}).get(k) != (o.get("antenna") or {}).get(k)
         ]

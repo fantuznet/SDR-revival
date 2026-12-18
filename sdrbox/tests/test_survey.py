@@ -213,6 +213,16 @@ def test_nothing_heard_says_what_to_check():
     assert r["verdict"] == "no data" and "Nothing with a position" in r["advice"][0]
 
 
+def test_repeated_reports_from_one_target_do_not_establish_coverage():
+    one = _ring("adsb", "adsb", lambda b: 120, per=1)[0]
+    r = coverage.analyse_receiver("rtl", [one] * 30, HOME, coverage.antenna(None))
+    assert (r["decodes"], r["targets"]) == (30, 1)
+    assert r["sectors"][0]["status"] == "few"
+    assert r["verdict"] == "no data" and r["median_km"] is None
+    assert r["pattern"] is None
+    assert "distinct targets" in r["advice"][0]
+
+
 def test_terrain_skyline_names_the_hills():
     ant = coverage.antenna({"type": "collinear", "height_m": 5})
 
@@ -414,6 +424,118 @@ def test_second_survey_compares_with_the_first(box):
     assert comp["with"] == first and comp["receivers"][0]["antenna_changed"] == ["height_m"]
 
 
+def test_survey_keeps_initial_location_and_elapsed_time(box):
+    m, eng = box()
+    eng.clock = lambda: 1_800_000_000.0
+    run = eng.start({"receivers": [{"device": "airspy", "job": "adsb"}], "noise": False})
+    eng.clock = lambda: run["started"] + 25
+    m.settings = dataclasses.replace(m.settings, location=(46.0, 7.0))
+    origin = {"lat": HOME[0], "lon": HOME[1]}
+    assert eng.current()["preview"]["home"] == origin
+    eng.finish()
+    _wait(eng)
+    saved = eng.folder.load(run["id"])
+    assert saved["result"]["home"] == origin
+    assert survey.summary(saved)["listened_s"] == 25
+    assert saved["result"]["receivers"][0]["decodes"] > 50
+
+
+def test_comparison_skips_other_sites_modes_and_traffic(box):
+    m, eng = box()
+
+    def measure(job, compare="auto"):
+        run = eng.start(
+            {"receivers": [{"device": "airspy", "job": job}], "noise": False, "compare": compare}
+        )
+        eng.finish()
+        _wait(eng)
+        return run
+
+    first = measure("adsb")
+    assert measure("ais")["result"]["compare"] is None
+    assert measure("adsb")["result"]["compare"]["with"] == first["id"]
+    m.settings = dataclasses.replace(m.settings, location=(46.0, 7.0))
+    moved = measure("adsb", first["id"])
+    assert moved["result"]["compare"] is None
+    assert any("same site" in note for note in moved["notes"])
+    moved["demo"] = False
+    eng.folder.save(moved)
+    assert measure("adsb")["result"]["compare"] is None
+
+
+def test_noise_only_run_does_not_hide_last_map_at_this_site(box):
+    m, eng = box()
+    coverage_run = eng.start({"receivers": [{"device": "airspy", "job": "adsb"}], "noise": False})
+    eng.finish()
+    _wait(eng)
+    eng.start({"receivers": [{"device": "airspy", "job": "noise"}]})
+    eng.finish()
+    _wait(eng)
+    assert eng.latest_coverage()["id"] == coverage_run["id"]
+    m.settings = dataclasses.replace(m.settings, location=(46.0, 7.0))
+    assert eng.latest_coverage() is None
+    m.settings = dataclasses.replace(m.settings, demo=False, location=HOME)
+    assert eng.latest_coverage() is None
+
+
+def test_done_is_not_advertised_until_result_is_saved(box, monkeypatch):
+    _, eng = box()
+    save = eng.folder.save
+    seen = []
+
+    def observe(run):
+        if run["state"] == "done":
+            seen.append(eng.current()["state"])
+        save(run)
+
+    monkeypatch.setattr(eng.folder, "save", observe)
+    run = eng.start({"receivers": [{"device": "airspy", "job": "adsb"}], "noise": False})
+    eng.finish()
+    _wait(eng)
+    assert seen == ["analysing"]
+    assert eng.folder.load(run["id"])["result"]["id"] == run["id"]
+
+
+@pytest.mark.parametrize("failure", ["listening", "analysing", "done"])
+def test_storage_error_stops_survey_jobs_and_allows_retry(box, monkeypatch, failure):
+    m, eng = box()
+    save = eng.folder.save
+
+    def fail(run):
+        if run["state"] == failure:
+            raise OSError("disk full")
+        save(run)
+
+    monkeypatch.setattr(eng.folder, "save", fail)
+    setup = {"receivers": [{"device": "airspy", "job": "adsb"}], "noise": False}
+    if failure == "listening":
+        with pytest.raises(survey.SurveyError, match="storage"):
+            eng.start(setup)
+        assert eng.current() is None
+    else:
+        eng.start(setup)
+        eng.finish()
+        _wait(eng, "failed")
+    assert "adsb@airspy" not in m.quick
+    assert m.supervisor.jobs()["adsb@airspy"].state == "stopped"
+    monkeypatch.setattr(eng.folder, "save", save)
+    eng.start(setup)
+    eng.finish()
+    _wait(eng)
+
+
+def test_survey_explains_materialized_message_limit(box, monkeypatch):
+    m, eng = box(demo=False)
+    monkeypatch.setattr("sdrbox.store.MAX_MATERIALIZED", 2)
+    now = time.time()
+    for i in range(4):
+        m.message_store.add("adsb", {"hex": str(i), "lat": 47.0, "lon": 8.0}, now - i - 1, "readsb")
+    run = {"started": now - 10, "demo": False, "notes": []}
+    assert len(eng.observations(run, now, live=True)) == 2 and not run["notes"]
+    assert len(eng.observations(run, now)) == 2
+    assert "latest 2 of 4" in run["notes"][0]
+
+
 def test_busy_radio_left_alone_unless_taken_over(box):
     m, eng = box()
     m.start_station("adsb")  # rtl-v3 decodes ADS-B already
@@ -505,6 +627,31 @@ def test_terrain_missing_is_a_note(box):
     }
     ground, sky = eng._terrain(run, HOME)
     assert ground == 410 and sky is None and "dem-fetch" in run["notes"][0]
+
+
+@pytest.mark.parametrize("available", [0, 2])
+def test_terrain_coverage_is_explicit_when_a_neighbouring_tile_is_missing(box, available):
+    def panel(argv, timeout):
+        return {
+            "ground_m": 340,
+            "skylines": {"5": [0.8] * 36},
+            "available_tiles": available,
+            "missing_tiles": 1,
+        }
+
+    _, eng = box(demo=False, panel=panel)
+    run = {
+        "setup": {"terrain": True, "receivers": [{"antenna": {"height_m": 5}}]},
+        "demo": False,
+        "notes": [],
+    }
+    ground, sky = eng._terrain(run, HOME)
+    assert run["terrain_status"] == ("partial" if available else "unavailable")
+    assert "50 km" in run["notes"][0]
+    if available:
+        assert ground == 340 and sky[5][0] == 0.8
+    else:
+        assert ground == 410 and sky is None
 
 
 def test_no_position_or_store_refused(box):
