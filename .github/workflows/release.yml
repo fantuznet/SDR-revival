@@ -181,7 +181,7 @@ jobs:
             assert_remote_tag
             gh release create "$RELEASE_TAG" --draft --verify-tag \
               "${prerelease[@]}" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
-            release_path=$(release_path_for_tag --required)
+            release_path=$(wait_for_created_draft)
           fi
           # Clobber is permitted only while the release is a private draft.
           # Check between files because gh implements a multi-file upload as

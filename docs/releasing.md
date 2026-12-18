@@ -74,8 +74,12 @@ private draft instead of rebuilding them. This keeps the tested bytes and the
 published bytes identical.
 
 For a new release, the workflow finds the private draft in the authenticated
-release list and verifies its numeric ID and tag before each upload. A failed
-or ambiguous lookup stops publication. Pi and live images build in parallel.
+release list and verifies its numeric ID and tag before each upload. If a
+newly created draft is absent from a successful listing, the workflow checks
+again after delays of 1, 2, 4 and 8 seconds. Only the lookup is retried.
+An API error, an ambiguous match or a published target stops the upload.
+If the draft stays invisible, re-run the failed jobs after it appears.
+Pi and live images build in parallel.
 The Windows and Vulkan upload waits for the Pi upload and full CI so that
 no more than two jobs from one release compete for the publication lock.
 

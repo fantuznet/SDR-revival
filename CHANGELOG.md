@@ -11,7 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- Release preparation waits for GitHub to list a newly created draft before
+  uploading assets, with four bounded retries and a single creation attempt.
 
 ## [0.12.0] - 2026-12-18
 
