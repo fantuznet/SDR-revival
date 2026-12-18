@@ -9,6 +9,7 @@ miss, rather than blocking or making process memory depend on the file size.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import stat
@@ -22,6 +23,13 @@ _IS_WINDOWS = os.name == "nt"
 
 class FileBoundaryError(ValueError):
     """A decoder-owned file crossed its type, size, encoding or race boundary."""
+
+
+def is_link_or_junction(path: Path) -> bool:
+    """Recognize both POSIX links and Windows directory junctions."""
+
+    path = Path(path)
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
 @dataclass(frozen=True)
@@ -44,11 +52,11 @@ def _same_regular_state(before: os.stat_result, after: os.stat_result) -> bool:
 def _same_open_target(before: os.stat_result, opened: os.stat_result) -> bool:
     """Compare a pathname stat with the descriptor opened from that name.
 
-    CPython intentionally exposes different ``st_ctime`` values for these two
-    calls on Windows 3.12: ``stat(path)`` preserves the legacy creation time,
-    while ``fstat(fd)`` exposes the NTFS change time.  File ID, volume, birth
-    time and the content metadata are shared by both views, so use those for
-    this one cross-API comparison.  POSIX retains the stricter ctime check.
+    CPython's Windows path, directory-entry and descriptor stat code paths do
+    not expose one portable ``st_ctime`` domain: some preserve legacy creation
+    time while others can expose the filesystem change time. File ID, volume,
+    birth time and content metadata are shared by both views, so use those for
+    this one cross-API comparison. POSIX retains the stricter ctime check.
     """
 
     if not _same_regular_state(before, opened):
@@ -66,7 +74,155 @@ def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
     return _same_regular_state(before, after) and before.st_ctime_ns == after.st_ctime_ns
 
 
-def open_readonly_shared(path: Path) -> int:
+@functools.cache
+def _windows_api():
+    """Load the small Win32 file API surface once, only on Windows."""
+
+    if not _IS_WINDOWS:  # pragma: no cover - callers guard this
+        raise OSError("Windows file APIs are unavailable")
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    class FileBasicInfo(ctypes.Structure):
+        _fields_ = (
+            ("CreationTime", ctypes.c_longlong),
+            ("LastAccessTime", ctypes.c_longlong),
+            ("LastWriteTime", ctypes.c_longlong),
+            ("ChangeTime", ctypes.c_longlong),
+            ("FileAttributes", wintypes.DWORD),
+        )
+
+    class FileRenameInfo(ctypes.Structure):
+        _fields_ = (
+            ("Flags", wintypes.DWORD),
+            ("RootDirectory", wintypes.HANDLE),
+            ("FileNameLength", wintypes.DWORD),
+            ("FileName", ctypes.c_wchar * 1),
+        )
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    close_handle = ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+    get_information = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    get_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    get_information.restype = wintypes.BOOL
+    set_information = ctypes.WinDLL("kernel32", use_last_error=True).SetFileInformationByHandle
+    set_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    set_information.restype = wintypes.BOOL
+    return SimpleNamespace(
+        ctypes=ctypes,
+        msvcrt=msvcrt,
+        FileBasicInfo=FileBasicInfo,
+        FileRenameInfo=FileRenameInfo,
+        create_file=create_file,
+        close_handle=close_handle,
+        get_information=get_information,
+        set_information=set_information,
+    )
+
+
+def _windows_error(path: Path | None = None) -> OSError:
+    api = _windows_api()
+    error = api.ctypes.get_last_error()
+    return OSError(error, api.ctypes.FormatError(error), os.fspath(path) if path else None)
+
+
+def descriptor_change_token(fd: int) -> int:
+    """Return a metadata-change token that an mtime restore does not hide.
+
+    Python 3.12's Windows ``fstat().st_ctime`` may retain legacy creation-time
+    semantics depending on its code path.  Query ``FILE_BASIC_INFO.ChangeTime``
+    from the already pinned handle instead; NTFS updates it for any content or
+    metadata mutation, including a same-size rewrite followed by ``utime``.
+    """
+
+    if not _IS_WINDOWS:
+        return os.fstat(fd).st_ctime_ns
+    api = _windows_api()
+    info = api.FileBasicInfo()
+    handle = api.msvcrt.get_osfhandle(fd)
+    if not api.get_information(
+        handle,
+        0,  # FileBasicInfo
+        api.ctypes.byref(info),
+        api.ctypes.sizeof(info),
+    ):
+        raise _windows_error()
+    return int(info.ChangeTime)
+
+
+def rename_open_file(fd: int, destination: Path, *, replace: bool = False) -> None:
+    """Rename the exact open Windows file without releasing its identity pin."""
+
+    if not _IS_WINDOWS:  # pragma: no cover - portable callers use os.rename
+        raise OSError("handle-based rename is only available on Windows")
+    api = _windows_api()
+    encoded = os.path.abspath(destination).encode("utf-16-le")
+    offset = api.FileRenameInfo.FileName.offset
+    buffer = api.ctypes.create_string_buffer(api.ctypes.sizeof(api.FileRenameInfo) + len(encoded))
+    info = api.FileRenameInfo.from_buffer(buffer)
+    # FileRenameInfoEx plus POSIX semantics permits replacing a destination
+    # that remains open with FILE_SHARE_DELETE.  This is the Windows analogue
+    # of renameat(2) while retaining both identity pins.
+    replace_if_exists = 0x00000001
+    posix_semantics = 0x00000002
+    info.Flags = posix_semantics
+    if replace:
+        info.Flags |= replace_if_exists
+    info.RootDirectory = None
+    info.FileNameLength = len(encoded)
+    api.ctypes.memmove(api.ctypes.addressof(buffer) + offset, encoded, len(encoded))
+    handle = api.msvcrt.get_osfhandle(fd)
+    if not api.set_information(
+        handle,
+        22,  # FileRenameInfoEx
+        buffer,
+        len(buffer),
+    ):
+        raise _windows_error(Path(destination))
+
+
+def delete_open_file(fd: int) -> None:
+    """Delete the exact open Windows file using POSIX disposition semantics."""
+
+    if not _IS_WINDOWS:  # pragma: no cover - portable callers use unlink
+        raise OSError("handle-based deletion is only available on Windows")
+    api = _windows_api()
+    flags = api.ctypes.c_uint32(0x00000001 | 0x00000002 | 0x00000010)
+    handle = api.msvcrt.get_osfhandle(fd)
+    if not api.set_information(
+        handle,
+        21,  # FileDispositionInfoEx
+        api.ctypes.byref(flags),
+        api.ctypes.sizeof(flags),
+    ):
+        raise _windows_error()
+
+
+def open_readonly_shared(path: Path, *, delete_access: bool = False) -> int:
     """Open a read-only file descriptor that does not block Windows rename/delete.
 
     CRT ``open`` handles do not reliably include ``FILE_SHARE_DELETE``.  A
@@ -83,50 +239,41 @@ def open_readonly_shared(path: Path) -> int:
         flags |= getattr(os, "O_NOFOLLOW", 0)
         return os.open(path, flags)
 
-    # Keep ctypes/msvcrt imports out of POSIX service startup.
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
-    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
-    create_file.argtypes = (
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    )
-    create_file.restype = wintypes.HANDLE
-    close_handle = ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle
-    close_handle.argtypes = (wintypes.HANDLE,)
-    close_handle.restype = wintypes.BOOL
-
+    api = _windows_api()
     generic_read = 0x80000000
-    share_read_write_delete = 0x00000001 | 0x00000002 | 0x00000004
+    delete = 0x00010000
+    synchronize = 0x00100000
+    share_read = 0x00000001
+    share_write = 0x00000002
+    share_delete = 0x00000004
+    # Destructive operations first acquire an exclusive-against-writers pin.
+    # Existing writers make the open fail, and no writer can enter between the
+    # final change-token validation and rename/delete. Monitoring reads remain
+    # cooperative with active decoder writers.
+    share = share_read | share_delete
+    if not delete_access:
+        share |= share_write
     open_existing = 3
     # Open the final reparse point itself.  A pre-open link check plus the
     # post-open file-ID comparison below then rejects a swapped-in link.
     open_reparse_point = 0x00200000
     sequential_scan = 0x08000000
-    handle = create_file(
+    handle = api.create_file(
         os.fspath(path),
-        generic_read,
-        share_read_write_delete,
+        generic_read | (delete | synchronize if delete_access else 0),
+        share,
         None,
         open_existing,
         open_reparse_point | sequential_scan,
         None,
     )
-    invalid_handle = ctypes.c_void_p(-1).value
+    invalid_handle = api.ctypes.c_void_p(-1).value
     if handle == invalid_handle:
-        error = ctypes.get_last_error()
-        raise OSError(error, ctypes.FormatError(error), os.fspath(path))
+        raise _windows_error(path)
     try:
-        return msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        return api.msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except BaseException:
-        close_handle(handle)
+        api.close_handle(handle)
         raise
 
 
@@ -235,8 +382,8 @@ def _open_regular_portable(path: Path, flags: int) -> tuple[int, os.stat_result]
     _safe_component(absolute.name)
     try:
         for parent in (absolute, *absolute.parents[:-1]):
-            if parent.is_symlink():
-                raise FileBoundaryError(f"refusing a link in {path}")
+            if is_link_or_junction(parent):
+                raise FileBoundaryError(f"{path} is not a regular file (refusing a link)")
         before = absolute.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
             raise FileBoundaryError(f"{path} is not a regular file")
@@ -261,8 +408,8 @@ def _open_regular_portable_rooted(root: Path, path: Path, flags: int) -> tuple[i
     absolute = base.joinpath(*components)
     try:
         for parent in (absolute, *absolute.parents[:-1]):
-            if parent.is_symlink():
-                raise FileBoundaryError(f"refusing a link in {path}")
+            if is_link_or_junction(parent):
+                raise FileBoundaryError(f"{path} is not a regular file (refusing a link)")
         before = absolute.stat(follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
             raise FileBoundaryError(f"{path} is not a regular file")

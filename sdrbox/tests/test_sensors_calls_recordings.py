@@ -440,8 +440,10 @@ def test_windows_recording_identity_uses_birthtime_across_stat_apis(monkeypatch)
         )
 
     assert recordings._same_path_file(ref, view(123))
-    assert recordings._same_open_file(ref, view(456))
-    assert not recordings._same_open_file(ref, view(457))
+    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: 456)
+    assert recordings._same_open_file(ref, view(123), 42)
+    monkeypatch.setattr(recordings.fileio, "descriptor_change_token", lambda _fd: 457)
+    assert not recordings._same_open_file(ref, view(123), 42)
 
 
 def test_plan_and_delete_are_safe(tmp_path):

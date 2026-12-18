@@ -36,18 +36,47 @@ def test_windows_path_and_descriptor_stats_use_their_shared_identity(monkeypatch
     assert not fileio._same_file(handle_view, _fake_stat(st_ctime_ns=100))
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows shared-delete handle semantics")
-def test_windows_read_handle_does_not_block_atomic_replacement(tmp_path):
+@pytest.mark.skipif(os.name != "nt", reason="Windows native handle semantics")
+def test_windows_open_handles_support_pinned_atomic_replacement(tmp_path):
     path = tmp_path / "state.json"
     path.write_bytes(b"old")
     replacement = tmp_path / "replacement.json"
     replacement.write_bytes(b"new")
 
-    fd = fileio.open_readonly_shared(path)
+    fd = fileio.open_readonly_shared(path, delete_access=True)
+    replacement_fd = fileio.open_readonly_shared(replacement, delete_access=True)
     try:
-        os.replace(replacement, path)
+        fileio.rename_open_file(replacement_fd, path, replace=True)
         assert path.read_bytes() == b"new"
         assert os.read(fd, 3) == b"old"
+    finally:
+        os.close(replacement_fd)
+        os.close(fd)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native handle semantics")
+def test_windows_change_token_and_exact_handle_deletion(tmp_path):
+    path = tmp_path / "recording.bin"
+    path.write_bytes(b"before")
+    original = path.stat()
+    fd = fileio.open_readonly_shared(path)
+    try:
+        before = fileio.descriptor_change_token(fd)
+        path.write_bytes(b"beside")  # same size
+        os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        assert fileio.descriptor_change_token(fd) != before
+    finally:
+        os.close(fd)
+
+    fd = fileio.open_readonly_shared(path, delete_access=True)
+    try:
+        with pytest.raises(OSError):
+            path.write_bytes(b"writer")
+        staged = tmp_path / ".recording.bin.delete"
+        fileio.rename_open_file(fd, staged)
+        assert not path.exists() and staged.exists()
+        fileio.delete_open_file(fd)
+        assert not staged.exists()
     finally:
         os.close(fd)
 

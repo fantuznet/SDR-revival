@@ -169,10 +169,10 @@ def _same_path_file(ref: _File, current: os.stat_result) -> bool:
     )
 
 
-def _same_open_file(ref: _File, current: os.stat_result) -> bool:
+def _same_open_file(ref: _File, current: os.stat_result, fd: int) -> bool:
     """Revalidate both pathname identity and the descriptor change stamp."""
 
-    return _same_path_file(ref, current) and current.st_ctime_ns == ref.changed_ns
+    return _same_path_file(ref, current) and fileio.descriptor_change_token(fd) == ref.changed_ns
 
 
 def _same_staged_file(ref: _File, current: os.stat_result) -> bool:
@@ -234,7 +234,7 @@ def _scan_entry_identity(entry: os.DirEntry) -> tuple[os.stat_result, int, int |
         opened = os.fstat(fd)
         if not fileio._same_open_target(current, opened):
             raise fileio.FileBoundaryError(f"{entry.path} changed during recording scan")
-        return current, opened.st_ctime_ns, _recording_generation_ns(opened)
+        return current, fileio.descriptor_change_token(fd), _recording_generation_ns(opened)
     finally:
         os.close(fd)
 
@@ -312,20 +312,20 @@ def _open_recording(data: Path, relative: str, expected: _File, *, require_unkep
         try:
             for directory in ancestors:
                 current_dir = directory.stat(follow_symlinks=False)
-                if directory.is_symlink() or not stat.S_ISDIR(current_dir.st_mode):
+                if fileio.is_link_or_junction(directory) or not stat.S_ISDIR(current_dir.st_mode):
                     raise RecordingsError(f"unsafe recording parent for {relative}")
                 ancestor_inodes.append((current_dir.st_dev, current_dir.st_ino))
                 if directory != data and require_unkept and os.path.lexists(directory / ".keep"):
                     raise RecordingsError(f"{relative}: protected by a .keep file")
             current = target.stat(follow_symlinks=False)
-            if not _same_path_file(expected, current) or target.is_symlink():
+            if not _same_path_file(expected, current) or fileio.is_link_or_junction(target):
                 raise RecordingsError(f"{relative}: recording changed after preview")
-            fd = fileio.open_readonly_shared(target)
+            fd = fileio.open_readonly_shared(target, delete_access=True)
         except OSError as exc:
             raise RecordingsError(f"{relative}: cannot safely open recording: {exc}") from exc
         try:
             opened = os.fstat(fd)
-            if not _same_open_file(expected, opened) or not backup._same_inode(current, opened):
+            if not _same_open_file(expected, opened, fd) or not backup._same_inode(current, opened):
                 raise RecordingsError(f"{relative}: recording changed while being opened")
             yield _HeldFile(
                 -1,
@@ -355,7 +355,7 @@ def _open_recording(data: Path, relative: str, expected: _File, *, require_unkep
             raise RecordingsError(f"{relative}: cannot safely open recording: {exc}") from exc
         try:
             opened = os.fstat(fd)
-            if not _same_open_file(expected, opened) or not backup._same_inode(current, opened):
+            if not _same_open_file(expected, opened, fd) or not backup._same_inode(current, opened):
                 raise RecordingsError(f"{relative}: recording changed while being opened")
             yield _HeldFile(
                 parent_fd,
@@ -375,7 +375,7 @@ def _portable_parent_unchanged(opened: _HeldFile) -> None:
     for directory, identity in zip(opened.ancestor_paths, opened.ancestor_inodes, strict=True):
         current = directory.stat(follow_symlinks=False)
         if (
-            directory.is_symlink()
+            fileio.is_link_or_junction(directory)
             or not stat.S_ISDIR(current.st_mode)
             or (current.st_dev, current.st_ino) != identity
         ):
@@ -462,20 +462,34 @@ def _stage_name(opened: _HeldFile) -> str:
     raise RecordingsError(f"cannot reserve a deletion stage for {opened.path}")
 
 
-def _rollback_staged(staged: list[tuple[str, _HeldFile, str, _File]]) -> list[str]:
+def _rollback_staged(
+    staged: list[tuple[str, _HeldFile, str, _File, int | None]],
+) -> list[str]:
     """Put validated staged files back without overwriting a raced entry."""
 
     errors = []
-    for relative, opened, staged_name, expected in reversed(staged):
+    for relative, opened, staged_name, expected, change_token in reversed(staged):
         try:
             current = _entry_stat(opened, staged_name)
-            if not _same_staged_file(expected, current):
+            if not _same_staged_file(expected, current) or (
+                change_token is not None
+                and fileio.descriptor_change_token(opened.fd) != change_token
+            ):
                 errors.append(f"{relative}: staged recording changed; retained as {staged_name}")
                 continue
-            # link(2) fails atomically if a writer recreated the public name;
-            # unlike rename it cannot overwrite that writer's entry.
-            _entry_link(opened, staged_name, opened.name)
-            _entry_unlink(opened, staged_name)
+            if _IS_WINDOWS and opened.parent_fd < 0:
+                # Rename the still-pinned staged inode and fail if a writer
+                # recreated the public name. No path-open race is introduced.
+                fileio.rename_open_file(
+                    opened.fd,
+                    _entry_path(opened, opened.name),
+                    replace=False,
+                )
+            else:
+                # link(2) fails atomically if a writer recreated the public
+                # name; unlike rename it cannot overwrite that writer's entry.
+                _entry_link(opened, staged_name, opened.name)
+                _entry_unlink(opened, staged_name)
         except (OSError, RecordingsError) as exc:
             errors.append(f"{relative}: rollback retained {staged_name}: {exc}")
     return errors
@@ -919,18 +933,32 @@ class Recordings:
                 stack.close()
                 errors.append(str(exc))
                 continue
-            staged: list[tuple[str, _HeldFile, str, _File]] = []
+            staged: list[tuple[str, _HeldFile, str, _File, int | None]] = []
             try:
                 for rel, opened in zip(item["files"], held, strict=True):
                     expected = item["_refs"][rel]
                     current = _entry_stat(opened, opened.name)
-                    if not _same_path_file(expected, current) or not backup._same_inode(
-                        opened.current, current
+                    if (
+                        not _same_path_file(expected, current)
+                        or not backup._same_inode(opened.current, current)
+                        or not _same_open_file(expected, os.fstat(opened.fd), opened.fd)
                     ):
                         raise RecordingsError(f"{rel}: recording changed before deletion")
                     staged_name = _stage_name(opened)
-                    _entry_rename(opened, opened.name, staged_name)
-                    staged.append((rel, opened, staged_name, expected))
+                    if _IS_WINDOWS and opened.parent_fd < 0:
+                        fileio.rename_open_file(
+                            opened.fd,
+                            _entry_path(opened, staged_name),
+                            replace=False,
+                        )
+                    else:
+                        _entry_rename(opened, opened.name, staged_name)
+                    # Append before querying the post-rename token so even a
+                    # token API failure is rolled back through the exact held
+                    # handle rather than leaving an untracked tombstone.
+                    staged.append((rel, opened, staged_name, expected, None))
+                    staged_change = fileio.descriptor_change_token(opened.fd)
+                    staged[-1] = (rel, opened, staged_name, expected, staged_change)
                     staged_current = _entry_stat(opened, staged_name)
                     if not _same_staged_file(expected, staged_current) or not backup._same_inode(
                         opened.current, staged_current
@@ -940,9 +968,11 @@ class Recordings:
                 # preview aborts the whole item while every member can still
                 # be restored to its public name.
                 _revalidate_item_protection(item, held)
-                for rel, opened, staged_name, expected in staged:
+                for rel, opened, staged_name, expected, staged_change in staged:
                     current = _entry_stat(opened, staged_name)
-                    if not _same_staged_file(expected, current):
+                    if not _same_staged_file(expected, current) or (
+                        fileio.descriptor_change_token(opened.fd) != staged_change
+                    ):
                         raise RecordingsError(f"{rel}: staged recording changed before commit")
             except (OSError, RecordingsError) as exc:
                 errors.append(str(exc))
@@ -950,9 +980,12 @@ class Recordings:
                 stack.close()
                 continue
             committed = 0
-            for rel, opened, staged_name, expected in staged:
+            for rel, opened, staged_name, expected, _staged_change in staged:
                 try:
-                    _entry_unlink(opened, staged_name)
+                    if _IS_WINDOWS and opened.parent_fd < 0:
+                        fileio.delete_open_file(opened.fd)
+                    else:
+                        _entry_unlink(opened, staged_name)
                     committed += expected.size
                 except (OSError, RecordingsError) as exc:
                     # All public item names are already absent: restoring only
@@ -972,6 +1005,24 @@ class Recordings:
         """Remove folders the delete left empty (iq/2026-12-01/), up to the folder itself."""
         parts = list(PurePosixPath(relative).parts[:-1])
         while len(parts) > 1 and parts[0] == folder:
+            if not backup._secure_dirfd_available():
+                # Portable controllers do not cross a privilege boundary.
+                # rmdir removes only this empty directory entry (never its
+                # contents), while explicit no-link ancestor checks prevent a
+                # junction/symlink from redirecting the cleanup.
+                target = self.data.joinpath(*parts)
+                try:
+                    ancestors = [self.data.joinpath(*parts[:depth]) for depth in range(len(parts))]
+                    if any(fileio.is_link_or_junction(path) for path in (*ancestors, target)):
+                        return
+                    current = target.stat(follow_symlinks=False)
+                    if not stat.S_ISDIR(current.st_mode):
+                        return
+                    target.rmdir()
+                except OSError:
+                    return
+                parts.pop()
+                continue
             directory = PurePosixPath(*parts).as_posix()
             try:
                 with _open_allowed_parent(self.data, directory) as (
@@ -1051,6 +1102,7 @@ class Recordings:
                                 os.utime(_entry_path(opened, temp_name), ns=timestamps)
                             os.fsync(temp_fd)
                             temporary = os.fstat(temp_fd)
+                            temporary_change = fileio.descriptor_change_token(temp_fd)
                             named = _entry_stat(opened, temp_name)
                             if (
                                 not stat.S_ISREG(named.st_mode)
@@ -1060,8 +1112,10 @@ class Recordings:
                             ):
                                 raise RecordingsError("temporary metadata file was replaced")
                             current = _entry_stat(opened, opened.name)
-                            if not _same_path_file(expected, current) or not backup._same_inode(
-                                opened.current, current
+                            if (
+                                not _same_path_file(expected, current)
+                                or not backup._same_inode(opened.current, current)
+                                or not _same_open_file(expected, os.fstat(opened.fd), opened.fd)
                             ):
                                 raise RecordingsError(
                                     f"{relative}: metadata changed before publication"
@@ -1074,7 +1128,34 @@ class Recordings:
                             if _IS_WINDOWS:
                                 os.close(temp_fd)
                                 temp_open = False
-                            _entry_replace(opened, temp_name, opened.name)
+                                source_path = _entry_path(opened, temp_name)
+                                source_fd = fileio.open_readonly_shared(
+                                    source_path, delete_access=True
+                                )
+                                try:
+                                    if not backup._same_inode(temporary, os.fstat(source_fd)) or (
+                                        fileio.descriptor_change_token(source_fd)
+                                        != temporary_change
+                                    ):
+                                        raise RecordingsError(
+                                            "temporary metadata file changed before publication"
+                                        )
+                                    if (
+                                        fileio.descriptor_change_token(source_fd)
+                                        != temporary_change
+                                    ):
+                                        raise RecordingsError(
+                                            "temporary metadata file changed before publication"
+                                        )
+                                    fileio.rename_open_file(
+                                        source_fd,
+                                        _entry_path(opened, opened.name),
+                                        replace=True,
+                                    )
+                                finally:
+                                    os.close(source_fd)
+                            else:
+                                _entry_replace(opened, temp_name, opened.name)
                             temp_name = ""
                             installed = _entry_stat(opened, opened.name)
                             if not backup._same_inode(installed, temporary):

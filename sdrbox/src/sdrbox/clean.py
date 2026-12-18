@@ -127,8 +127,8 @@ def _same_ref_path(ref: _FileRef, current: os.stat_result) -> bool:
     )
 
 
-def _same_ref_opened(ref: _FileRef, current: os.stat_result) -> bool:
-    return _same_ref_path(ref, current) and current.st_ctime_ns == ref.change_ns
+def _same_ref_opened(ref: _FileRef, current: os.stat_result, fd: int) -> bool:
+    return _same_ref_path(ref, current) and fileio.descriptor_change_token(fd) == ref.change_ns
 
 
 def _file_ref(path: Path, current: os.stat_result) -> _FileRef:
@@ -142,11 +142,16 @@ def _file_ref(path: Path, current: os.stat_result) -> _FileRef:
         except OSError as exc:
             raise CleanBoundaryError(f"cannot pin {path} during housekeeping scan: {exc}") from exc
         try:
-            opened = os.fstat(fd)
-            if not fileio._same_open_target(current, opened):
-                raise CleanBoundaryError(f"{path} changed during housekeeping scan")
-            change_ns = opened.st_ctime_ns
-            birth_ns = _generation_ns(opened)
+            try:
+                opened = os.fstat(fd)
+                if not fileio._same_open_target(current, opened):
+                    raise CleanBoundaryError(f"{path} changed during housekeeping scan")
+                change_ns = fileio.descriptor_change_token(fd)
+                birth_ns = _generation_ns(opened)
+            except OSError as exc:
+                raise CleanBoundaryError(
+                    f"cannot inspect {path} during housekeeping scan: {exc}"
+                ) from exc
         finally:
             os.close(fd)
     return _FileRef(
@@ -272,7 +277,7 @@ def _open_ref(ref: _FileRef):
             flags |= getattr(os, "O_CLOEXEC", 0)
             fd = os.open(ref.path.name, flags, dir_fd=parent_fd)
             try:
-                if not _same_ref_opened(ref, os.fstat(fd)):
+                if not _same_ref_opened(ref, os.fstat(fd), fd):
                     raise CleanBoundaryError(f"{ref.path} changed while being opened")
                 yield fd, parent_fd
             finally:
@@ -281,9 +286,9 @@ def _open_ref(ref: _FileRef):
     current = ref.path.stat(follow_symlinks=False)
     if not _same_ref_path(ref, current):
         raise CleanBoundaryError(f"{ref.path} changed after housekeeping scan")
-    fd = fileio.open_readonly_shared(ref.path)
+    fd = fileio.open_readonly_shared(ref.path, delete_access=True)
     try:
-        if not _same_ref_opened(ref, os.fstat(fd)):
+        if not _same_ref_opened(ref, os.fstat(fd), fd):
             raise CleanBoundaryError(f"{ref.path} changed while being opened")
         yield fd, None
     finally:
@@ -408,8 +413,10 @@ def candidates(
 def _delete_ref(ref: _FileRef) -> bool:
     """Unlink only below the pinned parent that still contains this inode."""
     try:
-        with _open_ref(ref) as (_fd, parent_fd):
-            if parent_fd is None:
+        with _open_ref(ref) as (fd, parent_fd):
+            if _IS_WINDOWS and parent_fd is None:
+                fileio.delete_open_file(fd)
+            elif parent_fd is None:
                 ref.path.unlink()
             else:
                 # Replacing the final name can only substitute another entry in
