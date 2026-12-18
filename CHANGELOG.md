@@ -17,6 +17,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Match the nearest repeater outputs with local APRS and WSPR callsigns
+  and noise surveys. Open the selected frequency in RF Map.
+- Look up receive frequencies and modes from SatNOGS DB for a predicted
+  satellite pass. The lookup sends the NORAD number only on request.
 - Find regional repeaters in DARC's directory and check HF beacon slots
   with the NCDXF and IARU schedule from the Ham radio references.
 - Plot regional HAM repeaters from a CSV and tagged OpenStreetMap sites.
