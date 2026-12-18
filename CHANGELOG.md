@@ -11,25 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- Dashboard: the panels are split over pages by theme, with a row of tabs
-  under the header: **Overview** (receivers, stations, health, decodes,
-  schedule, OpenWebRX+ bridge), **Decoders** (`/decode`), **Tracking**
-  (`/track`), **Spectrum & RF** (`/spectrum`), **Ham radio** (`/ham`),
-  **Lab** (`/lab`), plus **Map** and **Transmit**, which now carry the same
-  tabs. Each page loads only its own panels; `/track#p-tdoa` opens a panel
-  from anywhere. A panel's extension names its page (`page = "track"`).
-  The demo website's dashboard replay has the same pages.
-- One install and update procedure for a Debian 13 or Ubuntu 26.04 PC,
-  `sudo ./scripts/01-install.sh --with-debs`, at the top of the README and
-  of [docs/install.md](docs/install.md), with a table of the other routes
-  (packages only, release `.deb` files, images) and what each leaves out.
-  The README used to lead with `build-debs.sh --install`, which skips
-  Docker, backports and the decoders.
-- [docs/troubleshooting.md](docs/troubleshooting.md): "Radios disconnect",
-  how to read the kernel log (a replug, error -71 on the link, a program
-  that lost the radio) and what to do for each.
+- `bias_tee:` on a radio in the stations file, a **Bias tee** field in the
+  dashboard's station editor, a **bias tee** tag on stations and radio cards
+  that power the antenna socket, the setting in **About this radio**, and
+  `sdrbox bias-tee status|info|set`. Which radio has one, voltage, current
+  and how each job gets it: [docs/bias-tee.md](docs/bias-tee.md).
 
 ### Fixed
 
@@ -57,6 +45,51 @@ cut one: [docs/releasing.md](docs/releasing.md).
   (4.5 V, 180 mA); the NESDR and bladeRF x115 have none; the Airspy's
   50 mA is a user figure, Airspy publishes none; sdrbox/README's decoder
   table listed readsb, Dire Wolf and multimon-ng as RTL-SDR only.
+
+## [0.11.0] - 2026-12-17
+
+### Added
+
+- Tracks panel: every sender (aircraft, ship, APRS station, pager, sensor)
+  over a window, with how often and by which stations it was heard, its
+  level per station, a timeline and links: an aircraft and its ACARS, APRS
+  stations of one callsign, one sender heard by several radios (which hears
+  it best), hunter bursts a decoder understood, senders always heard
+  together (never tyre sensors). `GET /api/tracks`, `/api/tracks/one`.
+- Fox hunt panel: a live level meter with peak, floor and an optional beep
+  on any free radio; readings with bearing and place per hunt; where the
+  bearings cross, with a warning for bearings that point away; what else
+  the box saw on that frequency (hunter catches, decodes, TDOA fixes);
+  GeoJSON and CSV export. `/api/fox`, `/api/fox/reading`, `/api/fox/forget`,
+  `/api/fox/export`.
+- Live Decoded feed: each decode shows its kind, sender (linked to its
+  track), signal level, frequency and radio, new / n-th time / back after
+  a gap, other stations that heard it, position and key facts.
+- Signal hunter: whether a hunter station runs, what a decoder made of each
+  catch, and a button that sends a catch's frequency to the fox meter.
+
+### Changed
+
+- Dashboard: the panels are split over pages by theme, with a row of tabs
+  under the header: **Overview** (receivers, stations, health, decodes,
+  schedule, OpenWebRX+ bridge), **Decoders** (`/decode`), **Tracking**
+  (`/track`), **Spectrum & RF** (`/spectrum`), **Ham radio** (`/ham`),
+  **Lab** (`/lab`), plus **Map** and **Transmit**, which now carry the same
+  tabs. Each page loads only its own panels; `/track#p-tdoa` opens a panel
+  from anywhere. A panel's extension names its page (`page = "track"`).
+  The demo website's dashboard replay has the same pages.
+- One install and update procedure for a Debian 13 or Ubuntu 26.04 PC,
+  `sudo ./scripts/01-install.sh --with-debs`, at the top of the README and
+  of [docs/install.md](docs/install.md), with a table of the other routes
+  (packages only, release `.deb` files, images) and what each leaves out.
+  The README used to lead with `build-debs.sh --install`, which skips
+  Docker, backports and the decoders.
+- [docs/troubleshooting.md](docs/troubleshooting.md): "Radios disconnect",
+  how to read the kernel log (a replug, error -71 on the link, a program
+  that lost the radio) and what to do for each.
+
+### Fixed
+
 - OpenWebRX+ lost a radio for good after it dropped off USB for a moment:
   the compose file gave the container a copy of `/dev/bus/usb` made at
   start, so the radio's new device number never appeared inside and
@@ -69,30 +102,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   on every interface, enabled when the package installs) lent the radios to
   anyone on the LAN. `01-install.sh` and the `sdr-box` package turn it off
   once; `--check` reports it. Edge nodes keep their own server.
-
-### Added
-
-- `bias_tee:` on a radio in the stations file, a **Bias tee** field in the
-  dashboard's station editor, a **bias tee** tag on stations and radio cards
-  that power the antenna socket, the setting in **About this radio**, and
-  `sdrbox bias-tee status|info|set`. Which radio has one, voltage, current
-  and how each job gets it: [docs/bias-tee.md](docs/bias-tee.md).
-- Tracks panel: every sender (aircraft, ship, APRS station, pager, sensor)
-  over a window, with how often and by which stations it was heard, its
-  level per station, a timeline and links: an aircraft and its ACARS, APRS
-  stations of one callsign, one sender heard by several radios (which hears
-  it best), hunter bursts a decoder understood, senders always heard
-  together (never tyre sensors). `GET /api/tracks`, `/api/tracks/one`.
-- Fox hunt panel: a live level meter with peak, floor and an optional beep
-  on any free radio; readings with bearing and place per hunt; where the
-  bearings cross, with a warning for bearings that point away; what else
-  the box saw on that frequency (hunter catches, decodes, TDOA fixes);
-  GeoJSON and CSV export. `GET/POST /api/fox`.
-- Live Decoded feed: each decode shows its kind, sender (linked to its
-  track), signal level, frequency and radio, new / n-th time / back after
-  a gap, other stations that heard it, position and key facts.
-- Signal hunter: whether a hunter station runs, what a decoder made of each
-  catch, and a button that sends a catch's frequency to the fox meter.
 
 ## [0.10.1] - 2026-12-17
 
