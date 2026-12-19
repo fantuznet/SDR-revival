@@ -124,7 +124,7 @@ CPU peaks, restart requests and kernel USB events. The following commands
 are read-only. Run the final two during the OpenWebRX+ sessions.
 
 ```bash
-sudo journalctl --utc --since '1 hour ago' -u sdrbox -u sdrbox-openwebrx-restart.service
+sudo journalctl --utc --since '1 hour ago' -u sdrbox.service -u sdrbox-openwebrx-restart.service
 sudo journalctl --utc --since '1 hour ago' -k | grep -Ei 'usb|xhci'
 sudo docker logs --timestamps --since 1h openwebrx
 sudo docker stats openwebrx
