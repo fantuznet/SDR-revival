@@ -350,3 +350,39 @@ def test_multi_bias_limits_and_identity_checks():
     r = cfg.resolve(c, [AIR])["d"]
     with pytest.raises(ValueError, match="too long"):
         biastee.multi_bias(st, {str(i): r for i in range(biastee.MAX_MULTI_BIAS + 1)})
+
+
+def test_multi_bias_switches_undeclared_receivers_off_only_by_default():
+    """#125: a radio with no setting gets the off a single-radio job gets,
+    softly (receivers.toml may still choose); never on, never a generic stick."""
+    c = conf("airspy", None, run="sdrdsp", command="multi", receivers="r.toml")
+    c.devices["hack"] = cfg.DeviceSpec("hack", {"driver": "hackrf"})
+    c.devices["rtl"] = cfg.DeviceSpec("rtl", {"driver": "rtlsdr", "serial": "00000001"})
+    c.devices["blog"] = cfg.DeviceSpec("blog", {"driver": "rtlsdr", "serial": "00001090"})
+    c.devices["blade"] = cfg.DeviceSpec("blade", {"driver": "bladerf"})
+    st = c.stations["s"]
+    resolved = cfg.resolve(c, [AIR, HACK, RTL, BLOG, BLADE])
+    assert biastee.multi_bias(st, resolved, c) == [
+        "--receiver-bias", "airspy:serial=a7", "default",
+        "--receiver-bias", "hackrf:serial=457863", "default",
+        "--receiver-bias", "rtlsdr:serial=00001090", "default",
+    ]  # fmt: skip
+    assert "on" not in biastee.multi_bias(st, resolved, c)
+    # A radio that cannot be named exactly is skipped, not a refused station.
+    loose = cfg.resolve(c, [Device.from_kwargs({"driver": "airspy", "label": "a7"})])
+    assert biastee.multi_bias(st, loose, c) == []
+
+
+def test_multi_bias_keeps_explicit_settings_ahead_of_defaults_under_the_cap():
+    c = conf("airspy", {"bias_tee": True}, run="sdrdsp", command="multi", receivers="r.toml")
+    c.devices["hack"] = cfg.DeviceSpec("hack", {"driver": "hackrf"})
+    st = c.stations["s"]
+    resolved = cfg.resolve(c, [AIR, HACK])
+    explicit = {str(i): resolved["d"] for i in range(biastee.MAX_MULTI_BIAS)}
+    args = biastee.multi_bias(st, {"hack": resolved["hack"], **explicit}, c)
+    assert len(args) == 3 * biastee.MAX_MULTI_BIAS and "default" not in args
+    args = biastee.multi_bias(st, resolved, c)
+    assert args == [
+        "--receiver-bias", "airspy:serial=a7", "on",
+        "--receiver-bias", "hackrf:serial=457863", "default",
+    ]  # fmt: skip
