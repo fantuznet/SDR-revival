@@ -1,4 +1,8 @@
+import io
 import json
+import subprocess
+import threading
+import time
 
 import pytest
 from helpers import py, wait_for
@@ -214,40 +218,153 @@ def test_late_release_of_a_failed_job_keeps_the_new_jobs_lease():
 
 
 class _StuckProc:
-    """A process in uninterruptible sleep: signals do nothing, wait never ends."""
+    """Only the test can wake this process from an uninterruptible USB call."""
 
-    pid = 999_999
+    def __init__(self, pid):
+        self.pid = pid
+        self.stdout = io.BytesIO()
+        self.waiting = threading.Event()
+        self.exited = threading.Event()
 
     def poll(self):
-        return None
+        return 0 if self.exited.is_set() else None
 
     def wait(self, timeout=None):
-        assert timeout is not None, "an unbounded wait would hang here"
-        import subprocess
-
-        raise subprocess.TimeoutExpired("stuck", timeout)
+        if timeout is None:
+            self.waiting.set()
+            assert self.exited.wait(10)
+        elif not self.exited.is_set():
+            raise subprocess.TimeoutExpired("stuck", timeout)
+        return 0
 
 
 def test_stop_does_not_hang_on_a_process_that_ignores_sigkill(monkeypatch):
-    import time
-
+    first, second = _StuckProc(1), _StuckProc(2)
+    children = iter((first, second))
     signals = []
+    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *_a, **_kw: next(children))
     monkeypatch.setattr(supervisor, "_signal_group", lambda proc, sig: signals.append(sig))
     leases = LeaseManager()
     s = Supervisor(leases, kill_wait=0.1)
-    job = s.start("adsb", "rtlsdr:1", None)
-    s._procs["adsb"] = _StuckProc()
-    t0 = time.monotonic()
-    assert s.stop("adsb", timeout=0.1) is job
-    assert time.monotonic() - t0 < 2.0
-    assert signals == [supervisor.signal.SIGTERM, supervisor.oscompat.SIGKILL]
-    assert any("did not exit" in line and "SIGKILL" in line for line in job.log)
-    assert job.state == "stopped" and leases.holder("rtlsdr:1") is None
+    finishing, resume = threading.Event(), threading.Event()
+    try:
+        job = s.start("adsb", "rtlsdr:1", ["decoder"], restart=False)
+        assert first.waiting.wait(2)
+        worker = s._threads["adsb"]
+        t0 = time.monotonic()
+        assert s.stop("adsb", timeout=0.1) is job
+        assert time.monotonic() - t0 < 2.0
+        assert signals == [supervisor.signal.SIGTERM, supervisor.oscompat.SIGKILL]
+        assert any("did not exit" in line and "SIGKILL" in line for line in job.log)
+        assert job.state == "stopping" and job.pid == first.pid
+        assert s.active_on("rtlsdr:1") == [job]
+        assert leases.holder("rtlsdr:1") == "adsb"
+        s.stop_all(timeout=0.1)
+        for name in ("adsb", "other"):
+            with pytest.raises(DeviceBusy):
+                s.start(name, "rtlsdr:1", ["decoder"])
+        assert s._procs["adsb"] is first and leases.holds("rtlsdr:1") == 1
+
+        # As soon as the process exits a replacement can start, even if the
+        # old worker has not finished its own final lease cleanup.
+        release = leases.release
+
+        def pause_release(device, owner, lease):
+            if lease is job.lease:
+                finishing.set()
+                assert resume.wait(5)
+            return release(device, owner, lease)
+
+        monkeypatch.setattr(leases, "release", pause_release)
+        first.exited.set()
+        assert finishing.wait(2)
+        assert job.state == "stopped" and job.pid is None
+        assert "adsb" not in s._procs
+        new = s.start("adsb", "rtlsdr:1", ["decoder"], restart=False)
+        assert second.waiting.wait(2)
+        resume.set()
+        worker.join(2)
+        assert not worker.is_alive() and leases.holds("rtlsdr:1") == 1
+        assert new is not job and s._procs["adsb"] is second
+    finally:
+        resume.set()
+        first.exited.set()
+        second.exited.set()
+        s.stop_all()
+    assert not leases.all()
+
+
+def test_late_stop_blocks_controller_handover_and_survives_reload(monkeypatch, example_config_path):
+    from dataclasses import replace
+
+    from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+    from sdrbox.manager import Manager
+
+    from sdrbox import config, health
+
+    m = Manager(config.load(example_config_path), SimulatedBackend(DEMO_DEVICES))
+    proc = _StuckProc(1)
+    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *_a, **_kw: proc)
+    monkeypatch.setattr(supervisor, "_signal_group", lambda *_a: None)
+    events = []
+    m.subscribe("stopped", lambda station: events.append(station))
+    key = m.device_key("nesdr")
+    try:
+        m.supervisor.start("ism", key, ["decoder"])
+        assert proc.waiting.wait(2)
+        worker = m.supervisor._threads["ism"]
+        with pytest.raises(DeviceBusy):
+            m.stop_station("ism")
+        with pytest.raises(DeviceBusy):
+            m.free_device("nesdr")
+        with pytest.raises(DeviceBusy):
+            m.start_station("airband")
+        stations = {n: st for n, st in m.config.stations.items() if n != "ism"}
+        assert "error:" in m.reload(replace(m.config, stations=stations))["ism"]
+        assert events == [] and m.leases.holder(key) == "ism"
+        assert any(r.status == "WARN" and "ism still stopping" in r.detail for r in health.check(m))
+        proc.exited.set()
+        worker.join(2)
+        assert events == ["ism"] and m.leases.holder(key) is None
+        assert m.start_station("airband").state == "held"
+    finally:
+        proc.exited.set()
+        m.shutdown()
+
+
+def test_stop_while_process_is_still_starting(monkeypatch, sup):
+    starting = threading.Event()
+    ready = threading.Event()
+    proc = _StuckProc(1)
+    signals = []
+
+    def spawn(*args, **kwargs):
+        starting.set()
+        assert ready.wait(5)
+        return proc
+
+    monkeypatch.setattr(supervisor.subprocess, "Popen", spawn)
+    monkeypatch.setattr(supervisor, "_signal_group", lambda proc, sig: signals.append(sig))
+    sup.kill_wait = 0.01
+    try:
+        job = sup.start("adsb", "rtl", ["decoder"])
+        assert starting.wait(2)
+        worker = sup._threads["adsb"]
+        sup.stop("adsb", timeout=0.01)
+        assert job.state == "stopping" and sup.leases.holder("rtl") == "adsb"
+        ready.set()
+        assert proc.waiting.wait(2)
+        assert signals == [supervisor.oscompat.SIGKILL]
+        assert job.state == "stopping" and sup.leases.holder("rtl") == "adsb"
+        proc.exited.set()
+        worker.join(2)
+        assert job.state == "stopped" and not sup.leases.all()
+    finally:
+        ready.set()
+        proc.exited.set()
 
 
 def test_stop_all_signals_every_job_before_waiting():
-    import time
-
     s = Supervisor(LeaseManager(), kill_wait=1.0)
     stubborn = py(
         "import signal,time\n"

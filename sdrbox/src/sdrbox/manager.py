@@ -158,7 +158,7 @@ class Manager:
         took_over = False
         for job in self.supervisor.active_on(key):
             if job.name != st.name:
-                self.supervisor.stop(job.name)
+                self._stop_job(job.name)
                 self.emit("stopped", station=job.name)
                 took_over = True
         # The radio may still be open for a moment: by the job just stopped,
@@ -179,11 +179,20 @@ class Manager:
             return
         commands.build(st, r.device, conf.devices[st.device], self.settings)
 
+    def _stop_job(self, name: str) -> Job | None:
+        # A stop timeout must refuse a handover, Free or TX guard request.
+        # The worker will notify listeners after the child actually exits.
+        return self.supervisor.stop(name, on_late_stop=self._late_stop)
+
+    def _late_stop(self, job: Job) -> None:
+        if self.supervisor.get(job.name) is job:
+            self.emit("stopped", station=job.name)
+
     def stop_station(self, name: str) -> Job | None:
         with self._lock:
             if self.station(name) is None:
                 raise StationError(f"unknown station {name!r}")
-            job = self.supervisor.stop(name)
+            job = self._stop_job(name)
         if job is not None:
             self.emit("stopped", station=name)
         return job
@@ -195,7 +204,7 @@ class Manager:
             self._preempt(key, "the radio was freed")
             stopped = [j.name for j in self.supervisor.active_on(key)]
             for n in stopped:
-                self.supervisor.stop(n)
+                self._stop_job(n)
             for n, q in list(self.quick.items()):
                 if q.device == device_name:
                     del self.quick[n]
@@ -240,7 +249,7 @@ class Manager:
             old = self.config
             for name, st in old.stations.items():
                 job = self.supervisor.get(name)
-                if job is None or job.state not in ("starting", "running", "restarting", "held"):
+                if job is None or job.state in ("finished", "failed", "stopped"):
                     continue
                 new = config.stations.get(name)
                 same_device = new is not None and old.devices.get(st.device) == config.devices.get(
@@ -248,7 +257,11 @@ class Manager:
                 )
                 if new == st and same_device:
                     continue
-                self.supervisor.stop(name)
+                try:
+                    self._stop_job(name)
+                except DeviceBusy as exc:
+                    results[name] = f"error: {exc}"
+                    continue
                 stopped.append(name)
                 if new is None:
                     results[name] = "stopped"
@@ -258,9 +271,14 @@ class Manager:
             for n, q in list(self.quick.items()):
                 if n in config.stations or q.device not in config.devices:
                     job = self.supervisor.get(n)
-                    if job is not None and job.state not in ("finished", "failed", "stopped"):
-                        stopped.append(n)
-                    self.supervisor.stop(n)
+                    active = job is not None and job.state not in ("finished", "failed", "stopped")
+                    try:
+                        self._stop_job(n)
+                    except DeviceBusy as exc:
+                        results[n] = f"error: {exc}"
+                    else:
+                        if active:
+                            stopped.append(n)
                     del self.quick[n]
             self.refresh()
         # After the lock, as the other stop paths do: listeners (the

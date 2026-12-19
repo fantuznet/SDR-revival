@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import oscompat
-from .leases import Lease, LeaseManager
+from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
     READ_CHUNK,
@@ -65,7 +65,7 @@ class Job:
     device: str
     argv: list[str] | None
     restart: bool = True
-    state: str = "starting"  # starting running restarting held finished failed stopped
+    state: str = "starting"  # starting running restarting held stopping finished failed stopped
     restarts: int = 0  # all restarts since the job was started
     streak: int = 0  # restarts since the last healthy run
     pid: int | None = None
@@ -80,6 +80,7 @@ class Job:
     # This job's own hold on the device: giving it back cannot free a lease a
     # newer job of the same name took meanwhile.
     lease: Lease | None = field(default=None, repr=False, compare=False)
+    _on_late_stop: Callable[[Job], None] | None = field(default=None, repr=False, compare=False)
 
     def cache_message(self, message: dict, encoded_bytes: int) -> None:
         """Keep a small recent sample without retaining an input-sized history."""
@@ -149,53 +150,79 @@ class Supervisor:
         do not count towards giving up (the radio is likely still busy)."""
         with self._lock:
             old = self._jobs.get(name)
+            if old and old.state == "stopping":
+                # The same owner can normally acquire a second hold. A child
+                # that has not exited yet must keep this name to itself.
+                raise DeviceBusy(old.device, name)
             if old and old.state in ("starting", "running", "restarting", "held"):
                 return old
-        lease = self.leases.acquire(device, name)  # raises DeviceBusy
-        job = Job(name=name, device=device, argv=argv, restart=restart, lease=lease)
-        if handover > 0:
-            job.handover_until = time.monotonic() + handover
-        with self._lock:
+            lease = self.leases.acquire(device, name)  # raises DeviceBusy
+            job = Job(name=name, device=device, argv=argv, restart=restart, lease=lease)
+            if handover > 0:
+                job.handover_until = time.monotonic() + handover
             self._jobs[name] = job
-        if argv is None:
-            job.state = "held"
-            return job
-        stop = threading.Event()
-        thread = threading.Thread(
-            target=self._run, args=(job, stop), name=f"job-{name}", daemon=True
-        )
-        with self._lock:
+            if argv is None:
+                job.state = "held"
+                return job
+            stop = threading.Event()
+            thread = threading.Thread(
+                target=self._run, args=(job, stop), name=f"job-{name}", daemon=True
+            )
             self._stops[name] = stop
             self._threads[name] = thread
-        thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                del self._threads[name], self._stops[name]
+                job.state = "failed"
+                self.leases.release(device, name, lease)
+                raise
         return job
 
-    def stop(self, name: str, timeout: float = 5.0) -> Job | None:
-        return self._stop_many([name], timeout).get(name)
+    def stop(
+        self,
+        name: str,
+        timeout: float = 5.0,
+        *,
+        on_late_stop: Callable[[Job], None] | None = None,
+    ) -> Job | None:
+        """With a listener, report a pending stop as DeviceBusy and notify
+        the listener when the worker actually gives the radio back."""
+        job = self._stop_many([name], timeout).get(name)
+        if job is not None and on_late_stop is not None:
+            with self._lock:
+                if job.state == "stopping":
+                    job._on_late_stop = on_late_stop
+                    raise DeviceBusy(job.device, name)
+        return job
 
     def stop_all(self, timeout: float = 5.0) -> None:
         """Stop every job: signal all of them first, then wait once.
 
         Stopping them one after another took up to ~11 s each, which several
         radios turn into more than sdrbox.service's TimeoutStopSec."""
-        self._stop_many(list(self._jobs), timeout)
+        self._stop_many(list(self.jobs()), timeout)
 
     def _stop_many(self, names: list[str], timeout: float) -> dict[str, Job]:
         """SIGTERM every job, wait up to ``timeout`` for all, SIGKILL what is
         left and wait at most ``kill_wait`` more: a process stuck in the kernel
-        (D state on a wedged USB device) is logged and left behind instead of
-        blocking the caller, which may hold Manager's lock."""
+        (D state on a wedged USB device) stays leased to its worker until it
+        exits. The caller, which may hold Manager's lock, can still return."""
         pending = []
+        out = {}
         for name in names:
             with self._lock:
                 job = self._jobs.get(name)
-                stop = self._stops.pop(name, None)
-                thread = self._threads.pop(name, None)
+                if job is None:
+                    continue
+                out[name] = job
+                if job.state == "stopping":
+                    continue  # already signalled and waiting for a late exit
+                stop = self._stops.get(name)
+                thread = self._threads.get(name)
                 if stop:
                     stop.set()  # under the lock: _run sees it or we see its process
                 proc = self._procs.get(name)
-            if job is None:
-                continue
             if proc and proc.poll() is None:
                 _signal_group(proc, signal.SIGTERM)
             pending.append((name, job, proc, thread))
@@ -216,17 +243,24 @@ class Supervisor:
             except subprocess.TimeoutExpired:
                 job.log.append(
                     f"pid {proc.pid} did not exit {self.kill_wait:g}s after SIGKILL "
-                    "(stuck in the kernel, e.g. a wedged USB device); not waiting for it"
+                    "(stuck in the kernel, e.g. a wedged USB device); holding radio until exit"
                 )
         join_deadline = max(deadline, kill_deadline) + 1.0
-        out = {}
-        for name, job, _proc, thread in pending:
-            if thread:
+        for name, job, proc, thread in pending:
+            if thread and (proc is None or proc.poll() is not None):
                 thread.join(max(0.0, join_deadline - time.monotonic()))
-            if job.state not in ("finished", "failed"):
-                job.state = "stopped"
+            with self._lock:
+                # A delayed Popen can still publish a child after the join
+                # deadline. Its original worker owns cleanup in either case.
+                if thread and self._threads.get(name) is thread and thread.is_alive():
+                    job.state = "stopping"
+                    continue
+                if proc and self._procs.get(name) is proc and proc.poll() is None:
+                    job.state = "stopping"
+                    continue
+                if job.state not in ("finished", "failed"):
+                    job.state = "stopped"
             self.leases.release(job.device, name, job.lease)
-            out[name] = job
         return out
 
     def get(self, name: str) -> Job | None:
@@ -240,7 +274,8 @@ class Supervisor:
         return [
             j
             for j in self.jobs().values()
-            if j.device == device and j.state in ("starting", "running", "restarting", "held")
+            if j.device == device
+            and j.state in ("starting", "running", "restarting", "held", "stopping")
         ]
 
     # -- internals --------------------------------------------------------
@@ -265,9 +300,12 @@ class Supervisor:
             else:
                 with self._lock:
                     self._procs[job.name] = proc
-                    if stop.is_set():  # stopped while starting
-                        _signal_group(proc, signal.SIGTERM)
-                job.pid, job.state = proc.pid, "running"
+                    job.pid = proc.pid
+                    cancelled = stop.is_set()
+                    if not cancelled:
+                        job.state = "running"
+                if cancelled:  # Popen returned after stop missed this process
+                    _signal_group(proc, oscompat.SIGKILL)
                 began = time.monotonic()
                 output_error = False
                 try:
@@ -287,12 +325,13 @@ class Supervisor:
                     # our signal. It still violated the output contract.
                     code = 1
                 with self._lock:
-                    self._procs.pop(job.name, None)
+                    if self._procs.get(job.name) is proc:
+                        del self._procs[job.name]
                 if time.monotonic() - began >= self.stable_after:
                     job.streak = 0
             job.exit_code, job.pid = code, None
             if stop.is_set():
-                return
+                break
             if code != 0 and (job.missing or code == 127):
                 job.state = "failed"
                 what = job.missing or (os.path.basename(job.argv[0]) if job.argv else "?")
@@ -310,7 +349,7 @@ class Supervisor:
                     f"(still busy?); retry in {self.handover_retry:g}s"
                 )
                 if stop.wait(self.handover_retry):
-                    return
+                    break
                 continue
             if not job.restart:
                 job.state = "finished" if code == 0 else "failed"
@@ -325,8 +364,16 @@ class Supervisor:
             job.state = "restarting"
             job.log.append(f"exited with {code}; restart {job.restarts} in {delay:g}s")
             if stop.wait(delay):
-                return
+                break
+        with self._lock:
+            if self._stops.get(job.name) is stop:
+                del self._stops[job.name], self._threads[job.name]
+            if stop.is_set() and job.state not in ("finished", "failed"):
+                job.state = "stopped"
+            notify, job._on_late_stop = job._on_late_stop, None
         self.leases.release(job.device, job.name, job.lease)
+        if notify is not None:
+            notify(job)
 
     def _line(self, job: Job, line: str) -> None:
         if len(line) > MAX_LOG_LINE_CHARS:
