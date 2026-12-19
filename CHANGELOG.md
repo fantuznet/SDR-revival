@@ -57,7 +57,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   do (#125).
 - sdrdsp's driver, GPU and VOLK probes, decoder benchmarks, GNSS recording
   and fixes, wsprd and the pager-mode probe run with bounded output and
-  process-group cleanup (#135).
+  process-group cleanup (#135). On Linux with pidfd support, short decoder
+  jobs wake on child exit to avoid polling delays in measurements.
 - The Windows headless playback test gives each stage its own time limit
   and names the stage that stalled (#121).
 - `/etc/sdr-box.conf` is read with the same rules by the setup scripts and

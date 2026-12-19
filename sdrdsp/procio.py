@@ -33,6 +33,7 @@ bound):
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import signal
 import subprocess
@@ -159,6 +160,35 @@ def run_bounded(
         _slots.release()
 
 
+def _wait(proc: subprocess.Popen, timeout: float | None) -> int:
+    """Wake on child exit, even when a descendant holds the output pipes open.
+
+    On POSIX a timed Popen.wait() can sleep in exponentially longer steps
+    (up to 50 ms). For a short decoder that can cost as much as decoding.
+    A Linux pidfd becomes readable on exit. Popen still reaps the child and
+    enforces the original deadline on systems without pidfd support.
+    """
+    if timeout is None or timeout <= 0 or WINDOWS or not hasattr(os, "pidfd_open"):
+        return proc.wait(timeout=timeout)
+
+    import select
+
+    deadline = time.monotonic() + timeout
+    try:
+        fd = os.pidfd_open(proc.pid)
+    except OSError:
+        pass  # older kernel, sandbox, or child already reaped
+    else:
+        try:
+            poll = select.poll()
+            poll.register(fd, select.POLLIN)
+            if proc.poll() is None:
+                poll.poll(max(0, math.ceil((deadline - time.monotonic()) * 1000)))
+        finally:
+            os.close(fd)
+    return proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+
+
 def _run(argv, timeout, limits, truncate, cwd, env) -> subprocess.CompletedProcess[str]:
     stdout_limit, stderr_limit = limits["stdout"], limits["stderr"]
     proc = subprocess.Popen(
@@ -218,7 +248,7 @@ def _run(argv, timeout, limits, truncate, cwd, env) -> subprocess.CompletedProce
                 threads.append(thread)
         timed_out = False
         try:
-            returncode = proc.wait(timeout=timeout)
+            returncode = _wait(proc, timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             stop()

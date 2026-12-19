@@ -49,6 +49,40 @@ def script(tmp_path, name: str, body: str) -> str:
 # -- the helper itself ---------------------------------------------------------
 
 
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="requires Linux pidfds")
+def test_wait_uses_child_exit_notification_and_closes_fd(monkeypatch):
+    opened = []
+    real_open = os.pidfd_open
+
+    def record(pid):
+        try:
+            fd = real_open(pid)
+        except OSError:
+            pytest.skip("kernel or sandbox does not support pidfds")
+        opened.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "pidfd_open", record)
+    proc = subprocess.Popen(py("import time; time.sleep(0.05)"))
+    try:
+        assert procio._wait(proc, 5) == 0
+        assert len(opened) == 1
+        with pytest.raises(OSError):
+            os.fstat(opened[0])
+    finally:
+        proc.wait(timeout=5)
+
+
+def test_child_wait_without_pidfd_support(monkeypatch):
+    def unsupported(pid):
+        raise PermissionError("restricted kernel")
+
+    monkeypatch.setattr(os, "pidfd_open", unsupported, raising=False)
+    assert procio.run_bounded(py("print('ok')"), timeout=5).stdout == "ok\n"
+    with pytest.raises(subprocess.TimeoutExpired):
+        procio.run_bounded(py("import time; time.sleep(10)"), timeout=0.1)
+
+
 def test_output_at_the_limit_is_kept_and_decoded_like_text_mode(small):
     r = procio.run_bounded(py("import os; os.write(1, b'a'*60 + b'\\r\\n\\xff\\r')"), timeout=5)
     assert r.returncode == 0 and r.stdout == "a" * 60 + "\n\ufffd\n" and r.stderr == ""
