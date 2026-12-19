@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.18.0] - 2026-12-19
+
+SDR box 0.18.0 can supervise unattended receivers and decode several
+channels from one tuner. See the [release notes](docs/releases/v0.18.0.md)
+for upgrade instructions and a receive-only test without hardware.
+
 ### Added
 
 - Optional [stall recovery](docs/station-health.md) watches sample progress
@@ -36,6 +44,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Keep each channel’s event decoder alive until GNU Radio finishes
   processing. A multi-channel recording could otherwise stop before
   reporting its decoded messages.
+- Preserve Windows drive letters in station output paths and pass inline
+  channel settings directly to the bundled Python interpreter.
 
 ## [0.17.0] - 2026-12-19
 
