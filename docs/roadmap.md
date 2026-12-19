@@ -5,7 +5,12 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.17.0
+## Baseline in v0.18.0
+
+[Unattended operation in v0.18.0](releases/v0.18.0.md) adds station
+progress checks, resource limits, private dashboard backups, shared
+captures and receive-only IQ transfers. Each is opt-in. Start with
+[one station](unattended-stations.md) before a multi-radio endurance run.
 
 [Measurements and navigation in v0.17.0](releases/v0.17.0.md) includes
 receiver clock checks, noise sweeps, spectrum and decoder measurements,
@@ -132,10 +137,11 @@ Start with [one supervised station](unattended-stations.md) on a host
 without transmission enabled. Record the baseline, then test recovery
 and resource limits before adding shared channels or a remote reader.
 
-The [v0.17.0 release](releases/v0.17.0.md) already puts live readsb and
-dump1090 JSON in the service runtime directory when available. The store
-records changed observations and periodic samples. Keep this behavior
-when adding [receiver supervision](https://github.com/fantuznet/SDR-revival/issues/175).
+Since [v0.17.0](releases/v0.17.0.md), live readsb and dump1090 JSON
+uses the service runtime directory when available. The store records
+changed observations and periodic samples. In v0.18.0
+[receiver supervision](https://github.com/fantuznet/SDR-revival/issues/175)
+can watch the writer without copying aircraft history.
 
 | Priority | Milestone | Acceptance check |
 | --- | --- | --- |
