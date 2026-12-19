@@ -113,7 +113,7 @@ blocks:
 - name: tx_plan
   id: variable
   parameters:
-    value: sdrdsp_tx.plan(freq, 'nbfm', lo_offset)
+    value: sdrdsp_tx.plan(freq, 'nbfm', lo_offset, None, samp_rate)
     comment: raises TxNotAllowed outside the allowed bands
   states:
     coordinate:

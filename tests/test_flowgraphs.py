@@ -218,7 +218,8 @@ def test_tx_refuses_outside_bands(tmp):
         check=False,
     )
     assert r.returncode != 0 and "refused" in r.stderr
-    # Signal in 70 cm, but the LO 5 MHz below (428.9 MHz) would leak outside it.
+    # Signal in 70 cm, LO 5 MHz away: at 2 MS/s that offset wraps past half the
+    # rate (and 5 MHz below, 428.9 MHz, the LO would leak outside the band).
     r = sdrdsp(
         "tx-test",
         "hackrf",

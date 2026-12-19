@@ -84,6 +84,9 @@ TEXT_MAX = 40
 BEACON_TEXT = re.compile(r"[A-Za-z0-9 /?.,=-]*")
 STOP_GRACE = 3.0  # seconds between Ctrl-C and kill
 START_SLACK = 15.0  # radio start-up on top of the planned length
+# The guard's session must outlast the watchdog: the planned length plus
+# START_SLACK, then STOP_GRACE until the kill, plus a margin for the poll.
+GUARD_MARGIN = START_SLACK + STOP_GRACE + 2.0
 TX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
 TX_RETAINED_LINE_BYTES = 4 * 1024
 TX_AUDIT_OUTPUT_BYTES = 16 * 1024
@@ -174,6 +177,18 @@ def parse_freq(value: Any) -> float:
     """Like parse_hz, but a plain number below 100 000 is MHz: 432.5 = 432.5 MHz
     (units.parse_freq, shared by every frequency box)."""
     return float(units.parse_freq(value))
+
+
+def plan_span(plan: dict) -> tuple[int, int] | None:
+    """Everything a checked plan puts on air, the LO leak included (sdrdsp
+    tx-test --check reports it; older versions: from the LO and the width)."""
+    try:
+        if "span_low" in plan and "span_high" in plan:
+            return int(plan["span_low"]), int(plan["span_high"])
+        freq, lo, half = float(plan["freq"]), float(plan["lo"]), float(plan["occupied_bw"]) / 2
+        return int(min(freq - half, lo)), int(max(freq + half, lo))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _now_iso(t: float) -> str:
@@ -294,6 +309,7 @@ class TxConsole:
         self._transition_lock = threading.RLock()
         self._bands: list | None = None
         self._bands_file: str | None = None
+        self._bands_shape: dict | None = None
         self._bands_error: str | None = None
         self._bands_retry = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
@@ -410,6 +426,8 @@ class TxConsole:
             if not isinstance(data, dict) or not isinstance(data.get("bands"), list):
                 raise ValueError("tx-bands did not return a bands object")
             self._bands, self._bands_file = data["bands"], data.get("file")
+            shape = data.get("shape")
+            self._bands_shape = shape if isinstance(shape, dict) else None
             self._bands_error = None
         except (OSError, RuntimeError, ValueError) as exc:
             # Capacity is transient; an actual command/format failure is held
@@ -520,7 +538,14 @@ class TxConsole:
         r = self.manager.resolved[name]
         driver = dev["driver"]
         call = self.callsign()
-        max_s = min(self.conf.max_seconds, float(self.guard.guard.max_seconds))
+        max_s = self.max_seconds()
+        if max_s <= 0:
+            raise ConsoleError(
+                f"tx_guard: max_seconds ({self.guard.guard.max_seconds:g} s) leaves no time to "
+                f"transmit: it must cover the transmission plus {GUARD_MARGIN:g} s of start-up "
+                "and stop",
+                409,
+            )
         spec = f"{driver}:serial={r.device.serial}" if r.device.serial else driver
         argv = ["tx-test", spec, str(freq), mode, "--callsign", call, "--max-seconds", f"{max_s:g}"]
         if mode in ("cw", "nbfm") and text:
@@ -631,7 +656,7 @@ class TxConsole:
         with self._lock:
             self._expire()
             self.armed = {armed.id: armed}  # one armed request at a time
-        pause = self._will_pause(request["freq"], request["device"])
+        pause = self._will_pause(request["freq"], request["device"], plan_span(plan))
         return {
             "arm_id": armed.id,
             "expires_in": self.conf.arm_seconds,
@@ -641,7 +666,9 @@ class TxConsole:
             "will_pause": pause,
         }
 
-    def _will_pause(self, freq: int, device: str | None = None) -> dict[str, str]:
+    def _will_pause(
+        self, freq: int, device: str | None = None, span: tuple[int, int] | None = None
+    ) -> dict[str, str]:
         """Running stations the guard will pause, the radio's own one too."""
         from .txguard import RUNNING, affected
 
@@ -649,7 +676,7 @@ class TxConsole:
         running = {n for n, j in jobs.items() if j.state in RUNNING}
         out = {
             n: why
-            for n, why in affected(self.manager.config, self.guard.guard, freq).items()
+            for n, why in affected(self.manager.config, self.guard.guard, freq, span).items()
             if n in running
         }
         r = self.manager.resolved.get(device) if device else None
@@ -703,7 +730,9 @@ class TxConsole:
         argv = self._run_argv(armed.argv, req, r, seconds)
         # The audit line comes first: if it cannot be written, nothing is sent.
         self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
-        guard_view = self.guard.begin(req["freq"], armed.device, seconds + START_SLACK + 30)
+        guard_view = self.guard.begin(
+            req["freq"], armed.device, seconds + START_SLACK + 30, plan_span(armed.plan)
+        )
         leased = False
         try:
             if not self.simulated:
@@ -921,6 +950,12 @@ class TxConsole:
             self._signal(tx, oscompat.SIGKILL)
 
     # -- views -------------------------------------------------------------------
+    def max_seconds(self) -> float:
+        """Longest planned transmission: tx_console's limit, and short enough that
+        the guard's session (tx_guard: max_seconds) outlasts the watchdog, so the
+        receivers never resume while the transmitter may still be keyed."""
+        return min(self.conf.max_seconds, float(self.guard.guard.max_seconds) - GUARD_MARGIN)
+
     def state(self) -> dict:
         now = self.clock()
         with self._lock:
@@ -936,11 +971,13 @@ class TxConsole:
             "callsign": self.callsign(),
             "licence": self.licence(),
             "modes": {m: MODES[m] for m in self.conf.modes},
-            "max_seconds": min(self.conf.max_seconds, guard.max_seconds),
+            "max_seconds": max(0.0, self.max_seconds()),
+            "watchdog_slack": START_SLACK,
             "guard": {"guard": guard.guard, "pause": list(guard.pause)},
             "devices": self.devices(),
             "bands": self.bands(),
             "bands_file": self._bands_file,
+            "band_shape": self._bands_shape,
             "bands_error": self._bands_error,
             "recordings": self.recordings() if "playback" in self.conf.modes else [],
             "armed": (
@@ -949,7 +986,9 @@ class TxConsole:
                     "expires_in": round(max(0.0, armed.expires - now), 1),
                     "request": armed.request,
                     "plan": armed.plan,
-                    "will_pause": self._will_pause(armed.request["freq"], armed.device),
+                    "will_pause": self._will_pause(
+                        armed.request["freq"], armed.device, plan_span(armed.plan)
+                    ),
                 }
                 if armed
                 else None

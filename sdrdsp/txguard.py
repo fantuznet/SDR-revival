@@ -63,8 +63,11 @@ def _post(url: str, path: str, body: dict, opener=None, token=None) -> dict:
         raise GuardUnavailable(f"sdrbox not reachable at {url}: {exc}") from None
 
 
-def begin(url: str, freq: float, device: str, seconds: float, opener=None):
+def begin(url: str, freq: float, device: str, seconds: float, opener=None, span=None):
+    """`span` (low, high): everything that goes on air, the LO leak included."""
     body = {"freq": int(freq), "device": device, "seconds": seconds}
+    if span is not None:
+        body["low"], body["high"] = int(span[0]), int(span[1])
     return _post(url, "/api/tx/begin", body, opener, _token())
 
 

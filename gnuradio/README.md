@@ -166,7 +166,12 @@ The safety rails, all tested in `tests/`:
   checking the [BAKOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
   The TX flowgraphs run the same check through their `tx_plan` variable.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
-  LO leakage is not on top of it; the guard checks the leak is in band too.
+  LO leakage is not on top of it, or as far above it when below would leave
+  the band (CW on 144.050 MHz: LO 144.150 MHz); the guard checks the leak is
+  in band too. The offset plus half the signal width must stay within 0.4 of
+  `--rate`, which must be one the radio sends (HackRF 2 to 20 MS/s, bladeRF
+  0.16 to 40 MS/s): past half the rate the offset would wrap round and put
+  the signal where the band check never looked.
 - **Low power by default.** HackRF VGA 0 dB with the 14 dB amp off
   (`--allow-amp` to enable); bladeRF −20 dB. Both radios are well under
   100 mW even at full gain, but their harmonics are not small: keep the filter.

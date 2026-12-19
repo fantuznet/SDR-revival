@@ -18,8 +18,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+- Transmit page: the line under the frequency checks the mode's signal
+  width and the LO against the band edges before Arm, and names the LO.
+  The on-air card counts down to the watchdog stop, and a STOP that does not
+  reach sdrbox is shown under the button.
 
 ### Fixed
+
+- `sdrdsp tx-test` refuses an `--lo-offset` and `--rate` pair that would
+  wrap the signal past half the sample rate, outside the checked band. It
+  also refuses a `--rate` the radio cannot send. Near a band's lower edge
+  the LO goes above the signal, so 2 m CW at 144.050 MHz can be sent.
+- TX guard: receivers are paused by distance from the edges of what goes on
+  air, LO included, so wide playbacks pause their neighbours. While the
+  Transmit page is on air, `/api/tx/begin` and `/api/tx/end` answer 409.
+  The page keeps each transmission 20 s inside `tx_guard: max_seconds`, so
+  receivers never resume during a transmission. Unticking the dummy-load box
+  drops an armed request.
 
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
