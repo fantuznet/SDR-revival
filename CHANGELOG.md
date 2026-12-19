@@ -19,6 +19,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
 
+### Fixed
+
+- Restore a paused receiver when an overlapping TX guard request selects
+  its radio. A refused Listen request preserves the previous settings.
+- Limit dashboard clock probes to configured idle local radios. A station
+  taking over a radio stops its clock helper before reusing the device.
+
 ## [0.15.0] - 2026-12-19
 
 ### Added

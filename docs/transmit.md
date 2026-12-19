@@ -111,6 +111,10 @@ the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
 ends, the lease is released and the paused stations start again, including
 one started from a menu or the panel on the transmitting radio.
+If a second guard request selects a different radio in the same session,
+receivers already paused on that radio remain scheduled to resume.
+A **Listen** request refused because the radio is busy leaves the earlier
+receiver frequency and modes intact.
 
 On a HackRF with a PortaPack, the screen shows the frequency the radio is
 tuned to, not the channel. `sdrdsp tx-test` puts the LO 100 kHz below the

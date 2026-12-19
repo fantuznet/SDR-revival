@@ -207,7 +207,9 @@ class TxGuard(Extension):
             name = self._tx_device(device)
             if name is not None:
                 for n, q in getattr(self.manager, "quick", {}).items():
-                    if q.device == name and n in running:
+                    # An earlier begin may have paused this receiver for its
+                    # frequency before this radio was chosen for transmission.
+                    if q.device == name and (n in running or n in s.paused):
                         s.quick.setdefault(n, q)
                 for st in self.manager.free_device(name):
                     s.freed.append(st)
