@@ -62,6 +62,7 @@ from typing import Any
 
 from .extensions import Extension
 from .paths import native
+from .txguard import automation_session
 
 STATE_FILE = "/var/lib/sdrbox/autopilot.json"
 RETRY = (60.0, 300.0, 900.0, 3600.0)
@@ -454,7 +455,7 @@ class Autopilot:
         m = self.manager
         jobs = m.supervisor.jobs()
         busy = {j.device for j in jobs.values()
-                if j.state in ("starting", "running", "restarting", "held")}  # fmt: skip
+                if j.state in ("starting", "running", "restarting", "held", "stopping")}  # fmt: skip
         out: dict[str, tuple[str, str]] = {}
         stopped = getattr(m, "stopped", set())
         freed = getattr(m, "freed", set())
@@ -470,7 +471,9 @@ class Autopilot:
         claimed = {d for d, _ in out.values()} | set(self.runs) | scheduled
         for dev in m.config.devices:
             st = m.config.autostart_station(dev)
-            if st is None or st.name in jobs or st.name in stopped or dev in freed:
+            if st is None or st.name not in m.boot_stations:
+                continue
+            if st.name in jobs or st.name in stopped or dev in freed:
                 continue
             if dev in claimed:
                 continue
@@ -483,10 +486,9 @@ class Autopilot:
     def recover(self) -> list[str]:
         """One recovery pass; returns the stations started."""
         now = self.clock()
-        started: list[str] = []
         with self._lock:
             if not self.recover_on:
-                return started
+                return []
             cands = self._candidates()
             # A station on the air long enough is recovered; one no longer
             # wanted (stopped by hand, removed) is forgotten.
@@ -515,13 +517,22 @@ class Autopilot:
             due = [r for r in self.recovering.values()
                    if r.restarted_at is None and r.next_at <= now]  # fmt: skip
         if not due:
-            return started
+            return []
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                return []  # no USB probes, starts or backoff changes during TX
+            return self._retry_due(due)
+
+    def _retry_due(self, due: list[Recovery]) -> list[str]:
+        started: list[str] = []
         # Look at the bus only when something is due (issue 117: probing opens radios).
         with contextlib.suppress(Exception):
             self.manager.refresh()
         for rec in due:
             with self._lock:
                 if self.recovering.get(rec.station) is not rec or not self.recover_on:
+                    continue
+                if rec.station not in self._candidates():
                     continue
                 rec.attempts += 1
             try:
@@ -663,6 +674,13 @@ class Autopilot:
         return jobs[0].name if jobs else None
 
     def _start_for(self, rule: Rule, heard_on: str | None) -> None:
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                self.fires.get(rule.name, {})["result"] = "TX guard active, start skipped"
+                return
+            self._start_rule(rule, heard_on)
+
+    def _start_rule(self, rule: Rule, heard_on: str | None) -> None:
         m = self.manager
         st = m.config.stations.get(rule.start or "")
         f = self.fires.get(rule.name, {})
@@ -714,22 +732,9 @@ class Autopilot:
             ended = [r for r in self.runs.values() if r.until <= now]
             for r in ended:
                 del self.runs[r.device]
-        m = self.manager
         for r in ended:
-            current = self._active(r.device)
-            if current != r.station:
-                self._note(f"rule {r.rule}: {r.device} now runs {current or 'nothing'}; leaving it")
-                continue
-            with contextlib.suppress(Exception):
-                m.stop_station(r.station)
-            if r.previous:
-                try:
-                    m.start_station(r.previous)
-                    self._note(f"rule {r.rule}: done, restored {r.previous}")
-                except Exception as exc:
-                    self._note(f"rule {r.rule}: done, could not restore {r.previous}: {exc}")
-            else:
-                self._note(f"rule {r.rule}: done, {r.device} idle")
+            result = self.manager.finish_timed(r.station, r.device, r.previous)
+            self._note(f"rule {r.rule}: {result}")
 
     # -- loop ------------------------------------------------------------------
     def tick(self) -> None:

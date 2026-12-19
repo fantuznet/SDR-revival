@@ -14,6 +14,7 @@ from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend, discover_radios
 from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
+from .txguard import automation_session
 
 
 class StationError(RuntimeError):
@@ -49,6 +50,9 @@ class Manager:
         # they are started again. A failed job keeps its "failed" state when
         # stopped, so the job alone cannot tell.
         self.stopped: set[str] = set()
+        # Recovery may retry an unavailable station we tried to start at
+        # boot. With serve --no-autostart this remains empty.
+        self.boot_stations: set[str] = set()
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
@@ -200,6 +204,31 @@ class Manager:
             self.emit("stopped", station=name)
         return job
 
+    def finish_timed(self, name: str, device: str, previous: str | None) -> str:
+        """End a scheduled or rule-triggered run without undoing a TX pause."""
+        with automation_session(self) as tx:
+            try:
+                # An already paused job must expire even if the device was
+                # unplugged while the transmitter was on air.
+                if tx is None or name not in tx.paused:
+                    job = self.supervisor.get(name)
+                    if job is not None and job.state == "stopped":
+                        return f"{name} was stopped by hand, nothing restored"
+                    active = self.supervisor.active_on(self.device_key(device))
+                    if active and active[0].name != name:
+                        return f"{device} now runs {active[0].name}, leaving it"
+                    self.stop_station(name)
+                if tx is not None:
+                    tx.expired[name] = previous
+                    if previous:
+                        return f"done, waiting for the TX guard to restore {previous}"
+                elif previous:
+                    self.start_station(previous)
+                    return f"done, restored {previous} on {device}"
+            except Exception as exc:
+                return f"could not finish {name} on {device}: {exc}"
+            return f"done, {device} idle"
+
     def free_device(self, device_name: str) -> list[str]:
         """Stop everything on a device so SDR++ or GNU Radio can open it."""
         with self._lock:
@@ -228,10 +257,12 @@ class Manager:
     def autostart(self) -> dict[str, str]:
         """Start each device's autostart station. Returns station -> result."""
         results = {}
+        self.boot_stations.clear()
         for dev in self.config.devices:
             st = self.config.autostart_station(dev)
             if st is None:
                 continue
+            self.boot_stations.add(st.name)
             try:
                 self.start_station(st.name)
                 results[st.name] = "started"

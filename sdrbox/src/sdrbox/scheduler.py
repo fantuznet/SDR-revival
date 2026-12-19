@@ -41,6 +41,7 @@ from typing import Any
 from . import satpass
 from .extensions import Extension
 from .paths import native
+from .txguard import automation_session
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_SETS = {
@@ -545,13 +546,16 @@ class Scheduler:
     def _begin(self, run: Run, now: datetime) -> None:
         st = self.manager.config.stations[run.station]
         try:
-            previous = self._current_station(run.device)
             kw: dict[str, Any] = {}
             if st.run == "recorder" or (st.run == "sdrdsp" and st.extra.get("command") == "record"):
                 run.label = run.file_label()
                 seconds = max(1, int((run.end - now).total_seconds()))
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
-            self.manager.start_station(run.station, **kw)
+            with automation_session(self.manager) as tx:
+                if tx is not None:
+                    raise ScheduleError("TX guard active")
+                previous = self._current_station(run.device)
+                self.manager.start_station(run.station, **kw)
         except Exception as exc:
             run.reason = str(exc)
             if not run.manual and run.end - now > self.start_retry:
@@ -583,27 +587,8 @@ class Scheduler:
         self.active.pop(run.device, None)
         run.status = status
         self.finished[run.id] = run
-        job = self.manager.supervisor.get(run.station)
-        try:
-            current = self._current_station(run.device)
-        except Exception:
-            current = None
-        if job is not None and job.state == "stopped":
-            self._note(f"{run.schedule}: {run.station} was stopped by hand; nothing restored")
-            return
-        if current not in (None, run.station):
-            self._note(f"{run.schedule}: {run.device} now runs {current}; leaving it")
-            return
-        with contextlib.suppress(Exception):
-            self.manager.stop_station(run.station)
-        if run.previous:
-            try:
-                self.manager.start_station(run.previous)
-                self._note(f"{run.schedule}: done, restored {run.previous} on {run.device}")
-            except Exception as exc:
-                self._note(f"{run.schedule}: done, could not restore {run.previous}: {exc}")
-        else:
-            self._note(f"{run.schedule}: done, {run.device} idle")
+        result = self.manager.finish_timed(run.station, run.device, run.previous)
+        self._note(f"{run.schedule}: {result}")
 
     def tick(self, now: datetime | None = None) -> None:
         now = now or self.now()

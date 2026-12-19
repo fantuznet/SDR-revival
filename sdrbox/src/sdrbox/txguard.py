@@ -28,7 +28,8 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -147,6 +148,9 @@ class Session:
     # Jobs started from a panel or a radio's menu that freeing the radio
     # forgets (manager.free_device drops them): kept here to start again.
     quick: dict[str, Station] = field(default_factory=dict)
+    # A timed run may expire while paused, or its previous station might
+    # itself be unsafe to restore. At most one per running radio at begin.
+    expired: dict[str, str | None] = field(default_factory=dict)
 
     def view(self) -> dict:
         return {
@@ -158,6 +162,21 @@ class Session:
             "paused": dict(self.paused),
             "freed": list(self.freed),
         }
+
+
+@contextmanager
+def automation_session(manager: Any) -> Iterator[Session | None]:
+    """Serialize automatic radio changes with TX begin and end.
+
+    Hold the lock from checking the session through starting the receiver.
+    Otherwise TX can take its snapshot between those two operations.
+    """
+    guard = getattr(manager, "tx_guard", None)
+    if guard is None:
+        yield None
+    else:
+        with guard._lock:
+            yield guard.session
 
 
 class TxGuard(Extension):
@@ -180,6 +199,7 @@ class TxGuard(Extension):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.console: Any = None  # txconsole.TxConsole, set by make_extension
+        manager.tx_guard = self
 
     # -- the two calls --------------------------------------------------
     def _tx_device(self, device: str | None) -> str | None:
@@ -232,12 +252,26 @@ class TxGuard(Extension):
     def end(self, reason: str = "transmitter done") -> dict:
         with self._lock:
             s, self.session = self.session, None
-        if s is None:
-            return {"resumed": [], "errors": {}}
+            if s is None:
+                return {"resumed": [], "errors": {}}
+            return self._resume(s, reason)
+
+    def _resume(self, s: Session, reason: str) -> dict:
         resumed, errors = [], {}
-        for st in s.paused:
+        # Keep the original pause list in the audit record. Timed jobs
+        # that ended during TX yield their place to the previous station.
+        targets = {st: False for st in s.paused if st not in s.expired}
+        for previous in s.expired.values():
+            if previous:
+                targets[previous] = True
+        for st, deferred in targets.items():
             try:
-                if self.manager.station(st) is not None:
+                station = self.manager.station(st)
+                if station is not None:
+                    if deferred:
+                        key = self.manager.device_key(station.device)
+                        if self.manager.supervisor.active_on(key):
+                            continue  # the operator has taken over
                     self.manager.start_station(st)
                 elif st in s.quick:  # freed with the radio: started again as it was
                     self.manager.start_quick(s.quick[st])
@@ -257,7 +291,7 @@ class TxGuard(Extension):
     def expire(self) -> dict | None:
         with self._lock:
             due = self.session is not None and self.clock() >= self.session.until
-        return self.end("max_seconds passed") if due else None
+            return self.end("max_seconds passed") if due else None
 
     # -- extension --------------------------------------------------------
     def _loop(self) -> None:

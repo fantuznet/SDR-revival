@@ -18,6 +18,7 @@ from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Job, Supervisor
+from sdrbox.txguard import GuardConfig, TxGuard
 from sdrbox.web import create_app
 
 from sdrbox import alerts
@@ -205,6 +206,40 @@ def test_autostart_station_of_a_radio_missing_at_boot():
     m.shutdown()
 
 
+def test_no_autostart_only_recovers_jobs_that_ran():
+    m = make_manager()  # serve --no-autostart skips manager.autostart()
+    try:
+        clock = Clock()
+        p = Autopilot(m, clock=clock)
+        p.tick()
+        clock.t += 3600
+        p.tick()
+        assert not p.recovering and not m.supervisor.jobs()
+        m.start_station("watch")
+        fail(m, "watch")
+        p.tick()
+        clock.t += 60
+        assert p.recover() == ["watch"]
+        assert active(m, "airspy") is None
+    finally:
+        m.shutdown()
+
+
+def test_guard_defers_recovery_without_consuming_retry(manager):
+    clock = Clock()
+    p = Autopilot(manager, clock=clock)
+    fail(manager, "watch")
+    p.tick()
+    guard = TxGuard(manager, GuardConfig(pause=("watch",)))
+    guard.begin(145_000_000)
+    clock.t += 60
+    assert p.recover() == []
+    assert p.recovering["watch"].attempts == 0
+    assert active(manager, "rtl") is None
+    guard.end()
+    assert p.recover() == ["watch"]
+
+
 def test_schedule_runs_are_left_alone():
     m = make_manager()
     m.autostart()
@@ -273,6 +308,65 @@ def test_rule_start_runs_a_station_then_restores(manager):
     p.tick()
     assert active(manager, "rtl") == "watch" and p.runs == {}
     assert "restored watch" in p.log[-1]["event"]
+
+
+def test_rule_does_not_restart_a_paused_receiver(manager):
+    rules = parse_rules({"r": {"station": "hf", "start": "watch", "preempt": True}})
+    p = Autopilot(manager, rules=rules, clock=Clock())
+    manager.subscribe("decoded", p.on_decoded)
+    guard = TxGuard(manager, GuardConfig(pause=("watch",)))
+    guard.begin(145_000_000)
+    decode(manager, station="hf", text="x")
+    p.tick()
+    assert active(manager, "rtl") is None
+    assert "TX guard" in p.fires["r"]["result"] and not p.runs
+    assert guard.end()["resumed"] == ["watch"]
+
+
+def test_tx_snapshot_cannot_split_rule_check_and_start(manager, monkeypatch):
+    guard = TxGuard(manager, GuardConfig(pause=("rec",)))
+    rules = parse_rules({"r": {"station": "hf", "start": "rec"}})
+    p = Autopilot(manager, rules=rules, clock=Clock())
+    manager.subscribe("decoded", p.on_decoded)
+    decode(manager, station="hf", text="x")
+    entered, proceed = threading.Event(), threading.Event()
+    real_start = manager.start_station
+
+    def delayed(name):
+        entered.set()
+        assert proceed.wait(5)
+        return real_start(name)
+
+    monkeypatch.setattr(manager, "start_station", delayed)
+    worker = threading.Thread(target=p.tick)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        assert not guard._lock.acquire(blocking=False)
+    finally:
+        proceed.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert "rec" in guard.begin(145_000_000)["paused"]
+    guard.end()
+
+
+@pytest.mark.parametrize("pause", [("rec",), ("watch",)])
+def test_rule_expires_during_tx_without_early_restore(manager, pause):
+    clock = Clock()
+    rules = parse_rules({"r": {"station": "hf", "start": "rec", "for": "1m"}})
+    p = Autopilot(manager, rules=rules, clock=clock)
+    manager.subscribe("decoded", p.on_decoded)
+    decode(manager, station="hf", text="x")
+    p.tick()
+    assert active(manager, "rtl") == "rec"
+    guard = TxGuard(manager, GuardConfig(pause=pause))
+    guard.begin(145_000_000)
+    clock.t += 61
+    p.tick()
+    assert active(manager, "rtl") is None and not p.runs
+    assert guard.end()["resumed"] == ["watch"]
+    assert active(manager, "rtl") == "watch"
 
 
 def test_rule_start_does_not_take_a_busy_radio(manager):

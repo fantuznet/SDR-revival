@@ -26,6 +26,7 @@ from sdrbox.scheduler import (
     parse_schedules,
 )
 from sdrbox.supervisor import Supervisor
+from sdrbox.txguard import GuardConfig, TxGuard
 from sdrbox.web import create_app
 
 from sdrbox import commands, satpass
@@ -485,6 +486,47 @@ def test_failed_start_gives_up_when_the_window_closes(manager):
     assert "gave up" in sch.log[-1]["event"] and sch.retrying == {}
     sch.tick(clock.advance(minutes=1))
     assert sch.active == {}
+
+
+def test_schedule_retry_waits_for_tx_guard(manager):
+    clock = Clock(T0)
+    sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
+    guard = TxGuard(manager, GuardConfig(pause=("watch",)))
+    guard.begin(145_000_000)
+    sch.tick()
+    sch.tick(clock.advance(seconds=31))
+    assert active(manager, "rtl") is None and not sch.active
+    assert "TX guard" in next(iter(sch.retrying.values()))[0].reason
+    guard.end()
+    sch.tick(clock.advance(seconds=31))
+    assert active(manager, "rtl") == "pagers"
+    assert sch.active["rtl"].previous == "watch"
+
+
+@pytest.mark.parametrize("pause", [("pagers",), ("watch",)])
+def test_schedule_expiring_under_guard_only_restores_previous_after_tx(manager, pause):
+    clock = Clock(T0)
+    sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
+    sch.tick()
+    assert active(manager, "rtl") == "pagers"
+    guard = TxGuard(manager, GuardConfig(pause=pause))
+    guard.begin(145_000_000)
+    sch.tick(clock.advance(minutes=5))
+    assert active(manager, "rtl") is None and not sch.active
+    assert guard.end()["resumed"] == ["watch"]
+    assert active(manager, "rtl") == "watch"
+
+
+def test_deferred_restore_keeps_an_operator_replacement(manager):
+    clock = Clock(T0)
+    sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
+    sch.tick()
+    guard = TxGuard(manager, GuardConfig(pause=("pagers",)))
+    guard.begin(950_000_000)
+    sch.tick(clock.advance(minutes=5))
+    manager.start_station("aprs")
+    assert guard.end()["resumed"] == []
+    assert active(manager, "rtl") == "aprs"
 
 
 def test_orbital_elements_are_refreshed_and_a_pass_runs_once():
