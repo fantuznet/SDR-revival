@@ -36,6 +36,11 @@ libbladeRF). `sdrbox gain stages <driver>` prints the same.
 | bladeRF 1 | rxvga1 | 5 to 30 dB | |
 | bladeRF 1 | rxvga2 | 0 to 30 dB, 3 dB steps | baseband |
 
+The HackRF tuner estimates total receive gain using about 11 dB when
+the amplifier is on. The actual gain varies with frequency. The station
+configuration and SoapySDR still use `AMP: 14` for on and `AMP: 0` for
+off. Existing settings and transmit power limits are unchanged.
+
 A *setting* is one of:
 
 ```yaml

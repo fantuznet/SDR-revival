@@ -1,11 +1,13 @@
 """Gain stages, the per-radio/per-band store, the pre-launch tuner and
 learning from decoded traffic (sdrbox/gain*.py, docs/gain.md)."""
 
+import io
 import json
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -94,6 +96,18 @@ def test_ladders_rise_and_put_the_front_end_first(driver):
         assert rungs[first_vga_move - 1]["stages"]["LNA"] == 32
         assert not any(r["stages"]["AMP"] for r in rungs)
         assert any(r["stages"]["AMP"] for r in gainmodel.ladder("hackrf", rx_amp=True))
+
+
+def test_hackrf_amplifier_estimate_is_distinct_from_its_switch_setting():
+    off, on = gain.candidates(
+        "hackrf", [{"stages": {"AMP": value, "LNA": 32, "VGA": 20}} for value in (0, 14)]
+    )
+    assert on["total"] - off["total"] == 11
+    assert off["elements"]["AMP"] == 0 and on["elements"]["AMP"] == 14
+    out = io.StringIO()
+    assert gain.cmd_gain(SimpleNamespace(gain_cmd="stages", driver="hackrf"), out) == 0
+    assert out.getvalue().count("about 11 dB") == 2
+    assert "0..14 step 14 dB" not in out.getvalue()
 
 
 def test_bands_and_paths():

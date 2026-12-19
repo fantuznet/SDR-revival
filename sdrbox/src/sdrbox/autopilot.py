@@ -536,7 +536,11 @@ class Autopilot:
                     continue
                 rec.attempts += 1
             try:
-                self.manager.start_station(rec.station)
+                if not self.manager.recover_station(rec.station, rec.device):
+                    with self._lock:
+                        if self.recovering.get(rec.station) is rec:
+                            del self.recovering[rec.station]
+                    continue
             except Exception as exc:
                 with self._lock:
                     rec.last_error = str(exc)

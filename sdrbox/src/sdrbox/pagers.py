@@ -20,13 +20,14 @@ panel shows the active region's note. DAPNET is amateur radio.
 from __future__ import annotations
 
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from . import boxconf
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
-from .processio import run_control
+from .processio import CONTROL_BUSY, run_control
 
 DAPNET_HZ = 439_987_500
 SELCALL_MODES = ("ZVEI1", "ZVEI2", "ZVEI3", "DZVEI", "PZVEI", "EEA", "EIA", "CCIR")
@@ -115,17 +116,23 @@ def parse_freq(value: Any) -> int:
     return round(hz)
 
 
+class _ProbeBusy(Exception):
+    """No control slot was free, so no capability result exists to cache."""
+
+
 def multimon_modes(run=None, binary: str = "multimon-ng") -> set[str] | None:
     """The demodulators the installed multimon-ng lists, or None when it cannot be asked.
 
     FLEX_NEXT and some 5-tone modes are newer than the multimon-ng of older
     systems; offering only what the binary has keeps a listen from failing. The
     banner goes through the bounded control runner: an oversized reply (exit
-    125) lists no demodulators."""
+    125) lists no demodulators. Only a slot refusal raises _ProbeBusy."""
     try:
         res = (run or run_control)([binary, "-h"], timeout=PROBE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
+    if res.returncode == 125 and res.stderr == CONTROL_BUSY:
+        raise _ProbeBusy
     for line in f"{res.stderr or ''}\n{res.stdout or ''}".splitlines():
         if line.startswith("Available demodulators:"):
             return set(line.split(":", 1)[1].split())
@@ -166,12 +173,18 @@ def make_extension(args, config, manager):
             self.last_decode: dict | None = None
             self._modes: set[str] | None = None
             self._probed = False
+            self._probe_lock = threading.Lock()
 
         def available_modes(self) -> set[str] | None:
             """What the local multimon-ng can decode (asked once per run of sdrbox)."""
-            if not self._probed:
-                self._modes, self._probed = multimon_modes(), True
-            return self._modes
+            with self._probe_lock:
+                if not self._probed:
+                    try:
+                        self._modes = multimon_modes()
+                    except _ProbeBusy:
+                        return None  # retry on the next request
+                    self._probed = True
+                return self._modes
 
         # -- live -----------------------------------------------------------------
 

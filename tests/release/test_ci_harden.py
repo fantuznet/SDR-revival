@@ -230,7 +230,8 @@ class Workflows(unittest.TestCase):
             for line in text.splitlines():
                 if line.strip().startswith("container:"):
                     self.assertIn(
-                        "vars.CI_REGISTRY || 'public.ecr.aws/docker/library'",
+                        "vars.CI_REGISTRY || (github.run_attempt == '2' && 'mirror.gcr.io/library') "
+                        "|| 'public.ecr.aws/docker/library'",
                         line,
                         f"{wf.name}: {line}",
                     )

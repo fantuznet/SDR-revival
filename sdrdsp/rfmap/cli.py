@@ -391,8 +391,19 @@ def add_parser(sub) -> None:
     p.add_argument("--fetch", action="store_true", help="download missing terrain tiles")
     p.add_argument("--count", type=int, default=5, help="sites to suggest")
     p.add_argument("--min-sep", type=float, default=2000.0, help="metres between suggested sites")
-    p.add_argument("--layer", default="score",
-                   choices=["score", "noise_db", "lines_db", "overload_dbm", "manmade_db", "wifi_per_km2"])  # fmt: skip
+    p.add_argument(
+        "--layer",
+        default="score",
+        choices=[
+            "score",
+            "noise_db",
+            "lines_db",
+            "inband_dbm",
+            "overload_dbm",
+            "manmade_db",
+            "wifi_per_km2",
+        ],
+    )
     p.add_argument("--svg", help="map: write an SVG")
     p.add_argument("--tif", help="map: write the layer as GeoTIFF")
     p.add_argument("--tiles", type=int, default=5, help="wigle-api: tiles per side")

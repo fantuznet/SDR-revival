@@ -29,6 +29,7 @@ MAX_LINE_BYTES = 32 * 1024
 CONTROL_STDOUT_MAX = 2 * 1024 * 1024
 CONTROL_STDERR_MAX = 512 * 1024
 CONTROL_SLOTS = 8
+CONTROL_BUSY = "control command limit reached"
 _control_slots = threading.BoundedSemaphore(CONTROL_SLOTS)
 ADMIN_TIMEOUT = 600
 PACKAGE_TIMEOUT = 3600
@@ -167,6 +168,7 @@ def bounded_run(
     confirmation: str | None = None,
     supervised: bool = False,
     finish_on_overflow: bool = False,
+    stderr_tail: bool = False,
     status_only: bool = False,
 ) -> ProcessOutput:
     """Run a command in a killable group, without inheriting terminal input.
@@ -210,6 +212,7 @@ def bounded_run(
             stderr_limit=stderr_limit,
             stop=stop,
             finish_on_overflow=finish_on_overflow,
+            stderr_tail=stderr_tail,
         )
     except BaseException:
         with contextlib.suppress(OSError):
@@ -228,7 +231,7 @@ def run_control(
 ) -> subprocess.CompletedProcess[str]:
     """Text adapter for local controls. Never parse partial output as success."""
     if not _control_slots.acquire(blocking=False):
-        return subprocess.CompletedProcess(argv, 125, "", "control command limit reached")
+        return subprocess.CompletedProcess(argv, 125, "", CONTROL_BUSY)
     try:
         result = bounded_run(
             argv,
@@ -273,6 +276,7 @@ def bounded_communicate(
     stderr_limit: int,
     stop: Callable[[], None] | None = None,
     finish_on_overflow: bool = False,
+    stderr_tail: bool = False,
 ) -> ProcessOutput:
     """Drain both pipes with exact retained-byte ceilings.
 
@@ -280,7 +284,9 @@ def bounded_communicate(
     lifetime policy).  On timeout, fatal overflow or a pipe read failure, ``stop``
     is called once; it should terminate the complete process group when the
     child can launch descendants.  Output at or below each limit is retained
-    in full, which preserves JSON-at-the-end protocols.
+    in full, which preserves JSON-at-the-end protocols. With ``stderr_tail``,
+    keep the newest diagnostic bytes, even while draining after overflow.
+    This does not change which errors stop the process.
     """
     if stdout_limit < 0 or stderr_limit < 0 or (timeout is not None and timeout < 0):
         raise ValueError("output limits and timeout must be non-negative")
@@ -320,12 +326,14 @@ def bounded_communicate(
         overflow = False
         try:
             for chunk in _pipe_chunks(stream, cancel):
-                if overflow:
-                    continue
-                room = max(0, limit - len(target))
-                if room:
+                room = limit - len(target)
+                if stderr_tail and name == "stderr" and len(chunk) > room:
+                    # Drop older bytes before appending to stay within the budget.
+                    del target[: len(chunk) - room]
+                    target.extend(chunk[-limit:] if limit else b"")
+                elif room:
                     target.extend(chunk[:room])
-                if len(chunk) > room:
+                if not overflow and len(chunk) > room:
                     overflow = True
                     fail(f"child {name} exceeded {limit} bytes", terminate=not finish_on_overflow)
         except (OSError, ValueError) as exc:

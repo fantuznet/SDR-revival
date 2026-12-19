@@ -206,13 +206,28 @@ function freqHint() {
   el.style.color = p.band ? "var(--ok)" : "var(--fail)";
 }
 // Editing the form after Arm drops the armed request: what is confirmed is what was checked.
+let discardedArm = null, disarming = false;
 async function formChanged() {
-  $("arm-err").textContent = "";
   freqHint();
-  if (state && state.armed) {
-    await api("/api/tx/disarm", {method: "POST"}).catch(() => {});
-    $("arm-err").textContent = "Changed after Arm: press Arm again.";
-    load();
+  if (!state?.armed) {
+    if (!discardedArm) $("arm-err").textContent = "";
+    return;
+  }
+  // Invalidate once on the first keystroke, even while a poll is in flight.
+  discardedArm = state.armed.arm_id;
+  state.armed = null;
+  disarming = true;
+  $("arm").disabled = $("fire").disabled = $("armed").hidden = true;
+  $("t-confirm").value = "";
+  $("arm-err").textContent = "Changed after Arm: press Arm again.";
+  try {
+    const r = await api("/api/tx/disarm", {method: "POST"});
+    if (!r.ok) throw new Error(await detail(r));
+  } catch (e) {
+    $("arm-err").textContent = "Disarm was not confirmed by sdrbox. Check the connection before arming again.";
+  } finally {
+    disarming = false;
+    await load();
   }
 }
 
@@ -235,13 +250,14 @@ function fill(s) {
 }
 
 function render(s) {
+  if (s.armed && s.armed.arm_id === discardedArm) s.armed = null;
   state = s;
   $("sim").hidden = !s.simulated;
   $("who").textContent = s.callsign ? `ID ${s.callsign}${s.licence && s.licence.country ? " · licence " + s.licence.country : ""}` : "";
   $("off").hidden = s.enabled;
   $("off-why").innerHTML = [...s.reasons, ...(s.bands_error ? [s.bands_error] : [])].map((r) => `<li>${esc(r)}</li>`).join("");
   if (s.bands_error && s.enabled) $("off").hidden = false;
-  $("arm").disabled = !s.enabled || !!s.on_air;
+  $("arm").disabled = disarming || !s.enabled || !!s.on_air;
   fill(s);
   $("t-bands").textContent = s.bands.length ? "Allowed: " + s.bands.map((b) => `${b.name} ${mhz(b.low)}–${mhz(b.high)}`).join(" · ") : "";
   $("limits").innerHTML = `<dl>
@@ -323,6 +339,7 @@ function requestBody() {
   };
 }
 async function arm() {
+  if (disarming) return;
   $("arm-err").textContent = "";
   $("arm").disabled = true;
   try {
@@ -334,11 +351,11 @@ async function arm() {
 }
 let firing = false;
 async function fire() {
-  if (firing) return;  // one click, one transmission
+  if (firing || !state?.armed) return;  // one click, one transmission
   firing = true; $("fire").disabled = true;
   $("fire-err").textContent = "";
   try {
-    const id = state && state.armed ? state.armed.arm_id : "";
+    const id = state.armed.arm_id;
     const r = await api("/api/tx/fire", {method: "POST", json: {arm_id: id, confirm: $("t-confirm").value}});
     if (!r.ok) { $("fire-err").textContent = await detail(r); }
   } catch (e) { /* login */ } finally { firing = false; await load(); }
@@ -359,9 +376,9 @@ $("t-device").addEventListener("change", syncForm);
 $("t-mode").addEventListener("change", syncForm);
 $("t-rec").addEventListener("change", freqHint);
 $("t-gain").addEventListener("input", syncForm);
-for (const id of ["t-device", "t-mode", "t-freq", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec", "t-dummy"])
+for (const id of ["t-device", "t-mode", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec", "t-dummy"])
   $(id).addEventListener("change", formChanged);
-$("t-freq").addEventListener("input", freqHint);
+$("t-freq").addEventListener("input", formChanged);
 $("t-confirm").addEventListener("input", () => {
   const a = state && state.armed;
   $("fire").disabled = !a || !!state.on_air || $("t-confirm").value.trim().toUpperCase() !== a.request.callsign;

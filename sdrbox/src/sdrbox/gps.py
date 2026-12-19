@@ -65,7 +65,7 @@ from . import biastee, oscompat
 from .config import Resolved
 from .extensions import Extension
 from .inventory import SimulatedBackend
-from .leases import DeviceBusy
+from .leases import DeviceBusy, Lease
 from .processio import bounded_communicate
 
 OWNER = "gps capture"
@@ -335,11 +335,20 @@ def _precise_clock(entry: dict) -> bool:
 class Capture:
     """One running `sdrdsp gps snap`."""
 
-    def __init__(self, radio: Resolved, fix_seconds: float, argv: list[str], popen, on_exit):
+    def __init__(
+        self,
+        radio: Resolved,
+        fix_seconds: float,
+        argv: list[str],
+        popen,
+        on_exit,
+        lease: Lease | None,
+    ):
         self.id = secrets.token_hex(16)
         self.radio = deepcopy(radio)
         self.device = radio.spec.name
         self.key = radio.device.key
+        self.lease = lease
         self.fix = fix_seconds > 0
         self.fix_seconds = fix_seconds
         self.argv = argv
@@ -885,8 +894,8 @@ class GpsExtension(Extension):
     def _launch(self, radio: Resolved, argv: list[str], duration: float, now: float) -> Capture:
         """Called under the scheduler lock, only when no other capture is active."""
         name, key = radio.spec.name, radio.device.key
-        real = not self.simulated
-        if real:
+        lease = None
+        if not self.simulated:
             if (
                 now - self.yielded.get(key, 0) < YIELD_S
                 or self.manager.supervisor.active_on(key)
@@ -907,19 +916,21 @@ class GpsExtension(Extension):
             except OSError as exc:
                 raise GpsError(f"Cannot prepare GPS storage: {exc}", 507) from None
             try:
-                self.manager.leases.acquire(key, OWNER)
+                lease = self.manager.leases.acquire(key, OWNER)
             except DeviceBusy:
                 raise GpsError(f"{name} is busy. Free it first.", 409) from None
-        self.last_try[name] = now
-        if duration:
-            self.last_fix_try[name] = now
-        self._pending.pop(name, None)
         try:
-            self.capture = Capture(radio, duration, argv, self.popen, self._done)
+            self.last_try[name] = now
+            if duration:
+                self.last_fix_try[name] = now
+            self._pending.pop(name, None)
+            self.capture = Capture(radio, duration, argv, self.popen, self._done, lease)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-            if real:
-                self.manager.leases.release(key, OWNER)
             raise GpsError(f"cannot run sdrdsp: {exc}", 503) from None
+        finally:
+            # The scheduler lock keeps _done from clearing a started capture here.
+            if lease is not None and self.capture is None:
+                self.manager.leases.release(key, OWNER, lease)
         return self.capture
 
     def tick(self, now: float | None = None) -> None:
@@ -940,8 +951,8 @@ class GpsExtension(Extension):
                 self.last_try[name] = now  # else it is "due" again on every tick
 
     def _done(self, cap: Capture, res: dict) -> None:
-        if not self.simulated:
-            self.manager.leases.release(cap.key, OWNER)
+        if cap.lease is not None:
+            self.manager.leases.release(cap.key, OWNER, cap.lease)
         driver = cap.radio.device.driver
         if self.simulated:
             res = {**res, "simulated": True}
@@ -1015,7 +1026,7 @@ class GpsExtension(Extension):
                 raise GpsError(f"{name} is busy. Free the radio before applying.", 409)
             owner = "gps apply"
             try:
-                self.manager.leases.acquire(key, owner)
+                lease = self.manager.leases.acquire(key, owner)
             except DeviceBusy:
                 raise GpsError(f"{name} is busy. Free the radio before applying.", 409) from None
         try:
@@ -1045,7 +1056,7 @@ class GpsExtension(Extension):
         except (EditError, yaml.YAMLError, OSError) as exc:
             raise GpsError(str(exc), 422) from None
         finally:
-            self.manager.leases.release(key, owner)
+            self.manager.leases.release(key, owner, lease)
         return {
             "device": name,
             "ppm": saved.config.devices[name].ppm,
@@ -1187,7 +1198,7 @@ def add_commands(sub) -> None:
     gsub = p.add_subparsers(dest="gps_cmd", required=True)
     st = gsub.add_parser("status", help="latest snapshot per radio and the latest fix")
     st.add_argument("--json", action="store_true")
-    st.add_argument("--data-dir", help="sdrbox data folder (default /srv/sdr)")
+    st.add_argument("--data-dir", help="data folder (default SDR_DATA from /etc/sdr-box.conf)")
     st.set_defaults(func=cmd_gps)
 
 

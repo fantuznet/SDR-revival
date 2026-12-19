@@ -137,6 +137,22 @@ def test_truncate_discards_excess_and_keeps_the_exit_code(small):
     assert r.returncode == 4 and r.stderr == "e" * 64
 
 
+@pytest.mark.parametrize("limit", [0, 4, 65537])
+def test_truncate_keeps_the_stdout_prefix_and_stderr_tail(small, limit):
+    r = procio.run_bounded(
+        py(
+            "import sys; sys.stdout.buffer.write(b'prefix' + b'x'*100000); "
+            "sys.stderr.buffer.write(b'x'*200000 + b'end!'); sys.exit(2)"
+        ),
+        timeout=10,
+        truncate=True,
+        stderr_limit=limit,
+    )
+    assert r.returncode == 2
+    assert r.stdout == "prefix" + "x" * 58
+    assert r.stderr == ("x" * (limit - 4) + "end!" if limit else "")
+
+
 def test_none_discards_a_stream(small):
     r = procio.run_bounded(
         py("import os; os.write(1, b'z'*5000); os.write(2, b'kept')"), timeout=5, stdout_limit=None
@@ -202,6 +218,20 @@ def test_volk_profile_keeps_a_chatty_successful_run(small, tmp_path, monkeypatch
     )
     monkeypatch.setattr(volk.shutil, "which", lambda name: tool if name == "volk_profile" else None)
     assert volk.profile(log=lambda m: None) == tmp_path / "state" / "cpu123"
+
+
+@POSIX_ONLY
+def test_volk_profile_reports_the_final_error_after_verbose_output(small, tmp_path, monkeypatch):
+    monkeypatch.setenv("SDRDSP_VOLK_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(volk, "fingerprint", lambda *a, **k: "cpu123")
+    tool = script(
+        tmp_path,
+        "volk_profile",
+        "import sys; sys.stderr.write('x' * 100000 + '\\nfinal error\\n'); sys.exit(2)",
+    )
+    monkeypatch.setattr(volk.shutil, "which", lambda name: tool if name == "volk_profile" else None)
+    with pytest.raises(RuntimeError, match="volk_profile failed: final error"):
+        volk.profile(log=lambda m: None)
 
 
 # -- receiver and decoder runs: GNSS-SDR, wsprd --------------------------------

@@ -22,7 +22,7 @@ Set by the packages and `04-workstation.sh`; `sdrbox tune` only checks them.
 | --- | --- | --- | --- | --- |
 | `usbfs` | USB buffer limit | `usbfs_memory_mb` 0 (unlimited) | the 16 MB default starves an Airspy, HackRF and bladeRF streaming together | `/usr/lib/tmpfiles.d/sdr-box.conf` |
 | `usb-autosuspend` | USB autosuspend | -1 (off) | a sleeping radio wakes with a reset and lost samples | same file |
-| `net-buffers` | socket buffer ceilings | `rmem_max`, `wmem_max` 100 MiB | SoapyRemote from Pi edge nodes, rtl_tcp: tens of MB/s; only the ceilings move, the defaults stay | `/usr/lib/sysctl.d/60-sdr-box.conf` (new: before, only the Pi had it) |
+| `net-buffers` | socket buffer ceilings | `rmem_max`, `wmem_max` 100 MiB | SoapyRemote from Pi edge nodes, rtl_tcp: tens of MB/s; only the ceilings move, the defaults stay | `/usr/lib/sysctl.d/60-sdr-box.conf` |
 | `cpu-governor` | CPU frequency governor | `performance` | frequency steps under bursty DSP load cause overflows | `CPU_PERFORMANCE=1` in `/etc/sdr-box.conf` |
 | `zram` | compressed swap in RAM | active | headroom without a slow disk | `systemd-zram-generator` + `50-sdr-box.conf` |
 | `service-limits` | `sdrbox.service` limits | `LimitNOFILE=65536`, `LimitRTPRIO=50` | many jobs, pipes and dashboard streams; lets a receiver ask for real-time priority (it is not forced) | the unit file |

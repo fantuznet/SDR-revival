@@ -238,7 +238,13 @@ At HF, man-made noise and power lines dominate: a quiet rural site is
 about 20-25 dB quieter than a town at 7 MHz. At VHF and up, galactic and
 receiver noise take over and strong nearby transmitters (overload) matter
 more. `rfmap map --layer overload_dbm` shows where a broadcast filter is
-needed ([rf-frontend.md](rf-frontend.md)).
+needed ([rf-frontend.md](rf-frontend.md)). To export the strongest
+modelled in-band signal from the local dataset, use the same layer for
+both outputs. A value of -200 dBm marks cells without a modelled source.
+
+```sh
+sdrdsp rfmap map --freq 145M --layer inband_dbm --svg inband.svg --tif inband.tif
+```
 
 ## Sites and TDOA nodes
 

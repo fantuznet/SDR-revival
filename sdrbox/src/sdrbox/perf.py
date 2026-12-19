@@ -700,8 +700,8 @@ def compare(reports: Sequence[dict]) -> str:
         notes += [
             "",
             f"`· n` is speed relative to {reports[0]['label']} (above 1 is faster, "
-            "also for latencies). `(n×)` is how many live radios of that kind one core "
-            "keeps up with; `[a/b]` packets decoded of those sent.",
+            "also for latencies). `(n×)` is throughput relative to one real-time "
+            "stream on this machine. `[a/b]` counts packets decoded out of those sent.",
         ]
     return "\n".join(lines + notes) + "\n"
 

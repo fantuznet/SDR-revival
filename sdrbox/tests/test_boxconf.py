@@ -115,6 +115,15 @@ def test_data_dir_needs_the_path_lib_sh_accepts(tmp_path, raw):
     assert boxconf.data_dir(conf) == native(boxconf.DEFAULT_DATA)
 
 
+@pytest.mark.parametrize("raw", ["2.5", "-1", "+3", "nan", "2e1", "１２", ""])
+def test_invalid_min_free_gb_ignores_only_the_bad_line(tmp_path, raw):
+    conf = tmp_path / "sdr-box.conf"
+    conf.write_text(f"MIN_FREE_GB=3\nMIN_FREE_GB={raw}\n", encoding="utf-8")
+    with pytest.raises(boxconf.ConfError, match="MIN_FREE_GB must be a non-negative integer"):
+        boxconf.parse(conf.read_text(encoding="utf-8"))
+    assert clean.min_free_bytes(10**12, conf) == 3 * 10**9
+
+
 def test_defaults_follow_sdr_data(tmp_path, monkeypatch):
     """Stations, health and the tools write where SDR_DATA points, not /srv/sdr."""
     import argparse

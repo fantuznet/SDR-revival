@@ -92,7 +92,10 @@ def parse_line(line: str) -> tuple[str, str] | None:
     m = _LINE.match(line)
     if not m:
         raise ValueError("expected NAME=value")
-    return m.group(1), parse_value(m.group(2))
+    key, value = m.group(1), parse_value(m.group(2))
+    if key == "MIN_FREE_GB" and not re.fullmatch(r"[0-9]+", value):
+        raise ValueError("MIN_FREE_GB must be a non-negative integer")
+    return key, value
 
 
 def parse(text: str, source: str = "sdr-box.conf") -> dict[str, str]:

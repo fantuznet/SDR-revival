@@ -176,8 +176,11 @@ gps:
 
 `sdrbox serve --no-gps` leaves the panel and the snapshots out.
 
-Results go to `<data dir>/gps/results.jsonl`. Every precise clock
-measurement is also appended to the calibration log, so
+Results go to `<data dir>/gps/results.jsonl`. The service and `sdrbox gps status`
+use `SDR_DATA` in `/etc/sdr-box.conf` by default. If the service uses
+`--data-dir`, pass the same folder to `sdrbox gps status --data-dir`.
+
+Every precise clock measurement is also appended to the calibration log, so
 `sdrbox calibrate log` shows each crystal's drift per day next to the DAB+
 and carrier measurements, and the Calibration panel draws it.
 

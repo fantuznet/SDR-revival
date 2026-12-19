@@ -389,7 +389,7 @@ _DEMO = {
 }
 
 
-def demo_code(st: Station) -> str:
+def demo_code(st: Station, s: Settings) -> str:
     """Stand-in job for --simulate demo: sdrdsp-shaped JSON lines, no GNU Radio."""
     x = st.extra
     if x.get("command") == "invent":
@@ -401,7 +401,7 @@ def demo_code(st: Station) -> str:
             f"    print(json.dumps({{**{res!r},'block':b}}),flush=True); b+=1; time.sleep(5)\n"
         )
     if x.get("command") == "record":
-        path = f"/srv/sdr/recordings/{st.name}/demo.sigmf-data"
+        path = str(s.data_dir / "recordings" / st.name / "demo.sigmf-data")
         start = {"event": "recording", "state": "start", "path": path, "freq": st.freq}
         done = {**start, "state": "done", "seconds": 20}
         return (
@@ -421,5 +421,5 @@ def demo_code(st: Station) -> str:
     )
 
 
-def demo_command(st: Station) -> list[str]:
-    return [sys.executable, "-c", demo_code(st)]
+def demo_command(st: Station, s: Settings) -> list[str]:
+    return [sys.executable, "-c", demo_code(st, s)]

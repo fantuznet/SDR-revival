@@ -81,6 +81,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- RF Map now accepts `--layer inband_dbm` for SVG and GeoTIFF exports.
+  The HackRF gain estimate and controls distinguish the amplifier's
+  nominal 11 dB gain from the SoapySDR switch setting of 14.
+- Build the CI comparison from all four primary benchmark reports and
+  keep optional reruns separate. A missing or duplicate primary report
+  now fails the comparison. CI job containers use a second mirror on
+  the first manual rerun unless the repository specifies a registry.
+- Cancel dashboard experiments and waterfall workers as a process group.
+  Retain bounded diagnostics, retry busy pager capability checks and keep
+  the last VOLK error even after long progress output.
+- GPS capture and clock correction now release only their own hold on the
+  radio. GPS help and simulated recordings use the configured data folder.
+  The controller and setup scripts both require whole, non-negative GB
+  for `MIN_FREE_GB`.
+- Use elapsed time for TX guard expiry so clock adjustments cannot shorten
+  or extend a pause. Editing the transmit frequency cancels confirmation
+  on the first keystroke.
+- Stop a failed station from the dashboard or kiosk to clear the job
+  failure and cancel recovery. A pending retry now respects a manual
+  stop, a freed radio or a different station started on that radio.
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station

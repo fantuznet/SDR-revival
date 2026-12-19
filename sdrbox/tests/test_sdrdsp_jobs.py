@@ -286,8 +286,10 @@ def test_settings_from_environment(monkeypatch):
 # -- demo mode ----------------------------------------------------------------
 
 
-def _demo_lines(st, timeout=10):
-    argv = commands.build(st, RTL, cfg.DeviceSpec("d", {}), commands.Settings(demo=True))
+def _demo_lines(st, **settings):
+    argv = commands.build(
+        st, RTL, cfg.DeviceSpec("d", {}), commands.Settings(demo=True, **settings)
+    )
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
     try:
         return json.loads(proc.stdout.readline())
@@ -301,10 +303,13 @@ def test_demo_rx_prints_signal_events():
     assert msg["event"] == "signal" and msg["freq"] == 145_500_000
 
 
-def test_demo_morse_and_record():
+def test_demo_morse_and_record(tmp_path):
     assert _demo_lines(rx(events="morse")[0])["event"] == "morse"
     rec = station(run="sdrdsp", command="record", freq="1M")[0]
-    assert _demo_lines(rec)["state"] == "start"
+    data = tmp_path / "radio recordings"
+    event = _demo_lines(rec, data_dir=data)
+    assert event["state"] == "start"
+    assert Path(event["path"]) == data / "recordings" / rec.name / "demo.sigmf-data"
 
 
 def test_manager_runs_demo_sdrdsp_station():

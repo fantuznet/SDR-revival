@@ -1,5 +1,6 @@
 """GPS panel: snapshots on idle radios, leases, clock log, apply ppm, API."""
 
+import argparse
 import io
 import json
 import subprocess
@@ -191,6 +192,48 @@ def test_snapshot_holds_lease_logs_clock_and_remembers(setup):
     again = gps.GpsExtension(m, calibration_log=tmp / "cal.jsonl", popen=fake, simulate=False)
     assert again.latest["hackrf"]["clock"]["method"] == "doppler-median"
     assert [h["ppm"] for h in again.history] == [-4.2, -4.0]
+
+
+@pytest.mark.parametrize("fail_start", [False, True])
+def test_capture_releases_only_its_own_hold(setup, monkeypatch, fail_start):
+    m, ext, fake, _tmp = setup
+    key = "hackrf:h1"
+    newer = []
+
+    def launch(*args, **kwargs):
+        newer.append(m.leases.acquire(key, gps.OWNER))
+        if fail_start:
+            raise OSError("missing interpreter")
+        return fake(*args, **kwargs)
+
+    monkeypatch.setattr(ext, "popen", launch)
+    if fail_start:
+        with pytest.raises(gps.GpsError, match="missing interpreter"):
+            ext.request("hackrf", immediate=True)
+    else:
+        ext.request("hackrf", immediate=True)
+    assert done(ext)
+    assert m.leases.holds(key) == 1
+    assert m.leases.release(key, gps.OWNER, newer[0])
+    assert not m.leases.all()
+
+
+def test_failed_clock_apply_preserves_newer_hold(setup, monkeypatch):
+    m, ext, _fake, _tmp = setup
+    ext.request("hackrf")
+    assert done(ext)
+    newer = []
+
+    def fail_refresh():
+        newer.append(m.leases.acquire("hackrf:h1", "gps apply"))
+        raise RuntimeError("radio disconnected")
+
+    monkeypatch.setattr(m, "refresh", fail_refresh)
+    with pytest.raises(gps.GpsError, match="radio disconnected"):
+        ext.apply_ppm("hackrf")
+    assert m.leases.holds("hackrf:h1") == 1
+    assert m.leases.release("hackrf:h1", "gps apply", newer[0])
+    assert not m.leases.all()
 
 
 def test_results_log_tail_and_rotation_are_bounded(setup, monkeypatch):
@@ -661,6 +704,22 @@ def test_simulated_runs_without_lease(tmp_path):
     finally:
         ext.stop()
         m.shutdown()
+
+
+def test_status_data_dir_help_and_default(monkeypatch, tmp_path, capsys):
+    from sdrbox import boxconf
+
+    parser = argparse.ArgumentParser()
+    gps.add_commands(parser.add_subparsers())
+    with pytest.raises(SystemExit) as help_exit:
+        parser.parse_args(["gps", "status", "--help"])
+    assert help_exit.value.code == 0
+    assert "SDR_DATA" in capsys.readouterr().out
+
+    monkeypatch.setattr(boxconf, "data_dir", lambda: tmp_path / "data")
+    out = io.StringIO()
+    assert gps.cmd_gps(parser.parse_args(["gps", "status"]), out) == 1
+    assert str(tmp_path / "data" / "gps" / "results.jsonl") in out.getvalue()
 
 
 def test_status_command(setup):
