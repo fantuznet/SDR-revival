@@ -21,6 +21,8 @@ waterfalls across edits. Review antenna power and custom transmit bands
 
 ### Fixed
 
+- Test alerts report at most 60 seconds in `Retry-After` even when both
+  requests arrive on the same clock tick.
 - Gadget transmissions use the same frequency planner as the main tools.
   The receiver guard covers the occupied channel and oscillator before a
   device opens. Invalid or missing explicitly selected band files now block

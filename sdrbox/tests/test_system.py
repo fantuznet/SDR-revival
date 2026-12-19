@@ -287,6 +287,9 @@ def test_alerts_unconfigured_and_in_the_demo(client, example_config_path, tmp_pa
 
 
 def test_send_test_alert(example_config_path, tmp_path, monkeypatch):
+    # Two requests can arrive on the same clock tick. At 4.01 s, adding
+    # 60 and subtracting the start time rounds slightly above 60.
+    monkeypatch.setattr(system, "time", SimpleNamespace(monotonic=lambda: 4.01))
     sent = []
     monkeypatch.setattr(
         alerts, "send", lambda s, title, text, prio: sent.append(title) or {"ntfy": "ok"}
@@ -298,7 +301,7 @@ def test_send_test_alert(example_config_path, tmp_path, monkeypatch):
         assert r.json() == {"results": {"ntfy": "ok"}, "ok": True}
         limited = c.post("/api/alerts/test")
         assert limited.status_code == 429
-        assert 0 < int(limited.headers["retry-after"]) <= 60
+        assert limited.headers["retry-after"] == "60"
     assert len(sent) == 1 and sent[0].endswith("test alert")
 
 
