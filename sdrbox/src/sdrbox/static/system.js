@@ -113,17 +113,21 @@
     $("sy-bk-now").disabled = !d.editable || !!j.running || !!d.unsupported;
     $("sy-bk-now").title = d.editable ? "Write an archive into " + d.dir : "Needs sdrbox serve --allow-edit";
     $("sy-bk-info").innerHTML = `Folder <code>${esc(d.dir)}</code>${d.editable ? "" : " · buttons need <code>sdrbox serve --allow-edit</code>"}${d.simulate ? " · simulation: only its stations file and message database" : ""}`;
+    if (d.private) $("sy-bk-info").append(" · Private service · Back up now replaces the last dashboard snapshot. Restore previews show only file counts.");
+    if (d.setup) $("sy-bk-info").append(" · To enable private backups on the host, run " + d.setup);
     if (d.truncated) $("sy-bk-info").append(" · Partial list. The folder scan reached its limit.");
     let job = "";
     if (j.running) job = `<span class="muted">${j.kind === "verify" ? "Checking " + esc(j.name) : "Writing a backup"}… ${esc(Math.round(Date.now() / 1000 - j.started))} s</span>`;
     else if (j.kind && j.ok === false) job = `<span class="err">${j.kind === "verify" ? "Check" : "Backup"} failed: ${esc(j.error)}</span>`;
     else if (j.kind === "backup") {
       const r = j.result;
-      job = `<span class="ok-text">Wrote ${esc(r.name)}</span>: ${esc(r.items.join(", ") || "nothing")}` +
+      if (r.included != null) job = `<span class="ok-text">Wrote ${esc(r.name)}</span> · ${esc(r.included)} groups included · ${esc(r.omitted)} missing or skipped`;
+      else job = `<span class="ok-text">Wrote ${esc(r.name)}</span>: ${esc(r.items.join(", ") || "nothing")}` +
         (r.missing.length ? `<span class="muted"> · not present: ${esc(r.missing.join(", "))}</span>` : "");
     } else if (j.kind === "verify") {
       const r = j.result;
       job = r.whole ? `<span class="ok-text">${esc(r.name)} is whole</span> (checksums and database match)`
+        : !r.problems ? '<span class="err">Archive verification failed. Run the verification command on the host for details.</span>'
         : `<span class="err">${esc(r.name)}: ${esc(r.problems.length)} problems</span><pre ${pre}>${esc(r.problems.join("\n"))}</pre>`;
     }
     sdrbox.patch($("sy-bk-job"), job);
@@ -131,18 +135,20 @@
       ? `<tr><th>Archive</th><th>Written</th><th>Size</th><th></th></tr>` + d.archives.map((a) => `<tr>
           <td style="word-break:break-all"><code>${esc(a.name)}</code></td><td class="small">${esc(when(a.mtime))}<br><span class="muted">${esc(ago(a.mtime))}</span></td>
           <td>${size(a.size)}</td>
-          <td><span style="display:flex;flex-wrap:wrap;gap:4px"><button class="small" data-verify="${esc(a.name)}" ${d.editable && !j.running ? "" : "disabled"}>Verify</button>
-            <button class="small" data-plan="${esc(a.name)}" title="List the files a restore would write, without writing anything">What restore would write</button></span></td></tr>`).join("")
+          <td><span style="display:flex;flex-wrap:wrap;gap:4px"><button class="small" data-verify="${esc(a.name)}" ${d.editable && !d.unsupported && !j.running ? "" : "disabled"}>Verify</button>
+            <button class="small" data-plan="${esc(a.name)}" ${d.unsupported ? "disabled" : ""} title="${d.private ? "Count the files a restore would write" : "Preview restored files"}">What restore would write</button></span></td></tr>`).join("")
         + (d.more ? `<tr><td colspan="4" class="muted small">${esc(d.more)} older archives not listed.</td></tr>` : "")
-      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")} sdrbox-backup.timer writes one every Sunday.</td></tr>`);
+      : `<tr><td class="empty">${esc(d.problem || "No backups in this folder yet.")} The optional weekly timer runs on Sundays.</td></tr>`);
     const name = planFor || "ARCHIVE";
     const c = d.commands;
-    sdrbox.patch($("sy-bk-cli"), cli(c.backup, c.restore.replace("ARCHIVE", name)) +
+    sdrbox.patch($("sy-bk-cli"), cli(c.backup, c.verify.replace("ARCHIVE", name), c.dry_run.replace("ARCHIVE", name), c.restore.replace("ARCHIVE", name)) +
       '<div class="muted small">Restoring stays on the command line: it overwrites settings (the old files are kept as <code>.before-restore</code>).</div>');
     if (j.running) setTimeout(() => backups(), 1500);
   });
   $("sy-bk-now").onclick = async () => {
     $("sy-bk-err").textContent = "";
+    $("sy-bk-plan").textContent = "";
+    planFor = "";
     try {
       const r = await api("/api/system/backups", {method: "POST"});
       if (!r.ok) $("sy-bk-err").textContent = await detail(r);
@@ -169,7 +175,7 @@
         if (!r.ok) { $("sy-bk-plan").innerHTML = ""; $("sy-bk-err").textContent = await detail(r); return; }
         const p = await r.json();
         $("sy-bk-plan").innerHTML = `<h3>A restore of ${esc(p.name)} would write ${esc(p.count)} files <span class="sub">nothing was written</span></h3>
-          <pre ${pre}>${esc(p.files.join("\n") || "(no files)")}${p.count > p.files.length ? `\n… and ${p.count - p.files.length} more` : ""}</pre>`;
+          ${p.files ? `<pre ${pre}>${esc(p.files.join("\n") || "(no files)")}${p.count > p.files.length ? `\n… and ${p.count - p.files.length} more` : ""}</pre>` : "See the dry run on the host for file names."}`;
       } catch (err) { $("sy-bk-plan").innerHTML = ""; } finally { done(); }
       if (bk) { backups.soon(); backups(); }
     }

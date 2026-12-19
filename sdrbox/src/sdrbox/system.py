@@ -38,6 +38,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import archive_bridge
 from .extensions import Extension
 from .paths import native
 
@@ -463,6 +464,17 @@ class SystemExtension(Extension):
             archives = getattr(args, "backup_dir", None)
         self.archives = Path(archives) if archives else DEFAULT_ARCHIVES
         self.archive_job = Job()
+        self.packaged = (
+            not WINDOWS
+            and not self.simulate
+            and not self.demo
+            and not archives
+            and Path(self.config_path) == archive_bridge.CONFIG
+        )
+        self.service_allowed = (
+            self.packaged and self.allow_edit and bool(getattr(args, "token_set", False))
+        )
+        self.inventory = Cached(lambda: archive_bridge.request("list"), ttl=10, timeout=6)
         self.report_job = Job()
         self._plan_lock = threading.Lock()
         self._send_lock = threading.Lock()
@@ -494,6 +506,14 @@ class SystemExtension(Extension):
         if db:
             items.append(backup.Item("messages", Path(os.path.abspath(db)), "sqlite"))
         return items
+
+    def private_service(self) -> bool:
+        return self.service_allowed and archive_bridge.SOCKET.is_socket()
+
+    def _save_private(self) -> dict:
+        result = archive_bridge.request("backup")
+        self.inventory = Cached(lambda: archive_bridge.request("list"), ttl=10, timeout=6)
+        return result
 
     def commands(self) -> dict[str, str]:
         d = str(self.archives)
@@ -535,6 +555,25 @@ class SystemExtension(Extension):
             if WINDOWS:
                 res = {"dir": str(self.archives), "archives": [], "unsupported": True}
                 res["problem"] = LINUX_ONLY.format("sdrbox backup")
+            elif self.private_service():
+                res = {"dir": str(self.archives), "archives": [], "private": True}
+                try:
+                    listing, error = self.inventory.get()
+                except TimeoutError:
+                    listing, error = None, archive_bridge.UNAVAILABLE
+                if error:
+                    res["problem"] = error
+                else:
+                    res.update(listing)
+            elif self.packaged:
+                res = {
+                    "dir": str(self.archives),
+                    "archives": [],
+                    "unsupported": True,
+                    "problem": "Private backups need dashboard login, editing and the local backup socket.",
+                }
+                if self.service_allowed:
+                    res["setup"] = "sudo systemctl enable --now sdrbox-archive.socket"
             else:
                 res = list_archives(self.archives)
             res.update(
@@ -545,12 +584,33 @@ class SystemExtension(Extension):
             )
             return res
 
+        def use_service() -> bool:
+            if self.packaged and not self.private_service():
+                raise HTTPException(
+                    503, "Enable dashboard login, editing and sdrbox-archive.socket on the host."
+                )
+            return self.packaged
+
+        def selected_archive(name: str) -> Path | None:
+            try:
+                if use_service():
+                    if not isinstance(name, str) or not ARCHIVE_RE.fullmatch(name):
+                        raise ValueError("not a backup archive name")
+                    return None
+                return archive_path(self.archives, name)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(404, str(exc)) from None
+
         @app.post("/api/system/backups")
         def system_backup_now():
             editing()
             linux_only("sdrbox backup")
-            items = self.backup_items()
-            if not self.archive_job.start("backup", lambda: make_backup(items, self.archives)):
+
+            def save():
+                return make_backup(self.backup_items(), self.archives)
+
+            worker = self._save_private if use_service() else save
+            if not self.archive_job.start("backup", worker):
                 raise HTTPException(409, "A backup or check is running already.")
             return self.archive_job.state()
 
@@ -558,28 +618,30 @@ class SystemExtension(Extension):
         def system_verify(body: dict = Body(...)):  # noqa: B008
             editing()
             linux_only("sdrbox backup")
-            try:
-                name = body.get("name") if isinstance(body, dict) else None
-                path = archive_path(self.archives, name)
-            except (ValueError, OSError) as exc:
-                raise HTTPException(404, str(exc)) from None
-            if not self.archive_job.start("verify", lambda: verify_archive(path), name=path.name):
+            name = body.get("name") if isinstance(body, dict) else None
+            path = selected_archive(name)
+
+            def verify():
+                return (
+                    archive_bridge.request("verify", name) if path is None else verify_archive(path)
+                )
+
+            if not self.archive_job.start("verify", verify, name=name):
                 raise HTTPException(409, "A backup or check is running already.")
             return self.archive_job.state()
 
         @app.get("/api/system/backups/plan")
         async def system_plan(name: str):
             linux_only("sdrbox restore")
-            try:
-                path = archive_path(self.archives, name)
-            except (ValueError, OSError) as exc:
-                raise HTTPException(404, str(exc)) from None
+            path = selected_archive(name)
             if not self._plan_lock.acquire(blocking=False):
                 raise HTTPException(409, "Another archive is being read: try again in a moment.")
             from . import backup
 
             def run() -> dict:
                 try:
+                    if path is None:
+                        return archive_bridge.request("plan", name)
                     return plan_archive(path)
                 finally:
                     self._plan_lock.release()
@@ -589,6 +651,8 @@ class SystemExtension(Extension):
                 return await asyncio.wait_for(asyncio.shield(task), PLAN_TIMEOUT)
             except TimeoutError:
                 raise HTTPException(504, "Reading the archive takes too long here.") from None
+            except archive_bridge.Refused as exc:
+                raise HTTPException(409, str(exc)) from None
             except PermissionError:
                 raise HTTPException(
                     403, f"The dashboard cannot read {path}: use the command below as root."

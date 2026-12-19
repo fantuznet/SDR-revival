@@ -1301,7 +1301,10 @@ def verify(archive: Path) -> list[str]:
 
 
 def prune(directory: Path, keep: int) -> list[Path]:
-    archives = sorted(directory.glob("sdrbox-backup-*.tar.gz"), key=lambda p: p.stat().st_mtime)
+    from .archive_bridge import LATEST
+
+    weekly = (p for p in directory.glob("sdrbox-backup-*.tar.gz") if p.name != LATEST)
+    archives = sorted(weekly, key=lambda p: p.stat().st_mtime)
     gone = archives[:-keep] if keep > 0 else []
     for p in gone:
         p.unlink()

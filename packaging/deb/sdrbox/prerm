@@ -2,7 +2,7 @@
 set -e
 
 if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-  deb-systemd-invoke stop 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-backup.timer' 'sdr-soapyremote.service' 'sdr-box-firewall.service' 'sdrbox-profile-packages.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-clean.timer' >/dev/null || true
+  deb-systemd-invoke stop 'sdrbox.service' 'sdrbox-firstboot.service' 'sdrbox-archive.socket' 'sdrbox-backup.timer' 'sdr-soapyremote.service' 'sdr-box-firewall.service' 'sdrbox-profile-packages.service' 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-clean.timer' >/dev/null || true
   # This package supplies SoapyRemote's guard and firewall helper even though
   # the edge installer owns the unit itself. Do not leave that unit enabled
   # after its activation boundary is removed.

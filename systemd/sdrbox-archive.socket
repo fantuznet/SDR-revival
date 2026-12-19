@@ -1,0 +1,16 @@
+[Unit]
+Description=Local requests for private SDR box archives
+
+[Socket]
+ListenStream=/run/sdrbox-archive.sock
+SocketUser=sdr
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+Backlog=2
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=60
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

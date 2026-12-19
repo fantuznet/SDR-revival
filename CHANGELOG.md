@@ -11,6 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- An optional [local backup service](docs/security.md#dashboard-backups)
+  lets the authenticated System page request a private snapshot, verify
+  an archive and preview the file count. Restore stays on the host.
+
 ### Changed
 
 - The System page keeps the newest 200 backup entries from a bounded

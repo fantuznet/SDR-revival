@@ -179,10 +179,41 @@ members with bounded expansion, and writes each file through a temporary name.
 Symlinks and other non-regular files in the backed-up folders are skipped and listed.
 Run `--verify` on the copy you keep off the box, too.
 
-The dashboard's [System page](dashboard.md#system-page) lists the archives
-in `--archive-dir` (default `/var/backups/sdrbox`), backs up now, verifies
-an archive and shows what a restore would write. Restoring itself stays on
-the command line.
+### Dashboard backups
+
+On a packaged Linux host with dashboard token login, the default
+stations and archive paths and `--allow-edit`, an administrator can enable
+private backups from the [System page](dashboard.md#system-page).
+
+```bash
+sudo systemctl enable --now sdrbox-archive.socket
+```
+
+**Back up now** atomically replaces one verified, root-owned snapshot
+at `/var/backups/sdrbox/sdrbox-backup-dashboard-latest.tar.gz`. Weekly
+rotation leaves that slot alone. **Verify** checks an existing private
+archive. **What restore would write** returns a file count. Only archive
+metadata, counts and status cross the socket. Keep the token and TLS key
+private and use the CLI for full previews, off-host copies and restores.
+
+The socket is off by default. Enabling it trusts processes running as
+`sdr` to request these operations. A socket-activated worker checks the
+Unix peer identity and accepts a fixed request vocabulary. It cannot
+restore or select a different folder. One archive operation can run at
+a time. The packaged timer shares its lock. Check
+`systemctl cat sdrbox-backup.service` for local overrides.
+
+A worker has ten minutes, 512 MiB of memory and a 1 GiB limit per file.
+The dashboard waits at least five minutes between successful snapshots.
+The 3 GiB free-space check covers the archive filesystem. A large
+database may also need extra temporary space. For larger snapshots
+or a failed check, use the CLI above. A failed write preserves the
+previous dashboard snapshot. Disable the service with
+`sudo systemctl disable --now sdrbox-archive.socket`.
+
+An explicit `--archive-dir` or simulated session uses the existing
+account-local backup path. Never make the root archive directory
+group-writable to use the dashboard.
 
 Manual backup verification permits up to 16 GiB compressed or in one member,
 32 GiB expanded and 50,000 members. Those deliberately generous ceilings
