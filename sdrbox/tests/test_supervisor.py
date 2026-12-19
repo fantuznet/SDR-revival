@@ -211,3 +211,56 @@ def test_late_release_of_a_failed_job_keeps_the_new_jobs_lease():
     finally:
         leases.release = real_release
         s.stop_all()
+
+
+class _StuckProc:
+    """A process in uninterruptible sleep: signals do nothing, wait never ends."""
+
+    pid = 999_999
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        assert timeout is not None, "an unbounded wait would hang here"
+        import subprocess
+
+        raise subprocess.TimeoutExpired("stuck", timeout)
+
+
+def test_stop_does_not_hang_on_a_process_that_ignores_sigkill(monkeypatch):
+    import time
+
+    signals = []
+    monkeypatch.setattr(supervisor, "_signal_group", lambda proc, sig: signals.append(sig))
+    leases = LeaseManager()
+    s = Supervisor(leases, kill_wait=0.1)
+    job = s.start("adsb", "rtlsdr:1", None)
+    s._procs["adsb"] = _StuckProc()
+    t0 = time.monotonic()
+    assert s.stop("adsb", timeout=0.1) is job
+    assert time.monotonic() - t0 < 2.0
+    assert signals == [supervisor.signal.SIGTERM, supervisor.oscompat.SIGKILL]
+    assert any("did not exit" in line and "SIGKILL" in line for line in job.log)
+    assert job.state == "stopped" and leases.holder("rtlsdr:1") is None
+
+
+def test_stop_all_signals_every_job_before_waiting():
+    import time
+
+    s = Supervisor(LeaseManager(), kill_wait=1.0)
+    stubborn = py(
+        "import signal,time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)"
+    )
+    jobs = [s.start(f"job{i}", f"rtlsdr:{i}", stubborn) for i in range(4)]
+    assert wait_for(lambda: all("ready" in j.log for j in jobs))
+    t0 = time.monotonic()
+    s.stop_all(timeout=0.5)
+    took = time.monotonic() - t0
+    # One after another this took 4 x (0.5 s TERM grace + kill); together it is one grace.
+    assert took < 1.8, took
+    assert all(j.state == "stopped" for j in jobs)
+    assert not s.leases.all()

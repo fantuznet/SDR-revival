@@ -78,6 +78,11 @@ flowchart LR
    with the same name.
 4. **Supervisor.** Runs each job as a child process (or a container for
    OpenWebRX+), restarts it with backoff if it dies, keeps its log tail.
+   Stopping sends SIGTERM, then SIGKILL after 5 s, and waits at most 2 s
+   more: a process stuck in the kernel (a wedged USB device) is logged in the
+   job's log and left behind rather than blocking sdrbox. At shutdown every
+   job is signalled first and then all are waited for together, so the
+   service stops within `TimeoutStopSec` whatever the number of radios.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
    of OpenWebRX+'s settings for the devices assigned to it, then restarts
    the container. OpenWebRX+ keeps doing the listening UI. Details:
