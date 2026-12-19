@@ -961,9 +961,7 @@ def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = Tru
                 # The firmware picks its clock each time a stream starts
                 # (activate_best_clock_source): CLKIN when a signal is there.
                 r.clock = "10 MHz reference detected on CLKIN (used from the next stream start)"
-                if r.mayhem is None:
-                    r.clock = "signal detected on CLKIN, source unconfirmed"
-                elif r.mayhem:
+                if r.mayhem:
                     # A PortaPack switches its own reference oscillator onto CLKIN
                     # when no external clock was found: hackrf_clock sees it too.
                     r.clock += (

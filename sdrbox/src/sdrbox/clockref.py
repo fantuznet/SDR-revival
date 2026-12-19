@@ -866,6 +866,9 @@ class ClockExtension(Extension):
 
         radio = _identify(dev, serial, run, old)
         fw.probe_clocks([radio], run, calibration=False)
+        if radio.kind == "hackrf" and radio.clock_state == "present" and radio.mayhem is None:
+            # The dashboard deliberately skipped the all-device firmware scan.
+            radio.clock = "signal detected on CLKIN, source unconfirmed"
         if not radio.clock_state or radio.clock_state == "unknown":
             raise _SkipProbe(_why_unread(radio))
         return radio

@@ -756,6 +756,7 @@ def test_api_view_opens_nothing_and_probe_reads_idle_radios(api):
     names = {d["name"]: d for d in res["devices"]}
     assert names["hackrf"]["state"] == "present" and names["hackrf"]["agrees"] is None
     assert "PortaPack" in names["hackrf"]["note"]
+    assert "source unconfirmed" in names["hackrf"]["reading"]["detail"]
     assert names["bladerf"]["state"] == "external"
     assert names["airspy"]["state"] == "external" and names["airspy"]["agrees"] is True
     assert names["hackrf"]["reading"]["checked"] is not None
