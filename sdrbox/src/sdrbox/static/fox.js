@@ -39,13 +39,14 @@
         <label class="small">Lon <input id="fx-lon" type="number" step="0.00001" style="width:100px"></label>
         <button class="small" id="fx-here" title="This device's position (needs https or localhost)">My position</button>
         <button class="small" id="fx-home" title="The box's own position">Box position</button>
-        <input id="fx-note" placeholder="note" style="flex:1;min-width:100px">
+        <input id="fx-note" placeholder="note" aria-label="Note for this reading" style="flex:1;min-width:100px">
         <button class="primary" id="fx-mark">Mark</button>
       </div>
+      <div class="small muted" id="fx-mark-why"></div>
       <div class="small muted" id="fx-location" role="status"></div>
       <div class="err small" id="fx-err"></div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px" id="fx-grid">
-        <div><div id="fx-est" class="small"></div><svg id="fx-plot" viewBox="0 0 300 300" style="width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:6px" role="img" aria-label="Readings and bearings"></svg></div>
+        <div><div id="fx-est" class="small"></div><svg id="fx-plot" viewBox="0 0 300 300" style="width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:6px" role="img" aria-label="Readings and bearings" hidden></svg></div>
         <div style="max-height:340px;overflow:auto"><table id="fx-readings"></table>
           <div class="small" id="fx-export" style="margin-top:6px"></div></div>
       </div>
@@ -57,7 +58,7 @@
   const SPAN = 40, OFFSET = 250e3;  // tune beside the fox: no DC spike on it
   let es = null, head = null, hist = [], peak = -200, cur = null, view = null, last = 0, sources = null;
   let audio = null, osc = null, gainNode = null, beepTimer = 0;
-  const when = (t) => new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  const when = (t) => sdrbox.when(t, {seconds: true});
   const info = (t, bad) => { $("fx-info").textContent = t; $("fx-info").className = bad ? "err small" : "muted small"; };
 
   async function loadSources() {
@@ -119,6 +120,16 @@
     if (es) { es.close(); es = null; }
     $("fx-stop").disabled = true; $("fx-go").textContent = "Start meter";
     if (msg) info(msg);
+    canMark();
+  }
+
+  // Mark needs something to keep: a level from the meter, a bearing, a place or a note.
+  function canMark() {
+    const typed = ["bearing", "lat", "lon", "note"].some((k) => $("fx-" + k).value.trim() !== "");
+    const ok = typed || !!(cur && es);
+    $("fx-mark").disabled = !ok;
+    $("fx-mark").title = ok ? "Keep this reading" : "Nothing to mark yet: start the meter, or type a bearing, a position or a note";
+    $("fx-mark-why").textContent = ok ? "" : "Start the meter for a level, or type a bearing, a position or a note, then Mark.";
   }
 
   function start() {
@@ -136,7 +147,7 @@
       info(`${head.label} · fox at ${f} MHz (tuned ${(head.frequency / 1e6).toFixed(3)}) · ${(head.sample_rate / head.bins / 1e3).toFixed(1)} kHz per bin` +
         (head.source === "simulated" ? " · simulated band" : ""));
     });
-    es.addEventListener("row", (e) => { if (head) show(level(JSON.parse(e.data))); });
+    es.addEventListener("row", (e) => { if (head) { show(level(JSON.parse(e.data))); if ($("fx-mark").disabled) canMark(); } });
     es.addEventListener("end", (e) => { stop(`Stopped: ${JSON.parse(e.data).reason}.`); loadSources(); });
     es.addEventListener("error", async (e) => {
       if (e.data) { stop(); info(JSON.parse(e.data).error, true); return; }
@@ -171,7 +182,7 @@
     const homeNear = view.home && all.length && Math.max(...all.map((p) => km(p, [view.home.lat, view.home.lon]))) <
       3 * Math.max(0.2, ...all.map((p) => Math.max(...all.map((q) => km(p, q)))));
     if (homeNear) all.push([view.home.lat, view.home.lon]);
-    if (!pts.length) return `<text x="150" y="150" text-anchor="middle" font-size="12" style="fill:var(--muted)">Readings with a position show here</text>`;
+    if (!pts.length) return "";
     const lat0 = all.reduce((s, p) => s + p[0], 0) / all.length, lon0 = all.reduce((s, p) => s + p[1], 0) / all.length;
     const k = Math.cos(lat0 * Math.PI / 180);
     const xy = (lat, lon) => [(lon - lon0) * k * 111320, (lat - lat0) * 111320];
@@ -217,7 +228,11 @@
     else est = `<span class="muted">Two bearings from different places give a crossing.</span>`;
     if (s) est += `<div>Strongest so far: #${s.index + 1}, +${s.rise_db} dB over its floor${s.lat !== undefined ? ` at ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}` : ""}.</div>`;
     $("fx-est").innerHTML = est;
-    $("fx-plot").innerHTML = plot();
+    const drawn = plot();
+    $("fx-plot").innerHTML = drawn;
+    // No empty 300 px box before the first reading with a place: the line above says what comes.
+    $("fx-plot").hidden = !drawn;
+    if (!drawn) $("fx-est").innerHTML += `<div class="muted">Readings with a position and a bearing draw a map here.</div>`;
     const rows = view.readings;
     sdrbox.patch($("fx-readings"), rows.length
       ? "<tr><th>#</th><th>When</th><th>dB</th><th>+floor</th><th>°</th><th>Place</th><th></th></tr>" + rows.map((r, i) => `<tr>
@@ -252,11 +267,13 @@
     // Cleared now, not after the answer: the next bearing may be typed meanwhile.
     const typed = {note: $("fx-note").value, bearing: $("fx-bearing").value};
     $("fx-note").value = ""; $("fx-bearing").value = "";
+    canMark();
     const r = await api("/api/fox/reading", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const d = await r.json();
     if (!r.ok) {
       $("fx-err").textContent = d.detail || "not saved";
       if (!$("fx-note").value && !$("fx-bearing").value) { $("fx-note").value = typed.note; $("fx-bearing").value = typed.bearing; }
+      canMark();
       return;
     }
     view = d; draw();
@@ -281,9 +298,11 @@
     $("fx-lat").dataset.where = source;
   }
   for (const k of ["lat", "lon"]) $("fx-" + k).addEventListener("input", () => positionSource("typed"));
+  for (const k of ["bearing", "lat", "lon", "note"]) $("fx-" + k).addEventListener("input", canMark);
+  canMark();
   $("fx-home").addEventListener("click", () => {
     if (!view || !view.home) return;
-    $("fx-lat").value = view.home.lat; $("fx-lon").value = view.home.lon; positionSource("box");
+    $("fx-lat").value = view.home.lat; $("fx-lon").value = view.home.lon; positionSource("box"); canMark();
   });
   $("fx-here").addEventListener("click", async () => {
     const revision = positionRevision;
@@ -294,7 +313,7 @@
       if (positionRevision !== revision) return;
       $("fx-lat").value = pos.coords.latitude.toFixed(6);
       $("fx-lon").value = pos.coords.longitude.toFixed(6);
-      positionSource("phone");
+      positionSource("phone"); canMark();
     } catch (e) {
       if (positionRevision === revision) $("fx-location").textContent = e.message +
         (view?.home ? " Enter coordinates or choose Box position." : " Enter coordinates manually.");

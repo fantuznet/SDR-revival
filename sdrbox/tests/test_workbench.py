@@ -538,6 +538,27 @@ def test_live_runs_follow_the_stations(served):
     assert store.runs(station="aprs")[0]["state"] == "stopped"
 
 
+def test_start_keeps_runs_of_stations_already_running(tmp_path):
+    """Stations autostart before the extensions: start() must not close their fresh runs."""
+    settings = Settings(data_dir=tmp_path / "data", demo=True)
+    m = Manager(cfg.parse(STATIONS), SimulatedBackend(DEMO_DEVICES), settings,
+                supervisor=Supervisor(LeaseManager(), backoff=(0.05,)))  # fmt: skip
+    store = Store(tmp_path / "db.sqlite")
+    StoreExtension(store, m, retention_days=None).attach(m)
+    stale = store.start_run("live", "cw", "rtl", {})  # left over from a crash
+    ext = wb.make_extension(type("A", (), {})(), m.config, m)
+    ext.attach(m)
+    m.start_station("aprs")
+    run_id = m.run_ids["aprs"]
+    ext.start()
+    try:
+        assert store.run(run_id)["state"] == "running"
+        assert store.run(stale)["state"] == "interrupted"
+    finally:
+        ext.stop()
+        m.shutdown()
+
+
 def test_dangling_runs_are_closed(tmp_path):
     s = Store(tmp_path / "x.sqlite")
     s.start_run("live", "a", "rtl", {})

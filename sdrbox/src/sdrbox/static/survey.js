@@ -72,7 +72,7 @@
   const mappedRadios = () => shown.receivers.filter((r) => !$("sv-receiver").value || r.device === $("sv-receiver").value);
 
   const VERDICT = {good: "ok", fair: "warn", poor: "fail", "no data": ""};
-  const when = (t) => (t ? new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "");
+  const when = (t) => sdrbox.when(t, {none: ""});
   const mins = (s) => (s >= 3600 ? `${(s / 3600).toFixed(s % 3600 ? 1 : 0)} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
   const km = (v) => (v == null ? "—" : `${Math.round(v)} km`);
   async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
@@ -107,12 +107,12 @@
         ${r.bias_tee ? '<div class="note warn">Noise check uses antenna DC. Check the load before starting.</div>' : ""}</td>
       <td><select class="sv-job" aria-label="What ${esc(r.device)} listens to" style="max-width:220px">${jobOpts}</select>
         ${busy.length ? `<div><label title="Stop ${esc(busyText)} for the survey and start it again afterwards"><input type="checkbox" class="sv-take" ${prev.take_over ? "checked" : ""}> take over</label></div>` : ""}</td>
-      <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:200px">${types}</select>
-        <div><input class="sv-label" placeholder="antenna name (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
+      <td><select class="sv-type" aria-label="Antenna type on ${esc(r.device)}" style="max-width:270px">${types}</select>
+        <div><input class="sv-label" placeholder="antenna name (optional)" aria-label="Name of the antenna on ${esc(r.device)} (optional)" value="${val(ant.label && ant.label !== (ov.antenna_types[ant.type] || {}).label ? ant.label : "")}" style="width:180px"></div></td>
       <td class="sv-dir"><label>points <input class="sv-heading" inputmode="decimal" value="${val(ant.heading)}" placeholder="°" style="width:52px" aria-label="Heading in degrees from north"></label>
         <label>beam <input class="sv-beam" inputmode="decimal" value="${val(ant.beamwidth)}" placeholder="°" style="width:46px" aria-label="Beamwidth in degrees"></label></td>
       <td><label><input class="sv-height" inputmode="decimal" value="${val(ant.height_m ?? 5)}" style="width:48px" aria-label="Height above ground in metres"> m</label></td>
-      <td><select class="sv-place" aria-label="Where the antenna sits" style="max-width:190px">${places}</select></td>
+      <td><select class="sv-place" aria-label="Where the antenna sits" style="max-width:250px">${places}</select></td>
     </tr>`;
   }
 
@@ -122,6 +122,15 @@
     tr.querySelector(".sv-dir").style.visibility = dir ? "visible" : "hidden";
     const beam = tr.querySelector(".sv-beam");
     if (dir && !beam.value && t.beamwidth) beam.placeholder = `${t.beamwidth}°`;
+    // A long choice may be cut off in a narrow select: the full text on hover.
+    for (const sel of tr.querySelectorAll("select")) sel.title = sel.selectedOptions[0]?.textContent || "";
+  }
+
+  // The Direction column only when one of the antennas is directional.
+  function syncDirectionColumn() {
+    const rows = [...$("sv-radios").querySelectorAll("tr[data-dev]")];
+    const any = rows.some((tr) => ov.antenna_types[tr.querySelector(".sv-type").value]?.pattern === "directional");
+    for (const el of $("sv-radios").querySelectorAll(".sv-dir, .sv-dir-h")) el.hidden = !any;
   }
 
   function buildWizard() {
@@ -135,12 +144,14 @@
       for (const r of answers(true).receivers) draft.set(r.device, r);
     }
     $("sv-radios").innerHTML = ov.radios.length
-      ? `<tr><th>Radio</th><th>Listens to</th><th>Antenna</th><th>Direction</th><th>Height</th><th>Where</th></tr>` + ov.radios.map(radioRow).join("")
+      ? `<tr><th>Radio</th><th>Listens to</th><th>Antenna</th><th class="sv-dir-h">Direction</th><th>Height</th><th>Where</th></tr>` + ov.radios.map(radioRow).join("")
       : `<tr><td class="empty">No radios in the stations file.</td></tr>`;
     $("sv-radios").querySelectorAll("tr[data-dev]").forEach((tr) => {
       syncDirectional(tr);
-      tr.querySelector(".sv-type").addEventListener("change", () => syncDirectional(tr));
+      tr.querySelector(".sv-type").addEventListener("change", () => { syncDirectional(tr); syncDirectionColumn(); });
+      for (const sel of tr.querySelectorAll(".sv-job, .sv-place")) sel.addEventListener("change", () => syncDirectional(tr));
     });
+    if (ov.radios.length) syncDirectionColumn();
     if (first) {
       const ls = ov.last_setup || {};
       const durs = ov.durations.map((s) => `<option value="${s}" ${(ls.duration_s || (ov.demo ? 60 : 900)) === s ? "selected" : ""}>${mins(s)}</option>`).join("");

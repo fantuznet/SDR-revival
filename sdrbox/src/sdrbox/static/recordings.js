@@ -12,11 +12,11 @@
       <h3>Delete by age</h3>
       <div class="row" style="align-items:center;flex-wrap:wrap" id="rc-form">
         <span class="small">Recordings older than</span>
-        <select id="rc-age" aria-label="Older than">
+        <select id="rc-age" aria-label="Older than" style="flex:0 0 auto;width:auto">
           <option value="1d">1 day</option><option value="7d">7 days</option><option value="14d" selected>14 days</option>
           <option value="30d">30 days</option><option value="90d">90 days</option></select>
         <span class="small">and larger than</span>
-        <select id="rc-size" aria-label="Larger than">
+        <select id="rc-size" aria-label="Larger than" style="flex:0 0 auto;width:auto">
           <option value="">any size</option><option value="10M">10 MB</option><option value="100M">100 MB</option><option value="1G">1 GB</option></select>
         <span class="small">in</span><span id="rc-pick" class="small" style="display:flex;flex-wrap:wrap;gap:4px 10px"></span>
         <button id="rc-preview">Preview</button>
@@ -66,7 +66,7 @@
       <div style="max-height:280px;overflow:auto"><table>
         <tr><th></th><th>Recording</th><th>Size</th><th>Changed</th><th></th></tr>
         ${items.map((i) => `<tr><td>${i.protected || i.recent ? "" : `<input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.name)}">`}</td>
-          <td class="small"><code>${esc(i.name)}</code></td><td>${size(i.bytes)}</td><td class="small">${new Date(i.modified * 1000).toLocaleString()}</td>
+          <td class="small"><code>${esc(i.name)}</code></td><td>${size(i.bytes)}</td><td class="small">${esc(sdrbox.when(i.modified))}</td>
           <td class="small">${i.recent ? `<span class="tag">being written</span>` : ""}${i.protected ? `<span class="tag">${esc(i.protected)}</span>` : ""}
             ${i.sigmf && i.protected !== "annotated" && i.protected !== ".keep folder" ? `<button class="small" data-keep="${esc(i.id)}" data-on="${i.protected === "kept" ? 0 : 1}">${i.protected === "kept" ? "Unkeep" : "Keep"}</button>` : ""}</td></tr>`).join("")}
       </table></div>

@@ -18,7 +18,7 @@
       <div class="muted small" id="sp-info" style="margin-top:6px">Pick a radio no station is using, or a recording, and press Start.</div>
       <div style="position:relative;margin-top:8px" id="sp-wrap">
         <canvas id="sp-trace" width="1024" height="160" style="width:100%;height:160px;display:block;border-radius:6px 6px 0 0;background:#0b0e13"></canvas>
-        <canvas id="sp-wf" width="1024" height="260" style="width:100%;height:260px;display:block;border-radius:0 0 6px 6px;background:#000;image-rendering:pixelated"></canvas>
+        <canvas id="sp-wf" width="1024" height="260" hidden style="width:100%;height:260px;display:block;border-radius:0 0 6px 6px;background:#000;image-rendering:pixelated"></canvas>
         <div id="sp-cursor" class="small" style="position:absolute;top:4px;right:8px;color:#cfd6e4;pointer-events:none"></div>
       </div>
       <div class="muted small" id="sp-axis" style="display:flex;justify-content:space-between"></div>
@@ -32,7 +32,7 @@
             Math.round(255 * Math.min(1, Math.max(0, 1.3 * x - 0.05))),
             Math.round(255 * Math.min(1, Math.max(0, x < 0.5 ? 0.25 + x : 1.4 - 1.4 * x)))];
   });
-  let sources = null, es = null, head = null, peak = null, last = null, wanted = false;
+  let sources = null, es = null, head = null, peak = null, last = null, wanted = false, started = false;
   // A receiver chosen on Overview preselects the source, never starts it.
   let requested = null;
   if (location.hash.startsWith("#p-live-spectrum?")) {
@@ -140,8 +140,20 @@
     });
   }
 
+  // Before the first Start: a short hint on the trace instead of 420 px of black.
+  function placeholder() {
+    const tr = $("sp-trace"), c = tr.getContext("2d");
+    if (tr.clientWidth) tr.width = tr.clientWidth;  // 1:1 pixels: the text is not stretched
+    c.fillStyle = "#0b0e13"; c.fillRect(0, 0, tr.width, tr.height);
+    c.fillStyle = "#8a93a6"; c.textAlign = "center"; c.textBaseline = "middle";
+    c.font = "14px system-ui, sans-serif";
+    c.fillText("Pick a radio and press Start", tr.width / 2, tr.height / 2);
+    c.textAlign = "start"; c.textBaseline = "alphabetic";
+  }
+
   function setup() {
     const wf = $("sp-wf"), tr = $("sp-trace");
+    wf.hidden = false; started = true;
     wf.width = tr.width = head.bins;
     const ctx = wf.getContext("2d"); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, wf.width, wf.height);
     const lo = head.frequency - head.sample_rate / 2, hi = head.frequency + head.sample_rate / 2;
@@ -251,8 +263,10 @@
   sdrbox.panels.push({
     async render() {
       // The radios' busy state changes with the stations; refresh now and then.
+      if (!started && $("sp-trace").clientWidth && $("sp-trace").width !== $("sp-trace").clientWidth) placeholder();
       if (Date.now() - lastLoad > 10000 && !es) { lastLoad = Date.now(); await loadSources(); }
     },
   });
+  placeholder();
   loadSources();
 })();

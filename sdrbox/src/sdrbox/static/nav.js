@@ -14,6 +14,7 @@
     ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration"],
     ["ham", "Ham radio", "Space weather, WSPR and APRS, callsigns"],
     ["lab", "Lab", "Captures, recordings, benchmarks, inventions"],
+    ["system", "System", "Storage, backups, diagnostics, bias tee, alerts, host limits"],
     ["map", "Map", "Everything decoded with a position, on a map"],
     ["tx", "Transmit", "Transmit (HackRF, bladeRF; licensed amateurs)"],
   ];

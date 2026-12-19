@@ -13,7 +13,7 @@
           <option value="1h">last hour</option><option value="6h" selected>last 6 hours</option>
           <option value="24h">last 24 hours</option><option value="7d">last 7 days</option></select>
         <select id="tk-kind" title="Which decoder"><option value="">all kinds</option></select>
-        <input id="tk-q" type="search" placeholder="sender or name" style="flex:1;min-width:120px">
+        <input id="tk-q" type="search" placeholder="sender or name" aria-label="Find a sender or name" style="flex:1;min-width:120px">
         <label class="small" title="Tyre-pressure sensors are other people's cars: hidden unless asked for"><input type="checkbox" id="tk-tpms"> tyre sensors</label>
       </div>
       <div class="muted small" id="tk-note" style="margin-top:6px"></div>
@@ -36,7 +36,7 @@
     "burst decoded": "Hunter bursts decoded",
     "together": "Always heard together",
   };
-  const when = (t) => new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  const when = (t) => sdrbox.when(t);
   const focus = new URLSearchParams(location.search).get("focus");
   let last = 0, res = null, picked = focus, loading = false;
 
