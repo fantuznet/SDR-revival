@@ -65,6 +65,7 @@
     if (d.is_data_disk) disk = `<span class="tag ok">mounted</span> from <code>${esc(d.mounted_from)}</code>, label ${esc(d.label)}`;
     else if (d.mounted_from) disk = `<span class="tag warn">other disk</span> <code>${esc(d.mounted_from)}</code> is mounted there, but it is not an SDR box data disk`;
     else if (d.device) disk = `<span class="tag warn">not mounted</span> <code>${esc(d.device)}</code> (label ${esc(d.label)}) is plugged in: <code>sudo sdrbox storage mount</code>`;
+    else if (d.windows) disk = `<span class="tag">not on Windows</span> <span class="muted">The data disk, the cleaner and flash wear are Linux tools.</span>`;
     else if (d.simulate) disk = `<span class="tag">not checked</span> <span class="muted">Simulated radios: the disks are not probed.</span>`;
     else disk = `<span class="tag">none</span> <span class="muted">No disk labelled ${esc(d.label)}: recordings go to the system disk.</span>`;
     rows.push(["Data disk", disk]);
@@ -78,12 +79,15 @@
         ${u.path !== d.data_dir ? `<span class="muted">· measured on <code>${esc(u.path)}</code></span>` : ""}</div>
         ${low ? '<div class="small warn-text">Below the free-space goal.</div>' : ""}`]);
     } else rows.push(["Space", `<span class="err">${esc(d.usage_error || "unknown")}</span>`]);
-    const c = d.clean;
+    const c = d.clean, w = d.wear;
+    if (d.windows) {
+      sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>`);
+      return;
+    }
     rows.push(["Last cleaner run", c ? `${esc(when(c.time))} <span class="muted small">(${esc(ago(c.time))})</span>${c.dry_run ? ' <span class="tag">dry run</span>' : ""}
         <div class="small">${size(c.freed_bytes || 0)} freed, ${esc(c.deleted_count || 0)} files deleted. ${esc((c.notes || []).join("; ") || "Nothing to do.")}</div>
         ${(c.still_low || []).length ? `<div class="small warn-text">Still low after cleaning: ${esc(c.still_low.join(", "))}</div>` : ""}`
       : '<span class="muted">No run yet. sdrbox-clean.timer runs it every hour.</span>']);
-    const w = d.wear;
     rows.push(["System runs from", `${esc(w.media_name)}${w.flash ? ' <span class="tag warn">flash</span>' : ""} · offload to the data disk ${w.offload ? "on" : "off"}`]);
     sdrbox.patch($("sy-st"), `<table>${rows.map(([k, v]) => `<tr><th style="width:150px">${k}</th><td>${v}</td></tr>`).join("")}</table>
       ${w.hints.map((h) => `<div class="note warn">${esc(h.check)}: ${esc(h.advice)}</div>`).join("")}
@@ -106,7 +110,7 @@
     if (!d) return;
     bk = d;
     const j = d.job || {};
-    $("sy-bk-now").disabled = !d.editable || !!j.running;
+    $("sy-bk-now").disabled = !d.editable || !!j.running || !!d.unsupported;
     $("sy-bk-now").title = d.editable ? "Write an archive into " + d.dir : "Needs sdrbox serve --allow-edit";
     $("sy-bk-info").innerHTML = `Folder <code>${esc(d.dir)}</code>${d.editable ? "" : " · buttons need <code>sdrbox serve --allow-edit</code>"}${d.simulate ? " · simulation: only its stations file and message database" : ""}`;
     let job = "";
@@ -183,13 +187,14 @@
   const reports = every(3600000, async () => {
     const d = await load("/api/system/report", "sy-dr-err");
     if (!d) return;
-    $("sy-dr-go").disabled = !!d.running;
+    $("sy-dr-go").disabled = !!d.running || !!d.unsupported;
+    if (d.unsupported) $("sy-dr-info").textContent = "Not on Windows: sdrbox doctor is a Linux tool of the SDR box.";
     if (d.running) {
       $("sy-dr-info").textContent = `Writing the report… ${Math.round(Date.now() / 1000 - d.started)} s`;
       setTimeout(() => reports(), 1500);
       return;
     }
-    $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
+    if (!d.unsupported) $("sy-dr-info").textContent = d.finished ? `Written ${when(d.finished)}${d.simulate ? " (simulated radios: radio, USB and log probes left out)" : ""}.` : "";
     if (d.ok === false) $("sy-dr-err").textContent = "The report failed: " + d.error;
     if (d.ok && d.result !== report) {
       report = d.result;

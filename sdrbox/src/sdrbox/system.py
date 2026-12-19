@@ -44,6 +44,11 @@ ARCHIVE_RE = re.compile(r"sdrbox-backup-[A-Za-z0-9_.-]{1,200}\.tar\.gz")
 MAX_LISTED = 200
 MAX_PLAN_ROWS = 2000
 PLAN_TIMEOUT = 60.0
+# The Windows bundle has no data disk, cleaner, flash-wear check, backups or
+# doctor (docs/windows.md: Linux system integration). The page says so.
+WINDOWS = os.name == "nt"
+LINUX_ONLY = "Not on Windows: {} is a Linux tool of the SDR box."
+
 PROBE_TIMEOUT = 20.0
 # The whole diagnostics report: probes left when this runs out are skipped.
 REPORT_BUDGET = 180.0
@@ -127,10 +132,31 @@ class Job:
 # -- Storage ---------------------------------------------------------------------
 
 
+def _usage(data: Path) -> dict[str, Any]:
+    from . import clean, storage
+
+    where = data
+    while not where.exists() and where.parent != where:
+        where = where.parent
+    try:
+        used, total = storage.usage(where)
+    except OSError as exc:
+        return {"usage": None, "usage_error": str(exc)}
+    return {
+        "usage": {"path": str(where), "used": used, "total": total, "free": total - used},
+        "free_goal": clean.min_free_bytes(total),
+    }
+
+
 def storage_report(data: Path, simulate: bool) -> dict[str, Any]:
     from . import clean, storage, wear
 
     out: dict[str, Any] = {"data_dir": str(data), "label": storage.LABEL, "simulate": simulate}
+    if WINDOWS:
+        out.update(windows=True, mounted_from=None, is_data_disk=False, device=None)
+        out.update(clean=None, wear=None)
+        out.update(_usage(data))
+        return out
     try:
         mounted = storage.mounted_device(data)
     except storage.StorageError as exc:
@@ -139,15 +165,7 @@ def storage_report(data: Path, simulate: bool) -> dict[str, Any]:
     out["is_data_disk"] = bool(mounted) and storage.is_data_disk(data)
     # blkid looks at the real disks: not in a simulation.
     out["device"] = None if simulate else storage.find_device()
-    where = data
-    while not where.exists() and where.parent != where:
-        where = where.parent
-    try:
-        used, total = storage.usage(where)
-        out["usage"] = {"path": str(where), "used": used, "total": total, "free": total - used}
-        out["free_goal"] = clean.min_free_bytes(total)
-    except OSError as exc:
-        out["usage"], out["usage_error"] = None, str(exc)
+    out.update(_usage(data))
     rep = clean.last()
     out["clean"] = (
         {
@@ -472,6 +490,10 @@ class SystemExtension(Extension):
     def routes(self, app) -> None:
         from fastapi import Body, HTTPException
 
+        def linux_only(what: str) -> None:
+            if WINDOWS:
+                raise HTTPException(501, LINUX_ONLY.format(what))
+
         def editing() -> None:
             if not self.allow_edit:
                 raise HTTPException(403, "This needs sdrbox serve --allow-edit.")
@@ -493,7 +515,11 @@ class SystemExtension(Extension):
 
         @app.get("/api/system/backups")
         def system_backups():
-            res = list_archives(self.archives)
+            if WINDOWS:
+                res = {"dir": str(self.archives), "archives": [], "unsupported": True}
+                res["problem"] = LINUX_ONLY.format("sdrbox backup")
+            else:
+                res = list_archives(self.archives)
             res.update(
                 job=self.archive_job.state(),
                 editable=self.allow_edit,
@@ -505,6 +531,7 @@ class SystemExtension(Extension):
         @app.post("/api/system/backups")
         def system_backup_now():
             editing()
+            linux_only("sdrbox backup")
             items = self.backup_items()
             if not self.archive_job.start("backup", lambda: make_backup(items, self.archives)):
                 raise HTTPException(409, "A backup or check is running already.")
@@ -513,6 +540,7 @@ class SystemExtension(Extension):
         @app.post("/api/system/backups/verify")
         def system_verify(body: dict = Body(...)):  # noqa: B008
             editing()
+            linux_only("sdrbox backup")
             try:
                 name = body.get("name") if isinstance(body, dict) else None
                 path = archive_path(self.archives, name)
@@ -524,6 +552,7 @@ class SystemExtension(Extension):
 
         @app.get("/api/system/backups/plan")
         async def system_plan(name: str):
+            linux_only("sdrbox restore")
             try:
                 path = archive_path(self.archives, name)
             except (ValueError, OSError) as exc:
@@ -558,10 +587,12 @@ class SystemExtension(Extension):
                 **self.report_job.state(),
                 "simulate": self.simulate,
                 "command": "sudo sdrbox doctor",
+                "unsupported": WINDOWS,
             }
 
         @app.post("/api/system/report")
         def system_report_start():
+            linux_only("sdrbox doctor")
             started = self.report_job.start(
                 "report", lambda: diagnostics(self.config_path, self.simulate)
             )

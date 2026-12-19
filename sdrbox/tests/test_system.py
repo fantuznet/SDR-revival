@@ -1,5 +1,6 @@
 """The System page's API (sdrbox/system.py): read-only panels, guarded actions."""
 
+import os
 import sqlite3
 import threading
 import time
@@ -18,6 +19,11 @@ from sdrbox import alerts, system
 from sdrbox import config as cfg
 
 TOKEN = "system-test-token"
+
+
+# Data disk, cleaner, flash wear, backups and doctor are Linux tools; on
+# Windows the page says so (test_windows_says_linux_only).
+linux_only = pytest.mark.skipif(os.name == "nt", reason="a Linux tool of the box")
 
 
 def make_client(example_config_path, tmp_path, *, allow_edit=True, demo=True, sections=None):
@@ -84,6 +90,7 @@ def test_every_endpoint_needs_the_login(client):
     assert r.status_code == 403
 
 
+@linux_only
 def test_storage_in_simulation(client, tmp_path):
     d = client.get("/api/system/storage").json()
     assert d["data_dir"] == str(tmp_path / "data")
@@ -94,6 +101,7 @@ def test_storage_in_simulation(client, tmp_path):
     assert "sdrbox storage status" in d["commands"]
 
 
+@linux_only
 def test_back_up_verify_and_plan(client, tmp_path, example_config_path):
     d = client.get("/api/system/backups").json()
     assert d["dir"] == str(tmp_path / "backups")  # --simulate: the --backup-dir folder
@@ -120,6 +128,7 @@ def test_back_up_verify_and_plan(client, tmp_path, example_config_path):
     assert sorted(p.name for p in (tmp_path / "backups").iterdir()) == [arc["name"]]
 
 
+@linux_only
 def test_archive_names_are_checked(client, tmp_path):
     for name in ("../stations.yaml", "x.tar.gz", "sdrbox-backup-../../etc.tar.gz"):
         r = client.get("/api/system/backups/plan", params={"name": name})
@@ -132,6 +141,7 @@ def test_archive_names_are_checked(client, tmp_path):
     assert client.get("/api/system/backups/plan", params={"name": link.name}).status_code == 404
 
 
+@linux_only
 def test_a_broken_archive_is_reported(client, tmp_path):
     bad = tmp_path / "backups" / "sdrbox-backup-bad.tar.gz"
     bad.write_bytes(b"not a gzip file")
@@ -152,6 +162,7 @@ def test_actions_need_allow_edit(example_config_path, tmp_path):
         assert list((tmp_path / "backups").iterdir()) == []
 
 
+@linux_only
 def test_diagnostics_report_in_simulation(client, monkeypatch):
     from sdrbox import doctor
 
@@ -173,6 +184,25 @@ def test_diagnostics_report_in_simulation(client, monkeypatch):
     assert "abc123" not in text and "<redacted>" in text
     # Only probes of this computer, never a radio's tool.
     assert set(ran) <= {"cat", "uname", "uptime", "free", "df"}
+
+
+def test_windows_says_linux_only(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(system, "WINDOWS", True)
+    d = client.get("/api/system/storage").json()
+    assert d["windows"] is True and d["wear"] is None and d["clean"] is None
+    assert d["usage"]["total"] > 0  # free space works everywhere
+    d = client.get("/api/system/backups").json()
+    assert d["unsupported"] is True and "Not on Windows" in d["problem"]
+    assert d["archives"] == []
+    for r in (
+        client.post("/api/system/backups"),
+        client.post("/api/system/backups/verify", json={"name": "sdrbox-backup-x.tar.gz"}),
+        client.get("/api/system/backups/plan", params={"name": "sdrbox-backup-x.tar.gz"}),
+        client.post("/api/system/report"),
+    ):
+        assert r.status_code == 501 and "Linux tool" in r.json()["detail"]
+    assert client.get("/api/system/report").json()["unsupported"] is True
+    assert not (tmp_path / "backups").exists() or list((tmp_path / "backups").iterdir()) == []
 
 
 def test_report_probes_share_one_time_budget():
