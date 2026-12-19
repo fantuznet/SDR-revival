@@ -263,6 +263,21 @@ def test_routes(tmp_path):
     assert ext.status()["reports"] == 1
 
 
+def test_legacy_report_names(tmp_path):
+    from fastapi import FastAPI
+
+    # Older versions used str.isalnum() for label characters, including Unicode.
+    rid = "perf-20261213T180000Z-Zürich-東京"
+    (tmp_path / f"{rid}.json").write_text(json.dumps(report("legacy", 10)))
+    ext = perf.make_extension(SimpleNamespace(perf_dir=str(tmp_path)), None, None)
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as c:
+        assert [r["id"] for r in c.get("/api/perf").json()["reports"]] == [rid]
+        assert c.get(f"/api/perf/{rid}").json()["label"] == "legacy"
+        assert c.get("/api/perf/perf-..%5Cbad").status_code == 400
+
+
 def test_report_reading_is_bounded(tmp_path, monkeypatch):
     big = tmp_path / "perf-20261213T180000Z-big.json"
     big.write_text(json.dumps(report("big", 1)) + " " * 64)

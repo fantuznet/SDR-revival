@@ -72,7 +72,9 @@ MAX_REPORTS = 200
 MAX_REPORT_BYTES = 4 << 20
 MAX_COMPARE = 8
 STATUS_CACHE_S = 30.0
-REPORT_ID = re.compile(r"perf-[\w-]{1,200}", re.ASCII)
+# Older labels include Unicode letters and digits. Require an exact match
+# against a listed stem and leave room for the prefix and suffix in 255 chars.
+REPORT_ID = re.compile(r"perf-[\w-]{1,245}")
 # Bytes per second a recording of each radio writes (ci16: 4 B/sample, ci8 2 B).
 RECORD_RATES = {"airspy 10 MS/s ci16": 40e6, "bladeRF 40 MS/s ci16": 160e6}
 
@@ -597,7 +599,7 @@ def save(report: dict, out_dir: Path) -> Path | None:
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = report["created"].replace(":", "").replace("-", "")
-        # ASCII only (REPORT_ID) and short enough for any filesystem's name limit.
+        # Keep new names ASCII and short enough for any filesystem's name limit.
         label = str(report["label"])[:64]
         safe = "".join(c if c.isascii() and c.isalnum() else "-" for c in label).strip("-")
         path = out_dir / f"perf-{stamp}-{safe}.json"
