@@ -21,6 +21,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The bladeRF 2.0 micro (2cf0:5250) and RTL2832U sticks with ID 0bda:2832
   get group access through the udev rule, appear in `sdrbox doctor`'s USB
   check and are tested by `02-check-devices.sh`.
+- Measure recordings on the Lab page's capture waterfall. Hover reads
+  frequency, time and level; a dragged box gives Δt, bandwidth and a symbol
+  rate. Zoom recomputes any time slice at full resolution.
+- Stop a running replay from the Runs panel. Write a finished replay's
+  decodes into its recording as SigMF annotations, or remove them again
+  (`POST /api/captures/{id}/annotate`).
+- Measure in the Live spectrum. The panel adds trace averaging in power,
+  max and min hold, and two markers with a delta. It shows the noise floor
+  in dBFS per bin and per Hz, and channel power with S/N around marker 1.
+  You can download the trace as CSV and set a fixed gain.
+- Transmit page: the line under the frequency checks the mode's signal
+  width and the LO against the band edges before Arm, and names the LO.
+  The on-air card counts down to the watchdog stop, and a STOP that does not
+  reach sdrbox is shown under the button.
 
 ### Changed
 
@@ -94,6 +108,48 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `apt purge sdrbox` removes the firewall and backup-timer links an admin
   enabled; `uninstall.sh` removes every script it installed and no longer
   stops halfway; `01-install.sh --skip-extras` without a list is an error.
+- Protect a dashboard transmission from launch through process exit. Slow
+  receiver shutdown leaves the full guard interval available.
+- Keep older benchmark reports with Unicode labels visible. The recorded
+  Lab demo now includes waterfalls for its synthetic captures.
+- Read the Live spectrum's cursor at the right FFT bin. The trace was
+  stretched by one bin across the span, so the cursor could read the level
+  of the neighbouring bin. The capture browser's waterfall now reads dBFS
+  like the live view; at 512 bins it read about 21 dB high.
+- Keep an Antenna survey's coverage result when the noise check returns a
+  partial or malformed reading. Such a line used to fail the whole survey
+  after the listening time; it is now skipped.
+- Refuse a Live spectrum gain that is not finite or not between -20 and
+  130 dB. Such a gain used to reach the radio driver unchecked.
+- `sdrdsp tx-test` refuses an `--lo-offset` and `--rate` pair that would
+  wrap the signal past half the sample rate, outside the checked band. It
+  also refuses a `--rate` the radio cannot send. Near a band's lower edge
+  the LO goes above the signal, so 2 m CW at 144.050 MHz can be sent.
+- TX guard: receivers are paused by distance from the edges of what goes on
+  air, LO included, so wide playbacks pause their neighbours. While the
+  Transmit page is on air, `/api/tx/begin` and `/api/tx/end` answer 409.
+  The page keeps each transmission 20 s inside `tx_guard: max_seconds`, so
+  receivers never resume during a transmission. Unticking the dummy-load box
+  drops an armed request.
+- The Transmit page's watchdog also counts on the monotonic clock, so a
+  wall clock stepped back (NTP, a boot without RTC) cannot hold it off.
+- `sdrdsp tx-test` refuses `--wpm` outside 5 to 60 and a negative
+  `--carrier-seconds` with a message instead of a traceback.
+- The Inventions panel clamps catalogue ratings to whole stars from 0 to 5
+  and escapes the run time, so a bad catalogue value can neither break the
+  list nor reach the page as markup.
+- Accept the id printed by `sdrbox captures list` in `captures show`,
+  `captures annotate` and `replay`. Ids were never found before; only paths
+  worked.
+- Stop re-reading every saved benchmark report and walking every capture
+  folder for each dashboard status update. Both are now cached. The
+  Benchmarks panel reads the newest 200 reports, at most 4 MiB each, and
+  compares at most eight. A report removed after it was ticked no longer
+  breaks Compare. A report opens only if the folder listing returned it,
+  and saved names keep an ASCII label of at most 64 characters.
+- Write annotations from a run even when a decode carries a malformed
+  duration, time or frequency. Such fields are left out instead of failing
+  the whole write. Show an error when the Keep button is refused.
 
 ## [0.15.0] - 2026-12-19
 

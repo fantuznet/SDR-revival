@@ -995,6 +995,34 @@ def test_survey_noise_ignores_mismatched_receivers_and_releases_lease(box, monke
     assert not manager.leases.all()
 
 
+def test_survey_noise_keeps_only_checked_readings(box):
+    """A partial or malformed helper line (an older sdrdsp, a cut-off line)
+    is dropped; it once raised KeyError out of the noise check."""
+    manager, eng = box(demo=False)
+    rx = [{"device": "airspy", "job": "noise", "antenna": {"label": "roof"}}]
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "144:146"}}
+    good = {"event": "noisemap", "band": [144e6, 146e6], "gain": 15, "floor_db": -80.5,
+            "peak_db": -40, "signals": 3, "clip_pct": 0.0, "rate": 2.5e6}  # fmt: skip
+    lines = [
+        json.dumps({k: v for k, v in good.items() if k != "floor_db"}),
+        json.dumps({**good, "band": [146e6, 144e6]}),
+        json.dumps({**good, "signals": True}),
+        json.dumps({**good, "peak_db": float("inf")}),
+        '{"event": "noisemap", "band": [1, 2], "gain": NaN}',
+        '{"event": "noisemap", "band": ',
+        json.dumps({**good, "rate": "fast"}),
+    ]
+    eng.runner = lambda *_: (0, "\n".join(lines) + "\n")
+    eng._noise(run, rx)
+    (row,) = run["noise"]["airspy"]
+    assert row["floor_db"] == -80.5 and row["rate"] is None and row["driver"] == "airspy"
+    json.dumps(run["noise"], allow_nan=False)
+    eng.runner = lambda *_: (0, lines[0] + "\n")
+    eng._noise(run, rx)
+    assert "No noise readings" in run["noise"]["airspy"][0]["error"]
+    assert not manager.leases.all()
+
+
 def test_survey_does_not_compare_powered_and_unpowered_noise_floors():
     sample = {
         "band": [144e6, 146e6],

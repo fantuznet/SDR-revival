@@ -3,7 +3,8 @@
     python3 -m sdrdsp waterfall rec.sigmf-meta --rows 300 --bins 512 > wf.json
 
 Each row is the average power spectrum (Welch: up to 8 Hann-windowed FFTs)
-of one slice of the recording, quantised to 0..255 between the 5th and
+of one slice of the recording in dBFS per bin (a full-scale tone reads 0 dB,
+as in the live spectrum), quantised to 0..255 between the 5th and
 99.8th percentile so weak signals stay visible. Pure numpy and a memory map:
 a 10 GB recording costs the same as a small one. The dashboard's capture
 browser draws it and puts decodes (annotations, replay runs) on top.
@@ -77,6 +78,8 @@ def compute(
     else:
         mm = np.memmap(path, dtype=comp, mode="r")
     win = np.hanning(bins).astype(np.float32)
+    # Scale like sdrdsp.spectrum.power_db: a tone on a bin reads its power in dBFS.
+    scale = float(np.sum(win, dtype=np.float64)) ** 2
     out = np.full((rows, bins), -200.0, dtype=np.float32)
     per_row = span / rows if rows else 0
 
@@ -112,7 +115,7 @@ def compute(
                 plan = plan[i:]
                 break
             for j, (r, _) in enumerate(chunk):
-                out[r] = 10 * np.log10(np.fft.fftshift(power[j]) / nf / bins + 1e-20)
+                out[r] = 10 * np.log10(np.fft.fftshift(power[j]) / nf / scale + 1e-20)
         else:
             plan = []
             spectrum.close()
@@ -120,7 +123,7 @@ def compute(
         acc = np.zeros(bins, dtype=np.float64)
         for s0 in starts:
             acc += np.abs(np.fft.fftshift(np.fft.fft(frame(s0) * win))) ** 2
-        out[r] = 10 * np.log10(acc / len(starts) / bins + 1e-20)
+        out[r] = 10 * np.log10(acc / len(starts) / scale + 1e-20)
     valid = out[out > -199]
     lo, hi = np.percentile(valid, [5, 99.8]) if valid.size else (-120.0, 0.0)
     hi = max(hi, lo + 1)

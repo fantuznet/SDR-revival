@@ -90,6 +90,18 @@ def test_affected_by_a_2m_transmission():
     assert "adsb" not in hit  # 1090 MHz is far away
 
 
+def test_affected_counts_from_the_edges_of_a_wide_transmission():
+    # A 10 MS/s playback centred 6 MHz above 2 m reaches into it: the guard
+    # distance counts from the edges of what goes on air, not from its centre.
+    c = cfg.parse(RAW)
+    g = txguard.parse_section(RAW["tx_guard"], c.stations)
+    assert not {"aprs", "vhf"} & set(txguard.affected(c, g, 152_000_000))
+    hit = txguard.affected(c, g, 152_000_000, (147_000_000, 157_000_000))
+    assert {"aprs", "vhf"} <= set(hit)
+    # A span that does not hold the frequency still counts the frequency.
+    assert "vhf" in txguard.affected(c, g, 145_000_000, (300_000_000, 300_000_000))
+
+
 def test_begin_end_pauses_and_resumes():
     m = make()
     m.autostart()
@@ -173,6 +185,30 @@ def test_tx_device_by_driver_or_name():
     assert g._tx_device("usrp") is None and g._tx_device(None) is None
 
 
+def test_pause_latency_does_not_shorten_the_guard(monkeypatch):
+    m = make()
+    m.autostart()
+    now = [100.0]
+    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0])
+    stop = m.stop_station
+
+    def slow_stop(name):
+        now[0] += 3
+        return stop(name)
+
+    monkeypatch.setattr(m, "stop_station", slow_stop)
+    try:
+        g.begin(144_800_000, seconds=10)
+        assert now[0] > 100
+        assert g.session.until == now[0] + 10
+        now[0] += 9
+        assert g.expire() is None
+        now[0] += 1
+        assert "aprs" in g.expire()["resumed"]
+    finally:
+        m.shutdown()
+
+
 def test_expiry_resumes_by_itself():
     m = make()
     m.autostart()
@@ -236,6 +272,11 @@ def test_api():
         assert c.get("/api/status").json()["tx_guard"]["active"] is not None
         assert "aprs" in c.post("/api/tx/end").json()["resumed"]
         assert c.get("/api/tx").json()["history"][0]["reason"] == "transmitter done"
+        bad = {"freq": "152M", "low": "153M", "high": "160M"}
+        assert c.post("/api/tx/begin", json=bad).status_code == 400
+        wide = {"freq": "152M", "low": "147M", "high": "157M", "seconds": 5}
+        assert "aprs" in c.post("/api/tx/begin", json=wide).json()["paused"]
+        assert "aprs" in c.post("/api/tx/end").json()["resumed"]
 
 
 def test_menu_stations_are_guarded_too():

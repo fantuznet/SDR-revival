@@ -131,7 +131,14 @@
   $("rc-folder-view").addEventListener("click", async (e) => {
     const b = e.target.closest("button[data-keep]");
     if (!b) return;
-    await api("/api/recordings/keep", {method: "POST", json: {id: b.dataset.keep, keep: b.dataset.on === "1"}});
+    b.disabled = true;
+    const r = await api("/api/recordings/keep", {method: "POST", json: {id: b.dataset.keep, keep: b.dataset.on === "1"}});
+    // A refused Keep (the file changed, or its metadata cannot be rewritten)
+    // must say so: otherwise the recording silently stays unprotected.
+    if (!r.ok) {
+      const res = await r.json().catch(() => ({}));
+      $("rc-plan").innerHTML = `<div class="err small">Keep failed: ${esc(res.detail || r.statusText)}</div>`;
+    }
     view(viewing, $("rc-sort") ? $("rc-sort").value : "oldest");
     load();
   });

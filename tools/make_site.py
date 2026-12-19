@@ -495,7 +495,8 @@ def record_dashboard(seconds: float, tick: float) -> dict:
                 time.sleep(max(0.0, tick - (time.time() - t0 - t)))
             once = {u: _get(base + u)[1] for u in ONCE}
             caps = once.get("/api/captures") or {}
-            for c in (caps.get("captures") if isinstance(caps, dict) else caps) or []:
+            # Record details and one full waterfall per synthetic recording.
+            for c in caps.get("items", [])[:3]:
                 cid = c.get("id")
                 if cid is None:
                     continue

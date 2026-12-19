@@ -41,6 +41,7 @@ import http.client
 import json
 import os
 import platform
+import re
 import socket
 import statistics
 import subprocess
@@ -63,6 +64,17 @@ SDRDSP_AREAS = ("stream", "dsp", "decoders", "tx")
 AREAS = LOCAL_AREAS + SDRDSP_AREAS
 DEFAULT_OUT = native("/var/lib/sdrbox/perf")
 SCHEMA = 1
+# Saved reports the dashboard reads: the newest MAX_REPORTS, each at most
+# MAX_REPORT_BYTES (a full report is tens of kB), at most MAX_COMPARE side by
+# side. /api/status gives the count from a cache refreshed every
+# STATUS_CACHE_S instead of parsing every report once a second.
+MAX_REPORTS = 200
+MAX_REPORT_BYTES = 4 << 20
+MAX_COMPARE = 8
+STATUS_CACHE_S = 30.0
+# Older labels include Unicode letters and digits. Require an exact match
+# against a listed stem and leave room for the prefix and suffix in 255 chars.
+REPORT_ID = re.compile(r"perf-[\w-]{1,245}")
 # Bytes per second a recording of each radio writes (ci16: 4 B/sample, ci8 2 B).
 RECORD_RATES = {"airspy 10 MS/s ci16": 40e6, "bladeRF 40 MS/s ci16": 160e6}
 
@@ -587,7 +599,9 @@ def save(report: dict, out_dir: Path) -> Path | None:
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = report["created"].replace(":", "").replace("-", "")
-        safe = "".join(c if c.isalnum() else "-" for c in report["label"]).strip("-")
+        # Keep new names ASCII and short enough for any filesystem's name limit.
+        label = str(report["label"])[:64]
+        safe = "".join(c if c.isascii() and c.isalnum() else "-" for c in label).strip("-")
         path = out_dir / f"perf-{stamp}-{safe}.json"
         path.write_text(json.dumps(report, indent=2) + "\n")
         return path
@@ -595,9 +609,16 @@ def save(report: dict, out_dir: Path) -> Path | None:
         return None
 
 
-def load(path: str | Path) -> dict:
-    report = json.loads(Path(path).read_text())
-    if report.get("tool") != "sdrbox perf":
+def load(path: str | Path, limit: int | None = None) -> dict:
+    limit = MAX_REPORT_BYTES if limit is None else limit
+    with open(path, "rb") as fh:
+        if os.fstat(fh.fileno()).st_size > limit:
+            raise ValueError(f"{path}: larger than {limit} bytes")
+        raw = fh.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"{path}: larger than {limit} bytes")
+    report = json.loads(raw)
+    if not isinstance(report, dict) or report.get("tool") != "sdrbox perf":
         raise ValueError(f"{path}: not an sdrbox perf report")
     return report
 
@@ -698,9 +719,20 @@ def summary(report: dict) -> dict:
     }
 
 
-def list_reports(out_dir: Path) -> list[tuple[Path, dict]]:
+def report_paths(out_dir: Path) -> list[Path]:
+    """Saved report files, newest first (their names start with the time)."""
+    try:
+        return sorted(
+            (p for p in out_dir.glob("perf-*.json") if REPORT_ID.fullmatch(p.stem)),
+            reverse=True,
+        )
+    except OSError:
+        return []
+
+
+def list_reports(out_dir: Path, limit: int | None = None) -> list[tuple[Path, dict]]:
     found = []
-    for path in sorted(out_dir.glob("perf-*.json"), reverse=True):
+    for path in report_paths(out_dir)[: MAX_REPORTS if limit is None else limit]:
         with contextlib.suppress(OSError, ValueError):
             found.append((path, load(path)))
     return found
@@ -719,15 +751,50 @@ class PerfExtension(Extension):
     def __init__(self, out_dir: Path = DEFAULT_OUT):
         self.out_dir = out_dir
         self._host: dict | None = None
+        self._lock = threading.Lock()
+        # path -> ((mtime_ns, size), summary or None for an unreadable file)
+        self._summaries: dict[Path, tuple[tuple[int, int], dict | None]] = {}
+        self._count: tuple[float, int] | None = None
 
     def host(self) -> dict:
         if self._host is None:
             self._host = host_info()
         return self._host
 
+    def summaries(self) -> tuple[list[dict], int]:
+        """The newest MAX_REPORTS reports' summaries, parsing only files that
+        are new or changed, and how many report files there are in all."""
+        paths = report_paths(self.out_dir)
+        out, cache = [], {}
+        for path in paths[:MAX_REPORTS]:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            key = (st.st_mtime_ns, st.st_size)
+            with self._lock:
+                hit = self._summaries.get(path)
+            if hit is not None and hit[0] == key:
+                summ = hit[1]
+            else:
+                try:
+                    summ = {"id": path.stem, **summary(load(path))}
+                except (OSError, ValueError):
+                    summ = None
+            cache[path] = (key, summ)
+            if summ is not None:
+                out.append(summ)
+        with self._lock:
+            self._summaries = cache
+            self._count = (time.monotonic(), len(out))
+        return out, len(paths)
+
     def status(self) -> dict:
-        reports = list_reports(self.out_dir)
-        return {"host": self.host(), "reports": len(reports)}
+        with self._lock:
+            count = self._count
+        if count is None or time.monotonic() - count[0] > STATUS_CACHE_S:
+            count = (0.0, len(self.summaries()[0]))
+        return {"host": self.host(), "reports": count[1]}
 
     def routes(self, app: Any) -> None:
         from fastapi import HTTPException
@@ -735,15 +802,23 @@ class PerfExtension(Extension):
 
         @app.get("/api/perf")
         def perf_list():
+            reports, total = self.summaries()
             return {
                 "host": self.host(),
-                "reports": [{"id": p.stem, **summary(r)} for p, r in list_reports(self.out_dir)],
+                "reports": reports,
+                "total": total,
+                "limit": MAX_REPORTS,
+                "dir": str(self.out_dir),
             }
 
         def get(report_id: str) -> dict:
-            if "/" in report_id or not report_id.startswith("perf-"):
+            if not REPORT_ID.fullmatch(report_id):
                 raise HTTPException(400, "bad report id")
-            path = self.out_dir / f"{report_id}.json"
+            # Open only a file the folder listing returned, never a path
+            # built from the request.
+            path = next((p for p in report_paths(self.out_dir) if p.stem == report_id), None)
+            if path is None:
+                raise HTTPException(404, f"no report {report_id}")
             try:
                 return load(path)
             except (OSError, ValueError):
@@ -751,7 +826,12 @@ class PerfExtension(Extension):
 
         @app.get("/api/perf/compare", response_class=PlainTextResponse)
         def perf_compare(ids: str):
-            reports = [get(i) for i in ids.split(",") if i]
+            wanted = [i for i in ids.split(",") if i]
+            if not wanted:
+                raise HTTPException(400, "no report ids")
+            if len(wanted) > MAX_COMPARE:
+                raise HTTPException(400, f"at most {MAX_COMPARE} reports side by side")
+            reports = [get(i) for i in wanted]
             return PlainTextResponse(compare(reports), media_type="text/markdown")
 
         @app.get("/api/perf/{report_id}")

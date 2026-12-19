@@ -57,6 +57,7 @@
       <div id="onair-text" class="muted">Not transmitting.</div>
       <div class="bar"><div id="onair-bar"></div></div>
       <button id="stop" class="danger" onclick="stopTx()" disabled>STOP</button>
+      <div class="err" id="stop-err" role="alert"></div>
       <pre id="onair-log" hidden></pre>
     </div>
 
@@ -70,7 +71,7 @@
         <span></span><span class="muted small" id="t-bands"></span>
         <label for="t-gain">TX gain</label>
         <div style="display:flex;gap:10px;align-items:center"><input id="t-gain" type="range" step="1"><b id="t-gain-v" style="min-width:60px"></b></div>
-        <label for="t-amp" class="amp-row">HackRF amplifier (+14 dB)</label><input id="t-amp" class="amp-row" type="checkbox">
+        <label for="t-amp" class="amp-row">HackRF amplifier (about +11 dB)</label><input id="t-amp" class="amp-row" type="checkbox">
         <label for="t-text" class="m-cw">Beacon text</label><input id="t-text" class="m-cw" maxlength="40" placeholder="VVV (sent before DE <callsign>)">
         <label for="t-aprs" class="m-aprs">APRS text</label><input id="t-aprs" class="m-aprs" maxlength="200" placeholder=">sdrbox TX test">
         <label for="t-packets" class="m-aprs">Packets</label><input id="t-packets" class="m-aprs" type="number" min="1" max="5" value="1">
@@ -158,16 +159,40 @@ function syncForm() {
     const show = k === "cw" ? (m === "cw" || m === "nbfm") : m === k;
     for (const el of document.querySelectorAll(".m-" + k)) el.hidden = !show;
   }
+  freqHint();  // the mode and the recording change how much band the signal needs
 }
 
+// Where sdrdsp tx-test will put the signal and the LO (band_shape comes from
+// `sdrdsp tx-bands`): the whole signal and the LO must sit in one band, the LO
+// 100 kHz below the signal, or above it near a band's lower edge. Arm runs the
+// real check; this only says it before.
+function placement(f) {
+  const bands = state?.bands || [], shape = state?.band_shape, m = $("t-mode").value;
+  const inBand = (lo, hi) => bands.find((x) => x.low <= lo && hi <= x.high);
+  let bw = shape?.occupied_bw?.[m], los = [f - (shape?.lo_offset || 0), f + (shape?.lo_offset || 0)];
+  if (m === "playback") {
+    const rec = (state?.recordings || []).find((r) => r.id === $("t-rec").value);
+    bw = rec ? rec.sample_rate : undefined; los = [f];
+  }
+  if (!shape || bw === undefined) return {band: inBand(f, f), exact: false};
+  for (const lo of los) {
+    const band = inBand(Math.min(f - bw / 2, lo), Math.max(f + bw / 2, lo));
+    if (band) return {band, lo, exact: true};
+  }
+  return {band: null, near: inBand(f, f), bw, exact: true};
+}
 function freqHint() {
   const el = $("t-freq-hint"), raw = $("t-freq").value;
   if (!raw.trim()) { el.textContent = ""; return; }
   const f = parseFreq(raw);
   if (f === null) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
-  const b = (state?.bands || []).find((x) => x.low <= f && f <= x.high);
-  el.textContent = mhz(f) + (b ? " · " + b.name : " · outside the allowed bands");
-  el.style.color = b ? "var(--ok)" : "var(--fail)";
+  const p = placement(f);
+  let text = mhz(f);
+  if (p.band) text += ` · ${p.band.name}` + (p.exact && p.lo !== f ? ` · LO ${mhz(p.lo)}${p.lo > f ? " (above, band edge)" : ""}` : "");
+  else if (p.near) text += ` · in ${p.near.name}, but ${(p.bw / 1e3).toFixed(1)} kHz of signal and the LO do not both fit: move away from the band edge`;
+  else text += " · outside the allowed bands";
+  el.textContent = text;
+  el.style.color = p.band ? "var(--ok)" : "var(--fail)";
 }
 // Editing the form after Arm drops the armed request: what is confirmed is what was checked.
 async function formChanged() {
@@ -209,7 +234,7 @@ function render(s) {
   fill(s);
   $("t-bands").textContent = s.bands.length ? "Allowed: " + s.bands.map((b) => `${b.name} ${mhz(b.low)}–${mhz(b.high)}`).join(" · ") : "";
   $("limits").innerHTML = `<dl>
-    <dt>Longest</dt><dd>${s.max_seconds} s, then stopped</dd>
+    <dt>Longest</dt><dd>${s.max_seconds} s planned; the watchdog stops it ${s.watchdog_slack ?? 15} s after its planned length</dd>
     <dt>Gain ceilings</dt><dd>${s.devices.map((d) => `${esc(d.name)} ${d.gain_max} dB${d.amp ? " + amp" : ""}`).join(" · ") || "–"}</dd>
     <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
     <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd>
@@ -219,10 +244,14 @@ function render(s) {
 
   const a = s.on_air || null, ext = s.external;
   $("stop").disabled = !a;
+  if (!a) $("stop-err").textContent = "";
   $("onair-card").classList.toggle("on", !!a);
   if (a) {
-    const total = a.until - a.started;
-    $("onair-text").innerHTML = `<span class="onair">ON AIR</span> · ${esc(a.device)} · ${mhz(a.freq)} (${esc(a.band)}) · ${esc(a.what)} · ${a.elapsed.toFixed(0)} s`;
+    // until - started: the planned length plus the start-up slack; the
+    // watchdog stops the transmitter by then (and kills it 3 s later).
+    const total = a.until - a.started, left = Math.max(0, total - a.elapsed);
+    const stopping = a.stop_reason ? ` · <b>stopping</b> (${esc(a.stop_reason)})` : ` · stops by itself within ${left.toFixed(0)} s`;
+    $("onair-text").innerHTML = `<span class="onair">ON AIR</span> · ${esc(a.device)} · ${mhz(a.freq)} (${esc(a.band)}) · ${esc(a.what)} · ${a.elapsed.toFixed(0)} s${stopping}`;
     $("onair-bar").style.width = Math.min(100, 100 * a.elapsed / total) + "%";
     $("onair-log").hidden = !a.lines.length; $("onair-log").textContent = a.lines.join("\n");
   } else if (ext) {
@@ -303,13 +332,22 @@ async function fire() {
   } catch (e) { /* login */ } finally { firing = false; await load(); }
 }
 async function disarm() { await api("/api/tx/disarm", {method: "POST"}); await load(); }
-async function stopTx() { await api("/api/tx/stop", {method: "POST"}); await load(); }
+async function stopTx() {
+  // Never swallow a failed STOP: say so loudly and keep the button live.
+  try {
+    const r = await api("/api/tx/stop", {method: "POST"});
+    if (!r.ok) throw new Error(await detail(r));
+  } catch (e) {
+    $("stop-err").textContent = "STOP did not reach sdrbox (" + e.message + "): press STOP again, or unplug the radio";
+  } finally { await load(); }
+}
 // Escape stops a transmission from anywhere on the page.
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state && state.on_air) stopTx(); });
 $("t-device").addEventListener("change", syncForm);
 $("t-mode").addEventListener("change", syncForm);
+$("t-rec").addEventListener("change", freqHint);
 $("t-gain").addEventListener("input", syncForm);
-for (const id of ["t-device", "t-mode", "t-freq", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec"])
+for (const id of ["t-device", "t-mode", "t-freq", "t-gain", "t-amp", "t-text", "t-aprs", "t-packets", "t-rec", "t-dummy"])
   $(id).addEventListener("change", formChanged);
 $("t-freq").addEventListener("input", freqHint);
 $("t-confirm").addEventListener("input", () => {

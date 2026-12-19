@@ -162,6 +162,38 @@ press **Start**. Move the pointer over it to read frequency and level;
 double-click to centre there. A recording from the capture workbench plays
 the same way, at its own speed, in a loop.
 
+**Gain** takes a number of dB, or stays empty for the radio's automatic gain.
+Under automatic gain the levels move with the band, so the panel says so;
+set a fixed gain to compare levels over time or between antennas.
+
+Levels are dBFS per FFT bin: a full-scale tone on a bin reads 0 dBFS. The
+measuring row under the controls works on the trace as shown:
+
+- **trace**: live, or the average of the last 4, 16 or 64 rows. Averaging
+  runs in power, not in dB, so noise is not read low.
+- **max hold** and **min hold** keep each bin's highest and lowest level
+  (red and green); **Reset** starts the averaging and the holds again.
+- **Markers**: click the spectrum or the waterfall for marker 1, shift-click
+  for marker 2, or press **Peak** for marker 1 on the strongest bin. Each
+  marker shows its bin's centre frequency, its level and how far it sits
+  over the noise floor. With both, the line shows their frequency and level
+  difference. Markers keep their frequency when you retune, and report
+  "out of span" if the new span does not contain them.
+- **floor**: the median bin, in dBFS per bin and per Hz. The median ignores
+  signals but reads about 1 dB under the mean noise power.
+- **channel**: the power over the width around marker 1. This is the sum of
+  the bins' power divided by the Hann window's noise bandwidth (1.5 bins).
+  The channel uses an odd number of bins and is never wider than the width
+  you ask for. **S/N** is the signal over the noise floor in that width.
+- **CSV** downloads the trace: each bin's centre frequency in Hz and its
+  level, plus the holds that are on.
+
+The levels come from 8-bit rows scaled to the colour range, so a bin under
+the bottom of that range reads at the bottom (a few dB under the floor).
+This is good enough for comparisons and S/N. It is not a calibrated power
+meter: dBFS depends on the gain, and the box knows no antenna or cable
+losses.
+
 The view follows the radio's device entry like its stations do: the
 converter boards it declares widen the range (a bladeRF with `xb200: auto`
 shows 2 m, an RTL-SDR with `direct_samp: 2` shows HF, an Airspy with
@@ -909,7 +941,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
 | `GET /api/spectrum` | the views running now, their pages and rows |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
