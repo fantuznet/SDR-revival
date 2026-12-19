@@ -70,8 +70,19 @@
           <input type="range" id="rm-heat-opacity" min="0" max="100" step="5" value="100" aria-label="Heatmap opacity" style="width:110px">
           <span id="rm-heat-pct" style="min-width:34px">100 %</span></label>
         <button id="rm-locate" title="Pick a place on the map: map that spot (a site to survey) or save it as the box's position">Pick a spot…</button>
-        <span class="muted small" id="rm-map-note" role="status"></span>
       </div>
+      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
+        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
+        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
+        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
+        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
+        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
+        <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
+        <button id="rm-save">Save as position</button>
+        <button id="rm-pick-cancel">Cancel</button>
+        <span class="err small" id="rm-pick-err" role="alert"></span>
+      </div>
+      <div class="muted small" id="rm-map-note" role="status"></div>
       <div id="rm-spot" class="note" hidden style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span id="rm-spot-text"></span><button class="small" id="rm-spot-back">Back to the box</button>
       </div>
@@ -147,7 +158,19 @@
       </div>
       <details class="small" id="rm-ham">
         <summary>HAM repeaters and sites <span class="muted" id="rm-ham-count"></span></summary>
-        <p>Diamonds show directory listings and amateur sites tagged on OpenStreetMap.
+        <div id="rm-hearham" hidden>
+          <p>The box downloads the <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam directory</a>
+            (about 10 MB) and finds nearby sites locally. HearHam sees the box’s network address
+            and receives no coordinates. Daily updates run even with the browser closed.</p>
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            <button id="rm-hearham-fetch" class="primary" disabled>Download HearHam</button>
+            <button id="rm-hearham-auto" disabled>Enable daily updates</button>
+            <button id="rm-hearham-forget" hidden>Forget HearHam</button>
+          </div>
+          <div id="rm-hearham-status" class="muted" role="status"></div>
+          <div id="rm-hearham-error" class="err" role="alert"></div>
+        </div>
+        <p>Diamonds mark approximate sites. Activity is unverified.
           Select an output frequency to change the map. Only a survey takes a reading.</p>
         <div class="row" style="flex-wrap:wrap">
           <label><input type="checkbox" id="rm-ham-show" checked> Plot sites</label>
@@ -162,17 +185,6 @@
         <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
       </details>
       <div id="rm-shade-warning" class="warn-text small" role="status"></div>
-      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
-        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
-        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
-        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
-        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
-        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
-        <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
-        <button id="rm-save">Save as position</button>
-        <button id="rm-pick-cancel">Cancel</button>
-        <span class="err small" id="rm-pick-err" role="alert"></span>
-      </div>
       <div class="muted small" id="rm-note" role="status"></div>
       <div class="err small" id="rm-err" role="alert"></div>
       <div class="busy-note" id="rm-busy" hidden></div>
@@ -449,7 +461,9 @@
     repeaterMarks = [];
     if (!$("rm-ham-show").checked) return;
     ctx.save();
-    for (const site of repeaters) {
+    // Multi-band towers can share coordinates. Paint the selected channel last.
+    const ordered = repeaters.slice().sort((a, b) => (a.freq === map.freq) - (b.freq === map.freq));
+    for (const site of ordered) {
       const x = p.x(site.lon), y = p.y(site.lat);
       repeaterMarks.push({site, x, y});
       ctx.beginPath();
@@ -462,14 +476,17 @@
   function frequencyButton(freq) {
     return `<button class="small" data-rx="${Number(freq)}">${Number(freq) / 1e6} MHz</button>`;
   }
+  function siteSource(site) {
+    return site.source === "hearham" ? "HearHam" : site.source === "osm" ? "OpenStreetMap" : "CSV";
+  }
   function fillDirectory() {
     repeaters = selectedSites();
     const total = map.repeaters?.total || 0, kept = map.repeaters?.sites?.length || 0;
-    $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " from nearest " + kept + " of " + total : ""}`;
+    $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " shown from " + kept + " of " + total + " · exact matches first" : ""}`;
     $("rm-ham-table").innerHTML = repeaters.length
-      ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th></tr>" +
-        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "OSM · unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td></tr>`).join("") + "</table>"
-      : "<p>No matching sites here. Get open data or import a CSV with output frequencies.</p>";
+      ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th><th>Source</th></tr>" +
+        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
+      : "<p>No matching sites here. Check the band filter or try a larger area.</p>";
   }
   function fillProfile() {
     const rows = map.profile?.rows || [], total = map.profile?.total || 0;
@@ -503,6 +520,79 @@
   // tune a radio, change the saved position or start a survey.
   const requested = new URLSearchParams(location.search).get("rx_hz");
   if (location.hash === "#p-rf-map" && /^\d{4,10}$/.test(requested || "")) selectFrequency(Number(requested));
+
+  // Daily downloads belong to the box. Opening or moving the map only reads
+  // local status. The source never receives the user's location or map bounds.
+  const feedUrl = "/api/rfmap/hearham";
+  let feed = null, feedRead = null, feedTimer = null, feedAction = "";
+  function showFeed(problem = "") {
+    const busy = !!feedAction || feed?.busy;
+    const cooling = feed?.retry_after > 0;
+    const status = [];
+    if (feed) {
+      status.push(feed.enabled ? (feed.available ? "Daily updates on" : "Daily updates paused") : "Daily updates off");
+      status.push(feed.updated ? "Downloaded " + new Date(feed.updated * 1000).toLocaleString() : "No local copy");
+      if (!feed.available) status.push(feed.reason);
+      else if (cooling) status.push("Refresh available in " + Math.ceil(feed.retry_after / 60) + " min");
+    }
+    if (busy) status.push("Updating…");
+    $("rm-hearham-status").textContent = status.filter(Boolean).join(" · ");
+    $("rm-hearham-error").textContent = problem || feed?.error || "";
+    $("rm-hearham-error").hidden = !$("rm-hearham-error").textContent;
+    $("rm-hearham-fetch").textContent = feed?.updated ? "Refresh HearHam" : "Download HearHam";
+    $("rm-hearham-fetch").disabled = busy || !feed?.available || cooling;
+    $("rm-hearham-auto").textContent = feed?.enabled ? "Stop daily updates" : "Enable daily updates";
+    $("rm-hearham-auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !feed.fresh)));
+    $("rm-hearham-forget").hidden = !feed?.updated;
+    $("rm-hearham-forget").disabled = busy;
+  }
+  async function checkFeed(problem = "") {
+    clearTimeout(feedTimer);
+    feedRead?.abort();
+    $("rm-hearham").hidden = !!window.SDRBOX_REPLAY || $("rm-demo").checked;
+    if ($("rm-hearham").hidden || feedAction) return;
+    const ctl = new AbortController();
+    feedRead = ctl;
+    try {
+      const r = await api(feedUrl, {signal: ctl.signal});
+      if (!r.ok) throw new Error();
+      const next = await r.json();
+      if (ctl.signal.aborted) return;
+      const changed = feed?.busy && feed.updated !== next.updated;
+      feed = next;
+      showFeed(problem);
+      if (changed) load();
+      else if (feed.busy || feed.retry_after > 0) {
+        feedTimer = setTimeout(() => checkFeed(), feed.busy ? 5000 : Math.min(feed.retry_after, 86400) * 1000);
+      }
+    } catch {
+      if (ctl.signal.aborted) return;
+      feed = null;
+      showFeed(problem || "HearHam status unavailable. Press Show to retry.");
+    }
+  }
+  async function changeFeed(action) {
+    if (!feed || feedAction || $("rm-hearham").hidden) return;
+    if (action === "forget" && !confirm("Remove the HearHam directory and stop daily updates? CSV imports and OpenStreetMap data will stay on the box.")) return;
+    clearTimeout(feedTimer);
+    feedRead?.abort();
+    feedAction = action;
+    showFeed();
+    let problem = "";
+    try {
+      const r = await api(feedUrl + "?action=" + action, {method: "POST"});
+      if (!r.ok) problem = (await r.json().catch(() => ({}))).detail || "Could not update HearHam.";
+    } catch {
+      problem = "Could not reach the box. Check HearHam status before retrying.";
+    } finally {
+      feedAction = "";
+    }
+    if (problem || action === "disable" || $("rm-hearham").hidden) checkFeed(problem);
+    else load();
+  }
+  $("rm-hearham-fetch").addEventListener("click", () => changeFeed("refresh"));
+  $("rm-hearham-auto").addEventListener("click", () => changeFeed(feed?.enabled ? "disable" : "enable"));
+  $("rm-hearham-forget").addEventListener("click", () => changeFeed("forget"));
 
   // ---- the last antenna survey: its direction ring as wedges from the box ----
   // Shows which way the antenna is blocked against the streets and buildings
@@ -1028,15 +1118,19 @@
   });
   $("rm-here").addEventListener("click", async () => {
     const target = pick, mark = pick.mark;
+    const lat = $("rm-lat").value, lon = $("rm-lon").value;
+    // A manual edit may still have focus and not have fired change yet.
+    const unchanged = () => pick === target && pick.mark === mark &&
+      $("rm-lat").value === lat && $("rm-lon").value === lon;
     $("rm-here").disabled = true;
     $("rm-pick-err").textContent = "";
     try {
       const pos = await sdrboxLocation.current();
-      if (pick !== target || pick.mark !== mark) return;
+      if (!unchanged()) return;
       pick.r = 1500;
       setMark(pos.coords.latitude, pos.coords.longitude, true);
     } catch (e) {
-      if (pick === target && pick.mark === mark) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
+      if (unchanged()) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
     } finally { $("rm-here").disabled = false; }
   });
 
@@ -1066,7 +1160,8 @@
     }
     const sites = repeaterMarks.filter(r => Math.hypot(r.x - x * k, r.y - y * k) <= 10);
     if (sites.length) {
-      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "OSM · amateur site", site.mode].filter(Boolean).join(" · ")).join(" / ");
+      sites.sort((a, b) => (b.site.freq === map.freq) - (a.site.freq === map.freq));
+      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / ");
       tip.hidden = false;
       tip.style.left = Math.max(0, Math.min(x + 12, w - 260)) + "px";
       tip.style.top = y + 12 + "px";
@@ -1386,6 +1481,7 @@
 
   async function load() {
     if (inflight) inflight.abort();
+    checkFeed();
     cancelPendingPosition();
     if (radioFrequency !== $("rm-freq").value.trim() || $("rm-demo").checked) {
       stopWalk();

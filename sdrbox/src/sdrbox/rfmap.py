@@ -33,6 +33,9 @@ when the user explicitly selects it (`demo=1`).
     GET /api/rfmap/query?lat=..&lon=..&radius=15k
                                  the Overpass query for that area, to run on
                                  another computer when the box is never online
+    GET /api/rfmap/hearham       local directory status, never contacts a provider
+    POST /api/rfmap/hearham?action=refresh|enable|disable|forget
+                                 one download or opt-in daily updates
     GET /api/location            where the box is, where that comes from, every
                                  other station with a position (edge nodes, TDOA
                                  nodes), and whether positions can be set here
@@ -162,10 +165,20 @@ def make_extension(args, config, manager):
             # import subprocess starts. This bounds concurrent ingestion and
             # coordinates it with fetch/forget store mutations.
             self._data_gate = threading.BoundedSemaphore(1)
+            from .hamfeed import Directory
             from .rfmeasure import Measurer
+
+            self.directory = Directory(args, manager)
+            on_move.append(self.directory.wake)
 
             self.measurer = Measurer(manager)
             self._measuring = threading.Lock()
+
+        def start(self):
+            self.directory.start()
+
+        def stop(self):
+            self.directory.stop()
 
         def data(self, argv: list[str], timeout: float = 60.0, pre_reserved: bool = False) -> dict:
             """sdrdsp.panel rfmap-* against the same store the map reads."""
@@ -232,6 +245,7 @@ def make_extension(args, config, manager):
                 generation,
                 here,
                 self._store_stamp(),
+                self.directory.generation,
             )
             now = time.time()
             hit = self._cache.get(key)
@@ -403,6 +417,33 @@ def make_extension(args, config, manager):
             @app.post("/api/rfmap/terrain/cancel")
             def cancel_terrain():
                 return {"cancelled": self.terrain_slot.cancel()}
+
+            @app.get("/api/rfmap/hearham")
+            def repeater_directory():
+                return self.directory.status()
+
+            @app.post("/api/rfmap/hearham")
+            def update_directory(action: str):
+                if action not in ("refresh", "enable", "disable", "forget"):
+                    raise HTTPException(422, "Choose refresh, enable, disable or forget.")
+                state = self.directory.status()
+                if state["busy"]:
+                    raise HTTPException(409, "A HearHam update is already running.")
+                if action in ("refresh", "enable"):
+                    if not state["available"]:
+                        raise HTTPException(403, state["reason"])
+                    if state["retry_after"] and (action == "refresh" or not state["fresh"]):
+                        raise HTTPException(
+                            429,
+                            "Please wait before downloading HearHam again.",
+                            headers={"Retry-After": str(state["retry_after"])},
+                        )
+                try:
+                    # This sync route runs in a worker. A disconnect cannot release
+                    # its reservation while the bounded download is still running.
+                    return self.directory.apply(action)
+                except PanelError as exc:
+                    raise HTTPException(502, str(exc)) from None
 
             @app.get("/api/rfmap/data")
             async def rfmap_data(

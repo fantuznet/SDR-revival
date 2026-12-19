@@ -80,8 +80,10 @@ def key(row: dict) -> tuple:
     return (row["name"].casefold(), row["freq"], round(row["lat"], 5), round(row["lon"], 5))
 
 
-def nearby(records: list[dict], bounds: dict, lat: float, lon: float) -> dict:
-    """Bound the browser overlay, keeping the closest listings within the map rectangle."""
+def nearby(
+    records: list[dict], bounds: dict, lat: float, lon: float, freq: float | None = None
+) -> dict:
+    """Keep close listings in the map rectangle, reserving space for the selected output."""
     scale = math.cos(math.radians(lat))
     local = []
     for r in records:
@@ -92,4 +94,7 @@ def nearby(records: list[dict], bounds: dict, lat: float, lon: float) -> dict:
             distance = math.hypot((r["lat"] - lat) * 110.574, (r["lon"] - lon) * 111.32 * scale)
             local.append({**r, "km": round(distance, 2)})
     local.sort(key=lambda r: (r["km"], r.get("freq", 0), r["name"]))
+    if freq is not None and len(local) > MAX_MARKERS:
+        # Stable sort keeps the nearest sites within each group.
+        local.sort(key=lambda r: r.get("freq") != freq)
     return {"total": len(local), "sites": local[:MAX_MARKERS]}

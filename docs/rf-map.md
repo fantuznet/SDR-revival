@@ -98,8 +98,8 @@ repository. Tests use made-up places in `tests/fixtures/rfmap/`.
 the square around the place (`--radius`, 1 to 40 km) and keeps the answer
 as one area in `rfmap/areas/`, with its box, when and from where. Areas
 add up: a map uses every area that overlaps it, each OpenStreetMap element
-once, so the map is computed from the box's own copy, offline too. Nothing
-is fetched by itself: ask again for a new place, or to refresh (the panel
+once, so the map is computed from the box's own copy, offline too. Overpass
+requests run only when you ask for an area or refresh one (the panel
 suggests it after 90 days). `rfmap data` lists the areas and imports,
 `rfmap forget AREA` (or `transmitters`, `opencellid`, `wifi`) drops one.
 A single `rfmap/overpass.json` from older versions still counts as an area.
@@ -121,12 +121,51 @@ the dashboard does not see it: getting the data from the panel avoids that.
 
 ## Regional repeaters and survey profiles
 
-In **Spectrum & RF → RF map**, pick the area and press **Get open data
-for this area**. The same Overpass request includes sites tagged
-`communication:amateur_radio=yes` or `amateur_radio=repeater`. Coverage
-depends on local contributors. A site tag alone supplies no output
-frequency or evidence of a working repeater. If you already have an
-older area, use **Refresh this area** to update it.
+### Find nearby repeaters without a CSV
+
+1. Save the box position. In **Spectrum & RF → RF map**, open
+   **HAM repeaters and sites**. Leave **Plot sites** checked.
+2. Choose **Download HearHam** for a single download or **Enable daily
+   updates** to keep the directory current. Enabling downloads a copy if
+   the box has none or the previous download is at least 24 hours old.
+3. The map immediately plots entries in the selected square. Try **All
+   bands** and a larger radius if the area looks empty. Selecting an output
+   updates the map frequency. The map can show sites without any terrain,
+   noise readings or other open data.
+4. [Ham radio → Nearby repeaters](ham-info.md#nearby-repeaters) lists
+   outputs within 100 km of the box, including those outside the map.
+   Give the panel up to a minute to refresh after a download.
+
+[HearHam](https://hearham.com/repeaters) permits online and offline use
+of its directory in applications. Each download requests the same
+[worldwide feed](https://hearham.com/api/repeaters/v1) (about 10 MB).
+The provider sees the box's public network address. Coordinates, map
+bounds, callsign searches and local logs stay on the box for this lookup.
+Moving the map or changing the station position reuses the saved data.
+Positions are approximate. The box keeps the callsign, location, output
+frequency and mode for public entries marked operational with no listed
+restriction. Only reception at your site can establish what you can hear.
+
+Daily updates are off by default. Once enabled, the dashboard service
+checks for a due download after a restart and refreshes the cache even
+with the browser closed. It pauses without a saved position, in simulation,
+with saved space weather responses or with `--spacewx-offline`. A failed
+refresh keeps the last good copy. The box starts at most one refresh
+per hour. If a connection times out, resets or loses its route before a
+response arrives, it retries once within the same 45-second limit.
+**Stop daily updates** keeps the offline copy. **Forget
+HearHam** stops updates and removes that copy. Neither changes your
+manual entries, OpenStreetMap areas or survey readings.
+
+### OpenStreetMap and local directories
+
+**Get open data for this area** sends the selected map bounds to
+OpenStreetMap's Overpass service. **Refresh this area** updates an older
+download. These requests remain manual. Local contributors sometimes
+record an explicit `communication:amateur_radio:repeater:frequency_out`.
+The map uses this output where the units are clear. Sites tagged only as
+amateur radio locations stay visible with an unknown output. The map
+never infers a receive channel from a mast frequency or a repeater input.
 
 Open **HAM repeaters and sites → Import repeater CSV…** to add a local
 club or regulator directory that you have permission to use. Supply the
@@ -145,12 +184,15 @@ The limit is 2 MiB per file and 10,000 listings after merging. A bad
 row rejects the import before replacing the existing list. Records match
 on callsign, output frequency and coordinates rounded to five decimal
 places. **Kept areas → Forget** removes the imported directory.
-OpenStreetMap data stays with the downloaded area.
+OpenStreetMap data stays with the downloaded area. When the callsign,
+output and rounded coordinates match, your CSV takes precedence, then
+OpenStreetMap, then HearHam. Different outputs at a shared site stay separate.
 
-- Diamonds show the nearest 256 listings inside the map square, including
-  sites without frequency data. Gold marks an exact frequency match, cyan
-  another listed frequency, and violet an OpenStreetMap site. Use the table
-  for overlapping sites or on touch screens.
+- Diamonds show up to 256 listings inside the map square. In dense
+  areas, exact matches have priority, then the closest remaining sites.
+  Gold marks the selected frequency, cyan another output and violet a
+  site without a known output. The table and hover labels identify each
+  source. Use the table for overlapping markers or on touch screens.
 - Filter by **All bands**, **Current band** or **Exact frequency**.
   The band filter uses broad international ranges for browsing. Check
   local band plans separately. Selecting an output changes the map and
