@@ -5,10 +5,12 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.16.0
+## Baseline in v0.16.1
 
-The [release notes](releases/v0.16.0.md) cover the latest delivered
-features. Stop acknowledges failed stations, guard expiry uses elapsed time,
+The [v0.16.1 release notes](releases/v0.16.1.md) cover radio discovery,
+antenna power, OpenWebRX+ restarts and Lab limits. The
+[v0.16.0 release](releases/v0.16.0.md) introduced station recovery.
+Stop acknowledges failed stations, guard expiry uses elapsed time,
 and the Windows playback smoke test checks startup and shutdown separately.
 RF Map exports the strongest in-band transmitter layer. Local command
 readers have bounded output and shutdown tests.
@@ -19,7 +21,7 @@ release, review outstanding alerts, require passing checks on the candidate
 commit and verify the package upgrade and release manifests. Routine
 dependency updates proceed independently through the same CI gates.
 
-## v0.16.1 reliability
+## v0.16.1 reliability checks
 
 [Milestone](https://github.com/fantuznet/SDR-revival/milestone/2)
 
@@ -46,7 +48,7 @@ dependency updates proceed independently through the same CI gates.
   until the applicable allocations have been verified
   ([#158](https://github.com/fantuznet/SDR-revival/issues/158)).
 
-For the patch candidate, test an upgrade from v0.16.0 with saved settings
+For field verification, test an upgrade from v0.16.0 with saved settings
 and with the service both running and stopped. Exercise cancellation and
 recovery under simulated load, compare the
 [benchmark guards](benchmarks.md#regression-guard) and complete the

@@ -452,7 +452,7 @@ class SystemExtension(Extension):
         self.report_job = Job()
         self._plan_lock = threading.Lock()
         self._send_lock = threading.Lock()
-        self._next_test_at = 0.0
+        self._last_test_at: float | None = None
         self.storage = Cached(self._storage, ttl=10)
         self.host = Cached(self._host, ttl=30)
 
@@ -655,15 +655,22 @@ class SystemExtension(Extension):
                 raise HTTPException(409, "A test alert is being sent already.")
             try:
                 now = time.monotonic()
-                if now < self._next_test_at:
-                    retry = math.ceil(self._next_test_at - now)
+                # Subtract the clock readings first. Rounding an absolute
+                # deadline can otherwise add a second to Retry-After.
+                elapsed = (
+                    now - self._last_test_at
+                    if self._last_test_at is not None
+                    else TEST_ALERT_INTERVAL
+                )
+                if elapsed < TEST_ALERT_INTERVAL:
+                    retry = math.ceil(TEST_ALERT_INTERVAL - elapsed)
                     raise HTTPException(
                         429,
                         f"Please wait {retry} s before sending another test alert.",
                         headers={"Retry-After": str(retry)},
                     )
                 # Reserve before delivery, including attempts that fail downstream.
-                self._next_test_at = now + TEST_ALERT_INTERVAL
+                self._last_test_at = now
                 host = platform.node()
                 results = alerts.send(
                     s,
