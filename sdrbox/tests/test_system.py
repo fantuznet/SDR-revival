@@ -294,7 +294,45 @@ def test_send_test_alert(example_config_path, tmp_path, monkeypatch):
         assert c.get("/api/system/alerts").json()["can_test"] is True
         r = c.post("/api/system/alerts/test")
         assert r.json() == {"results": {"ntfy": "ok"}, "ok": True}
-    assert sent and sent[0].endswith("test alert")
+        limited = c.post("/api/system/alerts/test")
+        assert limited.status_code == 429
+        assert 0 < int(limited.headers["retry-after"]) <= 60
+    assert len(sent) == 1 and sent[0].endswith("test alert")
+
+
+def test_test_alert_concurrent_and_expiry(example_config_path, tmp_path, monkeypatch):
+    started, finish = threading.Event(), threading.Event()
+    sends = []
+    now = [0.0]
+
+    def send(*args):
+        sends.append(now[0])
+        started.set()
+        assert finish.wait(10)
+        return {"ntfy": "ok"}
+
+    monkeypatch.setattr(alerts, "send", send)
+    monkeypatch.setattr(system, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    sections = {"alerts": {"ntfy": "https://ntfy.example/topic"}}
+    with make_client(example_config_path, tmp_path, demo=False, sections=sections) as c:
+        path = "/api/system/alerts/test"
+        result = []
+        thread = threading.Thread(target=lambda: result.append(c.post(path).status_code))
+        thread.start()
+        try:
+            assert started.wait(5)
+            now[0] = 60.0
+            assert c.post(path).status_code == 409  # still sending despite cooldown expiry
+        finally:
+            finish.set()
+            thread.join(5)
+        assert result == [200]
+        assert c.post(path).status_code == 200
+        now[0] = 119.9
+        assert c.post(path).status_code == 429
+        now[0] = 120.0
+        assert c.post(path).status_code == 200
+    assert sends == [0, 60, 120]
 
 
 def test_bad_alerts_section(example_config_path, tmp_path):
