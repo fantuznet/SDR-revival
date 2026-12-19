@@ -147,7 +147,9 @@ first with `sudo add-apt-repository universe`.
 git clone --branch v0.16.1 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
-cd ~/sdr-box/openwebrx && docker compose up -d && docker exec -it openwebrx openwebrx admin adduser <name>
+cd ~/sdr-box
+docker compose -f openwebrx/docker-compose.yml up -d
+docker exec -it openwebrx openwebrx admin adduser operator  # choose your own username
 ```
 
 To update, fetch the tags, review the next release's notes, switch explicitly
