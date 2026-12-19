@@ -217,7 +217,9 @@ see [security.md](security.md).
 
 `sdr-healthcheck.timer` runs `02-check-devices.sh all --quick` daily at 04:30,
 stopping OpenWebRX+ for about two minutes. Results go to
-`/var/log/sdr-box/health.log`, one tab-separated line per check.
+`/var/log/sdr-box/health.log`, one tab-separated line per check. Its SoapySDR
+view asks only the drivers of the radios it tested
+(`SoapySDRUtil --find=driver=<name>`), not the audio and network modules.
 
 ```bash
 systemctl list-timers sdr-healthcheck.timer
