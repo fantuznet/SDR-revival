@@ -173,6 +173,16 @@ def test_parse_direwolf():
     assert parse_direwolf("Dire Wolf version 1.7") is None
 
 
+def test_parse_direwolf_keeps_the_position_of_every_format():
+    """Mic-E (most handheld radios and trackers) and compressed positions are
+    stored with lat/lon too, not only plain ones."""
+    mic = parse_direwolf("[0.3] HB9M-9>TVUWP0,WIDE1-1:`}7\x1c \x1d3>/")
+    assert mic["lat"] == pytest.approx(46.95, abs=1e-4)
+    assert mic["lon"] == pytest.approx(7.45, abs=1e-4)
+    comp = parse_direwolf("HB9B-11>APRS:=/5L!!<*e7O  !")
+    assert "lat" in comp and "lon" in comp
+
+
 def test_parse_multimon():
     m = parse_multimon("POCSAG1200: Address: 1234567  Function: 0  Alpha:   FIRE ALARM<NUL>")
     assert m == {

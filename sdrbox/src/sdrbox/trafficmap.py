@@ -67,6 +67,8 @@ def _key(item: dict, pos: dict) -> str:
     ident = item.get("ident") or ""
     if pos.get("object"):  # an APRS object is its own thing, not its sender
         return f"obj:{pos['object']}"
+    if pos.get("ident"):  # a third-party packet: the station inside it
+        return str(pos["ident"])
     return ident or f"{item.get('station')}:{item.get('label') or ''}"
 
 
@@ -99,6 +101,10 @@ LAST_FIELDS = (
     "destination",
     "callsign",
     "status_text",
+    "killed",
+    "ambiguity",
+    "locator",
+    "mic_e",
 )
 
 
@@ -127,7 +133,7 @@ def build_tracks(
                 "id": f"{layer}:{key}",
                 "kind": kind,
                 "layer": layer,
-                "ident": pos.get("object") or it.get("ident") or key,
+                "ident": pos.get("object") or pos.get("ident") or it.get("ident") or key,
                 "label": None,
                 "stations": [],
                 "first": t,
@@ -142,7 +148,7 @@ def build_tracks(
         label = it.get("label")
         if kind == "aprs":
             label = pos.get("comment") or label
-            if pos.get("object"):
+            if pos.get("object") or pos.get("ident"):
                 g["sender"] = it.get("ident")
         if label:
             g["label"] = str(label)[:120]
@@ -152,6 +158,8 @@ def build_tracks(
                 g[f] = pos[f]
     out: dict[str, list[dict]] = {}
     for (layer, _), g in groups.items():
+        if g.pop("killed", False):  # an APRS object or item its owner deleted
+            continue
         g["points"] = _thin(g["points"])
         last = g["points"][-1]
         if home:

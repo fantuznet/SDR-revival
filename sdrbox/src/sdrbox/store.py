@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import aprsparse
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -125,9 +126,6 @@ _DIREWOLF = re.compile(
     r"^(?:\[[\d.]+\]\s*)?(?P<src>[A-Za-z0-9]{1,6}(?:-[A-Za-z0-9]{1,2})?)>"
     r"(?P<dst>[A-Za-z0-9-]+)(?P<path>(?:,[A-Za-z0-9*-]+)*):(?P<info>.*)$"
 )
-_APRS_POS = re.compile(
-    r"^[!=/@](?:\d{6}[hz/])?(?P<lat>\d{4}\.\d{2})(?P<ns>[NS]).(?P<lon>\d{5}\.\d{2})(?P<ew>[EW])"
-)
 # multimon-ng lines start with its mode name, after an optional --label and
 # --timestamp prefix ("2026-12-18 21:10:04: POCSAG1200: Address: ...").
 _MM_START = re.compile(
@@ -173,12 +171,10 @@ def parse_direwolf(line: str) -> dict | None:
         "path": [p for p in m["path"].split(",") if p],
         "info": m["info"],
     }
-    pos = _APRS_POS.match(m["info"])
-    if pos:
-        lat = int(pos["lat"][:2]) + float(pos["lat"][2:]) / 60
-        lon = int(pos["lon"][:3]) + float(pos["lon"][3:]) / 60
-        out["lat"] = round(-lat if pos["ns"] == "S" else lat, 5)
-        out["lon"] = round(-lon if pos["ew"] == "W" else lon, 5)
+    # Every position format (aprsparse.py, shared with sdrdsp), not just plain.
+    pos = aprsparse.parse(out["src"], out["dst"], out["path"], out["info"])
+    if "lat" in pos:
+        out["lat"], out["lon"] = round(pos["lat"], 5), round(pos["lon"], 5)
     return out
 
 
