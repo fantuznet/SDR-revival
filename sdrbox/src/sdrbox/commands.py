@@ -520,6 +520,9 @@ def _sdrdsp_fm_pipe(
     st: Station, dev: Device, spec: DeviceSpec, s: Settings, consumer: str
 ) -> list[str]:
     audio = SDRDSP_AUDIO_RATE[st.decoder or ""]
+    # The live pager parser reads the channel meter on stderr. The separate
+    # 16-bit audio pipe stays unchanged. A replay may run faster than real time.
+    meter = st.decoder == "multimon" and st.extra.get("source") is None
     return _sdrdsp_pipe(
         st,
         dev,
@@ -527,7 +530,7 @@ def _sdrdsp_fm_pipe(
         s,
         command="rx",
         freq=st.freq or 0,
-        tail=["nbfm", "--out", oscompat.sample_out(audio)],
+        tail=["nbfm", *(["--meter"] if meter else []), "--out", oscompat.sample_out(audio)],
         consumer=consumer.format(rate=audio),
         dd=True,
     )

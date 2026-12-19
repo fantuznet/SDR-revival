@@ -60,10 +60,15 @@
 
   function pageTable(items, withStation) {
     if (!items.length) return "";
-    return `<tr><th>When</th><th>Speed</th><th>RIC</th><th>Type</th><th>Message</th>${withStation ? "<th>Station</th>" : ""}</tr>` +
+    const level = (p) => {
+      if (Number.isFinite(p.level?.value)) return `${p.level.value} ${esc(p.level.unit)}`;
+      if (Number.isFinite(p.level_db)) return `${p.level_db} dBFS (burst)`;
+      return '<span class="muted">unavailable</span>';
+    };
+    return `<tr><th>When</th><th>Speed</th><th>RIC</th><th>Type</th><th>Message</th><th>Level</th>${withStation ? "<th>Station</th>" : ""}</tr>` +
       items.map((p) => `<tr><td class="small">${p.when}</td><td class="small">${esc(p.protocol || "")}</td>
         <td><a href="#" data-ric="${esc(p.ric)}">${esc(p.ric)}</a></td><td class="small">${esc(FUNC[p.function] ?? p.function ?? p.kind ?? "")}</td>
-        <td style="word-break:break-word">${esc(p.message)}</td>${withStation ? `<td class="small">${esc(p.station || "")}</td>` : ""}</tr>`).join("");
+        <td style="word-break:break-word">${esc(p.message)}</td><td class="small">${level(p)}</td>${withStation ? `<td class="small">${esc(p.station || "")}</td>` : ""}</tr>`).join("");
   }
 
   function renderModes(res) {

@@ -21,6 +21,7 @@ import sqlite3
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -288,15 +289,52 @@ def parse_multimon(line: str) -> dict | None:
     return None
 
 
+# sdrdsp rx --meter emits one diagnostic per second on stderr, alongside
+# multimon-ng's lines. This is a snapshot of the filtered channel, not RSSI
+# for a particular address. Several pages can share the same reading.
+_CHANNEL_LEVEL = re.compile(r"level +(-?[0-9]{1,3}\.[0-9]) dBFS")
+CHANNEL_LEVEL_TTL_S = 1.5
+
+
+class MultimonLines:
+    """Live multimon-ng with at most one recent channel reading per run."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._reading: tuple[float, float] | None = None
+
+    def __call__(self, line: str) -> dict | None:
+        text = line.strip()
+        if text.startswith("level "):
+            self._reading = None
+            m = _CHANNEL_LEVEL.fullmatch(text)
+            if m and (value := float(m[1])) > -200:  # sdrdsp's zero-power floor
+                self._reading = self.clock(), value
+                return None
+        page = parse_multimon(line)
+        if page is None:
+            return None
+        page["channel_dbfs"] = None
+        if self._reading is not None:
+            when, value = self._reading
+            age = self.clock() - when
+            if 0 <= age <= CHANNEL_LEVEL_TTL_S:
+                page.update(channel_dbfs=value, channel_age_s=round(age, 3))
+            else:
+                self._reading = None
+        return page
+
+
 # Dire Wolf prints how loud each frame was on the line just before it:
 #   HB9XYZ-9 audio level = 45(12/10)   [NONE]   ___|||||
 #   Digipeater WIDE2 (probably HB9AA-2) audio level = 28(10/6)   [SINGLE]   __|||
 # (heard: who was actually received; mark/space: the two tones; [..]: bits
 # Dire Wolf had to fix). The scale is Dire Wolf's own, about 50 is ideal.
 _DW_LEVEL = re.compile(
-    r"^(?:\[[\d.]+\]\s*)?(?:Digipeater )?(?P<heard>[A-Za-z0-9-]+)"
-    r"(?: \(probably (?P<probably>[A-Za-z0-9-]+)\))? audio level = (?P<level>\d+)"
-    r"(?:\((?P<mark>[+-]?\d+)/(?P<space>[+-]?\d+)\))?(?:\s+\[(?P<fix>[^\]]{1,16})\])?"
+    r"^(?:\[[\d.]+\]\s*)?(?:Digipeater )?(?P<heard>[A-Za-z0-9-]{1,10})"
+    r"(?: \(probably (?P<probably>[A-Za-z0-9-]{1,10})\))? audio level = (?P<level>[0-9]{1,3})"
+    r"(?:\((?P<mark>[+-]?[0-9]{1,3})/(?P<space>[+-]?[0-9]{1,3})\))?"
+    r"(?:\s+\[(?P<fix>[^\]]{1,16})\])?(?=\s|$)"
 )
 DIREWOLF_LEVEL_TTL_S = 2.0  # a level line goes with a frame printed this soon after
 
@@ -323,12 +361,14 @@ class DirewolfLines:
                 level["fixed"] = m["fix"].strip()
             self._pending = (self.clock(), level)
             return None
+        pending, self._pending = self._pending, None
         frame = parse_direwolf(line)
         if frame is None:
             return None
-        pending, self._pending = self._pending, None
-        if pending and self.clock() - pending[0] <= self.ttl:
-            frame.update(pending[1])
+        if pending and 0 <= self.clock() - pending[0] <= self.ttl:
+            heard = pending[1]["heard"]
+            if heard == frame["src"] or any(p.rstrip("*").upper() == heard for p in frame["path"]):
+                frame.update(pending[1])
         return frame
 
 
@@ -337,8 +377,10 @@ TEXT_PARSERS = {"direwolf": parse_direwolf, "multimon": parse_multimon}
 LINE_PARSERS = {"direwolf": DirewolfLines}
 
 
-def line_parser(decoder: str | None):
+def line_parser(decoder: str | None, *, live: bool = False):
     """A parser for one station's (or one replay's) lines, or None."""
+    if live and decoder == "multimon":
+        return MultimonLines()
     factory = LINE_PARSERS.get(decoder or "")
     return factory() if factory else TEXT_PARSERS.get(decoder or "")
 
@@ -926,6 +968,9 @@ def _usable(path: Path) -> bool:
     return os.access(path if path.exists() else d, os.W_OK)
 
 
+MAX_LIVE_PARSERS = 256  # also bound station churn across configuration reloads
+
+
 class StoreExtension(Extension):
     name = "store"
     script = "store.js"
@@ -948,10 +993,14 @@ class StoreExtension(Extension):
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
         self.errors = 0
-        self._parsers: dict[tuple[str, str], Any] = {}  # one per configured station
+        self._parsers: OrderedDict[str, tuple[tuple, Any]] = OrderedDict()
+        self._parser_lock = threading.Lock()
 
     def _decoder(self, station: str) -> str | None:
-        st = self.manager.config.stations.get(station) if self.manager else None
+        if self.manager is None:
+            return None
+        find = getattr(self.manager, "station", None)
+        st = find(station) if find else self.manager.config.stations.get(station)
         return st.decoder if st else None
 
     # events
@@ -980,11 +1029,21 @@ class StoreExtension(Extension):
 
     def on_line(self, station: str, received: float, line: str) -> None:
         decoder = self._decoder(station) or ""
-        key = (station, decoder)
-        if key not in self._parsers:
-            self._parsers[key] = line_parser(decoder)
-        parser = self._parsers[key]
-        msg = parser(line) if parser else None
+        if decoder not in TEXT_PARSERS:
+            return
+        # Automatic restarts reuse a Job. A new process must never inherit
+        # the last reading of a previous receiver or frequency.
+        supervisor = getattr(self.manager, "supervisor", None)
+        job = supervisor.get(station) if supervisor else None
+        run = (decoder, id(job), job.started_at, job.restarts) if job else (decoder,)
+        with self._parser_lock:
+            key, parser = self._parsers.pop(station, (None, None))
+            if key != run:
+                if len(self._parsers) >= MAX_LIVE_PARSERS:
+                    self._parsers.popitem(last=False)
+                parser = line_parser(decoder, live=True)
+            self._parsers[station] = (run, parser)
+        msg = parser(line)
         if msg is not None:
             # Through the manager so the feed and other features see it too;
             # on_message above then stores it.
@@ -1035,6 +1094,8 @@ class StoreExtension(Extension):
         self._stop.set()
         if self._thread:
             self._thread.join(5)
+        with self._parser_lock:
+            self._parsers.clear()
 
     def status(self) -> dict:
         return {"path": self.store.path, "count": self.store.count(), "fts": self.store.fts}

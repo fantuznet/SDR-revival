@@ -28,6 +28,7 @@ from typing import Any
 from . import boxconf
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
 from .processio import CONTROL_BUSY, run_control
+from .tracks import level_of
 
 DAPNET_HZ = 439_987_500
 SELCALL_MODES = ("ZVEI1", "ZVEI2", "ZVEI3", "DZVEI", "PZVEI", "EEA", "EIA", "CCIR")
@@ -88,6 +89,7 @@ def page_row(m: dict) -> dict:
         "ric": m.get("ident") or d.get("address"),
         "function": d.get("function"),
         "message": d.get("message") or "",
+        "level": level_of(d),
     }
 
 

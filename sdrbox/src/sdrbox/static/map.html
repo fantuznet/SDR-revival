@@ -14,7 +14,7 @@
   #wrap.expanded { grid-template-columns: minmax(0, 1fr); }
   #side { border-right: 1px solid var(--line); background: var(--card); overflow: auto; padding: 10px 12px; }
   #side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 12px 0 6px; }
-  #side h2:first-child { margin-top: 0; }
+  #side h2:first-of-type { margin-top: 0; }
   .lyr { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
   .lyr .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
   .lyr .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -44,6 +44,7 @@
   #list table { width: 100%; border-collapse: collapse; }
   #list td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; cursor: pointer; }
   #list tr:hover td, #list tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  #detail, #focus-note { overflow-wrap: anywhere; }
   #detail { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-top: 6px; }
   #detail dl { display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; margin: 6px 0; }
   #detail dt { color: var(--muted); } #detail dd { margin: 0; word-break: break-word; }
@@ -70,6 +71,7 @@
 <script src="/static/nav.js"></script>
 <div id="wrap">
   <aside id="side" aria-label="Map controls">
+    <div id="focus-note" role="status" class="warn-text" hidden></div>
     <h2>Traffic</h2>
     <div id="layers"></div>
     <h2>On the map</h2>

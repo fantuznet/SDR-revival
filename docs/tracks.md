@@ -8,7 +8,7 @@ dashboard, next to the ADS-B receivers, GPS, TDOA and Gadgets panels.
 | --- | --- | --- |
 | **Decoded** (live feed, Overview page) | every decode with what it is, its sender, signal level, radio and frequency, how often heard, which other stations heard it | `meta` of `/api/feed` and `/api/events` |
 | **Tracks** | every sender in a time window, its timeline and levels per station, and the links between senders | `GET /api/tracks`, `GET /api/tracks/one` |
-| **Fox hunt** | a live level meter with a beep, readings with bearings, where the bearings cross, and what else the box saw on that frequency | `GET /api/fox`, `POST /api/fox/reading` |
+| **Fox hunt** | a live level meter with a beep, measured levels by place, bearing lines and their crossing, and what else the box saw on that frequency | `GET /api/fox`, `POST /api/fox/reading` |
 | **Gadgets** | the sensor bestiary and the signal hunter (with what a decoder made of each burst) | `GET /api/gadgets` |
 
 Everything is worked out on the box from the message store and the
@@ -35,13 +35,34 @@ Each decode in **Decoded** now says, above the raw message:
   (altitude and speed, ship name and course, APRS path, page text,
   temperature...).
 
-Direwolf and multimon-ng print no level, so APRS and pager lines have none.
+### APRS and pager levels
+
+- **APRS** shows Dire Wolf's `audio_level` in its own audio units. Around
+  50 is a useful target for one receiver. The preceding level line must
+  match the sender or a hop in the path and arrive within two seconds of
+  the frame. A digipeated frame measures the hop the radio heard.
+- **Live pagers** using `sdrdsp rx` show the most recent filtered channel
+  power as **dBFS (channel)**. The meter samples once per second. Several
+  pages may share one reading and a short transmission may fall between
+  samples. The message records `channel_dbfs` and the reading's age at
+  decode in `channel_age_s`. This measures the whole channel, including
+  noise and other transmitters.
+- **Recorded POCSAG** in the Pagers panel shows sdrdsp's mean burst power
+  (`level_db`) in dBFS. This measurement uses the samples of that burst.
+
+The feed and Pagers panel show **unavailable** for missing readings. A live
+channel reading expires after 1.5 seconds, when samples stop or when the
+decoder restarts. A local RTL-SDR using `rtl_fm` supplies no channel meter.
+File replays through multimon-ng also have no live meter. The corresponding
+API level is `null`. Tracks omits missing readings from the mean and draws
+separate charts for different scales. It omits a station's level summary
+and series if that station mixed scales during the selected window.
 
 ## Tracks
 
 **Tracks** lists every sender heard in the window (last hour, 6 hours,
 24 hours, 7 days), newest first: how often it was heard, the rate per hour,
-the stations that heard it with their mean level (best first), its last
+the stations that heard it with their mean level when available, its last
 position and how many links it has. Filter by kind or by sender or name.
 Tyre-pressure sensors are other people's cars: they are hidden unless
 asked for, and never grouped.
@@ -51,13 +72,22 @@ the level of each decode per station, the stations (radio, frequency,
 decoder) and its links. A sender in the live feed opens here directly
 (`/track?focus=adsb:4b1805#p-tracks`).
 
+Click the coordinates in **Tracks** or **Decoded**, or **Show on map** in
+the timeline or APRS **Callsign log**, to open the [traffic map](traffic-map.md#open-a-sender).
+The map shows the latest available position and the path up to that point.
+An APRS object or relayed station gets its own marker. Its position stays
+off the reporting station's path.
+
+To get an alert when a watched sender returns, set `ident`, `back_after`
+(at least 30 minutes) and `alert` in a [rule](maintenance.md#rules-react-to-what-the-box-hears).
+
 ### Links
 
 | Link | When |
 | --- | --- |
 | Same flight | an ADS-B aircraft and the ACARS messages that name its flight number or ICAO hex |
 | Same operator | APRS stations of one callsign with different SSIDs (HB9XYZ-7, HB9XYZ-9) |
-| Several radios | one sender heard by two or more stations, ranked by mean level: which antenna and radio hear it best |
+| Several radios | one sender heard by two or more stations. Rankings use comparable mean levels and exclude audio units and periodic channel readings |
 | Burst decoded | a signal-hunter catch that a decoder understood within 1.5 s and 300 kHz |
 | Together | two senders heard within 2 s of each other at least three times, and in most of the rarer one's bursts: a weather station's sensors, a pager group call |
 
@@ -87,9 +117,7 @@ phone or laptop:
 4. After two bearings from different places the panel draws the lines and
    **where they cross** (least squares over all bearings), with how far
    the lines miss the crossing. A bearing that points away from the
-   crossing is flagged: a reflection, or the antenna's back lobe. Without
-   bearings, the strongest reading over its floor is the closest place so
-   far.
+   crossing can indicate a reflection or the antenna's back lobe.
 
 Readings are kept per hunt name in `<data dir>/fox/<hunt>.jsonl` and export
 as GeoJSON (with the crossing) or CSV. Under the readings the panel lists
@@ -101,6 +129,27 @@ its frequency to the meter.
 
 In the last metres the meter saturates: add an attenuator, or turn so your
 body shields the antenna and listen for the dip.
+
+### Level by place
+
+For a walking hunt with an omnidirectional antenna, leave **Bearing** blank.
+Carry the receiver, keep its gain and antenna setup fixed, and update the
+coordinates at each stop before you press **Mark**. A change of frequency,
+radio or channel width stops the meter. Press **Start meter** to resume.
+
+**Level by place** opens automatically for a hunt with positioned levels
+and no bearings. For a mixed hunt, tick the box to switch from the bearing
+plot. Of the last 2,000 readings, the heatmap uses those with a level,
+coordinates and no bearing that match the latest such reading's frequency,
+radio and channel width. Older readings with unknown settings stay in their
+own group. New meter readings include `bandwidth_hz` in JSON and exports.
+
+The grid adapts to the area walked. Each coloured cell shows the highest
+recorded level in that cell. Hover for the reading number, level and
+coordinates. Blank cells have no measurement. The legend gives the cell
+size and the range in dB. The highest rise above the noise floor is shown
+separately for the entire hunt. Reflections, receiver gain and obstructions
+can all change the level, so a strong signal alone cannot locate the fox.
 
 ## Phone location for fox hunts and RF surveys
 
@@ -150,7 +199,5 @@ for a single survey reading.
 - PortaPack Mayhem's Fox Hunt / Level apps are the model for the meter and
   its beep.
 
-Ideas not built yet: a heatmap of readings without bearings (level by
-place), a Doppler or coherent bearing source feeding readings
-automatically, alerts when a watched sender comes back, and tracks drawn on
-the [traffic map](traffic-map.md).
+Automatic bearings from a Doppler or coherent receiver remain a
+[separate follow-up](https://github.com/fantuznet/SDR-revival/issues/114).

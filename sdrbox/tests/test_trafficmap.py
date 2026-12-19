@@ -30,7 +30,7 @@ from sdrbox.store import Store, parse_direwolf
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
-from sdrbox import extensions, trafficmap
+from sdrbox import extensions, tracks, trafficmap
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -233,6 +233,35 @@ def test_killed_objects_leave_the_map_and_third_party_senders_get_their_own_trac
     assert {t["id"] for t in out["aprs"]} == {"aprs:obj:KEEP", "aprs:W1AW"}
     gw = next(t for t in out["aprs"] if t["id"] == "aprs:W1AW")
     assert gw["ident"] == "W1AW" and gw["sender"] == "HB9GW"
+
+
+def test_focus_keys_distinguish_senders_on_the_same_layer():
+    rows = [
+        _row(10, "acars", "ABC", {"lat": 46.0, "lon": 6.0}),
+        _row(15, "other", "ABC", {"lat": 47.0, "lon": 7.0}),
+    ]
+    other = trafficmap.build_tracks(rows)["other"]
+    assert [(t["id"], t["count"]) for t in other] == [("other:ABC", 1), ("acars:ABC", 1)]
+
+
+def test_aprs_feed_positions_link_to_their_owners_and_stay_off_the_gateway_path():
+    live = tracks.Live()
+    rows = []
+    for ts, (info, owner) in enumerate(
+        [
+            ("!4700.00N/00800.00E-", "HB9GW"),
+            ("}W1AW>APRS,TCPIP,HB9GW*:!4702.00N/00802.00E-", "W1AW"),
+            (";KEEP     *092345z4701.00N/00801.00E>", "obj:KEEP"),
+        ],
+        start=1,
+    ):
+        data = {"src": "HB9GW", "dst": "APRS", "info": info}
+        meta = live.add("radio", ts, data, "direwolf")
+        assert meta["ident"] == "HB9GW"
+        assert meta["pos"].get("ident", meta["ident"]) == owner
+        rows.append((ts, "radio", "aprs", "HB9GW", None, data))
+    assert tracks.build(rows, now=4)["tracks"][0]["pos"]["time"] == 1
+    assert tracks.one(rows, "aprs", "HB9GW", 4, 60)["path"] == [[1, 47.0, 8.0]]
 
 
 def test_thin_keeps_first_and_last():

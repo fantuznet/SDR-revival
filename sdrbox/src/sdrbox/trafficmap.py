@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from .adsb import read_json
-from .positions import bearing_deg, distance_km, maidenhead, position_of
+from .positions import bearing_deg, distance_km, maidenhead, position_ident, position_of
 
 STORE_KINDS = ("aprs", "adsb", "ais", "ism", "acars", "other")
 LAYERS = ("aprs", "adsb", "ais", "ism", "other", "wspr")
@@ -61,15 +61,6 @@ EARTH_KM = 6371.0
 
 def _layer(kind: str) -> str:
     return kind if kind in ("aprs", "adsb", "ais", "ism") else "other"
-
-
-def _key(item: dict, pos: dict) -> str:
-    ident = item.get("ident") or ""
-    if pos.get("object"):  # an APRS object is its own thing, not its sender
-        return f"obj:{pos['object']}"
-    if pos.get("ident"):  # a third-party packet: the station inside it
-        return str(pos["ident"])
-    return ident or f"{item.get('station')}:{item.get('label') or ''}"
 
 
 def _thin(points: list[list], limit: int = MAX_POINTS_PER_TRACK) -> list[list]:
@@ -125,12 +116,13 @@ def build_tracks(
         if pos is None:
             continue
         layer = _layer(kind)
-        key = _key(it, pos)
+        key = position_ident(pos, it.get("ident")) or f"{it.get('station')}:{it.get('label') or ''}"
         t = float(it.get("time") or 0)
-        g = groups.get((layer, key))
+        # ACARS and generic decodes share the "other" layer, not an identity.
+        g = groups.get((kind, key))
         if g is None:
-            g = groups[(layer, key)] = {
-                "id": f"{layer}:{key}",
+            g = groups[(kind, key)] = {
+                "id": f"{kind}:{key}",
                 "kind": kind,
                 "layer": layer,
                 "ident": pos.get("object") or pos.get("ident") or it.get("ident") or key,
@@ -157,7 +149,7 @@ def build_tracks(
             if f in pos:
                 g[f] = pos[f]
     out: dict[str, list[dict]] = {}
-    for (layer, _), g in groups.items():
+    for g in groups.values():
         if g.pop("killed", False):  # an APRS object or item its owner deleted
             continue
         g["points"] = _thin(g["points"])
@@ -165,7 +157,7 @@ def build_tracks(
         if home:
             g["km"] = round(distance_km(home, (last[1], last[2])), 1)
             g["bearing"] = round(bearing_deg(home, (last[1], last[2])))
-        out.setdefault(layer, []).append(g)
+        out.setdefault(g["layer"], []).append(g)
     for tracks in out.values():
         tracks.sort(key=lambda g: -g["last"])
     return out

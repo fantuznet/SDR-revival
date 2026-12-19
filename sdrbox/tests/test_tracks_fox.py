@@ -306,6 +306,8 @@ def test_clean_reading_checks_input():
         {"freq": "abc"},
         {"freq": 1e6, "lat": 47},
         {"freq": 1e6, "lat": 91, "lon": 0},
+        {"freq": 1e6, "level": -45, "bandwidth_hz": 0},
+        {"freq": 1e6, "level": -45, "bandwidth_hz": 1_000_001},
         {"freq": float("nan")},
     ):
         with pytest.raises(foxhunt.FoxError):
@@ -347,6 +349,7 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
             json={
                 "hunt": "park",
                 "freq": 433.92e6,
+                "bandwidth_hz": 12500,
                 "level": -50,
                 "floor": -80,
                 "lat": lat,
@@ -368,7 +371,10 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
     assert len(client.get("/api/fox?hunt=park").json()["readings"]) == 2
     gj = client.get("/api/fox/export?hunt=park").json()
     assert len(gj["features"]) == 3 and gj["features"][-1]["properties"]["estimate"]
+    assert gj["features"][0]["properties"]["bandwidth_hz"] == 12500
     csv_text = client.get("/api/fox/export?hunt=park&format=csv").text
+    assert csv_text.splitlines()[0].endswith(",bandwidth_hz")
+    assert csv_text.splitlines()[1].endswith(",12500")
     assert "'=cmd()" in csv_text
     assert client.get("/api/fox/export?hunt=park&format=kml").status_code == 400
     assert (

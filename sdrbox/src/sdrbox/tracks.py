@@ -60,7 +60,7 @@ HUNT_LOG_LINE_BYTES = 64 * 1024
 # dBFS, rtl_433 -M level gives rssi/snr/noise in dB, acarsdec "level" dB,
 # AIS-catcher "signalpower" dB, Dire Wolf an audio level on its own scale
 # (about 50 is ideal; comparable between packets of one receiver, not in dB),
-# sdrdsp's own pager decoders "level_db" (dB below full scale).
+# sdrdsp's POCSAG bursts "level_db" and live channel snapshots "channel_dbfs".
 LEVEL_KEYS = (
     ("rssi", "dBFS"),
     ("signalpower", "dB"),
@@ -68,6 +68,7 @@ LEVEL_KEYS = (
     ("signal_db", "dB"),
     ("power_db", "dB"),
     ("level_db", "dBFS"),
+    ("channel_dbfs", "dBFS (channel)"),
     ("audio_level", "audio"),
 )
 SNR_KEYS = ("snr", "snr_db")
@@ -78,13 +79,13 @@ def _num(v: Any) -> float | None:
         return None
     try:
         x = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return x if math.isfinite(x) else None
 
 
 def level_of(data: dict) -> dict | None:
-    """The signal level a decoder printed with the message, or None."""
+    """The decoder's reading or live channel snapshot, if available."""
     out: dict[str, Any] = {}
     for key, unit in LEVEL_KEYS:
         x = _num(data.get(key))
@@ -148,7 +149,8 @@ def facts(kind: str, data: dict) -> list[list[str]]:
         add("channel", data.get("channel"))
     elif kind == "aprs":
         add("to", data.get("dst") or data.get("to"))
-        add("path", (data.get("path") or "").lstrip(","))
+        path = data.get("path") or ""
+        add("path", ",".join(map(str, path)) if isinstance(path, list) else str(path).lstrip(","))
         add("comment", data.get("comment"))
     elif kind == "pager":
         add("protocol", data.get("protocol"))
@@ -208,7 +210,7 @@ class Live:
             meta["ident"] = ident
         if label and label != ident:
             meta["label"] = label[:80]
-        if lvl:
+        if lvl or kind in ("aprs", "pager"):
             meta["level"] = lvl
         f = freq_of(data)
         if f:
@@ -216,6 +218,9 @@ class Live:
         pos = positions.position_of(kind, data)
         if pos:
             meta["pos"] = {"lat": round(pos["lat"], 5), "lon": round(pos["lon"], 5)}
+            owner = positions.position_ident(pos, ident)
+            if owner and owner != ident:
+                meta["pos"]["ident"] = owner
         meta["facts"] = facts(kind, data)
         if not ident:
             return meta
@@ -229,14 +234,19 @@ class Live:
             t["last"] = max(t["last"], received)
             st = t["stations"].setdefault(station, {"count": 0, "last": 0.0})
             st["count"] += 1
-            st["last"] = received
-            if lvl and "value" in lvl:
-                st["level"] = lvl["value"]
+            if received >= st["last"]:
+                st["last"] = received
+                st.pop("level", None)
+                st.pop("unit", None)
+                if lvl and "value" in lvl:
+                    st["level"] = lvl["value"]
+                    if kind in ("aprs", "pager"):
+                        st["unit"] = lvl["unit"]
             self._t[key] = t
             while len(self._t) > self.max_tracks:
                 self._t.popitem(last=False)
             others = {
-                n: {k: v for k, v in s.items() if k in ("level", "last")}
+                n: {k: v for k, v in s.items() if k in ("level", "unit", "last")}
                 for n, s in t["stations"].items()
                 if n != station and received - s["last"] <= RECENT_S
             }
@@ -321,10 +331,13 @@ def build(
         s["last"] = ts
         lvl = level_of(data)
         if lvl and "value" in lvl:
-            s["levels"].append(lvl["value"])
-            s["unit"] = lvl["unit"]
+            if s.setdefault("unit", lvl["unit"]) == lvl["unit"]:
+                s["levels"].append(lvl["value"])
+            else:  # a station changed its measurement scale during this window
+                s["unit"] = None
+                s["levels"].clear()
         pos = positions.position_of(kind, data)
-        if pos:
+        if pos and positions.position_ident(pos, ident) == ident:
             t["pos"] = {"lat": round(pos["lat"], 5), "lon": round(pos["lon"], 5), "time": ts}
         by_time.append((ts, key, freq_of(data), data))
 
@@ -349,19 +362,16 @@ def build(
         stations = {}
         for n, s in t["stations"].items():
             lv = s["levels"]
-            stations[n] = {
-                "count": s["count"],
-                "last": s["last"],
-                **(
-                    {
-                        "level": round(sum(lv) / len(lv), 1),
-                        "best": round(max(lv), 1),
-                        "unit": s["unit"],
-                    }
-                    if lv
-                    else {}
-                ),
-            }
+            station = {"count": s["count"], "last": s["last"]}
+            if lv:
+                station.update(
+                    level=round(sum(lv) / len(lv), 1),
+                    best=round(max(lv), 1),
+                    unit=s["unit"],
+                )
+            elif t["kind"] in ("aprs", "pager"):
+                station["level"] = None
+            stations[n] = station
         span = max(t["last"] - t["first"], 1.0)
         out.append(
             {
@@ -453,15 +463,23 @@ def _radio_links(tracks: dict) -> list[dict]:
         for n, s in t["stations"].items():
             lv = s["levels"]
             ranked.append((sum(lv) / len(lv) if lv else -999.0, n, s["count"]))
-        ranked.sort(reverse=True)
+        # Dire Wolf's audio scale and periodic channel measurements do not
+        # establish which receiver heard a particular packet best.
+        units = {s["unit"] for s in t["stations"].values() if s["levels"]}
+        comparable = len(units) == 1 and units.isdisjoint({"audio", "dBFS (channel)"})
+        if comparable:
+            ranked.sort(reverse=True)
         best = ranked[0]
-        why = ", ".join(f"{n} {c}x" + (f" {lv:.1f}" if lv > -999 else "") for lv, n, c in ranked)
+        why = ", ".join(
+            f"{n} {c}x" + (f" {lv:.1f} {t['stations'][n]['unit']}" if lv > -999 else "")
+            for lv, n, c in ranked
+        )
         links.append(
             {
                 "type": "several radios",
                 "members": [_member(t)],
                 "stations": [n for _, n, _ in ranked],
-                "best": best[1] if best[0] > -999 else None,
+                "best": best[1] if comparable and best[0] > -999 else None,
                 "why": why,
             }
         )
@@ -555,7 +573,8 @@ def one(rows: list[tuple], kind: str, ident: str, now: float, window: float) -> 
     step = max(60.0, window / buckets)
     start = now - window
     counts = [0] * buckets
-    levels: dict[str, list] = defaultdict(list)
+    levels: dict[str, deque] = defaultdict(lambda: deque(maxlen=300))
+    level_units: dict[str, str | None] = {}
     path = []
     latest = None
     for ts, station, k, idn, label, raw in rows:
@@ -569,9 +588,13 @@ def one(rows: list[tuple], kind: str, ident: str, now: float, window: float) -> 
         counts[i] += 1
         lvl = level_of(data)
         if lvl and "value" in lvl:
-            levels[station].append([round(ts, 1), lvl["value"]])
+            if level_units.setdefault(station, lvl["unit"]) == lvl["unit"]:
+                levels[station].append([round(ts, 1), lvl["value"]])
+            else:
+                level_units[station] = None
+                levels.pop(station, None)
         pos = positions.position_of(kind, data)
-        if pos:
+        if pos and positions.position_ident(pos, ident) == ident:
             path.append([round(ts, 1), round(pos["lat"], 5), round(pos["lon"], 5)])
         latest = {"time": ts, "station": station, "label": label, "data": data}
     return {
@@ -580,7 +603,8 @@ def one(rows: list[tuple], kind: str, ident: str, now: float, window: float) -> 
         "start": start,
         "step": step,
         "counts": counts,
-        "levels": {k: v[-300:] for k, v in levels.items()},
+        "levels": {k: list(v) for k, v in levels.items()},
+        "level_units": level_units,
         "path": path[-500:],
         "latest": latest,
         "facts": facts(kind, latest["data"]) if latest else [],

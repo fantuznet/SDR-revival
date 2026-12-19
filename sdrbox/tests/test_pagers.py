@@ -74,6 +74,7 @@ def test_latest_pages_and_most_paged(box):
         "ric": "1234567",
         "function": 3,
         "message": "QRT 73",
+        "level": None,
     }
     top = res["rics"][0]
     assert (top["ric"], top["count"], top["message"]) == ("1234567", 2, "QRT 73")

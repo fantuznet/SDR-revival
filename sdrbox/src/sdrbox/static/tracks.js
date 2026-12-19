@@ -32,7 +32,7 @@
   const LINK = {
     "same flight": "Aircraft and its ACARS messages",
     "same operator": "APRS stations of one callsign",
-    "several radios": "Heard by several radios (best first)",
+    "several radios": "Heard by several radios",
     "burst decoded": "Hunter bursts decoded",
     "together": "Always heard together",
   };
@@ -81,14 +81,21 @@
       ? "<tr><th>Kind</th><th>Sender</th><th>Name</th><th>Heard</th><th>Last</th><th>Stations (level)</th><th>Where</th><th>Links</th></tr>" +
         rows.map((t) => {
           const key = `${t.kind}:${t.ident}`;
-          const st = Object.entries(t.stations).sort((a, b) => (b[1].level ?? -999) - (a[1].level ?? -999))
-            .map(([n, s]) => `${esc(n)}${s.level !== undefined ? ` <span class="muted">${s.level}</span>` : ""}`).join(", ");
+          const href = sdrboxMapLink.url(key, res.window_s);
+          const pos = t.pos && sdrboxMapLink.position(t.pos.lat, t.pos.lon)
+            ? `${t.pos.lat.toFixed(3)}, ${t.pos.lon.toFixed(3)}` : "";
+          const stations = Object.entries(t.stations);
+          if (t.kind !== "aprs" && t.kind !== "pager") stations.sort((a, b) => (b[1].level ?? -999) - (a[1].level ?? -999));
+          const st = stations.map(([n, s]) => {
+            const label = Number.isFinite(s.level) ? `${s.level} ${s.unit}` : s.level === null ? "unavailable" : "";
+            return `${esc(n)} <span class="muted">${esc(label)}</span>`;
+          }).join(", ");
           return `<tr data-track="${esc(key)}" style="cursor:pointer${key === picked ? ";background:var(--bg)" : ""}">
             <td><span class="tag">${KIND[t.kind] || esc(t.kind)}</span></td><td><code>${esc(t.ident)}</code></td>
             <td class="small">${esc(t.label || "")}</td>
             <td>${t.count}${t.rate_per_h ? ` <span class="muted small">${t.rate_per_h}/h</span>` : ""}</td>
             <td class="small">${when(t.last)}</td><td class="small">${st}</td>
-            <td class="small">${t.pos ? `${t.pos.lat.toFixed(3)}, ${t.pos.lon.toFixed(3)}` : ""}</td>
+            <td class="small">${href && pos ? `<a href="${esc(href)}" title="Show path on the map">${pos}</a>` : pos}</td>
             <td>${t.links ? `<span class="tag ok">${t.links}</span>` : ""}</td></tr>`;
         }).join("")
       : `<tr><td class="empty">Nothing decoded in this window yet: start a decoder station (readsb, rtl_433, direwolf, AIS-catcher, acarsdec, multimon-ng).</td></tr>`);
@@ -118,19 +125,28 @@
   }
 
   const COLORS = ["var(--accent)", "var(--ok)", "var(--warn)", "var(--fail)", "var(--muted)"];
-  function levels(series, start, end) {
-    const names = Object.keys(series);
-    if (!names.length) return `<div class="muted small">The decoder sends no signal level for this sender.</div>`;
-    const all = names.flatMap((n) => series[n].map((p) => p[1]));
-    // from the first level heard, not the window's start: a sender heard for
-    // ten minutes fills the chart instead of a sliver at its right edge
-    start = Math.min(end - 60, ...names.flatMap((n) => series[n].map((p) => p[0])));
-    let lo = Math.min(...all), hi = Math.max(...all);
+  function levels(series, units, end) {
+    const groups = new Map();
+    for (const name of Object.keys(series)) {
+      const unit = units?.[name] || "";
+      if (!groups.has(unit)) groups.set(unit, []);
+      groups.get(unit).push(name);
+    }
+    if (!groups.size) return `<div class="muted small">Level unavailable for this sender.</div>`;
+    return Array.from(groups, ([unit, names]) => levelChart(series, names, unit, end)).join("");
+  }
+  function levelChart(series, names, unit, end) {
+    let start = end - 60, lo = Infinity, hi = -Infinity;
+    for (const n of names) for (const [time, value] of series[n]) {
+      start = Math.min(start, time);
+      lo = Math.min(lo, value);
+      hi = Math.max(hi, value);
+    }
     if (hi - lo < 3) { lo -= 2; hi += 2; }
     const w = 480, h = 80, X = (t) => (t - start) / Math.max(1, end - start) * w, Y = (v) => h - (v - lo) / (hi - lo) * h;
-    return `<svg viewBox="0 0 ${w} ${h + 4}" style="width:100%;max-width:560px;height:auto" role="img" aria-label="Signal level per station">
+    return `<div class="small">${esc(unit)}</div><svg viewBox="0 0 ${w} ${h + 4}" style="width:100%;max-width:560px;height:auto" role="img" aria-label="Signal level per station ${esc(unit)}">
       ${names.map((n, i) => `<g style="stroke:${COLORS[i % COLORS.length]};fill:${COLORS[i % COLORS.length]}">${series[n].map((p) =>
-        `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.8"><title>${esc(n)} ${p[1]} at ${when(p[0])}</title></circle>`).join("")}</g>`).join("")}
+        `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="1.8"><title>${esc(n)} ${p[1]} ${esc(unit)} at ${when(p[0])}</title></circle>`).join("")}</g>`).join("")}
       <text x="2" y="10" font-size="10" style="fill:var(--muted)">${hi.toFixed(1)}</text>
       <text x="2" y="${h}" font-size="10" style="fill:var(--muted)">${lo.toFixed(1)}</text>
       <text x="${w}" y="${h}" font-size="10" text-anchor="end" style="fill:var(--muted)">${esc(when(start))} – now</text></svg>
@@ -151,15 +167,17 @@
     }
     const t = await r.json();
     const end = t.start + t.step * t.counts.length;
+    const href = sdrboxMapLink.url(key, t.step * t.counts.length);
+    const path = t.path.length ? `${t.path.length} position${t.path.length === 1 ? "" : "s"}${href ? ` · <a href="${esc(href)}">Show on map</a>` : ""}` : "No position in this window";
     const links = (res ? res.links : []).filter((lk) => lk.members.includes(key));
     const st = Object.entries(t.stations).map(([n, s]) =>
       `${esc(n)} <span class="muted">${esc([s.device, s.tuned ? (s.tuned / 1e6).toFixed(3) + " MHz" : "", s.decoder].filter(Boolean).join(" · "))}</span>`).join("<br>");
     d.innerHTML = `<h3>${esc(KIND[kind] || kind)} <code>${esc(ident)}</code> <span class="sub">${esc(t.latest.label || "")}</span>
         <button class="small" id="tk-close" style="float:right">Close</button></h3>
       <div class="small">${t.facts.map(([k, v]) => `<span class="muted">${esc(k)}</span> ${esc(v)}`).join(" · ")}</div>
-      <div class="small" style="margin:4px 0">Last from ${esc(t.latest.station)} at ${when(t.latest.time)}${t.path.length ? ` · ${t.path.length} positions (<a href="/map">map</a>)` : ""}</div>
+      <div class="small" style="margin:4px 0">Last from ${esc(t.latest.station)} at ${when(t.latest.time)} · ${path}</div>
       <h3>Heard over the last ${t.step * t.counts.length > 90000 ? "days" : "24 hours"}</h3>${bars(t.counts, t.start, t.step)}
-      <h3>Signal level per station</h3>${levels(t.levels, t.start, end)}
+      <h3>Signal level per station</h3>${levels(t.levels, t.level_units, end)}
       <h3>Stations</h3><div class="small">${st || "—"}</div>
       ${links.length ? `<h3>Linked</h3><ul class="small" style="margin:2px 0;padding-left:18px">${links.map((lk) =>
         `<li><b>${esc(lk.type)}</b>: ${lk.members.filter((m) => m !== key).map(memberLink).join(" + ") || "—"} <span class="muted">${esc(lk.why)}</span></li>`).join("")}</ul>` : ""}`;
@@ -168,6 +186,7 @@
   }
 
   box.addEventListener("click", (e) => {
+    if (e.target.closest("a[href]:not([data-pick])")) return;
     const a = e.target.closest("[data-pick]");
     const tr = e.target.closest("tr[data-track]");
     if (a) { e.preventDefault(); pick(a.dataset.pick); } else if (tr) pick(tr.dataset.track);
