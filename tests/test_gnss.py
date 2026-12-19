@@ -405,6 +405,20 @@ def test_record_builds_the_sdrdsp_command(tmp_path, monkeypatch):
     assert "bias_tx=true" in a and "station=gps@h" in a
     gcli.record("bladerf", tmp_path, 1.0, bias_tee=False)
     assert "--setting" not in seen["argv"]
+    gcli.record("rtlsdr:serial=r1", tmp_path, 1.0)
+    assert "--setting" not in seen["argv"] and "bias_tee=false" in seen["argv"]
+    gcli.record("rtlsdr:serial=r1", tmp_path, 1.0, settings=["biastee=true"])
+    assert seen["argv"].count("biastee=true") == 1 and "bias_tee=true" in seen["argv"]
+    gcli.record("rtlsdr:serial=r1", tmp_path, 1.0, bias_tee=False, settings=["biastee=false"])
+    assert "biastee=false" in seen["argv"] and "bias_tee=false" in seen["argv"]
+    for radio, allow, settings in [
+        ("rtlsdr", True, ["biastee=true"]),
+        ("rtlsdr:serial=r1", False, ["biastee=true"]),
+        ("rtlsdr:serial=r1", True, ["biastee=true", "biastee=false"]),
+        ("bladerf", True, ["biastee_rx=true"]),
+    ]:
+        with pytest.raises(ValueError):
+            gcli.record(radio, tmp_path, 1.0, bias_tee=allow, settings=settings)
     Done.returncode = 1
     with pytest.raises(RuntimeError, match="record failed"):
         gcli.record("airspy", tmp_path, 1.0)

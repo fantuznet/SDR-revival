@@ -94,8 +94,14 @@ sdrdsp jobs; decoders and OpenWebRX+ ignored them.
 
 [GPS](gps.md#the-antenna) snapshots inherit the radio setting.
 `gps: {bias_tee: [radio]}` requests power for additional radios. Explicit
-`false` on the radio or GPS setting wins. Check the power hint before
-swapping an antenna, especially with automatic captures enabled.
+`false` on the radio or GPS setting wins. A GPS request alone cannot
+identify a switchable RTL stick. The controller checks for RTL-SDR Blog
+USB identification or an explicit radio-level declaration. For an older
+Blog stick with generic USB strings, verify its model and serial before
+declaring `bias_tee: true` on the radio. That declaration applies to all
+jobs using its default. Check the power hint before swapping an antenna.
+The GPS result and its JSONL log retain warnings for automatic captures
+as well as manual ones.
 
 By hand, on a radio no station is using:
 
@@ -138,11 +144,24 @@ inherit their own explicit radio settings. This does not reserve additional
 radios. Keep them free of other jobs.
 
 The controller passes up to 64 settings via
-`--receiver-bias DEVICE on|off|default`, each selector at most 256 bytes.
+`--receiver-bias DEVICE on|off|default|unresolved`, each selector at most
+256 bytes.
 `on` and `off` are a `bias_tee:` from the stations file. When there is one
 for a driver, every enabled receiver of that driver needs a serial and may
-optionally specify a remote address. Ambiguous selectors and conflicting
-TOML power settings stop the flowgraph before any source opens.
+optionally specify a remote address. Serial matching ignores ASCII letter
+case and preserves leading zeros. The remote address must match exactly.
+Numeric `buflen`, `bufflen`, `buffers` and `asyncBuffs` tuning options
+can accompany the serial. Conflicting TOML power settings, duplicate
+identities and ambiguous explicit selectors stop the flowgraph before any
+source opens.
+
+A primary radio with an explicit power choice needs a reported serial.
+If a secondary radio has an explicit choice and lacks a reliable serial,
+the controller sends an `unresolved` rule for its driver and node. This
+refuses the job only when an enabled receiver could be that radio. For
+example, a serial-less HackRF on a remote node need not interrupt a local
+Airspy job. Give each receiver a distinct reported serial before using
+another HackRF on that node.
 
 `default` goes to a radio with no `bias_tee:` that sdrbox would switch off
 before a single-radio job (Airspy, HackRF, an RTL-SDR Blog stick, or an RTL

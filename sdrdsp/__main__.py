@@ -608,7 +608,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("DEVICE", "STATE"),
         default=[],
         help="bias tee on, off or default (off unless the TOML sets it) for one "
-        "driver:serial=... receiver (repeatable)",
+        "driver:serial=... receiver (repeatable). An unresolved controller rule "
+        "blocks receivers on that driver and node.",
     )
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")

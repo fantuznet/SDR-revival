@@ -205,3 +205,38 @@ def parse_spec(text: str) -> DeviceSpec:
     if kind not in DEVICES:
         raise ValueError(f"unknown device {kind!r}; use one of {', '.join(DEVICES)} or file:<path>")
     return DeviceSpec(kind, args)
+
+
+MAX_SELECTOR_BYTES = 256
+
+
+def power_identity(spec: DeviceSpec, *, require_serial: bool = True) -> tuple[str, str, str | None]:
+    """Identify one receiver for antenna power. Permit only inert buffer tuning."""
+    fields = {}
+    if len(str(spec).encode()) > MAX_SELECTOR_BYTES:
+        raise ValueError("antenna power requires a bounded serial selector")
+    for pair in spec.args.split(",") if spec.args else ():
+        key, _, value = pair.partition("=")
+        if (
+            key in fields
+            or not value
+            or "=" in value
+            or value != value.strip()
+            or not value.isprintable()
+            or (
+                key not in ("serial", "remote")
+                and not (
+                    key in ("buflen", "bufflen", "buffers", "asyncBuffs")
+                    and value.isascii()
+                    and value.isdecimal()
+                )
+            )
+        ):
+            raise ValueError("antenna power requires an unambiguous driver:serial=ID selector")
+        fields[key] = value
+    if require_serial and "serial" not in fields:
+        raise ValueError("antenna power requires a serial number")
+    # USB identifiers can differ in hex case between discovery and TOML.
+    # Preserve leading zeroes, original driver arguments and the exact endpoint.
+    serial = fields.get("serial", "")
+    return spec.kind, serial.lower() if serial.isascii() else serial, fields.get("remote")

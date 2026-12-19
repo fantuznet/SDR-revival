@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .. import procio, sigmf_io
+from ..devices import parse_spec, power_identity
 from ..units import parse_hz
 from . import acquire, clock, ephemeris, plan, receiver, simulate
 
@@ -217,12 +218,34 @@ def record(
         argv += ["--channel", f"{p.channel:.0f}"]
     if ppm:
         argv += ["--ppm", f"{ppm:g}"]
-    if bias_tee:
-        for k, v in p.bias.items():
-            argv += ["--setting", f"{k}={v}"]
-    for s in settings or []:
-        argv += ["--setting", s]
-    for m in [*(meta or []), "purpose=gps", f"bias_tee={str(bias_tee).lower()}"]:
+    # A generic RTL has no known switch. Only an explicit request on a
+    # serial-selected stick can override the profile's external-power default.
+    power = dict(p.bias) if bias_tee else {}
+    explicit = False
+    for setting in settings or []:
+        key, _, value = setting.partition("=")
+        if key.strip().lower() not in ("biastee", "biastee_rx", "bias_tx", "bias_tee"):
+            argv += ["--setting", setting]
+            continue
+        expected = "bias_tx" if driver == "hackrf" else "biastee"
+        if (
+            explicit
+            or driver == "bladerf"
+            or key != expected
+            or value.lower() not in ("true", "false", "0", "1", "on", "off", "yes", "no")
+        ):
+            raise ValueError("invalid or conflicting GPS bias tee setting")
+        on = value.lower() in ("true", "1", "on", "yes")
+        if on and not bias_tee:
+            raise ValueError("GPS bias tee setting conflicts with --no-bias-tee")
+        if driver == "rtlsdr":
+            power_identity(parse_spec(radio))
+        power = {key: str(on).lower()}
+        explicit = True
+    for k, v in power.items():
+        argv += ["--setting", f"{k}={v}"]
+    powered = "true" in power.values()
+    for m in [*(meta or []), "purpose=gps", f"bias_tee={str(powered).lower()}"]:
         argv += ["--meta", m]
     env = {**os.environ}
     proc = procio.run_bounded(argv, timeout=seconds + 60, env=env)
@@ -524,7 +547,12 @@ def add_parser(sub) -> None:
         sp.add_argument(
             "--no-bias-tee", action="store_true", help="do not power the antenna from the radio"
         )
-        sp.add_argument("--setting", action="append", help="extra Soapy setting key=value")
+        sp.add_argument(
+            "--setting",
+            action="append",
+            help="extra Soapy setting key=value. For a verified "
+            "RTL-SDR Blog V3/V4, select by serial and request biastee=true to power the antenna.",
+        )
 
     s.add_parser("radios", help="how each radio records L1").set_defaults(fn=_wrapped(cmd_radios))
 

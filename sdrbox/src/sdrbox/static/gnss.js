@@ -113,6 +113,10 @@
       if (r.ppm) args.push("--ppm", r.ppm);
       if (fix()) args.push("--fix-seconds", seconds());
       if (!r.bias_tee) args.push("--no-bias-tee");
+      else if (r.driver === "rtlsdr") {
+        args[1] = "rtlsdr:serial=…";
+        args.push("--setting biastee=true");
+      }
       if (view.settings.keep_iq) args.push("--keep-iq");
       if (view.simulated) args.push("--simulate");
       else if (fix()) args.push("\ngnss-sdr --config_file=… --log_dir=…");

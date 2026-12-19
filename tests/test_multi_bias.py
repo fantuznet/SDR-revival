@@ -113,3 +113,67 @@ def test_explicit_rule_still_needs_every_receiver_of_its_driver_named():
         multi.apply_bias(cfg, [("airspy:serial=a", "off"), ("hackrf:serial=h", "default")])
     with pytest.raises(ValueError, match="default"):
         multi.apply_bias(cfg, [("airspy:serial=a", "auto")])
+
+
+def test_multi_bias_accepts_buffer_tuning_and_case_while_preserving_exact_host_and_padding():
+    cfg = {
+        "receiver": [
+            {"device": "airspy:buflen=32768,serial=00Ab"},
+            {"device": "airspy:serial=ab"},
+            {"device": "airspy:serial=00ab,remote=tcp://other:55132"},
+        ]
+    }
+    multi.apply_bias(cfg, [("airspy:serial=00ab", "on")])
+    assert [r.get("settings") for r in cfg["receiver"]] == [{"biastee": "true"}, None, None]
+    with pytest.raises(ValueError, match="duplicate"):
+        multi.apply_bias(cfg, [("airspy:serial=00ab", "off"), ("airspy:serial=00AB", "on")])
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "serial=b",
+        "remote:driver=hackrf",
+        "biastee=true",
+        "index=1",
+        "buflen=xyz",
+        "buflen=1,buflen=2",
+    ],
+)
+def test_bias_refuses_untrusted_or_duplicate_selector_options(extra):
+    cfg = {"receiver": [{"device": "airspy:serial=a," + extra}]}
+    with pytest.raises(ValueError, match="serial"):
+        multi.apply_bias(cfg, [("airspy:serial=a", "off")])
+
+
+def test_unresolved_rule_only_blocks_matching_enabled_driver_and_node():
+    cfg = {
+        "receiver": [
+            {"device": "airspy"},
+            {"device": "hackrf"},
+            {"device": "hackrf:serial=h1"},
+            {"device": "hackrf:serial=h1,remote=tcp://pi:55132", "enabled": False},
+        ]
+    }
+    rules = [("hackrf:remote=tcp://pi:55132", "unresolved")]
+    multi.apply_bias(cfg, rules)
+    assert all("settings" not in r for r in cfg["receiver"])
+    cfg["receiver"][-1]["enabled"] = True
+    with pytest.raises(ValueError, match="serial"):
+        multi.apply_bias(cfg, rules)
+    with pytest.raises(ValueError, match="serial"):
+        multi.apply_bias(cfg, [("hackrf", "unresolved")])
+
+
+def test_multi_rejects_ambiguous_case_duplicates_and_invalid_unresolved_scopes():
+    receivers = {"receiver": [{"device": "airspy:serial=AA"}, {"device": "airspy:serial=aa"}]}
+    with pytest.raises(ValueError, match="duplicate"):
+        multi.apply_bias(receivers, [("airspy:serial=AA", "on")])
+    for bad_scope in [
+        "hackrf:serial=a",
+        "hackrf:remote=",
+        "hackrf:remote=a,remote=b",
+        "hackrf:buflen=1",
+    ]:
+        with pytest.raises(ValueError):
+            multi.apply_bias({"receiver": []}, [(bad_scope, "unresolved")])

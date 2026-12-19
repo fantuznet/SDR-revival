@@ -792,3 +792,34 @@ def test_gps_cannot_switch_power_on_ambiguous_receiver(setup, power, identity):
         with pytest.raises(gps.GpsError, match="serial number"):
             ext.request("airspy", fix=fix)
     assert not ext.queue and not fake.calls and not manager.leases.all()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_automatic_capture_keeps_generic_rtl_unpowered_and_logs_warning(setup, failed):
+    m, ext, fake, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"], "radios": ["rtl"], "fix_every": 0}
+    if failed:
+        fake.env["GPS_FAIL"] = "1"
+    status = next(r for r in ext.radios() if r["name"] == "rtl")
+    assert status["bias_tee"] is False
+    assert "external" in status["bias_warning"]
+    ext.tick(ext.started_at + 86400)
+    assert done(ext)
+    assert "--no-bias-tee" in fake.calls[0]
+    assert not any("biastee=" in arg for arg in fake.calls[0])
+    last = json.loads(ext.results.read_text().splitlines()[-1])
+    assert last["bias_warning"] == status["bias_warning"] == ext.latest["rtl"]["bias_warning"]
+    assert ("error" in last) is failed
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_managed_gps_accepts_blog_or_declared_rtl(setup, declared):
+    m, ext, _, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"]}
+    radio = m.resolved["rtl"]
+    if declared:
+        m.resolved["rtl"] = replace(radio, spec=replace(radio.spec, bias_tee=True))
+    else:
+        m.resolved["rtl"] = replace(radio, device=replace(radio.device, label="RTLSDRBlog V4"))
+    _, argv = ext.plan("rtl", False)
+    assert "--no-bias-tee" not in argv and "biastee=true" in argv
