@@ -358,3 +358,22 @@ def test_system_page_is_a_dashboard_page(client):
     assert client.get("/system", headers={"Authorization": ""}).status_code == 200
     status = client.get("/api/status").json()
     assert status["panel_pages"]["/static/system.js"] == "system"
+
+
+def test_backup_list_has_separate_scan_and_retention_budgets(tmp_path, monkeypatch):
+    monkeypatch.setattr(system, "MAX_LISTED", 2)
+    for i in (4, 1, 3, 2):
+        item = tmp_path / f"sdrbox-backup-{i}.tar.gz"
+        item.touch()
+        os.utime(item, (i, i))
+    (tmp_path / "sdrbox-backup-dir.tar.gz").mkdir()
+    (tmp_path / "other").touch()
+    monkeypatch.setattr(system, "MAX_SCANNED", 6)
+    result = system.list_archives(tmp_path)
+    assert [r["mtime"] for r in result["archives"]] == [4, 3]
+    assert result["more"] == 2
+    assert "truncated" not in result
+    monkeypatch.setattr(system, "MAX_SCANNED", 1)
+    partial = system.list_archives(tmp_path)
+    assert partial["truncated"]
+    assert len(partial["archives"]) <= 1

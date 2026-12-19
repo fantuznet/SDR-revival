@@ -113,6 +113,7 @@
     $("sy-bk-now").disabled = !d.editable || !!j.running || !!d.unsupported;
     $("sy-bk-now").title = d.editable ? "Write an archive into " + d.dir : "Needs sdrbox serve --allow-edit";
     $("sy-bk-info").innerHTML = `Folder <code>${esc(d.dir)}</code>${d.editable ? "" : " · buttons need <code>sdrbox serve --allow-edit</code>"}${d.simulate ? " · simulation: only its stations file and message database" : ""}`;
+    if (d.truncated) $("sy-bk-info").append(" · Partial list. The folder scan reached its limit.");
     let job = "";
     if (j.running) job = `<span class="muted">${j.kind === "verify" ? "Checking " + esc(j.name) : "Writing a backup"}… ${esc(Math.round(Date.now() / 1000 - j.started))} s</span>`;
     else if (j.kind && j.ok === false) job = `<span class="err">${j.kind === "verify" ? "Check" : "Backup"} failed: ${esc(j.error)}</span>`;

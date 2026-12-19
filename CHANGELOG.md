@@ -11,7 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- The System page keeps the newest 200 backup entries from a bounded
+  directory scan and identifies partial results.
 
 ## [0.17.0] - 2026-12-19
 

@@ -25,11 +25,13 @@ out the radio, USB and log probes; the host checks still read this computer.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import math
 import os
 import platform
 import re
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -43,6 +45,7 @@ from .paths import native
 DEFAULT_ARCHIVES = native("/var/backups/sdrbox")
 ARCHIVE_RE = re.compile(r"sdrbox-backup-[A-Za-z0-9_.-]{1,200}\.tar\.gz")
 MAX_LISTED = 200
+MAX_SCANNED = 4096
 MAX_PLAN_ROWS = 2000
 PLAN_TIMEOUT = 60.0
 # The Windows bundle has no data disk, cleaner, flash-wear check, backups or
@@ -194,28 +197,39 @@ def storage_report(data: Path, simulate: bool) -> dict[str, Any]:
 
 def list_archives(folder: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"dir": str(folder), "archives": []}
+    newest = []
+    count = 0
     try:
-        entries = list(os.scandir(folder))
+        with os.scandir(folder) as entries:
+            for i, e in enumerate(entries):
+                if i >= MAX_SCANNED:
+                    out["truncated"] = True
+                    break
+                if not ARCHIVE_RE.fullmatch(e.name):
+                    continue
+                try:
+                    entry = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(entry.st_mode):
+                    continue
+                count += 1
+                row = (entry.st_mtime, e.name, entry.st_size)
+                if len(newest) < MAX_LISTED:
+                    heapq.heappush(newest, row)
+                else:
+                    heapq.heappushpop(newest, row)
     except FileNotFoundError:
         out["problem"] = f"{folder} does not exist yet"
         return out
     except OSError as exc:
         out["problem"] = f"cannot read {folder}: {exc.strerror or exc}"
         return out
-    rows = []
-    for e in entries:
-        if not ARCHIVE_RE.fullmatch(e.name) or e.is_symlink():
-            continue
-        try:
-            st = e.stat(follow_symlinks=False)
-        except OSError:
-            continue
-        if not e.is_file(follow_symlinks=False):
-            continue
-        rows.append({"name": e.name, "size": st.st_size, "mtime": st.st_mtime})
-    rows.sort(key=lambda r: r["mtime"], reverse=True)
-    out["archives"] = rows[:MAX_LISTED]
-    out["more"] = max(0, len(rows) - MAX_LISTED)
+    out["archives"] = [
+        {"name": name, "size": size, "mtime": mtime}
+        for mtime, name, size in sorted(newest, reverse=True)
+    ]
+    out["more"] = count - len(newest)
     out["writable"] = os.access(folder, os.W_OK | os.X_OK)
     return out
 
