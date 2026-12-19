@@ -11,15 +11,16 @@ universe first with `sudo add-apt-repository universe`.
 ### Install a stable release
 
 Check the [Releases page](https://github.com/fantuznet/SDR-revival/releases)
-and replace `v0.16.0` below when a newer stable version is available. Read its
+and replace `v0.16.1` below when a newer stable version is available. Read its
 upgrade notes before switching an existing box.
 
 ```bash
-git clone --branch v0.16.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.16.1 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
 sudo reboot                                # applies the kernel blacklist and your new groups
-cd ~/sdr-box/openwebrx && docker compose up -d
-docker exec -it openwebrx openwebrx admin adduser <name>
+cd ~/sdr-box
+docker compose -f openwebrx/docker-compose.yml up -d
+docker exec -it openwebrx openwebrx admin adduser operator  # choose your own username
 ./scripts/01-install.sh --check --with-debs   # every line OK, exit 0
 ```
 
@@ -27,7 +28,7 @@ docker exec -it openwebrx openwebrx admin adduser <name>
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.16.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.16.1          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
@@ -88,7 +89,7 @@ sdrbox firmware status               # firmware versions; updates: docs/firmware
 sudo ./scripts/04-workstation.sh      # build tools, decoders, Python, data folders, logging, USB tuning
 
 sudo ./scripts/12-openwebrx.sh        # OpenWebRX+: Docker if needed, then openwebrx/docker-compose.yml up -d
-docker exec -it openwebrx openwebrx admin adduser <name>
+docker exec -it openwebrx openwebrx admin adduser operator  # choose your own username
 # then http://<box-ip>:8073 and docs/openwebrx-devices.md
 ```
 

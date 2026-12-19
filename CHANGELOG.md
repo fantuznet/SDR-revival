@@ -11,8 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.16.1] - 2026-12-19
+
+SDR box 0.16.1 reduces restarts during station setup and reuses Lab
+waterfalls across edits. Review antenna power and custom transmit bands
+[before upgrading](docs/releases/v0.16.1.md).
+
 ### Fixed
 
+- Test alerts report at most 60 seconds in `Retry-After` even when both
+  requests arrive on the same clock tick.
 - Gadget transmissions use the same frequency planner as the main tools.
   The receiver guard covers the occupied channel and oscillator before a
   device opens. Invalid or missing explicitly selected band files now block
@@ -30,6 +40,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Installer checks consume full command output, avoiding intermittent
   failures on long replies. Workstation setup installs only missing helpers.
   `sdrbox doctor` identifies local overrides without replacing them.
+- Recording discovery on Windows uses complete file identities when
+  checking links and indexing captures.
+- Nightly browser runs and seeded controller tests run in isolation.
+  Logging preserves failures and applies timeouts to the log reader.
 
 ## [0.16.0] - 2026-12-19
 
