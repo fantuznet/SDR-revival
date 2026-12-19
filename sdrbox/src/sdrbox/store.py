@@ -21,7 +21,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -604,13 +604,15 @@ class Store:
                 (time.time(), state, json.dumps(stats or {}, default=str), run_id),
             )
 
-    def close_dangling_runs(self) -> int:
-        """Runs left 'running' by a crash or restart of sdrbox."""
+    def close_dangling_runs(self, keep: Iterable[int] = ()) -> int:
+        """Runs left 'running' by a crash or restart of sdrbox; the ids in keep are live."""
+        keep = [int(k) for k in keep]
+        skip = f" AND id NOT IN ({','.join('?' * len(keep))})" if keep else ""
         with self._lock:
             return self._db.execute(
                 "UPDATE runs SET state = 'interrupted', ended = coalesce(ended, ?)"
-                " WHERE state = 'running'",
-                (time.time(),),
+                " WHERE state = 'running'" + skip,
+                (time.time(), *keep),
             ).rowcount
 
     def _run_row(self, r: sqlite3.Row, counts: dict | None = None) -> dict:

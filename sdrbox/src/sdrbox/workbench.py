@@ -1471,7 +1471,10 @@ class WorkbenchExtension(Extension):
 
     def start(self) -> None:
         if self.store is not None:
-            self.store.close_dangling_runs()
+            # Stations may autostart before the extensions do: keep their fresh runs.
+            with self._lock:
+                live = list(getattr(self.manager, "run_ids", {}).values())
+            self.store.close_dangling_runs(keep=live)
         self._thread = threading.Thread(target=self._loop, name="workbench", daemon=True)
         self._thread.start()
 
