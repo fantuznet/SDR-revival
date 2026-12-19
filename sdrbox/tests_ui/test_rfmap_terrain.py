@@ -98,6 +98,8 @@ def test_browser_position_selects_the_terrain_area_without_downloading(page):
     log_in(page)
     go(page, "spectrum")
     show(page, "#rm-card")
+    # Wait for initial map layout and station discovery before pointer input.
+    expect(page.locator("#rm-data-text")).not_to_contain_text("checking", timeout=20000)
     page.click("#rm-locate")
     page.click("#rm-here")
     expect(page.locator("#rm-lat")).to_have_value("28.27")

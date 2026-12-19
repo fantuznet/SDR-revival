@@ -70,8 +70,19 @@
           <input type="range" id="rm-heat-opacity" min="0" max="100" step="5" value="100" aria-label="Heatmap opacity" style="width:110px">
           <span id="rm-heat-pct" style="min-width:34px">100 %</span></label>
         <button id="rm-locate" title="Pick a place on the map: map that spot (a site to survey) or save it as the box's position">Pick a spot…</button>
-        <span class="muted small" id="rm-map-note" role="status"></span>
       </div>
+      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
+        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
+        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
+        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
+        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
+        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
+        <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
+        <button id="rm-save">Save as position</button>
+        <button id="rm-pick-cancel">Cancel</button>
+        <span class="err small" id="rm-pick-err" role="alert"></span>
+      </div>
+      <div class="muted small" id="rm-map-note" role="status"></div>
       <div id="rm-spot" class="note" hidden style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span id="rm-spot-text"></span><button class="small" id="rm-spot-back">Back to the box</button>
       </div>
@@ -174,17 +185,6 @@
         <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
       </details>
       <div id="rm-shade-warning" class="warn-text small" role="status"></div>
-      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
-        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
-        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
-        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
-        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
-        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
-        <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
-        <button id="rm-save">Save as position</button>
-        <button id="rm-pick-cancel">Cancel</button>
-        <span class="err small" id="rm-pick-err" role="alert"></span>
-      </div>
       <div class="muted small" id="rm-note" role="status"></div>
       <div class="err small" id="rm-err" role="alert"></div>
       <div class="busy-note" id="rm-busy" hidden></div>
@@ -1118,15 +1118,19 @@
   });
   $("rm-here").addEventListener("click", async () => {
     const target = pick, mark = pick.mark;
+    const lat = $("rm-lat").value, lon = $("rm-lon").value;
+    // A manual edit may still have focus and not have fired change yet.
+    const unchanged = () => pick === target && pick.mark === mark &&
+      $("rm-lat").value === lat && $("rm-lon").value === lon;
     $("rm-here").disabled = true;
     $("rm-pick-err").textContent = "";
     try {
       const pos = await sdrboxLocation.current();
-      if (pick !== target || pick.mark !== mark) return;
+      if (!unchanged()) return;
       pick.r = 1500;
       setMark(pos.coords.latitude, pos.coords.longitude, true);
     } catch (e) {
-      if (pick === target && pick.mark === mark) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
+      if (unchanged()) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
     } finally { $("rm-here").disabled = false; }
   });
 

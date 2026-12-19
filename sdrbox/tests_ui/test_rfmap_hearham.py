@@ -142,3 +142,40 @@ def test_recheck_after_move_and_busy_update(page):
     expect(page.locator("#rm-hearham-fetch")).to_be_disabled()
     expect(page.locator("#rm-hearham-fetch")).to_be_enabled(timeout=15000)
     assert reads == ["GET"] * 4
+
+
+def test_location_controls_stay_put_as_directory_expands(page):
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    page.click("#rm-locate")
+    expect(page.locator("#rm-here")).to_be_visible()
+    # Measure relative to the RF card so panel changes elsewhere cannot affect it.
+    # Opening a directory with entries can move the picker far past a pointer.
+    movement = page.evaluate("""() => {
+        const here = document.getElementById('rm-here');
+        const panel = document.getElementById('rm-card');
+        const offset = () => here.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+        const before = offset();
+        document.getElementById('rm-ham').open = true;
+        return offset() - before;
+    }""")
+    assert abs(movement) < 1
+
+
+def test_late_device_position_cannot_replace_an_in_progress_edit(page):
+    page.add_init_script("""
+        Object.defineProperty(navigator, 'geolocation', {value: {
+            getCurrentPosition(success) {window.givePosition = success;}
+        }});
+    """)
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    page.click("#rm-locate")
+    page.click("#rm-here")
+    expect(page.locator("#rm-here")).to_be_disabled()
+    page.fill("#rm-lat", "45.25")
+    page.evaluate("window.givePosition({coords:{latitude:39,longitude:12}})")
+    expect(page.locator("#rm-here")).to_be_enabled()
+    expect(page.locator("#rm-lat")).to_have_value("45.25")
