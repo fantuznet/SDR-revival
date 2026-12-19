@@ -1,11 +1,11 @@
 # Gadgets: Flipper Zero and Mayhem style toys
 
-Ten small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
+Eleven small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
 PortaPack Mayhem firmware, for the radios in the box: move captures between
 a Flipper, the PortaPack and the PC, find out what a burst on 433 MHz is,
 catch everything that keys up, collect the sensors in the neighbourhood,
-hunt a fox, read APRS packets and 5-tone calls from a recording, and, for
-licensed amateurs,
+hunt a fox, read FLEX pages, APRS packets and 5-tone calls from a
+recording, and, for licensed amateurs,
 paint the waterfall, page your own pager and chat between your own radios.
 
 ```sh
@@ -21,6 +21,7 @@ python3 -m sdrdsp gadget --help
 | [`fox`](#fox-hunt-meter) | Mayhem Fox Hunt / Level | level bar and a beep that rises | any receiver, directional antenna |
 | [`paint`](#waterfall-painter) | Mayhem Spectrum Painter | text or a picture on a waterfall | file; HackRF/bladeRF with a licence |
 | [`pocsag`](#pocsag-pages) | Mayhem POCSAG TX/RX | make and read pager messages | file; HackRF/bladeRF with a licence |
+| [`flex`](#flex-pages) | Mayhem FLEX RX, PDW | make (file only) and read FLEX 1600 pages | none (files) |
 | [`selcall`](#5-tone-calls) | Mayhem ZVEI/CCIR RX | make and read 5-tone calls (ZVEI, CCIR, EEA, EIA) | none (files) |
 | [`aprs`](#aprs-packets) | Mayhem APRS RX, Dire Wolf | APRS and packet frames in a recording | none (files) |
 | [`chat`](#ham-chat) | Flipper Sub-GHz Chat | text messages between your own radios | file; HackRF/bladeRF with a licence |
@@ -269,6 +270,33 @@ transmitter, or to page your own pager on a 70 cm amateur pager channel
 (the ham paging network in many countries uses 439.9875 MHz). Only page
 addresses (RICs) that are yours.
 
+## FLEX pages
+
+```sh
+python3 -m sdrdsp gadget flex send --capcode 1234567 --text "FIRE ALARM" --out flex --freq 929.6125M
+python3 -m sdrdsp gadget flex decode flex.sigmf-meta
+python3 -m sdrdsp gadget flex decode band.sigmf-meta --freq 929.6125M --json
+```
+
+FLEX is the other big paging protocol: 2-FSK at 1600 bit/s and ±4.8 kHz,
+frames of 1.875 s. `decode` reads the 1600 bit/s 2-level mode from a SigMF
+recording (the 3200 bit/s and 4-level modes are named when their sync is
+heard, not decoded): the frame's cycle and frame number, and for each page
+its capcode and its alphanumeric, numeric or tone-only message, with the
+fragment flag (K complete, F and C for parts of a long message) and how
+many bits were fixed. Every word is repaired up to two wrong bits; a word
+that cannot be repaired shows as `?` in its own page and costs no other
+page. The carrier offset comes from both tone peaks, so a frame of idle
+words (all on one tone) does not pull it off. Short addresses only
+(capcodes 1 to 1933312); a page to a long two-word address is skipped.
+
+`send` writes one frame as a SigMF NBFM recording for testing the live
+decoders; it never transmits. `tests/test_flex.py` checks that multimon-ng
+reads what it writes (alphanumeric, numeric and tone pages). On synthetic
+frames with noise added it read all three test pages where multimon-ng,
+fed the same signal as audio, read half a page or none (simulated signals
+only).
+
 ## 5-tone calls
 
 ```sh
@@ -360,7 +388,7 @@ identify, as above.
 
 - `sdrdsp/gadgets/`: `captures.py` (formats, pulses to and from IQ),
   `pulses.py` (analyzer), `hunt.py`, `bestiary.py`, `fox.py`, `paint.py`,
-  `pocsag.py`, `selcall.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
+  `pocsag.py`, `flex.py`, `selcall.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
   `samples.py` (made-up example signals), `cli.py`. The AFSK receiver is
   `sdrdsp/afsk_rx.py`, the APRS parser `sdrdsp/aprsparse.py` (sdrbox ships
   the same file).
@@ -370,7 +398,8 @@ identify, as above.
   the analyzer on each family, the hunter on a busy simulated band, POCSAG
   two-bit repair, damaged syncs, noise, offset and clock errors, chat
   through a 960 kS/s recording, the band check and the callsign rule.
-  `tests/test_selcall.py`: every 5-tone standard, repeats, noise, an
+  `tests/test_flex.py`: FLEX words, frames, noise, offset, a damaged word,
+  file blocks and multimon-ng reading our frames. `tests/test_selcall.py`: every 5-tone standard, repeats, noise, an
   oscillator error and file blocks. `tests/test_afsk_rx.py`: the receiver against noise, tone tilt, speed
   errors, repairs and file blocks; `tests/test_aprsparse.py`: every APRS
   format. `sdrbox/tests/test_gadgets_panel.py`: the panel.

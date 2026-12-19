@@ -320,6 +320,37 @@ def cmd_chat(args) -> None:
     print(txpath.send(args, iq, 2 * (chat.DEVIATION + 2200) + 2e3, fm=True, what="chat message"))
 
 
+def cmd_flex(args) -> None:
+    from . import flex
+
+    if args.action == "send":
+        from .. import sigmf_io
+
+        page = {"capcode": args.capcode, "kind": args.kind, "text": args.text}
+        iq = flex.page_iq([page], cycle=args.cycle, frame=args.frame)
+        out = sigmf_io.write_samples(
+            args.out, iq, flex.CHANNEL_RATE, parse_hz(args.freq),
+            description=f"FLEX 1600 {args.kind} page to capcode {args.capcode}",
+        )  # fmt: skip
+        print(f"{out}: FLEX 1600 {args.kind} page to capcode {args.capcode} (file only)")
+        return
+    res = flex.decode_file(args.file, parse_hz(args.freq) if args.freq else None, args.max_seconds)
+    for p in res["pages"]:
+        if args.json:
+            print(json.dumps(p, ensure_ascii=False))
+            continue
+        where = f"{p['cycle']:02d}.{p['frame']:03d}" if "frame" in p else "--.---"
+        cap = f"capcode {p['capcode']}" if "capcode" in p else ""
+        print(
+            f"{p['time']:8.2f} s  {p['protocol']}  {where}  {cap} ({p['kind']}): "
+            f"{p['text']}{_repairs(p)}"
+        )
+    if res["truncated"]:
+        _err(f"read only the first {res['seconds']:g} s (--max-seconds)")
+    if not res["pages"]:
+        _err("no FLEX pages found")
+
+
 def cmd_selcall(args) -> None:
     import numpy as np
 
@@ -550,6 +581,26 @@ def add_parser(sub) -> None:
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_pocsag)
+
+    p = gs.add_parser("flex", help="FLEX 1600 pages: make (file only) and read")
+    fs = p.add_subparsers(dest="action", required=True)
+    s = fs.add_parser("send", help="a page as a SigMF NBFM recording, never on air")
+    s.add_argument("--capcode", type=int, required=True, help="pager address, 1..1933312")
+    s.add_argument("--text", default="", help="message")
+    s.add_argument("--kind", choices=["alpha", "numeric", "tone"], default="alpha")
+    s.add_argument("--cycle", type=int, default=0, help="cycle number 0..15")
+    s.add_argument("--frame", type=int, default=0, help="frame number 0..127")
+    s.add_argument("--out", required=True, help="SigMF base name")
+    s.add_argument("--freq", required=True, help="the channel written into the recording")
+    s.set_defaults(fn=cmd_flex)
+    d = fs.add_parser("decode", help="FLEX pages in a SigMF recording")
+    d.add_argument("file")
+    d.add_argument("--freq", help="the channel, if not at the recording's centre")
+    d.add_argument(
+        "--max-seconds", type=float, default=3600.0, help="read at most this much of the recording"
+    )
+    d.add_argument("--json", action="store_true", help="one JSON object per page")
+    d.set_defaults(fn=cmd_flex)
 
     p = gs.add_parser("selcall", help="5-tone calls (ZVEI, CCIR, EEA, EIA): make and read")
     scs = p.add_subparsers(dest="action", required=True)

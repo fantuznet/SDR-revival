@@ -9,6 +9,7 @@
     fox       fox-hunt meter: signal level as a bar and a rising beep
     paint     text or a picture that draws itself on a waterfall
     pocsag    make and read POCSAG pages (test your pager decoders)
+    flex      make and read FLEX 1600 pages
     selcall   make and read 5-tone calls (ZVEI, CCIR, EEA, EIA)
     aprs      APRS and packet frames in a recording (built-in AFSK 1200 receiver)
     chat      short text messages between your own radios (AX.25, AFSK 1200)
