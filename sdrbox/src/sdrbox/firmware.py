@@ -928,7 +928,7 @@ AIRSPY_STATES = {
 }
 
 
-def probe_clocks(radios: list[Radio], runner: Runner) -> None:
+def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = True) -> None:
     """Clock source of each Airspy R2, HackRF and bladeRF, and each Airspy's stored
     correction.
 
@@ -945,6 +945,8 @@ def probe_clocks(radios: list[Radio], runner: Runner) -> None:
                 r.clock = state.describe()
                 if r.clock:
                     r.clock_state = AIRSPY_STATES.get((state.source, state.signal_now), "unknown")
+            if not calibration:
+                continue
             cal, why = airspy_cal.read(r.serial, runner)
             if cal or "not installed" not in why:
                 r.calibration = cal.describe() if cal else f"unknown ({why})"
@@ -959,7 +961,9 @@ def probe_clocks(radios: list[Radio], runner: Runner) -> None:
                 # The firmware picks its clock each time a stream starts
                 # (activate_best_clock_source): CLKIN when a signal is there.
                 r.clock = "10 MHz reference detected on CLKIN (used from the next stream start)"
-                if r.mayhem:
+                if r.mayhem is None:
+                    r.clock = "signal detected on CLKIN, source unconfirmed"
+                elif r.mayhem:
                     # A PortaPack switches its own reference oscillator onto CLKIN
                     # when no external clock was found: hackrf_clock sees it too.
                     r.clock += (
