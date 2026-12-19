@@ -125,8 +125,12 @@ The **Captures** panel lists the recordings. Click one to see:
 - a station picker (stations that cannot replay this recording are greyed
   out, with the reason), a *real time* box and **Replay**.
 
-The **Runs** panel lists live and replay runs. Click a number to see a run's
-decodes, or tick two and press **Compare**.
+The **Runs** list (under Captures) shows live and replay runs, with a
+station filter. Click a number to see a run's decodes, or tick two and
+press **Compare**. For two live runs the comparison counts only the decodes
+while both ran, and leaves out the replay-only rows (median level, replay
+speed). Stations that start with sdrbox keep their live run: starting the
+workbench closes only runs left over from an earlier start.
 
 API (same login as the rest, POST needs the `X-Sdrbox` header):
 

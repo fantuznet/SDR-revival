@@ -205,7 +205,7 @@ function layout() {
 layout();
 // Feature panels (static/*.js) add their box to #panels-main or #panels-side
 // and register here: sdrbox.panels.push({render(status)}).
-window.sdrbox = {panels: [], esc, hz, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
+window.sdrbox = {panels: [], esc, hz, when: window.sdrboxWhen, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
 
 // Panels render (and fetch their own data) only while they are on screen or
 // near it, and not when folded away: a dozen panels each polling their API

@@ -18,6 +18,46 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+- Add a **System** page to the dashboard (`/system`) for jobs that needed a
+  shell: storage and free space, backup archives (back up now, verify,
+  preview what a restore would write), the `sdrbox doctor` report with Copy
+  and Download, each radio's bias tee, alert status with a test send, and
+  host checks (`sdrbox tune`, board, GPU).
+- Add `sdrbox serve --archive-dir` to choose the backup folder the System
+  page uses (default `/var/backups/sdrbox`).
+- Filter Lab runs by station. Clear a message-log sender filter with one
+  click. Follow an APRS call from the Callsign log to its track.
+- Show a live indicator and Log out on the Map page.
+- Fold each radio in Gain & sensitivity, with a one-line summary.
+
+### Changed
+
+- Use one date format across the dashboard panels.
+- Lay out the Stations table as one block per station on phones, stack the
+  Transmit form, and fade the tab row's edge when more tabs follow.
+- Ask once more on the button before deleting a station.
+- Disable Pagers **Decode** until there is a recording.
+- Show empty states for the Transmit audit log, Lab runs and run decodes,
+  and a hint on the live spectrum before **Start**.
+- Show the Antenna survey's Direction column only for directional antennas.
+- Make message-log senders and callsigns keyboard buttons, and label the
+  search fields.
+
+### Fixed
+
+- Keep the live runs of stations that start with sdrbox: Lab showed them as
+  "interrupted, 0 s", and Compare counted no decodes.
+- Refuse an empty fox hunt reading instead of saving a blank row.
+- Say "counting again" after resetting the ADS-B comparison instead of "No
+  ADS-B station is running".
+- Stop the Ham radio page scrolling sideways when the weather service is
+  unreachable, and say "no data yet" when a source never answered.
+- Show a plain offline message when the RF map's open data cannot be
+  fetched.
+- Show schedule errors instead of failing silently, and report the result of
+  Rescan USB, Run now, Save note and Pagers Stop.
+- Keep phone controls on screen in the Sensors and Message log panels.
+- Make the message log's heading and info line agree on the total.
 
 ## [0.15.0] - 2026-12-19
 

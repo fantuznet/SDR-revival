@@ -26,6 +26,7 @@ the demo website is this page fed a recording of
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending |
 
@@ -49,11 +50,49 @@ or topic on its own view, as tabs. Usability guidance for top navigation is
 a handful of task-named sections (about five to nine), each one screen or a
 few long. The Overview answers "is everything running?", the next pages
 follow what you do with the radios: read decodes, follow things that move,
-look at the RF itself, ham operating, and experiments.
+look at the RF itself, ham operating, and experiments. **System** looks
+after the box itself, as Cockpit and the Pi-Star/WPSD dashboards do.
 
 A panel names its page in its extension (`page = "track"`, one of
 `PAGES` in `sdrbox/extensions.py`); the tabs are in `static/nav.js`, and a
 test checks the two agree.
+
+On a phone the tab row scrolls sideways; a fade at its edge shows that more
+tabs follow. The Stations table turns into one block per station, with its
+buttons under it.
+
+## System page
+
+![The System page: storage, backups and the diagnostics report](img/dashboard-system.png)
+
+**System** shows the box itself, for the jobs that used to need a shell:
+
+- **Storage**: the data folder, whether the `SDRBOX-DATA` disk is mounted,
+  space used and free against the cleaner's goal, the last `sdrbox clean`
+  run and flash wear ([storage](storage-and-profiles.md)).
+- **Backups**: the archives in `--archive-dir` (default
+  `/var/backups/sdrbox`, where the weekly timer writes them), with **Back up
+  now**, **Verify** and **What restore would write** (a dry run that writes
+  nothing). Restoring stays on the command line (`sudo sdrbox restore
+  FILE`), because it overwrites settings.
+- **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
+  report, secrets redacted, to copy or download. All probes share one time
+  limit, so a stuck tool cannot hang the dashboard.
+- **Bias tee**: each radio's support, its setting and the stations that turn
+  it on ([bias-tee.md](bias-tee.md)). Switching stays on the command line.
+- **Alerts**: targets (kinds only: ntfy topics and webhook addresses are not
+  shown), open problems and the last send, with **Send test alert**
+  ([maintenance.md](maintenance.md)).
+- **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
+  NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
+  on the command line.
+
+Each panel shows its command-line equivalent. **Back up now**, **Verify**
+and **Send test alert** need `--allow-edit`. The dashboard runs as user
+`sdr`, which usually cannot write the root-owned `/var/backups/sdrbox`: the
+page then says so and shows the `sudo` command, or point `--archive-dir` at
+a folder `sdr` can write. With `--simulate`, archives go to `--backup-dir`
+and hold only the demo's stations file and message database.
 
 ## Typing frequencies
 
@@ -356,7 +395,8 @@ sensor) over time and across radios and decoders, and links what belongs
 together: an aircraft and its ACARS, one sender heard by several radios,
 hunter bursts a decoder understood, senders always heard together.
 **Fox hunt** is a live level meter with a beep for a hidden transmitter,
-with readings, bearings and where they cross. The live **Decoded** feed
+with readings, bearings and where they cross. **Mark** needs something to
+save: a meter level, a bearing, a position or a note. The live **Decoded** feed
 shows each decode's sender, level, radio, frequency and how often it was
 heard. All three: [tracks.md](tracks.md).
 
@@ -402,7 +442,8 @@ with and where that setting came from, the best setting stored per band
 (floor rise, SNR, headroom, decodes per setting), **Tune now** (quick or
 full sweep, with a chart of noise floor and SNR per step), sliders to set
 the stages by hand and **Pin for band**, the auto-tune policy, and the TX
-stages with the TX page's caps. How the tuner works and when it runs:
+stages with the TX page's caps. Each radio is a fold with a one-line
+summary; only radios running something open by default. How the tuner works and when it runs:
 [gain.md](gain.md).
 
 ## ADS-B receivers panel
@@ -755,6 +796,8 @@ in the Stations panel and on its radio's card.
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing
   and the dialog shows why.
+- **Delete** asks once more on the button itself (**Delete?**) before it
+  removes the station.
 - The old file is copied to the backup folder first
   (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Comments in the file
   are not kept by a dashboard edit; the backup has them.
@@ -902,7 +945,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/devices/{name}/free` | stop everything on a device (for SDR++ or GNU Radio) |
 | `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
 | `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |
-| `POST /api/refresh` | rescan USB |
+| `POST /api/refresh` | rescan USB (the header then says how many receivers are present) |
 | `GET` / `POST /api/health` | health results / run the checks now |
 | `GET /api/config` | the stations as written in the file, devices, whether editing is possible and why not |
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
@@ -940,6 +983,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |
+| `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
+| `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see

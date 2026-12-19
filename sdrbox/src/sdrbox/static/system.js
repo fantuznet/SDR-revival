@@ -11,7 +11,7 @@
   const $ = (id) => document.getElementById(id);
   const size = (n) => n == null ? "–" : n >= 1e12 ? (n / 1e12).toFixed(2) + " TB" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB"
     : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(0) + " kB" : n + " B";
-  const when = (t) => t ? new Date(t * 1000).toLocaleString() : "–";
+  const when = (t) => sdrbox.when(t, {none: "–"});
   const ago = (t) => {
     const s = Math.max(0, Date.now() / 1000 - t);
     return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;

@@ -52,7 +52,7 @@
     // (the demo's "adsb" station decodes adsb).
     sdrbox.patch($("msg-table"), "<tr><th>Time</th><th>Station</th><th>Ident</th><th>Label</th></tr>" +
       res.items.map((m) => `<tr title="${esc(JSON.stringify(m.data))}">
-        <td class="small">${new Date(m.time * 1000).toLocaleString()}</td>
+        <td class="small">${sdrbox.when(m.time, {seconds: true})}</td>
         <td>${esc(m.station)}${String(m.kind).toLowerCase() !== String(m.station).toLowerCase() ? ` <span class="tag">${esc(m.kind)}</span>` : ""}</td>
         <td>${m.ident ? `<button type="button" class="link msg-ident" style="white-space:nowrap" title="Only this sender's messages">${esc(m.ident)}</button>` : ""}</td><td style="word-break:break-word">${esc(m.label)}</td></tr>`).join(""));
   }

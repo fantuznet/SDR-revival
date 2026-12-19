@@ -179,6 +179,11 @@ members with bounded expansion, and writes each file through a temporary name.
 Symlinks and other non-regular files in the backed-up folders are skipped and listed.
 Run `--verify` on the copy you keep off the box, too.
 
+The dashboard's [System page](dashboard.md#system-page) lists the archives
+in `--archive-dir` (default `/var/backups/sdrbox`), backs up now, verifies
+an archive and shows what a restore would write. Restoring itself stays on
+the command line.
+
 Manual backup verification permits up to 16 GiB compressed or in one member,
 32 GiB expanded and 50,000 members. Those deliberately generous ceilings
 accommodate a long-running station's message database; streaming keeps memory
