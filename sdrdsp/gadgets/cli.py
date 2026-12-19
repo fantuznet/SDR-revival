@@ -10,6 +10,9 @@ from pathlib import Path
 from ..units import parse_hz
 from .common import GadgetError, file_blocks, radio_blocks, settings_pairs
 
+# Same as selcall.STANDARDS (tests/test_selcall.py compares them), without importing numpy.
+SELCALL_STANDARDS = ("ZVEI1", "ZVEI2", "ZVEI3", "PZVEI", "DZVEI", "CCIR", "EEA", "EIA")
+
 
 def _err(msg: str) -> None:
     print(msg, file=sys.stderr)
@@ -317,6 +320,55 @@ def cmd_chat(args) -> None:
     print(txpath.send(args, iq, 2 * (chat.DEVIATION + 2200) + 2e3, fm=True, what="chat message"))
 
 
+def cmd_selcall(args) -> None:
+    import numpy as np
+
+    from . import selcall
+
+    if args.action == "send":
+        audio = selcall.encode(args.digits, args.standard, selcall.AUDIO_RATE)
+        lead = np.zeros(int(0.2 * selcall.AUDIO_RATE), np.float32)
+        audio = np.concatenate((lead, audio, lead))
+        out = Path(args.out)
+        if out.suffix.lower() == ".wav":
+            with wave.open(str(out), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(selcall.AUDIO_RATE)
+                w.writeframes((audio * 32767 * 0.9).astype("<i2").tobytes())
+        else:
+            from .. import sigmf_io
+
+            if not args.freq:
+                raise GadgetError("--freq is needed for a SigMF recording (or use --out x.wav)")
+            phase = 2 * np.pi * 3000 * np.cumsum(audio / selcall.AMPLITUDE) / selcall.AUDIO_RATE
+            out = sigmf_io.write_samples(
+                out, (0.7 * np.exp(1j * phase)).astype(np.complex64), selcall.AUDIO_RATE,
+                parse_hz(args.freq), description=f"5-tone {args.standard} {args.digits}",
+            )  # fmt: skip
+        tones = selcall.tones_for(args.digits)
+        print(f"{out}: {args.standard} call {args.digits.upper()} (tones {tones})")
+        return
+    res = selcall.decode_file(
+        args.file,
+        parse_hz(args.freq) if args.freq else None,
+        args.standard or None,
+        args.max_seconds,
+    )
+    for c in res["calls"]:
+        if args.json:
+            print(json.dumps(c))
+        else:
+            print(
+                f"{c['time']:8.2f} s  {c['protocol']:<6} {c['address']}"
+                f"  (tones {c['tones']}, {c['tone_ms']} ms)"
+            )
+    if res["truncated"]:
+        _err(f"read only the first {res['seconds']:g} s (--max-seconds)")
+    if not res["calls"]:
+        _err("no 5-tone calls found")
+
+
 def cmd_aprs(args) -> None:
     from .. import afsk_rx, aprsparse
 
@@ -498,6 +550,29 @@ def add_parser(sub) -> None:
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_pocsag)
+
+    p = gs.add_parser("selcall", help="5-tone calls (ZVEI, CCIR, EEA, EIA): make and read")
+    scs = p.add_subparsers(dest="action", required=True)
+    s = scs.add_parser("send", help="a call as a WAV (or SigMF NBFM) file, never on air")
+    s.add_argument("digits", help="the number to call, e.g. 12245 (sent as 12E45)")
+    s.add_argument("--standard", default="ZVEI1", choices=list(SELCALL_STANDARDS))
+    s.add_argument("--out", required=True, help="x.wav, or a SigMF base name (needs --freq)")
+    s.add_argument("--freq", help="the channel written into a SigMF recording")
+    s.set_defaults(fn=cmd_selcall)
+    d = scs.add_parser("decode", help="5-tone calls in a SigMF NBFM recording or a WAV")
+    d.add_argument("file", help="x.sigmf-meta (IQ) or x.wav (FM audio)")
+    d.add_argument("--freq", help="the channel, if not at the recording's centre (IQ only)")
+    d.add_argument(
+        "--standard",
+        action="append",
+        choices=list(SELCALL_STANDARDS),
+        help="only these (repeatable; default: all)",
+    )
+    d.add_argument(
+        "--max-seconds", type=float, default=3600.0, help="read at most this much of the recording"
+    )
+    d.add_argument("--json", action="store_true", help="one JSON object per call")
+    d.set_defaults(fn=cmd_selcall)
 
     p = gs.add_parser("aprs", help="APRS and packet frames in a recording, no Dire Wolf needed")
     aps = p.add_subparsers(dest="action", required=True)

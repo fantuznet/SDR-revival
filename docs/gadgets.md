@@ -1,10 +1,11 @@
 # Gadgets: Flipper Zero and Mayhem style toys
 
-Nine small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
+Ten small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
 PortaPack Mayhem firmware, for the radios in the box: move captures between
 a Flipper, the PortaPack and the PC, find out what a burst on 433 MHz is,
 catch everything that keys up, collect the sensors in the neighbourhood,
-hunt a fox, read APRS packets from a recording, and, for licensed amateurs,
+hunt a fox, read APRS packets and 5-tone calls from a recording, and, for
+licensed amateurs,
 paint the waterfall, page your own pager and chat between your own radios.
 
 ```sh
@@ -20,6 +21,7 @@ python3 -m sdrdsp gadget --help
 | [`fox`](#fox-hunt-meter) | Mayhem Fox Hunt / Level | level bar and a beep that rises | any receiver, directional antenna |
 | [`paint`](#waterfall-painter) | Mayhem Spectrum Painter | text or a picture on a waterfall | file; HackRF/bladeRF with a licence |
 | [`pocsag`](#pocsag-pages) | Mayhem POCSAG TX/RX | make and read pager messages | file; HackRF/bladeRF with a licence |
+| [`selcall`](#5-tone-calls) | Mayhem ZVEI/CCIR RX | make and read 5-tone calls (ZVEI, CCIR, EEA, EIA) | none (files) |
 | [`aprs`](#aprs-packets) | Mayhem APRS RX, Dire Wolf | APRS and packet frames in a recording | none (files) |
 | [`chat`](#ham-chat) | Flipper Sub-GHz Chat | text messages between your own radios | file; HackRF/bladeRF with a licence |
 
@@ -267,6 +269,33 @@ transmitter, or to page your own pager on a 70 cm amateur pager channel
 (the ham paging network in many countries uses 439.9875 MHz). Only page
 addresses (RICs) that are yours.
 
+## 5-tone calls
+
+```sh
+python3 -m sdrdsp gadget selcall send 12245 --standard CCIR --out call.wav
+python3 -m sdrdsp gadget selcall decode call.wav
+python3 -m sdrdsp gadget selcall decode band.sigmf-meta --freq 466.0M --standard ZVEI1 --json
+```
+
+Fire brigades, taxis, utilities and some amateur repeaters call a radio
+with a sequence of audio tones, one per digit and no gaps between them; a
+digit sent twice in a row goes out as the repeat tone E (12245 is sent as
+12E45). `decode` reads ZVEI1, ZVEI2, ZVEI3, PZVEI, DZVEI, CCIR, EEA and EIA
+(`--standard` to pick) from a SigMF NBFM recording or a WAV of FM audio,
+and prints each call's number, its tones as sent, the standard and the tone
+length it measured. It measures each window's energy at the sixteen tones
+(and 1.5 % either side, for radios whose oscillator is off), counts a
+window when one tone clearly stands above the rest, and joins the tones of
+a call. Digits 0 to 9 sound the same in ZVEI1, ZVEI2, ZVEI3 and PZVEI, so a
+call without letters is named ZVEI1; CCIR and EEA share their tones and
+differ in tone length (100 and 40 ms), which `decode` tells apart. `send`
+writes a test call for the live decoders (multimon-ng, the
+[Pagers panel](dashboard.md#pagers-panel)) as a WAV, or as a SigMF NBFM
+recording with `--freq`; it never transmits. On synthetic calls it read 12
+of 12 with white noise twice the tones' level (RMS) and 9 of 12 at two and
+a half times, and found no calls in six minutes of FM noise (simulated
+signals only).
+
 ## APRS packets
 
 ```sh
@@ -331,7 +360,7 @@ identify, as above.
 
 - `sdrdsp/gadgets/`: `captures.py` (formats, pulses to and from IQ),
   `pulses.py` (analyzer), `hunt.py`, `bestiary.py`, `fox.py`, `paint.py`,
-  `pocsag.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
+  `pocsag.py`, `selcall.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
   `samples.py` (made-up example signals), `cli.py`. The AFSK receiver is
   `sdrdsp/afsk_rx.py`, the APRS parser `sdrdsp/aprsparse.py` (sdrbox ships
   the same file).
@@ -341,6 +370,7 @@ identify, as above.
   the analyzer on each family, the hunter on a busy simulated band, POCSAG
   two-bit repair, damaged syncs, noise, offset and clock errors, chat
   through a 960 kS/s recording, the band check and the callsign rule.
-  `tests/test_afsk_rx.py`: the receiver against noise, tone tilt, speed
+  `tests/test_selcall.py`: every 5-tone standard, repeats, noise, an
+  oscillator error and file blocks. `tests/test_afsk_rx.py`: the receiver against noise, tone tilt, speed
   errors, repairs and file blocks; `tests/test_aprsparse.py`: every APRS
   format. `sdrbox/tests/test_gadgets_panel.py`: the panel.

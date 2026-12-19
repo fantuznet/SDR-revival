@@ -30,11 +30,18 @@ from __future__ import annotations
 
 import itertools
 import re
-import wave
 
 import numpy as np
 
-from .gadgets.common import GadgetError, fm_demod, lowpass, mix
+from .gadgets.common import (
+    GadgetError,
+    check_channel,
+    fm_audio,
+    fm_demod,
+    lowpass,
+    mix,
+    wav_audio,
+)
 
 BAUD = 1200.0
 MARK, SPACE = 1200.0, 2200.0
@@ -54,8 +61,6 @@ AUDIO_RATE = 48000
 CHANNEL_BW = 16e3  # NBFM APRS: 2 * (3 kHz deviation + 2.2 kHz) + margin
 BLOCK_S = 30.0  # decode in blocks this long ...
 OVERLAP_S = 3.5  # ... overlapping by more than the longest frame (2.7 s)
-CHUNK_SAMPLES = 1 << 21  # IQ read at a time (16 MB as complex64)
-MARGIN = 8192  # IQ samples either side of a chunk for the filter's edges
 MAX_SECONDS = 3600.0
 
 _CALL = re.compile(r"^[A-Z0-9]{1,6}$")
@@ -297,67 +302,6 @@ def decode_iq(iq: np.ndarray, rate: float, offset: float = 0.0, t0: float = 0.0)
 # -- files ----------------------------------------------------------------
 
 
-def _wav_audio(path: str, limit_s: float):
-    """(rate, generator of float32 audio pieces) of a PCM WAV, first channel."""
-    with wave.open(path, "rb") as w:
-        rate = float(w.getframerate())
-        width, chans = w.getsampwidth(), w.getnchannels()
-    if width not in (1, 2, 4):
-        raise GadgetError(f"{path}: {8 * width}-bit WAV is not supported (8, 16 or 32-bit PCM)")
-    dt = {1: np.uint8, 2: "<i2", 4: "<i4"}[width]
-    limit = int(limit_s * rate)
-
-    def pieces():
-        done = 0
-        with wave.open(path, "rb") as w:
-            while done < limit:
-                raw = w.readframes(min(1 << 18, limit - done))
-                if not raw:
-                    return
-                a = np.frombuffer(raw, dt).astype(np.float32)[::chans]
-                if width == 1:
-                    a -= 128.0
-                done += a.size
-                yield a
-
-    return rate, pieces()
-
-
-def _sigmf_audio(path: str, offset: float, limit_s: float):
-    """(audio rate, generator of FM-demodulated audio pieces) of a SigMF recording,
-    read CHUNK_SAMPLES at a time with MARGIN either side for the filter."""
-    from . import sigmf_io
-
-    meta = sigmf_io.read_meta(path)
-    rate = float(meta["sample_rate"])
-    step = max(1, round(rate / AUDIO_RATE))
-    chunk = max(step, CHUNK_SAMPLES - CHUNK_SAMPLES % step)
-    margin = MARGIN - MARGIN % step + step
-    limit = int(limit_s * rate)
-
-    def pieces():
-        start, prev = 0, None
-        while start < limit:
-            lo = max(0, start - margin)
-            iq = sigmf_io.read_samples(path, lo, min(chunk, limit - start) + (start - lo) + margin)
-            if iq.size <= start - lo:
-                return
-            y = lowpass(mix(iq, rate, offset, lo), rate, CHANNEL_BW)
-            keep = y[start - lo : start - lo + min(chunk, limit - start)][::step]
-            if keep.size == 0:
-                return
-            # The phase difference across the chunk edge comes from the last sample.
-            z = keep if prev is None else np.concatenate(([prev], keep))
-            a = fm_demod(z)
-            yield a if prev is None else a[1:]
-            prev = keep[-1]
-            if iq.size < (start - lo) + min(chunk, limit - start):
-                return
-            start += chunk
-
-    return rate / step, meta, pieces()
-
-
 def decode_file(path, freq: float | None = None, max_seconds: float = MAX_SECONDS) -> dict:
     """Every frame in a recording: SigMF NBFM IQ, or a WAV of FM audio (a
     scanner, a sound card, Dire Wolf's input). Decoded in overlapping blocks."""
@@ -366,23 +310,10 @@ def decode_file(path, freq: float | None = None, max_seconds: float = MAX_SECOND
     if path.lower().endswith(".wav"):
         if freq:
             raise GadgetError("--freq is for IQ recordings; a WAV is already audio")
-        try:
-            rate, pieces = _wav_audio(path, max_seconds)
-        except (wave.Error, EOFError) as exc:
-            raise GadgetError(f"{path}: not a PCM WAV file ({exc})") from exc
+        rate, pieces = wav_audio(path, max_seconds)
     else:
-        from . import sigmf_io
-
-        meta = sigmf_io.read_meta(path)
-        r = float(meta["sample_rate"])
-        offset = (freq - meta["frequency"]) if freq else 0.0
-        if abs(offset) > r / 2 - CHANNEL_BW / 2:
-            raise GadgetError(
-                f"{freq / 1e6:.4f} MHz is outside this recording "
-                f"({meta['frequency'] / 1e6:.4f} MHz +- {r / 2e6:.3f} MHz)"
-            )
-        frequency = float(freq or meta["frequency"])
-        rate, _, pieces = _sigmf_audio(path, offset, max_seconds)
+        offset, frequency = check_channel(path, freq, CHANNEL_BW)
+        rate, pieces = fm_audio(path, offset, max_seconds, CHANNEL_BW, AUDIO_RATE)
     block = int(BLOCK_S * rate)
     overlap = int(min(OVERLAP_S, BLOCK_S / 2) * rate)
     frames: list[dict] = []
