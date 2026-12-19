@@ -54,9 +54,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat
+from . import __version__, boxconf, oscompat
 from .extensions import Extension
-from .paths import native
 from .store import TEXT_PARSERS, Store, classify, line_parser
 
 # SigMF datatype -> bytes per complex sample
@@ -1717,7 +1716,7 @@ def _fmt_bytes(n: int) -> str:
 def cmd_captures_list(args, out) -> int:
     from . import config as cfg
 
-    data = Path(args.data_dir) if args.data_dir else native("/srv/sdr")
+    data = Path(args.data_dir) if args.data_dir else boxconf.data_dir()
     dirs = [Path(d) for d in args.dir] or [data / "recordings"]
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)
@@ -1870,7 +1869,9 @@ def cmd_runs_compare(args, out) -> int:
 def add_commands(sub) -> None:
     def db(p):
         p.add_argument("--db", help="message database (default from the stations file)")
-        p.add_argument("--data-dir", help="data directory (default /srv/sdr)")
+        p.add_argument(
+            "--data-dir", help="data directory (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)"
+        )
 
     p = sub.add_parser("captures", help="recordings (SigMF) for the workbench")
     csub = p.add_subparsers(dest="captures_command", required=True)

@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import biastee, oscompat, sdrdsp_jobs
+from . import biastee, boxconf, oscompat, sdrdsp_jobs
 from .config import DeviceSpec, Station, decoder_name
 from .inventory import Device
 from .paths import native
@@ -38,7 +38,7 @@ def default_scripts_dir() -> Path:
 @dataclass(frozen=True)
 class Settings:
     scripts_dir: Path = field(default_factory=default_scripts_dir)
-    data_dir: Path = field(default_factory=lambda: native("/srv/sdr"))
+    data_dir: Path = field(default_factory=lambda: boxconf.data_dir())  # SDR_DATA, else /srv/sdr
     demo: bool = False  # replace real tools with a fake that prints sample output
     # run: sdrdsp jobs: the checkout holding sdrdsp/ and a python3 with GNU Radio.
     sdrdsp_dir: Path = field(default_factory=sdrdsp_jobs.default_repo_dir)

@@ -182,3 +182,85 @@ def test_handover_does_not_rerun_a_finished_job(sup):
 def test_without_handover_a_crash_still_gives_up(sup):
     job = sup.start("crash", "hackrf:1", py("import sys; sys.exit(1)"), handover=0)
     assert wait_for(lambda: job.state == "failed")
+
+
+def test_late_release_of_a_failed_job_keeps_the_new_jobs_lease():
+    """start(name) between the old thread marking the job failed and giving the
+    lease back must not let the old thread free the new job's radio."""
+    leases = LeaseManager()
+    s = Supervisor(leases, backoff=(0.05,))
+    restarted = []
+    real_release = leases.release
+
+    def release(device, owner, *lease):
+        if not restarted:  # the old job thread, in its gap after state=failed
+            assert s.get("ism").state == "failed"
+            restarted.append(s.start("ism", "rtlsdr:1", None))  # held: no process
+        return real_release(device, owner, *lease)
+
+    leases.release = release
+    try:
+        old = s.start("ism", "rtlsdr:1", py("import sys; sys.exit(3)"), restart=False)
+        assert wait_for(lambda: restarted and old.exit_code == 3)
+        assert wait_for(lambda: not s._threads.get("ism") or not s._threads["ism"].is_alive())
+        new = restarted[0]
+        assert new is not old and new.state == "held"
+        assert leases.holder("rtlsdr:1") == "ism"  # still held for the new job
+        s.stop("ism")
+        assert leases.holder("rtlsdr:1") is None
+    finally:
+        leases.release = real_release
+        s.stop_all()
+
+
+class _StuckProc:
+    """A process in uninterruptible sleep: signals do nothing, wait never ends."""
+
+    pid = 999_999
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        assert timeout is not None, "an unbounded wait would hang here"
+        import subprocess
+
+        raise subprocess.TimeoutExpired("stuck", timeout)
+
+
+def test_stop_does_not_hang_on_a_process_that_ignores_sigkill(monkeypatch):
+    import time
+
+    signals = []
+    monkeypatch.setattr(supervisor, "_signal_group", lambda proc, sig: signals.append(sig))
+    leases = LeaseManager()
+    s = Supervisor(leases, kill_wait=0.1)
+    job = s.start("adsb", "rtlsdr:1", None)
+    s._procs["adsb"] = _StuckProc()
+    t0 = time.monotonic()
+    assert s.stop("adsb", timeout=0.1) is job
+    assert time.monotonic() - t0 < 2.0
+    assert signals == [supervisor.signal.SIGTERM, supervisor.oscompat.SIGKILL]
+    assert any("did not exit" in line and "SIGKILL" in line for line in job.log)
+    assert job.state == "stopped" and leases.holder("rtlsdr:1") is None
+
+
+def test_stop_all_signals_every_job_before_waiting():
+    import time
+
+    s = Supervisor(LeaseManager(), kill_wait=1.0)
+    stubborn = py(
+        "import signal,time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)"
+    )
+    jobs = [s.start(f"job{i}", f"rtlsdr:{i}", stubborn) for i in range(4)]
+    assert wait_for(lambda: all("ready" in j.log for j in jobs))
+    t0 = time.monotonic()
+    s.stop_all(timeout=0.5)
+    took = time.monotonic() - t0
+    # One after another this took 4 x (0.5 s TERM grace + kill); together it is one grace.
+    assert took < 1.8, took
+    assert all(j.state == "stopped" for j in jobs)
+    assert not s.leases.all()

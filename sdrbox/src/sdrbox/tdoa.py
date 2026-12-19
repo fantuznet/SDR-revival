@@ -68,9 +68,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import bench, sdrdsp_jobs
+from . import bench, boxconf, sdrdsp_jobs
 from . import config as cfg
-from .leases import DeviceBusy
+from .leases import DeviceBusy, Lease
 from .paths import native
 from .units import format_hz, parse_hz
 
@@ -888,20 +888,19 @@ class Hunter:
                 keys.append(dev.key)
         return keys
 
-    def _take(self, keys: list[str]) -> None:
-        taken = []
+    def _take(self, keys: list[str]) -> list[Lease]:
+        taken: list[Lease] = []
         try:
             for k in keys:
-                self.manager.leases.acquire(k, OWNER)
-                taken.append(k)
+                taken.append(self.manager.leases.acquire(k, OWNER))
         except DeviceBusy as exc:
-            for k in taken:
-                self.manager.leases.release(k, OWNER)
+            self._give(taken)
             raise RuntimeError(f"radio busy: {exc}") from None
+        return taken
 
-    def _give(self, keys: list[str]) -> None:
-        for k in keys:
-            self.manager.leases.release(k, OWNER)
+    def _give(self, leases: list[Lease]) -> None:
+        for lease in leases:
+            self.manager.leases.release(lease.device, OWNER, lease)
 
     # -- one run -------------------------------------------------------------
     def run(self) -> dict:
@@ -967,16 +966,14 @@ class Hunter:
                 if record is not None:
                     record += ["--start-at", f"{start_at:.6f}", "--format", self.hc.format]
                 asked = self._ask_agents(agents, folder.name, start_at)
-            if keys:
-                self._take(keys)
+            taken = self._take(keys) if keys else []
             try:
                 if record is not None:
                     code, out = runner(record, self.hc.seconds + self.hc.lead + 60)
                     if code != 0:
                         return self._fail(_tail(out, f"recording failed (exit {code})"))
             finally:
-                if keys:
-                    self._give(keys)
+                self._give(taken)
             if asked:
                 self._fetch_agents(asked, folder)
             code, out = runner(locate, 120)
@@ -1363,7 +1360,7 @@ def _hunter(args, out) -> Hunter | None:
         return None
     return Hunter(
         hc,
-        data_dir=Path(args.data_dir),
+        data_dir=Path(args.data_dir) if args.data_dir else boxconf.data_dir(),
         fixes=Path(args.fixes),
         simulate=args.simulate is not None,
     )
@@ -1432,7 +1429,10 @@ def cmd_tdoa(args, out) -> int:
 def add_commands(sub) -> None:
     p = sub.add_parser("tdoa", help="locate a transmitter from several nodes (hunt mode)")
     p.add_argument("--fixes", default=str(DEFAULT_FIXES), help="fixes log (JSON lines)")
-    p.add_argument("--data-dir", default="/srv/sdr", help="recordings go in <data-dir>/tdoa")
+    p.add_argument(
+        "--data-dir",
+        help="recordings go in <data-dir>/tdoa (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)",
+    )
     tsub = p.add_subparsers(dest="tdoa_cmd", required=True)
     tsub.add_parser("run", help="record on every node and locate once").set_defaults(func=cmd_tdoa)
     h = tsub.add_parser("hunt", help="locate again and again, `every` seconds apart")

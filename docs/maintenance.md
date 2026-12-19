@@ -38,11 +38,22 @@ housekeeping", and the health check's disk WARN/FAIL stays (and alerts, if
 set up). Age limits still apply as before: `IQ_RETENTION_DAYS` and
 `DECODED_RETENTION_DAYS` in `/etc/sdr-box.conf`.
 
+**The settings file.** `/etc/sdr-box.conf` holds `NAME=value` lines; it is
+read as data and never run as shell code. Spaces around `=` are allowed, a
+value with spaces needs `'...'` or `"..."`, `# text` after a value (with a
+space before `#`) is a comment, and when a name appears twice the last line
+wins. The setup scripts (`scripts/lib.sh`) and `sdrbox` read it with the same
+rules; the scripts stop at a line they cannot read, `sdrbox` skips that line,
+logs it and uses the rest.
+
 **File owners.** `/var/lib/sdrbox` and sdrbox's folders under the data
 folder belong to the service user `sdr`. A command run with `sudo` (`sudo
 sdrdsp rfmap ...`, `sudo sdrbox ...`) creates its caches there as root, and
 the service can then no longer update them. `sdrdsp` now hands what it
-created back when it ends; `sdrbox clean` catches anything else.
+created back when it ends; `sdrbox clean` catches anything else. Both use
+the same walk: relative to open folders, never through a link, leaving
+links and files with more than one link alone, and within fixed entry and
+depth limits.
 
 ## Alerts
 

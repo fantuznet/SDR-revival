@@ -44,6 +44,31 @@ def test_lease_one_owner():
     assert leases.holder("rtlsdr:1") == "openwebrx"
 
 
+def test_lease_tokens_give_back_only_their_own_hold():
+    leases = LeaseManager()
+    first = leases.acquire("rtlsdr:1", "spectrum view")
+    second = leases.acquire("rtlsdr:1", "spectrum view")  # re-entrant: a second hold
+    assert first.token != second.token and first == second  # same public lease
+    assert leases.holds("rtlsdr:1") == 2
+    assert leases.release("rtlsdr:1", "spectrum view", first)
+    assert leases.holder("rtlsdr:1") == "spectrum view"  # the second hold keeps it
+    assert not leases.release("rtlsdr:1", "spectrum view", first)  # already given back
+    assert leases.holder("rtlsdr:1") == "spectrum view"
+    assert leases.release("rtlsdr:1", "spectrum view", second)
+    assert leases.holder("rtlsdr:1") is None and leases.holds("rtlsdr:1") == 0
+    # A stale hold from an earlier owner of the same name frees nothing new.
+    newer = leases.acquire("rtlsdr:1", "spectrum view")
+    assert not leases.release("rtlsdr:1", "spectrum view", second)
+    assert leases.holder("rtlsdr:1") == "spectrum view"
+    # A lease for another device or owner is refused.
+    assert not leases.release("rtlsdr:2", "spectrum view", newer)
+    assert not leases.release("rtlsdr:1", "other", newer)
+    # Without a lease, the owner gives back every hold (the older form).
+    leases.acquire("rtlsdr:1", "spectrum view")
+    assert leases.release("rtlsdr:1", "spectrum view")
+    assert leases.all() == {}
+
+
 def test_lease_race_has_one_winner():
     leases = LeaseManager()
     winners = []

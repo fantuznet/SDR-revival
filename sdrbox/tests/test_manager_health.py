@@ -112,3 +112,34 @@ def test_health(mgr, tmp_path):
         assert log.stat().st_mode & 0o777 == 0o664
     finally:
         m.shutdown()
+
+
+def test_reload_says_stopped_for_quick_stations_it_stops(mgr):
+    """Like every other stop path, reload tells "stopped" listeners (the
+    OpenWebRX+ bridge, workbench, gain) about the quick stations it ends,
+    and only after it has let go of the manager lock."""
+    from sdrbox.config import Config, Station
+
+    events = []
+
+    def on_stopped(station):
+        # A listener may call back into the manager from another thread.
+        import threading
+
+        t = threading.Thread(target=lambda: events.append((station, bool(mgr.refresh() or True))))
+        t.start()
+        t.join(2)
+        assert not t.is_alive(), "emitted while the manager lock was held"
+
+    mgr.subscribe("stopped", on_stopped)
+    mgr.start_quick(Station("quick-adsb", "rtl-v3", "decoder", freq=1090_000_000, decoder="readsb"))
+    conf = mgr.config
+    smaller = Config(
+        {k: v for k, v in conf.devices.items() if k != "rtl-v3"},
+        {k: v for k, v in conf.stations.items() if v.device != "rtl-v3"},
+        conf.sections,
+    )
+    mgr.reload(smaller)
+    assert ("quick-adsb", True) in events
+    assert "quick-adsb" not in mgr.quick
+    assert mgr.supervisor.get("quick-adsb").state == "stopped"

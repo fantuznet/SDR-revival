@@ -49,7 +49,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import wear
+from . import boxconf, wear
 from .processio import run_admin as _run
 
 LABEL = "SDRBOX-DATA"
@@ -80,17 +80,8 @@ class StorageError(RuntimeError):
 
 
 def data_dir(conf: Path = BOX_CONF) -> Path:
-    """SDR_DATA from /etc/sdr-box.conf, else /srv/sdr."""
-    try:
-        for line in conf.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("SDR_DATA="):
-                value = line.split("=", 1)[1].strip().strip("\"'")
-                if value.startswith("/"):
-                    return Path(value)
-    except OSError:
-        pass
-    return DEFAULT_DATA
+    """SDR_DATA from /etc/sdr-box.conf, else /srv/sdr (read as scripts/lib.sh reads it)."""
+    return boxconf.data_dir(conf)
 
 
 def find_device(label: str = LABEL, by_label: Path = Path("/dev/disk/by-label")) -> str | None:

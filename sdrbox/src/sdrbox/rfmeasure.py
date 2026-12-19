@@ -300,7 +300,7 @@ class Measurer:
                 # off even when the radio has no configured power preference.
                 options.update(biastee.soapy_setting(r.device.driver, point["bias_tee"]))
             settings = [x for k, v in options.items() for x in ("--setting", f"{k}={v}")]
-        key = None
+        key = lease = None
         stopped = []
         try:
             for name in paused:
@@ -316,7 +316,7 @@ class Measurer:
                 deadline = time.monotonic() + (8.0 if paused else 0.0)
                 while True:
                     try:
-                        self.manager.leases.acquire(key, OWNER)
+                        lease = self.manager.leases.acquire(key, OWNER)
                         break
                     except DeviceBusy as exc:
                         if time.monotonic() >= deadline:
@@ -346,8 +346,8 @@ class Measurer:
                 raise MeasureError("receiver changed, refresh the radio list", 409)
             code, out = self.runner(argv, TIMEOUT_S)
         finally:
-            if key:
-                self.manager.leases.release(key, OWNER)
+            if key and lease is not None:
+                self.manager.leases.release(key, OWNER, lease)
             for name in stopped:
                 try:
                     self.manager.start_station(name)

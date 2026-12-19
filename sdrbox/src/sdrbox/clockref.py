@@ -51,6 +51,7 @@ from . import firmware as fw
 from . import gpsdo, oscompat
 from .extensions import Extension
 from .inventory import Device
+from .leases import Lease
 from .paths import native
 from .processio import run_control
 
@@ -650,6 +651,7 @@ class ClockExtension(Extension):
         self._gnss_lock = threading.Lock()  # one gpsd connection at a time
         self._probe_lock = threading.Lock()  # one probe at a time
         self._leased: str | None = None
+        self._lease: Lease | None = None
         self._child: subprocess.Popen | None = None
         self._state_lock = threading.Lock()
         self.last_probe: float | None = None
@@ -679,6 +681,7 @@ class ClockExtension(Extension):
             if device_key != self._leased:
                 return
             self._leased = None
+            lease, self._lease = self._lease, None
             child = self._child
             if child is not None and child.poll() is None:
                 with contextlib.suppress(OSError):
@@ -688,7 +691,7 @@ class ClockExtension(Extension):
                 except subprocess.TimeoutExpired:
                     # Keep the lease until run_control finishes its own cleanup.
                     return
-            self.manager.leases.release(device_key, OWNER)
+            self.manager.leases.release(device_key, OWNER, lease)
 
     def _vendor(self, key: str, argv, timeout: float) -> tuple[int, str]:
         def launch(*args, **kwargs):
@@ -813,15 +816,16 @@ class ClockExtension(Extension):
                     raise _SkipProbe("USB serial is missing or ambiguous")
                 usb_target = matches[0] if matches else None
                 with self._state_lock:
-                    self.manager.leases.acquire(dev.key, OWNER)
-                    self._leased = dev.key
+                    lease = self.manager.leases.acquire(dev.key, OWNER)
+                    self._leased, self._lease = dev.key, lease
                 try:
                     old = previous.get(f"{dev.driver}:{norm_serial(serial)}")
                     probed.append(self._read_one(name, dev, serial, old, usb_target, deadline))
                 finally:
                     with self._state_lock:
-                        self._leased = None
-                        self.manager.leases.release(dev.key, OWNER)
+                        self._leased = self._lease = None
+                        # Only this probe's hold (a no-op if give_way returned it).
+                        self.manager.leases.release(dev.key, OWNER, lease)
             except DeviceBusy:
                 continue
             except _SkipProbe as exc:

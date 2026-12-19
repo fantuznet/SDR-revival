@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import oscompat
-from .leases import LeaseManager
+from .leases import Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
     READ_CHUNK,
@@ -45,6 +45,9 @@ NOT_FOUND = re.compile(
 # seconds without counting towards giving up.
 HANDOVER = 45.0
 HANDOVER_RETRY = 2.0
+# After SIGKILL, wait at most this long for the process to go. One stuck in an
+# uninterruptible USB call never goes; it must not hold up stop or shutdown.
+KILL_WAIT = 2.0
 # Decoder output is an input boundary: a broken child can otherwise write one
 # unterminated line until TextIOWrapper.readline() consumes all available RAM.
 # Real decoder events are normally a few hundred bytes; 32 KiB leaves generous
@@ -74,6 +77,9 @@ class Job:
     _message_sizes: deque = field(default_factory=deque, repr=False)
     _message_bytes: int = field(default=0, repr=False)
     missing: str | None = None  # a program the job needs that is not installed
+    # This job's own hold on the device: giving it back cannot free a lease a
+    # newer job of the same name took meanwhile.
+    lease: Lease | None = field(default=None, repr=False, compare=False)
 
     def cache_message(self, message: dict, encoded_bytes: int) -> None:
         """Keep a small recent sample without retaining an input-sized history."""
@@ -113,8 +119,10 @@ class Supervisor:
         on_message: Callable[[Job, dict], None] | None = None,
         stable_after: float = STABLE_AFTER,
         handover_retry: float = HANDOVER_RETRY,
+        kill_wait: float = KILL_WAIT,
     ):
         self.leases = leases
+        self.kill_wait = kill_wait
         self.handover_retry = handover_retry
         self.max_restarts = max_restarts
         self.stable_after = stable_after
@@ -143,8 +151,8 @@ class Supervisor:
             old = self._jobs.get(name)
             if old and old.state in ("starting", "running", "restarting", "held"):
                 return old
-        self.leases.acquire(device, name)  # raises DeviceBusy
-        job = Job(name=name, device=device, argv=argv, restart=restart)
+        lease = self.leases.acquire(device, name)  # raises DeviceBusy
+        job = Job(name=name, device=device, argv=argv, restart=restart, lease=lease)
         if handover > 0:
             job.handover_until = time.monotonic() + handover
         with self._lock:
@@ -163,32 +171,63 @@ class Supervisor:
         return job
 
     def stop(self, name: str, timeout: float = 5.0) -> Job | None:
-        with self._lock:
-            job = self._jobs.get(name)
-            stop = self._stops.pop(name, None)
-            thread = self._threads.pop(name, None)
-            if stop:
-                stop.set()  # under the lock: _run sees it or we see its process
-            proc = self._procs.get(name)
-        if job is None:
-            return None
-        if proc and proc.poll() is None:
-            _signal_group(proc, signal.SIGTERM)
+        return self._stop_many([name], timeout).get(name)
+
+    def stop_all(self, timeout: float = 5.0) -> None:
+        """Stop every job: signal all of them first, then wait once.
+
+        Stopping them one after another took up to ~11 s each, which several
+        radios turn into more than sdrbox.service's TimeoutStopSec."""
+        self._stop_many(list(self._jobs), timeout)
+
+    def _stop_many(self, names: list[str], timeout: float) -> dict[str, Job]:
+        """SIGTERM every job, wait up to ``timeout`` for all, SIGKILL what is
+        left and wait at most ``kill_wait`` more: a process stuck in the kernel
+        (D state on a wedged USB device) is logged and left behind instead of
+        blocking the caller, which may hold Manager's lock."""
+        pending = []
+        for name in names:
+            with self._lock:
+                job = self._jobs.get(name)
+                stop = self._stops.pop(name, None)
+                thread = self._threads.pop(name, None)
+                if stop:
+                    stop.set()  # under the lock: _run sees it or we see its process
+                proc = self._procs.get(name)
+            if job is None:
+                continue
+            if proc and proc.poll() is None:
+                _signal_group(proc, signal.SIGTERM)
+            pending.append((name, job, proc, thread))
+        deadline = time.monotonic() + timeout
+        killed = []
+        for _name, job, proc, _thread in pending:
+            if proc is None or proc.poll() is not None:
+                continue
             try:
-                proc.wait(timeout)
+                proc.wait(max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 _signal_group(proc, oscompat.SIGKILL)
-                proc.wait()
-        if thread:
-            thread.join(timeout + 1)
-        if job.state not in ("finished", "failed"):
-            job.state = "stopped"
-        self.leases.release(job.device, name)
-        return job
-
-    def stop_all(self) -> None:
-        for name in list(self._jobs):
-            self.stop(name)
+                killed.append((job, proc))
+        kill_deadline = time.monotonic() + self.kill_wait
+        for job, proc in killed:
+            try:
+                proc.wait(max(0.0, kill_deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                job.log.append(
+                    f"pid {proc.pid} did not exit {self.kill_wait:g}s after SIGKILL "
+                    "(stuck in the kernel, e.g. a wedged USB device); not waiting for it"
+                )
+        join_deadline = max(deadline, kill_deadline) + 1.0
+        out = {}
+        for name, job, _proc, thread in pending:
+            if thread:
+                thread.join(max(0.0, join_deadline - time.monotonic()))
+            if job.state not in ("finished", "failed"):
+                job.state = "stopped"
+            self.leases.release(job.device, name, job.lease)
+            out[name] = job
+        return out
 
     def get(self, name: str) -> Job | None:
         return self._jobs.get(name)
@@ -287,7 +326,7 @@ class Supervisor:
             job.log.append(f"exited with {code}; restart {job.restarts} in {delay:g}s")
             if stop.wait(delay):
                 return
-        self.leases.release(job.device, job.name)
+        self.leases.release(job.device, job.name, job.lease)
 
     def _line(self, job: Job, line: str) -> None:
         if len(line) > MAX_LOG_LINE_CHARS:
