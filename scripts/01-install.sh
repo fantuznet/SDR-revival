@@ -46,7 +46,10 @@ source ./lib.sh
 WANT_DOCKER=1; WANT_GUI=1; WANT_DEBS=0; WANT_EDGE=0; WANT_GPU=0; WANT_NVIDIA=0; MODE=install
 WANT_EXTRAS=1; SKIP_EXTRAS="${SDRBOX_SKIP_EXTRAS:-}"; next_skip=0
 for a in "$@"; do
-  if [[ $next_skip == 1 ]]; then SKIP_EXTRAS="${SKIP_EXTRAS:+$SKIP_EXTRAS,}$a"; next_skip=0; continue; fi
+  if [[ $next_skip == 1 ]]; then
+    [[ $a != -* ]] || die "--skip-extras needs a list of component ids before $a (e.g. --skip-extras adsb,desktop)"
+    SKIP_EXTRAS="${SKIP_EXTRAS:+$SKIP_EXTRAS,}$a"; next_skip=0; continue
+  fi
   case "$a" in
     --no-extras) WANT_EXTRAS=0 ;;
     --skip-extras) next_skip=1 ;;
@@ -63,6 +66,7 @@ for a in "$@"; do
     *) die "Unknown option: $a" ;;
   esac
 done
+[[ $next_skip == 0 ]] || die "--skip-extras needs a list of component ids (e.g. --skip-extras adsb,desktop)"
 
 # The edge node has no desktop and no Docker (no OpenWebRX+ on a Pi).
 if [[ $WANT_EDGE == 1 ]]; then WANT_GUI=0; WANT_DOCKER=0; LIST=edge; else LIST=base; fi
@@ -196,8 +200,10 @@ booted() { [[ -d /run/systemd/system ]]; }
 
 info "Blacklisting kernel drivers that grab the SDRs"
 if [[ $FULL_DEBS == 0 ]]; then
-  # With --with-debs the sdr-box package installs it to /usr/lib/modprobe.d.
-  install -m 0644 ../system/modprobe-sdr-box-blacklist.conf /etc/modprobe.d/sdr-box-blacklist.conf
+  # With --with-debs the sdr-box package installs it to /usr/lib/modprobe.d
+  # (and an sdr-box package from an earlier run is not shadowed).
+  install_unpackaged 0644 ../system/modprobe-sdr-box-blacklist.conf /etc/modprobe.d/sdr-box-blacklist.conf \
+    /usr/lib/modprobe.d/sdr-box-blacklist.conf
 fi
 for m in dvb_usb_rtl28xxu rtl2832_sdr rtl2832 e4000 hackrf airspy; do
   modprobe -r "$m" 2>/dev/null || true
@@ -207,7 +213,8 @@ info "Giving $TARGET_USER access to the SDRs (plugdev group)"
 getent group plugdev >/dev/null || groupadd plugdev
 if user_exists "$TARGET_USER"; then usermod -aG plugdev "$TARGET_USER"
 else warn "User $TARGET_USER does not exist yet; add it to group plugdev when it is created"; fi
-[[ $WANT_DEBS == 1 ]] || install -D -m 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules
+[[ $WANT_DEBS == 1 ]] || install_unpackaged 0644 ../system/udev-60-sdr-box.rules /etc/udev/rules.d/60-sdr-box.rules \
+  /usr/lib/udev/rules.d/60-sdr-box.rules
 if [[ -d /run/udev ]]; then
   udevadm control --reload-rules
   udevadm trigger
@@ -256,10 +263,11 @@ if [[ $WANT_EDGE == 1 ]]; then
     systemctl stop sdr-soapyremote.service soapyremote-server.service SoapySDRServer.service >/dev/null 2>&1 || true
   fi
   [[ -f /etc/sdr-box.conf ]] || install -m 0644 ../config/sdr-box.conf /etc/sdr-box.conf
-  install -D -m 0644 ./lib.sh /usr/lib/sdr-box/scripts/lib.sh
-  install -D -m 0755 ./firewall.sh /usr/lib/sdr-box/scripts/firewall.sh
-  install -D -m 0755 ./soapyremote-guard.sh /usr/lib/sdr-box/scripts/soapyremote-guard.sh
-  install -D -m 0644 ../systemd/sdr-box-firewall.service /etc/systemd/system/sdr-box-firewall.service
+  install_unpackaged 0644 ./lib.sh /usr/lib/sdr-box/scripts/lib.sh
+  install_unpackaged 0755 ./firewall.sh /usr/lib/sdr-box/scripts/firewall.sh
+  install_unpackaged 0755 ./soapyremote-guard.sh /usr/lib/sdr-box/scripts/soapyremote-guard.sh
+  install_unpackaged 0644 ../systemd/sdr-box-firewall.service /etc/systemd/system/sdr-box-firewall.service \
+    /usr/lib/systemd/system/sdr-box-firewall.service
   install -D -m 0644 ../systemd/sdr-soapyremote.service /etc/systemd/system/sdr-soapyremote.service
   install -D -m 0644 ../system/sysctl-sdr-soapyremote.conf /etc/sysctl.d/60-sdr-soapyremote.conf
   install -D -m 0644 ../system/tmpfiles-sdr-edge.conf /etc/tmpfiles.d/sdr-edge.conf
@@ -300,15 +308,19 @@ if [[ $WANT_DEBS == 1 ]]; then
   note_downgrades "${DEBS[@]}"
   # Install this checkout's build even when an older-sorting version is all
   # it is (a build from another branch or an older version scheme).
-  if ! apt-get install -y -qq --allow-downgrades "${DEBS[@]}"; then
+  # KEEP_CONFFILES: an edited /etc/sdrbox/stations.yaml is kept without a prompt.
+  if ! apt-get install -y -qq --allow-downgrades "${KEEP_CONFFILES[@]}" "${DEBS[@]}"; then
     # Usually a recommended firmware downloader that could not reach nuand.com:
     # drop it and install without it (re-run later: dpkg-reconfigure <package>).
     mapfile -t BROKEN < <(drop_broken)
     [[ ${#BROKEN[@]} -gt 0 ]] || die "Package install failed"
     warn "Skipping what failed to install: ${BROKEN[*]}"
-    apt-get install -y -qq --allow-downgrades "${DEBS[@]}" "${BROKEN[@]/%/-}"
+    apt-get install -y -qq --allow-downgrades "${KEEP_CONFFILES[@]}" "${DEBS[@]}" "${BROKEN[@]/%/-}"
   fi
   verify_installed_debs "${DEBS[@]}"
+  # Copies an earlier install without --with-debs left in /etc would hide
+  # the packaged blacklist, udev rule and units (and their updates).
+  drop_script_shadows
   ok "Installed: ${DEBS[*]##*/} (dashboard after first boot with radios: https://$(hostname):8080)"
 fi
 if [[ $FULL_DEBS == 0 ]]; then
@@ -317,24 +329,26 @@ if [[ $FULL_DEBS == 0 ]]; then
   install -d -m 0755 /opt/sdr-box /usr/lib/sdr-box/scripts
   install -d -m 2775 -g plugdev "$SDRBOX_LOG_DIR"
   # The sdrbox package (edge node with --with-debs) already ships these scripts.
-  [[ $WANT_DEBS == 1 ]] || install -m 0755 lib.sh 02-check-devices.sh record-iq.sh /usr/lib/sdr-box/scripts/
-  install -m 0644 ../systemd/sdr-healthcheck.service /etc/systemd/system/
-  install -m 0644 ../systemd/sdr-healthcheck.timer   /etc/systemd/system/
+  if [[ $WANT_DEBS == 0 ]]; then
+    for f in lib.sh 02-check-devices.sh record-iq.sh; do
+      install_unpackaged 0755 "$f" "/usr/lib/sdr-box/scripts/$f"
+    done
+  fi
+  for f in sdr-healthcheck.service sdr-healthcheck.timer; do
+    install_unpackaged 0644 "../systemd/$f" "/etc/systemd/system/$f" "/usr/lib/systemd/system/$f"
+  done
   if booted; then systemctl daemon-reload; fi
   systemctl enable sdr-healthcheck.timer
 fi
 
 # An update can change openwebrx/docker-compose.yml (image, USB access):
-# apply it to a container made from it. Compose recreates it only when
-# something changed; settings and users stay in /var/lib/openwebrx.
+# apply it to a container made from it, but only when something it is made
+# from changed; settings and users stay in /var/lib/openwebrx (lib.sh).
 if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
    && [[ -n $(docker ps -aq --filter name='^openwebrx$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
-  info "Applying openwebrx/docker-compose.yml to the running OpenWebRX+"
-  if docker compose -f ../openwebrx/docker-compose.yml up -d --remove-orphans >/dev/null 2>&1; then
-    ok "OpenWebRX+ container up to date"
-  else
-    warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
-  fi
+  info "Checking the OpenWebRX+ container against openwebrx/docker-compose.yml"
+  openwebrx_apply ../openwebrx/docker-compose.yml \
+    || warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
 fi
 
 if [[ $WANT_EXTRAS == 1 ]]; then

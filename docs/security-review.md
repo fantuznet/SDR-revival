@@ -52,12 +52,14 @@ fix it, and publish an advisory when appropriate.
 ## Local command output
 
 The controller audit for [#135](https://github.com/fantuznet/SDR-revival/issues/135)
-covers the 14 former `capture_output=True` calls in `sdrbox`. The following
-commands use the shared process reader in `processio.py`.
+covers the 14 former `capture_output=True` calls in `sdrbox` and the pager
+mode probe. The following commands use the shared process reader in
+`processio.py`.
 
 | Callers | Input and treatment |
 | --- | --- |
 | Board, doctor, GPU, tuning, RTL enumeration | Hardware, driver and OS diagnostics. Oversized responses fail before parsing. |
+| Pager mode probe (`multimon-ng -h`) | The installed decoder's banner. An oversized, held-open or late reply lists no demodulators. |
 | Gain prelaunch and CLI, benchmark and Git probes | Local programs and structured results. A partial result cannot supply a gain setting or benchmark. Prelaunch stays in the station's process group. |
 | Firmware and RTL EEPROM | Vendor tools may be writing hardware. Excess output is discarded until the tool exits or reaches its deadline. The response is rejected on overflow. |
 | Storage, profiles, wear offload and cleanup | Local utilities handling disks, services and packages. Maintenance commands have a 600-second deadline. Package update and installation allow one hour per command. |
@@ -74,9 +76,45 @@ may already have completed.
 timeouts, malformed bytes, capacity exhaustion and a child that inherits
 both pipes. The Windows and Linux controller jobs run these tests.
 
-Separate follow-up work covers the standalone `sdrdsp` package. It has no
-runtime dependency on the controller. Its own captures include CPU, GPU and
-VOLK probes, decoder benchmarks, WSPR, GNSS recording and processing, and
-Windows feed shutdown. A limit on the controller's pipes cannot bound memory
-inside these tools. The Git tag lookup and mutation-report reader under
-`scripts/ci` run only on build hosts.
+Other controller children are already bounded by their own readers and are
+not `capture_output` calls: decoder supervisors, ADS-B, metrics, spectrum,
+TX console, GPS and clock-reference workers read lines with
+`bounded_output_lines`; calibration captures, certificates and benchmarks use
+`bounded_communicate`; dashboard panel runs (`invent.py`) and waterfall
+workers (`workbench.py`) keep their own head/tail ceilings so an error shows
+the last stderr lines. Commands whose output is never captured (`taskkill`
+with null streams, `systemctl` from `sdrbox setup`, and CLI pass-through
+`subprocess.call` in gain, bias-tee and component builds) inherit the
+terminal and retain nothing.
+
+### sdrdsp
+
+`sdrdsp` has no runtime dependency on the controller, so it has its own
+equivalent, `sdrdsp/procio.py` (`run_bounded`). It starts the child in its own
+process group (a Windows console group ended with `taskkill /T /F`, falling
+back to the process handle), gives it the null device as input, drains both
+pipes concurrently, replaces invalid UTF-8 and translates line endings as text
+mode did. A deadline kills the group and raises `TimeoutExpired`; an overflow
+or a pipe held open by a descendant kills the group and returns exit code 125
+with the reason instead of partial output. At most eight captures run at once
+per process.
+
+| Callers | Ceiling (stdout / stderr) | Treatment |
+| --- | --- | --- |
+| Host capability, Vulkan probe, VOLK `volk-config-info`, `dpkg-query` for Mesa, `nvidia-smi`, perf environment | 2 MiB / 512 KiB | Driver and system probes. An overflow reads as "probe crashed" or as no value. |
+| GNSS recording (`sdrdsp record` for `gps snap`/`record`) | 2 MiB / 512 KiB | Radio-driven event stream. An overflow is a failed recording. |
+| GNSS-SDR fix | 8 MiB / 2 MiB | Per-channel tracking and PVT console. An overflow gives no fix. |
+| WSPR (`wsprd`), perf decoders (`multimon-ng`, `atest`) | 2 MiB or 8 MiB / 512 KiB | Decoders fed with recordings. An overflow is a decoder failure or zero decoded frames. |
+| VOLK profiling (`volk_profile`) | discarded / 512 KiB, truncated | No deadline, because profiling takes minutes. Excess stderr is dropped without stopping the run. Success is the exit code plus the written profile. |
+
+Windows feed shutdown runs `taskkill` with null streams and a two-second
+deadline. Long-lived feed pipelines (`inventions/feeds.py`) and the perf pipe
+benchmark stream their output and are not captures. `tests/test_procio.py`
+covers overflow, timeouts, process-group cleanup, invalid UTF-8 and inherited
+pipes for the helper, the probe class, VOLK profiling, GNSS-SDR and `wsprd`.
+The helper's Windows path (console group, `taskkill` and `PeekNamedPipe`
+reads) is exercised only on the Windows sdrbox job, by
+`test_sdrdsp_bounded_runner_on_this_platform` in `test_control_output.py`.
+
+The Git tag lookup and mutation-report reader under `scripts/ci` run only on
+build hosts and are outside this audit.

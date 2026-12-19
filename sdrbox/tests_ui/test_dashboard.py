@@ -7,6 +7,7 @@ SDRBOX_CHROMIUM=/path/to/chromium uses an installed browser instead.
 
 import contextlib
 import json
+import math
 import os
 import re
 import socket
@@ -313,6 +314,24 @@ def _captures_replay_and_compare(page, server, before):
     row.click()
     expect(page.locator("#wb-axis")).to_contain_text("145.6200 MHz", timeout=30000)
     expect(page.locator("#wb-station option:not([disabled])")).to_contain_text(["watch-2m"])
+    # The waterfall measures: hover reads out frequency, time and level; a
+    # dragged box gives its time, bandwidth and symbol rate; zoom recomputes it.
+    wf = page.locator("#wb-wf")
+    wf.scroll_into_view_if_needed()
+    box = wf.bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.2)
+    expect(page.locator("#wb-cursor")).to_contain_text("MHz")
+    expect(page.locator("#wb-cursor")).to_contain_text("dB")
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.6, steps=4)
+    page.mouse.up()
+    expect(page.locator("#wb-measure")).to_contain_text("Δt")
+    page.fill("#wb-syms", "4")
+    expect(page.locator("#wb-measure")).to_contain_text("4 symbols")
+    page.click("#wb-zoomsel")
+    expect(page.locator("#wb-axis")).to_contain_text("of 1.000 s", timeout=30000)
+    page.click("#wb-full")
+    expect(page.locator("#wb-axis")).not_to_contain_text("of 1.000 s", timeout=30000)
     for _ in range(2):  # demo mode: the stand-in job prints sample decodes
         page.click("#wb-replay")
         expect(page.locator("#wb-err")).to_contain_text("started")
@@ -325,6 +344,16 @@ def _captures_replay_and_compare(page, server, before):
     runs.nth(1).check()
     page.click("#wb-compare")
     expect(page.locator("#wb-out")).to_contain_text("Decodes")
+    # A finished replay of the open recording can be written into it.
+    newest = page.locator("#wb-runs a[data-show]").first
+    # Demo replays print three lines 1-4 s apart (up to 12 s) and the Runs
+    # list refreshes about every 10 s, so allow well over 22 s.
+    expect(page.locator("#wb-runs button[data-stop]")).to_have_count(0, timeout=45000)
+    newest.click()
+    page.click("#wb-ann")
+    expect(page.locator("#wb-ann-msg")).to_contain_text("in the file", timeout=15000)
+    page.click("#wb-ann-rm")
+    expect(page.locator("#wb-ann-msg")).to_contain_text("removed")
     show(page, "#perf-host")
     expect(page.locator("#perf-host")).to_contain_text("This machine")
 
@@ -344,11 +373,66 @@ def test_live_spectrum(page):
                   return c.getImageData(0, 0, c.canvas.width, 1).data.some((v, i) => i % 4 < 3 && v > 0); }""",
         timeout=15000,
     )
+    # Measuring: marker 1 on the strongest bin (the simulated beacon at
+    # -0.31 x rate), the floor, a channel power around it, then a CSV.
+    page.select_option("#sp-mode", "4")
+    page.click("#sp-pk")
+    meas = page.locator("#sp-meas")
+    expect(meas).to_contain_text("M1 144.05", timeout=5000)
+    expect(meas).to_contain_text("dBFS/Hz")
+    expect(meas).to_contain_text("S/N")
+    page.click("#sp-trace", position={"x": 600, "y": 80}, modifiers=["Shift"])
+    expect(meas).to_contain_text("M2")
+    expect(meas).to_contain_text("Δ")
+    page.check("#sp-peak")
+    page.check("#sp-min")
+    with page.expect_download() as dl:
+        page.click("#sp-csv")
+    lines = Path(dl.value.path()).read_text().splitlines()
+    assert lines[0] == "freq_hz,level_dbfs,max_hold,min_hold"
+    assert len(lines) == 1 + 1024
+    # Bin 0 is the lowest frequency, half the rate under the centre.
+    assert int(lines[1].split(",")[0]) == 144_800_000 - 1_200_000
     page.fill("#sp-freq", "145.5")
     page.press("#sp-freq", "Enter")
     expect(page.locator("#sp-info")).to_contain_text("145.500 MHz", timeout=15000)
+    expect(meas).to_contain_text("M1 144.05")  # markers stay at their frequency
+    expect(meas).to_contain_text("out of span", timeout=5000)
     page.click("#sp-stop")
     expect(page.locator("#sp-info")).to_have_text("Stopped.")
+
+
+def test_live_spectrum_measurement_maths(page):
+    """Bin frequencies, channel power and S/N, checked against known spectra."""
+    log_in(page)
+    go(page, "spectrum")
+    page.wait_for_function("() => window.sdrbox && sdrbox.spectrumMath", timeout=15000)
+    r = page.evaluate(
+        """() => {
+      const m = sdrbox.spectrumMath, h = {frequency: 100e6, sample_rate: 1.024e6};
+      const n = 1024, noise = -100, enbw = 1.5;
+      const flat = new Float32Array(n).fill(noise);
+      const tone = flat.slice(); tone[612] = -40;
+      const all = m.bandPower(flat, 0, n - 1, enbw);
+      const ch = m.channel(h, tone, m.binFreq(h, 612, n), 10e3, enbw);
+      const quiet = m.channel(h, flat, 100e6, 10e3, enbw);
+      return {first: m.binFreq(h, 0, n), centre: m.binFreq(h, 512, n),
+              back: m.nearestBin(h, m.freqAt(h, m.xOf(h, 100.1e6, 800, n), 800, n), n),
+              all, ch, quiet, floor: m.floor(tone), peak: m.peak(tone),
+              perHz: m.perHz(noise, h, n, enbw)};
+    }"""
+    )
+    assert r["first"] == 100e6 - 0.512e6 and r["centre"] == 100e6
+    assert r["back"] == 612  # 100.1 MHz is 100 kHz = 100 bins over the centre
+    # 1024 bins of -100 dB noise at ENBW 1.5: -100 + 10 log10(1024 / 1.5).
+    assert abs(r["all"] - (-100 + 10 * math.log10(1024 / 1.5))) < 0.01
+    assert r["peak"] == 612 and r["floor"] == -100
+    assert r["ch"]["bins"] == 9 and r["ch"]["width"] == 9000
+    assert abs(r["ch"]["power"] - (-40 - 10 * math.log10(1.5))) < 0.05
+    # The tone over the noise of the 9 bins: -41.76 - (-100 + 10 log10(9 / 1.5)).
+    assert abs(r["ch"]["snr"] - 50.46) < 0.05
+    assert r["quiet"]["snr"] is None
+    assert abs(r["perHz"] - (-100 - 10 * math.log10(1500))) < 0.01
 
 
 # -- the touch kiosk (/kiosk, docs/kiosk.md) -----------------------------

@@ -83,7 +83,9 @@ can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licen
 ## Arm, confirm, stop
 
 1. Pick the radio, the mode and the frequency (a plain number is MHz:
-   `432.5`; the line under the field says which band it falls in), set the TX gain, tick
+   `432.5`; the line under the field says which band it falls in, where the
+   LO goes, and warns when the signal's width or the LO would cross a band
+   edge for the chosen mode or recording), set the TX gain, tick
    **Dummy load or filtered antenna connected** and press **Arm**. sdrbox
    checks the power limits and asks `sdrdsp tx-test --check` whether the
    signal and the LO (which leaks) both sit inside one band. A refusal is
@@ -93,21 +95,27 @@ can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licen
    **Transmit** within `arm_seconds` (60 s by default); the button stays
    grey until the callsign matches. One armed request at a time; arming
    again replaces it, and changing the form drops it.
-3. **STOP** (or Escape on the page) ends the transmission at once: sdrbox
-   sends Ctrl-C to sdrdsp, and kills it 3 s later if it is still running.
-   It also stops by itself after its planned length plus 15 s, and when
-   sdrbox stops.
+3. **STOP** (or Escape on the page) asks sdrbox to interrupt sdrdsp.
+   If the process is still running after 3 s, sdrbox requests a forced stop.
+   It also stops by itself after its planned length plus 15 s (the on-air
+   card counts this down), and when sdrbox stops. If STOP cannot reach
+   sdrbox, the page says so under the button instead of failing silently.
 
 The dashboard header shows **ON AIR** with the frequency while it sends.
 Only one transmission runs at a time, and none while `sdrdsp tx-test` from
-the command line holds the TX guard.
+the command line holds the TX guard. From the moment the page reserves the
+guard through process exit, `POST /api/tx/begin` and `/api/tx/end` return
+HTTP 409. Use **STOP** on the page to stop a dashboard transmission.
+A stuck transmitter keeps receivers paused even if the guard timer expires.
+A failed launch releases the guard. Service shutdown leaves receivers off.
 
 ## The TX guard and the radio
 
 When a transmission starts, the [TX guard](rf-frontend.md#transmitting-in-the-same-box)
-pauses every running receive station within `tx_guard: guard` of the
-frequency, the ones listed under `tx_guard: pause`, and the station that holds
-the transmitting radio. sdrbox then holds that radio's lease, so the
+pauses every running receive station within `tx_guard: guard` of what goes
+on air (the whole signal and the LO: a 10 MS/s playback counts from its
+edges, 5 MHz either side of the centre), the ones listed under
+`tx_guard: pause`, and the station that holds the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
 ends, the lease is released and the paused stations start again, including
 one started from a menu or the panel on the transmitting radio.
@@ -120,7 +128,9 @@ and modes intact.
 On a HackRF with a PortaPack, the screen shows the frequency the radio is
 tuned to, not the channel. `sdrdsp tx-test` puts the LO 100 kHz below the
 signal so its leakage stays off the carrier: a packet on 144.800 MHz shows
-144.700 MHz (the armed card lists this LO). A receive station on the HackRF
+144.700 MHz (the armed card lists this LO). Near a band's lower edge, where
+the LO would fall outside, it goes 100 kHz above instead: CW on 144.050 MHz
+has its LO on 144.150 MHz. A receive station on the HackRF
 tunes 250 kHz above its channel, away from the radio's DC spike: APRS on
 144.800 MHz shows 145.050 MHz, and a wide multi-channel station tunes
 further off. The screen keeps the last frequency until something tunes the
@@ -138,6 +148,11 @@ tx_console:
   audit_log: /var/lib/sdrbox/tx-audit.jsonl
   modes: [cw, nbfm, aprs, playback]     # leave out the modes you do not want
 ```
+
+The page reserves 20 s of `tx_guard: max_seconds` for startup and shutdown.
+A value of 20 s or less disables dashboard transmissions. The guard counts
+the requested duration from the last receiver pause, leaving the full
+interval available even when receiver shutdown is slow.
 
 The gain ranges are those of `sdrdsp tx-test`: HackRF VGA 0 to 47 dB,
 bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF

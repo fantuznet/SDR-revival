@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sdrdsp import accel
+from sdrdsp import accel, procio
 from sdrdsp.accel import ChannelSpec, FastConvPlan
 from sdrdsp.accel import engine as engine_mod
 from sdrdsp.accel.engine import CpuBackend, Engine
@@ -220,13 +220,13 @@ def test_probe_survives_hangs_and_crashes(monkeypatch):
     def hang(*a, **k):
         raise subprocess.TimeoutExpired("probe", 1)
 
-    monkeypatch.setattr(subprocess, "run", hang)
+    monkeypatch.setattr(procio, "run_bounded", hang)
     assert "did not finish" in accel.probe(refresh=True)["error"]
 
     def crash(*a, **k):
         return subprocess.CompletedProcess(a, -11, "", "Segmentation fault\n")
 
-    monkeypatch.setattr(subprocess, "run", crash)
+    monkeypatch.setattr(procio, "run_bounded", crash)
     assert "crashed: Segmentation fault" in accel.probe(refresh=True)["error"]
     monkeypatch.setattr(vulkan, "library_path", lambda: None)
     assert "not installed" in accel.probe(refresh=True)["error"]

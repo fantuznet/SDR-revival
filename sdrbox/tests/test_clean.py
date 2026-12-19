@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -269,6 +270,25 @@ def test_cli_needs_root_unless_dry_run(box, monkeypatch):
     out = io.StringIO()
     cli.main(["clean", "--last"], out)
     assert "hello" in out.getvalue()
+
+
+def test_cli_still_low_has_its_own_exit_code(box, monkeypatch):
+    """3, not 1: sdrbox-clean.service accepts 3 and must still fail on a crash (1)."""
+    data, _conf, _state = box
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    low = clean.Report(still_low=[str(data)])
+    monkeypatch.setattr(clean, "run_clean", lambda *a, **k: low)
+    assert cli.main(["clean", "--data", str(data)], io.StringIO()) == clean.EXIT_STILL_LOW == 3
+    monkeypatch.setattr(clean, "run_clean", lambda *a, **k: clean.Report())
+    assert cli.main(["clean", "--data", str(data)], io.StringIO()) == 0
+
+
+@pytest.mark.checkout
+def test_clean_unit_accepts_only_the_still_low_exit_code():
+    unit = Path(__file__).resolve().parents[2] / "systemd/sdrbox-clean.service"
+    lines = unit.read_text().splitlines()
+    assert f"SuccessExitStatus={clean.EXIT_STILL_LOW}" in lines
+    assert "SuccessExitStatus=1" not in lines
 
 
 def test_doctor_text_mentions_the_last_run(box, monkeypatch):

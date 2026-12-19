@@ -609,6 +609,11 @@ def last(state: Path | None = None) -> dict[str, Any] | None:
 
 # -- CLI -------------------------------------------------------------------------
 
+# The run worked but a disk is still below its minimum. Its own code, so
+# sdrbox-clean.service can count it as success (SuccessExitStatus=3) while a
+# crash (Python exits 1) still fails the unit.
+EXIT_STILL_LOW = 3
+
 
 def cmd_clean(args, out=sys.stdout) -> int:
     if args.last:
@@ -631,7 +636,7 @@ def cmd_clean(args, out=sys.stdout) -> int:
             )
         for n in rep.notes or ["nothing to do"]:
             out.write(f"- {n}\n")
-    return 1 if rep.still_low else 0
+    return EXIT_STILL_LOW if rep.still_low else 0
 
 
 def add_commands(sub) -> None:

@@ -64,7 +64,9 @@ class SdrppInstaller(unittest.TestCase):
         path = PureWindowsPath("D:/a/SDR revival/scripts/lib.sh")
         self.assertEqual(_bash_path(path), "'D:/a/SDR revival/scripts/lib.sh'")
 
-    def run_installer(self, downloaded: bytes, expected: bytes, *, package_arch: str = "all"):
+    def run_installer(
+        self, downloaded: bytes, expected: bytes, *, package_arch: str = "all", staged=False
+    ):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             payload = work / "payload.deb"
@@ -83,10 +85,12 @@ class SdrppInstaller(unittest.TestCase):
                     export PAYLOAD={_bash_path(payload)}
                     export INSTALLED={_bash_path(installed)}
                     export PACKAGE_ARCH={shlex.quote(package_arch)}
+                    export SDRBOX_SDRPP_DEB={"$PAYLOAD" if staged else ""}
                     DISTRO=ubuntu
                     CODENAME=resolute
                     dpkg() {{ [[ $1 == --print-architecture ]] && echo amd64; }}
                     curl() {{
+                      [[ -z $SDRBOX_SDRPP_DEB ]] || exit 55
                       local out=""
                       while (($#)); do
                         if [[ $1 == -o ]]; then out=$2; shift 2; else shift; fi
@@ -116,6 +120,20 @@ class SdrppInstaller(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(installed)
         self.assertIn("verified SHA-256", result.stdout)
+
+    def test_live_image_staged_package_is_reverified_without_network(self):
+        for payload, arch, valid in [
+            (b"reviewed", "amd64", True),
+            (b"changed", "amd64", False),
+            (b"reviewed", "arm64", False),
+        ]:
+            with self.subTest(payload=payload, arch=arch):
+                result, installed = self.run_installer(
+                    payload, b"reviewed", package_arch=arch, staged=True
+                )
+                self.assertNotEqual(result.returncode, 55)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(installed, valid)
 
     def test_checksum_mismatch_fails_before_apt(self):
         result, installed = self.run_installer(b"changed package\n", b"reviewed package\n")

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import threading
@@ -173,6 +174,59 @@ def parse_bands(text: str) -> list[tuple[float, float]]:
     if len(out) > 12:
         raise SurveyError("at most 12 extra bands")
     return out
+
+
+# A noise row's numbers and the range a real reading can have (as rfmeasure).
+NOISE_FIELDS = {
+    "gain": (-50.0, 150.0),
+    "floor_db": (-250.0, 50.0),
+    "peak_db": (-300.0, 50.0),
+    "signals": (0, 1_000_000),
+    "clip_pct": (0.0, 100.0),
+}
+MAX_NOISE_LINE = 4096
+
+
+def _finite(value: Any, low: float, high: float) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def noise_row(line: str) -> dict | None:
+    """One `sdrdsp noisemap` reading, checked; None for anything else.
+
+    A malformed or partial line (a missing field, NaN, a band that is not two
+    frequencies) is dropped instead of ending the survey's analysis or being
+    saved as JSON a browser cannot parse."""
+    if len(line) > MAX_NOISE_LINE or not line.startswith("{"):
+        return None
+    try:
+        row = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(row, dict) or row.get("event") != "noisemap":
+        return None
+    band = row.get("band")
+    if (
+        not isinstance(band, list)
+        or len(band) != 2
+        or not all(_finite(f, 0.0, 1e11) for f in band)
+        or band[1] <= band[0]
+    ):
+        return None
+    if not all(_finite(row.get(k), lo, hi) for k, (lo, hi) in NOISE_FIELDS.items()):
+        return None
+    rate = row.get("rate")
+    if rate is not None and not _finite(rate, 0.0, 1e9):
+        rate = None
+    return {
+        "band": [float(band[0]), float(band[1])],
+        "gain": row["gain"],
+        "rate": rate,
+        "floor_db": row["floor_db"],
+        "peak_db": row["peak_db"],
+        "signals": int(row["signals"]),
+        "clip_pct": row["clip_pct"],
+    }
 
 
 def _skipped(bands: list[tuple[float, float]]) -> dict:
@@ -732,11 +786,11 @@ class Survey:
                     continue
                 target = f"{r.device.driver}:serial={r.device.serial}"
                 settings = [x for k, v in options.items() for x in ("--setting", f"{k}={v}")]
-            key = None
+            key = lease = None
             if not run["demo"]:
                 try:
                     key = self.manager.device_key(dev)
-                    self.manager.leases.acquire(key, OWNER)
+                    lease = self.manager.leases.acquire(key, OWNER)
                 except Exception as exc:
                     run["noise"][dev] = [{"error": f"radio busy: {exc}"}]
                     continue
@@ -760,8 +814,8 @@ class Survey:
                 ]
                 code, out = self.runner(argv, NOISE_TIMEOUT_S)
             finally:
-                if key:
-                    self.manager.leases.release(key, OWNER)
+                if key and lease is not None:
+                    self.manager.leases.release(key, OWNER, lease)
             if code:
                 run["noise"][dev] = [
                     {"error": f"Noise check failed (exit {code}). Check the radio and sample rate."}
@@ -769,24 +823,10 @@ class Survey:
                 continue
             got = []
             for line in out.splitlines():
-                if line.startswith('{"event": "noisemap"'):
-                    with contextlib.suppress(ValueError):
-                        row = json.loads(line)
-                        got.append(
-                            {
-                                "band": row["band"],
-                                "gain": row["gain"],
-                                "rate": row.get("rate"),
-                                "bias_tee": bool(r.spec.bias_tee)
-                                if r and not run["demo"]
-                                else None,
-                                "floor_db": row["floor_db"],
-                                "peak_db": row["peak_db"],
-                                "signals": row["signals"],
-                                "clip_pct": row["clip_pct"],
-                                "driver": driver,
-                            }
-                        )
+                row = noise_row(line.strip())
+                if row is not None:
+                    bias = bool(r.spec.bias_tee) if r and not run["demo"] else None
+                    got.append({**row, "bias_tee": bias, "driver": driver})
             if not got:
                 got = [{"error": "No noise readings returned. Check the sdrdsp installation."}]
             if skipped:

@@ -250,9 +250,18 @@ MAX_MULTI_BIAS = 64
 MAX_SELECTOR_BYTES = 256
 
 
-def multi_bias(st, radios) -> list[str]:
-    """Send only exact hardware identities. A station override is local to its radio."""
-    args = []
+def multi_bias(st, radios, config=None) -> list[str]:
+    """`--receiver-bias` arguments for `sdrdsp multi`, by exact hardware identity.
+
+    A radio's (or, for the station's own radio, the station's) explicit
+    setting is sent as on or off and needs an unambiguous serial. A radio
+    with no setting that sdrbox would switch off before a single-radio job
+    (`controllable`) is sent as `default`: off unless receivers.toml sets it
+    for that receiver. Nothing is ever sent as on that the stations file
+    does not ask for, and only receivers the flowgraph opens are touched.
+    """
+    args: list[str] = []
+    defaults: list[str] = []
     for name, radio in radios.items():
         dev, spec = radio.device, radio.spec
         if dev is None or dev.serial.startswith("SIM") or dev.driver not in SOAPY_KEY:
@@ -261,16 +270,27 @@ def multi_bias(st, radios) -> list[str]:
         if name == st.device and explicit(st, spec):
             on = wanted(st, spec)
         if on is None:
-            continue
-        if not dev.selectable_by_serial:
+            # Best effort, like the off a single-radio job gets first: skip
+            # what cannot be named exactly rather than refuse the station.
+            if not dev.selectable_by_serial or not controllable(dev.driver, dev, spec, config):
+                continue
+        elif not dev.selectable_by_serial:
             raise ValueError(f"multi bias tee needs an unambiguous serial for {name}")
         target = f"{dev.driver}:serial={dev.serial}"
         if dev.remote:
             target += f",remote={dev.remote}"
-        if len(args) >= 3 * MAX_MULTI_BIAS or len(target.encode()) > MAX_SELECTOR_BYTES:
+        if len(target.encode()) > MAX_SELECTOR_BYTES:
+            if on is None:
+                continue
+            raise ValueError("multi bias tee receiver list or identifier is too long")
+        if on is None:
+            defaults.extend(["--receiver-bias", target, "default"])
+            continue
+        if len(args) >= 3 * MAX_MULTI_BIAS:
             raise ValueError("multi bias tee receiver list or identifier is too long")
         args.extend(["--receiver-bias", target, "on" if on else "off"])
-    return args
+    # Explicit settings first; defaults only while there is room under the cap.
+    return args + defaults[: max(0, 3 * MAX_MULTI_BIAS - len(args))]
 
 
 # Stations whose program never opens the radio itself, or not here.
@@ -304,7 +324,7 @@ class BiasTee(Extension):
         if st.run == "sdrdsp" and st.extra.get("command") == "multi":
             # Only the flowgraph knows which receivers will actually open.
             # Never energise the primary socket ahead of TOML validation.
-            argv = [*argv, *multi_bias(st, self.manager.resolved)]
+            argv = [*argv, *multi_bias(st, self.manager.resolved, self.manager.config)]
             if explicit(st, spec):
                 return argv
         if driver not in SOAPY_KEY:

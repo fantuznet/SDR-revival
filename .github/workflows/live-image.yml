@@ -24,6 +24,7 @@ on:
       - scripts/10-ais-acars.sh
       - scripts/09-sd-card.sh
       - scripts/lib.sh
+      - scripts/sdrpp-pins.txt
       - scripts/firewall.sh
       - scripts/soapyremote-guard.sh
       - scripts/build-debs.sh
@@ -101,6 +102,36 @@ jobs:
           pkgs=(xorriso fdisk squashfs-tools mtools dosfstools e2fsprogs)
           [[ "$(dpkg --print-architecture)" == amd64 ]] && pkgs+=(qemu-system-x86 ovmf)
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+      - name: Fetch the pinned SDR++ fallback outside the image
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$DISTRO" in
+            debian) suite=trixie ;;
+            ubuntu) suite=resolute ;;
+            *) exit 1 ;;
+          esac
+          pin=$(awk -v d="$DISTRO" -v s="$suite" -v a="$ARCH" \
+            '$1 == d && $2 == s && $3 == a {print $4, $5}' scripts/sdrpp-pins.txt)
+          [[ "$pin" =~ ^([0-9]+)\ ([0-9a-f]{64})$ ]] || { echo "Expected one SDR++ pin"; exit 1; }
+          asset=${BASH_REMATCH[1]}
+          sha=${BASH_REMATCH[2]}
+          file="$RUNNER_TEMP/sdrpp.deb"
+          # GitHub-hosted runners can share the anonymous API quota.
+          # The read-only token is scoped to this step, outside Docker.
+          for attempt in 1 2 3; do
+            if timeout 60 gh api -H 'Accept: application/octet-stream' \
+              "repos/AlexandreRouma/SDRPlusPlus/releases/assets/$asset" > "$file"; then
+              break
+            fi
+            (( attempt < 3 )) || exit 1
+            sleep $((10 * attempt))
+          done
+          printf '%s  %s\n' "$sha" "$file" | sha256sum --check
       - name: Build the image in a ${{ matrix.distro }} container
         env:
           DISTRO: ${{ matrix.distro }}
@@ -116,6 +147,7 @@ jobs:
           work=/mnt/sdr-box-live; sudo mkdir -p "$work" 2>/dev/null || { work="$RUNNER_TEMP/sdr-box-live"; mkdir -p "$work"; }
           sudo chmod 0777 "$work"
           docker run --rm --privileged -v "$PWD:/src" -v "$work:/work" -w /src \
+            -v "$RUNNER_TEMP/sdrpp.deb:/run/sdrpp.deb:ro" -e SDRBOX_SDRPP_DEB=/run/sdrpp.deb \
             -e DISTRO -e ARCH -e KEYRING="$keyring" "$image" bash -euo pipefail -c '
               scripts/ci/harden.sh
               apt-get update -qq

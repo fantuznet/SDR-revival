@@ -17,6 +17,12 @@ max_db. That range follows the signal slowly (a few seconds), so the
 waterfall's colours stay steady while the dB values stay true: a row's dB in
 bin i is min_db + data[i] / 255 * (max_db - min_db).
 
+Levels are dBFS per bin: a full-scale tone on a bin reads 0 dB. The header
+gives "units" and "enbw_bins", the window's equivalent noise bandwidth in
+bins (1.5 for Hann), so a reader can turn bins into channel power: the sum of
+the bins' linear power across a channel divided by enbw_bins, or a noise
+floor per bin into dBFS/Hz (minus 10*log10(enbw_bins * sample_rate / bins)).
+
 A recording plays at its own speed (one row every 1/fps seconds of samples),
 so it looks like the live band it was taken from. Only numpy is needed for
 --simulate and recordings; a radio needs SoapySDR's Python module
@@ -240,6 +246,16 @@ class Ranger:
         return self.lo, self.hi
 
 
+def enbw_bins(win: np.ndarray) -> float:
+    """The window's equivalent noise bandwidth in bins: N * sum(w^2) / sum(w)^2.
+
+    power_db scales a bin so a tone reads its true power; white noise then
+    reads its density times this many bins (Hann: 1.5), which a channel-power
+    sum has to divide out."""
+    w = np.asarray(win, dtype=np.float64)
+    return float(len(w) * np.sum(w * w) / np.sum(w) ** 2)
+
+
 def power_db(iq: np.ndarray, bins: int, average: int, win: np.ndarray) -> np.ndarray:
     """Welch power spectrum in dB (full scale), fftshifted."""
     frames = min(average, max(1, len(iq) // bins))
@@ -351,6 +367,9 @@ def open_stream(args) -> tuple[Iterator, dict]:
         "fps": args.fps,
         "average": args.average,
         "source": kind,
+        "units": "dBFS",
+        "window": "hann",
+        "enbw_bins": round(enbw_bins(np.hanning(bins)), 4),
     }
     return src, header
 

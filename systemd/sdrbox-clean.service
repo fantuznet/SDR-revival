@@ -5,8 +5,9 @@ ConditionPathExists=/usr/bin/sdrbox
 
 [Service]
 Type=oneshot
-# Exit 1 = still low on space after cleaning (the health check and doctor say so).
-SuccessExitStatus=1
+# Exit 3 = still low on space after cleaning (the health check and doctor say
+# so); any other non-zero exit, such as a crash, fails the unit.
+SuccessExitStatus=3
 ExecStart=/usr/bin/sdrbox clean
 Nice=10
 IOSchedulingClass=idle

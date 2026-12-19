@@ -124,7 +124,7 @@ that asked for it on and could not get it does not start.
 | Gain auto-tuning, spectrum view, survey, bench | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
 | [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Calibration panel (Spectrum & RF) requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
 | bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |
-| sdrdsp `multi` (receivers.toml) | Pass explicit settings to each matching receiver by driver, serial and remote address |
+| sdrdsp `multi` (receivers.toml) | The radio's (or station's) setting reaches each matching receiver by driver, serial and remote address; a radio with no setting is switched off unless receivers.toml sets it |
 | GPS snapshot | Inherit radio power and check the GPS settings. An explicit off wins |
 | TX console | Never: the bias tee stays out of transmit jobs |
 
@@ -137,13 +137,22 @@ override applies only to its selected radio. Other matched receivers
 inherit their own explicit radio settings. This does not reserve additional
 radios. Keep them free of other jobs.
 
-The controller passes up to 64 explicit settings via
-`--receiver-bias DEVICE on|off`, each selector at most 256 bytes. When
-there is a setting for a driver, every enabled receiver of that driver
-needs a serial and may optionally specify a remote address. Ambiguous
-selectors and conflicting TOML power settings stop the flowgraph before
-any source opens. Unmatched receivers retain their TOML settings.
-Standalone `sdrdsp multi` without these flags keeps its existing behaviour.
+The controller passes up to 64 settings via
+`--receiver-bias DEVICE on|off|default`, each selector at most 256 bytes.
+`on` and `off` are a `bias_tee:` from the stations file. When there is one
+for a driver, every enabled receiver of that driver needs a serial and may
+optionally specify a remote address. Ambiguous selectors and conflicting
+TOML power settings stop the flowgraph before any source opens.
+
+`default` goes to a radio with no `bias_tee:` that sdrbox would switch off
+before a single-radio job (Airspy, HackRF, an RTL-SDR Blog stick, or an RTL
+stick one of whose stations asks for it; never a generic stick or a
+bladeRF). That receiver gets the bias tee off unless its own TOML
+`settings` choose, so a port left powered by the previous job is not
+handed on. A receiver that `default` cannot match by serial is left as
+the TOML says, and so is any receiver without a matching radio. Explicit
+settings come first under the limit. Standalone `sdrdsp multi` without
+these flags keeps its existing behaviour.
 
 ## How other projects expose it
 

@@ -28,10 +28,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat, wear
+from . import __version__, boxconf, oscompat, wear
 from .extensions import Extension
 from .health import Result
-from .paths import native
 from .processio import OutputLineTooLong, bounded_output_lines
 
 OVERFLOW_RE = re.compile(
@@ -122,13 +121,13 @@ class MetricsExtension(Extension):
         manager: Any,
         data_dir: Path | None = None,
         kernel_cmd: Sequence[str] | None = KERNEL_CMD,
-        min_free_gb: float = 20.0,
+        min_free_gb: float | None = None,
         sys_class: Path = Path("/sys/class"),
         proc: Path = Path("/proc"),
         gpu: Any = None,
     ):
         self.manager = manager
-        self.data_dir = data_dir if data_dir is not None else native("/srv/sdr")
+        self.data_dir = data_dir if data_dir is not None else boxconf.data_dir()
         self.kernel_cmd = list(kernel_cmd) if kernel_cmd else None
         self.min_free_gb = min_free_gb
         self.sys_class = sys_class
@@ -231,6 +230,16 @@ class MetricsExtension(Extension):
             return None
         return usage.free, usage.total
 
+    def min_free_bytes(self, total: int) -> int:
+        """Free space the disk check asks for: --min-free-gb when given, else
+        what `sdrbox clean` frees up to (MIN_FREE_GB, at most 15 % of a small
+        disk), so the WARN clears once clean has run."""
+        if self.min_free_gb is not None:
+            return int(self.min_free_gb * 1e9)
+        from . import clean
+
+        return clean.min_free_bytes(total)
+
     def health(self) -> list[Result]:
         out: list[Result] = []
         with self._lock:
@@ -249,13 +258,14 @@ class MetricsExtension(Extension):
         disk = self.disk()
         if disk is not None:
             free_gb = disk[0] / 1e9
-            if free_gb < self.min_free_gb / 4:
+            want_gb = self.min_free_bytes(disk[1]) / 1e9
+            if free_gb < want_gb / 4:
                 out.append(
                     Result(
                         "disk", "free space", "FAIL", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
                     )
                 )
-            elif free_gb < self.min_free_gb:
+            elif free_gb < want_gb:
                 out.append(
                     Result(
                         "disk", "free space", "WARN", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
@@ -375,14 +385,21 @@ class MetricsExtension(Extension):
 def make_extension(args, config, manager) -> MetricsExtension | None:
     if getattr(args, "no_metrics", False):
         return None
-    data_dir = Path(getattr(args, "data_dir", None) or "/srv/sdr")
+    data_dir = getattr(args, "data_dir", None)
+    settings = getattr(manager, "settings", None)
+    if data_dir:
+        data_dir = Path(data_dir)
+    elif settings is not None and getattr(settings, "data_dir", None):
+        data_dir = Path(settings.data_dir)
+    else:
+        data_dir = boxconf.data_dir()
     cmd = getattr(args, "kernel_log_cmd", None)
     kernel = None if cmd == "" else (cmd.split() if cmd else KERNEL_CMD)
     return MetricsExtension(
         manager,
         data_dir=data_dir,
         kernel_cmd=kernel,
-        min_free_gb=getattr(args, "min_free_gb", 20.0),
+        min_free_gb=getattr(args, "min_free_gb", None),
     )
 
 
@@ -394,5 +411,9 @@ def add_serve_args(parser) -> None:
         help="command that follows the kernel log for USB errors ('' turns it off)",
     )
     parser.add_argument(
-        "--min-free-gb", type=float, default=20.0, help="warn below this much free disk"
+        "--min-free-gb",
+        type=float,
+        default=None,
+        help="warn below this much free disk, fail below a quarter of it (default: what "
+        "`sdrbox clean` keeps free: MIN_FREE_GB, at most 15%% of a small disk)",
     )

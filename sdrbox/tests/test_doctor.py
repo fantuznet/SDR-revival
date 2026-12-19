@@ -1,6 +1,8 @@
 import io
 import os
+import re
 import stat
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -214,13 +216,32 @@ def test_usb_links_flags_slow_ports(tmp_path):
     text = doctor.usb_links(tmp_path)
     lines = text.splitlines()
     assert len(lines) == 3
-    assert "bladeRF x115 at port 2-1: 480 Mbit/s  WARN: on a USB 2 link" in text
+    assert "bladeRF 1 (x40/x115) at port 2-1: 480 Mbit/s  WARN: on a USB 2 link" in text
     assert "HackRF One at port 1-3: 480 Mbit/s" in text and "1-3: 480 Mbit/s  WARN" not in text
     assert "RTL-SDR at port 1-4: 12 Mbit/s  WARN: slower" in text
     assert doctor.usb_links(tmp_path / "none") == "(no USB information in sysfs)"
     empty = tmp_path / "empty"
     empty.mkdir()
     assert doctor.usb_links(empty) == "(no radio found on the USB bus)"
+
+
+@pytest.mark.checkout
+def test_usb_ids_agree_with_the_udev_rule_and_the_scripts():
+    """doctor's speed table, the udev rule and scripts/lib.sh know the same radios."""
+    root = Path(__file__).resolve().parents[2]
+    rules = (root / "system/udev-60-sdr-box.rules").read_text()
+    udev = {
+        (vid, pid)
+        for vid, pid in re.findall(
+            r'ATTR\{idVendor\}=="([0-9a-f]{4})", ATTR\{idProduct\}=="([0-9a-f]{4})", MODE', rules
+        )
+    }
+    lib = (root / "scripts/lib.sh").read_text()
+    scripts = {
+        tuple(m.split(":")) for m in re.findall(r'^USB_\w+="([0-9a-f]{4}:[0-9a-f]{4})"', lib, re.M)
+    }
+    assert set(doctor.SDR_USB) == udev == scripts
+    assert ("2cf0", "5250") in udev and ("0bda", "2832") in udev
 
 
 def test_usb_links_names_the_driver_that_holds_a_radio(tmp_path):

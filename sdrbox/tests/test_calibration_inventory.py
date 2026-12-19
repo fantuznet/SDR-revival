@@ -152,3 +152,23 @@ def test_discovery_budgets():
         cfg.parse({"devices": {**extra, "one_more": {"match": {"driver": "extra"}}}})
     with pytest.raises(cfg.ConfigError, match="driver"):
         cfg.parse({"devices": {"long": {"match": {"driver": "x" * 65}}}})
+
+
+def test_openwebrx_render_queries_configured_custom_drivers(discovery):
+    from sdrbox import openwebrx
+
+    conf = cfg.parse({"devices": {"extra": {"match": {"driver": "lime"}}}})
+    found = openwebrx._devices(None, conf)
+    assert "lime:5" in {d.key for d in found}
+    assert discovery == [{"driver": d} for d in sorted([*SUPPORTED, "lime"])]
+
+
+@pytest.mark.parametrize(
+    "command", [["gain", "tune", "nosuch", "145M"], ["bench", "--seconds", "0.01", "nosuch"]]
+)
+def test_one_shot_commands_query_configured_custom_drivers(tmp_path, discovery, command):
+    path = tmp_path / "stations.yaml"
+    path.write_text("devices: {extra: {match: {driver: lime}}}\nstations: {}\n")
+    cli.main(["--config", str(path), *command], io.StringIO())
+    assert discovery == [{"driver": d} for d in sorted([*SUPPORTED, "lime"])]
+    assert None not in discovery

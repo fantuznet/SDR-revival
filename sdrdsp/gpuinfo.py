@@ -20,6 +20,8 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import procio
+
 NVIDIA = 0x10DE
 AMD = 0x1002
 INTEL = 0x8086
@@ -202,12 +204,7 @@ def mesa_version(runner=None) -> tuple[int, int] | None:
     """Version of Debian/Ubuntu's mesa-vulkan-drivers, None when not installed."""
     argv = ["dpkg-query", "-W", "-f", "${Version}", "mesa-vulkan-drivers"]
     try:
-        if runner:
-            out = runner(argv)
-        else:
-            out = subprocess.run(
-                argv, capture_output=True, text=True, timeout=10, check=False
-            ).stdout
+        out = runner(argv) if runner else procio.run_bounded(argv, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.match(r"(?:\d+:)?(\d+)\.(\d+)", out.strip())
@@ -220,12 +217,7 @@ def nvidia_smi(fields: list[str], runner=None, timeout: float = 5.0) -> list[dic
     fields (power draw, clocks they cannot set); those come back as ""."""
     argv = ["nvidia-smi", f"--query-gpu={','.join(fields)}", "--format=csv,noheader,nounits"]
     try:
-        if runner:
-            out = runner(argv)
-        else:
-            out = subprocess.run(
-                argv, capture_output=True, text=True, timeout=timeout, check=False
-            ).stdout
+        out = runner(argv) if runner else procio.run_bounded(argv, timeout=timeout).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     rows = []

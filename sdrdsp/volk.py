@@ -34,6 +34,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import procio
+
 SYSTEM_DIR = Path("/var/lib/sdrdsp/volk")
 # volk_profile's -i: VOLK's default (~1000) takes minutes on a PC and most of
 # an hour on a Pi 3; 200 picks the same winners for the kernels GNU Radio's
@@ -126,9 +128,7 @@ def apply_env(environ: dict | None = None) -> str | None:
 
 def _run(argv, timeout=10) -> str:
     try:
-        return subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, check=False
-        ).stdout.strip()
+        return procio.run_bounded(argv, timeout=timeout).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -182,7 +182,7 @@ def profile(
     iterations: int = DEFAULT_ITERATIONS,
     if_needed: bool = False,
     link: bool = False,
-    runner=subprocess.run,
+    runner=None,
     log=lambda m: print(m, file=sys.stderr, flush=True),
 ) -> Path | None:
     """Run volk_profile for this CPU into its own folder. Returns the VOLK_CONFIGPATH."""
@@ -205,12 +205,13 @@ def profile(
     work = Path(tempfile.mkdtemp(prefix=f".{fp}.", dir=base))
     t0 = time.monotonic()
     log(f"Profiling VOLK for this CPU ({iterations} iterations per kernel)...")
-    r = runner(
+    # No deadline: a profile legitimately takes minutes. Only stderr's last
+    # line is shown on failure; success is the exit code plus volk_config.
+    r = (runner or procio.run_bounded)(
         [tool, "-i", str(iterations), "-p", str(work / "volk")],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
+        timeout=None,
+        stdout_limit=None,
+        truncate=True,
     )
     if r.returncode != 0 or not config_file(work).is_file():
         shutil.rmtree(work, ignore_errors=True)

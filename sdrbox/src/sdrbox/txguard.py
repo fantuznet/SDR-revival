@@ -14,8 +14,9 @@ latest if the transmitter never says it is done.
       pause: [vhf-uhf]     # always pause these during any transmission
       max_seconds: 900     # resume by themselves after this long
 
-API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60},
-POST /api/tx/end, GET /api/tx. Stations whose frequency sdrbox cannot
+API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60}
+(optional "low"/"high": the whole span on air, LO leak included), POST
+/api/tx/end, GET /api/tx. Both POSTs answer 409 while the TX page transmits. Stations whose frequency sdrbox cannot
 know (sdrdsp multi) are paused to be safe. Filters and attenuators are
 still needed: see docs/rf-frontend.md.
 
@@ -34,10 +35,15 @@ from typing import Any
 
 from .config import Config, ConfigError, Station
 from .extensions import Extension
+from .leases import DeviceBusy
 from .units import format_hz, parse_hz
 
 RUNNING = ("starting", "running", "restarting", "held")
 DEFAULT_RATE = 2_400_000
+
+
+class GuardBusy(RuntimeError):
+    """Another transmitter owns this session."""
 
 
 @dataclass(frozen=True)
@@ -117,8 +123,17 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     return [(center - half, center + half)]
 
 
-def affected(config: Config, guard: GuardConfig, freq: int) -> dict[str, str]:
-    """Stations a transmission on freq would pause, with the reason for each."""
+def affected(
+    config: Config, guard: GuardConfig, freq: int, span: tuple[int, int] | None = None
+) -> dict[str, str]:
+    """Stations a transmission on freq would pause, with the reason for each.
+
+    `span` (low, high) is everything that goes on air, the LO leak included:
+    a 20 MS/s playback reaches 10 MHz either side of its centre, and the
+    guard distance counts from its edges, not from the centre.
+    """
+    low, high = span if span is not None else (freq, freq)
+    low, high = min(low, freq), max(high, freq)
     out: dict[str, str] = {}
     for st in config.stations.values():
         if st.name in guard.pause:
@@ -129,7 +144,7 @@ def affected(config: Config, guard: GuardConfig, freq: int) -> dict[str, str]:
             out[st.name] = "its band is not known"
             continue
         for lo, hi in ranges:
-            if lo - guard.guard <= freq <= hi + guard.guard:
+            if lo - guard.guard <= high and low <= hi + guard.guard:
                 out[st.name] = f"listens {format_hz(lo)}-{format_hz(hi)}"
                 break
     return out
@@ -142,6 +157,9 @@ class Session:
     device: str | None
     started: float
     until: float
+    # None for the CLI. Only the matching console launch can release its
+    # session, including the interval before Popen returns a process handle.
+    console_arm_id: str | None = None
     paused: dict[str, str] = field(default_factory=dict)  # station -> reason
     freed: list[str] = field(default_factory=list)
     # Jobs started from a panel or a radio's menu that freeing the radio
@@ -182,6 +200,10 @@ class TxGuard(Extension):
         self.console: Any = None  # txconsole.TxConsole, set by make_extension
 
     # -- the two calls --------------------------------------------------
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
     def _tx_device(self, device: str | None) -> str | None:
         """A configured device name from a name or a driver (hackrf, bladerf)."""
         if not device:
@@ -194,34 +216,56 @@ class TxGuard(Extension):
                 return name
         return None
 
-    def begin(self, freq: int, device: str | None = None, seconds: float | None = None) -> dict:
+    def begin(
+        self,
+        freq: int,
+        device: str | None = None,
+        seconds: float | None = None,
+        span: tuple[int, int] | None = None,
+        *,
+        console_arm_id: str | None = None,
+    ) -> dict:
         seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
         now = self.clock()
         with self._lock:
-            jobs = self.manager.supervisor.jobs()
-            running = {n for n, j in jobs.items() if j.state in RUNNING}
-            if self.session is None:
-                self.session = Session(secrets.token_hex(8), freq, device, now, now + seconds)
+            if self.stopping:
+                raise GuardBusy("the TX guard is shutting down")
+            if self.session is not None:
+                if self.session.console_arm_id is not None:
+                    raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
+                if console_arm_id is not None:
+                    raise GuardBusy("another transmission (sdrdsp tx-test) holds the TX guard")
+            running = set()
+            for name, job in self.manager.supervisor.jobs().items():
+                # A stuck receiver may still be listening even if its old
+                # station has been removed or retuned in the configuration.
+                state = job.state
+                if state == "stopping":
+                    raise DeviceBusy(job.device, job.name)
+                if state in RUNNING:
+                    running.add(name)
+            first = self.session is None
+            if first:
+                self.session = Session(
+                    secrets.token_hex(8),
+                    freq,
+                    device,
+                    now,
+                    now + seconds,
+                    console_arm_id=console_arm_id,
+                )
             s = self.session
-            s.until = max(s.until, now + seconds)
-            name = self._tx_device(device)
-            if name is not None:
-                for n, q in getattr(self.manager, "quick", {}).items():
-                    # An earlier begin may have paused this receiver for its
-                    # frequency before this radio was chosen for transmission.
-                    if q.device == name and (n in running or n in s.paused):
-                        s.quick.setdefault(n, q)
-                for st in self.manager.free_device(name):
-                    s.freed.append(st)
-                    s.paused.setdefault(st, "holds the transmitting radio")
-            config = self.manager.config
-            quick = getattr(self.manager, "quick", {})
-            if quick:  # stations started from a radio's menu are guarded the same
-                config = replace(config, stations={**quick, **config.stations})
-            for st, reason in affected(config, self.guard, freq).items():
-                if st in running and st not in s.paused:
-                    self.manager.stop_station(st)
-                    s.paused[st] = reason
+            try:
+                self._pause(s, running, freq, device, span)
+            except Exception:
+                # Only undo a new session. A previous transmitter may still
+                # be on air and needs its receivers to stay paused.
+                if first:
+                    self.end("could not pause receivers", console_arm_id=console_arm_id)
+                raise
+            # Transmission can only start after the last receiver has stopped.
+            # Slow USB shutdown or lock contention must not eat the guard window.
+            s.until = max(s.until, self.clock() + seconds)
             view = s.view()
         self.manager.publish(
             "sdrbox",
@@ -229,13 +273,48 @@ class TxGuard(Extension):
         )
         return view
 
-    def end(self, reason: str = "transmitter done") -> dict:
+    def _pause(
+        self,
+        s: Session,
+        running: set[str],
+        freq: int,
+        device: str | None,
+        span: tuple[int, int] | None,
+    ) -> None:
+        name = self._tx_device(device)
+        if name is not None:
+            for n, q in getattr(self.manager, "quick", {}).items():
+                # An earlier begin may have paused this receiver for its
+                # frequency before this radio was chosen for transmission.
+                if q.device == name and (n in running or n in s.paused):
+                    s.quick.setdefault(n, q)
+            for st in self.manager.free_device(name):
+                s.freed.append(st)
+                s.paused.setdefault(st, "holds the transmitting radio")
+        config = self.manager.config
+        quick = getattr(self.manager, "quick", {})
+        if quick:  # stations started from a radio's menu are guarded the same
+            config = replace(config, stations={**quick, **config.stations})
+        for st, reason in affected(config, self.guard, freq, span).items():
+            if st in running and st not in s.paused:
+                self.manager.stop_station(st)
+                s.paused[st] = reason
+
+    def end(self, reason: str = "transmitter done", *, console_arm_id: str | None = None) -> dict:
         with self._lock:
-            s, self.session = self.session, None
-        if s is None:
-            return {"resumed": [], "errors": {}}
+            s = self.session
+            if s is None:
+                return {"resumed": [], "errors": {}}
+            if s.console_arm_id != console_arm_id:
+                raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
+            self.session = None
+            return self._resume(s, reason)
+
+    def _resume(self, s: Session, reason: str) -> dict:
         resumed, errors = [], {}
         for st in s.paused:
+            if self.stopping:
+                break  # a late TX exit must not restart jobs during service shutdown
             try:
                 if self.manager.station(st) is not None:
                     self.manager.start_station(st)
@@ -256,8 +335,13 @@ class TxGuard(Extension):
 
     def expire(self) -> dict | None:
         with self._lock:
-            due = self.session is not None and self.clock() >= self.session.until
-        return self.end("max_seconds passed") if due else None
+            # CLI clients can disappear without sending end. The console
+            # owns a local watchdog and can observe the actual child exit.
+            s = self.session
+            if s is not None and s.console_arm_id is None and self.clock() >= s.until:
+                # Keep a new begin() from renewing the session between check and end.
+                return self.end("max_seconds passed")
+            return None
 
     # -- extension --------------------------------------------------------
     def _loop(self) -> None:
@@ -273,8 +357,9 @@ class TxGuard(Extension):
         self._stop.set()
         if self.console is not None:
             self.console.shutdown()
-        if self.session is not None:
-            self.end("sdrbox stopping")
+        with self._lock:
+            if self.session is not None and self.session.console_arm_id is None:
+                self.end("sdrbox stopping")
 
     def routes(self, app) -> None:
         from fastapi import Body, HTTPException
@@ -300,13 +385,24 @@ class TxGuard(Extension):
             try:
                 freq = parse_hz(body["freq"])
                 seconds = float(body["seconds"]) if body.get("seconds") else None
+                span = None
+                if body.get("low") is not None or body.get("high") is not None:
+                    span = (parse_hz(body.get("low", freq)), parse_hz(body.get("high", freq)))
+                    if not span[0] <= freq <= span[1]:
+                        raise ValueError("low <= freq <= high")
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from None
-            return self.begin(freq, body.get("device"), seconds)
+            try:
+                return self.begin(freq, body.get("device"), seconds, span)
+            except (DeviceBusy, GuardBusy) as exc:
+                raise HTTPException(409, str(exc)) from None
 
         @app.post("/api/tx/end")
         def tx_end():
-            return self.end()
+            try:
+                return self.end()
+            except GuardBusy as exc:
+                raise HTTPException(409, str(exc)) from None
 
         if self.console is not None:
             self.console.routes(app)

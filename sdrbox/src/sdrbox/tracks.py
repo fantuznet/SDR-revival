@@ -39,7 +39,7 @@ from collections import OrderedDict, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from . import positions
+from . import boxconf, positions
 from .fileio import FileBoundaryError, read_tail_lines
 from .store import KINDS, classify
 
@@ -700,7 +700,7 @@ def make_extension(args, config, manager):
             if getattr(args, "hunt_dir", None):
                 return Path(args.hunt_dir)
             settings = getattr(self.manager, "settings", None)
-            return Path(settings.data_dir) / "hunt" if settings else Path("/srv/sdr/hunt")
+            return Path(settings.data_dir) / "hunt" if settings else boxconf.data_dir() / "hunt"
 
         def routes(self, app):
             from fastapi import HTTPException

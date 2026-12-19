@@ -54,9 +54,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat
+from . import __version__, boxconf, oscompat
 from .extensions import Extension
-from .paths import native
 from .store import TEXT_PARSERS, Store, classify, line_parser
 
 # SigMF datatype -> bytes per complex sample
@@ -94,6 +93,9 @@ WATERFALL_CACHE_ENTRIES = 16
 WATERFALL_CACHE_BYTES = 16 << 20
 WATERFALL_STDOUT_MAX = ((WATERFALL_MAX_CELLS + 2) // 3) * 4 + (64 << 10)
 WATERFALL_STDERR_MAX = 64 << 10
+# /api/status is built about once a second; it reuses the last catalogue
+# count for this long instead of walking the capture folders every time.
+STATUS_SCAN_S = 30.0
 VOLATILE = {
     "t",
     "time",
@@ -1061,7 +1063,13 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
             continue
         if d.get("event") == "signal" and d.get("state") == "open":
             continue  # the close event carries the duration
-        start = t - d.get("duration_s", 0) if d.get("state") == "close" else t
+        duration = d.get("duration_s")
+        if not isinstance(duration, int | float) or not math.isfinite(duration) or duration < 0:
+            duration = None  # decoder output is data: a bad field must not stop the write
+        if not math.isfinite(t):
+            skipped += 1
+            continue
+        start = t - (duration or 0) if d.get("state") == "close" else t
         ann = {
             "core:sample_start": max(0, round(start * rate)),
             "core:label": str(m.get("label") or d.get("text") or m.get("ident") or m["kind"])[:60],
@@ -1071,9 +1079,9 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
             "sdrbox:station": run["station"],
             "sdrbox:kind": m["kind"],
         }
-        if isinstance(d.get("duration_s"), int | float):
-            ann["core:sample_count"] = round(d["duration_s"] * rate)
-        if isinstance(d.get("freq"), int | float):
+        if duration is not None:
+            ann["core:sample_count"] = round(duration * rate)
+        if isinstance(d.get("freq"), int | float) and math.isfinite(d["freq"]):
             ann["core:freq_lower_edge"] = d["freq"] - 6250
             ann["core:freq_upper_edge"] = d["freq"] + 6250
         out.append(ann)
@@ -1260,6 +1268,28 @@ def write_annotations(capture: dict, anns: list[dict], source: str) -> int:
 Runner = Callable[[Sequence[str], float], tuple[int, str, str]]
 
 
+def annotate_from_run(capture: dict, store: Store, run_id: int) -> dict:
+    """Write one run's decodes into the capture's SigMF annotations.
+
+    Re-annotating the same run replaces its annotations. Answers how many were
+    written, how many decodes had no stream time, and the file's new total."""
+    run = store.run(run_id)
+    if run is None:
+        raise WorkbenchError(f"no run {run_id}")
+    messages = store.run_messages(run_id, MAX_ANNOTATIONS + 1)
+    if len(messages) > MAX_ANNOTATIONS:
+        raise WorkbenchError(f"run has more than the {MAX_ANNOTATIONS} annotation limit")
+    anns, skipped = annotations_for(run, messages, capture)
+    total = write_annotations(capture, anns, f"run:{run_id}")
+    return {"run": run_id, "written": len(anns), "skipped": skipped, "total": total}
+
+
+def remove_run_annotations(capture: dict, run_id: int) -> dict:
+    """Take one run's annotations out of the capture again (others stay)."""
+    total = write_annotations(capture, [], f"run:{run_id}")
+    return {"run": run_id, "written": 0, "skipped": 0, "total": total}
+
+
 def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
     """Run a waterfall worker with hard in-memory output ceilings.
 
@@ -1408,6 +1438,8 @@ class WorkbenchExtension(Extension):
         self._wf_cache_bytes = 0
         self._wf_slots = threading.BoundedSemaphore(WATERFALL_JOBS)
         self._compare_slots = threading.BoundedSemaphore(COMPARE_JOBS)
+        self._annotate_lock = threading.Lock()
+        self._scanned: tuple[float, int] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -1488,10 +1520,21 @@ class WorkbenchExtension(Extension):
             for run_id in self._replays.active():
                 self._replays.stop(run_id)
 
+    def scan(self) -> list[dict]:
+        items = self.catalog.scan()
+        with self._lock:
+            self._scanned = (time.monotonic(), len(items))
+        return items
+
     def status(self) -> dict:
-        captures = self.catalog.scan()
+        with self._lock:
+            scanned = self._scanned
+        if scanned is None or time.monotonic() - scanned[0] > STATUS_SCAN_S:
+            count = len(self.scan())
+        else:
+            count = scanned[1]
         return {
-            "captures": len(captures),
+            "captures": count,
             "capture_catalog_partial": self.catalog.partial,
             "live_runs": dict(self.manager.run_ids),
             "replays": self._replays.active() if self._replays else [],
@@ -1535,7 +1578,7 @@ class WorkbenchExtension(Extension):
 
         @app.get("/api/captures")
         def list_captures():
-            items = self.catalog.scan()
+            items = self.scan()
             return {
                 "dirs": [str(d) for d in self.catalog.dirs],
                 "items": items,
@@ -1620,6 +1663,38 @@ class WorkbenchExtension(Extension):
             except (WorkbenchError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from None
             return {"run": run_id}
+
+        @app.post("/api/captures/{cid}/annotate")
+        def post_annotate(cid: str, body: dict = Body(default_factory=dict)):  # noqa: B008
+            """Write (or with "remove": true take out) a replay run's decodes
+            as the capture's SigMF annotations, as `captures annotate` does."""
+            store = need_store()
+            c = capture(cid)
+            try:
+                run_id = int(body.get("run"))
+            except (TypeError, ValueError):
+                raise HTTPException(422, "run must be a run number") from None
+            run = store.run(run_id)
+            if run is None:
+                raise HTTPException(404, f"no run {run_id}")
+            # Only a replay of this very recording has decode times that
+            # line up with its samples; a live run's clock does not.
+            if run["kind"] != "replay" or run["source"] != c["path"]:
+                raise HTTPException(409, f"run {run_id} is not a replay of this recording")
+            if run["state"] == "running":
+                raise HTTPException(409, f"run {run_id} is still running")
+            # One metadata rewrite at a time: two overlapping read-modify-
+            # write cycles would lose one of them.
+            if not self._annotate_lock.acquire(blocking=False):
+                raise HTTPException(429, "another annotation write is in progress; retry shortly")
+            try:
+                if body.get("remove"):
+                    return remove_run_annotations(c, run_id)
+                return annotate_from_run(c, store, run_id)
+            except WorkbenchError as exc:
+                raise HTTPException(422, str(exc)) from None
+            finally:
+                self._annotate_lock.release()
 
         @app.get("/api/runs")
         def list_runs(station: str | None = None, kind: str | None = None, limit: int = 100):
@@ -1717,14 +1792,34 @@ def _fmt_bytes(n: int) -> str:
     return f"{n:.1f} PB"
 
 
-def cmd_captures_list(args, out) -> int:
+def _cli_dirs(args, explicit: Sequence[str] = ()) -> list[Path]:
+    """Capture folders for the CLI: --dir, or the data folder's recordings/,
+    plus `workbench: captures:` from the stations file (as `sdrbox serve`)."""
     from . import config as cfg
 
-    data = Path(args.data_dir) if args.data_dir else native("/srv/sdr")
-    dirs = [Path(d) for d in args.dir] or [data / "recordings"]
+    data = Path(args.data_dir) if getattr(args, "data_dir", None) else boxconf.data_dir()
+    dirs = [Path(d) for d in explicit] or [data / "recordings"]
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)
         dirs += [Path(str(d)) for d in (conf.sections.get("workbench") or {}).get("captures", [])]
+    return dirs
+
+
+def _cli_capture(args) -> dict:
+    """A capture named by path, or by the id `sdrbox captures list` prints.
+
+    A path is resolved directly (no folder walk). Anything else is looked up
+    in the same bounded catalogue the list uses, so an id from the list works
+    in `show`, `annotate` and `replay` too."""
+    ref = str(args.capture)
+    looks_like_path = any(sep in ref for sep in ("/", "\\")) or ".sigmf" in ref
+    if looks_like_path or Path(ref).expanduser().exists():
+        return Catalog([]).resolve(ref)
+    return Catalog(_cli_dirs(args)).resolve(ref)
+
+
+def cmd_captures_list(args, out) -> int:
+    dirs = _cli_dirs(args, args.dir)
     catalog = Catalog(dirs)
     items = catalog.scan()
     if args.json:
@@ -1750,7 +1845,7 @@ def cmd_captures_list(args, out) -> int:
 
 def cmd_captures_show(args, out) -> int:
     try:
-        c = Catalog([]).resolve(args.capture)
+        c = _cli_capture(args)
         meta = full_meta(c)
     except WorkbenchError as exc:
         out.write(f"error: {exc}\n")
@@ -1761,28 +1856,24 @@ def cmd_captures_show(args, out) -> int:
 
 def cmd_captures_annotate(args, out) -> int:
     try:
-        c = Catalog([]).resolve(args.capture)
+        c = _cli_capture(args)
         _, _, store = _context(args)
     except (WorkbenchError, ValueError) as exc:
         out.write(f"error: {exc}\n")
         return 2
-    run = store.run(args.run)
-    if run is None:
-        out.write(f"error: no run {args.run}\n")
-        return 2
-    messages = store.run_messages(args.run, MAX_ANNOTATIONS + 1)
-    if len(messages) > MAX_ANNOTATIONS:
-        out.write(f"error: run has more than the {MAX_ANNOTATIONS} annotation limit\n")
-        return 2
-    anns, skipped = annotations_for(run, messages, c)
     try:
-        total = write_annotations(c, anns, f"run:{args.run}")
+        res = annotate_from_run(c, store, args.run)
     except WorkbenchError as exc:
         out.write(f"error: {exc}\n")
         return 2
     out.write(
-        f"{len(anns)} annotations from run {args.run} written to {c['path']} ({total} in the file)"
-        + (f"; {skipped} decodes had no stream time and were left out" if skipped else "")
+        f"{res['written']} annotations from run {args.run} written to {c['path']} "
+        f"({res['total']} in the file)"
+        + (
+            f"; {res['skipped']} decodes had no stream time and were left out"
+            if res["skipped"]
+            else ""
+        )
         + "\n"
     )
     return 0
@@ -1790,7 +1881,7 @@ def cmd_captures_annotate(args, out) -> int:
 
 def cmd_replay(args, out) -> int:
     try:
-        c = Catalog([]).resolve(args.capture)
+        c = _cli_capture(args)
         conf, settings, store = _context(args)
         manager = _CliManager(conf, settings)
         replays = Replays(store, settings)
@@ -1873,7 +1964,9 @@ def cmd_runs_compare(args, out) -> int:
 def add_commands(sub) -> None:
     def db(p):
         p.add_argument("--db", help="message database (default from the stations file)")
-        p.add_argument("--data-dir", help="data directory (default /srv/sdr)")
+        p.add_argument(
+            "--data-dir", help="data directory (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)"
+        )
 
     p = sub.add_parser("captures", help="recordings (SigMF) for the workbench")
     csub = p.add_subparsers(dest="captures_command", required=True)
@@ -1883,16 +1976,17 @@ def add_commands(sub) -> None:
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=cmd_captures_list)
     c = csub.add_parser("show", help="metadata and annotations of one recording")
-    c.add_argument("capture", help="path to x.sigmf-meta")
+    c.add_argument("capture", help="path to x.sigmf-meta, or an id from `captures list`")
+    c.add_argument("--data-dir", help="data directory (default SDR_DATA or /srv/sdr)")
     c.set_defaults(func=cmd_captures_show)
     c = csub.add_parser("annotate", help="write a run's decodes into the recording (SigMF)")
-    c.add_argument("capture")
+    c.add_argument("capture", help="path to x.sigmf-meta, or an id from `captures list`")
     c.add_argument("--run", type=int, required=True)
     db(c)
     c.set_defaults(func=cmd_captures_annotate)
 
     r = sub.add_parser("replay", help="run a station's decoder on a recording")
-    r.add_argument("capture", help="path to x.sigmf-meta")
+    r.add_argument("capture", help="path to x.sigmf-meta, or an id from `captures list`")
     r.add_argument("--station", required=True, help="station whose settings and decoder to use")
     r.add_argument("--realtime", action="store_true", help="at the recording's own speed")
     r.add_argument("--json", action="store_true")

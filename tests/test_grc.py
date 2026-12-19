@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FLOWGRAPHS = sorted((ROOT / "gnuradio" / "flowgraphs").glob("*.grc"))
 GRCC = shutil.which("grcc")
 
-pytestmark = pytest.mark.skipif(GRCC is None, reason="grcc (GNU Radio Companion) not installed")
+needs_grcc = pytest.mark.skipif(GRCC is None, reason="grcc (GNU Radio Companion) not installed")
 
 
 def env():
@@ -36,32 +37,95 @@ def compiled(tmp_path_factory):
     return out
 
 
+@needs_grcc
 def test_all_flowgraphs_compile(compiled):
     built = {p.stem for p in compiled.glob("*.py")}
     assert built == {g.stem for g in FLOWGRAPHS}
     assert len(built) >= 9
 
 
+# Budgets for the playback run (#121). Starting the interpreter, importing
+# GNU Radio, numpy and PyQt5 and creating the Qt application (platform plugin,
+# fonts) is cold-start work: on a freshly unpacked Windows bundle every DLL is
+# loaded, and scanned, for the first time. One hosted-runner run exceeded a
+# 60 s limit for the whole child that streamed for only 1.5 s, before stage
+# timing existed. Running the graph is bounded by the graph itself (it quits
+# after 10 s at most) plus stop/wait, so it gets a tight budget that still
+# catches a hang in GNU Radio or Qt shutdown. A failure prints the timeline.
+STARTUP_BUDGET = 300 if sys.platform == "win32" else 120
+RUN_BUDGET = 60
+STARTUP_STAGES = ("starting Python", "importing GNU Radio and Qt", "building the Qt playback graph")
+
+
+def _stages(path):
+    """Complete lines the playback child appended so far (it writes whole lines)."""
+    text = path.read_text() if path.exists() else ""
+    return [line for line in text.split("\n")[:-1] if line]
+
+
+def run_with_stage_budgets(cmd, stage, startup_budget=None, run_budget=None):
+    """Run cmd, which appends one line per stage to the file stage; fail the test
+    when it stays too long in startup or in the run. Returns [(stage, seconds)]
+    with the final line last. The child never outlives this call."""
+    startup_budget = STARTUP_BUDGET if startup_budget is None else startup_budget
+    run_budget = RUN_BUDGET if run_budget is None else run_budget
+    t0 = time.monotonic()
+    seen = [("starting Python", 0.0)]
+    # stdout and stderr stay with pytest so native diagnostics survive a kill.
+    proc = subprocess.Popen(cmd, env=env())
+    try:
+        while True:
+            done = proc.poll() is not None
+            now = time.monotonic() - t0
+            for line in _stages(stage)[len(seen) - 1 :]:
+                seen.append((line, now))
+            if done:
+                break
+            current, since = seen[-1]
+            if current in STARTUP_STAGES:
+                over = now > startup_budget
+            else:
+                run_start = next(t for s, t in seen if s not in STARTUP_STAGES)
+                over = now - run_start > run_budget
+            if over:
+                timeline = ", ".join(f"{s} at {t:.1f}s" for s, t in seen)
+                pytest.fail(
+                    f"Playback stalled in '{current}' for {now - since:.0f}s "
+                    f"(startup budget {startup_budget}s, run budget {run_budget}s). "
+                    f"Timeline: {timeline}"
+                )
+            time.sleep(0.2)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=30)
+    if proc.returncode != 0:
+        seen.append((f"exit code {proc.returncode}", time.monotonic() - t0))
+    return seen
+
+
+@needs_grcc
 def test_playback_flowgraph_runs_headless(compiled, tmp_path):
     from sdrdsp.testsignal import write_test_recording
 
     write_test_recording(tmp_path / "t", "nbfm", seconds=0.5, rate=2.4e6, offset=250e3)
-    # Cross the end of the repeating recording, even on a busy runner.
+    # Cross the end of the repeating recording (1.2 M samples), even on a busy
+    # runner. The throttle paces the graph, so this is about 0.5 s of streaming.
     samples = 1_200_000
     stage = tmp_path / "stage"
-    stage.write_text("starting Python")
     runner = tmp_path / "run.py"
     runner.write_text(f"""
 import sys
-from pathlib import Path
-stage = Path({str(stage)!r})
-stage.write_text("importing GNU Radio and Qt")
+def mark(text):
+    with open({str(stage)!r}, "a") as f:
+        f.write(text + "\\n")
+mark("importing GNU Radio and Qt")
 from gnuradio import audio, blocks, gr
 audio.sink = lambda *a, **k: blocks.null_sink(gr.sizeof_float)   # no sound card here
 sys.path.insert(0, {str(compiled)!r})
 import play_sigmf_nbfm as m
 from PyQt5 import Qt
-stage.write_text("building the Qt playback graph")
+mark("building the Qt playback graph")
 app = Qt.QApplication([])
 tb = m.play_sigmf_nbfm(infile={str(tmp_path / "t.sigmf-data")!r}, samp_rate=2.4e6, center=145e6)
 def check_progress():
@@ -70,35 +134,29 @@ def check_progress():
 
 timer = Qt.QTimer()
 timer.timeout.connect(check_progress)
-stage.write_text("starting the graph")
+mark("starting the graph")
 tb.start()
 try:
-    stage.write_text("waiting for samples")
+    mark("waiting for samples")
     timer.start(100)
     Qt.QTimer.singleShot(10_000, app.quit)
     app.exec_()
 finally:
     timer.stop()
-    stage.write_text("stopping the graph")
+    mark("stopping the graph")
     tb.stop()
-    stage.write_text("waiting for graph shutdown")
+    mark("waiting for graph shutdown")
     tb.wait()
-stage.write_text(str(tb.realtime.nitems_written(0)))
+mark(str(tb.realtime.nitems_written(0)))
 """)
-    # The unpacked Windows bundle can exceed 60 s (#121). Leave stdout and
-    # stderr with pytest so native diagnostics survive a forced termination.
-    timeout = 120 if sys.platform == "win32" else 60
-    try:
-        r = subprocess.run([sys.executable, str(runner)], env=env(), timeout=timeout)
-    except subprocess.TimeoutExpired:
-        pytest.fail(
-            f"Playback timed out after {timeout}s. Last stage or count: {stage.read_text()}"
-        )
-    result = stage.read_text()
-    assert r.returncode == 0 and result.isdecimal(), f"Playback failed at {result}"
-    assert int(result) > samples, f"Only {result} samples played in 10 s"
+    seen = run_with_stage_budgets([sys.executable, str(runner)], stage)
+    timeline = ", ".join(f"{s} at {t:.1f}s" for s, t in seen)
+    result = seen[-1][0]
+    assert result.isdecimal(), f"Playback failed: {timeline}"
+    assert int(result) > samples, f"Only {result} samples played in 10 s: {timeline}"
 
 
+@needs_grcc
 @pytest.mark.parametrize("name", ["tx_hackrf_nbfm_test", "tx_bladerf_cw_test"])
 def test_tx_flowgraph_guards(compiled, name):
     py = compiled / f"{name}.py"
@@ -114,3 +172,58 @@ def test_tx_flowgraph_guards(compiled, name):
         [sys.executable, str(py)], capture_output=True, text=True, env=env(), timeout=60
     )
     assert r.returncode != 0 and "dummy load" in r.stderr
+
+
+# The stage-budget harness itself, with a plain Python child (no GNU Radio).
+def _child(tmp_path, body):
+    stage = tmp_path / "stage"
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import sys, time\n"
+        "def mark(text):\n"
+        f"    with open({str(stage)!r}, 'a') as f:\n"
+        "        f.write(text + '\\n')\n" + body
+    )
+    return [sys.executable, str(script)], stage
+
+
+def test_stage_budgets_allow_slow_startup(tmp_path):
+    cmd, stage = _child(
+        tmp_path,
+        "mark('importing GNU Radio and Qt')\ntime.sleep(1.5)\n"
+        "mark('starting the graph')\nmark('42')\n",
+    )
+    seen = run_with_stage_budgets(cmd, stage, startup_budget=30, run_budget=1)
+    assert [s for s, _ in seen] == [
+        "starting Python",
+        "importing GNU Radio and Qt",
+        "starting the graph",
+        "42",
+    ]
+    assert seen[2][1] >= 1.4
+
+
+def test_stage_budgets_fail_a_stalled_run_and_kill_it(tmp_path):
+    cmd, stage = _child(
+        tmp_path,
+        "mark('importing GNU Radio and Qt')\nmark('waiting for graph shutdown')\n"
+        "time.sleep(120)\nmark('never')\n",
+    )
+    t0 = time.monotonic()
+    with pytest.raises(pytest.fail.Exception, match="stalled in 'waiting for graph shutdown'"):
+        run_with_stage_budgets(cmd, stage, startup_budget=30, run_budget=1)
+    assert time.monotonic() - t0 < 30
+    time.sleep(0.5)
+    assert "never" not in stage.read_text()
+
+
+def test_stage_budgets_fail_a_stalled_startup(tmp_path):
+    cmd, stage = _child(tmp_path, "mark('importing GNU Radio and Qt')\ntime.sleep(120)\n")
+    with pytest.raises(pytest.fail.Exception, match="startup budget 1s"):
+        run_with_stage_budgets(cmd, stage, startup_budget=1, run_budget=30)
+
+
+def test_stage_budgets_report_a_crash(tmp_path):
+    cmd, stage = _child(tmp_path, "mark('starting the graph')\nsys.exit(3)\n")
+    seen = run_with_stage_budgets(cmd, stage, startup_budget=30, run_budget=30)
+    assert seen[-1][0] == "exit code 3"
