@@ -32,8 +32,9 @@ STATIONS = {
         "gone": {"match": {"driver": "bladerf", "serial": "zz"}},
     },
     "stations": {
-        "aprs": {"device": "rtl", "run": "decoder", "decoder": "direwolf", "freq": "144.8M",
-                 "autostart": False},
+        # GPS needs a station holding the lease. A decoder would open a real
+        # pipeline even with simulated inventory and race the immediate stop.
+        "aprs": {"device": "rtl", "run": "free", "autostart": False},
     },
     "location": {"lat": 46.5, "lon": 7.0, "alt": 480},
     "gps": {"bias_tee": ["hackrf"], "every": "10m", "fix_every": "6h"},
@@ -257,7 +258,8 @@ def test_results_log_tail_and_rotation_are_bounded(setup, monkeypatch):
 
 def test_busy_radio_refused_and_station_preempts(setup):
     m, ext, fake, _tmp = setup
-    m.start_station("aprs")
+    station = m.start_station("aprs")
+    assert station.state == "held" and m.leases.holder("rtlsdr:r1") == "aprs"
     with pytest.raises(gps.GpsError) as e:
         ext.request("rtl")
     assert e.value.status == 409 and "aprs" in str(e.value)
@@ -466,7 +468,8 @@ def test_clock_rechecks_busy_and_station_file(setup):
     m, ext, _fake, tmp = setup
     ext.request("rtl")
     assert done(ext) and _receipt(ext, "rtl")
-    m.start_station("aprs")
+    station = m.start_station("aprs")
+    assert station.state == "held" and m.leases.holder("rtlsdr:r1") == "aprs"
     assert not _receipt(ext, "rtl")
     with pytest.raises(gps.GpsError, match="busy"):
         ext.apply_ppm("rtl")
