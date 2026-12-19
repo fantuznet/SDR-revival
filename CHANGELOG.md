@@ -81,6 +81,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- RF Map now accepts `--layer inband_dbm` for SVG and GeoTIFF exports.
+  The HackRF gain estimate and controls distinguish the amplifier's
+  nominal 11 dB gain from the SoapySDR switch setting of 14.
 - Build the CI comparison from all four primary benchmark reports and
   keep optional reruns separate. A missing or duplicate primary report
   now fails the comparison. CI job containers use a second mirror on

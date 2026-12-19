@@ -1034,17 +1034,22 @@ def cmd_gain(args, out) -> int:
             out.write(f"error: driver is one of {', '.join(gainmodel.DRIVERS)}\n")
             return 2
         out.write(f"{d} receive stages (without a setting: {gainmodel.AGC_NOTE[d]}):\n")
+
+        def show_stage(s: gainmodel.Stage) -> None:
+            if s.name == "AMP":
+                rng = "0 off / 14 on (about 11 dB)"
+            elif s.values:
+                rng = ", ".join(f"{v:g}" for v in s.values) + " dB"
+            else:
+                rng = f"{s.lo:g}..{s.hi:g} step {s.step:g} dB"
+            out.write(f"  {s.name:8} {rng}  {s.label}\n")
+
         for s in gainmodel.stages(d):
-            rng = (
-                ", ".join(f"{v:g}" for v in s.values)
-                if s.values
-                else f"{s.lo:g}..{s.hi:g} step {s.step:g}"
-            )
-            out.write(f"  {s.name:8} {rng} dB  {s.label}\n")
+            show_stage(s)
         if d in gainmodel.TX_STAGES:
             out.write(f"{d} transmit stages (capped by tx_console max_gain / allow_amp):\n")
             for s in gainmodel.TX_STAGES[d]:
-                out.write(f"  {s.name:8} {s.lo:g}..{s.hi:g} step {s.step:g} dB  {s.label}\n")
+                show_stage(s)
         rungs = ladder_for(d, gainstore.POLICY_DEFAULTS)
         out.write(f"auto-tune ladder ({len(rungs)} steps): ")
         out.write(", ".join(gainmodel.label(d, r) for r in rungs) + "\n")

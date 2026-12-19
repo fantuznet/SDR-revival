@@ -250,7 +250,12 @@ def resolved_stages(driver: str, setting: dict[str, Any]) -> dict[str, float]:
 def total_db(driver: str, setting: dict[str, Any]) -> float:
     """Sum of the stages: dB for RTL, HackRF and bladeRF; Airspy stages are
     register indices of roughly 1-1.5 dB, so it is a relative figure there."""
-    return round(sum(resolved_stages(driver, setting).values()), 1)
+    stages = resolved_stages(driver, setting)
+    if driver == "hackrf" and stages["AMP"]:
+        # SoapyHackRF exposes the switch as 0 or 14. The effective gain
+        # varies with frequency. Use the manufacturer's nominal estimate.
+        stages["AMP"] = 11
+    return round(sum(stages.values()), 1)
 
 
 def label(driver: str, setting: dict[str, Any]) -> str:

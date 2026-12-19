@@ -59,6 +59,7 @@
   }
 
   function stageText(s) {
+    if (s.name === "AMP") return "0 off / 14 on (about 11 dB)";
     return s.values ? `${s.values[0]}…${s.values[s.values.length - 1]} dB (${s.values.length} steps)` : `${s.min}…${s.max} dB, step ${s.step}`;
   }
 
@@ -95,7 +96,8 @@
   function showOutputs(el, radio) {
     for (const s of radio.stages) {
       const v = Number(el.querySelector(`[data-stage="${s.name}"]`).value);
-      el.querySelector(`[data-out="${s.name}"]`).textContent = `${s.values ? s.values[v] : v} dB`;
+      el.querySelector(`[data-out="${s.name}"]`).textContent = s.name === "AMP"
+        ? (v ? "On" : "Off") : `${s.values ? s.values[v] : v} dB`;
     }
     const p = el.querySelector("[data-preset]");
     if (p) {
@@ -257,7 +259,7 @@
             <td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td><td>${traffic || "-"}</td>
             <td><button class="small" data-use="${esc(b.band_key)}" title="Load into the sliders">Edit</button> <button class="small" data-forget="${esc(b.band_key)}">Forget</button></td></tr>`;
         }).join("") + "</table>" : `<div class="empty">Nothing stored yet: press Tune now, or start a station.</div>`);
-      patch(el.querySelector("[data-tx]"), radio.tx ? `<b>TX stages</b>: ${radio.tx.stages.map((s) => `${esc(s.name)} ${s.min}…${s.max} dB`).join(" · ")}
+      patch(el.querySelector("[data-tx]"), radio.tx ? `<b>TX stages</b>: ${radio.tx.stages.map((s) => `${esc(s.name)} ${esc(stageText(s))}`).join(" · ")}
         · overall ${radio.tx.overall[0]}…${radio.tx.overall[1]} dB, capped at <b>${radio.tx.max_gain} dB</b> by tx_console max_gain${radio.tx.allow_amp ? " · amp allowed" : " · amp off"} (set on the TX page)` : "");
     }
     for (const [name, el] of built) if (!res.radios.find((r) => r.name === name)) { el.remove(); built.delete(name); }
