@@ -24,9 +24,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Stop a running replay from the Runs panel. Write a finished replay's
   decodes into its recording as SigMF annotations, or remove them again
   (`POST /api/captures/{id}/annotate`).
+- Measure in the Live spectrum. The panel adds trace averaging in power,
+  max and min hold, and two markers with a delta. It shows the noise floor
+  in dBFS per bin and per Hz, and channel power with S/N around marker 1.
+  You can download the trace as CSV and set a fixed gain.
 
 ### Fixed
 
+- Read the Live spectrum's cursor at the right FFT bin. The trace was
+  stretched by one bin across the span, so the cursor could read the level
+  of the neighbouring bin. The capture browser's waterfall now reads dBFS
+  like the live view; at 512 bins it read about 21 dB high.
+- Keep an Antenna survey's coverage result when the noise check returns a
+  partial or malformed reading. Such a line used to fail the whole survey
+  after the listening time; it is now skipped.
+- Refuse a Live spectrum gain that is not finite or not between -20 and
+  130 dB. Such a gain used to reach the radio driver unchecked.
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station

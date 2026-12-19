@@ -55,6 +55,9 @@ DEFAULT_FREQ = {"rtlsdr": 100e6, "airspy": 100e6, "hackrf": 100e6, "bladerf": 43
 MAX_RATE = 20e6
 MAX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
 BINS = (256, 512, 1024, 2048, 4096)
+AVERAGE = (1, 32)  # FFTs averaged per row: steadier levels, same row rate
+DEFAULT_AVERAGE = 4
+GAIN_DB = (-20.0, 130.0)  # covers every driver's overall gain; NaN and inf refused
 MAX_FEEDS = 4  # a Pi 3 copes with this many at 10 rows/s
 MAX_VIEWERS = 16  # bound per-page queues even when every page shares one feed
 LINGER_S = 5.0  # keep a source running this long after its last page left
@@ -442,14 +445,22 @@ class SpectrumExtension(Extension):
             fps = float("nan")
         if not 0.5 <= fps <= 25:
             raise SpectrumError("fps must be 0.5..25")
+        try:
+            average = int(q.get("average") or DEFAULT_AVERAGE)
+        except ValueError:
+            average = 0
+        if not AVERAGE[0] <= average <= AVERAGE[1]:
+            raise SpectrumError(f"average must be {AVERAGE[0]}..{AVERAGE[1]} FFTs per row")
         common = ["--bins", str(bins), "--fps", f"{fps:g}"]
+        if average != DEFAULT_AVERAGE:
+            common += ["--average", str(average)]
         kind, _, ref = source.partition(":")
         if kind == "capture":
             c = self.catalog.get(ref)
             if c is None:
                 raise SpectrumError(f"no capture {ref}", 404)
             argv = [*self._base(), "--source", f"file:{c['path']}", "--loop", *common]
-            return source, argv, {"label": c["name"], "bins": bins, "fps": fps}
+            return source, argv, {"label": c["name"], "bins": bins, "fps": fps, "average": average}
         if kind != "device":
             raise SpectrumError("source must be device:<name> or capture:<id>")
         r = self.manager.resolved.get(ref)
@@ -480,8 +491,21 @@ class SpectrumExtension(Extension):
             "device_key": dev.key,
             "bins": bins,
             "fps": fps,
+            "average": average,
             "simulated": self.simulated,
         }
+        gain = q.get("gain")
+        if gain in (None, "", "auto"):
+            gain = None
+        else:
+            try:
+                gain = float(gain)
+            except ValueError:
+                gain = float("nan")
+            if not GAIN_DB[0] <= gain <= GAIN_DB[1]:
+                raise SpectrumError(f"gain must be auto or {GAIN_DB[0]:g}..{GAIN_DB[1]:g} dB")
+        # Levels under the radio's AGC move with it: the page says which it is.
+        params["gain"] = "auto" if gain is None else gain
         tune = ["--freq", f"{freq:.0f}", "--rate", f"{rate:.0f}"]
         if self.simulated:
             return source, [*self._base(), "--simulate", *tune, *common], params
@@ -492,12 +516,8 @@ class SpectrumExtension(Extension):
             args.append(f"remote={dev.remote}")
         spec = f"{driver}:{','.join(args)}" if args else driver
         argv = [*self._base(), "--source", spec, *tune, *common]
-        gain = q.get("gain")
-        if gain not in (None, "", "auto"):
-            try:
-                argv += ["--gain", f"{float(gain):g}"]
-            except ValueError:
-                raise SpectrumError("gain must be a number of dB or auto") from None
+        if gain is not None:
+            argv += ["--gain", f"{gain:g}"]
         for k, v in biastee.device_settings(r.spec, driver).items():
             v = str(v).lower() if str(v).lower() in ("true", "false") else v
             argv += ["--setting", f"{k}={v}"]
