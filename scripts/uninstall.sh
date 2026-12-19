@@ -37,6 +37,8 @@ FILES=(
   /etc/systemd/system/sdrbox-backup.service
   /etc/systemd/system/sdrbox-backup.timer
   /usr/lib/sdr-box/scripts/lib.sh
+  /usr/lib/sdr-box/scripts/02-check-devices.sh
+  /usr/lib/sdr-box/scripts/record-iq.sh
   /usr/lib/sdr-box/scripts/firewall.sh
   /usr/lib/sdr-box/scripts/soapyremote-guard.sh
   /etc/apt/sources.list.d/sdr-box-backports.sources
@@ -79,22 +81,27 @@ if [[ $DRY == 1 ]]; then exit 0; fi
 confirm "Remove these?" || exit 1
 
 booted() { [[ -d /run/systemd/system ]]; }
-if booted; then
-  for unit in sdr-healthcheck.timer sdrbox-backup.timer sdr-box-firewall.service sdr-soapyremote.service; do
-    [[ -e /etc/systemd/system/$unit ]] && systemctl disable --now "$unit" >/dev/null 2>&1
-  done
-  true
-fi
+# Units whose files go below: disabled first (their links in /etc would be
+# left dangling), stopped too on a running system. A unit that will not stop
+# is reported; the rest of the uninstall still runs.
+for unit in sdr-healthcheck.timer sdrbox-backup.timer sdr-box-firewall.service sdr-soapyremote.service; do
+  [[ -e /etc/systemd/system/$unit ]] || continue
+  now=(); booted && now=(--now)
+  systemctl disable "${now[@]}" "$unit" >/dev/null 2>&1 || warn "Could not disable $unit; check: systemctl status $unit"
+done
 if [[ ${#pkgs[@]} -gt 0 ]]; then
   if [[ -d /etc/sdrbox ]]; then
     backup="/root/sdrbox-etc-$(date +%Y%m%d-%H%M%S).tar.gz"
-    tar -czf "$backup" -C /etc sdrbox && ok "Backed up /etc/sdrbox to $backup"
+    # No purge without the backup the help text promises.
+    tar -czf "$backup" -C /etc sdrbox || die "Could not back up /etc/sdrbox to $backup; nothing purged"
+    ok "Backed up /etc/sdrbox to $backup"
   fi
   apt-get purge -y -qq "${pkgs[@]}"
   ok "Purged ${pkgs[*]}"
 fi
 for f in "${todo[@]}"; do rm -rf -- "$f"; done
 ok "Removed ${#todo[@]} file(s) and folder(s)"
+if [[ -d /usr/lib/sdr-box/scripts ]]; then rmdir --ignore-fail-on-non-empty /usr/lib/sdr-box/scripts /usr/lib/sdr-box 2>/dev/null || true; fi
 if booted; then
   systemctl daemon-reload
   [[ -d /run/udev ]] && udevadm control --reload-rules || true

@@ -49,7 +49,11 @@ def check(manager: Manager) -> list[Result]:
                 tail = (job.get("log_tail") or ["no output"])[-1]
                 results.append(Result(dev["name"], "job", "FAIL", f"{failed[0]} failed: {tail}"))
             continue
-        st = stations[active]
+        # A timed-out child can outlive the station removed by a reload.
+        st = stations.get(active)
+        if st is None or st["state"] == "stopping":
+            results.append(Result(dev["name"], "job", "WARN", f"{active} still stopping"))
+            continue
         restarts = (st["job"] or {}).get("restarts", 0)
         if st["state"] == "restarting":
             results.append(Result(dev["name"], "job", "WARN", f"{active} restarting ({restarts})"))

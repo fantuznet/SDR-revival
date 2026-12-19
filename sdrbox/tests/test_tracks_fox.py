@@ -310,6 +310,10 @@ def test_clean_reading_checks_input():
     ):
         with pytest.raises(foxhunt.FoxError):
             foxhunt.clean(bad)
+    # A frequency (and the radio) alone is not a reading: nothing to keep.
+    with pytest.raises(foxhunt.EmptyReading, match="nothing to mark"):
+        foxhunt.clean({"freq": 1e6, "radio": "rtl", "note": ""})
+    assert foxhunt.clean({"freq": 1e6, "note": "behind the shed"}, now=1)["note"]
 
 
 def test_strongest_reading():
@@ -359,6 +363,9 @@ def test_fox_api_readings_estimate_related_export(tmp_path, monkeypatch):
     assert v["related"]["decodes"][0]["ident"] == "3"
     assert client.post("/api/fox/reading", json={"hunt": "../x", "freq": 1e6}).status_code == 400
     assert client.post("/api/fox/reading", json={"hunt": "park"}).status_code == 400
+    empty = client.post("/api/fox/reading", json={"hunt": "park", "freq": 1e6, "radio": "rtl"})
+    assert empty.status_code == 422 and "nothing to mark" in empty.json()["detail"]
+    assert len(client.get("/api/fox?hunt=park").json()["readings"]) == 2
     gj = client.get("/api/fox/export?hunt=park").json()
     assert len(gj["features"]) == 3 and gj["features"][-1]["properties"]["estimate"]
     csv_text = client.get("/api/fox/export?hunt=park&format=csv").text

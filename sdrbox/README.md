@@ -114,12 +114,17 @@ Add `--simulate demo` (or a YAML list of fake devices) to any command.
 [system-tuning.md](../docs/system-tuning.md) and
 [platforms.md](../docs/platforms.md).
 
-The dashboard, `sdrbox devices` and `sdrbox status` query the local SoapySDR
-drivers `airspy`, `airspyhf`, `bladerf`, `hackrf`, `rtlsdr` and `sdrplay`.
-For other hardware, set `match.driver` on the device in the stations file
-(up to 32 extra local driver names of 64 bytes each). These refreshes skip
-desktop audio and automatic network discovery. Only configured
-[`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
+The dashboard, `sdrbox devices`, `sdrbox status`, `sdrbox openwebrx render`,
+`sdrbox gain` and `sdrbox bench` query the local SoapySDR drivers `airspy`,
+`airspyhf`, `bladerf`, `hackrf`, `rtlsdr` and `sdrplay` (the device types
+OpenWebRX+ is configured for; `LOCAL_DRIVERS` in `inventory.py`). For other
+hardware (`lime`, `uhd`, `plutosdr`, ...), set `match.driver` on the device in
+the stations file (up to 32 extra local driver names of 64 bytes each); first
+setup, before a stations file exists, lists only the supported drivers.
+These queries skip desktop audio and automatic network discovery, so the
+journal stays free of PulseAudio/JACK/ALSA and SSDP probe errors. Only
+configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
+`sudo sdrbox doctor` still runs a full `SoapySDRUtil --find` for bug reports.
 
 ## Decoders it knows
 

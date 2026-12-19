@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import positions
+from . import boxconf, positions
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}$")
 MAX_READINGS = 2000
@@ -51,6 +51,10 @@ EARTH_M = 6371008.8
 
 class FoxError(ValueError):
     pass
+
+
+class EmptyReading(FoxError):
+    """A reading with nothing to keep: no level, bearing, place or note."""
 
 
 def _num(v: Any, lo: float | None = None, hi: float | None = None) -> float | None:
@@ -90,6 +94,10 @@ def clean(r: dict, now: float | None = None) -> dict:
         v = r.get(k)
         if v:
             out[k] = str(v)[:200]
+    if not any(k in out for k in ("level", "floor", "peak", "bearing", "lat", "note")):
+        raise EmptyReading(
+            "nothing to mark: start the meter for a level, or type a bearing, a position or a note"
+        )
     return out
 
 
@@ -385,7 +393,7 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    folder = Path(settings.data_dir) / "fox" if settings else Path("/srv/sdr/fox")
+    folder = Path(settings.data_dir) / "fox" if settings else boxconf.data_dir() / "fox"
     hunts = Hunts(folder)
 
     class FoxHunt(Extension):
@@ -404,7 +412,7 @@ def make_extension(args, config, manager):
             if getattr(args, "hunt_dir", None):
                 return Path(args.hunt_dir)
             s = getattr(self.manager, "settings", None)
-            return Path(s.data_dir) / "hunt" if s else Path("/srv/sdr/hunt")
+            return Path(s.data_dir) / "hunt" if s else boxconf.data_dir() / "hunt"
 
         def view(self, hunt: str | None) -> dict:
             names = hunts.names()
@@ -444,6 +452,8 @@ def make_extension(args, config, manager):
             def guard(fn, *a):
                 try:
                     return fn(*a)
+                except EmptyReading as exc:
+                    raise HTTPException(422, str(exc)) from None
                 except FoxError as exc:
                     raise HTTPException(400, str(exc)) from None
 

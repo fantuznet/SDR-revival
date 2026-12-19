@@ -72,9 +72,31 @@
     #rm-display { width: 100%; }
   }
   #panels-main > * > h2, #panels-side > * > h2 { margin-top: 22px; }
-  .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
+  /* The Overview's section headings sit like the panels' headings. */
+  #overview > h2 ~ h2 { margin-top: 22px; }
+  h2 .h-action, .panel h2 .fold { margin-left: 8px; font-size: 11px; padding: 1px 7px; text-transform: none; letter-spacing: 0; vertical-align: 1px; }
   .panel.folded > :not(h2) { display: none !important; }
   .busy-note { color: var(--muted); font-size: 12px; }
+  #notice:empty { display: none; }
+  /* Stations: the buttons keep their places; a row without a log keeps an
+     empty slot so Edit stays under Edit. */
+  #stations .st-act { white-space: nowrap; }
+  #stations .st-act .slot { visibility: hidden; }
+  #stations .st-on { display: none; }
+  /* A phone has no room for five columns: each station becomes a small block,
+     name and state on top, device and job under them, the buttons below. */
+  @media (max-width: 600px) {
+    #stations tr:first-child { display: none; }
+    #stations tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name state" "job job" "act act"; border-bottom: 1px solid var(--line); padding: 4px 0; }
+    #stations td { border: 0; padding: 2px 4px; }
+    #stations .st-name { grid-area: name; }
+    #stations .st-state { grid-area: state; text-align: right; }
+    #stations .st-dev { display: none; }
+    #stations .st-on { display: inline; }
+    #stations .st-job { grid-area: job; }
+    #stations .st-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+    #stations .st-act .slot { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -85,7 +107,8 @@
   <span id="error" class="small" role="status"></span>
   <span id="live" class="muted" title="How the page gets updates">connecting</span>
   <a id="owrx" href="#" target="_blank" rel="noopener" hidden>OpenWebRX+ ↗</a>
-  <button onclick="post('/api/refresh')">Rescan USB</button>
+  <span id="notice" class="muted small" role="status"></span>
+  <button id="rescan" onclick="rescan(this)" title="Look for radios plugged in or out">Rescan USB</button>
   <button id="logout" onclick="logout()" hidden>Log out</button>
 </header>
 <div id="navigation">
@@ -98,9 +121,9 @@
     <div id="overview" hidden>
     <h2 id="top-receivers">Receivers</h2>
     <div class="devices" id="devices"></div>
-    <h2 id="top-stations" style="margin-top:22px">Stations <button id="add-station" class="small" style="margin-left:8px" onclick="editStation(null)" hidden>Add station</button></h2>
+    <h2 id="top-stations">Stations <button id="add-station" class="h-action" type="button" onclick="editStation(null)" hidden>Add station</button></h2>
     <div class="card"><table id="stations"></table></div>
-    <h2 id="top-health" style="margin-top:22px">Health</h2>
+    <h2 id="top-health">Health</h2>
     <div class="card"><table id="health"></table></div>
     </div>
     <div id="panels-main"></div>
@@ -141,7 +164,7 @@
   <div class="muted small" id="edit-note"></div>
   <div class="err" id="edit-err" role="alert"></div>
   <div class="actions">
-    <button class="left" id="edit-delete" onclick="deleteStation()">Delete</button>
+    <button class="left" id="edit-delete" type="button" onclick="deleteStation()">Delete</button>
     <button onclick="document.getElementById('edit-dlg').close()">Cancel</button>
     <button class="primary" onclick="saveStation()">Save</button>
   </div>
@@ -182,7 +205,7 @@ function layout() {
 layout();
 // Feature panels (static/*.js) add their box to #panels-main or #panels-side
 // and register here: sdrbox.panels.push({render(status)}).
-window.sdrbox = {panels: [], esc, hz, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
+window.sdrbox = {panels: [], esc, hz, when: window.sdrboxWhen, patch: sdrboxPatch, post: (u) => post(u), api: (u, o) => api(u, o), loaded: new Set()};
 
 // Panels render (and fetch their own data) only while they are on screen or
 // near it, and not when folded away: a dozen panels each polling their API
@@ -354,6 +377,26 @@ async function post(url) {
   } catch (e) { /* login form shown */ } finally { busy = false; if (!live) load(); }
 }
 
+// Rescan USB: the button says it is working, then a short line what it found.
+let noticeTimer = 0;
+function notice(text) {
+  $("notice").textContent = text;
+  clearTimeout(noticeTimer);
+  if (text) noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, 5000);
+}
+async function rescan(btn) {
+  const done = sdrbox.running(btn, "Rescanning");
+  notice("");
+  try {
+    await post("/api/refresh");
+    if (!$("error").textContent) {
+      const r = await api("/api/status");
+      const s = r.ok ? await r.json() : null;
+      if (s) notice(`Rescanned: ${s.devices.filter((d) => d.present).length} of ${s.devices.length} receivers present.`);
+    }
+  } catch (e) { /* login form shown */ } finally { done(); }
+}
+
 function showLogin() { $("login").hidden = false; $("login-token").focus(); stopLive(); }
 bindDashboardLogin(start);
 async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
@@ -409,7 +452,7 @@ function render(s) {
     const st = d.active ? stations[d.active] : null;
     const dot = !d.present ? "fail" : st ? dotFor(st.state) : "";
     const pick = chosen[d.name] ?? (sdrbox.featurePick ? sdrbox.featurePick(d) : d.active);
-    const own = d.stations.map((n) => `<option value="${esc(n)}" ${n === pick ? "selected" : ""}>${esc(n)}: ${esc(describe(stations[n]))}</option>`).join("");
+    const own = d.stations.map((n) => { const text = `${n}: ${describe(stations[n])}`; return `<option value="${esc(n)}" title="${esc(text)}" ${n === pick ? "selected" : ""}>${esc(text)}</option>`; }).join("");
     // Under the radio's own stations: everything it can do (static/features.js).
     const more = sdrbox.featureOptions ? sdrbox.featureOptions(s, d, pick) : "";
     const opts = own && more ? `<optgroup label="Stations">${own}</optgroup>${more}` : own + more;
@@ -418,22 +461,23 @@ function render(s) {
       <div class="muted small">${d.present ? esc(d.label || d.key) : esc(d.problem)}</div>
       <div class="job">${st ? `<span class="state muted">${esc(st.state)}</span><b>${esc(st.name)}</b>${st.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee on</span>` : ""}<br><span class="small">${esc(describe(st))}</span>` : `<span class="muted">Idle</span>`}</div>
       <div class="row">
-        <select class="device-choice" data-device="${esc(d.name)}" ${d.present && opts ? "" : "disabled"}>${opts}</select>
+        <select class="device-choice" data-device="${esc(d.name)}" aria-label="What ${esc(d.name)} runs" ${d.present && opts ? "" : "disabled"}>${opts}</select>
         <button class="primary" ${d.present && opts ? "" : "disabled"} data-action="start" data-device="${esc(d.name)}">Start</button>
         <button ${d.active ? "" : "disabled"} data-action="free" data-device="${esc(d.name)}">Free</button>
       </div>
     </div>`;
   }).join(""));
+  $("devices").querySelectorAll("select.device-choice").forEach(fullTitle);
 
-  sdrboxPatch($("stations"), "<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th></th></tr>" +
+  sdrboxPatch($("stations"), `<tr><th>Station</th><th>Device</th><th>Job</th><th>State</th><th><span class="visually-hidden">Actions</span></th></tr>` +
     s.stations.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
-      <td>${esc(x.device)}</td><td>${esc(describe(x))}</td>
-      <td><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
-      <td style="white-space:nowrap">${["running", "held", "restarting", "starting"].includes(x.state)
+      <td class="st-name"><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
+      <td class="st-dev">${esc(x.device)}</td><td class="st-job">${esc(describe(x))}<span class="muted small st-on"> · ${esc(x.device)}</span></td>
+      <td class="st-state"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
+      <td class="st-act">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
             : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}
-          ${x.job && x.job.command ? `<button data-action="log" data-station="${esc(x.name)}">Log</button>` : ""}
+          ${x.job && x.job.command ? `<button data-action="log" data-station="${esc(x.name)}">Log</button>` : `<button class="slot" disabled tabindex="-1" aria-hidden="true">Log</button>`}
           ${s.editable && !x.quick ? `<button data-action="edit" data-station="${esc(x.name)}">Edit</button>` : ""}</td></tr>`).join(""));
   $("add-station").hidden = !s.editable;
 
@@ -443,9 +487,11 @@ function render(s) {
       <td><span class="dot ${cls[h.status]}" style="display:inline-block"></span> ${esc(h.detail)}</td></tr>`).join(""));
 }
 
+// A long option is cut off in the closed select: its tooltip has it all.
+function fullTitle(sel) { sel.title = (sel.selectedOptions[0] || {}).textContent || ""; }
 $("devices").addEventListener("change", (e) => {
   const select = e.target.closest("select.device-choice");
-  if (select) chosen[select.dataset.device] = select.value;
+  if (select) { chosen[select.dataset.device] = select.value; fullTitle(select); }
 });
 $("devices").addEventListener("click", (e) => {
   const button = e.target.closest("button[data-action]");
@@ -639,7 +685,23 @@ async function saveStation() {
   if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
   $("edit-dlg").close(); if (!live) load();
 }
+// Delete asks once more on the button itself (a browser dialog would stop
+// scripts and automated browsers): the first click arms it for a few seconds.
+let deleteArmed = 0;
+function disarmDelete() {
+  clearTimeout(deleteArmed); deleteArmed = 0;
+  const b = $("edit-delete");
+  b.textContent = "Delete"; b.classList.remove("danger");
+}
+$("edit-dlg").addEventListener("close", disarmDelete);
 async function deleteStation() {
+  const b = $("edit-delete");
+  if (!deleteArmed) {
+    b.textContent = `Delete ${editing}? Click again`; b.classList.add("danger");
+    deleteArmed = setTimeout(disarmDelete, 4000);
+    return;
+  }
+  disarmDelete();
   const r = await api(`/api/stations/${encodeURIComponent(editing)}`, {method: "DELETE"});
   if (!r.ok) { $("edit-err").textContent = await detail(r); return; }
   $("edit-dlg").close(); if (!live) load();

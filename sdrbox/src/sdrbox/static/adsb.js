@@ -38,7 +38,8 @@
     for (const r of rep.receivers) if (!order.includes(r.name)) order.push(r.name);
     return `var(--s${(order.indexOf(name) % 8) + 1})`;
   };
-  let last = 0, rep = null;
+  let last = 0, rep = null, live = new Set();
+  const LIVE = ["running", "starting", "restarting"];
 
   const fmt = (v, d = 0) => (v === null || v === undefined ? "–" : Number(v).toFixed(d));
   const pct = (v) => `${Math.round((v || 0) * 100)}%`;
@@ -92,7 +93,10 @@
       problem: (hub.detail && hub.detail.problem) || "merged readsb has a problem",
     }[hub.state] || "";
     const notes = [`<div>${esc(hubText)} · <a href="${esc(mapUrl)}" target="_blank" rel="noopener" style="color:inherit">open the map</a></div>`];
-    if (!res.receivers.length) {
+    const running = (res.stations || []).filter((n) => live.has(n));
+    if (!res.receivers.length && running.length) {
+      notes.push(`<div class="muted">Counting again: ${esc(running.join(", "))} ${running.length > 1 ? "show up" : "shows up"} with ${running.length > 1 ? "their" : "its"} next aircraft messages.</div>`);
+    } else if (!res.receivers.length) {
       notes.push(`<div class="muted">No ADS-B station is running. Start Aircraft (ADS-B) on two or more radios (RTL-SDR, Airspy, HackRF, bladeRF): each decodes on its own and all of them feed the one map.</div>`);
     } else if (res.receivers.length === 1) {
       notes.push(`<div class="muted">One receiver running: start ADS-B on a second radio to compare antennas, directions and sensitivity.</div>`);
@@ -115,7 +119,8 @@
     patch($("ab-table"), res.receivers.length ? head + rows + merged : "");
     const mins = Math.round(res.window_s / 60);
     $("ab-since").textContent = ` window ${mins} min, counting since ${new Date(res.since * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`;
-    $("ab-polar").innerHTML = res.has_location && res.receivers.length ? polar(res) : "";
+    // Right after a reset the receivers are not counted yet: keep the empty rings.
+    $("ab-polar").innerHTML = res.has_location && (res.receivers.length || running.length) ? polar(res) : "";
     $("ab-legend").innerHTML = res.has_location && res.receivers.length
       ? "Furthest position per 15° direction · " + res.receivers.map((r) => `<span style="white-space:nowrap"><span class="key" style="background:${colourOf(res, r.name)}"></span>${esc(r.name)}</span>`).join(" ") +
         (res.receivers.length > 1 ? ` <span style="white-space:nowrap"><span class="key" style="background:var(--muted)"></span>all merged (shaded)</span>` : "")
@@ -134,5 +139,8 @@
     await api("/api/adsb/compare/reset", {method: "POST"});
     load(true);
   });
-  sdrbox.panels.push({render: () => load(false)});
+  sdrbox.panels.push({render: (status) => {
+    if (status && status.stations) live = new Set(status.stations.filter((x) => LIVE.includes(x.state)).map((x) => x.name));
+    load(false);
+  }});
 })();

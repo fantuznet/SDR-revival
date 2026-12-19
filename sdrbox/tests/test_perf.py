@@ -219,6 +219,13 @@ def test_save_load_list(tmp_path):
         perf.load(tmp_path / "perf-bad.json")
 
 
+def test_save_names_match_report_ids(tmp_path):
+    # Long or non-ASCII labels still give a short id the API accepts.
+    path = perf.save(report("Zürich 🛰 " + "x" * 400, 1), tmp_path)
+    assert perf.REPORT_ID.fullmatch(path.stem) and len(path.name) < 120
+    assert [p.stem for p, _ in perf.list_reports(tmp_path)] == [path.stem]
+
+
 def test_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(perf, "_run", fake_sdrdsp()[0])
     out = tmp_path / "out"
@@ -254,3 +261,70 @@ def test_routes(tmp_path):
     assert c.get("/api/perf/perf-nope").status_code == 404
     assert c.get("/api/perf/other").status_code == 400
     assert ext.status()["reports"] == 1
+
+
+def test_legacy_report_names(tmp_path):
+    from fastapi import FastAPI
+
+    # Older versions used str.isalnum() for label characters, including Unicode.
+    rid = "perf-20261213T180000Z-Zürich-東京"
+    (tmp_path / f"{rid}.json").write_text(json.dumps(report("legacy", 10)))
+    ext = perf.make_extension(SimpleNamespace(perf_dir=str(tmp_path)), None, None)
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as c:
+        assert [r["id"] for r in c.get("/api/perf").json()["reports"]] == [rid]
+        assert c.get(f"/api/perf/{rid}").json()["label"] == "legacy"
+        assert c.get("/api/perf/perf-..%5Cbad").status_code == 400
+
+
+def test_report_reading_is_bounded(tmp_path, monkeypatch):
+    big = tmp_path / "perf-20261213T180000Z-big.json"
+    big.write_text(json.dumps(report("big", 1)) + " " * 64)
+    monkeypatch.setattr(perf, "MAX_REPORT_BYTES", 32)
+    with pytest.raises(ValueError, match="larger than"):
+        perf.load(big, limit=32)
+    assert perf.list_reports(tmp_path) == []
+    monkeypatch.undo()
+    for i in range(5):
+        r = report(f"m{i}", 10)
+        r["created"] = f"2026-12-1{i}T18:00:00Z"
+        perf.save(r, tmp_path)
+    assert [r["label"] for _, r in perf.list_reports(tmp_path, limit=2)] == ["m4", "m3"]
+    # Names that are not report ids (as an id would be refused) are ignored.
+    (tmp_path / "perf-x.y.json").write_text(json.dumps(report("odd", 1)))
+    assert all(p.stem != "perf-x.y" for p in perf.report_paths(tmp_path))
+
+
+def test_routes_limit_listing_and_compare_and_cache_summaries(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+
+    for i in range(4):
+        r = report(f"m{i}", 10)
+        r["created"] = f"2026-12-1{i}T18:00:00Z"
+        perf.save(r, tmp_path)
+    monkeypatch.setattr(perf, "MAX_REPORTS", 3)
+    monkeypatch.setattr(perf, "MAX_COMPARE", 2)
+    ext = perf.PerfExtension(tmp_path)
+    ext._host = {"arch": "x86_64"}
+    app = FastAPI()
+    ext.routes(app)
+    c = TestClient(app)
+    res = c.get("/api/perf").json()
+    assert [p["label"] for p in res["reports"]] == ["m3", "m2", "m1"]
+    assert res["total"] == 4 and res["limit"] == 3 and res["dir"] == str(tmp_path)
+    ids = [p["id"] for p in res["reports"]]
+    assert c.get(f"/api/perf/compare?ids={ids[0]},{ids[1]},{ids[2]}").status_code == 400
+    assert c.get("/api/perf/compare?ids=,").status_code == 400
+    assert c.get(f"/api/perf/compare?ids={ids[0]},{ids[1]}").status_code == 200
+    assert c.get("/api/perf/perf-..%5C..%5Csecret").status_code == 400
+    # Unchanged files are not parsed again; status uses the cached count.
+    loads = []
+    real = perf.load
+    monkeypatch.setattr(perf, "load", lambda p, *a: loads.append(p) or real(p, *a))
+    c.get("/api/perf")
+    assert loads == []
+    assert ext.status()["reports"] == 3 and loads == []
+    ext._count = (0.0, 3)  # stale: status refreshes, still without re-parsing
+    monkeypatch.setattr(perf.time, "monotonic", lambda: perf.STATUS_CACHE_S + 1)
+    assert ext.status()["reports"] == 3 and loads == []

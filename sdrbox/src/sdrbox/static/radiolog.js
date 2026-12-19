@@ -3,7 +3,7 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>WSPR and APRS</h2>
+  box.innerHTML = `<h2>WSPR and APRS <span class="sub">spots, bands and stations heard</span></h2>
     <div class="card">
       <div class="muted small" id="rl-note"></div>
       <div id="rl-body" hidden>
@@ -39,7 +39,8 @@
     const res = await r.json();
     $("rl-body").hidden = !res.available;
     $("rl-note").className = res.available ? "muted small" : "empty";
-    if (!res.available) { $("rl-note").textContent = res.why; return; }
+    // An older server sends its reason in lower case.
+    if (!res.available) { const why = String(res.why || ""); $("rl-note").textContent = why.charAt(0).toUpperCase() + why.slice(1); return; }
     const w = res.wspr, a = res.aprs;
     $("rl-note").innerHTML = `WSPR from <code>${esc(res.wspr_log)}</code>, APRS from <code>${esc(res.aprs_log)}</code>.`;
     const bands = w ? Object.entries(w.bands) : [];

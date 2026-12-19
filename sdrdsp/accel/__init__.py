@@ -22,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .. import procio
 from .engine import CpuBackend, CudaBackend, Engine
 from .plan import ChannelSpec, FastConvPlan
 
@@ -79,13 +80,8 @@ def probe(refresh: bool = False, timeout: float = PROBE_TIMEOUT) -> dict:
     root = str(Path(__file__).resolve().parents[2])
     env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     try:
-        r = subprocess.run(
-            [sys.executable, "-m", "sdrdsp.accel.probe"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=env,
-            check=False,
+        r = procio.run_bounded(
+            [sys.executable, "-m", "sdrdsp.accel.probe"], timeout=timeout, env=env
         )
         if r.returncode != 0:
             tail = (r.stderr.strip().splitlines() or [f"exit code {r.returncode}"])[-1]

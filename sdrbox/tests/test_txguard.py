@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from helpers import wait_for
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
-from sdrbox.leases import LeaseManager
+from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
@@ -90,6 +90,18 @@ def test_affected_by_a_2m_transmission():
     assert "adsb" not in hit  # 1090 MHz is far away
 
 
+def test_affected_counts_from_the_edges_of_a_wide_transmission():
+    # A 10 MS/s playback centred 6 MHz above 2 m reaches into it: the guard
+    # distance counts from the edges of what goes on air, not from its centre.
+    c = cfg.parse(RAW)
+    g = txguard.parse_section(RAW["tx_guard"], c.stations)
+    assert not {"aprs", "vhf"} & set(txguard.affected(c, g, 152_000_000))
+    hit = txguard.affected(c, g, 152_000_000, (147_000_000, 157_000_000))
+    assert {"aprs", "vhf"} <= set(hit)
+    # A span that does not hold the frequency still counts the frequency.
+    assert "vhf" in txguard.affected(c, g, 145_000_000, (300_000_000, 300_000_000))
+
+
 def test_begin_end_pauses_and_resumes():
     m = make()
     m.autostart()
@@ -117,6 +129,53 @@ def test_begin_end_pauses_and_resumes():
     m.shutdown()
 
 
+def test_guard_refuses_a_stuck_receiver_and_restores_other_stations(monkeypatch):
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    app = create_app(m, autostart=False, extensions=[guard])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client:
+        m.start_station("explore")
+        job = m.start_station("vhf")
+
+        def stuck(name):
+            assert name == job.name
+            job.state = "stopping"
+            raise DeviceBusy(job.device, name)
+
+        monkeypatch.setattr(m, "stop_station", stuck)
+        try:
+            for _ in range(2):  # a retry must still see the stopping job
+                response = client.post("/api/tx/begin", json={"device": "hackrf", "freq": "145M"})
+                assert response.status_code == 409 and job.name in response.json()["detail"]
+                assert guard.session is None
+                assert m.supervisor.get("explore").state == "held"
+                assert m.leases.holder(job.device) == job.name
+        finally:
+            job.state = "held"  # let shutdown release the simulated receiver
+
+
+def test_failed_guard_extension_keeps_the_previous_session(monkeypatch):
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    m.start_station("explore")
+    job = m.start_station("vhf")
+    first = guard.begin(1_230_000_000, device="hackrf", seconds=10)
+
+    def stuck(device):
+        assert device == "blade"
+        raise DeviceBusy(job.device, job.name)
+
+    monkeypatch.setattr(m, "free_device", stuck)
+    try:
+        with pytest.raises(DeviceBusy):
+            guard.begin(145_000_000, device="blade", seconds=30)
+        assert guard.session.view() == first
+        assert m.supervisor.get("explore").state == "stopped"
+        assert guard.end()["resumed"] == ["explore"]
+    finally:
+        m.shutdown()
+
+
 def test_tx_device_by_driver_or_name():
     m = make()
     g = txguard.TxGuard(m, txguard.GuardConfig())
@@ -124,6 +183,30 @@ def test_tx_device_by_driver_or_name():
     assert g._tx_device("blade") == "blade"
     assert g._tx_device("bladerf") == "blade"
     assert g._tx_device("usrp") is None and g._tx_device(None) is None
+
+
+def test_pause_latency_does_not_shorten_the_guard(monkeypatch):
+    m = make()
+    m.autostart()
+    now = [100.0]
+    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0])
+    stop = m.stop_station
+
+    def slow_stop(name):
+        now[0] += 3
+        return stop(name)
+
+    monkeypatch.setattr(m, "stop_station", slow_stop)
+    try:
+        g.begin(144_800_000, seconds=10)
+        assert now[0] > 100
+        assert g.session.until == now[0] + 10
+        now[0] += 9
+        assert g.expire() is None
+        now[0] += 1
+        assert "aprs" in g.expire()["resumed"]
+    finally:
+        m.shutdown()
 
 
 def test_expiry_resumes_by_itself():
@@ -189,6 +272,11 @@ def test_api():
         assert c.get("/api/status").json()["tx_guard"]["active"] is not None
         assert "aprs" in c.post("/api/tx/end").json()["resumed"]
         assert c.get("/api/tx").json()["history"][0]["reason"] == "transmitter done"
+        bad = {"freq": "152M", "low": "153M", "high": "160M"}
+        assert c.post("/api/tx/begin", json=bad).status_code == 400
+        wide = {"freq": "152M", "low": "147M", "high": "157M", "seconds": 5}
+        assert "aprs" in c.post("/api/tx/begin", json=wide).json()["paused"]
+        assert "aprs" in c.post("/api/tx/end").json()["resumed"]
 
 
 def test_menu_stations_are_guarded_too():

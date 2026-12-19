@@ -49,7 +49,7 @@ from sdrdsp import mlat, modes, tdoa  # noqa: E402
 NODES = ROOT / "config" / "tdoa-nodes.example.toml"  # made-up positions
 STATIC = ROOT / "sdrbox" / "src" / "sdrbox" / "static"
 # The dashboard's pages: the keys of sdrbox/extensions.py PAGES (a test checks).
-PAGES = ("home", "decode", "track", "spectrum", "ham", "lab")
+PAGES = ("home", "decode", "track", "spectrum", "ham", "lab", "system")
 EXAMPLE_STATIONS = ROOT / "sdrbox" / "examples" / "stations.yaml"
 
 
@@ -375,6 +375,14 @@ ONCE = [
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",
     "/api/recordings",
+    # System page: what each panel asks first (the backup folder is empty and
+    # buttons only say they change nothing here).
+    "/api/system/storage",
+    "/api/system/backups",
+    "/api/system/report",
+    "/api/system/biastee",
+    "/api/system/alerts",
+    "/api/system/host",
 ]
 
 
@@ -420,6 +428,7 @@ def _demo_files(tmp: Path) -> Path:
     stations.write_text(yaml.safe_dump(conf, sort_keys=False))
     caps = tmp / "data" / "recordings"
     caps.mkdir(parents=True)
+    (tmp / "backups").mkdir()
     for name, extra in (
         ("aprs-144m800", ["--mode", "nbfm", "--center", "144.8M", "--aprs", "3", "--seconds", "4"]),
         (
@@ -470,6 +479,9 @@ def record_dashboard(seconds: float, tick: float) -> dict:
                 "--tdoa-fixes",
                 str(tmp / "fixes.jsonl"),
                 "--no-openwebrx-bridge",
+                # The System page lists archives here (never the box's own folder).
+                "--backup-dir",
+                str(tmp / "backups"),
             ],
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -495,7 +507,8 @@ def record_dashboard(seconds: float, tick: float) -> dict:
                 time.sleep(max(0.0, tick - (time.time() - t0 - t)))
             once = {u: _get(base + u)[1] for u in ONCE}
             caps = once.get("/api/captures") or {}
-            for c in (caps.get("captures") if isinstance(caps, dict) else caps) or []:
+            # Record details and one full waterfall per synthetic recording.
+            for c in caps.get("items", [])[:3]:
                 cid = c.get("id")
                 if cid is None:
                     continue

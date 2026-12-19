@@ -379,12 +379,17 @@ def _tx_summary(args, freq):
     from .txplan import PlanError, summary
 
     try:
+        try:
+            lo_offset, tx_rate = parse_hz(args.lo_offset), parse_hz(args.rate)
+        except ValueError as exc:
+            raise PlanError(f"--lo-offset/--rate: {exc}") from None
         return summary(
             args.device,
             freq,
             args.mode,
             args.callsign,
-            lo_offset=parse_hz(args.lo_offset),
+            lo_offset=lo_offset,
+            tx_rate=tx_rate,
             carrier_s=args.carrier_seconds,
             wpm=args.wpm,
             text=args.text,
@@ -421,7 +426,7 @@ def cmd_tx_test(args):
         bb = PlaybackSource(args.file, call, args.wpm)
         tx_rate = bb.rate
     else:
-        tx_rate = parse_hz(args.rate)
+        tx_rate = plan["tx_rate"]
         if args.mode == "aprs":
             msg = aprs_message(call, args.aprs_text, args.packets)
             bb = TxBaseband("aprs", msg, tx_rate, freq - lo, deviation=APRS_DEVIATION)
@@ -467,7 +472,13 @@ def cmd_tx_test(args):
     guarded = False
     if not args.no_guard:
         try:
-            got = txguard.begin(args.sdrbox, freq, spec.kind, secs + 30)
+            got = txguard.begin(
+                args.sdrbox,
+                freq,
+                spec.kind,
+                secs + 30,
+                span=(plan["span_low"], plan["span_high"]),
+            )
         except txguard.GuardUnavailable as exc:
             raise SystemExit(
                 f"{exc}. The TX guard pauses receive radios near {fmt_hz(freq)} first; "
@@ -507,10 +518,19 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 def cmd_tx_bands(args):
     from .bands import bands_file, load_tx_bands
+    from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
     bands = [{"name": b.name, "low": b.low, "high": b.high} for b in load_tx_bands()]
     path = bands_file()
-    print(json.dumps({"bands": bands, "file": str(path) if path.is_file() else None}))
+    # How tx-test places a signal, so a page can say before --check whether
+    # a frequency fits (playback: the recording's rate, LO at the centre).
+    shape = {
+        "lo_offset": DEFAULT_LO_OFFSET,
+        "offset_fraction": OFFSET_FRACTION,
+        "occupied_bw": {m: occupied_bw(m) for m in ("cw", "nbfm", "aprs")},
+    }
+    out = {"bands": bands, "file": str(path) if path.is_file() else None, "shape": shape}
+    print(json.dumps(out))
 
 
 # ------------------------------------------------------------------ parser
@@ -587,7 +607,8 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("DEVICE", "STATE"),
         default=[],
-        help="bias tee on or off for one driver:serial=... receiver (repeatable)",
+        help="bias tee on, off or default (off unless the TOML sets it) for one "
+        "driver:serial=... receiver (repeatable)",
     )
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")
@@ -737,7 +758,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tx.add_argument("--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB)")
     tx.add_argument("--rate", default="2M")
-    tx.add_argument("--lo-offset", default="100k", help="LO sits this far below the signal")
+    tx.add_argument(
+        "--lo-offset",
+        default="100k",
+        help="LO sits this far below the signal (above it near a band's lower edge)",
+    )
     tx.add_argument("--carrier-seconds", type=float, default=5.0)
     tx.add_argument("--wpm", type=float, default=18)
     tx.add_argument("--text", default="", help="cw/nbfm: sent before 'DE <call>' (default VVV)")

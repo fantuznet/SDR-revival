@@ -30,6 +30,14 @@ AIRSPY_RATE="${SDRBOX_AIRSPY_RATE:-10000000}"
 HACKRF_RATE="${SDRBOX_HACKRF_RATE:-20000000}"
 BLADERF_RATE="${SDRBOX_BLADERF_RATE:-10000000}"
 TEST_FREQ_HZ="${SDRBOX_TEST_FREQ_HZ:-100000000}"   # 100 MHz, receive only
+# A radio tool that hangs (a radio stuck mid-reset, a USB port gone bad) must
+# not hold the daily health check forever: identify steps get TOOL_SECS, a
+# stream twice its length plus STREAM_SLACK (FPGA load, USB set-up).
+TOOL_SECS="${SDRBOX_TOOL_TIMEOUT:-60}"
+STREAM_SLACK="${SDRBOX_STREAM_SLACK:-60}"
+stream_limit() { echo $((SECS * 2 + STREAM_SLACK)); }
+# limited <seconds> <command...>: run it, killed after <seconds> (exit 124).
+limited() { local t=$1; shift; timeout --kill-after=5 "$t" "$@"; }
 
 # The shared log is group plugdev, mode 0664 (tmpfiles-sdr-box.conf). Without
 # write access to it, keep a personal log instead of failing every check.
@@ -53,17 +61,19 @@ record() { # record <device> <check> <PASS|FAIL|WARN> <detail>
 }
 
 # ---------------------------------------------------------------- RTL-SDR
-rtl_count() { rtl_test -t 2>&1 | sed -n 's/^Found \([0-9]\+\) device.*/\1/p'; }
+rtl_list() { limited "$TOOL_SECS" rtl_test -t 2>&1; }
+rtl_count() { rtl_list | sed -n 's/^Found \([0-9]\+\) device.*/\1/p'; }
 
 rtlsdr_identify() {
-  usb_present "$USB_RTLSDR" || { record rtlsdr identify FAIL "no RTL2832U on USB"; return; }
+  local id=$USB_RTLSDR
+  usb_present "$id" || { id=$USB_RTLSDR_ALT; usb_present "$id"; } || { record rtlsdr identify FAIL "no RTL2832U on USB"; return; }
   local n; n=$(rtl_count); n=${n:-0}
   if [[ $n -lt 1 ]]; then
-    local why; why=$(holder_hint "$USB_RTLSDR")
+    local why; why=$(holder_hint "$id")
     record rtlsdr identify FAIL "driver sees no device${why:+: $why}${why:- (blacklist applied? rebooted?)}"; return
   fi
-  rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/^ */  /'
-  local serials; serials=$(rtl_test -t 2>&1 | grep -E '^\s+[0-9]+:' | sed 's/.*SN: *//' | sort)
+  rtl_list | grep -E '^\s+[0-9]+:' | sed 's/^ */  /'
+  local serials; serials=$(rtl_list | grep -E '^\s+[0-9]+:' | sed 's/.*SN: *//' | sort)
   if [[ $n -ge 2 && -n "$(uniq -d <<<"$serials")" ]]; then
     record rtlsdr identify WARN "$n sticks but duplicate serials; set unique ones with: sdrbox rtl-serial (one stick plugged in at a time)"
   else
@@ -73,9 +83,12 @@ rtlsdr_identify() {
 
 rtl_stream_one() { # index
   local i=$1 out="$TMP/rtl$1.txt"
-  timeout --signal=INT "$SECS" rtl_test -d "$i" -s "$RTL_RATE" >"$out" 2>&1
+  timeout --signal=INT --kill-after=10 "$SECS" rtl_test -d "$i" -s "$RTL_RATE" >"$out" 2>&1
   if grep -q 'lost at least' "$out"; then
     record "rtlsdr#$i" stream FAIL "$(grep -c 'lost at least' "$out") loss events at $RTL_RATE S/s over ${SECS}s"
+  elif grep -q 'usb_claim_interface' "$out" && usb_any_busy "$USB_RTLSDR" "$USB_RTLSDR_ALT"; then
+    # Several sticks, some used by stations: rtl_test cannot claim those.
+    record "rtlsdr#$i" stream WARN "in use by another program (an sdrbox station, OpenWebRX+ or SDR++); not tested"
   elif grep -qiE 'Failed|No supported devices|usb_claim_interface' "$out"; then
     record "rtlsdr#$i" stream FAIL "$(grep -iE 'Failed|No supported|usb_claim' "$out" | head -n1)"
   else
@@ -92,7 +105,7 @@ rtlsdr_stream() {
 # ---------------------------------------------------------------- Airspy R2
 airspy_identify() {
   usb_present "$USB_AIRSPY" || { record airspy identify FAIL "no Airspy on USB"; return; }
-  local out; out=$(airspy_info 2>&1)
+  local out; out=$(limited "$TOOL_SECS" airspy_info 2>&1)
   echo "$out" | grep -E 'Board ID|Firmware|Serial' | sed 's/^/  /'
   if grep -q 'Firmware Version' <<<"$out"; then
     local fw; fw=$(sed -n 's/.*Firmware Version[^:]*: *//p' <<<"$out" | head -n1)
@@ -107,10 +120,11 @@ airspy_identify() {
 airspy_stream() {
   local n=$((AIRSPY_RATE * SECS)) out="$TMP/airspy.txt" t0 t1
   t0=$(date +%s.%N)
-  airspy_rx -r /dev/null -f "$((TEST_FREQ_HZ / 1000000))" -a "$AIRSPY_RATE" -t 2 -n "$n" >"$out" 2>&1
+  limited "$(stream_limit)" airspy_rx -r /dev/null -f "$((TEST_FREQ_HZ / 1000000))" -a "$AIRSPY_RATE" -t 2 -n "$n" >"$out" 2>&1
   local rc=$?; t1=$(date +%s.%N)
   local took; took=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')
-  if [[ $rc -ne 0 ]]; then record airspy stream FAIL "airspy_rx exit $rc: $(tail -n1 "$out")"
+  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record airspy stream FAIL "airspy_rx hung: stopped after $(stream_limit)s"
+  elif [[ $rc -ne 0 ]]; then record airspy stream FAIL "airspy_rx exit $rc: $(tail -n1 "$out")"
   elif awk -v t="$took" -v s="$SECS" 'BEGIN{exit !(t > s*1.15 + 2)}'; then
     record airspy stream WARN "took ${took}s for ${SECS}s of samples: USB or CPU is falling behind"
   else record airspy stream PASS "$AIRSPY_RATE S/s for ${SECS}s in ${took}s"; fi
@@ -123,7 +137,7 @@ hackrf_identify() {
   fi
   usb_present "$USB_HACKRF" || {
     record hackrf identify FAIL "no HackRF on USB. With PortaPack: start the HackRF mode app on the PortaPack first"; return; }
-  local out; out=$(hackrf_info 2>&1)
+  local out; out=$(limited "$TOOL_SECS" hackrf_info 2>&1)
   echo "$out" | grep -E 'Board ID|Firmware|Hardware Revision|Serial' | sed 's/^/  /'
   if grep -q 'Firmware Version' <<<"$out"; then
     record hackrf identify PASS "firmware $(sed -n 's/.*Firmware Version: *//p' <<<"$out" | head -n1) (Mayhem in HackRF mode is expected)"
@@ -135,30 +149,36 @@ hackrf_identify() {
 
 hackrf_stream() {
   local n=$((HACKRF_RATE * SECS)) out="$TMP/hackrf.txt"
-  hackrf_transfer -r /dev/null -f "$TEST_FREQ_HZ" -s "$HACKRF_RATE" -n "$n" >"$out" 2>&1
+  limited "$(stream_limit)" hackrf_transfer -r /dev/null -f "$TEST_FREQ_HZ" -s "$HACKRF_RATE" -n "$n" >"$out" 2>&1
   local rc=$?
   # Lines look like: "38.1 MiB / 1.000 sec = 38.1 MiB/second ..."; skip the first (warm-up).
   local min; min=$(grep -oE '[0-9.]+ MiB/second' "$out" | awk 'NR>1{v=$1+0; if(m==""||v<m)m=v} END{print m}')
   local want; want=$(awk -v r="$HACKRF_RATE" 'BEGIN{printf "%.1f", r*2/1048576*0.95}')
-  if [[ $rc -ne 0 ]]; then record hackrf stream FAIL "hackrf_transfer exit $rc: $(tail -n1 "$out")"
+  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record hackrf stream FAIL "hackrf_transfer hung: stopped after $(stream_limit)s"
+  elif [[ $rc -ne 0 ]]; then record hackrf stream FAIL "hackrf_transfer exit $rc: $(tail -n1 "$out")"
   elif [[ -z "$min" ]]; then record hackrf stream WARN "finished, but no rate lines to judge"
   elif awk -v m="$min" -v w="$want" 'BEGIN{exit !(m < w)}'; then
     record hackrf stream FAIL "slowest second ${min} MiB/s, need ${want}: give HackRF its own USB port or controller"
   else record hackrf stream PASS "$HACKRF_RATE S/s for ${SECS}s, slowest second ${min} MiB/s"; fi
 }
 
-# ---------------------------------------------------------------- bladeRF x115
+# ---------------------------------------------------------------- bladeRF x115 (and 2.0 micro)
 bladerf_identify() {
-  if ! usb_present "$USB_BLADERF1" && ! usb_present "$USB_BLADERF1_OLD"; then
-    record bladerf identify FAIL "no bladeRF 1 on USB"; return; fi
-  local out; out=$(bladeRF-cli -e version -e info 2>&1)
+  local micro=0
+  usb_present "$USB_BLADERF2" && micro=1
+  if [[ $micro == 0 ]] && ! usb_present "$USB_BLADERF1" && ! usb_present "$USB_BLADERF1_OLD"; then
+    record bladerf identify FAIL "no bladeRF on USB"; return; fi
+  # Opening a bladeRF loads its FPGA (several seconds); TOOL_SECS covers it.
+  local out; out=$(limited "$TOOL_SECS" bladeRF-cli -e version -e info 2>&1)
   echo "$out" | grep -E 'FPGA|Firmware|libbladeRF|Serial|USB bus|USB speed|size' | sed 's/^/  /'
-  if grep -qi 'FPGA size:.*115' <<<"$out" && grep -qi 'FPGA version' <<<"$out"; then
+  if grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out"; then
+    record bladerf identify FAIL "FPGA not loaded: is the image (hostedx115.rbf, or hostedxA4/xA9.rbf for a 2.0 micro) in /usr/share/Nuand/bladeRF ?"
+  elif grep -qi 'FPGA size:.*115' <<<"$out" && grep -qi 'FPGA version' <<<"$out"; then
     record bladerf identify PASS "x115, $(grep -i 'FPGA version' <<<"$out" | head -n1 | xargs), $(grep -i 'Firmware version' <<<"$out" | head -n1 | xargs)"
-  elif grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out"; then
-    record bladerf identify FAIL "FPGA not loaded: is hostedx115.rbf in /usr/share/Nuand/bladeRF ?"
+  elif [[ $micro == 1 ]] && grep -qi 'FPGA version' <<<"$out"; then
+    record bladerf identify PASS "bladeRF 2.0 micro, $(grep -i 'FPGA version' <<<"$out" | head -n1 | xargs), $(grep -i 'Firmware version' <<<"$out" | head -n1 | xargs)"
   else
-    record bladerf identify WARN "opened, but could not confirm x115 and FPGA version; read the output above"
+    record bladerf identify WARN "opened, but could not confirm the model and FPGA version; read the output above"
   fi
   grep -qi 'USB speed:.*Super' <<<"$out" || warn "bladeRF is not on a USB 3 port: move it to a rear blue port"
 }
@@ -166,11 +186,12 @@ bladerf_identify() {
 bladerf_stream() {
   local n=$((BLADERF_RATE * SECS)) out="$TMP/bladerf.txt" t0 t1
   t0=$(date +%s.%N)
-  bladeRF-cli -e "set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; \
+  limited "$(stream_limit)" bladeRF-cli -e "set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; \
 rx config file=/dev/null format=bin n=$n; rx start; rx wait" >"$out" 2>&1
   local rc=$?; t1=$(date +%s.%N)
   local took; took=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')
-  if [[ $rc -ne 0 ]] || grep -qiE 'error|timed out|overrun' "$out"; then
+  if [[ $rc -eq 124 || $rc -eq 137 ]]; then record bladerf stream FAIL "bladeRF-cli hung: stopped after $(stream_limit)s"
+  elif [[ $rc -ne 0 ]] || grep -qiE 'error|timed out|overrun' "$out"; then
     record bladerf stream FAIL "$(grep -iE 'error|timed out|overrun' "$out" | head -n1)"
   elif awk -v t="$took" -v s="$SECS" 'BEGIN{exit !(t > s*1.15 + 5)}'; then
     record bladerf stream WARN "took ${took}s for ${SECS}s of samples"
@@ -187,11 +208,16 @@ esac
 # A radio another program streams from (an sdrbox station, OpenWebRX+, SDR++)
 # cannot be opened for a test, but it is not broken: say who has it and skip
 # it, instead of a FAIL every day while a station runs.
-declare -A USB_ID=([airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF" [bladerf]="$USB_BLADERF1")
+# Every ID a device type can have; it is skipped when a program holds every
+# such device (one free RTL stick of two is still tested).
+declare -A USB_ID=([rtlsdr]="$USB_RTLSDR $USB_RTLSDR_ALT" [airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF"
+                   [bladerf]="$USB_BLADERF1 $USB_BLADERF1_OLD $USB_BLADERF2")
 busy_skip() { # busy_skip <device>: true (and a WARN) when another program has it open
-  local id=${USB_ID[$1]:-} who
-  [[ -n $id ]] && usb_present "$id" && [[ $(usb_holder "$id") == usbfs ]] || return 1
-  who=$(usb_user "$id")
+  local ids=${USB_ID[$1]:-} who
+  # shellcheck disable=SC2086  # one argument per ID
+  [[ -n $ids ]] && usb_all_busy $ids || return 1
+  # shellcheck disable=SC2086
+  who=$(usb_user $ids)
   record "$1" identify WARN "in use by another program${who:+ (pid $who)}: an sdrbox station, OpenWebRX+ or SDR++; not tested"
   return 0
 }
@@ -219,7 +245,14 @@ else
 fi
 
 info "SoapySDR view"
-have SoapySDRUtil && SoapySDRUtil --find 2>/dev/null | grep -E 'driver|serial|label' | sed 's/^/  /'
+# One find per tested driver: a bare --find also probes desktop audio
+# (Pulse/JACK/ALSA errors in the journal), SSDP on the LAN and every other
+# installed module (#117).
+if have SoapySDRUtil; then
+  for d in "${PRESENT[@]}"; do
+    SoapySDRUtil --find="driver=$d" 2>/dev/null | grep -E 'driver|serial|label' | sed 's/^/  /'
+  done
+fi
 
 echo
 if [[ ! -e "$TMP/failed" ]]; then ok "All checks passed. Log: $LOG"; exit 0; fi

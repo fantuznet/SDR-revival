@@ -48,6 +48,11 @@ nav.pages a.on-air { color: #fff; background: var(--fail); border-radius: 6px 6p
   header { padding: 10px 12px; gap: 8px; }
   nav.pages, #jump { padding: 0 4px; }
 }
+/* A strip wider than the screen fades out at the edge it can still scroll
+   to (nav.js sets data-more), so a phone shows there are more tabs. */
+nav.pages[data-more="right"] { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+nav.pages[data-more="left"] { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+nav.pages[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 
 /* Headings: h2 = a panel or section, h3 = a part inside a card. */
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
@@ -86,6 +91,12 @@ button:hover:not(:disabled) { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { background: var(--fail); border-color: var(--fail); color: #fff; font-weight: 600; }
 button.small { font-size: 12px; padding: 2px 8px; }
+/* A button that reads as a link (a sender or callsign to click in a table):
+   reachable with the keyboard, looks like the text around it. */
+button.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); text-align: left; overflow-wrap: break-word; }
+button.link:hover { text-decoration: underline; }
+/* Read by screen readers only (a column heading over buttons). */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 label { cursor: default; }

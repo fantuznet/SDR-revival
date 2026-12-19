@@ -403,6 +403,22 @@ def test_annotations(tmp_path):
     assert raw["global"]["core:extensions"][0]["name"] == "sdrbox"
 
 
+def test_annotations_tolerate_malformed_decoder_fields(tmp_path):
+    cap = wb.describe(write_capture(tmp_path, rate=48000, seconds=0.01))
+    msgs = [
+        msg(0, "other", {"event": "signal", "state": "close", "t": 2.0, "duration_s": "long",
+                         "freq": float("nan")}),
+        msg(0, "other", {"event": "morse", "text": "CQ", "t": float("inf")}),
+        msg(0, "other", {"event": "morse", "text": "DE", "t": 1.0, "duration_s": -3}),
+    ]  # fmt: skip
+    anns, skipped = wb.annotations_for(runrow(7), msgs, cap)
+    assert skipped == 1 and len(anns) == 2
+    assert anns[0]["core:sample_start"] == 96000 and "core:sample_count" not in anns[0]
+    assert "core:freq_lower_edge" not in anns[0]
+    assert "core:sample_count" not in anns[1]
+    assert wb.write_annotations(cap, anns, "run:7") == 2
+
+
 def test_annotation_publication_is_private_atomic_and_preserves_mode(tmp_path, monkeypatch):
     path = write_capture(tmp_path, rate=48000, seconds=0.01)
     cap = wb.describe(path)
@@ -536,6 +552,27 @@ def test_live_runs_follow_the_stations(served):
     m.start_station("aprs")
     served.ext.stop()
     assert store.runs(station="aprs")[0]["state"] == "stopped"
+
+
+def test_start_keeps_runs_of_stations_already_running(tmp_path):
+    """Stations autostart before the extensions: start() must not close their fresh runs."""
+    settings = Settings(data_dir=tmp_path / "data", demo=True)
+    m = Manager(cfg.parse(STATIONS), SimulatedBackend(DEMO_DEVICES), settings,
+                supervisor=Supervisor(LeaseManager(), backoff=(0.05,)))  # fmt: skip
+    store = Store(tmp_path / "db.sqlite")
+    StoreExtension(store, m, retention_days=None).attach(m)
+    stale = store.start_run("live", "cw", "rtl", {})  # left over from a crash
+    ext = wb.make_extension(type("A", (), {})(), m.config, m)
+    ext.attach(m)
+    m.start_station("aprs")
+    run_id = m.run_ids["aprs"]
+    ext.start()
+    try:
+        assert store.run(run_id)["state"] == "running"
+        assert store.run(stale)["state"] == "interrupted"
+    finally:
+        ext.stop()
+        m.shutdown()
 
 
 def test_dangling_runs_are_closed(tmp_path):
@@ -697,3 +734,117 @@ def test_fmt_helpers():
     assert wb._fmt_ts(None) == "-"
     assert wb._device_source({}) == "?"
     time.sleep(0)
+
+
+def test_annotate_api_writes_replaces_and_removes_a_replays_decodes(served):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    path = c.get(f"/api/captures/{cid}").json()["path"]
+    run_id = c.store.start_run("replay", "cw", path, {})
+    c.store.add(
+        "cw", {"event": "morse", "text": "CQ", "t": 0.05, "duration_s": 0.01}, run_id=run_id
+    )
+    c.store.add("cw", {"event": "morse", "text": "no time"}, run_id=run_id)
+    # A running replay is refused: its decodes are not all in yet.
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": run_id}).status_code == 409
+    c.store.end_run(run_id, "done", {})
+    r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"run": run_id, "written": 1, "skipped": 1, "total": 1}
+    # The same run again replaces its annotations instead of adding a copy.
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": run_id}).json()["total"] == 1
+    meta = c.get(f"/api/captures/{cid}").json()["meta"]
+    assert meta["annotations"][0]["core:label"] == "CQ"
+    assert meta["annotations"][0]["sdrbox:source"] == f"run:{run_id}"
+    assert c.get("/api/captures").json()["items"][0]["annotations"] == 1
+    gone = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id, "remove": True})
+    assert gone.status_code == 200 and gone.json()["total"] == 0
+    assert c.get(f"/api/captures/{cid}").json()["meta"]["annotations"] == []
+
+
+def test_annotate_api_refuses_runs_of_other_sources_and_bad_input(served):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    live = c.store.start_run("live", "cw", "rtl (rtlsdr:00000001)", {})
+    c.store.end_run(live, "stopped", {})
+    other = c.store.start_run("replay", "cw", "/elsewhere/x.sigmf-meta", {})
+    c.store.end_run(other, "done", {})
+    for run_id in (live, other):
+        r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+        assert r.status_code == 409 and "not a replay of this recording" in r.json()["detail"]
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": 999}).status_code == 404
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": "x"}).status_code == 422
+    assert c.post(f"/api/captures/{cid}/annotate", json={}).status_code == 422
+    assert c.post("/api/captures/nope/annotate", json={"run": live}).status_code == 404
+
+
+def test_annotate_api_serialises_metadata_rewrites_and_releases_on_error(served, monkeypatch):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    path = c.get(f"/api/captures/{cid}").json()["path"]
+    run_id = c.store.start_run("replay", "cw", path, {})
+    c.store.end_run(run_id, "done", {})
+    c.ext._annotate_lock.acquire()
+    try:
+        r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+        assert r.status_code == 429
+    finally:
+        c.ext._annotate_lock.release()
+
+    def broken(*a, **kw):
+        raise wb.WorkbenchError("metadata must be a single-link regular file")
+
+    monkeypatch.setattr(wb, "write_annotations", broken)
+    r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+    assert r.status_code == 422 and "single-link" in r.json()["detail"]
+    assert not c.ext._annotate_lock.locked()
+
+
+def test_cli_resolves_capture_ids_from_the_list(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    path = write_capture(data / "recordings" / "sub", seconds=0.1)
+    extra = write_capture(tmp_path / "archive", name="old", seconds=0.1)
+    conf = tmp_path / "s.yaml"
+    conf.write_text(json.dumps({**STATIONS, "store": {"path": str(tmp_path / "db.sqlite")},
+                                "workbench": {"captures": [str(tmp_path / "archive")]}}))  # fmt: skip
+    base = ["--config", str(conf)]
+    code, text = run(*base, "captures", "list", "--data-dir", str(data), "--json")
+    ids = {json.loads(line)["name"]: json.loads(line)["id"] for line in text.splitlines()}
+    assert set(ids) == {"aprs", "old"}
+    code, text = run(*base, "captures", "show", ids["aprs"], "--data-dir", str(data))
+    assert code == 0 and json.loads(text)["path"] == str(path)
+    # Both commands must find the same ID in the configured SDR_DATA folder.
+    monkeypatch.setattr(wb.boxconf, "data_dir", lambda: data)
+    code, text = run(*base, "captures", "list", "--json")
+    assert code == 0 and ids["aprs"] in {json.loads(line)["id"] for line in text.splitlines()}
+    code, text = run(*base, "captures", "show", ids["aprs"])
+    assert code == 0 and json.loads(text)["path"] == str(path)
+    monkeypatch.setattr(wb.boxconf, "data_dir", lambda: tmp_path / "empty")
+    assert run(*base, "captures", "show", ids["aprs"])[0] == 2
+    assert run(*base, "captures", "show", ids["aprs"], "--data-dir", str(data))[0] == 0
+    # Folders from `workbench: captures:` are searched too, as in the list.
+    code, text = run(*base, "captures", "show", ids["old"], "--data-dir", str(data))
+    assert code == 0 and json.loads(text)["path"] == str(extra)
+    code, text = run(*base, "captures", "show", "0123456789ab", "--data-dir", str(data))
+    assert code == 2 and "no capture" in text
+    # A path still works and does not need the folders.
+    assert run("captures", "show", str(path))[0] == 0
+    code, text = run(
+        *base, "captures", "annotate", ids["aprs"], "--run", "7", "--data-dir", str(data)
+    )
+    assert code == 2 and "no run 7" in text
+
+
+def test_status_reuses_the_catalogue_count(served, monkeypatch):
+    scans = []
+    real = served.ext.catalog.scan
+    monkeypatch.setattr(served.ext.catalog, "scan", lambda: scans.append(1) or real())
+    assert served.ext.status()["captures"] == 1 and len(scans) == 1
+    assert served.ext.status()["captures"] == 1 and len(scans) == 1  # cached
+    root = served.ext.catalog.dirs[0]
+    write_capture(root / "second", name="second", seconds=0.01)
+    assert len(served.get("/api/captures").json()["items"]) == 2  # the list refreshes it
+    assert served.ext.status()["captures"] == 2 and len(scans) == 2
+    t = wb.time.monotonic() + wb.STATUS_SCAN_S + 1
+    monkeypatch.setattr(wb.time, "monotonic", lambda: t)
+    assert served.ext.status()["captures"] == 2 and len(scans) == 3

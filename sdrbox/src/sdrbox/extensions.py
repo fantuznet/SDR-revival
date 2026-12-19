@@ -73,6 +73,7 @@ FEATURES: list[str] = [
     "sdrbox.firmware",
     "sdrbox.capabilities",
     "sdrbox.components",
+    "sdrbox.system",
 ]
 
 
@@ -86,6 +87,7 @@ PAGES = {
     "spectrum": "Spectrum & RF",
     "ham": "Ham radio",
     "lab": "Lab",
+    "system": "System",
 }
 
 

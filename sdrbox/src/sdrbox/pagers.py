@@ -24,7 +24,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import boxconf
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
+from .processio import run_control
 
 DAPNET_HZ = 439_987_500
 SELCALL_MODES = ("ZVEI1", "ZVEI2", "ZVEI3", "DZVEI", "PZVEI", "EEA", "EIA", "CCIR")
@@ -113,13 +115,15 @@ def parse_freq(value: Any) -> int:
     return round(hz)
 
 
-def multimon_modes(run=subprocess.run, binary: str = "multimon-ng") -> set[str] | None:
+def multimon_modes(run=None, binary: str = "multimon-ng") -> set[str] | None:
     """The demodulators the installed multimon-ng lists, or None when it cannot be asked.
 
     FLEX_NEXT and some 5-tone modes are newer than the multimon-ng of older
-    systems; offering only what the binary has keeps a listen from failing."""
+    systems; offering only what the binary has keeps a listen from failing. The
+    banner goes through the bounded control runner: an oversized reply (exit
+    125) lists no demodulators."""
     try:
-        res = run([binary, "-h"], capture_output=True, text=True, timeout=PROBE_TIMEOUT_S)
+        res = (run or run_control)([binary, "-h"], timeout=PROBE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     for line in f"{res.stderr or ''}\n{res.stdout or ''}".splitlines():
@@ -149,7 +153,7 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    data_dir = Path(settings.data_dir) if settings else Path("/srv/sdr")
+    data_dir = Path(settings.data_dir) if settings else boxconf.data_dir()
 
     class Pagers(Extension):
         name = "pagers"

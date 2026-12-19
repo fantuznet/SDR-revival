@@ -26,6 +26,7 @@ the demo website is this page fed a recording of
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
+| **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
 | **Map** | `/map` | The [traffic map](traffic-map.md) |
 | **Transmit** | `/tx` | The [TX page](transmit.md); the tab shows only when it is turned on, and reads **ON AIR** while sending |
 
@@ -49,11 +50,51 @@ or topic on its own view, as tabs. Usability guidance for top navigation is
 a handful of task-named sections (about five to nine), each one screen or a
 few long. The Overview answers "is everything running?", the next pages
 follow what you do with the radios: read decodes, follow things that move,
-look at the RF itself, ham operating, and experiments.
+look at the RF itself, ham operating, and experiments. **System** looks
+after the box itself, as Cockpit and the Pi-Star/WPSD dashboards do.
 
 A panel names its page in its extension (`page = "track"`, one of
 `PAGES` in `sdrbox/extensions.py`); the tabs are in `static/nav.js`, and a
 test checks the two agree.
+
+On a phone the tab row scrolls sideways; a fade at its edge shows that more
+tabs follow. The Stations table turns into one block per station, with its
+buttons under it.
+
+## System page
+
+![The System page: storage, backups and the diagnostics report](img/dashboard-system.png)
+
+**System** shows the box itself, for the jobs that used to need a shell:
+
+- **Storage**: the data folder, whether the `SDRBOX-DATA` disk is mounted,
+  space used and free against the cleaner's goal, the last `sdrbox clean`
+  run and flash wear ([storage](storage-and-profiles.md)).
+- **Backups**: the archives in `--archive-dir` (default
+  `/var/backups/sdrbox`, where the weekly timer writes them), with **Back up
+  now**, **Verify** and **What restore would write** (a dry run that writes
+  nothing). Restoring stays on the command line (`sudo sdrbox restore
+  FILE`), because it overwrites settings.
+- **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
+  report, secrets redacted, to copy or download. All probes share one time
+  limit, so a stuck tool cannot hang the dashboard.
+- **Bias tee**: each radio's support, its setting and the stations that turn
+  it on ([bias-tee.md](bias-tee.md)). Switching stays on the command line.
+- **Alerts**: targets (kinds only: ntfy topics and webhook addresses are not
+  shown), open problems and the last send, with **Send test alert**
+  ([maintenance.md](maintenance.md)).
+- **Host**: the `sdrbox tune` checks, the board and Raspberry Pi power, and
+  NVIDIA GPUs ([system-tuning.md](system-tuning.md)); apply and revert stay
+  on the command line.
+
+Each panel shows its command-line equivalent. **Back up now**, **Verify**
+and **Send test alert** need `--allow-edit`. The dashboard allows one test
+alert per minute across all sessions and disables test sends in demo mode.
+The dashboard runs as user
+`sdr`, which usually cannot write the root-owned `/var/backups/sdrbox`: the
+page then says so and shows the `sudo` command, or point `--archive-dir` at
+a folder `sdr` can write. With `--simulate`, archives go to `--backup-dir`
+and hold only the demo's stations file and message database.
 
 ## Typing frequencies
 
@@ -161,6 +202,38 @@ centre frequency in MHz, pick the width (sample rate) and the FFT size, and
 press **Start**. Move the pointer over it to read frequency and level;
 double-click to centre there. A recording from the capture workbench plays
 the same way, at its own speed, in a loop.
+
+**Gain** takes a number of dB, or stays empty for the radio's automatic gain.
+Under automatic gain the levels move with the band, so the panel says so;
+set a fixed gain to compare levels over time or between antennas.
+
+Levels are dBFS per FFT bin: a full-scale tone on a bin reads 0 dBFS. The
+measuring row under the controls works on the trace as shown:
+
+- **trace**: live, or the average of the last 4, 16 or 64 rows. Averaging
+  runs in power, not in dB, so noise is not read low.
+- **max hold** and **min hold** keep each bin's highest and lowest level
+  (red and green); **Reset** starts the averaging and the holds again.
+- **Markers**: click the spectrum or the waterfall for marker 1, shift-click
+  for marker 2, or press **Peak** for marker 1 on the strongest bin. Each
+  marker shows its bin's centre frequency, its level and how far it sits
+  over the noise floor. With both, the line shows their frequency and level
+  difference. Markers keep their frequency when you retune, and report
+  "out of span" if the new span does not contain them.
+- **floor**: the median bin, in dBFS per bin and per Hz. The median ignores
+  signals but reads about 1 dB under the mean noise power.
+- **channel**: the power over the width around marker 1. This is the sum of
+  the bins' power divided by the Hann window's noise bandwidth (1.5 bins).
+  The channel uses an odd number of bins and is never wider than the width
+  you ask for. **S/N** is the signal over the noise floor in that width.
+- **CSV** downloads the trace: each bin's centre frequency in Hz and its
+  level, plus the holds that are on.
+
+The levels come from 8-bit rows scaled to the colour range, so a bin under
+the bottom of that range reads at the bottom (a few dB under the floor).
+This is good enough for comparisons and S/N. It is not a calibrated power
+meter: dBFS depends on the gain, and the box knows no antenna or cable
+losses.
 
 The view follows the radio's device entry like its stations do: the
 converter boards it declares widen the range (a bladeRF with `xb200: auto`
@@ -357,7 +430,8 @@ sensor) over time and across radios and decoders, and links what belongs
 together: an aircraft and its ACARS, one sender heard by several radios,
 hunter bursts a decoder understood, senders always heard together.
 **Fox hunt** is a live level meter with a beep for a hidden transmitter,
-with readings, bearings and where they cross. The live **Decoded** feed
+with readings, bearings and where they cross. **Mark** needs something to
+save: a meter level, a bearing, a position or a note. The live **Decoded** feed
 shows each decode's sender, level, radio, frequency and how often it was
 heard. All three: [tracks.md](tracks.md).
 
@@ -403,7 +477,8 @@ with and where that setting came from, the best setting stored per band
 (floor rise, SNR, headroom, decodes per setting), **Tune now** (quick or
 full sweep, with a chart of noise floor and SNR per step), sliders to set
 the stages by hand and **Pin for band**, the auto-tune policy, and the TX
-stages with the TX page's caps. How the tuner works and when it runs:
+stages with the TX page's caps. Each radio is a fold with a one-line
+summary; only radios running something open by default. How the tuner works and when it runs:
 [gain.md](gain.md).
 
 ## ADS-B receivers panel
@@ -755,6 +830,8 @@ in the Stations panel and on its radio's card.
 - Each change is checked like `sdrbox check`, and against the schedules (a
   station a schedule uses cannot be deleted). A refused change writes nothing
   and the dialog shows why.
+- **Delete** asks once more on the button itself (**Delete?**) before it
+  removes the station.
 - The old file is copied to the backup folder first
   (`/var/lib/sdrbox/backups/stations.yaml.<time>.bak`). Comments in the file
   are not kept by a dashboard edit; the backup has them.
@@ -902,14 +979,14 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/devices/{name}/free` | stop everything on a device (for SDR++ or GNU Radio) |
 | `GET /api/features` | every radio's menu: hardware facts and each feature with `ok` or `why` ([menus](#every-radios-menu)) |
 | `POST /api/devices/{name}/features/{id}/start` | start a menu entry as the station `<id>@<name>`; 409 with the reason when the radio cannot |
-| `POST /api/refresh` | rescan USB |
+| `POST /api/refresh` | rescan USB (the header then says how many receivers are present) |
 | `GET` / `POST /api/health` | health results / run the checks now |
 | `GET /api/config` | the stations as written in the file, devices, whether editing is possible and why not |
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
 | `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
 | `GET /api/spectrum` | the views running now, their pages and rows |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
@@ -945,6 +1022,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/autopilot/rules/{name}` | `{"enabled": true/false}`: one rule on or off |
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | send a test alert to every target (once a minute; only with an `alerts:` section) |
+| `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
+| `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |
 
 Messages, schedules and the OpenWebRX+ bridge add their own routes; see

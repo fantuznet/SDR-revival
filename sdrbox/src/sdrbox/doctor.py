@@ -104,10 +104,12 @@ Runner = Callable[[Sequence[str], float], tuple[int, str]]
 # USB ids of the radios (as in system/udev-60-sdr-box.rules) and the link they want.
 SDR_USB = {
     ("0bda", "2838"): ("RTL-SDR", 480),
+    ("0bda", "2832"): ("RTL-SDR", 480),
     ("1d50", "60a1"): ("Airspy R2", 480),
     ("1d50", "6089"): ("HackRF One", 480),
     ("1fc9", "000c"): ("HackRF One in DFU recovery", 12),
-    ("2cf0", "5246"): ("bladeRF x115", 5000),
+    ("2cf0", "5246"): ("bladeRF 1 (x40/x115)", 5000),
+    ("2cf0", "5250"): ("bladeRF 2.0 micro", 5000),
     ("1d50", "6066"): ("bladeRF (old FX3 firmware)", 5000),
 }
 

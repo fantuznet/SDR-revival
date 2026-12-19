@@ -91,10 +91,11 @@ Check 'sdrdsp simulated receive through GNU Radio' {
 }
 
 # The repository's sdrdsp and sdrbox tests with the bundled Python (test tools added here only).
+# --durations shows the slowest tests, so a timing flake (#121) leaves real numbers.
 Check 'install pytest into the unpacked copy (not shipped)' { InEnv 'python -m pip install --quiet pytest hypothesis httpx' }
 Check 'sdrdsp test suite with the bundled Python' {
   Push-Location $Repo
-  try { InEnv "python -m pytest -q -p no:cacheprovider -rfs --tb=short tests" } finally { Pop-Location }
+  try { InEnv "python -m pytest -q -p no:cacheprovider -rfs --tb=short --durations=15 tests" } finally { Pop-Location }
 }
 
 if ($failures.Count) {

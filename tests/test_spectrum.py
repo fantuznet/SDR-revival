@@ -60,6 +60,25 @@ def test_power_db_puts_a_tone_in_its_bin():
     assert db.max() == pytest.approx(0.0, abs=1.5)  # a full-scale tone reads ~0 dBFS
 
 
+def test_enbw_turns_bins_into_channel_power():
+    """A band of noise reads its true power once the window's ENBW is divided out,
+    as the dashboard's channel-power readout does with the header's enbw_bins."""
+    bins = 1024
+    win = np.hanning(bins).astype(np.float32)
+    enbw = sp.enbw_bins(win)
+    assert enbw == pytest.approx(1.5, abs=0.01)
+    rng = np.random.default_rng(7)
+    sigma2 = 1e-4  # total noise power, spread evenly over the whole span
+    n = bins * 64
+    iq = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * np.sqrt(sigma2 / 2)
+    db = sp.power_db(iq.astype(np.complex64), bins, 64, win)
+    total = np.sum(10 ** (db / 10)) / enbw
+    assert 10 * np.log10(total) == pytest.approx(10 * np.log10(sigma2), abs=0.3)
+    # A quarter of the span holds a quarter of the power.
+    quarter = np.sum(10 ** (db[: bins // 4] / 10)) / enbw
+    assert 10 * np.log10(quarter / sigma2) == pytest.approx(-6.02, abs=0.4)
+
+
 def test_ranger_follows_slowly_but_rises_fast():
     r = sp.Ranger(alpha=0.1)
     lo, hi = r.update(np.full(100, -80.0))
@@ -87,6 +106,19 @@ def test_recording_rows_show_the_tone(tmp_path, datatype):
     assert [r["t"] for r in rows] == pytest.approx([0, 0.1, 0.2, 0.3, 0.4])
     for r in rows:
         assert peak_offset(r, rate) == pytest.approx(200e3, abs=2 * rate / 1024)
+
+
+def test_recording_waterfall_and_live_rows_agree_on_dbfs(tmp_path):
+    """The capture browser's waterfall and the live view read the same level
+    for the same tone (a 0.3 amplitude tone is -10.5 dBFS); the waterfall
+    once divided by the FFT size instead and read about 21 dB high."""
+    from sdrdsp import waterfall
+
+    base = write_tone(tmp_path, "cf32_le")
+    live = max(decode(r).max() for r in sp.rows(sp.recording(base, 512 * 4, fps=10), 512, 4))
+    wf = waterfall.compute(base, rows=20, bins=512, accel="off")
+    assert live == pytest.approx(20 * np.log10(0.3), abs=1.6)
+    assert wf["max_db"] == pytest.approx(live, abs=2.0)
 
 
 def test_recording_loops_and_rejects_short_files(tmp_path):
@@ -150,7 +182,8 @@ def test_cli_simulate_and_recording(tmp_path):
     msgs = [json.loads(x) for x in p.stdout.splitlines()]
     assert p.returncode == 0, p.stderr
     assert msgs[0] == {"type": "start", "frequency": 144.8e6, "sample_rate": 1e6, "bins": 256,
-                       "fps": 25.0, "average": 4, "source": "simulated"}  # fmt: skip
+                       "fps": 25.0, "average": 4, "source": "simulated", "units": "dBFS",
+                       "window": "hann", "enbw_bins": 1.5059}  # fmt: skip
     assert [m["type"] for m in msgs[1:]] == ["row", "row", "end"]
     base = write_tone(tmp_path, seconds=0.2)
     p = run("--source", f"file:{base}", "--bins", "512", "--fps", "25")

@@ -1153,11 +1153,11 @@ def make_extension(args, config, manager):
                         if not plans:
                             raise ValueError(skipped[0])
                         key = r.device.key
-                        manager.leases.acquire(key, OWNER)
+                        lease = manager.leases.acquire(key, OWNER)
                         try:
                             data = await _capture(request, plans[0].argv)
                         finally:
-                            manager.leases.release(key, OWNER)
+                            manager.leases.release(key, OWNER, lease)
                     reading = _measurement(r, data, dab=dab, carrier=carrier, simulated=simulated)
                     reading["bias_tee"] = power
                     why = None

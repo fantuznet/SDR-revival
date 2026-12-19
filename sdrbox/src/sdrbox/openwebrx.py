@@ -953,7 +953,7 @@ def cmd_render(args, out) -> int:
         names = args.station
     else:  # what `sdrbox serve` would hand to OpenWebRX+ at boot
         names = [s.name for s in conf.stations.values() if s.run == "openwebrx" and s.autostart]
-    found = _devices(args.simulate)
+    found = _devices(args.simulate, conf)
     resolved = cfg.resolve(conf, found) if found else {}
     assigned = []
     for name in names:
@@ -1016,16 +1016,21 @@ def cmd_bands(args, out) -> int:
     return 0
 
 
-def _devices(simulate: str | None) -> list[Device]:
-    """Plugged-in devices for serial numbers; without SoapySDR, the stations file's match."""
+def _devices(simulate: str | None, conf=None) -> list[Device]:
+    """Plugged-in devices for serial numbers; without SoapySDR, the stations file's match.
+
+    With `conf`, custom local drivers of the stations file (`match.driver`)
+    are queried too, as on every dashboard refresh.
+    """
     if simulate is not None:
         from .cli import make_backend
 
         return make_backend(simulate).enumerate()
     try:
-        from .inventory import SoapyBackend
+        from .inventory import SoapyBackend, discover_radios
 
-        return SoapyBackend().enumerate()
+        backend = SoapyBackend()
+        return discover_radios(backend, conf) if conf is not None else backend.enumerate()
     except Exception:  # no SoapySDR on this machine: render from the stations file
         return []
 

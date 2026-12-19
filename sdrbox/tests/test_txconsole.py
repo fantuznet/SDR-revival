@@ -9,13 +9,14 @@ import json
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
 from helpers import wait_for
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
-from sdrbox.leases import LeaseManager
+from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
@@ -135,7 +136,9 @@ def test_devices_are_only_the_transmitters(tmp_path):
         ({"freq": "abc"}, 422, "not a frequency"),
         ({"text": "<script>"}, 422, "beacon text"),
         ({"freq": "98.5M"}, 422, "not inside one allowed band"),
-        ({"freq": "430.05M"}, 422, "not inside one allowed band"),  # LO 100 kHz below: 429.95
+        # The CW signal's own 500 Hz reaches 429.99995 MHz, whichever side the LO is.
+        ({"freq": "430.0002M"}, 422, "not inside one allowed band"),
+        ({"freq": "439.997M", "mode": "nbfm"}, 422, "not inside one allowed band"),
         ({"mode": "playback"}, 422, "pick one of your recordings"),
     ],
 )
@@ -289,6 +292,82 @@ def test_max_seconds_stops_it(tmp_path, sdrdsp_env):
     assert audit(tmp_path)[-1]["stopped"] == "max_seconds"
 
 
+def test_lo_goes_above_the_signal_at_a_lower_band_edge(tmp_path, sdrdsp_env):
+    # 144.050 MHz is the 2 m CW calling frequency; 100 kHz below is 143.95 MHz.
+    _, _, c = make(tmp_path)
+    a = c.arm({**GOOD, "freq": "144.05"}, "x")
+    assert a["plan"]["band"] == "2 m" and a["plan"]["lo"] == 144_150_000
+    assert a["plan"]["span_low"] == 144_049_750 and a["plan"]["span_high"] == 144_150_000
+
+
+def test_guard_session_outlasts_the_watchdog(tmp_path, sdrdsp_env):
+    # The guard resumes the receivers after tx_guard: max_seconds; the
+    # transmission must be over (watchdog, Ctrl-C, kill) before that.
+    raw = {**RAW, "tx_guard": {"guard": "5M", "max_seconds": 30}}
+    _, _, c = make(tmp_path, raw=raw)
+    assert c.max_seconds() == 30 - txconsole.GUARD_MARGIN
+    assert c.state()["max_seconds"] == 30 - txconsole.GUARD_MARGIN
+    with pytest.raises(txconsole.ConsoleError, match="longer than the 10 s limit"):
+        c.arm(GOOD, "x")  # the CW beacon lasts about 15 s
+    raw = {**RAW, "tx_guard": {"guard": "5M", "max_seconds": 20}}
+    _, _, c = make(tmp_path, raw=raw)
+    with pytest.raises(txconsole.ConsoleError, match="leaves no time") as exc:
+        c.arm(GOOD, "x")
+    assert exc.value.status == 409 and audit(tmp_path)[-1]["event"] == "refused"
+    assert c.state()["max_seconds"] == 0
+
+
+def test_guard_api_cannot_join_or_end_the_pages_transmission(tmp_path, sdrdsp_env):
+    m, guard, c = make(tmp_path)
+    app = create_app(m, autostart=False, extensions=[guard])
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    session = guard.session
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client:
+        r = client.post("/api/tx/begin", json={"freq": "144.8M", "device": "blade"})
+        assert r.status_code == 409 and "TX page is on air" in r.json()["detail"]
+        assert client.post("/api/tx/end").status_code == 409
+        assert guard.session is session and session.freq == 432_500_000
+        c.stop("x")
+        assert wait_for(lambda: c.current is None)
+        assert client.post("/api/tx/end").json() == {"resumed": [], "errors": {}}
+
+
+def test_playback_pauses_receivers_near_its_edges(tmp_path, sdrdsp_env):
+    sys.path.insert(0, str(txconsole.Path(__file__).resolve().parents[2]))
+    from sdrdsp import sigmf_io
+
+    rec = tmp_path / "data" / "recordings"
+    sigmf_io.write_samples(rec / "wide", numpy.zeros(20_000, numpy.complex64), 8e6, 1250e6)
+    raw = {
+        **RAW,
+        "stations": {
+            **RAW["stations"],
+            "l23": {"device": "nesdr", "run": "decoder", "decoder": "direwolf",
+                    "freq": "1261M", "rate": "24k", "autostart": False},
+        },
+    }  # fmt: skip
+    m, _, c = make(tmp_path, raw=raw)
+    m.start_station("l23")
+    rid = c.state()["recordings"][0]["id"]
+    body = {**GOOD, "mode": "playback", "freq": "1252M", "recording": rid}
+    a = c.arm(body, "x")  # 1248..1256 MHz on air; 1261 MHz is 5 MHz from the edge
+    assert a["plan"]["span_low"] == 1248e6 and a["plan"]["span_high"] == 1256e6
+    assert "l23" in a["will_pause"]
+
+
+def test_watchdog_fires_when_the_wall_clock_steps_back(tmp_path, sdrdsp_env):
+    now = [1_000_000.0]
+    _, guard, c = make(tmp_path, clock=lambda: now[0])
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+    now[0] -= 3600  # NTP steps the clock back an hour: tx.until is far away now
+    tx.deadline = 0  # ...but the planned length has passed on the monotonic clock
+    assert wait_for(lambda: c.current is None)
+    assert tx.stop_reason == "max_seconds" and guard.session is None
+
+
 def test_arm_expires_and_disarm(tmp_path, sdrdsp_env):
     now = [1000.0]
     _, _, c = make(tmp_path, clock=lambda: now[0])
@@ -309,6 +388,29 @@ def test_nothing_is_sent_without_an_audit_log(tmp_path, sdrdsp_env):
     with pytest.raises(txconsole.ConsoleError, match="audit log") as exc:
         c.arm(GOOD, "x")
     assert exc.value.status == 503 and c.armed == {}
+
+
+def test_fire_refuses_a_radio_that_cannot_be_freed(tmp_path, sdrdsp_env, monkeypatch):
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("the transmitter must not start")
+
+    m, guard, console = make(tmp_path, popen=unexpected_start)
+    app = create_app(m, autostart=False, extensions=[guard], token="test-token")
+    headers = {"Authorization": "Bearer test-token", "X-Sdrbox": "1"}
+    with TestClient(app, headers=headers) as client:
+        job = m.start_station("explore")
+
+        def stuck(device):
+            assert device == "hackrf"
+            raise DeviceBusy(job.device, job.name)
+
+        monkeypatch.setattr(m, "free_device", stuck)
+        armed = client.post("/api/tx/arm", json=GOOD).json()
+        fire = {"arm_id": armed["arm_id"], "confirm": "HB9GUS"}
+        response = client.post("/api/tx/fire", json=fire)
+        assert response.status_code == 409 and job.name in response.json()["detail"]
+        assert guard.session is None and console.current is None
+        assert audit(tmp_path)[-1]["event"] == "failed"
 
 
 def test_refuses_while_the_command_line_holds_the_guard(tmp_path, sdrdsp_env):
@@ -335,6 +437,95 @@ class FakeProc:
     def send_signal(self, sig):
         self.signals.append(sig)
         self.code = -sig
+
+
+def test_guard_is_exclusive_while_the_console_process_is_starting(tmp_path, sdrdsp_env):
+    launching, proceed = threading.Event(), threading.Event()
+
+    def popen(argv, **kw):
+        launching.set()
+        assert proceed.wait(5)
+        return FakeProc(argv, **kw)
+
+    m, guard, c = make(tmp_path, simulate=False, popen=popen)
+    app = create_app(m, autostart=False, extensions=[guard])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client, ThreadPoolExecutor(1) as pool:
+        m.start_station("uhf")
+        a = c.arm(GOOD, "x")
+        fire = pool.submit(c.fire, {"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+        try:
+            assert launching.wait(5) and c.current is None
+            session = guard.session
+            assert client.post("/api/tx/end").status_code == 409
+            assert client.post("/api/tx/begin", json={"freq": "144.8M"}).status_code == 409
+            assert guard.session is session and m.supervisor.get("uhf").state == "stopped"
+        finally:
+            proceed.set()
+        assert fire.result(timeout=5)["on_air"]
+        c.stop("x")
+        assert wait_for(lambda: c.current is None)
+        assert guard.session is None and m.supervisor.get("uhf").state in txguard.RUNNING
+
+
+def test_guard_claimed_by_cli_during_fire_audit_is_left_intact(tmp_path, sdrdsp_env):
+    _, guard, c = make(tmp_path, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    audit_event = c.audit
+
+    def audit_then_claim(event, **data):
+        audit_event(event, **data)
+        if event == "fire":
+            guard.begin(144_800_000, "blade")
+
+    c.audit = audit_then_claim
+    try:
+        with pytest.raises(txconsole.ConsoleError, match="holds the TX guard") as exc:
+            c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+        assert exc.value.status == 409 and c.current is None
+        assert guard.session.freq == 144_800_000
+    finally:
+        guard.stop()
+
+
+def test_clock_jump_does_not_resume_receivers_before_tx_child_exits(tmp_path, sdrdsp_env):
+    m, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    m.start_station("uhf")
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    try:
+        session = guard.session
+        guard.clock = lambda: session.until + 3600
+        assert guard.expire() is None
+        assert guard.session is session and m.supervisor.get("uhf").state == "stopped"
+    finally:
+        c.stop("x")
+        assert wait_for(lambda: c.current is None)
+    assert guard.session is None and m.supervisor.get("uhf").state in txguard.RUNNING
+    m.shutdown()
+
+
+def test_shutdown_does_not_resume_receivers_under_a_stuck_tx_child(
+    tmp_path, sdrdsp_env, monkeypatch
+):
+    class Stuck(FakeProc):
+        def send_signal(self, sig):
+            self.signals.append(sig)
+
+    monkeypatch.setattr(txconsole, "STOP_GRACE", 0)
+    m, guard, c = make(tmp_path, simulate=False, popen=Stuck)
+    m.start_station("uhf")
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    proc = c.current.proc
+    try:
+        guard.stop()
+        assert proc.poll() is None and oscompat.SIGKILL in proc.signals
+        assert guard.session is not None and m.supervisor.get("uhf").state == "stopped"
+    finally:
+        proc.code = 0
+        assert wait_for(lambda: c.current is None)
+    assert guard.session is None and m.supervisor.get("uhf").state == "stopped"
+    m.shutdown()
 
 
 def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
@@ -502,6 +693,8 @@ def test_api_needs_login_and_header(tmp_path, sdrdsp_env):
         st = client.get("/api/tx/console", headers=h).json()
         assert st["enabled"] and st["simulated"] and st["callsign"] == "HB9GUS"
         assert [b["name"] for b in st["bands"]] == ["2 m", "70 cm", "23 cm"]
+        assert st["band_shape"]["lo_offset"] == 100_000 and st["watchdog_slack"] == 15
+        assert st["band_shape"]["occupied_bw"]["cw"] == 500
         r = client.post("/api/tx/arm", json={**GOOD, "gain": 99}, headers=h)
         assert r.status_code == 422 and "dB" in r.json()["detail"]
         a = client.post("/api/tx/arm", json=GOOD, headers=h).json()

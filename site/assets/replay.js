@@ -34,6 +34,8 @@
     while (i > 0 && rec.frames[i].t > t) i--;
     for (let k = i; k >= 0; k--) if (url in rec.frames[k].get) return rec.frames[k].get[url];
     if (url in rec.once) return rec.once[url];
+    // A whole-recording waterfall would give the wrong time scale for a zoom.
+    if (path.endsWith("/waterfall") && /[?&](start|seconds)=/.test(url)) return undefined;
     // Same path, other query (message filters, log lengths): the closest we have.
     for (let k = i; k >= 0; k--) {
       for (const u of Object.keys(rec.frames[k].get)) if (u.split("?")[0] === path) return rec.frames[k].get[u];

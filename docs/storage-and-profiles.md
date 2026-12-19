@@ -37,7 +37,9 @@ Pick the filesystem by where else the disk goes:
 From then on, plugging the disk in mounts it on the data folder (`SDR_DATA`
 in `/etc/sdr-box.conf`, `/srv/sdr` by default): the udev rule
 `61-sdr-box-storage.rules` starts `sdr-box-storage@<disk>.service`, which
-runs `sdrbox storage mount`. The desktop does not also mount it under
+runs `sdrbox storage mount`. The stations, the health check's disk test,
+the workbench, TDOA, fox hunt and the other panels use the same folder
+unless `--data-dir` says otherwise. The desktop does not also mount it under
 `/media`. At the first mount the disk gets this layout:
 
 ```text

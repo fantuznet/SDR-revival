@@ -13,6 +13,39 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Download HearHam once or enable daily updates on the box. RF Map and
+  Ham radio find nearby repeater outputs locally, including offline.
+  Manual CSV listings take priority for matching entries.
+- Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
+  amateur sites with unknown frequencies visible as landmarks.
+- The bladeRF 2.0 micro (2cf0:5250) and RTL2832U sticks with ID 0bda:2832
+  get group access through the udev rule, appear in `sdrbox doctor`'s USB
+  check and are tested by `02-check-devices.sh`.
+- Measure recordings on the Lab page's capture waterfall. Hover reads
+  frequency, time and level; a dragged box gives Δt, bandwidth and a symbol
+  rate. Zoom recomputes any time slice at full resolution.
+- Stop a running replay from the Runs panel. Write a finished replay's
+  decodes into its recording as SigMF annotations, or remove them again
+  (`POST /api/captures/{id}/annotate`).
+- Measure in the Live spectrum. The panel adds trace averaging in power,
+  max and min hold, and two markers with a delta. It shows the noise floor
+  in dBFS per bin and per Hz, and channel power with S/N around marker 1.
+  You can download the trace as CSV and set a fixed gain.
+- Transmit page: the line under the frequency checks the mode's signal
+  width and the LO against the band edges before Arm, and names the LO.
+  The on-air card counts down to the watchdog stop, and a STOP that does not
+  reach sdrbox is shown under the button.
+- Add a **System** page to the dashboard (`/system`) for jobs that needed a
+  shell: storage and free space, backup archives (back up now, verify,
+  preview what a restore would write), the `sdrbox doctor` report with Copy
+  and Download, each radio's bias tee, alert status with a test send, and
+  host checks (`sdrbox tune`, board, GPU).
+- Add `sdrbox serve --archive-dir` to choose the backup folder the System
+  page uses (default `/var/backups/sdrbox`).
+- Filter Lab runs by station. Clear a message-log sender filter with one
+  click. Follow an APRS call from the Callsign log to its track.
+- Show a live indicator and Log out on the Map page.
+- Fold each radio in Gain & sensitivity, with a one-line summary.
 - Start failed stations again by themselves: after 1 minute, 5, 15, then
   every hour, until they run. A radio missing at boot gets its start-at-boot
   station once it is plugged in. Stop and Free are respected
@@ -23,21 +56,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Automation panel on the Overview: switches for recovery, rules and each
   rule, stations waiting with Try now, rule counts and results, recent
   events, alert targets and a Test alert button.
-- Download HearHam once or enable daily updates on the box. RF Map and
-  Ham radio find nearby repeater outputs locally, including offline.
-  Manual CSV listings take priority for matching entries.
-- Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
-  amateur sites with unknown frequencies visible as landmarks.
+
+### Changed
+
+- `sdrbox extras` counts OpenWebRX+ as installed only when its container
+  exists; `sudo sdrbox extras install openwebrx` runs the new
+  `scripts/12-openwebrx.sh` instead of the whole base install.
+- `sudo sdrdsp` hands its `/var/lib/sdrbox` caches back to the service user
+  the same safe way `sdrbox clean` does, and leaves links alone.
+- The OpenWebRX+ docs explain why device changes still restart the
+  container: OpenWebRX+ reads `settings.json` only at start and has no
+  reload API (#116).
+- Use one date format across the dashboard panels.
+- Lay out the Stations table as one block per station on phones, stack the
+  Transmit form, and fade the tab row's edge when more tabs follow.
+- Ask once more on the button before deleting a station.
+- Disable Pagers **Decode** until there is a recording.
+- Show empty states for the Transmit audit log, Lab runs and run decodes,
+  and a hint on the live spectrum before **Start**.
+- Show the Antenna survey's Direction column only for directional antennas.
+- Make message-log senders and callsigns keyboard buttons, and label the
+  search fields.
 
 ### Fixed
 
-- Respect `--no-autostart` during recovery. Keep automated retries, rule
-  starts and USB power cycles from interfering with an active TX guard.
-- Fetch satellite orbital elements again every 12 hours while sdrbox runs.
-  They were kept from startup, so passes drifted on a box left running for
-  weeks. A failed fetch keeps the old elements and shows a health warning.
-- Retry a scheduled run whose radio was off the bus every 30 seconds until
-  its window ends, instead of giving it up at the first try.
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
@@ -48,6 +90,117 @@ cut one: [docs/releasing.md](docs/releasing.md).
   is found in `/etc/sdrdsp/tx-bands.toml` (or built in), CUDA through CuPy
   is optional rather than unused, and removing the token file no longer
   claims to turn the login off.
+- Fetch the pinned SDR++ package on the CI runner to avoid anonymous API
+  rate limits during live image builds. The image installer verifies it
+  again without receiving GitHub credentials.
+- `01-install.sh` recreates the OpenWebRX+ container only when its compose
+  definition or image changed, and says so; otherwise listeners stay
+  connected (#116).
+- The daily health check asks SoapySDR only for the tested drivers instead
+  of a bare find that filled the journal with audio and SSDP probe errors;
+  `sdrbox openwebrx render`, `gain` and `bench` also find radios with a
+  custom `match.driver` (#117).
+- `sdrdsp multi` stations switch the bias tee off on receivers whose radio
+  has no `bias_tee:`, unless receivers.toml sets it, as single-radio jobs
+  do (#125).
+- sdrdsp's driver, GPU and VOLK probes, decoder benchmarks, GNSS recording
+  and fixes, wsprd and the pager-mode probe run with bounded output and
+  process-group cleanup (#135). On Linux with pidfd support, short decoder
+  jobs wake on child exit to avoid polling delays in measurements.
+- The Windows headless playback test gives each stage its own time limit
+  and names the stage that stalled (#121).
+- `/etc/sdr-box.conf` is read with the same rules by the setup scripts and
+  `sdrbox` (inline comments, spaces around `=`, repeated settings).
+- Stations, the disk health check, TDOA, workbench captures, fox hunt and
+  the panels use the data folder from `SDR_DATA` instead of always
+  `/srv/sdr`; `sdr-record` without it writes to `/srv/sdr`, not `$HOME`.
+- The disk health check uses the free-space target `sdrbox clean` works
+  towards, so small SD cards no longer WARN or FAIL forever.
+- A station restarted right after it failed, or a retuned spectrum view,
+  keeps its radio's lease when the previous job finishes late.
+- Stop all stations on shared deadlines. A decoder stuck in a USB call
+  keeps its radio until it exits. The TX guard rejects new sessions while
+  a receiver is stopping and rolls back a failed pause.
+- Reloading the stations file reports the quick stations it stops, so the
+  OpenWebRX+ bridge sees them stop.
+- Dashboard restart requests (OpenWebRX+, the whole suite) work right after
+  the package is installed or upgraded, not only after a reboot.
+- Package installs from `01-install.sh --with-debs`, `build-debs.sh
+  --install` and `11-sdrdsp.sh` keep an edited `/etc/sdrbox/stations.yaml`
+  without stopping at dpkg's conffile prompt.
+- With the packages installed, the install scripts stop writing `/etc` and
+  `/usr/local` copies that hid the packaged blacklist, udev rule, units,
+  `sdr-record` and `sdr-check`; identical leftovers are removed.
+- The daily health check no longer FAILs RTL sticks that stations use,
+  still tests the free ones, and stops hung radio tools; the health-check
+  and first-boot units have start timeouts.
+- `sdrbox clean` exits 3 when the disk is still low, so a crash now fails
+  `sdrbox-clean.service`.
+- `apt purge sdrbox` removes the firewall and backup-timer links an admin
+  enabled; `uninstall.sh` removes every script it installed and no longer
+  stops halfway; `01-install.sh --skip-extras` without a list is an error.
+- Protect a dashboard transmission from launch through process exit. Slow
+  receiver shutdown leaves the full guard interval available.
+- Keep older benchmark reports with Unicode labels visible. The recorded
+  Lab demo now includes waterfalls for its synthetic captures.
+- Read the Live spectrum's cursor at the right FFT bin. The trace was
+  stretched by one bin across the span, so the cursor could read the level
+  of the neighbouring bin. The capture browser's waterfall now reads dBFS
+  like the live view; at 512 bins it read about 21 dB high.
+- Keep an Antenna survey's coverage result when the noise check returns a
+  partial or malformed reading. Such a line used to fail the whole survey
+  after the listening time; it is now skipped.
+- Refuse a Live spectrum gain that is not finite or not between -20 and
+  130 dB. Such a gain used to reach the radio driver unchecked.
+- `sdrdsp tx-test` refuses an `--lo-offset` and `--rate` pair that would
+  wrap the signal past half the sample rate, outside the checked band. It
+  also refuses a `--rate` the radio cannot send. Near a band's lower edge
+  the LO goes above the signal, so 2 m CW at 144.050 MHz can be sent.
+- TX guard: receivers are paused by distance from the edges of what goes on
+  air, LO included, so wide playbacks pause their neighbours. While the
+  Transmit page is on air, `/api/tx/begin` and `/api/tx/end` answer 409.
+  The page keeps each transmission 20 s inside `tx_guard: max_seconds`, so
+  receivers never resume during a transmission. Unticking the dummy-load box
+  drops an armed request.
+- The Transmit page's watchdog also counts on the monotonic clock, so a
+  wall clock stepped back (NTP, a boot without RTC) cannot hold it off.
+- `sdrdsp tx-test` refuses `--wpm` outside 5 to 60 and a negative
+  `--carrier-seconds` with a message instead of a traceback.
+- The Inventions panel clamps catalogue ratings to whole stars from 0 to 5
+  and escapes the run time, so a bad catalogue value can neither break the
+  list nor reach the page as markup.
+- Accept the id printed by `sdrbox captures list` in `captures show`,
+  `captures annotate` and `replay`. Ids were never found before; only paths
+  worked.
+- Stop re-reading every saved benchmark report and walking every capture
+  folder for each dashboard status update. Both are now cached. The
+  Benchmarks panel reads the newest 200 reports, at most 4 MiB each, and
+  compares at most eight. A report removed after it was ticked no longer
+  breaks Compare. A report opens only if the folder listing returned it,
+  and saved names keep an ASCII label of at most 64 characters.
+- Write annotations from a run even when a decode carries a malformed
+  duration, time or frequency. Such fields are left out instead of failing
+  the whole write. Show an error when the Keep button is refused.
+- Keep the live runs of stations that start with sdrbox: Lab showed them as
+  "interrupted, 0 s", and Compare counted no decodes.
+- Refuse an empty fox hunt reading instead of saving a blank row.
+- Say "counting again" after resetting the ADS-B comparison instead of "No
+  ADS-B station is running".
+- Stop the Ham radio page scrolling sideways when the weather service is
+  unreachable, and say "no data yet" when a source never answered.
+- Show a plain offline message when the RF map's open data cannot be
+  fetched.
+- Show schedule errors instead of failing silently, and report the result of
+  Rescan USB, Run now, Save note and Pagers Stop.
+- Keep phone controls on screen in the Sensors and Message log panels.
+- Make the message log's heading and info line agree on the total.
+- Respect `--no-autostart` during recovery. Keep automated retries, rule
+  starts and USB power cycles from interfering with an active TX guard.
+- Fetch satellite orbital elements again every 12 hours while sdrbox runs.
+  They were kept from startup, so passes drifted on a box left running for
+  weeks. A failed fetch keeps the old elements and shows a health warning.
+- Retry a scheduled run whose radio was off the bus every 30 seconds until
+  its window ends, instead of giving it up at the first try.
 
 ## [0.15.0] - 2026-12-19
 

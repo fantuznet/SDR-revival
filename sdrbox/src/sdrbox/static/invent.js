@@ -66,7 +66,9 @@
   let items = [], current = null, files = [], status = null;
   let armed = null;        // radio whose running job the next Start click replaces
   let liveFetched = 0, liveKey = "";
-  const stars = (n) => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
+  // Ratings come from sdrdsp's catalogue: clamp to a whole 0..5 so a bad value can neither throw nor inject markup.
+  const rating = (n) => Math.min(5, Math.max(0, Math.round(Number(n)) || 0));
+  const stars = (n) => "★".repeat(rating(n)) + `<span class="muted">${"★".repeat(5 - rating(n))}</span>`;
   const quickName = (name, dev) => `invent-${name}@${dev}`;
 
   let catalogueState = "loading";  // loading | ok | failed
@@ -124,7 +126,7 @@
     if (!current) return;
     renderList();
     $("iv-title").textContent = current.title;
-    $("iv-meta").innerHTML = `<b>${esc(current.name)}</b> · inventive ${current.inventiveness}/5 · useful ${current.usefulness}/5 · difficulty ${current.difficulty}/5<br>
+    $("iv-meta").innerHTML = `<b>${esc(current.name)}</b> · inventive ${rating(current.inventiveness)}/5 · useful ${rating(current.usefulness)}/5 · difficulty ${rating(current.difficulty)}/5<br>
       <span class="muted">Hardware:</span> ${esc(current.hardware)}`;
     const g = current.guide || {};
     const freqs = (g.freqs || []).map((f) => `<li><b>${esc(hz(f.freq))}</b>: ${esc(f.what)}</li>`).join("");
@@ -132,7 +134,10 @@
     const live = lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
       : lv.kind === "lines" && lv.feed ? `from a radio (${lv.span ? "power sweep " + esc(hz(lv.span[0])) + "-" + esc(hz(lv.span[1])) : esc(lv.feed) + " at " + esc(hz(lv.freq))}), or text lines: ${esc(lv.hint)}`
       : lv.kind === "lines" ? `text lines: ${esc(lv.hint)}` : `no: ${esc(lv.why || "")}`;
-    const radios = Object.entries(g.radios || {}).map(([d, why]) => `<li><b>${esc(d)}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
+    // Radio types that share an answer are listed together: the same reason four times reads as noise.
+    const byWhy = new Map();
+    for (const [d, why] of Object.entries(g.radios || {})) byWhy.set(why || "", [...(byWhy.get(why || "") || []), d]);
+    const radios = [...byWhy].map(([why, ds]) => `<li><b>${ds.map(esc).join(", ")}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
     $("iv-guide").innerHTML = (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
       (radios ? `<div><span class="muted">Radios:</span><ul style="margin:2px 0 4px;padding-left:18px">${radios}</ul></div>` : "") +
       `<div><span class="muted">Input:</span> ${esc(current.input)} <span class="muted">(${esc(g.input_kind || "")})</span></div>` +
@@ -217,7 +222,7 @@
   function showResult(res) {
     const head = `<div><span class="dot ${res.ok ? "ok" : "fail"}" style="display:inline-block"></span>
       <b>${esc(res.name)}</b> ${res.how === "demo" ? "demo" : "on " + esc(res.input || "")}: ${res.ok ? "ok" : "check failed"}
-      <span class="muted small">${res.seconds} s</span></div>`;
+      <span class="muted small">${esc(String(Number(res.seconds)))} s</span></div>`;
     const warns = (res.warnings || []).map((w) => `<div class="small" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join("");
     $("iv-result").innerHTML = head + warns + `<div id="iv-chart"></div>
       <details><summary class="small">Full result (JSON)</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:320px;overflow:auto">${esc(JSON.stringify(res.result, null, 2))}</pre></details>`;

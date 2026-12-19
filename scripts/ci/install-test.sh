@@ -249,6 +249,10 @@ check "OpenWebRX+ folder writable by group plugdev, restart unit enabled" \
   bash -c 'install -d -m 0755 /var/lib/openwebrx && chown root:root /var/lib/openwebrx && systemd-tmpfiles --create sdrbox.conf >/dev/null 2>&1; [[ $(stat -c %G:%a /var/lib/openwebrx) == plugdev:2775 ]] &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-openwebrx-restart.path &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-suite-restart.path'
+check "restart requests work without a reboot: postinst starts both path units" \
+  bash -c 'grep -q "deb-systemd-invoke start .sdrbox-openwebrx-restart.path. .sdrbox-suite-restart.path." /var/lib/dpkg/info/sdrbox.postinst &&
+           { ! test -d /run/systemd/system ||
+             { systemctl is-active --quiet sdrbox-openwebrx-restart.path && systemctl is-active --quiet sdrbox-suite-restart.path; }; }'
 check "boot-time profile units enabled" \
   bash -c 'test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile.service &&
            test -L /etc/systemd/system/multi-user.target.wants/sdrbox-profile-packages.service'
@@ -258,7 +262,7 @@ check "sdrbox profile export + show (no secrets inside)" bash -c \
 check "housekeeping timer enabled" test -L /etc/systemd/system/timers.target.wants/sdrbox-clean.timer
 check "sdrbox clean hands a root-made cache back to sdr" bash -c \
   'install -d -o root -g root /var/lib/sdrbox/context && touch /var/lib/sdrbox/context/x &&
-   sdrbox clean >/dev/null; rc=$?; [[ $rc -le 1 && $(stat -c %U /var/lib/sdrbox/context/x) == sdr ]] &&
+   sdrbox clean >/dev/null; rc=$?; [[ ( $rc == 0 || $rc == 3 ) && $(stat -c %U /var/lib/sdrbox/context/x) == sdr ]] &&
    sdrbox clean --last | grep -q owners_fixed'
 check "sdrbox storage status" sdrbox storage status
 check "GPU unit enabled, inert without NVIDIA's driver" bash -c \
@@ -437,11 +441,19 @@ if [[ "$MODE" == debs ]]; then
   fi
 
   info "Purge"
+  # As docs/security.md tells the admin to: purge must not leave their links behind.
+  # (the links `systemctl enable` makes; systemctl itself may be missing here).
+  check "admin enables the firewall and the backup timer" bash -c \
+    'install -d /etc/systemd/system/multi-user.target.wants /etc/systemd/system/timers.target.wants &&
+     ln -sf /usr/lib/systemd/system/sdr-box-firewall.service /etc/systemd/system/multi-user.target.wants/ &&
+     ln -sf /usr/lib/systemd/system/sdrbox-backup.timer /etc/systemd/system/timers.target.wants/'
   check "apt purge sdr-box sdrbox sdrdsp" apt-get purge -y -q sdr-box sdrbox sdrdsp
   for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/lib/python3/dist-packages/sdrbox \
            /usr/lib/python3/dist-packages/sdrdsp /usr/lib/sdr-box /etc/sdrbox /var/lib/sdrbox /var/lib/sdrbox-profile \
            /usr/lib/systemd/system/sdrbox.service /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service \
            /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer /usr/lib/modprobe.d/sdr-box-blacklist.conf \
+           /etc/systemd/system/multi-user.target.wants/sdr-box-firewall.service \
+           /etc/systemd/system/timers.target.wants/sdrbox-backup.timer \
            /etc/logrotate.d/sdr-box; do
     check "gone: $f" absent "$f"
   done

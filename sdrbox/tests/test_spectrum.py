@@ -100,10 +100,15 @@ def test_plan_for_radios_recordings_and_simulation(setup):
     assert argv[6:] == ["--source", "rtlsdr:serial=1", "--freq", "144800000", "--rate",
                         "2400000", "--bins", "1024", "--fps", "10", "--setting", "biastee=true"]  # fmt: skip
     assert params["device_key"] == "rtlsdr:1" and not params["simulated"]
-    _, argv, _ = ext.plan("device:far", {"freq": "145.5M", "gain": "20", "bins": "512"})
+    assert params["gain"] == "auto" and params["average"] == 4
+    _, argv, params = ext.plan("device:far", {"freq": "145.5M", "gain": "20", "bins": "512"})
     assert "rtlsdr:serial=2,remote=tcp://pi:55132" in argv
     assert argv[argv.index("--rate") + 1] == "1000000"  # the station's rate
     assert argv[-6:] == ["--bins", "512", "--fps", "10", "--gain", "20"]
+    assert params["gain"] == 20.0  # the page shows a fixed gain, so levels compare
+    _, argv, params = ext.plan("device:rtl", {"average": "16", "gain": "-5"})
+    assert argv[argv.index("--average") + 1] == "16" and params["average"] == 16
+    assert argv[argv.index("--gain") + 1] == "-5"
     cid = ext.catalog.scan()[0]["id"]
     key, argv, params = ext.plan(f"capture:{cid}", {"fps": "5"})
     assert key == f"capture:{cid}" and "--loop" in argv and params["label"] == "cap"
@@ -170,6 +175,12 @@ def test_plan_follows_the_radios_boards_clock_and_rates(tmp_path):
         ("device:rtl", {"fps": "nan"}, "fps must be", 400),
         ("device:rtl", {"freq": "abc"}, "frequency", 400),
         ("device:rtl", {"gain": "loud"}, "gain", 400),
+        ("device:rtl", {"gain": "nan"}, "gain must be auto", 400),
+        ("device:rtl", {"gain": "inf"}, "gain must be auto", 400),
+        ("device:rtl", {"gain": "500"}, "gain must be auto", 400),
+        ("device:rtl", {"average": "0"}, "average must be", 400),
+        ("device:rtl", {"average": "64"}, "average must be", 400),
+        ("device:rtl", {"average": "lots"}, "average must be", 400),
     ],
 )
 def test_plan_rejects(setup, source, q, match, status):
@@ -461,3 +472,19 @@ def test_extension_wiring():
     p = argparse.ArgumentParser()
     sp.add_serve_args(p)
     assert p.parse_args(["--no-spectrum"]).no_spectrum
+
+
+def test_retune_keeps_the_radio_when_the_old_feed_exits_late(setup):
+    """A retune reopens the radio under the same owner; the old feed's exit,
+    whenever it comes, must not free the lease the new feed holds."""
+    m, ext = setup
+    old, a = ext.open("device:rtl", {})
+    drain(a)
+    new, b = ext.open("device:rtl", {"gain": "20"})  # retuned: a new feed
+    assert new is not old
+    drain(b)
+    assert wait_for(lambda: old.done is not None, 5)
+    old.on_exit(old)  # the old feed's exit arriving (again) after the retune
+    assert m.leases.holder("rtlsdr:1") == sp.OWNER and new.proc.poll() is None
+    ext.close(new, b)
+    assert wait_for(lambda: m.leases.holder("rtlsdr:1") is None, 5)

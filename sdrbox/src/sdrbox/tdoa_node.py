@@ -54,7 +54,7 @@ from typing import Any
 
 from . import bench, sdrdsp_jobs
 from . import config as cfg
-from .leases import DeviceBusy
+from .leases import DeviceBusy, Lease
 from .units import parse_hz
 
 OWNER = "tdoa-node"
@@ -449,7 +449,7 @@ class Agent:
             # LeaseManager permits same-owner reentry, but this node has one radio.
             if any(r.state in ("waiting", "recording") for r in self.recordings.values()):
                 raise DeviceBusy(key, OWNER)
-            self.manager.leases.acquire(key, OWNER)  # DeviceBusy propagates
+            lease = self.manager.leases.acquire(key, OWNER)  # DeviceBusy propagates
             rec = Recording(
                 rid,
                 self.root / rid,
@@ -480,18 +480,18 @@ class Agent:
         if gain is not None:
             cmd += ["--gain", f"{gain:g}"]
         thread = threading.Thread(
-            target=self._record, args=(rec, key, cmd), name=f"tdoa-node-{rid}", daemon=True
+            target=self._record, args=(rec, lease, cmd), name=f"tdoa-node-{rid}", daemon=True
         )
         try:
             thread.start()
         except BaseException:
             with self._lock:
                 self.recordings.pop(rid, None)
-            self.manager.leases.release(key, OWNER)
+            self.manager.leases.release(key, OWNER, lease)
             raise
         return rec
 
-    def _record(self, rec: Recording, key: str, cmd: list[str]) -> None:
+    def _record(self, rec: Recording, lease: Lease, cmd: list[str]) -> None:
         files = []
         late_s = None
         error = None
@@ -523,7 +523,7 @@ class Agent:
         except Exception as exc:
             error = (str(exc) or type(exc).__name__)[-ERROR_MAX:]
         finally:
-            self.manager.leases.release(key, OWNER)
+            self.manager.leases.release(lease.device, OWNER, lease)
 
         # Readers poll state without the lock. Publish it last, after releasing
         # the radio and finishing any cleanup. Keep the ID and bytes reserved

@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = (ROOT / "scripts/01-install.sh").read_text(encoding="utf-8")
+LIB = (ROOT / "scripts/lib.sh").read_text(encoding="utf-8")
 
 
 class InstallerIdempotence(unittest.TestCase):
@@ -14,10 +15,14 @@ class InstallerIdempotence(unittest.TestCase):
         self.assertRegex(
             INSTALLER,
             re.compile(
-                r"install -D -m 0644 ../system/udev-60-sdr-box\.rules "
+                r"install_unpackaged 0644 ../system/udev-60-sdr-box\.rules "
                 r"/etc/udev/rules\.d/60-sdr-box\.rules"
             ),
         )
+        # install_unpackaged (lib.sh) creates missing parent folders.
+        body = LIB[LIB.index("install_unpackaged() {") :]
+        body = body[: body.index("\n}\n")]
+        self.assertIn('install -D -m "$mode" "$src" "$dest"', body)
 
 
 if __name__ == "__main__":

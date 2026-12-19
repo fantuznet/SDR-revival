@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import procio
+
 # x86-64 micro-architecture levels (the psABI levels compilers target),
 # as Linux names the flags in /proc/cpuinfo (sse3 = "pni", lzcnt = "abm").
 X86_LEVELS = (
@@ -189,13 +191,7 @@ def scipy_fft() -> dict:
 def _child(code: str, timeout: float = CHILD_TIMEOUT) -> dict:
     """Run a probe in a child process: a broken driver can crash or hang it, not us."""
     try:
-        r = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        r = procio.run_bounded([sys.executable, "-c", code], timeout=timeout)
     except subprocess.TimeoutExpired:
         return {
             "available": False,

@@ -396,7 +396,7 @@ def test_record_builds_the_sdrdsp_command(tmp_path, monkeypatch):
         seen["argv"] = argv
         return Done()
 
-    monkeypatch.setattr(gcli.subprocess, "run", fake_run)
+    monkeypatch.setattr(gcli.procio, "run_bounded", fake_run)
     meta = gcli.record("hackrf:serial=1", tmp_path, 1.0, ppm=2.5, meta=["station=gps@h"])
     assert meta == tmp_path / "x.sigmf-meta"
     a = seen["argv"]
@@ -437,7 +437,7 @@ def test_snapshot_centres_search_without_applying_driver_ppm(tmp_path, monkeypat
         spans.append(width)
         return {"ok": True}
 
-    monkeypatch.setattr(gcli.subprocess, "run", record)
+    monkeypatch.setattr(gcli.procio, "run_bounded", record)
     monkeypatch.setattr(receiver, "fix", fix)
     code, doc = run_cli(
         [

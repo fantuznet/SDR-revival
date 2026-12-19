@@ -26,7 +26,7 @@ from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .. import sigmf_io
+from .. import procio, sigmf_io
 
 ITEM = {  # SigMF datatype -> (GNSS-SDR item_type, data type adapter)
     "ci16_le": ("ishort", "Ishort_To_Complex"),
@@ -37,6 +37,10 @@ FIRST_FIX_S = 40.0  # GNSS-SDR needs this much signal before it can fix
 NMEA_MAX_BYTES = 1 << 20
 NMEA_MAX_LINE = 160
 NMEA_MAX_FIXES = 4096
+# GNSS-SDR's console reports every channel's tracking and each PVT epoch. A
+# long fix stays well below this; a run over it is stopped and reports no fix.
+RECEIVER_STDOUT_MAX = 8 * 1024 * 1024
+RECEIVER_STDERR_MAX = 2 * 1024 * 1024
 POSITION = re.compile(
     r"Position at (?P<when>\S+ \S+) UTC using (?P<n>\d+) observations is "
     r"Lat = (?P<lat>-?[\d.]+) \[deg\], Long = (?P<lon>-?[\d.]+) \[deg\], "
@@ -347,12 +351,11 @@ def fix(
     )
     timeout = timeout or 120 + 3 * seconds
     try:
-        proc = subprocess.run(
+        proc = procio.run_bounded(
             [binary, f"--config_file={conf}", f"--log_dir={work}"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
             timeout=timeout,
+            stdout_limit=RECEIVER_STDOUT_MAX,
+            stderr_limit=RECEIVER_STDERR_MAX,
             cwd=work,
         )
     except subprocess.TimeoutExpired:

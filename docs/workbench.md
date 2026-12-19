@@ -51,6 +51,7 @@ Add your own with `--meta key=value` on `sdrdsp record` (saved as
 ```sh
 sdrbox captures list                                # id, start, frequency, rate, length
 sdrbox captures show <capture>.sigmf-meta           # one capture's metadata and annotations
+sdrbox captures show 3f2a9c01b7d4                   # the same, by the id the list prints
 sdrbox replay /srv/sdr/recordings/meteor-iq/2026…sigmf-meta --station aprs
 sdrbox replay <capture> --station watch-2m --realtime
 ```
@@ -60,6 +61,10 @@ instead of the radio. No radio is opened, so a replay runs next to live
 stations. By default it runs as fast as the CPU allows; `--realtime` plays
 the recording at its own speed. The station's frequency has to be inside
 the recording.
+
+`show`, `replay` and `annotate` take a path or an id from `captures list`.
+An id is looked up in the same folders as the list: `recordings/` under
+`--data-dir` (default `/srv/sdr`) and the `workbench: captures:` folders.
 
 | Station | How it is replayed |
 | --- | --- |
@@ -119,14 +124,45 @@ Dire Wolf and multimon-ng lines cannot.
 On the **Lab** page (`/lab`), the **Captures** panel lists the recordings. Click one to see:
 
 - its waterfall, computed by `sdrdsp waterfall` from a memory map, so even a
-  large recording opens quickly;
+  large recording opens quickly. The line under it gives the time range shown
+  and what one pixel is worth (FFT bin width × row length), which is the
+  precision of any measurement;
 - the file's annotations (white) and the decodes of a replay run (orange),
   drawn on the waterfall;
 - a station picker (stations that cannot replay this recording are greyed
   out, with the reason), a *real time* box and **Replay**.
 
-The **Runs** panel lists live and replay runs. Click a number to see a run's
-decodes, or tick two and press **Compare**.
+The waterfall is a measuring tool, in the spirit of
+[inspectrum](https://github.com/miek/inspectrum):
+
+- **Hover** to read the frequency, the time in the recording and the level
+  under the pointer (`≤`/`≥` where the colour scale clips).
+- **Drag** a box to measure it: start and end time, Δt and 1/Δt, bandwidth
+  and centre frequency. *Symbols in box* splits the box into that many equal
+  parts, draws where each one starts and gives the symbol rate (Bd): line
+  the ticks up with the bits of a burst to read its baud rate. Esc or
+  **Clear** removes the box.
+- **Zoom to box**, or *Show from … s for … s*, recomputes the waterfall for
+  just that time slice at full resolution; **Whole recording** goes back.
+  A slice too short for 300 rows of 1024-point FFTs gets fewer rows (and,
+  when very short, a smaller FFT) rather than blank rows.
+
+The **Runs** list (under Captures) shows live and replay runs, with a
+station filter. Click a number to see a run's decodes, or tick two and
+press **Compare**. For two live runs the comparison counts only the decodes
+while both ran, and leaves out the replay-only rows (median level, replay
+speed). Stations that start with sdrbox keep their live run: starting the
+workbench closes only runs left over from an earlier start.
+
+A running replay has a **Stop**
+button. A finished replay of the open recording has **Write into
+recording**, which does what `sdrbox captures annotate` does, and **Remove
+from recording**, which takes that run's annotations out again (others
+stay). Only a replay of that same recording can be written into it: a live
+run's clock does not line up with the recording's samples. A recording with
+annotations is kept by
+[Clean up recordings](dashboard.md#clean-up-recordings) until they are
+removed.
 
 API (same login as the rest, POST needs the `X-Sdrbox` header):
 
@@ -135,6 +171,7 @@ API (same login as the rest, POST needs the `X-Sdrbox` header):
 | `GET /api/captures`, `GET /api/captures/{id}` | catalogue; one capture with its SigMF metadata, runs and replayable stations |
 | `GET /api/captures/{id}/waterfall?rows=&bins=&start=&seconds=` | waterfall, base64 bytes 0–255 |
 | `POST /api/captures/{id}/replay` `{"station": "aprs", "realtime": false}` | starts a replay, answers `{"run": 17}` |
+| `POST /api/captures/{id}/annotate` `{"run": 17}` (`"remove": true` to take them out) | writes a finished replay's decodes as SigMF annotations; answers `written`, `skipped` (no stream time) and the file's `total`. 409 for a running run or a run of another source, 429 while another annotation write runs |
 | `GET /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/stop` | runs, one run with decodes, stop a replay |
 | `GET /api/runs/compare?a=&b=` | comparison (JSON, plus a Markdown `text`) |
 

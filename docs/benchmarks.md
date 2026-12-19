@@ -14,8 +14,12 @@ sdrbox perf check a.json --baseline perf/baselines.json     # fail past the base
 sdrbox perf baseline a.json --baseline perf/baselines.json  # record a new baseline
 ```
 
-The **Benchmarks** panel on the dashboard's Lab page lists saved reports and compares them.
-No radio is opened and nothing is transmitted.
+The **Benchmarks** panel on the dashboard's Lab page lists saved reports from
+`--perf-dir` (default `/var/lib/sdrbox/perf`) and compares up to eight side
+by side, the first one ticked as the baseline. It reads the newest 200
+reports, each at most 4 MiB, and parses a file again only when it changes;
+the panel says when older reports are left out. No radio is opened and
+nothing is transmitted.
 
 ## What is measured
 

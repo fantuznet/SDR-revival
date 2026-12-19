@@ -147,6 +147,15 @@ def test_dashboard_replay_is_the_real_page(open_page):
     expect(pg.locator("#devices")).to_be_hidden()
 
 
+def test_dashboard_lab_replays_capture_waterfall(open_page):
+    pg = open_page("dashboard/lab.html")
+    pg.locator("#wb-caps tr[data-id]").first.click(timeout=10_000)
+    expect(pg.locator("#wb-axis")).to_contain_text("per pixel", timeout=10_000)
+    pg.locator("#wb-len").fill("0.1")
+    pg.locator("#wb-show").click()
+    expect(pg.locator("#wb-axis")).to_contain_text("not in this recording")
+
+
 def test_dashboard_spectrum_replays_rfmap_demo(open_page):
     """The replay keeps the empty real view and explicit demo town distinct."""
     pg = open_page("dashboard/spectrum.html")
@@ -160,3 +169,18 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
 
     pg.locator("#rm-demo").uncheck()
     expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
+
+
+def test_dashboard_system_page_replays(open_page):
+    """The System page draws every panel from the recording; its buttons
+    only say that this is a replay."""
+    pg = open_page("dashboard/system.html")
+    expect(pg.locator('#pages a[data-page="system"]')).to_have_attribute("aria-current", "page")
+    expect(pg.locator("#sy-st")).to_contain_text("Data folder", timeout=10_000)
+    expect(pg.locator("#sy-bk-list")).to_contain_text("No backups in this folder yet")
+    expect(pg.locator("#sy-bt tr").nth(1)).to_be_visible()
+    expect(pg.locator("#sy-al")).to_contain_text("No alerts: section")
+    expect(pg.locator("#sy-ho")).to_contain_text("Board:")
+    pg.click("#sy-dr-go")
+    expect(pg.locator("#replay-notice")).to_be_visible()
+    expect(pg.locator("#sy-dr-err")).to_contain_text("recorded demo")
