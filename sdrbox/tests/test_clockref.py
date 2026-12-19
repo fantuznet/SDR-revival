@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import socket
+import sys
 import threading
 import time
 from pathlib import Path
@@ -77,7 +78,11 @@ class FakeGpsd:
                 if not chunk:
                     break
                 self.watch += chunk
-            script(conn)
+            try:
+                script(conn)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.client_closed.set()  # the client hung up while we were sending
+                return
             # The client must close its end, whatever made it stop reading.
             conn.settimeout(5)
             while True:
@@ -85,7 +90,7 @@ class FakeGpsd:
                     if not conn.recv(65536):
                         self.client_closed.set()
                         break
-                except ConnectionResetError:
+                except (ConnectionResetError, ConnectionAbortedError):
                     self.client_closed.set()
                     break
         except OSError:
@@ -187,7 +192,12 @@ def test_gpsd_refused_connection():
     port = s.getsockname()[1]
     s.close()  # nothing listens there now
     out = gpsdo.read_gpsd(gpsdo.GpsdTarget("127.0.0.1", port))
-    assert not out["reachable"] and "connection refused" in out["error"]
+    assert not out["reachable"]
+    # Windows retries a refused SYN for about 2 s, past the 1 s connect budget.
+    words = (
+        ("connection refused", "no answer") if sys.platform == "win32" else ("connection refused",)
+    )
+    assert any(w in out["error"] for w in words), out["error"]
 
 
 class FakeSocket:
@@ -328,7 +338,8 @@ def test_usb_gnss_presence_only(tmp_path):
     usb(tmp_path, "1-1.2", "1dd2", "2211", "Mini GPS Reference Clock\x1b[2J")
     usb(tmp_path, "1-1.3", "1546", "01a8", "u-blox GNSS receiver")
     usb(tmp_path, "1-1.4", "1d50", "6089", "HackRF One")
-    usb(tmp_path, "1-1.2:1.0", "1dd2", "2211")  # an interface
+    if sys.platform != "win32":  # sysfs names an interface 1-1.2:1.0; Windows forbids ':'
+        usb(tmp_path, "1-1.2:1.0", "1dd2", "2211")
     got = gpsdo.usb_gnss(tmp_path)
     assert [g["path"] for g in got] == ["1-1.2", "1-1.3"]
     assert got[0]["maker"] == "Leo Bodnar Electronics"
