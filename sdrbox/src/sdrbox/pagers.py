@@ -7,7 +7,9 @@ EIA on request, as far as the installed multimon-ng has them) on DAPNET
 and the panel shows the latest ones and who is paged most. Recordings:
 sdrdsp's own POCSAG decoder (sdrdsp.gadgets.pocsag, every speed, two-bit
 error correction) reads a SigMF file from the data folder, so a page can be
-checked without multimon-ng and without a radio. The self-test sends
+checked without multimon-ng and without a radio; its FLEX and 5-tone
+decoders (sdrdsp.gadgets.flex and .selcall) read the same recording on
+request. The self-test sends
 made-up pages through noise and reads them back.
 
 Receive only. Pages that are not meant for the public (most non-amateur
@@ -28,6 +30,21 @@ DAPNET_HZ = 439_987_500
 SELCALL_MODES = ("ZVEI1", "ZVEI2", "ZVEI3", "DZVEI", "PZVEI", "EEA", "EIA", "CCIR")
 MODES = ("POCSAG512", "POCSAG1200", "POCSAG2400", "FLEX", "FLEX_NEXT", *SELCALL_MODES)
 DEFAULT_MODES = MODES[:3]
+DECODERS = ("pocsag", "flex", "selcall")  # sdrdsp's own, for recordings
+
+
+def parse_decoders(value: Any) -> list[str]:
+    """The recording decoders asked for (default POCSAG), refused if unknown."""
+    if value in (None, "", []):
+        return ["pocsag"]
+    items = value if isinstance(value, list) else str(value).split(",")
+    chosen = [str(v).strip().lower() for v in items if str(v).strip()]
+    bad = [v for v in chosen if v not in DECODERS]
+    if bad or not chosen or len(chosen) > len(DECODERS):
+        raise ValueError(f"decoders: some of {', '.join(DECODERS)}")
+    return list(dict.fromkeys(chosen))
+
+
 PROBE_TIMEOUT_S = 5.0
 # What a pager receiver may tune: VHF and UHF paging (and 70 cm DAPNET).
 FREQ_RANGE = (25e6, 1000e6)
@@ -220,9 +237,10 @@ def make_extension(args, config, manager):
 
         # -- recordings ------------------------------------------------------------
 
-        def decode(self, rel: str, freq: Any, baud: Any) -> dict:
+        def decode(self, rel: str, freq: Any, baud: Any, decoders: Any = None) -> dict:
             path = inside(data_dir, rel)
-            argv = ["pocsag", str(path)]
+            chosen = parse_decoders(decoders)
+            argv = ["pagers", str(path), "--decoders", ",".join(chosen)]
             if freq not in (None, ""):
                 argv += ["--freq", str(parse_freq(freq))]
             baud = str(baud or "auto")
@@ -295,7 +313,12 @@ def make_extension(args, config, manager):
             @app.post("/api/pagers/decode")
             async def decode(b: dict = Body(default={})):  # noqa: B008
                 return await asyncio.to_thread(
-                    answer, self.decode, str(b.get("path", "")), b.get("freq"), b.get("baud")
+                    answer,
+                    self.decode,
+                    str(b.get("path", "")),
+                    b.get("freq"),
+                    b.get("baud"),
+                    b.get("decoders"),
                 )
 
             @app.post("/api/pagers/cancel")

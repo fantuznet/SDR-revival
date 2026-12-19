@@ -147,3 +147,30 @@ def test_rfmap_reports_voids_between_otherwise_valid_cells(tmp_path):
         "has_voids": True,
     }
     json.dumps(res, allow_nan=False)
+
+
+def test_pagers_reads_pocsag_flex_and_5_tone_in_one_list(tmp_path, capsys):
+    import numpy as np
+
+    from sdrdsp import sigmf_io
+    from sdrdsp.gadgets import flex, pocsag, selcall
+
+    rate = 48000
+    tone = selcall.encode("12245", "CCIR", rate)
+    tone_iq = np.exp(2j * np.pi * 3000 * np.cumsum(tone / selcall.AMPLITUDE) / rate)
+    gap = np.zeros(rate // 2, np.complex64)
+    iq = np.concatenate(
+        [gap, pocsag.page_iq(8, "POCSAG one", "alpha", 1200, rate), gap,
+         flex.page_iq([{"capcode": 77, "kind": "alpha", "text": "FLEX two"}]), gap,
+         0.7 * tone_iq, gap]
+    ).astype(np.complex64)  # fmt: skip
+    sigmf_io.write_samples(tmp_path / "mix", iq, rate, 439.9875e6)
+    base = str(tmp_path / "mix.sigmf-meta")
+    assert panel.main(["pagers", base, "--decoders", "pocsag,flex,selcall"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    got = [(p["protocol"], str(p["ric"]), p["text"]) for p in res["pages"]]
+    assert got == [("POCSAG1200", "8", "POCSAG one"), ("FLEX1600", "77", "FLEX two"),
+                   ("CCIR", "12245", "")]  # fmt: skip
+    assert res["decoders"] == ["pocsag", "flex", "selcall"]
+    assert panel.main(["pagers", base, "--decoders", "morse"]) == 1
+    assert "decoders" in json.loads(capsys.readouterr().out)["error"]
