@@ -235,6 +235,7 @@ class Manager:
         """
         results: dict[str, str] = {}
         restart: list[str] = []
+        stopped: list[str] = []
         with self._lock:
             old = self.config
             for name, st in old.stations.items():
@@ -248,7 +249,7 @@ class Manager:
                 if new == st and same_device:
                     continue
                 self.supervisor.stop(name)
-                self.emit("stopped", station=name)
+                stopped.append(name)
                 if new is None:
                     results[name] = "stopped"
                 else:
@@ -256,9 +257,16 @@ class Manager:
             self.config = config
             for n, q in list(self.quick.items()):
                 if n in config.stations or q.device not in config.devices:
+                    job = self.supervisor.get(n)
+                    if job is not None and job.state not in ("finished", "failed", "stopped"):
+                        stopped.append(n)
                     self.supervisor.stop(n)
                     del self.quick[n]
             self.refresh()
+        # After the lock, as the other stop paths do: listeners (the
+        # OpenWebRX+ bridge, workbench, gain) may call back into the manager.
+        for name in stopped:
+            self.emit("stopped", station=name)
         for name in restart:
             try:
                 self.start_station(name)
