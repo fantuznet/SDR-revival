@@ -149,13 +149,21 @@ run `sdrbox firmware status` again.
   the external reference, but no signal now" means the GPSDO or cable went
   away since.
 - **HackRF**: `hackrf_clock -i` (CLKIN signal present or not). The HackRF
-  switches to CLKIN by itself when a stream starts.
-- **bladeRF 1**: not shown. Its VCTCXO tamer is set by the program that
-  opens it, so there is nothing stored to read.
+  switches to CLKIN by itself when a stream starts. With a PortaPack, its own
+  reference oscillator also shows up as a signal on CLKIN.
+- **bladeRF**: `bladeRF-cli -e "print vctcxo_tamer"` on a bladeRF 1 (the
+  tamer mode the FPGA holds now; there is no lock flag), `print clock_ref` and
+  `print clock_sel` on a bladeRF 2.0 micro (REFIN/ADF4002 lock, clock input).
+  Read only when an FPGA is loaded.
 
-When the stations file marks a radio `clock: external` and `status` finds it
-on its crystal, a note says so (the same check `sdrbox calibrate ppm` makes by
-measurement).
+A radio in use by another program cannot be read; `status` then shows its
+last reading and when it was taken ("last known 14:02:11: ..."). When the
+stations file marks a radio `clock: external` and `status` finds it on its
+crystal, a note says so (the same check `sdrbox calibrate ppm` makes by
+measurement), and so does a radio marked `clock: internal` that runs on the
+reference. `sdrbox clock` shows the same readings with the GPSDO's state from
+gpsd: see [clock-reference.md](clock-reference.md) for what each reading can
+and cannot tell.
 
 ### `sdrbox firmware calibrate airspy`
 

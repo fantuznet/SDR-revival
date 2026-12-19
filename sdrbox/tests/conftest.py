@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,11 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 # The position set from the dashboard (/var/lib/sdrbox/location.yaml) must not
 # leak into tests run on a real box; tests that set one point this elsewhere.
 os.environ["SDRBOX_LOCATION_FILE"] = "/nonexistent/sdrbox-tests/location.yaml"
+# Clock readings (clockref.py) kept by `sdrbox firmware status` and the dashboard:
+# a throwaway file, never the box's /var/lib/sdrbox/clockref.json.
+os.environ["SDRBOX_CLOCKREF_CACHE"] = os.path.join(
+    tempfile.mkdtemp(prefix="sdrbox-tests-"), "clockref.json"
+)
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stations.yaml"
 

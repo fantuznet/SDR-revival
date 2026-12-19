@@ -270,10 +270,12 @@ class Radio:
     fpga: str = ""
     fpga_source: str = ""
     usb_speed: str = ""
-    # Filled by `status`: clock source (Airspy R2, HackRF) and the Airspy's
-    # stored clock correction (airspy_cal.py).
+    # Filled by `status`: clock source (Airspy R2, HackRF, bladeRF) and the
+    # Airspy's stored clock correction (airspy_cal.py). clock_state is one of
+    # clockref.STATES (external, present, lost, crystal, unknown), "" = not read.
     clock: str = ""
     calibration: str = ""
+    clock_state: str = ""
 
     @property
     def target(self) -> str | None:
@@ -917,19 +919,32 @@ def _tty_ask(prompt: str) -> str:
 HACKRF_CLKIN = re.compile(r"CLKIN status:\s*(.+)", re.I)
 
 
+# airspy_cal.ClockState (source, signal on the input now) -> clockref state
+AIRSPY_STATES = {
+    ("external", True): "external",
+    ("external", False): "lost",
+    ("crystal", True): "present",
+    ("crystal", False): "crystal",
+}
+
+
 def probe_clocks(radios: list[Radio], runner: Runner) -> None:
-    """Clock source of each Airspy R2 and HackRF, and each Airspy's stored correction.
+    """Clock source of each Airspy R2, HackRF and bladeRF, and each Airspy's stored
+    correction.
 
     Read-only: airspy_si5351c and airspy_spiflash -r on an Airspy, hackrf_clock -i
-    on a HackRF. A radio another program holds is skipped (the tools could not
-    open it).
+    on a HackRF, bladeRF-cli -e "print ..." on a bladeRF (firmware_bladerf.py).
+    A radio another program holds is skipped (the tools could not open it).
     """
     for r in radios:
         if r.users:
             continue
         if r.kind == "airspy":
             if r.board != "Airspy Mini":  # the Mini has no clock input
-                r.clock = airspy_cal.clock_state(r.serial, runner).describe()
+                state = airspy_cal.clock_state(r.serial, runner)
+                r.clock = state.describe()
+                if r.clock:
+                    r.clock_state = AIRSPY_STATES.get((state.source, state.signal_now), "unknown")
             cal, why = airspy_cal.read(r.serial, runner)
             if cal or "not installed" not in why:
                 r.calibration = cal.describe() if cal else f"unknown ({why})"
@@ -939,11 +954,39 @@ def probe_clocks(radios: list[Radio], runner: Runner) -> None:
             )
             m = HACKRF_CLKIN.search(text) if code == 0 else None
             if m and "no clock" in m.group(1).lower():
-                r.clock = "no reference on CLKIN: own crystal"
+                r.clock, r.clock_state = "no reference on CLKIN: own crystal", "crystal"
             elif m:
+                # The firmware picks its clock each time a stream starts
+                # (activate_best_clock_source): CLKIN when a signal is there.
                 r.clock = "10 MHz reference detected on CLKIN (used from the next stream start)"
+                if r.mayhem:
+                    # A PortaPack switches its own reference oscillator onto CLKIN
+                    # when no external clock was found: hackrf_clock sees it too.
+                    r.clock += (
+                        "; with a PortaPack this can also be its own reference oscillator: "
+                        "the screen shows EXT, PPK or HRF while a stream runs"
+                    )
+                r.clock_state = "present"
             elif code != 127:
                 r.clock = "CLKIN status unknown (hackrf_clock -i failed)"
+                r.clock_state = "unknown"
+        elif r.kind == "bladerf":
+            r.clock, r.clock_state = bladerf.clock_reference(r, runner)
+
+
+def remember_clocks(radios: list[Radio]) -> None:
+    """Keep each reading for `sdrbox clock` and the dashboard (clockref.Cache), and
+    show a busy radio's last reading with its time."""
+    from . import clockref
+
+    cache = clockref.Cache()
+    readings = clockref.readings_from(radios, cache, time.time())
+    cache.save(readings)
+    by_key = {x.key: x for x in readings}
+    for r in radios:
+        x = by_key.get(f"{r.kind}:{clockref.norm_serial(r.serial)}")
+        if x and not x.live and x.checked and not r.clock:
+            r.clock = f"last known {clockref.when_text(x.checked, time.time())}: {x.detail}"
 
 
 def _same_serial(a: str, b: str) -> bool:
@@ -963,6 +1006,8 @@ def clock_config_notes(radios: list[Radio], config_path: str | None) -> list[str
         return []
     if conf is None:
         return []
+    from . import clockref
+
     notes = []
     for name, spec in conf.devices.items():
         driver = spec.match.get("driver", "")
@@ -970,12 +1015,10 @@ def clock_config_notes(radios: list[Radio], config_path: str | None) -> list[str
         for r in radios:
             if r.kind != driver or not r.clock or (serial and not _same_serial(serial, r.serial)):
                 continue
-            locked = r.clock.startswith(("locked", "10 MHz reference detected"))
-            if spec.clock == "external" and not locked:
-                notes.append(
-                    f"devices: {name} is set to `clock: external`, but {r.board or r.kind} "
-                    f"{r.serial} is {r.clock.split(':')[0].split(';')[0]}"
-                )
+            label = f"{r.board or r.kind} {r.serial}".strip()
+            agrees, why = clockref.agreement(spec.clock, r.kind, r.clock_state, r.mayhem, label)
+            if agrees is False:
+                notes.append(f"devices: {name} {why}")
             if r.kind == "airspy" and spec.ppm and r.calibration[:1] in "+-":
                 notes.append(
                     f"devices: {name} sets ppm: {spec.ppm:g} and the Airspy also stores a "
@@ -997,6 +1040,7 @@ def cmd_status(
 ) -> int:
     radios, notes = detect(runner, sysfs, proc)
     probe_clocks(radios, runner)
+    remember_clocks(radios)
     notes.extend(clock_config_notes(radios, getattr(args, "config", None)))
     latest: dict[str, str] = {}
     if not args.offline:
@@ -1040,6 +1084,7 @@ def cmd_status(
                 "usb": r.usb,
                 "in_use_by": r.users,
                 "clock": r.clock,
+                "clock_state": r.clock_state,
                 "calibration": r.calibration,
                 "notes": r.notes,
             }
