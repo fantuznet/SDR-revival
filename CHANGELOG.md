@@ -58,9 +58,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Rescan USB, Run now, Save note and Pagers Stop.
 - Keep phone controls on screen in the Sensors and Message log panels.
 - Make the message log's heading and info line agree on the total.
-
-### Fixed
-
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
