@@ -18,6 +18,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+
+## [0.15.0] - 2026-12-19
+
+### Added
+
 - Read FLEX 1600 pages from a recording with the built-in decoder
   (`sdrdsp gadget flex decode`), and write test frames that multimon-ng
   reads. Each word is repaired up to two bits; a bad word costs only its page.
@@ -67,8 +72,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   digipeaters. Mic-E and compressed positions are stored with lat/lon.
 - A receive job started from a dashboard panel or a radio's feature menu
   (Pagers' Listen, for example) on the radio that transmits now starts
-  again after a transmission from the Transmit page. Freeing the HackRF or bladeRF for TX
-  forgot such a job: it stayed stopped, the radio sat idle, and a HackRF's
+  again after a transmission from the Transmit page. Freeing the HackRF or
+  bladeRF for TX forgot such a job: it stayed stopped, the radio sat idle,
+  and a HackRF's
   PortaPack kept showing the last transmit frequency. A station that cannot
   be resumed is now named in the live feed and in the TX audit log
   (`resume_errors`).
