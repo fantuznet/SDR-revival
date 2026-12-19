@@ -7,9 +7,9 @@ edit; the backup still has them.
 
 Only `stations:` entries change (plus `location:` from the RF map and GPS
 panels, a measured `ppm:` or a device clock expectation). Other devices and schedules
-are written back as they were read. The `args` key is refused here: extra
-command-line arguments are edited in the file itself, by someone with a
-shell on the box.
+are written back as they were read. Only a shell user on the box can set
+extra command-line arguments, resource limits, progress timeouts and the
+fixed edge IQ streaming policy.
 """
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ import yaml
 from . import config as cfg
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
-REFUSED_KEYS = ("args",)
+POLICY_KEYS = ("limits", "stall_timeout")
+REFUSED_KEYS = ("args", *POLICY_KEYS)
 
 
 class EditError(ValueError):
@@ -114,6 +115,12 @@ class StationsFile:
         return None
 
     # -- changing --------------------------------------------------------
+    def _check_policy(self, old: dict[str, Any], removing: bool) -> None:
+        if cfg.edge_iq(old):
+            raise EditError(f"Edit edge-iq stations only in {self.path}")
+        if removing and any(key in old for key in POLICY_KEYS):
+            raise EditError(f"Rename or delete stations with supervision settings in {self.path}")
+
     @_serialized
     def upsert(
         self,
@@ -131,6 +138,8 @@ class StationsFile:
             )
         if not isinstance(fields, dict):
             raise EditError("station must be a mapping of keys to values")
+        if cfg.edge_iq(fields):
+            raise EditError(f"Configure edge-iq only in {self.path}")
         refused = [k for k in REFUSED_KEYS if k in fields]
         if refused:
             raise EditError(
@@ -143,9 +152,18 @@ class StationsFile:
             raise EditError(f"unknown station {rename_from!r}")
         if name != old_key and name in stations:
             raise EditError(f"a station named {name!r} already exists")
+        old = stations.get(old_key) or {}
+        self._check_policy(old, removing=name != old_key)
         # Keys the editor does not show (args, say) survive an edit.
-        kept = {k: v for k, v in (stations.get(old_key) or {}).items() if k in REFUSED_KEYS}
+        kept = {k: v for k, v in old.items() if k in REFUSED_KEYS}
         clean = {k: v for k, v in fields.items() if v is not None and v != "" and v != []}
+        if (
+            old.get("command") == clean.get("command") == "multi"
+            and "channels" in old
+            and "channels" not in fields
+            and "receivers" not in clean
+        ):
+            kept["channels"] = old["channels"]
         new_entry = {**clean, **kept}
         # Keep the station's place in the file.
         stations = {(name if k == old_key else k): v for k, v in stations.items()}
@@ -159,6 +177,7 @@ class StationsFile:
         stations = dict(data.get("stations") or {})
         if name not in stations:
             raise EditError(f"unknown station {name!r}")
+        self._check_policy(stations[name], removing=True)
         del stations[name]
         data["stations"] = stations
         return self._save(data)

@@ -135,11 +135,11 @@ when adding [receiver supervision](https://github.com/fantuznet/SDR-revival/issu
 
 | Priority | Milestone | Acceptance check |
 | --- | --- | --- |
-| P1 | Detect stalled receivers | Stop a sample source, recover with a bounded retry budget, and leave an idle channel running. |
+| P1 | [Detect stalled receivers](station-health.md) | Stop a sample source, recover with a bounded retry budget, and leave an idle channel running. |
 | P1 | [Private backups](https://github.com/fantuznet/SDR-revival/issues/176) | Request, verify and preview on a packaged host. Keep archives private and restore at the console. |
-| P1 | Station resource limits | Reject unsupported limits before opening the device. Prove cleanup on failure, restart and stop. |
-| P2 | Shared captures | Route several channels through one capture and one exclusive radio lease. Test cancellation and aggregate limits. |
-| P2 | Receive-only edge streaming | Keep tuning under the operator’s control and bound stream size, concurrent readers and stalled transfers. |
+| P1 | [Station resource limits](station-limits.md) | Reject unsupported limits before opening the device. Prove cleanup on failure, restart and stop. |
+| P2 | [Shared captures](shared-capture.md) | Route several channels through one capture and one exclusive radio lease. Test cancellation and aggregate limits. |
+| P2 | [Receive-only edge streaming](edge-iq.md) | Keep tuning under the operator’s control and bound stream size, concurrent readers and stalled transfers. |
 
 Keep the hardware and browser checks above open until the corresponding
 field results are recorded. For the transmit follow-ups, verify national

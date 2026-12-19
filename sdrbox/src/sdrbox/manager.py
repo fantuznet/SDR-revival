@@ -9,8 +9,8 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from . import biastee, commands
-from .config import Config, Resolved, Station, resolve, unconfigured
+from . import biastee, commands, flowhealth
+from .config import Config, Resolved, Station, edge_iq, resolve, unconfigured
 from .inventory import Backend, discover_radios
 from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
@@ -124,6 +124,10 @@ class Manager:
                 raise StationError(f"unknown station {name!r}")
             run_as = st
             if label or extra:
+                if edge_iq(st.extra) or (
+                    extra and (edge_iq(extra) or {"limits", "stall_timeout"} & extra.keys())
+                ):
+                    raise StationError("Per-run overrides cannot change station policy or edge IQ")
                 run_as = replace(st, name=label or st.name, extra={**st.extra, **(extra or {})})
             job = self._start(st, run_as)
         self.emit("started", station=name, job=job)
@@ -153,11 +157,13 @@ class Manager:
 
     def start_quick(self, st: Station) -> Job:
         """Start a job from a radio's feature menu (capabilities.station_for)."""
-        if st.device not in self.config.devices:
-            raise StationError(f"unknown device {st.device!r}")
-        if st.name in self.config.stations:
-            raise StationError(f"{st.name!r} is a station in the stations file; start that")
+        if edge_iq(st.extra):
+            raise StationError("Configure edge-iq in the stations file on the receiver")
         with self._lock:
+            if st.device not in self.config.devices:
+                raise StationError(f"unknown device {st.device!r}")
+            if st.name in self.config.stations:
+                raise StationError(f"{st.name!r} is a station in the stations file; start that")
             old = self.quick.get(st.name)
             self.quick[st.name] = st
             try:
@@ -181,8 +187,26 @@ class Manager:
         r = self.resolved[st.device]
         try:
             argv = commands.build(run_as, r.device, r.spec, self.settings)
-        except commands.CommandError as exc:
+            watch = flowhealth.for_station(run_as, self.settings)
+        except ValueError as exc:
             raise StationError(str(exc)) from None
+        options = {}
+        if watch is not None:
+            options["flow_watch"] = watch
+        if "limits" in st.extra and not self.settings.demo:
+            options["limits"] = st.extra["limits"]
+        if (
+            run_as.run == "sdrdsp"
+            and run_as.extra.get("command") == "multi"
+            and "channels" in run_as.extra
+        ):
+            options["shared_capture"] = True
+        if run_as.run == "sdrdsp" and edge_iq(run_as.extra):
+            options["edge_iq"] = True
+        if options:
+            # Refuse a full budget before releasing another receiver. The
+            # supervisor rechecks under its lock when it takes the lease.
+            self.supervisor.check_capacity(st.name, key, **options)
         for hook in self.launch_hooks:
             try:
                 argv = hook(run_as, r, argv)
@@ -200,8 +224,10 @@ class Manager:
         # a view that let go, or OpenWebRX+ until the bridge restarts it.
         busy = bool(r.device and r.device.get("in_use"))
         handover = HANDOVER if (took_over or busy or borrowed not in (None, st.name)) else 0.0
+        if options.get("edge_iq"):
+            handover = 0.0  # a one-shot IQ transfer must never reopen itself
         job = self.supervisor.start(
-            st.name, key, argv, restart=commands.restarts(st), handover=handover
+            st.name, key, argv, restart=commands.restarts(st), handover=handover, **options
         )
         # A busy or still-stopping radio must retain the operator's intent.
         self.freed.discard(st.device)

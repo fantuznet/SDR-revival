@@ -134,6 +134,9 @@ window.sdrboxMapLink = {
   function row(m) {
     const x = m.meta || {};
     const head = [`<span class="tag">${esc(m.station)}</span>`];
+    if (["aprs", "signal", "morse"].includes(m.data?.event) && typeof m.data.channel === "string") {
+      head.push(`<span class="tag" title="Shared receiver channel">${esc(m.data.channel.slice(0, 32))}</span>`);
+    }
     if (KIND[x.kind] && x.kind !== String(m.station).toLowerCase()) head.push(`<span class="tag">${KIND[x.kind]}</span>`);
     if (x.ident) {
       const href = `/track?focus=${encodeURIComponent(x.kind + ":" + x.ident)}#p-tracks`;

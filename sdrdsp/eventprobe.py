@@ -14,7 +14,12 @@ from .events import EventDecoder, emit
 class EventProbe(gr.sync_block):
     def __init__(self, kind, rate, threshold_db=-40.0, freq=None, name=None, out=None):
         gr.sync_block.__init__(self, name="event_probe", in_sig=[np.complex64], out_sig=None)
-        self.decoder = EventDecoder(kind, rate, threshold_db, freq=freq, name=name)
+        if kind == "aprs":
+            from .afsk_rx import PacketEvents
+
+            self.decoder = PacketEvents(rate, freq, name)
+        else:
+            self.decoder = EventDecoder(kind, rate, threshold_db, freq=freq, name=name)
         self.out = out
 
     def work(self, input_items, output_items):

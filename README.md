@@ -325,6 +325,9 @@ Detailed reference:
 | [docs/nvidia.md](docs/nvidia.md) | **NVIDIA cards, Maxwell first** (GTX 745, GTX 750): the right driver branch (580 is the last) and its apt pin, NVK status per distribution, monitoring, limits, GTX 745 vs 750 speed |
 | [docs/system-tuning.md](docs/system-tuning.md) | **System limits for SDR**: USB buffers, autosuspend, socket buffers, CPU governor, zram, service limits on by default; real-time priority, writeback and IRQ balancing on request (`sdrbox tune`) |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, x86-64 vs ARM64; what each radio needs; tuning suggestions |
+| [Station health](docs/station-health.md) and [resource limits](docs/station-limits.md) | Opt-in progress checks, bounded restart attempts and Linux cgroup budgets |
+| [Shared capture](docs/shared-capture.md) and [edge IQ](docs/edge-iq.md) | Multiple receive channels on one radio or a fixed stream to a restricted SSH reader |
+| [Dashboard backups](docs/security.md#dashboard-backups) | Request a private snapshot from the System page and check it on the host |
 | [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |

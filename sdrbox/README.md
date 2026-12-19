@@ -153,6 +153,18 @@ antenna. Which radios have one and how each job gets it:
 AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng
 text lines are parsed into the same kind of message.
 
+## Unattended stations
+
+Enable [progress checks](../docs/station-health.md) only for stations
+with a periodic indicator. Linux hosts can also apply [per-station
+budgets](../docs/station-limits.md). The dashboard displays the operator’s
+settings. Configure these options in the station file.
+
+Use [shared capture](../docs/shared-capture.md) for several channels on a
+single receiver or [edge IQ](../docs/edge-iq.md) to send a fixed receive
+channel over SSH. The System page supports [private backup
+requests](../docs/security.md#dashboard-backups) with a separate local socket.
+
 ## Message store
 
 Every decode is kept in SQLite (`/var/lib/sdrbox/messages.db`, WAL mode;

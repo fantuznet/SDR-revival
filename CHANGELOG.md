@@ -13,6 +13,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Optional [stall recovery](docs/station-health.md) watches sample progress
+  or ADS-B writer updates. Quiet channels stay running. The dashboard
+  shows stalls and exhausted retry budgets.
+- [Per-station limits](docs/station-limits.md) use delegated Linux cgroups
+  to bound CPU, memory and task counts and set relative I/O weight.
+- One [shared capture](docs/shared-capture.md) can feed up to eight
+  named signal, Morse or APRS channels on one leased receiver.
+- A fixed [receive-only IQ stream](docs/edge-iq.md) supports a restricted
+  reader over SSH on Linux. The operator sets the frequency and duration.
+
 - An optional [local backup service](docs/security.md#dashboard-backups)
   lets the authenticated System page request a private snapshot, verify
   an archive and preview the file count. Restore stays on the host.

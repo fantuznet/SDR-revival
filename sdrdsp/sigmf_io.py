@@ -127,10 +127,17 @@ def add_annotations(base, annotations, replace_source=None) -> int:
     return len(merged)
 
 
-def read_meta(base) -> dict:
+def read_meta(base, *, max_bytes: int | None = None) -> dict:
     """Return {'data': Path, 'datatype', 'sample_rate', 'frequency', 'raw': dict}."""
     data_path, meta_path = paths(base)
-    raw = json.loads(meta_path.read_text())
+    if max_bytes is None:
+        raw = json.loads(meta_path.read_text())
+    else:
+        with meta_path.open("rb") as f:
+            text = f.read(max_bytes + 1)
+        if len(text) > max_bytes:
+            raise ValueError(f"SigMF metadata exceeds {max_bytes} bytes")
+        raw = json.loads(text)
     if not isinstance(raw, dict) or not isinstance(raw.get("global"), dict):
         raise ValueError(f"{meta_path}: not SigMF metadata (no 'global' object)")
     g = raw["global"]

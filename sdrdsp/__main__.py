@@ -166,6 +166,24 @@ def _rx_meter(rx):
     return report
 
 
+def _with_heartbeat(receivers, meter):
+    """One heartbeat per meter tick if every IQ probe consumed new samples."""
+    previous = [0] * len(receivers)
+
+    def report():
+        if meter:
+            meter()
+        try:
+            counts = [rx.level.nitems_read(0) for rx in receivers]
+        except (AttributeError, RuntimeError):
+            return
+        if counts and all(n > old for n, old in zip(counts, previous, strict=True)):
+            previous[:] = counts
+            print("sdrdsp: sample progress", file=sys.stderr, flush=True)
+
+    return report
+
+
 def cmd_rx(args):
     from gnuradio import gr
 
@@ -201,7 +219,8 @@ def cmd_rx(args):
         f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}",
         file=sys.stderr,
     )
-    _run(tb, args.seconds, _rx_meter(rx) if args.meter else None)
+    meter = _rx_meter(rx) if args.meter else None
+    _run(tb, args.seconds, _with_heartbeat([rx], meter) if args.heartbeat else meter)
 
 
 def _threshold(args):
@@ -212,11 +231,21 @@ def _threshold(args):
 
 
 def cmd_multi(args):
-    from .multi import apply_bias, build, load_config
+    from .multi import apply_bias, build, load_config, load_shared
 
-    cfg = load_config(args.config)
+    cfg = load_shared(args.config) if args.shared else load_config(args.config)
+    if args.heartbeat:
+        channels = 0
+        for r in cfg["receiver"]:
+            if r.get("enabled", True) is False:
+                continue
+            if r["device"].startswith("file:"):
+                raise ValueError("--heartbeat needs continuous live receivers")
+            channels += len(r.get("channel", []))
+        if not 1 <= channels <= 64:
+            raise ValueError("--heartbeat needs 1 to 64 active channels")
     apply_bias(cfg, args.receiver_bias)
-    tb, receivers = build(cfg, events=args.events, accel_mode=args.accel)
+    tb, receivers = build(cfg, events=args.events, accel_mode=args.accel, managed=args.shared)
     for name, engine, _ in tb.accel:
         why = f" ({engine.failure})" if engine.failure else ""
         print(f"{name}: shared channelizer on {engine.name}{why}", file=sys.stderr)
@@ -231,7 +260,10 @@ def cmd_multi(args):
             file=sys.stderr,
         )
 
-    _run(tb, args.seconds, meter if args.meter else None)
+    report = meter if args.meter else None
+    if args.heartbeat:
+        report = _with_heartbeat([r["rx"] for r in receivers], report)
+    _run(tb, args.seconds, report)
 
 
 def cmd_iq(args):
@@ -248,10 +280,16 @@ def cmd_iq(args):
     center = parse_hz(args.center) if args.center else None
     out_rate = parse_hz(args.channel)
     fd = sample_fd(fd_number(args.out))
+    if spec.kind == "airspy" and args.rate == "native":
+        from .devices import airspy_rate
+
+        rate = airspy_rate(spec.soapy_args())
+    else:
+        rate = parse_hz(args.rate) if args.rate else None
     src = open_source(
         spec,
         freq=center or freq,
-        rate=parse_hz(args.rate) if args.rate else None,
+        rate=rate,
         gain=args.gain,
         settings=_settings(args.setting),
         upconverter=parse_hz(args.upconverter),
@@ -647,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     rx.add_argument("--volume", type=float, default=1.0)
     rx.add_argument("--out", default="audio", help="audio | wav:<path> | udp:<host>:<port> | null")
     rx.add_argument("--meter", action="store_true", help="print channel level every second")
+    rx.add_argument("--heartbeat", action="store_true", help="report sample progress on stderr")
     rx.add_argument(
         "--realtime",
         action="store_true",
@@ -657,6 +696,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     mu = sub.add_parser("multi", help="several receivers and channels from one TOML file")
     mu.add_argument("config")
+    mu.add_argument("--shared", action="store_true", help="read one inline sdrbox channel plan")
     mu.add_argument(
         "--receiver-bias",
         action="append",
@@ -669,6 +709,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")
+    mu.add_argument("--heartbeat", action="store_true", help="report sample progress on stderr")
     mu.add_argument(
         "--events",
         choices=["signal", "morse"],
@@ -708,6 +749,10 @@ def build_parser() -> argparse.ArgumentParser:
     iq.add_argument("--out", default="fd:3", help="fd:<n> (default fd:3)")
     iq.add_argument("--realtime", action="store_true", help="play a recording at its real speed")
     iq.set_defaults(fn=cmd_iq)
+
+    from .edge_iq import add_parser as add_edge_iq
+
+    add_edge_iq(sub)
 
     ts = sub.add_parser("testsignal", help="write a synthetic SigMF recording (no hardware)")
     ts.add_argument("base", help="output path without extension")

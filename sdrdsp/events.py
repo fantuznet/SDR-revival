@@ -21,6 +21,7 @@ import numpy as np
 from . import morse
 
 KINDS = ("signal", "morse")
+MAX_MORSE_MARKS = 1024  # also bound uninterrupted keying on an unattended station
 
 _print_lock = threading.Lock()
 
@@ -153,7 +154,7 @@ class EventDecoder:
             ]
         self._marks.append((start, t))
         self._peak = max(self._peak, level)
-        return []
+        return self._flush() if len(self._marks) >= MAX_MORSE_MARKS else []
 
     def _flush_after(self) -> float:
         # Seven dot units separate words; wait for twice that, at least flush_s.

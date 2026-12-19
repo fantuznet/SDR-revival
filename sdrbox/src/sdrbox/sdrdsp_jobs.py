@@ -31,7 +31,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import biastee
+from . import biastee, edgeiq, shared
 from .units import parse_hz
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -39,7 +39,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .config import DeviceSpec, Station
     from .inventory import Device
 
-COMMANDS = ("rx", "record", "multi", "hunt", "invent")
+COMMANDS = ("rx", "record", "multi", "hunt", "invent", "edge-iq")
 # Inventions that run on live IQ from a radio, with their default frequency
 # (None: the station gives freq), analysis rate and block length. The same
 # table as sdrdsp/inventions/live.py LIVE (kind "iq"); a test keeps them equal.
@@ -144,11 +144,17 @@ def validate(raw: dict[str, Any]) -> None:
         events = raw.get("events", "signal")
         if events not in (*EVENT_KINDS, None, False, "none"):
             raise ValueError(f"events must be one of {', '.join(EVENT_KINDS)} or none")
+    if command == "edge-iq":
+        edgeiq.validate(raw)
     if command == "record" and raw.get("format", "ci16_le") not in FORMATS:
         raise ValueError(f"format must be one of {', '.join(FORMATS)}")
-    if command == "multi":
+    if command == "multi" and "channels" in raw:
+        shared.channels(raw)
+    elif command == "multi":
         if not raw.get("receivers"):
-            raise ValueError("sdrdsp multi needs receivers: <path to receivers.toml>")
+            raise ValueError("sdrdsp multi needs receivers: <path to receivers.toml> or channels")
+        if any(str(a).startswith("--sh") and "--shared".startswith(str(a)) for a in args):
+            raise ValueError("use channels for a shared capture instead of --shared")
         if source is not None:
             raise ValueError("sdrdsp multi takes its devices from the receivers file, not source")
     if command == "hunt":
@@ -184,7 +190,9 @@ def validate(raw: dict[str, Any]) -> None:
 
 def restarts(st: Station) -> bool:
     """rx and multi keep running; recordings and file replays end on their own."""
-    if st.extra.get("command") == "record":
+    if st.extra.get("command") in ("record", "edge-iq"):
+        return False
+    if st.extra.get("command") == "multi" and "channels" in st.extra and st.extra.get("seconds"):
         return False
     return st.extra.get("source") is None
 
@@ -264,14 +272,24 @@ def _record_meta(st: Station, dev: Device, spec: DeviceSpec) -> list[str]:
 
 def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     command = st.extra.get("command")
-    validate({**st.extra, "command": command, **({"freq": st.freq} if st.freq else {})})
+    validate(
+        {**st.extra, "command": command, "rate": st.rate, **({"freq": st.freq} if st.freq else {})}
+    )
     prefix = ["env", f"PYTHONPATH={s.sdrdsp_dir}", s.sdrdsp_python, "-m", "sdrdsp"]
     x = st.extra
+    if command == "edge-iq":
+        return assert_receive_only(edgeiq.command(st, s, edgeiq.arguments(st, dev, spec)))
     if command == "multi":
-        receivers = Path(str(x["receivers"])).expanduser()
-        argv = [*prefix, "multi", str(receivers)]
+        if "channels" in x:
+            plan = shared.plan(st, dev, spec, device_spec(st, dev, spec, s))
+            argv = [*prefix, "multi", "--shared", plan]
+        else:
+            receivers = Path(str(x["receivers"])).expanduser()
+            argv = [*prefix, "multi", str(receivers)]
         if x.get("events") in EVENT_KINDS:
             argv += ["--events", x["events"]]
+        if "stall_timeout" in x:
+            argv.append("--heartbeat")
         if x.get("seconds"):
             argv += ["--seconds", str(x["seconds"])]
         return assert_receive_only(argv)
@@ -283,6 +301,8 @@ def build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
     argv = [*prefix, command, target, str(st.freq)]
     if command == "rx":
         argv.append(x["mode"])
+        if "stall_timeout" in x:
+            argv.append("--heartbeat")
         if "center" in x:
             argv += ["--center", str(parse_hz(x["center"]))]
         argv += hardware_flags(st, spec, dev.driver if dev else "")
@@ -381,6 +401,7 @@ def assert_receive_only(argv: Iterable[str]) -> list[str]:
 
 
 _DEMO = {
+    "aprs": [{"event": "aprs", "src": "N0CALL-9", "dst": "APRS", "info": ">Simulated packet"}],
     "rx": [
         {"event": "signal", "state": "open", "t": 0.0, "level_db": -31.5},
         {"event": "signal", "state": "close", "t": 2.4, "duration_s": 2.4, "peak_db": -28.0},
@@ -410,8 +431,14 @@ def demo_code(st: Station, s: Settings) -> str:
             "time.sleep(20)\n"
             f"print(json.dumps({done!r}),flush=True)\n"
         )
-    samples = _DEMO["morse" if x.get("events") == "morse" else "rx"]
-    samples = [{**m, "freq": st.freq} for m in samples]
+    if x.get("command") == "multi" and "channels" in x:
+        samples = []
+        for ch in shared.channels({**x, "freq": st.freq, "rate": st.rate}):
+            events = _DEMO.get(ch["events"], _DEMO["rx"])
+            samples.extend({**m, "freq": ch["freq"], "channel": ch["name"]} for m in events)
+    else:
+        samples = _DEMO["morse" if x.get("events") == "morse" else "rx"]
+        samples = [{**m, "freq": st.freq} for m in samples]
     return (
         "import json,random,time\n"
         f"ms={samples!r}\n"
@@ -422,4 +449,6 @@ def demo_code(st: Station, s: Settings) -> str:
 
 
 def demo_command(st: Station, s: Settings) -> list[str]:
+    if st.extra.get("command") == "edge-iq":
+        return edgeiq.command(st, s, ["--simulate"])
     return [sys.executable, "-c", demo_code(st, s)]

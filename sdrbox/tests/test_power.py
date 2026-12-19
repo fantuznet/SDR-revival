@@ -116,6 +116,34 @@ def test_tick_cycles_a_failed_station_and_restarts_it():
     m.shutdown()
 
 
+@pytest.mark.parametrize("reason", ["limit_error", "stall_error"])
+def test_auto_power_leaves_local_policy_failures_alone(reason):
+    m, _ = make()
+    try:
+        job = m.supervisor.start("ism", m.device_key("rtl"), None)
+        m.supervisor.stop("ism")
+        job.state = "failed"
+        setattr(job, reason, True)
+        run = FakeRunner()
+        ext = power.PowerExtension(m, runner=run, settle=0)
+        assert ext.tick() == [] and not run.calls
+    finally:
+        m.shutdown()
+
+
+def test_auto_power_leaves_new_active_receiver_alone():
+    m, _ = make()
+    try:
+        m.supervisor.start("ism", m.device_key("rtl"), None)
+        m.supervisor.stop("ism").state = "failed"
+        m.supervisor.start("new", m.device_key("rtl"), None)
+        run = FakeRunner()
+        ext = power.PowerExtension(m, runner=run, settle=0)
+        assert ext.tick() == [] and not run.calls
+    finally:
+        m.shutdown()
+
+
 def test_tick_cycles_a_radio_that_dropped_off_while_in_use():
     m, backend = make()
     m.start_station("ism")

@@ -353,3 +353,58 @@ def _dedupe(frames: list[dict]) -> list[dict]:
 def escape(text: str) -> str:
     """Non-printable characters as <0xNN>, the way Dire Wolf prints them."""
     return "".join(c if " " <= c <= "~" else f"<0x{ord(c):02x}>" for c in text)
+
+
+class PacketEvents:
+    """APRS from a 48 kS/s narrowband IQ channel, including split packets.
+
+    One fixed IQ buffer per probe. Decode once per half-buffer, retain the
+    overlapping half (longer than the longest packet) and only remember UI
+    frames that could appear again in the next overlapping block.
+    """
+
+    def __init__(self, rate: int, freq: float, name: str):
+        if rate != AUDIO_RATE:
+            raise ValueError("APRS events need a 48 kS/s channel")
+        self.base = {"event": "aprs", "freq": round(freq), "channel": name}
+        self.step = int(OVERLAP_S * AUDIO_RATE)
+        self.buf = np.empty(2 * self.step, np.complex64)
+        self.used = self.start = 0
+        self.seen = {}
+
+    def feed(self, samples) -> list[dict]:
+        events = []
+        while len(samples):
+            n = min(len(samples), self.buf.size - self.used)
+            self.buf[self.used : self.used + n] = samples[:n]
+            self.used += n
+            samples = samples[n:]
+            if self.used == self.buf.size:
+                events.extend(self._decode())
+                self.buf[: self.step] = self.buf[self.step :]
+                self.start += self.step
+                self.used = self.step
+        return events
+
+    def finish(self) -> list[dict]:
+        events = self._decode()
+        self.used = 0
+        self.seen.clear()
+        return events
+
+    def _decode(self) -> list[dict]:
+        # The Receiver has already channelized and filtered the IQ.
+        audio = fm_demod(self.buf[: self.used])
+        rows = decode_audio(audio, AUDIO_RATE, self.start / AUDIO_RATE)
+        events = []
+        for row in rows:
+            if not row["ui"]:
+                continue
+            key, t = row["tnc2"], row["time"]
+            if t - self.seen.get(key, -DEDUPE_S) < DEDUPE_S:
+                continue
+            self.seen[key] = t
+            events.append({**self.base, **row})
+        retain = (self.start + self.step) / AUDIO_RATE - DEDUPE_S
+        self.seen = {key: t for key, t in self.seen.items() if t >= retain}
+        return events
