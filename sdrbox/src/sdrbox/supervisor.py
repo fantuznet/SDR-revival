@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import oscompat
-from .leases import LeaseManager
+from .leases import Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
     READ_CHUNK,
@@ -74,6 +74,9 @@ class Job:
     _message_sizes: deque = field(default_factory=deque, repr=False)
     _message_bytes: int = field(default=0, repr=False)
     missing: str | None = None  # a program the job needs that is not installed
+    # This job's own hold on the device: giving it back cannot free a lease a
+    # newer job of the same name took meanwhile.
+    lease: Lease | None = field(default=None, repr=False, compare=False)
 
     def cache_message(self, message: dict, encoded_bytes: int) -> None:
         """Keep a small recent sample without retaining an input-sized history."""
@@ -143,8 +146,8 @@ class Supervisor:
             old = self._jobs.get(name)
             if old and old.state in ("starting", "running", "restarting", "held"):
                 return old
-        self.leases.acquire(device, name)  # raises DeviceBusy
-        job = Job(name=name, device=device, argv=argv, restart=restart)
+        lease = self.leases.acquire(device, name)  # raises DeviceBusy
+        job = Job(name=name, device=device, argv=argv, restart=restart, lease=lease)
         if handover > 0:
             job.handover_until = time.monotonic() + handover
         with self._lock:
@@ -183,7 +186,7 @@ class Supervisor:
             thread.join(timeout + 1)
         if job.state not in ("finished", "failed"):
             job.state = "stopped"
-        self.leases.release(job.device, name)
+        self.leases.release(job.device, name, job.lease)
         return job
 
     def stop_all(self) -> None:
@@ -287,7 +290,7 @@ class Supervisor:
             job.log.append(f"exited with {code}; restart {job.restarts} in {delay:g}s")
             if stop.wait(delay):
                 return
-        self.leases.release(job.device, job.name)
+        self.leases.release(job.device, job.name, job.lease)
 
     def _line(self, job: Job, line: str) -> None:
         if len(line) > MAX_LOG_LINE_CHARS:

@@ -71,7 +71,11 @@ flowchart LR
 3. **Lease manager.** One device, one owner. Moving a device from
    OpenWebRX+ to a decoder releases it from the first before starting the
    second. Marking a device `free` stops everything on it so SDR++ or a
-   TX flowgraph can take it.
+   TX flowgraph can take it. Each take of a lease is a separate hold: an
+   owner may take a radio it already holds, and the radio is free again once
+   every hold is given back. A job, view or probe that ends late gives back
+   only its own hold, so it cannot free the radio under a newer job or view
+   with the same name.
 4. **Supervisor.** Runs each job as a child process (or a container for
    OpenWebRX+), restarts it with backoff if it dies, keeps its log tail.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section

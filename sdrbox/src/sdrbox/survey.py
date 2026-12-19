@@ -732,11 +732,11 @@ class Survey:
                     continue
                 target = f"{r.device.driver}:serial={r.device.serial}"
                 settings = [x for k, v in options.items() for x in ("--setting", f"{k}={v}")]
-            key = None
+            key = lease = None
             if not run["demo"]:
                 try:
                     key = self.manager.device_key(dev)
-                    self.manager.leases.acquire(key, OWNER)
+                    lease = self.manager.leases.acquire(key, OWNER)
                 except Exception as exc:
                     run["noise"][dev] = [{"error": f"radio busy: {exc}"}]
                     continue
@@ -760,8 +760,8 @@ class Survey:
                 ]
                 code, out = self.runner(argv, NOISE_TIMEOUT_S)
             finally:
-                if key:
-                    self.manager.leases.release(key, OWNER)
+                if key and lease is not None:
+                    self.manager.leases.release(key, OWNER, lease)
             if code:
                 run["noise"][dev] = [
                     {"error": f"Noise check failed (exit {code}). Check the radio and sample rate."}

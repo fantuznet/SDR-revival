@@ -53,6 +53,7 @@ from typing import Any
 
 from . import oscompat, units
 from .config import ConfigError
+from .leases import Lease
 from .paths import native
 from .processio import (
     MAX_LINE_BYTES,
@@ -704,11 +705,10 @@ class TxConsole:
         # The audit line comes first: if it cannot be written, nothing is sent.
         self.audit("fire", client=client, arm_id=armed.id, argv=argv, **req)
         guard_view = self.guard.begin(req["freq"], armed.device, seconds + START_SLACK + 30)
-        leased = False
+        leased: Lease | None = None
         try:
             if not self.simulated:
-                self.manager.leases.acquire(armed.device_key, OWNER)
-                leased = True
+                leased = self.manager.leases.acquire(armed.device_key, OWNER)
             proc = self.popen(
                 argv,
                 stdout=subprocess.PIPE,
@@ -720,8 +720,8 @@ class TxConsole:
                 **oscompat.GROUP,  # Ctrl-C from Stop reaches sdrdsp only
             )
         except Exception as exc:
-            if leased:
-                self.manager.leases.release(armed.device_key, OWNER)
+            if leased is not None:
+                self.manager.leases.release(armed.device_key, OWNER, leased)
             self.guard.end("TX console: the transmitter did not start")
             with contextlib.suppress(ConsoleError):
                 self.audit("failed", client=client, arm_id=armed.id, reason=str(exc))
@@ -805,7 +805,7 @@ class TxConsole:
             else:
                 tx.proc.send_signal(sig)
 
-    def _watch(self, tx: Transmission, leased: bool, tick: float = 0.2) -> None:
+    def _watch(self, tx: Transmission, leased: Lease | None, tick: float = 0.2) -> None:
         interrupted_at = None
         while tx.proc.poll() is None:
             now = self.clock()
@@ -829,7 +829,7 @@ class TxConsole:
             tx.output_done.wait(0.1)
         self._finish(tx, leased)
 
-    def _finish(self, tx: Transmission, leased: bool) -> None:
+    def _finish(self, tx: Transmission, leased: Lease | None) -> None:
         ended = self.clock()
         exit_code = tx.proc.poll()
         if tx.output_error and exit_code == 0:
@@ -838,8 +838,8 @@ class TxConsole:
         # current=None until the `ended` audit has either been fsynced or its
         # failure has been made visible in the final state and feed event.
         with self._transition_lock:
-            if leased:
-                self.manager.leases.release(tx.armed.device_key, OWNER)
+            if leased is not None:
+                self.manager.leases.release(tx.armed.device_key, OWNER, leased)
             resumed = self.guard.end(f"TX console: {tx.stop_reason or 'transmission ended'}")
             try:
                 ended_data = {

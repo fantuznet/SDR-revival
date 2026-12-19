@@ -182,3 +182,32 @@ def test_handover_does_not_rerun_a_finished_job(sup):
 def test_without_handover_a_crash_still_gives_up(sup):
     job = sup.start("crash", "hackrf:1", py("import sys; sys.exit(1)"), handover=0)
     assert wait_for(lambda: job.state == "failed")
+
+
+def test_late_release_of_a_failed_job_keeps_the_new_jobs_lease():
+    """start(name) between the old thread marking the job failed and giving the
+    lease back must not let the old thread free the new job's radio."""
+    leases = LeaseManager()
+    s = Supervisor(leases, backoff=(0.05,))
+    restarted = []
+    real_release = leases.release
+
+    def release(device, owner, *lease):
+        if not restarted:  # the old job thread, in its gap after state=failed
+            assert s.get("ism").state == "failed"
+            restarted.append(s.start("ism", "rtlsdr:1", None))  # held: no process
+        return real_release(device, owner, *lease)
+
+    leases.release = release
+    try:
+        old = s.start("ism", "rtlsdr:1", py("import sys; sys.exit(3)"), restart=False)
+        assert wait_for(lambda: restarted and old.exit_code == 3)
+        assert wait_for(lambda: not s._threads.get("ism") or not s._threads["ism"].is_alive())
+        new = restarted[0]
+        assert new is not old and new.state == "held"
+        assert leases.holder("rtlsdr:1") == "ism"  # still held for the new job
+        s.stop("ism")
+        assert leases.holder("rtlsdr:1") is None
+    finally:
+        leases.release = real_release
+        s.stop_all()

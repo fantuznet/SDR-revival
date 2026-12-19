@@ -461,3 +461,19 @@ def test_extension_wiring():
     p = argparse.ArgumentParser()
     sp.add_serve_args(p)
     assert p.parse_args(["--no-spectrum"]).no_spectrum
+
+
+def test_retune_keeps_the_radio_when_the_old_feed_exits_late(setup):
+    """A retune reopens the radio under the same owner; the old feed's exit,
+    whenever it comes, must not free the lease the new feed holds."""
+    m, ext = setup
+    old, a = ext.open("device:rtl", {})
+    drain(a)
+    new, b = ext.open("device:rtl", {"gain": "20"})  # retuned: a new feed
+    assert new is not old
+    drain(b)
+    assert wait_for(lambda: old.done is not None, 5)
+    old.on_exit(old)  # the old feed's exit arriving (again) after the retune
+    assert m.leases.holder("rtlsdr:1") == sp.OWNER and new.proc.poll() is None
+    ext.close(new, b)
+    assert wait_for(lambda: m.leases.holder("rtlsdr:1") is None, 5)
