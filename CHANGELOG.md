@@ -35,6 +35,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   The page keeps each transmission 20 s inside `tx_guard: max_seconds`, so
   receivers never resume during a transmission. Unticking the dummy-load box
   drops an armed request.
+- The Transmit page's watchdog also counts on the monotonic clock, so a
+  wall clock stepped back (NTP, a boot without RTC) cannot hold it off.
 
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.

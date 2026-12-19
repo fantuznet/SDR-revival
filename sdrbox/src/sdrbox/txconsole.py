@@ -243,6 +243,9 @@ class Transmission:
     started: float
     until: float
     lines: deque = field(default_factory=lambda: deque(maxlen=200))
+    # The same limit on the monotonic clock: a wall clock stepped back (NTP,
+    # RTC-less boot) must not keep the watchdog from firing.
+    deadline: float = float("inf")
     stop_reason: str | None = None
     ended: float | None = None
     exit_code: int | None = None
@@ -757,6 +760,7 @@ class TxConsole:
             raise ConsoleError(f"cannot start sdrdsp: {exc}", 500) from None
         now = self.clock()
         tx = Transmission(armed, proc, now, now + seconds + START_SLACK)
+        tx.deadline = time.monotonic() + seconds + START_SLACK
         self.current = tx
         threading.Thread(target=self._read, args=(tx,), name="tx-out", daemon=True).start()
         threading.Thread(
@@ -840,7 +844,8 @@ class TxConsole:
             now = self.clock()
             with self._transition_lock:
                 with self._lock:
-                    if tx.stop_reason is None and now >= tx.until:
+                    overdue = now >= tx.until or time.monotonic() >= tx.deadline
+                    if tx.stop_reason is None and overdue:
                         tx.stop_reason = "max_seconds"
                     stopping = tx.stop_reason is not None
                 if stopping:

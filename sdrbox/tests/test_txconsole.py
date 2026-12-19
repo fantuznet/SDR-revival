@@ -355,6 +355,18 @@ def test_playback_pauses_receivers_near_its_edges(tmp_path, sdrdsp_env):
     assert "l23" in a["will_pause"]
 
 
+def test_watchdog_fires_when_the_wall_clock_steps_back(tmp_path, sdrdsp_env):
+    now = [1_000_000.0]
+    _, guard, c = make(tmp_path, clock=lambda: now[0])
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    tx = c.current
+    now[0] -= 3600  # NTP steps the clock back an hour: tx.until is far away now
+    tx.deadline = 0  # ...but the planned length has passed on the monotonic clock
+    assert wait_for(lambda: c.current is None)
+    assert tx.stop_reason == "max_seconds" and guard.session is None
+
+
 def test_arm_expires_and_disarm(tmp_path, sdrdsp_env):
     now = [1000.0]
     _, _, c = make(tmp_path, clock=lambda: now[0])
