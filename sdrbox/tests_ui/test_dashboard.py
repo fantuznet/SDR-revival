@@ -7,6 +7,7 @@ SDRBOX_CHROMIUM=/path/to/chromium uses an installed browser instead.
 
 import contextlib
 import json
+import math
 import os
 import re
 import socket
@@ -340,11 +341,66 @@ def test_live_spectrum(page):
                   return c.getImageData(0, 0, c.canvas.width, 1).data.some((v, i) => i % 4 < 3 && v > 0); }""",
         timeout=15000,
     )
+    # Measuring: marker 1 on the strongest bin (the simulated beacon at
+    # -0.31 x rate), the floor, a channel power around it, then a CSV.
+    page.select_option("#sp-mode", "4")
+    page.click("#sp-pk")
+    meas = page.locator("#sp-meas")
+    expect(meas).to_contain_text("M1 144.05", timeout=5000)
+    expect(meas).to_contain_text("dBFS/Hz")
+    expect(meas).to_contain_text("S/N")
+    page.click("#sp-trace", position={"x": 600, "y": 80}, modifiers=["Shift"])
+    expect(meas).to_contain_text("M2")
+    expect(meas).to_contain_text("Δ")
+    page.check("#sp-peak")
+    page.check("#sp-min")
+    with page.expect_download() as dl:
+        page.click("#sp-csv")
+    lines = Path(dl.value.path()).read_text().splitlines()
+    assert lines[0] == "freq_hz,level_dbfs,max_hold,min_hold"
+    assert len(lines) == 1 + 1024
+    # Bin 0 is the lowest frequency, half the rate under the centre.
+    assert int(lines[1].split(",")[0]) == 144_800_000 - 1_200_000
     page.fill("#sp-freq", "145.5")
     page.press("#sp-freq", "Enter")
     expect(page.locator("#sp-info")).to_contain_text("145.500 MHz", timeout=15000)
+    expect(meas).to_contain_text("M1 144.05")  # markers stay at their frequency
+    expect(meas).to_contain_text("out of span", timeout=5000)
     page.click("#sp-stop")
     expect(page.locator("#sp-info")).to_have_text("Stopped.")
+
+
+def test_live_spectrum_measurement_maths(page):
+    """Bin frequencies, channel power and S/N, checked against known spectra."""
+    log_in(page)
+    go(page, "spectrum")
+    page.wait_for_function("() => window.sdrbox && sdrbox.spectrumMath", timeout=15000)
+    r = page.evaluate(
+        """() => {
+      const m = sdrbox.spectrumMath, h = {frequency: 100e6, sample_rate: 1.024e6};
+      const n = 1024, noise = -100, enbw = 1.5;
+      const flat = new Float32Array(n).fill(noise);
+      const tone = flat.slice(); tone[612] = -40;
+      const all = m.bandPower(flat, 0, n - 1, enbw);
+      const ch = m.channel(h, tone, m.binFreq(h, 612, n), 10e3, enbw);
+      const quiet = m.channel(h, flat, 100e6, 10e3, enbw);
+      return {first: m.binFreq(h, 0, n), centre: m.binFreq(h, 512, n),
+              back: m.nearestBin(h, m.freqAt(h, m.xOf(h, 100.1e6, 800, n), 800, n), n),
+              all, ch, quiet, floor: m.floor(tone), peak: m.peak(tone),
+              perHz: m.perHz(noise, h, n, enbw)};
+    }"""
+    )
+    assert r["first"] == 100e6 - 0.512e6 and r["centre"] == 100e6
+    assert r["back"] == 612  # 100.1 MHz is 100 kHz = 100 bins over the centre
+    # 1024 bins of -100 dB noise at ENBW 1.5: -100 + 10 log10(1024 / 1.5).
+    assert abs(r["all"] - (-100 + 10 * math.log10(1024 / 1.5))) < 0.01
+    assert r["peak"] == 612 and r["floor"] == -100
+    assert r["ch"]["bins"] == 9 and r["ch"]["width"] == 9000
+    assert abs(r["ch"]["power"] - (-40 - 10 * math.log10(1.5))) < 0.05
+    # The tone over the noise of the 9 bins: -41.76 - (-100 + 10 log10(9 / 1.5)).
+    assert abs(r["ch"]["snr"] - 50.46) < 0.05
+    assert r["quiet"]["snr"] is None
+    assert abs(r["perHz"] - (-100 - 10 * math.log10(1500))) < 0.01
 
 
 # -- the touch kiosk (/kiosk, docs/kiosk.md) -----------------------------
