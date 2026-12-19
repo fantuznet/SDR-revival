@@ -42,6 +42,7 @@ import math
 import os
 import secrets
 import shlex
+import sqlite3
 import stat
 import statistics
 import subprocess
@@ -51,8 +52,11 @@ from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from . import __version__, boxconf, oscompat
 from .extensions import Extension
@@ -299,12 +303,28 @@ def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) 
     }, metadata_bytes
 
 
+def _identity(info: os.stat_result) -> tuple[int, ...]:
+    """Recognise replacement and in-place edits, including same-size writes."""
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _sample_identity(meta: Path) -> tuple[int, ...] | None:
+    try:
+        info = meta.with_suffix(".sigmf-data").stat(follow_symlinks=False)
+    except OSError:
+        return None
+    return _identity(info) if stat.S_ISREG(info.st_mode) else None
+
+
 class Catalog:
     """Every .sigmf-meta under the capture folders, re-read only when it changes."""
 
     def __init__(self, dirs: Sequence[Path]):
         self.dirs = [Path(d) for d in dirs]
-        self._cache: OrderedDict[Path, tuple[float, dict]] = OrderedDict()
+        self._cache: OrderedDict[Path, tuple[tuple[int, ...], dict]] = OrderedDict()
+        self._by_id: dict[str, Path] = {}
+        self._last_scan: float | None = None
+        self._scan_lock = threading.Lock()
         self._lock = threading.Lock()
         self.partial = False
         self.reason: str | None = None
@@ -317,8 +337,8 @@ class Catalog:
 
     def _candidates(
         self, deadline: float
-    ) -> tuple[list[tuple[float, int, Path]], set[Path], set[str], int, int]:
-        heap: list[tuple[float, str, int, Path]] = []
+    ) -> tuple[list[tuple[os.stat_result, Path]], set[Path], set[str], int, int]:
+        heap: list[tuple[int, str, os.stat_result, Path]] = []
         seen: set[Path] = set()
         reasons: set[str] = set()
         entries = dirs = queued = 0
@@ -367,7 +387,7 @@ class Catalog:
                         continue
                     path = Path(entry.path)
                     seen.add(path)
-                    candidate = (info.st_mtime, str(path), info.st_size, path)
+                    candidate = (info.st_mtime_ns, str(path), info, path)
                     if len(heap) < CATALOG_MAX_FILES:
                         heapq.heappush(heap, candidate)
                     else:
@@ -375,48 +395,61 @@ class Catalog:
                         if candidate > heap[0]:
                             heapq.heapreplace(heap, candidate)
         return (
-            [(mtime, size, path) for mtime, _name, size, path in sorted(heap, reverse=True)],
+            [(info, path) for _, _, info, path in sorted(heap, reverse=True)],
             seen,
             reasons,
             min(entries, CATALOG_MAX_ENTRIES),
             dirs,
         )
 
+    def _entry(
+        self, meta: Path, st: os.stat_result, budget: _MetadataReadBudget | None = None
+    ) -> dict:
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > CAPTURE_META_MAX:
+            raise WorkbenchError("invalid capture metadata file")
+        key = _identity(st)
+        with self._lock:
+            hit = self._cache.get(meta)
+            if hit is not None:
+                self._cache.move_to_end(meta)
+        if hit and hit[0] == key:
+            # A recorder can append samples without touching its metadata.
+            samples = _sample_identity(meta)
+            if hit[1]["bytes"] == (samples[2] if samples else 0):
+                return hit[1]
+        info, _ = _describe_sized(meta, budget)
+        with self._lock:
+            self._cache[meta] = (key, info)
+            self._cache.move_to_end(meta)
+            while len(self._cache) > CATALOG_MAX_FILES:
+                self._cache.popitem(last=False)
+        return info
+
     def scan(self) -> list[dict]:
+        with self._scan_lock:
+            return self._scan()
+
+    def _scan(self) -> list[dict]:
         out = []
         deadline = time.monotonic() + CATALOG_SCAN_SECONDS
         candidates, seen, reasons, entries, dirs = self._candidates(deadline)
         invalid = 0
         budget = _MetadataReadBudget(CATALOG_MAX_META_BYTES)
-        for mtime, meta_size, meta in candidates:
-            with self._lock:
-                hit = self._cache.get(meta)
-                if hit is not None:
-                    self._cache.move_to_end(meta)
-            if hit and hit[0] == mtime:
-                out.append(hit[1])
-                continue
+        for st, meta in candidates:
             if time.monotonic() >= deadline:
                 reasons.add(f"scan time limit {CATALOG_SCAN_SECONDS:g} s reached")
                 break
-            if meta_size > CAPTURE_META_MAX:
-                invalid += 1
-                continue
             try:
-                info, _used = _describe_sized(meta, budget)
+                out.append(self._entry(meta, st, budget))
             except _MetadataBudgetExceeded:
                 reasons.add(f"metadata byte limit {CATALOG_MAX_META_BYTES} reached")
                 break
             except (OSError, WorkbenchError, ValueError, KeyError, TypeError):
                 invalid += 1
                 continue
-            with self._lock:
-                self._cache[meta] = (mtime, info)
-                self._cache.move_to_end(meta)
-                while len(self._cache) > CATALOG_MAX_FILES:
-                    self._cache.popitem(last=False)
-            out.append(info)
         with self._lock:
+            self._by_id = {item["id"]: Path(item["path"]) for item in out}
+            self._last_scan = time.monotonic()
             if not reasons:
                 for gone in set(self._cache) - seen:
                     del self._cache[gone]
@@ -432,7 +465,25 @@ class Catalog:
         return out
 
     def get(self, cid: str) -> dict | None:
-        return next((c for c in self.scan() if c["id"] == cid), None)
+        with self._lock:
+            path = self._by_id.get(cid)
+        if path is None:
+            # Discover direct links on cold start. Repeated misses share a
+            # bounded scan, refreshed by listing the catalogue or by status.
+            with self._scan_lock:
+                if self._last_scan is None or time.monotonic() - self._last_scan >= STATUS_SCAN_S:
+                    self._scan()
+                path = self._by_id.get(cid)
+            if path is None:
+                return None
+        try:
+            # A renamed folder replaced by a symlink changes the resolved ID.
+            if capture_id(path) != cid:
+                return None
+            item = self._entry(path, path.stat(follow_symlinks=False))
+            return item if item["id"] == cid else None
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            return None
 
     def resolve(self, ref: str) -> dict:
         """A capture id, or a path to x.sigmf-meta / x.sigmf-data / x."""
@@ -1562,7 +1613,22 @@ class WorkbenchExtension(Extension):
                 rows, bins, start, seconds = waterfall_request(rows, bins, start, seconds)
             except WorkbenchError as exc:
                 raise HTTPException(422, str(exc)) from None
-            key = (cid, c["modified"], rows, bins, start, seconds)
+            # Annotations and Keep are metadata-only edits. The renderer reads
+            # the samples plus just these three fields from SigMF metadata.
+            identity = _sample_identity(Path(c["path"]))
+            if identity is None:
+                raise HTTPException(422, "capture has no regular sample file")
+            key = (
+                cid,
+                identity,
+                c["datatype"],
+                c["sample_rate"],
+                c["frequency"],
+                rows,
+                bins,
+                start,
+                seconds,
+            )
             with self._lock:
                 hit = self._wf_cache.get(key)
                 if hit is not None:
@@ -1584,6 +1650,9 @@ class WorkbenchExtension(Extension):
                     )
                 except (WorkbenchError, ValueError) as exc:
                     raise HTTPException(500, str(exc)) from None
+                if _sample_identity(Path(c["path"])) != identity:
+                    # A recording can still be growing. Never cache a moving target.
+                    return res
                 size = len(json.dumps(res, separators=(",", ":"), default=str).encode())
                 with self._lock:
                     previous = self._wf_cache.pop(key, None)
@@ -1709,11 +1778,16 @@ def _context(args):
     from .commands import Settings
     from .store import default_path
 
-    conf = cfg.load(args.config)
-    settings = (
-        Settings(data_dir=Path(args.data_dir)) if getattr(args, "data_dir", None) else Settings()
-    )
-    store = Store(default_path(conf, getattr(args, "db", None)))
+    try:
+        conf = cfg.load(args.config)
+        settings = (
+            Settings(data_dir=Path(args.data_dir))
+            if getattr(args, "data_dir", None)
+            else Settings()
+        )
+        store = Store(default_path(conf, getattr(args, "db", None)))
+    except (OSError, ValueError, sqlite3.Error, yaml.YAMLError) as exc:
+        raise WorkbenchError(str(exc)) from None
     return conf, settings, store
 
 
@@ -1856,8 +1930,24 @@ def cmd_replay(args, out) -> int:
     return 0 if run["state"] == "done" else 1
 
 
-def cmd_runs_list(args, out) -> int:
-    _, _, store = _context(args)
+def _with_run_store(command):
+    """Share CLI setup, error status and connection lifetime across runs commands."""
+
+    @wraps(command)
+    def run(args, out) -> int:
+        try:
+            _, _, store = _context(args)
+            with contextlib.closing(store):
+                return command(args, out, store)
+        except (WorkbenchError, sqlite3.Error) as exc:
+            out.write(f"error: {exc}\n")
+            return 2
+
+    return run
+
+
+@_with_run_store
+def cmd_runs_list(args, out, store: Store) -> int:
     runs = store.runs(args.station, args.kind, args.limit)
     if args.json:
         for r in runs:
@@ -1875,8 +1965,8 @@ def cmd_runs_list(args, out) -> int:
     return 0
 
 
-def cmd_runs_show(args, out) -> int:
-    _, _, store = _context(args)
+@_with_run_store
+def cmd_runs_show(args, out, store: Store) -> int:
     r = store.run(args.run)
     if r is None:
         out.write(f"error: no run {args.run}\n")
@@ -1888,23 +1978,19 @@ def cmd_runs_show(args, out) -> int:
     return 0
 
 
-def cmd_runs_compare(args, out) -> int:
-    _, _, store = _context(args)
+@_with_run_store
+def cmd_runs_compare(args, out, store: Store) -> int:
     a, b = store.run(args.a), store.run(args.b)
     if a is None or b is None:
         out.write("error: no such run\n")
         return 2
-    try:
-        res = compare_runs(
-            a,
-            store.run_messages(args.a, MAX_COMPARE_MESSAGES + 1),
-            b,
-            store.run_messages(args.b, MAX_COMPARE_MESSAGES + 1),
-            args.tolerance,
-        )
-    except WorkbenchError as exc:
-        out.write(f"error: {exc}\n")
-        return 2
+    res = compare_runs(
+        a,
+        store.run_messages(args.a, MAX_COMPARE_MESSAGES + 1),
+        b,
+        store.run_messages(args.b, MAX_COMPARE_MESSAGES + 1),
+        args.tolerance,
+    )
     out.write(json.dumps(res, indent=2, default=str) + "\n" if args.json else compare_text(res))
     return 0
 

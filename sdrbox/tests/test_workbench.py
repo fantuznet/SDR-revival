@@ -848,3 +848,91 @@ def test_status_reuses_the_catalogue_count(served, monkeypatch):
     t = wb.time.monotonic() + wb.STATUS_SCAN_S + 1
     monkeypatch.setattr(wb.time, "monotonic", lambda: t)
     assert served.ext.status()["captures"] == 2 and len(scans) == 3
+
+
+def test_indexed_capture_rechecks_the_file_without_rescanning(tmp_path, monkeypatch):
+    path = write_capture(tmp_path / "a", seconds=0.001)
+    cid = wb.capture_id(path)
+    cat = wb.Catalog([tmp_path])
+    scans = []
+    discover = cat._candidates
+    monkeypatch.setattr(cat, "_candidates", lambda deadline: scans.append(1) or discover(deadline))
+    item = cat.get(cid)
+    assert item["annotations"] == 0 and cat.get(cid) is item
+    assert cat.get("unknown") is None
+    data = path.with_suffix(".sigmf-data")
+    data.write_bytes(b"1234")
+    assert cat.get(cid)["bytes"] == 4
+    raw = json.loads(path.read_text())
+    raw["annotations"] = [{"core:label": "test"}]
+    path.write_text(json.dumps(raw))
+    assert cat.get(cid)["annotations"] == 1
+    path.unlink()
+    assert cat.get(cid) is None
+    assert len(scans) == 1
+    assert cat.scan() == [] and not cat._by_id
+
+
+def test_catalog_index_drops_ids_outside_current_partial_view(tmp_path, monkeypatch):
+    write_capture(tmp_path, name="a", seconds=0.001)
+    write_capture(tmp_path, name="b", seconds=0.001)
+    cat = wb.Catalog([tmp_path])
+    first, second = cat.scan()
+    monkeypatch.setattr(wb, "CATALOG_MAX_FILES", 1)
+    (visible,) = cat.scan()
+    hidden = first if first != visible else second
+    assert cat.partial and cat.get(hidden["id"]) is None
+    assert cat.get(visible["id"]) == visible
+
+
+def test_waterfall_cache_follows_samples_and_processing_fields(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    path = Path(entry["path"])
+    data = path.with_suffix(".sigmf-data")
+    url = f"/api/captures/{entry['id']}/waterfall"
+    assert served.get(url).status_code == 200
+    raw = json.loads(path.read_text())
+    raw["annotations"] = [{"core:label": "mark"}]
+    raw["global"]["sdrbox:keep"] = True
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    assert len(served.calls) == 1
+    replaced = data.with_suffix(".new")
+    replaced.write_bytes(bytes(data.stat().st_size))
+    replaced.replace(data)
+    assert served.get(url).status_code == 200
+    raw["global"]["core:sample_rate"] = 96000
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    raw["captures"][0]["core:frequency"] = 100000
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    assert len(served.calls) == 4
+    data.unlink()
+    assert served.get(url).status_code == 422
+
+
+def test_waterfall_does_not_cache_a_growing_recording(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    url = f"/api/captures/{entry['id']}/waterfall"
+    original = served.ext.runner
+
+    def growing(argv, timeout):
+        with Path(entry["path"]).with_suffix(".sigmf-data").open("ab") as f:
+            f.write(b"1234")
+        return original(argv, timeout)
+
+    served.ext.runner = growing
+    for _ in range(2):
+        assert served.get(url).status_code == 200
+    assert len(served.calls) == 2 and not served.ext._wf_cache
+
+
+@pytest.mark.parametrize("command", [("list",), ("show", "1"), ("compare", "1", "2")])
+def test_runs_cli_reports_setup_errors(tmp_path, command):
+    config = tmp_path / "stations.yaml"
+    for text in (None, "stations: [", json.dumps(STATIONS)):
+        if text:
+            config.write_text(text)
+        code, result = run("--config", str(config), "runs", *command, "--db", str(tmp_path))
+        assert code == 2 and result.startswith("error: ") and "Traceback" not in result

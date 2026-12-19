@@ -66,6 +66,13 @@ the recording.
 An id is looked up in the same folders as the list: `recordings/` under
 `--data-dir` (default `/srv/sdr`) and the `workbench: captures:` folders.
 
+The dashboard indexes capture IDs during a catalogue scan. Opening a listed
+capture checks its current files directly. Refresh Captures after adding a
+recording to make its ID available immediately. Otherwise an unknown ID
+can trigger a new scan after 30 seconds. If a scan reaches its time, file
+or metadata budget, the API marks the list as partial and returns HTTP 503
+for unresolved IDs.
+
 | Station | How it is replayed |
 | --- | --- |
 | `run: sdrdsp`, `command: rx` | The same `sdrdsp rx` with `source: file:…`. Signal and Morse events carry their time in the recording (`t`). |
@@ -146,6 +153,10 @@ The waterfall is a measuring tool, in the spirit of
   just that time slice at full resolution; **Whole recording** goes back.
   A slice too short for 300 rows of 1024-point FFTs gets fewer rows (and,
   when very short, a smaller FFT) rather than blank rows.
+
+Adding annotations or marking a capture to keep reuses its cached
+waterfall. New samples, a replacement recording, a changed sample format,
+rate or centre frequency, or new display parameters require a fresh render.
 
 The **Runs** list (under Captures) shows live and replay runs, with a
 station filter. Click a number to see a run's decodes, or tick two and

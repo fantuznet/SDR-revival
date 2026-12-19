@@ -328,3 +328,35 @@ def test_routes_limit_listing_and_compare_and_cache_summaries(tmp_path, monkeypa
     ext._count = (0.0, 3)  # stale: status refreshes, still without re-parsing
     monkeypatch.setattr(perf.time, "monotonic", lambda: perf.STATUS_CACHE_S + 1)
     assert ext.status()["reports"] == 3 and loads == []
+
+
+def test_report_listing_limits_scanned_entries_and_comparison_walks(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+
+    for i in range(7):
+        perf.save(report(f"r{i}", 1), tmp_path)
+    ext = perf.PerfExtension(tmp_path)
+    ext._host = {"arch": "x86_64"}
+    app = FastAPI()
+    ext.routes(app)
+    scans = []
+    scandir = perf.os.scandir
+
+    def count(folder):
+        if folder == tmp_path:
+            scans.append(1)
+        return scandir(folder)
+
+    monkeypatch.setattr(perf.os, "scandir", count)
+    monkeypatch.setattr(perf, "MAX_REPORT_ENTRIES", 4)
+    monkeypatch.setattr(perf, "MAX_REPORTS", 2)
+    with TestClient(app) as client:
+        result = client.get("/api/perf").json()
+        assert result["partial"] and result["total"] == 4 and len(result["reports"]) == 2
+        ids = ",".join(item["id"] for item in result["reports"])
+        assert client.get(f"/api/perf/compare?ids={ids}").status_code == 200
+        assert len(scans) == 2
+        assert client.get("/api/perf/perf-missing").status_code == 503
+        monkeypatch.setattr(perf, "MAX_SUMMARY_BYTES", 1)
+        listing = client.get("/api/perf").json()
+        assert listing["partial"] and listing["reports"] == []

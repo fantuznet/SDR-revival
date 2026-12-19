@@ -46,7 +46,8 @@
     // A report deleted since it was ticked would make Compare fail.
     const ids = new Set(res.reports.map((p) => p.id));
     for (let i = picked.length - 1; i >= 0; i--) if (!ids.has(picked[i])) picked.splice(i, 1);
-    const more = res.total > res.reports.length ? ` Showing the newest ${res.reports.length} of ${res.total}.` : "";
+    const more = res.partial ? " Partial listing. Check folder access and move older reports to an archive." :
+      res.total > res.reports.length ? ` Showing the newest ${res.reports.length} of ${res.total}.` : "";
     $("perf-note").innerHTML = `Reports from <code>sdrbox perf run</code> in <code>${esc(res.dir || "")}</code>. Tick up to ${MAX} to compare (the first ticked is the baseline).${esc(more)}`;
     $("perf-host").innerHTML = `<b>This machine:</b> ${esc(h.os)} · ${esc(h.arch)} · ${esc(h.cpu)} ×${esc(h.cores)} · ${esc(h.mem_gb)} GB
       · SIMD ${esc((h.simd || []).join(", ") || "-")}${h.cpu_level ? ` (${esc(h.cpu_level)})` : ""}

@@ -37,6 +37,7 @@ saved as JSON under --out; the dashboard lists saved reports (/api/perf).
 from __future__ import annotations
 
 import contextlib
+import heapq
 import http.client
 import json
 import os
@@ -69,6 +70,8 @@ SCHEMA = 1
 # side. /api/status gives the count from a cache refreshed every
 # STATUS_CACHE_S instead of parsing every report once a second.
 MAX_REPORTS = 200
+MAX_REPORT_ENTRIES = 10_000
+MAX_SUMMARY_BYTES = 32 << 20
 MAX_REPORT_BYTES = 4 << 20
 MAX_COMPARE = 8
 STATUS_CACHE_S = 30.0
@@ -719,15 +722,43 @@ def summary(report: dict) -> dict:
     }
 
 
-def report_paths(out_dir: Path) -> list[Path]:
-    """Saved report files, newest first (their names start with the time)."""
+def _report_listing(out_dir: Path, wanted: set[str] | None = None) -> tuple[list[Path], int, bool]:
+    """Bound directory work even when unrelated files outnumber reports.
+
+    Retain the newest visible names in a heap, or just the requested names
+    for a comparison. A partial count is a lower bound.
+    """
+    paths: list[Path] = []
+    total = 0
+    partial = False
     try:
-        return sorted(
-            (p for p in out_dir.glob("perf-*.json") if REPORT_ID.fullmatch(p.stem)),
-            reverse=True,
-        )
+        with os.scandir(out_dir) as entries:
+            for n, entry in enumerate(entries):
+                if n >= MAX_REPORT_ENTRIES:
+                    partial = True
+                    break
+                if not entry.name.endswith(".json") or not REPORT_ID.fullmatch(entry.name[:-5]):
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                total += 1
+                if wanted is not None:
+                    if entry.name[:-5] in wanted:
+                        paths.append(Path(entry.path))
+                elif len(paths) < MAX_REPORTS:
+                    heapq.heappush(paths, Path(entry.path))
+                else:
+                    heapq.heappushpop(paths, Path(entry.path))
+    except FileNotFoundError:
+        pass
     except OSError:
-        return []
+        partial = True
+    return sorted(paths, reverse=True), total, partial
+
+
+def report_paths(out_dir: Path) -> list[Path]:
+    """Newest visible report files first (their names start with the time)."""
+    return _report_listing(out_dir)[0]
 
 
 def list_reports(out_dir: Path, limit: int | None = None) -> list[tuple[Path, dict]]:
@@ -761,16 +792,22 @@ class PerfExtension(Extension):
             self._host = host_info()
         return self._host
 
-    def summaries(self) -> tuple[list[dict], int]:
-        """The newest MAX_REPORTS reports' summaries, parsing only files that
-        are new or changed, and how many report files there are in all."""
-        paths = report_paths(self.out_dir)
+    def summaries(self) -> tuple[list[dict], int, bool]:
+        """Summaries, report count and whether a scan budget was reached."""
+        paths, total, partial = _report_listing(self.out_dir)
+        remaining = MAX_SUMMARY_BYTES
         out, cache = [], {}
-        for path in paths[:MAX_REPORTS]:
+        for path in paths:
             try:
                 st = path.stat()
             except OSError:
                 continue
+            if st.st_size > MAX_REPORT_BYTES:
+                continue
+            if st.st_size > remaining:
+                partial = True
+                break
+            remaining -= st.st_size
             key = (st.st_mtime_ns, st.st_size)
             with self._lock:
                 hit = self._summaries.get(path)
@@ -778,8 +815,8 @@ class PerfExtension(Extension):
                 summ = hit[1]
             else:
                 try:
-                    summ = {"id": path.stem, **summary(load(path))}
-                except (OSError, ValueError):
+                    summ = {"id": path.stem, **summary(load(path, st.st_size))}
+                except (OSError, ValueError, TypeError, AttributeError):
                     summ = None
             cache[path] = (key, summ)
             if summ is not None:
@@ -787,7 +824,7 @@ class PerfExtension(Extension):
         with self._lock:
             self._summaries = cache
             self._count = (time.monotonic(), len(out))
-        return out, len(paths)
+        return out, total, partial
 
     def status(self) -> dict:
         with self._lock:
@@ -802,27 +839,34 @@ class PerfExtension(Extension):
 
         @app.get("/api/perf")
         def perf_list():
-            reports, total = self.summaries()
+            reports, total, partial = self.summaries()
             return {
                 "host": self.host(),
                 "reports": reports,
                 "total": total,
+                "partial": partial,
                 "limit": MAX_REPORTS,
                 "dir": str(self.out_dir),
             }
 
-        def get(report_id: str) -> dict:
-            if not REPORT_ID.fullmatch(report_id):
+        def selected(ids: list[str]) -> list[dict]:
+            if any(not REPORT_ID.fullmatch(i) for i in ids):
                 raise HTTPException(400, "bad report id")
-            # Open only a file the folder listing returned, never a path
-            # built from the request.
-            path = next((p for p in report_paths(self.out_dir) if p.stem == report_id), None)
-            if path is None:
-                raise HTTPException(404, f"no report {report_id}")
-            try:
-                return load(path)
-            except (OSError, ValueError):
-                raise HTTPException(404, f"no report {report_id}") from None
+            # One bounded directory scan per request. Never construct a path
+            # from a request ID, even if the report is outside the newest 200.
+            paths, _, partial = _report_listing(self.out_dir, set(ids))
+            found = {p.stem: p for p in paths}
+            reports = []
+            for report_id in ids:
+                if report_id not in found:
+                    if partial:
+                        raise HTTPException(503, "report listing is partial")
+                    raise HTTPException(404, f"no report {report_id}")
+                try:
+                    reports.append(load(found[report_id]))
+                except (OSError, ValueError):
+                    raise HTTPException(404, f"no report {report_id}") from None
+            return reports
 
         @app.get("/api/perf/compare", response_class=PlainTextResponse)
         def perf_compare(ids: str):
@@ -831,12 +875,12 @@ class PerfExtension(Extension):
                 raise HTTPException(400, "no report ids")
             if len(wanted) > MAX_COMPARE:
                 raise HTTPException(400, f"at most {MAX_COMPARE} reports side by side")
-            reports = [get(i) for i in wanted]
+            reports = selected(wanted)
             return PlainTextResponse(compare(reports), media_type="text/markdown")
 
         @app.get("/api/perf/{report_id}")
         def perf_get(report_id: str):
-            return get(report_id)
+            return selected([report_id])[0]
 
 
 def add_serve_args(parser) -> None:
