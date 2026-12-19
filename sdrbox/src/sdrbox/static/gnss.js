@@ -52,7 +52,7 @@
     }
     if (!last) return "No measurement on this radio yet.";
     const parts = [last.simulated || last.fix?.simulated || view.simulated ? "Simulated" : "Last measurement"];
-    parts.push(new Date(last.time * 1000).toLocaleString());
+    parts.push(sdrbox.when(last.time));
     const p = last.fix?.position;
     if (last.fix?.ok && p) {
       parts.push(p.lat.toFixed(6) + ", " + p.lon.toFixed(6) + " · " + Math.round(p.alt) + " m",

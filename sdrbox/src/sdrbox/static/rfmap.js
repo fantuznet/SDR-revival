@@ -496,7 +496,7 @@
         rows.map(r => {
           const setup = [r.device, r.antenna, r.gain == null ? "" : r.gain + " dB", r.bias_tee == null ? "" : r.bias_tee ? "DC on" : "DC off", r.simulated ? "simulated" : ""].filter(Boolean).join(" · ");
           return `<tr><td>${frequencyButton(r.freq)}</td><td>${esc(setup)}</td><td>${esc(r.count)}</td><td>${esc(r.median_db)} dBFS</td>
-            <td>${esc(r.latest_db)} dBFS${r.clip_pct >= 0.01 ? " · clipping" : ""}<br>${esc(new Date(r.time * 1000).toLocaleString())}</td></tr>`;
+            <td>${esc(r.latest_db)} dBFS${r.clip_pct >= 0.01 ? " · clipping" : ""}<br>${esc(sdrbox.when(r.time))}</td></tr>`;
         }).join("") + "</table>" : "<p>Use Measure here or import measured points to build a profile.</p>";
   }
   $("rm-ham-import").addEventListener("click", () => {
@@ -531,7 +531,7 @@
     const status = [];
     if (feed) {
       status.push(feed.enabled ? (feed.available ? "Daily updates on" : "Daily updates paused") : "Daily updates off");
-      status.push(feed.updated ? "Downloaded " + new Date(feed.updated * 1000).toLocaleString() : "No local copy");
+      status.push(feed.updated ? "Downloaded " + sdrbox.when(feed.updated) : "No local copy");
       if (!feed.available) status.push(feed.reason);
       else if (cooling) status.push("Refresh available in " + Math.ceil(feed.retry_after / 60) + " min");
     }
@@ -1149,7 +1149,7 @@
     const cv = $("rm-canvas"), k = cv.width / w;
     const dot = dotAt(x * k, y * k);
     if (dot) {
-      const d = dot.pt, when = d.time ? new Date(d.time * 1000).toLocaleString() : "";
+      const d = dot.pt, when = d.time ? sdrbox.when(d.time) : "";
       tip.innerHTML = `<b>Measured ${d.floor_db} dBFS</b> (${d.rel_db >= 0 ? "+" : ""}${d.rel_db} dB against the survey's median)<br>
         ${esc(hz(d.freq))} · ${esc(d.device)}${d.gain != null ? ` at gain ${d.gain}` : ""} · ${esc(d.source)}${d.simulated ? " · simulated" : ""}<br>
         <span class="muted">${esc(when)} · ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</span>`;

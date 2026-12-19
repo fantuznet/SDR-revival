@@ -17,7 +17,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   const icons = {weather: "☂", tyre: "◎", doorbell: "♪", meter: "▤", security: "⚑", other: "?"};
-  const when = (t) => new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  const when = (t) => sdrbox.when(t);
   let last = 0;
 
   async function load() {

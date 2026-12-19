@@ -23,10 +23,11 @@
         <details style="margin-top:6px"><summary class="small">Metadata</summary><table id="wb-meta" class="small"></table></details>
       </div>
     </div>
-    <h2>Runs</h2>
+    <h2 id="wb-runs-head" style="margin-top:22px">Runs <span class="sub">every start of a station and every replay</span></h2>
     <div class="card">
-      <div class="row" style="margin-top:0;align-items:center;gap:8px">
-        <span class="muted small" style="flex:1">Every start of a station and every replay. Tick two to compare.</span>
+      <div class="row" style="margin-top:0;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="muted small" style="flex:1">Tick two runs to compare them.</span>
+        <select id="wb-filter" aria-label="Show the runs of one station" title="Show the runs of one station" style="flex:0 0 auto;width:auto"><option value="">All stations</option></select>
         <button id="wb-compare" disabled>Compare</button>
       </div>
       <div style="max-height:260px;overflow:auto;margin-top:6px"><table id="wb-runs"></table></div>
@@ -35,9 +36,9 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let current = null, wf = null, overlayRun = null, lastRuns = 0;
-  const picked = new Set();
+  const picked = new Set(), knownStations = new Set();
 
-  const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString() : "-";
+  const fmtTime = (t) => sdrbox.when(t, {seconds: true});
   const fmtBytes = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : (n / 1e3).toFixed(0) + " kB";
   const label = (m) => m.label || m.data?.text || m.ident || m.kind;
 
@@ -151,11 +152,19 @@
 
   async function loadRuns() {
     lastRuns = Date.now();
-    const r = await api("/api/runs?limit=40");
+    const only = $("wb-filter").value;
+    const r = await api("/api/runs?limit=40" + (only ? "&station=" + encodeURIComponent(only) : ""));
     if (!r.ok) { sdrbox.patch($("wb-runs"), `<tr><td class="empty">${esc((await r.json()).detail)}</td></tr>`); return; }
     const {items} = await r.json();
+    for (const x of items) knownStations.add(x.station);
+    sdrbox.patch($("wb-filter"), `<option value="">All stations</option>` + [...knownStations].sort().map((st) =>
+      `<option value="${esc(st)}"${st === only ? " selected" : ""}>${esc(st)}</option>`).join(""));
+    if (!items.length) {
+      sdrbox.patch($("wb-runs"), `<tr><td class="empty">${only ? `No runs of ${esc(only)} yet.` : "No runs yet: start a station or replay a recording."}</td></tr>`);
+      return;
+    }
     sdrbox.patch($("wb-runs"), "<tr><th></th><th>#</th><th>Kind</th><th>Station</th><th>Source</th><th>Started</th><th>Length</th><th>Decodes</th><th>State</th></tr>" +
-      items.map((x) => `<tr><td><input type="checkbox" data-run="${x.id}" ${picked.has(x.id) ? "checked" : ""}></td>
+      items.map((x) => `<tr><td><input type="checkbox" data-run="${x.id}" aria-label="Pick run ${x.id} to compare" ${picked.has(x.id) ? "checked" : ""}></td>
         <td><a href="#" data-show="${x.id}" style="color:var(--accent)">${x.id}</a></td><td><span class="tag">${esc(x.kind)}</span></td>
         <td>${esc(x.station)}</td><td class="small">${esc(x.kind === "replay" ? x.source.split("/").pop() : x.source)}</td>
         <td class="small">${fmtTime(x.started)}</td><td>${(((x.ended || Date.now() / 1000) - x.started)).toFixed(0)} s</td>
@@ -178,8 +187,8 @@
     $("wb-out").innerHTML = `<b>Run ${run.id}</b> <span class="muted">${esc(run.kind)} of ${esc(run.station)} · ${esc(run.state)}
       · ${run.messages} decodes${run.meta?.host ? ` · ${esc(run.meta.host.os)} ${esc(run.meta.host.arch)}` : ""}</span>
       <div style="max-height:220px;overflow:auto;margin-top:6px"><table>
-      <tr><th>Time</th><th>Kind</th><th>Ident</th><th>Decode</th></tr>${run.items.map((m) =>
-        `<tr title="${esc(JSON.stringify(m.data))}"><td class="small">${typeof m.data.t === "number" ? m.data.t.toFixed(2) + " s" : new Date(m.time * 1000).toLocaleTimeString()}</td>
+      <tr><th>Time</th><th>Kind</th><th>Ident</th><th>Decode</th></tr>${run.items.length ? "" : `<tr><td colspan="4" class="empty">${run.state === "running" ? "No decodes yet." : "This run decoded nothing."}</td></tr>`}${run.items.map((m) =>
+        `<tr title="${esc(JSON.stringify(m.data))}"><td class="small">${typeof m.data.t === "number" ? m.data.t.toFixed(2) + " s" : esc(sdrbox.when(m.time, {seconds: true}))}</td>
         <td><span class="tag">${esc(m.kind)}</span></td><td><b>${esc(m.ident)}</b></td><td>${esc(label(m))}</td></tr>`).join("")}</table></div>`;
   }
 
@@ -195,18 +204,20 @@
       <tr><th></th><th>Run ${c.a.id} (${esc(c.a.kind)})</th><th>Run ${c.b.id} (${esc(c.b.kind)})</th></tr>
       <tr><td class="muted">Station / source</td>${side(c.a)}${side(c.b)}</tr>
       <tr><td class="muted">Machine</td><td>${esc(c.a.host?.os || "-")} ${esc(c.a.host?.arch || "")}</td><td>${esc(c.b.host?.os || "-")} ${esc(c.b.host?.arch || "")}</td></tr>
-      <tr><td class="muted">Decodes</td><td><b>${c.a.messages}</b> (${c.a.per_minute}/min)</td><td><b>${c.b.messages}</b> (${c.b.per_minute}/min)</td></tr>
+      <tr><td class="muted"${c.overlap_s != null ? ' title="Two live runs: only the decodes while both were running count"' : ""}>Decodes${c.overlap_s != null ? " while both ran" : ""}</td><td><b>${c.a.messages}</b> (${c.a.per_minute}/min)</td><td><b>${c.b.messages}</b> (${c.b.per_minute}/min)</td></tr>
       ${Object.entries(c.by_kind).map(([k, v]) => `<tr><td class="muted">${esc(k)}</td><td>${v.a}</td><td>${v.b}</td></tr>`).join("")}
-      <tr><td class="muted">Median level</td><td>${c.a.median_level ?? "-"} dB</td><td>${c.b.median_level ?? "-"} dB</td></tr>
-      <tr><td class="muted">Replay speed</td><td>${c.a.stats?.realtime_x ?? "-"}×</td><td>${c.b.stats?.realtime_x ?? "-"}×</td></tr>
+      ${c.a.median_level != null || c.b.median_level != null ? `<tr><td class="muted">Median level</td><td>${c.a.median_level ?? "-"} dB</td><td>${c.b.median_level ?? "-"} dB</td></tr>` : ""}
+      ${c.a.kind === "replay" || c.b.kind === "replay" ? `<tr><td class="muted">Replay speed</td><td>${c.a.kind === "replay" ? (c.a.stats?.realtime_x ?? "-") + "×" : "live"}</td><td>${c.b.kind === "replay" ? (c.b.stats?.realtime_x ?? "-") + "×" : "live"}</td></tr>` : ""}
       <tr><td class="muted">Only here</td><td>${c.only_a}</td><td>${c.only_b}</td></tr>
       <tr><td class="muted"></td><td>${list(c.only_a_items)}</td><td>${list(c.only_b_items)}</td></tr></table>
       <div class="muted" style="margin-top:6px">${c.common} decodes in both${c.overlap_s != null ? `, over the ${c.overlap_s} s both ran` : ""}${c.level_delta_db != null ? `; run ${c.a.id} hears common signals ${c.level_delta_db > 0 ? "+" : ""}${c.level_delta_db} dB vs run ${c.b.id}` : ""}.</div>`;
   };
 
+  $("wb-filter").onchange = () => loadRuns();
   loadCaptures();
   sdrbox.panels.push({
     render(status) {
+      for (const st of status.stations || []) if (st.name && !st.name.startsWith("invent-")) knownStations.add(st.name);
       if (status.workbench) $("wb-count").textContent = `${status.workbench.captures} recordings`;
       if (Date.now() - lastRuns > 10000) { loadRuns(); loadCaptures(); }
     },

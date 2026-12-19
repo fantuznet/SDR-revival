@@ -121,22 +121,26 @@
   }
 
   function build(radio) {
-    const el = document.createElement("div");
+    // One fold per radio: the page was ~1700 px with every radio open. Open at
+    // first only where a station runs; the user's own open/close then sticks.
+    const el = document.createElement("details");
     el.className = "job";
     el.style.margin = "8px 0";
+    el.open = radio.stations.some((s) => s.state === "running");
     const firstFreq = (radio.stations.find((s) => s.freq) || {}).freq;
-    el.innerHTML = `<div><b>${esc(radio.name)}</b> <span class="muted small" data-head></span></div>
+    el.innerHTML = `<summary style="cursor:pointer"><b>${esc(radio.name)}</b> <span class="muted small" data-head></span>
+        <span class="small" data-sum></span></summary>
       <div class="small muted" data-stages></div>
       <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:6px">
         <div><b class="small">Running with</b><div data-running class="small"></div>
           <div class="row small" style="margin-top:6px;flex-wrap:wrap">
-            <input data-freq style="flex:none" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at" style="width:130px">
+            <input data-freq style="flex:none;width:130px" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at">
             <select data-mode aria-label="Tune mode" style="flex:none;width:auto"><option value="quick">quick</option><option value="full">full sweep</option></select>
             <label title="Stop the station using this radio while tuning, then start it again"><input type="checkbox" data-pause> pause the station</label>
             <button data-tune class="primary">Tune now</button><button data-cancel hidden>Cancel</button></div></div>
         <div><b class="small">Set by hand</b> <span class="muted small">pinned per band, wins over tuning</span>
           <div data-controls>${controls(radio)}</div>
-          <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:110px">
+          <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:130px">
             <button data-pin>Pin for band</button><button data-unpin>Unpin</button></div></div>
       </div>
       <div data-bands style="margin-top:6px;overflow:auto"></div>
@@ -202,6 +206,20 @@
       <div>${chart(t.steps, t.label)}</div></div>`;
   }
 
+  // The one line on a folded radio: what runs with which gain, and the pinned bands.
+  function summary(radio) {
+    const parts = [];
+    for (const s of radio.stations.filter((x) => x.state === "running")) {
+      const a = s.applied;
+      const g = s.gain !== null ? `gain ${s.gain}` : s.stages ? "own stages" : s.gain_mode === "agc" ? "AGC" : a && a.label ? a.label : "program default";
+      parts.push(`${s.station}: ${g}`);
+    }
+    if (!parts.length) parts.push(radio.stations.length ? "idle" : "no stations");
+    const pinned = radio.bands.filter((b) => b.pin).map((b) => b.band_key);
+    parts.push(pinned.length ? `pinned: ${pinned.join(", ")}` : "nothing pinned");
+    return "· " + parts.join(" · ");
+  }
+
   function render(res) {
     state = res;
     const p = res.policy;
@@ -221,6 +239,7 @@
       if (!built.has(radio.name)) { const el = build(radio); built.set(radio.name, el); $("gn-radios").appendChild(el); }
       const el = built.get(radio.name);
       el.querySelector("[data-head]").textContent = `${radio.driver}${radio.key ? " · " + radio.key : ""}${radio.present ? "" : " · not plugged in"}`;
+      el.querySelector("[data-sum]").textContent = summary(radio);
       patch(el.querySelector("[data-stages]"), "Stages: " + radio.stages.map((s) => `<span title="${esc(s.label)}">${esc(s.name)} ${esc(stageText(s))}</span>`).join(" · ") +
         ` · no setting: ${esc(radio.agc)}`);
       patch(el.querySelector("[data-running]"), radio.stations.length ? radio.stations.map((s) => {

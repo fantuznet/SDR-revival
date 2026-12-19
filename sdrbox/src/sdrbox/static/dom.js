@@ -171,3 +171,24 @@ window.sdrboxLocation = (() => {
   }
   return {problem, current};
 })();
+
+// One date format for the panels: "Dec 19, 15:41" (the year only when it is not
+// this one, seconds on request). t is Unix seconds or an ISO string; none gives
+// "-". index.html builds window.sdrbox after this file runs, so sdrbox.when is
+// attached when that object is assigned.
+window.sdrboxWhen = (t, opts = {}) => {
+  if (t === null || t === undefined || t === "" || t === 0) return opts.none ?? "-";
+  const d = new Date(typeof t === "number" ? t * 1000 : t);
+  if (isNaN(d)) return String(t);
+  const o = {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"};
+  if (opts.seconds) o.second = "2-digit";
+  if (d.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+  return d.toLocaleString([], o);
+};
+(() => {
+  const attach = (v) => { if (v && typeof v === "object" && !v.when) v.when = window.sdrboxWhen; return v; };
+  let box = attach(window.sdrbox);
+  try {
+    Object.defineProperty(window, "sdrbox", {configurable: true, enumerable: true, get: () => box, set: (v) => { box = attach(v); }});
+  } catch (_) { /* already defined non-configurable: panels fall back to sdrboxWhen */ }
+})();

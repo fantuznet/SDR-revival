@@ -50,6 +50,10 @@
   #side .dot, #list .dot { margin-right: 4px; vertical-align: 0; }
   details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 10px; }
   details ul { margin: 4px 0 0 16px; padding: 0; }
+  #map-live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--idle); }
+  #map-live.on::before { background: var(--ok); }
+  #map-live.bad { color: var(--fail); }
+  #map-live.bad::before { background: var(--fail); }
 </style>
 </head>
 <body>
@@ -57,8 +61,10 @@
   <h1>sdrbox</h1>
   <span class="muted small" id="summary">loading…</span>
   <span class="sp"></span>
+  <span id="map-live" class="small muted" role="status" title="How the map gets updates">connecting</span>
   <span id="demo-tag" class="tag" hidden title="--simulate demo: the traffic is made up">demo traffic</span>
   <button id="map-expand" aria-controls="side" aria-expanded="true">Expand map</button>
+  <button id="logout" hidden>Log out</button>
 </header>
 <nav class="pages" id="pages"></nav>
 <script src="/static/nav.js"></script>

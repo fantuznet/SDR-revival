@@ -1,0 +1,119 @@
+"""Tracking, Spectrum & RF, Lab, Map and Transmit pages: layout and state fixes."""
+
+# Reuse the dashboard's browser and server fixtures.
+# ruff: noqa: F811
+import re
+
+from test_dashboard import TOKEN, api, expect, go, log_in, page, server, show  # noqa: F401
+
+
+def test_lab_live_runs_are_running_filtered_and_compared(page, server):
+    log_in(page)
+    go(page, "lab")
+    show(page, "#wb-runs")
+    live = page.locator("#wb-runs tr", has=page.locator("span.tag", has_text="live"))
+    expect(live.first).to_be_visible(timeout=15000)
+    # The stations autostarted before the workbench: their runs stay open.
+    expect(live.first.locator("td").last).to_contain_text("running")
+    assert all(r["state"] == "running" for r in api(server, "/api/runs?kind=live")["items"][:3])
+    expect(live.first.locator("input[data-run]")).to_have_attribute(
+        "aria-label", re.compile(r"Pick run \d+ to compare")
+    )
+    # One station only.
+    expect(page.locator("#wb-filter option[value='aprs']")).to_be_attached(timeout=15000)
+    page.select_option("#wb-filter", "aprs")
+    rows = page.locator("#wb-runs tr:has(input[data-run])")
+    expect(rows.first).to_contain_text("aprs")
+    for i in range(rows.count()):
+        expect(rows.nth(i).locator("td").nth(3)).to_have_text("aprs")
+    page.select_option("#wb-filter", "")
+    # Two live runs: no replay speed, decodes counted while both ran.
+    boxes = live.locator("input[data-run]")
+    boxes.nth(0).check()
+    boxes.nth(1).check()
+    page.click("#wb-compare")
+    expect(page.locator("#wb-out")).to_contain_text("Decodes while both ran")
+    expect(page.locator("#wb-out")).not_to_contain_text("Replay speed")
+    expect(page.locator("#wb-out")).not_to_contain_text("Median level")
+    # A run with no decodes says so instead of a bare header row.
+    page.locator("#wb-runs a[data-show]").first.click()
+    expect(page.locator("#wb-out")).to_contain_text("Run ")
+
+
+def test_fox_mark_needs_something_to_keep(page):
+    log_in(page)
+    go(page, "track")
+    show(page, "#fx-mark")
+    expect(page.locator("#fx-mark")).to_be_disabled()
+    expect(page.locator("#fx-mark-why")).to_contain_text("Start the meter")
+    expect(page.locator("#fx-plot")).to_be_hidden()  # no empty map box before a placed reading
+    page.fill("#fx-note", "by the oak")
+    expect(page.locator("#fx-mark")).to_be_enabled()
+    expect(page.locator("#fx-mark-why")).to_have_text("")
+    page.fill("#fx-note", "")
+    expect(page.locator("#fx-mark")).to_be_disabled()
+    expect(page.locator("#fx-note")).to_have_attribute("aria-label", "Note for this reading")
+
+
+def test_adsb_reset_keeps_the_running_receivers(page):
+    log_in(page)
+    go(page, "track")
+    show(page, "#ab-reset")
+    expect(page.locator("#ab-table tr")).not_to_have_count(0, timeout=15000)
+    page.click("#ab-reset")
+    page.wait_for_timeout(300)
+    expect(page.locator("#ab-notes")).not_to_contain_text("No ADS-B station is running")
+    expect(page.locator("#ab-polar circle").first).to_be_attached()
+
+
+def test_spectrum_placeholder_gain_folds_and_survey_direction(page):
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#sp-trace")
+    expect(page.locator("#sp-wf")).to_be_hidden()
+    # The hint is drawn on the trace: some pixels are lighter than the background.
+    page.wait_for_function(
+        """() => { const c = document.getElementById("sp-trace").getContext("2d");
+                  return c.getImageData(0, 0, c.canvas.width, c.canvas.height).data.some((v, i) => i % 4 === 0 && v > 100); }"""
+    )
+    show(page, "#gn-radios")
+    folds = page.locator("#gn-radios > details")
+    expect(folds.first).to_be_attached(timeout=15000)
+    expect(page.locator("#gn-radios > details[open]").first).to_be_attached()
+    expect(page.locator("#gn-radios > details:not([open])").first).to_be_attached()
+    expect(folds.first.locator("[data-sum]")).to_contain_text("pinned")
+    show(page, "#sv-radios")
+    expect(page.locator("#sv-radios tr[data-dev]").first).to_be_visible(timeout=15000)
+    expect(page.locator("#sv-radios th.sv-dir-h")).to_be_hidden()
+    hack = page.locator('#sv-radios tr[data-dev="hackrf"]')
+    hack.locator(".sv-type").select_option("yagi")
+    expect(page.locator("#sv-radios th.sv-dir-h")).to_be_visible()
+    expect(hack.locator(".sv-type")).to_have_attribute("title", re.compile("Yagi", re.I))
+
+
+def test_map_has_live_state_and_log_out(page, server):
+    log_in(page)
+    page.goto(server["url"] + "/map")
+    expect(page.locator("#map-live")).to_contain_text("live", timeout=15000)
+    expect(page.locator("#logout")).to_be_visible()
+    page.click("#logout")
+    expect(page.locator("#login")).to_be_visible()
+    page.fill("#login-token", TOKEN)
+    page.click("#login button[type=submit]")
+    expect(page.locator("#login")).to_be_hidden()
+
+
+def test_transmit_on_a_phone_stacks_and_explains_the_empty_log(page, server):
+    log_in(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server["url"] + "/tx")
+    expect(page.locator("#t-device option").first).to_be_attached(timeout=15000)
+    label = page.locator("label[for='t-device']").bounding_box()
+    field = page.locator("#t-device").bounding_box()
+    assert field["y"] > label["y"] + label["height"] - 2  # under its label
+    assert field["width"] > 300  # the whole width, not squeezed beside a 170 px label
+    expect(page.locator("#t-freq-hint")).to_be_hidden()
+    page.fill("#t-freq", "432.5")
+    expect(page.locator("#t-freq-hint")).to_contain_text("70 cm")
+    if not api(server, "/api/tx/audit?limit=1"):
+        expect(page.locator("#audit")).to_contain_text("Nothing transmitted or armed yet")

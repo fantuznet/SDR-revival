@@ -236,11 +236,15 @@
       const res = await getJSON(`/api/map/traffic?window=${w}`);
       if (!res) throw new Error("no answer");
       traffic = res;
+      setLive("live · every 10 s", "on");
       if (res.home) home = [res.home.lat, res.home.lon];
       $("demo-tag").hidden = !res.demo;
       $("notes").innerHTML = (res.notes || []).map(esc).join("<br>");
     } catch (e) {
-      if (String(e.message) !== "login required") $("notes").innerHTML = `<span class="err">Could not load traffic: ${esc(e.message)}</span>`;
+      if (String(e.message) !== "login required") {
+        $("notes").innerHTML = `<span class="err">Could not load traffic: ${esc(e.message)}</span>`;
+        setLive("sdrbox not reachable", "bad");
+      }
     }
     renderSide();
     queue();
@@ -653,6 +657,7 @@
     $("live").hidden = live;
     if (live) { $("time").value = 1000; $("time-label").textContent = "live"; return; }
     $("time-label").textContent = new Date(replay * 1000).toLocaleString();
+    setLive("replaying the past", "");
   }
   $("time").addEventListener("input", () => {
     if (!traffic) return;
@@ -792,6 +797,21 @@
     view.z = z;
     pan((n + s) / 2, (e + w) / 2);
   }
+
+  // Header: whether the map is getting updates, and Log out as on the other pages.
+  function setLive(text, cls) {
+    const el = $("map-live");
+    el.textContent = text;
+    el.classList.toggle("on", cls === "on");
+    el.classList.toggle("bad", cls === "bad");
+  }
+  fetch("/api/auth").then((r) => r.json()).then((a) => { $("logout").hidden = !a.required; }).catch(() => {});
+  $("logout").onclick = async () => {
+    try { await api("/api/logout", {method: "POST"}); } catch { /* shown below */ }
+    timers.forEach(clearInterval); timers = [];
+    setLive("logged out", "");
+    $("login").hidden = false; $("login-token").focus();
+  };
 
   bindDashboardLogin(start);
   window.sdrmap = {
