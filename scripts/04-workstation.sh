@@ -55,7 +55,8 @@ info "Logging"
 install -D -m 0644 "$REPO/system/journald-sdr-box.conf" /etc/systemd/journald.conf.d/sdr-box.conf
 mkdir -p /var/log/journal && systemd-tmpfiles --create --prefix /var/log/journal
 systemctl restart systemd-journald
-install -m 0644 "$REPO/system/logrotate-sdr-box" /etc/logrotate.d/sdr-box
+# The sdrbox package ships this one as a conffile: leave it to the package.
+install_unpackaged 0644 "$REPO/system/logrotate-sdr-box" /etc/logrotate.d/sdr-box
 ok "Journal persistent (1 GB cap); /var/log/sdr-box rotated weekly"
 
 info "Time sync (decoders such as FT8 need the clock within about 1 s)"
@@ -63,10 +64,14 @@ systemctl enable --now chrony >/dev/null 2>&1 || true
 chronyc tracking 2>/dev/null | grep -E 'System time|Leap status' | sed 's/^/  /' || true
 
 info "Firewall: web ports for the local network only (docs/security.md)"
-install -D -m 0644 "$REPO/scripts/lib.sh" /usr/lib/sdr-box/scripts/lib.sh
-install -D -m 0755 "$REPO/scripts/firewall.sh" /usr/lib/sdr-box/scripts/firewall.sh
-install -D -m 0755 "$REPO/scripts/soapyremote-guard.sh" /usr/lib/sdr-box/scripts/soapyremote-guard.sh
-install -D -m 0644 "$REPO/systemd/sdr-box-firewall.service" /etc/systemd/system/sdr-box-firewall.service
+# With the sdrbox package installed, it provides all of these (in /usr/lib):
+# no copy here then, and older script copies in /etc and /usr/local go.
+drop_script_shadows
+install_unpackaged 0644 "$REPO/scripts/lib.sh" /usr/lib/sdr-box/scripts/lib.sh
+install_unpackaged 0755 "$REPO/scripts/firewall.sh" /usr/lib/sdr-box/scripts/firewall.sh
+install_unpackaged 0755 "$REPO/scripts/soapyremote-guard.sh" /usr/lib/sdr-box/scripts/soapyremote-guard.sh
+install_unpackaged 0644 "$REPO/systemd/sdr-box-firewall.service" /etc/systemd/system/sdr-box-firewall.service \
+  /usr/lib/systemd/system/sdr-box-firewall.service
 systemctl daemon-reload
 if [[ "${SDR_FIREWALL:-1}" == 1 ]] && have nft; then
   systemctl enable --now sdr-box-firewall.service >/dev/null && systemctl restart sdr-box-firewall.service
@@ -78,8 +83,9 @@ fi
 
 info "Weekly backup of stations, settings and decoded messages"
 if have sdrbox; then
-  install -D -m 0644 "$REPO/systemd/sdrbox-backup.service" /etc/systemd/system/sdrbox-backup.service
-  install -D -m 0644 "$REPO/systemd/sdrbox-backup.timer" /etc/systemd/system/sdrbox-backup.timer
+  for u in sdrbox-backup.service sdrbox-backup.timer; do
+    install_unpackaged 0644 "$REPO/systemd/$u" "/etc/systemd/system/$u" "/usr/lib/systemd/system/$u"
+  done
   systemctl daemon-reload && systemctl enable --now sdrbox-backup.timer >/dev/null
   ok "sdrbox-backup.timer: Sundays 03:30 into /var/backups/sdrbox, newest 8 kept"
 else
@@ -88,9 +94,11 @@ fi
 
 info "Command-line shortcuts"
 cp -r "$REPO/scripts" /opt/sdr-box/
-ln -sf /opt/sdr-box/scripts/record-iq.sh          /usr/local/bin/sdr-record
+# The sdrbox package has sdr-record and sdr-check in /usr/bin: no second,
+# older copy ahead of them on PATH.
+packaged /usr/bin/sdr-record || ln -sf /opt/sdr-box/scripts/record-iq.sh /usr/local/bin/sdr-record
 ln -sf /opt/sdr-box/scripts/build-from-source.sh  /usr/local/bin/sdr-build
-ln -sf /opt/sdr-box/scripts/02-check-devices.sh   /usr/local/bin/sdr-check
+packaged /usr/bin/sdr-check || ln -sf /opt/sdr-box/scripts/02-check-devices.sh /usr/local/bin/sdr-check
 ok "sdr-record, sdr-build and sdr-check are on PATH"
 
 usermod -aG plugdev "$TARGET_USER"

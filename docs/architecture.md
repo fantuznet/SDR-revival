@@ -71,9 +71,19 @@ flowchart LR
 3. **Lease manager.** One device, one owner. Moving a device from
    OpenWebRX+ to a decoder releases it from the first before starting the
    second. Marking a device `free` stops everything on it so SDR++ or a
-   TX flowgraph can take it.
+   TX flowgraph can take it. Each take of a lease is a separate hold: an
+   owner may take a radio it already holds, and the radio is free again once
+   every hold is given back. A job, view or probe that ends late gives back
+   only its own hold, so it cannot free the radio under a newer job or view
+   with the same name.
 4. **Supervisor.** Runs each job as a child process (or a container for
    OpenWebRX+), restarts it with backoff if it dies, keeps its log tail.
+   Stopping sends SIGTERM, then SIGKILL after 5 s, and waits at most 2 s
+   more for the child to exit. If a USB call is still stuck, the job stays
+   in `stopping` and keeps its lease until the worker confirms exit.
+   The TX guard refuses new sessions (HTTP 409) while a job is stopping.
+   A failed new session restores receivers it already paused. At shutdown,
+   the supervisor signals all jobs before waiting on shared deadlines.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
    of OpenWebRX+'s settings for the devices assigned to it, then restarts
    the container. OpenWebRX+ keeps doing the listening UI. Details:

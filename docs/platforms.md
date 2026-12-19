@@ -73,6 +73,15 @@ base packages; `--no-extras` skips them and `--skip-extras adsb,kiosk`
 leaves some out. `01-install.sh --check` lists any default component that
 is missing.
 
+OpenWebRX+ is the exception: `01-install.sh` installs Docker but does not
+start the container, so `openwebrx` shows as missing until it runs.
+`sudo sdrbox extras install openwebrx` runs
+[`scripts/12-openwebrx.sh`](../scripts/12-openwebrx.sh): it installs Docker and
+Compose v2 if they are missing and starts `openwebrx/docker-compose.yml`. The
+component counts as installed when a container named `openwebrx` exists. Only
+a user who may run `docker` can see that container, so ask with `sudo`, or as
+a member of group `docker`.
+
 ## What each radio can do
 
 The same rules as the dashboard menus (every radio's drop-down lists all of

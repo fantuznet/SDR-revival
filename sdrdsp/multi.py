@@ -60,42 +60,70 @@ def _identity(spec):
     return spec.kind, fields["serial"], fields.get("remote")
 
 
+BIAS_NAMES = (*BIAS_KEYS.values(), "bias_tee")
+BIAS_STATES = ("on", "off", "default")
+
+
 def apply_bias(cfg, rules):
-    """Validate all conflicts before opening any radio. Unrelated receivers keep TOML."""
+    """Validate all conflicts before opening any radio. Unrelated receivers keep TOML.
+
+    A rule is (driver:serial=ID[,remote=URL], on|off|default). on and off are
+    the stations file's explicit setting: every enabled receiver of that
+    driver must then be named by serial, and a different TOML setting stops
+    the job. default (no setting in the stations file) switches the bias tee
+    off unless the receiver's own TOML settings choose; receivers it cannot
+    match by serial are left alone.
+    """
     if not rules:
         return
     if len(rules) > MAX_MULTI_BIAS:
         raise ValueError("too many receiver bias settings")
     overrides = {}
-    drivers = set()
+    strict = set()
+    kinds = set()
     for target, state in rules:
         spec = parse_spec(target)
-        if spec.kind not in BIAS_KEYS or state not in ("on", "off"):
-            raise ValueError("--receiver-bias needs a radio and on or off")
+        if spec.kind not in BIAS_KEYS or state not in BIAS_STATES:
+            raise ValueError("--receiver-bias needs a radio and on, off or default")
         identity = _identity(spec)
         if identity in overrides:
             raise ValueError(f"duplicate bias setting for {target}")
-        overrides[identity] = state == "on"
-        drivers.add(spec.kind)
+        overrides[identity] = state
+        kinds.add(spec.kind)
+        if state != "default":
+            strict.add(spec.kind)
     for receiver in cfg["receiver"]:
         if receiver.get("enabled", True) is False:
             continue
         spec = parse_spec(receiver["device"])
-        if spec.kind not in drivers:
+        if spec.kind not in kinds:
             continue
-        on = overrides.get(_identity(spec))
-        if on is None:
+        try:
+            identity = _identity(spec)
+        except ValueError:
+            if spec.kind in strict:
+                raise
             continue
+        state = overrides.get(identity)
+        if state is None:
+            continue
+        key = BIAS_KEYS[spec.kind]
+        if state == "default":
+            own = receiver.get("settings") or {}
+            # The bladeRF x115 does not implement the bladeRF 2 switch.
+            if spec.kind != "bladerf" and not any(k.lower() in BIAS_NAMES for k in own):
+                receiver.setdefault("settings", {})[key] = "false"
+            continue
+        on = state == "on"
         settings = receiver.setdefault("settings", {})
-        for key in list(settings):
-            if key.lower() in (*BIAS_KEYS.values(), "bias_tee"):
+        for name in list(settings):
+            if name.lower() in BIAS_NAMES:
                 accepted = ("true", "on", "yes", "1") if on else ("false", "off", "no", "0")
-                if str(settings[key]).strip().lower() not in accepted:
+                if str(settings[name]).strip().lower() not in accepted:
                     raise ValueError(f"conflicting bias tee for {spec}, check receiver settings")
-                del settings[key]
-        # The bladeRF x115 does not implement the bladeRF 2 switch.
+                del settings[name]
         if on or spec.kind != "bladerf":
-            settings[BIAS_KEYS[spec.kind]] = "true" if on else "false"
+            settings[key] = "true" if on else "false"
 
 
 def _fastconv(src, chans, mode):

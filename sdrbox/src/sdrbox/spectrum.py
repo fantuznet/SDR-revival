@@ -37,7 +37,7 @@ from typing import Any
 from . import biastee
 from .extensions import Extension
 from .inventory import SimulatedBackend
-from .leases import DeviceBusy
+from .leases import DeviceBusy, Lease
 from .processio import MAX_LINE_BYTES, OutputLineTooLong, bounded_output_lines
 from .sdrdsp_jobs import DRIVERS
 from .units import parse_freq, parse_hz
@@ -336,13 +336,15 @@ class SpectrumExtension(Extension):
             if not f.params.get("simulated"):
                 f.stop(why or "a station started on this radio")
 
-    def _exited(self, feed: Feed) -> None:
+    def _exited(self, feed: Feed, lease: Lease | None = None) -> None:
         with self._lock:
             if self.feeds.get(feed.key) is feed:
                 del self.feeds[feed.key]
         dk = feed.params.get("device_key")
-        if dk and not feed.params.get("simulated"):
-            self.manager.leases.release(dk, OWNER)
+        if dk and lease is not None and not feed.params.get("simulated"):
+            # Only this feed's hold: after a retune the new feed holds the radio
+            # under the same owner while the old one is still exiting.
+            self.manager.leases.release(dk, OWNER, lease)
 
     def _add_viewer_locked(self, feed: Feed) -> Viewer:
         """Attach one bounded viewer while ``self._lock`` is held."""
@@ -555,6 +557,7 @@ class SpectrumExtension(Extension):
                 )
             dk = params.get("device_key")
             hold = bool(dk) and not params["simulated"]
+            lease = None
             if hold:
                 jobs = self.manager.supervisor.active_on(dk)
                 if jobs:
@@ -564,14 +567,18 @@ class SpectrumExtension(Extension):
                         409,
                     )
                 try:
-                    self.manager.leases.acquire(dk, OWNER)
+                    lease = self.manager.leases.acquire(dk, OWNER)
                 except DeviceBusy as exc:
                     raise SpectrumError(str(exc), 409) from None
+
+            def exited(f: Feed, lease: Lease | None = lease) -> None:
+                self._exited(f, lease)
+
             try:
-                feed = Feed(key, argv, params, self.popen, self._exited)
+                feed = Feed(key, argv, params, self.popen, exited)
             except OSError as exc:
-                if hold:
-                    self.manager.leases.release(dk, OWNER)
+                if lease is not None:
+                    self.manager.leases.release(dk, OWNER, lease)
                 raise SpectrumError(f"cannot run sdrdsp: {exc}", 500) from None
             self.feeds[key] = feed
             # Feed starts its readers in __init__; a child that fails at once

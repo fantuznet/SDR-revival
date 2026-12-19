@@ -87,10 +87,11 @@ class Directory:
             reason = "Save the box position to find nearby repeaters."
         updated = self._mtime("hearham.json") if self.folder else None
         enabled = self._enabled()
-        cooldown = max(0, math.ceil(self._retry - time.monotonic()))
+        # Clamped: a coarse clock (Windows) can make the difference a hair over COOLDOWN.
+        cooldown = min(COOLDOWN, max(0, math.ceil(self._retry - time.monotonic())))
         now = time.time()
         if updated and updated <= now:
-            cooldown = max(cooldown, math.ceil(COOLDOWN - (now - updated)))
+            cooldown = max(cooldown, min(COOLDOWN, math.ceil(COOLDOWN - (now - updated))))
         return dict(
             enabled=enabled,
             available=not reason,

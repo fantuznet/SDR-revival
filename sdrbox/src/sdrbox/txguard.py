@@ -35,6 +35,7 @@ from typing import Any
 
 from .config import Config, ConfigError, Station
 from .extensions import Extension
+from .leases import DeviceBusy
 from .units import format_hz, parse_hz
 
 RUNNING = ("starting", "running", "restarting", "held")
@@ -214,36 +215,61 @@ class TxGuard(Extension):
         seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
         now = self.clock()
         with self._lock:
-            jobs = self.manager.supervisor.jobs()
-            running = {n for n, j in jobs.items() if j.state in RUNNING}
-            if self.session is None:
+            running = set()
+            for name, job in self.manager.supervisor.jobs().items():
+                # A stuck receiver may still be listening even if its old
+                # station has been removed or retuned in the configuration.
+                state = job.state
+                if state == "stopping":
+                    raise DeviceBusy(job.device, job.name)
+                if state in RUNNING:
+                    running.add(name)
+            first = self.session is None
+            if first:
                 self.session = Session(secrets.token_hex(8), freq, device, now, now + seconds)
             s = self.session
+            try:
+                self._pause(s, running, freq, device, span)
+            except Exception:
+                # Only undo a new session. A previous transmitter may still
+                # be on air and needs its receivers to stay paused.
+                if first:
+                    self.end("could not pause receivers")
+                raise
             s.until = max(s.until, now + seconds)
-            name = self._tx_device(device)
-            if name is not None:
-                for n, q in getattr(self.manager, "quick", {}).items():
-                    # An earlier begin may have paused this receiver for its
-                    # frequency before this radio was chosen for transmission.
-                    if q.device == name and (n in running or n in s.paused):
-                        s.quick.setdefault(n, q)
-                for st in self.manager.free_device(name):
-                    s.freed.append(st)
-                    s.paused.setdefault(st, "holds the transmitting radio")
-            config = self.manager.config
-            quick = getattr(self.manager, "quick", {})
-            if quick:  # stations started from a radio's menu are guarded the same
-                config = replace(config, stations={**quick, **config.stations})
-            for st, reason in affected(config, self.guard, freq, span).items():
-                if st in running and st not in s.paused:
-                    self.manager.stop_station(st)
-                    s.paused[st] = reason
             view = s.view()
         self.manager.publish(
             "sdrbox",
             {"event": "tx-guard", "state": "begin", "freq": freq, "paused": sorted(view["paused"])},
         )
         return view
+
+    def _pause(
+        self,
+        s: Session,
+        running: set[str],
+        freq: int,
+        device: str | None,
+        span: tuple[int, int] | None,
+    ) -> None:
+        name = self._tx_device(device)
+        if name is not None:
+            for n, q in getattr(self.manager, "quick", {}).items():
+                # An earlier begin may have paused this receiver for its
+                # frequency before this radio was chosen for transmission.
+                if q.device == name and (n in running or n in s.paused):
+                    s.quick.setdefault(n, q)
+            for st in self.manager.free_device(name):
+                s.freed.append(st)
+                s.paused.setdefault(st, "holds the transmitting radio")
+        config = self.manager.config
+        quick = getattr(self.manager, "quick", {})
+        if quick:  # stations started from a radio's menu are guarded the same
+            config = replace(config, stations={**quick, **config.stations})
+        for st, reason in affected(config, self.guard, freq, span).items():
+            if st in running and st not in s.paused:
+                self.manager.stop_station(st)
+                s.paused[st] = reason
 
     def end(self, reason: str = "transmitter done") -> dict:
         with self._lock:
@@ -331,7 +357,10 @@ class TxGuard(Extension):
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from None
             page_on_air()
-            return self.begin(freq, body.get("device"), seconds, span)
+            try:
+                return self.begin(freq, body.get("device"), seconds, span)
+            except DeviceBusy as exc:
+                raise HTTPException(409, str(exc)) from None
 
         @app.post("/api/tx/end")
         def tx_end():

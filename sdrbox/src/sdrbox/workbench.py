@@ -54,9 +54,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat
+from . import __version__, boxconf, oscompat
 from .extensions import Extension
-from .paths import native
 from .store import TEXT_PARSERS, Store, classify, line_parser
 
 # SigMF datatype -> bytes per complex sample
@@ -1795,7 +1794,7 @@ def _cli_dirs(args, explicit: Sequence[str] = ()) -> list[Path]:
     plus `workbench: captures:` from the stations file (as `sdrbox serve`)."""
     from . import config as cfg
 
-    data = Path(args.data_dir) if getattr(args, "data_dir", None) else native("/srv/sdr")
+    data = Path(args.data_dir) if getattr(args, "data_dir", None) else boxconf.data_dir()
     dirs = [Path(d) for d in explicit] or [data / "recordings"]
     with contextlib.suppress(Exception):
         conf = cfg.load(args.config)
@@ -1962,7 +1961,9 @@ def cmd_runs_compare(args, out) -> int:
 def add_commands(sub) -> None:
     def db(p):
         p.add_argument("--db", help="message database (default from the stations file)")
-        p.add_argument("--data-dir", help="data directory (default /srv/sdr)")
+        p.add_argument(
+            "--data-dir", help="data directory (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)"
+        )
 
     p = sub.add_parser("captures", help="recordings (SigMF) for the workbench")
     csub = p.add_subparsers(dest="captures_command", required=True)
@@ -1973,7 +1974,7 @@ def add_commands(sub) -> None:
     c.set_defaults(func=cmd_captures_list)
     c = csub.add_parser("show", help="metadata and annotations of one recording")
     c.add_argument("capture", help="path to x.sigmf-meta, or an id from `captures list`")
-    c.add_argument("--data-dir", help="data directory (default /srv/sdr)")
+    c.add_argument("--data-dir", help="data directory (default SDR_DATA or /srv/sdr)")
     c.set_defaults(func=cmd_captures_show)
     c = csub.add_parser("annotate", help="write a run's decodes into the recording (SigMF)")
     c.add_argument("capture", help="path to x.sigmf-meta, or an id from `captures list`")

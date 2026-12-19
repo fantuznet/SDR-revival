@@ -21,13 +21,12 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .. import sigmf_io
+from .. import procio, sigmf_io
 from ..units import parse_hz
 from . import acquire, clock, ephemeris, plan, receiver, simulate
 
@@ -226,15 +225,7 @@ def record(
     for m in [*(meta or []), "purpose=gps", f"bias_tee={str(bias_tee).lower()}"]:
         argv += ["--meta", m]
     env = {**os.environ}
-    proc = subprocess.run(
-        argv,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=seconds + 60,
-        check=False,
-    )
+    proc = procio.run_bounded(argv, timeout=seconds + 60, env=env)
     sys.stderr.write(proc.stderr)
     path = None
     for line in proc.stdout.splitlines():

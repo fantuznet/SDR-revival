@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from helpers import wait_for
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
-from sdrbox.leases import LeaseManager
+from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
@@ -387,6 +387,29 @@ def test_nothing_is_sent_without_an_audit_log(tmp_path, sdrdsp_env):
     with pytest.raises(txconsole.ConsoleError, match="audit log") as exc:
         c.arm(GOOD, "x")
     assert exc.value.status == 503 and c.armed == {}
+
+
+def test_fire_refuses_a_radio_that_cannot_be_freed(tmp_path, sdrdsp_env, monkeypatch):
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("the transmitter must not start")
+
+    m, guard, console = make(tmp_path, popen=unexpected_start)
+    app = create_app(m, autostart=False, extensions=[guard], token="test-token")
+    headers = {"Authorization": "Bearer test-token", "X-Sdrbox": "1"}
+    with TestClient(app, headers=headers) as client:
+        job = m.start_station("explore")
+
+        def stuck(device):
+            assert device == "hackrf"
+            raise DeviceBusy(job.device, job.name)
+
+        monkeypatch.setattr(m, "free_device", stuck)
+        armed = client.post("/api/tx/arm", json=GOOD).json()
+        fire = {"arm_id": armed["arm_id"], "confirm": "HB9GUS"}
+        response = client.post("/api/tx/fire", json=fire)
+        assert response.status_code == 409 and job.name in response.json()["detail"]
+        assert guard.session is None and console.current is None
+        assert audit(tmp_path)[-1]["event"] == "failed"
 
 
 def test_refuses_while_the_command_line_holds_the_guard(tmp_path, sdrdsp_env):

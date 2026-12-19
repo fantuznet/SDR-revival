@@ -59,6 +59,36 @@ no serial grabs the first stick of its kind, which may be one sdrbox gave to
 a decoder. Once sdrbox writes `sdrs`, OpenWebRX+'s built-in example devices
 are no longer used.
 
+## Why a restart, not a live reload
+
+Checked in the OpenWebRX+ source (luarvique/openwebrx `master` and
+jketterl/openwebrx `develop`, December 2026; `owrx/config/dynamic.py` is the
+same in both):
+
+- `settings.json` is read once, when OpenWebRX+ first builds its
+  configuration (`DynamicConfig.__init__`, through the `Config.get()`
+  singleton in `owrx/config/__init__.py`). Nothing watches the file, so a
+  change written to disk is ignored until the process restarts.
+- Device edits in the web UI do apply without a restart, but only because the
+  settings controllers (`owrx/controllers/settings/sdr.py`) change the
+  in-memory configuration, which `SdrService`/`MappedSdrSources`
+  (`owrx/sdr.py`) observe through property-layer callbacks. The file is
+  written afterwards (`Config.store()`), from memory, as a whole.
+- Those controllers are HTML form handlers behind an admin login session
+  (`/settings/sdr/<id>`, `/settings/newsdr`); a new device gets a random
+  UUID, not an id of sdrbox's choosing. There is no settings or reload API.
+
+So sdrbox cannot make a running OpenWebRX+ re-read the device list without
+either an OpenWebRX+ admin login driving the web forms or a change upstream.
+Until one of those exists the bridge keeps restarting the container, once per
+burst of changes and only when the file changed
+([#116](https://github.com/fantuznet/SDR-revival/issues/116)).
+
+Because OpenWebRX+ rewrites the whole file from memory, saving any setting in
+its web UI in the moment between sdrbox's write and the container restart
+puts back the device list it had loaded. "Sync now" on the
+dashboard writes sdrbox's entries again.
+
 ## Settings in stations.yaml
 
 ```yaml

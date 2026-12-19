@@ -301,3 +301,62 @@ def test_platforms_page_is_up_to_date():
     spec.loader.exec_module(mod)
     text = mod.DOC.read_text(encoding="utf-8")
     assert mod.render(text) == text, "run: python3 tools/make_platform_matrix.py"
+
+
+def test_openwebrx_is_proven_by_its_container_not_by_docker(monkeypatch):
+    """Docker alone is not OpenWebRX+: the container named openwebrx must exist."""
+    c = comp.by_id("openwebrx")
+    assert c.proves == ("docker:openwebrx",)
+    assert c.install == "scripts/12-openwebrx.sh"
+    monkeypatch.setattr(
+        comp.shutil, "which", lambda p: "/usr/bin/docker" if p == "docker" else None
+    )
+    seen = []
+
+    def docker_ps(argv, timeout, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, ids, "")
+
+    monkeypatch.setattr(comp, "run_control", docker_ps)
+    ids = ""
+    assert comp.state(c, comp.shutil.which)[0] == "missing"
+    ids = "3f2a9c\n"
+    assert comp.state(c, comp.shutil.which)[0] == "installed"
+    assert seen[-1] == ["/usr/bin/docker", "ps", "-aq", "--filter", "name=^openwebrx$"]
+
+
+def test_docker_proof_is_false_without_docker_or_its_permission(monkeypatch):
+    monkeypatch.setattr(comp.shutil, "which", lambda p: None)
+    assert not comp._docker_container("openwebrx")
+    monkeypatch.setattr(comp.shutil, "which", lambda p: "/usr/bin/docker")
+    monkeypatch.setattr(
+        comp,
+        "run_control",
+        lambda argv, timeout, **kw: subprocess.CompletedProcess(argv, 1, "", "permission denied"),
+    )
+    assert not comp._docker_container("openwebrx")
+
+    def hangs(argv, timeout, **kw):
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(comp, "run_control", hangs)
+    assert not comp._docker_container("openwebrx")
+
+
+@pytest.mark.checkout
+def test_extras_install_openwebrx_runs_only_its_own_step():
+    out = subprocess.run(
+        ["bash", str(ROOT / "scripts/components.sh"), "install", "--dry-run", "openwebrx"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    assert "scripts/12-openwebrx.sh" in out and "01-install.sh" not in out
+    plan = subprocess.run(
+        ["bash", str(ROOT / "scripts/12-openwebrx.sh"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert plan.returncode == 0 and "docker compose -f" in plan.stdout
+    assert "openwebrx/docker-compose.yml up -d" in plan.stdout

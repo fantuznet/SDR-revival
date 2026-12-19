@@ -1076,9 +1076,10 @@ def cmd_gain(args, out) -> int:
                 )
         return 0
     from .cli import make_backend
+    from .inventory import discover_radios
 
     conf = cfg.load(args.config)
-    found = make_backend(args.simulate).enumerate()
+    found = discover_radios(make_backend(args.simulate), conf)
     res = cfg.resolve(conf, found)
     r = res.get(args.device)
     if r is None:

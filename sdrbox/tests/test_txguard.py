@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from helpers import wait_for
 from sdrbox.commands import Settings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
-from sdrbox.leases import LeaseManager
+from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
 from sdrbox.web import create_app
@@ -127,6 +127,53 @@ def test_begin_end_pauses_and_resumes():
         "end",
     ]
     m.shutdown()
+
+
+def test_guard_refuses_a_stuck_receiver_and_restores_other_stations(monkeypatch):
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    app = create_app(m, autostart=False, extensions=[guard])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client:
+        m.start_station("explore")
+        job = m.start_station("vhf")
+
+        def stuck(name):
+            assert name == job.name
+            job.state = "stopping"
+            raise DeviceBusy(job.device, name)
+
+        monkeypatch.setattr(m, "stop_station", stuck)
+        try:
+            for _ in range(2):  # a retry must still see the stopping job
+                response = client.post("/api/tx/begin", json={"device": "hackrf", "freq": "145M"})
+                assert response.status_code == 409 and job.name in response.json()["detail"]
+                assert guard.session is None
+                assert m.supervisor.get("explore").state == "held"
+                assert m.leases.holder(job.device) == job.name
+        finally:
+            job.state = "held"  # let shutdown release the simulated receiver
+
+
+def test_failed_guard_extension_keeps_the_previous_session(monkeypatch):
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    m.start_station("explore")
+    job = m.start_station("vhf")
+    first = guard.begin(1_230_000_000, device="hackrf", seconds=10)
+
+    def stuck(device):
+        assert device == "blade"
+        raise DeviceBusy(job.device, job.name)
+
+    monkeypatch.setattr(m, "free_device", stuck)
+    try:
+        with pytest.raises(DeviceBusy):
+            guard.begin(145_000_000, device="blade", seconds=30)
+        assert guard.session.view() == first
+        assert m.supervisor.get("explore").state == "stopped"
+        assert guard.end()["resumed"] == ["explore"]
+    finally:
+        m.shutdown()
 
 
 def test_tx_device_by_driver_or_name():

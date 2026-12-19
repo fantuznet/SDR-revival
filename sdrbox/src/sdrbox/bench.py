@@ -303,6 +303,7 @@ def save(report: dict, report_dir: Path) -> Path | None:
 
 def cmd_bench(args, out, runner: Runner = run) -> int:
     from .cli import make_backend
+    from .inventory import discover_radios
 
     try:
         conf = cfg.load(args.config)
@@ -318,7 +319,7 @@ def cmd_bench(args, out, runner: Runner = run) -> int:
         return 2
     if carrier and not freq:
         freq = carrier - 100e3  # keep the carrier off the DC spike
-    resolved = cfg.resolve(conf, make_backend(args.simulate).enumerate())
+    resolved = cfg.resolve(conf, discover_radios(make_backend(args.simulate), conf))
     try:
         plans, skipped = plan(
             conf,
