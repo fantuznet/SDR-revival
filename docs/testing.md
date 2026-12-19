@@ -80,9 +80,17 @@ list, `gain: high`, an empty recording, a southern polar latitude.
 | Job | What | On failure |
 | --- | --- | --- |
 | Full suites | both suites on Debian 13 and Ubuntu 26.04 on x86-64 **and ARM64**, random test order (seed = run id), 3000 property examples, Vulkan on lavapipe so CPU and GPU outputs are compared on both architectures | red; the log has the seed: `pytest -p randomly --randomly-seed=N` replays the order |
-| Flake hunt | browser tests 10 times, sdrbox suite under 5 random orders; the run summary counts failures per test | red; screenshots kept |
+| Flake hunt | 10 separate browser jobs and 5 controller test orders, at most 5 jobs in parallel | each job keeps a log and replay command, failed browsers also keep screenshots |
 | Soak | `sdrbox serve --simulate demo` for 30 minutes under start/stop churn, status polls, event streams, searches and metrics; memory, threads, open files and child processes must level off | red; `soak-samples.csv` kept |
 | Mutation | [mutmut](https://github.com/boxed/mutmut) on `units`, `leases`, `config`, `txguard`, `backup`, `supervisor`, one job each | report only: the score and the surviving mutants are in the run summary |
+
+Each browser pass starts its own simulator and data directories. This keeps
+backups, surveys and saved settings from an earlier pass out of the next one.
+One controller pass repeats seed 6849, which previously exposed file descriptor
+pressure during backup. The other four seeds vary per run. Each test process
+has 20 minutes to complete, leaving time for logs before the job deadline.
+A test failure or timeout fails its job even if writing the log succeeded.
+Logs and failure screenshots expire after seven days.
 
 Run it by hand from the Actions tab (Nightly tests, Run workflow) with a
 shorter soak or more examples. Locally:

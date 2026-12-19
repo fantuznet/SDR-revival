@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -555,18 +557,43 @@ def test_single_file_backup_refuses_multiply_linked_source(tmp_path):
 
 @pytest.mark.skipif(not backup._secure_dirfd_available(), reason="needs POSIX dir-fd APIs")
 def test_wide_directory_does_not_hold_one_fd_per_sibling(tmp_path):
-    import resource
-
     source = tmp_path / "wide"
     source.mkdir()
     for number in range(200):
-        (source / str(number)).mkdir()
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (min(soft, 64), hard))
-    try:
-        backup.create([backup.Item("x", source, "dir")], tmp_path / "wide.tar.gz")
-    finally:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        child = source / str(number)
+        child.mkdir()
+        (child / "entry").touch()
+
+    # pytest may already hold more than 64 descriptors in a randomized suite.
+    # Apply the traversal budget only to a fresh interpreter.
+    probe = """
+import resource
+import sys
+from pathlib import Path
+from sdrbox import backup
+
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+limit = 64 if soft == resource.RLIM_INFINITY else min(soft, 64)
+resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+source = Path(sys.argv[1])
+backup.create([backup.Item("x", source, "dir")], source.with_suffix(".tar.gz"))
+"""
+    subprocess.run([sys.executable, "-c", probe, source], close_fds=True, check=True, timeout=30)
+    with tarfile.open(tmp_path / "wide.tar.gz", "r:gz") as archive:
+        assert set(archive.getnames()) == {"manifest.json"} | {
+            f"items/x/{number}/entry" for number in range(200)
+        }
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs Linux descriptor counts")
+def test_repeated_directory_backups_release_descriptors(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "entry").write_text("payload")
+    before = len(os.listdir("/proc/self/fd"))
+    for number in range(3):
+        backup.create([backup.Item("x", source, "dir")], tmp_path / f"{number}.tar.gz")
+    assert len(os.listdir("/proc/self/fd")) <= before
 
 
 @pytest.mark.skipif(not backup._secure_dirfd_available(), reason="needs POSIX dir-fd APIs")

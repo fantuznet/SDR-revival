@@ -84,9 +84,29 @@ jobs:
         run: /tmp/venv/bin/python scripts/ci/cli_docs.py
 
   flake-hunt:
-    name: Flake hunt
+    name: Flake hunt (${{ matrix.trial }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        trial:
+          - browser-1
+          - browser-2
+          - browser-3
+          - browser-4
+          - browser-5
+          - browser-6
+          - browser-7
+          - browser-8
+          - browser-9
+          - browser-10
+          - order-1
+          - order-2
+          - order-3
+          - order-4
+          - order-5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,39 +118,37 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - name: Install sdrbox, the browser driver and the pinned test tools
-        run: |
-          python -m pip install -q -e './sdrbox[web,test,sat]' -r .github/ui-requirements.txt -r .github/nightly-requirements.txt
-          python -m playwright install --with-deps chromium
-      - name: Browser tests, ten times over
+          cache: pip
+          cache-dependency-path: |
+            sdrbox/pyproject.toml
+            .github/ui-requirements.txt
+            .github/nightly-requirements.txt
+      - name: Install sdrbox and the pinned test tools
+        run: python -m pip install -q -e './sdrbox[web,test,sat]' -r .github/ui-requirements.txt -r .github/nightly-requirements.txt
+      - name: Install Chromium for the browser trials
+        if: startsWith(matrix.trial, 'browser-')
+        run: python -m playwright install --with-deps chromium
+      - name: Run one independent trial
         working-directory: sdrbox
-        run: python -m pytest -q -p no:randomly tests_ui --count 10 -rf 2>&1 | tee /tmp/ui.txt
-      - name: sdrbox suite under five random orders
-        working-directory: sdrbox
-        shell: bash
-        run: |
-          fails=0
-          for i in 1 2 3 4 5; do
-            seed=$((GITHUB_RUN_ID % 100000 + i))
-            echo "::group::seed $seed"
-            HYPOTHESIS_PROFILE=ci python -m pytest -q -p randomly --randomly-seed="$seed" -rf | tee "/tmp/seed-$seed.txt" || fails=$((fails + 1))
-            echo "::endgroup::"
-          done
-          {
-            echo "### Flake hunt"
-            echo
-            echo "Browser tests x10: $(tail -n 1 /tmp/ui.txt)"
-            for f in /tmp/seed-*.txt; do echo "- seed ${f//[^0-9]/}: $(tail -n 1 "$f")"; done
-            grep -h '^FAILED' /tmp/ui.txt /tmp/seed-*.txt | sort | uniq -c | sed 's/^/    /' || true
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$fails"
-      - name: Screenshots of failures
-        if: failure()
+        env:
+          TRIAL: ${{ matrix.trial }}
+        run: ../scripts/ci/nightly-trial.sh "$TRIAL"
+      - name: Keep the trial log
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: flake-hunt-screenshots
+          name: nightly-${{ matrix.trial }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ matrix.trial }}.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Keep screenshots from failed browser trials
+        if: failure() && startsWith(matrix.trial, 'browser-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ matrix.trial }}-${{ github.run_attempt }}
           path: /tmp/sdrbox-ui-*.png
           if-no-files-found: ignore
+          retention-days: 7
 
   soak:
     name: Soak (${{ inputs.soak_minutes || '30' }} min)
@@ -210,7 +228,9 @@ jobs:
     # a red night is seen without anyone watching the Actions tab.
     name: Report a failed night
     needs: [suites, flake-hunt, soak, mutation]
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+          (failure() || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -223,7 +243,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          failed=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result == "failure") | .key' | paste -sd, -)
+          failed=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' | paste -sd, -)
           body="Nightly run failed ($failed): $RUN_URL"
           gh label create nightly --color B60205 --description "Nightly test failures" --force
           num=$(gh issue list --label nightly --state open --json number --jq '.[0].number')
