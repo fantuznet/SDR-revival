@@ -56,6 +56,8 @@ def test_parse_section():
         ({"guard": "abc"}, "tx_guard"),
         ({"pause": ["zz"]}, "unknown station"),
         ({"max_seconds": 0}, "positive"),
+        ({"max_seconds": "nan"}, "finite"),
+        ({"max_seconds": "inf"}, "finite"),
     ):
         with pytest.raises(cfg.ConfigError, match=msg):
             txguard.parse_section(bad, c.stations)
@@ -189,7 +191,9 @@ def test_pause_latency_does_not_shorten_the_guard(monkeypatch):
     m = make()
     m.autostart()
     now = [100.0]
-    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0])
+    g = txguard.TxGuard(
+        m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0], monotonic=lambda: now[0]
+    )
     stop = m.stop_station
 
     def slow_stop(name):
@@ -213,7 +217,9 @@ def test_expiry_resumes_by_itself():
     m = make()
     m.autostart()
     now = [100.0]
-    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0])
+    g = txguard.TxGuard(
+        m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0], monotonic=lambda: now[0]
+    )
     g.begin(144_800_000, seconds=999)  # capped at max_seconds
     assert g.session.until == 110.0
     assert g.expire() is None
@@ -221,6 +227,34 @@ def test_expiry_resumes_by_itself():
     out = g.expire()
     assert out["reason"] == "max_seconds passed" and "aprs" in out["resumed"]
     m.shutdown()
+
+
+def test_guard_renewal_survives_wall_clock_steps():
+    m = make()
+    m.autostart()
+    wall, elapsed = [1_700_000_000.0], [100.0]
+    g = txguard.TxGuard(
+        m, txguard.GuardConfig(), clock=lambda: wall[0], monotonic=lambda: elapsed[0]
+    )
+    try:
+        view = g.begin(144_800_000, seconds=10)
+        assert view["started"] == wall[0] and view["until"] == wall[0] + 10
+        assert "deadline" not in view
+        wall[0] += 3600
+        elapsed[0] += 2
+        assert g.expire() is None
+        # A shorter renewal cannot let a paused station resume too soon.
+        assert g.begin(144_800_000, seconds=3)["until"] == wall[0] + 8
+        wall[0] -= 7200
+        elapsed[0] += 6
+        assert g.begin(144_800_000, seconds=5)["until"] == wall[0] + 5
+        elapsed[0] += 4
+        assert g.expire() is None
+        assert m.supervisor.get("aprs").state == "stopped"
+        elapsed[0] += 1
+        assert "aprs" in g.expire()["resumed"]
+    finally:
+        m.shutdown()
 
 
 def test_resume_errors_are_reported(monkeypatch):
@@ -244,8 +278,13 @@ def test_loop_and_stop_end_the_session():
     m = make()
     m.autostart()
     now = [0.0]
-    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=1), clock=lambda: now[0],
-                        check_every=0.01)  # fmt: skip
+    g = txguard.TxGuard(
+        m,
+        txguard.GuardConfig(max_seconds=1),
+        clock=lambda: now[0],
+        monotonic=lambda: now[0],
+        check_every=0.01,
+    )
     g.start()
     g.begin(144_800_000)
     now[0] = 5
@@ -265,6 +304,12 @@ def test_api():
         assert c.post("/api/tx/begin", json={"device": "hackrf"}).status_code == 400
         assert c.post("/api/tx/begin", content=b"nope").status_code in (400, 422)
         assert c.post("/api/tx/begin", json={"freq": "abc"}).status_code == 400
+        for seconds in (0, -1, "nan", "inf"):
+            assert (
+                c.post("/api/tx/begin", json={"freq": "145M", "seconds": seconds}).status_code
+                == 400
+            )
+            assert ext.session is None
         r = c.post("/api/tx/begin", json={"freq": "145.5M", "device": "hackrf", "seconds": 20})
         assert r.status_code == 200 and "aprs" in r.json()["paused"]
         st = c.get("/api/tx").json()

@@ -26,6 +26,7 @@ too: it transmits through the same guard.
 
 from __future__ import annotations
 
+import math
 import secrets
 import threading
 import time
@@ -65,15 +66,15 @@ def parse_section(raw: Any, stations: dict[str, Station] | None = None) -> Guard
     try:
         guard = parse_hz(raw.get("guard", "20M"))
         max_seconds = float(raw.get("max_seconds", 900))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ConfigError(f"tx_guard: {exc}") from None
     pause = tuple(str(p) for p in raw.get("pause") or ())
     if stations is not None:
         missing = [p for p in pause if p not in stations]
         if missing:
             raise ConfigError(f"tx_guard: pause names unknown station {', '.join(missing)}")
-    if max_seconds <= 0:
-        raise ConfigError("tx_guard: max_seconds must be positive")
+    if not math.isfinite(max_seconds) or max_seconds <= 0:
+        raise ConfigError("tx_guard: max_seconds must be positive and finite")
     return GuardConfig(guard=guard, pause=pause, max_seconds=max_seconds)
 
 
@@ -158,6 +159,7 @@ class Session:
     device: str | None
     started: float
     until: float
+    deadline: float  # monotonic, never exposed as a wall-clock timestamp
     # None for the CLI. Only the matching console launch can release its
     # session, including the interval before Popen returns a process handle.
     console_arm_id: str | None = None
@@ -206,10 +208,13 @@ class TxGuard(Extension):
         guard: GuardConfig,
         clock: Callable[[], float] = time.time,
         check_every: float = 1.0,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
     ):
         self.manager = manager
         self.guard = guard
         self.clock = clock
+        self.monotonic = monotonic
         self.check_every = check_every
         self.session: Session | None = None
         self.history: list[dict] = []
@@ -245,8 +250,9 @@ class TxGuard(Extension):
         *,
         console_arm_id: str | None = None,
     ) -> dict:
+        if seconds is not None and (not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError("seconds must be positive and finite")
         seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
-        now = self.clock()
         with self._lock:
             if self.stopping:
                 raise GuardBusy("the TX guard is shutting down")
@@ -266,12 +272,14 @@ class TxGuard(Extension):
                     running.add(name)
             first = self.session is None
             if first:
+                now = self.clock()
                 self.session = Session(
                     secrets.token_hex(8),
                     freq,
                     device,
                     now,
                     now + seconds,
+                    self.monotonic() + seconds,
                     console_arm_id=console_arm_id,
                 )
             s = self.session
@@ -285,7 +293,11 @@ class TxGuard(Extension):
                 raise
             # Transmission can only start after the last receiver has stopped.
             # Slow USB shutdown or lock contention must not eat the guard window.
-            s.until = max(s.until, self.clock() + seconds)
+            # Renew by elapsed time only. Reproject the deadline onto wall
+            # time for the API, even if NTP stepped the clock during a pause.
+            ready = self.monotonic()
+            s.deadline = max(s.deadline, ready + seconds)
+            s.until = self.clock() + (s.deadline - ready)
             view = s.view()
         self.manager.publish(
             "sdrbox",
@@ -369,7 +381,7 @@ class TxGuard(Extension):
             # CLI clients can disappear without sending end. The console
             # owns a local watchdog and can observe the actual child exit.
             s = self.session
-            if s is not None and s.console_arm_id is None and self.clock() >= s.until:
+            if s is not None and s.console_arm_id is None and self.monotonic() >= s.deadline:
                 # Keep a new begin() from renewing the session between check and end.
                 return self.end("max_seconds passed")
             return None
@@ -415,16 +427,15 @@ class TxGuard(Extension):
                 raise HTTPException(400, 'body must be {"freq": <Hz>, "device": .., "seconds": ..}')
             try:
                 freq = parse_hz(body["freq"])
-                seconds = float(body["seconds"]) if body.get("seconds") else None
+                seconds = float(body["seconds"]) if body.get("seconds") is not None else None
                 span = None
                 if body.get("low") is not None or body.get("high") is not None:
                     span = (parse_hz(body.get("low", freq)), parse_hz(body.get("high", freq)))
                     if not span[0] <= freq <= span[1]:
                         raise ValueError("low <= freq <= high")
-            except (TypeError, ValueError) as exc:
-                raise HTTPException(400, str(exc)) from None
-            try:
                 return self.begin(freq, body.get("device"), seconds, span)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise HTTPException(400, str(exc)) from None
             except (DeviceBusy, GuardBusy) as exc:
                 raise HTTPException(409, str(exc)) from None
 

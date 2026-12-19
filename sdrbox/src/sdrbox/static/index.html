@@ -477,6 +477,7 @@ function render(s) {
       <td class="st-act">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
             : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}
+          ${x.state === "failed" ? `<button data-action="stop" data-station="${esc(x.name)}" title="Stop automatic retries and keep the failure log">Stop</button>` : ""}
           ${x.job && x.job.command ? `<button data-action="log" data-station="${esc(x.name)}">Log</button>` : `<button class="slot" disabled tabindex="-1" aria-hidden="true">Log</button>`}
           ${s.editable && !x.quick ? `<button data-action="edit" data-station="${esc(x.name)}">Edit</button>` : ""}</td></tr>`).join(""));
   $("add-station").hidden = !s.editable;

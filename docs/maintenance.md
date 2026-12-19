@@ -125,6 +125,12 @@ new rule starts and keeps scheduled starts within their usual retry window.
 If a temporary run ends during TX, the previous station can resume only
 when the guard ends.
 
+For a failed station, **Start** retries immediately. **Stop** cancels
+automatic recovery and marks the station stopped on the dashboard and
+kiosk. The next health check clears the job failure. The exit code and log
+are still available until the next start. A retry already selected by
+the recovery worker respects a subsequent Stop, Free or station switch.
+
 Recovery also skips the following jobs and radios.
 
 - a station stopped with **Stop**, until it is started again;

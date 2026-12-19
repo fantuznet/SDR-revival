@@ -21,7 +21,7 @@ from sdrbox.supervisor import Job, Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard
 from sdrbox.web import create_app
 
-from sdrbox import alerts
+from sdrbox import alerts, health
 from sdrbox import config as cfg
 
 BASE = {
@@ -167,9 +167,18 @@ def test_failed_station_is_recovered_with_growing_waits(manager):
 def test_recovery_respects_what_people_did(manager):
     clock = Clock()
     p = Autopilot(manager, Settings(retry=(60,)), clock=clock)
-    fail(manager, "watch")
-    manager.stop_station("watch")  # Stop on a failed job keeps it "failed"
-    assert manager.supervisor.get("watch").state == "failed"
+    job = fail(manager, "watch")
+    job.exit_code = 17
+    assert any(r.check == "job" and r.status == "FAIL" for r in health.check(manager))
+    p.recover()
+    assert "watch" in p.recovering
+    assert manager.stop_station("watch") is job
+    assert job.state == "stopped"
+    assert job.exit_code == 17 and job.log[-1] == "gave up after 5 restarts"
+    assert not any(r.check == "job" and r.status == "FAIL" for r in health.check(manager))
+    assert manager.finish_timed("watch", "rtl", "pagers").endswith("nothing restored")
+    clock.t += 61
+    assert not p.recover() and not p.recovering
     assert p._candidates() == {}
     manager.start_station("watch")
     fail(manager, "hf")
@@ -186,6 +195,32 @@ def test_recovery_respects_what_people_did(manager):
     p.set(recover=False)
     clock.t += 1000
     assert p.recover() == [] and p.recovering == {}
+
+
+@pytest.mark.parametrize("action", ["stop", "free", "switch"])
+def test_recovery_rechecks_operator_actions_after_selecting_a_retry(manager, monkeypatch, action):
+    clock = Clock()
+    pilot = Autopilot(manager, Settings(retry=(60,)), clock=clock)
+    fail(manager, "watch")
+    pilot.recover()
+    clock.t += 60
+    candidates = pilot._candidates
+
+    def select_then_intervene():
+        selected = candidates()
+        if "watch" in selected:
+            if action == "stop":
+                manager.stop_station("watch")
+            elif action == "free":
+                manager.free_device("rtl")
+            else:
+                manager.start_station("pagers")
+        return selected
+
+    monkeypatch.setattr(pilot, "_candidates", select_then_intervene)
+    assert pilot._retry_due(list(pilot.recovering.values())) == []
+    assert active(manager, "rtl") == ("pagers" if action == "switch" else None)
+    assert not pilot.recovering
 
 
 def test_autostart_station_of_a_radio_missing_at_boot():

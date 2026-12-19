@@ -47,8 +47,8 @@ class Manager:
         # (autopilot.py) leaves them alone until a station starts on them.
         self.freed: set[str] = set()
         # Stations stopped by hand (Stop): not restarted by automation until
-        # they are started again. A failed job keeps its "failed" state when
-        # stopped, so the job alone cannot tell.
+        # they are started again, even if the radio was missing at boot
+        # and there is no job to mark as stopped.
         self.stopped: set[str] = set()
         # Recovery may retry an unavailable station we tried to start at
         # boot. With serve --no-autostart this remains empty.
@@ -128,6 +128,28 @@ class Manager:
             job = self._start(st, run_as)
         self.emit("started", station=name, job=job)
         return job
+
+    def recover_station(self, name: str, device: str) -> bool:
+        """Retry only while the selected station still needs its idle radio.
+
+        Selection can be stale after a Stop, Free, config edit or manual
+        start. Check again under the same lock used to start the receiver.
+        """
+        with self._lock:
+            st = self.station(name)
+            if st is None or st.device != device or name in self.stopped or device in self.freed:
+                return False
+            old = self.supervisor.get(name)
+            if old is None:
+                if name not in self.boot_stations:
+                    return False
+            elif old.state != "failed" or not old.restart or old.missing:
+                return False
+            if self.supervisor.active_on(self.device_key(device)):
+                return False
+            job = self._start(st, st)
+        self.emit("started", station=name, job=job)
+        return True
 
     def start_quick(self, st: Station) -> Job:
         """Start a job from a radio's feature menu (capabilities.station_for)."""
@@ -211,6 +233,9 @@ class Manager:
                 raise StationError(f"unknown station {name!r}")
             self.stopped.add(name)
             job = self._stop_job(name)
+            if job is not None and job.state == "failed":
+                # Acknowledge the failure without losing the exit code or log.
+                job.state = "stopped"
         if job is not None:
             self.emit("stopped", station=name)
         return job

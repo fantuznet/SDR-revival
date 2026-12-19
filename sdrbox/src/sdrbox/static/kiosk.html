@@ -62,6 +62,7 @@
   .head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
   .head b { font-size: 19px; }
   .st { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .st .retry { display: grid; gap: 6px; }
   .st .what { flex: 1; min-width: 0; }
   .st .what b { display: block; }
   .st .what span { display: block; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -338,9 +339,10 @@ function renderReceivers() {
     const rows = d.stations.map((n) => {
       const st = stations[n]; if (!st) return "";
       const on = ACTIVE.includes(st.state);
-      const btn = !OPT.control ? "" : on
-        ? `<button class="stop" data-act="stop" data-name="${esc(n)}">Stop</button>`
-        : `<button class="primary" data-act="start" data-name="${esc(n)}" ${d.present ? "" : "disabled"}>Start</button>`;
+      const stop = `<button class="stop" data-act="stop" data-name="${esc(n)}">Stop</button>`;
+      const start = `<button class="primary" data-act="start" data-name="${esc(n)}" ${d.present ? "" : "disabled"}>Start</button>`;
+      const btn = !OPT.control ? "" : on ? stop : st.state === "failed"
+        ? `<div class="retry">${start}${stop}</div>` : start;
       return `<div class="st"><span class="dot ${dotFor(st.state)}"></span><div class="what"><b>${esc(n)}</b><span>${esc(describe(st))} · ${esc(st.state)}</span></div>${btn}</div>`;
     }).join("");
     return `<div class="card"><div class="head"><span class="dot ${dot}"></span><b>${esc(d.name)}</b><span class="tag">${esc(d.driver)}</span></div>

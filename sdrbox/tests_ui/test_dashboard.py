@@ -225,6 +225,29 @@ def test_start_stop_and_log(page):
     expect(page.locator("#log-dlg")).to_be_hidden()
 
 
+def test_failed_station_controls(page, server):
+    # Replay the failed state and inspect the buttons in the same browser
+    # turn, before the next simulated status event can replace the row.
+    log_in(page)
+    expect(page.locator("#stations tr").first).to_be_visible()
+    assert page.evaluate("""() => {
+        const status = structuredClone(lastStatus);
+        status.stations.find(x => x.name === "airband").state = "failed";
+        render(status);
+        return [...document.querySelectorAll('#stations [data-station="airband"]')]
+            .map(b => b.dataset.action).filter(a => a === "start" || a === "stop");
+    }""") == ["start", "stop"]
+    for control in (1, 0):
+        open_kiosk(page, server, f"idle=0&control={control}")
+        buttons = page.evaluate("""() => {
+            S.status.stations.find(x => x.name === "airband").state = "failed";
+            renderReceivers();
+            return [...document.querySelectorAll('#receivers [data-name="airband"]')]
+                .map(b => b.dataset.act);
+        }""")
+        assert buttons == (["start", "stop"] if control else [])
+
+
 def test_edit_station(page, server):
     log_in(page)
     row = page.locator("#stations tr", has_text="watch-2m")
@@ -886,6 +909,17 @@ def test_transmit_page_arm_confirm_stop(page, server):
     expect(page.locator("#arm-err")).to_contain_text("press Arm again")
     page.click("#arm")
     expect(page.locator("#armed")).to_be_visible(timeout=15000)
+    # No blur or change event. The first edit immediately revokes confirmation.
+    page.fill("#t-confirm", "HB9GUS")
+    expect(page.locator("#fire")).to_be_enabled()
+    page.fill("#t-freq", "432.6")
+    expect(page.locator("#t-freq")).to_be_focused()
+    expect(page.locator("#fire")).to_be_disabled()
+    expect(page.locator("#armed")).to_be_hidden()
+    expect(page.locator("#arm-err")).to_contain_text("press Arm again")
+    page.click("#arm")
+    expect(page.locator("#plan")).to_contain_text("432.6 MHz", timeout=15000)
+    expect(page.locator("#t-confirm")).to_have_value("")
     page.fill("#t-confirm", "HB9XXX")
     expect(page.locator("#fire")).to_be_disabled()  # only the right callsign enables it
     page.press("#t-confirm", "Enter")  # the server refuses too

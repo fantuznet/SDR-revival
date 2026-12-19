@@ -94,7 +94,8 @@ can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licen
    stations the guard will pause. Type your callsign and press
    **Transmit** within `arm_seconds` (60 s by default); the button stays
    grey until the callsign matches. One armed request at a time; arming
-   again replaces it, and changing the form drops it.
+   again replaces it, and changing the form drops it. Editing the frequency
+   clears the confirmation on the first keystroke.
 3. **STOP** (or Escape on the page) asks sdrbox to interrupt sdrdsp.
    If the process is still running after 3 s, sdrbox requests a forced stop.
    It also stops by itself after its planned length plus 15 s (the on-air
@@ -152,7 +153,11 @@ tx_console:
 The page reserves 20 s of `tx_guard: max_seconds` for startup and shutdown.
 A value of 20 s or less disables dashboard transmissions. The guard counts
 the requested duration from the last receiver pause, leaving the full
-interval available even when receiver shutdown is slow.
+interval available even when receiver shutdown is slow. The guard uses a
+monotonic timer, so system clock corrections cannot shorten or extend a
+command-line pause. The API still reports `started` and `until` as Unix
+timestamps. The latter estimates the end at the last guard request.
+If specified, `seconds` must be positive and finite.
 
 The gain ranges are those of `sdrdsp tx-test`: HackRF VGA 0 to 47 dB,
 bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF

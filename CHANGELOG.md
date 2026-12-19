@@ -81,6 +81,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Use elapsed time for TX guard expiry so clock adjustments cannot shorten
+  or extend a pause. Editing the transmit frequency cancels confirmation
+  on the first keystroke.
+- Stop a failed station from the dashboard or kiosk to clear the job
+  failure and cancel recovery. A pending retry now respects a manual
+  stop, a freed radio or a different station started on that radio.
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
