@@ -274,7 +274,7 @@ def make_extension(args, config, manager):
             ).start()
 
         def status(self) -> dict | None:
-            return alerter.status()
+            return {**alerter.status(), "can_test": bool(getattr(args, "allow_edit", False))}
 
     return Alerts()
 

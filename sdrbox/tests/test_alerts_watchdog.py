@@ -119,6 +119,9 @@ def test_extension_subscribes_to_health(monkeypatch):
     seen = threading.Event()
     monkeypatch.setattr(alerts.Alerter, "evaluate", lambda self, r: seen.set())
     ext = alerts.make_extension(None, conf, manager)
+    assert not ext.status()["can_test"]
+    editable = alerts.make_extension(SimpleNamespace(allow_edit=True), conf, manager)
+    assert editable.status()["can_test"]
     ext.attach(manager)
     subs["health"](results=[res("a", "b", "FAIL")])
     assert seen.wait(2)

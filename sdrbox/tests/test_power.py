@@ -8,6 +8,7 @@ from sdrbox.inventory import SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Supervisor
+from sdrbox.txguard import GuardConfig, TxGuard
 
 from sdrbox import config as cfg
 from sdrbox import power
@@ -127,6 +128,31 @@ def test_tick_cycles_a_radio_that_dropped_off_while_in_use():
     assert "restart_error" in ext.last["rtl"]
     assert ext.tick() == []
     m.shutdown()
+
+
+def test_auto_power_waits_for_tx_and_rechecks_before_restart(monkeypatch):
+    m, _ = make()
+    guard = TxGuard(m, GuardConfig())
+    try:
+        m.supervisor.start("ism", m.device_key("rtl"), None)
+        m.supervisor.stop("ism").state = "failed"
+        run = FakeRunner()
+        ext = power.PowerExtension(m, runner=run, settle=0)
+        guard.begin(433_000_000)
+        assert ext.tick() == [] and not run.calls
+        guard.end()
+
+        def settle(_):
+            guard.begin(433_000_000)
+            return False
+
+        monkeypatch.setattr(ext._stop, "wait", settle)
+        assert ext.tick() == ["rtl"]
+        assert m.supervisor.get("ism").state == "failed"
+        assert "TX guard" in ext.last["rtl"]["restart_error"]
+        guard.end()
+    finally:
+        m.shutdown()
 
 
 def test_routes(client_factory=None):

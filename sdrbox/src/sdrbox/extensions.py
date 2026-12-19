@@ -35,6 +35,8 @@ FEATURES: list[str] = [
     "sdrbox.backup",
     "sdrbox.clean",
     "sdrbox.alerts",
+    # after scheduler: leaves radios with a schedule run alone
+    "sdrbox.autopilot",
     "sdrbox.storage",
     "sdrbox.recordings",
     "sdrbox.profile",

@@ -323,7 +323,7 @@ Detailed reference:
 | [docs/nvidia.md](docs/nvidia.md) | **NVIDIA cards, Maxwell first** (GTX 745, GTX 750): the right driver branch (580 is the last) and its apt pin, NVK status per distribution, monitoring, limits, GTX 745 vs 750 speed |
 | [docs/system-tuning.md](docs/system-tuning.md) | **System limits for SDR**: USB buffers, autosuspend, socket buffers, CPU governor, zram, service limits on by default; real-time priority, writeback and IRQ balancing on request (`sdrbox tune`) |
 | [docs/benchmarks.md](docs/benchmarks.md) | `sdrbox perf`: DSP, decoders, streaming, API and storage on Debian vs Ubuntu, Intel vs ARM; what each radio needs; tuning suggestions |
-| [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, the sdrbox and Raspberry Pi watchdogs |
+| [docs/maintenance.md](docs/maintenance.md) | **Unattended running**: `sdrbox clean` (disk space, file owners, hourly), alerts by ntfy, webhook or e-mail, recovery of failed stations and radios plugged in late, rules that react to decodes (alert, start a station), schedules that retry and refresh orbital elements, the sdrbox and Raspberry Pi watchdogs |
 | [docs/monitoring.md](docs/monitoring.md) | Dropped samples, USB errors, Prometheus `/metrics`, power-cycling a hung radio |
 | [docs/security.md](docs/security.md) | Firewall for the web ports (Docker-proof), logins, pinned OpenWebRX+ image, backups |
 | [SECURITY.md](SECURITY.md) | Supported security-fix policy and vulnerability reporting without publishing sensitive details |

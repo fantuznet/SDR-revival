@@ -46,6 +46,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
   click. Follow an APRS call from the Callsign log to its track.
 - Show a live indicator and Log out on the Map page.
 - Fold each radio in Gain & sensitivity, with a one-line summary.
+- Start failed stations again by themselves: after 1 minute, 5, 15, then
+  every hour, until they run. A radio missing at boot gets its start-at-boot
+  station once it is plugged in. Stop and Free are respected
+  (`autopilot:`, docs/maintenance.md).
+- React to decodes with `rules:`: an alert when a sender comes back or an
+  aircraft squawks 7700, or a station started for a while, with cooldowns
+  and hourly limits. ADS-B aircraft from readsb count too.
+- Automation panel on the Overview: switches for recovery, rules and each
+  rule, stations waiting with Try now, rule counts and results, recent
+  events, alert targets and a Test alert button. Both dashboard test buttons
+  require edit mode and share one cooldown.
 
 ### Changed
 
@@ -184,6 +195,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Rescan USB, Run now, Save note and Pagers Stop.
 - Keep phone controls on screen in the Sensors and Message log panels.
 - Make the message log's heading and info line agree on the total.
+- Respect `--no-autostart` during recovery. Keep automated retries, rule
+  starts and USB power cycles from interfering with an active TX guard.
+- Fetch satellite orbital elements again every 12 hours while sdrbox runs.
+  They were kept from startup, so passes drifted on a box left running for
+  weeks. A failed fetch keeps the old elements and shows a health warning.
+- Retry a scheduled run whose radio was off the bus every 30 seconds until
+  its window ends, instead of giving it up at the first try.
 
 ## [0.15.0] - 2026-12-19
 

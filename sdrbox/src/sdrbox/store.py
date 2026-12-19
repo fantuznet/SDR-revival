@@ -851,6 +851,9 @@ class AircraftPoller:
         self.max_seen = max_seen
         self._last: dict[tuple[str, str], tuple[float, tuple]] = {}
         self._mtimes: dict[Path, float] = {}
+        # Called with the rows just stored: aircraft never pass through the
+        # live feed, so rules (autopilot.py) hear about them here.
+        self.on_rows: Any = None
 
     def poll_file(self, station: str, path: Path, now: float | None = None) -> int:
         try:
@@ -887,6 +890,9 @@ class AircraftPoller:
             del self._last[k]
         if rows:
             self.store.add_many(rows)
+            if self.on_rows is not None:
+                with contextlib.suppress(Exception):  # a broken listener must not stop storing
+                    self.on_rows(rows)
         return len(rows)
 
 
@@ -953,8 +959,20 @@ class StoreExtension(Extension):
         self.manager = manager
         # Shared with the capture workbench (runs live in the same database).
         manager.message_store = self.store
+        self.poller.on_rows = self._aircraft_decoded
         manager.subscribe("message", self.on_message)
         manager.subscribe("line", self.on_line)
+
+    def _aircraft_decoded(self, rows: list) -> None:
+        emit = getattr(self.manager, "emit", None)
+        if emit is None or not getattr(self.manager, "_listeners", {}).get("decoded"):
+            return
+        for station, data, received, _decoder in rows:
+            meta = {"kind": "adsb", "ident": str(data.get("hex", "")).lower()}
+            if data.get("flight"):
+                meta["label"] = str(data["flight"])[:80]
+            item = {"station": station, "received": received, "data": data, "meta": meta}
+            emit("decoded", item=item)
 
     def on_message(self, station: str, received: float, data: dict) -> None:
         run_id = (getattr(self.manager, "run_ids", None) or {}).get(station)

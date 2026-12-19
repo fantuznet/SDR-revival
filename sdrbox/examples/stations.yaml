@@ -142,6 +142,16 @@ satellites:
   max_age: 12h
   # tle_file: /etc/sdrbox/weather.tle
 
+# React to decodes (docs/maintenance.md, "Rules"): send an alert through an
+# alerts: section, or start a station for a while. The Overview's Automation
+# panel switches rules on and off and shows what each did. Failed stations
+# are started again by themselves (autopilot: recover, on by default).
+rules:
+  emergency-squawk:
+    kind: adsb
+    match: {squawk: "7[567]00"}
+    alert: "Aircraft {label} ({ident}) squawks {data.squawk}"
+
 # Timed runs. At the start the station takes over its device; at the end
 # the station that ran before (e.g. the autostart one) comes back.
 # Overlapping runs on one device: the higher priority wins, the other is

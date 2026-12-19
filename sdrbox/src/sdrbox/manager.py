@@ -14,6 +14,7 @@ from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend, discover_radios
 from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
+from .txguard import automation_session
 
 
 class StationError(RuntimeError):
@@ -42,6 +43,16 @@ class Manager:
         # Stations started from a radio's feature menu, not in the stations
         # file ("<feature>@<device>"): one per radio, gone when it is freed.
         self.quick: dict[str, Station] = {}
+        # Radios freed by hand (Free, for SDR++ or GNU Radio): automation
+        # (autopilot.py) leaves them alone until a station starts on them.
+        self.freed: set[str] = set()
+        # Stations stopped by hand (Stop): not restarted by automation until
+        # they are started again. A failed job keeps its "failed" state when
+        # stopped, so the job alone cannot tell.
+        self.stopped: set[str] = set()
+        # Recovery may retry an unavailable station we tried to start at
+        # boot. With serve --no-autostart this remains empty.
+        self.boot_stations: set[str] = set()
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
@@ -63,6 +74,8 @@ class Manager:
     # "line"     (station: str, received: float, line: str)  non-JSON output
     # "reloaded" (config: Config)  the stations file changed (reload())
     # "health"   (results: list[dict])  after each health check (web.py)
+    # "decoded"  (item: dict)  a feed item with the annotators' meta (kind,
+    #            ident, back_after_s, ...), right after "message"
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 
@@ -165,9 +178,13 @@ class Manager:
         # a view that let go, or OpenWebRX+ until the bridge restarts it.
         busy = bool(r.device and r.device.get("in_use"))
         handover = HANDOVER if (took_over or busy or borrowed not in (None, st.name)) else 0.0
-        return self.supervisor.start(
+        job = self.supervisor.start(
             st.name, key, argv, restart=commands.restarts(st), handover=handover
         )
+        # A busy or still-stopping radio must retain the operator's intent.
+        self.freed.discard(st.device)
+        self.stopped.discard(st.name)
+        return job
 
     def check_command(self, conf: Config, name: str) -> None:
         """Raise commands.CommandError (a ValueError) when station `name` of
@@ -192,10 +209,36 @@ class Manager:
         with self._lock:
             if self.station(name) is None:
                 raise StationError(f"unknown station {name!r}")
+            self.stopped.add(name)
             job = self._stop_job(name)
         if job is not None:
             self.emit("stopped", station=name)
         return job
+
+    def finish_timed(self, name: str, device: str, previous: str | None) -> str:
+        """End a scheduled or rule-triggered run without undoing a TX pause."""
+        with automation_session(self) as tx:
+            try:
+                # An already paused job must expire even if the device was
+                # unplugged while the transmitter was on air.
+                if tx is None or name not in tx.paused:
+                    job = self.supervisor.get(name)
+                    if job is not None and job.state == "stopped":
+                        return f"{name} was stopped by hand, nothing restored"
+                    active = self.supervisor.active_on(self.device_key(device))
+                    if active and active[0].name != name:
+                        return f"{device} now runs {active[0].name}, leaving it"
+                    self.stop_station(name)
+                if tx is not None:
+                    tx.expired[name] = previous
+                    if previous:
+                        return f"done, waiting for the TX guard to restore {previous}"
+                elif previous:
+                    self.start_station(previous)
+                    return f"done, restored {previous} on {device}"
+            except Exception as exc:
+                return f"could not finish {name} on {device}: {exc}"
+            return f"done, {device} idle"
 
     def free_device(self, device_name: str) -> list[str]:
         """Stop everything on a device so SDR++ or GNU Radio can open it."""
@@ -208,6 +251,7 @@ class Manager:
             for n, q in list(self.quick.items()):
                 if q.device == device_name:
                     del self.quick[n]
+            self.freed.add(device_name)
         for n in stopped:
             self.emit("stopped", station=n)
         return stopped
@@ -224,10 +268,12 @@ class Manager:
     def autostart(self) -> dict[str, str]:
         """Start each device's autostart station. Returns station -> result."""
         results = {}
+        self.boot_stations.clear()
         for dev in self.config.devices:
             st = self.config.autostart_station(dev)
             if st is None:
                 continue
+            self.boot_stations.add(st.name)
             try:
                 self.start_station(st.name)
                 results[st.name] = "started"
@@ -310,6 +356,8 @@ class Manager:
                 item.setdefault("meta", {}).update(fn(station, received, data) or {})
         self.feed.append(item)
         self.emit("message", station=station, received=received, data=data)
+        if self._listeners.get("decoded"):
+            self.emit("decoded", item=item)
 
     def _on_line(self, job: Job, line: str) -> None:
         if self._listeners.get("line"):

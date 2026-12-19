@@ -31,6 +31,7 @@ from typing import Any
 from . import config as cfg
 from .extensions import Extension
 from .processio import bounded_run
+from .txguard import automation_session
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
 POWER_STDOUT_LIMIT = 64 * 1024
@@ -143,8 +144,11 @@ class PowerExtension(Extension):
 
     def tick(self) -> list[str]:
         """One look at all radios; returns the devices cycled. Called by the loop."""
-        self.manager.refresh()
-        snap = self.manager.snapshot()
+        with automation_session(self.manager) as tx:
+            if tx is not None:
+                return []
+            self.manager.refresh()
+            snap = self.manager.snapshot()
         states = {s["name"]: s for s in snap["stations"]}
         cycled = []
         for dev in snap["devices"]:
@@ -167,16 +171,24 @@ class PowerExtension(Extension):
                 self._was_active.pop(name, None)
             if reason is None or not self.allowed(name):
                 continue
-            result = self.cycle(name, reason=f"auto: {reason}")
+            with automation_session(self.manager) as tx:
+                if tx is not None:
+                    return cycled
+                result = self.cycle(name, reason=f"auto: {reason}")
             cycled.append(name)
             if result["ok"] and restart:
-                self._stop.wait(self.settle)
-                self.manager.refresh()
-                try:
-                    self.manager.start_station(restart)
-                    self._was_active[name] = restart
-                except Exception as exc:  # reported, retried at the next cycle
-                    self.last[name]["restart_error"] = str(exc)
+                if self._stop.wait(self.settle):
+                    return cycled
+                with automation_session(self.manager) as tx:
+                    if tx is not None:
+                        self.last[name]["restart_error"] = "TX guard active"
+                        return cycled
+                    self.manager.refresh()
+                    try:
+                        self.manager.start_station(restart)
+                        self._was_active[name] = restart
+                    except Exception as exc:  # reported, retried at the next cycle
+                        self.last[name]["restart_error"] = str(exc)
         return cycled
 
     # -- extension --------------------------------------------------------
