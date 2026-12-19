@@ -23,7 +23,7 @@ log, one JSON object per line; if the log cannot be written nothing is sent.
     tx_console:
       max_seconds: 120              # longest transmission (the guard's max_seconds caps it too)
       max_gain: {hackrf: 10, bladerf: -10}   # TX gain ceilings in dB
-      allow_amp: false              # HackRF 14 dB amplifier
+      allow_amp: false              # HackRF amplifier (about 11 dB)
       arm_seconds: 60               # how long an armed request waits for Fire
       audit_log: /var/lib/sdrbox/tx-audit.jsonl
       modes: [cw, nbfm, aprs, playback]

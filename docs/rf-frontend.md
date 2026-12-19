@@ -82,7 +82,7 @@ attenuator.
 
 | Radio | Damage limit at the antenna input | Notes |
 | --- | --- | --- |
-| HackRF One | −5 dBm ([HackRF One docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html)) | The most fragile. The RF amp (14 dB) makes overload easier: leave it off near strong signals |
+| HackRF One | −5 dBm ([HackRF One docs](https://hackrf.readthedocs.io/en/latest/hackrf_one.html)) | The most fragile. The RF amp (about 11 dB) makes overload easier: leave it off near strong signals |
 | RTL-SDR Blog V3, NESDR | check the maker's page | 8-bit: overloads easily; the V3's bias tee feeds 4.5 V into the antenna socket when on (the NESDR has none) |
 | Airspy R2 | check the maker's page | Bias tee on only for the SpyVerter or a powered LNA |
 | bladeRF x115 | check the maker's page | With the XB-300 the LNA sits in front: treat it as more fragile |

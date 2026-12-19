@@ -19,19 +19,23 @@ and [SECURITY.md](../SECURITY.md) for private vulnerability reporting.
   an end-to-end operator procedure and browser evidence.
 - Bound the remaining local administrative subprocess output
   ([#135](https://github.com/fantuznet/SDR-revival/issues/135)). Web-triggered
-  and long-running paths are handled first; local probes follow with the same
-  timeout, byte-limit and process-tree tests on Linux and Windows.
+  and long-running paths were handled first; 0.14.0 added memory,
+  concurrency and wait limits for the controller's local helpers. The issue
+  tracks what is left.
 - Resolve or make deterministic the Windows headless-flowgraph timeout
   ([#121](https://github.com/fantuznet/SDR-revival/issues/121)) before treating
-  the Windows bundle test as a deterministic release gate.
+  the Windows bundle test as a deterministic release gate. Since 0.14.0 the
+  smoke test checks playback progress and reports where a run stalls.
 
 ## Next: reduce operational disruption
 
 - Enumerate only the intended SoapySDR drivers instead of probing every module
   every five minutes
-  ([#117](https://github.com/fantuznet/SDR-revival/issues/117)). This should
-  remove audio/SSDP noise and avoid needless device opens while preserving busy
-  and configured remote-device discovery.
+  ([#117](https://github.com/fantuznet/SDR-revival/issues/117)). Since 0.14.0
+  routine discovery probes only the local receiver drivers, drivers named in
+  the stations file and configured remote nodes; the issue stays open until
+  the audio/SSDP noise and needless device opens are confirmed gone on a real
+  box.
 - Replace whole-container OpenWebRX+ restarts with the narrowest supported
   device reload
   ([#116](https://github.com/fantuznet/SDR-revival/issues/116)). The acceptance
@@ -46,7 +50,9 @@ and [SECURITY.md](../SECURITY.md) for private vulnerability reporting.
   timeout until the layer causing the gap is known.
 - Make `sdrdsp multi`, the GPS panel and the radio definition agree on bias-tee
   intent ([#125](https://github.com/fantuznet/SDR-revival/issues/125)), with an
-  explicit warning for conflicting settings.
+  explicit warning for conflicting settings. Since 0.14.0 GPS inherits an
+  explicit radio setting and multi-receiver jobs match power settings by
+  receiver identity.
 
 ## Then: qualify the reference hardware
 
@@ -65,7 +71,9 @@ simulated, packaged and physical evidence distinct.
 ## Later: receiver and tracking features
 
 - Add comparable signal levels for APRS and pager decodes
-  ([#113](https://github.com/fantuznet/SDR-revival/issues/113)).
+  ([#113](https://github.com/fantuznet/SDR-revival/issues/113)). 0.15.0 keeps
+  Dire Wolf's audio level with each APRS frame and the level of pages from
+  sdrdsp's own pager decoders; live multimon-ng pages still have none.
 - Extend tracking with measured-level heatmaps, return alerts and selected
   tracks on the traffic map
   ([#114](https://github.com/fantuznet/SDR-revival/issues/114)).

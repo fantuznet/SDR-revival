@@ -128,9 +128,9 @@ downloads are streamed into atomic temporary files and checked against the
 requested sample size, so a broken node cannot publish a partial recording or
 turn a small request into an unbounded download.
 
-The dashboard then has a **TDOA** panel: a map of the nodes, the reference
+The dashboard then has a **TDOA** panel on the **Tracking** page (`/track#p-tdoa`): a map of the nodes, the reference
 transmitters and the last 50 fixes (newest largest, with its 1-sigma
-ellipse), a **Locate once** button, and **Start hunting** / **Stop
+ellipse), **Check nodes** (the same report as `sdrbox tdoa nodes`), a **Locate once** button, and **Start hunting** / **Stop
 hunting**. The map is drawn in the page with no map tiles, so nothing
 leaves the network; the latest fix has an "open in OpenStreetMap" link.
 Each fix also appears in the live feed (station `tdoa`) and is appended to

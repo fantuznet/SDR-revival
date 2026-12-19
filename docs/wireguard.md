@@ -246,7 +246,7 @@ sdrbox tdoa nodes
 sdrbox tdoa run
 ```
 
-The dashboard's TDOA panel has the same check behind **Check nodes**.
+The **TDOA** panel on the dashboard's **Tracking** page (`/track`) has the same check behind **Check nodes**.
 A node with a clock off by more than half of `max_offset`, a busy radio,
 or chrony not synchronised shows as FAIL with the reason.
 

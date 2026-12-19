@@ -154,7 +154,7 @@ Two Python packages, one job each:
 
 A station set to `run: free` leaves its radio to an operator-run `sdrdsp`
 command or flowgraph. A station set to `run: sdrdsp` has the controller start
-and supervise `rx`, `record`, `multi` or the signal hunter; its JSON signal and
+and supervise `rx`, `record`, `multi`, the signal hunter or a live experiment (`invent live`); its JSON signal and
 decode events enter the same feed as decoder jobs.
 
 ```mermaid

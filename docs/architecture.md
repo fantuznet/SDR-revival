@@ -79,10 +79,11 @@ flowchart LR
 4. **Supervisor.** Runs each job as a child process (or a container for
    OpenWebRX+), restarts it with backoff if it dies, keeps its log tail.
    Stopping sends SIGTERM, then SIGKILL after 5 s, and waits at most 2 s
-   more: a process stuck in the kernel (a wedged USB device) is logged in the
-   job's log and left behind rather than blocking sdrbox. At shutdown every
-   job is signalled first and then all are waited for together, so the
-   service stops within `TimeoutStopSec` whatever the number of radios.
+   more for the child to exit. If a USB call is still stuck, the job stays
+   in `stopping` and keeps its lease until the worker confirms exit.
+   The TX guard refuses new sessions (HTTP 409) while a job is stopping.
+   A failed new session restores receivers it already paused. At shutdown,
+   the supervisor signals all jobs before waiting on shared deadlines.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
    of OpenWebRX+'s settings for the devices assigned to it, then restarts
    the container. OpenWebRX+ keeps doing the listening UI. Details:
@@ -191,8 +192,10 @@ changes.
 ## sdrdsp jobs
 
 `run: sdrdsp` stations run this repository's GNU Radio receiver as a
-supervised job, `python3 -m sdrdsp rx|record|multi`, or the signal hunter
-`python3 -m sdrdsp gadget hunt` ([gadgets.md](gadgets.md#signal-hunter))
+supervised job, `python3 -m sdrdsp rx|record|multi`, the signal hunter
+`python3 -m sdrdsp gadget hunt` ([gadgets.md](gadgets.md#signal-hunter)) or
+a live experiment `python3 -m sdrdsp invent live`
+([inventions.md](inventions.md#live-input-sdrdsp-invent-live))
 (`sdrbox/sdrdsp_jobs.py` builds the command line):
 
 ```yaml
@@ -220,7 +223,8 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
 - The interpreter and the checkout default to `python3` and this
   repository; `SDRBOX_SDRDSP_PYTHON` and `SDRBOX_SDRDSP_DIR` change them (the
   interpreter must have GNU Radio, which a venv usually does not).
-- **Never transmit.** Only `rx`, `record` and `multi` are accepted. A station
+- **Never transmit.** Only `rx`, `record`, `multi`, `hunt` and `invent`
+  (always `invent live`, receive only) are accepted. A station
   with `command: tx-test` (or any TX command, or a TX word in `args`) fails
   validation when the stations file loads, and the final command line is
   checked again before it runs, so a station built in code is refused too.

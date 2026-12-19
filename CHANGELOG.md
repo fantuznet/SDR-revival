@@ -39,6 +39,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
   taking over a radio stops its clock helper before reusing the device.
+- Correct stale and false claims in the README, docs, CLI help and
+  dashboard hints: panels now name the page they are on, the experiment
+  count is 35, the HackRF amp is about 11 dB (not 14), the TX band list
+  is found in `/etc/sdrdsp/tx-bands.toml` (or built in), CUDA through CuPy
+  is optional rather than unused, and removing the token file no longer
+  claims to turn the login off.
 - `01-install.sh` recreates the OpenWebRX+ container only when its compose
   definition or image changed, and says so; otherwise listeners stay
   connected (#116).
@@ -63,8 +69,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   towards, so small SD cards no longer WARN or FAIL forever.
 - A station restarted right after it failed, or a retuned spectrum view,
   keeps its radio's lease when the previous job finishes late.
-- Stopping a decoder stuck in a USB call no longer hangs sdrbox, and
-  shutdown stops all stations together within the service's stop timeout.
+- Stop all stations on shared deadlines. A decoder stuck in a USB call
+  keeps its radio until it exits. The TX guard rejects new sessions while
+  a receiver is stopping and rolls back a failed pause.
 - Reloading the stations file reports the quick stations it stops, so the
   OpenWebRX+ bridge sees them stop.
 - Dashboard restart requests (OpenWebRX+, the whole suite) work right after

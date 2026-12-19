@@ -67,7 +67,8 @@ It validates the proposal like `sdrbox check`, shows a diff against the
 current file, and writes it with a timestamped backup
 (`stations.yaml.<date>.bak`). Options: `--yes` (take every default),
 `--dry-run`, `--spyverter/--no-spyverter`, `--xb200/--no-xb200`,
-`--config FILE`. Try it without hardware:
+`--profile auto|edge|full` (edge is automatic on a Raspberry Pi),
+`--firstboot` (what `sdrbox-firstboot.service` runs), `--config FILE`. Try it without hardware:
 `sdrbox --config /tmp/s.yaml setup --simulate demo`.
 
 ### From a source checkout instead
@@ -106,6 +107,12 @@ sudo systemctl edit sdrbox   # [Service] ExecStart= then ExecStart=/opt/sdr-box/
 | `sdrbox --version` | Installed version |
 
 Add `--simulate demo` (or a YAML list of fake devices) to any command.
+`sdrbox --help` lists every command; the others (`clean`, `alerts`, `tune`,
+`extras`, `storage`, `profile`, `clock`, `firmware`, `nodes`, `perf`,
+`board` and more) are described on their topic pages, such as
+[maintenance.md](../docs/maintenance.md),
+[system-tuning.md](../docs/system-tuning.md) and
+[platforms.md](../docs/platforms.md).
 
 The dashboard, `sdrbox devices`, `sdrbox status`, `sdrbox openwebrx render`,
 `sdrbox gain` and `sdrbox bench` query the local SoapySDR drivers `airspy`,
@@ -127,7 +134,7 @@ configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
 | `dump1090` | dump1090-fa (ADS-B) | RTL-SDR |
 | `rtl_433` | rtl_433 (ISM sensors) | any (RTL directly, others via SoapySDR) |
 | `direwolf` | rtl_fm (RTL) or sdrdsp (others) into Direwolf (APRS) | any |
-| `multimon` | rtl_fm (RTL) or sdrdsp (others) into multimon-ng (POCSAG, set `modes:`) | any |
+| `multimon` | rtl_fm (RTL) or sdrdsp (others) into multimon-ng (POCSAG 512/1200/2400 by default; `modes:` for others such as FLEX) | any |
 | `ais-catcher` | AIS-catcher (ships, map on :8100) | any ([docs/ais-acars.md](../docs/ais-acars.md)) |
 | `acarsdec` | acarsdec (aircraft messages) | any |
 
@@ -138,7 +145,7 @@ antenna. Which radios have one and how each job gets it:
 
 `run: recorder` uses `scripts/record-iq.sh` (SigMF). Any station can add
 `args: [...]` for extra flags. Decoders that print JSON lines (rtl_433,
-AIS-catcher) feed the dashboard's Decoded panel; Direwolf and multimon-ng
+AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng
 text lines are parsed into the same kind of message.
 
 ## Message store
@@ -161,7 +168,7 @@ store:
   aircraft_interval: 60   # seconds between repeats of an unchanged aircraft
 ```
 
-The dashboard's Message log panel searches it; `since`/`until` take epoch
+The dashboard's Message log panel (Decoders page) searches it; `since`/`until` take epoch
 seconds, ISO 8601 or `15m`/`2h`/`7d` (ago).
 
 ## Schedules and satellite passes
