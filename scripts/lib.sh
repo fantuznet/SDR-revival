@@ -413,6 +413,48 @@ install_docker() {
   return 0
 }
 
+# Bring the OpenWebRX+ container made from openwebrx/docker-compose.yml up to
+# date, touching it only when something it is made from changed (#116): the
+# service definition (image reference, ports, USB passthrough, volumes, which
+# Compose sums up in the container's config-hash label) or the image the
+# reference resolves to. A recreate drops every listener for about 10 s, so an
+# unchanged container is left as it is, running or stopped. The settings in
+# /var/lib/openwebrx are a bind mount and not this function's business: sdrbox
+# restarts OpenWebRX+ itself when it changes the device list there.
+# Usage: openwebrx_apply <compose file>. Returns 1 when Compose failed.
+openwebrx_apply() {
+  local compose=$1 want have ref img_want img_have before after running
+  local -a why=()
+  want=$(docker compose -f "$compose" config --hash openwebrx 2>/dev/null | awk '$1 == "openwebrx" {print $2}')
+  have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' openwebrx 2>/dev/null)
+  [[ -n $want && $want == "$have" ]] || why+=("service definition")
+  ref=$(docker compose -f "$compose" config --images 2>/dev/null | head -n1)
+  img_want=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)
+  img_have=$(docker inspect -f '{{.Image}}' openwebrx 2>/dev/null)
+  if [[ -z $img_want ]]; then why+=("image ${ref:-?} not on this box yet")
+  elif [[ $img_want != "$img_have" ]]; then why+=("image"); fi
+  if [[ ${#why[@]} -eq 0 ]]; then
+    running=$(docker inspect -f '{{.State.Running}}' openwebrx 2>/dev/null)
+    if [[ $running == true ]]; then
+      ok "OpenWebRX+ unchanged (same service definition and image): container left running, listeners stay connected"
+    else
+      ok "OpenWebRX+ unchanged; its container is stopped and stays stopped (start it: docker start openwebrx)"
+    fi
+    return 0
+  fi
+  local reasons
+  reasons=$(printf '%s, ' "${why[@]}")
+  info "OpenWebRX+ changed (${reasons%, }): applying it with docker compose"
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' openwebrx 2>/dev/null)
+  docker compose -f "$compose" up -d --remove-orphans >/dev/null 2>&1 || return 1
+  after=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' openwebrx 2>/dev/null)
+  if [[ -n $before && $before == "$after" ]]; then
+    ok "OpenWebRX+ container already matched; Compose left it running"
+  else
+    ok "OpenWebRX+ container recreated; listeners reconnect in about 10 s"
+  fi
+}
+
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
 # Fallback: an immutable snapshot of an upstream release asset, identified by
 # GitHub asset ID and checked against scripts/sdrpp-pins.txt before apt sees it.

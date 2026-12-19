@@ -36,6 +36,10 @@ and [SECURITY.md](../SECURITY.md) for private vulnerability reporting.
   device reload
   ([#116](https://github.com/fantuznet/SDR-revival/issues/116)). The acceptance
   test is that changing one station does not disconnect unrelated listeners.
+  OpenWebRX+ reads `settings.json` only at start and has no reload API; web-UI
+  device edits apply live only through its admin-session forms
+  ([details](openwebrx-devices.md#why-a-restart-not-a-live-reload)), so this
+  needs an upstream API or a login-driven form client.
 - Isolate the Airspy/OpenWebRX+ read timeout with timestamped profile-switch,
   connector, CPU and native-stream evidence
   ([#115](https://github.com/fantuznet/SDR-revival/issues/115)). Do not tune a

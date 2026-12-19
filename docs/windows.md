@@ -95,8 +95,13 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 `packaging/windows/smoke.ps1` then unzips it elsewhere and checks it from
 there: the launchers, GNU Radio imports, the four SoapySDR modules, the
 driver tools, a shell pipeline, every decoder, the dashboard in demo mode,
-and the sdrdsp test suite with the bundled Python. The `sdrbox tests
-(Windows)` job runs the sdrbox suite on plain Windows Python.
+and the sdrdsp test suite with the bundled Python (with `--durations=15`,
+so the slowest tests and their times are in the log). The headless playback
+test in `tests/test_grc.py` gives the cold start of the freshly unpacked
+bundle (interpreter, GNU Radio and Qt imports, Qt application) 300 s on
+Windows and 120 s elsewhere, and the graph run itself 60 s; a failure names
+the stage it stalled in with a timeline. The `sdrbox tests (Windows)` job
+runs the sdrbox suite on plain Windows Python.
 
 On Linux nothing changes: `sdrbox.paths.native()` returns Linux paths as
 they are and `sdrbox.oscompat` uses sessions and `killpg` as before.
