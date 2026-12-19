@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # OpenWebRX+, the always-on web receiver: Docker with Compose v2, then the
 # pinned container from openwebrx/docker-compose.yml (port 8073, settings and
-# users in /var/lib/openwebrx). Safe to re-run: Compose recreates the
-# container only when the compose file changed.
+# users in /var/lib/openwebrx). Safe to re-run: an existing container is
+# recreated only when the compose file or its image changed (openwebrx_apply).
 # `sudo sdrbox extras install openwebrx` runs this (components.txt).
 #
 # Usage: sudo ./12-openwebrx.sh [--dry-run]
@@ -54,8 +54,14 @@ if getent group docker >/dev/null && id "$TARGET_USER" >/dev/null 2>&1; then use
 # can write the device list), before Docker would create it as root.
 if [[ -f /usr/lib/tmpfiles.d/sdrbox.conf ]]; then systemd-tmpfiles --create sdrbox.conf >/dev/null 2>&1 || true; fi
 
-info "Starting OpenWebRX+ ($COMPOSE)"
-docker compose -f "$COMPOSE" up -d --remove-orphans
+if [[ -n $(docker ps -aq --filter 'name=^openwebrx$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
+  # Already there: recreate only when the compose file or image changed (#116).
+  info "Checking the OpenWebRX+ container against $COMPOSE"
+  openwebrx_apply "$COMPOSE" || die "docker compose could not update the OpenWebRX+ container"
+else
+  info "Starting OpenWebRX+ ($COMPOSE)"
+  docker compose -f "$COMPOSE" up -d --remove-orphans
+fi
 [[ -n $(docker ps -aq --filter 'name=^openwebrx$') ]] || die "No container named openwebrx after docker compose up"
 ok "OpenWebRX+ is up on port 8073"
 echo "Next: docker exec -it openwebrx openwebrx admin adduser <name>"
