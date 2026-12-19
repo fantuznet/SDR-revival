@@ -360,3 +360,19 @@ def test_report_listing_limits_scanned_entries_and_comparison_walks(tmp_path, mo
         monkeypatch.setattr(perf, "MAX_SUMMARY_BYTES", 1)
         listing = client.get("/api/perf").json()
         assert listing["partial"] and listing["reports"] == []
+
+
+def test_summary_cache_detects_replaced_report_with_matching_size_and_mtime(tmp_path):
+    import os
+
+    path = perf.save(report("old", 10), tmp_path)
+    ext = perf.PerfExtension(tmp_path)
+    assert ext.summaries()[0][0]["label"] == "old"
+    original = path.stat()
+    replacement = perf.save(report("new", 10), tmp_path)
+    replacement.replace(path)
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert (
+        path.stat().st_size == original.st_size and path.stat().st_mtime_ns == original.st_mtime_ns
+    )
+    assert ext.summaries()[0][0]["label"] == "new"

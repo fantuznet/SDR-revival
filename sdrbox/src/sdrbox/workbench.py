@@ -54,7 +54,7 @@ from dataclasses import replace
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -119,6 +119,10 @@ VOLATILE = {
 
 
 class WorkbenchError(ValueError):
+    pass
+
+
+class _CatalogBusy(WorkbenchError):
     pass
 
 
@@ -303,12 +307,20 @@ def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) 
     }, metadata_bytes
 
 
-def _identity(info: os.stat_result) -> tuple[int, ...]:
+class _FileIdentity(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    modified: int
+    changed: int
+
+
+def _identity(info: os.stat_result) -> _FileIdentity:
     """Recognise replacement and in-place edits, including same-size writes."""
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return _FileIdentity(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _sample_identity(meta: Path) -> tuple[int, ...] | None:
+def _sample_identity(meta: Path) -> _FileIdentity | None:
     try:
         info = meta.with_suffix(".sigmf-data").stat(follow_symlinks=False)
     except OSError:
@@ -321,7 +333,8 @@ class Catalog:
 
     def __init__(self, dirs: Sequence[Path]):
         self.dirs = [Path(d) for d in dirs]
-        self._cache: OrderedDict[Path, tuple[tuple[int, ...], dict]] = OrderedDict()
+        self._cache: OrderedDict[Path, tuple[_FileIdentity, dict]] = OrderedDict()
+        self._cache_bytes = 0
         self._by_id: dict[str, Path] = {}
         self._last_scan: float | None = None
         self._scan_lock = threading.Lock()
@@ -337,9 +350,8 @@ class Catalog:
 
     def _candidates(
         self, deadline: float
-    ) -> tuple[list[tuple[os.stat_result, Path]], set[Path], set[str], int, int]:
+    ) -> tuple[list[tuple[os.stat_result, Path]], set[str], int, int]:
         heap: list[tuple[int, str, os.stat_result, Path]] = []
-        seen: set[Path] = set()
         reasons: set[str] = set()
         entries = dirs = queued = 0
         stack = [(d, 0) for d in self.dirs if d.is_dir()]
@@ -386,7 +398,6 @@ class Catalog:
                     except OSError:
                         continue
                     path = Path(entry.path)
-                    seen.add(path)
                     candidate = (info.st_mtime_ns, str(path), info, path)
                     if len(heap) < CATALOG_MAX_FILES:
                         heapq.heappush(heap, candidate)
@@ -396,11 +407,28 @@ class Catalog:
                             heapq.heapreplace(heap, candidate)
         return (
             [(info, path) for _, _, info, path in sorted(heap, reverse=True)],
-            seen,
             reasons,
             min(entries, CATALOG_MAX_ENTRIES),
             dirs,
         )
+
+    def _discard(self, meta: Path) -> None:
+        previous = self._cache.pop(meta, None)
+        if previous is not None:
+            self._cache_bytes -= previous[0].size
+
+    def metadata_current(self, item: dict) -> bool:
+        """Only cache a render if its metadata snapshot still identifies the file."""
+        meta = Path(item["path"])
+        with self._lock:
+            hit = self._cache.get(meta)
+        if hit is None or hit[1] is not item:
+            return False
+        try:
+            st = meta.stat(follow_symlinks=False)
+        except OSError:
+            return False
+        return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and _identity(st) == hit[0]
 
     def _entry(
         self, meta: Path, st: os.stat_result, budget: _MetadataReadBudget | None = None
@@ -415,24 +443,42 @@ class Catalog:
         if hit and hit[0] == key:
             # A recorder can append samples without touching its metadata.
             samples = _sample_identity(meta)
-            if hit[1]["bytes"] == (samples[2] if samples else 0):
+            if hit[1]["bytes"] == (samples.size if samples else 0):
+                # Charge the published view, even when no read was needed.
+                if budget is not None:
+                    budget.reserve(key.size)
                 return hit[1]
-        info, _ = _describe_sized(meta, budget)
+        info, used = _describe_sized(meta, budget)
+        if used != key.size or used > CATALOG_MAX_META_BYTES:
+            return info
         with self._lock:
+            self._discard(meta)
+            while self._cache and (
+                len(self._cache) >= CATALOG_MAX_FILES
+                or self._cache_bytes + used > CATALOG_MAX_META_BYTES
+            ):
+                self._discard(next(iter(self._cache)))
             self._cache[meta] = (key, info)
-            self._cache.move_to_end(meta)
-            while len(self._cache) > CATALOG_MAX_FILES:
-                self._cache.popitem(last=False)
+            self._cache_bytes += used
         return info
 
+    @contextlib.contextmanager
+    def _reserve_scan(self):
+        if not self._scan_lock.acquire(blocking=False):
+            raise _CatalogBusy("capture catalogue scan in progress, retry shortly")
+        try:
+            yield
+        finally:
+            self._scan_lock.release()
+
     def scan(self) -> list[dict]:
-        with self._scan_lock:
+        with self._reserve_scan():
             return self._scan()
 
     def _scan(self) -> list[dict]:
         out = []
         deadline = time.monotonic() + CATALOG_SCAN_SECONDS
-        candidates, seen, reasons, entries, dirs = self._candidates(deadline)
+        candidates, reasons, entries, dirs = self._candidates(deadline)
         invalid = 0
         budget = _MetadataReadBudget(CATALOG_MAX_META_BYTES)
         for st, meta in candidates:
@@ -450,9 +496,8 @@ class Catalog:
         with self._lock:
             self._by_id = {item["id"]: Path(item["path"]) for item in out}
             self._last_scan = time.monotonic()
-            if not reasons:
-                for gone in set(self._cache) - seen:
-                    del self._cache[gone]
+            for gone in set(self._cache).difference(self._by_id.values()):
+                self._discard(gone)
             self.partial = bool(reasons)
             self.reason = "; ".join(sorted(reasons)) or None
             self.stats = {
@@ -470,7 +515,7 @@ class Catalog:
         if path is None:
             # Discover direct links on cold start. Repeated misses share a
             # bounded scan, refreshed by listing the catalogue or by status.
-            with self._scan_lock:
+            with self._reserve_scan():
                 if self._last_scan is None or time.monotonic() - self._last_scan >= STATUS_SCAN_S:
                     self._scan()
                 path = self._by_id.get(cid)
@@ -1528,13 +1573,16 @@ class WorkbenchExtension(Extension):
     def status(self) -> dict:
         with self._lock:
             scanned = self._scanned
+        busy = False
+        count = scanned[1] if scanned is not None else 0
         if scanned is None or time.monotonic() - scanned[0] > STATUS_SCAN_S:
-            count = len(self.scan())
-        else:
-            count = scanned[1]
+            try:
+                count = len(self.scan())
+            except _CatalogBusy:
+                busy = True
         return {
             "captures": count,
-            "capture_catalog_partial": self.catalog.partial,
+            "capture_catalog_partial": busy or self.catalog.partial,
             "live_runs": dict(self.manager.run_ids),
             "replays": self._replays.active() if self._replays else [],
         }
@@ -1564,7 +1612,10 @@ class WorkbenchExtension(Extension):
             return self.store
 
         def capture(cid: str) -> dict:
-            c = self.catalog.get(cid)
+            try:
+                c = self.catalog.get(cid)
+            except _CatalogBusy as exc:
+                raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from None
             if c is None:
                 if self.catalog.partial:
                     raise HTTPException(
@@ -1577,7 +1628,10 @@ class WorkbenchExtension(Extension):
 
         @app.get("/api/captures")
         def list_captures():
-            items = self.scan()
+            try:
+                items = self.scan()
+            except _CatalogBusy as exc:
+                raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from None
             return {
                 "dirs": [str(d) for d in self.catalog.dirs],
                 "items": items,
@@ -1650,8 +1704,10 @@ class WorkbenchExtension(Extension):
                     )
                 except (WorkbenchError, ValueError) as exc:
                     raise HTTPException(500, str(exc)) from None
-                if _sample_identity(Path(c["path"])) != identity:
-                    # A recording can still be growing. Never cache a moving target.
+                if _sample_identity(
+                    Path(c["path"])
+                ) != identity or not self.catalog.metadata_current(c):
+                    # The renderer reopens both files. Never cache a moving target.
                     return res
                 size = len(json.dumps(res, separators=(",", ":"), default=str).encode())
                 with self._lock:

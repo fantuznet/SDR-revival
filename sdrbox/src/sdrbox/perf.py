@@ -783,8 +783,8 @@ class PerfExtension(Extension):
         self.out_dir = out_dir
         self._host: dict | None = None
         self._lock = threading.Lock()
-        # path -> ((mtime_ns, size), summary or None for an unreadable file)
-        self._summaries: dict[Path, tuple[tuple[int, int], dict | None]] = {}
+        # path -> (file identity, summary or None for an unreadable file)
+        self._summaries: dict[Path, tuple[tuple[int, ...], dict | None]] = {}
         self._count: tuple[float, int] | None = None
 
     def host(self) -> dict:
@@ -808,7 +808,7 @@ class PerfExtension(Extension):
                 partial = True
                 break
             remaining -= st.st_size
-            key = (st.st_mtime_ns, st.st_size)
+            key = (st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size)
             with self._lock:
                 hit = self._summaries.get(path)
             if hit is not None and hit[0] == key:

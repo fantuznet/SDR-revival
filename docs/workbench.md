@@ -71,7 +71,9 @@ capture checks its current files directly. Refresh Captures after adding a
 recording to make its ID available immediately. Otherwise an unknown ID
 can trigger a new scan after 30 seconds. If a scan reaches its time, file
 or metadata budget, the API marks the list as partial and returns HTTP 503
-for unresolved IDs.
+for unresolved IDs. Cached metadata also counts towards the scan budget.
+While a scan runs, another request that needs a scan receives HTTP 429
+with a one-second retry hint. Already indexed captures remain accessible.
 
 | Station | How it is replayed |
 | --- | --- |

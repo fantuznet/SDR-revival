@@ -120,10 +120,12 @@ def test_capture_catalogue_has_aggregate_metadata_budget_and_finite_numbers(tmp_
     write_capture(root / "b", name="b", seconds=0.01)
     monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", first.stat().st_size)
     cat = wb.Catalog([root])
-    items = cat.scan()
-    assert len(items) == 1
-    assert cat.partial and "metadata byte limit" in cat.reason
-    assert cat.stats["metadata_bytes"] <= wb.CATALOG_MAX_META_BYTES
+    for _ in range(3):
+        items = cat.scan()
+        assert len(items) == 1
+        assert cat.partial and "metadata byte limit" in cat.reason
+        assert cat.stats["metadata_bytes"] == cat._cache_bytes == first.stat().st_size
+        assert set(cat._cache) == {Path(items[0]["path"])}
 
     raw = json.loads(first.read_text())
     raw["global"]["core:sample_rate"] = float("nan")
@@ -936,3 +938,84 @@ def test_runs_cli_reports_setup_errors(tmp_path, command):
             config.write_text(text)
         code, result = run("--config", str(config), "runs", *command, "--db", str(tmp_path))
         assert code == 2 and result.startswith("error: ") and "Traceback" not in result
+
+
+def test_catalogue_busy_does_not_queue_scans_or_misses(served, monkeypatch):
+    catalog = served.ext.catalog
+    original = catalog._candidates
+    started, finish = threading.Event(), threading.Event()
+    walks = []
+
+    def blocked(deadline):
+        walks.append(deadline)
+        started.set()
+        assert finish.wait(10)
+        return original(deadline)
+
+    monkeypatch.setattr(catalog, "_candidates", blocked)
+    worker = threading.Thread(target=served.ext.scan)
+    worker.start()
+    try:
+        assert started.wait(5)
+        for url in ("/api/captures", "/api/captures/missing"):
+            response = served.get(url)
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == "1"
+            assert "scan in progress" in response.json()["detail"]
+        assert served.ext.status()["capture_catalog_partial"]
+        assert len(walks) == 1
+    finally:
+        finish.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert served.get("/api/captures").status_code == 200
+    assert len(walks) == 2
+
+
+def test_catalogue_scan_releases_slot_on_error(tmp_path, monkeypatch):
+    catalog = wb.Catalog([tmp_path])
+
+    def failed(deadline):
+        raise OSError("scan failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(catalog, "_candidates", failed)
+        with pytest.raises(OSError, match="scan failed"):
+            catalog.scan()
+    assert catalog.scan() == []
+
+
+def test_catalogue_cache_budget_includes_direct_refreshes(tmp_path, monkeypatch):
+    a = write_capture(tmp_path, name="a", seconds=0.001)
+    b = write_capture(tmp_path, name="b", seconds=0.001)
+    monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", 2 * a.stat().st_size)
+    cat = wb.Catalog([tmp_path])
+    assert len(cat.scan()) == 2
+    a.write_text(a.read_text() + " ")
+    for path in (a, b, a):
+        assert cat.get(wb.capture_id(path))["path"] == str(path)
+        assert cat._cache_bytes == path.stat().st_size
+        assert set(cat._cache) == {path}
+
+
+def test_waterfall_avoids_cache_when_metadata_changes_during_render(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    path = Path(entry["path"])
+    raw = path.read_text()
+    url = f"/api/captures/{entry['id']}/waterfall"
+    original = served.ext.runner
+
+    def changed(argv, timeout):
+        replacement = json.loads(raw)
+        replacement["global"]["core:sample_rate"] = 96000
+        path.write_text(json.dumps(replacement))
+        return original(argv, timeout)
+
+    served.ext.runner = changed
+    assert served.get(url).status_code == 200
+    assert not served.ext._wf_cache
+    path.write_text(raw)
+    served.ext.runner = original
+    for _ in range(2):
+        assert served.get(url).status_code == 200
+    assert len(served.calls) == 2
