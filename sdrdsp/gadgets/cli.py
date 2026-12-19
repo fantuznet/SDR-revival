@@ -317,6 +317,54 @@ def cmd_chat(args) -> None:
     print(txpath.send(args, iq, 2 * (chat.DEVIATION + 2200) + 2e3, fm=True, what="chat message"))
 
 
+def cmd_aprs(args) -> None:
+    from .. import afsk_rx, aprsparse
+
+    res = afsk_rx.decode_file(
+        args.file, parse_hz(args.freq) if args.freq else None, args.max_seconds
+    )
+    shown = 0
+    for f in res["frames"]:
+        if not (f["ui"] or args.all):
+            continue
+        shown += 1
+        p = aprsparse.parse(f["src"], f["dst"], f["path"], f["info"]) if f["ui"] else None
+        if args.json:
+            print(json.dumps(f | {"aprs": p}, ensure_ascii=False))
+            continue
+        fixed = (
+            f"  [{f['repaired']} bit{'s' * (f['repaired'] != 1)} fixed]" if f["repaired"] else ""
+        )
+        print(f"{f['time']:8.2f} s  {afsk_rx.escape(f['tnc2'])}{fixed}")
+        if p:
+            print(f"{'':12}{_aprs_summary(p)}")
+    if res["truncated"]:
+        _err(f"read only the first {res['seconds']:g} s (--max-seconds)")
+    if not shown:
+        _err("no frames found")
+
+
+def _aprs_summary(p: dict) -> str:
+    """'position 46.95000 7.45000 /> 74.1 km/h 123 deg 1234 m' and the like."""
+    out = [p["kind"]]
+    if p.get("object"):
+        out.append(f"{p['object']!r}" + (" (killed)" if p.get("killed") else ""))
+    if "lat" in p:
+        out.append(f"{p['lat']:.5f} {p['lon']:.5f}")
+    if p.get("symbol"):
+        out.append(p["symbol"])
+    for key, unit in (("speed_kmh", " km/h"), ("course", " deg"), ("alt_m", " m")):
+        if key in p:
+            out.append(f"{p[key]:g}{unit}")
+    if p.get("mic_e"):
+        out.append(p["mic_e"])
+    for key, value in (p.get("weather") or {}).items():
+        out.append(f"{key}={value:g}")
+    if p.get("digipeated"):
+        out.append("via " + (",".join(p["via"]) or "a digipeater"))
+    return "  ".join(out)
+
+
 # -- parser -------------------------------------------------------------------------------
 
 
@@ -450,6 +498,18 @@ def add_parser(sub) -> None:
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(fn=cmd_pocsag)
+
+    p = gs.add_parser("aprs", help="APRS and packet frames in a recording, no Dire Wolf needed")
+    aps = p.add_subparsers(dest="action", required=True)
+    d = aps.add_parser("decode", help="AX.25 frames in a SigMF NBFM recording or a WAV of FM audio")
+    d.add_argument("file", help="x.sigmf-meta (IQ) or x.wav (FM audio)")
+    d.add_argument("--freq", help="the channel, if not at the recording's centre (IQ only)")
+    d.add_argument(
+        "--max-seconds", type=float, default=3600.0, help="read at most this much of the recording"
+    )
+    d.add_argument("--all", action="store_true", help="also AX.25 frames that are not UI (APRS)")
+    d.add_argument("--json", action="store_true", help="one JSON object per frame")
+    d.set_defaults(fn=cmd_aprs)
 
     p = gs.add_parser("chat", help="text messages between your own radios (AX.25, AFSK 1200)")
     cs = p.add_subparsers(dest="action", required=True)
