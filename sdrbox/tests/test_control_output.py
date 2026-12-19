@@ -5,7 +5,7 @@ import subprocess
 import threading
 
 import pytest
-from helpers import PY, py
+from helpers import PY, py, wait_for
 
 from sdrbox import doctor, firmware, gain, gpu, oscompat, perf, processio, rtlserial, tune
 
@@ -209,28 +209,139 @@ def test_pager_mode_probe_is_bounded(tmp_path, small_budget, monkeypatch):
     assert pagers.multimon_modes(binary=slow) is None
 
 
-@pytest.mark.checkout
-def test_sdrdsp_bounded_runner_on_this_platform(monkeypatch):
-    """sdrdsp's own copy of the bounded runner (its suite has no Windows job)."""
-    import sys
-    from pathlib import Path
+@pytest.mark.parametrize("dsp", [False, pytest.param(True, marks=pytest.mark.checkout)])
+def test_bounded_runners_on_this_platform(monkeypatch, small_budget, dsp):
+    """Same fault matrix for both independent readers on Linux and Windows."""
+    if dsp:
+        from pathlib import Path
 
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    from sdrdsp import procio as dsp
+        monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+        from sdrdsp import procio
 
-    monkeypatch.setattr(dsp, "STDOUT_MAX", 64)
-    monkeypatch.setattr(dsp, "STDERR_MAX", 64)
-    r = dsp.run_bounded(py("import os; os.write(1, b'a'*61 + b'\\r\\n\\xff')"), timeout=10)
-    assert (r.returncode, r.stdout) == (0, "a" * 61 + "\n\ufffd")
-    r = dsp.run_bounded(py("import os, time; os.write(2, b'!'*65); time.sleep(30)"), timeout=20)
-    assert (r.returncode, r.stdout, r.stderr) == (125, "", "child stderr exceeded 64 bytes")
+        monkeypatch.setattr(procio, "STDOUT_MAX", 64)
+        monkeypatch.setattr(procio, "STDERR_MAX", 64)
+        run = procio.run_bounded
+    else:
+        run = processio.run_control
+
+    r = run(py("import os; os.write(1, b'a'*61 + b'\\r\\n\\xff')"), timeout=10)
+    assert (r.returncode, r.stdout) == (0, "a" * 61 + ("\n" if dsp else "\r\n") + "\ufffd")
+    for fd, stream in [(1, "stdout"), (2, "stderr")]:
+        r = run(py(f"import os, time; os.write({fd}, b'!'*65); time.sleep(30)"), timeout=20)
+        assert (r.returncode, r.stdout, r.stderr) == (125, "", f"child {stream} exceeded 64 bytes")
     with pytest.raises(subprocess.TimeoutExpired):
-        dsp.run_bounded(py("import time; time.sleep(30)"), timeout=0.2)
+        run(py("import time; time.sleep(30)"), timeout=0.2)
     inherit = (
         "import subprocess, sys; "
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'], "
+        "stdout=sys.stdout, stderr=sys.stderr)"
     )
-    r = dsp.run_bounded(py(inherit), timeout=20)
+    r = run(py(inherit), timeout=20)
     assert r.returncode == 125 and r.stdout == ""
     assert "pipe remained open" in r.stderr
-    assert sys.modules["sdrdsp.procio"] is dsp
+
+
+@pytest.mark.fault
+@pytest.mark.parametrize("panel", [False, True], ids=["waterfall", "invent"])
+def test_panel_workers_refuse_output_from_held_pipes(monkeypatch, tmp_path, panel):
+    from sdrbox import invent, workbench
+
+    script = tmp_path / "sdrdsp" / "panel.py"
+    script.parent.mkdir()
+    (script.parent / "__init__.py").write_text("")
+    script.write_text(
+        "import os, pathlib, subprocess, sys\n"
+        "pathlib.Path(__file__).with_suffix('.pid').write_text(str(os.getpid()))\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'], "
+        "stdout=sys.stdout, stderr=sys.stderr)\n"
+        "print('{}')\n"
+    )
+    if panel:
+        monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
+        monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", PY)
+        slot = invent.Slot()
+        with pytest.raises(invent.PanelError, match="pipe remained open"):
+            invent.sdrdsp_json(["test"], timeout=10, slot=slot)
+        assert not slot.busy()
+    else:
+        code, out, err = workbench._run([PY, str(script)], 10)
+        assert code != 0 and not out and "pipe remained open" in err
+    pid = script.with_suffix(".pid").read_text()
+    assert not any(
+        t.name in {f"child-stdout-{pid}", f"child-stderr-{pid}"} for t in threading.enumerate()
+    )
+
+
+@pytest.mark.fault
+@pytest.mark.skipif(os.name != "posix", reason="checks an advisory lock held by a descendant")
+def test_panel_cancel_releases_descendant_lock(tmp_path):
+    import fcntl
+
+    from sdrbox.invent import Slot
+
+    # The child holds a file lock until exit. Killing only the leader leaves
+    # that lock held even after all of our output-reader threads have gone.
+    marker = tmp_path / "ready"
+    child = (
+        "import fcntl, sys, time; "
+        "f=open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX); "
+        "f.write('locked'); f.flush(); time.sleep(15)"
+    )
+    leader = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); "
+        "time.sleep(15)"
+    )
+    slot = Slot()
+    proc = slot.start([*py(leader), child, str(marker)], "demo", False)
+    try:
+        assert wait_for(lambda: marker.exists() and marker.read_text() == "locked")
+        assert slot.cancel()
+        proc.wait(timeout=5)
+        assert slot.done(proc)
+
+        def can_lock():
+            with marker.open() as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+                return True
+
+        assert wait_for(can_lock, timeout=2)
+    finally:
+        if slot.cancel():
+            proc.wait(timeout=5)
+
+
+@pytest.mark.parametrize("limit", [0, 4, 65537])
+def test_stderr_tail_stays_bounded_across_multiple_reads(limit):
+    result = processio.bounded_run(
+        py("import sys; sys.stderr.buffer.write(b'x'*200000 + b'end!')"),
+        timeout=10,
+        stderr_tail=True,
+        finish_on_overflow=True,
+        stderr_limit=limit,
+        stdout_limit=16,
+    )
+    assert result.error == f"child stderr exceeded {limit} bytes"
+    assert result.stderr == ("x" * (limit - 4) + "end!" if limit else "")
+
+
+def test_pager_mode_probe_retries_after_saturation(monkeypatch, small_budget):
+    from types import SimpleNamespace
+
+    from sdrbox import pagers
+
+    ext = pagers.make_extension(None, None, SimpleNamespace())
+    with processio._control_slots:
+        assert ext.available_modes() is None
+    calls = []
+
+    def probe(argv, timeout):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1, "", "Available demodulators: FLEX")
+
+    monkeypatch.setattr(pagers, "run_control", probe)
+    assert ext.available_modes() == ext.available_modes() == {"FLEX"}
+    assert calls == [["multimon-ng", "-h"]]

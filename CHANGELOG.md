@@ -81,6 +81,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Cancel dashboard experiments and waterfall workers as a process group.
+  Retain bounded diagnostics, retry busy pager capability checks and keep
+  the last VOLK error even after long progress output.
 - GPS capture and clock correction now release only their own hold on the
   radio. GPS help and simulated recordings use the configured data folder.
   The controller and setup scripts both require whole, non-negative GB

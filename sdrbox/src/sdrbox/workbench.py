@@ -56,6 +56,7 @@ from typing import Any
 
 from . import __version__, boxconf, oscompat
 from .extensions import Extension
+from .processio import bounded_run
 from .store import TEXT_PARSERS, Store, classify, line_parser
 
 # SigMF datatype -> bytes per complex sample
@@ -1291,74 +1292,21 @@ def remove_run_annotations(capture: dict, run_id: int) -> dict:
 
 
 def _run(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
-    """Run a waterfall worker with hard in-memory output ceilings.
-
-    Pipes are drained concurrently on every platform. A worker that exceeds a
-    ceiling is killed immediately; stderr retains its bounded diagnostic tail.
-    """
+    """Share the control runner's group shutdown and bounded pipe readers."""
     try:
-        proc = subprocess.Popen(
-            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL
+        result = bounded_run(
+            argv,
+            timeout,
+            stdout_limit=WATERFALL_STDOUT_MAX,
+            stderr_limit=WATERFALL_STDERR_MAX,
+            stderr_tail=True,
         )
     except OSError as exc:
         return 1, "", str(exc)
-    stdout, stderr = bytearray(), bytearray()
-    overflow: list[str] = []
-    guard = threading.Lock()
-
-    def drain(name: str, pipe, target: bytearray, limit: int, tail: bool = False) -> None:
-        total = 0
-        try:
-            while chunk := pipe.read(64 << 10):
-                total += len(chunk)
-                with guard:
-                    if tail:
-                        target.extend(chunk)
-                        if len(target) > limit:
-                            del target[: len(target) - limit]
-                    elif len(target) < limit:
-                        target.extend(chunk[: limit - len(target)])
-                    if total > limit and not overflow:
-                        overflow.append(f"{name} exceeded the {limit}-byte limit")
-                        with contextlib.suppress(OSError):
-                            proc.kill()
-        except (OSError, ValueError):
-            pass
-
-    threads = [
-        threading.Thread(
-            target=drain,
-            args=("waterfall stdout", proc.stdout, stdout, WATERFALL_STDOUT_MAX),
-            name=f"waterfall-stdout-{proc.pid}",
-            daemon=True,
-        ),
-        threading.Thread(
-            target=drain,
-            args=("waterfall stderr", proc.stderr, stderr, WATERFALL_STDERR_MAX, True),
-            name=f"waterfall-stderr-{proc.pid}",
-            daemon=True,
-        ),
-    ]
-    for thread in threads:
-        thread.start()
-    timed_out = False
-    try:
-        code = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        with contextlib.suppress(OSError):
-            proc.kill()
-        code = proc.wait()
-    for thread in threads:
-        thread.join(2)
-    out = stdout.decode(errors="replace")
-    err = stderr.decode(errors="replace")
-    if timed_out:
-        return 1, out, f"waterfall worker exceeded the {timeout:g}-second limit; {err}".strip()
-    if overflow:
-        detail = overflow[0] + (f"; stderr tail: {err}" if err.strip() else "")
-        return 1, out, detail
-    return code, out, err
+    if result.error:
+        detail = f"; stderr tail: {result.stderr}" if result.stderr.strip() else ""
+        return 1, "", f"waterfall {result.error}{detail}"
+    return result.returncode, result.stdout, result.stderr
 
 
 def waterfall(
