@@ -370,3 +370,34 @@ def test_airspy_offers_aprs_when_no_rtl_stick_is_left_for_it():
     conf = cfg.parse(p.as_dict())
     assert [s.device for s in conf.stations.values() if s.decoder == "direwolf"] != ["airspy"]
     assert sum(s.decoder == "direwolf" for s in conf.stations.values()) == 1
+
+
+def test_setup_explicit_local_drivers(tmp_path, monkeypatch):
+    from sdrbox import cli, inventory
+
+    backend = object.__new__(inventory.SoapyBackend)
+    calls = []
+
+    def scan(*, local_drivers):
+        calls.append(local_drivers)
+        return [Device(driver="lime", serial="L1")] if "lime" in local_drivers else []
+
+    monkeypatch.setattr(backend, "enumerate", scan)
+    monkeypatch.setattr(cli, "make_backend", lambda simulate: backend)
+    path = tmp_path / "stations.yaml"
+    base = ["setup", "--yes", "--config", str(path)]
+    out = io.StringIO()
+    assert main(base, out=out) == 1
+    assert "--extra-driver" in out.getvalue()
+    assert main(base + ["--extra-driver", "lime"] * 2, out=out) == 0
+    assert calls == [inventory.LOCAL_DRIVERS, (*inventory.LOCAL_DRIVERS, "lime")]
+    assert cfg.load(path).stations["lime-free"].run == "free"
+    assert main(base + ["--extra-driver", "lime"] * 33, out=out) == 2
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("driver", ["audio", "Remote", "lime,remote=x", "x" * 65, ""])
+def test_wizard_rejects_nonlocal_driver(driver):
+    with pytest.raises(SystemExit) as err:
+        main(["setup", "--extra-driver", driver])
+    assert err.value.code == 2

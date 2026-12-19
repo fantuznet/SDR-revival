@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,7 +36,7 @@ import yaml
 
 from . import board as boards
 from . import config as cfg
-from .inventory import Device
+from .inventory import LOCAL_DRIVERS, MAX_EXTRA_DRIVERS, Device, SoapyBackend
 
 MARKER = Path("/etc/sdrbox/.configured")
 # Untouched copy of the packaged stations.yaml; an /etc file that still
@@ -398,9 +399,19 @@ def run_setup(args, out, ask: Ask | None = None, runner=subprocess.run) -> int:
         out.write(f"Already configured ({marker} exists); nothing to do.\n")
         return 0
 
-    found = make_backend(args.simulate).enumerate()
+    extras = getattr(args, "extra_driver", ())
+    if len(extras) > MAX_EXTRA_DRIVERS:
+        out.write(f"Specify at most {MAX_EXTRA_DRIVERS} extra drivers.\n")
+        return 2
+    backend = make_backend(args.simulate)
+    if isinstance(backend, SoapyBackend):
+        drivers = tuple(dict.fromkeys((*LOCAL_DRIVERS, *extras)))
+        found = backend.enumerate(local_drivers=drivers)
+    else:
+        found = backend.enumerate()
     if not found:
         out.write("No radios found. Plug them in, check `lsusb`, then run `sdrbox setup`.\n")
+        out.write("For another local driver try, for example, sdrbox setup --extra-driver lime.\n")
         if firstboot:
             out.write("First boot setup will try again on the next boot.\n")
             return 0
@@ -471,11 +482,25 @@ def cmd_setup(args, out) -> int:
     return run_setup(args, out)
 
 
+def _extra_driver(name: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) or name.lower() in {"audio", "remote"}:
+        raise argparse.ArgumentTypeError("expected a local radio driver name, e.g. lime")
+    return name
+
+
 def add_commands(sub) -> None:
     p = sub.add_parser(
         "setup",
         help="detect the radios and write a stations file (first-boot wizard)",
         description="Detect the radios, propose a stations file, show the diff, write it.",
+    )
+    p.add_argument(
+        "--extra-driver",
+        type=_extra_driver,
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also look for a local SoapySDR driver, e.g. lime or uhd (repeatable)",
     )
     p.add_argument("-y", "--yes", action="store_true", help="take every default, ask nothing")
     p.add_argument("--dry-run", action="store_true", help="show the proposal, write nothing")

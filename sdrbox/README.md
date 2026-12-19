@@ -119,8 +119,13 @@ The dashboard, `sdrbox devices`, `sdrbox status`, `sdrbox openwebrx render`,
 `airspyhf`, `bladerf`, `hackrf`, `rtlsdr` and `sdrplay` (the device types
 OpenWebRX+ is configured for; `LOCAL_DRIVERS` in `inventory.py`). For other
 hardware (`lime`, `uhd`, `plutosdr`, ...), set `match.driver` on the device in
-the stations file (up to 32 extra local driver names of 64 bytes each); first
-setup, before a stations file exists, lists only the supported drivers.
+the stations file (up to 32 extra local driver names of 64 bytes each).
+For a first installation try `sdrbox setup --extra-driver lime --dry-run`.
+Remove `--dry-run` to review and save the proposal. Unrecognized models are
+left free. The independent `sdrdsp devices --extra-driver lime` command
+uses the same default list. Repeat `--extra-driver` for each additional
+local driver. The smoke test restricts its Soapy checks to the requested
+radio families and probes RTL-SDR and NESDR together.
 These queries skip desktop audio and automatic network discovery, so the
 journal stays free of PulseAudio/JACK/ALSA and SSDP probe errors. Only
 configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
