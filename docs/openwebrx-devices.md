@@ -3,8 +3,8 @@
 sdrbox manages OpenWebRX+'s device list. A station with `run: openwebrx` in
 `/etc/sdrbox/stations.yaml` gives its device to OpenWebRX+ while it runs;
 stopping it, or starting another station on the same device, takes the
-device back. Each time, sdrbox rewrites OpenWebRX+'s device settings and
-restarts the container. You can still add devices by hand in the web UI
+device back. The bridge updates OpenWebRX+ and requests a container restart
+when the device list changes. You can still add devices by hand in the web UI
 (Settings > SDR devices and profiles); sdrbox leaves those alone.
 
 ## How it works
@@ -25,7 +25,10 @@ sudo chgrp -R plugdev /var/lib/openwebrx && sudo chmod -R g+rw /var/lib/openwebr
 docker compose up -d
 ```
 
-1. A `run: openwebrx` station starts or stops (dashboard, CLI, autostart).
+1. A `run: openwebrx` station starts or stops. At launch, the bridge waits
+   until the first inventory and the whole autostart pass are complete.
+   A radio absent during that pass can still cause a later restart when
+   [automatic recovery](maintenance.md) brings its station online.
 2. After 2 s of quiet (so switching three devices causes one restart), sdrbox
    builds one `sdrs` entry per device held by a running openwebrx station.
 3. It merges them into `settings.json`: only entries whose id starts with
@@ -33,17 +36,29 @@ docker compose up -d
    you added yourself stays as it is. The first time it changes the file it
    keeps a copy of the original as `settings.json.sdrbox-orig`. The new file
    is written to a temporary file and renamed, so OpenWebRX+ never reads half
-   of it. A file that is not valid JSON is left alone and reported.
+   of it. Invalid JSON, input over 8 MiB or a result over 8 MiB leaves the
+   original in place and produces a diagnostic. If the file changed while
+   the bridge prepared its write, it merges again from the new file once.
 4. If the file changed, it restarts OpenWebRX+. sdrbox has no Docker rights,
    so by default (`restart: request`) it writes
    `/var/lib/sdrbox/openwebrx-restart` and the root unit
    `sdrbox-openwebrx-restart.path` runs `docker restart openwebrx`. Without
    that unit the default is to run `docker restart openwebrx` directly.
-   Nothing changed, no restart.
+   Reformatting the JSON alone does not trigger a restart.
+5. After a successful restart command or request, the bridge waits 15 seconds
+   and checks the saved device list against the current assignments. If
+   OpenWebRX+ saved an older list, the bridge preserves the new settings and
+   manual devices, restores its own entries, requests one more restart and
+   checks once more. Further conflicts are reported with **Sync now**
+   instructions. Only a new write replaces the pending check. A reload that
+   leaves the device list unchanged preserves the check.
 
 The dashboard's "OpenWebRX+ bridge" panel shows the devices given to
 OpenWebRX+, the last write and restart, and any errors (also posted to the
-Decoded feed). "Sync now" forces a check.
+Decoded feed). **Sync now** forces a check. A simultaneous request returns
+HTTP 409 while the current sync completes. Reloading the station file updates
+regional and custom profiles. The settings path and restart command stay fixed
+until the controller is relaunched.
 
 See what would be written, without writing:
 
@@ -84,10 +99,40 @@ Until one of those exists the bridge keeps restarting the container, once per
 burst of changes and only when the file changed
 ([#116](https://github.com/fantuznet/SDR-revival/issues/116)).
 
-Because OpenWebRX+ rewrites the whole file from memory, saving any setting in
-its web UI in the moment between sdrbox's write and the container restart
-puts back the device list it had loaded. "Sync now" on the
-dashboard writes sdrbox's entries again.
+OpenWebRX+ saves the entire file from memory. Two independent writers have
+no shared lock. Avoid editing settings during a switch. With `restart: request`,
+success means the bridge wrote the request file. The delayed check verifies
+the file on disk and cannot confirm that the container loaded it. If the
+device list still differs after a slow restart, finish the edit, check
+`journalctl -u sdrbox-openwebrx-restart.service` and press **Sync now**.
+
+## Diagnosing interrupted Airspy reception
+
+To distinguish a bridge restart from an Airspy stream timeout
+([#115](https://github.com/fantuznet/SDR-revival/issues/115)), use the same
+receiver, USB port, gain and sample rate for each baseline. Record the driver,
+firmware and container versions. Use one receiver owner at a time.
+
+1. Listen for an hour on one OpenWebRX+ profile at 2.5 MS/s.
+2. Repeat for an hour while switching profiles at recorded times. Log each
+   profile's sample rate and note whether other listeners disconnect.
+3. Stop the OpenWebRX+ station, wait for it to release the radio and run a
+   receive-only `sdrdsp` station at the baseline rate for an hour.
+
+Align the UTC timestamps of profile changes, `readStream timeout` messages,
+CPU peaks, restart requests and kernel USB events. The following commands
+are read-only. Run the final two during the OpenWebRX+ sessions.
+
+```bash
+sudo journalctl --utc --since '1 hour ago' -u sdrbox.service -u sdrbox-openwebrx-restart.service
+sudo journalctl --utc --since '1 hour ago' -k | grep -Ei 'usb|xhci'
+sudo docker logs --timestamps --since 1h openwebrx
+sudo docker stats openwebrx
+```
+
+Report counts per hour and the duration of listener gaps. Redact device
+serials, listener addresses, location and credentials before sharing any
+log excerpts. A stream timeout by itself does not identify a USB disconnect.
 
 ## Settings in stations.yaml
 

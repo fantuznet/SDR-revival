@@ -44,9 +44,20 @@ Without a power request, the dashboard sends an explicit off setting on
 Airspy, HackRF and known switchable RTL sticks. The bladeRF GPS profile uses
 external power. These are software requests. Hardware can retain power from
 an earlier job. Verify the [bias tee](bias-tee.md) before connecting a new
-load. The standalone
-`sdrdsp gps record` and `snap` commands request power by default on supported
-radios. Pass `--no-bias-tee` to omit that request.
+load. The GPS results log retains the antenna warning from the time of the
+capture, including unattended runs.
+
+A GPS request cannot by itself establish that an RTL stick has a switch.
+The dashboard checks for USB manufacturer `RTLSDRBlog` and product
+`Blog V3` or `Blog V4`, or an explicit declaration on the radio. A
+display label or programmable serial alone does not identify the model. Without either, it warns and omits the power request.
+Standalone `sdrdsp gps record` and `snap` request power by default on Airspy
+and HackRF. Pass `--no-bias-tee` to omit that request. This alone leaves
+an existing switch state untouched. The dashboard command preview includes
+the explicit off setting when sent. RTL now defaults to
+external power. Only on a verified RTL-SDR Blog V3 or V4 with a compatible
+load, specify `rtlsdr:serial=YOUR_SERIAL` and `--setting biastee=true`.
+The command rejects ambiguous RTL selectors and contradictory power settings.
 
 ## One run from Overview
 

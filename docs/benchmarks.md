@@ -16,10 +16,12 @@ sdrbox perf baseline a.json --baseline perf/baselines.json  # record a new basel
 
 The **Benchmarks** panel on the dashboard's Lab page lists saved reports from
 `--perf-dir` (default `/var/lib/sdrbox/perf`) and compares up to eight side
-by side, the first one ticked as the baseline. It reads the newest 200
-reports, each at most 4 MiB, and parses a file again only when it changes;
-the panel says when older reports are left out. No radio is opened and
-nothing is transmitted.
+by side, the first one ticked as the baseline. It examines up to 10,000
+directory entries and lists up to 200 of the newest reports found, with a
+4 MiB limit per report and 32 MiB across each summary listing. It parses
+a file again only when it changes. A partial listing means newer files
+could be missing. Check directory permissions and archive older reports
+outside the report folder. No radio is opened and nothing is transmitted.
 
 ## What is measured
 

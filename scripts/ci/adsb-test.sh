@@ -17,14 +17,14 @@ build() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git >/dev/null
   scripts/06-adsb.sh --no-map
   readsb --version
-  readsb --help 2>&1 | grep -q -- '--hackrf-vgagain' || { echo "FAIL: readsb built without HackRF support" >&2; exit 1; }
+  readsb --help 2>&1 | grep -- '--hackrf-vgagain' >/dev/null || { echo "FAIL: readsb built without HackRF support" >&2; exit 1; }
   # A second run finds it installed and builds nothing.
   again=$(scripts/06-adsb.sh --no-map)
   echo "$again"
   [[ $again == *"already installed"* ]] || { echo "FAIL: second run rebuilt readsb" >&2; exit 1; }
   # airspy_adsb: pinned download, checksum, runs on this system's glibc.
   scripts/06-adsb.sh --no-map --airspy
-  airspy_adsb -h 2>&1 | grep -q -- "-m <mlat_freq>" || { echo "FAIL: airspy_adsb does not run" >&2; exit 1; }
+  airspy_adsb -h 2>&1 | grep -- "-m <mlat_freq>" >/dev/null || { echo "FAIL: airspy_adsb does not run" >&2; exit 1; }
   [[ $(scripts/06-adsb.sh --no-map --airspy) == *"airspy_adsb already installed"* ]] \
     || { echo "FAIL: second run reinstalled airspy_adsb" >&2; exit 1; }
   # bladeRF_adsb: Nuand's host program, pinned commit, built against this
@@ -70,7 +70,7 @@ EOF
   mkdir -p /tmp/adsb-ci/decoded/adsb
   out=$(timeout 20 "${argv[@]}" 2>&1 || true)
   echo "$out" | tail -n 5
-  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help"; then
+  if grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help" <<<"$out"; then
     echo "FAIL: readsb rejected an option sdrbox passes" >&2; exit 1
   fi
   # 1a. On a HackRF: readsb's own driver, every option known (then it fails
@@ -89,7 +89,7 @@ EOF
   echo "sdrbox runs (HackRF): ${argv[*]}"
   out=$(timeout 20 "${argv[@]}" 2>&1 || true)
   echo "$out" | tail -n 5
-  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help|not supported|unknown device type"; then
+  if grep -qiE "unrecognized option|invalid option|unknown option|Try .readsb --help|not supported|unknown device type" <<<"$out"; then
     echo "FAIL: readsb rejected the HackRF options sdrbox passes" >&2; exit 1
   fi
   # 1b. The Airspy pair (airspy_adsb into readsb): both accept every option
@@ -109,7 +109,7 @@ EOF
   echo "sdrbox runs (Airspy): $script"
   out=$(timeout 20 bash -c "$script" 2>&1 || true)
   echo "$out" | tail -n 8
-  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Display this help screen"; then
+  if grep -qiE "unrecognized option|invalid option|unknown option|Display this help screen" <<<"$out"; then
     echo "FAIL: readsb or airspy_adsb rejected an option sdrbox passes" >&2; exit 1
   fi
   # 1c. The bladeRF pair: readsb listens for AVR frames on 30001, and
@@ -132,10 +132,10 @@ EOF
   echo "sdrbox runs (bladeRF): $script"
   out=$(timeout 20 bash -c "$script" 2>&1 || true)
   echo "$out" | tail -n 8
-  if echo "$out" | grep -qiE "unrecognized option|invalid option|unknown option|Could not connect"; then
+  if grep -qiE "unrecognized option|invalid option|unknown option|Could not connect" <<<"$out"; then
     echo "FAIL: readsb rejected an option, or bladeRF_adsb could not reach readsb on 30001" >&2; exit 1
   fi
-  echo "$out" | grep -q "Couldn't open device" \
+  grep -q "Couldn't open device" <<<"$out" \
     || { echo "FAIL: bladeRF_adsb did not get as far as opening the radio" >&2; exit 1; }
   # 2. Two receivers merged: two network-only readsb stand in for two radios
   #    (each serving Beast on its own port, as sdrbox's stations do), the
@@ -182,11 +182,11 @@ EOF
   (cd "$REPO/adsb" && RETRY_ON_FAIL="docker logout" "$REPO/scripts/ci/retry.sh" docker compose pull --quiet && docker compose up -d --quiet-pull)
   for _ in $(seq 1 60); do
     curl -fsS -o /dev/null http://127.0.0.1:8078/ && \
-      curl -fsS http://127.0.0.1:8078/data/aircraft.json | grep -q '"aircraft"' && break
+      curl -fsS http://127.0.0.1:8078/data/aircraft.json | grep '"aircraft"' >/dev/null && break
     sleep 3
   done
-  curl -fsS http://127.0.0.1:8078/ | grep -qi tar1090 || { docker logs tar1090 | tail -n 40; echo "FAIL: no map page" >&2; exit 1; }
-  curl -fsS http://127.0.0.1:8078/data/aircraft.json | grep -q '"aircraft"' || { docker logs tar1090 | tail -n 40; echo "FAIL: no aircraft.json" >&2; exit 1; }
+  curl -fsS http://127.0.0.1:8078/ | grep -i tar1090 >/dev/null || { docker logs tar1090 | tail -n 40; echo "FAIL: no map page" >&2; exit 1; }
+  curl -fsS http://127.0.0.1:8078/data/aircraft.json | grep '"aircraft"' >/dev/null || { docker logs tar1090 | tail -n 40; echo "FAIL: no aircraft.json" >&2; exit 1; }
   docker logs tar1090 2>&1 | grep -i "30005\|beast" | tail -n 3 || true
   echo "map serves its page and aircraft.json"
 }

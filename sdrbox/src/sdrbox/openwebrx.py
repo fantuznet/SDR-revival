@@ -6,9 +6,8 @@ station, then restarts the container (several changes in a row cause one
 write and one restart).
 
 OpenWebRX+ keeps what is set in its web UI in <data_directory>/settings.json
-(/var/lib/openwebrx in the container; openwebrx/data/ with the
-docker-compose.yml in this repository). Only entries whose id starts with
-"sdrbox-" belong to sdrbox; everything else in the file is kept as it is.
+(/var/lib/openwebrx on the host and in the supplied container). Only entries
+whose id starts with "sdrbox-" belong to sdrbox. Everything else is kept.
 
     sdrs:
       sdrbox-airspy:                   one entry per device
@@ -38,7 +37,6 @@ import copy
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,6 +75,10 @@ RESTART_TIMEOUT = 120.0
 RESTART_STDOUT_LIMIT = 64 * 1024
 RESTART_STDERR_LIMIT = 16 * 1024
 RESTART_DETAIL_LIMIT = 4096
+MAX_SETTINGS_BYTES = 8 * 1024 * 1024
+# systemd restart requests are asynchronous. Allow Docker's normal stop
+# timeout and startup, then check once with at most one corrective restart.
+VERIFY_DELAY = 15.0
 
 
 # ---------------------------------------------------------------- profiles
@@ -424,8 +426,10 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
         profiles[pid] = _profile(pid, praw, profiles.get(pid))
     try:
         debounce = float(raw.get("debounce", 2.0))
-    except (TypeError, ValueError):
-        raise ConfigError("openwebrx: debounce must be a number of seconds") from None
+        if not 0 <= debounce <= threading.TIMEOUT_MAX:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ConfigError("openwebrx: debounce must be a valid non-negative delay") from None
     return BridgeConfig(
         settings=Path(str(raw.get("settings", DEFAULT_SETTINGS))).expanduser(),
         restart=restart,
@@ -630,43 +634,81 @@ def merge(existing: dict[str, Any], owned: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def read_settings(path: Path) -> dict[str, Any]:
+def _contents(path: Path) -> bytes | None:
     try:
-        text = path.read_text()
+        with path.open("rb") as fh:
+            content = fh.read(MAX_SETTINGS_BYTES + 1)
     except FileNotFoundError:
+        return None
+    if len(content) > MAX_SETTINGS_BYTES:
+        raise RenderError(f"{path}: settings exceed {MAX_SETTINGS_BYTES} bytes")
+    return content
+
+
+def _parse_settings(path: Path, content: bytes | None) -> dict[str, Any]:
+    if content is None:
         return {}
     try:
-        data = json.loads(text)
-    except ValueError as exc:
+        data = json.loads(content)
+    except (ValueError, RecursionError) as exc:
         raise RenderError(f"{path}: not valid JSON ({exc}); not touching it") from None
     if not isinstance(data, dict):
         raise RenderError(f"{path}: expected a JSON object; not touching it")
     return data
 
 
-def write_settings(path: Path, data: dict[str, Any]) -> bool:
+def read_settings(path: Path) -> dict[str, Any]:
+    return _parse_settings(path, _contents(path))
+
+
+class _ConcurrentEdit(RenderError):
+    pass
+
+
+def write_settings(path: Path, data: dict[str, Any], *, merge_devices: bool = False) -> bool:
     """Atomically write settings if they changed. Keeps one backup of the original.
 
+    With merge_devices, data contains the bridge's devices only. Re-read
+    settings before publishing so we can retry a competing save from scratch.
     Returns True when the file changed.
     """
-    text = json.dumps(data, indent=4) + "\n"
-    try:
-        if path.read_text() == text:
+    existing = _contents(path)
+    if merge_devices:
+        current = _parse_settings(path, existing)
+        data = merge(current, data)
+        if data == current:  # Ignore formatting changes from the OpenWebRX+ UI.
             return False
-        old = path.stat()
-    except FileNotFoundError:
-        old = None
+
+    text = bytearray()
+    for part in json.JSONEncoder(indent=4).iterencode(data):
+        chunk = part.encode()
+        if len(text) + len(chunk) + 1 > MAX_SETTINGS_BYTES:
+            raise RenderError(f"{path}: merged settings exceed {MAX_SETTINGS_BYTES} bytes")
+        text.extend(chunk)
+    text.extend(b"\n")
+    if text == existing:
+        return False
+    old = path.stat() if existing is not None else None
     if not path.parent.is_dir():
         raise RenderError(
             f"{path.parent} does not exist: start OpenWebRX+ with openwebrx/docker-compose.yml "
             "(it uses /var/lib/openwebrx) or point openwebrx: settings: at its data folder"
         )
     backup = path.with_name(path.name + BACKUP_SUFFIX)
-    if old is not None and not backup.exists():
-        shutil.copy2(path, backup)
+    if existing is not None and not backup.exists():
+        # Save the exact bounded snapshot with restrictive permissions even
+        # when the service's umask would grant other readers access.
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as saved:
+                saved.write(existing)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                backup.unlink()
+            raise
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -674,6 +716,8 @@ def write_settings(path: Path, data: dict[str, Any]) -> bool:
             os.chmod(tmp, old.st_mode & 0o7777)
             with contextlib.suppress(PermissionError):
                 os.chown(tmp, old.st_uid, old.st_gid)
+        if _contents(path) != existing:
+            raise _ConcurrentEdit(f"{path} changed while merging. Retry Sync now after saving.")
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -726,7 +770,9 @@ class Bridge(Extension):
         self.runner = runner
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
-        self._timer: threading.Timer | None = None
+        self._timers: dict[str, threading.Timer] = {}
+        self._generation = 0
+        self._active = False
         self.last_sync: float | None = None
         self.last_write: float | None = None
         self.last_restart: dict[str, Any] | None = None
@@ -739,34 +785,63 @@ class Bridge(Extension):
     def attach(self, manager) -> None:
         manager.subscribe("started", self._on_change)
         manager.subscribe("stopped", self._on_change)
+        manager.subscribe("reloaded", self._on_reload)
+
+    def _on_reload(self, config) -> None:
+        # Reloaded stations may have been renamed or reassigned. Keep the
+        # service's settings path and restart command fixed until next launch.
+        profiles = section_for(config).profiles
+        with self._lock:
+            self.config = config
+            self.bridge = replace(self.bridge, profiles=profiles)
+            if self._active:
+                self._arm(self.bridge.debounce, "sync")
 
     def _on_change(self, station: str, **_kw) -> None:
         st = self.config.stations.get(station)
         if st is not None and st.run == "openwebrx":
             self.schedule()
 
-    def schedule(self) -> None:
-        """Sync after `debounce` seconds of quiet: a burst of changes, one restart."""
-        with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
-            self._timer = threading.Timer(self.bridge.debounce, self._timed_sync)
-            self._timer.daemon = True
-            self._timer.start()
+    def _cancel(self, slot: str) -> None:
+        if timer := self._timers.pop(slot, None):
+            timer.cancel()
 
-    def _timed_sync(self) -> None:
-        # Stay `pending` until the sync has written the settings: clearing the
-        # timer first let callers see "not pending" while the file was stale.
+    def _arm(self, delay: float, stage: str) -> None:
+        """One debounce and one post-write check. Only a write replaces a check."""
+        slot = "sync" if stage == "sync" else "check"
+        self._cancel(slot)
+        timer = threading.Timer(delay, self._timed_sync, args=(slot, stage))
+        timer.daemon = True
+        self._timers[slot] = timer
+        timer.start()
+
+    def schedule(self) -> None:
+        """Sync after a quiet interval, once startup has finished assigning radios."""
+        with self._lock:
+            if self._active:
+                self._arm(self.bridge.debounce, "sync")
+
+    def _timed_sync(self, slot: str, stage: str) -> None:
+        with self._lock:
+            if self._timers.get(slot) is not threading.current_thread():
+                return
+            if (slot == "check" and self.pending) or not self._sync_lock.acquire(blocking=False):
+                # Don't let a check bypass a pending debounce or queue workers
+                # behind a slow restart.
+                self._arm(0.5, stage)
+                return
+            generation = self._generation
         try:
-            self.sync()
+            self._sync(stage, generation)
         finally:
             with self._lock:
-                if self._timer is threading.current_thread():
-                    self._timer = None
+                if self._timers.get(slot) is threading.current_thread():
+                    del self._timers[slot]
+                self._sync_lock.release()
 
     @property
     def pending(self) -> bool:
-        return self._timer is not None
+        return "sync" in self._timers
 
     # -- work --------------------------------------------------------------
     def assigned(self) -> list[tuple[Station, DeviceSpec, Device | None]]:
@@ -782,53 +857,89 @@ class Bridge(Extension):
                 out.append((st, r.spec, r.device))
         return out
 
+    def _merge_devices(self, sdrs: dict[str, Any], stage: str) -> bool:
+        path = self.bridge.settings
+        if stage == "confirm":
+            # The one permitted repair already ran. Never restart in a loop.
+            current = read_settings(path)
+            if merge(current, sdrs) != current:
+                raise RenderError("Device list changed again. Finish editing and press Sync now.")
+            return False
+        try:
+            return write_settings(path, sdrs, merge_devices=True)
+        except _ConcurrentEdit:
+            # The administrator saved during the atomic write. Merge again
+            # from the latest file, with only one retry per synchronization.
+            return write_settings(path, sdrs, merge_devices=True)
+
     def sync(self) -> dict[str, Any]:
-        """Write settings for the current assignment; restart OpenWebRX+ if they changed."""
-        with self._sync_lock:
-            self.syncs += 1
-            assigned = self.assigned()
-            sdrs, errors, warnings = render(assigned, self.bridge)
-            changed = False
-            folder = self.bridge.settings.parent
-            if not folder.is_dir() and not sdrs:
-                # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
-                warnings.append(
-                    f"{folder} does not exist: OpenWebRX+ is not set up here "
-                    "(openwebrx/docker-compose.yml creates it)"
+        """Explicit Sync now consumes a queued debounce and checks current assignments."""
+        if not self._sync_lock.acquire(blocking=False):
+            return {"busy": True, "changed": False, **self.status()}
+        try:
+            with self._lock:
+                self._cancel("sync")
+                generation = self._generation
+            return self._sync("sync", generation)
+        finally:
+            self._sync_lock.release()
+
+    def _sync(self, stage: str, generation: int) -> dict[str, Any]:
+        self.syncs += 1
+        assigned = self.assigned()
+        sdrs, errors, warnings = render(assigned, self.bridge)
+        changed = False
+        folder = self.bridge.settings.parent
+        if not folder.is_dir() and not sdrs:
+            # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
+            warnings.append(
+                f"{folder} does not exist: OpenWebRX+ is not set up here "
+                "(openwebrx/docker-compose.yml creates it)"
+            )
+        else:
+            try:
+                # stop() can run while assigned() is taking the snapshot.
+                # Shutdown then releases the holds. Never publish that state.
+                with self._lock:
+                    if generation != self._generation:
+                        return {"changed": False, **self.status()}
+                    changed = self._merge_devices(sdrs, stage)
+            except PermissionError as exc:
+                errors.append(
+                    f"cannot write {self.bridge.settings}: {exc}. The folder must be "
+                    "writable by group plugdev: sudo chgrp plugdev "
+                    f"{folder} && sudo chmod 2775 {folder}"
                 )
-            else:
-                try:
-                    data = merge(read_settings(self.bridge.settings), sdrs)
-                    changed = write_settings(self.bridge.settings, data)
-                except PermissionError as exc:
-                    errors.append(
-                        f"cannot write {self.bridge.settings}: {exc}. The folder must be "
-                        "writable by group plugdev: sudo chgrp plugdev "
-                        f"{folder} && sudo chmod 2775 {folder}"
-                    )
-                except (RenderError, OSError) as exc:
-                    errors.append(f"cannot write {self.bridge.settings}: {exc}")
-            now = time.time()
-            self.last_sync = now
-            if changed:
-                self.last_write = now
-                self._restart()
-            self.errors, self.warnings = errors, warnings
-            self.devices = [
-                {
-                    "id": device_id(spec.name),
-                    "device": spec.name,
-                    "station": st.name,
-                    "profiles": list(sdrs.get(device_id(spec.name), {}).get("profiles", {})),
-                }
-                for st, spec, _ in assigned
-                if device_id(spec.name) in sdrs
-            ]
-            for msg in errors:
-                self.manager.feed.append(
-                    {"station": "openwebrx", "received": now, "data": {"error": msg}}
-                )
-            return {"changed": changed, **self.status()}
+            except (RenderError, OSError, RecursionError) as exc:
+                errors.append(f"cannot write {self.bridge.settings}: {exc}")
+        now = time.time()
+        self.last_sync = now
+        if changed:
+            self.last_write = now
+            with self._lock:
+                if generation != self._generation:
+                    return {"changed": True, **self.status()}
+                self._cancel("check")
+            self._restart()
+            with self._lock:
+                if self._active and generation == self._generation and self.last_restart["ok"]:
+                    self._arm(VERIFY_DELAY, "confirm" if stage == "verify" else "verify")
+        self.errors, self.warnings = errors, warnings
+        self.devices = [
+            {
+                "id": device_id(spec.name),
+                "device": spec.name,
+                "station": st.name,
+                "profiles": list(sdrs.get(device_id(spec.name), {}).get("profiles", {})),
+            }
+            for st, spec, _ in assigned
+            if device_id(spec.name) in sdrs
+        ]
+        for msg in errors:
+            self.manager.feed.append(
+                {"station": "openwebrx", "received": now, "data": {"error": msg}}
+            )
+        return {"changed": changed, **self.status()}
 
     def _restart(self) -> None:
         argv = self.bridge.restart
@@ -868,18 +979,28 @@ class Bridge(Extension):
 
     # -- extension hooks ---------------------------------------------------
     def start(self) -> None:
-        self.schedule()  # reconcile once: drop entries left over from an earlier run
+        # web.lifespan starts extensions after inventory and autostart. Events
+        # during that pass must not expose a partial device list to OpenWebRX+.
+        with self._lock:
+            self._active = True
+            self._arm(self.bridge.debounce, "sync")
 
     def stop(self) -> None:
         with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
-                self._timer = None
+            self._active = False
+            self._generation += 1
+            self._cancel("sync")
+            self._cancel("check")
 
     def routes(self, app) -> None:
+        from fastapi import HTTPException
+
         @app.post("/api/openwebrx/sync")
         def sync_now():
-            return self.sync()
+            result = self.sync()
+            if result.get("busy"):
+                raise HTTPException(409, "OpenWebRX+ sync already in progress. Try again shortly.")
+            return result
 
         @app.get("/api/openwebrx/render")
         def preview():
@@ -891,6 +1012,7 @@ class Bridge(Extension):
             "settings": str(self.bridge.settings),
             "restart": self.bridge.restart_text,
             "pending": self.pending,
+            "verifying": "check" in self._timers,
             "devices": self.devices,
             "last_sync": self.last_sync,
             "last_write": self.last_write,

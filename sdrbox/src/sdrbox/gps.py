@@ -217,6 +217,13 @@ class Settings:
             return False, "GPS disables this radio's default antenna power. Bias tee stays off."
         if driver == "bladerf" and (requested or default):
             return False, "The GPS capture profile needs external antenna power for bladeRF."
+        if (
+            driver == "rtlsdr"
+            and requested
+            and not biastee.controllable(driver, radio.device, radio.spec)
+        ):
+            # GPS membership alone says nothing about this stick's GPIO.
+            return False, "No known RTL bias tee. Use external power or verify the radio setting."
         return bool(requested or default), ""
 
     def as_dict(self) -> dict:
@@ -343,12 +350,14 @@ class Capture:
         popen,
         on_exit,
         lease: Lease | None,
+        bias_warning: str,
     ):
         self.id = secrets.token_hex(16)
         self.radio = deepcopy(radio)
         self.device = radio.spec.name
         self.key = radio.device.key
         self.lease = lease
+        self.bias_warning = bias_warning
         self.fix = fix_seconds > 0
         self.fix_seconds = fix_seconds
         self.argv = argv
@@ -667,6 +676,16 @@ class GpsExtension(Extension):
             return None
         return sample
 
+    def _bias_setting(self, radio: Resolved, driver: str, power: bool) -> str | None:
+        """Extra Soapy setting shared by the dashboard preview and capture."""
+        if power:
+            return "biastee=true" if driver == "rtlsdr" else None
+        # Omitting a power request may leave an earlier supply enabled.
+        # Only ask a known switch to turn off.
+        if biastee.controllable(driver, radio.device, radio.spec, self.manager.config):
+            return f"{biastee.SOAPY_KEY[driver]}=false"
+        return None
+
     def _power_problem(self, radio: Resolved, power: bool) -> str | None:
         """Both switching on and forcing off must address the intended receiver."""
         dev = radio.device
@@ -697,6 +716,7 @@ class GpsExtension(Extension):
                 "listed": s.radios is None or name in s.radios,
                 "bias_tee": power,
                 "bias_warning": warning,
+                "bias_setting": self._bias_setting(r, driver, power),
                 "radio_bias_tee": getattr(r.spec, "bias_tee", None),
                 "ppm": getattr(r.spec, "ppm", 0.0),
                 "clock": getattr(r.spec, "clock", "internal"),
@@ -782,12 +802,12 @@ class GpsExtension(Extension):
 
     def plan(self, name: str, fix: bool) -> tuple[str, list[str]]:
         """(device key, argv) for a snapshot on radio `name`."""
-        r, argv, _ = self._plan(name, fix)
+        r, argv, _, _ = self._plan(name, fix)
         return r.device.key, argv
 
     def _plan(
         self, name: str, fix: bool, fix_seconds: int | None = None
-    ) -> tuple[Resolved, list[str], float]:
+    ) -> tuple[Resolved, list[str], float, str]:
         r = self.manager.resolved.get(name)
         if r is None:
             raise GpsError(f"unknown device {name!r}", 404)
@@ -828,15 +848,13 @@ class GpsExtension(Extension):
                 raise GpsError(f"Configured fix duration is at most {s.fix_seconds:g} s.", 422)
             duration = s.fix_seconds if fix_seconds is None else fix_seconds
             argv += ["--fix-seconds", f"{duration:g}"]
-        power, _ = s.antenna(r, driver)
+        power, warning = s.antenna(r, driver)
         if problem := self._power_problem(r, power):
             raise GpsError(problem, 409)
         if not power:
             argv.append("--no-bias-tee")
-            # Merely omitting the GNSS power request can leave a previous
-            # station's DC supply enabled. Leave generic RTL GPIOs alone.
-            if biastee.controllable(driver, dev, r.spec, self.manager.config):
-                argv += ["--setting", f"{biastee.SOAPY_KEY[driver]}=false"]
+        if setting := self._bias_setting(r, driver, power):
+            argv += ["--setting", setting]
         for k, v in biastee.strip_settings(r.spec.options).items():
             if k == "upconverter":
                 continue
@@ -847,7 +865,7 @@ class GpsExtension(Extension):
             # A radio on the 10 MHz reference reads (nearly) 0 in the demo too.
             off = 0.01 if getattr(r.spec, "clock", "") == "external" else 3.1
             argv += ["--simulate", "--simulate-ppm", f"{off:g}"]
-        return r, argv, duration
+        return r, argv, duration, warning
 
     def request(
         self,
@@ -871,7 +889,7 @@ class GpsExtension(Extension):
                 raise GpsError("GPS is shutting down.", 503)
             if immediate and (self.capture or self.queue):
                 raise GpsError("A GPS capture is already running or queued.", 409)
-            radio, argv, duration = self._plan(name, fix, fix_seconds)
+            radio, argv, duration, warning = self._plan(name, fix, fix_seconds)
             item = next((i for i in self.radios() if i["name"] == name), None)
             if item and not item["idle"]:
                 raise GpsError(f"{name} is busy ({item['why']}); free it first", 409)
@@ -880,7 +898,7 @@ class GpsExtension(Extension):
                     "a position fix needs GNSS-SDR: sudo sdrbox extras install more-decoders", 409
                 )
             if immediate:
-                cap = self._launch(radio, argv, duration, time.time())
+                cap = self._launch(radio, argv, duration, time.time(), warning)
                 return {"queued": None, "fix": fix, "running": cap.view()}
             if (name, fix) not in self.queue:
                 self.queue.append((name, fix))
@@ -891,7 +909,9 @@ class GpsExtension(Extension):
                 "running": self.capture.view() if self.capture else None,
             }
 
-    def _launch(self, radio: Resolved, argv: list[str], duration: float, now: float) -> Capture:
+    def _launch(
+        self, radio: Resolved, argv: list[str], duration: float, now: float, warning: str
+    ) -> Capture:
         """Called under the scheduler lock, only when no other capture is active."""
         name, key = radio.spec.name, radio.device.key
         lease = None
@@ -924,7 +944,7 @@ class GpsExtension(Extension):
             if duration:
                 self.last_fix_try[name] = now
             self._pending.pop(name, None)
-            self.capture = Capture(radio, duration, argv, self.popen, self._done, lease)
+            self.capture = Capture(radio, duration, argv, self.popen, self._done, lease, warning)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise GpsError(f"cannot run sdrdsp: {exc}", 503) from None
         finally:
@@ -943,8 +963,8 @@ class GpsExtension(Extension):
                 return
             name, fix = job
             try:
-                radio, argv, duration = self._plan(name, fix)
-                self._launch(radio, argv, duration, now)
+                radio, argv, duration, warning = self._plan(name, fix)
+                self._launch(radio, argv, duration, now, warning)
             except GpsError as exc:
                 self._pending.pop(name, None)
                 self.latest[name] = {"time": now, "device": name, "error": str(exc)}
@@ -969,6 +989,8 @@ class GpsExtension(Extension):
                 entry["error"] = "GPS decoder returned no snapshot"
             if cap.fix and "fix" not in entry:
                 entry["fix"] = {"ok": False, "why": entry.get("error") or "No GPS fix returned"}
+            if cap.bias_warning:
+                entry["bias_warning"] = cap.bias_warning
             entry["run_id"] = cap.id
             entry["seconds"] = round(time.monotonic() - cap.started_mono, 1)
             self._append(entry)

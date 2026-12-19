@@ -366,3 +366,67 @@ def test_tx_bands_file_order(tmp_path, monkeypatch):
     assert [b.name for b in bands.load_tx_bands()] == ["6 m"]
     monkeypatch.setenv("SDRDSP_TX_BANDS", str(tmp_path / "env.toml"))
     assert bands.bands_file() == tmp_path / "env.toml"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "band=[]",
+        "[band]",
+        "[[band]]",
+        "band=[1]",
+        "invalid syntax",
+        '[[band]]\nname=" "\nlow=144\nhigh=146',
+        '[[band]]\nname="bad"\nlow=true\nhigh=146',
+        '[[band]]\nname="bad"\nlow=-1\nhigh=146',
+        '[[band]]\nname="bad"\nlow=0\nhigh=146',
+        '[[band]]\nname="bad"\nlow=146\nhigh=146',
+        '[[band]]\nname="bad"\nlow=146\nhigh=144',
+        '[[band]]\nname="bad"\nlow=nan\nhigh=146',
+        '[[band]]\nname="bad"\nlow=144\nhigh=inf',
+        '[[band]]\nname="good"\nlow=144\nhigh=146\n[[band]]\nname="bad"\nlow=146\nhigh=144',
+    ],
+)
+def test_invalid_allowlist_refuses_whole_file(tmp_path, monkeypatch, bad):
+    cfg = tmp_path / "invalid.toml"
+    cfg.write_text(bad)
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(cfg))
+    with pytest.raises(bands.TxNotAllowed, match=r"invalid\.toml"):
+        bands.load_tx_bands()
+
+
+def test_missing_configured_allowlist_does_not_restore_defaults(tmp_path, monkeypatch, capsys):
+    from sdrdsp.__main__ import main
+
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(tmp_path / "missing.toml"))
+    with pytest.raises(SystemExit) as stop:
+        main(["tx-test", "hackrf", "145.5M", "cw", "--callsign", "HB9GUS", "--check"])
+    assert stop.value.code == 3
+    assert "missing.toml" in json.loads(capsys.readouterr().out)["refused"]
+    with pytest.raises(SystemExit, match=r"missing\.toml"):
+        main(["tx-bands"])
+
+
+def test_explicit_empty_allowlist_and_invalid_spans_refused():
+    with pytest.raises(bands.TxNotAllowed):
+        bands.check_tx(145e6, 144.9e6, 10e3, bands=())
+    for lo, width in [(float("nan"), 10e3), (144.9e6, -5), (144.9e6, float("inf"))]:
+        with pytest.raises(bands.TxNotAllowed):
+            bands.check_tx(145e6, lo, width)
+
+
+def test_tx_band_boundaries(tmp_path):
+    cfg = tmp_path / "bands.toml"
+    name = "A" * bands.MAX_NAME_CHARS
+    entry = f'[[band]]\nname="{name}"\nlow="144M"\nhigh="146M"\n'
+    cfg.write_bytes((entry * bands.MAX_BANDS).encode().ljust(bands.MAX_BAND_BYTES))
+    assert len(bands.load_tx_bands(cfg)) == bands.MAX_BANDS
+    for raw in (
+        cfg.read_bytes() + b" ",
+        (entry * (bands.MAX_BANDS + 1)).encode(),
+        entry.replace(name, name + "A").encode(),
+    ):
+        cfg.write_bytes(raw)
+        with pytest.raises(bands.TxNotAllowed):
+            bands.load_tx_bands(cfg)

@@ -42,6 +42,10 @@ changes every day, and only counts are kept. See
 
 The dashboard's [Invent panel](dashboard.md#invent-panel) (Lab page) browses the
 catalogue, runs the demos and recordings, and starts the live ones on a radio.
+When analysing a recording through the dashboard, supply at most 32 options.
+Each `key=value` pair can use up to 1,024 UTF-8 bytes, with 8,192 bytes for
+all pairs together. Values can be strings, numbers or booleans. The API
+rejects invalid options with HTTP 422 before starting the analysis.
 
 ## Live input: `sdrdsp invent live`
 

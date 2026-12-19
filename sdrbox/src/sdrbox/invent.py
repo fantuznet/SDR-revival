@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import heapq
 import json
+import math
 import os
 import subprocess
 import threading
@@ -54,6 +55,42 @@ PANEL_STDOUT_MAX = 8 << 20
 PANEL_STDERR_MAX = 64 << 10
 MIN_SEED = -(2**31)
 MAX_SEED = 2**31 - 1
+MAX_OPTIONS = 32
+MAX_OPTION_BYTES = 1024
+MAX_OPTIONS_BYTES = 8192
+
+
+def _option_args(opts: Any) -> list[str]:
+    """Limit count and encoded argument bytes before any worker can start."""
+    if not isinstance(opts, dict) or len(opts) > MAX_OPTIONS:
+        raise ValueError(f"set must be a mapping of at most {MAX_OPTIONS} options")
+    argv = []
+    seen = set()
+    remaining = MAX_OPTIONS_BYTES
+    for key, value in opts.items():
+        if not isinstance(value, (str, int, float, bool)) or (
+            isinstance(value, float) and not math.isfinite(value)
+        ):
+            raise ValueError("each option needs a string, number or boolean")
+        if len(key) > MAX_OPTION_BYTES or (
+            isinstance(value, str) and len(value) > MAX_OPTION_BYTES
+        ):
+            raise ValueError(f"each option is limited to {MAX_OPTION_BYTES} bytes")
+        key = key.strip()
+        if not key or key.startswith("-") or "=" in key or key in seen:
+            raise ValueError(
+                "option names must be distinct, non-empty and contain no = or leading -"
+            )
+        seen.add(key)
+        option = f"{key}={value}"
+        size = len(option.encode())
+        if "\x00" in option or size > MAX_OPTION_BYTES:
+            raise ValueError(f"each option is limited to {MAX_OPTION_BYTES} bytes without NUL")
+        remaining -= size
+        if remaining < 0:
+            raise ValueError(f"options exceed {MAX_OPTIONS_BYTES} bytes in total")
+        argv.extend(("--set", option))
+    return argv
 
 
 class PanelError(RuntimeError):
@@ -430,20 +467,13 @@ def make_extension(args, config, manager):
             async def run(name: str, b: dict = Body(default={})):  # noqa: B008
                 import asyncio
 
-                await asyncio.to_thread(known, name)
                 try:
+                    options = _option_args(b.get("set", {}))
                     path = inside(data_dir, str(b.get("path", "")))
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from None
-                opts = b.get("set") or {}
-                if not isinstance(opts, dict):
-                    raise HTTPException(422, "set must be a mapping of options")
-                argv = ["run", name, str(path)]
-                for k, v in opts.items():
-                    k = str(k).strip()
-                    if not k or "=" in k:
-                        raise HTTPException(422, f"bad option name {k!r}")
-                    argv += ["--set", f"{k}={v}"]
+                await asyncio.to_thread(known, name)
+                argv = ["run", name, str(path), *options]
                 res = await asyncio.to_thread(answer, self.analyse, argv)
                 return {
                     **res,

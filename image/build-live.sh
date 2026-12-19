@@ -183,7 +183,7 @@ else
   tar -c -C "$REPO" --exclude=./dist --exclude=./.git . | tar -x -C "$ROOT/opt/sdr-box/src"
 fi
 cp "$HERE/live/chroot-setup.sh" "$HERE/live/sdrbox-live.sh" "$HERE/live/slim-initrd.sh" "$MEDIA/"
-cp -r "$HERE/live/files" "$MEDIA/files"
+cp -R "$HERE/live/files" "$MEDIA/files"
 cat > "$MEDIA/image.env" <<EOF
 SDRBOX_IMAGE_USER=$USERNAME
 SDRBOX_IMAGE_HOSTNAME=$HOSTNAME_
@@ -268,10 +268,10 @@ TITLE="SDR box ${REPO_VERSION:-dev} ($PRETTY, $ARCH)"
 sed -e "s|@TITLE@|$TITLE|g" "$HERE/live/grub.cfg.in" > "$ISO_DIR/boot/grub/grub.cfg"
 grep -qE '@[A-Z_]+@' "$ISO_DIR/boot/grub/grub.cfg" && die "Unrendered placeholder in grub.cfg"
 if [[ $ARCH == amd64 ]]; then
-  cp -r "$ROOT/usr/lib/grub/i386-pc" "$ISO_DIR/boot/grub/i386-pc"
+  cp -R "$ROOT/usr/lib/grub/i386-pc" "$ISO_DIR/boot/grub/i386-pc"
   cp "$WORK/grub/bios.img" "$ISO_DIR/boot/grub/bios.img"
 fi
-cp -r "$ROOT/usr/lib/grub/$GRUB_EFI" "$ISO_DIR/boot/grub/$GRUB_EFI"
+cp -R "$ROOT/usr/lib/grub/$GRUB_EFI" "$ISO_DIR/boot/grub/$GRUB_EFI"
 rm -f "$ISO_DIR/boot/grub/"*/*.{module,image,exec} 2>/dev/null || true
 
 # UEFI: the distribution's signed shim + signed GRUB when present (Secure

@@ -92,6 +92,14 @@ docker exec -it openwebrx openwebrx admin adduser <name>
 # then http://<box-ip>:8073 and docs/openwebrx-devices.md
 ```
 
+### Checking a bladeRF
+
+Run `./scripts/05-smoke-test.sh --devices bladerf` with one type of
+bladeRF attached. The receive checks recognize bladeRF 1, including older
+FX3 firmware, and bladeRF 2.0 micro. The script checks the USB bus of
+the detected board and skips the XB-200 command on the micro. Use
+`--no-capture` to skip sample recording.
+
 ### Before and after: dry run and check
 
 ```bash
@@ -138,6 +146,14 @@ their updates: `--with-debs` removes each copy that matches the packaged
 file and enables its unit again from `/usr/lib`. A copy that differs is kept
 and the install warns about it. Once the packages are installed, the scripts
 no longer write those copies.
+
+Run `sudo sdrbox doctor` and check **Local installer overrides** after
+upgrading a machine that used the standalone scripts. The report lists
+the local path alongside its packaged counterpart without reading their
+contents. Compare the files locally before deciding which edits to keep.
+The workstation installer now installs the helpers it needs alongside
+`/usr/lib/sdr-box/scripts/lib.sh`. The `sdr-build` shortcut still works
+without a second copy of the scripts tree in `/opt`.
 
 On a PC the install turns off the distribution's `soapyremote-server`
 (SoapySDRServer as root on every interface, which would lend the radios to

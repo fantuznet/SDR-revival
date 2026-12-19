@@ -386,3 +386,21 @@ def test_multi_bias_keeps_explicit_settings_ahead_of_defaults_under_the_cap():
         "--receiver-bias", "airspy:serial=a7", "on",
         "--receiver-bias", "hackrf:serial=457863", "default",
     ]  # fmt: skip
+
+
+def test_ambiguous_secondary_radio_only_blocks_matching_multi_receivers():
+    c = conf("airspy", run="sdrdsp", command="multi", receivers="r.toml")
+    c.devices["other"] = cfg.DeviceSpec("other", {"driver": "hackrf"}, bias_tee=True)
+    node = Device.from_kwargs({"driver": "hackrf", "label": "unknown", "remote": "tcp://pi:55132"})
+    resolved = cfg.resolve(c, [AIR, node])
+    manager = SimpleNamespace(settings=S, config=c, resolved=resolved)
+    argv = biastee.BiasTee(manager).hook(c.stations["s"], resolved["d"], ["multi"])
+    assert argv == [
+        "multi",
+        "--receiver-bias",
+        "hackrf:remote=tcp://pi:55132",
+        "unresolved",
+        "--receiver-bias",
+        "airspy:serial=a7",
+        "default",
+    ]

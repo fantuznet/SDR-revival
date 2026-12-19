@@ -215,10 +215,14 @@ def controllable(driver: str, dev, spec, config=None) -> bool:
     if driver == "rtlsdr":
         if getattr(spec, "bias_tee", None) is not None:
             return True
-        if dev is not None:
-            made = " ".join(str(dev.get(k) or "") for k in ("manufacturer", "product", "label"))
-            if "blog" in made.lower():
-                return True
+        # Soapy display labels can include the user-programmable serial.
+        # Only a model-specific USB pair can establish switch capability.
+        if (
+            dev is not None
+            and dev.get("manufacturer") == "RTLSDRBlog"
+            and dev.get("product") in ("Blog V3", "Blog V4")
+        ):
+            return True
         if config is not None:
             return any(station_flag(s) for s in config.stations_for(spec.name))
         return False
@@ -269,26 +273,40 @@ def multi_bias(st, radios, config=None) -> list[str]:
         on = spec.bias_tee
         if name == st.device and explicit(st, spec):
             on = wanted(st, spec)
-        if on is None:
-            # Best effort, like the off a single-radio job gets first: skip
-            # what cannot be named exactly rather than refuse the station.
-            if not dev.selectable_by_serial or not controllable(dev.driver, dev, spec, config):
-                continue
-        elif not dev.selectable_by_serial:
-            raise ValueError(f"multi bias tee needs an unambiguous serial for {name}")
-        target = f"{dev.driver}:serial={dev.serial}"
-        if dev.remote:
-            target += f",remote={dev.remote}"
+        # Off by default is best effort. Explicit settings must be enforced.
+        if on is None and (
+            not dev.selectable_by_serial or not controllable(dev.driver, dev, spec, config)
+        ):
+            continue
+        if dev.selectable_by_serial:
+            target = f"{dev.driver}:serial={dev.serial}"
+            if dev.remote:
+                target += f",remote={dev.remote}"
+            state = "on" if on else "off"
+        else:
+            # Only the flowgraph knows which other radios its TOML will use.
+            # An unidentifiable radio blocks its driver on that node, never
+            # an unrelated driver. Do not promote a fallback label to a serial.
+            if (
+                name == st.device
+                or dev.remote != dev.remote.strip()
+                or not dev.remote.isprintable()
+                or {",", "="}.intersection(dev.remote)
+            ):
+                raise ValueError(f"multi bias tee needs an unambiguous serial for {name}")
+            target = dev.driver + (f":remote={dev.remote}" if dev.remote else "")
+            state = "unresolved"
         if len(target.encode()) > MAX_SELECTOR_BYTES:
             if on is None:
                 continue
             raise ValueError("multi bias tee receiver list or identifier is too long")
         if on is None:
-            defaults.extend(["--receiver-bias", target, "default"])
+            if len(defaults) < 3 * MAX_MULTI_BIAS:
+                defaults.extend(["--receiver-bias", target, "default"])
             continue
         if len(args) >= 3 * MAX_MULTI_BIAS:
             raise ValueError("multi bias tee receiver list or identifier is too long")
-        args.extend(["--receiver-bias", target, "on" if on else "off"])
+        args.extend(["--receiver-bias", target, state])
     # Explicit settings first; defaults only while there is room under the cap.
     return args + defaults[: max(0, 3 * MAX_MULTI_BIAS - len(args))]
 
@@ -324,9 +342,7 @@ class BiasTee(Extension):
         if st.run == "sdrdsp" and st.extra.get("command") == "multi":
             # Only the flowgraph knows which receivers will actually open.
             # Never energise the primary socket ahead of TOML validation.
-            argv = [*argv, *multi_bias(st, self.manager.resolved, self.manager.config)]
-            if explicit(st, spec):
-                return argv
+            return [*argv, *multi_bias(st, self.manager.resolved, self.manager.config)]
         if driver not in SOAPY_KEY:
             return argv
         if not on and not controllable(driver, dev, spec, self.manager.config):

@@ -128,7 +128,7 @@ installed_has() {
   local loop rc=0
   loop=$(losetup -P -f --show "$1")
   udevadm settle 2>/dev/null || true
-  debugfs -R "cat /etc/sdrbox/stations.yaml" "${loop}p3" 2>/dev/null | grep -q "$2" || rc=1
+  debugfs -R "cat /etc/sdrbox/stations.yaml" "${loop}p3" 2>/dev/null | grep "$2" >/dev/null || rc=1
   losetup -d "$loop"
   return $rc
 }

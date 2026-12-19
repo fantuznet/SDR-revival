@@ -75,9 +75,10 @@ PLANS: dict[str, Plan] = {
         2.048e6,
         None,
         40,
-        {"biastee": "true"},
+        {},
         2.0,
-        "RTL-SDR Blog V3 (bias tee 4.5 V); other sticks need an external bias tee",
+        "Use --setting biastee=true only with a serial-selected RTL-SDR Blog V3/V4. "
+        "Other sticks need external power.",
     ),
 }
 CAPABLE = tuple(PLANS)

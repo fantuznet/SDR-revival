@@ -16,7 +16,7 @@ trap cleanup EXIT
 # The runner has no SDRs: drop the USB passthrough for the test.
 # (the cgroup rule and its value, and the /dev/bus/usb bind mount).
 sed -e '/device_cgroup_rules:/,+1d' -e '\#- /dev/bus/usb:/dev/bus/usb#d' docker-compose.yml > "$data/compose.yml"
-grep -v '^\s*#' "$data/compose.yml" | grep -q 'bus/usb\|189' && { echo "USB passthrough left in the test compose file" >&2; exit 1; }
+grep -v '^\s*#' "$data/compose.yml" | grep 'bus/usb\|189' >/dev/null && { echo "USB passthrough left in the test compose file" >&2; exit 1; }
 # Pull first, with retries (anonymously after a refused login). The image
 # lives only on Docker Hub: when the Hub refuses this runner outright, the
 # check cannot run and says so in a warning instead of failing the build.
@@ -39,7 +39,7 @@ grep -q 'docker exec -it openwebrx openwebrx admin adduser <name>' "$REPO/docs/i
 for _ in $(seq 30); do docker exec openwebrx sh -c 'command -v openwebrx' && break; sleep 2; done
 docker exec openwebrx sh -c 'command -v openwebrx' >/dev/null
 docker exec -e OWRX_PASSWORD=ci-test-password openwebrx openwebrx admin --noninteractive adduser ci-user
-docker exec openwebrx openwebrx admin listusers | tee /dev/stderr | grep -qw ci-user
+docker exec openwebrx openwebrx admin listusers | tee /dev/stderr | grep -w ci-user >/dev/null
 docker exec openwebrx openwebrx admin hasuser ci-user
 echo "OK: openwebrx admin adduser works in the pinned image"
 

@@ -11,7 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- Gadget transmissions use the same frequency planner as the main tools.
+  The receiver guard covers the occupied channel and oscillator before a
+  device opens. Invalid or missing explicitly selected band files now block
+  transmission. Operators still need to verify their local allocations.
+- The Lab reuses capture lookups and waterfall tiles across annotation edits.
+  Report listings and experiment options have explicit limits.
+- OpenWebRX+ waits for the initial station inventory and checks the device
+  list after requesting a restart. Settings saved concurrently are retained
+  when the bridge reconciles its own entries.
+- GPS and multi-receiver jobs check antenna-power settings against the
+  selected receiver. Automatic captures retain power warnings. Standalone
+  RTL GPS assumes external power unless explicitly configured.
+- Setup and `sdrdsp devices` accept `--extra-driver` for additional local
+  radios. Smoke checks query the selected drivers and recognize bladeRF 2.
+- Installer checks consume full command output, avoiding intermittent
+  failures on long replies. Workstation setup installs only missing helpers.
+  `sdrbox doctor` identifies local overrides without replacing them.
 
 ## [0.16.0] - 2026-12-19
 

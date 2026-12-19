@@ -32,8 +32,9 @@ STATIONS = {
         "gone": {"match": {"driver": "bladerf", "serial": "zz"}},
     },
     "stations": {
-        "aprs": {"device": "rtl", "run": "decoder", "decoder": "direwolf", "freq": "144.8M",
-                 "autostart": False},
+        # GPS needs a station holding the lease. A decoder would open a real
+        # pipeline even with simulated inventory and race the immediate stop.
+        "aprs": {"device": "rtl", "run": "free", "autostart": False},
     },
     "location": {"lat": 46.5, "lon": 7.0, "alt": 480},
     "gps": {"bias_tee": ["hackrf"], "every": "10m", "fix_every": "6h"},
@@ -257,7 +258,8 @@ def test_results_log_tail_and_rotation_are_bounded(setup, monkeypatch):
 
 def test_busy_radio_refused_and_station_preempts(setup):
     m, ext, fake, _tmp = setup
-    m.start_station("aprs")
+    station = m.start_station("aprs")
+    assert station.state == "held" and m.leases.holder("rtlsdr:r1") == "aprs"
     with pytest.raises(gps.GpsError) as e:
         ext.request("rtl")
     assert e.value.status == 409 and "aprs" in str(e.value)
@@ -466,7 +468,8 @@ def test_clock_rechecks_busy_and_station_file(setup):
     m, ext, _fake, tmp = setup
     ext.request("rtl")
     assert done(ext) and _receipt(ext, "rtl")
-    m.start_station("aprs")
+    station = m.start_station("aprs")
+    assert station.state == "held" and m.leases.holder("rtlsdr:r1") == "aprs"
     assert not _receipt(ext, "rtl")
     with pytest.raises(gps.GpsError, match="busy"):
         ext.apply_ppm("rtl")
@@ -761,6 +764,7 @@ def test_snapshot_power_matches_status(setup, name, radio, gps_bias, powered, wa
     manager.resolved[name] = replace(r, spec=replace(r.spec, bias_tee=radio))
     row = next(item for item in ext.radios() if item["name"] == name)
     assert row["bias_tee"] is powered
+    assert row["bias_setting"] == off_setting
     assert warning in row["bias_warning"] if warning else not row["bias_warning"]
     for fix in (False, True):
         _, argv = ext.plan(name, fix=fix)
@@ -792,3 +796,57 @@ def test_gps_cannot_switch_power_on_ambiguous_receiver(setup, power, identity):
         with pytest.raises(gps.GpsError, match="serial number"):
             ext.request("airspy", fix=fix)
     assert not ext.queue and not fake.calls and not manager.leases.all()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_automatic_capture_keeps_generic_rtl_unpowered_and_logs_warning(setup, failed):
+    m, ext, fake, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"], "radios": ["rtl"], "fix_every": 0}
+    if failed:
+        fake.env["GPS_FAIL"] = "1"
+    status = next(r for r in ext.radios() if r["name"] == "rtl")
+    assert status["bias_tee"] is False
+    assert "external" in status["bias_warning"]
+    ext.tick(ext.started_at + 86400)
+    assert done(ext)
+    assert "--no-bias-tee" in fake.calls[0]
+    assert not any("biastee=" in arg for arg in fake.calls[0])
+    last = json.loads(ext.results.read_text().splitlines()[-1])
+    assert last["bias_warning"] == status["bias_warning"] == ext.latest["rtl"]["bias_warning"]
+    assert ("error" in last) is failed
+
+
+@pytest.mark.parametrize("product", ["Blog V3", "Blog V4", None])
+def test_managed_gps_accepts_blog_or_declared_rtl(setup, product):
+    m, ext, _, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"]}
+    radio = m.resolved["rtl"]
+    if product is None:
+        m.resolved["rtl"] = replace(radio, spec=replace(radio.spec, bias_tee=True))
+    else:
+        extra = (("manufacturer", "RTLSDRBlog"), ("product", product))
+        m.resolved["rtl"] = replace(radio, device=replace(radio.device, extra=extra))
+    _, argv = ext.plan("rtl", False)
+    assert "--no-bias-tee" not in argv and "biastee=true" in argv
+    assert next(r for r in ext.radios() if r["name"] == "rtl")["bias_setting"] == "biastee=true"
+
+
+@pytest.mark.parametrize(
+    "manufacturer,product",
+    [("Generic", "RTL2832U"), ("", ""), ("RTLSDRBlog", "Blog V2"), ("Other", "Blog V4")],
+)
+def test_gps_does_not_infer_rtl_switch_from_label_or_serial(setup, manufacturer, product):
+    m, ext, _, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"]}
+    radio = m.resolved["rtl"]
+    dev = replace(
+        radio.device,
+        serial="BlogV4",
+        label="RTLSDRBlog V4",
+        extra=(("manufacturer", manufacturer), ("product", product)),
+    )
+    m.resolved["rtl"] = replace(radio, device=dev)
+    row = next(r for r in ext.radios() if r["name"] == "rtl")
+    assert not row["bias_tee"] and "external" in row["bias_warning"]
+    _, argv = ext.plan("rtl", False)
+    assert "--no-bias-tee" in argv and not any("biastee=" in arg for arg in argv)

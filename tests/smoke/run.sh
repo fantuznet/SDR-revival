@@ -82,6 +82,23 @@ check "lone HackRF controller passes" grep -qE 'placement +PASS +controller 0000
 check "sdrbox devices and check run" is sdrbox check PASS
 check "table printed" grep -qE '^DEVICE +CHECK +RESULT' "$OUT"
 
+smoke micro --devices bladerf --no-sdrbox
+check "bladeRF 2.0 micro identified" grep -q 'bladeRF 2.0 micro present' "$OUT"
+check "bladeRF 2.0 FPGA loaded" is bladerf firmware PASS
+check "bladeRF 2.0 receive capture" is bladerf capture PASS
+check "bladeRF 2.0 USB bus detected" is bladerf usb3 PASS
+check "bladeRF 2.0 skips XB-200" is bladerf xb200 SKIP
+check "no bladeRF 1 accessory command on micro" bash -c "! grep -q 'xb 200' '$W/calls-$RUN.log'"
+
+smoke legacy --devices bladerf --no-sdrbox --no-capture
+check "old bladeRF FX3 USB identity" is bladerf usb PASS
+check "old bladeRF USB 2 placement warned" is bladerf usb3 WARN
+check "old bladeRF supports XB-200" is bladerf xb200 PASS
+
+smoke mixed --devices bladerf --no-sdrbox
+check "mixed bladeRF types refused" is bladerf usb FAIL
+check "no ambiguous bladeRF access" bash -c "! grep -q '^bladeRF-cli ' '$W/calls-$RUN.log'"
+
 # ---------------------------------------------------------------- broken box
 smoke fail
 check "broken box exits 1" test "$RC" -eq 1
@@ -100,11 +117,16 @@ check "dry run prints the plan" grep -q 'would run: hackrf_transfer -r' "$OUT"
 check "dry run writes no report" test ! -e "$REPORT"
 
 smoke pass --devices airspy --no-sdrbox
+check "driver query is scoped to Airspy" grep -qx 'SoapySDRUtil --find=driver=airspy' "$W/calls-$RUN.log"
+check "one Soapy query" test "$(grep -c '^SoapySDRUtil ' "$W/calls-$RUN.log")" = 1
 check "--devices airspy exits 0" test "$RC" -eq 0
 check "--devices airspy touches only the Airspy" bash -c "! grep -qvE '^(lsusb|airspy_info|airspy_rx|SoapySDRUtil) ' '$W/calls-$RUN.log'"
 
 smoke pass --devices hackrf --no-capture --no-sdrbox
 check "--no-capture skips hackrf_transfer" bash -c "! grep -q '^hackrf_transfer' '$W/calls-$RUN.log'"
+
+smoke pass --devices nesdr,rtlsdr --no-capture --no-sdrbox
+check "RTL and NESDR share one local query" test "$(grep -cx 'SoapySDRUtil --find=driver=rtlsdr' "$W/calls-$RUN.log")" = 1
 
 smoke pass --devices nosuch
 check "unknown device rejected" test "$RC" -ne 0

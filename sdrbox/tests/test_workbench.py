@@ -86,6 +86,26 @@ def test_describe_and_catalog(tmp_path):
     assert cat.scan() == []
 
 
+def test_catalog_gets_link_counts_from_files_on_windows(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    meta = write_capture(tmp_path, seconds=0.01)
+    entry = MagicMock()
+    entry.name, entry.path = meta.name, str(meta)
+    entry.is_dir.return_value = False
+    entry.is_file.return_value = True
+    # Windows DirEntry.stat omits device, inode and link count.
+    entry.stat.return_value.st_nlink = 0
+    entry.stat.return_value.st_mode = meta.stat().st_mode
+    directory = MagicMock()
+    directory.__iter__.return_value = [entry]
+    monkeypatch.setattr(wb.os, "scandir", lambda _path: directory)
+    catalog = wb.Catalog([tmp_path])
+    assert [item["path"] for item in catalog.scan()] == [str(meta)]
+    (tmp_path / "another-link").hardlink_to(meta)
+    assert catalog.scan() == []
+
+
 def test_capture_catalogue_bounds_depth_count_and_metadata(tmp_path, monkeypatch):
     root = tmp_path / "recordings"
     for i in range(5):
@@ -120,10 +140,12 @@ def test_capture_catalogue_has_aggregate_metadata_budget_and_finite_numbers(tmp_
     write_capture(root / "b", name="b", seconds=0.01)
     monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", first.stat().st_size)
     cat = wb.Catalog([root])
-    items = cat.scan()
-    assert len(items) == 1
-    assert cat.partial and "metadata byte limit" in cat.reason
-    assert cat.stats["metadata_bytes"] <= wb.CATALOG_MAX_META_BYTES
+    for _ in range(3):
+        items = cat.scan()
+        assert len(items) == 1
+        assert cat.partial and "metadata byte limit" in cat.reason
+        assert cat.stats["metadata_bytes"] == cat._cache_bytes == first.stat().st_size
+        assert set(cat._cache) == {Path(items[0]["path"])}
 
     raw = json.loads(first.read_text())
     raw["global"]["core:sample_rate"] = float("nan")
@@ -848,3 +870,172 @@ def test_status_reuses_the_catalogue_count(served, monkeypatch):
     t = wb.time.monotonic() + wb.STATUS_SCAN_S + 1
     monkeypatch.setattr(wb.time, "monotonic", lambda: t)
     assert served.ext.status()["captures"] == 2 and len(scans) == 3
+
+
+def test_indexed_capture_rechecks_the_file_without_rescanning(tmp_path, monkeypatch):
+    path = write_capture(tmp_path / "a", seconds=0.001)
+    cid = wb.capture_id(path)
+    cat = wb.Catalog([tmp_path])
+    scans = []
+    discover = cat._candidates
+    monkeypatch.setattr(cat, "_candidates", lambda deadline: scans.append(1) or discover(deadline))
+    item = cat.get(cid)
+    assert item["annotations"] == 0 and cat.get(cid) is item
+    assert cat.get("unknown") is None
+    data = path.with_suffix(".sigmf-data")
+    data.write_bytes(b"1234")
+    assert cat.get(cid)["bytes"] == 4
+    raw = json.loads(path.read_text())
+    raw["annotations"] = [{"core:label": "test"}]
+    path.write_text(json.dumps(raw))
+    assert cat.get(cid)["annotations"] == 1
+    path.unlink()
+    assert cat.get(cid) is None
+    assert len(scans) == 1
+    assert cat.scan() == [] and not cat._by_id
+
+
+def test_catalog_index_drops_ids_outside_current_partial_view(tmp_path, monkeypatch):
+    write_capture(tmp_path, name="a", seconds=0.001)
+    write_capture(tmp_path, name="b", seconds=0.001)
+    cat = wb.Catalog([tmp_path])
+    first, second = cat.scan()
+    monkeypatch.setattr(wb, "CATALOG_MAX_FILES", 1)
+    (visible,) = cat.scan()
+    hidden = first if first != visible else second
+    assert cat.partial and cat.get(hidden["id"]) is None
+    assert cat.get(visible["id"]) == visible
+
+
+def test_waterfall_cache_follows_samples_and_processing_fields(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    path = Path(entry["path"])
+    data = path.with_suffix(".sigmf-data")
+    url = f"/api/captures/{entry['id']}/waterfall"
+    assert served.get(url).status_code == 200
+    raw = json.loads(path.read_text())
+    raw["annotations"] = [{"core:label": "mark"}]
+    raw["global"]["sdrbox:keep"] = True
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    assert len(served.calls) == 1
+    replaced = data.with_suffix(".new")
+    replaced.write_bytes(bytes(data.stat().st_size))
+    replaced.replace(data)
+    assert served.get(url).status_code == 200
+    raw["global"]["core:sample_rate"] = 96000
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    raw["captures"][0]["core:frequency"] = 100000
+    path.write_text(json.dumps(raw))
+    assert served.get(url).status_code == 200
+    assert len(served.calls) == 4
+    data.unlink()
+    assert served.get(url).status_code == 422
+
+
+def test_waterfall_does_not_cache_a_growing_recording(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    url = f"/api/captures/{entry['id']}/waterfall"
+    original = served.ext.runner
+
+    def growing(argv, timeout):
+        with Path(entry["path"]).with_suffix(".sigmf-data").open("ab") as f:
+            f.write(b"1234")
+        return original(argv, timeout)
+
+    served.ext.runner = growing
+    for _ in range(2):
+        assert served.get(url).status_code == 200
+    assert len(served.calls) == 2 and not served.ext._wf_cache
+
+
+@pytest.mark.parametrize("command", [("list",), ("show", "1"), ("compare", "1", "2")])
+def test_runs_cli_reports_setup_errors(tmp_path, command):
+    config = tmp_path / "stations.yaml"
+    for text in (None, "stations: [", json.dumps(STATIONS)):
+        if text:
+            config.write_text(text)
+        code, result = run("--config", str(config), "runs", *command, "--db", str(tmp_path))
+        assert code == 2 and result.startswith("error: ") and "Traceback" not in result
+
+
+def test_catalogue_busy_does_not_queue_scans_or_misses(served, monkeypatch):
+    catalog = served.ext.catalog
+    original = catalog._candidates
+    started, finish = threading.Event(), threading.Event()
+    walks = []
+
+    def blocked(deadline):
+        walks.append(deadline)
+        started.set()
+        assert finish.wait(10)
+        return original(deadline)
+
+    monkeypatch.setattr(catalog, "_candidates", blocked)
+    worker = threading.Thread(target=served.ext.scan)
+    worker.start()
+    try:
+        assert started.wait(5)
+        for url in ("/api/captures", "/api/captures/missing"):
+            response = served.get(url)
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == "1"
+            assert "scan in progress" in response.json()["detail"]
+        assert served.ext.status()["capture_catalog_partial"]
+        assert len(walks) == 1
+    finally:
+        finish.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert served.get("/api/captures").status_code == 200
+    assert len(walks) == 2
+
+
+def test_catalogue_scan_releases_slot_on_error(tmp_path, monkeypatch):
+    catalog = wb.Catalog([tmp_path])
+
+    def failed(deadline):
+        raise OSError("scan failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(catalog, "_candidates", failed)
+        with pytest.raises(OSError, match="scan failed"):
+            catalog.scan()
+    assert catalog.scan() == []
+
+
+def test_catalogue_cache_budget_includes_direct_refreshes(tmp_path, monkeypatch):
+    a = write_capture(tmp_path, name="a", seconds=0.001)
+    b = write_capture(tmp_path, name="b", seconds=0.001)
+    monkeypatch.setattr(wb, "CATALOG_MAX_META_BYTES", 2 * a.stat().st_size)
+    cat = wb.Catalog([tmp_path])
+    assert len(cat.scan()) == 2
+    a.write_text(a.read_text() + " ")
+    for path in (a, b, a):
+        assert cat.get(wb.capture_id(path))["path"] == str(path)
+        assert cat._cache_bytes == path.stat().st_size
+        assert set(cat._cache) == {path}
+
+
+def test_waterfall_avoids_cache_when_metadata_changes_during_render(served):
+    entry = served.get("/api/captures").json()["items"][0]
+    path = Path(entry["path"])
+    raw = path.read_text()
+    url = f"/api/captures/{entry['id']}/waterfall"
+    original = served.ext.runner
+
+    def changed(argv, timeout):
+        replacement = json.loads(raw)
+        replacement["global"]["core:sample_rate"] = 96000
+        path.write_text(json.dumps(replacement))
+        return original(argv, timeout)
+
+    served.ext.runner = changed
+    assert served.get(url).status_code == 200
+    assert not served.ext._wf_cache
+    path.write_text(raw)
+    served.ext.runner = original
+    for _ in range(2):
+        assert served.get(url).status_code == 200
+    assert len(served.calls) == 2

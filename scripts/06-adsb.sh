@@ -79,7 +79,7 @@ need_root
 info "readsb $READSB_TAG"
 have readsb && current=$(readsb --version 2>&1 || true) || current=""
 # Rebuild a readsb from before HackRF support was added (same version).
-if [[ $current == *"version: ${READSB_TAG#v} "* ]] && readsb --help 2>&1 | grep -q -- '--hackrf-vgagain'; then
+if [[ $current == *"version: ${READSB_TAG#v} "* ]] && readsb --help 2>&1 | grep -- '--hackrf-vgagain' >/dev/null; then
   ok "readsb ${READSB_TAG#v} is already installed"
 else
   apt-get update -qq
@@ -111,7 +111,7 @@ airspy_arch() {
 }
 if [[ $airspy == auto ]]; then
   # Airspy R2 / Mini: USB 1d50:60a1.
-  if lsusb 2>/dev/null | grep -qi '1d50:60a1'; then airspy=1; else airspy=0; fi
+  if lsusb 2>/dev/null | grep -i '1d50:60a1' >/dev/null; then airspy=1; else airspy=0; fi
 fi
 if [[ $airspy == 1 ]]; then
   info "airspy_adsb (ADS-B on an Airspy)"
@@ -135,7 +135,7 @@ fi
 
 if [[ $blade == auto ]]; then
   # bladeRF 1, bladeRF 1 with old FX3 firmware, bladeRF 2.0 micro.
-  if lsusb 2>/dev/null | grep -qiE '2cf0:5246|1d50:6066|2cf0:5250'; then blade=1; else blade=0; fi
+  if lsusb 2>/dev/null | grep -iE '2cf0:5246|1d50:6066|2cf0:5250' >/dev/null; then blade=1; else blade=0; fi
 fi
 if [[ $blade == 1 ]]; then
   info "bladeRF_adsb (ADS-B decoded in the bladeRF's FPGA)"

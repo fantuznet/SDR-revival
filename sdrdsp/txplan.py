@@ -21,7 +21,7 @@ import re
 import numpy as np
 
 from . import morse
-from .bands import TxNotAllowed, check_tx
+from .bands import TxNotAllowed, check_tx, load_tx_bands, occupied_span
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -151,8 +151,8 @@ def _check_offset(freq, lo, bw, tx_rate):
     """
     if tx_rate is None:
         return
-    if not tx_rate > 0:
-        raise PlanError("the TX sample rate must be positive")
+    if not math.isfinite(tx_rate) or tx_rate <= 0:
+        raise PlanError("the TX sample rate must be positive and finite")
     reach = abs(freq - lo) + bw / 2
     if reach > OFFSET_FRACTION * tx_rate:
         raise PlanError(
@@ -172,12 +172,18 @@ def plan(freq, mode, lo_offset, rate=None, tx_rate=None):
     bw = occupied_bw(mode, rate)
     if mode == "playback":
         return freq, check_tx(freq, freq, bw)
+    return plan_offset(freq, bw, lo_offset, tx_rate)
+
+
+def plan_offset(freq, bw, lo_offset, tx_rate):
+    """Use one allowlist snapshot for both candidate LOs, including gadgets."""
+    bands = load_tx_bands()
     sides = [freq - lo_offset] if lo_offset == 0 else [freq - lo_offset, freq + lo_offset]
     refused = None
     for lo in sides:
         _check_offset(freq, lo, bw, tx_rate)
         try:
-            return lo, check_tx(freq, lo, bw)
+            return lo, check_tx(freq, lo, bw, bands)
         except TxNotAllowed as exc:
             refused = refused or exc
     raise refused
@@ -261,6 +267,7 @@ def summary(
     if seconds > max_seconds:
         raise PlanError(f"{seconds:.0f} s is longer than the {max_seconds:.0f} s limit")
     bw = occupied_bw(mode, rate)
+    low, high = occupied_span(freq, lo, bw)
     out = {
         "device": device,
         "mode": mode,
@@ -272,8 +279,8 @@ def summary(
         "occupied_bw": bw,
         # Everything that goes on air, the LO leak included (the TX guard
         # pauses receivers near any of it, not only near the centre).
-        "span_low": min(freq - bw / 2, lo),
-        "span_high": max(freq + bw / 2, lo),
+        "span_low": low,
+        "span_high": high,
         "tx_rate": rate if mode == "playback" else tx_rate,
         "seconds": round(seconds, 2),
         "callsign": call,

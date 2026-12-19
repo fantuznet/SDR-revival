@@ -942,3 +942,35 @@ def test_survey_pause_consent_expires_when_another_station_takes_over():
         survey.measure("hackrf", 145e6, {"take_over": True, "receiver_id": enabled["receiver_id"]})
     assert err.value.status == 409
     assert not manager.log and not manager.leases.all()
+
+
+def test_run_options_bounded_before_starting_any_worker(tmp_path, monkeypatch):
+    ext, c = _app(invent, tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "test.csv").write_text("1,2")
+    calls = []
+    monkeypatch.setattr(ext, "analyse", lambda argv: calls.append(argv) or {"ok": True})
+    monkeypatch.setattr(
+        ext, "catalogue", lambda: {"available": True, "inventions": [{"name": "test"}]}
+    )
+    monkeypatch.setattr(invent, "MAX_OPTIONS", 2)
+    monkeypatch.setattr(invent, "MAX_OPTION_BYTES", 6)
+    monkeypatch.setattr(invent, "MAX_OPTIONS_BYTES", 9)
+
+    def submit(opts):
+        return c.post("/api/invent/test/run", json={"path": "test.csv", "set": opts})
+
+    for opts in (
+        [],
+        {"a": 1, "b": 2, "c": 3},
+        {"a": "ééé"},
+        {"a": "éé", "b": 12},
+        {"k": ["v"]},
+        {"-k": 1},
+        {"a": "x\x00y"},
+        {" k": 0, "k": 1},
+    ):
+        assert submit(opts).status_code == 422
+    assert not calls
+    assert submit({"a": "éé", "b": 1}).status_code == 200
+    assert calls[0][-4:] == ["--set", "a=éé", "--set", "b=1"]

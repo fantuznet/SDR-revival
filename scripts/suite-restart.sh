@@ -17,7 +17,7 @@ STATIONS="${SDRBOX_STATIONS:-/etc/sdrbox/stations.yaml}"
 REQUEST="${SDRBOX_SUITE_REQUEST:-/var/lib/sdrbox/suite-restart}"
 [[ -r "$REQUEST" ]] && echo "request: $(head -c 300 "$REQUEST")"
 
-running() { docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -qx true; }
+running() { docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -x true >/dev/null; }
 
 if command -v docker >/dev/null 2>&1; then
   if running tar1090; then

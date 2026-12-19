@@ -25,7 +25,7 @@ docs/gpu.md):
 import tomllib
 from pathlib import Path
 
-from .devices import parse_spec
+from .devices import parse_spec, power_identity
 from .units import parse_hz
 
 
@@ -44,24 +44,8 @@ def load_config(path):
 
 BIAS_KEYS = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
 MAX_MULTI_BIAS = 64
-MAX_SELECTOR_BYTES = 256
-
-
-def _identity(spec):
-    """Match by driver and exact serial, scoped to the same local or remote host."""
-    fields = {}
-    for pair in spec.args.split(","):
-        key, _, value = pair.partition("=")
-        if key not in ("serial", "remote") or not value or "=" in value or key in fields:
-            raise ValueError("receiver bias requires driver:serial=ID with optional ,remote=URL")
-        fields[key] = value
-    if "serial" not in fields or len(str(spec).encode()) > MAX_SELECTOR_BYTES:
-        raise ValueError("receiver bias requires a bounded serial number")
-    return spec.kind, fields["serial"], fields.get("remote")
-
-
 BIAS_NAMES = (*BIAS_KEYS.values(), "bias_tee")
-BIAS_STATES = ("on", "off", "default")
+BIAS_STATES = ("on", "off", "default", "unresolved")
 
 
 def apply_bias(cfg, rules):
@@ -72,26 +56,39 @@ def apply_bias(cfg, rules):
     driver must then be named by serial, and a different TOML setting stops
     the job. default (no setting in the stations file) switches the bias tee
     off unless the receiver's own TOML settings choose; receivers it cannot
-    match by serial are left alone.
+    match by serial are left alone. An unresolved rule refuses only the
+    affected driver and node when that scope appears in the active TOML.
     """
     if not rules:
         return
     if len(rules) > MAX_MULTI_BIAS:
         raise ValueError("too many receiver bias settings")
     overrides = {}
+    blocked = set()
     strict = set()
     kinds = set()
     for target, state in rules:
         spec = parse_spec(target)
         if spec.kind not in BIAS_KEYS or state not in BIAS_STATES:
-            raise ValueError("--receiver-bias needs a radio and on, off or default")
-        identity = _identity(spec)
+            raise ValueError("--receiver-bias needs a radio and on, off, default or unresolved")
+        if state == "unresolved":
+            # A secondary radio had no usable serial. No setting is sent
+            # to hardware, and only an enabled receiver here blocks the job.
+            _, _, remote = power_identity(spec, require_serial=False)
+            if spec.args and spec.args != f"remote={remote}":
+                raise ValueError("invalid unresolved receiver bias scope")
+            blocked.add((spec.kind, remote))
+            kinds.add(spec.kind)
+            continue
+        identity = power_identity(spec)
         if identity in overrides:
             raise ValueError(f"duplicate bias setting for {target}")
         overrides[identity] = state
         kinds.add(spec.kind)
         if state != "default":
             strict.add(spec.kind)
+    protected = strict | {kind for kind, _ in blocked}
+    matched = set()
     for receiver in cfg["receiver"]:
         if receiver.get("enabled", True) is False:
             continue
@@ -99,14 +96,21 @@ def apply_bias(cfg, rules):
         if spec.kind not in kinds:
             continue
         try:
-            identity = _identity(spec)
+            identity = power_identity(spec, require_serial=spec.kind in strict)
         except ValueError:
-            if spec.kind in strict:
+            if spec.kind in protected:
                 raise
             continue
+        if (spec.kind, identity[2]) in blocked:
+            raise ValueError(
+                f"multi bias tee needs a reported serial for every {spec.kind} on this node"
+            )
         state = overrides.get(identity)
         if state is None:
             continue
+        if identity in matched:
+            raise ValueError("duplicate receiver serial for bias tee")
+        matched.add(identity)
         key = BIAS_KEYS[spec.kind]
         if state == "default":
             own = receiver.get("settings") or {}

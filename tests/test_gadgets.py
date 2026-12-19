@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -768,7 +769,46 @@ def test_tx_path_needs_a_callsign_and_a_ham_band(tmp_path):
         txpath.plan(441e6, 10e3, 1.0)  # above 70 cm
     p = txpath.plan(145.5e6, 10e3, 1.0)
     assert p.band == "2 m" and p.lo == 145.4e6
+    assert p.span == (145.4e6, 145.505e6)
+    edge = txpath.plan(144.05e6, 10e3, 1.0)
+    assert edge.lo == 144.15e6 and edge.span == (144.045e6, 144.15e6)
     with pytest.raises(GadgetError, match="refused"):
-        txpath.plan(144.05e6, 10e3, 1.0)  # LO would leak below the band
+        txpath.plan(144.002e6, 10e3, 1.0)  # the signal itself crosses the edge
+    with pytest.raises(GadgetError, match="from the LO"):
+        txpath.plan(145.9e6, 10e3, 1.0, lo_offset=1.5e6)
     full = txpath.with_id(np.ones(100, np.complex64), "n0call", fm=False)
     assert full.size > 100 + 0.6 * txpath.RATE
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+def test_gadget_guard_precedes_device_and_covers_lo(monkeypatch, refuse):
+    from sdrdsp import txguard
+
+    events = []
+
+    def begin(url, freq, kind, duration, *, span):
+        events.append(("begin", freq, kind, span))
+        if refuse:
+            raise txguard.GuardUnavailable("busy")
+        return {"paused": {}}
+
+    def fail_open(*args):
+        events.append("open")
+        raise OSError("cannot open")
+
+    # A fake sink fails even if the guard accepts. No radio or socket is used.
+    fake = SimpleNamespace(
+        gr=SimpleNamespace(top_block=lambda name: None), soapy=SimpleNamespace(sink=fail_open)
+    )
+    monkeypatch.setitem(sys.modules, "gnuradio", fake)
+    monkeypatch.setattr(txguard, "begin", begin)
+    monkeypatch.setattr(txguard, "end", lambda url: events.append("end"))
+    args = SimpleNamespace(tx="hackrf", dummy_load=True, gain=None, no_guard=False, sdrbox="mock")
+    p = txpath.plan(144.05e6, 10e3, 1.0)
+    with pytest.raises(
+        GadgetError if refuse else OSError, match="busy" if refuse else "cannot open"
+    ):
+        txpath.transmit(args, np.zeros(1), p)
+    assert events == [("begin", p.freq, "hackrf", (144.045e6, 144.15e6))] + (
+        [] if refuse else ["open", "end"]
+    )

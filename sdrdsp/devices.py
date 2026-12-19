@@ -13,6 +13,7 @@ Everything after the colon is passed to SoapySDR as extra device arguments.
 """
 
 from dataclasses import dataclass, field
+from string import hexdigits
 
 
 @dataclass(frozen=True)
@@ -205,3 +206,40 @@ def parse_spec(text: str) -> DeviceSpec:
     if kind not in DEVICES:
         raise ValueError(f"unknown device {kind!r}; use one of {', '.join(DEVICES)} or file:<path>")
     return DeviceSpec(kind, args)
+
+
+MAX_SELECTOR_BYTES = 256
+
+
+def power_identity(spec: DeviceSpec, *, require_serial: bool = True) -> tuple[str, str, str | None]:
+    """Identify one receiver for antenna power. Permit only inert buffer tuning."""
+    fields = {}
+    if len(str(spec).encode()) > MAX_SELECTOR_BYTES:
+        raise ValueError("antenna power requires a bounded serial selector")
+    for pair in spec.args.split(",") if spec.args else ():
+        key, _, value = pair.partition("=")
+        if (
+            key in fields
+            or not value
+            or "=" in value
+            or value != value.strip()
+            or not value.isprintable()
+            or (
+                key not in ("serial", "remote")
+                and not (
+                    key in ("buflen", "bufflen", "buffers", "asyncBuffs")
+                    and value.isascii()
+                    and value.isdecimal()
+                )
+            )
+        ):
+            raise ValueError("antenna power requires an unambiguous driver:serial=ID selector")
+        fields[key] = value
+    if require_serial and "serial" not in fields:
+        raise ValueError("antenna power requires a serial number")
+    # Only numeric Airspy and HackRF IDs are hexadecimal. Programmable RTL
+    # names can identify distinct ports even when they look like hex.
+    serial = fields.get("serial", "")
+    if spec.kind in ("airspy", "hackrf") and all(c in hexdigits for c in serial):
+        serial = serial.lower()
+    return spec.kind, serial, fields.get("remote")

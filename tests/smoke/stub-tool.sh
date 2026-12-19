@@ -13,7 +13,7 @@ scenario=${SMOKE_SCENARIO:-pass}
 # Value following a flag: argval -n "$@"
 argval() { local f=$1; shift; while [[ $# -gt 0 ]]; do [[ $1 == "$f" ]] && { echo "${2:-}"; return; }; shift; done; }
 fill() { # fill <file> <bytes>: random for pass, zeros for flat
-  if [[ $scenario == pass ]]; then head -c "$2" /dev/urandom > "$1"; else head -c "$2" /dev/zero > "$1"; fi
+  if [[ $scenario != fail ]]; then head -c "$2" /dev/urandom > "$1"; else head -c "$2" /dev/zero > "$1"; fi
 }
 
 case "$tool" in
@@ -24,7 +24,9 @@ case "$tool" in
       pass:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
       pass:1d50:60a1) echo "Bus 003 Device 002: ID 1d50:60a1 OpenMoko Airspy" ;;
       pass:1d50:6089) echo "Bus 001 Device 005: ID 1d50:6089 Great Scott Gadgets HackRF One" ;;
-      pass:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
+      micro:2cf0:5250|mixed:2cf0:5250) echo "Bus 004 Device 003: ID 2cf0:5250 Nuand bladeRF 2.0 micro" ;;
+      legacy:1d50:6066) echo "Bus 003 Device 002: ID 1d50:6066 Nuand bladeRF" ;;
+      pass:2cf0:5246|mixed:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       fail:0bda:2838) echo "Bus 001 Device 004: ID 0bda:2838 Realtek RTL2838UHIDIR" ;;
       fail:2cf0:5246) echo "Bus 004 Device 002: ID 2cf0:5246 Nuand LLC bladeRF" ;;
       *) exit 1 ;;                                            # fail: Airspy and HackRF missing
@@ -61,10 +63,13 @@ case "$tool" in
       echo "  Enabling XB-200"
     else
       echo "  Firmware version: 2.4.0"; echo "  FPGA version: 0.15.3"
-      echo "  FPGA size: 115 KLE"; echo "  USB speed: SuperSpeed"
+      if [[ $scenario == micro ]]; then echo "  FPGA size: 49 KLE"
+      else echo "  FPGA size: 115 KLE"; fi
+      echo "  USB speed: SuperSpeed"
     fi ;;
   SoapySDRUtil)
-    echo "Found device 0"; echo "  driver = rtlsdr"; echo "Found device 1"; echo "  driver = bladerf" ;;
+    [[ "${1:-}" == --find=driver=* ]] || exit 1
+    echo "Found device 0"; echo "  driver = ${1#--find=driver=}" ;;
   sdrbox)
     case "${1:-}" in
       devices) printf 'DRIVER  SERIAL    LABEL\nrtlsdr  00000001  Blog V3\n' ;;

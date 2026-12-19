@@ -37,6 +37,7 @@ With --events, rx, multi and record print one JSON object per line on stdout
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -91,7 +92,21 @@ def _run(tb, seconds=None, meter=None):
 # ------------------------------------------------------------------ commands
 
 
-def cmd_devices(_args):
+# Keep in sync with sdrbox.inventory. The two packages install independently.
+LOCAL_DRIVERS = ("airspy", "airspyhf", "bladerf", "hackrf", "rtlsdr", "sdrplay")
+MAX_EXTRA_DRIVERS = 32
+
+
+def _extra_driver(name):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) or name.lower() in {"audio", "remote"}:
+        raise argparse.ArgumentTypeError("expected a local radio driver name, e.g. lime")
+    return name
+
+
+def cmd_devices(args):
+    extras = getattr(args, "extra_driver", ())
+    if len(extras) > MAX_EXTRA_DRIVERS:
+        raise ValueError(f"specify at most {MAX_EXTRA_DRIVERS} extra drivers")
     for key, d in DEVICES.items():
         tx = "RX/TX" if d.tx else "RX"
         print(f"{key:8} {tx:5} {d.label}")
@@ -104,7 +119,22 @@ def cmd_devices(_args):
     try:
         import SoapySDR
 
-        found = SoapySDR.Device.enumerate()
+        found = []
+        for driver in dict.fromkeys((*LOCAL_DRIVERS, *extras)):
+            try:
+                results = SoapySDR.Device.enumerate({"driver": driver})
+            except RuntimeError as exc:
+                print(f"Could not query {driver}: {exc}", file=sys.stderr)
+                continue
+            for result in results:
+                # Soapy's mapping proxy need not have a get() method.
+                fields = {k: result[k] for k in result}
+                if (
+                    fields.get("driver") == driver
+                    and not fields.get("remote")
+                    and not fields.get("node")
+                ):
+                    found.append(fields)
         print(f"\nAttached now ({len(found)}):")
         for f in found:
             print("  " + ", ".join(f"{k}={f[k]}" for k in f if k in ("driver", "label", "serial")))
@@ -543,9 +573,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("devices", help="list supported and attached radios").set_defaults(
-        fn=cmd_devices
+    devices = sub.add_parser("devices", help="list supported and attached radios")
+    devices.add_argument(
+        "--extra-driver",
+        type=_extra_driver,
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also look for a local SoapySDR driver, e.g. lime or uhd (repeatable)",
     )
+    devices.set_defaults(fn=cmd_devices)
 
     def hw(sp):
         sp.add_argument(
@@ -608,7 +645,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("DEVICE", "STATE"),
         default=[],
         help="bias tee on, off or default (off unless the TOML sets it) for one "
-        "driver:serial=... receiver (repeatable)",
+        "driver:serial=... receiver (repeatable). An unresolved controller rule "
+        "blocks receivers on that driver and node.",
     )
     mu.add_argument("--seconds", type=float)
     mu.add_argument("--meter", action="store_true")

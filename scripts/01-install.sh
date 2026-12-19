@@ -93,12 +93,11 @@ if [[ $MODE != install ]]; then
     local d=$1; shift
     if "$@"; then item 0 "$d"; else item 1 "$d"; fi
   }
-  in_plugdev() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx plugdev; }
-  installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
+  in_plugdev() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -x plugdev >/dev/null; }
   lists=("$LIST"); [[ $WANT_GUI == 1 ]] && lists+=(desktop); [[ $WANT_GPU == 1 ]] && lists+=(gpu)
   for l in "${lists[@]}"; do
     mapfile -t PKGS < <(pkglist "$l")
-    absent=(); for p in "${PKGS[@]}"; do installed "$p" || absent+=("$p"); done
+    absent=(); for p in "${PKGS[@]}"; do package_installed "$p" || absent+=("$p"); done
     item "${#absent[@]}" "packages ($l.list): ${#PKGS[@]} listed${absent:+, not installed: ${absent[*]}}"
   done
   case "$DISTRO" in
@@ -120,10 +119,10 @@ if [[ $MODE != install ]]; then
     chk "docker compose (Compose v2)" bash -c 'docker compose version >/dev/null 2>&1'
   fi
   if [[ $FULL_DEBS == 1 ]]; then
-    for p in sdr-box sdrbox sdrdsp; do chk "package $p" installed "$p"; done
-    [[ $WANT_GPU == 1 ]] && chk "package sdrdsp-vulkan" installed sdrdsp-vulkan
+    for p in sdr-box sdrbox sdrdsp; do chk "package $p" package_installed "$p"; done
+    [[ $WANT_GPU == 1 ]] && chk "package sdrdsp-vulkan" package_installed sdrdsp-vulkan
   elif [[ $WANT_DEBS == 1 ]]; then
-    chk "package sdrbox" installed sdrbox
+    chk "package sdrbox" package_installed sdrbox
   fi
   if [[ $WANT_EDGE == 0 ]]; then
     # The distribution's SoapySDRServer, as root on every interface: lends the
@@ -189,7 +188,7 @@ if [[ $WANT_GPU == 1 ]]; then
     info "NVIDIA driver for the card (08-nvidia.sh)"
     NV_ARGS=(); [[ $WANT_GUI == 1 ]] || NV_ARGS=(--headless)
     ./08-nvidia.sh "${NV_ARGS[@]}"
-  elif have lspci && lspci -nn | grep -Eiq '(vga|3d).*nvidia' && ! [[ -e /proc/driver/nvidia/version ]]; then
+  elif have lspci && lspci -nn | grep -Ei '(vga|3d).*nvidia' >/dev/null && ! [[ -e /proc/driver/nvidia/version ]]; then
     warn "NVIDIA card without NVIDIA's driver: Vulkan uses nouveau/NVK (slow, or none on Debian 13 for Maxwell-Volta)."
     warn "Add it with: sudo $0 --nvidia (or scripts/08-nvidia.sh). See docs/nvidia.md."
   fi

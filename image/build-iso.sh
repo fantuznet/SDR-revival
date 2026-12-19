@@ -238,7 +238,7 @@ debian_signed_sha() { # print the sha256 of $DEBIAN_ISO from the signed SHA256SU
     || GNUPGHOME="$gh" gpg --batch --quiet --keyserver hkps://keyserver.ubuntu.com --recv-keys "$DEBIAN_CD_KEY_FPR" >&2 \
     || die "Could not fetch the Debian CD signing key $DEBIAN_CD_KEY_FPR"
   GNUPGHOME="$gh" gpg --batch --status-fd 1 --verify "$gh/SHA256SUMS.sign" "$gh/SHA256SUMS" 2>/dev/null \
-    | grep -q "^\[GNUPG:\] VALIDSIG $DEBIAN_CD_KEY_FPR " || die "Bad signature on Debian SHA256SUMS"
+    | grep "^\[GNUPG:\] VALIDSIG $DEBIAN_CD_KEY_FPR " >/dev/null || die "Bad signature on Debian SHA256SUMS"
   awk -v f="$DEBIAN_ISO" '$2 == f || $2 == "*"f {print $1}' "$gh/SHA256SUMS"
   rm -rf "$gh"
 }
