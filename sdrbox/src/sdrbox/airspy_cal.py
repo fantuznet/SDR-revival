@@ -47,7 +47,8 @@ CALIB_SIZE = 12
 MAX_PPB = 200_000
 
 SI5351C_SYS_INIT = 0x80
-SI5351C_PLL_UNLOCKED = 0x60  # LOL_B and LOL_A (live status, not sticky interrupts)
+SI5351C_LOL_A = 0x20  # live status, not the sticky interrupt register
+SI5351C_LOL_B = 0x40
 SI5351C_LOS_CLKIN = 0x10  # register 0, bit 4: no signal on CLKIN
 SI5351C_PLL_SRC_CLKIN = 0x0C  # register 15, bits 2-3: PLL A and B from CLKIN
 
@@ -154,7 +155,10 @@ def clock_state(serial: str, runner: Runner) -> ClockState:
         return ClockState("unknown", None, "Si5351C still initializing. Retry after USB startup.")
     if inputs not in (0, SI5351C_PLL_SRC_CLKIN):
         return ClockState("unknown", now, "Mixed PLL inputs. Cannot identify a single reference.")
-    if status & SI5351C_PLL_UNLOCKED and (now or not inputs):
+    # In airspy_nos_conf.c (rc10-6), channel 7 feeds the LPC4370 from
+    # PLL B on both plans. Only the external plan needs PLL A for the tuner.
+    lock_bits = SI5351C_LOL_B | (SI5351C_LOL_A if inputs else 0)
+    if status & lock_bits and (now or not inputs):
         return ClockState(
             "unknown",
             now,

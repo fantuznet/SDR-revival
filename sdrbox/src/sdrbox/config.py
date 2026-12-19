@@ -90,6 +90,10 @@ class Config:
     # the feature that owns them.
     sections: dict[str, Any] = field(default_factory=dict)
 
+    # Dashboard saves and manager reloads run on different request threads.
+    # This process-local ordering never goes into the stations file.
+    edit_order: int = field(default=0, compare=False, repr=False)
+
     def stations_for(self, device_name: str) -> list[Station]:
         return [s for s in self.stations.values() if s.device == device_name]
 

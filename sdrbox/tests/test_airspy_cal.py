@@ -115,6 +115,7 @@ def test_read_reports_missing_tool_and_failures():
         (0x10, 0x0C, "external", "no signal on the clock input now"),
         (0x00, 0x00, "crystal", "replug"),
         (0x10, 0x00, "crystal", "no reference"),
+        (0x31, 0x00, "crystal", "no reference"),  # internal plan leaves PLL A unused
     ],
 )
 def test_clock_state(reg0, reg15, source, words):
@@ -492,7 +493,7 @@ def test_lib_errors(monkeypatch):
         (0x80, 12, "initializing"),
         (0x20, 12, "loss of lock"),
         (0x40, 12, "loss of lock"),
-        (0x30, 0, "loss of lock"),
+        (0x50, 0, "loss of lock"),
         (0, 4, "Mixed PLL"),
         (0, 8, "Mixed PLL"),
     ],

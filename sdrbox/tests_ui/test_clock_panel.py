@@ -106,3 +106,51 @@ def test_power_consent_resets_between_captures_and_radios(page):  # noqa: F811
     expect(page.locator("#cal-confirm")).not_to_be_checked()
     page.select_option("#cal-radio", "nesdr")
     expect(page.locator("#cal-power")).to_be_hidden()
+
+
+def test_probe_only_selected_receiver_and_save_policy(page):  # noqa: F811
+    observations, changes = [], []
+    serial = "1234567890abcdef"
+
+    def fixture(route):
+        url = route.request.url
+        probe = "/probe" in url
+        if probe:
+            observations.append(url)
+        if "/expectation" in url:
+            changes.append(route.request.post_data_json)
+        ok = probe and len(observations) == 1
+        row = {
+            "name": "r2",
+            "driver": "airspy",
+            "clock": "external" if changes else "internal",
+            "reading": {
+                "serial": serial,
+                "live": ok,
+                "why_old": "" if ok else "Check USB",
+                "state_text": "external" if ok else "unknown",
+            },
+            "editable": ok,
+        }
+        route.fulfill(
+            json={"devices": [row], "editing": True, "observed": int(ok), "limits": {"gpsd": ""}}
+        )
+
+    page.route("**/api/clock**", fixture)
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#clk-probe")
+    button = page.get_by_role("button", name="Probe r2")
+    button.click(timeout=15000)
+    expect(page.locator("#clk-status")).to_contain_text("Read 1 of 1")
+    assert observations[0].endswith("/api/clock/probe?device=r2")
+    save = page.get_by_role("button", name="Save expectation")
+    expect(save).to_be_disabled()
+    page.get_by_label("Expected clock for r2").select_option("external")
+    save.click()
+    expect(page.locator("#clk-status")).to_contain_text("Hardware settings are unchanged")
+    assert changes == [dict(device="r2", serial=serial, previous="internal", clock="external")]
+    button.click()
+    expect(page.locator("#clk-status")).to_contain_text("No new reading")
+    expect(page.locator("#clk-radios")).to_contain_text("Check USB")
+    expect(save).to_have_count(0)

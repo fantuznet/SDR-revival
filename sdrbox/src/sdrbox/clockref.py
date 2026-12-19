@@ -1,12 +1,11 @@
-"""Which clock each radio runs from, and what the GPSDO says. Read only.
+"""Which clock each radio runs from, and what the GPSDO says. Hardware is read only.
 
 For every HackRF, Airspy R2 and bladeRF the answer is one of:
 
     external   on the external reference (10 MHz from the GPSDO, or a bladeRF 1
                tamer listening to it)
-    present    a reference signal is on the input, but the radio does not use
-               it yet (a HackRF switches at its next stream start, an Airspy
-               only at power-up)
+    present    HackRF CLKIN detects a signal, or the Airspy input is live
+               while its clock still runs from the crystal
     lost       set up for the reference, but no signal now (an Airspy that
                booted on it, a bladeRF 2.0 micro whose PLL lost lock)
     crystal    on its own crystal
@@ -47,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import firmware as fw
 from . import gpsdo, oscompat
 from .extensions import Extension
@@ -57,7 +58,7 @@ from .processio import run_control
 
 STATES = {
     "external": "on the external reference",
-    "present": "reference signal present, not in use yet",
+    "present": "input signal present, source unconfirmed",
     "lost": "set up for the reference, but no signal now",
     "crystal": "on its own crystal",
     "unknown": "unknown",
@@ -76,16 +77,13 @@ PROBE_BUDGET = 60.0  # seconds for all vendor commands in one dashboard request
 
 LIMITS = {
     "hackrf": (
-        "hackrf_clock -i reads whether a clock signal is on CLKIN now. The HackRF picks "
-        "CLKIN or its crystal each time a stream starts, and the tool cannot open a radio "
-        "that is streaming, so sdrbox cannot read which one a running stream took. With a "
-        "PortaPack, its own reference oscillator also counts as a signal on CLKIN; the "
-        "PortaPack screen shows EXT, PPK or HRF while a stream runs."
+        "Stock HackRF selects at stream start. CLKIN can come from a PortaPack. "
+        "Check Mayhem external TCXO detection and the EXT, PPK or HRF indicator. "
+        "HackRF One shares CLKIN and P22 pin 2. Never drive both."
     ),
     "airspy": (
-        "airspy_si5351c reads the clock chip: which input the PLLs use (chosen once, at "
-        "power-up) and whether a signal is on the clock input now. Not readable while a "
-        "program streams. The Airspy Mini has no clock input."
+        "The R2 selects at power-up. Check PLL status after USB startup. "
+        "If absent, check the USB kernel log before retrying. The Mini has no clock input."
     ),
     "bladerf": (
         "bladeRF-cli print reads the bladeRF 1 tamer mode (no lock flag exists) or the "
@@ -132,13 +130,13 @@ def agreement(
             )
         if state == "present" and hackrf:
             return True, (
-                f"is set to `clock: external` and {label} has the reference on CLKIN "
-                "(used from its next stream start)"
+                f"is set to `clock: external` and {label} detects a signal on CLKIN "
+                "(expected at stream start, frequency and GPS lock unverified)"
             )
         if state == "present":
             return False, (
                 f"is set to `clock: external`, but {label} chose its clock at power-up, "
-                "before the reference was there: unplug and replug its USB"
+                "and is still on its crystal. Verify the input levels before restarting USB"
             )
         if state == "lost":
             return False, f"is set to `clock: external`, but {label} has no reference signal now"
@@ -301,7 +299,10 @@ class Cache:
         ]
         if not serial and len(hits) > 1:
             return None  # which one? a stations file without serial must not guess
-        return max(hits, key=lambda e: e["checked"], default=None)
+        exact = [e for e in hits if norm_serial(e["serial"]) == norm_serial(serial)]
+        if exact:
+            return exact[0]
+        return hits[0] if len(hits) == 1 else None
 
     def save(self, readings: Iterable[Reading]) -> Path | None:
         """Add the live readings. Returns the file written, None when none could be."""
@@ -438,13 +439,20 @@ def gnss_info(
     }
 
 
-def report(readings: list[Reading], devices: list[dict], gnss: dict, now: float) -> dict:
+def report(
+    readings: list[Reading], devices: list[dict], gnss: dict, now: float, *, resolved: bool = False
+) -> dict:
     radios = [r.to_dict(now) | {"key": r.key} for r in readings]
-    by_key = {r["key"]: r for r in radios}
+    if resolved:
+        # Dashboard rows are already paired with the inventory. Serial numbers
+        # alone are not unique across local receivers and remote nodes.
+        pairs = zip(devices, radios, strict=True)
+    else:
+        by_key = {r["key"]: r for r in radios}
+        pairs = ((d, by_key.get(d["radio"] or "")) for d in devices)
     return {
         "radios": radios,
-        # each configured radio with its reading, for the dashboard's table
-        "devices": [d | {"reading": by_key.get(d["radio"] or "")} for d in devices],
+        "devices": [d | {"reading": reading} for d, reading in pairs],
         **gnss,
         "limits": LIMITS,
         "now": now,
@@ -569,11 +577,15 @@ class _SkipProbe(Exception):
     """Leave the cached reading alone and show why this probe was skipped."""
 
 
-def _selector(dev: Device) -> str:
+def _selector(dev: Device, *, verified_usb: bool = False) -> str:
     # Device.serial is from the resolved inventory, not a stations-file suffix.
     if dev.remote or dev.get("node"):
         raise _SkipProbe("remote radio: probe it on its own box")
     raw = dev.serial.lower().removeprefix("0x")
+    # SoapyAirspy prints hex without leading zeros. Only restore them when
+    # a unique USB serial confirms the entire numeric value, never a suffix.
+    if dev.driver == "airspy" and verified_usb and re.fullmatch(r"[0-9a-f]{1,15}", raw):
+        raw = raw.zfill(16)
     if (
         not dev.selectable_by_serial
         or not norm_serial(raw)
@@ -628,6 +640,7 @@ class ClockExtension(Extension):
         target: gpsdo.GpsdTarget,
         *,
         cache: Cache | None = None,
+        stations_file: Any = None,
         simulated: bool | None = None,
         runner: fw.Runner | None = None,
         proc: Path = fw.PROC,
@@ -639,6 +652,8 @@ class ClockExtension(Extension):
         self.manager = manager
         self.target = target
         self.cache = cache or Cache()
+        self.stations_file = stations_file
+        self._verified: dict[str, tuple[Any, float]] = {}
         self.simulated = simulated
         self.runner = runner
         self.proc = proc
@@ -744,15 +759,18 @@ class ClockExtension(Extension):
                 self._gnss = (self.now(), info)
             return self._gnss[1]
 
-    def view(self) -> dict:
+    def view(self, fresh: dict[tuple[str, Device], Reading] | None = None) -> dict:
         now = self.now()
         sim = self.is_simulated()
         readings = []
         cached = {} if sim else self.cache.load()
-        for _name, r in self._radios():
+        configured = self._radios()
+        devices = []
+        for name, r in configured:
             serial = r.device.serial if r.device else r.spec.match.get("serial", "")
             reading = Reading(kind=r.spec.match["driver"], serial=serial)
             busy = self._busy(r)
+            skipped = ""
             if sim:
                 reading.why_old = "simulated radio: nothing is read"
             else:
@@ -770,48 +788,75 @@ class ClockExtension(Extension):
                     busy or skipped or ("idle: Probe reads it now" if old else "not read yet")
                 )
                 reading.users = [busy] if busy else []
+                latest = fresh.get((name, r.device)) if fresh and r.device else None
+                if latest and not busy:
+                    reading = latest
             readings.append(reading)
-        devices = match_devices(readings, {n: r.spec for n, r in self._radios()})
-        rep = report(readings, devices, self.gnss(), now)
+            # The manager has already resolved this device. Do not re-match a
+            # shortened stations-file suffix against the other rows.
+            row = match_devices([reading], {name: r.spec})[0]
+            if not reading.live and (
+                busy
+                or sim
+                or skipped
+                or (reading.checked and not 0 <= now - reading.checked <= HEALTH_MAX_AGE)
+            ):
+                row.update(agrees=None, note="No current verification.")
+            row["connected"] = r.device is not None
+            row["editable"] = self._can_edit(name, r)
+            devices.append(row)
+        rep = report(readings, devices, self.gnss(), now, resolved=True)
         rep["simulated"] = sim
         rep["last_probe"] = self.last_probe
+        rep["observed"] = sum(r.live for r in readings)
+        rep["editing"] = bool(not sim and self.stations_file and not self.stations_file.writable())
         rep["probing"] = self._probe_lock.locked()
         return rep
 
     # -- probing ---------------------------------------------------------------
-    def probe(self) -> dict:
+    def probe(self, device: str | None = None) -> dict:
         if self.is_simulated():
             raise ClockError("simulated radios: there is nothing to probe")
         if not self._probe_lock.acquire(blocking=False):
             raise ClockError("a probe is already running")
         try:
-            self._probe_idle()
+            fresh = self._probe_idle(device)
         finally:
             self._probe_lock.release()
-        return self.view()
+        return self.view(fresh)
 
-    def _probe_idle(self) -> None:
+    def _probe_idle(self, device: str | None) -> dict[tuple[str, Device], Reading]:
         from .leases import DeviceBusy
 
+        targets = [(n, r) for n, r in self._radios() if device is None or n == device]
+        if device is not None and not targets:
+            raise ClockError("Select a configured radio with a clock input.", 404)
+        # A failed retry must revoke the old edit window even if discovery,
+        # a vendor command or the cache raises before we publish the results.
+        for name, _ in targets:
+            self._verified.pop(name, None)
         deadline = time.monotonic() + PROBE_BUDGET
         usb = fw.usb_devices(self.sysfs)
         previous = self.cache.load()
-        skipped, probed = {}, []
-        for name, resolved in self._radios():
+        active = {r.device.key for _, r in self._radios() if r.device}
+        skipped = {k: v for k, v in self._skipped.items() if k in active}
+        verified = {n: v for n, v in self._verified.items() if self.manager.resolved.get(n) == v[0]}
+        fresh = {}
+        for name, resolved in targets:
             dev = resolved.device
             if dev is None or self._busy(resolved) or dev.driver != resolved.spec.match["driver"]:
                 continue
             try:
                 if time.monotonic() >= deadline:
                     raise _SkipProbe("clock probe time limit reached")
-                serial = _selector(dev)
                 family = [u for u in usb if u["kind"] == dev.driver]
                 matches = [
                     u
                     for u in family
                     if norm_serial(u["serial"].lower().removeprefix("airspy sn:"))
-                    == norm_serial(serial)
+                    == norm_serial(dev.serial)
                 ]
+                serial = _selector(dev, verified_usb=len(matches) == 1)
                 if family and len(matches) != 1:
                     raise _SkipProbe("USB serial is missing or ambiguous")
                 usb_target = matches[0] if matches else None
@@ -820,7 +865,11 @@ class ClockExtension(Extension):
                     self._leased, self._lease = dev.key, lease
                 try:
                     old = previous.get(f"{dev.driver}:{norm_serial(serial)}")
-                    probed.append(self._read_one(name, dev, serial, old, usb_target, deadline))
+                    radio = self._read_one(name, dev, serial, old, usb_target, deadline)
+                    (reading,) = readings_from([radio], self.cache, self.now())
+                    fresh[name, dev] = reading
+                    verified[name] = (resolved, time.monotonic())
+                    skipped.pop(dev.key, None)
                 finally:
                     with self._state_lock:
                         self._leased = self._lease = None
@@ -830,9 +879,11 @@ class ClockExtension(Extension):
                 continue
             except _SkipProbe as exc:
                 skipped[dev.key] = str(exc)
-        self.cache.save(readings_from(probed, self.cache, self.now()))
+        self.cache.save(fresh.values())
+        self._verified = verified
         self._skipped = skipped
         self.last_probe = self.now()
+        return fresh
 
     def _read_one(
         self,
@@ -877,6 +928,47 @@ class ClockExtension(Extension):
             raise _SkipProbe(_why_unread(radio))
         return radio
 
+    def _can_edit(self, name, resolved) -> bool:
+        last = self._verified.get(name)
+        return bool(
+            last
+            and resolved == last[0]
+            and time.monotonic() - last[1] <= 120
+            and self.stations_file
+            and not self.stations_file.writable()
+            and not self.is_simulated()
+            and not self._busy(resolved)
+        )
+
+    def expectation(self, device: str, clock: str, previous: str, serial: str) -> dict:
+        from .editor import EditError
+        from .manager import StationError
+
+        if self.is_simulated() or not self.stations_file or self.stations_file.writable():
+            raise ClockError("Saving requires a writable stations file and --allow-edit.", 403)
+        if clock not in ("internal", "external") or clock == previous:
+            raise ClockError("Choose a different internal or external expectation.", 422)
+        if not self._probe_lock.acquire(blocking=False):
+            raise ClockError("a probe is already running")
+        try:
+            r = self.manager.resolved.get(device)
+            if (
+                not r
+                or not self._can_edit(device, r)
+                or previous != r.spec.clock
+                or norm_serial(serial) != norm_serial(r.device.serial)
+            ):
+                raise ClockError("Probe the same idle radio again before changing its expectation.")
+            self.manager.save_clock_expectation(device, r, clock, self.stations_file)
+            self._verified.pop(device, None)
+        except StationError as exc:
+            raise ClockError(str(exc)) from None
+        except (EditError, OSError, yaml.YAMLError) as exc:
+            raise ClockError(str(exc), 422) from None
+        finally:
+            self._probe_lock.release()
+        return self.view()
+
     # -- health ----------------------------------------------------------------
     def health(self) -> list:
         from .health import Result
@@ -891,7 +983,9 @@ class ClockExtension(Extension):
                 continue
             serial = r.device.serial if r.device else r.spec.match.get("serial", "")
             old = cached.get(f"{r.spec.match['driver']}:{norm_serial(serial)}") if serial else None
-            if not old or now - old["checked"] > HEALTH_MAX_AGE:
+            if not r.device or r.device.key in self._skipped:
+                continue
+            if not old or not 0 <= now - old["checked"] <= HEALTH_MAX_AGE:
                 continue
             agrees, note = agreement(r.spec.clock, old["kind"], old["state"], old["mayhem"])
             if agrees is None:
@@ -910,9 +1004,20 @@ class ClockExtension(Extension):
             return self.view()
 
         @app.post("/api/clock/probe")
-        def clock_probe() -> dict:
+        def clock_probe(device: str | None = None) -> dict:
             try:
-                return self.probe()
+                return self.probe(device)
+            except ClockError as exc:
+                raise HTTPException(exc.status, exc.detail) from None
+
+        @app.post("/api/clock/expectation")
+        def set_expectation(body: dict[str, str]) -> dict:
+            if set(body) != {"device", "clock", "previous", "serial"} or any(
+                not value or len(value) > 128 for value in body.values()
+            ):
+                raise HTTPException(422, "Supply device, serial, previous and clock.")
+            try:
+                return self.expectation(**body)
             except ClockError as exc:
                 raise HTTPException(exc.status, exc.detail) from None
 
@@ -922,4 +1027,10 @@ def make_extension(args, config, manager) -> ClockExtension:
         target = gpsdo.parse(config.sections.get("gpsd") if config else None)
     except ValueError:
         target = gpsdo.GpsdTarget(enabled=False)  # `sdrbox check` already refused it
-    return ClockExtension(manager, target)
+    stations_file = None
+    if getattr(args, "allow_edit", False) and getattr(args, "config", None):
+        from .editor import StationsFile
+
+        backups = getattr(args, "backup_dir", None)
+        stations_file = StationsFile(Path(args.config), Path(backups) if backups else None)
+    return ClockExtension(manager, target, stations_file=stations_file)
