@@ -447,16 +447,103 @@ def test_skipped_run_is_logged_once(manager):
     assert active(manager, "rtl") == "aprs"
 
 
-def test_failed_start_is_reported(manager):
+def test_failed_start_is_retried_until_the_window_closes(manager):
+    clock = Clock(T0)
+    sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
+    key = manager.device_key("rtl")
+    saved = list(manager.backend._devices)
+    manager.backend.unplug(key)
+    manager.refresh()
+    sch.tick()
+    assert "p@20261210T060000Z" not in sch.finished
+    (run,) = [r for r in sch.plan() if r.schedule == "p"]
+    assert run.status == "retrying" and "not plugged in" in run.reason
+    assert "trying again every 30 s" in sch.log[-1]["event"]
+    assert [r.check for r in sch.health()] == ["schedule"]
+    n = len(sch.log)
+    sch.tick(clock.advance(seconds=10))  # not yet due: no new attempt, no new log line
+    sch.tick(clock.advance(seconds=25))  # due, still unplugged: still one log line
+    assert len(sch.log) == n
+    manager.backend._devices = saved  # the radio is back on the bus
+    manager.refresh()
+    sch.tick(clock.advance(seconds=35))
+    assert active(manager, "rtl") == "pagers"
+    assert "later try" in sch.log[-2]["event"] and sch.retrying == {}
+    assert sch.health() == []
+
+
+def test_failed_start_gives_up_when_the_window_closes(manager):
     clock = Clock(T0)
     sch = runner(manager, {"p": {"station": "pagers", "at": "06:00", "duration": "5m"}}, clock)
     manager.backend.unplug(manager.device_key("rtl"))
     manager.refresh()
     sch.tick()
+    for _ in range(10):
+        sch.tick(clock.advance(seconds=30))
     run = sch.finished["p@20261210T060000Z"]
     assert run.status == "failed" and "not plugged in" in run.reason
-    sch.tick(clock.advance(minutes=1))  # not retried
+    assert "gave up" in sch.log[-1]["event"] and sch.retrying == {}
+    sch.tick(clock.advance(minutes=1))
     assert sch.active == {}
+
+
+def test_orbital_elements_are_refreshed_and_a_pass_runs_once():
+    calls = []
+
+    class Counting:
+        def __init__(self):
+            self.errors = []
+            self.inner = tle_source()
+
+        def orbits(self, names):
+            calls.append(names)
+            return self.inner.orbits(names)
+
+    clock = Clock(T0)
+    sch = make({"x": {"station": "meteor", "satellites": ["ISS"]}}, clock=clock)
+    sch.elements = Counting()
+    first = sch.plan()
+    assert len(calls) == 1 and sch.elements_age() == 0
+    clock.advance(hours=6)
+    sch.orbits()
+    assert len(calls) == 1  # still fresh
+    clock.advance(hours=7)
+    sch.orbits()
+    assert wait_for(lambda: len(calls) == 2)
+    assert wait_for(lambda: sch.elements_age() == 0)
+    assert sch._pass_cache == {}
+    # A pass that already ran is not offered again under a slightly shifted id.
+    done = first[0]
+    done.status = "done"
+    sch.finished[done.id] = done
+    moved = Run(done.schedule, done.station, done.device, done.start + timedelta(seconds=4),
+                done.end + timedelta(seconds=4), satellite=done.satellite)  # fmt: skip
+    from sdrbox.scheduler import _same_run
+
+    assert _same_run(moved, done)
+
+
+def test_a_failed_refresh_keeps_the_old_elements():
+    class Flaky:
+        def __init__(self):
+            self.errors = []
+            self.inner = tle_source()
+            self.fail = False
+
+        def orbits(self, names):
+            if self.fail:
+                raise OSError("network down")
+            return self.inner.orbits(names)
+
+    clock = Clock(T0)
+    sch = make({"x": {"station": "meteor", "satellites": ["ISS"]}}, clock=clock)
+    sch.elements = Flaky()
+    assert "ISS" in sch.orbits()
+    sch.elements.fail = True
+    clock.advance(hours=13)
+    sch._refresh_orbits()
+    assert "ISS" in sch.orbits() and sch.errors == ["network down", "no orbital elements for ISS"]
+    assert [r.check for r in sch.health()] == ["orbital elements", "orbital elements"]
 
 
 def test_run_now(manager):

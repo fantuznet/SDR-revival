@@ -20,6 +20,11 @@ by priority (then by who starts first); the loser is skipped and listed
 with the reason. Satellite passes need `location:` (top level or per entry)
 and orbital elements: see satpass.ElementSource and the `satellites:`
 section.
+
+For a box left alone for weeks: orbital elements are fetched again every
+ELEMENTS_REFRESH (passes computed from week-old elements drift by minutes),
+and a run that cannot start (its radio is off the bus, say) is tried again
+every START_RETRY until its window closes, instead of being given up.
 """
 
 from __future__ import annotations
@@ -46,6 +51,12 @@ DAY_SETS = {
 }
 WINDOW = timedelta(hours=24)
 DEFAULT_MANUAL = timedelta(minutes=15)
+# Elements older than this are fetched again in the background; the old ones
+# stay in use until the new ones arrive (and if the fetch fails).
+ELEMENTS_REFRESH = timedelta(hours=12)
+# A run whose start failed is tried again this often until its window ends,
+# as long as at least START_RETRY of the window is left.
+START_RETRY = timedelta(seconds=30)
 
 
 class ScheduleError(ValueError):
@@ -246,7 +257,7 @@ class Run:
     satellite: str | None = None
     max_elevation: float | None = None
     manual: bool = False
-    status: str = "planned"  # planned skipped running done failed
+    status: str = "planned"  # planned retrying skipped running done failed
     reason: str | None = None
     previous: str | None = None  # station restored when the run ends
     label: str | None = None
@@ -283,6 +294,17 @@ class Run:
         }
 
 
+def _same_run(a: Run, b: Run) -> bool:
+    """Two runs of one schedule (and satellite) that overlap: one occurrence."""
+    return (
+        a.schedule == b.schedule
+        and a.satellite == b.satellite
+        and not b.manual
+        and a.start < b.end
+        and b.start < a.end
+    )
+
+
 def _local_now() -> datetime:
     return datetime.now().astimezone()
 
@@ -298,6 +320,8 @@ class Scheduler:
     elements: satpass.ElementSource | None = None
     interval: float = 5.0
     schedules: list[Schedule] = field(default_factory=list)
+    elements_refresh: timedelta = ELEMENTS_REFRESH
+    start_retry: timedelta = START_RETRY
 
     def __post_init__(self):
         if not self.schedules:
@@ -308,6 +332,9 @@ class Scheduler:
         self.log: deque = deque(maxlen=200)
         self.errors: list[str] = []
         self._orbits: dict[str, satpass.Orbit] | None = None
+        self._orbits_at: datetime | None = None  # when they were fetched
+        # run id -> (run, next try) for runs whose start failed
+        self.retrying: dict[str, tuple[Run, datetime]] = {}
         self._pass_cache: dict[str, tuple[datetime, datetime, list[satpass.Pass]]] = {}
         self._lock = threading.RLock()
         self._fetch_lock = threading.Lock()  # one orbital-element fetch at a time
@@ -348,24 +375,60 @@ class Scheduler:
             with self._fetch_lock:
                 if self._orbits is None:
                     self._orbits = self._fetch_orbits()
+                    self._orbits_at = self.now()
+        elif self._stale():
+            self._refresh_in_background()
         return self._orbits
+
+    def _stale(self) -> bool:
+        at = self._orbits_at
+        return at is not None and self.now() - at >= self.elements_refresh
 
     def _fetch_orbits(self) -> dict[str, satpass.Orbit]:
         names = sorted({n for s in self.schedules for n in s.satellites})
         if not names:
             return {}
         src = self.elements or element_source(self.config)
+        errors: list[str] = []
         try:
             found = src.orbits(names)
         except (satpass.SatError, OSError, ValueError) as exc:
-            self.errors.append(str(exc))
+            errors.append(str(exc))
             found = {}
-        self.errors += src.errors
+        errors += src.errors
         src.errors.clear()
         missing = [n for n in names if n not in found]
         if missing:
-            self.errors.append(f"no orbital elements for {', '.join(missing)}")
+            errors.append(f"no orbital elements for {', '.join(missing)}")
+        # Each fetch replaces the last one's errors: a box running for months
+        # must not collect one copy of the same warning per refresh.
+        self.errors = errors
         return found
+
+    def _refresh_orbits(self) -> None:
+        """Fetch the elements again; keep the old ones for any not found."""
+        if not self._fetch_lock.acquire(blocking=False):
+            return  # a fetch is already running
+        try:
+            if not self._stale():
+                return
+            fresh = self._fetch_orbits()
+            with self._lock:
+                self._orbits = {**(self._orbits or {}), **fresh}
+                self._orbits_at = self.now()
+                self._pass_cache.clear()
+        finally:
+            self._fetch_lock.release()
+
+    def _refresh_in_background(self) -> None:
+        if self._fetch_lock.locked():
+            return
+        threading.Thread(target=self._refresh_orbits, name="orbital-elements", daemon=True).start()
+
+    def elements_age(self) -> float | None:
+        """Seconds since the orbital elements were fetched, None before."""
+        at = self._orbits_at
+        return None if at is None else (self.now() - at).total_seconds()
 
     def _load_orbits_in_background(self) -> None:
         if self._orbits is not None or self._fetch_lock.locked():
@@ -375,6 +438,7 @@ class Scheduler:
     def reload_elements(self) -> None:
         with self._lock:
             self._orbits = None
+            self._orbits_at = None
             self._pass_cache.clear()
             self.errors = []
 
@@ -444,6 +508,10 @@ class Scheduler:
             ]
             active_ids = {r.id for r in self.active.values()}
             runs = [r for r in runs if r.id not in active_ids]
+            # Fresh orbital elements move a pass by a few seconds, which gives
+            # it a new id: the same pass must not run (or be skipped) twice.
+            done = [*self.active.values(), *self.finished.values()]
+            runs = [r for r in runs if not any(_same_run(r, d) for d in done)]
             accepted: list[Run] = list(self.active.values())
             order = sorted(runs, key=lambda r: (-r.priority, r.start, r.schedule))
             for r in order:
@@ -457,6 +525,9 @@ class Scheduler:
                 )
                 if clash is None:
                     accepted.append(r)
+                    retry = self.retrying.get(r.id)
+                    if retry is not None:
+                        r.status, r.reason = "retrying", retry[0].reason
                 else:
                     r.status = "skipped"
                     why = (
@@ -482,10 +553,25 @@ class Scheduler:
                 kw = {"label": run.label, "extra": {"seconds": seconds}}
             self.manager.start_station(run.station, **kw)
         except Exception as exc:
-            run.status, run.reason = "failed", str(exc)
+            run.reason = str(exc)
+            if not run.manual and run.end - now > self.start_retry:
+                again = run.id in self.retrying
+                run.status = "retrying"
+                self.retrying[run.id] = (run, now + self.start_retry)
+                if not again:  # one log line, not one per retry
+                    secs = self.start_retry.total_seconds()
+                    self._note(
+                        f"{run.schedule}: could not start {run.station}: {exc}; "
+                        f"trying again every {secs:g} s until {run.end:%H:%M}"
+                    )
+                return
+            run.status = "failed"
+            self.retrying.pop(run.id, None)
             self.finished[run.id] = run
             self._note(f"{run.schedule}: could not start {run.station}: {exc}")
             return
+        if self.retrying.pop(run.id, None) is not None:
+            self._note(f"{run.schedule}: {run.station} started on a later try")
         run.status = "running"
         run.previous = previous if previous != run.station else None
         self.active[run.device] = run
@@ -528,17 +614,29 @@ class Scheduler:
                     self._finish(run)
             if self.manager is None:
                 return
+            # Runs still failing to start when their window closes failed.
+            for rid, (run, _) in list(self.retrying.items()):
+                if run.end - now <= self.start_retry:
+                    del self.retrying[rid]
+                    run.status = "failed"
+                    self.finished[rid] = run
+                    self._note(f"{run.schedule}: gave up starting {run.station}: {run.reason}")
             for run in self.plan(now):
                 if run.status == "skipped" and run.start <= now:
                     if run.id not in self.finished:
                         self.finished[run.id] = run
                         self._note(f"{run.schedule}: skipped, {run.reason}")
-                elif run.status == "planned" and run.start <= now < run.end:
+                elif run.status in ("planned", "retrying") and self._due(run) <= now < run.end:
                     self._begin(run, now)
             # forget old history
             cutoff = now - timedelta(days=2)
             for rid in [k for k, r in self.finished.items() if r.end < cutoff]:
                 del self.finished[rid]
+
+    def _due(self, run: Run) -> datetime:
+        """When a run should (next) be started."""
+        retry = self.retrying.get(run.id)
+        return retry[1] if retry else run.start
 
     def run_now(self, name: str, now: datetime | None = None) -> Run:
         s = self.by_name.get(name)
@@ -588,7 +686,29 @@ class Scheduler:
             "recent": [r.to_dict() for r in recent[-20:]],
             "log": list(self.log)[-50:],
             "errors": list(dict.fromkeys(self.errors)),
+            "elements_age_s": self.elements_age(),
         }
+
+    def health(self) -> list:
+        """Health results (health.Result) for the health check and alerts."""
+        from .health import Result
+
+        out = []
+        with self._lock:
+            errors = list(dict.fromkeys(self.errors))
+            retrying = [r for r, _ in self.retrying.values()]
+        for e in errors[:5]:
+            out.append(Result("schedule", "orbital elements", "WARN", e))
+        for r in retrying:
+            out.append(
+                Result(
+                    r.device,
+                    "schedule",
+                    "WARN",
+                    f"{r.schedule}: cannot start {r.station}, retrying: {r.reason}",
+                )
+            )
+        return out
 
 
 class SchedulerExtension(Extension):
@@ -600,6 +720,11 @@ class SchedulerExtension(Extension):
 
     def attach(self, manager: Any) -> None:
         manager.subscribe("reloaded", self._reloaded)
+        # Automation (autopilot.py) leaves radios with a run in progress alone.
+        manager.scheduler = self.scheduler
+        checks = getattr(manager, "health_checks", None)
+        if checks is not None:
+            checks.append(self.scheduler.health)
 
     def _reloaded(self, config: Any) -> None:
         # Station edits from the dashboard: schedules stay, the stations they

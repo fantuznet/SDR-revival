@@ -42,6 +42,13 @@ class Manager:
         # Stations started from a radio's feature menu, not in the stations
         # file ("<feature>@<device>"): one per radio, gone when it is freed.
         self.quick: dict[str, Station] = {}
+        # Radios freed by hand (Free, for SDR++ or GNU Radio): automation
+        # (autopilot.py) leaves them alone until a station starts on them.
+        self.freed: set[str] = set()
+        # Stations stopped by hand (Stop): not restarted by automation until
+        # they are started again. A failed job keeps its "failed" state when
+        # stopped, so the job alone cannot tell.
+        self.stopped: set[str] = set()
         self._lock = threading.RLock()
         self.resolved: dict[str, Resolved] = {}
         self._listeners: dict[str, list[Callable[..., None]]] = {}
@@ -63,6 +70,8 @@ class Manager:
     # "line"     (station: str, received: float, line: str)  non-JSON output
     # "reloaded" (config: Config)  the stations file changed (reload())
     # "health"   (results: list[dict])  after each health check (web.py)
+    # "decoded"  (item: dict)  a feed item with the annotators' meta (kind,
+    #            ident, back_after_s, ...), right after "message"
     def subscribe(self, event: str, fn: Callable[..., None]) -> None:
         self._listeners.setdefault(event, []).append(fn)
 
@@ -152,6 +161,8 @@ class Manager:
                 argv = hook(run_as, r, argv)
             except ValueError as exc:
                 raise StationError(str(exc)) from None
+        self.freed.discard(st.device)
+        self.stopped.discard(st.name)
         borrowed = self.leases.holder(key)
         self._preempt(key, f"station {st.name} started on this radio")
         took_over = False
@@ -182,6 +193,7 @@ class Manager:
         with self._lock:
             if self.station(name) is None:
                 raise StationError(f"unknown station {name!r}")
+            self.stopped.add(name)
             job = self.supervisor.stop(name)
         if job is not None:
             self.emit("stopped", station=name)
@@ -198,6 +210,7 @@ class Manager:
             for n, q in list(self.quick.items()):
                 if q.device == device_name:
                     del self.quick[n]
+            self.freed.add(device_name)
         for n in stopped:
             self.emit("stopped", station=n)
         return stopped
@@ -283,6 +296,8 @@ class Manager:
                 item.setdefault("meta", {}).update(fn(station, received, data) or {})
         self.feed.append(item)
         self.emit("message", station=station, received=received, data=data)
+        if self._listeners.get("decoded"):
+            self.emit("decoded", item=item)
 
     def _on_line(self, job: Job, line: str) -> None:
         if self._listeners.get("line"):
