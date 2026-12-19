@@ -5,7 +5,11 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.16.1
+## Baseline in v0.16.2
+
+[RF Map in v0.16.2](releases/v0.16.2.md) checks local inputs before
+reusing a calculation. The dashboard shows when the result was generated.
+See [revisiting a map](rf-map.md#revisit-a-map) for limits and expiry.
 
 The [v0.16.1 release notes](releases/v0.16.1.md) cover radio discovery,
 antenna power, OpenWebRX+ restarts and Lab limits. The
