@@ -18,6 +18,20 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+- The bladeRF 2.0 micro (2cf0:5250) and RTL2832U sticks with ID 0bda:2832
+  get group access through the udev rule, appear in `sdrbox doctor`'s USB
+  check and are tested by `02-check-devices.sh`.
+
+### Changed
+
+- `sdrbox extras` counts OpenWebRX+ as installed only when its container
+  exists; `sudo sdrbox extras install openwebrx` runs the new
+  `scripts/12-openwebrx.sh` instead of the whole base install.
+- `sudo sdrdsp` hands its `/var/lib/sdrbox` caches back to the service user
+  the same safe way `sdrbox clean` does, and leaves links alone.
+- The OpenWebRX+ docs explain why device changes still restart the
+  container: OpenWebRX+ reads `settings.json` only at start and has no
+  reload API (#116).
 
 ### Fixed
 
@@ -25,6 +39,50 @@ cut one: [docs/releasing.md](docs/releasing.md).
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
   taking over a radio stops its clock helper before reusing the device.
+- `01-install.sh` recreates the OpenWebRX+ container only when its compose
+  definition or image changed, and says so; otherwise listeners stay
+  connected (#116).
+- The daily health check asks SoapySDR only for the tested drivers instead
+  of a bare find that filled the journal with audio and SSDP probe errors;
+  `sdrbox openwebrx render`, `gain` and `bench` also find radios with a
+  custom `match.driver` (#117).
+- `sdrdsp multi` stations switch the bias tee off on receivers whose radio
+  has no `bias_tee:`, unless receivers.toml sets it, as single-radio jobs
+  do (#125).
+- sdrdsp's driver, GPU and VOLK probes, decoder benchmarks, GNSS recording
+  and fixes, wsprd and the pager-mode probe run with bounded output and
+  process-group cleanup (#135).
+- The Windows headless playback test gives each stage its own time limit
+  and names the stage that stalled (#121).
+- `/etc/sdr-box.conf` is read with the same rules by the setup scripts and
+  `sdrbox` (inline comments, spaces around `=`, repeated settings).
+- Stations, the disk health check, TDOA, workbench captures, fox hunt and
+  the panels use the data folder from `SDR_DATA` instead of always
+  `/srv/sdr`; `sdr-record` without it writes to `/srv/sdr`, not `$HOME`.
+- The disk health check uses the free-space target `sdrbox clean` works
+  towards, so small SD cards no longer WARN or FAIL forever.
+- A station restarted right after it failed, or a retuned spectrum view,
+  keeps its radio's lease when the previous job finishes late.
+- Stopping a decoder stuck in a USB call no longer hangs sdrbox, and
+  shutdown stops all stations together within the service's stop timeout.
+- Reloading the stations file reports the quick stations it stops, so the
+  OpenWebRX+ bridge sees them stop.
+- Dashboard restart requests (OpenWebRX+, the whole suite) work right after
+  the package is installed or upgraded, not only after a reboot.
+- Package installs from `01-install.sh --with-debs`, `build-debs.sh
+  --install` and `11-sdrdsp.sh` keep an edited `/etc/sdrbox/stations.yaml`
+  without stopping at dpkg's conffile prompt.
+- With the packages installed, the install scripts stop writing `/etc` and
+  `/usr/local` copies that hid the packaged blacklist, udev rule, units,
+  `sdr-record` and `sdr-check`; identical leftovers are removed.
+- The daily health check no longer FAILs RTL sticks that stations use,
+  still tests the free ones, and stops hung radio tools; the health-check
+  and first-boot units have start timeouts.
+- `sdrbox clean` exits 3 when the disk is still low, so a crash now fails
+  `sdrbox-clean.service`.
+- `apt purge sdrbox` removes the firewall and backup-timer links an admin
+  enabled; `uninstall.sh` removes every script it installed and no longer
+  stops halfway; `01-install.sh --skip-extras` without a list is an error.
 
 ## [0.15.0] - 2026-12-19
 
