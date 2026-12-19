@@ -267,11 +267,22 @@ def test_sdrdsp_json_kills_bounded_output_overflow(tmp_path, monkeypatch):
     monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
     monkeypatch.setattr(invent, "PANEL_STDOUT_MAX", 1024)
     monkeypatch.setattr(invent, "PANEL_STDERR_MAX", 1024)
-    with pytest.raises(invent.PanelError, match="stdout exceeded the 1024-byte limit"):
+    with pytest.raises(invent.PanelError, match="panel child stdout exceeded 1024 bytes"):
         invent.sdrdsp_json(["stdout"], timeout=10)
-    with pytest.raises(invent.PanelError, match="stderr exceeded the 1024-byte limit"):
+    with pytest.raises(invent.PanelError, match="panel child stderr exceeded 1024 bytes"):
         invent.sdrdsp_json(["stderr"], timeout=10)
-    assert not [t for t in __import__("threading").enumerate() if t.name.startswith("panel-")]
+    assert not [t for t in threading.enumerate() if t.name.startswith("child-")]
+
+
+def test_panel_budget_released_after_busy_slot_and_spawn_failure(tmp_path, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(invent, "_panel_slots", slots)
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", str(tmp_path / "missing"))
+    with slots, pytest.raises(invent.PanelError, match="still running"):
+        invent.sdrdsp_json(["x"])
+    with pytest.raises(invent.PanelError, match="not found"):
+        invent.sdrdsp_json(["x"])
+    assert slots.acquire(blocking=False)
 
 
 def test_without_sdrdsp_the_panel_says_why(tmp_path, monkeypatch):

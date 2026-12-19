@@ -22,8 +22,8 @@ bound):
   become ``\\n`` as in text mode;
 * a stream over its ceiling kills the group and returns code 125 with empty
   stdout and the reason in stderr, so a caller never parses a partial result.
-  ``truncate=True`` instead discards the excess and keeps the real exit code;
-  use it only for diagnostics that never decide success;
+  ``truncate=True`` keeps the stdout prefix, stderr tail and real exit code.
+  Use it only for diagnostics that never decide success;
 * when :data:`SLOTS` captures are already running, the call returns code 125
   at once ("child process limit reached") without starting anything;
 * a pipe still held open by a descendant after the child exited is closed
@@ -225,11 +225,13 @@ def _run(argv, timeout, limits, truncate, cwd, env) -> subprocess.CompletedProce
         over = False
         try:
             for chunk in _chunks(stream, cancel):
-                if over:
-                    continue
-                room = max(0, limit - len(target))
-                target.extend(chunk[:room])
-                if len(chunk) > room:
+                room = limit - len(target)
+                if truncate and name == "stderr" and len(chunk) > room:
+                    del target[: len(chunk) - room]
+                    target.extend(chunk[-limit:] if limit else b"")
+                elif room:
+                    target.extend(chunk[:room])
+                if not over and len(chunk) > room:
                     over = True
                     if not truncate:
                         fail(f"child {name} exceeded {limit} bytes")

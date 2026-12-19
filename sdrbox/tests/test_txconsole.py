@@ -495,6 +495,7 @@ def test_clock_jump_does_not_resume_receivers_before_tx_child_exits(tmp_path, sd
     try:
         session = guard.session
         guard.clock = lambda: session.until + 3600
+        guard.monotonic = lambda: session.deadline + 1
         assert guard.expire() is None
         assert guard.session is session and m.supervisor.get("uhf").state == "stopped"
     finally:

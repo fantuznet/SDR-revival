@@ -115,11 +115,13 @@ failures, so every Linux job starts with the
   `cdn-aws.deb.debian.org`). Any other failure, such as a missing package or
   a conflict, returns at once. The **Packages** job warns if a fallback
   mirror stops answering.
-- **Job containers** come from `public.ecr.aws/docker/library`, Amazon's copy
-  of Docker's official images (same digests), because GitHub's shared
-  runners are often refused by Docker Hub. If that registry has an outage,
-  set the repository variable `CI_REGISTRY` (Settings → Secrets and variables
-  → Actions → Variables), for example to `mirror.gcr.io/library`, and re-run.
+- **Job containers** are pulled before any hardening step runs. If the
+  runner reports a registry data limit while starting the container, use
+  **Re-run failed jobs**. Attempt 2 uses Google's `mirror.gcr.io/library`
+  cache for Debian and Ubuntu. The first and later attempts use
+  `public.ecr.aws/docker/library`. A repository variable named
+  `CI_REGISTRY` overrides both defaults on every attempt. This applies to
+  CI, Benchmarks and Nightly. No workflow automatically retries failed tests.
 - **Docker Hub pulls in steps** (OpenWebRX+, tar1090, the live image build)
   go through `mirror.gcr.io` first and are retried with
   [`scripts/ci/retry.sh`](../scripts/ci/retry.sh), anonymously after a

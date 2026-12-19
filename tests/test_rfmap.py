@@ -1,8 +1,10 @@
 """RF-pollution map: open-data parsers, noise layers, quiet sites, TDOA layouts."""
 
+import argparse
 import io
 import json
 import math
+from dataclasses import fields
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +172,54 @@ class Args:
         )  # fmt: skip
         d.update(kw)
         self.__dict__.update(d)
+
+
+def test_cli_exports_all_rf_layers_including_inband(tmp_path):
+    parser = argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers())
+    layers = {f.name for f in fields(model.RFMap)} - {
+        "lat",
+        "lon",
+        "freq",
+        "category",
+        "cell_m",
+        "centre",
+    }
+    for layer in layers:
+        assert parser.parse_args(["rfmap", "map", "--layer", layer]).layer == layer
+
+    folder = str(tmp_path / "ctx")
+    inputs = ["transmitters", str(FIX / "transmitters.csv")]
+    assert cli.cmd_rfmap(Args(action="import", dir=folder, inputs=inputs)) == 0
+    svg, tif = tmp_path / "fm.svg", tmp_path / "fm.tif"
+    args = parser.parse_args(
+        [
+            "rfmap",
+            "map",
+            "--dir",
+            folder,
+            "--lat",
+            "46.5",
+            "--lon",
+            "7",
+            "--freq",
+            "99.1M",
+            "--cells",
+            "21",
+            "--layer",
+            "inband_dbm",
+            "--svg",
+            str(svg),
+            "--tif",
+            str(tif),
+        ]
+    )
+    assert cli.cmd_rfmap(args) == 0
+    assert "inband_dbm:" in svg.read_text()
+    grid = read_geotiff(tif).data
+    expected = model.build(cli.load_scene(Path(folder) / "rfmap"), 46.5, 7.0, 99.1e6, cells=21)
+    assert expected.inband_dbm.max() > -40
+    np.testing.assert_allclose(grid, expected.inband_dbm, rtol=1e-6)
 
 
 def test_cli_import_map_sites_tdoa(tmp_path, capsys, monkeypatch):

@@ -63,7 +63,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
-    container: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
+    container: ${{ vars.CI_REGISTRY || (github.run_attempt == '2' && 'mirror.gcr.io/library') || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
     env:
       SDRBOX_PERF_IMAGE: ${{ matrix.image }}
       QUICK: ${{ inputs.quick && '--quick' || '' }}
@@ -142,7 +142,7 @@ jobs:
           path: |
             perf-out/*.json
             perf-rerun/*.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   compare:
@@ -160,32 +160,23 @@ jobs:
       - name: Fetch the four reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: perf-*
+          pattern: perf-*-*
           path: reports
-          merge-multiple: true
-      - name: One table, Debian on Intel as the baseline
+          merge-multiple: false
+      - name: Compare primary reports against Debian x86-64
+        env:
+          PYTHONPATH: sdrbox/src
+          QUICK: ${{ inputs.quick && '--quick' || '' }}
         run: |
-          shopt -s nullglob
-          ordered=()
-          for want in debian*x86-64 ubuntu*x86-64 debian*arm64 ubuntu*arm64; do
-            for f in reports/*.json; do
-              label=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["label"])' "$f")
-              # shellcheck disable=SC2053 # $want is a glob on purpose
-              [[ $label == $want ]] && ordered+=("$f")
-            done
-          done
-          {
-            echo "# sdrbox benchmarks"
-            echo
-            PYTHONPATH=sdrbox/src python3 -c \
-              'import sys; from sdrbox.perf import compare, load; print(compare([load(p) for p in sys.argv[1:]]))' \
-              "${ordered[@]}"
-          } | tee perf-comparison.md >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # QUICK is one flag or nothing
+          python3 scripts/ci/compare_perf.py reports $QUICK > perf-comparison.md
+          cat perf-comparison.md >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the comparison
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-comparison
           path: |
             perf-comparison.md
-            reports/*.json
+            reports/perf-*/perf-out/*.json
+            reports/perf-*/perf-rerun/*.json
           retention-days: 90

@@ -206,7 +206,8 @@ def profile(
     t0 = time.monotonic()
     log(f"Profiling VOLK for this CPU ({iterations} iterations per kernel)...")
     # No deadline: a profile legitimately takes minutes. Only stderr's last
-    # line is shown on failure; success is the exit code plus volk_config.
+    # line is shown on failure. Keep its tail while draining all output.
+    # Success requires both a zero exit code and a written volk_config.
     r = (runner or procio.run_bounded)(
         [tool, "-i", str(iterations), "-p", str(work / "volk")],
         timeout=None,

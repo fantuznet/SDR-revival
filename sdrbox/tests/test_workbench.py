@@ -484,8 +484,8 @@ def test_waterfall_worker_kills_output_overflow(monkeypatch):
         10,
     )
     assert code == 1 and len(out.encode()) <= 1024
-    assert "stdout exceeded the 1024-byte limit" in err
-    assert not [t for t in threading.enumerate() if t.name.startswith("waterfall-")]
+    assert "waterfall child stdout exceeded 1024 bytes" in err
+    assert not [t for t in threading.enumerate() if t.name.startswith("child-")]
 
 
 def test_waterfall_request_budget():

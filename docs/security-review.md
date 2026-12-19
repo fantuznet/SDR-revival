@@ -59,7 +59,7 @@ mode probe. The following commands use the shared process reader in
 | Callers | Input and treatment |
 | --- | --- |
 | Board, doctor, GPU, tuning, RTL enumeration | Hardware, driver and OS diagnostics. Oversized responses fail before parsing. |
-| Pager mode probe (`multimon-ng -h`) | The installed decoder's banner. An oversized, held-open or late reply lists no demodulators. |
+| Pager mode probe (`multimon-ng -h`) | The installed decoder's banner. An oversized, held-open or late reply lists no demodulators. A busy control slot defers the probe to the next request. |
 | Gain prelaunch and CLI, benchmark and Git probes | Local programs and structured results. A partial result cannot supply a gain setting or benchmark. Prelaunch stays in the station's process group. |
 | Firmware and RTL EEPROM | Vendor tools may be writing hardware. Excess output is discarded until the tool exits or reaches its deadline. The response is rejected on overflow. |
 | Storage, profiles, wear offload and cleanup | Local utilities handling disks, services and packages. Maintenance commands have a 600-second deadline. Package update and installation allow one hour per command. |
@@ -76,13 +76,22 @@ may already have completed.
 timeouts, malformed bytes, capacity exhaustion and a child that inherits
 both pipes. The Windows and Linux controller jobs run these tests.
 
-Other controller children are already bounded by their own readers and are
-not `capture_output` calls: decoder supervisors, ADS-B, metrics, spectrum,
-TX console, GPS and clock-reference workers read lines with
-`bounded_output_lines`; calibration captures, certificates and benchmarks use
-`bounded_communicate`; dashboard panel runs (`invent.py`) and waterfall
-workers (`workbench.py`) keep their own head/tail ceilings so an error shows
-the last stderr lines. Commands whose output is never captured (`taskkill`
+Dashboard panel runs and capture waterfalls use the same process-group
+and pipe cleanup with separate budgets. Up to eight panel jobs each retain
+8 MiB of stdout and the last 64 KiB of stderr. Up to two waterfall jobs
+each retain a base64 image of at most 2,097,152 cells plus 64 KiB of JSON
+overhead and the last 64 KiB of stderr. A replaced or cancelled panel keeps
+its budget until the worker has been reaped and the pipes closed. A timeout,
+overflow or inherited pipe left open after exit invalidates the result.
+Linux stops the process group. Windows uses `taskkill /T /F` and falls back
+to the leader handle. Once a leader has exited on Windows, its descendants
+may no longer be reachable through that handle. Pipe readers poll for
+cancellation independently of process exit on both platforms.
+
+Decoder supervisors, ADS-B, metrics, spectrum, TX console, GPS and
+clock-reference workers read lines with `bounded_output_lines`. Calibration
+captures, certificates and benchmarks use `bounded_communicate`.
+Commands whose output is never captured (`taskkill`
 with null streams, `systemctl` from `sdrbox setup`, and CLI pass-through
 `subprocess.call` in gain, bias-tee and component builds) inherit the
 terminal and retain nothing.
@@ -105,16 +114,16 @@ per process.
 | GNSS recording (`sdrdsp record` for `gps snap`/`record`) | 2 MiB / 512 KiB | Radio-driven event stream. An overflow is a failed recording. |
 | GNSS-SDR fix | 8 MiB / 2 MiB | Per-channel tracking and PVT console. An overflow gives no fix. |
 | WSPR (`wsprd`), perf decoders (`multimon-ng`, `atest`) | 2 MiB or 8 MiB / 512 KiB | Decoders fed with recordings. An overflow is a decoder failure or zero decoded frames. |
-| VOLK profiling (`volk_profile`) | discarded / 512 KiB, truncated | No deadline, because profiling takes minutes. Excess stderr is dropped without stopping the run. Success is the exit code plus the written profile. |
+| VOLK profiling (`volk_profile`) | discarded / last 512 KiB | Profiling can take minutes and has no deadline. The final stderr line identifies a failure even after verbose progress output. Success is the exit code plus the written profile. |
 
 Windows feed shutdown runs `taskkill` with null streams and a two-second
 deadline. Long-lived feed pipelines (`inventions/feeds.py`) and the perf pipe
 benchmark stream their output and are not captures. `tests/test_procio.py`
 covers overflow, timeouts, process-group cleanup, invalid UTF-8 and inherited
 pipes for the helper, the probe class, VOLK profiling, GNSS-SDR and `wsprd`.
-The helper's Windows path (console group, `taskkill` and `PeekNamedPipe`
-reads) is exercised only on the Windows sdrbox job, by
-`test_sdrdsp_bounded_runner_on_this_platform` in `test_control_output.py`.
+The Linux and Windows sdrbox jobs run the same fault cases against both
+readers in `test_bounded_runners_on_this_platform` in `test_control_output.py`.
+The Windows job covers console groups, `taskkill` and `PeekNamedPipe` reads.
 
 The Git tag lookup and mutation-report reader under `scripts/ci` run only on
 build hosts and are outside this audit.
