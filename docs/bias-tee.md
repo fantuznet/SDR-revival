@@ -122,7 +122,7 @@ that asked for it on and could not get it does not start.
 | Recordings (`record-iq.sh`) | `airspy_rx -b`, `hackrf_transfer -p`; refused on a bladeRF x115 |
 | OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it) |
 | Gain auto-tuning, spectrum view, survey, bench | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
-| [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Clock panel requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
+| [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Calibration panel (Spectrum & RF) requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
 | bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |
 | sdrdsp `multi` (receivers.toml) | Pass explicit settings to each matching receiver by driver, serial and remote address |
 | GPS snapshot | Inherit radio power and check the GPS settings. An explicit off wins |

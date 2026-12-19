@@ -11,7 +11,7 @@
     ["home", "Overview", "Radios, stations, health and the newest decodes"],
     ["decode", "Decoders", "Message log, pagers, sensors"],
     ["track", "Tracking", "Aircraft, GPS, direction finding and hunting"],
-    ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration"],
+    ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration, clock reference"],
     ["ham", "Ham radio", "Space weather, WSPR and APRS, callsigns"],
     ["lab", "Lab", "Captures, recordings, benchmarks, inventions"],
     ["map", "Map", "Everything decoded with a position, on a map"],

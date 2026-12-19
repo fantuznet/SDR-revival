@@ -40,7 +40,7 @@ only public metadata is used, identifiers are hashed with a salt that
 changes every day, and only counts are kept. See
 [Legal limits](#legal-limits).
 
-The dashboard's [Invent panel](dashboard.md#invent-panel) browses the
+The dashboard's [Invent panel](dashboard.md#invent-panel) (Lab page) browses the
 catalogue, runs the demos and recordings, and starts the live ones on a radio.
 
 ## Live input: `sdrdsp invent live`
@@ -68,10 +68,10 @@ python3 -m sdrdsp invent live-list                                 # what each o
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes) | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
-| text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
-| not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data) | record, then `run` |
+| text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
+| not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
 
 ### Which radio runs which experiment
 
@@ -82,15 +82,16 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, doppler-pass | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
 | sid, sferics | with a SpyVerter | with an HF upconverter | VLF, 3-30 kHz |
 | remote-id, wifi-census | no | no | BLE / WiFi frames: a Bluetooth adapter or a WiFi card in monitor mode |
 | inmarsat | no | no | no EGC demodulator is packaged; record L-band IQ, decode elsewhere |
-| trunk-stats, aircraft-weather | no | no | read trunk-recorder's log, the ADS-B decoder's aircraft.json |
+| trunk-stats, aircraft-weather, sky-bingo | no | no | read trunk-recorder's log, the ADS-B decoder's aircraft.json |
 | passive-radar | no | no | needs two coherent channels on one clock |
+| crystal-tempco, sidereal, refraction, johnson-noise, gain-linearity, fuzz | no | no | not live: logs, scans or measurement steps collected first (fuzz makes its own inputs) |
 
 Each radio runs at a rate it supports: one narrow channel at the slowest
 it does well (Airspy R2 2.5 MS/s, HackRF 2 MS/s), wideband ones (hydrogen)
@@ -176,7 +177,7 @@ suite (`tests/test_inventions.py`), so they cannot drift apart. Every
 Monday the **Inventions soak** workflow runs each demo on 300 random
 scenes on GitHub's x86-64 and ARM64 runners and fails if one passes fewer
 than 97 % of them. The
-dashboard's **WSPR and APRS** panel shows two of them live.
+dashboard's **WSPR and APRS** panel (Ham radio page) shows two of them live.
 
 ### Top picks
 
@@ -725,7 +726,7 @@ python3 -m sdrdsp hub fetch wspr --set call=N0CALL --set hours=24 --out archive.
 python3 -m sdrdsp invent run wspr archive.jsonl
 ```
 
-The dashboard shows the same summary in its **WSPR and APRS** panel
+The dashboard shows the same summary in its **WSPR and APRS** panel on the Ham radio page
 (`sdrbox serve --wspr-log ... --wspr-locator ...`).
 
 **References.** [WSPR protocol (K1JT)](https://wsjt.sourceforge.io/wsjtx.html) · [wspr.live archive](https://wspr.live/) · [WSPRnet](https://www.wsprnet.org/)
@@ -767,7 +768,7 @@ python3 -m sdrdsp invent run aprs /var/lib/sdrbox/aprs/packets.log --set home=46
 python3 -m sdrdsp hub fetch aprs-is --set near=46.5:7.0 --set km=50 --set count=100  # listen-only
 ```
 
-The dashboard's **WSPR and APRS** panel draws the stations around the
+The dashboard's **WSPR and APRS** panel (Ham radio page) draws the stations around the
 antenna (`sdrbox serve --aprs-log ... --radio-home lat:lon`).
 
 **References.** [APRS Protocol Reference 1.0.1](http://www.aprs.org/doc/APRS101.PDF) · [Dire Wolf](https://github.com/wb2osz/direwolf) · [APRS-IS](https://www.aprs-is.net/)

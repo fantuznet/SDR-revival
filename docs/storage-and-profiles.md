@@ -95,8 +95,8 @@ What a profile holds:
 | `profile.yaml` | hostname, time zone, keyboard, locale, extra packages, what the source box had (GPU accelerator, Docker, ADS-B, desktop) |
 
 What it never holds: passwords or password hashes. The dashboard login token
-(`/etc/sdrbox/token`, and any `*token*`, `*.key`, `*secret*` file under
-`/etc/sdrbox`) and OpenWebRX+'s users file (password hashes) are left out
+(`/etc/sdrbox/token`, and any `*token*`, `*.key`, `*.pem`, `*secret*`,
+`*password*` or `*.psk` file under `/etc/sdrbox`) and OpenWebRX+'s users file (password hashes) are left out
 unless you ask with `--with-secrets`; keep such a file private. The
 decoded-message database comes only with `--with-data`.
 
