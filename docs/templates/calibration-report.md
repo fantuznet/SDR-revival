@@ -28,7 +28,7 @@ Paste the "Radios and clocks" table of `sdrbox calibrate report`.
 ## Drift
 
 `sdrbox calibrate log` after an hour of measurements from power-up, or the
-dashboard's Calibration panel (screenshot).
+dashboard's Calibration panel on **Spectrum & RF** (screenshot).
 
 ## Gains and noise floor
 

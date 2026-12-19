@@ -121,7 +121,7 @@ Dire Wolf and multimon-ng lines cannot.
 
 ## In the dashboard
 
-The **Captures** panel lists the recordings. Click one to see:
+On the **Lab** page (`/lab`), the **Captures** panel lists the recordings. Click one to see:
 
 - its waterfall, computed by `sdrdsp waterfall` from a memory map, so even a
   large recording opens quickly. The line under it gives the time range shown

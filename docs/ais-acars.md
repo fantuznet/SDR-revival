@@ -97,7 +97,7 @@ private boats send AIS; ACARS is busiest near an airport.
 
 Each AIS message is stored with kind `ais` (MMSI and ship name), each ACARS
 message with kind `acars` (registration, or flight, and text). Filter by
-kind in the messages panel, or `sdrbox messages search --kind acars`.
+kind in the **Message log** panel on the **Decoders** page (`/decode`), or `sdrbox messages search --kind acars`.
 
 ## Tested how
 

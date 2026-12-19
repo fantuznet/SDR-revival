@@ -77,6 +77,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Write annotations from a run even when a decode carries a malformed
   duration, time or frequency. Such fields are left out instead of failing
   the whole write. Show an error when the Keep button is refused.
+- Correct stale and false claims in the README, docs, CLI help and
+  dashboard hints: panels now name the page they are on, the experiment
+  count is 35, the HackRF amp is about 11 dB (not 14), the TX band list
+  is found in `/etc/sdrdsp/tx-bands.toml` (or built in), CUDA through CuPy
+  is optional rather than unused, and removing the token file no longer
+  claims to turn the login off.
 
 ## [0.15.0] - 2026-12-19
 

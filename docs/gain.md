@@ -29,7 +29,7 @@ libbladeRF). `sdrbox gain stages <driver>` prints the same.
 | RTL-SDR (R820T/R828D) | TUNER | 0 to 49.6 dB in 29 fixed steps | no setting: tuner AGC |
 | Airspy R2 | LNA, MIX, VGA | 0 to 15 each (register steps of about 1 to 1.5 dB) | or a preset, below |
 | Airspy R2 | linearity / sensitivity preset | 0 to 21 | libairspy's tables of LNA/MIX/VGA; airspy_adsb, AIS-catcher and acarsdec take presets |
-| HackRF One | AMP | 0 or 14 dB | in front of everything: best noise figure, first to overload |
+| HackRF One | AMP | off or on: about 11 dB (SoapySDR setting 0 or 14) | in front of everything: best noise figure, first to overload |
 | HackRF One | LNA | 0 to 40 dB, 8 dB steps | |
 | HackRF One | VGA | 0 to 62 dB, 2 dB steps | baseband |
 | bladeRF 1 (x40/x115) | lna | 0, 3 or 6 dB (bypass, mid, max) | |
@@ -72,7 +72,7 @@ The first rule that applies wins:
 
 Settings are stored per radio *serial number* (so two RTL sticks keep their
 own) and per *band*: 2 m, 70 cm, ISM 433, ADS-B, airband, FM broadcast,
-weather satellites, and so on (`sdrbox/gainmodel.py` lists them; anything
+weather satellites, and so on (`sdrbox/src/sdrbox/gainmodel.py` lists them; anything
 else falls in a bucket about 10 % wide, like `~300M`). What sits in front
 of the radio is part of the key: an upconverter, direct sampling, the
 XB-200 or a powered mast preamp (bias tee) change the noise, so they get
@@ -165,7 +165,7 @@ times even this out over days, and the thresholds are deliberately high.
 
 ## Dashboard
 
-The **Gain & sensitivity** panel shows, per radio: the stages and their
+The **Gain & sensitivity** panel on **Spectrum & RF** (`/spectrum`) shows, per radio: the stages and their
 ranges, what each station runs with and where the setting came from (its
 own, pinned, tuned, trial, default), the stored settings per band with
 floor rise, SNR, headroom, age and decodes per setting, and for the HackRF
@@ -229,7 +229,7 @@ stations:
 ## Transmit gain
 
 TX stays on the TX page and its guard: the HackRF's TX VGA (0 to 47 dB)
-and 14 dB amp, the bladeRF's txvga1 (-35 to -4 dB) and txvga2 (0 to
+and its amp (about 11 dB), the bladeRF's txvga1 (-35 to -4 dB) and txvga2 (0 to
 25 dB). The Gain panel shows them with the caps from `tx_console:`
 (`max_gain`, `allow_amp`); nothing here raises TX gain, and auto-tuning
 never transmits.

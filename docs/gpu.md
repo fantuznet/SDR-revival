@@ -33,8 +33,9 @@ Windows ML and DirectML are not used: [acceleration.md](acceleration.md).
 - **Not single-channel receivers** (`sdrdsp rx`). They stay on GNU Radio's
   filters, which are already fast for one channel.
 
-Measured on a 4-core cloud machine with no GPU: the numpy channelizer runs 8 NBFM channels from 10 MS/s at about
-4 to 5 times realtime on one core, and 32 channels at about 3.5 times. A
+Measured on the 4-core CI machines with no GPU: the numpy channelizer runs 8 NBFM channels from 10 MS/s at about
+5 to 8 times realtime, and 32 channels at about 2 to 3 times
+([benchmarks.md](benchmarks.md#shared-cpu-channelizer-sdrdsp-080)). A
 real GPU does the channelizer maths many times faster than realtime, so the
 demodulators set the limit. CI cannot measure a real GPU, so run
 `sdrdsp accel` and `sdrbox perf` on your own box to get its numbers.
@@ -77,9 +78,11 @@ what to expect from each card. In short:
   Ubuntu 26.04's Mesa lists the card; Debian 13's Mesa 25.0 does not (NVK
   enables Maxwell to Volta from Mesa 25.1), so on Debian 13 there is no GPU
   path without NVIDIA's driver. `sdrdsp accel` says which case you are in.
-- **CUDA is not used.** Current CUDA releases have dropped Maxwell, so
+- **CUDA is not shipped.** Current CUDA releases have dropped Maxwell, so
   CUDA would mean pinning an old toolkit. Vulkan reaches the same card with
-  the normal driver, and also Intel, AMD and the Pi.
+  the normal driver, and also Intel, AMD and the Pi. If you install CuPy
+  yourself (CUDA 12.x for these cards), `auto` tries it first
+  ([acceleration.md](acceleration.md#trying-cuda-on-the-gtx-750)).
 
 ### Live images and CUDA
 
@@ -91,8 +94,9 @@ what was found.
 
 They carry neither NVIDIA's own driver nor CUDA, on purpose:
 
-- sdrdsp does not use CUDA, so the toolkit (several GB) would add nothing
-  but size, and the images must stay under GitHub's 2 GiB limit per file.
+- sdrdsp needs no CUDA (its CUDA backend is optional, through a CuPy you
+  install yourself), so the toolkit (several GB) would add nothing but
+  size, and the images must stay under GitHub's 2 GiB limit per file.
 - NVIDIA's driver is non-free and builds a kernel module (DKMS) for the
   running kernel, which then has to be signed for Secure Boot; neither fits
   an image that boots any PC.
@@ -117,7 +121,8 @@ Vulkan compute.
 
 | Mode | Multi-channel receivers use |
 | --- | --- |
-| `auto` (default) | the GPU if one passes the probe; without one, the numpy channelizer for receivers with 12 or more channels and GNU Radio's per-channel filters for fewer |
+| `auto` (default) | the GPU if one passes the probe (CUDA through CuPy when installed, else Vulkan); without one, the numpy channelizer for receivers with 12 or more channels and GNU Radio's per-channel filters for fewer |
+| `cuda` | CUDA through CuPy, else the numpy channelizer |
 | `vulkan` | the GPU, else the numpy channelizer (and it says why) |
 | `cpu` | the numpy channelizer: no GPU, and it beats per-channel filters with many channels |
 | `off` | GNU Radio's per-channel filters, as before this feature |
