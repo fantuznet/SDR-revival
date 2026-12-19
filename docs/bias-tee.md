@@ -2,10 +2,10 @@
 
 A bias tee puts a few volts of DC on the radio's antenna socket, up the coax,
 to power an LNA on the mast, an active antenna (GPS, active loop or whip) or
-a converter such as the SpyVerter. sdrbox keeps it **off** unless the stations
-file asks for it, and then switches it the same way for every job on that
-radio: decoders, sdrdsp, OpenWebRX+, recordings, gain tuning, the spectrum
-view, the survey and the bench.
+a converter such as the SpyVerter. The default request is **off**. A radio,
+station or explicit capture setting can request power. The OpenWebRX+
+SpyVerter profile can also request it on HF. Treat an unmeasured port as
+potentially powered, even after a job has ended.
 
 > **Never switch it on with a DC-shorted antenna** connected straight to the
 > radio: many loops, folded dipoles and ADS-B ground planes, some filters and
@@ -22,7 +22,7 @@ radios in this box (older revisions included):
 
 | Radio | Bias tee | Voltage | Current | Notes |
 | --- | --- | --- | --- | --- |
-| Airspy R2 (and Mini) | **yes**, software switched | 4.5 V | about 50 mA (Airspy publishes no limit; 50 mA is the figure users quote) | Powers the SpyVerter R2, which passes VHF straight through only when unpowered |
+| Airspy R2 (and Mini) | **yes**, software switched | 4.5 V | Check the receiver specification before connecting a load | Powers the SpyVerter R2, which passes VHF straight through only when unpowered |
 | HackRF One, every revision | **yes**, "antenna port power" | 3.0-3.3 V | 50 mA max | Works in HackRF mode with a PortaPack/Mayhem too. 3.3 V is too little for some 5 V LNAs |
 | RTL-SDR Blog V3 and V4 | **yes**, software switched | 4.5 V | 180 mA | Also "always on" from the EEPROM (`sdrbox rtl-eeprom bias`), Blog driver only |
 | NooElec NESDR / NESDR SMArt | **no** | | | Only NooElec's SMArTee models have one, 4.5 V always on, not switchable |
@@ -81,8 +81,8 @@ stations:
   ais: {device: hackrf, run: decoder, decoder: ais-catcher, freq: 162M, bias_tee: true}
 ```
 
-A station's `bias_tee:` wins over its radio's, so `bias_tee: false` on one
-station keeps the port unpowered while it runs even if the radio says true.
+A station's `bias_tee:` wins over its radio's. Setting `bias_tee: false` on
+one station requests power off even if the radio says true.
 In the dashboard's station editor the **Bias tee** field does the same (as
 the radio says / on / off); a station with it on shows a **bias tee** tag on
 the Overview.
@@ -109,18 +109,39 @@ By hand, on a radio no station is using:
 
 ```sh
 sdrbox bias-tee status          # each radio: has one, its setting, stations that use it
-sdrbox bias-tee set airspy on   # stays on until switched off or unplugged
+sdrbox bias-tee set airspy on   # only with a verified DC-safe load or test fixture
 sdrbox bias-tee set airspy off
 ```
 
+## Checking antenna power
+
+**System → Bias tee** and `sdrbox bias-tee status` show configuration.
+[SoapyAirspy](https://github.com/pothosware/SoapyAirspy/blob/master/Settings.cpp)
+and [SoapyHackRF](https://github.com/pothosware/SoapyHackRF/blob/master/HackRF_Settings.cpp)
+can return the requested boolean even if their native USB call failed.
+A matching driver setting only confirms the software state. No voltage
+sensor is queried. Antenna power and the 10 MHz reference are independent.
+
+For a bench check, stop every job using that receiver. Disconnect the
+antenna and converter with the radio powered down. Fit an insulated
+bias-tee test adapter rated for the receiver and a high-impedance DC
+voltmeter. With the radio powered, request off, then on and off again.
+Check the actual voltage each time before reconnecting any accessories.
+Never short the centre pin or use a meter's current range across the port.
+Check the receiver manufacturer's limits before testing under load.
+
 ## What sdrbox does with it
 
-None of the drivers switches the bias tee off when a program closes the
-radio (libairspy, libhackrf and librtlsdr leave it as it was), and some
-programs switch it off unless told otherwise (`airspy_rx` without `-b 1`).
-So sdrbox sets it explicitly before each station starts: the launch hook runs
-`sdrbox bias-tee launch` (SoapySDR `writeSetting`), then the program. A job
-that asked for it on and could not get it does not start.
+A program can leave the antenna port powered after closing a radio.
+Another program can switch it off when opening it. The station launch
+hook and manual switch use SoapySDR on a receiver with a reported serial.
+For Airspy and HackRF they check the opened serial and advertised control
+when those APIs are available. They reject a contradictory driver reply
+in either direction. A missing Python binding or unconfirmed on request
+on these radios prevents the launch. If the hook cannot open a receiver
+to request off, it warns and still allows the receiving program to start.
+A manual switch with no readable reply returns an error. Even a failed
+command may have changed the port. Check before handling the coax.
 
 | Path | How the setting reaches the radio |
 | --- | --- |
@@ -129,7 +150,7 @@ that asked for it on and could not get it does not start.
 | sdrdsp jobs and decoders fed by sdrdsp (Dire Wolf, multimon-ng, AIS/ACARS slices) | `--setting biastee=true` (Airspy, RTL), `bias_tx=true` (HackRF), `biastee_rx=true` (bladeRF 2.0) |
 | Recordings (`record-iq.sh`) | `airspy_rx -b`, `hackrf_transfer -p`; refused on a bladeRF x115 |
 | OpenWebRX+ | Its own `bias_tee` field on the device (written as false on Airspy and HackRF when off), per band with a SpyVerter; refused on a bladeRF (OpenWebRX+ has no switch for it) |
-| Gain auto-tuning, spectrum view, survey, bench | Run with the radio's `bias_tee:`; the gain store keeps settings measured with the LNA powered apart (`biastee` path) |
+| Gain auto-tuning, spectrum view, survey, bench | Use the radio's `bias_tee:` and request off by default on Airspy and HackRF. The gain store keeps settings measured with the LNA powered apart (`biastee` path) |
 | [Calibration](calibration.md) | Radio default, with `--bias-tee` or `--no-bias-tee` for single-radio ppm and noise runs. The Calibration panel (Spectrum & RF) requires `--allow-edit` to switch on a normally unpowered port. DC power may persist after capture |
 | bladeRF ADS-B (`bladeRF_adsb`) | Refused: it loads its own FPGA image, and the x115 has none |
 | sdrdsp `multi` (receivers.toml) | The radio's (or station's) setting reaches each matching receiver by driver, serial and remote address; a radio with no setting is switched off unless receivers.toml sets it |

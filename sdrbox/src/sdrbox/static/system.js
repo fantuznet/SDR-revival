@@ -230,7 +230,7 @@
   // -- Bias tee ------------------------------------------------------------------
   panel("p-sys-bias", "Bias tee", "DC power on each radio's antenna port",
     `<div style="overflow:auto"><table id="sy-bt">${`<tr><td class="empty">Loading…</td></tr>`}</table></div>
-     <div class="muted small" style="margin-top:6px">Off unless the stations file says <code>bias_tee: true</code> on the radio or a station. Never on a DC-shorted antenna.</div>
+     <div class="muted small" style="margin-top:6px">These are settings from the stations file. The driver can echo a request without measuring voltage. Power may persist after a job ends. Check the antenna port before rewiring. Never enable DC on a shorted antenna.</div>
      <div class="err" id="sy-bt-err"></div>${cli("sdrbox bias-tee status", "sudo sdrbox bias-tee set RADIO on|off")}`,
     (s) => bias.due(s));
   const CAN = {yes: ["ok", "yes"], some: ["warn", "some models"], no: ["", "none"], unknown: ["", "unknown"]};
@@ -238,7 +238,7 @@
     const d = await load("/api/system/biastee", "sy-bt-err");
     if (!d) return;
     sdrbox.patch($("sy-bt"), d.radios.length
-      ? "<tr><th>Radio</th><th>Has one</th><th>Wanted</th><th>Stations with it on</th></tr>" + d.radios.map((r) => {
+      ? "<tr><th>Radio</th><th>Has one</th><th>Radio default</th><th>Stations requesting DC</th></tr>" + d.radios.map((r) => {
         const [cls, can] = CAN[r.support.can] || CAN.unknown;
         const on = r.stations.filter((s) => s.on);
         const notes = [...r.warnings.map((w) => `<div class="warn-text">${esc(w)}</div>`),
