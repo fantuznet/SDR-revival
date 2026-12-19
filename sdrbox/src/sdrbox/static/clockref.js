@@ -8,7 +8,7 @@
     <div class="card">
       <div class="muted small">Which clock each radio runs from: the external 10 MHz reference (GPSDO)
         or its own crystal. A radio is read only while nothing streams from it; a busy radio shows its
-        last reading and when it was taken. Probe opens each idle radio for about a second.</div>
+        last reading and when it was taken. Probe checks configured local radios one at a time. Skipped radios show the reason.</div>
       <div class="row" style="align-items:center;gap:8px;margin:8px 0">
         <button id="clk-probe" type="button">Probe idle radios</button>
         <span id="clk-status" class="small" role="status"></span>

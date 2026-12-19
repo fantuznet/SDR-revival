@@ -13,6 +13,7 @@ import socket
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -693,18 +694,22 @@ class Tools:
         self.calls.append(list(argv))
         if argv[0] == "hackrf_clock":
             return 0, "CLKIN status: clock signal detected\n"
+        if argv[0] == "airspy_info":
+            return (
+                0,
+                f"Found AirSpy board 1\nFirmware Version: AirSpy R2 v1.0\nSerial Number: 0x{AIRSPY}\n",
+            )
+        if argv[0] == "bladeRF-cli":
+            if "info" in argv:
+                return (
+                    0,
+                    f"Serial #: {BLADE}\nFPGA size: 49 KLE\nFPGA version: 1.0\nFirmware version: 2.1\n",
+                )
+            return 0, "Clock reference: ADF4002 (locked)\n"
         if argv[0] == "airspy_si5351c":
             reg = argv[argv.index("-n") + 1]
             return 0, f"[{int(reg):3d}] -> 0x{0x0C if reg == '15' else 0x00:02x}\n"
         return 127, ""
-
-
-def found_radios(runner, *a, **k):
-    return [
-        fw.Radio(kind="hackrf", serial=HACKRF, board="HackRF One"),
-        fw.Radio(kind="airspy", serial=AIRSPY, board="Airspy R2"),
-        fw.Radio(kind="hackrf", serial="ffff", board="HackRF One"),  # not configured
-    ], []
 
 
 @pytest.fixture
@@ -723,7 +728,7 @@ def api(tmp_path, example_config_path):
         cache=clockref.Cache([tmp_path / "c.json"]),
         simulated=False,
         runner=tools,
-        detect=found_radios,
+        proc=tmp_path / "proc",
         sysfs=tmp_path / "usb",
         pps_root=tmp_path / "pps",
     )
@@ -749,11 +754,16 @@ def test_api_view_opens_nothing_and_probe_reads_idle_radios(api):
 
     res = api.post("/api/clock/probe").json()
     names = {d["name"]: d for d in res["devices"]}
-    assert names["hackrf"]["state"] == "present" and names["hackrf"]["agrees"] is True
+    assert names["hackrf"]["state"] == "present" and names["hackrf"]["agrees"] is None
+    assert "PortaPack" in names["hackrf"]["note"]
+    assert "source unconfirmed" in names["hackrf"]["reading"]["detail"]
+    assert names["bladerf"]["state"] == "external"
     assert names["airspy"]["state"] == "external" and names["airspy"]["agrees"] is True
     assert names["hackrf"]["reading"]["checked"] is not None
     opened = {tuple(c[:1]) for c in api.tools.calls}
-    assert opened == {("hackrf_clock",), ("airspy_si5351c",), ("airspy_spiflash",)}
+    assert opened == {("hackrf_clock",), ("airspy_info",), ("airspy_si5351c",), ("bladeRF-cli",)}
+    blade_calls = [c for c in api.tools.calls if c[0] == "bladeRF-cli"]
+    assert len(blade_calls) == 2 and all(c[1:3] == ["-d", "*:serial=" + BLADE] for c in blade_calls)
     assert not any("ffff" in c for call in api.tools.calls for c in call)  # unconfigured
     assert api.manager.leases.all() == {}  # every lease handed back
     # Later views show the kept reading without opening anything.
@@ -776,18 +786,20 @@ def test_api_probe_skips_busy_radios_and_shows_last_known(api):
 
 
 def test_api_station_start_takes_the_radio_back_mid_probe(api):
-    hackrf = key_of(api.manager, "hackrf")
+    airspy = key_of(api.manager, "airspy")
 
-    def detect(runner, *a, **k):
-        assert api.manager.leases.holder(hackrf) == clockref.OWNER
-        api.manager._preempt(hackrf, "station adsb started on this radio")
-        assert api.manager.leases.holder(hackrf) is None  # handed back at once
-        return found_radios(runner)
+    def take_over(argv, timeout):
+        if argv[0] == "airspy_si5351c":
+            assert api.manager.leases.holder(airspy) == clockref.OWNER
+            api.manager._preempt(airspy, "station started")
+            assert api.manager.leases.holder(airspy) is None
+        return api.tools(argv, timeout)
 
-    api.ext.detect = detect
+    api.ext.runner = take_over
     api.post("/api/clock/probe")
-    assert not any(c[0] == "hackrf_clock" for c in api.tools.calls)
-    assert any(c[0] == "airspy_si5351c" for c in api.tools.calls)
+    assert sum(c[0] == "airspy_si5351c" for c in api.tools.calls) == 1
+    assert not api.ext.cache.find("airspy", AIRSPY)
+    assert any(c[0] == "hackrf_clock" for c in api.tools.calls)
     assert api.manager.leases.all() == {}
 
 
@@ -795,24 +807,24 @@ def test_api_probe_errors_release_leases(api):
     def broken(runner, *a, **k):
         raise RuntimeError("usb fell over")
 
-    api.ext.detect = broken
+    api.ext.runner = broken
     with pytest.raises(RuntimeError):
         api.post("/api/clock/probe")
     assert api.manager.leases.all() == {}
     # and the lock is free again
-    api.ext.detect = found_radios
+    api.ext.runner = api.tools
     assert api.post("/api/clock/probe").status_code == 200
 
 
 def test_api_one_probe_at_a_time(api):
     gate, entered = threading.Event(), threading.Event()
 
-    def slow(runner, *a, **k):
+    def slow(argv, timeout):
         entered.set()
         gate.wait(5)
-        return found_radios(runner)
+        return api.tools(argv, timeout)
 
-    api.ext.detect = slow
+    api.ext.runner = slow
     first = threading.Thread(target=api.post, args=("/api/clock/probe",))
     first.start()
     assert entered.wait(5)
@@ -852,7 +864,7 @@ def test_health_check_judges_cached_readings(api):
     assert api.ext.health() == []  # nothing read yet
     api.post("/api/clock/probe")
     got = {(r.device, r.status) for r in api.ext.health()}
-    assert ("hackrf", "PASS") in got and ("airspy", "PASS") in got
+    assert ("airspy", "PASS") in got and not any(name == "hackrf" for name, _ in got)
     # A reading older than HEALTH_MAX_AGE is not judged.
     api.ext.now = lambda: time.time() + clockref.HEALTH_MAX_AGE + 10
     assert api.ext.health() == []
@@ -862,3 +874,155 @@ def test_make_extension_reads_the_gpsd_section(example_config_path):
     conf = cfg.load(example_config_path)
     ext = clockref.make_extension(SimpleNamespace(), conf, None)
     assert ext.target == gpsdo.GpsdTarget() and ext.page == "spectrum"
+
+
+def test_dashboard_does_not_discover_unconfigured_radios(api):
+    """Use production selection, not a pre-filtered list from a test double."""
+    calls = []
+    other = "aaaabbbbccccdddd"
+
+    def tools(argv, timeout):
+        calls.append(argv)
+        if argv == ["bladeRF-cli", "-p"]:
+            return 0, f"Serial: {other}\n"
+        return api.tools(argv, timeout)
+
+    api.ext.runner = tools
+    api.manager.leases.acquire(key_of(api.manager, "bladerf"), "other station")
+    assert api.post("/api/clock/probe").status_code == 200
+    assert not any(other in arg for call in calls for arg in call)
+    assert all(call[0] in ("hackrf_clock", "airspy_info", "airspy_si5351c") for call in calls)
+    assert ["hackrf_clock", "-i", "-d", HACKRF] in calls
+    assert ["airspy_info", "-s", "0x" + AIRSPY] in calls
+    assert all(call[1:3] == ["-s", "0x" + AIRSPY] for call in calls if call[0].startswith("airspy"))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"serial": "abcd"},
+        {"serial": "0" * 16},
+        {"serial": "not-a-serial"},
+        {"serial_fallback": True},
+        {"extra": (("remote", "tcp://example.invalid"),)},
+        {"extra": (("node", "edge"),)},
+        {"extra": (("in_use", "1"),)},
+    ],
+)
+def test_no_vendor_command_for_unsafe_targets(api, fields):
+    m = api.manager
+    r = m.resolved["airspy"]
+    m.resolved = {"airspy": replace(r, device=replace(r.device, **fields))}
+    result = api.post("/api/clock/probe").json()
+    assert result["devices"][0]["reading"]["why_old"]
+    assert not api.tools.calls and not m.leases.all()
+
+
+@pytest.mark.parametrize("driver", ["airspy", "bladerf"])
+def test_skip_unconfirmed_identity(api, driver):
+    m = api.manager
+    m.resolved = {driver: m.resolved[driver]}
+
+    def different(argv, timeout):
+        code, text = api.tools(argv, timeout)
+        return code, text.replace(BLADE, "abcd").replace(AIRSPY, "abcd")
+
+    api.ext.runner = different
+    result = api.post("/api/clock/probe").json()
+    assert "serial" in result["devices"][0]["reading"]["why_old"]
+    assert len(api.tools.calls) == 1 and not m.leases.all()
+
+
+def test_skip_airspy_mini_before_register_read(api):
+    def mini(argv, timeout):
+        code, text = api.tools(argv, timeout)
+        return code, text.replace("AirSpy R2", "AirSpy MINI")
+
+    api.ext.runner = mini
+    api.post("/api/clock/probe")
+    assert not any(c[0] == "airspy_si5351c" for c in api.tools.calls)
+    assert not api.ext.cache.find("airspy", AIRSPY)
+
+
+def test_exact_cached_hackrf_identity_is_preserved(api):
+    api.ext.cache.save([replace(reading("crystal"), mayhem=False, board="HackRF One")])
+    res = api.post("/api/clock/probe").json()
+    h = next(d for d in res["devices"] if d["name"] == "hackrf")
+    assert h["agrees"] is True and h["reading"]["board"] == "HackRF One"
+    assert api.ext.cache.find("hackrf", HACKRF)["mayhem"] is False
+    assert any(r.device == "hackrf" and r.status == "PASS" for r in api.ext.health())
+
+
+def test_check_usb_holders_again_before_next_command(api, monkeypatch):
+    api.manager.resolved = {"airspy": api.manager.resolved["airspy"]}
+    usb = dict(kind="airspy", serial="AIRSPY SN:" + AIRSPY.upper(), busnum="1", devnum="2")
+    monkeypatch.setattr(fw, "usb_devices", lambda root: [usb, usb])
+    api.post("/api/clock/probe")
+    assert not api.tools.calls
+    monkeypatch.setattr(fw, "usb_devices", lambda root: [usb])
+    monkeypatch.setattr(fw, "holders", lambda bus, dev, proc: ["other"] if api.tools.calls else [])
+    result = api.post("/api/clock/probe").json()
+    assert len(api.tools.calls) == 1 and api.tools.calls[0][0] == "airspy_info"
+    assert "in use" in result["devices"][0]["reading"]["why_old"]
+    assert not api.manager.leases.all()
+
+
+def test_total_probe_budget_covers_all_radios(api, monkeypatch):
+    monkeypatch.setattr(clockref, "PROBE_BUDGET", 0)
+    result = api.post("/api/clock/probe").json()
+    assert not api.tools.calls and not api.manager.leases.all()
+    assert all("time limit" in d["reading"]["why_old"] for d in result["devices"])
+
+
+def test_probe_preemption_reaps_real_helper_before_releasing_lease(api, monkeypatch):
+    # Use a harmless Python sleeper in place of a vendor tool, including on Windows.
+    ext, manager = api.ext, api.manager
+    manager.resolved = {"hackrf": manager.resolved["hackrf"]}
+    key = key_of(manager, "hackrf")
+    ext.runner = None
+    started = threading.Event()
+    real = clockref.subprocess.Popen
+    children = []
+
+    def spawn(argv, **kwargs):
+        assert argv == ["hackrf_clock", "-i", "-d", HACKRF]
+        child = real([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        children.append(child)
+        started.set()
+        return child
+
+    # Keep subprocess.run intact for Windows taskkill in oscompat.signal_group.
+    monkeypatch.setattr(
+        clockref,
+        "subprocess",
+        SimpleNamespace(Popen=spawn, TimeoutExpired=clockref.subprocess.TimeoutExpired),
+    )
+    thread = threading.Thread(target=ext.probe)
+    thread.start()
+    try:
+        assert started.wait(5)
+        manager._preempt(key, "station starting")
+        assert children[0].poll() is not None and not manager.leases.holder(key)
+        manager.leases.acquire(key, "station")
+        thread.join(5)
+        assert not thread.is_alive() and manager.leases.holder(key) == "station"
+        assert not ext.cache.find("hackrf", HACKRF)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
+        manager.leases.release(key, "station")
+        thread.join(5)
+
+
+def test_remote_serial_cannot_borrow_local_clock_or_health(api):
+    r = api.manager.resolved["hackrf"]
+    api.ext.cache.save([replace(reading("crystal", time.time()), mayhem=False)])
+    api.manager.resolved = {
+        "hackrf": replace(r, device=replace(r.device, extra=(("node", "edge"),)))
+    }
+    result = api.post("/api/clock/probe").json()
+    assert not api.tools.calls and not api.ext.health()
+    assert result["devices"][0]["state"] == "unknown"
+    assert "remote" in result["devices"][0]["reading"]["why_old"]

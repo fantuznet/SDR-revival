@@ -229,3 +229,52 @@ def test_a_menu_job_on_the_transmitting_radio_comes_back_after():
     assert m.station(st.name) == st
     assert wait_for(lambda: m.supervisor.get(st.name).state in txguard.RUNNING)
     m.shutdown()
+
+
+def test_switching_tx_radio_keeps_an_already_paused_pager():
+    from sdrbox import capabilities
+
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    st = capabilities.station_for(
+        "hackrf", "pager", m, freq=432_500_000, fields={"modes": ["FLEX"]}
+    )
+    app = create_app(m, autostart=False, extensions=[guard])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client:
+        m.start_quick(st)
+        body = {"freq": "432.5M", "device": "bladerf", "seconds": 30}
+        first = client.post("/api/tx/begin", json=body).json()
+        assert st.name in first["paused"] and not first["freed"]
+        assert m.supervisor.get(st.name).state == "stopped"
+        second = client.post("/api/tx/begin", json={**body, "device": "hackrf"}).json()
+        assert second["id"] == first["id"]
+        done = client.post("/api/tx/end").json()
+        assert done["resumed"] == [st.name] and done["errors"] == {}
+        assert m.station(st.name) == st
+        assert m.leases.holder(m.device_key("hackrf")) == st.name
+        assert client.post("/api/tx/end").json() == {"resumed": [], "errors": {}}
+
+
+@pytest.mark.parametrize("action", ["stop_before_tx", "free", "replace"])
+def test_switching_tx_radio_does_not_restore_a_discarded_pager(action):
+    from sdrbox import capabilities
+
+    m = make()
+    guard = txguard.TxGuard(m, txguard.GuardConfig())
+    pager = capabilities.station_for("hackrf", "pager", m)
+    try:
+        m.start_quick(pager)
+        if action == "stop_before_tx":
+            m.stop_station(pager.name)
+        guard.begin(432_500_000, device="blade")
+        if action == "free":
+            m.free_device("hackrf")
+        elif action == "replace":
+            m.start_quick(capabilities.station_for("hackrf", "ism", m))
+        guard.begin(432_500_000, device="hackrf")
+        done = guard.end()
+        assert done["resumed"] == (["ism@hackrf"] if action == "replace" else [])
+        assert done["errors"] == {} and m.station(pager.name) is None
+        assert m.supervisor.get(pager.name).state == "stopped"
+    finally:
+        m.shutdown()
