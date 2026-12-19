@@ -45,6 +45,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   is found in `/etc/sdrdsp/tx-bands.toml` (or built in), CUDA through CuPy
   is optional rather than unused, and removing the token file no longer
   claims to turn the login off.
+- Fetch the pinned SDR++ package on the CI runner to avoid anonymous API
+  rate limits during live image builds. The image installer verifies it
+  again without receiving GitHub credentials.
 - `01-install.sh` recreates the OpenWebRX+ container only when its compose
   definition or image changed, and says so; otherwise listeners stay
   connected (#116).

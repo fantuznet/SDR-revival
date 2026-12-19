@@ -208,6 +208,12 @@ CHROOT_ENV=(env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
 for v in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
   [[ -n "${!v:-}" ]] && CHROOT_ENV+=("$v=${!v}")
 done
+# Only the package crosses into the build's tmpfs. Never copy credentials
+# into the chroot or add the downloaded .deb to the resulting filesystem.
+if [[ -n ${SDRBOX_SDRPP_DEB:-} ]]; then
+  install -m 0644 "$SDRBOX_SDRPP_DEB" "$ROOT/run/sdrpp.deb"
+  CHROOT_ENV+=(SDRBOX_SDRPP_DEB=/run/sdrpp.deb)
+fi
 "${CHROOT_ENV[@]}" chroot "$ROOT" /bin/bash /opt/sdr-box/media/chroot-setup.sh
 
 # The ISO's own lean initramfs (image/live/slim-initrd.sh, run with the

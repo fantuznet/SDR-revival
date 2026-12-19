@@ -492,7 +492,13 @@ install_sdrpp_upstream() {
     || die "Bad SDR++ entry for ${DISTRO} ${CODENAME} ${arch} in $pins"
   url="https://api.github.com/repos/AlexandreRouma/SDRPlusPlus/releases/assets/$asset"
   tmp=$(mktemp -d); file="$tmp/$name"
-  if ! curl --fail --location --silent --show-error --retry 3 \
+  if [[ -n ${SDRBOX_SDRPP_DEB:-} ]]; then
+    # Verify the private copy below just like a network download.
+    if ! cp -- "$SDRBOX_SDRPP_DEB" "$file"; then
+      rm -rf "$tmp"
+      die "Cannot stage the pinned SDR++ package"
+    fi
+  elif ! curl --fail --location --silent --show-error --retry 3 \
       -H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28' \
       -o "$file" "$url"; then
     rm -rf "$tmp"
