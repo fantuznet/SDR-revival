@@ -219,6 +219,13 @@ def test_save_load_list(tmp_path):
         perf.load(tmp_path / "perf-bad.json")
 
 
+def test_save_names_match_report_ids(tmp_path):
+    # Long or non-ASCII labels still give a short id the API accepts.
+    path = perf.save(report("Zürich 🛰 " + "x" * 400, 1), tmp_path)
+    assert perf.REPORT_ID.fullmatch(path.stem) and len(path.name) < 120
+    assert [p.stem for p, _ in perf.list_reports(tmp_path)] == [path.stem]
+
+
 def test_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(perf, "_run", fake_sdrdsp()[0])
     out = tmp_path / "out"

@@ -72,7 +72,7 @@ MAX_REPORTS = 200
 MAX_REPORT_BYTES = 4 << 20
 MAX_COMPARE = 8
 STATUS_CACHE_S = 30.0
-REPORT_ID = re.compile(r"perf-[\w-]{1,200}")
+REPORT_ID = re.compile(r"perf-[\w-]{1,200}", re.ASCII)
 # Bytes per second a recording of each radio writes (ci16: 4 B/sample, ci8 2 B).
 RECORD_RATES = {"airspy 10 MS/s ci16": 40e6, "bladeRF 40 MS/s ci16": 160e6}
 
@@ -597,7 +597,9 @@ def save(report: dict, out_dir: Path) -> Path | None:
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = report["created"].replace(":", "").replace("-", "")
-        safe = "".join(c if c.isalnum() else "-" for c in report["label"]).strip("-")
+        # ASCII only (REPORT_ID) and short enough for any filesystem's name limit.
+        label = str(report["label"])[:64]
+        safe = "".join(c if c.isascii() and c.isalnum() else "-" for c in label).strip("-")
         path = out_dir / f"perf-{stamp}-{safe}.json"
         path.write_text(json.dumps(report, indent=2) + "\n")
         return path
@@ -810,7 +812,11 @@ class PerfExtension(Extension):
         def get(report_id: str) -> dict:
             if not REPORT_ID.fullmatch(report_id):
                 raise HTTPException(400, "bad report id")
-            path = self.out_dir / f"{report_id}.json"
+            # Open only a file the folder listing returned, never a path
+            # built from the request.
+            path = next((p for p in report_paths(self.out_dir) if p.stem == report_id), None)
+            if path is None:
+                raise HTTPException(404, f"no report {report_id}")
             try:
                 return load(path)
             except (OSError, ValueError):

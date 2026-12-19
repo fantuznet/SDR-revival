@@ -72,7 +72,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   folder for each dashboard status update. Both are now cached. The
   Benchmarks panel reads the newest 200 reports, at most 4 MiB each, and
   compares at most eight. A report removed after it was ticked no longer
-  breaks Compare.
+  breaks Compare. A report opens only if the folder listing returned it,
+  and saved names keep an ASCII label of at most 64 characters.
 - Write annotations from a run even when a decode carries a malformed
   duration, time or frequency. Such fields are left out instead of failing
   the whole write. Show an error when the Keep button is refused.
