@@ -246,7 +246,7 @@ jobs:
           failed=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' | paste -sd, -)
           body="Nightly run failed ($failed): $RUN_URL"
           gh label create nightly --color B60205 --description "Nightly test failures" --force
-          num=$(gh issue list --label nightly --state open --json number --jq '.[0].number')
+          num=$(gh issue list --label nightly --state open --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then
             gh issue comment "$num" --body "$body"
           else

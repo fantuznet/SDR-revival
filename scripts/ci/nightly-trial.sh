@@ -24,4 +24,10 @@ printf 'HYPOTHESIS_PROFILE=ci python -m pytest -q -rf %s\n' "${args[*]}" | tee "
 # Finish before the runner deadline so failed jobs can save logs and report
 # timeouts. A successful tee must never hide a failing pytest or timeout.
 export HYPOTHESIS_PROFILE=ci
-timeout --kill-after=30s 20m python -m pytest -q -rf "${args[@]}" 2>&1 | tee -a "$log"
+# Include tee in the deadline if a detached child inherits pytest's stdout.
+# shellcheck disable=SC2016  # Expand positional arguments in the inner shell.
+timeout --kill-after=30s 20m bash -o pipefail -c '
+    log=$1
+    shift
+    python -m pytest -q -rf "$@" 2>&1 | tee -a "$log"
+' nightly "$log" "${args[@]}"

@@ -10,11 +10,20 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/nightly-trial.sh"
 
 
 class NightlyTrialTest(unittest.TestCase):
-    def trial(self, name, status=0):
+    def trial(self, name, status=0, *, stall=False):
         with tempfile.TemporaryDirectory() as root:
             tmp = Path(root)
             fake = tmp / "python"
             fake.write_text('#!/bin/sh\necho "$@"\necho diagnostic >&2\nexit "$TEST_EXIT"\n')
+            if stall:
+                # The trial must return timeout's status even when pytest has
+                # exited but a child is holding the write side of its pipe.
+                fake.write_text("#!/bin/sh\necho diagnostic >&2\nsleep 4 &\nexit 0\n")
+                timeout = tmp / "timeout"
+                timeout.write_text(
+                    '#!/bin/sh\nshift 2\nexec /usr/bin/timeout --kill-after=1 0.5 "$@"\n'
+                )
+                timeout.chmod(0o755)
             fake.chmod(0o755)
             env = dict(
                 os.environ,
@@ -35,7 +44,7 @@ class NightlyTrialTest(unittest.TestCase):
         self.assertIn("-p no:randomly tests_ui", self.trial("browser-10", 1))
 
     def test_seed_survives_timeout_status(self):
-        self.assertIn("--randomly-seed=6849", self.trial("order-1", 124))
+        self.assertIn("--randomly-seed=6849", self.trial("order-1", 124, stall=True))
 
     def test_distinct_run_seeds(self):
         trials = [self.trial(f"order-{i}") for i in range(2, 6)]
