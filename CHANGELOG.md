@@ -11,6 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.16.0] - 2026-12-19
+
 ### Added
 
 - Download HearHam once or enable daily updates on the box. RF Map and

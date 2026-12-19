@@ -1005,9 +1005,10 @@ def test_device_select_survives_live_updates(page):
     expect(sel).to_be_visible()
     sel.focus()  # what clicking it to open the menu does
     sel.evaluate("(el) => { el.__probe = true; }")
-    feed_before = page.locator("#feed").inner_text()
-    wait_for_updates(page)
-    assert page.locator("#feed").inner_text() != feed_before, "no live update arrived"
+    # A simulated decoder can sleep for four seconds between messages.
+    # Wait for a rendered change across the next server snapshot as well.
+    feed = page.locator("#feed")
+    expect(feed).not_to_have_text(feed.inner_text(), use_inner_text=True, timeout=15000)
     # Same element, still focused, so a native menu would still be open.
     assert sel.evaluate(
         "(el) => el.isConnected && el.__probe === true && document.activeElement === el"
@@ -1017,7 +1018,7 @@ def test_device_select_survives_live_updates(page):
     assert len(values) > 1
     sel.select_option(values[-1])
     sel.blur()
-    wait_for_updates(page, 2)
+    expect(feed).not_to_have_text(feed.inner_text(), use_inner_text=True, timeout=15000)
     assert sel.input_value() == values[-1]
 
 
