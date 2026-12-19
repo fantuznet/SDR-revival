@@ -28,10 +28,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__, oscompat, wear
+from . import __version__, boxconf, oscompat, wear
 from .extensions import Extension
 from .health import Result
-from .paths import native
 from .processio import OutputLineTooLong, bounded_output_lines
 
 OVERFLOW_RE = re.compile(
@@ -128,7 +127,7 @@ class MetricsExtension(Extension):
         gpu: Any = None,
     ):
         self.manager = manager
-        self.data_dir = data_dir if data_dir is not None else native("/srv/sdr")
+        self.data_dir = data_dir if data_dir is not None else boxconf.data_dir()
         self.kernel_cmd = list(kernel_cmd) if kernel_cmd else None
         self.min_free_gb = min_free_gb
         self.sys_class = sys_class
@@ -375,7 +374,14 @@ class MetricsExtension(Extension):
 def make_extension(args, config, manager) -> MetricsExtension | None:
     if getattr(args, "no_metrics", False):
         return None
-    data_dir = Path(getattr(args, "data_dir", None) or "/srv/sdr")
+    data_dir = getattr(args, "data_dir", None)
+    settings = getattr(manager, "settings", None)
+    if data_dir:
+        data_dir = Path(data_dir)
+    elif settings is not None and getattr(settings, "data_dir", None):
+        data_dir = Path(settings.data_dir)
+    else:
+        data_dir = boxconf.data_dir()
     cmd = getattr(args, "kernel_log_cmd", None)
     kernel = None if cmd == "" else (cmd.split() if cmd else KERNEL_CMD)
     return MetricsExtension(

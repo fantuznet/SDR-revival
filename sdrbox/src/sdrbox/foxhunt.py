@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import positions
+from . import boxconf, positions
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}$")
 MAX_READINGS = 2000
@@ -385,7 +385,7 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    folder = Path(settings.data_dir) / "fox" if settings else Path("/srv/sdr/fox")
+    folder = Path(settings.data_dir) / "fox" if settings else boxconf.data_dir() / "fox"
     hunts = Hunts(folder)
 
     class FoxHunt(Extension):
@@ -404,7 +404,7 @@ def make_extension(args, config, manager):
             if getattr(args, "hunt_dir", None):
                 return Path(args.hunt_dir)
             s = getattr(self.manager, "settings", None)
-            return Path(s.data_dir) / "hunt" if s else Path("/srv/sdr/hunt")
+            return Path(s.data_dir) / "hunt" if s else boxconf.data_dir() / "hunt"
 
         def view(self, hunt: str | None) -> dict:
             names = hunts.names()

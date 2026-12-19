@@ -68,7 +68,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import bench, sdrdsp_jobs
+from . import bench, boxconf, sdrdsp_jobs
 from . import config as cfg
 from .leases import DeviceBusy
 from .paths import native
@@ -1363,7 +1363,7 @@ def _hunter(args, out) -> Hunter | None:
         return None
     return Hunter(
         hc,
-        data_dir=Path(args.data_dir),
+        data_dir=Path(args.data_dir) if args.data_dir else boxconf.data_dir(),
         fixes=Path(args.fixes),
         simulate=args.simulate is not None,
     )
@@ -1432,7 +1432,10 @@ def cmd_tdoa(args, out) -> int:
 def add_commands(sub) -> None:
     p = sub.add_parser("tdoa", help="locate a transmitter from several nodes (hunt mode)")
     p.add_argument("--fixes", default=str(DEFAULT_FIXES), help="fixes log (JSON lines)")
-    p.add_argument("--data-dir", default="/srv/sdr", help="recordings go in <data-dir>/tdoa")
+    p.add_argument(
+        "--data-dir",
+        help="recordings go in <data-dir>/tdoa (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)",
+    )
     tsub = p.add_subparsers(dest="tdoa_cmd", required=True)
     tsub.add_parser("run", help="record on every node and locate once").set_defaults(func=cmd_tdoa)
     h = tsub.add_parser("hunt", help="locate again and again, `every` seconds apart")

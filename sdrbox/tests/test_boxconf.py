@@ -112,3 +112,32 @@ def test_data_dir_needs_the_path_lib_sh_accepts(tmp_path, raw):
     conf = tmp_path / "sdr-box.conf"
     conf.write_text(f"SDR_DATA={raw}\n")
     assert boxconf.data_dir(conf) == Path(boxconf.DEFAULT_DATA)
+
+
+def test_defaults_follow_sdr_data(tmp_path, monkeypatch):
+    """Stations, health and the tools write where SDR_DATA points, not /srv/sdr."""
+    import argparse
+
+    from sdrbox import commands, metrics, tdoa
+
+    conf = tmp_path / "sdr-box.conf"
+    conf.write_text("SDR_DATA=/mnt/big   # the USB disk\n")
+    monkeypatch.setattr(boxconf, "BOX_CONF", conf)
+    assert commands.Settings().data_dir == Path("/mnt/big")
+    assert commands.Settings(data_dir=tmp_path).data_dir == tmp_path  # explicit wins
+    assert metrics.MetricsExtension(None, kernel_cmd=None).data_dir == Path("/mnt/big")
+    assert metrics.MetricsExtension(None, data_dir=tmp_path, kernel_cmd=None).data_dir == tmp_path
+
+    class M:
+        settings = commands.Settings(data_dir=tmp_path / "from-settings")
+
+    ext = metrics.make_extension(argparse.Namespace(kernel_log_cmd=""), None, M())
+    assert ext.data_dir == tmp_path / "from-settings"
+    ext = metrics.make_extension(argparse.Namespace(kernel_log_cmd=""), None, object())
+    assert ext.data_dir == Path("/mnt/big")
+    p = argparse.ArgumentParser()
+    tdoa.add_commands(p.add_subparsers())
+    assert p.parse_args(["tdoa", "run"]).data_dir is None  # resolved from SDR_DATA when run
+    # Nothing reads the file at import time: a later change is seen.
+    conf.write_text("SDR_DATA=/mnt/other\n")
+    assert commands.Settings().data_dir == Path("/mnt/other")

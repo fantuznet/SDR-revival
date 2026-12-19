@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import boxconf
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
 
 DAPNET_HZ = 439_987_500
@@ -149,7 +150,7 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    data_dir = Path(settings.data_dir) if settings else Path("/srv/sdr")
+    data_dir = Path(settings.data_dir) if settings else boxconf.data_dir()
 
     class Pagers(Extension):
         name = "pagers"
