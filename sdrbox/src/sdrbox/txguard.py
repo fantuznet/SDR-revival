@@ -144,6 +144,9 @@ class Session:
     until: float
     paused: dict[str, str] = field(default_factory=dict)  # station -> reason
     freed: list[str] = field(default_factory=list)
+    # Jobs started from a panel or a radio's menu that freeing the radio
+    # forgets (manager.free_device drops them): kept here to start again.
+    quick: dict[str, Station] = field(default_factory=dict)
 
     def view(self) -> dict:
         return {
@@ -203,6 +206,9 @@ class TxGuard(Extension):
             s.until = max(s.until, now + seconds)
             name = self._tx_device(device)
             if name is not None:
+                for n, q in getattr(self.manager, "quick", {}).items():
+                    if q.device == name and n in running:
+                        s.quick.setdefault(n, q)
                 for st in self.manager.free_device(name):
                     s.freed.append(st)
                     s.paused.setdefault(st, "holds the transmitting radio")
@@ -228,18 +234,22 @@ class TxGuard(Extension):
             return {"resumed": [], "errors": {}}
         resumed, errors = [], {}
         for st in s.paused:
-            if self.manager.station(st) is None:
-                continue
             try:
-                self.manager.start_station(st)
+                if self.manager.station(st) is not None:
+                    self.manager.start_station(st)
+                elif st in s.quick:  # freed with the radio: started again as it was
+                    self.manager.start_quick(s.quick[st])
+                else:
+                    continue
                 resumed.append(st)
             except Exception as exc:  # reported; the dashboard can start it by hand
                 errors[st] = str(exc)
         done = {"resumed": resumed, "errors": errors, "reason": reason, **s.view()}
         self.history = [*self.history[-19:], done]
-        self.manager.publish(
-            "sdrbox", {"event": "tx-guard", "state": "end", "reason": reason, "resumed": resumed}
-        )
+        event = {"event": "tx-guard", "state": "end", "reason": reason, "resumed": resumed}
+        if errors:
+            event["errors"] = errors  # a station left stopped must not go unnoticed
+        self.manager.publish("sdrbox", event)
         return done
 
     def expire(self) -> dict | None:

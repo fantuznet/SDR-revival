@@ -392,8 +392,7 @@ def test_aprs_formats(tmp):
     assert c["lat"] == pytest.approx(46.5, abs=1e-4) and c["comment"] == "hello"
     cs = "/" + aprs.enc_compressed(46.5, 7.0)[1:10] + "7P!"
     assert "course" in aprs.decode("N0X>APRS:!" + cs)
-    assert aprs._mic_e("SHORT", "`abc") is None
-    assert aprs._mic_e("AB!DEF", "`" + "x" * 8) is None
+    # The Mic-E edge cases live with the parser: tests/test_aprsparse.py.
     log = tmp / "dw.log"
     lines, _ = aprs.simulate()
     log.write_text("\n".join(lines + lines[:1]))

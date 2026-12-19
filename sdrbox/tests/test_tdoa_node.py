@@ -172,6 +172,12 @@ def test_agent_records_at_the_agreed_time_and_hands_the_file_over(tmp_path):
     assert agent.delete("run-1")  # idempotent and preserves a cancellation tombstone
 
 
+def test_recording_ids_are_individual_directory_names():
+    assert tdoa_node.ID_RE.fullmatch("run.01")
+    assert not tdoa_node.ID_RE.fullmatch(".")
+    assert not tdoa_node.ID_RE.fullmatch("..")
+
+
 def test_agent_refuses_bad_requests(tmp_path):
     agent = agent_for(tmp_path, max_seconds=5)
     now = time.time()
@@ -264,6 +270,94 @@ def test_agent_bounds_retained_spool_and_actual_worker_output(tmp_path):
     rec = wait_done(over, over.request({**body, "id": "large"}).id)
     assert rec.state == "failed" and "produced 2048 bytes" in rec.error
     assert not rec.folder.exists()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_agent_keeps_failed_capture_reserved_until_cleanup(tmp_path, monkeypatch, cancel):
+    now = time.time()
+    agent = agent_for(tmp_path, NodeRunner(code=1), clock=lambda: now, min_free_bytes=0)
+    entered, resume = threading.Event(), threading.Event()
+    remove = shutil.rmtree
+
+    def paused(path, **kwargs):
+        if path == agent.root / "bad":
+            entered.set()
+            assert resume.wait(5)
+        remove(path, **kwargs)
+
+    monkeypatch.setattr(tdoa_node.shutil, "rmtree", paused)
+    rec = agent.request({"id": "bad", "freq": "1M", "start_at": now + 1})
+    try:
+        assert entered.wait(5)
+        assert rec.state == "recording"
+        assert rec.error is None
+        assert agent.status()["retained_bytes"] == rec.reserved_bytes
+        if cancel:
+            assert agent.delete("bad")
+            assert agent.recordings["bad"] is rec
+    finally:
+        resume.set()
+    deadline = time.monotonic() + 5
+    while rec.state == "recording":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert rec.state == "failed" and "radio not found" in rec.error
+    assert ("bad" in agent.recordings) is not cancel
+    assert agent.status()["retained_bytes"] == 0
+
+
+def test_agent_rejects_overlapping_captures_and_discards_cancelled_files(tmp_path):
+    entered, resume = threading.Event(), threading.Event()
+
+    def write(folder, node, _argv):
+        entered.set()
+        assert resume.wait(5)
+        (folder / f"{node}.sigmf-data").write_bytes(b"abc")
+        (folder / f"{node}.sigmf-meta").write_text("{}")
+
+    now = time.time()
+    agent = agent_for(tmp_path, NodeRunner(write=write), clock=lambda: now, min_free_bytes=0)
+    body = {"freq": "1M", "start_at": now + 1}
+    rec = agent.request({**body, "id": "one"})
+    try:
+        assert entered.wait(5)
+        assert agent.delete("one")
+        with pytest.raises(tdoa_node.DeviceBusy):
+            agent.request({**body, "id": "two"})
+    finally:
+        resume.set()
+    deadline = time.monotonic() + 5
+    while "one" in agent.recordings:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert not rec.folder.exists() and not rec.files
+    assert wait_done(agent, agent.request({**body, "id": "two"}).id).state == "done"
+    assert agent.status()["busy"] is None
+
+
+def test_agent_keeps_expired_id_until_directory_is_removed(tmp_path, monkeypatch):
+    now = [time.time()]
+    agent = agent_for(tmp_path, clock=lambda: now[0], min_free_bytes=0)
+
+    def submit():
+        return agent.request({"id": "same", "freq": "1M", "start_at": now[0] + 1})
+
+    rec = wait_done(agent, submit().id)
+    now[0] += tdoa_node.KEEP + 1
+    remove = shutil.rmtree
+
+    def check_expiring(path, **kwargs):
+        if path == rec.folder:
+            with pytest.raises(KeyError):
+                agent.file(rec.id, rec.files[0])
+            with pytest.raises(ValueError, match="exists already"):
+                submit()
+        remove(path, **kwargs)
+
+    monkeypatch.setattr(tdoa_node.shutil, "rmtree", check_expiring)
+    agent.cleanup()
+    assert not rec.folder.exists()
+    assert wait_done(agent, submit().id).state == "done"
 
 
 def test_agent_reserves_capacity_and_cancels_late_posts(tmp_path, monkeypatch):

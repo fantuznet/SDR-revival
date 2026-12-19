@@ -62,6 +62,92 @@ def smooth(x: np.ndarray, n: int) -> np.ndarray:
     )
 
 
+# -- recordings as audio --------------------------------------------------------
+
+CHUNK_SAMPLES = 1 << 21  # IQ read at a time (16 MB as complex64)
+MARGIN = 8192  # IQ samples either side of a chunk for the filter's edges
+
+
+def wav_audio(path: str, limit_s: float):
+    """(rate, generator of float32 audio pieces) of a PCM WAV, first channel."""
+    import wave
+
+    try:
+        with wave.open(path, "rb") as w:
+            rate = float(w.getframerate())
+            width, chans = w.getsampwidth(), w.getnchannels()
+    except (wave.Error, EOFError) as exc:
+        raise GadgetError(f"{path}: not a PCM WAV file ({exc})") from exc
+    if width not in (1, 2, 4):
+        raise GadgetError(f"{path}: {8 * width}-bit WAV is not supported (8, 16 or 32-bit PCM)")
+    dt = {1: np.uint8, 2: "<i2", 4: "<i4"}[width]
+    limit = int(limit_s * rate)
+
+    def pieces():
+        done = 0
+        with wave.open(path, "rb") as w:
+            while done < limit:
+                raw = w.readframes(min(1 << 18, limit - done))
+                if not raw:
+                    return
+                a = np.frombuffer(raw, dt).astype(np.float32)[::chans]
+                if width == 1:
+                    a -= 128.0
+                done += a.size
+                yield a
+
+    return rate, pieces()
+
+
+def fm_audio(path: str, offset: float, limit_s: float, bw: float, audio_rate: float):
+    """(audio rate, generator of FM-demodulated audio pieces) of a SigMF
+    recording: the channel `offset` Hz from the centre, `bw` wide, read
+    CHUNK_SAMPLES at a time with MARGIN either side for the filter."""
+    meta = sigmf_io.read_meta(path)
+    rate = float(meta["sample_rate"])
+    step = max(1, round(rate / audio_rate))
+    chunk = max(step, CHUNK_SAMPLES - CHUNK_SAMPLES % step)
+    margin = MARGIN - MARGIN % step + step
+    limit = int(limit_s * rate)
+
+    def pieces():
+        start, prev = 0, None
+        while start < limit:
+            lo = max(0, start - margin)
+            want = min(chunk, limit - start)
+            iq = sigmf_io.read_samples(path, lo, want + (start - lo) + margin)
+            if iq.size <= start - lo:
+                return
+            y = lowpass(mix(iq, rate, offset, lo), rate, bw)
+            keep = y[start - lo : start - lo + want][::step]
+            if keep.size == 0:
+                return
+            # The phase step across the chunk edge comes from the last sample.
+            z = keep if prev is None else np.concatenate(([prev], keep))
+            a = fm_demod(z)
+            yield a if prev is None else a[1:]
+            prev = keep[-1]
+            if iq.size < (start - lo) + want:
+                return
+            start += chunk
+
+    return rate / step, pieces()
+
+
+def check_channel(path: str, freq: float | None, bw: float) -> tuple[float, float]:
+    """(offset of the channel from the recording's centre, its frequency); refuses
+    a channel outside the recording."""
+    meta = sigmf_io.read_meta(path)
+    rate = float(meta["sample_rate"])
+    offset = (freq - meta["frequency"]) if freq else 0.0
+    if abs(offset) > rate / 2 - bw / 2:
+        raise GadgetError(
+            f"{freq / 1e6:.4f} MHz is outside this recording "
+            f"({meta['frequency'] / 1e6:.4f} MHz +- {rate / 2e6:.3f} MHz)"
+        )
+    return offset, float(freq or meta["frequency"])
+
+
 def strongest_offset(iq: np.ndarray, rate: float, nfft: int = 4096, skip_dc: float = 0.0):
     """Frequency offset (Hz) of the strongest peak in the averaged spectrum."""
     nfft = min(nfft, 1 << max(4, int(np.log2(max(16, iq.size)))))

@@ -60,7 +60,7 @@ from .units import parse_hz
 OWNER = "tdoa-node"
 FORMATS = ("ci8", "ci16", "cf32")
 FORMAT_BYTES = {"ci8": 2, "ci16": 4, "cf32": 8}
-ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+ID_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$")
 MAX_LEAD = 300.0  # a start time further ahead than this is refused
 KEEP = 3600.0  # unfetched recordings are dropped after this
 SIGMF_META_MAX = 1 << 20
@@ -446,6 +446,9 @@ class Agent:
                 raise ValueError(
                     f"recording would leave less than {self.nc.min_free_bytes} free bytes"
                 )
+            # LeaseManager permits same-owner reentry, but this node has one radio.
+            if any(r.state in ("waiting", "recording") for r in self.recordings.values()):
+                raise DeviceBusy(key, OWNER)
             self.manager.leases.acquire(key, OWNER)  # DeviceBusy propagates
             rec = Recording(
                 rid,
@@ -489,6 +492,9 @@ class Agent:
         return rec
 
     def _record(self, rec: Recording, key: str, cmd: list[str]) -> None:
+        files = []
+        late_s = None
+        error = None
         try:
             rec.state = "recording"
             code, out = self.runner(cmd, max(0.0, rec.start_at - self.clock()) + rec.seconds + 60)
@@ -502,38 +508,42 @@ class Agent:
                 meta, data = (rec.folder / names[0]), (rec.folder / names[1])
                 meta_size, data_size = self._file_size(meta), self._file_size(data)
                 if set(produced) != set(names) or len(produced) != len(names):
-                    rec.error = "recording produced unexpected files"
-                    rec.state = "failed"
+                    error = "recording produced unexpected files"
                 elif not meta_size or meta_size > SIGMF_META_MAX:
-                    rec.error = f"metadata exceeds {SIGMF_META_MAX} bytes or is not a regular file"
-                    rec.state = "failed"
+                    error = f"metadata exceeds {SIGMF_META_MAX} bytes or is not a regular file"
                 elif not data_size or data_size > rec.data_limit:
-                    rec.error = f"recording produced {data_size} bytes; limit is {rec.data_limit}"
-                    rec.state = "failed"
+                    error = f"recording produced {data_size} bytes; limit is {rec.data_limit}"
                 elif meta_size + data_size > rec.reserved_bytes:
-                    rec.error = "recording exceeded its reserved spool bytes"
-                    rec.state = "failed"
+                    error = "recording exceeded its reserved spool bytes"
                 else:
-                    rec.files = names
-                    rec.late_s = _late(out)
-                    rec.state = "done"
+                    late_s = _late(out)
+                    files = names
             else:
-                rec.error = _error_tail(out, f"recording failed (exit {code})")
-                rec.state = "failed"
+                error = _error_tail(out, f"recording failed (exit {code})")
         except Exception as exc:
-            rec.error = (str(exc) or type(exc).__name__)[-ERROR_MAX:]
-            rec.state = "failed"
+            error = (str(exc) or type(exc).__name__)[-ERROR_MAX:]
         finally:
             self.manager.leases.release(key, OWNER)
-            if rec.discard or rec.state == "failed":
-                with self._lock:
-                    if rec.discard and self.recordings.get(rec.id) is rec:
-                        del self.recordings[rec.id]
-                shutil.rmtree(rec.folder, ignore_errors=True)
+
+        # Readers poll state without the lock. Publish it last, after releasing
+        # the radio and finishing any cleanup. Keep the ID and bytes reserved
+        # while deleting files, without blocking status or cancellation.
+        with self._lock:
+            if files and not rec.discard:
+                rec.files = files
+                rec.late_s = late_s
+                rec.state = "done"
+                return
+        shutil.rmtree(rec.folder, ignore_errors=True)
+        with self._lock:
+            if rec.discard:
+                del self.recordings[rec.id]
+            rec.error = error or "recording cancelled"
+            rec.state = "failed"
 
     def file(self, rid: str, name: str) -> Path:
         rec = self.recordings.get(rid)
-        if rec is None:
+        if rec is None or rec.discard or rec.state != "done":
             raise KeyError(rid)
         if name not in rec.files:
             raise KeyError(name)
@@ -546,26 +556,31 @@ class Agent:
         with self._lock:
             self._cancel_locked(rid, now)
             rec = self.recordings.get(rid)
-            if rec is None:
+            if rec is None or rec.discard:
                 return True
+            rec.discard = True
             if rec.state in ("waiting", "recording"):
-                rec.discard = True
-                return True
-            del self.recordings[rid]
-        shutil.rmtree(rec.folder, ignore_errors=True)
+                return True  # The worker owns cleanup until it publishes a final state.
+        self._remove(rec)
         return True
+
+    def _remove(self, rec: Recording) -> None:
+        # Keep the ID occupied until the old worker's path is gone.
+        shutil.rmtree(rec.folder, ignore_errors=True)
+        with self._lock:
+            del self.recordings[rec.id]
 
     def cleanup(self) -> None:
         now = self.clock()
         expired: list[Recording] = []
         with self._lock:
             self._prune_cancelled_locked(now)
-            for rid, rec in list(self.recordings.items()):
-                if rec.state in ("done", "failed") and now - rec.created > KEEP:
+            for rec in self.recordings.values():
+                if not rec.discard and rec.state in ("done", "failed") and now - rec.created > KEEP:
+                    rec.discard = True
                     expired.append(rec)
-                    del self.recordings[rid]
         for rec in expired:
-            shutil.rmtree(rec.folder, ignore_errors=True)
+            self._remove(rec)
 
 
 def _late(output: str) -> float | None:

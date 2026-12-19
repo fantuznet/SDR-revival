@@ -152,6 +152,8 @@ def test_resume_errors_are_reported(monkeypatch):
     monkeypatch.setattr(m, "start_station", boom)
     out = g.end()
     assert out["resumed"] == [] and out["errors"]["aprs"] == "radio gone"
+    ended = [f for f in m.feed if f.get("data", {}).get("event") == "tx-guard"][-1]["data"]
+    assert ended["state"] == "end" and ended["errors"]["aprs"] == "radio gone"  # in the feed too
     m.shutdown()
 
 
@@ -205,4 +207,25 @@ def test_menu_stations_are_guarded_too():
     assert m.supervisor.get("invent-meteors@air").state == "stopped"
     done = guard.end()
     assert "invent-meteors@air" in done["resumed"]
+    m.shutdown()
+
+
+def test_a_menu_job_on_the_transmitting_radio_comes_back_after():
+    # A listen started from a panel on the HackRF itself (Pagers, a feature
+    # menu). Freeing the radio for TX used to forget it: it never resumed,
+    # the HackRF sat idle and the PortaPack kept showing the TX frequency.
+    from sdrbox import capabilities
+
+    m = make()
+    st = capabilities.station_for("hackrf", "pager", m, freq=439_987_500)
+    m.start_quick(st)
+    assert m.supervisor.get(st.name).state in txguard.RUNNING
+    guard = txguard.TxGuard(m, txguard.parse_section(RAW["tx_guard"], m.config.stations))
+    out = guard.begin(144_800_000, device="hackrf", seconds=30)
+    assert out["paused"][st.name] == "holds the transmitting radio"
+    assert m.supervisor.get(st.name).state == "stopped"
+    done = guard.end()
+    assert st.name in done["resumed"] and done["errors"] == {}
+    assert m.station(st.name) == st
+    assert wait_for(lambda: m.supervisor.get(st.name).state in txguard.RUNNING)
     m.shutdown()

@@ -1,7 +1,9 @@
-// Pagers panel: POCSAG pages. Listen live on a radio (multimon-ng, POCSAG
-// 512/1200/2400 and optionally FLEX, DAPNET 439.9875 MHz by default), see
+// Pagers panel: POCSAG, FLEX and 5-tone pages. Listen live on a radio
+// (multimon-ng: POCSAG 512/1200/2400 by default, FLEX, FLEX_NEXT, ZVEI, CCIR,
+// EEA and EIA as far as the installed multimon-ng has them; DAPNET 439.9875
+// MHz by default), see
 // the latest pages and who is paged most, decode a SigMF recording with
-// sdrdsp's own POCSAG decoder, or run the self-test (made-up pages through
+// sdrdsp's own POCSAG, FLEX or 5-tone decoder, or run the self-test (made-up pages through
 // noise, read back). Receive only.
 //
 // The controls are built once; refreshes only rewrite the tables (radio and
@@ -10,7 +12,7 @@
   const {esc, api, hz} = sdrbox;
   const patch = (el, html) => (sdrbox.patch ? sdrbox.patch(el, html) : (el.innerHTML = html));
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Pagers <span class="sub">POCSAG decoder, receive only</span></h2>
+  box.innerHTML = `<h2>Pagers <span class="sub">POCSAG, FLEX and 5-tone, receive only</span></h2>
     <div class="card" id="pg-card">
       <div class="small" id="pg-notes"></div>
       <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:6px 0 10px">
@@ -23,10 +25,11 @@
           <div class="small" id="pg-live"></div>
         </div>
         <div class="job" style="margin:0">
-          <b class="small">Decode a recording</b> <span class="muted small">SigMF, every speed</span>
+          <b class="small">Decode a recording</b> <span class="muted small">SigMF, sdrdsp's own decoders</span>
           <div class="row"><select id="pg-file" aria-label="Recording to decode"></select></div>
           <div class="row"><input id="pg-dfreq" placeholder="channel (blank: centre)" aria-label="Channel in the recording" style="width:150px">
-            <select id="pg-baud" aria-label="Speed" style="flex:none"><option value="auto">any speed</option><option>512</option><option>1200</option><option>2400</option></select></div>
+            <select id="pg-baud" aria-label="POCSAG speed" style="flex:none"><option value="auto">any speed</option><option>512</option><option>1200</option><option>2400</option></select></div>
+          <div class="row"><select id="pg-dec" aria-label="Decoders" style="flex:none"><option value="pocsag">POCSAG</option><option value="flex">FLEX 1600</option><option value="selcall">5-tone</option><option value="pocsag,flex,selcall">all three</option></select></div>
           <div class="row"><button id="pg-decode">Decode</button><button id="pg-cancel" class="small" hidden>Cancel</button></div>
         </div>
         <div class="job" style="margin:0">
@@ -58,7 +61,7 @@
     if (!items.length) return "";
     return `<tr><th>When</th><th>Speed</th><th>RIC</th><th>Type</th><th>Message</th>${withStation ? "<th>Station</th>" : ""}</tr>` +
       items.map((p) => `<tr><td class="small">${p.when}</td><td class="small">${esc(p.protocol || "")}</td>
-        <td><a href="#" data-ric="${esc(p.ric)}">${esc(p.ric)}</a></td><td class="small">${esc(FUNC[p.function] ?? p.function ?? "")}</td>
+        <td><a href="#" data-ric="${esc(p.ric)}">${esc(p.ric)}</a></td><td class="small">${esc(FUNC[p.function] ?? p.function ?? p.kind ?? "")}</td>
         <td style="word-break:break-word">${esc(p.message)}</td>${withStation ? `<td class="small">${esc(p.station || "")}</td>` : ""}</tr>`).join("");
   }
 
@@ -145,7 +148,7 @@
 
   $("pg-start").addEventListener("click", async () => {
     const modes = [...$("pg-modes").querySelectorAll("input:checked")].map((c) => c.value);
-    if (!modes.length) { $("pg-err").textContent = "Pick at least one speed."; return; }
+    if (!modes.length) { $("pg-err").textContent = "Pick at least one mode."; return; }
     await run($("pg-start"), "Starting", "/api/pagers/start", {device: $("pg-radio").value, freq: $("pg-freq").value.trim(), modes});
     load();
   });
@@ -160,9 +163,9 @@
     if (!$("pg-file").value) { $("pg-err").textContent = "No recording picked."; return; }
     $("pg-cancel").hidden = false;
     const res = await run($("pg-decode"), "Decoding", "/api/pagers/decode",
-      {path: $("pg-file").value, freq: $("pg-dfreq").value.trim(), baud: $("pg-baud").value});
+      {path: $("pg-file").value, freq: $("pg-dfreq").value.trim(), baud: $("pg-baud").value, decoders: $("pg-dec").value});
     $("pg-cancel").hidden = true;
-    if (res) showDecoded(res, `${res.input} · ${(res.frequency / 1e6).toFixed(4)} MHz · ${res.seconds} s${res.truncated ? " (first part only)" : ""}`);
+    if (res) showDecoded(res, `${res.input} · ${res.frequency ? (res.frequency / 1e6).toFixed(4) + " MHz · " : ""}${res.seconds} s${res.truncated ? " (first part only)" : ""}`);
   });
   $("pg-cancel").addEventListener("click", () => api("/api/pagers/cancel", {method: "POST"}).catch(() => {}));
   $("pg-demo").addEventListener("click", async () => {
