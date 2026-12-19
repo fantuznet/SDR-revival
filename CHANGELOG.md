@@ -29,6 +29,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   stretched by one bin across the span, so the cursor could read the level
   of the neighbouring bin. The capture browser's waterfall now reads dBFS
   like the live view; at 512 bins it read about 21 dB high.
+- Keep an Antenna survey's coverage result when the noise check returns a
+  partial or malformed reading. Such a line used to fail the whole survey
+  after the listening time; it is now skipped.
 - Refuse a Live spectrum gain that is not finite or not between -20 and
   130 dB. Such a gain used to reach the radio driver unchecked.
 - Restore a paused receiver when an overlapping TX guard request selects
