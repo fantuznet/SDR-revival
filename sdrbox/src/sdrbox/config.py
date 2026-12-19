@@ -324,12 +324,13 @@ def parse(data: dict[str, Any]) -> Config:
                 "the others from the dashboard"
             )
     sections = {k: v for k, v in data.items() if k not in ("devices", "stations")}
-    from . import alerts, remotes
+    from . import alerts, gpsdo, remotes
 
     try:
         local_drivers(devices.values())
         remotes.parse(sections.get("remotes"))
         alerts.parse(sections.get("alerts"))
+        gpsdo.parse(sections.get("gpsd"))
     except ValueError as exc:
         raise ConfigError(str(exc)) from None
     return Config(devices=devices, stations=stations, sections=sections)

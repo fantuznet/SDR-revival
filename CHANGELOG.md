@@ -11,7 +11,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- See which clock each HackRF, Airspy R2 and bladeRF runs from (the external
+  10 MHz reference or its own crystal) with `sdrbox clock`, the
+  **Clock reference** panel and `GET /api/clock`. A busy radio shows its last
+  reading with its time. Each reading is compared with `clock:` in both
+  directions.
+- Show the GPSDO's state: fix, satellites and PPS from gpsd (a bounded
+  `?WATCH` exchange, `gpsd:` in the stations file), kernel PPS sources, and
+  Leo Bodnar and u-blox USB devices (presence only).
+- Read the bladeRF 1 VCTCXO tamer mode and the bladeRF 2.0 micro REFIN lock
+  in `sdrbox firmware status`. Add the clock reference to `sdrbox doctor`
+  and the periodic health check.
+
+### Fixed
+
+- Report a radio marked `clock: internal` that runs on the 10 MHz reference.
+  Say when a PortaPack's own oscillator can explain a HackRF's CLKIN signal.
 
 ## [0.14.0] - 2026-12-18
 

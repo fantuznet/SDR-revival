@@ -51,6 +51,9 @@ stations file. sdrbox then refuses a `ppm:` for them (they need none), and
 which means the reference is not reaching them (cable, level, or a radio
 that does not switch). For the bladeRF, tame once and store the trim, then
 leave it as `clock: internal` with its measured ppm (normally close to 0).
+`sdrbox clock` shows which clock each radio runs from right now, compares it
+with `clock:`, and shows the GPSDO's fix and PPS when gpsd sees its receiver
+([clock-reference.md](clock-reference.md)).
 
 The SpyVerter has its own oscillator: anything received through it carries
 the SpyVerter's error on top of the Airspy's, so calibrate HF with an HF
