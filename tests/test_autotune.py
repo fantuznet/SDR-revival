@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -93,6 +94,41 @@ def test_coarse_plan():
     assert autotune.coarse_plan(29, around=20) == [0, 17, 18, 19, 20, 21, 22, 23]
 
 
+@pytest.mark.parametrize("requested,expected", [(None, 3e6), ("6M", 6e6), ("2.5M", None)])
+def test_autotune_uses_the_attached_airspy_rates(monkeypatch, capsys, requested, expected):
+    from sdrdsp.__main__ import build_parser
+
+    writes = []
+    radio = SimpleNamespace(
+        listSampleRates=lambda *_: [6e6, 3e6],
+        writeSetting=lambda key, value: writes.append((key, value)),
+        setSampleRate=lambda rx, ch, rate: setattr(radio, "rate", rate),
+        getSampleRate=lambda *_: radio.rate,
+        setFrequency=lambda *_: None,
+        hasGainMode=lambda *_: False,
+        listGains=lambda *_: [],
+        setupStream=lambda *_: "stream",
+        getStreamMTU=lambda *_: 1024,
+        activateStream=lambda *_: None,
+        deactivateStream=lambda *_: None,
+        closeStream=lambda *_: None,
+    )
+    mod = SimpleNamespace(Device=lambda _: radio, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    monkeypatch.setattr(autotune, "run", lambda *_args, **_kw: {"event": "autotune"})
+    argv = ["autotune", "airspy:serial=42", "145M", "--setting", "biastee=true"]
+    if requested:
+        argv += ["--rate", requested]
+    code = autotune.cmd_autotune(build_parser().parse_args(argv))
+    result = json.loads(capsys.readouterr().out)
+    if expected:
+        assert code == 0 and result["rate"] == radio.rate == expected
+        assert writes == [("biastee", "true")]
+    else:
+        assert code == 1 and "3 or 6 MS/s" in result["error"]
+        assert not writes
+
+
 def test_cli_on_the_simulator_prints_steps_and_a_result():
     cands = [{"setting": {"stages": {"TUNER": g}}, "label": f"{g} dB", "total": g,
               "elements": {"TUNER": g}} for g in (0, 10, 20, 30, 40, 50)]  # fmt: skip
@@ -106,6 +142,11 @@ def test_cli_on_the_simulator_prints_steps_and_a_result():
     final = events[-1]
     assert final["best"]["setting"]["stages"]["TUNER"] in (20, 30, 40)
     assert final["freq"] == 433_920_000
+    assert final["bins"] == 1024 and final["enbw_bins"] == pytest.approx(1.5015)
+    assert final["floor_ref_dbfs_hz"] == events[0]["floor_dbfs_hz"]
+    chosen = next(s for s in final["steps"] if s["index"] == final["best_index"])
+    assert final["floor_dbfs_hz"] == chosen["floor_dbfs_hz"] < chosen["floor_db"]
+    assert final["peak_dbfs"] == chosen["peak_dbfs"] > chosen["floor_db"]
 
 
 def test_gain_elements_from_the_environment():
@@ -117,3 +158,16 @@ def test_gain_elements_from_the_environment():
     assert seen == [("LNA", 8.0)] and done == {"LNA": 8.0}
     assert gainenv.apply(lambda n, v: pytest.fail("nothing to set"), {}, known=lambda: 1 / 0) == {}
     assert gainenv.from_env({"SDRDSP_GAIN_ELEMENTS": "TUNER=33.8"}) == {"TUNER": 33.8}
+
+
+def test_cli_rejects_empty_ladder_with_failure_status():
+    result = subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "autotune", "simulate", "145M", "--candidates", "[]"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "non-empty" in result.stderr

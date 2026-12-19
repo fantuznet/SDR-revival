@@ -22,6 +22,7 @@ import sys
 import numpy as np
 
 from . import sigmf_io
+from .spectrum import enbw_bins, levels
 
 MAX_BINS = 4096
 MAX_ROWS = 2000
@@ -97,6 +98,7 @@ def compute(
         n = min(ffts_per_row, max(1, (b - a) // bins))
         plan.append((r, np.linspace(a, b - bins, num=n).astype(int)))
     counts = {len(st) for _, st in plan}
+    frame_counts = [(r, len(st)) for r, st in plan]
     spectrum = _gpu_spectrum(bins, counts, win, accel) if len(counts) == 1 else None
     if spectrum is not None:
         nf = counts.pop()
@@ -128,9 +130,23 @@ def compute(
     lo, hi = np.percentile(valid, [5, 99.8]) if valid.size else (-120.0, 0.0)
     hi = max(hi, lo + 1)
     q = np.clip((out - lo) / (hi - lo) * 255, 0, 255).astype(np.uint8)
+    # Use the original rows, including those processed on the GPU. Empty
+    # slices have no measurement. Percentile clipping only affects colours.
+    enbw = enbw_bins(win)
+    readings = [
+        levels(out[r], rate, bins, enbw, count)
+        for r, count in frame_counts
+        if np.any(out[r] > -199)
+    ]
     return {
         "rows": rows,
         "bins": bins,
+        "units": "dBFS",
+        "enbw_bins": round(enbw, 4),
+        "floor_dbfs_hz": round(float(np.median([v["floor_dbfs_hz"] for v in readings])), 2)
+        if readings
+        else None,
+        "peak_dbfs": round(max(v["peak_dbfs"] for v in readings), 2) if readings else None,
         "sample_rate": rate,
         "frequency": meta["frequency"],
         "start_s": first / rate,

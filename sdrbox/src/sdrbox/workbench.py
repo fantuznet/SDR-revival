@@ -72,6 +72,9 @@ BYTES_PER_SAMPLE = {
     "ci8": 2,
     "cu8": 2,
 }
+# The controller runs without GNU Radio. These are the one-sided channel
+# filter cutoffs in sdrdsp.chains.MODES.
+MODE_CUTOFF_HZ = {"wbfm": 100_000, "nbfm": 6500, "am": 4500, "iq": 20_000}
 # rtl_433 -r <format>:<file>
 RTL433_FORMATS = {"cu8": "cu8", "ci8": "cs8", "ci16_le": "cs16", "cf32_le": "cf32"}
 REPLAY_DECODERS = ("direwolf", "multimon", "rtl_433")
@@ -229,7 +232,7 @@ def _json_object_sized(
         value = json.loads(raw)
     except WorkbenchError:
         raise
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise WorkbenchError(f"invalid metadata {path}: {exc}") from None
     finally:
         os.close(fd)
@@ -248,6 +251,15 @@ def describe(meta_path: Path) -> dict:
     return _describe_sized(meta_path)[0]
 
 
+def capture_seconds(size: int | None, datatype: str, rate: float | None) -> float | None:
+    """Duration of complete complex samples in the data file alone."""
+    bps = BYTES_PER_SAMPLE.get(datatype) if isinstance(datatype, str) else None
+    if size is None or not bps or rate is None or rate <= 0:
+        return None
+    seconds = (size // bps) / rate
+    return seconds if math.isfinite(seconds) else None
+
+
 def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) -> tuple[dict, int]:
     """Describe one capture and return its actual metadata bytes read."""
     raw, metadata_bytes = _json_object_sized(meta_path, budget=budget)
@@ -262,23 +274,26 @@ def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) 
         raise WorkbenchError(f"invalid SigMF structure in {meta_path}")
     data = meta_path.with_suffix(".sigmf-data")
     datatype = g.get("core:datatype", "")
+    if not isinstance(datatype, str):
+        raise WorkbenchError(f"invalid datatype in {meta_path}")
     try:
         rate = float(g.get("core:sample_rate") or 0)
         freq = float(caps[0].get("core:frequency") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise WorkbenchError(f"invalid numeric SigMF fields in {meta_path}") from None
-    if not math.isfinite(rate) or rate <= 0:
+    if isinstance(g.get("core:sample_rate"), bool) or not math.isfinite(rate) or rate <= 0:
         raise WorkbenchError(f"invalid sample rate in {meta_path}")
-    if not math.isfinite(freq):
+    if isinstance(caps[0].get("core:frequency"), bool) or not math.isfinite(freq):
         raise WorkbenchError(f"invalid frequency in {meta_path}")
     try:
         data_info = data.stat(follow_symlinks=False)
         size = data_info.st_size if stat.S_ISREG(data_info.st_mode) else 0
     except OSError:
         size = 0
-    bps = BYTES_PER_SAMPLE.get(datatype)
-    seconds = size / bps / rate if bps and rate else None
+    seconds = capture_seconds(size, datatype, rate)
     start = caps[0].get("core:datetime")
+    if start is not None and not isinstance(start, str):
+        raise WorkbenchError(f"invalid start time in {meta_path}")
     extra = {k.split(":", 1)[1]: v for k, v in g.items() if k.startswith("sdrbox:")}
     anns = raw.get("annotations") or []
     if not isinstance(anns, list):
@@ -293,7 +308,7 @@ def _describe_sized(meta_path: Path, budget: _MetadataReadBudget | None = None) 
         "low": freq - rate / 2,
         "high": freq + rate / 2,
         "start": start,
-        "seconds": round(seconds, 3) if seconds is not None else None,
+        "seconds": seconds,
         "bytes": size,
         "hw": g.get("core:hw", ""),
         "description": g.get("core:description", ""),
@@ -477,6 +492,11 @@ class Catalog:
     def scan(self) -> list[dict]:
         with self._reserve_scan():
             return self._scan()
+
+    def indexed_paths(self) -> dict[Path, str]:
+        """Join recording rows to the last bounded scan without reopening any files."""
+        with self._lock:
+            return {path.absolute(): cid for cid, path in self._by_id.items()}
 
     def _scan(self) -> list[dict]:
         out = []
@@ -1151,6 +1171,42 @@ def compare_text(res: dict) -> str:
 # -- annotations ------------------------------------------------------------------------
 
 
+def _finite_number(value: Any) -> bool:
+    try:
+        return (
+            isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+        )
+    except OverflowError:
+        return False
+
+
+def _frequency_edges(run: dict, data: dict) -> tuple[float, float] | None:
+    """Keep the replay overlay and exported SigMF frequency edges identical."""
+    freq = data.get("freq_hz", data.get("freq"))
+    if not _finite_number(freq):
+        return None
+    for key in ("bandwidth_hz", "width_hz", "bw_hz"):
+        width = data.get(key)
+        if _finite_number(width) and width > 0:
+            half = width / 2
+            break
+    else:
+        station = run.get("meta", {}).get("station") or {}
+        extra = station.get("extra", {})
+        # replay_plan feeds both audio decoders from the NBFM receiver.
+        audio = "nbfm" if station.get("decoder") in ("direwolf", "multimon") else None
+        for mode in (data.get("mode"), extra.get("mode"), audio):
+            if isinstance(mode, str) and mode.lower() in MODE_CUTOFF_HZ:
+                half = MODE_CUTOFF_HZ[mode.lower()]
+                break
+        else:
+            return None
+    low, high = freq - half, freq + half
+    if not (math.isfinite(low) and math.isfinite(high) and low < high):
+        return None
+    return low, high
+
+
 def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[dict], int]:
     """SigMF annotations from a run's decodes that carry stream time ("t")."""
     rate = capture["sample_rate"]
@@ -1158,18 +1214,18 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
     for m in msgs:
         d = m["data"]
         t = d.get("t")
-        if not isinstance(t, int | float):
+        if not _finite_number(t):
             skipped += 1
             continue
         if d.get("event") == "signal" and d.get("state") == "open":
             continue  # the close event carries the duration
         duration = d.get("duration_s")
-        if not isinstance(duration, int | float) or not math.isfinite(duration) or duration < 0:
+        if not _finite_number(duration) or duration < 0:
             duration = None  # decoder output is data: a bad field must not stop the write
-        if not math.isfinite(t):
+        start = t - (duration or 0) if d.get("state") == "close" else t
+        if not _finite_number(start * rate):
             skipped += 1
             continue
-        start = t - (duration or 0) if d.get("state") == "close" else t
         ann = {
             "core:sample_start": max(0, round(start * rate)),
             "core:label": str(m.get("label") or d.get("text") or m.get("ident") or m["kind"])[:60],
@@ -1179,11 +1235,11 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
             "sdrbox:station": run["station"],
             "sdrbox:kind": m["kind"],
         }
-        if duration is not None:
+        if duration is not None and _finite_number(duration * rate):
             ann["core:sample_count"] = round(duration * rate)
-        if isinstance(d.get("freq"), int | float) and math.isfinite(d["freq"]):
-            ann["core:freq_lower_edge"] = d["freq"] - 6250
-            ann["core:freq_upper_edge"] = d["freq"] + 6250
+        edges = _frequency_edges(run, d)
+        if edges is not None:
+            ann["core:freq_lower_edge"], ann["core:freq_upper_edge"] = edges
         out.append(ann)
     return out, skipped
 
@@ -1506,6 +1562,7 @@ class WorkbenchExtension(Extension):
     # live runs
     def attach(self, manager: Any) -> None:
         self.manager = manager
+        manager.capture_catalog = self.catalog
         if not hasattr(manager, "run_ids"):
             manager.run_ids = {}
         manager.subscribe("started", self.on_started)
@@ -1804,10 +1861,11 @@ class WorkbenchExtension(Extension):
             r = store.run(run_id)
             if r is None:
                 raise HTTPException(404, f"no run {run_id}")
-            return {
-                **r,
-                "items": store.run_messages(run_id, max(1, min(limit, MAX_RUN_VIEW_MESSAGES))),
-            }
+            items = store.run_messages(run_id, max(1, min(limit, MAX_RUN_VIEW_MESSAGES)))
+            for item in items:
+                if "t" in item["data"]:
+                    item["freq_edges_hz"] = _frequency_edges(r, item["data"])
+            return {**r, "items": items}
 
         @app.post("/api/runs/{run_id}/stop")
         def stop_run(run_id: int):

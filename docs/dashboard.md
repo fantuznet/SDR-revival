@@ -198,7 +198,7 @@ or the PortaPack. Every radio now offers it.
 
 The **Live spectrum** panel shows a radio's band as it is now: the power
 spectrum on top (with peak hold and the radio's stations marked) and a
-waterfall scrolling under it, 10 rows a second. Pick a radio, type the
+waterfall scrolling under it, up to 10 rows a second. Pick a radio, type the
 centre frequency in MHz, pick the width (sample rate) and the FFT size, and
 press **Start**. Move the pointer over it to read frequency and level;
 double-click to centre there. A recording from the capture workbench plays
@@ -208,11 +208,21 @@ the same way, at its own speed, in a loop.
 Under automatic gain the levels move with the band, so the panel says so;
 set a fixed gain to compare levels over time or between antennas.
 
-Levels are dBFS per FFT bin: a full-scale tone on a bin reads 0 dBFS. The
-measuring row under the controls works on the trace as shown:
+**FFTs per row** controls the number of Hann-windowed FFTs averaged in
+linear power at the receiver (1 to 32, default 4). Press **Start** or
+**Retune** to apply a change. A row takes at least
+`FFTs per row × bins / sample rate` seconds of samples. The page warns
+when that exceeds 0.1 s. For example, 32 FFTs of 4,096 samples at
+100 kS/s take 1.31 s. Live reception slows down and consecutive rows
+of a recording overlap. Reduce the averaging or FFT size for faster updates.
 
-- **trace**: live, or the average of the last 4, 16 or 64 rows. Averaging
-  runs in power, not in dB, so noise is not read low.
+The trace shows dBFS per FFT bin. A full-scale tone centred on a bin
+reads 0 dBFS. A tone between bins spreads over several bins and its
+peak reads lower. Use **channel** to measure the power across those bins.
+
+- **trace** shows live rows or smooths the trace and noise density over
+  4, 16 or 64 rows in the browser. The mean becomes exponential after
+  the first 4, 16 or 64 rows. This leaves the waterfall unchanged.
 - **max hold** and **min hold** keep each bin's highest and lowest level
   (red and green); **Reset** starts the averaging and the holds again.
 - **Markers**: click the spectrum or the waterfall for marker 1, shift-click
@@ -221,8 +231,9 @@ measuring row under the controls works on the trace as shown:
   over the noise floor. With both, the line shows their frequency and level
   difference. Markers keep their frequency when you retune, and report
   "out of span" if the new span does not contain them.
-- **floor**: the median bin, in dBFS per bin and per Hz. The median ignores
-  signals but reads about 1 dB under the mean noise power.
+- **floor** estimates noise density in dBFS/Hz for comparison across FFT
+  sizes and sample rates. **Row peak** is the strongest bin of the latest
+  row in dBFS. A peak alone cannot establish that a tone is present.
 - **channel**: the power over the width around marker 1. This is the sum of
   the bins' power divided by the Hann window's noise bandwidth (1.5 bins).
   The channel uses an odd number of bins and is never wider than the width
@@ -230,7 +241,8 @@ measuring row under the controls works on the trace as shown:
 - **CSV** downloads the trace: each bin's centre frequency in Hz and its
   level, plus the holds that are on.
 
-The levels come from 8-bit rows scaled to the colour range, so a bin under
+The floor and row peak are measured before clipping to the colour range.
+The trace and markers come from 8-bit rows scaled to that range, so a bin under
 the bottom of that range reads at the bottom (a few dB under the floor).
 This is good enough for comparisons and S/N. It is not a calibrated power
 meter: dBFS depends on the gain, and the box knows no antenna or cable
@@ -243,7 +255,8 @@ shows 2 m, an RTL-SDR with `direct_samp: 2` shows HF, an Airspy with
 straight in), and its `ppm` corrects the axis. The width menu lists only
 rates the radio's driver takes: an Airspy R2 asked for 2.4 MS/s keeps
 sampling at 10 MS/s without a word, which would put every signal at the
-wrong place.
+wrong place. Spectrum and gain tuning require the driver to confirm the
+requested sample rate within 1 Hz.
 
 ![Live spectrum of a simulated 2 m band: carriers, an FM voice channel, packet bursts and a sweeping weak carrier](img/live-spectrum.png)
 
@@ -273,12 +286,33 @@ python3 -m sdrdsp spectrum --source rtlsdr:serial=00000001 --freq 433.92M --gain
 python3 -m sdrdsp spectrum --source file:/srv/sdr/recordings/aprs.sigmf-meta --loop
 ```
 
-It prints JSON lines: a `start` line (frequency, sample rate, bins, rows per
-second), then one `row` per 1/fps seconds with `min_db`, `max_db` and
-`data`, the bins as base64 bytes 0–255 between the two (lowest frequency
-first, averaged over `--average` FFTs), then `end` or `error`. The range
-follows the band over a few seconds, so colours stay steady and a row's dB
-are still exact: `min_db + byte / 255 * (max_db - min_db)`.
+The JSON stream opens with `start` (frequency, sample rate, bins, target
+rows per second and a `warning` if the FFTs need longer than one row
+interval). Each `row` carries `floor_dbfs_hz`, `peak_dbfs`, `min_db`,
+`max_db` and `data`, then the stream ends with `end` or `error`.
+The floor and peak are null for a silent row.
+Decode `data` from base64 and use `min_db + byte / 255 * (max_db - min_db)`
+for each displayed bin, lowest frequency first. The colour range follows
+the band over a few seconds. Older feeds show an approximate floor from
+the displayed bins.
+
+### Comparing noise measurements
+
+`sdrdsp spectrum`, `waterfall`, `autotune` and `noisemap` share the same
+noise and tone scales. For complex IQ, the noise bandwidth in Hz is
+`enbw_bins × sample_rate / bins`. The Hann window has an equivalent
+noise bandwidth of about 1.5 bins. The floor estimate subtracts
+`10 log10(noise bandwidth in Hz)` from the median tone-scaled bin and
+corrects the median's low bias for white Gaussian noise (about 1.59 dB
+for one FFT, 0.37 dB for four). This estimate assumes most bins contain
+noise. Strong wideband signals or a narrow survey can skew it.
+
+The waterfall reports the median row density and strongest bin across
+the selected time span. Gain and noise sweeps ignore receiver DC and
+measure the usable part of the passband. Keep gain and signal path fixed
+and compare similar frequency intervals. In particular, doubling the
+sample rate at constant noise density doubles total noise power. The
+same noise samples relabelled at twice the rate have half the density.
 
 ## WSPR and APRS panel
 
@@ -449,9 +483,11 @@ The **Pagers** panel is the pager decoders in one place: POCSAG, FLEX and
   multimon-ng as the quick station `pager@<radio>` (any radio: the RTL-SDR
   through rtl_fm, the others through `sdrdsp rx`), checked against the
   radio's range like the feature menu. Stop ends it.
-- **Latest pages** from the message store (time, speed, RIC, type and
-  text) and **Most paged**: the RICs heard most, their last message and the
-  speeds heard. Click a RIC to see only its pages.
+- **Latest pages** shows the time, speed, RIC, type, text, station and
+  [level](tracks.md#aprs-and-pager-levels) from the message store. Live
+  sdrdsp stations report periodic channel power in dBFS. Missing or stale
+  readings show as unavailable. **Most paged** lists the RICs heard most,
+  their last message and the speeds heard. Click a RIC to see only its pages.
 - **Decode a recording**: a SigMF file from the data folder, read by
   sdrdsp's own decoders, with the channel if it is not the recording's
   centre: POCSAG (every speed at once, up to two wrong bits per codeword
@@ -566,19 +602,25 @@ A snapshot gives way when a station starts on its radio.
 ## Calibration panel
 
 Open **Spectrum & RF → Calibration** to measure a free radio against DAB
-or a continuous carrier. Check the antenna and bias tee first. A real
-measurement goes to the clock log. Review it before choosing **Save** to
-update the stations file. See [Calibration](calibration.md) for supported
-references, quality checks and history export.
+or a continuous carrier. Check the antenna and bias tee first. Review a
+real clock measurement before choosing **Save** to update the stations file.
+
+Use **Noise sweep** with a labelled antenna to compare bands and gains.
+The dashboard limits each sweep to eight bands, eight gains, 128 captures
+and 67,108,864 samples. Review the antenna ranking and choose **Download
+report (Markdown)** to export recent results. See
+[Calibration](calibration.md) for power checks and capture limits.
 
 ## Clock reference panel
 
-**Spectrum & RF → Clock reference** lists each configured HackRF, Airspy and
-bladeRF: what it runs from (the external 10 MHz reference or its own
-crystal), when that was read, and whether it matches its `clock:` setting. A
-busy radio shows its last reading. **Probe idle radios** checks the idle, configured local radios one at a time; a skipped radio (remote, busy, no unique serial) shows the reason and keeps its last reading. Below the table: gpsd's fix,
-satellites and PPS, kernel PPS sources, and Leo Bodnar or u-blox USB devices
-(presence only). See [clock-reference.md](clock-reference.md).
+Under **Spectrum & RF → Clock reference**, choose **Probe** beside a
+receiver or **Probe idle radios**. The dashboard shows the expected
+clock, available evidence, reading time and any reason a probe was skipped.
+With editing enabled, save the expected clock after a successful probe.
+The firmware selects the physical input. The GPSDO section reports gpsd,
+PPS and USB observations separately. Follow the
+[Airspy and PortaPack checks](clock-reference.md#checking-a-receiver-on-debian)
+before connecting a reference.
 
 ## Traffic map
 
@@ -995,7 +1037,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
 | `GET /api/calibration/history.json` | download recent clock history, including GPS |
-| `GET /api/clock`, `POST /api/clock/probe` | which clock each radio runs from (last readings, opens no radio), and gpsd/PPS/USB GPSDO status; probe reads the idle radios now ([clock reference](clock-reference.md)) |
+| `POST /api/calibration/noise`, `GET /api/calibration/report.md` | run an antenna sweep or download a recent Markdown report |
+| `GET /api/clock`, `POST /api/clock/probe` | review last readings or probe idle radios. Add `?device=airspy` to the probe for a single configured receiver |
+| `POST /api/clock/expectation` | save a recently probed receiver's [expected clock](clock-reference.md#set-the-expected-clock) with editing enabled |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 | `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |

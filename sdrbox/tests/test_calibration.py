@@ -357,6 +357,9 @@ def test_routes_and_status(tmp_path):
 
 
 MEASURE = "/api/calibration/measure"
+SWEEP = "/api/calibration/noise"
+REPORT = "/api/calibration/report.md"
+SWEEP_REQUEST = {"device": "rtl", "bands": "144M:146M", "gains": "0,20", "rate": "2.4M"}
 APPLY = "/api/calibration/apply"
 DAB = {"method": "dab", "device": "rtl", "channel": "scan"}
 CARRIER = {"method": "carrier", "device": "rtl", "carrier": "145M"}
@@ -399,9 +402,9 @@ def dashboard(conf, tmp_path, monkeypatch):
         calls.append(argv)
         return result
 
-    monkeypatch.setattr(cal, "_capture", capture)
-
-    def setup(*, edit=True, demo=False):
+    def setup(*, edit=True, demo=False, stub=True):
+        if stub:
+            monkeypatch.setattr(cal, "_capture", capture)
         backend = (
             SimulatedBackend(DEMO_DEVICES) if demo else SimpleNamespace(enumerate=lambda: devices)
         )
@@ -415,6 +418,268 @@ def dashboard(conf, tmp_path, monkeypatch):
         )
 
     return setup
+
+
+def sweep_results():
+    return [
+        {
+            **noise("serial=PRIVATE", "untrusted", gain, 4, -40 + gain, -90 + gain),
+            "event": "noisemap",
+            "steps": 2,
+            "rate": 2.4e6,
+            "bins": 1024,
+            "enbw_bins": 1.5015,
+            "floor_dbfs_hz": -123.7 + gain,
+            "peak_dbfs": round(-38.2 + gain, 1),
+            "top_dbfs": -36 + gain,
+            "suggested_gain": 20,
+            "receipt": "PRIVATE",
+        }
+        for gain in (0, 20)
+    ]
+
+
+def test_sweep_preview_log_rank_and_report(dashboard, conf):
+    ctx = dashboard(edit=False)
+    ctx.result["rows"] = sweep_results()
+    c = ctx.client
+    preview = c.post(SWEEP, json=SWEEP_REQUEST)
+    assert preview.status_code == 200, preview.text
+    assert not preview.json()["saved"] and not ctx.log.exists()
+    assert "PRIVATE" not in preview.text
+    argv = ctx.calls[0]
+    assert argv[5:9] == ["noisemap", "rtlsdr:serial=00000001", "--bands", "144000000:146000000"]
+    assert "--gains=0.0,20.0" in argv and "2400000" in argv
+    for name in ("roof", "attic | [x](url) <img>"):
+        saved = c.post(SWEEP, json={**SWEEP_REQUEST, "antenna": name}).json()
+        assert saved["saved"] and not saved["simulated"]
+        assert name not in ctx.calls[-1]
+        assert saved["rows"] == cal.read(ctx.log)[-2:]
+        ctx.result["rows"][1]["signals"] -= 1
+    assert len(cal.read(ctx.log)) == 4 and not ctx.manager.leases.all()
+    assert cfg.load(conf).devices["rtl"].ppm == 1.5
+    assert c.post(APPLY, json=saved["rows"][0]).status_code == 403
+    assert c.get("/api/calibration/history.json").json()["measurements"] == []
+    # A damaged line must not break ranking or turn a label into markup.
+    cal.append(ctx.log, {"kind": "noise", "antenna": [], "band": None})
+    cal.append(ctx.log, {**saved["rows"][0], "floor_db": []})
+    (rank,) = c.get("/api/calibration").json()["antennas"]
+    assert rank["gain"] == 20 and rank["bias_tee"] is False
+    winner = rank["antennas"][0]
+    assert winner["antenna"] == "roof" and winner["margin_db"] == 50
+    assert winner["floor_dbfs_hz"] == -103.7 and winner["peak_dbfs"] == -18.2
+    report = c.get(REPORT)
+    assert report.status_code == 200
+    assert report.headers["content-disposition"] == 'attachment; filename="calibration.md"'
+    assert report.headers["cache-control"] == "no-store"
+    assert report.headers["content-type"].startswith("text/markdown")
+    assert "### Suggested gains" in report.text and "-103.7 dBFS/Hz" in report.text
+    assert "2.4 MS/s" in report.text and "roof" in report.text
+    for private in ("PRIVATE", "00000001", "[x]", "<img>", "attic |"):
+        assert private not in report.text
+
+
+def test_demo_sweep_and_power_consent(dashboard, conf):
+    demo = dashboard(demo=True)
+    result = demo.client.post(SWEEP, json={"device": "airspy", "antenna": "roof"}).json()
+    assert result["simulated"] and not result["saved"] and len(result["rows"]) == 15
+    assert result["rows"][0]["suggested_gain"] == 20
+    assert not demo.log.exists() and not demo.calls
+    body = {**SWEEP_REQUEST, "device": "airspy", "rate": "3M"}
+    ctx = dashboard(edit=False)
+    assert ctx.client.post(SWEEP, json={**body, "bias_tee": True}).status_code == 403
+    conf.write_text(STATIONS.replace("clock: external", "clock: external, bias_tee: true"))
+    ctx = dashboard(edit=False)
+    c = ctx.client
+    radios = c.get("/api/calibration").json()["radios"]
+    identity = next(r["receiver_id"] for r in radios if r["device"] == "airspy")
+    for extra in ({"receiver_id": identity}, {"receiver_id": "stale", "confirm_dc": True}):
+        assert c.post(SWEEP, json={**body, **extra}).status_code == 422
+    assert not ctx.calls
+    ctx.result["rows"] = [{**r, "rate": 3e6, "steps": 1} for r in sweep_results()]
+    assert c.post(SWEEP, json={**body, "receiver_id": identity, "confirm_dc": True}).is_success
+    assert c.post(SWEEP, json={**body, "bias_tee": False}).is_success
+    assert "biastee=true" in ctx.calls[0] and "biastee=false" in ctx.calls[1]
+    assert cfg.load(conf).devices["airspy"].bias_tee and not ctx.manager.leases.all()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"device": "ghost"},
+        {"antenna": "a" * 101},
+        {"antenna": "line\nbreak"},
+        {"bands": "10M:12M"},
+        {"bands": "144M:144M"},
+        {"bands": "144M:144000001"},
+        {"bands": "144M:146M," * 8 + "200M:210M"},
+        {"bands": "25M:600M"},  # aggregate capture budget
+        {"gains": "0,1,2,3,4,5,6,7,8"},
+        {"gains": "0,NaN"},
+        {"gains": "10,10"},
+        {"gains": "50"},
+        {"rate": "3M"},
+        {"rate": []},
+        {"setting": "biastee=true"},
+    ],
+)
+def test_sweep_rejected_before_capture(dashboard, invalid):
+    ctx = dashboard()
+    assert ctx.client.post(SWEEP, json={**SWEEP_REQUEST, **invalid}).status_code == 422
+    assert not ctx.calls and not ctx.log.exists() and not ctx.manager.leases.all()
+
+
+def test_sweep_limits_and_malformed_helper_never_partially_save(dashboard, monkeypatch):
+    ctx = dashboard()
+    c = ctx.client
+    body = {**SWEEP_REQUEST, "antenna": "bench"}
+    assert c.post(SWEEP, content=b"{" * (cal.SWEEP_BODY_BYTES + 1)).status_code == 413
+    assert c.post(SWEEP, content=b"{").status_code == 422
+    with monkeypatch.context() as m:
+        m.setattr(cal, "SWEEP_SAMPLES", 959_999)
+        assert c.post(SWEEP, json=body).status_code == 422
+    key = ctx.manager.device_key("rtl")
+    ctx.manager.leases.acquire(key, "gps")
+    assert c.post(SWEEP, json=body).status_code == 409
+    ctx.manager.leases.release(key, "gps")
+    assert not ctx.calls
+    a, b = sweep_results()
+    for rows in (
+        [a],
+        [a, a],
+        [a, {**b, "rate": 3e6}],
+        [a, {**b, "top_dbfs": []}],
+        [a, {**b, "steps": 1}],
+        [a, {**b, "floor_dbfs_hz": float("nan")}],
+        [a, {**b, "clip_pct": 1}],
+        [a, {**b, "suggested_gain": 0}],
+    ):
+        ctx.result["rows"] = rows
+        assert c.post(SWEEP, json=body).status_code == 422
+        assert not ctx.manager.leases.all() and not ctx.log.exists()
+    ctx.result["rows"] = [a, b]
+    with monkeypatch.context() as m:
+        m.setattr(cal, "MAX_LOG_BYTES", 450)  # one row fits, the full batch does not
+        assert c.post(SWEEP, json=body).status_code == 507
+        assert not cal.read(ctx.log)
+    assert c.post(SWEEP, json=body).is_success
+    assert len(cal.read(ctx.log)) == 2 and not ctx.manager.leases.all()
+
+
+def test_report_budget_returns_capacity_on_failure(dashboard, monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(cal, "REPORT_SLOTS", 1)
+    ctx = dashboard()
+    with monkeypatch.context() as m:
+        m.setattr(cal, "REPORT_BYTES", 1)
+        assert ctx.client.get(REPORT).status_code == 422
+    assert ctx.client.get(REPORT).is_success
+
+    async def disconnect():
+        download = next(route.endpoint for route in ctx.client.app.routes if route.path == REPORT)
+        response = await download()
+        with pytest.raises(HTTPException) as exc:
+            await download()
+        assert exc.value.status_code == 429
+
+        async def failed_send(message):
+            raise RuntimeError("disconnected")
+
+        async def receive():
+            await asyncio.sleep(1)
+            return {"type": "http.disconnect"}
+
+        with pytest.raises((RuntimeError, ExceptionGroup)):
+            await response({"type": "http"}, receive, failed_send)
+
+    asyncio.run(disconnect())
+    assert ctx.client.get(REPORT).is_success
+
+
+def test_sweep_helper_and_disconnect_release_slot_and_lease(dashboard, monkeypatch):
+    import asyncio
+    import sys
+
+    from fastapi import HTTPException
+
+    ctx = dashboard(stub=False)
+    script = "import time; time.sleep(15)"
+    monkeypatch.setattr(
+        cal, "_prefix", lambda *_: ["env", "PYTHONPATH=.", sys.executable, "-c", script]
+    )
+    sweep = next(route.endpoint for route in ctx.client.app.routes if route.path == SWEEP)
+    key = ctx.manager.device_key("rtl")
+
+    async def stream():
+        yield json.dumps({**SWEEP_REQUEST, "antenna": "roof"}).encode()
+
+    checks = []
+
+    async def disconnected():
+        checks.append(ctx.manager.leases.holder(key))
+        return len(checks) > 1
+
+    request = SimpleNamespace(stream=stream, is_disconnected=disconnected)
+
+    async def stalled():
+        await asyncio.sleep(1)
+        yield b""
+
+    with monkeypatch.context() as m:
+        m.setattr(cal, "SWEEP_BODY_SECONDS", 0.01)
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(sweep(SimpleNamespace(stream=stalled)))
+        assert exc.value.status_code == 408
+        assert not ctx.manager.leases.all()
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(sweep(request))
+    assert exc.value.status_code == 409 and checks == [cal.NOISE_OWNER, cal.NOISE_OWNER]
+    assert not ctx.manager.leases.all() and not ctx.log.exists()
+
+    script = f"print({chr(10).join(map(json.dumps, sweep_results()))!r})"
+    response = ctx.client.post(SWEEP, json=SWEEP_REQUEST)
+    assert response.status_code == 200 and len(response.json()["rows"]) == 2
+    assert "PRIVATE" not in response.text and not ctx.manager.leases.all()
+
+
+@pytest.mark.parametrize("method", ["noise", "dab", "carrier"])
+def test_hackrf_power_failure_rejects_successful_helper(dashboard, conf, monkeypatch, method):
+    import sys
+
+    conf.write_text(STATIONS.replace("driver: hackrf, serial: nope", "driver: hackrf"))
+    ctx = dashboard(stub=False)
+    diagnostic = "[INFO] Failed to apply antenna bias voltage"
+    if method == "noise":
+        path, body, args = (
+            SWEEP,
+            {**SWEEP_REQUEST, "rate": "2M", "antenna": "roof"},
+            ["noise", "ghost", "--antenna", "roof"],
+        )
+        rows = [{**r, "rate": 2e6} for r in sweep_results()]
+    elif method == "dab":
+        path, body, args = MEASURE, DAB, ["ppm", "ghost", "--dab", "scan"]
+        rows = [{"event": "calibration", **DAB_RESULT}]
+    else:
+        path, body, args = MEASURE, CARRIER, ["ppm", "ghost", "--carrier", "145M"]
+        rows = [{"event": "bench", **CARRIER_RESULT}]
+    stdout = "\n".join(map(json.dumps, rows))
+    script = f"import sys; print({stdout!r}); print({diagnostic!r},file=sys.stderr)"
+    with monkeypatch.context() as m:
+        m.setattr(cal, "_prefix", lambda *_: ["env", "PYTHONPATH=.", sys.executable, "-c", script])
+        response = ctx.client.post(path, json={**body, "device": "ghost"})
+    assert response.status_code == 422 and response.json()["detail"] == cal.BIAS_ERROR
+    assert not ctx.log.exists() and not ctx.manager.leases.all()
+    code, text = run(
+        conf,
+        ctx.log,
+        *args,
+        runner=lambda *_: (0, stdout + "\n" + diagnostic),
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1 and cal.BIAS_ERROR in text and not ctx.log.exists()
 
 
 def test_measure_log_apply_and_reload(dashboard, conf):
@@ -583,6 +848,9 @@ def test_measurements_serialize_across_radios(dashboard, monkeypatch):
             assert entered.wait(3)
             assert ctx.manager.leases.holder(ctx.manager.device_key("rtl")) == cal.OWNER
             assert ctx.client.post(MEASURE, json={**DAB, "device": "nesdr"}).status_code == 409
+            assert (
+                ctx.client.post(SWEEP, json={**SWEEP_REQUEST, "device": "nesdr"}).status_code == 409
+            )
             assert ctx.client.post(APPLY, json={}).status_code == 409
         finally:
             resume.set()

@@ -55,7 +55,7 @@ CAPS: dict[str, Caps] = {
         (24e6, 1800e6),
         (2.5e6, 3e6, 6e6, 10e6),
         12,
-        bias_tee="4.5 V on the antenna port, about 50 mA (powers the SpyVerter or an LNA)",
+        bias_tee="4.5 V on the antenna port. Check the current limit before powering a load.",
         ext_clock=True,
         converters=("SpyVerter: HF and below, 120 MHz offset (upconverter: spyverter)",),
     ),
@@ -436,7 +436,10 @@ def hardware_lines(driver: str, rs: list, upconverter: int = 0) -> list[str]:
     out = [f"{caps.label}: {span}, {caps.bits}-bit, {rates} MS/s"]
     out.append("Transmit: yes (half duplex)" if caps.tx else "Transmit: no, receive only")
     out.append(f"Bias tee: {caps.bias_tee or 'none'}")
-    out.append("10 MHz reference input: " + ("yes" if caps.ext_clock else "no"))
+    reference = "yes" if caps.ext_clock else "no"
+    if driver == "airspy":
+        reference = "R2 only (Mini has no input)"
+    out.append(f"10 MHz reference input: {reference}")
     if upconverter:
         out.append(f"Upconverter fitted: {format_hz(upconverter)} LO (stations need offset:)")
     out += [f"Possible: {c}" for c in caps.converters]
@@ -464,11 +467,11 @@ def menu(manager: Any) -> dict[str, dict]:
         hw = hardware_lines(driver, rs, up)
         on = [s.name for s in manager.config.stations_for(name) if biastee.wanted(s, r.spec)]
         if r.spec.bias_tee:
-            hw.append("Bias tee here: ON for every job on this radio (bias_tee: true)")
+            hw.append("Bias tee requested by default. A station can override it.")
         elif on:
-            hw.append(f"Bias tee here: on while {', '.join(on)} runs, off otherwise")
+            hw.append(f"Stations requesting antenna power: {', '.join(on)}")
         elif driver in ("airspy", "hackrf", "rtlsdr"):
-            hw.append("Bias tee here: off (bias_tee: true on the radio or a station turns it on)")
+            hw.append("Bias tee off by default. Check the port voltage before rewiring.")
         out[name] = {
             "driver": driver,
             "hardware": hw,

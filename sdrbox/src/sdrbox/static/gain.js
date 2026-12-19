@@ -183,22 +183,25 @@
   function chart(steps, chosen) {
     if (!steps || steps.length < 2) return "";
     const w = 360, h = 110, pad = 26;
-    const floors = steps.map((s) => s.floor_db), snrs = steps.map((s) => s.snr_db).filter((v) => v !== null);
+    const density = steps.every((s) => Number.isFinite(s.floor_dbfs_hz));
+    const units = density ? "dBFS/Hz" : "dBFS/bin";
+    const floors = steps.map((s) => density ? s.floor_dbfs_hz : s.floor_db);
+    const snrs = steps.map((s) => s.snr_db).filter((v) => v !== null);
     const lo = Math.min(...floors), hi = Math.max(...floors, lo + 6);
     const slo = snrs.length ? Math.min(...snrs) : 0, shi = snrs.length ? Math.max(...snrs, slo + 3) : 1;
     const x = (i) => pad + (i / (steps.length - 1)) * (w - 2 * pad);
     const y = (v) => h - 16 - (v - lo) / (hi - lo) * (h - 26);
     const ys = (v) => h - 16 - (v - slo) / (shi - slo) * (h - 26);
-    const fl = steps.map((s, i) => `${x(i).toFixed(1)},${y(s.floor_db).toFixed(1)}`).join(" ");
+    const fl = floors.map((floor, i) => `${x(i).toFixed(1)},${y(floor).toFixed(1)}`).join(" ");
     const sn = steps.map((s, i) => (s.snr_db === null ? null : `${x(i).toFixed(1)},${ys(s.snr_db).toFixed(1)}`)).filter(Boolean).join(" ");
-    const dots = steps.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(s.floor_db).toFixed(1)}" r="${s.label === chosen ? 5 : 2.5}"
-      fill="${s.usable ? (s.label === chosen ? "var(--ok,#2a7)" : "currentColor") : "var(--fail,#c33)"}"><title>${esc(s.label)}: floor ${s.floor_db} dB, SNR ${s.snr_db ?? "-"} dB${s.why ? " · " + esc(s.why) : ""}</title></circle>`).join("");
+    const dots = steps.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(floors[i]).toFixed(1)}" r="${s.label === chosen ? 5 : 2.5}"
+      fill="${s.usable ? (s.label === chosen ? "var(--ok,#2a7)" : "currentColor") : "var(--fail,#c33)"}"><title>${esc(s.label)} · floor ${esc(floors[i])} ${units}, SNR ${esc(s.snr_db ?? "-")} dB${s.why ? " · " + esc(s.why) : ""}</title></circle>`).join("");
     return `<svg width="${w}" height="${h}" role="img" aria-label="Noise floor and SNR per gain step" style="max-width:100%">
       <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${fl}"/>
       ${sn ? `<polyline fill="none" stroke="#38c" stroke-dasharray="4,2" stroke-width="1.5" points="${sn}"/>` : ""}${dots}
       <text x="${pad}" y="${h - 2}" font-size="10" fill="currentColor">${esc(steps[0].label)}</text>
       <text x="${w - pad}" y="${h - 2}" font-size="10" text-anchor="end" fill="currentColor">${esc(steps[steps.length - 1].label)}</text>
-      <text x="2" y="10" font-size="10" fill="currentColor">floor (solid), SNR (dashed); red: overload or intermodulation</text></svg>`;
+      <text x="2" y="10" font-size="10" fill="currentColor">floor (${units}, solid) · SNR (dB, dashed) · red = unusable</text></svg>`;
   }
 
   function showLast(t) {
@@ -250,13 +253,13 @@
           : s.why_not ? esc(s.why_not) : a && a.label ? `<b>${esc(a.label)}</b> (${esc(a.source)})` : "program default";
         return `<div><span class="dot ${s.state === "running" ? "ok" : "muted"}"></span>${esc(s.station)} · ${esc(s.band)}${s.freq ? " · " + esc(hz(s.freq)) : ""} · ${what}</div>`;
       }).join("") : `<span class="muted">No stations on this radio.</span>`);
-      patch(el.querySelector("[data-bands]"), radio.bands.length ? `<table class="small"><tr><th>Band</th><th>Setting</th><th>From</th><th>Floor rise</th><th>SNR</th><th>Headroom</th><th>When</th><th>Decodes per setting</th><th></th></tr>` +
+      patch(el.querySelector("[data-bands]"), radio.bands.length ? `<table class="small"><tr><th>Band</th><th>Setting</th><th>From</th><th>Floor (dBFS/Hz)</th><th>Floor rise</th><th>SNR</th><th>Headroom</th><th>When</th><th>Decodes per setting</th><th></th></tr>` +
         radio.bands.map((b) => {
           const m = b.measure || {};
           const traffic = Object.entries(b.traffic).map(([lab, t]) => `${esc(lab)}: ${t.per_hour}/h (${t.msgs} in ${t.hours} h${t.snr !== null ? `, SNR ${t.snr}` : ""})`).join("<br>");
           const setting = b.pin ? `<b>${esc(b.pin_label)}</b> 📌` : `<b>${esc(b.label || "-")}</b>${b.trial ? ` · trying ${esc(b.trial.label)}` : ""}`;
           return `<tr><td>${esc(b.band_key)}</td><td>${setting}</td><td>${esc(b.pin ? "pinned" : b.method || "-")}${b.failed ? ` <span class="err" title="${esc(b.failed)}">⚠</span>` : ""}</td>
-            <td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td><td>${traffic || "-"}</td>
+            <td>${esc(m.floor_dbfs_hz ?? "-")}</td><td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td><td>${traffic || "-"}</td>
             <td><button class="small" data-use="${esc(b.band_key)}" title="Load into the sliders">Edit</button> <button class="small" data-forget="${esc(b.band_key)}">Forget</button></td></tr>`;
         }).join("") + "</table>" : `<div class="empty">Nothing stored yet: press Tune now, or start a station.</div>`);
       patch(el.querySelector("[data-tx]"), radio.tx ? `<b>TX stages</b>: ${radio.tx.stages.map((s) => `${esc(s.name)} ${esc(stageText(s))}`).join(" · ")}

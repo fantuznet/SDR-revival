@@ -404,3 +404,140 @@ def test_ambiguous_secondary_radio_only_blocks_matching_multi_receivers():
         "airspy:serial=a7",
         "default",
     ]
+
+
+@pytest.mark.parametrize(("driver", "key"), [("hackrf", "bias_tx"), ("airspy", "biastee")])
+def test_direct_views_request_off_after_a_powered_job(driver, key):
+    for device in ({}, {"bias_tee": False}):
+        _, spec = station(driver, device, run="free")
+        assert biastee.device_settings(spec, driver) == {key: "false"}
+    for other in ("rtlsdr", "bladerf"):
+        _, spec = station(other, run="free")
+        assert biastee.device_settings(spec, other) == {}
+
+
+@pytest.mark.parametrize("reads", ["false", "not available", "", None])
+def test_no_program_on_failed_on_readback(monkeypatch, capsys, reads):
+    fake_soapy(monkeypatch, reads=reads)
+    monkeypatch.setattr(biastee, "run_program", lambda a: pytest.fail("must not run"))
+    args = SimpleNamespace(args=HACK.soapy_args(), key="bias_tx", state="on", cmd=["prog"])
+    assert biastee.cmd_launch(args, None) == 1
+    assert "check" in capsys.readouterr().err
+
+
+def test_no_program_if_off_contradicted_or_bindings_missing_for_on(monkeypatch):
+    fake_soapy(monkeypatch, reads="1")
+    monkeypatch.setattr(biastee, "run_program", lambda a: pytest.fail("must not run"))
+    args = SimpleNamespace(args=AIR.soapy_args(), key="biastee", state="off", cmd=["prog"])
+    assert biastee.cmd_launch(args, None) == 1
+    args.state = "on"
+    monkeypatch.setitem(sys.modules, "SoapySDR", None)
+    assert biastee.cmd_launch(args, None) == 1
+
+
+def test_available_driver_capabilities_checked_before_power(monkeypatch):
+    written = fake_soapy(monkeypatch)
+    dev = sys.modules["SoapySDR"].Device
+    dev.getHardwareInfo = lambda self: {"serial": "A7"}
+    dev.getSettingInfo = lambda self: [SimpleNamespace(key="bias_tx")]
+    with pytest.raises(RuntimeError, match="advertise"):
+        biastee.write_setting(AIR.soapy_args(), "biastee", "true")
+    dev.getSettingInfo = lambda self: [SimpleNamespace(key="biastee")]
+    with pytest.raises(RuntimeError, match="serial"):
+        biastee.write_setting("driver=airspy,serial=7", "biastee", "true")
+    assert written == []
+    assert biastee.write_setting(AIR.soapy_args(), "biastee", "true") == "true"
+    assert written == [(AIR.soapy_args(), "biastee", "true")]
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        Device.from_kwargs({"driver": "airspy", "label": "a7"}),
+        Device("airspy", "a7,serial=ef"),
+        Device("hackrf", ""),
+    ],
+)
+def test_hook_refuses_ambiguous_switches(device):
+    c = conf(device.driver, {"bias_tee": True}, run="decoder", decoder="rtl_433", freq="433.92M")
+    with pytest.raises(ValueError, match="serial"):
+        run_hook(c, device)
+
+
+def test_manual_write_checks_result_and_distinguishes_cached_feedback(monkeypatch, tmp_path):
+    from io import StringIO
+
+    from sdrbox import cli
+
+    f = tmp_path / "s.yaml"
+    f.write_text("devices:\n  air: {match: {driver: airspy}}\nstations: {}\n")
+    argv = ["--config", str(f), "bias-tee", "set", "air"]
+    monkeypatch.setattr(cli, "discover", lambda *a: [AIR])
+    for reply, request, code in (
+        ("false", "on", 1),
+        ("1", "off", 1),
+        (" ON ", "on", 0),
+        ("0", "off", 0),
+        ("", "on", 1),
+    ):
+        written = fake_soapy(monkeypatch, reads=reply)
+        out = StringIO()
+        assert cli.main([*argv, request], out) == code
+        assert len(written) == 1
+        assert ("error:" if code else "voltage") in out.getvalue()
+    for unavailable in (
+        Device("airspy", "a7", extra=(("in_use", "1"),)),
+        Device.from_kwargs({"driver": "airspy", "label": "a7"}),
+    ):
+        written = fake_soapy(monkeypatch)
+        monkeypatch.setattr(cli, "discover", lambda *a, d=unavailable: [d])
+        assert cli.main([*argv, "on"], StringIO()) == 1
+        assert not written
+
+
+@pytest.mark.parametrize(
+    ("target", "key"),
+    [
+        ("driver=airspy", "biastee"),
+        ("driver=airspy,serial=1234,serial=5678", "biastee"),
+        ("driver=airspy,serial=1234,biastee=true", "biastee"),
+        ("driver=hackrf,serial=1234", "biastee"),
+        ("driver=airspy,serial=" + "a" * 257, "biastee"),
+    ],
+)
+def test_internal_selector_refuses_extra_or_ambiguous_controls(monkeypatch, target, key):
+    written = fake_soapy(monkeypatch)
+    with pytest.raises(ValueError):
+        biastee.write_setting(target, key, "true")
+    assert not written
+
+
+def test_launch_accepts_remote_serial_and_never_retries_a_write(monkeypatch):
+    remote = Device("hackrf", "a7", extra=(("remote", "tcp://pi:55132"),))
+    written = fake_soapy(monkeypatch, reads=False)
+    args = SimpleNamespace(args=remote.soapy_args(), key="bias_tx", state="off", cmd=[])
+    assert biastee.cmd_launch(args, None) == 0
+    assert written == [(remote.soapy_args(), "bias_tx", "false")]
+
+    def failed_write(self, key, value):
+        written.append((self.args, key, value))
+        raise RuntimeError("USB write failed")
+
+    sys.modules["SoapySDR"].Device.writeSetting = failed_write
+    args.state = "on"
+    assert biastee.cmd_launch(args, None) == 1
+    assert len(written) == 2
+
+
+def test_manual_switch_refuses_unidentified_rtl(monkeypatch, tmp_path):
+    from io import StringIO
+
+    from sdrbox import cli
+
+    f = tmp_path / "s.yaml"
+    f.write_text("devices:\n  rtl: {match: {driver: rtlsdr}}\nstations: {}\n")
+    monkeypatch.setattr(cli, "discover", lambda *a: [RTL])
+    written = fake_soapy(monkeypatch)
+    out = StringIO()
+    assert cli.main(["--config", str(f), "bias-tee", "set", "rtl", "on"], out) == 1
+    assert "no switchable" in out.getvalue() and not written

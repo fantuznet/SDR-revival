@@ -115,6 +115,7 @@ def test_read_reports_missing_tool_and_failures():
         (0x10, 0x0C, "external", "no signal on the clock input now"),
         (0x00, 0x00, "crystal", "replug"),
         (0x10, 0x00, "crystal", "no reference"),
+        (0x31, 0x00, "crystal", "no reference"),  # internal plan leaves PLL A unused
     ],
 )
 def test_clock_state(reg0, reg15, source, words):
@@ -219,7 +220,7 @@ def test_calibrate_shows_stored_value_and_clock(tmp_path):
     code, text = calibrate(tmp_path, Radio(record(1500), reg0=0x00, reg15=0x0C))
     assert code == 0
     assert "+1.500 ppm" in text
-    assert "locked to the external 10 MHz reference" in text
+    assert "PLLs locked to the external input" in text
 
 
 def test_calibrate_writes_after_confirm_and_saves_old_value(tmp_path):
@@ -386,7 +387,7 @@ def test_status_hackrf_clkin():
 
     r = fw.Radio(kind="hackrf", serial="abc")
     fw.probe_clocks([r], run)
-    assert r.clock.startswith("10 MHz reference detected")
+    assert r.clock.startswith("signal detected")
     r = fw.Radio(kind="hackrf", serial="abc")
     fw.probe_clocks([r], lambda a, t: (0, "CLKIN status: no clock signal detected"))
     assert "own crystal" in r.clock
@@ -484,3 +485,43 @@ def test_lib_errors(monkeypatch):
     monkeypatch.setattr(ac.ctypes, "CDLL", lambda name: Old())
     with pytest.raises(ac.AirspyError, match=r"1\.0\.10"):
         ac.Lib("x")
+
+
+@pytest.mark.parametrize(
+    "status, plan, why",
+    [
+        (0x80, 12, "initializing"),
+        (0x20, 12, "loss of lock"),
+        (0x40, 12, "loss of lock"),
+        (0x50, 0, "loss of lock"),
+        (0, 4, "Mixed PLL"),
+        (0, 8, "Mixed PLL"),
+    ],
+)
+def test_unstable_or_mixed_r2_is_not_verified(status, plan, why):
+    state = ac.clock_state(SERIAL, Radio(reg0=status, reg15=plan))
+    assert state.source == "unknown" and why in state.detail
+
+
+def test_loss_of_input_takes_priority_over_pll_unlock():
+    state = ac.clock_state(SERIAL, Radio(reg0=0x70, reg15=12))
+    assert (state.source, state.signal_now) == ("external", False)
+
+
+@pytest.mark.parametrize("line", ["[0] -> 0x100", "[0] -> 0x00 junk", "[0] -> 0x00\n[0] -> 0x10"])
+def test_register_requires_one_byte(line):
+    assert ac._register(SERIAL, 0, lambda *_: (0, line)) == (0, None)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "unknown",
+        "clock signal detected?",
+        "clock signal detected\nCLKIN status: no clock signal detected",
+    ],
+)
+def test_unrecognized_clkin_is_not_a_positive_result(message):
+    radio = fw.Radio(kind="hackrf", serial="abc")
+    fw.probe_clocks([radio], lambda *_: (0, "CLKIN status: " + message))
+    assert radio.clock_state == "unknown"

@@ -82,7 +82,7 @@
     let s = sign(r.measured_ppm, precise ? 3 : 1);
     if (!precise) return s + (r.clock === "external" ? ' (rough, lock unknown)' : ' (rough)');
     if (Number.isFinite(r.sigma_ppm)) s += ` <span class="muted">${r.sigma_ppm < 0.001 ? "σ &lt;0.001" : "± " + r.sigma_ppm.toFixed(3)}</span>`;
-    if (r.clock === "external") s += r.locked ? ' <span class="tag"><span class="dot ok"></span>locked</span>' : ' <span class="tag"><span class="dot fail"></span>not locked</span>';
+    if (r.clock === "external") s += r.locked ? ' <span class="tag"><span class="dot ok"></span>within tolerance</span>' : ' <span class="tag"><span class="dot fail"></span>outside tolerance</span>';
     else if (Math.abs(r.measured_ppm - (r.ppm || 0)) > 0.05) s += ` <span class="tag" title="the ppm: this radio runs with">uses ${sign(r.ppm || 0, 2)}</span>`;
     return s;
   }

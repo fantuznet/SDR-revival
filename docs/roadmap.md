@@ -105,9 +105,16 @@ and attach a dated [qualification record](support-levels.md) to each issue.
   ([#113](https://github.com/fantuznet/SDR-revival/issues/113)).
 - Connect Tracks to the traffic map and handle stale or missing positions
   ([#177](https://github.com/fantuznet/SDR-revival/issues/177)).
-  Sender-return alerts already use `back_after`. Evaluate level heatmaps
-  separately from automatic bearings
+  Sender-return alerts already use `back_after`. Plot sampled levels by
+  cell for the same radio, frequency and bandwidth. Automatic bearings
+  still need a qualified direction-finding receiver
   ([#114](https://github.com/fantuznet/SDR-revival/issues/114)).
+- Verify [clock inputs](clock-reference.md#checking-a-receiver-on-debian),
+  native sample rates and [antenna power](bias-tee.md) on a physical
+  [Airspy R2](https://github.com/fantuznet/SDR-revival/issues/10) and
+  [HackRF One with PortaPack](https://github.com/fantuznet/SDR-revival/issues/12).
+  Record firmware, USB enumeration, source indicator and independent
+  power measurements. Driver feedback alone cannot qualify hardware.
 
 ## v0.18.0 unattended operation
 

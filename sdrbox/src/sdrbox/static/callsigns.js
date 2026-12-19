@@ -64,11 +64,13 @@
     const r = await api(`/api/callsigns/${encodeURIComponent(call)}?window=30d`);
     if (!r.ok) return;
     const d = await r.json();
-    // The Tracking page follows APRS senders (?focus=aprs:CALL); the map
-    // takes no call to centre on, so it gets no link here.
-    const aprs = d.items.some((i) => i.source === "aprs");
-    const track = aprs ? ` <a class="small" href="/track?focus=${encodeURIComponent("aprs:" + d.call)}#p-tracks">Track on the Tracking page</a>` : "";
-    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(d.country || "")}</span>${track}</h3>
+    // A base call's history can also include other SSIDs and WSPR spots.
+    const aprs = d.items.find((i) => i.source === "aprs" && i.call.toUpperCase() === d.call);
+    const key = aprs && "aprs:" + aprs.call;
+    const track = key ? ` <a class="small" href="/track?focus=${encodeURIComponent(key)}#p-tracks">Track on the Tracking page</a>` : "";
+    const href = key && sdrboxMapLink.url(key, $("cs-window").value === "24h" ? 86400 : 604800);
+    const map = href ? ` · <a class="small" href="${esc(href)}">Show on map</a>` : "";
+    $("cs-detail").innerHTML = `<h3>${esc(d.call)} <span class="muted small">${esc(d.country || "")}</span>${track}${map}</h3>
       <div class="row" style="align-items:center">
         <label class="small"><input type="checkbox" id="cs-star" ${d.star ? "checked" : ""}> Star</label>
         <input id="cs-note" value="${esc(d.note)}" placeholder="Note (shared by all SSIDs of ${esc(d.base)})" style="flex:1;min-width:0">

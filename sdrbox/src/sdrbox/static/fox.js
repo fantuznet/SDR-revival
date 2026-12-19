@@ -46,7 +46,10 @@
       <div class="small muted" id="fx-location" role="status"></div>
       <div class="err small" id="fx-err"></div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px" id="fx-grid">
-        <div><div id="fx-est" class="small"></div><svg id="fx-plot" viewBox="0 0 300 300" style="width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:6px" role="img" aria-label="Readings and bearings" hidden></svg></div>
+        <div><div id="fx-est" class="small"></div>
+          <label id="fx-heat-option" class="small" hidden><input type="checkbox" id="fx-heat"> Level by place (no bearing)</label>
+          <div class="small" id="fx-scale" style="overflow-wrap:anywhere"></div>
+          <svg id="fx-plot" viewBox="0 0 300 300" style="width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:6px" role="img" aria-label="Readings and bearings" hidden></svg></div>
         <div style="max-height:340px;overflow:auto"><table id="fx-readings"></table>
           <div class="small" id="fx-export" style="margin-top:6px"></div></div>
       </div>
@@ -56,7 +59,9 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   const SPAN = 40, OFFSET = 250e3;  // tune beside the fox: no DC spike on it
+  const MAX_LEVEL_AGE_MS = 1500;  // the meter requests 10 rows per second
   let es = null, head = null, hist = [], peak = -200, cur = null, view = null, last = 0, sources = null;
+  let levelTimer = 0;
   let audio = null, osc = null, gainNode = null, beepTimer = 0;
   const when = (t) => sdrbox.when(t, {seconds: true});
   const info = (t, bad) => { $("fx-info").textContent = t; $("fx-info").className = bad ? "err small" : "muted small"; };
@@ -86,13 +91,32 @@
     return 10 * Math.log10(p / (b - a + 1));
   }
 
+  function freshLevel() {
+    return !!cur && es?.readyState === EventSource.OPEN && performance.now() - cur.at < MAX_LEVEL_AGE_MS;
+  }
+
+  function clearLevel() {
+    clearTimeout(levelTimer);
+    cur = null;
+    hist = [];
+    peak = -200;
+    $("fx-level").textContent = "— dB";
+    $("fx-rise").textContent = es ? "Waiting for a fresh reading" : "over floor —";
+    $("fx-bar").style.width = $("fx-peak").style.left = "0";
+    $("fx-spark").replaceChildren();
+    canMark();
+  }
+
   function show(lv) {
+    if (!Number.isFinite(lv)) { clearLevel(); return; }
     const now = Date.now() / 1000;
     hist.push([now, lv]);
     hist = hist.filter((h) => now - h[0] <= 60);
     const floor = Math.min(...hist.map((h) => h[1]));
     peak = Math.max(lv, peak - 0.3);  // ~3 dB/s at 10 rows/s
-    cur = {level: lv, floor, peak};
+    cur = {level: lv, floor, peak, at: performance.now()};
+    clearTimeout(levelTimer);
+    levelTimer = setTimeout(clearLevel, MAX_LEVEL_AGE_MS);
     const x = (v) => Math.min(1, Math.max(0, (v - floor) / SPAN));
     $("fx-level").textContent = `${lv.toFixed(1)} dB`;
     $("fx-rise").textContent = `+${(lv - floor).toFixed(1)} dB over the floor of the last minute · peak ${peak.toFixed(1)}`;
@@ -110,7 +134,7 @@
       osc = audio.createOscillator(); gainNode = audio.createGain();
       gainNode.gain.value = 0; osc.connect(gainNode).connect(audio.destination); osc.start();
       let s = false;
-      beepTimer = setInterval(() => { s = !s; gainNode.gain.setTargetAtTime(s && es ? 0.15 : 0, audio.currentTime, 0.01); }, 125);
+      beepTimer = setInterval(() => { s = !s; gainNode.gain.setTargetAtTime(s && freshLevel() ? 0.15 : 0, audio.currentTime, 0.01); }, 125);
     } else if (!on && audio) {
       clearInterval(beepTimer); audio.close(); audio = osc = gainNode = null;
     }
@@ -118,15 +142,16 @@
 
   function stop(msg) {
     if (es) { es.close(); es = null; }
+    head = null;
+    clearLevel();
     $("fx-stop").disabled = true; $("fx-go").textContent = "Start meter";
     if (msg) info(msg);
-    canMark();
   }
 
   // Mark needs something to keep: a level from the meter, a bearing, a place or a note.
   function canMark() {
     const typed = ["bearing", "lat", "lon", "note"].some((k) => $("fx-" + k).value.trim() !== "");
-    const ok = typed || !!(cur && es);
+    const ok = typed || freshLevel();
     $("fx-mark").disabled = !ok;
     $("fx-mark").title = ok ? "Keep this reading" : "Nothing to mark yet: start the meter, or type a bearing, a position or a note";
     $("fx-mark-why").textContent = ok ? "" : "Start the meter for a level, or type a bearing, a position or a note, then Mark.";
@@ -136,27 +161,40 @@
     const radio = $("fx-radio").value, f = parseFloat($("fx-freq").value);
     if (!radio || !(f > 0)) { info("Pick a radio and the fox's frequency.", true); return; }
     stop();
-    hist = []; peak = -200; head = null;
     const q = new URLSearchParams({source: "device:" + radio, freq: String(Math.round(f * 1e6 + OFFSET)), bins: "2048", fps: "10"});
     const url = "/api/spectrum/stream?" + q;
     es = new EventSource(url);
     $("fx-stop").disabled = false; $("fx-go").textContent = "Retune";
     info("starting…");
     es.addEventListener("start", (e) => {
+      if (e.currentTarget !== es) return;
+      clearLevel();
       head = JSON.parse(e.data);
       info(`${head.label} · fox at ${f} MHz (tuned ${(head.frequency / 1e6).toFixed(3)}) · ${(head.sample_rate / head.bins / 1e3).toFixed(1)} kHz per bin` +
         (head.source === "simulated" ? " · simulated band" : ""));
     });
-    es.addEventListener("row", (e) => { if (head) { show(level(JSON.parse(e.data))); if ($("fx-mark").disabled) canMark(); } });
-    es.addEventListener("end", (e) => { stop(`Stopped: ${JSON.parse(e.data).reason}.`); loadSources(); });
+    es.addEventListener("row", (e) => {
+      if (e.currentTarget !== es || !head) return;
+      show(level(JSON.parse(e.data)));
+      if ($("fx-mark").disabled) canMark();
+    });
+    es.addEventListener("end", (e) => {
+      if (e.currentTarget !== es) return;
+      stop(`Stopped: ${JSON.parse(e.data).reason}.`); loadSources();
+    });
     es.addEventListener("error", async (e) => {
+      if (e.currentTarget !== es) return;
       if (e.data) { stop(); info(JSON.parse(e.data).error, true); return; }
-      if (es && es.readyState === EventSource.CLOSED) {
+      if (es.readyState === EventSource.CLOSED) {
         stop();
         const r = await api(url + "&once=1").catch(() => null);
         let why = "the meter stopped";
         if (r && !r.ok) { try { why = (await r.json()).detail; } catch { /* keep */ } }
-        info(why, true); loadSources();
+        if (!es) { info(why, true); loadSources(); }
+      } else {
+        head = null;
+        clearLevel();
+        info("Meter disconnected. Reconnecting…", true);
       }
     });
   }
@@ -171,15 +209,56 @@
     draw();
   }
 
+  // One pass over the hunt's last 2,000 readings, at most 30 × 30 cells.
+  // Retain the strongest sample in each occupied cell. Empty cells stay blank.
+  function heatmap(points, project, extent) {
+    const cell = 10, cells = new Map();
+    const colours = ["#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"];
+    for (const p of points) {
+      const [x, y] = project(p).map((v) => Math.floor(v / cell) * cell);
+      const key = x + "," + y, prev = cells.get(key);
+      if (!prev || p.level >= prev.p.level) cells.set(key, {x, y, p});
+    }
+    const levels = [...cells.values()].map(({p}) => p.level);
+    const low = Math.min(...levels), high = Math.max(...levels);
+    const last = points.at(-1);
+    const bw = last.bandwidth_hz ? `${last.bandwidth_hz / 1000} kHz` : "width unknown";
+    const scale = low === high ? `${low} dB` :
+      `${low} to ${high} dB ${colours.map((c) => `<span style="color:${c}" aria-hidden="true">■</span>`).join("")}`;
+    $("fx-scale").innerHTML = `${last.freq / 1e6} MHz · ${esc(last.radio || "radio unknown")} · ${bw}
+      <div>${points.length} reading${points.length === 1 ? "" : "s"} · highest level per ${(extent * cell / 140).toFixed(1)} m cell · ${scale}</div>`;
+    let svg = "";
+    for (const {x, y, p} of cells.values()) {
+      const fraction = low === high ? 0.5 : (p.level - low) / (high - low);
+      const colour = colours[Math.round(fraction * (colours.length - 1))];
+      svg += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="${colour}" stroke="var(--muted)" stroke-width=".5">
+        <title>#${p.i + 1} · ${p.level} dB · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</title></rect>`;
+    }
+    return svg;
+  }
+
+  let heatChoice = null, heatHunt = null;
   function plot() {
-    const pts = view.readings.map((r, i) => ({...r, i})).filter((r) => r.lat !== undefined);
-    const est = view.estimate && view.estimate.ok ? view.estimate : null;
+    const placed = view.readings.map((r, i) => ({...r, i})).filter((r) => sdrboxMapLink.position(r.lat, r.lon));
+    const samples = placed.filter((r) => r.bearing == null && Number.isFinite(r.level) && Number.isFinite(r.freq));
+    const last = samples.at(-1);
+    if (heatHunt !== view.hunt) { heatHunt = view.hunt; heatChoice = null; }
+    const heat = !!last && (heatChoice ?? !placed.some((p) => p.bearing != null));
+    $("fx-heat-option").hidden = !last;
+    $("fx-heat").checked = heat;
+    $("fx-scale").textContent = "";
+    $("fx-plot").setAttribute("aria-label", heat ? "Measured levels by place" : "Readings and bearings");
+    // Use only comparable measurements, including when revisiting a hunt
+    // whose older readings did not record channel width.
+    const pts = heat ? samples.filter((r) => r.freq === last.freq && r.radio === last.radio &&
+      r.bandwidth_hz === last.bandwidth_hz) : placed;
+    const est = !heat && view.estimate && view.estimate.ok ? view.estimate : null;
     const all = pts.map((p) => [p.lat, p.lon]);
     if (est) all.push([est.lat, est.lon]);
     // The box only when it is near the hunt: 50 km away it would shrink the
     // readings to a dot (the line above says where it is).
     const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.32, (a[1] - b[1]) * 111.32 * Math.cos(a[0] * Math.PI / 180));
-    const homeNear = view.home && all.length && Math.max(...all.map((p) => km(p, [view.home.lat, view.home.lon]))) <
+    const homeNear = !heat && view.home && all.length && Math.max(...all.map((p) => km(p, [view.home.lat, view.home.lon]))) <
       3 * Math.max(0.2, ...all.map((p) => Math.max(...all.map((q) => km(p, q)))));
     if (homeNear) all.push([view.home.lat, view.home.lon]);
     if (!pts.length) return "";
@@ -190,6 +269,9 @@
     let ext = Math.max(50, ...m.map(([x, y]) => Math.max(Math.abs(x), Math.abs(y)))) * 1.25;
     if (est) ext = Math.max(ext, est.spread_m * 1.2);
     const P = ([x, y]) => [150 + x / ext * 140, 150 - y / ext * 140];
+    const scale = ext >= 2000 ? `${(ext / 1000).toFixed(1)} km` : `${Math.round(ext)} m`;
+    const caption = `<text x="6" y="294" font-size="10" style="fill:var(--muted)">edge ≈ ${scale} · north up</text>`;
+    if (heat) return heatmap(pts, (p) => P(xy(p.lat, p.lon)), ext) + caption;
     const rise = (r) => r.level !== undefined && r.floor !== undefined ? r.level - r.floor : 0;
     const maxRise = Math.max(1, ...pts.map(rise));
     let svg = "";
@@ -210,8 +292,7 @@
       svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" style="fill:var(--fail);stroke:var(--fail)" fill-opacity=".12"/>
         <path d="M${x - 7} ${y - 7}L${x + 7} ${y + 7}M${x - 7} ${y + 7}L${x + 7} ${y - 7}" style="stroke:var(--fail)" stroke-width="2.5"><title>Where the bearings cross</title></path>`;
     }
-    const scale = ext >= 2000 ? `${(ext / 1000).toFixed(1)} km` : `${Math.round(ext)} m`;
-    return svg + `<text x="6" y="294" font-size="10" style="fill:var(--muted)">edge ≈ ${scale} · north up</text>`;
+    return svg + caption;
   }
 
   function draw() {
@@ -226,13 +307,13 @@
         (e.why ? `<div class="warn-text">${esc(e.why)}</div>` : "");
     } else if (e) est = `<span class="warn-text">${esc(e.why)}</span>`;
     else est = `<span class="muted">Two bearings from different places give a crossing.</span>`;
-    if (s) est += `<div>Strongest so far: #${s.index + 1}, +${s.rise_db} dB over its floor${s.lat !== undefined ? ` at ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}` : ""}.</div>`;
+    if (s) est += `<div>Reading #${s.index + 1} had the highest rise in this hunt (+${s.rise_db} dB over its floor)${s.lat !== undefined ? ` at ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}` : ""}.</div>`;
     $("fx-est").innerHTML = est;
     const drawn = plot();
     $("fx-plot").innerHTML = drawn;
     // No empty 300 px box before the first reading with a place: the line above says what comes.
-    $("fx-plot").hidden = !drawn;
-    if (!drawn) $("fx-est").innerHTML += `<div class="muted">Readings with a position and a bearing draw a map here.</div>`;
+    $("fx-plot").toggleAttribute("hidden", !drawn);
+    if (!drawn) $("fx-est").innerHTML += `<div class="muted">Mark a position with a level or bearing to plot readings here.</div>`;
     const rows = view.readings;
     sdrbox.patch($("fx-readings"), rows.length
       ? "<tr><th>#</th><th>When</th><th>dB</th><th>+floor</th><th>°</th><th>Place</th><th></th></tr>" + rows.map((r, i) => `<tr>
@@ -261,7 +342,13 @@
     $("fx-err").textContent = "";
     const body = {hunt: $("fx-hunt").value.trim() || "fox", freq: Math.round(parseFloat($("fx-freq").value) * 1e6),
       radio: $("fx-radio").value || undefined, note: $("fx-note").value.trim() || undefined};
-    if (cur && es) Object.assign(body, {level: +cur.level.toFixed(1), floor: +cur.floor.toFixed(1), peak: +cur.peak.toFixed(1)});
+    if (freshLevel()) Object.assign(body, {level: +cur.level.toFixed(1), floor: +cur.floor.toFixed(1),
+      peak: +cur.peak.toFixed(1), bandwidth_hz: +$("fx-bw").value});
+    else if (cur) {
+      // Background tabs can delay the expiry timer beyond the next click.
+      clearLevel();
+      if ($("fx-mark").disabled) return;
+    }
     for (const k of ["bearing", "lat", "lon"]) { const v = $("fx-" + k).value; if (v !== "") body[k] = parseFloat(v); }
     if (body.lat !== undefined) body.where = $("fx-lat").dataset.where || "typed";
     // Cleared now, not after the answer: the next bearing may be typed meanwhile.
@@ -287,6 +374,11 @@
 
   $("fx-go").addEventListener("click", start);
   $("fx-stop").addEventListener("click", () => stop("Stopped."));
+  // Do not attach an old sample to new receiver settings.
+  for (const id of ["fx-freq", "fx-radio", "fx-bw"]) $(id).addEventListener("input", () => {
+    if (es) stop("Settings changed. Start the meter again to measure at these settings.");
+  });
+  $("fx-heat").addEventListener("change", () => { heatChoice = $("fx-heat").checked; draw(); });
   $("fx-mark").addEventListener("click", mark);
   $("fx-beep").addEventListener("change", (e) => beepOn(e.target.checked));
   $("fx-hunt").addEventListener("change", () => load($("fx-hunt").value.trim()));
@@ -329,12 +421,13 @@
   });
   // Other panels (signal hunter catches) send a frequency to hunt.
   document.addEventListener("sdrbox-fox", (e) => {
+    if (es) stop();
     $("fx-freq").value = (e.detail.freq / 1e6).toFixed(4);
     box.scrollIntoView({block: "start"});
     info(`Fox frequency set to ${$("fx-freq").value} MHz: pick a free radio and press Start meter.`);
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden && es && !$("fx-beep").checked) stop("Paused while the page was hidden."); });
-  window.addEventListener("pagehide", () => { if (es) es.close(); });
+  window.addEventListener("pagehide", () => { if (es) stop("Stopped."); });
 
   sdrbox.panels.push({ render() {
     if (!sources) loadSources();

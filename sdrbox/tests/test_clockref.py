@@ -529,7 +529,7 @@ def test_cache_falls_back_to_a_writable_file_and_caps_entries(tmp_path):
 
 def test_busy_radio_shows_its_last_reading(tmp_path):
     cache = clockref.Cache([tmp_path / "c.json"])
-    cache.save([reading("external", 1_000.0, detail="locked to the external 10 MHz reference")])
+    cache.save([reading("external", 1_000.0, detail="PLLs locked to the external input")])
     busy = fw.Radio(kind="hackrf", serial=HACKRF, board="HackRF One", users=["sdrdsp (pid 42)"])
     never = fw.Radio(kind="airspy", serial=AIRSPY, users=["openwebrx (pid 9)"])
     mini = fw.Radio(kind="airspy", serial="m", board="Airspy Mini")
@@ -594,7 +594,7 @@ def test_sdrbox_clock_text_and_json(tmp_path):
     text = out.getvalue()
     assert code == 0
     assert "HackRF One 3f3a2b4f" not in text  # the label uses the serial's end
-    assert "reference signal present, not in use yet (read " in text
+    assert "input signal present, source unconfirmed (read " in text
     assert "stations file: hackrf clock: external -> agrees" in text
     assert "gpsd: off" in text and "docs/clock-reference.md" in text
     out = io.StringIO()
@@ -658,12 +658,12 @@ def test_firmware_status_shows_last_known_and_internal_mismatch(tmp_path):
     args = SimpleNamespace(offline=True, json=False, config=stations(tmp_path, "internal"))
     fw.cmd_status(args, out, fake_tools(), sysfs=tmp_path / "x", proc=tmp_path / "y")
     text = out.getvalue()
-    assert "clock: 10 MHz reference detected on CLKIN" in text
+    assert "clock: signal detected on CLKIN" in text
     assert "devices: hackrf says `clock: internal`, but HackRF One" in text
     # The reading was kept: a busy HackRF now shows it with its time.
     found = fw.Radio(kind="hackrf", serial=HACKRF, users=["sdrdsp (pid 3)"])
     fw.remember_clocks([found])
-    assert found.clock.startswith("last known ") and "10 MHz reference detected" in found.clock
+    assert found.clock.startswith("last known ") and "signal detected" in found.clock
     rows = bladerf.status_rows([blade()])
     assert "clock_state" in rows[0] and "clock" in rows[0]
 
@@ -1026,3 +1026,166 @@ def test_remote_serial_cannot_borrow_local_clock_or_health(api):
     assert not api.tools.calls and not api.ext.health()
     assert result["devices"][0]["state"] == "unknown"
     assert "remote" in result["devices"][0]["reading"]["why_old"]
+
+
+def _airspy(res):
+    return next(d for d in res["devices"] if d["name"] == "airspy")
+
+
+def test_local_probe_does_not_mark_same_serial_on_edge_as_live(api):
+    local = api.manager.resolved["airspy"]
+    edge = replace(
+        local,
+        spec=replace(local.spec, name="edge"),
+        device=replace(local.device, extra=(("node", "remote"),)),
+    )
+    api.manager.resolved = {"airspy": local, "edge": edge}
+    result = api.post("/api/clock/probe?device=airspy").json()
+    assert result["observed"] == 1
+    for response in (result, api.get("/api/clock").json()):
+        local_row, remote_row = response["devices"]
+        assert local_row["reading"]["live"] == bool(response["observed"])
+        assert local_row["reading"]["state"] == "external"
+        assert remote_row["state"] == remote_row["reading"]["state"] == "unknown"
+        assert not remote_row["reading"]["live"] and remote_row["agrees"] is None
+    assert [check.device for check in api.ext.health()] == ["airspy"]
+
+
+def test_receiver_replaced_before_probe_response_cannot_borrow_reading(api, monkeypatch):
+    local = api.manager.resolved["airspy"]
+
+    def replace_receiver(readings):
+        api.manager.resolved["airspy"] = replace(
+            local, device=replace(local.device, extra=(("node", "remote"),))
+        )
+
+    monkeypatch.setattr(api.ext.cache, "save", replace_receiver)
+    result = api.post("/api/clock/probe?device=airspy").json()
+    assert result["observed"] == 0
+    assert _airspy(result)["reading"]["state"] == "unknown"
+    assert not api.manager.leases.all()
+
+
+def test_exception_revokes_only_targeted_clock_edits(api):
+    api.ext.stations_file = SimpleNamespace(writable=lambda: None)
+    result = api.post("/api/clock/probe").json()
+    assert _airspy(result)["editable"]
+
+    def broken(*args):
+        raise RuntimeError("USB failure")
+
+    api.ext.runner = broken
+    with pytest.raises(RuntimeError, match="USB failure"):
+        api.post("/api/clock/probe?device=airspy")
+    result = api.get("/api/clock").json()
+    assert not _airspy(result)["editable"]
+    assert next(d for d in result["devices"] if d["name"] == "hackrf")["editable"]
+    body = dict(device="airspy", serial=AIRSPY, previous="external", clock="internal")
+    assert api.post("/api/clock/expectation", json=body).status_code == 409
+    assert not api.manager.leases.all()
+
+
+def test_selective_probe_and_failure_never_revalidate_stale_results(api):
+    url = "/api/clock/probe?device=airspy"
+    assert api.post("/api/clock/probe?device=missing").status_code == 404
+    assert api.tools.calls == []
+    res = api.post(url).json()
+    assert res["observed"] == 1
+    assert _airspy(res)["reading"]["live"]
+    assert {argv[0] for argv in api.tools.calls} == {"airspy_info", "airspy_si5351c"}
+    assert not _airspy(api.get("/api/clock").json())["reading"]["live"]
+
+    def unstable(argv, timeout):
+        if argv[0] == "airspy_si5351c" and argv[-2] == "0":
+            return 0, "[  0] -> 0x20"
+        return api.tools(argv, timeout)
+
+    api.ext.runner = unstable
+    failed = api.post(url).json()
+    air = _airspy(failed)
+    assert not failed["observed"] and not air["reading"]["live"]
+    assert "loss of lock" in air["reading"]["why_old"]
+    assert air["agrees"] is None and not any(row.device == "airspy" for row in api.ext.health())
+    assert api.post("/api/clock/probe?device=hackrf").json()["observed"] == 1
+    assert _airspy(api.get("/api/clock").json())["agrees"] is None
+    api.ext.runner = api.tools
+    assert _airspy(api.post(url).json())["agrees"] is True
+    assert not api.manager.leases.all()
+
+
+def test_soapy_airspy_dropped_zeros_need_exact_usb_evidence(api, monkeypatch):
+    radio = api.manager.resolved["airspy"]
+    short = AIRSPY[1:]
+    full = "0" + short
+    api.manager.resolved["airspy"] = replace(radio, device=replace(radio.device, serial=short))
+    url = "/api/clock/probe?device=airspy"
+    assert not api.post(url).json()["observed"] and not api.tools.calls
+    usb = dict(kind="airspy", serial="AIRSPY SN:" + full, busnum="1", devnum="3")
+    monkeypatch.setattr(fw, "usb_devices", lambda root: [usb])
+
+    def unpadded(argv, timeout):
+        code, output = api.tools(argv, timeout)
+        return code, output.replace(AIRSPY, full)
+
+    api.ext.runner = unpadded
+    assert api.post(url).json()["observed"] == 1
+    assert all(call[1:3] == ["-s", "0x" + full] for call in api.tools.calls)
+
+
+def test_clock_expectation_requires_recent_exact_idle_probe_and_editor(
+    api, example_config_path, tmp_path
+):
+    from sdrbox.editor import StationsFile
+
+    url = "/api/clock/expectation"
+    change = dict(device="airspy", serial=AIRSPY, previous="external", clock="internal")
+    assert api.post(url, json=change).status_code == 403
+    path = tmp_path / "stations.yaml"
+    path.write_bytes(Path(example_config_path).read_bytes())
+    before = cfg.load(path)
+    api.ext.stations_file = StationsFile(path)
+    assert api.post(url, json=change).status_code == 409
+    assert _airspy(api.post("/api/clock/probe?device=airspy").json())["editable"]
+    api.tools.calls.clear()
+    key = key_of(api.manager, "airspy")
+    lease = api.manager.leases.acquire(key, "spectrum")
+    assert api.post(url, json=change).status_code == 409
+    api.manager.leases.release(key, "spectrum", lease)
+    assert api.post(url, json=dict(change, serial="abcd")).status_code == 409
+    assert api.post(url, json=dict(change, clock="tcxo")).status_code == 422
+    assert api.post(url, json=dict(change, device="hackrf")).status_code == 409
+    assert cfg.load(path) == before
+    result = api.post(url, json=change)
+    assert result.status_code == 200, result.text
+    assert _airspy(result.json())["clock"] == "internal"
+    assert not _airspy(result.json())["editable"]
+    assert api.post(url, json=change).status_code == 409
+    assert not api.manager.leases.all() and not api.tools.calls
+    after = cfg.load(path)
+    changed = replace(before.devices["airspy"], clock="internal")
+    assert after == replace(before, devices={**before.devices, "airspy": changed})
+    assert api.manager.config.devices["airspy"] == changed
+    assert cfg.load(next(tmp_path.glob("*.bak"))) == before
+
+
+def test_clock_edit_does_not_discard_ppm_or_newer_file(api, tmp_path):
+    from sdrbox.editor import StationsFile
+
+    spec = api.manager.config.devices["airspy"]
+    path = tmp_path / "stations.yaml"
+    path.write_text("devices:\n  airspy: {match: {driver: airspy}, ppm: 2}\n")
+    api.ext.stations_file = StationsFile(path)
+    api.post("/api/clock/probe?device=airspy")
+    url = "/api/clock/expectation"
+    change = dict(device="airspy", serial=AIRSPY, previous="external", clock="internal")
+    assert api.post(url, json=change).status_code == 422
+    assert not api.manager.leases.all()
+    assert api.manager.config.devices["airspy"] == spec
+    api.manager.reload(cfg.load(path))
+    api.post("/api/clock/probe?device=airspy")
+    change.update(previous="internal", clock="external")
+    res = api.post(url, json=change)
+    assert res.status_code == 422 and "ppm" in res.json()["detail"]
+    assert not api.manager.leases.all()
+    assert not list(tmp_path.glob("*.bak"))
+    assert cfg.load(path).devices["airspy"].ppm == 2

@@ -17,7 +17,9 @@ max_db. That range follows the signal slowly (a few seconds), so the
 waterfall's colours stay steady while the dB values stay true: a row's dB in
 bin i is min_db + data[i] / 255 * (max_db - min_db).
 
-Levels are dBFS per bin: a full-scale tone on a bin reads 0 dB. The header
+Levels are dBFS per bin: a full-scale tone on a bin reads 0 dB. Each row
+reports the strongest bin (peak_dbfs) and the estimated white noise density
+(floor_dbfs_hz) before quantisation. The header
 gives "units" and "enbw_bins", the window's equivalent noise bandwidth in
 bins (1.5 for Hann), so a reader can turn bins into channel power: the sum of
 the bins' linear power across a channel divided by enbw_bins, or a noise
@@ -52,6 +54,16 @@ RANGE_ALPHA = 0.03
 
 class SpectrumError(ValueError):
     pass
+
+
+def confirm_rate(dev, rx: int, rate: float) -> None:
+    """An ignored sample rate would put both frequency and noise density off."""
+    try:
+        actual = float(dev.getSampleRate(rx, 0))
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise SpectrumError("cannot confirm the radio's sample rate") from exc
+    if not (actual > 0 and abs(actual - rate) <= 1):
+        raise SpectrumError(f"requested {rate:g} S/s, driver reported {actual:g} S/s")
 
 
 # -- sources: each yields (t, iq) with iq at least n complex samples long -------------
@@ -157,7 +169,7 @@ def radio(
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .devices import parse_spec
+    from .devices import airspy_native_rate, parse_spec
 
     spec = parse_spec(spec_text)
     if spec.kind == "file":
@@ -171,16 +183,15 @@ def radio(
             f"cannot open {spec_text}: {exc or 'not found'}. Is it plugged in, or held by "
             "another program (OpenWebRX+, SDR++, a decoder)?"
         ) from None
+    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
+        try:
+            airspy_native_rate(dev, SOAPY_SDR_RX, rate)
+        except ValueError as exc:
+            raise SpectrumError(str(exc)) from None
     for key, value in settings:
         dev.writeSetting(key, value)
-    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
-        offered = [float(r) for r in dev.listSampleRates(SOAPY_SDR_RX, 0)]
-        if offered and not any(abs(rate - r) < 1 for r in offered):
-            raise SpectrumError(
-                f"this Airspy samples at {' or '.join(f'{r / 1e6:g}' for r in sorted(offered))} "
-                f"MS/s, not {rate / 1e6:g}"
-            )
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
+    confirm_rate(dev, SOAPY_SDR_RX, rate)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
     if ppm and dev.hasFrequencyCorrection(SOAPY_SDR_RX, 0):
         dev.setFrequencyCorrection(SOAPY_SDR_RX, 0, ppm)
@@ -256,6 +267,27 @@ def enbw_bins(win: np.ndarray) -> float:
     return float(len(w) * np.sum(w * w) / np.sum(w) ** 2)
 
 
+def levels(db: np.ndarray, rate: float, bins: int, enbw: float, frames: int) -> dict:
+    """Tone-scaled Welch bins in the selected span, before display clipping.
+
+    For white complex Gaussian noise, each bin's mean power over k independent
+    FFTs follows a gamma distribution. Its median is below the mean. Correct
+    for that bias using the exact ratio for one FFT and the Wilson-Hilferty
+    approximation for k >= 2. Only noise is divided by the noise bandwidth.
+    """
+    if not math.isfinite(rate) or rate <= 0:
+        raise SpectrumError("sample rate must be positive and finite")
+    peak = float(np.max(db))
+    median = float(np.median(db))
+    if not math.isfinite(peak) or not math.isfinite(median):
+        raise SpectrumError("non-finite FFT power")
+    ratio = math.log(2) if frames == 1 else (1 - 1 / (9 * frames)) ** 3
+    return {
+        "floor_dbfs_hz": median - 10 * math.log10(enbw * rate / bins * ratio),
+        "peak_dbfs": peak,
+    }
+
+
 def power_db(iq: np.ndarray, bins: int, average: int, win: np.ndarray) -> np.ndarray:
     """Welch power spectrum in dB (full scale), fftshifted."""
     frames = min(average, max(1, len(iq) // bins))
@@ -269,14 +301,31 @@ def quantise(db: np.ndarray, lo: float, hi: float) -> np.ndarray:
     return np.clip((db - lo) / max(hi - lo, 1e-6) * 255.0, 0, 255).astype(np.uint8)
 
 
-def rows(source: Iterator, bins: int, average: int, ranger: Ranger | None = None) -> Iterator[dict]:
+def rows(
+    source: Iterator,
+    bins: int,
+    average: int,
+    ranger: Ranger | None = None,
+    *,
+    rate: float | None = None,
+) -> Iterator[dict]:
     win = np.hanning(bins).astype(np.float32)
+    enbw = enbw_bins(win)
     ranger = ranger or Ranger()
     for t, iq in source:
         db = power_db(iq, bins, average, win)
+        reading = {}
+        if rate is not None:
+            values = levels(db, rate, bins, enbw, min(average, len(iq) // bins))
+            # The display clamps zero power at -200 dBFS. A silent recording
+            # has no measurable peak or density at that numerical limit.
+            reading = {
+                k: round(v, 2) if values["peak_dbfs"] > -199 else None for k, v in values.items()
+            }
         lo, hi = ranger.update(db)
         yield {
             "type": "row",
+            **reading,
             "t": round(float(t), 3),
             "min_db": round(lo, 1),
             "max_db": round(hi, 1),
@@ -302,7 +351,7 @@ def stream(
     n = 0
     start = clock()
     reason = "end of recording"
-    for row in rows(source, bins, average):
+    for row in rows(source, bins, average, rate=header.get("sample_rate")):
         if pace:
             due = start + n / fps
             wait = due - clock()
@@ -343,7 +392,7 @@ def open_stream(args) -> tuple[Iterator, dict]:
     elif args.source:
         if not args.freq:
             raise SpectrumError("a radio needs --freq")
-        from .devices import check_tuning, parse_spec
+        from .devices import airspy_rate, check_tuning, parse_spec
 
         spec = parse_spec(args.source)
         if spec.kind == "file":
@@ -354,12 +403,16 @@ def open_stream(args) -> tuple[Iterator, dict]:
         settings = _settings(args.setting)
         try:  # the frequency the radio tunes, with the converter boards set
             check_tuning(spec.kind, freq + up, rate, dict(settings))
+            if spec.kind == "airspy" and args.rate is None:
+                rate = airspy_rate(spec.soapy_args())
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
         src = radio(args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm)
         kind = "radio"
     else:
         raise SpectrumError("give --simulate or --source")
+    if not math.isfinite(rate) or rate <= 0:
+        raise SpectrumError("sample rate must be positive and finite")
     header = {
         "frequency": freq,
         "sample_rate": rate,
@@ -371,6 +424,12 @@ def open_stream(args) -> tuple[Iterator, dict]:
         "window": "hann",
         "enbw_bins": round(enbw_bins(np.hanning(bins)), 4),
     }
+    if n * args.fps > rate:
+        header["warning"] = (
+            f"{args.average} × {bins} samples take {n / rate:.3f} s per row. "
+            f"A live radio can supply at most {rate / n:.2f} rows/s. "
+            "Reduce FFT size or averaging."
+        )
     return src, header
 
 

@@ -69,7 +69,8 @@ from .processio import bounded_communicate, run_control
 from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
-TUNE_RATE = {"rtlsdr": 2_400_000, "airspy": 2_500_000, "hackrf": 4_000_000, "bladerf": 4_000_000}
+# Airspy R2 and Mini share one driver but no native rates. Let sdrdsp ask.
+TUNE_RATE = {"rtlsdr": 2_400_000, "airspy": None, "hackrf": 4_000_000, "bladerf": 4_000_000}
 HUNT_FREQ = {"315": 315e6, "433": 433.92e6, "868": 868.3e6, "915": 915e6}
 SNR_KEYS = ("snr",)  # decoder fields comparable across gains (rssi is not)
 FLUSH_S = 300.0
@@ -193,10 +194,12 @@ def sdrdsp_target(dev: Device) -> str:
     return f"{dev.driver}:{','.join(args)}" if args else dev.driver
 
 
-def tune_argv(python: str, target: str, freq: float, rate: int, cands: list[dict], *,
+def tune_argv(python: str, target: str, freq: float, rate: int | None, cands: list[dict], *,
               mode: str, around: int | None, policy: dict, settings: dict[str, str],
               band: tuple[float, float] | None = None, scenario: str | None = None) -> list[str]:  # fmt: skip
-    argv = [python, "-m", "sdrdsp", "autotune", target, str(int(freq)), "--rate", str(rate)]
+    argv = [python, "-m", "sdrdsp", "autotune", target, str(int(freq))]
+    if rate is not None:
+        argv += ["--rate", str(rate)]
     argv += ["--mode", mode, "--candidates", json.dumps(cands, separators=(",", ":"))]
     argv += ["--headroom", f"{policy['headroom_db']:g}", "--knee", f"{policy['knee_db']:g}"]
     if around is not None:
@@ -475,7 +478,7 @@ class Gain(Extension):
             "band_key": bkey,
             "freq": freq,
             "offset": offset,
-            "rate": int(st.rate or TUNE_RATE[driver]) if st.run != "decoder" else TUNE_RATE[driver],
+            "rate": int(st.rate) if st.rate and st.run != "decoder" else TUNE_RATE[driver],
             "setting": dec.setting,
             "source": dec.source,
             "needs_tune": dec.needs_tune,
@@ -1063,8 +1066,10 @@ def cmd_gain(args, out) -> int:
         if not data["radios"]:
             out.write("Nothing tuned yet.\n")
             return 0
-        out.write("| Radio | Band | Setting | Source | Floor rise | SNR | Headroom | Tuned |\n")
-        out.write("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+        out.write(
+            "| Radio | Band | Setting | Source | Floor (dBFS/Hz) | Floor rise | SNR | Headroom | Tuned |\n"
+        )
+        out.write("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
         for radio, r in sorted(data["radios"].items()):
             for bkey, rec in sorted(r.get("bands", {}).items()):
                 m = rec.get("measure") or {}
@@ -1076,7 +1081,8 @@ def cmd_gain(args, out) -> int:
                 src = "pinned" if rec.get("pin") else rec.get("method", "-")
                 lab = rec.get("pin_label") if rec.get("pin") else rec.get("label", "-")
                 out.write(
-                    f"| {radio} | {bkey} | {lab} | {src} | {m.get('rise_db', '-')} dB | "
+                    f"| {radio} | {bkey} | {lab} | {src} | {m.get('floor_dbfs_hz', '-')} | "
+                    f"{m.get('rise_db', '-')} dB | "
                     f"{m.get('snr_db', '-')} dB | {m.get('headroom_db', '-')} dB | {when} |\n"
                 )
         return 0
@@ -1146,6 +1152,8 @@ def cmd_gain(args, out) -> int:
         store, r.device.key, driver, bkey, result, "full" if args.full else "quick", cands
     )
     out.write(f"{args.device} {bkey}: {rec['label']} ({result.get('reason')})\n")
+    if result.get("floor_dbfs_hz") is not None:
+        out.write(f"Noise floor {result['floor_dbfs_hz']} dBFS/Hz\n")
     for w in result.get("warnings") or []:
         out.write(f"warning: {w}\n")
     return 0

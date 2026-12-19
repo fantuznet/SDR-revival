@@ -195,7 +195,21 @@ def save_tune(store: Store, radio: str, driver: str, bkey: str, result: dict, me
     best = gainmodel.normalize(driver, result["best"]["setting"])
     meas = {
         k: result.get(k)
-        for k in ("floor_db", "floor_ref_db", "rise_db", "snr_db", "headroom_db", "reason")
+        for k in (
+            "rate",
+            "bins",
+            "enbw_bins",
+            "floor_dbfs_hz",
+            "floor_ref_dbfs_hz",
+            "peak_dbfs",
+            "floor_db",
+            "floor_ref_db",
+            "rise_db",
+            "snr_db",
+            "headroom_db",
+            "reason",
+        )
+        if k in result
     }
     meas["warnings"] = result.get("warnings") or []
     with store.edit() as data:
@@ -210,7 +224,19 @@ def save_tune(store: Store, radio: str, driver: str, bkey: str, result: dict, me
         # steps the sweep found overloading: trials never go there
         rec["ladder_bad"] = [s.get("label") for s in result.get("steps", []) if not s.get("usable")]
         rec["steps"] = [
-            {k: s.get(k) for k in ("label", "floor_db", "top_dbfs", "snr_db", "usable", "why")}
+            {
+                k: s.get(k)
+                for k in (
+                    "label",
+                    "floor_db",
+                    "floor_dbfs_hz",
+                    "peak_dbfs",
+                    "top_dbfs",
+                    "snr_db",
+                    "usable",
+                    "why",
+                )
+            }
             for s in result.get("steps", [])
         ]
         hist = rec.setdefault("history", [])

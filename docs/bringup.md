@@ -38,20 +38,19 @@ clock input.
 
 ### Radios that take the 10 MHz
 
-| Radio | Input | What it wants | How to check it is locked |
+| Radio | Input | What it wants | What you can check |
 | --- | --- | --- | --- |
-| HackRF One | CLKIN (SMA) | 10 MHz square, 3.3 V, never above 3.3 V or below 0 V; high impedance ([HackRF docs](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)) | `hackrf_clock -i` says "clock signal detected"; it switches over when a receive or transmit starts |
+| HackRF One | CLKIN (SMA) | 10 MHz square, 3.3 V, never above 3.3 V or below 0 V; high impedance ([HackRF docs](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)) | `hackrf_clock -i` says "clock signal detected"; stock firmware selects at stream start. Check shared P22 and [PortaPack routing](clock-reference.md#checking-a-receiver-on-debian) first |
 | bladeRF x115 | J71 pin 1, ground on J72 pin 2 | 10 MHz (or 1PPS) square, 1.8 V CMOS, 3.3 V tolerant; Nuand fed a 3.3 V GPSDO through a 10 dB attenuator ([Nuand](https://www.nuand.com/?p=4871)) | `bladeRF-cli -e "set vctcxo_tamer 10MHz"`, wait 10 minutes, `print trimdac`; then `flash_init_cal 115 <trim>` stores the trim so it starts calibrated even without the GPSDO |
-| Airspy R2 | 10 MHz clock input on the board's header (not an SMA) | 3.3 V logic | check the pinout on [airspy.com](https://airspy.com/airspy-r2/) before wiring; the bench below tells whether it locked |
+| Airspy R2 | MCX reference input | [10 MHz, 3.3 V CMOS](https://github.com/airspy/airspyone_host/wiki/Troubleshooting#how-to-check-external-clock-is-active) for the [R2](https://airspy.com/airspy-r2/) firmware plan. Verify the level at the receiver | Check input selection and PLL status after USB startup |
 | RTL-SDR Blog V3, NESDR | none (only by modifying the board) | | measured against the reference, `ppm:` in the stations file |
 
 Mark the radios that run from the reference with `clock: external` in the
 stations file. sdrbox then refuses a `ppm:` for them (they need none), and
 `sdrbox bench --carrier` fails them if they read more than 0.2 ppm off,
-which means the reference is not reaching them (cable, level, or a radio
-that does not switch). For the bladeRF, tame once and store the trim, then
+which warrants checking the reference path and measurement quality. For the bladeRF, tame once and store the trim, then
 leave it as `clock: internal` with its measured ppm (normally close to 0).
-`sdrbox clock` shows which clock each radio runs from right now, compares it
+`sdrbox clock` reports the evidence available from each idle radio, compares it
 with `clock:`, and shows the GPSDO's fix and PPS when gpsd sees its receiver
 ([clock-reference.md](clock-reference.md)).
 

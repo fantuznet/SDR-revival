@@ -36,6 +36,7 @@ With --events, rx, multi and record print one JSON object per line on stdout
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
@@ -142,6 +143,29 @@ def cmd_devices(args):
         print(f"\n(could not list attached devices: {exc})")
 
 
+def _rx_meter(rx):
+    """Report channel power only while the IQ probe is consuming samples."""
+    previous = 0
+
+    def report():
+        nonlocal previous
+        reading = "unavailable"
+        try:
+            count = rx.level.nitems_read(0)
+            level = rx.level_db()
+        except (AttributeError, RuntimeError):
+            # A missing or stopped GNU Radio probe must not stop the audio.
+            pass
+        else:
+            # Receiver.level_db() floors zero power at -200 dBFS.
+            if count > previous and math.isfinite(level) and level > -200:
+                reading = f"{level:6.1f} dBFS"
+            previous = count
+        sys.stderr.write(f"  level {reading}\n")
+
+    return report
+
+
 def cmd_rx(args):
     from gnuradio import gr
 
@@ -177,12 +201,7 @@ def cmd_rx(args):
         f"(offset {offset / 1e3:+.1f} kHz) -> {args.out}",
         file=sys.stderr,
     )
-    meter = (
-        (lambda: print(f"  level {rx.level_db():6.1f} dBFS", file=sys.stderr))
-        if args.meter
-        else None
-    )
-    _run(tb, args.seconds, meter)
+    _run(tb, args.seconds, _rx_meter(rx) if args.meter else None)
 
 
 def _threshold(args):

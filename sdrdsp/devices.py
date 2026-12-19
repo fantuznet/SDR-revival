@@ -61,12 +61,13 @@ DEVICES = {
         rates=(2e6, 4e6, 8e6, 10e6, 16e6, 20e6),
         default_rate=8e6,
         default_gain=30,
-        gain_range=(0, 116),  # Soapy sums LNA, VGA and AMP
+        gain_range=(0, 116),  # Soapy control range, including the nominal 14 dB AMP step
         tx=True,
         tx_gain_range=(0, 47),  # VGA only; the amp (about 11 dB) needs --allow-amp
         tx_default_gain=0,
-        notes="RX amp stays off unless you add --setting amp=1; it is easy to overload. "
-        "Antenna port power (3.3 V, 50 mA): --setting bias_tx=true.",
+        notes="SoapyHackRF can enable the RF amplifier at overall RX gain 52 or higher. "
+        "Per-stage sweeps control AMP separately (0 off, 14 on). "
+        "Antenna power is independent (3.0-3.3 V, 50 mA max): --setting bias_tx=true.",
     ),
     "bladerf": Device(
         driver="bladerf",
@@ -98,15 +99,15 @@ RATE_LIMITS = {
 }
 
 
-def airspy_rate(soapy_args: str) -> float:
-    """Choose the lowest native receive rate advertised by this R2 or Mini."""
+def airspy_native_rate(radio, rx: int, requested: float | None = None) -> float:
+    """Choose or verify a native rate on the open Airspy before applying settings.
+
+    SoapyAirspy can echo the requested rate before libairspy has tried to
+    set it. An unsupported rate can silently leave the previous rate active.
+    """
     from itertools import islice
 
     try:
-        import SoapySDR as soapy
-
-        radio = soapy.Device(soapy_args)
-        rx = soapy.SOAPY_SDR_RX
         # Newer modules can implement only getSampleRateRange. Accept only
         # discrete rates. A broad range cannot identify which model is attached.
         rates = []
@@ -118,10 +119,27 @@ def airspy_rate(soapy_args: str) -> float:
                     rates.append(float(span.minimum()))
     except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
         raise ValueError(f"Could not query Airspy sample rates: {exc}") from None
-    for rate in AIRSPY_RATES:
-        if any(abs(r - rate) < 1 for r in rates):
-            return rate
-    raise ValueError("The Airspy driver did not advertise a supported R2 or Mini sample rate.")
+    offered = [rate for rate in AIRSPY_RATES if any(abs(r - rate) < 1 for r in rates)]
+    if not offered:
+        raise ValueError("The Airspy driver did not advertise a supported R2 or Mini sample rate.")
+    if requested is None:
+        return offered[0]
+    if requested not in offered:
+        choices = " or ".join(f"{r / 1e6:g}" for r in offered)
+        raise ValueError(f"this Airspy samples at {choices} MS/s, not {requested / 1e6:g}")
+    return requested
+
+
+def airspy_rate(soapy_args: str) -> float:
+    """Choose the lowest native receive rate advertised by this R2 or Mini."""
+    try:
+        import SoapySDR as soapy
+
+        radio = soapy.Device(soapy_args)
+        rx = soapy.SOAPY_SDR_RX
+    except (ImportError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"Could not query Airspy sample rates: {exc}") from None
+    return airspy_native_rate(radio, rx)
 
 
 def rate_problem(kind: str, rate: float) -> str:

@@ -332,7 +332,7 @@ def bias_rows(conf, resolved: dict, demo: bool) -> list[dict[str, Any]]:
         sup = biastee.support(driver)
         setting = spec.bias_tee
         why = {
-            True: "bias_tee: true on the radio: on for every job",
+            True: "bias_tee: true on the radio, subject to station overrides",
             False: "bias_tee: false on the radio",
             None: "off: not set on the radio",
         }[setting]

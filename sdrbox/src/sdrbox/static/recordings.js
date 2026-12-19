@@ -3,7 +3,7 @@
 // Protected recordings (Keep mark, annotations, .keep folders) and files
 // still being written are never deleted.
 (() => {
-  const {esc, api} = sdrbox;
+  const {esc, api, hz} = sdrbox;
   const box = document.createElement("div");
   box.innerHTML = `<h2>Clean up recordings</h2>
     <div class="card">
@@ -60,13 +60,23 @@
     if (!r.ok) return;
     const {items, scan} = await r.json();
     const limited = scan && scan.truncated;
+    const hasSigMF = items.some((i) => i.sigmf);
+    const details = (i) => {
+      if (!hasSigMF) return "";
+      const freq = i.frequency === 0 ? "0 Hz" : hz(i.frequency) || "–";
+      const rate = hz(i.sample_rate).replace("Hz", "S/s") || "–";
+      const duration = i.seconds == null ? "–" : +i.seconds.toPrecision(6) + " s";
+      return `<td>${esc(freq)}</td><td>${esc(rate)}</td><td>${esc(duration)}</td>`;
+    };
     $("rc-folder-view").innerHTML = `<h3>${esc(folder)} <span class="muted small">${items.length} shown</span>
         <select id="rc-sort" class="small" aria-label="Sort">${["oldest", "newest", "largest"].map((s) => `<option ${s === sort ? "selected" : ""}>${s}</option>`).join("")}</select>
         <button class="small" id="rc-close">Close</button></h3>
       <div style="max-height:280px;overflow:auto"><table>
-        <tr><th></th><th>Recording</th><th>Size</th><th>Changed</th><th></th></tr>
+        <tr><th></th><th>Recording</th>${hasSigMF ? "<th>Frequency</th><th>Rate</th><th>Duration</th>" : ""}<th>Size</th><th>Changed</th><th></th></tr>
         ${items.map((i) => `<tr><td>${i.protected || i.recent ? "" : `<input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.name)}">`}</td>
-          <td class="small"><code>${esc(i.name)}</code></td><td>${size(i.bytes)}</td><td class="small">${esc(sdrbox.when(i.modified))}</td>
+          <td class="small"><code>${esc(i.name)}</code>
+            ${i.capture_id && sdrbox.openCapture ? `<br><a href="#p-captures" data-capture="${esc(i.capture_id)}">Open in Captures</a>` : ""}</td>
+          ${details(i)}<td>${size(i.bytes)}</td><td class="small">${esc(sdrbox.when(i.modified))}</td>
           <td class="small">${i.recent ? `<span class="tag">being written</span>` : ""}${i.protected ? `<span class="tag">${esc(i.protected)}</span>` : ""}
             ${i.sigmf && i.protected !== "annotated" && i.protected !== ".keep folder" ? `<button class="small" data-keep="${esc(i.id)}" data-on="${i.protected === "kept" ? 0 : 1}">${i.protected === "kept" ? "Unkeep" : "Keep"}</button>` : ""}</td></tr>`).join("")}
       </table></div>
@@ -129,6 +139,13 @@
     preview({folders, older_than: $("rc-age").value, larger_than: $("rc-size").value || undefined});
   });
   $("rc-folder-view").addEventListener("click", async (e) => {
+    const link = e.target.closest("a[data-capture]");
+    if (link) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      sdrbox.openCapture(link.dataset.capture);
+      return;
+    }
     const b = e.target.closest("button[data-keep]");
     if (!b) return;
     b.disabled = true;

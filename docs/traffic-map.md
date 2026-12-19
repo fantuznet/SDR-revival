@@ -56,6 +56,27 @@ tiles at once from the box. Very wide views use a coarser street layer to
 keep the visible tile count at or below 160. This leaves the receiver and
 traffic coordinates unchanged.
 
+### Open a sender
+
+Open `/map?focus=aprs:HB9XYZ-9` to select one sender, centre the map on
+its latest position and open the details. The key matches the full
+`kind:ident` used by [Tracks](tracks.md#tracks), including the APRS SSID.
+A bookmarked centre and zoom in the URL fragment take precedence. Use
+**Center** to return to the marker or **follow** to keep it centred.
+
+Links from Tracks carry the table or timeline window in seconds. The
+APRS callsign log passes up to seven days. A link can temporarily reveal
+a hidden layer and change the time window without replacing saved choices.
+**Show full path** highlights up to 400 positions in the window, ending at
+the replay time when replaying. Clear it to use the ordinary trail length.
+Repeated positions at the same spot share a marker.
+
+The details mark a position **stale** after 5 minutes for aircraft,
+30 minutes for ships and 1 hour for other tracks. If there is no position,
+check the time window, replay slider and filter. Busy windows can leave
+out older decodes. The map skips invalid coordinates and the decoder's
+zero latitude, zero longitude placeholder.
+
 ## Data
 
 The positions come from the message store (kept 30 days by default,
@@ -82,6 +103,8 @@ ISS).
 
 ```text
 GET /map                          the page
+    ?focus=adsb:4b1805            select a sender
+    &window=21600                 optional time selector value in seconds
 GET /api/map/traffic              tracks per layer
     ?window=3600                  seconds back from `until` (60 s .. 7 days)
     &until=<unix time>            end of the window (default now)
@@ -93,7 +116,9 @@ A track is `{id, kind, layer, ident, label, stations, first, last, count,
 points: [[time, lat, lon, alt_m], ...], km, bearing, ...}` with the newest
 position's course, speed, symbol and so on. `positions.position_of(kind,
 data)` in sdrbox turns any decoded message into a position; other features
-use it too.
+use it too. Track IDs use the decoder kind, so ACARS tracks on the
+`other` layer have the prefix `acars:`. APRS objects use `aprs:obj:`
+followed by the object name.
 
 ## Ideas not built yet
 

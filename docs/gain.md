@@ -77,8 +77,11 @@ The first rule that applies wins:
 
 Settings are stored per radio *serial number* (so two RTL sticks keep their
 own) and per *band*: 2 m, 70 cm, ISM 433, ADS-B, airband, FM broadcast,
-weather satellites, and so on (`sdrbox/src/sdrbox/gainmodel.py` lists them; anything
-else falls in a bucket about 10 % wide, like `~300M`). What sits in front
+weather satellites, and so on. The list in `sdrbox/src/sdrbox/gainmodel.py`
+includes an HF fallback below 30 MHz. Outside named bands the key is
+the nearest MHz. For example, 300.4 MHz uses `~300M` and 300.6 MHz
+uses `~301M`. Half-MHz ties go to the even key. Existing pins and
+measurements keep their original keys. What sits in front
 of the radio is part of the key: an upconverter, direct sampling, the
 XB-200 or a powered mast preamp (bias tee) change the noise, so they get
 their own setting. A station moved to another band is tuned for that band
@@ -113,7 +116,7 @@ background and changes the setting only with good evidence.
 
 ## How the tuner picks a step
 
-`sdrdsp autotune` opens the radio once and walks a *ladder* of settings
+`sdrdsp autotune` keeps the radio open while walking a *ladder* of settings
 from least to most gain. The ladders raise the front-end stages first
 (they set the noise figure) and the baseband stages last: the RTL tuner
 table, Airspy linearity 0 to 21, HackRF LNA 0 to 32 then VGA then LNA 40
@@ -127,6 +130,22 @@ then rxvga2. At each step it captures a short burst and measures:
 - spurs that grow two to three times faster than the gain (third-order
   intermodulation: overload that does not clip yet), and strong signals
   that grow much less than the gain (compression)
+
+Each step also reports an estimated noise density (`floor_dbfs_hz`) and
+the strongest spectral bin (`peak_dbfs`) on the
+[live spectrum scale](dashboard.md#comparing-noise-measurements).
+Both use mean power over the FFT blocks, so short bursts can affect
+them. The gain decision still uses the burst-resistant, per-bin
+`floor_db` for the knee and SNR. `top_dbfs` measures the largest sample
+for headroom. A full sweep reports the median density and highest
+spectral peak across tuning points for each gain. Older saved results
+without density show a dash until the next tune.
+
+Airspy tuning defaults to the lowest supported rate advertised by
+the receiver, usually 2.5 MS/s on an R2 or 3 MS/s on a Mini. An explicit
+`--rate` must also be advertised by the attached model. Spectrum and
+noise captures apply the same check before sending antenna power settings.
+The SoapyAirspy sample-rate readback alone can echo an unsupported request.
 
 A step is *usable* when nothing clips, peaks keep `headroom_db` (3 dB)
 below full scale, and no intermodulation or compression has started at it
@@ -173,7 +192,7 @@ times even this out over days, and the thresholds are deliberately high.
 The **Gain & sensitivity** panel on **Spectrum & RF** (`/spectrum`) shows, per radio: the stages and their
 ranges, what each station runs with and where the setting came from (its
 own, pinned, tuned, trial, default), the stored settings per band with
-floor rise, SNR, headroom, age and decodes per setting, and for the HackRF
+floor in dBFS/Hz, floor rise, SNR, headroom, age and decodes per setting, and for the HackRF
 and bladeRF their TX stages and the TX page's caps.
 
 - **Tune now**: a quick tune or full sweep at a frequency, with a chart of

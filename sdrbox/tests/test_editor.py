@@ -180,3 +180,21 @@ def test_api_refuses_a_decoder_the_radio_cannot_run_before_saving(edit_client, s
     r = c.put("/api/stations/x", json={"station": {**st, "decoder": "direwolf"}})
     assert r.status_code == 422 and "untick Start at boot" in r.json()["detail"]
     assert sf.path.read_text() == text
+
+
+def test_late_reload_cannot_revert_a_newer_clock_policy(sf):
+    manager = Manager(cfg.load(sf.path), SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    manager.refresh()
+    older = sf.upsert(
+        "ism", {"device": "nesdr", "run": "decoder", "decoder": "rtl_433", "freq": "868.3M"}
+    )
+    with pytest.raises(EditError, match="stations file changed"):
+        manager.save_clock_expectation("airspy", manager.resolved["airspy"], "internal", sf)
+    assert not manager.leases.all()
+    manager.reload(older.config)
+    manager.save_clock_expectation("airspy", manager.resolved["airspy"], "internal", sf)
+    manager.reload(older.config)
+    assert manager.config == cfg.load(sf.path)
+    assert manager.config.stations["ism"].freq == 868_300_000
+    assert manager.resolved["airspy"].spec.clock == "internal"
+    assert not manager.leases.all()

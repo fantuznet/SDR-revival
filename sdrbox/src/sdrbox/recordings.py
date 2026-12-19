@@ -40,6 +40,7 @@ import contextlib
 import errno
 import hashlib
 import json
+import math
 import os
 import secrets
 import shutil
@@ -542,7 +543,7 @@ def _decode_meta(raw: bytes) -> dict[str, Any]:
         raise _MetadataError("metadata too large")
     try:
         doc = json.loads(raw)
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise _MetadataError("metadata is not valid JSON") from exc
     if not isinstance(doc, dict):
         raise _MetadataError("metadata is not a JSON object")
@@ -564,9 +565,11 @@ def _load_meta_fd(fd: int, budget: _MetadataBudget | None = None) -> dict[str, A
             budget.take(size)
         os.lseek(fd, 0, os.SEEK_SET)
         with os.fdopen(os.dup(fd), "rb") as fh:
-            raw = fh.read(MAX_METADATA_BYTES + 1)
-        if budget is not None and len(raw) > size:
-            budget.take(len(raw) - size)
+            raw = fh.read(size + 1)
+        if len(raw) > size:
+            raise _MetadataError("metadata grew past the reserved byte limit")
+        if len(raw) < size:
+            raise _MetadataError("metadata shrank during the scan")
     except OSError as exc:
         raise _MetadataError(f"metadata cannot be read: {exc}") from exc
     return _decode_meta(raw)
@@ -603,31 +606,51 @@ def _descriptor_matches_bytes(fd: int, expected: bytes) -> bool:
         os.lseek(fd, position, os.SEEK_SET)
 
 
-def _load_meta(meta: Path, budget: _MetadataBudget | None = None) -> dict[str, Any]:
+def _load_meta(meta: _File, budget: _MetadataBudget) -> dict[str, Any]:
     """Read one SigMF document without allowing metadata to exhaust memory."""
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = fileio.open_readonly_shared(meta) if _IS_WINDOWS else os.open(meta, flags)
+        fd = fileio.open_readonly_shared(meta.path) if _IS_WINDOWS else os.open(meta.path, flags)
     except OSError as exc:
         raise _MetadataError(f"metadata cannot be read: {exc}") from exc
     try:
-        current = os.fstat(fd)
-        if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
-            raise _MetadataError("metadata is not a single-link regular file")
-        return _load_meta_fd(fd, budget)
+        if not _same_open_file(meta, os.fstat(fd), fd):
+            raise _MetadataError("metadata changed or is not a single-link regular file")
+        doc = _load_meta_fd(fd, budget)
+        if not _same_open_file(meta, os.fstat(fd), fd):
+            raise _MetadataError("metadata changed during scan")
+        return doc
     finally:
         os.close(fd)
 
 
-def _protected_meta(meta: Path, budget: _MetadataBudget | None = None) -> str | None:
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
-        doc = _load_meta(meta, budget)
-    except _MetadataError as exc:
-        # Fail closed: cleanup must not delete a recording whose annotations or
-        # keep flag could not be inspected.
-        return str(exc)
-    return _protection(doc)
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _capture_details(doc: dict, data_file: _File | None) -> dict:
+    """Retain only numeric display fields from the existing protection read."""
+    from .workbench import capture_seconds
+
+    g = doc.get("global", {})
+    caps = doc.get("captures")
+    first = caps[0] if isinstance(caps, list) and caps and isinstance(caps[0], dict) else {}
+    rate = _number(g.get("core:sample_rate"))
+    if rate is not None and rate <= 0:
+        rate = None
+    size = data_file.size if data_file and data_file.links == 1 else None
+    return {
+        "frequency": _number(first.get("core:frequency")),
+        "sample_rate": rate,
+        "seconds": capture_seconds(size, g.get("core:datatype", ""), rate),
+    }
 
 
 def item_id(folder: str, rel: str) -> str:
@@ -738,17 +761,27 @@ def scan_folder(
         ordered = ordered[:MAX_SCAN_ITEMS_PER_FOLDER]
     out = []
     for key, files in ordered:
-        paths = [f.path for f in files]
+        if cancel is not None and cancel.is_set():
+            raise ScanCancelled("recordings scan cancelled")
+        paths = {f.path: f for f in files}
         rel = key.relative_to(top).as_posix()
         meta = Path(str(key) + ".sigmf-meta")
         sigmf = meta in paths
         why = None
+        details = {}
+        if sigmf:
+            try:
+                doc = _load_meta(paths[meta], metadata_budget)
+            except _MetadataError as exc:
+                # Fail closed if the keep flag or annotations could not be inspected.
+                why = str(exc)
+                if why == "metadata scan byte limit reached":
+                    status.reasons.add("metadata byte limit")
+            else:
+                why = _protection(doc)
+                details = _capture_details(doc, paths.get(meta.with_suffix(".sigmf-data")))
         if any(key.parent == k or key.parent.is_relative_to(k) for k in kept_dirs):
             why = ".keep folder"
-        elif sigmf:
-            why = _protected_meta(meta, metadata_budget)
-            if why == "metadata scan byte limit reached":
-                status.reasons.add("metadata byte limit")
         mtime = max(f.modified for f in files)
         out.append(
             {
@@ -761,6 +794,7 @@ def scan_folder(
                 "modified": mtime,
                 "age_s": max(0.0, now - mtime),
                 "sigmf": sigmf,
+                **details,
                 "protected": why,
                 "recent": now - mtime < MIN_AGE_S,
             }
@@ -1310,6 +1344,14 @@ def make_extension(args, config, manager):
             @app.get("/api/recordings/items")
             def items(folder: str, sort: str = "oldest", limit: int = 200):
                 found = guard(self.rec.items, folder, sort, limit)
+                catalog = getattr(self.manager, "capture_catalog", None)
+                if catalog is not None:
+                    indexed = catalog.indexed_paths()
+                    for item in found:
+                        if item["sigmf"] and item.get("seconds"):
+                            meta = self.rec.data / folder / (item["name"] + "-meta")
+                            if meta in indexed:
+                                item["capture_id"] = indexed[meta]
                 return {"items": found, "scan": self.rec.scan_status(folder)}
 
             @app.post("/api/recordings/preview")

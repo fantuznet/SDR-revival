@@ -79,6 +79,49 @@ def test_enbw_turns_bins_into_channel_power():
     assert 10 * np.log10(quarter / sigma2) == pytest.approx(-6.02, abs=0.4)
 
 
+@pytest.mark.parametrize("rate", [256e3, 2.048e6])
+def test_same_recording_has_one_density_and_one_tone_power(tmp_path, rate):
+    """White-noise power scales with bandwidth. A bin-centred tone stays fixed."""
+    from sdrdsp import autotune, noisemap, waterfall
+
+    n = 16384
+    rng = np.random.default_rng(999)
+    noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * np.sqrt(rate * 1e-11 / 2)
+    iq = noise + 0.25 * np.exp(2j * np.pi * 32e3 / rate * np.arange(n))
+    meta = sigmf_io.write_samples(tmp_path / "density", iq, rate, 145e6)
+    for bins in (256, 1024, 4096):
+        frames = n // bins
+        source = sp.recording(meta, n, fps=10)
+        _, samples = next(source)
+        row = next(sp.rows(iter([(0, samples)]), bins, frames, rate=rate))
+        wf = waterfall.compute(meta, rows=1, bins=bins, ffts_per_row=frames, accel="off")
+        tuned = autotune.measure(samples, rate, bins=bins)
+        mapped = noisemap.analyse(samples, rate=rate, bins=bins)
+        for result in (row, wf, tuned, mapped):
+            assert result["floor_dbfs_hz"] == pytest.approx(-110, abs=0.25)
+            assert result["peak_dbfs"] == pytest.approx(20 * np.log10(0.25), abs=0.05)
+        assert wf["units"] == "dBFS"
+        assert wf["enbw_bins"] == pytest.approx(sp.enbw_bins(np.hanning(bins)), abs=0.0001)
+        assert mapped["peak_db"] == pytest.approx(
+            mapped["peak_dbfs"] - 10 * np.log10(wf["enbw_bins"]), abs=0.001
+        )
+        assert tuned["floor_db"] == autotune.measure(samples, bins=bins)["floor_db"]
+        source.close()
+
+
+def test_density_corrects_single_fft_median_and_rejects_bad_rate():
+    bins = 4096
+    rate = 1e6
+    rng = np.random.default_rng(24)
+    iq = (rng.standard_normal(bins) + 1j * rng.standard_normal(bins)) * np.sqrt(1e-5 / 2)
+    row = next(sp.rows(iter([(0, iq)]), bins, 1, rate=rate))
+    assert row["floor_dbfs_hz"] == pytest.approx(-110, abs=0.35)
+    silent = next(sp.rows(iter([(0, np.zeros_like(iq))]), bins, 1, rate=rate))
+    assert silent["floor_dbfs_hz"] is None and silent["peak_dbfs"] is None
+    with pytest.raises(sp.SpectrumError, match="sample rate"):
+        next(sp.rows(iter([(0, iq)]), bins, 1, rate=0))
+
+
 def test_ranger_follows_slowly_but_rises_fast():
     r = sp.Ranger(alpha=0.1)
     lo, hi = r.update(np.full(100, -80.0))
@@ -202,6 +245,14 @@ def test_cli_rejects_bad_input():
     assert "needs --freq" in run("--source", "airspy").stderr
 
 
+def test_long_fft_averages_warn_without_changing_settings():
+    p = run("--simulate", "--rate", "100k", "--bins", "4096", "--average", "32", "--frames", "1")
+    header, row, _ = map(json.loads, p.stdout.splitlines())
+    assert header["average"] == 32 and header["fps"] == 10
+    assert "1.311 s" in header["warning"] and "0.76 rows/s" in header["warning"]
+    assert row["floor_dbfs_hz"] < -90 and -25 < row["peak_dbfs"] < -20
+
+
 def test_radio_needs_soapy(monkeypatch):
     monkeypatch.setitem(sys.modules, "SoapySDR", None)
     with pytest.raises(sp.SpectrumError, match="python3-soapysdr"):
@@ -227,6 +278,9 @@ class FakeSoapy:
 
     def setSampleRate(self, d, c, r):
         self.rate = r
+
+    def getSampleRate(self, d, c):
+        return self.rate
 
     def setFrequency(self, d, c, f):
         self.log.append(("freq", f))
@@ -272,6 +326,24 @@ def test_radio_reads_through_soapy(monkeypatch):
     assert FakeSoapy.log[0] == ("open", "driver=rtlsdr,serial=1")
     assert ("setting", "biastee", "true") in FakeSoapy.log and ("gain", 20) in FakeSoapy.log
     assert FakeSoapy.log[-1] == ("deactivate",)
+
+
+@pytest.mark.parametrize("actual", [None, np.nan, 2e6])
+def test_unconfirmed_rate_never_produces_a_density(monkeypatch, actual):
+    import types
+
+    from sdrdsp import autotune
+
+    class WrongRate(FakeSoapy):
+        def getSampleRate(self, d, c):
+            return actual
+
+    mod = types.SimpleNamespace(Device=WrongRate, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    with pytest.raises(sp.SpectrumError, match=r"sample rate|driver reported"):
+        next(sp.radio("rtlsdr", 100e6, 1e6, None, 1024, 10))
+    with pytest.raises(sp.SpectrumError, match=r"sample rate|driver reported"):
+        autotune.SoapyCapture("rtlsdr", 100e6, 1e6, {})
 
 
 def test_cli_refuses_rates_the_radio_would_silently_ignore():
@@ -350,3 +422,33 @@ def test_airspy_mini_rate_on_an_r2_is_refused(monkeypatch):
     monkeypatch.setitem(sys.modules, "SoapySDR", mod)
     with pytest.raises(sp.SpectrumError, match=r"2\.5 or 10 MS/s, not 3"):
         next(sp.radio("airspy", 100e6, 3e6, None, 1024, 10))
+
+
+@pytest.mark.parametrize("rates,expected", [([10e6, 2.5e6], 2.5e6), ([6e6, 3e6], 3e6)])
+def test_spectrum_auto_selects_native_airspy_rate(monkeypatch, rates, expected):
+    import types
+
+    from sdrdsp.__main__ import build_parser
+
+    class Airspy(FakeSoapy):
+        def listSampleRates(self, d, c):
+            return rates
+
+    mod = types.SimpleNamespace(Device=Airspy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    args = build_parser().parse_args(["spectrum", "--source", "airspy:serial=42", "--freq", "100M"])
+    source, header = sp.open_stream(args)
+    assert header["sample_rate"] == expected
+    assert len(next(source)[1]) == args.bins * args.average
+    source.close()
+
+
+def test_missing_airspy_rates_fail_before_settings(monkeypatch):
+    import types
+
+    mod = types.SimpleNamespace(Device=FakeSoapy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    FakeSoapy.log = []
+    with pytest.raises(sp.SpectrumError, match="did not advertise"):
+        next(sp.radio("airspy", 100e6, 2.5e6, None, 1024, 10, [("biastee", "true")]))
+    assert FakeSoapy.log == [("open", "driver=airspy")]

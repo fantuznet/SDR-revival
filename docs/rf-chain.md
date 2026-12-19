@@ -54,7 +54,7 @@ flowchart TB
     scope --> split["Splitter or<br/>distribution amplifier"]
     split -->|"3.3 V square"| hclk["HackRF One<br/>CLKIN (SMA)"]
     split -->|"via 10 dB attenuator<br/>1.8 V CMOS, 3.3 V tolerant"| bclk["bladeRF x115<br/>J71 pin 1 (tamer)"]
-    split -->|"3.3 V logic<br/>(pinout to verify)"| aclk["Airspy R2<br/>clock header"]
+    split -->|"Verify input level and load"| aclk["Airspy R2<br/>MCX clock input"]
     gpsdo -->|"1PPS (optional)"| la["Logic analyzer<br/>timing checks"]
     rtl["RTL sticks<br/>(no clock input)"] -.->|"measured, not locked:<br/>sdrbox calibrate ppm --dab"| cal["ppm: in the<br/>stations file"]
     hclk & bclk & aclk -->|"clock: external"| bench["sdrbox bench --carrier /<br/>calibrate ppm: within 0.2 ppm"]
@@ -64,7 +64,9 @@ A sine-wave GPSDO output of +7 to +13 dBm swings negative and must not go
 straight into a 3.3 V clock input: square it up (a distribution amplifier
 with CMOS outputs) or check the input's tolerance first. A splitter divides
 the level (a 2-way splitter loses about 3.5 dB per output), so measure the
-level at each radio's end of the cable.
+level at each radio's end of the cable. The HackRF One shares CLKIN
+and P22 pin 2. Check [PortaPack routing](clock-reference.md#checking-a-receiver-on-debian)
+before connecting a reference. Never drive both inputs together.
 
 ## Edge nodes and TDOA
 

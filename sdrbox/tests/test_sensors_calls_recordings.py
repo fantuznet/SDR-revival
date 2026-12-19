@@ -392,6 +392,62 @@ def test_scan_and_overview(tmp_path):
         rec.items("projects")
 
 
+def test_recording_details_share_the_bounded_metadata_read(tmp_path, monkeypatch):
+    data, client = _rec_client(tmp_path)
+    folder = data / "recordings" / "nested"
+    meta = json.dumps(
+        {
+            "global": {"core:datatype": "ci16_le", "core:sample_rate": 48_000},
+            "captures": [{"core:frequency": 0}],
+            "annotations": [{"core:sample_start": 1}],
+        }
+    )
+    _file(folder / "short.sigmf-meta", 0, 86400, meta)
+    _file(folder / "short.sigmf-data", 41, 86400)
+    _file(folder / "missing.sigmf-meta", 0, 86400, meta)
+    _file(
+        folder / "bad.sigmf-meta",
+        0,
+        86400,
+        '{"global":{"core:sample_rate":1e500,"core:datatype":[]},"captures":[true]}',
+    )
+    reads = []
+    load = recordings._load_meta
+
+    def count_reads(ref, budget):
+        reads.append(ref.path)
+        return load(ref, budget)
+
+    monkeypatch.setattr(recordings, "_load_meta", count_reads)
+    assert client.get("/api/recordings").is_success
+    rows = client.get("/api/recordings/items?folder=recordings").json()["items"]
+    assert len(reads) == len(set(reads)) == len(rows)
+    rows = {row["name"]: row for row in rows}
+    short = rows["nested/short.sigmf"]
+    assert short["seconds"] == 10 / 48000  # neither the metadata nor a partial sample
+    assert short["sample_rate"] == 48000 and short["frequency"] == 0
+    assert short["protected"] == "annotated"
+    assert not short.get("capture_id")  # workbench is disabled
+    assert rows["nested/missing.sigmf"]["seconds"] is None
+    assert rows["nested/bad.sigmf"]["frequency"] is None
+    assert rows["nested/bad.sigmf"]["sample_rate"] is None
+
+
+def test_changed_metadata_is_protected_and_never_used_for_display(tmp_path, monkeypatch):
+    data = _data(tmp_path)
+    load = recordings._load_meta
+
+    def replace_after_scan(ref, budget):
+        if ref.path.name == "c.sigmf-meta":
+            ref.path.write_text('{"global":{"core:sample_rate":48000}}')
+        return load(ref, budget)
+
+    monkeypatch.setattr(recordings, "_load_meta", replace_after_scan)
+    items = recordings.Recordings(data).items("recordings")
+    changed = next(row for row in items if row["name"] == "aprs/c.sigmf")
+    assert "changed" in changed["protected"] and not changed.get("sample_rate")
+
+
 def test_windows_recording_scan_uses_full_path_identity(tmp_path, monkeypatch):
     target = tmp_path / "capture.cu8"
     target.write_bytes(b"capture")

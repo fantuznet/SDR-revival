@@ -4,11 +4,13 @@
     sdrdsp autotune airspy 137.9M --mode full --band 137M:138M   every step
     sdrdsp autotune simulate 433.92M --scenario busy             no radio needed
 
-The radio is opened once and walked up a *ladder* of gain settings, from
+One open radio walks a *ladder* of gain settings, from
 least to most gain (sdrbox passes each radio's real stages with
 --candidates; without it the overall gain goes up in 3 dB steps). At every
 step a short capture gives:
 
+    floor_dbfs_hz   estimated noise density for comparison with a live row
+    peak_dbfs       strongest Welch bin (tone scale)
     floor_db   median noise level (dBFS per FFT bin, the median over FFT
                blocks, so bursts do not lift it)
     top_dbfs   strongest sample: how close the ADC is to full scale
@@ -50,6 +52,8 @@ import time
 
 import numpy as np
 
+from .spectrum import MAX_BINS, MIN_BINS, confirm_rate, enbw_bins, levels
+
 NFFT = 1024
 EDGE = 0.1
 CLIP = 0.99
@@ -61,9 +65,14 @@ SIGNAL_DB = 10.0
 # -- measuring ----------------------------------------------------------------
 
 
-def measure(x: np.ndarray) -> dict:
-    """Floor, headroom, clipping and a median PSD of one capture."""
-    nfft = min(NFFT, max(16, len(x)))
+def measure(x: np.ndarray, rate: float | None = None, *, bins: int = NFFT) -> dict:
+    """Floor, headroom, clipping and a median PSD of one capture.
+
+    Supply the sample rate for comparable density and tone measurements.
+    """
+    if not MIN_BINS <= bins <= MAX_BINS or len(x) < 16:
+        raise ValueError("invalid FFT size or short gain capture")
+    nfft = min(bins, len(x))
     blocks = max(1, len(x) // nfft)
     win = np.hanning(nfft).astype(np.float32)
     seg = x[: blocks * nfft].reshape(blocks, nfft) * win
@@ -78,11 +87,20 @@ def measure(x: np.ndarray) -> dict:
     keep[nfft // 2 - 2 : nfft // 2 + 3] = False  # DC spike
     mid = db[keep]
     floor = float(np.median(mid))
+    reading = {}
+    if rate is not None:
+        # Maintain the burst-resistant gain decision and compare the same
+        # mean power spectrum as noisemap and live, from the same FFTs.
+        enbw = enbw_bins(win)
+        mean_power = np.fft.fftshift(p.mean(axis=0))[keep]
+        coherent = 10 * np.log10(mean_power * enbw + 1e-20)
+        reading = levels(coherent, rate, nfft, enbw, blocks)
     top = float(np.max(np.abs(x))) if len(x) else 0.0
     clip = (
         float(np.mean((np.abs(x.real) >= CLIP) | (np.abs(x.imag) >= CLIP)) * 100) if len(x) else 0.0
     )
     return {
+        **reading,
         "floor_db": floor,
         "top_dbfs": 20 * math.log10(top) if top > 0 else -200.0,
         "clip_pct": clip,
@@ -193,15 +211,18 @@ class SoapyCapture:
     def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
         if soapy is None:
             import SoapySDR as soapy  # type: ignore[import-not-found]
-        from .devices import parse_spec
+        from .devices import airspy_native_rate, parse_spec
 
         self.soapy = soapy
         spec = parse_spec(spec_text)
         self.rx = soapy.SOAPY_SDR_RX
         self.dev = soapy.Device(spec.soapy_args())
+        if spec.kind == "airspy":
+            airspy_native_rate(self.dev, self.rx, rate)
         for k, v in {**spec.device.settings, **settings}.items():
             self.dev.writeSetting(k, str(v))
         self.dev.setSampleRate(self.rx, 0, rate)
+        confirm_rate(self.dev, self.rx, rate)
         self.rate = rate
         self.tune(freq)
         if self.dev.hasGainMode(self.rx, 0):
@@ -342,13 +363,18 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         for f in centres:
             if len(centres) > 1:
                 radio.tune(f)
-            parts.append(measure(radio.grab(dwell)))
+            samples = radio.grab(dwell)
+            if len(samples) < NFFT or not np.isfinite(samples).all() or not samples.any():
+                raise ValueError("gain capture was short, non-finite or silent")
+            parts.append(measure(samples, radio.rate))
         raw[i] = parts
         row = {
             "index": i,
             "label": ladder[i].get("label") or str(i),
             "total": total(i),
             "floor_db": round(float(np.median([p["floor_db"] for p in parts])), 2),
+            "floor_dbfs_hz": round(float(np.median([p["floor_dbfs_hz"] for p in parts])), 2),
+            "peak_dbfs": round(max(p["peak_dbfs"] for p in parts), 2),
             "top_dbfs": round(max(p["top_dbfs"] for p in parts), 2),
             "clip_pct": round(max(p["clip_pct"] for p in parts), 4),
         }
@@ -403,6 +429,12 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
         "best": {k: v for k, v in ladder[best["index"]].items()},
         "reason": reason,
         "warnings": warnings,
+        "rate": radio.rate,
+        "bins": NFFT,
+        "enbw_bins": round(enbw_bins(np.hanning(NFFT)), 4),
+        "floor_ref_dbfs_hz": rows[0]["floor_dbfs_hz"],
+        "floor_dbfs_hz": best["floor_dbfs_hz"],
+        "peak_dbfs": best["peak_dbfs"],
         "floor_ref_db": rows[0]["floor_db"],
         "floor_db": best["floor_db"],
         "rise_db": round(best["floor_db"] - rows[0]["floor_db"], 2),
@@ -414,20 +446,17 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
 
 
 def cmd_autotune(args) -> int:
+    from .devices import airspy_rate, parse_spec
     from .noisemap import centres as band_centres
     from .noisemap import parse_bands
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
-    rate = parse_hz(args.rate)
+    rate = parse_hz(args.rate) if args.rate is not None else 2.4e6
     if args.band:
         (lo, hi) = parse_bands(args.band)[0]
     else:
         lo = hi = freq
-    centres = [freq]
-    if args.mode == "full" and hi > lo:
-        cs = band_centres(lo, hi, rate)
-        centres = cs if len(cs) <= 3 else [cs[0], cs[len(cs) // 2], cs[-1]]
     ladder = json.loads(args.candidates) if args.candidates else None
     kind = "simulate" if args.device == "simulate" else args.device.partition(":")[0].lower()
     if ladder is None:
@@ -439,6 +468,16 @@ def cmd_autotune(args) -> int:
     for pair in args.setting or []:
         k, _, v = pair.partition("=")
         settings[k] = v
+    if kind == "airspy" and args.rate is None:
+        try:
+            rate = airspy_rate(parse_spec(args.device).soapy_args())
+        except ValueError as exc:
+            print(json.dumps({"event": "autotune", "error": f"cannot open the radio: {exc}"}))
+            return 1
+    centres = [freq]
+    if args.mode == "full" and hi > lo:
+        cs = band_centres(lo, hi, rate)
+        centres = cs if len(cs) <= 3 else [cs[0], cs[len(cs) // 2], cs[-1]]
     if kind == "simulate":
         radio = SimRadio(rate, args.scenario)
         radio.tune(centres[0])
@@ -470,13 +509,21 @@ def cmd_autotune(args) -> int:
     return 0
 
 
+def _run_cli(args) -> None:
+    # The shared dispatcher ignores handler return values. Preserve the
+    # structured JSON error for sdrbox and signal failure to shell callers.
+    status = cmd_autotune(args)
+    if status:
+        raise SystemExit(status)
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("autotune", help="best receive gain for a radio and band (receive only)")
     p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
     p.add_argument("freq", help="frequency to tune at, e.g. 144.8M")
     p.add_argument("--band", help="start:stop; full mode measures across it")
     p.add_argument("--mode", choices=["quick", "full"], default="quick")
-    p.add_argument("--rate", default="2.4M")
+    p.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise 2.4M)")
     p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
     p.add_argument(
         "--candidates",
@@ -488,4 +535,4 @@ def add_parser(sub) -> None:
     p.add_argument("--setting", action="append", metavar="KEY=VALUE")
     p.add_argument("--steps", action="store_true", help="print every measurement as it happens")
     p.add_argument("--scenario", choices=["quiet", "busy"], default="quiet", help="simulate only")
-    p.set_defaults(fn=cmd_autotune)
+    p.set_defaults(fn=_run_cli)

@@ -214,6 +214,13 @@ def position_of(kind: str, data: dict) -> dict | None:
     return _generic(data)
 
 
+def position_ident(pos: dict, ident: str | None) -> str | None:
+    """The owner of a fix. Relayed packets and APRS objects have their own map keys."""
+    if pos.get("object"):
+        return f"obj:{pos['object']}"
+    return pos.get("ident") or ident
+
+
 # -- geometry the map and the survey both want ---------------------------
 
 

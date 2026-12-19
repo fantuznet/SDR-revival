@@ -916,7 +916,7 @@ def _tty_ask(prompt: str) -> str:
 # ---------------------------------------------------------------- clocks
 
 
-HACKRF_CLKIN = re.compile(r"CLKIN status:\s*(.+)", re.I)
+HACKRF_CLKIN = re.compile(r"CLKIN status: *(no )?clock signal detected", re.I)
 
 
 # airspy_cal.ClockState (source, signal on the input now) -> clockref state
@@ -954,13 +954,14 @@ def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = Tru
             code, text = runner(
                 ["hackrf_clock", "-i", *(["-d", r.serial] if r.serial else [])], 15.0
             )
-            m = HACKRF_CLKIN.search(text) if code == 0 else None
-            if m and "no clock" in m.group(1).lower():
+            rows = [line.strip() for line in text.splitlines() if "clkin status" in line.lower()]
+            m = HACKRF_CLKIN.fullmatch(rows[0]) if code == 0 and len(rows) == 1 else None
+            if m and m[1]:
                 r.clock, r.clock_state = "no reference on CLKIN: own crystal", "crystal"
             elif m:
                 # The firmware picks its clock each time a stream starts
                 # (activate_best_clock_source): CLKIN when a signal is there.
-                r.clock = "10 MHz reference detected on CLKIN (used from the next stream start)"
+                r.clock = "signal detected on CLKIN (frequency and active source unverified)"
                 if r.mayhem:
                     # A PortaPack switches its own reference oscillator onto CLKIN
                     # when no external clock was found: hackrf_clock sees it too.

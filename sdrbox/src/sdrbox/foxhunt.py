@@ -15,14 +15,13 @@ place it was taken (typed, the phone's position, or the box's own) go into
                bearings from different places), with the spread of the
                lines around it and a warning when the crossing lies behind
                the antennas
-    strongest  the reading with the highest level over its floor (the
-               place closest to the fox so far, when no bearings were taken)
+    strongest  the reading with the highest level over its floor
 
 and it puts next to them what the rest of the box saw near that frequency:
 signal-hunter catches, decoded senders (tracks.py) and TDOA fixes.
 
     GET  /api/fox?hunt=NAME                       readings, estimate, related
-    POST /api/fox/reading {hunt, freq, level, floor, peak, bearing, lat, lon, note}
+    POST /api/fox/reading {hunt, freq, radio, bandwidth_hz, level, floor, peak, bearing, lat, lon, note}
     POST /api/fox/forget  {hunt, index}           drop one reading (index) or the hunt
     GET  /api/fox/export?hunt=NAME&format=geojson|csv
 
@@ -76,6 +75,9 @@ def clean(r: dict, now: float | None = None) -> dict:
     if freq is None:
         raise FoxError("a reading needs the fox's frequency (Hz)")
     out["freq"] = round(freq)
+    bandwidth = _num(r.get("bandwidth_hz"), 1, 1e6)
+    if bandwidth is not None:
+        out["bandwidth_hz"] = round(bandwidth)
     for k in ("level", "floor", "peak"):
         x = _num(r.get(k), -250, 100)
         if x is not None:
@@ -318,6 +320,7 @@ def to_csv(readings: list[dict]) -> str:
         "where",
         "radio",
         "note",
+        "bandwidth_hz",
     ]
     buf = io.StringIO()
     w = csv.writer(buf)

@@ -39,7 +39,7 @@
   const over = Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, prefs.overlays?.[k] ?? (k !== "grid")]));
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({layers: on, overlays: over, window: $("window").value, trail: $("trail").value,
+      localStorage.setItem(KEY, JSON.stringify({layers: on, overlays: over, window: savedWindow, trail: $("trail").value,
         basemap: $("basemap").value, opacity: +$("opacity").value}));
     } catch { /* private mode */ }
   }
@@ -47,6 +47,21 @@
     if ([...$(k).options].some((o) => o.value === prefs[k])) $(k).value = prefs[k];
   }
   if (Number.isFinite(prefs.opacity)) $("opacity").value = prefs.opacity;
+
+  // A sender link can reveal its layer and pass a Tracks window for this
+  // visit. Only explicit control changes should alter saved preferences.
+  const MAX_QUERY = 2048, MAX_POINTS_PER_TRACK = 400;
+  const params = new URLSearchParams(location.search.length <= MAX_QUERY ? location.search : "focus=");
+  const key = params.get("focus");
+  let invalidFocus = key !== null && (!sdrboxMapLink.valid(key) || params.getAll("focus").length !== 1);
+  let selected = invalidFocus ? null : key;
+  let savedWindow = $("window").value, revealed = null;
+  const layerOn = (layer) => on[layer] || layer === revealed;
+  if (selected) {
+    $("focus-note").after($("detail"));
+    const w = params.get("window");
+    if ([...$("window").options].some((opt) => opt.value === w)) $("window").value = w;
+  }
 
   // ---- API ----
   async function api(url, opts = {}) {
@@ -227,15 +242,35 @@
   let traffic = null, sats = null, nodes = [], home = null, survey = null, adsbcmp = null;
   const avail = {survey: false, adsbrange: false};
   let replay = null; // null = live, else unix time
-  let playing = false, selected = null, follow = false;
+  let playing = false, follow = false, fullPath = true;
+  let focusPending = !!selected;
   const hits = []; // [x, y, item] of drawn markers, for hover and click
 
   async function loadTraffic() {
     const w = $("window").value;
     try {
       const res = await getJSON(`/api/map/traffic?window=${w}`);
+      if (w !== $("window").value) return;
       if (!res) throw new Error("no answer");
+      // Match trafficmap.MAX_POINTS_PER_TRACK. Never centre or draw a
+      // path through a decoder's no-fix sentinel or an invalid coordinate.
+      for (const [layer, list] of Object.entries(res.layers || {})) {
+        if (layer === "wspr") continue;
+        for (const tr of list) {
+          const points = Array.isArray(tr.points) ? tr.points : [];
+          tr.points = points.slice(-MAX_POINTS_PER_TRACK).filter((p) => Array.isArray(p) &&
+            Number.isFinite(p[0]) && p[0] >= res.since && p[0] <= res.until && sdrboxMapLink.position(p[1], p[2]));
+        }
+      }
       traffic = res;
+      if (focusPending) {
+        const it = items().find((x) => x.tr.id === selected);
+        if (it) {
+          focusPending = false;
+          if (!on[it.layer]) revealed = it.layer;
+          if (!hashed && !moved) { view.lat = it.p[1]; view.lon = it.p[2]; moved = true; }
+        }
+      }
       setLive("live · every 10 s", "on");
       if (res.home) home = [res.home.lat, res.home.lon];
       $("demo-tag").hidden = !res.demo;
@@ -505,9 +540,10 @@
   }
 
   function drawTracks(list) {
-    const trail = +$("trail").value, t = now();
-    if (trail < 0) return;
+    const t = now(), length = +$("trail").value;
     for (const it of list) {
+      const trail = fullPath && it.tr.id === selected ? 0 : length;
+      if (trail < 0) continue;
       const pts = it.tr.points.slice(0, it.i + 1).filter((p) => !trail || p[0] >= t - trail);
       if (pts.length < 2) continue;
       ctx.save();
@@ -533,7 +569,7 @@
   }
 
   function draw() {
-    const list = items().filter((it) => on[it.layer]);
+    const list = items().filter((it) => layerOn(it.layer));
     if (follow && selected) {
       // Tiles, coverage and markers must all use the same centre this frame.
       const f = list.find((it) => it.tr.id === selected);
@@ -587,7 +623,7 @@
   function renderSide() {
     const c = counts();
     sdrboxPatch($("layers"), Object.entries(LAYERS).filter(([k, l]) => !l.optional || avail[k]).map(([k, l]) =>
-      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${on[k] ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join(""));
+      `<label class="lyr"><input type="checkbox" data-layer="${k}" ${layerOn(k) ? "checked" : ""}><span class="sw" style="background:${l.colour}"></span>${esc(l.label)}<span class="n">${c[k] ?? ""}</span></label>`).join(""));
     sdrboxPatch($("overlays"), Object.entries(OVERLAYS).map(([k, l]) =>
       `<label class="lyr"><input type="checkbox" data-overlay="${k}" ${over[k] ? "checked" : ""}>${esc(l)}</label>`).join(""));
     const total = Object.entries(c).filter(([k]) => !["nodes", "sats"].includes(k)).reduce((a, [, v]) => a + v, 0);
@@ -600,7 +636,7 @@
     return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
   }
   function renderList() {
-    const list = items().filter((it) => on[it.layer]).sort((a, b) => a.age - b.age);
+    const list = items().filter((it) => layerOn(it.layer)).sort((a, b) => a.age - b.age);
     $("list-n").textContent = list.length ? `(${list.length})` : "";
     $("list-body").innerHTML = list.slice(0, 300).map((it) => {
       const tr = it.tr, name = tr.layer === "adsb" && tr.label ? `${esc(tr.label)} <span class="muted">${esc(tr.ident)}</span>` : esc(tr.ident);
@@ -612,30 +648,67 @@
   function renderDetail() {
     const box = $("detail");
     const it = selected && items().find((x) => x.tr.id === selected);
-    if (!it) { box.hidden = true; return; }
+    const note = $("focus-note");
+    let message = "";
+    if (invalidFocus) message = "Invalid sender link. Select a sender under Heard.";
+    else if (selected && !traffic && $("map-live").classList.contains("bad")) message = "Waiting for traffic data to locate the sender.";
+    else if (selected && traffic && !it) {
+      message = $("filter").value.trim() ? `Clear the filter to look for ${selected}.`
+        : replay != null ? `No position for ${selected} at this replay time.`
+        : `No position for ${selected} in the ${$("window").selectedOptions[0].text}. Try another time window.`;
+    } else if (it && !layerOn(it.layer)) message = `Enable ${LAYERS[it.layer].label} to see ${it.tr.ident}.`;
+    if (note.textContent !== message) note.textContent = message;
+    note.hidden = !message;
+    if (!it || message) { box.hidden = true; return; }
     const tr = it.tr, p = it.p;
     const from = home ? `${distKm(home, [p[1], p[2]]).toFixed(1)} km, ${Math.round(bearing(home, [p[1], p[2]]))}°` : null;
     box.hidden = false;
     box.innerHTML = `<b>${esc(tr.ident)}</b> <span class="muted small">${esc(LAYERS[tr.layer].label)}</span>
-      <dl>${field("Name / text", esc(tr.label))}${field("Object of", esc(tr.sender))}
-      ${field("Last heard", ago(now() - p[0]))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
+      <dl>${field("Name / text", esc(tr.label))}${field("Reported by", esc(tr.sender))}
+      ${field("Last position", ago(it.age) + (it.age > LAYERS[it.layer].stale ? ' <strong class="warn-text">stale</strong>' : ""))}${field("Position", `${p[1].toFixed(5)}, ${p[2].toFixed(5)} (${locator(p[1], p[2])})`)}
       ${field("From the box", from)}${field("Altitude", p[3] != null ? `${Math.round(p[3])} m` : tr.ground ? "on the ground" : null)}
-      ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", tr.course != null ? `${tr.course}°` : null)}
+      ${field("Speed", tr.speed_kmh != null ? `${Math.round(tr.speed_kmh)} km/h` : null)}${field("Course", Number.isFinite(tr.course) ? `${tr.course}°` : null)}
       ${field("Heard", tr.layer === "aprs" ? (tr.digipeated ? "through a digipeater" : "direct") : null)}
       ${field("Squawk", esc(tr.squawk))}${field("Ship type", esc(tr.shiptype_text))}${field("Destination", esc(tr.destination))}
-      ${field("APRS symbol", esc(tr.symbol))}${field("Decodes", `${tr.count} · ${tr.points.length} positions`)}${field("Receivers", esc(tr.stations.join(", ")))}</dl>
+      ${field("APRS symbol", esc(tr.symbol))}${field("Decodes", esc(tr.count))}${field("Receivers", esc(tr.stations.join(", ")))}</dl>
+      ${it.i ? `<label class="small"><input type="checkbox" id="d-path" ${fullPath ? "checked" : ""}> Show full path (${it.i + 1} positions)</label>` : '<span class="muted small">One position so far. No path yet.</span>'}
       <div class="row"><button id="d-center">Center</button><label class="small"><input type="checkbox" id="d-follow" ${follow ? "checked" : ""}> follow</label><button id="d-close">Close</button></div>`;
     $("d-center").onclick = () => { view.lat = p[1]; view.lon = p[2]; view.z = Math.max(view.z, 11); moved = true; queue(); };
     $("d-follow").onchange = (e) => { follow = e.target.checked; queue(); };
-    $("d-close").onclick = () => { selected = null; follow = false; renderSide(); queue(); };
+    if ($("d-path")) $("d-path").onchange = (e) => { fullPath = e.target.checked; queue(); };
+    $("d-close").onclick = () => { select(null); renderSide(); queue(); };
   }
 
-  $("layers").addEventListener("change", (e) => { const k = e.target.dataset.layer; if (k) { on[k] = e.target.checked; save(); if (k === "sats" && on.sats && !sats) loadExtras(); renderSide(); queue(); } });
+  function updateQuery() {
+    history.replaceState(null, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
+  }
+
+  function select(id) {
+    selected = id;
+    focusPending = invalidFocus = false;
+    fullPath = true;
+    if (!selected) follow = false;
+    if (params.has("focus")) {
+      params.delete("focus");
+      params.delete("window");
+      updateQuery();
+    }
+  }
+
+  $("layers").addEventListener("change", (e) => {
+    const k = e.target.dataset.layer;
+    if (!k) return;
+    if (k === revealed) revealed = null;
+    on[k] = e.target.checked;
+    save();
+    if (k === "sats" && on.sats && !sats) loadExtras();
+    renderSide(); queue();
+  });
   $("overlays").addEventListener("change", (e) => { const k = e.target.dataset.overlay; if (k) { over[k] = e.target.checked; save(); queue(); } });
   $("list-body").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-id]");
     if (!tr) return;
-    selected = tr.dataset.id;
+    select(tr.dataset.id);
     const it = items().find((x) => x.tr.id === selected);
     if (it) { view.lat = it.p[1]; view.lon = it.p[2]; moved = true; }
     renderSide(); queue();
@@ -646,7 +719,11 @@
     }
   });
   $("filter").addEventListener("input", () => { renderSide(); queue(); });
-  $("window").addEventListener("change", () => { save(); replay = null; syncTime(); loadTraffic(); });
+  $("window").addEventListener("change", () => {
+    savedWindow = $("window").value;
+    if (selected && params.has("focus")) { params.set("window", savedWindow); updateQuery(); }
+    save(); replay = null; syncTime(); loadTraffic();
+  });
   $("trail").addEventListener("change", () => { save(); queue(); });
   $("basemap").addEventListener("change", () => { save(); queue(); });
   $("opacity").addEventListener("input", () => { save(); queue(); });
@@ -779,13 +856,12 @@
   }
   function click(x, y) {
     const h = nearest(x, y);
-    selected = h?.kind === "track" ? h.it.tr.id : null;
-    if (!selected) follow = false;
+    select(h?.kind === "track" ? h.it.tr.id : null);
     renderSide(); queue();
   }
 
   function fit(force) {
-    const pts = items().filter((it) => on[it.layer]).map((it) => [it.p[1], it.p[2]]);
+    const pts = items().filter((it) => layerOn(it.layer)).map((it) => [it.p[1], it.p[2]]);
     if (home) pts.push(home);
     for (const n of nodes) pts.push([n.lat, n.lon]);
     if (!pts.length) return;
@@ -796,6 +872,7 @@
     while (z > 2 && (worldX(e, z) - worldX(w, z) > W * 0.85 || worldY(s, z) - worldY(n, z) > H * 0.85)) z -= 0.5;
     view.z = z;
     pan((n + s) / 2, (e + w) / 2);
+    if (!force) moved = false;
   }
 
   // Header: whether the map is getting updates, and Log out as on the other pages.
@@ -825,8 +902,10 @@
     basemap = basemap || {enabled: false};
     await loadTraffic();
     await loadExtras();
-    if (!hashed && home) { view.lat = home[0]; view.lon = home[1]; }
-    fit(false);
+    if (!moved && !hashed) {
+      if (home) { view.lat = home[0]; view.lon = home[1]; }
+      fit(false);
+    }
     timers.forEach(clearInterval);
     timers = [
       setInterval(() => { if (replay == null && !document.hidden) loadTraffic(); }, 10000),

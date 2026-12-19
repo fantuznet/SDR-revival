@@ -14,8 +14,8 @@
     nearestBin: (h, f, n) => Math.round((f - (h.frequency - h.sample_rate / 2)) / h.sample_rate * n),
     xOf: (h, f, W, n) => ((f - (h.frequency - h.sample_rate / 2)) / h.sample_rate * n + 0.5) / n * W,
     freqAt: (h, x, W, n) => h.frequency - h.sample_rate / 2 + (x / W * n - 0.5) * h.sample_rate / n,
-    // Median bin: robust against the signals in the span. It reads a little
-    // under the mean noise power (about 1 dB with the default averaging).
+    // Legacy feeds have only display bytes. Approximate the floor by the
+    // median shown bin when no pre-quantisation estimate is available.
     floor(db) {
       const a = Array.from(db).sort((x, y) => x - y), m = a.length >> 1;
       return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
@@ -34,13 +34,13 @@
     },
     // Channel of width bw (Hz) centred on f: its bins, power, the noise floor
     // in the same width and the signal over that noise (S/N).
-    channel(h, db, f, bw, enbw) {
+    channel(h, db, f, bw, enbw, floor = math.floor(db)) {
       const n = db.length, binHz = h.sample_rate / n;
       // An odd number of bins centred on f, never wider than asked (min. 1).
       const half = Math.max(0, Math.floor((bw / binHz - 1) / 2));
       const c = math.nearestBin(h, f, n), i0 = Math.max(0, c - half), i1 = Math.min(n - 1, c + half);
       if (c < 0 || c >= n) return null;
-      const bins = i1 - i0 + 1, floor = math.floor(db);
+      const bins = i1 - i0 + 1;
       const power = math.bandPower(db, i0, i1, enbw);
       const noise = floor + 10 * Math.log10(bins / enbw);
       const nl = Math.pow(10, noise / 10), sig = Math.pow(10, power / 10) - nl;
@@ -67,10 +67,14 @@
         <label class="small">MHz <input id="sp-freq" type="number" step="0.001" style="width:110px" title="Centre frequency"></label>
         <select id="sp-rate" title="Sample rate = width shown" style="flex:0 0 auto"></select>
         <select id="sp-bins" title="FFT size" style="flex:0 0 auto"></select>
+        <label class="small" title="Average FFT power in each row before sending it to the browser">FFTs per row
+          <select id="sp-average" style="width:auto">${Array.from({length: 32}, (_, i) =>
+            `<option${i === 3 ? " selected" : ""}>${i + 1}</option>`).join("")}</select></label>
         <button class="primary" id="sp-go">Start</button>
         <button id="sp-stop" disabled>Stop</button>
         <label class="small" title="Gain in dB, or auto: the radio's AGC, whose levels move with the band">gain <input id="sp-gain" placeholder="auto" style="width:52px"></label>
       </div>
+      <div class="small" id="sp-timing" role="status" hidden></div>
       <div class="row small" style="margin-top:6px;align-items:center;gap:8px;flex-wrap:wrap">
         <label title="Average the trace over rows, in power (not dB), for steadier levels">trace <select id="sp-mode" style="width:auto">
           <option value="1">live</option><option value="4">average 4</option><option value="16">average 16</option><option value="64">average 64</option></select></label>
@@ -101,7 +105,8 @@
             Math.round(255 * Math.min(1, Math.max(0, x < 0.5 ? 0.25 + x : 1.4 - 1.4 * x)))];
   });
   let sources = null, es = null, head = null, peak = null, last = null, wanted = false, started = false;
-  let avg = null, avgN = 0, low = null;  // averaged trace (linear power), min hold
+  let avg = null, avgN = 0, avgFloor = 0, low = null;  // averaged trace (linear power), min hold
+  const fps = 10;
   const marks = [null, null];  // marker frequencies (Hz): they stay put on a retune
   // A receiver chosen on Overview preselects the source, never starts it.
   let requested = null;
@@ -152,6 +157,18 @@
       $("sp-bins").value = "1024";
     }
     $("sp-go").disabled = !$("sp-source").value;
+    timing();
+  }
+
+  function timing() {
+    const s = sel(), note = $("sp-timing");
+    const rate = s?.kind === "device" ? Number($("sp-rate").value) : Number(s?.item?.sample_rate);
+    const seconds = Number($("sp-bins").value) * Number($("sp-average").value) / rate;
+    note.hidden = !(rate > 0 && seconds > 1 / fps);
+    note.textContent = note.hidden ? "" : `Each row needs ${seconds.toFixed(3)} s of samples. ` +
+      (s?.kind === "capture" ? "Recording rows will overlap. " :
+        `A live radio can supply at most ${(1 / seconds).toFixed(2)} rows/s at this rate. `) +
+      `Reduce FFT size or FFTs per row for ${fps} independent rows/s.`;
   }
 
   function pickDefaults() {
@@ -184,7 +201,7 @@
   async function start() {
     const s = sel(); if (requested || !s?.item) return;
     if (es) { es.close(); es = null; }
-    const q = new URLSearchParams({source: s.v, bins: $("sp-bins").value, fps: "10"});
+    const q = new URLSearchParams({source: s.v, bins: $("sp-bins").value, fps: String(fps), average: $("sp-average").value});
     if (s.kind === "device") {
       q.set("freq", String(Math.round(parseFloat($("sp-freq").value) * 1e6)));
       q.set("rate", $("sp-rate").value);
@@ -192,6 +209,7 @@
       if (g && g.toLowerCase() !== "auto") q.set("gain", g);
     }
     wanted = true; head = null; last = null; resetHolds();
+    measure();
     $("sp-stop").disabled = false; $("sp-go").textContent = "Retune";
     info("starting…");
     const url = "/api/spectrum/stream?" + q;
@@ -233,14 +251,16 @@
     const what = head.source === "simulated" ? "simulated band" : head.source === "recording" ? "recording, looped" : "radio";
     const gain = head.source !== "radio" ? "" : head.gain === "auto" || head.gain === undefined
       ? " · AGC (levels move with it)" : ` · gain ${head.gain} dB`;
+    const speed = head.source === "radio" ? Math.min(head.fps, head.sample_rate / (head.bins * (head.average || 1))) : head.fps;
     info(`${head.label} · ${mhz(head.frequency)} MHz · ${(head.sample_rate / 1e6).toFixed(3)} MS/s · ` +
-         `${head.bins} bins (${(head.sample_rate / head.bins / 1e3).toFixed(2)} kHz) · ${head.fps} rows/s · ${what}${gain}`);
+         `${head.bins} bins (${(head.sample_rate / head.bins / 1e3).toFixed(2)} kHz) · ` +
+         `${head.average || 1} FFTs/row · up to ${+speed.toFixed(2)} rows/s · ${what}${gain}`);
     $("sp-csv").disabled = true;
   }
 
   const units = () => (head && head.units) || "dB";
   const enbw = () => (head && head.enbw_bins) || 1.5;
-  function resetHolds() { peak = null; low = null; avg = null; avgN = 0; }
+  function resetHolds() { peak = null; low = null; avg = null; avgN = 0; avgFloor = 0; }
 
   function markers() {
     const s = sources && head && sources.devices.find((d) => d.name === head.label);
@@ -263,11 +283,15 @@
     for (let i = 0; i < n; i++) live[i] = row.min_db + bytes[i] / 255 * (row.max_db - row.min_db);
     // Averaging runs in linear power: averaging dB would read noise low.
     const N = Number($("sp-mode").value) || 1;
-    let db = live;
+    let db = live, density = row.floor_dbfs_hz;
     if (N > 1) {
       if (!avg || avg.length !== n) { avg = new Float64Array(n); avgN = 0; }
       avgN = Math.min(avgN + 1, N);
       const a = 1 / avgN;  // a plain mean until N rows, then exponential
+      if (Number.isFinite(density)) {
+        avgFloor += a * (Math.pow(10, density / 10) - avgFloor);
+        density = 10 * Math.log10(avgFloor);
+      }
       db = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         avg[i] += a * (Math.pow(10, live[i] / 10) - avg[i]);
@@ -282,7 +306,9 @@
       if (!low || low.length !== n) low = db.slice();
       else for (let i = 0; i < n; i++) low[i] = Math.min(low[i], db[i]);
     } else low = null;
-    last = {row, db};
+    const floor = Number.isFinite(density)
+      ? density + 10 * Math.log10(enbw() * head.sample_rate / n) : math.floor(db);
+    last = {row, db, density, floor};
     $("sp-csv").disabled = false;
     trace(row.min_db, row.max_db, db);
     measure();
@@ -305,7 +331,7 @@
       c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); c.fillText(st.name, x + 3, 12);
     }
     // The channel-power band around marker 1.
-    const ch = marks[0] !== null ? math.channel(head, db, marks[0], chanHz(), enbw()) : null;
+    const ch = marks[0] !== null ? math.channel(head, db, marks[0], chanHz(), enbw(), last.floor) : null;
     if (ch) {
       const x0 = ch.i0 / n * W, x1 = (ch.i1 + 1) / n * W;
       c.fillStyle = "rgba(122,162,255,.12)"; c.fillRect(x0, 0, Math.max(1, x1 - x0), H);
@@ -336,7 +362,7 @@
   function measure() {
     if (!head || !last) { $("sp-meas").textContent = ""; return; }
     const db = last.db, n = db.length, u = units(), parts = [];
-    const floor = math.floor(db);
+    const floor = last.floor;
     const lvl = (f) => { const i = math.nearestBin(head, f, n); return i >= 0 && i < n ? db[i] : null; };
     marks.forEach((f, k) => {
       if (f === null) return;
@@ -348,8 +374,11 @@
       const at = (f) => math.binFreq(head, math.nearestBin(head, f, n), n);  // as shown above
       parts.push(`Δ ${((at(marks[1]) - at(marks[0])) / 1e3).toFixed(2)} kHz ${(lvl(marks[1]) - lvl(marks[0])).toFixed(1)} dB`);
     }
-    parts.push(`floor ${floor.toFixed(1)} ${u}/bin (${math.perHz(floor, head, n, enbw()).toFixed(1)} ${u}/Hz)`);
-    const ch = marks[0] !== null ? math.channel(head, db, marks[0], chanHz(), enbw()) : null;
+    if (Number.isFinite(last.density)) parts.push(`floor ${last.density.toFixed(1)} dBFS/Hz`);
+    else if (last.density === null) parts.push("floor unavailable");
+    else parts.push(`display floor ≈ ${math.perHz(floor, head, n, enbw()).toFixed(1)} ${u}/Hz`);
+    if (Number.isFinite(last.row.peak_dbfs)) parts.push(`row peak ${last.row.peak_dbfs.toFixed(1)} dBFS`);
+    const ch = marks[0] !== null ? math.channel(head, db, marks[0], chanHz(), enbw(), floor) : null;
     if (ch) {
       parts.push(`channel ${(ch.width / 1e3).toFixed(1)} kHz ${ch.power.toFixed(1)} ${u}` +
         (ch.snr === null ? " (no signal over the floor)" : `, S/N ${ch.snr.toFixed(1)} dB`));
@@ -410,7 +439,9 @@
       info("Press Start to view the selected source.");
     }
     pickDefaults();
+    timing();
   });
+  for (const id of ["sp-rate", "sp-bins", "sp-average"]) $(id).addEventListener("change", timing);
   $("sp-go").addEventListener("click", start);
   $("sp-reset").addEventListener("click", () => { resetHolds(); redraw(); });
   $("sp-mode").addEventListener("change", () => { avg = null; avgN = 0; });

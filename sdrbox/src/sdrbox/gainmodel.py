@@ -394,7 +394,7 @@ BAND_NAMES = tuple(b[0] for b in BANDS)
 
 
 def band_of(freq: float | None) -> str:
-    """Named band of a frequency, else a log-spaced bucket like '~150M'.
+    """Named band of a frequency, else the nearest MHz, like '~150M'.
 
     Gain is stored per band: noise, signal levels and overload risk change
     with the band, not from one channel to the next inside it.
@@ -407,10 +407,9 @@ def band_of(freq: float | None) -> str:
             return name
     if f <= 0:
         return "any"
-    # buckets about 10 % wide: 2 significant figures in MHz
-    mhz = f / 1e6
-    digits = max(0, 1 - math.floor(math.log10(mhz)))
-    return f"~{round(mhz, digits):g}M"
+    # All positive frequencies below 30 MHz already have a named band.
+    # Keep the existing 1 MHz keys, including round-to-even at half MHz.
+    return f"~{round(f / 1e6):g}M"
 
 
 def band_range(band: str) -> tuple[float, float] | None:

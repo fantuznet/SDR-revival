@@ -306,6 +306,33 @@ class Manager:
                 results[st.name] = f"error: {exc}"
         return results
 
+    def save_clock_expectation(
+        self, name: str, expected: Resolved, clock: str, stations_file
+    ) -> None:
+        """Persist just this idle device's policy without rediscovery or station restarts."""
+        owner = "clock expectation"
+        with self._lock:
+            if (
+                not expected.device
+                or self.resolved.get(name) != expected
+                or self.config.devices.get(name) != expected.spec
+            ):
+                raise StationError("Radio changed. Probe it again.")
+            key = expected.device.key
+            if self.supervisor.active_on(key) or expected.device.get("in_use"):
+                raise StationError("Radio busy. Stop reception first.")
+            try:
+                lease = self.leases.acquire(key, owner)
+            except DeviceBusy as exc:
+                raise StationError(str(exc)) from None
+            try:
+                saved = stations_file.set_clock(name, self.config, clock)
+                spec = saved.config.devices[name]
+                self.config = saved.config
+                self.resolved[name] = replace(expected, spec=spec)
+            finally:
+                self.leases.release(key, owner, lease)
+
     def reload(self, config: Config) -> dict[str, str]:
         """Switch to a changed stations file without restarting sdrbox.
 
@@ -318,6 +345,12 @@ class Manager:
         stopped: list[str] = []
         with self._lock:
             old = self.config
+            if config.edit_order and config.edit_order < old.edit_order:
+                # An older request finished writing first but reached reload
+                # late. Applying it would roll back a newer accepted edit.
+                return {}
+            if not config.edit_order and old.edit_order:
+                config = replace(config, edit_order=old.edit_order)
             for name, st in old.stations.items():
                 job = self.supervisor.get(name)
                 if job is None or job.state in ("finished", "failed", "stopped"):

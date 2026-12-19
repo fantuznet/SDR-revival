@@ -6,7 +6,7 @@ timestamped backup first. Comments in the file are not kept by a dashboard
 edit; the backup still has them.
 
 Only `stations:` entries change (plus `location:` from the RF map and GPS
-panels, and a device's `ppm:` from a clock measurement). Devices, schedules and the other sections
+panels, a measured `ppm:` or a device clock expectation). Other devices and schedules
 are written back as they were read. The `args` key is refused here: extra
 command-line arguments are edited in the file itself, by someone with a
 shell on the box.
@@ -14,12 +14,15 @@ shell on the box.
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import shutil
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +70,21 @@ def render(data: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+# Several extensions can edit the same file through separate StationsFile
+# instances. Serialize the entire read, validate, back up and write sequence.
+_EDIT = threading.RLock()
+_SAVES = itertools.count(1)
+
+
+def _serialized(change):
+    @wraps(change)
+    def synchronized(*args, **kwargs):
+        with _EDIT:
+            return change(*args, **kwargs)
+
+    return synchronized
+
+
 class StationsFile:
     def __init__(self, path: Path, backup_dir: Path | None = None):
         self.path = Path(path)
@@ -96,6 +114,7 @@ class StationsFile:
         return None
 
     # -- changing --------------------------------------------------------
+    @_serialized
     def upsert(
         self,
         name: str,
@@ -134,6 +153,7 @@ class StationsFile:
         data["stations"] = stations
         return self._save(data, (lambda conf: check(conf, name)) if check else None)
 
+    @_serialized
     def delete(self, name: str) -> Saved:
         data = self.raw()
         stations = dict(data.get("stations") or {})
@@ -143,6 +163,7 @@ class StationsFile:
         data["stations"] = stations
         return self._save(data)
 
+    @_serialized
     def set_location(
         self, lat: float, lon: float, alt: float | None = None, remote: str | None = None
     ) -> Saved:
@@ -176,6 +197,7 @@ class StationsFile:
         holder["location"] = loc
         return self._save(data)
 
+    @_serialized
     def set_device_ppm(
         self, device: str, ppm: float, *, expected_spec: cfg.DeviceSpec | None = None
     ) -> Saved:
@@ -202,6 +224,18 @@ class StationsFile:
         entry = dict(entry)
         entry["ppm"] = round(ppm, 3)
         devices[device] = entry
+        return self._save(data)
+
+    @_serialized
+    def set_clock(self, name: str, current: cfg.Config, clock: str) -> Saved:
+        """Change only the expected reference, preserving any ppm correction."""
+        data = self.raw()
+        # This update deliberately skips full rediscovery. An unrelated
+        # pending edit must be applied before we can update just one radio.
+        if cfg.with_location(self._validate(data)) != current:
+            raise EditError("The stations file changed. Reload and probe again.")
+        devices = data["devices"]
+        devices[name] = dict(devices[name], clock=clock)
         return self._save(data)
 
     def _validate(self, data: dict[str, Any]) -> cfg.Config:
@@ -242,4 +276,4 @@ class StationsFile:
         with open(self.path, "w") as fh:
             fh.write(text)
         # The dashboard's position (sdrbox.location) still wins over `location:`.
-        return Saved(cfg.with_location(conf), backup)
+        return Saved(replace(cfg.with_location(conf), edit_order=next(_SAVES)), backup)

@@ -46,6 +46,9 @@ CALIB_SIZE = 12
 # Same bound as the stations file's ppm (config.py): a crystal 200 ppm off is broken.
 MAX_PPB = 200_000
 
+SI5351C_SYS_INIT = 0x80
+SI5351C_LOL_A = 0x20  # live status, not the sticky interrupt register
+SI5351C_LOL_B = 0x40
 SI5351C_LOS_CLKIN = 0x10  # register 0, bit 4: no signal on CLKIN
 SI5351C_PLL_SRC_CLKIN = 0x0C  # register 15, bits 2-3: PLL A and B from CLKIN
 
@@ -115,7 +118,7 @@ def read(serial: str, runner: Runner) -> tuple[Calibration | None, str]:
         return parse(path.read_bytes()), ""
 
 
-REG_RE = re.compile(r"\[\s*(\d+)\]\s*->\s*0x([0-9a-fA-F]+)")
+REG_RE = re.compile(r"\[ *([0-9]{1,3})\] *-> *0x([0-9a-fA-F]{2})")
 
 
 def _register(serial: str, reg: int, runner: Runner) -> tuple[int, int | None]:
@@ -123,10 +126,9 @@ def _register(serial: str, reg: int, runner: Runner) -> tuple[int, int | None]:
     code, text = runner(["airspy_si5351c", *_dev(serial), "-n", str(reg), "-r"], 15.0)
     if code != 0:
         return code, None
-    for m in REG_RE.finditer(text):
-        if int(m.group(1)) == reg:
-            return code, int(m.group(2), 16)
-    return code, None
+    rows = [line.strip() for line in text.splitlines() if "->" in line]
+    m = REG_RE.fullmatch(rows[0]) if len(rows) == 1 else None
+    return code, int(m[2], 16) if m and int(m[1]) == reg else None
 
 
 @dataclass(frozen=True)
@@ -148,9 +150,27 @@ def clock_state(serial: str, runner: Runner) -> ClockState:
     if status is None or plan is None:
         return ClockState("unknown", None, "clock source unknown (airspy_si5351c could not read)")
     now = not status & SI5351C_LOS_CLKIN
-    if plan & SI5351C_PLL_SRC_CLKIN == SI5351C_PLL_SRC_CLKIN:
+    inputs = plan & SI5351C_PLL_SRC_CLKIN
+    if status & SI5351C_SYS_INIT:
+        return ClockState("unknown", None, "Si5351C still initializing. Retry after USB startup.")
+    if inputs not in (0, SI5351C_PLL_SRC_CLKIN):
+        return ClockState("unknown", now, "Mixed PLL inputs. Cannot identify a single reference.")
+    # In airspy_nos_conf.c (rc10-6), channel 7 feeds the LPC4370 from
+    # PLL B on both plans. Only the external plan needs PLL A for the tuner.
+    lock_bits = SI5351C_LOL_B | (SI5351C_LOL_A if inputs else 0)
+    if status & lock_bits and (now or not inputs):
+        return ClockState(
+            "unknown",
+            now,
+            f"Si5351C reports PLL loss of lock (status 0x{status:02x}). Check the reference and retry.",
+        )
+    if inputs:
         if now:
-            return ClockState("external", True, "locked to the external 10 MHz reference")
+            return ClockState(
+                "external",
+                True,
+                "PLLs locked to the external input (frequency and GPS lock unverified)",
+            )
         return ClockState(
             "external",
             False,
@@ -161,8 +181,8 @@ def clock_state(serial: str, runner: Runner) -> ClockState:
         return ClockState(
             "crystal",
             True,
-            "on its own crystal; a signal is on the clock input now, but it was not there "
-            "at power-up: unplug and replug the Airspy's USB to use it",
+            "on its own crystal; a signal is on the clock input now. The R2 selects at "
+            "power-up. Verify input levels before you replug USB.",
         )
     return ClockState("crystal", False, "on its own crystal (no reference on the clock input)")
 
