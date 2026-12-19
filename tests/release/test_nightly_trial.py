@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,9 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/nightly-trial.sh"
 
 
+# The Windows bundle collects this directory too. The workflow wrapper
+# targets ubuntu-24.04 and depends on GNU timeout and POSIX process groups.
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux nightly runner requires GNU timeout")
 class NightlyTrialTest(unittest.TestCase):
     def trial(self, name, status=0, *, stall=False):
         with tempfile.TemporaryDirectory() as root:
