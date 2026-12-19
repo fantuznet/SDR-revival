@@ -1,91 +1,121 @@
 # Project roadmap
 
-This roadmap orders the work; it is not a release-date promise. The linked
-GitHub issues contain the acceptance criteria and their current state is the
-source of truth. A feature being implemented, simulated or packaged does not
-mean that it has passed physical-radio qualification; those evidence levels
-are defined in [Support and qualification levels](support-levels.md).
+The [milestones](https://github.com/fantuznet/SDR-revival/milestones) group
+work by objective. They carry no fixed delivery dates. A field report can
+change the order. Safety, data loss, privilege boundaries and release
+integrity take priority over features.
 
-## Now: qualify the hardened defaults
+## Baseline in v0.16.0
 
-[PR #127](https://github.com/fantuznet/SDR-revival/pull/127) integrated the
-security and reliability changes for 0.12.0. See the
-[review and follow-up register](security-review.md) for the checks performed
-and [SECURITY.md](../SECURITY.md) for private vulnerability reporting.
+The [release notes](releases/v0.16.0.md) cover the latest delivered
+features. Stop acknowledges failed stations, guard expiry uses elapsed time,
+and the Windows playback smoke test checks startup and shutdown separately.
+RF Map exports the strongest in-band transmitter layer. Local command
+readers have bounded output and shutdown tests.
 
-- Complete the phone secure-context path
-  ([#112](https://github.com/fantuznet/SDR-revival/issues/112)). Packaged HTTPS
-  supplies the transport; certificate trust and phone geolocation still need
-  an end-to-end operator procedure and browser evidence.
-- Bound the remaining local administrative subprocess output
-  ([#135](https://github.com/fantuznet/SDR-revival/issues/135)). Web-triggered
-  and long-running paths were handled first; 0.14.0 added memory,
-  concurrency and wait limits for the controller's local helpers. The issue
-  tracks what is left.
-- Resolve or make deterministic the Windows headless-flowgraph timeout
-  ([#121](https://github.com/fantuznet/SDR-revival/issues/121)) before treating
-  the Windows bundle test as a deterministic release gate. Since 0.14.0 the
-  smoke test checks playback progress and reports where a run stalls.
+See the [security review](security-review.md) for the earlier hardening work
+and [SECURITY.md](../SECURITY.md) for private reporting. Before tagging a
+release, review outstanding alerts, require passing checks on the candidate
+commit and verify the package upgrade and release manifests. Routine
+dependency updates proceed independently through the same CI gates.
 
-## Next: reduce operational disruption
+## v0.16.1 reliability
 
-- Enumerate only the intended SoapySDR drivers instead of probing every module
-  every five minutes
-  ([#117](https://github.com/fantuznet/SDR-revival/issues/117)). Since 0.14.0
-  routine discovery probes only the local receiver drivers, drivers named in
-  the stations file and configured remote nodes; the issue stays open until
-  the audio/SSDP noise and needless device opens are confirmed gone on a real
-  box.
-- Replace whole-container OpenWebRX+ restarts with the narrowest supported
-  device reload
-  ([#116](https://github.com/fantuznet/SDR-revival/issues/116)). The acceptance
-  test is that changing one station does not disconnect unrelated listeners.
-  OpenWebRX+ reads `settings.json` only at start and has no reload API; web-UI
-  device edits apply live only through its admin-session forms
-  ([details](openwebrx-devices.md#why-a-restart-not-a-live-reload)), so this
-  needs an upstream API or a login-driven form client.
-- Isolate the Airspy/OpenWebRX+ read timeout with timestamped profile-switch,
-  connector, CPU and native-stream evidence
-  ([#115](https://github.com/fantuznet/SDR-revival/issues/115)). Do not tune a
-  timeout until the layer causing the gap is known.
-- Make `sdrdsp multi`, the GPS panel and the radio definition agree on bias-tee
-  intent ([#125](https://github.com/fantuznet/SDR-revival/issues/125)), with an
-  explicit warning for conflicting settings. Since 0.14.0 GPS inherits an
-  explicit radio setting and multi-receiver jobs match power settings by
-  receiver identity.
+[Milestone](https://github.com/fantuznet/SDR-revival/milestone/2)
 
-## Then: qualify the reference hardware
+- Run ten independent browser suites and five seeded controller orders.
+  Preserve the failing command, exit status and logs. Include seed 6849
+  and the backup file-descriptor regression. See [nightly tests](testing.md#nightly).
+- Bound Lab catalogue scans, report listings and command options. Reuse
+  waterfall data across annotations and invalidate it when samples or
+  processing parameters change ([#164](https://github.com/fantuznet/SDR-revival/issues/164)).
+- Make installer probes reliable with long command output, preserve local
+  configuration and scope one-off radio discovery
+  ([#168](https://github.com/fantuznet/SDR-revival/issues/168),
+  [#169](https://github.com/fantuznet/SDR-revival/issues/169),
+  [#174](https://github.com/fantuznet/SDR-revival/issues/174)).
+- Verify antenna-power decisions for GPS and multi-receiver jobs. Test
+  unsupported hardware, ambiguous identities and retained capture warnings
+  ([#170](https://github.com/fantuznet/SDR-revival/issues/170)).
+- Coalesce the initial OpenWebRX+ inventory and verify settings after a
+  restart request. Exercise concurrent edits and bound corrective restarts
+  ([#172](https://github.com/fantuznet/SDR-revival/issues/172)).
+- Guard the planned channel and oscillator before opening the transmitter
+  ([#157](https://github.com/fantuznet/SDR-revival/issues/157)). Reject
+  malformed band definitions. Country-specific checks remain separate
+  until the applicable allocations have been verified
+  ([#158](https://github.com/fantuznet/SDR-revival/issues/158)).
 
-The [Hardware bring-up milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
-starts with the host and USB topology ([#8](https://github.com/fantuznet/SDR-revival/issues/8)),
-then records RTL-SDR ([#9](https://github.com/fantuznet/SDR-revival/issues/9)),
-Airspy ([#10](https://github.com/fantuznet/SDR-revival/issues/10)), bladeRF
-([#11](https://github.com/fantuznet/SDR-revival/issues/11)) and HackRF
-([#12](https://github.com/fantuznet/SDR-revival/issues/12)) separately before
-the five-radio 24-hour run ([#13](https://github.com/fantuznet/SDR-revival/issues/13)).
-Bias-tee voltage, hand-over and driver behavior have their own physical record
-([#124](https://github.com/fantuznet/SDR-revival/issues/124)). Reports use the
-template in [Support and qualification levels](support-levels.md) and keep
-simulated, packaged and physical evidence distinct.
+For the patch candidate, test an upgrade from v0.16.0 with saved settings
+and with the service both running and stopped. Exercise cancellation and
+recovery under simulated load, compare the
+[benchmark guards](benchmarks.md#regression-guard) and complete the
+[platform checks](../CONTRIBUTING.md#checks-ci).
 
-## Later: receiver and tracking features
+## Hardware and browser qualification
 
-- Add comparable signal levels for APRS and pager decodes
-  ([#113](https://github.com/fantuznet/SDR-revival/issues/113)). 0.15.0 keeps
-  Dire Wolf's audio level with each APRS frame and the level of pages from
-  sdrdsp's own pager decoders; live multimon-ng pages still have none.
-- Extend tracking with measured-level heatmaps, return alerts and selected
-  tracks on the traffic map
+The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
+runs alongside software development. Follow the [bring-up sequence](bringup.md)
+and attach a dated [qualification record](support-levels.md) to each issue.
+
+- Record the host and USB layout ([#8](https://github.com/fantuznet/SDR-revival/issues/8)).
+  Check RTL-SDR ([#9](https://github.com/fantuznet/SDR-revival/issues/9)),
+  Airspy ([#10](https://github.com/fantuznet/SDR-revival/issues/10)),
+  bladeRF ([#11](https://github.com/fantuznet/SDR-revival/issues/11)) and
+  HackRF ([#12](https://github.com/fantuznet/SDR-revival/issues/12))
+  individually for 60 seconds each. Require zero drops and a sample rate
+  within 0.5% of the requested rate.
+- Test all five together for ten minutes, then run the usual stations for
+  24 hours. Record USB errors, overflows and temperatures
+  ([#13](https://github.com/fantuznet/SDR-revival/issues/13)).
+- Compare Airspy streaming, profile changes and connector timeouts against
+  timestamped CPU and USB observations
+  ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
+  A genuine device change can still interrupt unrelated listeners
+  ([#116](https://github.com/fantuznet/SDR-revival/issues/116)).
+  See [OpenWebRX+ reload limitations](openwebrx-devices.md#why-a-restart-not-a-live-reload).
+- Record bias-tee voltage and handover per device
+  ([#124](https://github.com/fantuznet/SDR-revival/issues/124)). Band-edge
+  qualification needs conducted measurements into a dummy load
+  ([#159](https://github.com/fantuznet/SDR-revival/issues/159)).
+- Confirm phone location on a trusted HTTPS installation in Firefox.
+  Test permission denial, timeout and manual placement as well as success
+  ([#112](https://github.com/fantuznet/SDR-revival/issues/112)).
+
+## v0.17.0 measurements and navigation
+
+[Milestone](https://github.com/fantuznet/SDR-revival/milestone/3)
+
+- Compare noise density in dBFS/Hz and tone power separately using the
+  same recordings across FFT sizes and sample rates
+  ([#162](https://github.com/fantuznet/SDR-revival/issues/162)). Then add
+  calibration sweeps, antenna ranking and report downloads to the dashboard
+  ([#163](https://github.com/fantuznet/SDR-revival/issues/163)).
+- Make Lab annotations reflect decoder bandwidth, link recordings to
+  captures and allow keyboard measurement
+  ([#165](https://github.com/fantuznet/SDR-revival/issues/165)).
+- Keep Dire Wolf audio levels distinct from native pager dBFS. Add live
+  multimon-ng measurements with explicit missing values
+  ([#113](https://github.com/fantuznet/SDR-revival/issues/113)).
+- Connect Tracks to the traffic map and handle stale or missing positions
+  ([#177](https://github.com/fantuznet/SDR-revival/issues/177)).
+  Sender-return alerts already use `back_after`. Evaluate level heatmaps
+  separately from automatic bearings
   ([#114](https://github.com/fantuznet/SDR-revival/issues/114)).
-- Evaluate the longer-horizon receiver, mapping and distributed-collection
-  candidates in [Ideas from the community](ideas.md). Each accepted item gets
-  its own issue, bounded inputs and a simulation or recording fixture before it
-  enters this roadmap.
 
-## How priorities change
+## v0.18.0 unattended operation
 
-Safety, data-loss, privilege-boundary and release-integrity defects pre-empt
-feature work. A physical-radio finding can also reorder the roadmap when it
-invalidates simulated assumptions. Routine dependency updates continue in
-parallel when their own CI is green; they are not bundled into feature work
-merely to make the list shorter.
+[Milestone](https://github.com/fantuznet/SDR-revival/milestone/4)
+
+- Detect stalled sample flow without restarting a healthy decoder on a
+  quiet channel. Evaluate per-station limits, receive-only remote streams
+  and shared captures independently. Live ADS-B JSON already uses runtime
+  storage ([#175](https://github.com/fantuznet/SDR-revival/issues/175)).
+- Keep backup archives private. Assess a narrow service request for
+  dashboard backups, with bounded execution and status-only responses
+  ([#176](https://github.com/fantuznet/SDR-revival/issues/176)).
+
+Future proposals in [Ideas from the community](ideas.md) need explicit
+resource limits and a simulated or recorded test case. Evaluate read-only
+transmit history and offline preview before considering automated transmission
+([#161](https://github.com/fantuznet/SDR-revival/issues/161)).
