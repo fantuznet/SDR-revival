@@ -4,10 +4,10 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>Sensors</h2>
+  box.innerHTML = `<h2>Sensors <span class="sub">ISM sensors rtl_433 hears</span></h2>
     <div class="card">
       <div class="row" style="margin-top:0;align-items:center;flex-wrap:wrap">
-        <select id="sn-window" aria-label="Time window">
+        <select id="sn-window" aria-label="Time window" style="flex:none;min-width:9em">
           <option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option>
           <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select>
         <label class="small"><input type="checkbox" id="sn-all"> Passers-by and tyre sensors</label>
@@ -46,13 +46,13 @@
     const extras = Object.entries(s.extras || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ");
     const title = s.name ? `<b>${esc(s.name)}</b> <span class="muted small">${esc(s.key)}</span>` : `<b>${esc(s.model)}</b> <span class="muted small">${esc(s.key.slice(s.model.length + 1))}</span>`;
     const editor = editing === s.key
-      ? `<div class="row"><input id="sn-name" value="${esc(s.name)}" placeholder="Name, e.g. Garden" style="flex:1;min-width:0;">
+      ? `<div class="row"><input id="sn-name" aria-label="Sensor name" value="${esc(s.name)}" placeholder="Name, e.g. Garden" style="flex:1;min-width:0;">
            <button class="primary" data-save="${esc(s.key)}">Save</button><button data-cancel="1">Cancel</button></div>`
       : "";
     return `<div class="card sn-card" data-key="${esc(s.key)}" style="padding:10px;${s.hidden ? "opacity:.55" : ""}">
       <div style="display:flex;justify-content:space-between;gap:6px"><div>${title}</div>
         <div class="small" style="white-space:nowrap"><button class="small" data-edit="${esc(s.key)}" title="Give this sensor a name">Name</button>
-        <button class="small" data-hide="${esc(s.key)}" data-hidden="${s.hidden ? 1 : 0}">${s.hidden ? "Show" : "Hide"}</button></div></div>
+        <button class="small" data-hide="${esc(s.key)}" data-hidden="${s.hidden ? 1 : 0}" title="${s.hidden ? "Show this sensor again" : "Hide this sensor from the panel"}">${s.hidden ? "Show sensor" : "Hide sensor"}</button></div></div>
       ${main ? `<div style="font-size:26px;font-weight:600;margin-top:4px" title="min ${main.min} · max ${main.max}">${fmt(main)}<span class="small muted">${arrow(main.trend_1h)}</span></div>
         <div class="muted small">${esc(main.label)}: ${main.min} … ${main.max} in this window</div>` : ""}
       ${rest.length ? `<div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 10px">${rest.map(([, m]) =>
@@ -80,7 +80,7 @@
     if (!r.ok) return;
     const res = await r.json();
     if (!res.available) { $("sn-info").textContent = res.why; return; }
-    $("sn-info").textContent = `${res.sensors.length} sensors` + (res.left_out ? `, ${res.left_out} more filtered out` : "");
+    $("sn-info").textContent = `${res.sensors.length} sensor${res.sensors.length === 1 ? "" : "s"}` + (res.left_out ? `, ${res.left_out} more filtered out` : "");
     shown = res.sensors;
     draw();
   }

@@ -54,6 +54,7 @@
   box.innerHTML = `<h2>Ham info <span class="sub">space weather, bands, sun, passes, statistics</span></h2>
     <div class="card" id="hw-card">
       <style>
+        #hw-card { overflow-wrap:anywhere; }
         #hw-card .tiles { display:grid; gap:8px; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); }
         #hw-card .tile { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--bg); }
         #hw-card .tile b { display:block; font-size:20px; line-height:1.2; }
@@ -144,6 +145,7 @@
     if (s < 172800) return `${Math.round(s / 3600)} h ago`;
     return `${Math.round(s / 86400)} days ago`;
   }
+  const host = (url) => { try { return ` (${new URL(url).hostname})`; } catch { return ""; } };
   function age(src, nowSec, label = "updated") {
     if (!src) return "";
     const stale = !src.fetched || nowSec - src.fetched > 3 * src.refresh_s;
@@ -227,7 +229,7 @@
     const s = sw.sun, a = sw.aurora;
     if (!s) return "";
     const ev = (s.next || []).map((e) => `<li>${esc(e.event)} ${local(e.time)} <span class="muted">${utc(e.time)}</span> ${day(e.time)}</li>`).join("");
-    const grey = (s.grey_line || []).map((g) => `<li>${esc(g.kind)} ${local(g.from)}–${local(g.to)} <span class="muted">${utc(g.from)}–${utc(g.to)}</span></li>`).join("");
+    const grey = (s.grey_line || []).map((g) => `<li>${esc(g.kind)} ${local(g.from)}–${local(g.to)} <span class="muted">${utc(g.from)}–${utc(g.to)}</span> ${day(g.from)}</li>`).join("");
     return `<div class="cols">
       <div><h3>Sun ${hasLoc ? "" : `<span class="age stale">(example point: set location:)</span>`}</h3>
         <div class="small">Now ${num(s.elevation, 1)}° (${esc(s.state)}) · noon ${local(s.solar_noon)} at ${num(s.noon_elevation, 0)}° · day ${num(s.day_length_h, 1)} h</div>
@@ -412,7 +414,10 @@
 
   function weather(sw, nowSec) {
     const w = sw.weather;
-    if (!w || !w.now) return sw.sources && sw.sources.weather && sw.sources.weather.error ? `<h3>Weather</h3><div class="small muted">Not reachable yet (${esc(sw.sources.weather.error)}).</div>` : "";
+    const ws = sw.sources && sw.sources.weather;
+    // The error names the whole request URL (hundreds of characters): the
+    // short line names the service, the tooltip keeps the details.
+    if (!w || !w.now) return ws && ws.error ? `<h3>Weather</h3><div class="small muted" title="${esc(ws.error)}">Open-Meteo${host(ws.url)} not reachable yet.</div>` : "";
     const n = w.now, hrs = w.hours || [];
     const tend = n.tendency_hpa_3h;
     const tiles = `<div class="tiles">` +
@@ -553,10 +558,14 @@
     if (!res) return;
     localSites(res);
     const sw = res.spacewx, nowSec = res.now;
-    const fails = sw ? Object.values(sw.sources).filter((s) => s.error).length : 0;
+    const failed = sw ? Object.values(sw.sources).filter((s) => s.error) : [];
+    const cached = failed.filter((s) => s.fetched).length, never = failed.length - cached;
+    const srcs = (n) => `${n} source${n > 1 ? "s" : ""}`;
+    const fails = [cached ? `${srcs(cached)} not reachable, showing the cached copy` : "",
+      never ? `${srcs(never)} not reachable, no data yet` : ""].filter(Boolean).join(" · ");
     $("hw-status").textContent = !sw
       ? (res.busy ? "Fetching space weather for the first time…" : "No space weather yet.")
-      : `Space weather ${ago(res.spacewx_at, nowSec)}${res.busy ? " · refreshing…" : ""}${fails ? ` · ${fails} source${fails > 1 ? "s" : ""} not reachable, showing the cached copy` : ""}${res.offline ? " · offline mode" : ""}`;
+      : `Space weather ${ago(res.spacewx_at, nowSec)}${res.busy ? " · refreshing…" : ""}${fails ? ` · ${fails}` : ""}${res.offline ? " · offline mode" : ""}`;
     $("hw-err").textContent = res.spacewx_error ? "sdrdsp: " + res.spacewx_error : "";
     const body = sw
       ? warnings(sw) + indices(sw, nowSec) + bands(sw) + sun(sw, res.has_location) + magnetic(sw, nowSec) + weather(sw, nowSec) + forecast(sw, nowSec) +

@@ -19,8 +19,8 @@
         <div class="job" style="margin:0">
           <b class="small">Listen live</b> <span class="muted small">multimon-ng on a radio</span>
           <div class="row"><select id="pg-radio" aria-label="Radio for the pager decoder"></select></div>
-          <div class="row"><input id="pg-freq" aria-label="Pager channel" title="Pager channel, e.g. 439.9875M (DAPNET)" style="width:130px">
-            <span class="small" id="pg-modes"></span></div>
+          <div class="row" style="align-items:flex-start;flex-wrap:wrap"><input id="pg-freq" aria-label="Pager channel" title="Pager channel, e.g. 439.9875M (DAPNET)" style="width:130px">
+            <fieldset class="small" style="border:0;margin:0;padding:0;min-width:0;flex:1 1 140px"><legend class="muted" style="padding:0">Modes</legend><span id="pg-modes"></span></fieldset></div>
           <div class="row"><button class="primary" id="pg-start">Listen</button><button id="pg-stop">Stop</button></div>
           <div class="small" id="pg-live"></div>
         </div>
@@ -30,7 +30,8 @@
           <div class="row"><input id="pg-dfreq" placeholder="channel (blank: centre)" aria-label="Channel in the recording" style="width:150px">
             <select id="pg-baud" aria-label="POCSAG speed" style="flex:none"><option value="auto">any speed</option><option>512</option><option>1200</option><option>2400</option></select></div>
           <div class="row"><select id="pg-dec" aria-label="Decoders" style="flex:none"><option value="pocsag">POCSAG</option><option value="flex">FLEX 1600</option><option value="selcall">5-tone</option><option value="pocsag,flex,selcall">all three</option></select></div>
-          <div class="row"><button id="pg-decode">Decode</button><button id="pg-cancel" class="small" hidden>Cancel</button></div>
+          <div class="row" style="align-items:center"><button id="pg-decode">Decode</button><button id="pg-cancel" class="small" hidden>Cancel</button>
+            <span class="muted small" id="pg-dhint"></span></div>
         </div>
         <div class="job" style="margin:0">
           <b class="small">Self-test</b> <span class="muted small">made-up pages through noise, read back</span>
@@ -70,7 +71,7 @@
     modesBuilt = true;
     $("pg-freq").value = (res.dapnet_hz / 1e6).toFixed(4) + "M";
     $("pg-modes").innerHTML = res.modes.map((m) =>
-      `<label style="white-space:nowrap"><input type="checkbox" value="${esc(m)}" ${res.default_modes.includes(m) ? "checked" : ""}> ${esc(m.replace("POCSAG", ""))}</label>`).join(" ");
+      `<label style="white-space:nowrap;margin-right:8px"><input type="checkbox" value="${esc(m)}" ${res.default_modes.includes(m) ? "checked" : ""}> ${esc(m.replace("POCSAG", ""))}</label>`).join(" ");
   }
 
   function render(res) {
@@ -124,6 +125,8 @@
     const r = await api("/api/pagers/files");
     if (!r.ok) return;
     const res = await r.json();
+    $("pg-decode").disabled = !res.files.length;
+    $("pg-dhint").textContent = res.files.length ? "" : "No recordings yet: make a SigMF capture on the Lab page.";
     patch($("pg-file"), res.files.length
       ? res.files.map((f) => `<option value="${esc(f.path)}">${esc(f.path)}</option>`).join("")
       : `<option value="" disabled selected>No SigMF recordings in ${esc(res.data_dir)}</option>`);
@@ -153,11 +156,17 @@
     load();
   });
   $("pg-stop").addEventListener("click", async () => {
-    for (const r of (state ? state.running : []).filter((x) => ["running", "starting", "restarting"].includes(x.state))) {
-      const res = await api(`/api/stations/${encodeURIComponent(r.station)}/stop`, {method: "POST"});
-      if (!res.ok) $("pg-err").textContent = await detail(res);
-    }
-    load();
+    $("pg-err").textContent = "";
+    const done = sdrbox.running($("pg-stop"), "Stopping");
+    try {
+      for (const r of (state ? state.running : []).filter((x) => ["running", "starting", "restarting"].includes(x.state))) {
+        const res = await api(`/api/stations/${encodeURIComponent(r.station)}/stop`, {method: "POST"});
+        if (!res.ok) $("pg-err").textContent = await detail(res);
+      }
+    } catch (e) {
+      if (e.message !== "login required") $("pg-err").textContent = String(e.message || e);
+    } finally { done(); }
+    await load();
   });
   $("pg-decode").addEventListener("click", async () => {
     if (!$("pg-file").value) { $("pg-err").textContent = "No recording picked."; return; }

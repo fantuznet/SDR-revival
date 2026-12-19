@@ -64,6 +64,18 @@
   }
 
   if (nav) shortcuts(nav);
+  // Fade the edge the tab strip can still scroll to (base.css, data-more).
+  function edges(strip) {
+    const more = () => {
+      const left = strip.scrollLeft > 2, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
+      const v = left && right ? "both" : left ? "left" : right ? "right" : "";
+      if (v) strip.dataset.more = v; else delete strip.dataset.more;
+    };
+    strip.addEventListener("scroll", more, {passive: true});
+    new ResizeObserver(more).observe(strip);
+    more();
+  }
+  if (nav) edges(nav);
 
   window.sdrboxNav = {
     current,

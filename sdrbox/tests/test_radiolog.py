@@ -81,7 +81,7 @@ def test_panel_without_sdrdsp(tmp_path, monkeypatch):
     res = c.get("/api/radiolog").json()
     assert res == {
         "available": False,
-        "why": "install the sdrdsp package to decode WSPR and APRS logs",
+        "why": "Install the sdrdsp package to decode WSPR and APRS logs.",
     }
     assert ext.status() is None
 
