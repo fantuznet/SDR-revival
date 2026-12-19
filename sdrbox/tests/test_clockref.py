@@ -529,7 +529,7 @@ def test_cache_falls_back_to_a_writable_file_and_caps_entries(tmp_path):
 
 def test_busy_radio_shows_its_last_reading(tmp_path):
     cache = clockref.Cache([tmp_path / "c.json"])
-    cache.save([reading("external", 1_000.0, detail="locked to the external 10 MHz reference")])
+    cache.save([reading("external", 1_000.0, detail="PLLs locked to the external input")])
     busy = fw.Radio(kind="hackrf", serial=HACKRF, board="HackRF One", users=["sdrdsp (pid 42)"])
     never = fw.Radio(kind="airspy", serial=AIRSPY, users=["openwebrx (pid 9)"])
     mini = fw.Radio(kind="airspy", serial="m", board="Airspy Mini")
@@ -658,12 +658,12 @@ def test_firmware_status_shows_last_known_and_internal_mismatch(tmp_path):
     args = SimpleNamespace(offline=True, json=False, config=stations(tmp_path, "internal"))
     fw.cmd_status(args, out, fake_tools(), sysfs=tmp_path / "x", proc=tmp_path / "y")
     text = out.getvalue()
-    assert "clock: 10 MHz reference detected on CLKIN" in text
+    assert "clock: signal detected on CLKIN" in text
     assert "devices: hackrf says `clock: internal`, but HackRF One" in text
     # The reading was kept: a busy HackRF now shows it with its time.
     found = fw.Radio(kind="hackrf", serial=HACKRF, users=["sdrdsp (pid 3)"])
     fw.remember_clocks([found])
-    assert found.clock.startswith("last known ") and "10 MHz reference detected" in found.clock
+    assert found.clock.startswith("last known ") and "signal detected" in found.clock
     rows = bladerf.status_rows([blade()])
     assert "clock_state" in rows[0] and "clock" in rows[0]
 
