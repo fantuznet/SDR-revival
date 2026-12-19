@@ -100,3 +100,17 @@ def test_uninterrupted_morse_is_bounded():
     rows = decoder.feed(np.tile(cycle, events.MAX_MORSE_MARKS + 1))
     assert len(rows) == 1 and rows[0]["channel"] == "beacon"
     assert len(decoder.finish()) == 1
+
+
+def test_inline_group_near_nyquist_uses_ordinary_filters(capsys):
+    from sdrdsp.accel import ChannelSpec
+
+    # At 240 kS/s a 105 kHz offset leaves room for the 6.5 kHz cutoff
+    # but the FFT slice needs 30 kHz either side. TOML jobs still report it.
+    edge = ChannelSpec(105000, 48000, 10400)
+    middle = ChannelSpec(50000, 48000, 10400)
+    assert multi._fft_plan(240000, [middle, edge], managed=True) is None
+    assert "per-channel filters" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="outside"):
+        multi._fft_plan(240000, [middle, edge], managed=False)
+    assert multi._fft_plan(240000, [middle], managed=True) is not None

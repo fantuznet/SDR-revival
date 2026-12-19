@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from helpers import wait_for
@@ -80,7 +81,8 @@ def test_one_radio_and_independent_channels():
     }
     replay = station(source="file:cw.sigmf-meta")
     plan = json.loads(build(replay)[7])
-    assert plan["device"].startswith("file:") and plan["device"].endswith("/cw.sigmf-meta")
+    assert plan["device"].startswith("file:")
+    assert Path(plan["device"].removeprefix("file:")).name == "cw.sigmf-meta"
     assert "settings" not in plan
     assert not commands.restarts(replay.stations["watch"])
 

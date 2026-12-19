@@ -100,6 +100,7 @@ class Scope:
         self.station = station
         self.limits = limits
         self._group: Path | None = None
+        self.pending: Path | None = None
         self._lock = threading.Lock()
 
     def _journal(self, event: str) -> None:
@@ -107,7 +108,7 @@ class Scope:
         if sys.platform != "linux" or not self.station or not isinstance(self.station, str):
             return
         key = quote(self.station[:64], safe="", errors="replace")
-        data = f"MESSAGE=sdrbox: limited station {key}: {event}\nSDRBOX_STATION={key}"
+        data = f"MESSAGE=sdrbox: limited station {key}: {event}\nSDRBOX_STATION={key}\n"
         with (
             contextlib.suppress(OSError),
             socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock,
@@ -170,7 +171,35 @@ class Scope:
         except OSError as exc:
             self._journal(f"could not retire {group.name}")
             log(f"cannot clean up station limits: {exc}")
+            if exc.errno == errno.EBUSY:
+                with contextlib.suppress(OSError):
+                    if _populated(group):
+                        self.pending = group
         return False
+
+    def wait_empty(self, log: Callable[[str], None]) -> None:
+        """The bounded worker already holding the radio waits for a stuck helper.
+
+        The caller's Stop deadline still applies. Do not start extra workers or
+        retry a failing filesystem. The leaf stays reserved until it is empty.
+        """
+        group = self.pending
+        if group is None:
+            return
+        log("station cgroup still populated after SIGKILL, holding radio until exit")
+        try:
+            while _populated(group):
+                time.sleep(1)
+            group.rmdir()
+            self._journal(f"retired {group.name} after late exit")
+        except OSError as exc:
+            log(f"cannot check late station exit: {exc}")
+        finally:
+            self.pending = None
+
+
+def _populated(group: Path) -> bool:
+    return "populated 1" in (group / "cgroup.events").read_text().splitlines()
 
 
 def _exhausted(group: Path) -> str | None:

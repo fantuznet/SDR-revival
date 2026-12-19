@@ -12,7 +12,7 @@ from sdrbox.leases import DeviceBusy
 from sdrbox.manager import Manager, StationError
 from sdrbox.web import create_app
 
-from sdrbox import commands, config, supervisor
+from sdrbox import commands, config, gain, gainstore, scheduler, supervisor, txguard
 
 RTL = {"driver": "rtlsdr", "serial": "00000001"}
 ADSB = {"device": "rtl", "run": "decoder", "decoder": "adsb", "freq": "1090M"}
@@ -117,8 +117,62 @@ def test_edge_iq_only_from_fixed_local_file(tmp_path):
     with pytest.raises(StationError, match="edge-iq"):
         m.start_quick(cfg.stations["watch"])
     with pytest.raises(StationError, match="overrides"):
-        m.start_station("watch", extra={"reader_uid": 1001})
+        m.start_station("watch", manual=True, extra={"reader_uid": 1001})
     assert not m.supervisor.jobs()
+
+
+def test_edge_iq_cannot_be_scheduled_or_automated():
+    rules = {"start-edge": {"kind": "aprs", "start": "watch"}}
+    with pytest.raises(config.ConfigError, match="manual start"):
+        config.parse({**stations(EDGE), "rules": rules})
+    schedules = {"timed": {"station": "watch", "at": "12:00", "duration": "1m"}}
+    cfg = config.parse({**stations(EDGE), "schedules": schedules})
+    with pytest.raises(scheduler.ScheduleError, match="manual start"):
+        scheduler.parse_schedules(cfg)
+
+
+def test_edge_gain_hook_leaves_receiver_alone_even_with_stale_history(tmp_path):
+    cfg = config.parse(stations(EDGE))
+    m = Manager(cfg, SimulatedBackend(DEMO_DEVICES), Settings(data_dir=tmp_path))
+    store = gainstore.Store(tmp_path / "tuning.json")
+    gainstore.set_applied(store, "watch", {"label": "stale", "source": "tuned"})
+    tuner = gain.Gain(m, store, None, tmp_path / "plans")
+    st, radio = cfg.stations["watch"], m.resolved["rtl"]
+    argv = ["sdrdsp", "edge-iq"]
+    assert "edge-iq" in gain.tunable(st, radio.device)
+    assert tuner.hook(st, radio, argv) is argv
+    assert not tuner.plans.exists()
+    assert tuner.view()["radios"][0]["stations"][0]["applied"] is None
+    job = m.supervisor.start("watch", m.device_key("rtl"), None, edge_iq=True)
+    try:
+        with pytest.raises(gain.GainError, match="busy with edge-iq"):
+            tuner.tune_now("rtl", "162M", pause=True)
+        assert job.state == "held"
+    finally:
+        m.shutdown()
+
+
+def test_edge_api_start_requires_fresh_request_after_interruption(tmp_path, monkeypatch):
+    cfg = config.parse(stations(EDGE))
+    m = Manager(cfg, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    m.boot_stations.add("watch")
+    assert not m.recover_station("watch", "rtl")
+    # Hold the lease without opening the radio or an IQ socket.
+    monkeypatch.setattr(commands, "build", lambda *_: None)
+    app = create_app(m, health_log=tmp_path / "health.log")
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as c:
+        assert c.post("/api/stations/watch/start").status_code == 200
+        guard = txguard.TxGuard(m, txguard.GuardConfig(guard=0))
+        assert "watch" in guard.begin(145_500_000)["paused"]
+        assert c.post("/api/stations/watch/start").status_code == 409
+        result = guard.end()
+        assert not result["resumed"] and "Use Start" in result["errors"]["watch"]
+        assert m.leases.holder(m.device_key("rtl")) is None
+        assert c.post("/api/stations/watch/start").status_code == 200
+        assert m.leases.holder(m.device_key("rtl")) == "watch"
+        # Reloading a changed profile must not reopen the stream either.
+        assert m.reload(config.parse(stations({**EDGE, "seconds": 1}))) == {"watch": "stopped"}
+        assert m.leases.holder(m.device_key("rtl")) is None
 
 
 def test_edge_budget_checked_before_handover_and_transfer_is_one_shot(monkeypatch):
@@ -132,10 +186,10 @@ def test_edge_budget_checked_before_handover_and_transfer_is_one_shot(monkeypatc
     with monkeypatch.context() as full:
         full.setattr(supervisor, "MAX_EDGE_IQ", 0)
         with pytest.raises(DeviceBusy, match="edge IQ"):
-            m.start_station("watch")
+            m.start_station("watch", manual=True)
     assert m.leases.holder(m.device_key("rtl")) == "listening"
     launch.assert_not_called()
-    m.start_station("watch")
+    m.start_station("watch", manual=True)
     assert launch.call_args.kwargs == {"edge_iq": True, "restart": False, "handover": 0.0}
     assert m.leases.holder(m.device_key("rtl")) is None
 

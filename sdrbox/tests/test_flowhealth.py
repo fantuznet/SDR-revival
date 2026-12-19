@@ -194,3 +194,27 @@ def test_edge_preflight_allows_handover_but_reserves_before_launch(sup):
     sup.stop("share")
     sup.start("another", "e", argv, edge_iq=True)
     assert sup.leases.holder("e") == "another"
+
+
+@pytest.mark.fault
+def test_invalid_command_releases_watch_and_lease(sup, monkeypatch):
+    monkeypatch.setattr(flowhealth, "MAX_WATCHES", 1)
+    job = sup.start("bad", "d", py("\x00"), flow_watch=flowhealth.Watch(10), handover=60)
+    assert wait_for(lambda: job.state == "failed" and not sup.leases.holder("d"))
+    assert job.restarts == 0 and "invalid station command" in job.log[-1]
+    sup.check_capacity("retry", "e", flow_watch=flowhealth.Watch(10))
+
+
+@pytest.mark.fault
+def test_deeply_nested_decoder_output_cannot_abandon_a_slot(sup):
+    job = sup.start(
+        "nested",
+        "d",
+        # JSON decoders differ in depth limits and exceptions. Truncated
+        # output should be ignored even where that depth is supported.
+        py("""print('{"k":' + '[' * 3000)"""),
+        restart=False,
+        flow_watch=flowhealth.Watch(10),
+    )
+    assert wait_for(lambda: job.state == "finished" and not sup.leases.holder("d"))
+    assert not job.messages and not sup._threads

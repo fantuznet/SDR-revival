@@ -92,7 +92,9 @@ message. An explicitly requested budget never falls back to unlimited
 reception. The launcher reserves exit code 125 for setup failures.
 
 On exit the supervisor kills surviving processes in the group and retires
-the leaf before a restart. A busy leaf stays unavailable. Systemd's
+the leaf before a restart. A busy leaf stays unavailable. While the kernel
+reports a remaining helper in that group, the job stays in `stopping` and
+holds its radio. Stop still returns on its usual deadline. Systemd's
 service-wide cleanup covers a controller crash. The supervisor reports
 limit setup failures, unsuccessful cleanup, out-of-memory kills and denied
 task creation in station status. It does not repeatedly restart or request

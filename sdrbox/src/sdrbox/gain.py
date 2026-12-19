@@ -135,6 +135,8 @@ def tunable(st: Station, dev: Device | None) -> str | None:
         return "OpenWebRX+ sets its own gain per profile"
     if st.run == "free":
         return "held free for other programs"
+    if st.manual_only:
+        return "edge-iq uses the receiver's default gain"
     if st.run not in RUNS:
         return f"{st.run} manages its own gain"
     if st.extra.get("source") is not None:
@@ -492,6 +494,10 @@ class Gain(Extension):
 
     # -- traffic --------------------------------------------------------------------
     def _applied(self, station: str) -> dict | None:
+        st = self.manager.station(station)
+        if st and st.manual_only:
+            # The name may have belonged to a tuned station before a reload.
+            return None
         return (self.store.read().get("applied") or {}).get(station)
 
     def _message(self, station: str, received: float, data: dict) -> None:
@@ -557,6 +563,9 @@ class Gain(Extension):
         for station, info in list((data.get("applied") or {}).items()):
             job = jobs.get(station)
             if job is None or job.state != "running" or not info.get("label"):
+                continue
+            st = self.manager.station(station)
+            if st and st.manual_only:
                 continue
             if info.get("source") not in ("tuned", "tuned now", "trial", "stale"):
                 continue
@@ -728,7 +737,7 @@ class Gain(Extension):
             for st in [*self.manager.config.stations_for(name),
                        *[q for q in self.manager.quick.values() if q.device == name]]:  # fmt: skip
                 job = jobs.get(st.name)
-                info = (data.get("applied") or {}).get(st.name)
+                info = None if st.manual_only else (data.get("applied") or {}).get(st.name)
                 band, bkey, freq, _ = where(st, r.spec)
                 running.append(
                     {
@@ -810,7 +819,10 @@ class Gain(Extension):
             raise GainError(str(exc)) from None
         policy = self.policy()
         m = self.manager
-        busy = [j.name for j in m.supervisor.active_on(r.device.key)]
+        active = m.supervisor.active_on(r.device.key)
+        if any(job.edge_iq for job in active):
+            raise GainError(f"{device} is busy with edge-iq. Stop the transfer before tuning.")
+        busy = [j.name for j in active]
         if busy and not pause:
             raise GainError(
                 f"{device} is busy with {', '.join(busy)}: tick 'pause the station' to tune now"

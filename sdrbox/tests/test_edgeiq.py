@@ -130,7 +130,7 @@ def test_manager_cancellation_releases_exact_lease(tmp_path):
     try:
         assert not manager.autostart()
         for _ in range(2):
-            job = manager.start_station("ais")
+            job = manager.start_station("ais", manual=True)
             assert wait_for(
                 lambda job=job: any("Waiting up to" in line for line in job.log), timeout=10
             ), list(job.log)

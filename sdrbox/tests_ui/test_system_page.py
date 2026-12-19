@@ -46,3 +46,36 @@ def test_system_page_panels_backup_and_report(page, server):  # noqa: F811
     with page.expect_download() as dl:
         page.click("#sy-dr-save")
     assert dl.value.suggested_filename.startswith("sdrbox-doctor-")
+
+
+def test_private_snapshot_summary(page):  # noqa: F811
+    name = "sdrbox-backup-dashboard-latest.tar.gz"
+    status = {"kind": "backup", "ok": True, "result": {"name": name, "included": 3, "omitted": 1}}
+
+    def intercept(route):
+        if route.request.method == "POST":
+            status.update(kind="verify", result={"name": name, "whole": False})
+            route.fulfill(json=status)
+        elif "/plan?" in route.request.url:
+            route.fulfill(json={"name": name, "count": 5})
+        else:
+            data = route.fetch().json()
+            data.update(
+                private=True,
+                simulate=False,
+                job=status,
+                archives=[{"name": name, "size": 24, "mtime": 500}],
+            )
+            route.fulfill(json=data)
+
+    page.route("**/api/system/backups**", intercept)
+    log_in(page)
+    go(page, "system")
+    expect(page.locator("#sy-bk-info")).to_contain_text("Private service")
+    expect(page.locator("#sy-bk-job")).to_contain_text("3 groups included")
+    page.click("#sy-bk-list button[data-plan]")
+    expect(page.locator("#sy-bk-plan")).to_contain_text("5 files")
+    expect(page.locator("#sy-bk-plan")).to_contain_text("on the host")
+    expect(page.locator("#sy-bk-cli")).to_contain_text(name + " --dry-run")
+    page.click("#sy-bk-list button[data-verify]")
+    expect(page.locator("#sy-bk-job")).to_contain_text("Archive verification failed")

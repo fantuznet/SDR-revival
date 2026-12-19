@@ -312,6 +312,10 @@ class Supervisor:
         join_deadline = max(deadline, kill_deadline) + 1.0
         for name, job, proc, thread in pending:
             if thread and (proc is None or proc.poll() is not None):
+                # A helper outside the leader's process group may still hold
+                # stdout. Retire it via the scope before waiting for pipe EOF.
+                if proc is not None:
+                    _kill_scope(job)
                 thread.join(max(0.0, join_deadline - time.monotonic()))
             with self._lock:
                 # A delayed Popen can still publish a child after the join
@@ -363,6 +367,11 @@ class Supervisor:
             except stationlimits.LimitError as exc:
                 job.log.append(str(exc))
                 code = stationlimits.LIMIT_FAILURE
+            except ValueError as exc:
+                job.log.append(f"invalid station command: {exc}")
+                job.restart = False
+                job.handover_until = 0.0
+                code = 126
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
                 if isinstance(exc, FileNotFoundError) and job.argv:
@@ -400,7 +409,8 @@ class Supervisor:
                         job.stalls += 1
                         output_error = True
                         job.log.append(f"{exc}; stalled decoder stopped")
-                    _force_stop(job, proc)
+                    if not stop.is_set() or proc.poll() is None:
+                        _force_stop(job, proc)
                 except OutputLineTooLong as exc:
                     output_error = True
                     job.log.append(f"{exc}; decoder stopped")
@@ -423,6 +433,14 @@ class Supervisor:
                     job.streak = 0
             finally:
                 cleaned = scope.close(job.log.append, code)
+                if scope.pending:
+                    # The leader is gone but a scoped helper still owns the
+                    # receiver. Keep the lease and slot until the kernel
+                    # reports an empty cgroup, without blocking the manager.
+                    with self._lock:
+                        job.pid = None
+                        job.state = "stopping"
+                    scope.wait_empty(job.log.append)
                 job._scope = None
             job.exit_code, job.pid = code, None
             if not cleaned or (job.limits is not None and code == stationlimits.LIMIT_FAILURE):
@@ -491,7 +509,7 @@ class Supervisor:
         if line.startswith("{"):
             try:
                 msg = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 msg = None
             if isinstance(msg, dict):
                 job.cache_message(msg, len(line.encode("utf-8")))
@@ -508,6 +526,10 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
 
 def _force_stop(job: Job, proc: subprocess.Popen) -> None:
     _signal_group(proc, oscompat.SIGKILL)
+    _kill_scope(job)
+
+
+def _kill_scope(job: Job) -> None:
     scope = job._scope
     if scope is not None:
         scope.kill()

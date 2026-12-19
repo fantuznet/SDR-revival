@@ -95,6 +95,13 @@ the station before reassigning a numeric UID.
 - One waiting or active capture per service UID, one reader, no retries
   after a completed transfer. Eight failed UID checks end the offer early.
   Press **Start** again to offer a new capture. **Stop** cancels the station.
+  The dashboard can start and stop the configured station. Editing it
+  requires access to the stations file on the node. Schedules and rules
+  cannot start a transfer. If a survey or the TX guard interrupts it,
+  use **Start** again once the radio is available.
+  The TX guard pauses edge IQ for its entire session because the output
+  channel width does not specify the receiver's input bandwidth. Wait for
+  the guard to end before offering another capture.
   A manual `serve` invocation outside the controller has no station lease.
   Use the dashboard for physical receivers.
 - Choose 48, 96, 192, 240, 288 or 576 kS/s. Valid durations are 1 to 300

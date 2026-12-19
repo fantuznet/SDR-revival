@@ -110,21 +110,37 @@ class Manager:
         return self.config.stations.get(name) or self.quick.get(name)
 
     def start_station(
-        self, name: str, *, label: str | None = None, extra: dict | None = None
+        self,
+        name: str,
+        *,
+        label: str | None = None,
+        extra: dict | None = None,
+        manual: bool = False,
     ) -> Job:
         """Start a station, first stopping whatever else runs on its device.
 
         label replaces the station name in output file names and extra is
         merged into the station's extra keys, for this run only (the
-        scheduler uses both for timed recordings).
+        scheduler uses both for timed recordings). Only the explicit station
+        Start endpoint sets manual. Resumes, schedules and rules leave it off.
         """
-        with self._lock:
+        # Only an edge offer needs this additional lock. Acquire the TX
+        # guard before the manager, as in the scheduler. Recheck the station
+        # below so a concurrent reload cannot substitute another offer.
+        selected = self.station(name) if manual else None
+        offer = selected if selected and selected.manual_only else None
+        session = automation_session(self) if offer else contextlib.nullcontext()
+        with session as tx, self._lock:
             st = self.station(name)
             if st is None:
                 raise StationError(f"unknown station {name!r}")
+            if (st.manual_only or offer is not None) and st is not offer:
+                raise StationError("Use Start on the dashboard for a new edge-iq transfer")
+            if st.manual_only and tx is not None:
+                raise StationError("Wait for the TX guard to end before starting edge-iq")
             run_as = st
             if label or extra:
-                if edge_iq(st.extra) or (
+                if st.manual_only or (
                     extra and (edge_iq(extra) or {"limits", "stall_timeout"} & extra.keys())
                 ):
                     raise StationError("Per-run overrides cannot change station policy or edge IQ")
@@ -143,6 +159,8 @@ class Manager:
             st = self.station(name)
             if st is None or st.device != device or name in self.stopped or device in self.freed:
                 return False
+            if st.manual_only:
+                return False
             old = self.supervisor.get(name)
             if old is None:
                 if name not in self.boot_stations:
@@ -157,7 +175,7 @@ class Manager:
 
     def start_quick(self, st: Station) -> Job:
         """Start a job from a radio's feature menu (capabilities.station_for)."""
-        if edge_iq(st.extra):
+        if st.manual_only:
             raise StationError("Configure edge-iq in the stations file on the receiver")
         with self._lock:
             if st.device not in self.config.devices:
@@ -201,7 +219,7 @@ class Manager:
             and "channels" in run_as.extra
         ):
             options["shared_capture"] = True
-        if run_as.run == "sdrdsp" and edge_iq(run_as.extra):
+        if run_as.manual_only:
             options["edge_iq"] = True
         if options:
             # Refuse a full budget before releasing another receiver. The
@@ -393,7 +411,7 @@ class Manager:
                     results[name] = f"error: {exc}"
                     continue
                 stopped.append(name)
-                if new is None:
+                if new is None or new.manual_only:
                     results[name] = "stopped"
                 else:
                     restart.append(name)

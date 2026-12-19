@@ -24,6 +24,7 @@ docs/gpu.md):
 
 import json
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -195,7 +196,21 @@ def apply_bias(cfg, rules):
             settings[key] = "true" if on else "false"
 
 
-def _fastconv(src, chans, mode):
+def _fft_plan(rate, specs, managed):
+    from .accel import FastConvPlan
+
+    try:
+        return FastConvPlan(rate, specs)
+    except ValueError as exc:
+        if not managed:
+            raise
+        # A channel near the edge can fit its RF passband but exceed the
+        # wider decimated FFT slice. Inline groups budget for either path.
+        print(f"Using per-channel filters instead of a shared FFT ({exc})", file=sys.stderr)
+        return None
+
+
+def _fastconv(src, chans, mode, managed):
     """One shared channelizer for these channels: (block, plan, engine)."""
     from . import accel
     from .accel.block import FastConvChannelizer
@@ -205,7 +220,9 @@ def _fastconv(src, chans, mode):
     for ch in chans:
         rate, cutoff, _ = MODES[ch["mode"]]
         specs.append(accel.ChannelSpec(parse_hz(ch["freq"]) - src.center, rate, cutoff * 1.6))
-    plan = accel.FastConvPlan(src.sample_rate, specs)
+    plan = _fft_plan(src.sample_rate, specs, managed)
+    if plan is None:
+        return None
     engine = accel.make_engine(plan, mode)
     return FastConvChannelizer(engine), plan, engine
 
@@ -253,9 +270,11 @@ def build(cfg, events=None, accel_mode=None, *, managed=False):
             raise ValueError(f"receiver {r.get('name', r['device'])}: no [[receiver.channel]]")
         shared = None
         if accel.use_fastconv(r.get("accel", mode), len(r["channel"])):
-            shared, plan, engine = _fastconv(src, r["channel"], r.get("accel", mode))
-            tb.connect(src.block, shared)
-            tb.accel.append((r.get("name", r["device"]), engine, shared))
+            fft = _fastconv(src, r["channel"], r.get("accel", mode), managed)
+            if fft is not None:
+                shared, plan, engine = fft
+                tb.connect(src.block, shared)
+                tb.accel.append((r.get("name", r["device"]), engine, shared))
         for i, ch in enumerate(r["channel"]):
             freq = parse_hz(ch["freq"])
             name = ch.get("name", f"{freq / 1e6:.4f}")

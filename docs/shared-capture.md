@@ -50,7 +50,10 @@ to a whole number from 1 through 86400.
 Each name must be unique ignoring case. Start with an ASCII letter or
 digit and use up to 32 letters, digits, dots, underscores or hyphens.
 The whole passband must fit within the captured bandwidth. Leave at
-least 6.5 kHz at the edge for `nbfm` (default) and 4.5 kHz for `am`.
+least 6.5 kHz at the edge for `nbfm` (default) and 4.5 kHz for `am`. If the
+wider FFT slice would cross the capture edge, the group reports this
+in the station log and uses individual channel filters on the same
+input stream.
 
 | Events | Result |
 | --- | --- |

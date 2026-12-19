@@ -81,6 +81,11 @@ class Station:
     autostart: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def manual_only(self) -> bool:
+        """A one-shot IQ offer always needs a fresh Start request."""
+        return self.run == "sdrdsp" and edge_iq(self.extra)
+
 
 @dataclass(frozen=True)
 class Config:
@@ -140,7 +145,7 @@ def _supervision(st: Station, spec: DeviceSpec) -> None:
         if st.run in ("openwebrx", "free"):
             raise ValueError("limits need a supervised decoder, recorder or sdrdsp process")
         stationlimits.parse(st.extra["limits"])
-    if st.run == "sdrdsp" and edge_iq(st.extra):
+    if st.manual_only:
         edgeiq.validate_station(st, spec)
 
 

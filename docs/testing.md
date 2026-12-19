@@ -179,3 +179,26 @@ GNU Radio job), sorted with the least covered first. Locally:
   sockets on port 0, `tmp_path` for files.
 - A bug fix comes with the test that failed before it.
 - Never add anything that transmits outside `sdrdsp tx-test` and its guards.
+
+## Unattended operation
+
+Use disposable files and simulated inputs. The controller tests below
+exercise timeouts, quiet channels, failed launches, lease handovers,
+resource exhaustion and backup integrity. Run from the checkout root
+with the controller test dependencies installed.
+
+```bash
+python -m pytest -q sdrbox/tests/test_{archive_bridge,system,unattended_stations,flowhealth,stationlimits,shared_capture,edgeiq}.py
+python -m pytest -q tests/test_{edge_iq,shared_channels,sample_heartbeat}.py
+```
+
+The GNU Radio jobs run the synthetic recording tests. The package jobs
+check the installed archive worker across Unix identities. The hosted
+Linux smoke job tests cgroup delegation, bounds and descendant cleanup
+in a temporary service. Chromium exercises the [station controls](unattended-stations.md)
+and backup status panel.
+
+Record actual device behavior separately using the [hardware qualification
+record](support-levels.md). In particular, a fresh aircraft JSON file
+proves writer activity. Only an independent sample-flow observation
+can confirm the upstream receiver is delivering samples.

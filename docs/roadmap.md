@@ -128,6 +128,10 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 [Milestone](https://github.com/fantuznet/SDR-revival/milestone/4)
 
+Start with [one supervised station](unattended-stations.md) on a host
+without transmission enabled. Record the baseline, then test recovery
+and resource limits before adding shared channels or a remote reader.
+
 The [v0.17.0 release](releases/v0.17.0.md) already puts live readsb and
 dump1090 JSON in the service runtime directory when available. The store
 records changed observations and periodic samples. Keep this behavior
@@ -141,9 +145,28 @@ when adding [receiver supervision](https://github.com/fantuznet/SDR-revival/issu
 | P2 | [Shared captures](shared-capture.md) | Route several channels through one capture and one exclusive radio lease. Test cancellation and aggregate limits. |
 | P2 | [Receive-only edge streaming](edge-iq.md) | Keep tuning under the operator’s control and bound stream size, concurrent readers and stalled transfers. |
 
-Keep the hardware and browser checks above open until the corresponding
-field results are recorded. For the transmit follow-ups, verify national
-allocations and measure band-edge emissions before expanding automation.
+For a package upgrade, preserve the existing station file and run the
+existing stations first. Enable the [private socket](security.md#dashboard-backups)
+separately. Run a backup, check the result and verify that an interrupted
+write leaves the previous snapshot usable. Use a disposable installation
+for any restore test.
+
+### Parallel qualification and later work
+
+- **Receiver reliability first.** Use the hardware milestone above for
+  the six bring-up records and bias measurements. Compare Airspy timeouts
+  under native capture and OpenWebRX+ with timestamps. Keep the USB
+  enumeration failure with an external clock separate from streaming
+  timeouts after enumeration.
+- **Navigation.** Trusted HTTPS is available. The mobile location check
+  still needs a real phone. Three of the four tracking requests have
+  software coverage. Automatic bearings need a qualified receiver.
+- **OpenWebRX+.** Installer runs and unchanged device lists avoid
+  unnecessary restarts. Replacing a device can still interrupt listeners.
+  Revisit live reconfiguration when an upstream interface supports it.
+- **Transmit safety.** Country-specific allocation checks and conducted
+  band-edge measurements take priority over automation. A reviewed
+  country table and measured emissions are separate requirements.
 
 Future proposals in [Ideas from the community](ideas.md) need explicit
 resource limits and a simulated or recorded test case. Evaluate read-only

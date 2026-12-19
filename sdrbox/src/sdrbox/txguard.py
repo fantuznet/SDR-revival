@@ -105,7 +105,8 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
             if named or reach is None or pid in reach:
                 got.append(prof)
         return [(prof.low, prof.high) for prof in got]
-    if st.run == "sdrdsp" and st.extra.get("command") == "multi":
+    # An edge IQ output rate describes its channel, not the radio's input.
+    if st.manual_only or (st.run == "sdrdsp" and st.extra.get("command") == "multi"):
         return None
     center = st.freq
     rate = st.rate

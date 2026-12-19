@@ -200,6 +200,8 @@ def _schedule(name: str, e: dict, config: Any, top_loc: Any) -> Schedule:
     st = config.stations.get(station)
     if st is None:
         raise ScheduleError(f"unknown station {station!r}")
+    if getattr(st, "manual_only", False):
+        raise ScheduleError(f"station {station!r} requires a manual start")
     sats = e.get("satellites", e.get("satellite"))
     if isinstance(sats, str):
         sats = [sats]

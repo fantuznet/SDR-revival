@@ -2,6 +2,7 @@
 
 import errno
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from sdrbox.leases import LeaseManager
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import stationlimits as limits
+from sdrbox import supervisor
 
 
 @pytest.mark.parametrize(
@@ -236,7 +238,8 @@ def test_journal_is_bounded_and_excludes_decoder_content(delegated):
     start, end = limits.socket.messages
     for record in (start, end):
         assert len(record) < 1700
-        assert record.count(b"\n") == 1 and b"\nSDRBOX_STATION=receiver%0A" in record
+        assert record.endswith(b"\n") and record.count(b"\n") == 2
+        assert b"\nSDRBOX_STATION=receiver%0A" in record
         assert b"private" not in record and b"decoder" not in record
     assert b"prepared station-0" in start and b"retired station-0, exit 3" in end
 
@@ -250,3 +253,65 @@ def test_unavailable_journal_does_not_block_cleanup(delegated, monkeypatch):
     scope.wrap(["unused"])
     assert scope.close(pytest.fail)
     assert not list(delegated.glob("station-*"))
+
+
+@pytest.mark.fault
+def test_stop_drains_leaf_after_decoder_leader_exits(delegated, monkeypatch):
+    # A helper in a new session may still hold the stdout pipe open.
+    reading, drained = threading.Event(), threading.Event()
+
+    def blocked(*_, **kwargs):
+        reading.set()
+        drained.wait(10)
+        return iter(())
+
+    monkeypatch.setattr(supervisor, "bounded_output_lines", blocked)
+    monkeypatch.setattr(limits.Scope, "kill", lambda self: drained.set())
+    sup = Supervisor(LeaseManager(), kill_wait=0.1)
+    job = sup.start("weak", "rtl", py("pass"), limits={"cpu_percent": 50})
+    try:
+        assert reading.wait(5)
+        assert sup._procs["weak"].wait(timeout=5) == 0
+        sup.stop("weak", timeout=0.1)
+        assert drained.is_set() and job.state == "stopped"
+        assert not sup.leases.holder("rtl") and not list(delegated.glob("station-*"))
+    finally:
+        drained.set()
+        sup.stop_all()
+
+
+@pytest.mark.fault
+def test_stuck_descendant_retains_lease_until_leaf_drains(delegated, monkeypatch):
+    leaf = delegated / "station-0"
+    events = leaf / "cgroup.events"
+    remove = Path.rmdir
+
+    def refuse_while_populated(path):
+        if path == leaf and limits._populated(path):
+            raise OSError(errno.EBUSY, "still occupied")
+        remove(path)
+
+    monkeypatch.setattr(Path, "rmdir", refuse_while_populated)
+    cmd = py(f"from pathlib import Path; Path({str(events)!r}).write_text('populated 1')")
+    sup = Supervisor(LeaseManager(), kill_wait=0.1)
+    job = sup.start("weak", "rtl", cmd, limits={"tasks_max": 32})
+    try:
+        assert wait_for(lambda: job.state == "stopping")
+        sup.stop("weak", timeout=0.1)
+        assert sup.leases.holder("rtl") == "weak"
+        assert job.pid is None and leaf.exists()
+    finally:
+        if events.exists():
+            events.write_text("populated 0")
+        sup.stop_all()
+    assert wait_for(lambda: not sup.leases.holder("rtl"))
+    assert job.limit_error and not leaf.exists() and job.restarts == 0
+
+
+def test_unreadable_late_exit_stops_polling(delegated, monkeypatch):
+    scope = limits.Scope({"tasks_max": 32})
+    scope.pending = delegated / "gone"
+    errors = []
+    monkeypatch.setattr(limits.time, "sleep", lambda _: pytest.fail("unexpected retry"))
+    scope.wait_empty(errors.append)
+    assert scope.pending is None and "late station exit" in errors[-1]
