@@ -770,8 +770,8 @@ class Bridge(Extension):
         self.runner = runner
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
-        self._timer: threading.Timer | None = None
-        self._stage = "sync"
+        self._timers: dict[str, threading.Timer] = {}
+        self._generation = 0
         self._active = False
         self.last_sync: float | None = None
         self.last_write: float | None = None
@@ -790,22 +790,30 @@ class Bridge(Extension):
     def _on_reload(self, config) -> None:
         # Reloaded stations may have been renamed or reassigned. Keep the
         # service's settings path and restart command fixed until next launch.
-        self.config = config
-        self.schedule()
+        profiles = section_for(config).profiles
+        with self._lock:
+            self.config = config
+            self.bridge = replace(self.bridge, profiles=profiles)
+            if self._active:
+                self._arm(self.bridge.debounce, "sync")
 
     def _on_change(self, station: str, **_kw) -> None:
         st = self.config.stations.get(station)
         if st is not None and st.run == "openwebrx":
             self.schedule()
 
+    def _cancel(self, slot: str) -> None:
+        if timer := self._timers.pop(slot, None):
+            timer.cancel()
+
     def _arm(self, delay: float, stage: str) -> None:
-        """One timer, protected by _lock. A new assignment supersedes old checks."""
-        if self._timer is not None:
-            self._timer.cancel()
-        self._stage = stage
-        self._timer = threading.Timer(delay, self._timed_sync)
-        self._timer.daemon = True
-        self._timer.start()
+        """One debounce and one post-write check. Only a write replaces a check."""
+        slot = "sync" if stage == "sync" else "check"
+        self._cancel(slot)
+        timer = threading.Timer(delay, self._timed_sync, args=(slot, stage))
+        timer.daemon = True
+        self._timers[slot] = timer
+        timer.start()
 
     def schedule(self) -> None:
         """Sync after a quiet interval, once startup has finished assigning radios."""
@@ -813,26 +821,27 @@ class Bridge(Extension):
             if self._active:
                 self._arm(self.bridge.debounce, "sync")
 
-    def _timed_sync(self) -> None:
+    def _timed_sync(self, slot: str, stage: str) -> None:
         with self._lock:
-            if self._timer is not threading.current_thread():
+            if self._timers.get(slot) is not threading.current_thread():
                 return
-            if not self._sync_lock.acquire(blocking=False):
-                # A slow restart must not leave a queue of blocked timer threads.
-                self._arm(0.5, self._stage)
+            if (slot == "check" and self.pending) or not self._sync_lock.acquire(blocking=False):
+                # Don't let a check bypass a pending debounce or queue workers
+                # behind a slow restart.
+                self._arm(0.5, stage)
                 return
-            stage = self._stage
+            generation = self._generation
         try:
-            self._sync(stage)
+            self._sync(stage, generation)
         finally:
             with self._lock:
-                if self._timer is threading.current_thread():
-                    self._timer = None
+                if self._timers.get(slot) is threading.current_thread():
+                    del self._timers[slot]
                 self._sync_lock.release()
 
     @property
     def pending(self) -> bool:
-        return self._timer is not None and self._stage == "sync"
+        return "sync" in self._timers
 
     # -- work --------------------------------------------------------------
     def assigned(self) -> list[tuple[Station, DeviceSpec, Device | None]]:
@@ -869,14 +878,13 @@ class Bridge(Extension):
             return {"busy": True, "changed": False, **self.status()}
         try:
             with self._lock:
-                if self.pending:
-                    self._timer.cancel()
-                    self._timer = None
-            return self._sync("sync")
+                self._cancel("sync")
+                generation = self._generation
+            return self._sync("sync", generation)
         finally:
             self._sync_lock.release()
 
-    def _sync(self, stage: str) -> dict[str, Any]:
+    def _sync(self, stage: str, generation: int) -> dict[str, Any]:
         self.syncs += 1
         assigned = self.assigned()
         sdrs, errors, warnings = render(assigned, self.bridge)
@@ -890,7 +898,12 @@ class Bridge(Extension):
             )
         else:
             try:
-                changed = self._merge_devices(sdrs, stage)
+                # stop() can run while assigned() is taking the snapshot.
+                # Shutdown then releases the holds. Never publish that state.
+                with self._lock:
+                    if generation != self._generation:
+                        return {"changed": False, **self.status()}
+                    changed = self._merge_devices(sdrs, stage)
             except PermissionError as exc:
                 errors.append(
                     f"cannot write {self.bridge.settings}: {exc}. The folder must be "
@@ -903,13 +916,13 @@ class Bridge(Extension):
         self.last_sync = now
         if changed:
             self.last_write = now
+            with self._lock:
+                if generation != self._generation:
+                    return {"changed": True, **self.status()}
+                self._cancel("check")
             self._restart()
             with self._lock:
-                if (
-                    self._active
-                    and self.last_restart["ok"]
-                    and (not self.pending or self._timer is threading.current_thread())
-                ):
+                if self._active and generation == self._generation and self.last_restart["ok"]:
                     self._arm(VERIFY_DELAY, "confirm" if stage == "verify" else "verify")
         self.errors, self.warnings = errors, warnings
         self.devices = [
@@ -975,14 +988,19 @@ class Bridge(Extension):
     def stop(self) -> None:
         with self._lock:
             self._active = False
-            if self._timer is not None:
-                self._timer.cancel()
-                self._timer = None
+            self._generation += 1
+            self._cancel("sync")
+            self._cancel("check")
 
     def routes(self, app) -> None:
+        from fastapi import HTTPException
+
         @app.post("/api/openwebrx/sync")
         def sync_now():
-            return self.sync()
+            result = self.sync()
+            if result.get("busy"):
+                raise HTTPException(409, "OpenWebRX+ sync already in progress. Try again shortly.")
+            return result
 
         @app.get("/api/openwebrx/render")
         def preview():
@@ -994,7 +1012,7 @@ class Bridge(Extension):
             "settings": str(self.bridge.settings),
             "restart": self.bridge.restart_text,
             "pending": self.pending,
-            "verifying": self._timer is not None and self._stage != "sync",
+            "verifying": "check" in self._timers,
             "devices": self.devices,
             "last_sync": self.last_sync,
             "last_write": self.last_write,

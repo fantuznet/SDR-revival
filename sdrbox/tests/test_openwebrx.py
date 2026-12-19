@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -711,6 +712,85 @@ def test_bridge_reloads_current_station_profiles(setup):
     assert list(sdrs(settings)["sdrbox-airspy"]["profiles"]) == ["fm"]
 
 
+def test_bridge_reloads_profile_catalogue_without_changing_service_options(setup):
+    manager, bridge, runner, settings = setup
+    manager.start_station("wide")
+    bridge.sync()
+    stations = dict(manager.config.stations)
+    stations["wide"] = replace(stations["wide"], profiles=["local"])
+    sections = {
+        "openwebrx": {
+            "settings": str(settings.with_name("ignored.json")),
+            "restart": "",
+            "debounce": 30,
+            "profiles": {
+                "local": {
+                    "center": "145M",
+                    "rate": "2.5M",
+                    "start_freq": "145M",
+                    "start_mod": "nfm",
+                }
+            },
+        }
+    }
+    manager.reload(replace(manager.config, stations=stations, sections=sections))
+    assert wait_for(lambda: not bridge.pending)
+    assert bridge.bridge.settings == settings and bridge.bridge.debounce == 0.05
+    assert len(runner.calls) == 2 and not bridge.errors
+    assert list(sdrs(settings)["sdrbox-airspy"]["profiles"]) == ["local"]
+
+
+def test_bridge_noop_reload_preserves_verification_and_confirmation(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 1.0)
+    bridge.bridge = replace(
+        ow.section_for(manager.config),
+        settings=settings,
+        restart=ow.RESTART_REQUEST,
+        debounce=0.01,
+        request_file=settings.with_name("request"),
+    )
+    manager.start_station("wide")
+    bridge.sync()
+    request = bridge.bridge.request_file
+    assert request.exists()
+    for revision in (1, 2):
+        request.unlink()
+        manager.reload(manager.config)
+        assert wait_for(lambda: not bridge.pending)
+        assert bridge.status()["verifying"]
+        assert not request.exists()
+        settings.write_text(json.dumps({**USER_FILE, "other": revision}))
+        if revision == 1:
+            assert wait_for(lambda: request.exists() and "sdrbox-airspy" in sdrs(settings))
+            assert json.loads(settings.read_text())["other"] == 1
+    assert wait_for(lambda: not bridge.status()["verifying"])
+    assert not request.exists() and not runner.calls
+    assert "Sync now" in bridge.errors[0]
+
+
+def test_bridge_stop_during_snapshot_never_publishes_empty_assignment(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    started = threading.Event()
+    resume = threading.Event()
+    assigned = bridge.assigned
+
+    def snapshot():
+        started.set()
+        resume.wait(3)
+        return assigned()
+
+    monkeypatch.setattr(bridge, "assigned", snapshot)
+    manager.start_station("wide")
+    assert started.wait(2)
+    bridge.stop()
+    manager.stop_station("wide")
+    resume.set()
+    assert wait_for(lambda: not bridge._sync_lock.locked())
+    assert json.loads(settings.read_text()) == USER_FILE
+    assert not runner.calls
+
+
 def test_bridge_bounds_repeated_concurrent_writes(setup, monkeypatch):
     manager, bridge, runner, settings = setup
     writes = []
@@ -802,6 +882,9 @@ def test_api_and_panel(setup):
         assert client.post("/api/stations/wide/start").status_code == 200
         preview = client.get("/api/openwebrx/render").json()
         assert list(preview["sdrs"]) == ["sdrbox-airspy"]
+        with bridge._sync_lock:
+            busy = client.post("/api/openwebrx/sync")
+        assert busy.status_code == 409 and "in progress" in busy.json()["detail"]
         result = client.post("/api/openwebrx/sync").json()
         assert result["devices"][0]["station"] == "wide"
         js = client.get("/static/openwebrx.js")

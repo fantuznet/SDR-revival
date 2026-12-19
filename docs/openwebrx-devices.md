@@ -50,11 +50,15 @@ docker compose up -d
    OpenWebRX+ saved an older list, the bridge preserves the new settings and
    manual devices, restores its own entries, requests one more restart and
    checks once more. Further conflicts are reported with **Sync now**
-   instructions. A new station change supersedes the pending check.
+   instructions. Only a new write replaces the pending check. A reload that
+   leaves the device list unchanged preserves the check.
 
 The dashboard's "OpenWebRX+ bridge" panel shows the devices given to
 OpenWebRX+, the last write and restart, and any errors (also posted to the
-Decoded feed). "Sync now" forces a check.
+Decoded feed). **Sync now** forces a check. A simultaneous request returns
+HTTP 409 while the current sync completes. Reloading the station file updates
+regional and custom profiles. The settings path and restart command stay fixed
+until the controller is relaunched.
 
 See what would be written, without writing:
 
