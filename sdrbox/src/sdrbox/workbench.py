@@ -394,10 +394,13 @@ class Catalog:
                             follow_symlinks=False
                         ):
                             continue
-                        info = entry.stat(follow_symlinks=False)
+                        # Windows DirEntry.stat() returns zero for st_nlink,
+                        # st_dev and st_ino. Check the file itself so cached
+                        # identities and the single-link guard both work.
+                        path = Path(entry.path)
+                        info = path.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    path = Path(entry.path)
                     candidate = (info.st_mtime_ns, str(path), info, path)
                     if len(heap) < CATALOG_MAX_FILES:
                         heapq.heappush(heap, candidate)

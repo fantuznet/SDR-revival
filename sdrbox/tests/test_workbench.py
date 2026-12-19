@@ -86,6 +86,26 @@ def test_describe_and_catalog(tmp_path):
     assert cat.scan() == []
 
 
+def test_catalog_gets_link_counts_from_files_on_windows(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    meta = write_capture(tmp_path, seconds=0.01)
+    entry = MagicMock()
+    entry.name, entry.path = meta.name, str(meta)
+    entry.is_dir.return_value = False
+    entry.is_file.return_value = True
+    # Windows DirEntry.stat omits device, inode and link count.
+    entry.stat.return_value.st_nlink = 0
+    entry.stat.return_value.st_mode = meta.stat().st_mode
+    directory = MagicMock()
+    directory.__iter__.return_value = [entry]
+    monkeypatch.setattr(wb.os, "scandir", lambda _path: directory)
+    catalog = wb.Catalog([tmp_path])
+    assert [item["path"] for item in catalog.scan()] == [str(meta)]
+    (tmp_path / "another-link").hardlink_to(meta)
+    assert catalog.scan() == []
+
+
 def test_capture_catalogue_bounds_depth_count_and_metadata(tmp_path, monkeypatch):
     root = tmp_path / "recordings"
     for i in range(5):
