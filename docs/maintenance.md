@@ -50,7 +50,10 @@ logs it and uses the rest.
 folder belong to the service user `sdr`. A command run with `sudo` (`sudo
 sdrdsp rfmap ...`, `sudo sdrbox ...`) creates its caches there as root, and
 the service can then no longer update them. `sdrdsp` now hands what it
-created back when it ends; `sdrbox clean` catches anything else.
+created back when it ends; `sdrbox clean` catches anything else. Both use
+the same walk: relative to open folders, never through a link, leaving
+links and files with more than one link alone, and within fixed entry and
+depth limits.
 
 ## Alerts
 
