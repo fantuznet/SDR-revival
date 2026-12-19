@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from sdrbox.paths import native
 
 from sdrbox import boxconf, clean, storage, wear
 
@@ -101,7 +102,7 @@ def test_storage_and_wear_use_the_same_parser(tmp_path):
     conf.write_text(
         "SDR_DATA=/old\nSDR_DATA=/data   # big disk\nSDR_OFFLOAD = 0\nMIN_FREE_GB = 2 # small\n"
     )
-    assert storage.data_dir(conf) == Path("/data")
+    assert storage.data_dir(conf) == native("/data")
     assert wear.conf_value("SDR_OFFLOAD", "auto", conf) == "0"
     assert wear.offload_enabled("sd", conf) is False
     assert clean.min_free_bytes(10**12, conf) == 2 * 10**9
@@ -111,7 +112,7 @@ def test_storage_and_wear_use_the_same_parser(tmp_path):
 def test_data_dir_needs_the_path_lib_sh_accepts(tmp_path, raw):
     conf = tmp_path / "sdr-box.conf"
     conf.write_text(f"SDR_DATA={raw}\n")
-    assert boxconf.data_dir(conf) == Path(boxconf.DEFAULT_DATA)
+    assert boxconf.data_dir(conf) == native(boxconf.DEFAULT_DATA)
 
 
 def test_defaults_follow_sdr_data(tmp_path, monkeypatch):
@@ -123,9 +124,9 @@ def test_defaults_follow_sdr_data(tmp_path, monkeypatch):
     conf = tmp_path / "sdr-box.conf"
     conf.write_text("SDR_DATA=/mnt/big   # the USB disk\n")
     monkeypatch.setattr(boxconf, "BOX_CONF", conf)
-    assert commands.Settings().data_dir == Path("/mnt/big")
+    assert commands.Settings().data_dir == native("/mnt/big")
     assert commands.Settings(data_dir=tmp_path).data_dir == tmp_path  # explicit wins
-    assert metrics.MetricsExtension(None, kernel_cmd=None).data_dir == Path("/mnt/big")
+    assert metrics.MetricsExtension(None, kernel_cmd=None).data_dir == native("/mnt/big")
     assert metrics.MetricsExtension(None, data_dir=tmp_path, kernel_cmd=None).data_dir == tmp_path
 
     class M:
@@ -134,10 +135,10 @@ def test_defaults_follow_sdr_data(tmp_path, monkeypatch):
     ext = metrics.make_extension(argparse.Namespace(kernel_log_cmd=""), None, M())
     assert ext.data_dir == tmp_path / "from-settings"
     ext = metrics.make_extension(argparse.Namespace(kernel_log_cmd=""), None, object())
-    assert ext.data_dir == Path("/mnt/big")
+    assert ext.data_dir == native("/mnt/big")
     p = argparse.ArgumentParser()
     tdoa.add_commands(p.add_subparsers())
     assert p.parse_args(["tdoa", "run"]).data_dir is None  # resolved from SDR_DATA when run
     # Nothing reads the file at import time: a later change is seen.
     conf.write_text("SDR_DATA=/mnt/other\n")
-    assert commands.Settings().data_dir == Path("/mnt/other")
+    assert commands.Settings().data_dir == native("/mnt/other")

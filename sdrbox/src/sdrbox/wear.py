@@ -73,6 +73,8 @@ def system_media(
     root: str = "/", sys: Path = Path("/sys"), live_medium: Path = Path("/run/live/medium")
 ) -> str:
     """What the root filesystem sits on: sd, emmc, live, disk or unknown."""
+    if not hasattr(os, "major"):  # Windows: no block-device numbers
+        return "unknown"
     try:
         dev = os.stat(root).st_dev
     except OSError:
