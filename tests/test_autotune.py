@@ -106,6 +106,11 @@ def test_cli_on_the_simulator_prints_steps_and_a_result():
     final = events[-1]
     assert final["best"]["setting"]["stages"]["TUNER"] in (20, 30, 40)
     assert final["freq"] == 433_920_000
+    assert final["bins"] == 1024 and final["enbw_bins"] == pytest.approx(1.5015)
+    assert final["floor_ref_dbfs_hz"] == events[0]["floor_dbfs_hz"]
+    chosen = next(s for s in final["steps"] if s["index"] == final["best_index"])
+    assert final["floor_dbfs_hz"] == chosen["floor_dbfs_hz"] < chosen["floor_db"]
+    assert final["peak_dbfs"] == chosen["peak_dbfs"] > chosen["floor_db"]
 
 
 def test_gain_elements_from_the_environment():

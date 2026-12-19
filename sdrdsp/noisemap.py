@@ -3,6 +3,8 @@
 For every band and every gain it steps the radio across the band, records a
 short burst at each step and measures:
 
+    floor_dbfs_hz   estimated noise density
+    peak_dbfs       strongest Welch bin (tone scale)
     floor_db    median spectrum level (dBFS per FFT bin): the noise the radio
                 and antenna deliver; it rises with gain until the antenna's
                 own noise dominates
@@ -26,6 +28,8 @@ import json
 import math
 
 import numpy as np
+
+from .spectrum import MAX_BINS, MIN_BINS, enbw_bins, levels
 
 NFFT = 1024
 EDGE = 0.1  # fraction of each capture's edges ignored (filter roll-off)
@@ -71,11 +75,23 @@ def centres(lo: float, hi: float, rate: float) -> list[float]:
     return [lo + width * (i + 0.5) + offset for i in range(n)]
 
 
-def analyse(x: np.ndarray, low: float = -0.4, high: float = 0.4) -> dict:
-    """Measure the selected FFT interval (offsets in cycles/sample) and ADC clipping."""
-    if not NFFT <= len(x) <= MAX_BURST_SAMPLES or not np.isfinite(x).all() or not x.any():
+def analyse(
+    x: np.ndarray,
+    low: float = -0.4,
+    high: float = 0.4,
+    *,
+    rate: float | None = None,
+    bins: int = NFFT,
+) -> dict:
+    """Measure the selected FFT interval (cycles/sample) and ADC clipping.
+
+    Supply the sample rate for comparable density and tone measurements.
+    """
+    if not MIN_BINS <= bins <= MAX_BINS:
+        raise ValueError("invalid noise FFT size")
+    if not bins <= len(x) <= MAX_BURST_SAMPLES or not np.isfinite(x).all() or not x.any():
         raise ValueError("noise capture was short, oversized, non-finite or silent")
-    nfft = NFFT
+    nfft = bins
     blocks = len(x) // nfft
     win = np.hanning(nfft).astype(np.float32)
     acc = np.zeros(nfft)
@@ -83,17 +99,23 @@ def analyse(x: np.ndarray, low: float = -0.4, high: float = 0.4) -> dict:
         acc += np.abs(np.fft.fft(x[i * nfft : (i + 1) * nfft] * win)) ** 2
     acc = np.fft.fftshift(acc / max(blocks, 1) / (np.sum(win**2) * nfft))
     db = 10 * np.log10(acc + 1e-30)
-    bins = np.arange(nfft) - nfft // 2
-    selected = (bins >= low * nfft) & (bins < high * nfft) & (np.abs(bins) > 2)
+    offsets = np.arange(nfft) - nfft // 2
+    selected = (offsets >= low * nfft) & (offsets < high * nfft) & (np.abs(offsets) > 2)
     if not selected.any():
         raise ValueError("band too narrow for the FFT at this rate, widen it or lower --rate")
     floor = float(np.median(db[selected]))
+    reading = {}
+    if rate is not None:
+        enbw = enbw_bins(win)
+        coherent = 10 * np.log10(acc[selected] * enbw + 1e-20)
+        reading = levels(coherent, rate, nfft, enbw, blocks)
     over = selected & (db > floor + 10)
     # Count runs of bins over the threshold: one run is one signal.
     signals = int(np.sum(over[1:] & ~over[:-1]) + (1 if len(over) and over[0] else 0))
     top = float(np.max(np.abs(x))) if len(x) else 0.0
     clip = float(np.mean((np.abs(x.real) >= CLIP) | (np.abs(x.imag) >= CLIP)) * 100)
     return {
+        **reading,
         "floor_db": floor,
         "peak_db": float(db[selected].max()),
         "signals": signals,
@@ -166,13 +188,20 @@ def sweep(grab, bands, gains, rate: float, dwell: float) -> list[dict]:
                 # Attribute each bin to one step, excluding the neighbouring
                 # spectrum on narrow surveys and the overlap between steps.
                 low = (lo + i * width - f) / rate
-                parts.append(analyse(grab(f, g, dwell), low, low + width / rate))
+                parts.append(analyse(grab(f, g, dwell), low, low + width / rate, rate=rate))
             rows.append(
                 {
                     "event": "noisemap",
                     "band": [lo, hi],
                     "gain": g,
                     "steps": len(parts),
+                    "rate": rate,
+                    "bins": NFFT,
+                    "enbw_bins": round(enbw_bins(np.hanning(NFFT)), 4),
+                    "floor_dbfs_hz": round(
+                        float(np.median([p["floor_dbfs_hz"] for p in parts])), 1
+                    ),
+                    "peak_dbfs": round(max(p["peak_dbfs"] for p in parts), 1),
                     "floor_db": round(float(np.median([p["floor_db"] for p in parts])), 1),
                     "peak_db": round(max(p["peak_db"] for p in parts), 1),
                     "signals": sum(p["signals"] for p in parts),

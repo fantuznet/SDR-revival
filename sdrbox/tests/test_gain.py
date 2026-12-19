@@ -116,6 +116,12 @@ def test_bands_and_paths():
     assert gainmodel.band_of(1090e6) == "adsb"
     assert gainmodel.band_of(300e6) == "~300M"
     assert gainmodel.band_of(2.95e9) == "~2950M"
+    # Persisted pins on unnamed frequencies apply only to the original
+    # nearest-MHz bucket, with half-MHz ties rounded to the even key.
+    assert gainmodel.band_of(37.5e6) == "~38M"
+    assert gainmodel.band_of(300.5e6) == "~300M"
+    assert gainmodel.band_of(300.51e6) == "~301M"
+    assert gainmodel.band_of(2.951e9) == "~2951M"
     assert gainmodel.path_tag(120_000_000, {"biastee": "true"}) == "up120M+biastee"
     assert gainmodel.path_tag(0, {"direct_samp": "2"}) == "direct"
 
@@ -541,6 +547,10 @@ def test_tune_now_runs_sdrdsp_on_the_simulator(api):
     assert res["band_key"] == "2m" and res["label"].endswith("dB") and res["steps"]
     rec = api.ext.store.record("rtlsdr:00000003", "2m")
     assert rec["method"] == "quick" and rec["measure"]["rise_db"] >= 0
+    assert rec["measure"]["rate"] == 2.4e6 and rec["measure"]["bins"] == 1024
+    assert rec["measure"]["floor_dbfs_hz"] < rec["measure"]["floor_db"]
+    assert rec["measure"]["peak_dbfs"] > rec["measure"]["floor_db"]
+    assert rec["steps"][0]["floor_dbfs_hz"] == rec["measure"]["floor_ref_dbfs_hz"]
 
 
 def test_launch_plan_keeps_adsb_merging_and_bias_tee(tmp_path):

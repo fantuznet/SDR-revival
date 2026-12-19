@@ -1063,8 +1063,10 @@ def cmd_gain(args, out) -> int:
         if not data["radios"]:
             out.write("Nothing tuned yet.\n")
             return 0
-        out.write("| Radio | Band | Setting | Source | Floor rise | SNR | Headroom | Tuned |\n")
-        out.write("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+        out.write(
+            "| Radio | Band | Setting | Source | Floor (dBFS/Hz) | Floor rise | SNR | Headroom | Tuned |\n"
+        )
+        out.write("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
         for radio, r in sorted(data["radios"].items()):
             for bkey, rec in sorted(r.get("bands", {}).items()):
                 m = rec.get("measure") or {}
@@ -1076,7 +1078,8 @@ def cmd_gain(args, out) -> int:
                 src = "pinned" if rec.get("pin") else rec.get("method", "-")
                 lab = rec.get("pin_label") if rec.get("pin") else rec.get("label", "-")
                 out.write(
-                    f"| {radio} | {bkey} | {lab} | {src} | {m.get('rise_db', '-')} dB | "
+                    f"| {radio} | {bkey} | {lab} | {src} | {m.get('floor_dbfs_hz', '-')} | "
+                    f"{m.get('rise_db', '-')} dB | "
                     f"{m.get('snr_db', '-')} dB | {m.get('headroom_db', '-')} dB | {when} |\n"
                 )
         return 0
@@ -1146,6 +1149,8 @@ def cmd_gain(args, out) -> int:
         store, r.device.key, driver, bkey, result, "full" if args.full else "quick", cands
     )
     out.write(f"{args.device} {bkey}: {rec['label']} ({result.get('reason')})\n")
+    if result.get("floor_dbfs_hz") is not None:
+        out.write(f"Noise floor {result['floor_dbfs_hz']} dBFS/Hz\n")
     for w in result.get("warnings") or []:
         out.write(f"warning: {w}\n")
     return 0

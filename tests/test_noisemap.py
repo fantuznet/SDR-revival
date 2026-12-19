@@ -147,4 +147,10 @@ def test_narrow_map_uses_only_requested_spectrum_but_detects_adc_clipping():
 
     row = noisemap.sweep(grab, [(144.9e6, 145.1e6)], [10], rate, n / rate)[0]
     assert row["peak_db"] < -35 and row["signals"] == 1
+    assert row["bins"] == 1024 and row["enbw_bins"] == pytest.approx(1.5015)
+    assert row["rate"] == rate
+    assert row["peak_dbfs"] - row["peak_db"] == pytest.approx(1.76, abs=0.1)
+    assert row["floor_db"] - row["floor_dbfs_hz"] == pytest.approx(
+        10 * np.log10(rate / 1024), abs=0.15
+    )
     assert row["clip_pct"] > 0.01 and row["suggested_gain"] is None

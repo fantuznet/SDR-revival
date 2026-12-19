@@ -68,6 +68,14 @@ screensaver stops it), and a station that starts on the radio takes it back
 at once ([dashboard](dashboard.md#live-spectrum)). With `control=0` only
 simulated radios are offered, since a view holds the radio.
 
+The live trace shows its current upper and lower limits in dBFS. Tap or
+drag across the trace to follow one FFT bin. The yellow marker starts at
+the centre and shows that bin's frequency and level as new rows arrive.
+You can also move it with the pointer, the left and right arrow keys or
+Home and End. Levels are limited to the displayed range and change with
+automatic gain. **Floor** shows the receiver's estimated noise density
+in dBFS/Hz when the spectrum stream supplies it.
+
 SPI screens need a DRM driver overlay (the kind that makes a `/dev/dri/card`
 device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers
 (`fbtft`, `/dev/fb1` only) cannot show the kiosk: cage draws through DRM.

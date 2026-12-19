@@ -84,6 +84,14 @@
   .wf { position: relative; background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
   .wf canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .wf .axis { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; padding: 4px 10px; font-size: 13px; background: rgb(0 0 0 / .55); }
+  #lv-values { display: flex; justify-content: space-between; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  #lv-cursor { color: var(--warn); }
+  #lv-plot { height: max(68px, 14vh); border-radius: 14px 14px 0 0; }
+  #lv-plot:focus-within { border-color: var(--warn); }
+  #lv-trace { touch-action: pan-y; }
+  #lv-scale { position: absolute; inset: 0 auto 0 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+  #lv-scale span { padding: 1px 8px; background: rgb(0 0 0 / .7); font-size: 13px; }
+  #lv-marker { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: var(--warn); pointer-events: none; }
   #owrx-frame { width: 100%; height: calc(100vh - var(--bar) - var(--nav) - 100px); border: 0; border-radius: 14px; background: #000; }
 
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; }
@@ -168,7 +176,12 @@
     <div class="card" id="live-card" hidden style="margin-bottom:12px">
       <div class="head"><b>Live</b><span class="muted small" id="lv-info"></span></div>
       <div class="chips" id="lv-radios"></div>
-      <div class="wf" style="height:12vh;border-radius:14px 14px 0 0"><canvas id="lv-trace" width="512" height="120"></canvas></div>
+      <div class="small" id="lv-values"><span id="lv-cursor"></span><span id="lv-floor"></span></div>
+      <div class="wf" id="lv-plot">
+        <canvas id="lv-trace" width="512" height="120" tabindex="-1" role="slider" aria-label="Spectrum frequency" aria-valuemin="0" aria-valuemax="511" aria-valuenow="256"></canvas>
+        <div id="lv-scale"><span id="lv-max"></span><span id="lv-min"></span></div>
+        <div id="lv-marker" hidden></div>
+      </div>
       <div class="wf" style="height:26vh;border-radius:0 0 14px 14px;border-top:0"><canvas id="lv-wf" width="512" height="200"></canvas>
         <div class="axis" id="lv-axis"></div></div>
       <div class="chips" style="margin:10px 0 0">
@@ -500,7 +513,8 @@ $("health-run").addEventListener("click", async () => {
 // A radio no station uses (or the simulated band of `--simulate demo`), as
 // rows from /api/spectrum/stream. It runs only while the Spectrum tab is
 // open and the screen is awake, so it never keeps a radio for nothing.
-const LV = {sources: null, es: null, head: null, pick: null, freq: null};
+const MAX_LIVE_BINS = 4096;  // /api/spectrum/sources
+const LV = {sources: null, es: null, head: null, pick: null, freq: null, levels: null, bin: 0};
 async function liveSources() {
   try { LV.sources = await getJSON("/api/spectrum/sources"); } catch (e) { LV.sources = null; }
   const radios = LV.sources ? LV.sources.devices.filter((d) => d.ok && (OPT.control || LV.sources.simulated)) : [];
@@ -509,10 +523,18 @@ async function liveSources() {
 }
 function liveStop(why) {
   if (LV.es) { LV.es.close(); LV.es = null; }
-  LV.head = null;
+  LV.head = LV.pick = LV.levels = null;
+  $("lv-trace").tabIndex = -1;
+  $("lv-trace").removeAttribute("aria-valuetext");
+  $("lv-marker").hidden = true;
+  for (const id of ["lv-min", "lv-max", "lv-floor", "lv-cursor", "lv-axis"]) $(id).textContent = "";
+  for (const id of ["lv-trace", "lv-wf"]) {
+    const canvas = $(id);
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  }
   for (const id of ["lv-stop", "lv-up", "lv-down"]) $(id).disabled = true;
   for (const b of $("lv-radios").querySelectorAll("button")) b.classList.remove("on");
-  if (why) $("lv-info").textContent = why;
+  $("lv-info").textContent = why || "";
 }
 function liveStart(name, freq) {
   liveStop();
@@ -523,10 +545,16 @@ function liveStart(name, freq) {
   $("lv-info").textContent = "starting…";
   const es = LV.es = new EventSource("/api/spectrum/stream?" + q);
   es.addEventListener("start", (e) => {
-    LV.head = JSON.parse(e.data);
-    const wf = $("lv-wf"), tr = $("lv-trace"); wf.width = tr.width = LV.head.bins;
+    const h = JSON.parse(e.data);
+    if (!Number.isInteger(h.bins) || h.bins < 2 || h.bins > MAX_LIVE_BINS ||
+        !Number.isFinite(h.frequency) || !Number.isFinite(h.sample_rate) || h.sample_rate <= 0)
+      return liveStop("invalid spectrum header");
+    LV.head = h; LV.bin = Math.floor(h.bins / 2);
+    const wf = $("lv-wf"), tr = $("lv-trace");
+    wf.width = tr.width = h.bins;
+    tr.setAttribute("aria-valuemax", h.bins - 1);
     const c = wf.getContext("2d"); c.fillStyle = "#000"; c.fillRect(0, 0, wf.width, wf.height);
-    const h = LV.head, lo = h.frequency - h.sample_rate / 2, hi = h.frequency + h.sample_rate / 2;
+    const lo = h.frequency - h.sample_rate / 2, hi = h.frequency + h.sample_rate / 2;
     $("lv-axis").innerHTML = `<span>${(lo / 1e6).toFixed(3)}</span><span>${esc(hz(h.frequency))}</span><span>${(hi / 1e6).toFixed(3)} MHz</span>`;
     $("lv-info").textContent = `${h.label} · ${(h.sample_rate / 1e6).toFixed(2)} MS/s${h.source === "simulated" ? " · simulated" : ""}`;
     for (const id of ["lv-stop", "lv-up", "lv-down"]) $(id).disabled = false;
@@ -538,18 +566,57 @@ function liveStart(name, freq) {
     if (es.readyState === EventSource.CLOSED) { liveStop("not available now"); liveSources(); }
   });
 }
+function liveUnits() { return LV.head.units === "dBFS" ? "dBFS" : "dB"; }
+function liveCursor(bin) {
+  const h = LV.head;
+  if (!h || !LV.levels) return;
+  const i = LV.bin = Math.max(0, Math.min(h.bins - 1, bin));
+  const freq = h.frequency + (i / h.bins - 0.5) * h.sample_rate;
+  const text = `${(freq / 1e6).toFixed(6)} MHz · ${LV.levels[i].toFixed(1)} ${liveUnits()}`;
+  $("lv-cursor").textContent = text;
+  $("lv-marker").hidden = false;
+  $("lv-marker").style.left = `${(i + 0.5) / h.bins * 100}%`;
+  $("lv-trace").setAttribute("aria-valuenow", i);
+  $("lv-trace").setAttribute("aria-valuetext", text);
+}
+for (const event of ["pointerdown", "pointermove"]) {
+  $("lv-trace").addEventListener(event, (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    liveCursor(Math.floor((e.clientX - r.left) / r.width * e.currentTarget.width));
+  });
+}
+$("lv-trace").addEventListener("keydown", (e) => {
+  const next = {ArrowLeft: LV.bin - 1, ArrowRight: LV.bin + 1, Home: 0, End: e.currentTarget.width - 1}[e.key];
+  if (Number.isInteger(next)) { e.preventDefault(); liveCursor(next); }
+});
 function liveRow(row) {
-  const bytes = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0)), n = bytes.length;
+  const lo = row.min_db, hi = row.max_db;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo ||
+      typeof row.data !== "string" || row.data.length !== 4 * Math.ceil(LV.head.bins / 3))
+    return liveStop("invalid spectrum row");
+  let data;
+  try { data = atob(row.data); } catch { return liveStop("invalid spectrum row"); }
+  if (data.length !== LV.head.bins) return liveStop("invalid spectrum row");
+  const bytes = Uint8Array.from(data, (ch) => ch.charCodeAt(0)), n = bytes.length;
   const wf = $("lv-wf"), c = wf.getContext("2d");
   c.drawImage(wf, 0, 0, n, wf.height - 1, 0, 1, n, wf.height - 1);
   const img = c.createImageData(n, 1);
   for (let i = 0; i < n; i++) { const [R, G, B] = RAMP[bytes[i]]; img.data.set([R, G, B, 255], 4 * i); }
   c.putImageData(img, 0, 0);
+  const levels = LV.levels = Float32Array.from(bytes, (b) => lo + b / 255 * (hi - lo));
+  $("lv-max").textContent = `${hi.toFixed(1)} ${liveUnits()}`;
+  $("lv-min").textContent = `${lo.toFixed(1)} ${liveUnits()}`;
+  $("lv-floor").textContent = Number.isFinite(row.floor_dbfs_hz) ? `Floor ${row.floor_dbfs_hz.toFixed(1)} dBFS/Hz` : "";
   const tr = $("lv-trace"), t = tr.getContext("2d"), H = tr.height;
   t.fillStyle = "#000"; t.fillRect(0, 0, n, H);
   t.strokeStyle = "#7aa2ff"; t.lineWidth = 1.5; t.beginPath();
-  for (let i = 0; i < n; i++) { const y = H - bytes[i] / 255 * H; i ? t.lineTo(i, y) : t.moveTo(i, y); }
+  for (let i = 0; i < n; i++) {
+    const y = (hi - levels[i]) / (hi - lo) * (H - 1) + 0.5;
+    i ? t.lineTo(i + 0.5, y) : t.moveTo(i + 0.5, y);
+  }
   t.stroke();
+  tr.tabIndex = 0;
+  liveCursor(LV.bin);
 }
 $("lv-radios").addEventListener("click", (e) => { const b = e.target.closest("button[data-radio]"); if (b) liveStart(b.dataset.radio); });
 $("lv-stop").addEventListener("click", () => liveStop("stopped"));
