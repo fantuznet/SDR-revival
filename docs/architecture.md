@@ -182,8 +182,10 @@ changes.
 ## sdrdsp jobs
 
 `run: sdrdsp` stations run this repository's GNU Radio receiver as a
-supervised job, `python3 -m sdrdsp rx|record|multi`, or the signal hunter
-`python3 -m sdrdsp gadget hunt` ([gadgets.md](gadgets.md#signal-hunter))
+supervised job, `python3 -m sdrdsp rx|record|multi`, the signal hunter
+`python3 -m sdrdsp gadget hunt` ([gadgets.md](gadgets.md#signal-hunter)) or
+a live experiment `python3 -m sdrdsp invent live`
+([inventions.md](inventions.md#live-input-sdrdsp-invent-live))
 (`sdrbox/sdrdsp_jobs.py` builds the command line):
 
 ```yaml
@@ -211,7 +213,8 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
 - The interpreter and the checkout default to `python3` and this
   repository; `SDRBOX_SDRDSP_PYTHON` and `SDRBOX_SDRDSP_DIR` change them (the
   interpreter must have GNU Radio, which a venv usually does not).
-- **Never transmit.** Only `rx`, `record` and `multi` are accepted. A station
+- **Never transmit.** Only `rx`, `record`, `multi`, `hunt` and `invent`
+  (always `invent live`, receive only) are accepted. A station
   with `command: tx-test` (or any TX command, or a TX word in `args`) fails
   validation when the stations file loads, and the final command line is
   checked again before it runs, so a station built in code is refused too.

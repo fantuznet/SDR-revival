@@ -16,10 +16,10 @@ git clone https://github.com/fantuznet/sdr-revival.git && cd sdr-revival
 python3 -m venv .venv && .venv/bin/pip install -e './sdrbox[web,test,sat]' -r .github/ci-requirements.txt
 .venv/bin/sdrbox --config sdrbox/examples/stations.yaml --simulate demo serve --allow-edit \
   --backup-dir /tmp --health-log /tmp/health.log --data-dir /tmp/sdr --db /tmp/messages.db
-# http://localhost:8080 : five simulated radios
+# http://localhost:8080 : six simulated radios
 ```
 
-Everything runs without radios: `--simulate demo` fakes the five devices and
+Everything runs without radios: `--simulate demo` fakes six radios (three RTL-SDR sticks, Airspy R2, bladeRF, HackRF) and
 prints sample decodes; `sdrdsp testsignal` writes recordings to receive from.
 
 ## Pull requests
@@ -54,6 +54,15 @@ Ubuntu 26.04; the single **CI gate** check passes only when all of these do:
 | Dashboard in a browser | Full headless Chromium suite against `--simulate demo` (login, live updates, controls and editing), plus focused Firefox/WebKit session, storage and responsive-layout smoke tests (`sdrbox/tests_ui`) |
 | Smoke test and release tooling | `scripts/05-smoke-test.sh` against stub radio tools (PASS and FAIL paths, never transmits), `scripts/ci/release.py` tests, CHANGELOG format |
 | Installer configs | rendered preseed through `debconf-set-selections -c`; autoinstall against Subiquity's JSON schema |
+| Workstation venv | `scripts/ci/venv-test.sh`: the `04-workstation.sh` pip step leaves the apt-installed Python packages intact |
+| readsb build, AIS and ACARS build, ADS-B map | `06-adsb.sh` builds readsb; AIS-catcher and acarsdec build and decode a synthetic recording; the readsb command line and the aircraft map |
+| OpenWebRX+ user command | the pinned OpenWebRX+ container starts and accepts `openwebrx admin adduser` |
+| Pi image configs, Pi edge install | the Pi images' cloud-init files checked by each distribution's cloud-init; `01-install.sh --edge --with-debs` on arm64 |
+| Touch kiosk | `scripts/ci/kiosk-test.sh` on Debian 13 and Ubuntu 26.04, amd64 and arm64 ([kiosk.md](docs/kiosk.md#tested)) |
+| Vulkan GPU package | build, install, check and purge `sdrdsp-vulkan` on lavapipe (amd64 and arm64) |
+| Benchmarks, Windows | quick benchmarks ([perf.yml](.github/workflows/perf.yml)); the portable Windows bundle build and smoke test ([windows.yml](.github/workflows/windows.yml)) |
+
+The **GPS fix on a real recording** job (GNSS-SDR on a public recording) also runs on every pull request but is not part of the gate.
 
 Run the quick ones locally before pushing:
 

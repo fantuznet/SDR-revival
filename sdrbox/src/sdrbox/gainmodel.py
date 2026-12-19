@@ -10,7 +10,7 @@ into what every program needs:
     airspy   LNA, MIX, VGA 0-15 each; or a linearity / sensitivity preset
              0-21 (libairspy's tables), which is what airspy_adsb,
              AIS-catcher and acarsdec take
-    hackrf   AMP 0/14 dB, LNA 0-40 dB (8 dB steps), VGA 0-62 dB (2 dB steps)
+    hackrf   AMP 0/14 (SoapySDR setting; about 11 dB real gain), LNA 0-40 dB (8 dB steps), VGA 0-62 dB (2 dB steps)
     bladerf  lna 0/3/6 dB (bypass/mid/max), rxvga1 5-30 dB, rxvga2 0-30 dB
              (3 dB steps); bladeRF 1 (x40/x115)
 

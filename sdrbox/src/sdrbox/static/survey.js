@@ -557,7 +557,7 @@
   function render() {
     const notes = [];
     if (ov.demo) notes.push("Demo mode: the traffic is made up (an omni antenna with a house in the way to the south-east, a directional one pointing 25° off).");
-    if (!ov.home) notes.push("The box has no position yet: set it in the RF map panel (Set the box's position…). The survey measures from there.");
+    if (!ov.home) notes.push("The box has no position yet: set it in the RF map panel (Pick a spot…, then Save as position). The survey measures from there.");
     if (!ov.store && !ov.demo) notes.push("The message store is off (--no-store): the survey has no decodes to read.");
     $("sv-notes").innerHTML = notes.map((n) => `<div class="muted">${esc(n)}</div>`).join("");
     $("sv-tiles").hidden = !!window.SDRBOX_REPLAY || !$("rm-terrain-tools");

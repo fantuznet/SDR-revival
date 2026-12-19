@@ -79,6 +79,7 @@ What the script does:
 | `--hostname`, `--user` | `sdrbox`, `sdr` | |
 | `--keymap`, `--timezone`, `--country` | `us`, `Etc/UTC`, `CH` | |
 | `--iso FILE` | download | use an ISO you already have (still verified) |
+| `--out DIR`, `--cache DIR` | `dist/image`, `~/.cache/sdr-box-iso` | where the ISO goes; where downloads are kept |
 | `--render-only DIR` | | write the rendered config only (used by CI) |
 
 ## Write it to a USB stick
@@ -118,7 +119,8 @@ After the install:
 | `/opt/sdr-box/src` | this repository, as built into the image |
 | `/opt/sdr-box/media` | the payload copied from the stick (`.debs`, scripts) |
 | `/var/log/sdr-box/install-image.log` | what the late-install step did |
-| `sdrbox-firstboot.service` | the first-boot wizard (`sdrbox setup --yes`), when the `.debs` were on the stick |
+| `sdrbox-firstboot.service` | the first-boot wizard (`sdrbox setup --firstboot`), when the `.debs` were on the stick |
+| `sdr-box-components.service` | with the `.debs`: installs the PC's default components once at the first boot with network (`scripts/components.sh install-defaults`, without OpenWebRX+ and the desktop apps), log in `/var/log/sdr-box/firstboot.log` |
 | `sdr-box-image-firstboot.service` | fallback when they were not: runs `scripts/01-install.sh` once, log in `/var/log/sdr-box/firstboot.log` |
 
 Then plug in the radios and run the smoke test:
@@ -348,7 +350,8 @@ sudo image/build-live.sh ubuntu --arch arm64 --no-desktop
 ```
 
 Results land in `dist/image/`: the ISO, its `.sha256` and the package list
-(`.packages.txt`). Options: `--no-desktop` (console only, smaller),
+(`.packages.txt`). Options: `--arch amd64|arm64` (default: this machine's),
+`--no-desktop` (console only, smaller), `--out DIR`,
 `--mirror URL`, `--comp xz|zstd` (default `auto`: zstd unless the ISO
 would come near 2 GiB, then xz), `--hostname`,
 `--user`, `--work DIR`, `--keep-work`.

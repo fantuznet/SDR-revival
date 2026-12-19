@@ -16,7 +16,7 @@
     python3 -m sdrdsp tx-test hackrf 433.450M nbfm --callsign HB9GUS --dummy-load
     python3 -m sdrdsp calibrate dab rtlsdr:serial=00000001 --scan   # ppm from DAB+
     python3 -m sdrdsp noisemap airspy --bands 144M:146M --gains 0,10,20 --antenna roof
-    python3 -m sdrdsp autotune airspy 144.8M          best gain for the band (quick)
+    python3 -m sdrdsp autotune airspy 144.8M            # best gain for the band (quick)
     python3 -m sdrdsp tdoa locate nodes.toml /srv/sdr/tdoa/run1  # position from 3+ nodes
     python3 -m sdrdsp adsb-sync analyse nodes.toml frames.jsonl  # node clocks from aircraft
     python3 -m sdrdsp invent  demo all                   # receive-only experiments, simulated
@@ -599,7 +599,10 @@ def build_parser() -> argparse.ArgumentParser:
     mu.add_argument(
         "--accel",
         choices=["auto", "cuda", "vulkan", "cpu", "off"],
-        help="shared FFT channelizer: auto (GPU if any, default), vulkan, cpu, off (docs/gpu.md)",
+        help=(
+            "shared FFT channelizer: auto (default: a CUDA or Vulkan GPU, else the CPU"
+            " from 12 channels), cuda, vulkan, cpu, off (docs/gpu.md)"
+        ),
     )
     mu.set_defaults(fn=cmd_multi)
 
@@ -732,7 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="TX gain (HackRF VGA 0-47; bladeRF -35..25); default lowest useful",
     )
-    tx.add_argument("--allow-amp", action="store_true", help="HackRF: enable the 14 dB TX amp")
+    tx.add_argument("--allow-amp", action="store_true", help="HackRF: TX amp on (about 11 dB)")
     tx.add_argument("--rate", default="2M")
     tx.add_argument("--lo-offset", default="100k", help="LO sits this far below the signal")
     tx.add_argument("--carrier-seconds", type=float, default=5.0)

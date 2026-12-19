@@ -71,7 +71,7 @@ gpsd: localhost:2947        # or "gps.lan", "[::1]:2947"
 
 The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. When that file is not writable, sdrbox uses `~/.cache/sdrbox/clockref.json` instead. The `SDRBOX_CLOCKREF_CACHE` environment variable overrides both.
 
-When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe** button all add to it.
+When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 
 The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio.
 
@@ -88,7 +88,7 @@ devices, labels used in place of serials, busy radios and ambiguous USB
 matches. On Linux it also checks the USB holders it can see. The OS and
 driver determine whether another program's handle is visible. A skipped
 radio shows the reason and keeps its last reading. Simulated radios
-disable **Probe**.
+disable **Probe idle radios**.
 
 Each vendor command targets a specific serial. Airspy and bladeRF report
 their identity before a clock read. The dashboard skips the Airspy Mini,

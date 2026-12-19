@@ -13,7 +13,7 @@ sdrdsp accel          # GPU channelizer: devices, a correctness check, speed
 sdrdsp accel --sweep  # GPU vs CPU for 8 to 64 channels
 ```
 
-`sdrbox doctor` includes `sdrdsp cpu`, and the dashboard's Benchmarks panel
+`sdrbox doctor` includes `sdrdsp cpu`, and the Benchmarks panel (dashboard Lab page)
 shows the CPU level and whether VOLK is profiled.
 
 ## What runs where
