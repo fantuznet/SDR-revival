@@ -325,16 +325,13 @@ if [[ $FULL_DEBS == 0 ]]; then
 fi
 
 # An update can change openwebrx/docker-compose.yml (image, USB access):
-# apply it to a container made from it. Compose recreates it only when
-# something changed; settings and users stay in /var/lib/openwebrx.
+# apply it to a container made from it, but only when something it is made
+# from changed; settings and users stay in /var/lib/openwebrx (lib.sh).
 if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
    && [[ -n $(docker ps -aq --filter name='^openwebrx$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
-  info "Applying openwebrx/docker-compose.yml to the running OpenWebRX+"
-  if docker compose -f ../openwebrx/docker-compose.yml up -d --remove-orphans >/dev/null 2>&1; then
-    ok "OpenWebRX+ container up to date"
-  else
-    warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
-  fi
+  info "Checking the OpenWebRX+ container against openwebrx/docker-compose.yml"
+  openwebrx_apply ../openwebrx/docker-compose.yml \
+    || warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
 fi
 
 if [[ $WANT_EXTRAS == 1 ]]; then

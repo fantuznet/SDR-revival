@@ -118,9 +118,15 @@ releases (`0.10.0+git20261217.134512.ge1b094d`), so `dpkg -l sdrbox` shows
 which commit is installed. The checkout always wins: if what is installed
 sorts higher (a build from another branch, or the older `+gitN` numbering),
 the install says so and replaces it anyway. When an OpenWebRX+ container
-made from `openwebrx/docker-compose.yml` exists, the install also runs
-`docker compose up -d` on it, so changes to the compose file (image, USB
-access) take effect; this restarts OpenWebRX+ only if something changed.
+made from `openwebrx/docker-compose.yml` exists, the install compares it with
+the compose file: the service definition (image reference, ports, USB access,
+volumes; Compose's config hash) and the image the reference resolves to. Only
+when one of them differs does it run `docker compose up -d`, which recreates
+the container and cuts listeners off for about 10 s; the output names what
+changed. An unchanged container is left as it is ("OpenWebRX+ unchanged"),
+running or stopped. Settings in `/var/lib/openwebrx` are not part of this
+check: sdrbox restarts OpenWebRX+ itself when it changes the device list
+there ([OpenWebRX+ device setup](openwebrx-devices.md)).
 
 On a PC the install turns off the distribution's `soapyremote-server`
 (SoapySDRServer as root on every interface, which would lend the radios to
