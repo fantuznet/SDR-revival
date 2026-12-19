@@ -792,6 +792,15 @@ def test_cli_resolves_capture_ids_from_the_list(tmp_path, monkeypatch):
     assert set(ids) == {"aprs", "old"}
     code, text = run(*base, "captures", "show", ids["aprs"], "--data-dir", str(data))
     assert code == 0 and json.loads(text)["path"] == str(path)
+    # Both commands must find the same ID in the configured SDR_DATA folder.
+    monkeypatch.setattr(wb.boxconf, "data_dir", lambda: data)
+    code, text = run(*base, "captures", "list", "--json")
+    assert code == 0 and ids["aprs"] in {json.loads(line)["id"] for line in text.splitlines()}
+    code, text = run(*base, "captures", "show", ids["aprs"])
+    assert code == 0 and json.loads(text)["path"] == str(path)
+    monkeypatch.setattr(wb.boxconf, "data_dir", lambda: tmp_path / "empty")
+    assert run(*base, "captures", "show", ids["aprs"])[0] == 2
+    assert run(*base, "captures", "show", ids["aprs"], "--data-dir", str(data))[0] == 0
     # Folders from `workbench: captures:` are searched too, as in the list.
     code, text = run(*base, "captures", "show", ids["old"], "--data-dir", str(data))
     assert code == 0 and json.loads(text)["path"] == str(extra)
