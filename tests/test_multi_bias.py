@@ -177,3 +177,31 @@ def test_multi_rejects_ambiguous_case_duplicates_and_invalid_unresolved_scopes()
     ]:
         with pytest.raises(ValueError):
             multi.apply_bias({"receiver": []}, [(bad_scope, "unresolved")])
+
+
+@pytest.mark.parametrize(
+    "driver,serial",
+    [
+        ("rtlsdr", "AbCd01"),
+        ("rtlsdr", "Roof-East"),
+        ("airspy", "Roof-East"),
+        ("hackrf", "Hack-A"),
+        ("bladerf", "AbCd01"),
+    ],
+)
+def test_non_numeric_or_programmable_serial_cannot_inherit_another_ports_power(driver, serial):
+    device = f"{driver}:serial={serial}"
+    receiver = {"device": device}
+    cfg = {"receiver": [receiver]}
+    multi.apply_bias(cfg, [(device.lower(), "on")])
+    assert "settings" not in receiver
+    multi.apply_bias(cfg, [(device, "on")])
+    assert receiver["settings"] == {multi.BIAS_KEYS[driver]: "true"}
+    assert receiver["device"] == device
+
+
+def test_hackrf_hex_serial_matches_case_without_rewriting_selector():
+    receiver = {"device": "hackrf:serial=000AbC1"}
+    multi.apply_bias({"receiver": [receiver]}, [("hackrf:serial=000abc1", "on")])
+    assert receiver["settings"] == {"bias_tx": "true"}
+    assert receiver["device"] == "hackrf:serial=000AbC1"

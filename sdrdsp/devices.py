@@ -13,6 +13,7 @@ Everything after the colon is passed to SoapySDR as extra device arguments.
 """
 
 from dataclasses import dataclass, field
+from string import hexdigits
 
 
 @dataclass(frozen=True)
@@ -236,7 +237,9 @@ def power_identity(spec: DeviceSpec, *, require_serial: bool = True) -> tuple[st
         fields[key] = value
     if require_serial and "serial" not in fields:
         raise ValueError("antenna power requires a serial number")
-    # USB identifiers can differ in hex case between discovery and TOML.
-    # Preserve leading zeroes, original driver arguments and the exact endpoint.
+    # Only numeric Airspy and HackRF IDs are hexadecimal. Programmable RTL
+    # names can identify distinct ports even when they look like hex.
     serial = fields.get("serial", "")
-    return spec.kind, serial.lower() if serial.isascii() else serial, fields.get("remote")
+    if spec.kind in ("airspy", "hackrf") and all(c in hexdigits for c in serial):
+        serial = serial.lower()
+    return spec.kind, serial, fields.get("remote")

@@ -545,7 +545,10 @@ def add_parser(sub) -> None:
             help="known clock error (search hint for snap, driver correction request for record)",
         )
         sp.add_argument(
-            "--no-bias-tee", action="store_true", help="do not power the antenna from the radio"
+            "--no-bias-tee",
+            action="store_true",
+            help="omit the default antenna power request. "
+            "This alone does not turn off a previously enabled supply.",
         )
         sp.add_argument(
             "--setting",

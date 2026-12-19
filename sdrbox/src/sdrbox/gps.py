@@ -676,6 +676,16 @@ class GpsExtension(Extension):
             return None
         return sample
 
+    def _bias_setting(self, radio: Resolved, driver: str, power: bool) -> str | None:
+        """Extra Soapy setting shared by the dashboard preview and capture."""
+        if power:
+            return "biastee=true" if driver == "rtlsdr" else None
+        # Omitting a power request may leave an earlier supply enabled.
+        # Only ask a known switch to turn off.
+        if biastee.controllable(driver, radio.device, radio.spec, self.manager.config):
+            return f"{biastee.SOAPY_KEY[driver]}=false"
+        return None
+
     def _power_problem(self, radio: Resolved, power: bool) -> str | None:
         """Both switching on and forcing off must address the intended receiver."""
         dev = radio.device
@@ -706,6 +716,7 @@ class GpsExtension(Extension):
                 "listed": s.radios is None or name in s.radios,
                 "bias_tee": power,
                 "bias_warning": warning,
+                "bias_setting": self._bias_setting(r, driver, power),
                 "radio_bias_tee": getattr(r.spec, "bias_tee", None),
                 "ppm": getattr(r.spec, "ppm", 0.0),
                 "clock": getattr(r.spec, "clock", "internal"),
@@ -840,14 +851,10 @@ class GpsExtension(Extension):
         power, warning = s.antenna(r, driver)
         if problem := self._power_problem(r, power):
             raise GpsError(problem, 409)
-        if power and driver == "rtlsdr":
-            argv += ["--setting", "biastee=true"]
         if not power:
             argv.append("--no-bias-tee")
-            # Merely omitting the GNSS power request can leave a previous
-            # station's DC supply enabled. Leave generic RTL GPIOs alone.
-            if biastee.controllable(driver, dev, r.spec, self.manager.config):
-                argv += ["--setting", f"{biastee.SOAPY_KEY[driver]}=false"]
+        if setting := self._bias_setting(r, driver, power):
+            argv += ["--setting", setting]
         for k, v in biastee.strip_settings(r.spec.options).items():
             if k == "upconverter":
                 continue

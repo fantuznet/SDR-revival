@@ -761,6 +761,7 @@ def test_snapshot_power_matches_status(setup, name, radio, gps_bias, powered, wa
     manager.resolved[name] = replace(r, spec=replace(r.spec, bias_tee=radio))
     row = next(item for item in ext.radios() if item["name"] == name)
     assert row["bias_tee"] is powered
+    assert row["bias_setting"] == off_setting
     assert warning in row["bias_warning"] if warning else not row["bias_warning"]
     for fix in (False, True):
         _, argv = ext.plan(name, fix=fix)
@@ -812,14 +813,37 @@ def test_automatic_capture_keeps_generic_rtl_unpowered_and_logs_warning(setup, f
     assert ("error" in last) is failed
 
 
-@pytest.mark.parametrize("declared", [False, True])
-def test_managed_gps_accepts_blog_or_declared_rtl(setup, declared):
+@pytest.mark.parametrize("product", ["Blog V3", "Blog V4", None])
+def test_managed_gps_accepts_blog_or_declared_rtl(setup, product):
     m, ext, _, _ = setup
     m.config.sections["gps"] = {"bias_tee": ["rtl"]}
     radio = m.resolved["rtl"]
-    if declared:
+    if product is None:
         m.resolved["rtl"] = replace(radio, spec=replace(radio.spec, bias_tee=True))
     else:
-        m.resolved["rtl"] = replace(radio, device=replace(radio.device, label="RTLSDRBlog V4"))
+        extra = (("manufacturer", "RTLSDRBlog"), ("product", product))
+        m.resolved["rtl"] = replace(radio, device=replace(radio.device, extra=extra))
     _, argv = ext.plan("rtl", False)
     assert "--no-bias-tee" not in argv and "biastee=true" in argv
+    assert next(r for r in ext.radios() if r["name"] == "rtl")["bias_setting"] == "biastee=true"
+
+
+@pytest.mark.parametrize(
+    "manufacturer,product",
+    [("Generic", "RTL2832U"), ("", ""), ("RTLSDRBlog", "Blog V2"), ("Other", "Blog V4")],
+)
+def test_gps_does_not_infer_rtl_switch_from_label_or_serial(setup, manufacturer, product):
+    m, ext, _, _ = setup
+    m.config.sections["gps"] = {"bias_tee": ["rtl"]}
+    radio = m.resolved["rtl"]
+    dev = replace(
+        radio.device,
+        serial="BlogV4",
+        label="RTLSDRBlog V4",
+        extra=(("manufacturer", manufacturer), ("product", product)),
+    )
+    m.resolved["rtl"] = replace(radio, device=dev)
+    row = next(r for r in ext.radios() if r["name"] == "rtl")
+    assert not row["bias_tee"] and "external" in row["bias_warning"]
+    _, argv = ext.plan("rtl", False)
+    assert "--no-bias-tee" in argv and not any("biastee=" in arg for arg in argv)

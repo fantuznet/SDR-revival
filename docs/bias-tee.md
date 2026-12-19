@@ -95,8 +95,10 @@ sdrdsp jobs; decoders and OpenWebRX+ ignored them.
 [GPS](gps.md#the-antenna) snapshots inherit the radio setting.
 `gps: {bias_tee: [radio]}` requests power for additional radios. Explicit
 `false` on the radio or GPS setting wins. A GPS request alone cannot
-identify a switchable RTL stick. The controller checks for RTL-SDR Blog
-USB identification or an explicit radio-level declaration. For an older
+identify a switchable RTL stick. The controller checks for USB
+manufacturer `RTLSDRBlog` with product `Blog V3` or `Blog V4`, or an
+explicit radio-level declaration. Labels and serials alone cannot confirm
+the model. For an older
 Blog stick with generic USB strings, verify its model and serial before
 declaring `bias_tee: true` on the radio. That declaration applies to all
 jobs using its default. Check the power hint before swapping an antenna.
@@ -148,8 +150,10 @@ The controller passes up to 64 settings via
 256 bytes.
 `on` and `off` are a `bias_tee:` from the stations file. When there is one
 for a driver, every enabled receiver of that driver needs a serial and may
-optionally specify a remote address. Serial matching ignores ASCII letter
-case and preserves leading zeros. The remote address must match exactly.
+optionally specify a remote address. Only hexadecimal Airspy and HackRF
+serials ignore letter case. RTL serials are programmable and must match
+exactly, even if they look hexadecimal. All other serials and the remote
+address also require an exact match. Leading zeros always count.
 Numeric `buflen`, `bufflen`, `buffers` and `asyncBuffs` tuning options
 can accompany the serial. Conflicting TOML power settings, duplicate
 identities and ambiguous explicit selectors stop the flowgraph before any
