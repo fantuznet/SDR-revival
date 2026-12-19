@@ -124,6 +124,11 @@ def test_no_location_or_optional_module(station, tmp_path, monkeypatch):
     result = hamlocal.nearby(*station)
     assert result["total"] == 1 and result["note"] == ""
     monkeypatch.setitem(sys.modules, "sdrdsp.context.store", None)
+    assert hamlocal.nearby(*station)["total"] == 1
+    station[0].rfmap_dir = str(tmp_path)
+    assert hamlocal.rfmap_folder(station[0]) == tmp_path
+    station[0].rfmap_dir = None
+    monkeypatch.delenv("SDRDSP_CONTEXT")
     assert "sdrdsp" in hamlocal.nearby(*station)["note"]
     station[1].settings.location = None
     assert "position" in hamlocal.nearby(*station)["note"]
@@ -148,3 +153,64 @@ def test_symlink_outside_snapshot_folder(station, tmp_path):
     except OSError:
         pytest.skip("symlinks unavailable")
     assert hamlocal.nearby(*station)["total"] == 0
+
+
+def test_hearham_without_import_and_after_moving(station, tmp_path):
+    snapshot(tmp_path, [SITE, dict(SITE, name="REMOTE", lat=5), dict(SITE, freq=False)], "hearham")
+    snapshot(tmp_path, [POINT], "measurements")
+    result = hamlocal.nearby(*station, wspr_calls={"HB9ABC"})
+    assert result["total"] == 1 and not result["note"]
+    (site,) = result["sites"]
+    assert site["source"] == "hearham" and site["heard"] == ["WSPR"]
+    assert site["survey"]["floor_db"] == -80.5
+
+    station[1].settings.location = (5, 6)
+    (other,) = hamlocal.nearby(*station)["sites"]
+    assert other["name"] == "REMOTE" and "survey" not in other
+
+
+def test_csv_precedence_and_combined_nearest_limit(station, tmp_path):
+    snapshot(tmp_path, [dict(SITE, name="hb9abc", mode="DMR", lon=6.100001)])
+    snapshot(tmp_path, [SITE, *[dict(SITE, freq=145000000 + i) for i in range(75)]], "hearham")
+    result = hamlocal.nearby(*station)
+    assert result["total"] == 76 and len(result["sites"]) == 64
+    # The manual listing takes precedence for duplicates, even if slightly further away.
+    assert all(s["source"] == "hearham" for s in result["sites"])
+    snapshot(tmp_path, [SITE, dict(SITE, freq=145700000)], "hearham")
+    first, second = hamlocal.nearby(*station)["sites"]
+    assert first["source"] == "hearham" and first["freq"] == 145700000
+    assert second["name"] == "hb9abc" and second["mode"] == "DMR" and "source" not in second
+
+
+@pytest.mark.parametrize("broken", ["repeaters", "hearham"])
+def test_corrupt_directory_does_not_hide_other_source(station, tmp_path, broken):
+    for name in ("repeaters", "hearham"):
+        snapshot(tmp_path, [SITE], name)
+    (tmp_path / f"{broken}.json").write_text("[")
+    result = hamlocal.nearby(*station)
+    assert result["total"] == 1 and "Could not read" in result["note"]
+    assert (result["sites"][0].get("source") == "hearham") == (broken == "repeaters")
+
+
+def test_bounded_hearham_and_no_source_spoofing(station, tmp_path, monkeypatch):
+    snapshot(tmp_path, [dict(SITE, name="LOCAL", source="hearham")])
+    snapshot(tmp_path, [SITE, SITE], "hearham")
+    monkeypatch.setattr(hamlocal, "MAX_HEARHAM", 1)
+    result = hamlocal.nearby(*station)
+    (site,) = result["sites"]
+    assert site["name"] == "LOCAL" and "source" not in site
+    assert "HearHam" in result["note"]
+
+
+def test_relative_directory_uses_rf_map_worker_cwd(station, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(tmp_path))
+    monkeypatch.setenv("SDRDSP_CONTEXT", "station-data")
+    args = station[0]
+    args.rfmap_dir = None
+    assert hamlocal.rfmap_folder(args) == tmp_path / "station-data" / "rfmap"
+    args.rfmap_dir = "my-map"
+    assert hamlocal.rfmap_folder(args) == tmp_path / "my-map"
+    monkeypatch.setitem(sys.modules, "sdrdsp.context.store", None)
+    with pytest.raises(ImportError):
+        hamlocal.rfmap_folder(args)

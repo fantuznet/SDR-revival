@@ -332,7 +332,7 @@ def rfmap(
         "note": note,
         "data": data,
         "needs_data": data is not None and source in ("none", "measured"),
-        "repeaters": repeaters.nearby(scene.repeaters, bounds, lat, lon)
+        "repeaters": repeaters.nearby(scene.repeaters, bounds, lat, lon, freq)
         if placed
         else {"total": 0, "sites": []},
         "profile": measured.profile(near),
@@ -618,6 +618,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m sdrdsp.panel", description=__doc__)
     sub = p.add_subparsers(dest="what", required=True)
     sub.add_parser("catalogue")
+    sub.add_parser("rfmap-hearham")
     d = sub.add_parser("demo")
     d.add_argument("name")
     d.add_argument("--seed", type=int, default=1)
@@ -751,6 +752,10 @@ def _answer(a) -> dict:
             ) from None
         except ValueError as exc:
             raise PanelError(str(exc)) from None
+    elif a.what == "rfmap-hearham":
+        from .rfmap import hearham
+
+        out = {"sites": hearham.download()}
     elif a.what.startswith("rfmap-"):
         out = rfmap_data(a)
     else:

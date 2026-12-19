@@ -31,7 +31,7 @@ from .. import site
 from ..context.store import Store
 from ..inventions._common import rounded
 from ..units import parse_hz
-from . import model, repeaters, sources, store
+from . import hearham, model, repeaters, sources, store
 
 
 def _print(obj) -> None:
@@ -66,8 +66,20 @@ def load_scene(folder: Path, bounds: dict | None = None) -> model.Scene:
             and bounds["west"] - margin <= r["lon"] <= bounds["east"] + margin
         )
 
-    if (folder / "repeaters.json").is_file():
-        sc.repeaters.extend(r for r in store._read(folder / "repeaters.json", []) if near(r, 0))
+    # Exact directory matches use the operator's entry, then the local OSM
+    # extract, then the worldwide listing. Keep other outputs at the same site.
+    listings = {}
+    for r in sc.repeaters:
+        if "freq" in r:
+            listings[repeaters.key(r)] = r
+    sc.repeaters = [r for r in sc.repeaters if "freq" not in r]
+    for r in store._read(folder / "repeaters.json", []):
+        if near(r, 0):
+            listings[repeaters.key(r)] = r
+    for r in hearham.cached(folder):
+        if near(r, 0):
+            listings.setdefault(repeaters.key(r), r)
+    sc.repeaters.extend(listings.values())
     for name in ("transmitters.json", "opencellid.json"):
         p = folder / name
         if p.is_file():

@@ -550,6 +550,10 @@ The line under the map controls says what the box holds for the map on
 screen: how many areas, how much of this map they cover and how old the
 data is.
 
+- **HAM repeaters and sites** can
+  [download HearHam](rf-map.md#find-nearby-repeaters-without-a-csv) once
+  or update daily on the box. Nearby receive channels appear as diamonds
+  on the map and in a table. This lookup sends no coordinates to HearHam.
 - **Get open data for this area** asks OpenStreetMap's Overpass service
   once for the masts (with their FM, DAB, TV or mobile tags), airports,
   navaids, radars, power lines, substations, electrified railways and land

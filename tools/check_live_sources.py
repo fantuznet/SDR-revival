@@ -11,6 +11,7 @@ a source that should always return data returned nothing or failed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -24,10 +25,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdrbox" / "src"))
 
 from sdrbox.hamdownlinks import Catalogue
+from sdrbox.processio import bounded_run
 
 from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
+from sdrdsp.rfmap import hearham
 from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
@@ -127,6 +130,31 @@ def main() -> int:
         failed += not channels
     except LookupError as exc:
         rows.append(("SatNOGS ISS", 0, f"{time.monotonic() - t:.1f} s", str(exc)))
+    # Match the dashboard worker's limits. Do not publish the directory or
+    # any station position in the log, just the accepted listing count.
+    t = time.monotonic()
+    feed = bounded_run(
+        [sys.executable, "-m", "sdrdsp.panel", "rfmap-hearham"],
+        timeout=45,
+        stdout_limit=8 << 20,
+        stderr_limit=4096,
+        cwd=str(Path(__file__).resolve().parent.parent),
+    )
+    if feed.timed_out or feed.error or feed.returncode:
+        # Only report fixed diagnostics. The worker may have seen untrusted text.
+        detail = "worker or response validation failed"
+        if feed.timed_out:
+            detail = "45 s worker deadline exceeded"
+        else:
+            with contextlib.suppress(ValueError):
+                if json.loads(feed.stdout) == {"error": hearham.DOWNLOAD_ERROR}:
+                    detail = "connection or transfer failed"
+        rows.append(("HearHam", 0, f"{time.monotonic() - t:.1f} s", detail))
+        failed += 1
+    else:
+        count = len(json.loads(feed.stdout)["sites"])
+        rows.append(("HearHam", count, f"{time.monotonic() - t:.1f} s", "public outputs"))
+        failed += not count
     if not args.skip_overpass:
         t = time.monotonic()
         try:
