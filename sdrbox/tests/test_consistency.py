@@ -84,6 +84,14 @@ def test_versions_agree():
     assert released and released[0] == __version__, (released[:1], __version__)
 
 
+def test_the_two_aprs_parsers_are_one_file():
+    """sdrbox and sdrdsp each ship aprsparse.py so neither needs the other:
+    the copies must stay byte for byte the same (edit one, copy it over)."""
+    ours = (ROOT / "sdrbox/src/sdrbox/aprsparse.py").read_bytes()
+    theirs = (ROOT / "sdrdsp/aprsparse.py").read_bytes()
+    assert ours == theirs, "cp sdrdsp/aprsparse.py sdrbox/src/sdrbox/aprsparse.py"
+
+
 def test_pytest_markers_are_documented():
     """Every marker registered in pyproject.toml is explained in docs/testing.md."""
     conf = tomllib.loads((ROOT / "sdrbox/pyproject.toml").read_text(encoding="utf-8"))

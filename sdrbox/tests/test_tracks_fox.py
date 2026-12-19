@@ -30,6 +30,8 @@ def test_level_and_frequency_from_decoder_output():
     assert tracks.level_of({"rssi": -18.44}) == {"value": -18.4, "unit": "dBFS"}
     assert tracks.level_of({"level": -21.4, "snr": 9}) == {"value": -21.4, "unit": "dB", "snr": 9.0}
     assert tracks.level_of({"rssi": True}) is None
+    assert tracks.level_of({"audio_level": 47}) == {"value": 47.0, "unit": "audio"}  # Dire Wolf
+    assert tracks.level_of({"level_db": -12.34}) == {"value": -12.3, "unit": "dBFS"}  # sdrdsp
     assert tracks.level_of({"temperature_C": 3}) is None
     assert tracks.freq_of({"freq": 433.92}) == pytest.approx(433.92e6)
     assert tracks.freq_of({"freq": 131725000}) == 131725000

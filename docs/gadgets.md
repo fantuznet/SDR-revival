@@ -1,11 +1,12 @@
 # Gadgets: Flipper Zero and Mayhem style toys
 
-Eight small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
+Eleven small tools in the spirit of the Flipper Zero's Sub-GHz apps and the
 PortaPack Mayhem firmware, for the radios in the box: move captures between
 a Flipper, the PortaPack and the PC, find out what a burst on 433 MHz is,
 catch everything that keys up, collect the sensors in the neighbourhood,
-hunt a fox, and, for licensed amateurs, paint the waterfall, page your own
-pager and chat between your own radios.
+hunt a fox, read FLEX pages, APRS packets and 5-tone calls from a
+recording, and, for licensed amateurs,
+paint the waterfall, page your own pager and chat between your own radios.
 
 ```sh
 python3 -m sdrdsp gadget --help
@@ -20,6 +21,9 @@ python3 -m sdrdsp gadget --help
 | [`fox`](#fox-hunt-meter) | Mayhem Fox Hunt / Level | level bar and a beep that rises | any receiver, directional antenna |
 | [`paint`](#waterfall-painter) | Mayhem Spectrum Painter | text or a picture on a waterfall | file; HackRF/bladeRF with a licence |
 | [`pocsag`](#pocsag-pages) | Mayhem POCSAG TX/RX | make and read pager messages | file; HackRF/bladeRF with a licence |
+| [`flex`](#flex-pages) | Mayhem FLEX RX, PDW | make (file only) and read FLEX 1600 pages | none (files) |
+| [`selcall`](#5-tone-calls) | Mayhem ZVEI/CCIR RX | make and read 5-tone calls (ZVEI, CCIR, EEA, EIA) | none (files) |
+| [`aprs`](#aprs-packets) | Mayhem APRS RX, Dire Wolf | APRS and packet frames in a recording | none (files) |
 | [`chat`](#ham-chat) | Flipper Sub-GHz Chat | text messages between your own radios | file; HackRF/bladeRF with a licence |
 
 Only numpy is needed. A live radio needs python3-soapysdr; transmitting
@@ -236,12 +240,28 @@ python3 -m sdrdsp gadget pocsag send --ric 1234 --kind numeric --text "0123 456"
 Full POCSAG: 576-bit preamble, batches of a sync word and 16 codewords,
 BCH(31,21) plus parity, alphanumeric (7-bit), numeric (BCD) or tone-only
 pages, 512/1200/2400 baud, 2-FSK at ±4.5 kHz (a 1 is the lower tone). The
-decoder fixes one wrong bit per codeword and reads either polarity.
+decoder reads either polarity and:
+
+- fixes up to two wrong bits per codeword (BCH syndrome table; the parity
+  bit refuses three);
+- finds a sync word with up to two wrong bits, and keeps the batch timing
+  of a page whose sync is lost (up to two batches) while its codewords keep
+  checking;
+- measures and removes a carrier offset of up to ±4 kHz, and follows a
+  transmitter whose bit clock is a little fast or slow;
+- reads a codeword it cannot fix as it is and says so, instead of dropping
+  the rest of the message;
+- tells alphanumeric from numeric by content, and with `--charset DE`
+  shows `[ \ ] { | } ~` as Ä Ö Ü ä ö ü ß, as German pagers do.
+
 `decode` tries every speed unless `--baud` names one, cuts the recording
 into transmissions (power above the noise floor) so each sender gets its
 own bit clock, and reads long recordings in overlapping one-minute blocks
-(`--max-seconds`, one hour by default); each page comes with its speed and
-the second it started. The dashboard's
+(`--max-seconds`, one hour by default); each page comes with its speed, the
+second it started, its level in dBFS and how many bits were fixed. On
+synthetic pages with 1 % of the bits wrong it reads 17 of 20 where the
+previous decoder read none (simulated signals only; see the pull request
+for the measurements). The dashboard's
 [Pagers panel](dashboard.md#pagers-panel) runs the same decoder on a
 recording, has a self-test, and starts multimon-ng on a radio for live
 pages. Use it
@@ -249,6 +269,103 @@ to make known-good pages for the `decoder: multimon` stations without a
 transmitter, or to page your own pager on a 70 cm amateur pager channel
 (the ham paging network in many countries uses 439.9875 MHz). Only page
 addresses (RICs) that are yours.
+
+## FLEX pages
+
+```sh
+python3 -m sdrdsp gadget flex send --capcode 1234567 --text "FIRE ALARM" --out flex --freq 929.6125M
+python3 -m sdrdsp gadget flex decode flex.sigmf-meta
+python3 -m sdrdsp gadget flex decode band.sigmf-meta --freq 929.6125M --json
+```
+
+FLEX is the other big paging protocol: 2-FSK at 1600 bit/s and ±4.8 kHz,
+frames of 1.875 s. `decode` reads the 1600 bit/s 2-level mode from a SigMF
+recording (the 3200 bit/s and 4-level modes are named when their sync is
+heard, not decoded): the frame's cycle and frame number, and for each page
+its capcode and its alphanumeric, numeric or tone-only message, with the
+fragment flag (K complete, F and C for parts of a long message) and how
+many bits were fixed. Every word is repaired up to two wrong bits; a word
+that cannot be repaired shows as `?` in its own page and costs no other
+page. The carrier offset comes from both tone peaks, so a frame of idle
+words (all on one tone) does not pull it off. Short addresses only
+(capcodes 1 to 1933312); a page to a long two-word address is skipped.
+
+`send` writes one frame as a SigMF NBFM recording for testing the live
+decoders; it never transmits. `tests/test_flex.py` checks that multimon-ng
+reads what it writes (alphanumeric, numeric and tone pages). On synthetic
+frames with noise added it read all three test pages where multimon-ng,
+fed the same signal as audio, read half a page or none (simulated signals
+only).
+
+## 5-tone calls
+
+```sh
+python3 -m sdrdsp gadget selcall send 12245 --standard CCIR --out call.wav
+python3 -m sdrdsp gadget selcall decode call.wav
+python3 -m sdrdsp gadget selcall decode band.sigmf-meta --freq 466.0M --standard ZVEI1 --json
+```
+
+Fire brigades, taxis, utilities and some amateur repeaters call a radio
+with a sequence of audio tones, one per digit and no gaps between them; a
+digit sent twice in a row goes out as the repeat tone E (12245 is sent as
+12E45). `decode` reads ZVEI1, ZVEI2, ZVEI3, PZVEI, DZVEI, CCIR, EEA and EIA
+(`--standard` to pick) from a SigMF NBFM recording or a WAV of FM audio,
+and prints each call's number, its tones as sent, the standard and the tone
+length it measured. It measures each window's energy at the sixteen tones
+(and 1.5 % either side, for radios whose oscillator is off), counts a
+window when one tone clearly stands above the rest, and joins the tones of
+a call. Digits 0 to 9 sound the same in ZVEI1, ZVEI2, ZVEI3 and PZVEI, so a
+call without letters is named ZVEI1; CCIR and EEA share their tones and
+differ in tone length (100 and 40 ms), which `decode` tells apart. `send`
+writes a test call for the live decoders (multimon-ng, the
+[Pagers panel](dashboard.md#pagers-panel)) as a WAV, or as a SigMF NBFM
+recording with `--freq`; it never transmits. On synthetic calls it read 12
+of 12 with white noise twice the tones' level (RMS) and 9 of 12 at two and
+a half times, and found no calls in six minutes of FM noise (simulated
+signals only).
+
+## APRS packets
+
+```sh
+python3 -m sdrdsp gadget aprs decode aprs.sigmf-meta
+python3 -m sdrdsp gadget aprs decode band.sigmf-meta --freq 144.8M --json
+python3 -m sdrdsp gadget aprs decode scanner.wav --all
+```
+
+A built-in AFSK 1200 receiver (`sdrdsp/afsk_rx.py`, numpy only), so a
+recording can be read without Dire Wolf: a SigMF NBFM recording (the
+channel at `--freq`, or the centre), or a WAV of FM audio from a scanner,
+a sound card or Dire Wolf's own input. Each frame comes out as a TNC2 line,
+as Dire Wolf prints it, with what the APRS parser makes of it underneath
+(position, speed, altitude, weather, Mic-E message, digipeaters); `--json`
+gives one object per frame, `--all` adds AX.25 frames that are not APRS.
+
+How it reads a frame:
+
+- the mark and space tone energy over each bit, in five slicers that weigh
+  the two tones differently, because radios tilt one against the other
+  (pre- and de-emphasis);
+- a bit clock that follows the transmitter (a phase-locked loop on the
+  tone changes, up to 3 % fast or slow), each bit read at the middle of its
+  slot;
+- NRZI, HDLC flags and bit stuffing, and the frame check; a frame that
+  fails it is tried again with one bit, or one symbol, changed among the
+  twelve bits read with the least margin, and kept only if the check then
+  passes and the addresses are valid callsigns;
+- every frame once, whichever slicer found it.
+
+Long recordings are read in chunks and decoded in overlapping 30-second
+blocks (`--max-seconds`, one hour by default). On synthetic packets it
+read 8.8 of 10 in heavy noise where the chat gadget's old reader read 5.2,
+and 8.0 of 10 with the space tone 12 dB down where the old one read 3.0
+(simulated signals only; a minute of audio takes about half a second).
+
+The parser (`sdrdsp/aprsparse.py`) is the one sdrbox's traffic map and the
+APRS invention use: plain positions with ambiguity, compressed, Mic-E (with
+its message, altitude and ambiguity), objects and items (killed ones
+too), raw GPS sentences, Maidenhead squares, every weather field,
+telemetry, PHG/RNG, `!DAO!` extra precision, and third-party packets.
+APRS-IS hops (`TCPIP*`, `qAR` and the like) are not counted as digipeaters.
 
 ## Ham chat
 
@@ -260,9 +377,9 @@ python3 -m sdrdsp gadget chat listen --source rtlsdr --freq 432.6M
 
 A message is an AX.25 UI frame from your callsign to `SDRCHT`, sent as
 AFSK 1200 on narrow FM (3 kHz deviation): the same signal as packet radio
-and APRS, so Dire Wolf or any TNC reads it too. `listen` decodes it in
-Python (mark/space tone energy, NRZI, HDLC with bit unstuffing, CRC) from a
-recording or live, two-second blocks overlapping so no message is cut;
+and APRS, so Dire Wolf or any TNC reads it too. `listen` decodes it with the
+[APRS receiver](#aprs-packets) from a recording or live, two-second blocks
+overlapping so no message is cut;
 `--all` prints every AX.25 UI frame, not only chat. Two boxes, or the box and
 a handheld with a TNC, can talk this way; keep it to an amateur band and
 identify, as above.
@@ -271,11 +388,18 @@ identify, as above.
 
 - `sdrdsp/gadgets/`: `captures.py` (formats, pulses to and from IQ),
   `pulses.py` (analyzer), `hunt.py`, `bestiary.py`, `fox.py`, `paint.py`,
-  `pocsag.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
-  `samples.py` (made-up example signals), `cli.py`.
+  `pocsag.py`, `flex.py`, `selcall.py`, `chat.py`, `txpath.py` (the only path to a transmitter),
+  `samples.py` (made-up example signals), `cli.py`. The AFSK receiver is
+  `sdrdsp/afsk_rx.py`, the APRS parser `sdrdsp/aprsparse.py` (sdrbox ships
+  the same file).
 - `sdrbox/src/sdrbox/gadgets.py` and `static/gadgets.js`: the dashboard
   panel and `GET /api/gadgets`.
 - `tests/test_gadgets.py`: round trips through every format and modulation,
   the analyzer on each family, the hunter on a busy simulated band, POCSAG
-  BCH and one-bit repair, chat through a 960 kS/s recording, the band check
-  and the callsign rule. `sdrbox/tests/test_gadgets_panel.py`: the panel.
+  two-bit repair, damaged syncs, noise, offset and clock errors, chat
+  through a 960 kS/s recording, the band check and the callsign rule.
+  `tests/test_flex.py`: FLEX words, frames, noise, offset, a damaged word,
+  file blocks and multimon-ng reading our frames. `tests/test_selcall.py`: every 5-tone standard, repeats, noise, an
+  oscillator error and file blocks. `tests/test_afsk_rx.py`: the receiver against noise, tone tilt, speed
+  errors, repairs and file blocks; `tests/test_aprsparse.py`: every APRS
+  format. `sdrbox/tests/test_gadgets_panel.py`: the panel.

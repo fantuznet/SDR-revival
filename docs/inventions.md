@@ -739,13 +739,20 @@ cars, hikers, balloons, weather stations and digipeaters send position,
 course, altitude and weather. Dire Wolf already decodes it on the box;
 this turns its log into a station table and a map.
 
-**Analysis.** All four position formats are decoded: plain
-(`4630.00N/00700.00E`), compressed (base-91, with course and speed or
-altitude), Mic-E (latitude hidden in the destination callsign) and
-objects; weather reports give temperature, wind, gusts, rain, humidity and
-pressure in metric units. Each station records whether it was heard
-directly or through a digipeater (a `*` in the path), how far it is and
-how far it moved. Messages between stations are counted, not kept.
+**Analysis.** The packets go through the APRS parser the dashboard's map
+uses too (`sdrdsp/aprsparse.py`). Every position format is decoded: plain
+(`4630.00N/00700.00E`, with position ambiguity read as the middle of the
+box and `!DAO!` extra precision), compressed (base-91, with course and
+speed, range or altitude), Mic-E (latitude hidden in the destination
+callsign, with its message, altitude and ambiguity), objects and items
+(killed ones too), raw GPS sentences and Maidenhead squares; third-party
+packets are unwrapped. Weather reports give temperature, wind, gusts, rain,
+humidity, pressure, luminosity and snow in metric units. Each station
+records whether it was heard directly or through a digipeater (a `*` in
+the path; APRS-IS hops such as `TCPIP*` or `qAR` do not count), how far it
+is and how far it moved. Messages between stations are counted, not kept.
+A recording can be turned into such a log without Dire Wolf with
+`sdrdsp gadget aprs decode` ([gadgets](gadgets.md#aprs-packets)).
 
 **Use cases.** Which digipeaters cover the house; a live weather map from
 the amateur weather stations around; balloon flights (altitude and

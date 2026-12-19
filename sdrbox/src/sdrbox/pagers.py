@@ -1,12 +1,16 @@
-"""Pagers panel: POCSAG pages, live and from recordings.
+"""Pagers panel: POCSAG, FLEX and 5-tone pages, live and from recordings.
 
-Live: a radio runs multimon-ng (the `pager` feature, POCSAG 512/1200/2400,
-FLEX on request) on DAPNET 439.9875 MHz or a channel you choose; its pages
-land in the message store, and the panel shows the latest ones and who is
-paged most. Recordings: sdrdsp's own POCSAG decoder (sdrdsp.gadgets.pocsag,
-every speed, one-bit error correction) reads a SigMF file from the data
-folder, so a page can be checked without multimon-ng and without a radio.
-The self-test sends made-up pages through noise and reads them back.
+Live: a radio runs multimon-ng (the `pager` feature, POCSAG 512/1200/2400 by
+default; FLEX, FLEX_NEXT and the 5-tone selective calls ZVEI, CCIR, EEA and
+EIA on request, as far as the installed multimon-ng has them) on DAPNET
+439.9875 MHz or a channel you choose; its pages land in the message store,
+and the panel shows the latest ones and who is paged most. Recordings:
+sdrdsp's own POCSAG decoder (sdrdsp.gadgets.pocsag, every speed, two-bit
+error correction) reads a SigMF file from the data folder, so a page can be
+checked without multimon-ng and without a radio; its FLEX and 5-tone
+decoders (sdrdsp.gadgets.flex and .selcall) read the same recording on
+request. The self-test sends
+made-up pages through noise and reads them back.
 
 Receive only. Pages that are not meant for the public (most non-amateur
 paging) are protected by telecommunications secrecy in many countries; the
@@ -15,6 +19,7 @@ panel shows the active region's note. DAPNET is amateur radio.
 
 from __future__ import annotations
 
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -22,8 +27,25 @@ from typing import Any
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
 
 DAPNET_HZ = 439_987_500
-MODES = ("POCSAG512", "POCSAG1200", "POCSAG2400", "FLEX")
+SELCALL_MODES = ("ZVEI1", "ZVEI2", "ZVEI3", "DZVEI", "PZVEI", "EEA", "EIA", "CCIR")
+MODES = ("POCSAG512", "POCSAG1200", "POCSAG2400", "FLEX", "FLEX_NEXT", *SELCALL_MODES)
 DEFAULT_MODES = MODES[:3]
+DECODERS = ("pocsag", "flex", "selcall")  # sdrdsp's own, for recordings
+
+
+def parse_decoders(value: Any) -> list[str]:
+    """The recording decoders asked for (default POCSAG), refused if unknown."""
+    if value in (None, "", []):
+        return ["pocsag"]
+    items = value if isinstance(value, list) else str(value).split(",")
+    chosen = [str(v).strip().lower() for v in items if str(v).strip()]
+    bad = [v for v in chosen if v not in DECODERS]
+    if bad or not chosen or len(chosen) > len(DECODERS):
+        raise ValueError(f"decoders: some of {', '.join(DECODERS)}")
+    return list(dict.fromkeys(chosen))
+
+
+PROBE_TIMEOUT_S = 5.0
 # What a pager receiver may tune: VHF and UHF paging (and 70 cm DAPNET).
 FREQ_RANGE = (25e6, 1000e6)
 DECODE_TIMEOUT_S = 600.0
@@ -91,7 +113,22 @@ def parse_freq(value: Any) -> int:
     return round(hz)
 
 
-def parse_modes(value: Any) -> list[str]:
+def multimon_modes(run=subprocess.run, binary: str = "multimon-ng") -> set[str] | None:
+    """The demodulators the installed multimon-ng lists, or None when it cannot be asked.
+
+    FLEX_NEXT and some 5-tone modes are newer than the multimon-ng of older
+    systems; offering only what the binary has keeps a listen from failing."""
+    try:
+        res = run([binary, "-h"], capture_output=True, text=True, timeout=PROBE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in f"{res.stderr or ''}\n{res.stdout or ''}".splitlines():
+        if line.startswith("Available demodulators:"):
+            return set(line.split(":", 1)[1].split())
+    return None
+
+
+def parse_modes(value: Any, available: set[str] | None = None) -> list[str]:
     if value in (None, "", []):
         return list(DEFAULT_MODES)
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -99,6 +136,12 @@ def parse_modes(value: Any) -> list[str]:
     bad = [v for v in value if v not in MODES]
     if bad:
         raise ValueError(f"unknown mode {bad[0]!r} (known: {', '.join(MODES)})")
+    missing = [v for v in value if available is not None and v not in available]
+    if missing:
+        raise ValueError(
+            f"multimon-ng on this box has no {missing[0]} (an older version?); "
+            f"it offers {', '.join(m for m in MODES if m in available) or 'none of these'}"
+        )
     return [m for m in MODES if m in value]
 
 
@@ -117,6 +160,14 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             self._demo: dict | None = None
             self.last_decode: dict | None = None
+            self._modes: set[str] | None = None
+            self._probed = False
+
+        def available_modes(self) -> set[str] | None:
+            """What the local multimon-ng can decode (asked once per run of sdrbox)."""
+            if not self._probed:
+                self._modes, self._probed = multimon_modes(), True
+            return self._modes
 
         # -- live -----------------------------------------------------------------
 
@@ -180,16 +231,16 @@ def make_extension(args, config, manager):
             from .capabilities import station_for
 
             hz = parse_freq(freq if freq not in (None, "") else DAPNET_HZ)
-            st = station_for(
-                device, "pager", manager, freq=hz, fields={"modes": parse_modes(modes)}
-            )
+            fields = {"modes": parse_modes(modes, self.available_modes())}
+            st = station_for(device, "pager", manager, freq=hz, fields=fields)
             return manager.start_quick(st).summary()
 
         # -- recordings ------------------------------------------------------------
 
-        def decode(self, rel: str, freq: Any, baud: Any) -> dict:
+        def decode(self, rel: str, freq: Any, baud: Any, decoders: Any = None) -> dict:
             path = inside(data_dir, rel)
-            argv = ["pocsag", str(path)]
+            chosen = parse_decoders(decoders)
+            argv = ["pagers", str(path), "--decoders", ",".join(chosen)]
             if freq not in (None, ""):
                 argv += ["--freq", str(parse_freq(freq))]
             baud = str(baud or "auto")
@@ -228,9 +279,11 @@ def make_extension(args, config, manager):
             @app.get("/api/pagers")
             def pagers(days: float = 7.0, ric: str | None = None):
                 days = max(0.01, min(days, 90.0))
+                have = self.available_modes()
                 return {
                     "dapnet_hz": DAPNET_HZ,
-                    "modes": list(MODES),
+                    "modes": [m for m in MODES if have is None or m in have],
+                    "modes_checked": have is not None,
                     "default_modes": list(DEFAULT_MODES),
                     "receivers": self.receivers(),
                     "running": self.running(),
@@ -260,7 +313,12 @@ def make_extension(args, config, manager):
             @app.post("/api/pagers/decode")
             async def decode(b: dict = Body(default={})):  # noqa: B008
                 return await asyncio.to_thread(
-                    answer, self.decode, str(b.get("path", "")), b.get("freq"), b.get("baud")
+                    answer,
+                    self.decode,
+                    str(b.get("path", "")),
+                    b.get("freq"),
+                    b.get("baud"),
+                    b.get("decoders"),
                 )
 
             @app.post("/api/pagers/cancel")
