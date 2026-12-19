@@ -371,6 +371,33 @@ def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
     assert audit(tmp_path)[-1]["exit_code"] == -2
 
 
+def test_rejected_listen_during_tx_preserves_pager_settings(tmp_path, sdrdsp_env, monkeypatch):
+    from sdrbox import pagers
+
+    monkeypatch.setattr(pagers, "multimon_modes", lambda: {"FLEX", "POCSAG1200"})
+    # Use the console's real lease with an in-memory transmitter and demo receiver.
+    m, guard, console = make(tmp_path, simulate=False, popen=FakeProc)
+    panel = pagers.make_extension(None, m.config, m)
+    app = create_app(m, autostart=False, extensions=[guard, panel], token="test-token")
+    headers = {"Authorization": "Bearer test-token", "X-Sdrbox": "1"}
+    with TestClient(app, headers=headers) as client:
+        original = {"device": "hackrf", "freq": "432.5M", "modes": ["FLEX"]}
+        assert client.post("/api/pagers/start", json=original).status_code == 200
+        armed = client.post("/api/tx/arm", json=GOOD).json()
+        fire = {"arm_id": armed["arm_id"], "confirm": armed["confirm"]}
+        assert "pager@hackrf" in client.post("/api/tx/fire", json=fire).json()["paused"]
+        retry = {"device": "hackrf", "freq": "439.9875M", "modes": ["POCSAG1200"]}
+        refused = client.post("/api/pagers/start", json=retry)
+        assert refused.status_code == 409 and "TX console" in refused.json()["detail"]
+        assert client.post("/api/tx/stop").status_code == 200
+        assert wait_for(lambda: console.current is None)
+        (listener,) = client.get("/api/pagers").json()["running"]
+        assert listener["state"] in txguard.RUNNING
+        assert (listener["freq"], listener["modes"]) == (432_500_000, ["FLEX"])
+        assert m.leases.holder(m.device_key("hackrf")) == "pager@hackrf"
+        assert audit(tmp_path)[-1]["resumed"] == ["pager@hackrf"]
+
+
 def _fire_child(tmp_path, script):
     def popen(_argv, **kw):
         return subprocess.Popen([sys.executable, "-c", script], **kw)

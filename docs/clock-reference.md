@@ -71,7 +71,7 @@ gpsd: localhost:2947        # or "gps.lan", "[::1]:2947"
 
 The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. When that file is not writable, sdrbox uses `~/.cache/sdrbox/clockref.json` instead. The `SDRBOX_CLOCKREF_CACHE` environment variable overrides both.
 
-When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe** button all add to it.
+When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 
 The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio.
 
@@ -82,7 +82,27 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
 | `POST /api/clock/probe` | Reads the idle configured radios now. Only one probe runs at a time; a second one gets 409. |
 
-A probe takes the same kind of lease on each idle radio as the live spectrum does. When a station starts on one of those radios, the probe hands it back at once and skips that radio. A probe never touches a radio that a station, the live spectrum or another program holds, nor a radio that is not in the stations file. With simulated radios (`--simulate demo`), nothing is read and **Probe** is disabled.
+**Probe idle radios** checks one configured local radio at a time. The
+dashboard uses the serial from the resolved inventory. It skips remote
+devices, labels used in place of serials, busy radios and ambiguous USB
+matches. On Linux it also checks the USB holders it can see. The OS and
+driver determine whether another program's handle is visible. A skipped
+radio shows the reason and keeps its last reading. Simulated radios
+disable **Probe idle radios**.
+
+Each vendor command targets a specific serial. Airspy and bladeRF report
+their identity before a clock read. The dashboard skips the Airspy Mini,
+which has no clock input. It does not read calibration flash. On a HackRF
+the dashboard uses the firmware identity from the last matching cached
+reading. Without that information it reports a CLKIN signal as **cannot
+tell**, since a PortaPack can supply the signal itself.
+
+The dashboard shares a 60-second budget across the vendor commands.
+Starting a station preempts the probe on that radio. The dashboard stops
+the running helper before releasing its lease and discards its result.
+The standalone `sdrbox clock` and `sdrbox firmware status` commands still
+perform general discovery. Use `sdrbox clock --cached` to avoid opening
+radios from the command line.
 
 ## Evidence
 

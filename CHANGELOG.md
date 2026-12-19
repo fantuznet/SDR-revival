@@ -21,6 +21,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Restore a paused receiver when an overlapping TX guard request selects
+  its radio. A refused Listen request preserves the previous settings.
+- Limit dashboard clock probes to configured idle local radios. A station
+  taking over a radio stops its clock helper before reusing the device.
 - Correct stale and false claims in the README, docs, CLI help and
   dashboard hints: panels now name the page they are on, the experiment
   count is 35, the HackRF amp is about 11 dB (not 14), the TX band list

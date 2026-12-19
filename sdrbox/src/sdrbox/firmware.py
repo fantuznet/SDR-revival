@@ -928,7 +928,7 @@ AIRSPY_STATES = {
 }
 
 
-def probe_clocks(radios: list[Radio], runner: Runner) -> None:
+def probe_clocks(radios: list[Radio], runner: Runner, *, calibration: bool = True) -> None:
     """Clock source of each Airspy R2, HackRF and bladeRF, and each Airspy's stored
     correction.
 
@@ -945,6 +945,8 @@ def probe_clocks(radios: list[Radio], runner: Runner) -> None:
                 r.clock = state.describe()
                 if r.clock:
                     r.clock_state = AIRSPY_STATES.get((state.source, state.signal_now), "unknown")
+            if not calibration:
+                continue
             cal, why = airspy_cal.read(r.serial, runner)
             if cal or "not installed" not in why:
                 r.calibration = cal.describe() if cal else f"unknown ({why})"

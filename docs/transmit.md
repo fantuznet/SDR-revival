@@ -111,6 +111,11 @@ the transmitting radio. sdrbox then holds that radio's lease, so the
 scheduler cannot start a station on it meanwhile. When the transmission
 ends, the lease is released and the paused stations start again, including
 one started from a menu or the panel on the transmitting radio.
+If a second guard request selects a different radio in the same session,
+receivers already paused on that radio remain scheduled to resume.
+A quick start (from a radio menu, the survey or the Pagers panel's **Listen**)
+refused because the radio is busy leaves the earlier receiver frequency
+and modes intact.
 
 On a HackRF with a PortaPack, the screen shows the frequency the radio is
 tuned to, not the channel. `sdrdsp tx-test` puts the LO 100 kHz below the
@@ -128,7 +133,7 @@ starts on the HackRF.
 tx_console:
   max_seconds: 120                      # longest transmission (tx_guard: max_seconds caps it too)
   max_gain: {hackrf: 10, bladerf: -10}  # TX gain ceilings in dB
-  allow_amp: false                      # HackRF 14 dB amplifier
+  allow_amp: false                      # HackRF amplifier (about 11 dB)
   arm_seconds: 60                       # how long an armed request waits for Transmit
   audit_log: /var/lib/sdrbox/tx-audit.jsonl
   modes: [cw, nbfm, aprs, playback]     # leave out the modes you do not want
