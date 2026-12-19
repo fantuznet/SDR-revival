@@ -123,7 +123,7 @@ def make_extension(args, config, manager):
             if mods is None:
                 return {
                     "available": False,
-                    "why": "install the sdrdsp package to decode WSPR and APRS logs",
+                    "why": "Install the sdrdsp package to decode WSPR and APRS logs.",
                 }
             wspr, aprs = mods
             return {

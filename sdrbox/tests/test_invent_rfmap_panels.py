@@ -552,7 +552,8 @@ def test_rfmap_fetch_needs_a_place_and_reports_offline(tmp_path, monkeypatch):
     # Nowhere to fetch from: the sandbox and CI have no Overpass.
     monkeypatch.setenv("SDRDSP_OVERPASS", "http://127.0.0.1:9/api/interpreter")
     r = c.post("/api/rfmap/fetch", json={"lat": 46.5, "lon": 7.0, "radius": "2k"}, headers=CSRF)
-    assert r.status_code == 502 and "online" in r.json()["detail"]
+    assert r.status_code == 502 and "offline?" in r.json()["detail"]
+    assert "urlopen" not in r.json()["detail"] and "127.0.0.1" not in r.json()["detail"]
 
 
 def _radio_manager(demo=False, location=(46.51, 7.0), busy=False, gps=None):

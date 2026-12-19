@@ -169,3 +169,18 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
 
     pg.locator("#rm-demo").uncheck()
     expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
+
+
+def test_dashboard_system_page_replays(open_page):
+    """The System page draws every panel from the recording; its buttons
+    only say that this is a replay."""
+    pg = open_page("dashboard/system.html")
+    expect(pg.locator('#pages a[data-page="system"]')).to_have_attribute("aria-current", "page")
+    expect(pg.locator("#sy-st")).to_contain_text("Data folder", timeout=10_000)
+    expect(pg.locator("#sy-bk-list")).to_contain_text("No backups in this folder yet")
+    expect(pg.locator("#sy-bt tr").nth(1)).to_be_visible()
+    expect(pg.locator("#sy-al")).to_contain_text("No alerts: section")
+    expect(pg.locator("#sy-ho")).to_contain_text("Board:")
+    pg.click("#sy-dr-go")
+    expect(pg.locator("#replay-notice")).to_be_visible()
+    expect(pg.locator("#sy-dr-err")).to_contain_text("recorded demo")

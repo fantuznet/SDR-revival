@@ -134,7 +134,10 @@
     const live = lv.kind === "iq" ? `radio IQ at ${lv.freq ? esc(hz(lv.freq)) : "a frequency you choose"}, ${lv.seconds} s blocks`
       : lv.kind === "lines" && lv.feed ? `from a radio (${lv.span ? "power sweep " + esc(hz(lv.span[0])) + "-" + esc(hz(lv.span[1])) : esc(lv.feed) + " at " + esc(hz(lv.freq))}), or text lines: ${esc(lv.hint)}`
       : lv.kind === "lines" ? `text lines: ${esc(lv.hint)}` : `no: ${esc(lv.why || "")}`;
-    const radios = Object.entries(g.radios || {}).map(([d, why]) => `<li><b>${esc(d)}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
+    // Radio types that share an answer are listed together: the same reason four times reads as noise.
+    const byWhy = new Map();
+    for (const [d, why] of Object.entries(g.radios || {})) byWhy.set(why || "", [...(byWhy.get(why || "") || []), d]);
+    const radios = [...byWhy].map(([why, ds]) => `<li><b>${ds.map(esc).join(", ")}</b>: ${why ? "no, " + esc(why) : "yes"}</li>`).join("");
     $("iv-guide").innerHTML = (freqs ? `<div><span class="muted">Where to listen:</span><ul style="margin:2px 0 4px;padding-left:18px">${freqs}</ul></div>` : "") +
       (radios ? `<div><span class="muted">Radios:</span><ul style="margin:2px 0 4px;padding-left:18px">${radios}</ul></div>` : "") +
       `<div><span class="muted">Input:</span> ${esc(current.input)} <span class="muted">(${esc(g.input_kind || "")})</span></div>` +

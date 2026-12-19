@@ -260,7 +260,11 @@ def test_add_and_delete_station(page, server):
     row = page.locator("#stations tr", has_text="pmr")
     expect(row).to_contain_text("Recording 446.1 MHz")
     row.get_by_role("button", name="Edit").click()
-    page.get_by_role("button", name="Delete").click()
+    # Delete asks once more on the button itself; the second click deletes.
+    page.click("#edit-delete")
+    expect(page.locator("#edit-delete")).to_have_text("Delete pmr? Click again")
+    expect(page.locator("#edit-dlg")).to_be_visible()
+    page.click("#edit-delete")
     expect(page.locator("#stations tr", has_text="pmr")).to_have_count(0)
 
 

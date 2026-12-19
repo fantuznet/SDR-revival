@@ -12,7 +12,8 @@ def test_mobile_navigation_and_panel_history(page):
     page.set_viewport_size({"width": 375, "height": 667})
     page.emulate_media(reduced_motion="reduce")
     log_in(page)
-    expect(page.locator("#stations tr").first).to_be_visible()
+    # On a phone the header row is hidden and each station is a block.
+    expect(page.locator("#stations tr").nth(1)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 375
     page.locator("#add-station").click()
     expect(page.locator("#edit-dlg")).to_be_visible()

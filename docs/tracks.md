@@ -81,7 +81,9 @@ phone or laptop:
 3. Turn the antenna to the loudest direction and press **Mark** with the
    bearing (0 = north, 90 = east) and the place: typed, **My position**
    (the [browser's location](#phone-location-for-fox-hunts-and-rf-surveys))
-   or **Box position**. The level, floor and peak go with it.
+   or **Box position**. The level, floor and peak go with it. A reading
+   needs a level, a bearing, a position or a note: an empty **Mark** is
+   refused (the API answers 422).
 4. After two bearings from different places the panel draws the lines and
    **where they cross** (least squares over all bearings), with how far
    the lines miss the crossing. A bearing that points away from the

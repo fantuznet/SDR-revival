@@ -53,6 +53,10 @@ class FoxError(ValueError):
     pass
 
 
+class EmptyReading(FoxError):
+    """A reading with nothing to keep: no level, bearing, place or note."""
+
+
 def _num(v: Any, lo: float | None = None, hi: float | None = None) -> float | None:
     if v is None or v == "" or isinstance(v, bool):
         return None
@@ -90,6 +94,10 @@ def clean(r: dict, now: float | None = None) -> dict:
         v = r.get(k)
         if v:
             out[k] = str(v)[:200]
+    if not any(k in out for k in ("level", "floor", "peak", "bearing", "lat", "note")):
+        raise EmptyReading(
+            "nothing to mark: start the meter for a level, or type a bearing, a position or a note"
+        )
     return out
 
 
@@ -444,6 +452,8 @@ def make_extension(args, config, manager):
             def guard(fn, *a):
                 try:
                     return fn(*a)
+                except EmptyReading as exc:
+                    raise HTTPException(422, str(exc)) from None
                 except FoxError as exc:
                     raise HTTPException(400, str(exc)) from None
 

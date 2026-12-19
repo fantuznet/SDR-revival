@@ -4,7 +4,8 @@
 (() => {
   const {esc, api} = sdrbox;
   const box = document.createElement("div");
-  box.innerHTML = `<h2>GPS</h2>
+  box.innerHTML = `<style>#gps-radios td { vertical-align: middle; }</style>
+    <h2>GPS</h2>
     <div class="card">
       <div class="muted small">Use an idle radio on GPS L1 (1575.42 MHz) to check its clock or find the station.
         Power an active antenna externally or with a compatible bias tee.

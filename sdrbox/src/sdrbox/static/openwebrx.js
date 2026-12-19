@@ -8,7 +8,7 @@
   const ago = (t) => {
     if (!t) return "never";
     const s = Math.max(0, Math.round(Date.now() / 1000 - t));
-    return s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : new Date(t * 1000).toLocaleString();
+    return s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : sdrbox.when(t);
   };
   sdrbox.panels.push({
     render(status) {

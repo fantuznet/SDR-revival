@@ -76,7 +76,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
 | readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |
-| Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration |
+| Kiosk, data disk, profiles, `sdrbox tune`, GPU installer, firewall | no | Linux system integration; the dashboard's System page shows free space and says the rest is Linux only (backups and `sdrbox doctor` too) |
 | Starting at boot | by hand | a shortcut to `sdrbox-dashboard.cmd` in `shell:startup` |
 
 ## How it is built

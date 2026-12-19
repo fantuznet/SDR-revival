@@ -56,12 +56,20 @@ import asyncio
 import contextlib
 import dataclasses
 import os
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
 from .invent import PanelError, Slot, sdrdsp_json
+
+# What `sdrdsp rfmap-fetch` says when it cannot reach Overpass, and what the panel shows.
+OFFLINE_PREFIX = "could not get the open data ("
+OFFLINE_TEXT = (
+    "Could not reach the open data server (offline?). "
+    "The details are in the sdrbox log. Offline, import an Overpass file instead."
+)
 
 CACHE_S = 120.0
 CACHE_MAX = 16
@@ -476,7 +484,15 @@ def make_extension(args, config, manager):
                         422, "no position: set the box's position or pick a spot first"
                     )
                 # Overpass is busy at times: a failure there is not this box's fault.
-                return await run_data(["rfmap-fetch", *argv], FETCH_TIMEOUT_S, status=502)
+                try:
+                    return await run_data(["rfmap-fetch", *argv], FETCH_TIMEOUT_S, status=502)
+                except HTTPException as exc:
+                    detail = str(exc.detail)
+                    if exc.status_code != 502 or not detail.startswith(OFFLINE_PREFIX):
+                        raise
+                    # The raw urlopen/proxy text is for the log, not the panel.
+                    sys.stderr.write(f"sdrbox rfmap: {detail}\n")
+                    raise HTTPException(502, OFFLINE_TEXT) from None
 
             fetch_area.__annotations__["request"] = Request
             app.post("/api/rfmap/fetch")(fetch_area)

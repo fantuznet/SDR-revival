@@ -7,13 +7,13 @@
       <div class="muted small">Clock error in parts per million (ppm). Positive means the clock runs fast.
         Choose a free local receiver. A measurement leaves the current correction unchanged.</div>
       <div id="cal-controls" hidden>
-        <div style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:10px 0">
-          <label>Radio<br><select id="cal-radio"></select></label>
-          <label>Reference<br><select id="cal-method">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0">
+          <label class="small">Radio <select id="cal-radio"></select></label>
+          <label class="small">Reference <select id="cal-method">
             <option value="dab">DAB+ · Band III</option>
             <option value="carrier">Known carrier</option></select></label>
-          <label id="cal-dab">Channel<br><select id="cal-channel"><option value="scan">Scan Band III</option></select></label>
-          <label id="cal-frequency" hidden>Carrier frequency<br>
+          <label class="small" id="cal-dab">Channel <select id="cal-channel"><option value="scan">Scan Band III</option></select></label>
+          <label class="small" id="cal-frequency" hidden>Carrier frequency
             <input id="cal-carrier" list="cal-presets" placeholder="e.g. 145M" maxlength="24" size="13">
             <datalist id="cal-presets">
               <option value="2.5M">WWV / WWVH</option><option value="5M">WWV / WWVH</option>
@@ -22,8 +22,8 @@
               <option value="7.85M">CHU</option><option value="14.67M">CHU</option>
             </datalist>
           </label>
-          <label>Capture<br><select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
-          <label id="cal-power">Bias tee<br><select id="cal-bias" autocomplete="off">
+          <label class="small">Capture <select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
+          <label class="small" id="cal-power">Bias tee <select id="cal-bias" autocomplete="off">
             <option value="">Radio setting</option>
             <option value="off">Off</option>
             <option value="on">On · antenna DC</option>
@@ -204,7 +204,7 @@
     $("cal-download").hidden = !rows.length || !!window.SDRBOX_REPLAY;
     $("cal-clocks").innerHTML = rows.length
       ? "<tr><th>Radio</th><th>Latest</th><th>Reference</th><th>Range</th><th>Drift/day</th><th>History</th></tr>" +
-        rows.map(([dev, s]) => `<tr><td>${esc(dev)}</td><td>${sign(s.latest)}<br><span class="muted small">${esc(new Date(s.latest_time * 1000).toLocaleString())}</span></td>
+        rows.map(([dev, s]) => `<tr><td>${esc(dev)}</td><td>${sign(s.latest)}<br><span class="muted small">${esc(sdrbox.when(s.latest_time))}</span></td>
           <td>${esc(s.source || "—")}</td>
           <td class="small">${s.min.toFixed(2)} … ${s.max.toFixed(2)} (${s.count})</td>
           <td class="small">${s.per_day === null ? "-" : s.per_day.toFixed(3)}</td><td>${spark(s.history)}</td></tr>`).join("")

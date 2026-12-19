@@ -147,8 +147,14 @@ The waterfall is a measuring tool, in the spirit of
   A slice too short for 300 rows of 1024-point FFTs gets fewer rows (and,
   when very short, a smaller FFT) rather than blank rows.
 
-The **Runs** panel lists live and replay runs. Click a number to see a run's
-decodes, or tick two and press **Compare**. A running replay has a **Stop**
+The **Runs** list (under Captures) shows live and replay runs, with a
+station filter. Click a number to see a run's decodes, or tick two and
+press **Compare**. For two live runs the comparison counts only the decodes
+while both ran, and leaves out the replay-only rows (median level, replay
+speed). Stations that start with sdrbox keep their live run: starting the
+workbench closes only runs left over from an earlier start.
+
+A running replay has a **Stop**
 button. A finished replay of the open recording has **Write into
 recording**, which does what `sdrbox captures annotate` does, and **Remove
 from recording**, which takes that run's annotations out again (others

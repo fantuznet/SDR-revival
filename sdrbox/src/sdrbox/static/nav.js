@@ -14,6 +14,7 @@
     ["spectrum", "Spectrum & RF", "Live spectrum, RF map, antennas, gain, calibration, clock reference"],
     ["ham", "Ham radio", "Space weather, WSPR and APRS, callsigns"],
     ["lab", "Lab", "Captures, recordings, benchmarks, inventions"],
+    ["system", "System", "Storage, backups, diagnostics, bias tee, alerts, host limits"],
     ["map", "Map", "Everything decoded with a position, on a map"],
     ["tx", "Transmit", "Transmit (HackRF, bladeRF; licensed amateurs)"],
   ];
@@ -64,6 +65,18 @@
   }
 
   if (nav) shortcuts(nav);
+  // Fade the edge the tab strip can still scroll to (base.css, data-more).
+  function edges(strip) {
+    const more = () => {
+      const left = strip.scrollLeft > 2, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2;
+      const v = left && right ? "both" : left ? "left" : right ? "right" : "";
+      if (v) strip.dataset.more = v; else delete strip.dataset.more;
+    };
+    strip.addEventListener("scroll", more, {passive: true});
+    new ResizeObserver(more).observe(strip);
+    more();
+  }
+  if (nav) edges(nav);
 
   window.sdrboxNav = {
     current,
