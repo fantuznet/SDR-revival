@@ -12,6 +12,9 @@ Before=sdrbox.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/sdrbox --config /etc/sdrbox/stations.yaml setup --firstboot
+# A radio that hangs the probe must not hold sdrbox.service (Before=) forever:
+# the unit fails and runs again on the next boot.
+TimeoutStartSec=5min
 StandardOutput=journal
 
 [Install]

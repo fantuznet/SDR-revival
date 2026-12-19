@@ -7,21 +7,23 @@
 # IDs as in scripts/lib.sh.
 SUBSYSTEM!="usb", GOTO="sdr_box_end"
 ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
-# RTL-SDR Blog V3 and NooElec NESDR (RTL2832U)
+# RTL-SDR Blog V3 and NooElec NESDR (RTL2832U), and sticks with the chip's other ID
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="2832", MODE="0660", GROUP="plugdev"
 # Airspy R2
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1", MODE="0660", GROUP="plugdev"
 # HackRF One, and in DFU recovery mode
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6089", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1fc9", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev"
-# bladeRF 1 (x40 / x115), and with very old FX3 firmware
+# bladeRF 1 (x40 / x115), bladeRF 2.0 micro (xA4 / xA9), and bladeRF 1 with very old FX3 firmware
 ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", MODE="0660", GROUP="plugdev"
+ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5250", MODE="0660", GROUP="plugdev"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="6066", MODE="0660", GROUP="plugdev"
 # Keep the radios awake (no autosuspend); its own rule, so a device without
 # power/control still gets the permissions above.
-ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838|2832", TEST=="power/control", ATTR{power/control}="on"
 ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1|6089|6066", TEST=="power/control", ATTR{power/control}="on"
-ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246", TEST=="power/control", ATTR{power/control}="on"
+ATTR{idVendor}=="2cf0", ATTR{idProduct}=="5246|5250", TEST=="power/control", ATTR{power/control}="on"
 # USB hubs: let group plugdev switch port power, so `sdrbox power-cycle` and
 # `sdrbox serve --auto-power-cycle` work without root (rule from uhubctl's README).
 DRIVER=="hub|usb", RUN+="/bin/sh -c \"chown -f root:plugdev $sys$devpath/*port*/disable || true\""
