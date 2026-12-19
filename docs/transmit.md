@@ -95,18 +95,19 @@ can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licen
    **Transmit** within `arm_seconds` (60 s by default); the button stays
    grey until the callsign matches. One armed request at a time; arming
    again replaces it, and changing the form drops it.
-3. **STOP** (or Escape on the page) ends the transmission at once: sdrbox
-   sends Ctrl-C to sdrdsp, and kills it 3 s later if it is still running.
+3. **STOP** (or Escape on the page) asks sdrbox to interrupt sdrdsp.
+   If the process is still running after 3 s, sdrbox requests a forced stop.
    It also stops by itself after its planned length plus 15 s (the on-air
    card counts this down), and when sdrbox stops. If STOP cannot reach
    sdrbox, the page says so under the button instead of failing silently.
 
 The dashboard header shows **ON AIR** with the frequency while it sends.
 Only one transmission runs at a time, and none while `sdrdsp tx-test` from
-the command line holds the TX guard. The other way round too: while the page
-transmits, `POST /api/tx/begin` and `/api/tx/end` answer 409, so a
-command-line `tx-test` cannot join the page's session and its end cannot
-resume the receivers under the page's carrier.
+the command line holds the TX guard. From the moment the page reserves the
+guard through process exit, `POST /api/tx/begin` and `/api/tx/end` return
+HTTP 409. Use **STOP** on the page to stop a dashboard transmission.
+A stuck transmitter keeps receivers paused even if the guard timer expires.
+A failed launch releases the guard. Service shutdown leaves receivers off.
 
 ## The TX guard and the radio
 
@@ -148,12 +149,10 @@ tx_console:
   modes: [cw, nbfm, aprs, playback]     # leave out the modes you do not want
 ```
 
-The page's longest transmission is also kept 20 s under `tx_guard:
-max_seconds` (start-up slack, Ctrl-C and kill), so the guard never resumes
-the receivers while the transmitter may still be keyed; a `tx_guard:
-max_seconds` of 20 s or less refuses every request and says why.
-The guard counts its requested duration from the last receiver pause. A
-slow receiver shutdown therefore leaves the full interval for transmission.
+The page reserves 20 s of `tx_guard: max_seconds` for startup and shutdown.
+A value of 20 s or less disables dashboard transmissions. The guard counts
+the requested duration from the last receiver pause, leaving the full
+interval available even when receiver shutdown is slow.
 
 The gain ranges are those of `sdrdsp tx-test`: HackRF VGA 0 to 47 dB,
 bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF

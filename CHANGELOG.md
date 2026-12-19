@@ -108,6 +108,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `apt purge sdrbox` removes the firewall and backup-timer links an admin
   enabled; `uninstall.sh` removes every script it installed and no longer
   stops halfway; `01-install.sh --skip-extras` without a list is an error.
+- Protect a dashboard transmission from launch through process exit. Slow
+  receiver shutdown leaves the full guard interval available.
+- Keep older benchmark reports with Unicode labels visible. The recorded
+  Lab demo now includes waterfalls for its synthetic captures.
 - Read the Live spectrum's cursor at the right FFT bin. The trace was
   stretched by one bin across the span, so the cursor could read the level
   of the neighbouring bin. The capture browser's waterfall now reads dBFS
