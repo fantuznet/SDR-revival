@@ -1,3 +1,3 @@
 """sdrbox: orchestrate several receive SDRs on one Linux box."""
 
-__version__ = "0.16.1"
+__version__ = "0.16.2"

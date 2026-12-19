@@ -11,12 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.16.2] - 2026-12-19
+
+SDR box 0.16.2 speeds up repeat visits to RF Map.
+[Upgrade and test the cache](docs/releases/v0.16.2.md).
+
 ### Changed
 
 - RF Map reuses recent calculations across dashboard visits and shows the
   calculation time. The controller checks local survey, open data, repeater
-  and terrain inputs before reuse. A disconnected request releases its
-  calculation without stopping another viewer's work.
+  and terrain inputs before reuse. It retains up to 16 responses for one
+  hour, with a combined limit of 32 MiB.
+
+### Fixed
+
+- A disconnected map request releases its calculation without stopping
+  another viewer's work. Quick responses no longer flash a terrain
+  calculation message.
 
 ## [0.16.1] - 2026-12-19
 
