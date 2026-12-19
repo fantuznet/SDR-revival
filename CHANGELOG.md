@@ -13,6 +13,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
+  amateur sites with unknown frequencies visible as landmarks.
 - Read FLEX 1600 pages from a recording with the built-in decoder
   (`sdrdsp gadget flex decode`), and write test frames that multimon-ng
   reads. Each word is repaired up to two bits; a bad word costs only its page.
