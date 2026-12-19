@@ -63,7 +63,7 @@
       const alerts = status.alerts;
       if (document.activeElement !== $("ap-recover")) $("ap-recover").checked = a.recover;
       if (document.activeElement !== $("ap-rules")) $("ap-rules").checked = a.rules_on;
-      $("ap-test").hidden = !alerts;
+      $("ap-test").hidden = !alerts?.can_test;
       const rec = a.recovering.map((r) => `<div><span class="dot ${r.restarted_at ? "ok" : "warn"}" style="display:inline-block"></span>
         <b>${esc(r.station)}</b> ${r.restarted_at ? `running again since ${esc(clock(r.restarted_at))}` :
         `${r.attempts ? `${esc(r.attempts)} tries, ` : ""}next ${esc(clock(r.next_at))}

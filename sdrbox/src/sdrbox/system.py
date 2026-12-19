@@ -675,6 +675,12 @@ class SystemExtension(Extension):
                 self._send_lock.release()
             return {"results": results, "ok": all(v == "ok" for v in results.values())}
 
+        @app.post("/api/alerts/test")
+        def automation_alert_test():
+            # The Automation panel expects the per-target results directly.
+            # Both buttons share edit checks, demo policy, lock and cooldown.
+            return system_alert_test()["results"]
+
         @app.get("/api/system/host")
         async def system_host():
             res = dict(await probe(self.host, "this computer"))

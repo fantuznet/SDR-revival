@@ -159,6 +159,7 @@ def test_actions_need_allow_edit(example_config_path, tmp_path):
         assert r.status_code == 403 and "--allow-edit" in r.json()["detail"]
         assert c.post("/api/system/backups/verify", json={"name": "x"}).status_code == 403
         assert c.post("/api/system/alerts/test").status_code == 403
+        assert c.post("/api/alerts/test").status_code == 403
         assert list((tmp_path / "backups").iterdir()) == []
 
 
@@ -282,6 +283,7 @@ def test_alerts_unconfigured_and_in_the_demo(client, example_config_path, tmp_pa
         assert "secret-topic" not in str(d)  # target kinds only
         assert d["can_test"] is False  # the demo sends nothing
         assert c.post("/api/system/alerts/test").status_code == 409
+        assert c.post("/api/alerts/test").status_code == 409
 
 
 def test_send_test_alert(example_config_path, tmp_path, monkeypatch):
@@ -294,7 +296,7 @@ def test_send_test_alert(example_config_path, tmp_path, monkeypatch):
         assert c.get("/api/system/alerts").json()["can_test"] is True
         r = c.post("/api/system/alerts/test")
         assert r.json() == {"results": {"ntfy": "ok"}, "ok": True}
-        limited = c.post("/api/system/alerts/test")
+        limited = c.post("/api/alerts/test")
         assert limited.status_code == 429
         assert 0 < int(limited.headers["retry-after"]) <= 60
     assert len(sent) == 1 and sent[0].endswith("test alert")
@@ -322,12 +324,12 @@ def test_test_alert_concurrent_and_expiry(example_config_path, tmp_path, monkeyp
         try:
             assert started.wait(5)
             now[0] = 60.0
-            assert c.post(path).status_code == 409  # still sending despite cooldown expiry
+            assert c.post("/api/alerts/test").status_code == 409  # still sending
         finally:
             finish.set()
             thread.join(5)
         assert result == [200]
-        assert c.post(path).status_code == 200
+        assert c.post("/api/alerts/test").json() == {"ntfy": "ok"}
         now[0] = 119.9
         assert c.post(path).status_code == 429
         now[0] = 120.0

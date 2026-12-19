@@ -55,7 +55,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and hourly limits. ADS-B aircraft from readsb count too.
 - Automation panel on the Overview: switches for recovery, rules and each
   rule, stations waiting with Try now, rule counts and results, recent
-  events, alert targets and a Test alert button.
+  events, alert targets and a Test alert button. Both dashboard test buttons
+  require edit mode and share one cooldown.
 
 ### Changed
 

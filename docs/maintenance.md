@@ -85,6 +85,10 @@ minutes; `--health-interval`): one message per new problem, a reminder every
 sdrbox alerts test       # sends a test message to every target, prints ok or the error
 ```
 
+The dashboard's **Test alert** buttons require `--allow-edit` and configured
+targets. Both panels share a limit of one test per minute and one active
+send at a time. Demo mode never sends a test alert.
+
 A public ntfy.sh topic can be read by anyone who guesses its name: pick a
 long one, or run your own ntfy server. The dashboard's demo mode never sends
 alerts.

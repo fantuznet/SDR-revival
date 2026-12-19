@@ -44,7 +44,6 @@ from . import __version__
 LEVELS = {"PASS": 0, "WARN": 1, "FAIL": 2}
 TIMEOUT = 15
 RESPONSE_PROBE_BYTES = 1
-TEST_EVERY = 60.0  # seconds between test alerts from the dashboard
 
 
 class AlertError(ValueError):
@@ -275,27 +274,7 @@ def make_extension(args, config, manager):
             ).start()
 
         def status(self) -> dict | None:
-            return alerter.status()
-
-        def routes(self, app: Any) -> None:
-            from fastapi import HTTPException
-
-            last = [0.0]
-
-            @app.post("/api/alerts/test")
-            def test_alert():
-                # One test a minute: the button must not turn into a spam cannon.
-                now = time.monotonic()
-                if last[0] and now - last[0] < TEST_EVERY:
-                    raise HTTPException(429, f"one test every {TEST_EVERY:g} s")
-                last[0] = now
-                host = alerter.host
-                return send(
-                    s,
-                    f"sdrbox {host}: test alert",
-                    f"This is a test from the sdrbox {__version__} dashboard on {host}.",
-                    "default",
-                )
+            return {**alerter.status(), "can_test": bool(getattr(args, "allow_edit", False))}
 
     return Alerts()
 

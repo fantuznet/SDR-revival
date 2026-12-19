@@ -15,7 +15,7 @@ from sdrbox.autopilot import (
 )
 from sdrbox.commands import Settings as CmdSettings
 from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
-from sdrbox.leases import LeaseManager
+from sdrbox.leases import DeviceBusy, LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.supervisor import Job, Supervisor
 from sdrbox.txguard import GuardConfig, TxGuard
@@ -204,6 +204,21 @@ def test_autostart_station_of_a_radio_missing_at_boot():
     assert p.recover() == ["hf"]
     assert active(m, "airspy") == "hf"
     m.shutdown()
+
+
+def test_refused_start_preserves_stop_and_free(manager):
+    manager.stop_station("watch")
+    manager.free_device("rtl")
+    key = manager.device_key("rtl")
+    hold = manager.leases.acquire(key, "other")
+    try:
+        with pytest.raises(DeviceBusy):
+            manager.start_station("watch")
+        assert "watch" in manager.stopped and "rtl" in manager.freed
+    finally:
+        manager.leases.release(key, "other", hold)
+    manager.start_station("watch")
+    assert "watch" not in manager.stopped and "rtl" not in manager.freed
 
 
 def test_no_autostart_only_recovers_jobs_that_ran():

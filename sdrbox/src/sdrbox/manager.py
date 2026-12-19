@@ -166,8 +166,6 @@ class Manager:
                 argv = hook(run_as, r, argv)
             except ValueError as exc:
                 raise StationError(str(exc)) from None
-        self.freed.discard(st.device)
-        self.stopped.discard(st.name)
         borrowed = self.leases.holder(key)
         self._preempt(key, f"station {st.name} started on this radio")
         took_over = False
@@ -180,9 +178,13 @@ class Manager:
         # a view that let go, or OpenWebRX+ until the bridge restarts it.
         busy = bool(r.device and r.device.get("in_use"))
         handover = HANDOVER if (took_over or busy or borrowed not in (None, st.name)) else 0.0
-        return self.supervisor.start(
+        job = self.supervisor.start(
             st.name, key, argv, restart=commands.restarts(st), handover=handover
         )
+        # A busy or still-stopping radio must retain the operator's intent.
+        self.freed.discard(st.device)
+        self.stopped.discard(st.name)
+        return job
 
     def check_command(self, conf: Config, name: str) -> None:
         """Raise commands.CommandError (a ValueError) when station `name` of
