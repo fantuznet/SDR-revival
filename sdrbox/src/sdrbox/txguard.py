@@ -42,6 +42,10 @@ RUNNING = ("starting", "running", "restarting", "held")
 DEFAULT_RATE = 2_400_000
 
 
+class GuardBusy(RuntimeError):
+    """Another transmitter owns this session."""
+
+
 @dataclass(frozen=True)
 class GuardConfig:
     guard: int = 20_000_000
@@ -153,6 +157,9 @@ class Session:
     device: str | None
     started: float
     until: float
+    # None for the CLI. Only the matching console launch can release its
+    # session, including the interval before Popen returns a process handle.
+    console_arm_id: str | None = None
     paused: dict[str, str] = field(default_factory=dict)  # station -> reason
     freed: list[str] = field(default_factory=list)
     # Jobs started from a panel or a radio's menu that freeing the radio
@@ -193,6 +200,10 @@ class TxGuard(Extension):
         self.console: Any = None  # txconsole.TxConsole, set by make_extension
 
     # -- the two calls --------------------------------------------------
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
     def _tx_device(self, device: str | None) -> str | None:
         """A configured device name from a name or a driver (hackrf, bladerf)."""
         if not device:
@@ -211,10 +222,19 @@ class TxGuard(Extension):
         device: str | None = None,
         seconds: float | None = None,
         span: tuple[int, int] | None = None,
+        *,
+        console_arm_id: str | None = None,
     ) -> dict:
         seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
         now = self.clock()
         with self._lock:
+            if self.stopping:
+                raise GuardBusy("the TX guard is shutting down")
+            if self.session is not None:
+                if self.session.console_arm_id is not None:
+                    raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
+                if console_arm_id is not None:
+                    raise GuardBusy("another transmission (sdrdsp tx-test) holds the TX guard")
             running = set()
             for name, job in self.manager.supervisor.jobs().items():
                 # A stuck receiver may still be listening even if its old
@@ -226,7 +246,14 @@ class TxGuard(Extension):
                     running.add(name)
             first = self.session is None
             if first:
-                self.session = Session(secrets.token_hex(8), freq, device, now, now + seconds)
+                self.session = Session(
+                    secrets.token_hex(8),
+                    freq,
+                    device,
+                    now,
+                    now + seconds,
+                    console_arm_id=console_arm_id,
+                )
             s = self.session
             try:
                 self._pause(s, running, freq, device, span)
@@ -234,7 +261,7 @@ class TxGuard(Extension):
                 # Only undo a new session. A previous transmitter may still
                 # be on air and needs its receivers to stay paused.
                 if first:
-                    self.end("could not pause receivers")
+                    self.end("could not pause receivers", console_arm_id=console_arm_id)
                 raise
             # Transmission can only start after the last receiver has stopped.
             # Slow USB shutdown or lock contention must not eat the guard window.
@@ -273,13 +300,21 @@ class TxGuard(Extension):
                 self.manager.stop_station(st)
                 s.paused[st] = reason
 
-    def end(self, reason: str = "transmitter done") -> dict:
+    def end(self, reason: str = "transmitter done", *, console_arm_id: str | None = None) -> dict:
         with self._lock:
-            s, self.session = self.session, None
-        if s is None:
-            return {"resumed": [], "errors": {}}
+            s = self.session
+            if s is None:
+                return {"resumed": [], "errors": {}}
+            if s.console_arm_id != console_arm_id:
+                raise GuardBusy("the TX page is on air, stop it with /api/tx/stop")
+            self.session = None
+            return self._resume(s, reason)
+
+    def _resume(self, s: Session, reason: str) -> dict:
         resumed, errors = [], {}
         for st in s.paused:
+            if self.stopping:
+                break  # a late TX exit must not restart jobs during service shutdown
             try:
                 if self.manager.station(st) is not None:
                     self.manager.start_station(st)
@@ -300,7 +335,10 @@ class TxGuard(Extension):
 
     def expire(self) -> dict | None:
         with self._lock:
-            if self.session is not None and self.clock() >= self.session.until:
+            # CLI clients can disappear without sending end. The console
+            # owns a local watchdog and can observe the actual child exit.
+            s = self.session
+            if s is not None and s.console_arm_id is None and self.clock() >= s.until:
                 # Keep a new begin() from renewing the session between check and end.
                 return self.end("max_seconds passed")
             return None
@@ -319,8 +357,9 @@ class TxGuard(Extension):
         self._stop.set()
         if self.console is not None:
             self.console.shutdown()
-        if self.session is not None:
-            self.end("sdrbox stopping")
+        with self._lock:
+            if self.session is not None and self.session.console_arm_id is None:
+                self.end("sdrbox stopping")
 
     def routes(self, app) -> None:
         from fastapi import Body, HTTPException
@@ -339,13 +378,6 @@ class TxGuard(Extension):
                 "console": self.console.summary() if self.console is not None else None,
             }
 
-        def page_on_air() -> None:
-            # The TX page owns the session while it transmits: a second
-            # transmitter must not join it, and its end must not resume the
-            # receivers under the page's carrier. /api/tx/stop stops the page.
-            if self.console is not None and self.console.current is not None:
-                raise HTTPException(409, "the TX page is on air; stop it with /api/tx/stop")
-
         @app.post("/api/tx/begin")
         def tx_begin(body: Any = Body(None)):  # noqa: B008
             if not isinstance(body, dict) or "freq" not in body:
@@ -360,16 +392,17 @@ class TxGuard(Extension):
                         raise ValueError("low <= freq <= high")
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from None
-            page_on_air()
             try:
                 return self.begin(freq, body.get("device"), seconds, span)
-            except DeviceBusy as exc:
+            except (DeviceBusy, GuardBusy) as exc:
                 raise HTTPException(409, str(exc)) from None
 
         @app.post("/api/tx/end")
         def tx_end():
-            page_on_air()
-            return self.end()
+            try:
+                return self.end()
+            except GuardBusy as exc:
+                raise HTTPException(409, str(exc)) from None
 
         if self.console is not None:
             self.console.routes(app)

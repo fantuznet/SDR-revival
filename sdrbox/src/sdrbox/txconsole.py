@@ -62,6 +62,7 @@ from .processio import (
     bounded_communicate,
     bounded_output_lines,
 )
+from .txguard import GuardBusy
 from .units import format_hz
 
 OWNER = "TX console"
@@ -306,8 +307,8 @@ class TxConsole:
         self.current: Transmission | None = None
         self.last: Transmission | None = None
         self._lock = threading.RLock()
-        # Serialises stop, watchdog signals and finalisation without holding
-        # the state lock while guard.end() restarts receive stations.
+        # Serialises launch, stop, watchdog signals and finalisation without
+        # holding the state lock while the guard stops or restarts stations.
         # RLock also keeps a synchronous manager listener safe if it inspects
         # or controls the console while guard.end() emits station events.
         self._transition_lock = threading.RLock()
@@ -709,6 +710,11 @@ class TxConsole:
     def fire(self, body: Any, client: str) -> dict:
         if not isinstance(body, dict):
             raise ConsoleError("body must be a JSON object", 400)
+        with self._transition_lock:
+            armed = self._take_arm(body, client)
+            return self._start(armed, client)
+
+    def _take_arm(self, body: dict, client: str) -> Armed:
         with self._lock:
             self._expire()
             armed = self.armed.get(str(body.get("arm_id", "")))
@@ -725,7 +731,7 @@ class TxConsole:
             if self.guard.session is not None:
                 raise ConsoleError("another transmission (sdrdsp tx-test) holds the TX guard", 409)
             del self.armed[armed.id]
-            return self._start(armed, client)
+            return armed
 
     def _start(self, armed: Armed, client: str) -> dict:
         req = armed.request
@@ -738,7 +744,11 @@ class TxConsole:
         leased: Lease | None = None
         try:
             guard_view = self.guard.begin(
-                req["freq"], armed.device, seconds + START_SLACK + 30, plan_span(armed.plan)
+                req["freq"],
+                armed.device,
+                seconds + START_SLACK + 30,
+                plan_span(armed.plan),
+                console_arm_id=armed.id,
             )
             if not self.simulated:
                 leased = self.manager.leases.acquire(armed.device_key, OWNER)
@@ -756,16 +766,21 @@ class TxConsole:
             if leased is not None:
                 self.manager.leases.release(armed.device_key, OWNER, leased)
             if guard_view is not None:
-                self.guard.end("TX console: the transmitter did not start")
+                self.guard.end("TX console: the transmitter did not start", console_arm_id=armed.id)
             with contextlib.suppress(ConsoleError):
                 self.audit("failed", client=client, arm_id=armed.id, reason=str(exc))
-            if isinstance(exc, DeviceBusy):
+            if isinstance(exc, (DeviceBusy, GuardBusy)):
                 raise ConsoleError(str(exc), 409) from None
             raise ConsoleError(f"cannot start sdrdsp: {exc}", 500) from None
         now = self.clock()
         tx = Transmission(armed, proc, now, now + seconds + START_SLACK)
         tx.deadline = time.monotonic() + seconds + START_SLACK
-        self.current = tx
+        with self._lock:
+            self.current = tx
+            # Shutdown can race an in-flight Popen. The watcher must stop
+            # this child even if shutdown saw no process yet.
+            if self.guard.stopping:
+                tx.stop_reason = "sdrbox stopping"
         threading.Thread(target=self._read, args=(tx,), name="tx-out", daemon=True).start()
         threading.Thread(
             target=self._watch, args=(tx, leased), name="tx-watch", daemon=True
@@ -854,9 +869,9 @@ class TxConsole:
                     stopping = tx.stop_reason is not None
                 if stopping:
                     if interrupted_at is None:
-                        interrupted_at = now
+                        interrupted_at = time.monotonic()
                         self._signal(tx, signal.SIGINT)
-                    elif now - interrupted_at >= STOP_GRACE:
+                    elif time.monotonic() - interrupted_at >= STOP_GRACE:
                         self._signal(tx, oscompat.SIGKILL)
             time.sleep(tick)
         if not tx.output_done.wait(TX_OUTPUT_DRAIN_GRACE):
@@ -878,7 +893,9 @@ class TxConsole:
         with self._transition_lock:
             if leased is not None:
                 self.manager.leases.release(tx.armed.device_key, OWNER, leased)
-            resumed = self.guard.end(f"TX console: {tx.stop_reason or 'transmission ended'}")
+            resumed = self.guard.end(
+                f"TX console: {tx.stop_reason or 'transmission ended'}", console_arm_id=tx.armed.id
+            )
             try:
                 ended_data = {
                     "arm_id": tx.armed.id,

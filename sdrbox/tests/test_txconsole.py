@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -436,6 +437,95 @@ class FakeProc:
     def send_signal(self, sig):
         self.signals.append(sig)
         self.code = -sig
+
+
+def test_guard_is_exclusive_while_the_console_process_is_starting(tmp_path, sdrdsp_env):
+    launching, proceed = threading.Event(), threading.Event()
+
+    def popen(argv, **kw):
+        launching.set()
+        assert proceed.wait(5)
+        return FakeProc(argv, **kw)
+
+    m, guard, c = make(tmp_path, simulate=False, popen=popen)
+    app = create_app(m, autostart=False, extensions=[guard])
+    with TestClient(app, headers={"X-Sdrbox": "1"}) as client, ThreadPoolExecutor(1) as pool:
+        m.start_station("uhf")
+        a = c.arm(GOOD, "x")
+        fire = pool.submit(c.fire, {"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+        try:
+            assert launching.wait(5) and c.current is None
+            session = guard.session
+            assert client.post("/api/tx/end").status_code == 409
+            assert client.post("/api/tx/begin", json={"freq": "144.8M"}).status_code == 409
+            assert guard.session is session and m.supervisor.get("uhf").state == "stopped"
+        finally:
+            proceed.set()
+        assert fire.result(timeout=5)["on_air"]
+        c.stop("x")
+        assert wait_for(lambda: c.current is None)
+        assert guard.session is None and m.supervisor.get("uhf").state in txguard.RUNNING
+
+
+def test_guard_claimed_by_cli_during_fire_audit_is_left_intact(tmp_path, sdrdsp_env):
+    _, guard, c = make(tmp_path, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    audit_event = c.audit
+
+    def audit_then_claim(event, **data):
+        audit_event(event, **data)
+        if event == "fire":
+            guard.begin(144_800_000, "blade")
+
+    c.audit = audit_then_claim
+    try:
+        with pytest.raises(txconsole.ConsoleError, match="holds the TX guard") as exc:
+            c.fire({"arm_id": armed["arm_id"], "confirm": "HB9GUS"}, "x")
+        assert exc.value.status == 409 and c.current is None
+        assert guard.session.freq == 144_800_000
+    finally:
+        guard.stop()
+
+
+def test_clock_jump_does_not_resume_receivers_before_tx_child_exits(tmp_path, sdrdsp_env):
+    m, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    m.start_station("uhf")
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    try:
+        session = guard.session
+        guard.clock = lambda: session.until + 3600
+        assert guard.expire() is None
+        assert guard.session is session and m.supervisor.get("uhf").state == "stopped"
+    finally:
+        c.stop("x")
+        assert wait_for(lambda: c.current is None)
+    assert guard.session is None and m.supervisor.get("uhf").state in txguard.RUNNING
+    m.shutdown()
+
+
+def test_shutdown_does_not_resume_receivers_under_a_stuck_tx_child(
+    tmp_path, sdrdsp_env, monkeypatch
+):
+    class Stuck(FakeProc):
+        def send_signal(self, sig):
+            self.signals.append(sig)
+
+    monkeypatch.setattr(txconsole, "STOP_GRACE", 0)
+    m, guard, c = make(tmp_path, simulate=False, popen=Stuck)
+    m.start_station("uhf")
+    a = c.arm(GOOD, "x")
+    c.fire({"arm_id": a["arm_id"], "confirm": "HB9GUS"}, "x")
+    proc = c.current.proc
+    try:
+        guard.stop()
+        assert proc.poll() is None and oscompat.SIGKILL in proc.signals
+        assert guard.session is not None and m.supervisor.get("uhf").state == "stopped"
+    finally:
+        proc.code = 0
+        assert wait_for(lambda: c.current is None)
+    assert guard.session is None and m.supervisor.get("uhf").state == "stopped"
+    m.shutdown()
 
 
 def test_real_radio_command_line_and_lease(tmp_path, sdrdsp_env):
