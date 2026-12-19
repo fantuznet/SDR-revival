@@ -94,6 +94,9 @@ WATERFALL_CACHE_ENTRIES = 16
 WATERFALL_CACHE_BYTES = 16 << 20
 WATERFALL_STDOUT_MAX = ((WATERFALL_MAX_CELLS + 2) // 3) * 4 + (64 << 10)
 WATERFALL_STDERR_MAX = 64 << 10
+# /api/status is built about once a second; it reuses the last catalogue
+# count for this long instead of walking the capture folders every time.
+STATUS_SCAN_S = 30.0
 VOLATILE = {
     "t",
     "time",
@@ -1431,6 +1434,7 @@ class WorkbenchExtension(Extension):
         self._wf_slots = threading.BoundedSemaphore(WATERFALL_JOBS)
         self._compare_slots = threading.BoundedSemaphore(COMPARE_JOBS)
         self._annotate_lock = threading.Lock()
+        self._scanned: tuple[float, int] | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -1508,10 +1512,21 @@ class WorkbenchExtension(Extension):
             for run_id in self._replays.active():
                 self._replays.stop(run_id)
 
+    def scan(self) -> list[dict]:
+        items = self.catalog.scan()
+        with self._lock:
+            self._scanned = (time.monotonic(), len(items))
+        return items
+
     def status(self) -> dict:
-        captures = self.catalog.scan()
+        with self._lock:
+            scanned = self._scanned
+        if scanned is None or time.monotonic() - scanned[0] > STATUS_SCAN_S:
+            count = len(self.scan())
+        else:
+            count = scanned[1]
         return {
-            "captures": len(captures),
+            "captures": count,
             "capture_catalog_partial": self.catalog.partial,
             "live_runs": dict(self.manager.run_ids),
             "replays": self._replays.active() if self._replays else [],
@@ -1555,7 +1570,7 @@ class WorkbenchExtension(Extension):
 
         @app.get("/api/captures")
         def list_captures():
-            items = self.catalog.scan()
+            items = self.scan()
             return {
                 "dirs": [str(d) for d in self.catalog.dirs],
                 "items": items,

@@ -787,3 +787,18 @@ def test_cli_resolves_capture_ids_from_the_list(tmp_path, monkeypatch):
         *base, "captures", "annotate", ids["aprs"], "--run", "7", "--data-dir", str(data)
     )
     assert code == 2 and "no run 7" in text
+
+
+def test_status_reuses_the_catalogue_count(served, monkeypatch):
+    scans = []
+    real = served.ext.catalog.scan
+    monkeypatch.setattr(served.ext.catalog, "scan", lambda: scans.append(1) or real())
+    assert served.ext.status()["captures"] == 1 and len(scans) == 1
+    assert served.ext.status()["captures"] == 1 and len(scans) == 1  # cached
+    root = served.ext.catalog.dirs[0]
+    write_capture(root / "second", name="second", seconds=0.01)
+    assert len(served.get("/api/captures").json()["items"]) == 2  # the list refreshes it
+    assert served.ext.status()["captures"] == 2 and len(scans) == 2
+    t = wb.time.monotonic() + wb.STATUS_SCAN_S + 1
+    monkeypatch.setattr(wb.time, "monotonic", lambda: t)
+    assert served.ext.status()["captures"] == 2 and len(scans) == 3

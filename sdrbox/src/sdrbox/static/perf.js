@@ -7,7 +7,7 @@
     <div class="card">
       <div class="small" id="perf-host"></div>
       <div class="row" style="align-items:center;gap:8px">
-        <span class="muted small" style="flex:1">Reports from <code>sdrbox perf run</code>. Tick some to compare (the first is the baseline).</span>
+        <span class="muted small" style="flex:1" id="perf-note">Reports from <code>sdrbox perf run</code>. Tick some to compare (the first ticked is the baseline).</span>
         <button id="perf-compare" disabled>Compare</button>
       </div>
       <div style="max-height:200px;overflow:auto"><table id="perf-list"></table></div>
@@ -16,6 +16,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   const picked = [];
+  const MAX = 8;  // perf.MAX_COMPARE
   let last = 0;
 
   // The API answers Markdown (the same table CI writes); show it as HTML.
@@ -42,6 +43,11 @@
     if (!r.ok) return;
     const res = await r.json();
     const h = res.host;
+    // A report deleted since it was ticked would make Compare fail.
+    const ids = new Set(res.reports.map((p) => p.id));
+    for (let i = picked.length - 1; i >= 0; i--) if (!ids.has(picked[i])) picked.splice(i, 1);
+    const more = res.total > res.reports.length ? ` Showing the newest ${res.reports.length} of ${res.total}.` : "";
+    $("perf-note").innerHTML = `Reports from <code>sdrbox perf run</code> in <code>${esc(res.dir || "")}</code>. Tick up to ${MAX} to compare (the first ticked is the baseline).${esc(more)}`;
     $("perf-host").innerHTML = `<b>This machine:</b> ${esc(h.os)} · ${esc(h.arch)} · ${esc(h.cpu)} ×${esc(h.cores)} · ${esc(h.mem_gb)} GB
       · SIMD ${esc((h.simd || []).join(", ") || "-")}${h.cpu_level ? ` (${esc(h.cpu_level)})` : ""}
       · VOLK ${h.volk_profiled ? "profiled " + esc(h.volk_profiled) : "not profiled yet"} · kernel ${esc(h.kernel)} · Python ${esc(h.python)}${h.board ? ` · board ${esc(h.board)}` : ""}`;
@@ -52,16 +58,26 @@
       : '<tr><td class="empty">No reports yet: run <code>sudo sdrbox perf run</code> on this box.</td></tr>';
     for (const cb of $("perf-list").querySelectorAll("input[data-id]")) cb.onchange = () => {
       const i = picked.indexOf(cb.dataset.id);
-      if (cb.checked && i < 0) picked.push(cb.dataset.id);
+      if (cb.checked && i < 0) {
+        if (picked.length >= MAX) { cb.checked = false; return; }
+        picked.push(cb.dataset.id);
+      }
       if (!cb.checked && i >= 0) picked.splice(i, 1);
-      $("perf-compare").disabled = picked.length < 1;
-      $("perf-compare").textContent = picked.length > 1 ? "Compare" : "Show";
+      button();
     };
+    button();
+  }
+
+  function button() {
+    $("perf-compare").disabled = picked.length < 1;
+    $("perf-compare").textContent = picked.length > 1 ? `Compare ${picked.length}` : "Show";
   }
 
   $("perf-compare").onclick = async () => {
     const r = await api(`/api/perf/compare?ids=${encodeURIComponent(picked.join(","))}`);
-    $("perf-out").innerHTML = r.ok ? markdown(await r.text()) : esc((await r.json()).detail);
+    if (r.ok) { $("perf-out").innerHTML = markdown(await r.text()); return; }
+    const res = await r.json().catch(() => ({}));
+    $("perf-out").innerHTML = `<span class="err">${esc(res.detail || r.statusText)}</span>`;
   };
   sdrbox.panels.push({ render() { if (Date.now() - last > 60000) return load(); } });
 })();

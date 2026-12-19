@@ -34,6 +34,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Accept the id printed by `sdrbox captures list` in `captures show`,
   `captures annotate` and `replay`. Ids were never found before; only paths
   worked.
+- Stop re-reading every saved benchmark report and walking every capture
+  folder for each dashboard status update. Both are now cached. The
+  Benchmarks panel reads the newest 200 reports, at most 4 MiB each, and
+  compares at most eight. A report removed after it was ticked no longer
+  breaks Compare.
 
 ## [0.15.0] - 2026-12-19
 
