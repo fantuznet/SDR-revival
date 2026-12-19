@@ -358,3 +358,58 @@ def test_system_page_is_a_dashboard_page(client):
     assert client.get("/system", headers={"Authorization": ""}).status_code == 200
     status = client.get("/api/status").json()
     assert status["panel_pages"]["/static/system.js"] == "system"
+
+
+def test_backup_list_has_separate_scan_and_retention_budgets(tmp_path, monkeypatch):
+    monkeypatch.setattr(system, "MAX_LISTED", 2)
+    for i in (4, 1, 3, 2):
+        item = tmp_path / f"sdrbox-backup-{i}.tar.gz"
+        item.touch()
+        os.utime(item, (i, i))
+    (tmp_path / "sdrbox-backup-dir.tar.gz").mkdir()
+    (tmp_path / "other").touch()
+    monkeypatch.setattr(system, "MAX_SCANNED", 6)
+    result = system.list_archives(tmp_path)
+    assert [r["mtime"] for r in result["archives"]] == [4, 3]
+    assert result["more"] == 2
+    assert "truncated" not in result
+    monkeypatch.setattr(system, "MAX_SCANNED", 1)
+    partial = system.list_archives(tmp_path)
+    assert partial["truncated"]
+    assert len(partial["archives"]) <= 1
+
+
+@linux_only
+def test_private_service_status_only(example_config_path, tmp_path, monkeypatch):
+    calls = []
+    name = "sdrbox-backup-private.tar.gz"
+
+    def request(operation, archive=""):
+        calls.append((operation, archive))
+        return {
+            "list": {"archives": [{"name": name, "size": 1, "mtime": 2}]},
+            "backup": {"name": name, "included": 1, "omitted": 0},
+            "verify": {"name": name, "whole": True},
+            "plan": {"name": name, "count": 2},
+        }[operation]
+
+    monkeypatch.setattr(system.archive_bridge, "request", request)
+    monkeypatch.setattr(system.archive_bridge, "CONFIG", example_config_path)
+    monkeypatch.setattr(system.SystemExtension, "private_service", lambda self: self.packaged)
+    base = "/api/system/backups"
+    with make_client(example_config_path, tmp_path, demo=False) as client:
+        assert client.get(base).json()["private"]
+        assert client.post(base).status_code == 200
+        assert wait_job(client, base)["job"]["result"]["included"] == 1
+        assert calls.count(("backup", "")) == 1
+        assert client.post(base + "/verify", json={"name": name}).status_code == 200
+        assert wait_job(client, base)["job"]["result"]["whole"]
+        assert client.get(base + "/plan", params={"name": name}).json() == {
+            "name": name,
+            "count": 2,
+        }
+        for key in ("../bad", "bad"):
+            assert client.get(base + "/plan", params={"name": key}).status_code == 404
+        monkeypatch.setattr(system.SystemExtension, "private_service", lambda self: False)
+        assert client.post(base).status_code == 503
+        assert client.get(base + "/plan", params={"name": name}).status_code == 503

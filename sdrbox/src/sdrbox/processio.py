@@ -58,7 +58,13 @@ def _read(stream: Any, size: int) -> bytes | str:
     return os.read(descriptor, size)
 
 
-def _pipe_chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
+def _pipe_chunks(
+    stream: Any,
+    cancel: threading.Event,
+    *,
+    on_poll: Callable[[], None] | None = None,
+    chunk_size: int = READ_CHUNK,
+) -> Iterator[bytes]:
     """Read a single-owner pipe without blocking indefinitely in os.read.
 
     If a child exits and another process still owns the write end, closing
@@ -69,7 +75,9 @@ def _pipe_chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
         fd = stream.fileno()
     except (AttributeError, OSError, ValueError):
         # In-memory streams used by test doubles.
-        while not cancel.is_set() and (raw := stream.read(READ_CHUNK)):
+        while not cancel.is_set() and (raw := stream.read(chunk_size)):
+            if on_poll:
+                on_poll()
             yield _bytes(raw)
         return
 
@@ -81,12 +89,14 @@ def _pipe_chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
 
         handle = msvcrt.get_osfhandle(fd)
         while not cancel.is_set():
+            if on_poll:
+                on_poll()
             try:
                 available = _winapi.PeekNamedPipe(handle)[0]
                 if not available:
                     cancel.wait(PIPE_POLL_SECONDS)
                     continue
-                chunk = os.read(fd, min(available, READ_CHUNK))
+                chunk = os.read(fd, min(available, chunk_size))
             except BrokenPipeError:
                 return
             if not chunk:
@@ -99,21 +109,28 @@ def _pipe_chunks(stream: Any, cancel: threading.Event) -> Iterator[bytes]:
     poll = select.poll()
     poll.register(fd, select.POLLIN)
     while not cancel.is_set():
+        if on_poll:
+            on_poll()
         if poll.poll(round(PIPE_POLL_SECONDS * 1000)):
-            chunk = os.read(fd, READ_CHUNK)
+            chunk = os.read(fd, chunk_size)
             if not chunk:
                 return
             yield chunk
 
 
 def bounded_output_lines(
-    stream: Any, maximum: int = MAX_LINE_BYTES, chunk_size: int = READ_CHUNK
+    stream: Any,
+    maximum: int = MAX_LINE_BYTES,
+    chunk_size: int = READ_CHUNK,
+    *,
+    on_poll: Callable[[], None] | None = None,
 ) -> Iterator[str]:
     """Yield newline-stripped UTF-8 lines without an unbounded ``readline``.
 
     Binary streams are preferred.  Accepting text chunks as well keeps the
     helper usable with small test doubles and third-party ``Popen`` wrappers.
     A final unterminated line is yielded; invalid UTF-8 is replaced.
+    With on_poll the owner can check a deadline even on an idle pipe.
     """
     if maximum < 0 or chunk_size <= 0:
         raise ValueError("output limits must be positive")
@@ -127,9 +144,17 @@ def bounded_output_lines(
             line = line[:-1]
         return line.decode("utf-8", "replace")
 
+    def chunks() -> Iterator[bytes]:
+        if on_poll is None:
+            while raw := _read(stream, chunk_size):
+                yield _bytes(raw)
+        else:
+            yield from _pipe_chunks(
+                stream, threading.Event(), on_poll=on_poll, chunk_size=chunk_size
+            )
+
     pending = bytearray()
-    while raw := _read(stream, chunk_size):
-        chunk = _bytes(raw)
+    for chunk in chunks():
         start = 0
         while True:
             newline = chunk.find(b"\n", start)

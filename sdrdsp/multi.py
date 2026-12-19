@@ -22,6 +22,9 @@ docs/gpu.md):
                                          └─ Receiver wbfm (312 kS/s) ─ wav
 """
 
+import json
+import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -40,6 +43,69 @@ def load_config(path):
         if dev.startswith("file:") and not Path(dev[5:]).is_absolute():
             r["device"] = "file:" + str(base / dev[5:])
     return cfg
+
+
+def load_shared(text: str) -> dict:
+    """Accept only the controller's one-receiver plan. Never reinterpret it as TOML."""
+    if len(text.encode()) > 8192:
+        raise ValueError("shared capture plan exceeds 8 KiB")
+    try:
+        r = json.loads(text)
+    except RecursionError:
+        raise ValueError("shared capture plan nested too deeply") from None
+    required = {"device", "rate", "center", "channel"}
+    if (
+        not isinstance(r, dict)
+        or not required <= r.keys()
+        or r.keys() - required - {"gain", "upconverter", "settings", "ppm"}
+        or not isinstance(r["device"], str)
+    ):
+        raise ValueError("expected a single sdrbox receiver")
+    spec = parse_spec(r["device"])
+    if spec.kind != "file":
+        power_identity(spec)
+    rate, center, channels = r["rate"], r["center"], r["channel"]
+    if (
+        type(rate) is not int
+        or not 48_000 <= rate <= 10_000_000
+        or type(center) is not int
+        or not 0 < center <= 10e9
+        or not isinstance(channels, list)
+        or not 2 <= len(channels) <= 8
+        or len(channels) * rate > 40_000_000
+    ):
+        raise ValueError("invalid shared capture rate, center or channel count")
+    names = set()
+    for ch in channels:
+        if not isinstance(ch, dict) or ch.keys() != {"name", "freq", "mode", "events", "threshold"}:
+            raise ValueError("invalid shared channel fields")
+        name, mode, level = ch["name"], ch["mode"], ch["threshold"]
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}", name)
+            or name.casefold() in names
+            or mode not in ("nbfm", "am")
+            or ch["events"] not in ("signal", "morse", "aprs")
+            or (ch["events"] == "aprs" and mode != "nbfm")
+            or type(ch["freq"]) is not int
+            or ch["freq"] <= 0
+            or abs(ch["freq"] - center) + (6500 if mode == "nbfm" else 4500) > rate / 2
+            or type(level) not in (int, float)
+            or not -160 <= level <= 0
+        ):
+            raise ValueError("invalid shared channel")
+        names.add(name.casefold())
+    if sum(c["events"] == "aprs" for c in channels) > 2:
+        raise ValueError("too many APRS channels")
+    for key in ("gain", "upconverter", "ppm"):
+        value = r.get(key, 0)
+        if key == "gain" and value is None:
+            continue
+        if type(value) not in (int, float) or not -10e9 <= value <= 10e9:
+            raise ValueError(f"invalid shared receiver {key}")
+    if not isinstance(r.get("settings", {}), dict):
+        raise ValueError("invalid shared receiver settings")
+    return {"receiver": [r]}
 
 
 BIAS_KEYS = {"airspy": "biastee", "rtlsdr": "biastee", "hackrf": "bias_tx", "bladerf": "biastee_rx"}
@@ -130,7 +196,21 @@ def apply_bias(cfg, rules):
             settings[key] = "true" if on else "false"
 
 
-def _fastconv(src, chans, mode):
+def _fft_plan(rate, specs, managed):
+    from .accel import FastConvPlan
+
+    try:
+        return FastConvPlan(rate, specs)
+    except ValueError as exc:
+        if not managed:
+            raise
+        # A channel near the edge can fit its RF passband but exceed the
+        # wider decimated FFT slice. Inline groups budget for either path.
+        print(f"Using per-channel filters instead of a shared FFT ({exc})", file=sys.stderr)
+        return None
+
+
+def _fastconv(src, chans, mode, managed):
     """One shared channelizer for these channels: (block, plan, engine)."""
     from . import accel
     from .accel.block import FastConvChannelizer
@@ -140,12 +220,14 @@ def _fastconv(src, chans, mode):
     for ch in chans:
         rate, cutoff, _ = MODES[ch["mode"]]
         specs.append(accel.ChannelSpec(parse_hz(ch["freq"]) - src.center, rate, cutoff * 1.6))
-    plan = accel.FastConvPlan(src.sample_rate, specs)
+    plan = _fft_plan(src.sample_rate, specs, managed)
+    if plan is None:
+        return None
     engine = accel.make_engine(plan, mode)
     return FastConvChannelizer(engine), plan, engine
 
 
-def build(cfg, events=None, accel_mode=None):
+def build(cfg, events=None, accel_mode=None, *, managed=False):
     """Return (top_block, list of channel dicts with their Receiver blocks).
 
     events: "signal" or "morse" adds JSON events to every channel; a channel
@@ -182,14 +264,17 @@ def build(cfg, events=None, accel_mode=None):
             ppm=float(r.get("ppm", 0)),
             throttle=spec.kind == "file",
             repeat=bool(r.get("repeat", False)),
+            check_recording=managed,
         )
         if not r.get("channel"):
             raise ValueError(f"receiver {r.get('name', r['device'])}: no [[receiver.channel]]")
         shared = None
         if accel.use_fastconv(r.get("accel", mode), len(r["channel"])):
-            shared, plan, engine = _fastconv(src, r["channel"], r.get("accel", mode))
-            tb.connect(src.block, shared)
-            tb.accel.append((r.get("name", r["device"]), engine, shared))
+            fft = _fastconv(src, r["channel"], r.get("accel", mode), managed)
+            if fft is not None:
+                shared, plan, engine = fft
+                tb.connect(src.block, shared)
+                tb.accel.append((r.get("name", r["device"]), engine, shared))
         for i, ch in enumerate(r["channel"]):
             freq = parse_hz(ch["freq"])
             name = ch.get("name", f"{freq / 1e6:.4f}")
@@ -199,6 +284,8 @@ def build(cfg, events=None, accel_mode=None):
                 from .chains import MODES
                 from .eventprobe import EventProbe
 
+                if kind == "aprs" and not managed:
+                    raise ValueError("aprs events require a shared station")
                 level = ch.get("threshold", ch.get("squelch", -40.0))
                 probe = EventProbe(kind, MODES[ch["mode"]][0], float(level), freq, name)
             if shared is not None:

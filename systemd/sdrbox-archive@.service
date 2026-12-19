@@ -1,0 +1,29 @@
+[Unit]
+Description=Handle one local SDR box backup request
+PartOf=sdrbox-archive.socket
+
+[Service]
+StandardInput=socket
+StandardOutput=null
+ExecStart=/usr/bin/python3 -I -B -m sdrbox.archive_bridge
+UMask=0077
+RuntimeMaxSec=10min
+TimeoutStopSec=3s
+MemoryMax=512M
+TasksMax=8
+CPUQuota=100%
+LimitFSIZE=1G
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH

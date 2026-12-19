@@ -211,6 +211,7 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \
          /usr/lib/systemd/system/sdr-box-firewall.service /usr/lib/sdr-box/scripts/firewall.sh /usr/lib/sdr-box/scripts/soapyremote-guard.sh \
+         /usr/lib/systemd/system/sdrbox-archive.socket /usr/lib/systemd/system/sdrbox-archive@.service \
          /usr/lib/systemd/system/sdrbox-backup.service /usr/lib/systemd/system/sdrbox-backup.timer \
          /usr/lib/systemd/system/sdrbox-profile.service /usr/lib/systemd/system/sdrbox-profile-packages.service \
          /usr/lib/systemd/system/sdr-box-storage@.service /usr/lib/udev/rules.d/61-sdr-box-storage.rules \
@@ -355,10 +356,16 @@ if have systemd-analyze; then
   check "systemd-analyze verify" systemd-analyze verify \
     /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
     /usr/lib/systemd/system/sdr-healthcheck.timer /usr/lib/systemd/system/sdr-box-firewall.service \
-    /usr/lib/systemd/system/sdrbox-backup.timer
+    /usr/lib/systemd/system/sdrbox-backup.timer /usr/lib/systemd/system/sdrbox-archive.socket \
+    /usr/lib/systemd/system/sdrbox-archive@.service
 else
   warn "systemd-analyze not installed; unit check skipped"
 fi
+
+check "private dashboard backup service starts disabled" \
+  absent /etc/systemd/system/sockets.target.wants/sdrbox-archive.socket
+check "installed archive worker serves only metadata to the sdr account" \
+  /usr/bin/python3 -I "$REPO/scripts/ci/backup-service-test.py"
 
 info "Dashboard (as user sdr, --simulate demo)"
 runuser -u sdr -- sdrbox --simulate demo serve --port "$PORT" --host 127.0.0.1 >/tmp/serve.log 2>&1 &
@@ -446,6 +453,8 @@ if [[ "$MODE" == debs ]]; then
   check "admin enables the firewall and the backup timer" bash -c \
     'install -d /etc/systemd/system/multi-user.target.wants /etc/systemd/system/timers.target.wants &&
      ln -sf /usr/lib/systemd/system/sdr-box-firewall.service /etc/systemd/system/multi-user.target.wants/ &&
+     install -d /etc/systemd/system/sockets.target.wants &&
+     ln -sf /usr/lib/systemd/system/sdrbox-archive.socket /etc/systemd/system/sockets.target.wants/ &&
      ln -sf /usr/lib/systemd/system/sdrbox-backup.timer /etc/systemd/system/timers.target.wants/'
   check "apt purge sdr-box sdrbox sdrdsp" apt-get purge -y -q sdr-box sdrbox sdrdsp
   for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/lib/python3/dist-packages/sdrbox \
@@ -453,6 +462,7 @@ if [[ "$MODE" == debs ]]; then
            /usr/lib/systemd/system/sdrbox.service /etc/systemd/system/multi-user.target.wants/sdrbox-firstboot.service \
            /etc/systemd/system/timers.target.wants/sdr-healthcheck.timer /usr/lib/modprobe.d/sdr-box-blacklist.conf \
            /etc/systemd/system/multi-user.target.wants/sdr-box-firewall.service \
+           /etc/systemd/system/sockets.target.wants/sdrbox-archive.socket \
            /etc/systemd/system/timers.target.wants/sdrbox-backup.timer \
            /etc/logrotate.d/sdr-box; do
     check "gone: $f" absent "$f"

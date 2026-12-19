@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import oscompat
+from . import flowhealth, oscompat, stationlimits
 from .leases import DeviceBusy, Lease, LeaseManager
 from .processio import (
     MAX_LINE_BYTES,
@@ -57,6 +57,8 @@ OUTPUT_READ_CHUNK = READ_CHUNK
 MAX_LOG_LINE_CHARS = 8 * 1024
 MAX_CACHED_MESSAGES = 100
 MAX_CACHED_MESSAGE_BYTES = 1024 * 1024
+MAX_SHARED_CAPTURES = 8
+MAX_EDGE_IQ = 1
 
 
 @dataclass
@@ -81,6 +83,14 @@ class Job:
     # newer job of the same name took meanwhile.
     lease: Lease | None = field(default=None, repr=False, compare=False)
     _on_late_stop: Callable[[Job], None] | None = field(default=None, repr=False, compare=False)
+    flow_watch: flowhealth.Watch | None = None
+    stalls: int = 0
+    stall_error: bool = False
+    limits: dict[str, int] | None = None
+    limit_error: bool = False
+    shared_capture: bool = False
+    edge_iq: bool = False
+    _scope: stationlimits.Scope | None = field(default=None, repr=False, compare=False)
 
     def cache_message(self, message: dict, encoded_bytes: int) -> None:
         """Keep a small recent sample without retaining an input-sized history."""
@@ -103,6 +113,10 @@ class Job:
             "state": self.state,
             "command": self.argv,
             "restarts": self.restarts,
+            "stall_timeout": self.flow_watch.timeout if self.flow_watch else None,
+            "stalls": self.stalls,
+            "stall_error": self.stall_error,
+            "limit_error": self.limit_error,
             "pid": self.pid,
             "exit_code": self.exit_code,
             "started_at": self.started_at,
@@ -137,6 +151,41 @@ class Supervisor:
         self._lock = threading.Lock()
 
     # -- public -----------------------------------------------------------
+    def check_capacity(
+        self,
+        name: str,
+        device: str,
+        flow_watch: flowhealth.Watch | None = None,
+        shared_capture: bool = False,
+        edge_iq: bool = False,
+        limits: dict[str, int] | None = None,
+    ) -> None:
+        """Preflight a handover before the manager stops the old receiver."""
+        with self._lock:
+            old = self._jobs.get(name)
+            if old and old.state == "stopping":
+                raise DeviceBusy(old.device, name)
+            self._check_slots(flow_watch, shared_capture, edge_iq, limits, replacing=device)
+
+    def _check_slots(self, flow_watch, shared_capture, edge_iq, limits, replacing=None):
+        # Called under _lock. Include retries and delayed stops until the
+        # supervising thread relinquishes its slot. No queued work.
+        for key, requested, label, cap in (
+            ("flow_watch", flow_watch, "station health monitor", flowhealth.MAX_WATCHES),
+            ("shared_capture", shared_capture, "shared capture", MAX_SHARED_CAPTURES),
+            ("edge_iq", edge_iq, "edge IQ", MAX_EDGE_IQ),
+            ("limits", limits, "station limits", stationlimits.MAX_SCOPES),
+        ):
+            if not requested:
+                continue
+            used = sum(
+                1
+                for n in self._threads
+                if self._jobs[n].device != replacing and getattr(self._jobs[n], key)
+            )
+            if used >= cap:
+                raise DeviceBusy(label, f"{cap} active radio job{'s' if cap != 1 else ''}")
+
     def start(
         self,
         name: str,
@@ -144,6 +193,10 @@ class Supervisor:
         argv: list[str] | None,
         restart: bool = True,
         handover: float = 0.0,
+        flow_watch: flowhealth.Watch | None = None,
+        limits: dict[str, int] | None = None,
+        shared_capture: bool = False,
+        edge_iq: bool = False,
     ) -> Job:
         """Start a job. `handover` > 0: the radio was just taken from someone
         else, so exits in the first `handover` seconds are retried quickly and
@@ -156,9 +209,20 @@ class Supervisor:
                 raise DeviceBusy(old.device, name)
             if old and old.state in ("starting", "running", "restarting", "held"):
                 return old
+            self._check_slots(flow_watch, shared_capture, edge_iq, limits)
             lease = self.leases.acquire(device, name)  # raises DeviceBusy
-            job = Job(name=name, device=device, argv=argv, restart=restart, lease=lease)
-            if handover > 0:
+            job = Job(
+                name=name,
+                device=device,
+                argv=argv,
+                restart=restart and not edge_iq,
+                lease=lease,
+                flow_watch=flow_watch,
+                limits=limits,
+                shared_capture=shared_capture,
+                edge_iq=edge_iq,
+            )
+            if handover > 0 and not edge_iq:
                 job.handover_until = time.monotonic() + handover
             self._jobs[name] = job
             if argv is None:
@@ -234,7 +298,7 @@ class Supervisor:
             try:
                 proc.wait(max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
-                _signal_group(proc, oscompat.SIGKILL)
+                _force_stop(job, proc)
                 killed.append((job, proc))
         kill_deadline = time.monotonic() + self.kill_wait
         for job, proc in killed:
@@ -248,6 +312,10 @@ class Supervisor:
         join_deadline = max(deadline, kill_deadline) + 1.0
         for name, job, proc, thread in pending:
             if thread and (proc is None or proc.poll() is not None):
+                # A helper outside the leader's process group may still hold
+                # stdout. Retire it via the scope before waiting for pipe EOF.
+                if proc is not None:
+                    _kill_scope(job)
                 thread.join(max(0.0, join_deadline - time.monotonic()))
             with self._lock:
                 # A delayed Popen can still publish a child after the join
@@ -282,16 +350,29 @@ class Supervisor:
     def _run(self, job: Job, stop: threading.Event) -> None:
         while not stop.is_set():
             job.missing = None
+            job.stall_error = False
+            scope = stationlimits.Scope(job.limits, job.name)
+            job._scope = scope
+            code = None
             try:
+                argv, options = oscompat.station_process(scope.wrap(job.argv))
                 proc = subprocess.Popen(
-                    job.argv,
+                    argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     # Read bounded binary chunks below. Text readline() grows
                     # without limit when a broken decoder never writes '\n'.
                     bufsize=0,
-                    **oscompat.GROUP,
+                    **options,
                 )
+            except stationlimits.LimitError as exc:
+                job.log.append(str(exc))
+                code = stationlimits.LIMIT_FAILURE
+            except ValueError as exc:
+                job.log.append(f"invalid station command: {exc}")
+                job.restart = False
+                job.handover_until = 0.0
+                code = 126
             except OSError as exc:
                 job.log.append(f"cannot start: {exc}")
                 if isinstance(exc, FileNotFoundError) and job.argv:
@@ -305,20 +386,40 @@ class Supervisor:
                     if not cancelled:
                         job.state = "running"
                 if cancelled:  # Popen returned after stop missed this process
-                    _signal_group(proc, oscompat.SIGKILL)
+                    _force_stop(job, proc)
                 began = time.monotonic()
+                progress = flowhealth.Progress(job.flow_watch) if job.flow_watch else None
                 output_error = False
                 try:
-                    for line in bounded_output_lines(proc.stdout):  # type: ignore[arg-type]
+                    for line in bounded_output_lines(
+                        proc.stdout, on_poll=progress.check if progress else None
+                    ):
+                        if progress and progress.heartbeat(line):
+                            continue
                         self._line(job, line)
+                    # A process can close its own output descriptors and hang.
+                    while progress and not stop.is_set() and proc.poll() is None:
+                        progress.check()
+                        try:
+                            proc.wait(timeout=flowhealth.POLL_SECONDS)
+                        except subprocess.TimeoutExpired:
+                            continue
+                except flowhealth.Stalled as exc:
+                    if not stop.is_set():
+                        job.stall_error = True
+                        job.stalls += 1
+                        output_error = True
+                        job.log.append(f"{exc}; stalled decoder stopped")
+                    if not stop.is_set() or proc.poll() is None:
+                        _force_stop(job, proc)
                 except OutputLineTooLong as exc:
                     output_error = True
                     job.log.append(f"{exc}; decoder stopped")
-                    _signal_group(proc, oscompat.SIGKILL)
+                    _force_stop(job, proc)
                 except OSError as exc:
                     output_error = True
                     job.log.append(f"cannot read decoder output: {exc}; decoder stopped")
-                    _signal_group(proc, oscompat.SIGKILL)
+                    _force_stop(job, proc)
                 code = proc.wait()
                 if output_error and code == 0:
                     # The child may have exited between the oversized write and
@@ -327,9 +428,27 @@ class Supervisor:
                 with self._lock:
                     if self._procs.get(job.name) is proc:
                         del self._procs[job.name]
-                if time.monotonic() - began >= self.stable_after:
+                # Time spent stalled cannot replenish the restart budget.
+                healthy_until = progress.last if progress else time.monotonic()
+                if healthy_until - began >= self.stable_after:
                     job.streak = 0
+            finally:
+                cleaned = scope.close(job.log.append, code)
+                if scope.pending:
+                    # The leader is gone but a scoped helper still owns the
+                    # receiver. Keep the lease and slot until the kernel
+                    # reports an empty cgroup, without blocking the manager.
+                    with self._lock:
+                        job.pid = None
+                        job.state = "stopping"
+                    scope.wait_empty(job.log.append)
+                job._scope = None
             job.exit_code, job.pid = code, None
+            if not cleaned or (job.limits is not None and code == stationlimits.LIMIT_FAILURE):
+                job.limit_error = True
+                job.restart = False
+                job.state = "failed"
+                break
             if stop.is_set():
                 break
             if code != 0 and (job.missing or code == 127):
@@ -341,7 +460,7 @@ class Supervisor:
                     "(see `sdrbox extras` for what to install)"
                 )
                 break
-            if code != 0 and time.monotonic() < job.handover_until:
+            if code != 0 and not job.stall_error and time.monotonic() < job.handover_until:
                 job.restarts += 1
                 job.state = "restarting"
                 job.log.append(
@@ -355,6 +474,9 @@ class Supervisor:
                 job.state = "finished" if code == 0 else "failed"
                 break
             if job.streak >= self.max_restarts:
+                if job.stall_error:
+                    # Autopilot must not hand a stalled job another full budget.
+                    job.restart = False
                 job.state = "failed"
                 job.log.append(f"gave up after {job.streak} restarts")
                 break
@@ -388,7 +510,7 @@ class Supervisor:
         if line.startswith("{"):
             try:
                 msg = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 msg = None
             if isinstance(msg, dict):
                 job.cache_message(msg, len(line.encode("utf-8")))
@@ -401,3 +523,14 @@ class Supervisor:
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     oscompat.signal_group(proc.pid, sig)
+
+
+def _force_stop(job: Job, proc: subprocess.Popen) -> None:
+    _signal_group(proc, oscompat.SIGKILL)
+    _kill_scope(job)
+
+
+def _kill_scope(job: Job) -> None:
+    scope = job._scope
+    if scope is not None:
+        scope.kill()

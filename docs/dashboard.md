@@ -91,11 +91,17 @@ Each panel shows its command-line equivalent. **Back up now**, **Verify**
 and **Send test alert** need `--allow-edit`. The dashboard allows one test
 alert per minute across all sessions and both the Automation and System
 panels. Demo mode disables test sends.
-The dashboard runs as user
-`sdr`, which usually cannot write the root-owned `/var/backups/sdrbox`: the
-page then says so and shows the `sudo` command, or point `--archive-dir` at
-a folder `sdr` can write. With `--simulate`, archives go to `--backup-dir`
-and hold only the demo's stations file and message database.
+
+For packaged installations, enable the [private backup service](security.md#dashboard-backups)
+on the host. It requires token login and editing. A restore preview
+returns the number of files. Run the displayed dry run on the host to
+see their names. The dashboard shows up to 200 archives from the first
+4,096 directory entries and flags an incomplete scan.
+
+An explicit `--archive-dir` keeps operations under the dashboard account.
+Use a private directory and make sure that account can read all required
+sources. With `--simulate`, archives go to `--backup-dir` and hold only
+the demo’s stations file and message database.
 
 ## Typing frequencies
 

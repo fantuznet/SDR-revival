@@ -3,6 +3,7 @@ Description=sdrbox weekly backup of stations, settings and the message database
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/sdrbox backup --dir /var/backups/sdrbox --keep 8
+UMask=0077
+ExecStart=/usr/bin/flock --timeout 620 /var/backups/.sdrbox.lock /usr/bin/sdrbox backup --dir /var/backups/sdrbox --keep 8
 Nice=10
 IOSchedulingClass=idle

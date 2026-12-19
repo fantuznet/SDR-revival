@@ -73,6 +73,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | Dire Wolf (APRS) | yes, with a sound card | Dire Wolf for Windows insists on an output device: the bundle's config names the first sound card (`ADEVICE stdin 0`); it never plays or keys anything. CI has no sound card, so it is not decoded there |
 | AIS through sdrdsp (bladeRF, radios on an edge node, recordings) | not yet | AIS-catcher decodes nothing from IQ on a pipe on Windows; on an RTL-SDR, Airspy or HackRF it opens the radio itself |
 | TX page and `sdrdsp tx-test` | yes | same allowlist, guard and audit log |
+| [Edge IQ](edge-iq.md), [station cgroups](station-limits.md), [private backup socket](security.md#dashboard-backups) | no | These services use Linux facilities |
 | OpenWebRX+ | no | Linux and Docker; Docker Desktop cannot pass USB radios through reliably |
 | readsb, acarsdec | no | no Windows builds; the ADS-B and ACARS stations need them. `dump1090` is there to run by hand (it serves its own map) |
 | Firmware flashing (`sdrbox firmware`) | not yet | the vendor tools are in the bundle (`hackrf_spiflash`, `bladeRF-cli`) |

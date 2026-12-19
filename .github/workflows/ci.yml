@@ -328,6 +328,9 @@ jobs:
         uses: ./.github/actions/harden
       - name: Hardware smoke test with stubbed SDR tools
         run: tests/smoke/run.sh
+      - name: Check an unprivileged station in a delegated systemd cgroup
+        if: runner.environment == 'github-hosted'
+        run: python3 scripts/ci/station-limits-test.py
       - name: Root-side configuration is parsed as data, never shell code
         run: scripts/ci/config-parser-test.sh
       - name: Release tooling tests

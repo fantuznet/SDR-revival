@@ -225,6 +225,8 @@ def parse_rules(raw: Any, stations: dict | None = None) -> list[Rule]:
             r.start = str(e["start"])
             if stations is not None and r.start not in stations:
                 raise RuleError(f"{where}.start: no station {r.start!r} in the stations file")
+            if stations is not None and getattr(stations[r.start], "manual_only", False):
+                raise RuleError(f"{where}.start: station {r.start!r} requires a manual start")
             if e.get("for") is not None:
                 r.run_for = _duration(e["for"], f"{where}.for")
         elif e.get("for") is not None:
@@ -461,7 +463,13 @@ class Autopilot:
         freed = getattr(m, "freed", set())
         for name, job in jobs.items():
             st = m.station(name)
-            if st is None or job.state != "failed" or not job.restart or job.missing:
+            if (
+                st is None
+                or st.manual_only
+                or job.state != "failed"
+                or not job.restart
+                or job.missing
+            ):
                 continue
             if name in stopped or st.device in freed or job.device in busy:
                 continue

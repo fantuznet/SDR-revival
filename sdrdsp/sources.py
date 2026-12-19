@@ -27,8 +27,10 @@ class SourceInfo:
 class _SigmfFileSource(gr.hier_block2):
     """SigMF recording -> complex float, whatever the stored datatype."""
 
-    def __init__(self, path, repeat=False, throttle=False):
-        meta = sigmf_io.read_meta(path)
+    def __init__(self, path, repeat=False, throttle=False, expected=None):
+        meta = sigmf_io.read_meta(path, max_bytes=1024 * 1024 if expected else None)
+        if expected and (meta["frequency"], meta["sample_rate"]) != expected:
+            raise ValueError("SigMF center and sample rate must match the shared station")
         gr.hier_block2.__init__(
             self,
             "sigmf_file_source",
@@ -81,6 +83,7 @@ def open_source(
     bandwidth=0.0,
     repeat=False,
     throttle=False,
+    check_recording=False,
 ) -> SourceInfo:
     """Open hardware (tuned to freq) or a SigMF file.
 
@@ -88,7 +91,8 @@ def open_source(
                  The radio is tuned to freq + upconverter.
     """
     if spec.kind == "file":
-        blk = _SigmfFileSource(spec.args, repeat=repeat, throttle=throttle)
+        expected = (freq, rate) if check_recording else None
+        blk = _SigmfFileSource(spec.args, repeat=repeat, throttle=throttle, expected=expected)
         m = blk.meta
         return SourceInfo(
             blk, m["sample_rate"], m["frequency"], f"SigMF {m['data'].name} ({m['datatype']})"

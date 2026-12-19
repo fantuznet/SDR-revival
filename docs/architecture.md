@@ -27,7 +27,7 @@ watches health, and shows it all in one dashboard.
 | Listening, waterfall, many demodulators in a browser | OpenWebRX+ (Docker) |
 | ADS-B | readsb / dump1090-fa |
 | ISM sensors 433/868 MHz | rtl_433 |
-| APRS, packet | Direwolf (fed by rtl_fm, or by `sdrdsp rx` on any other radio) |
+| APRS, packet | Dire Wolf (fed by rtl_fm or `sdrdsp rx`), or the built-in APRS decoder in a [shared capture](shared-capture.md) |
 | Pagers, misc | multimon-ng (fed the same way) |
 | Ships (AIS) | AIS-catcher ([ais-acars.md](ais-acars.md)) |
 | Aircraft messages (ACARS) | acarsdec with libacars |
@@ -84,6 +84,9 @@ flowchart LR
    The TX guard refuses new sessions (HTTP 409) while a job is stopping.
    A failed new session restores receivers it already paused. At shutdown,
    the supervisor signals all jobs before waiting on shared deadlines.
+   Optional [progress checks](station-health.md) follow live sample
+   counts or ADS-B writer updates. [Linux station limits](station-limits.md)
+   apply to the process tree of each configured job.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
    of OpenWebRX+'s settings for the devices assigned to it, then restarts
    the container. OpenWebRX+ keeps doing the listening UI. Details:
@@ -214,8 +217,16 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
   directory (`/srv/sdr/recordings/<station>/`, `/srv/sdr/audio/<station>/`).
 - `source: file:<path>.sigmf-meta` replaces the radio with a recording
   (relative to the data directory). sdrbox still holds the station's device.
-- rx and multi jobs restart when they die; `record` jobs and file replays end
-  on their own and are not restarted.
+- An inline [shared capture](shared-capture.md) uses `command: multi`
+  with a `channels` list. One station holds one receiver and each channel
+  can report signal activity, Morse or APRS to the feed. In the separate
+  `receivers.toml` mode, the operator must keep any additional receivers
+  free of other jobs.
+- A Linux [edge IQ station](edge-iq.md) sends one fixed receive channel
+  to a dedicated local reader, which can connect through restricted SSH.
+  The reader cannot retune the radio.
+- Continuous `rx` and `multi` jobs restart on exit. Recordings, file
+  replays, timed inline groups and edge IQ transfers end on their own.
 - With `--events`, sdrdsp prints one JSON object per line: signal open/close
   with level and duration, decoded Morse text, recording start/done. The
   supervisor already turns JSON lines into decoded messages, so these reach
@@ -223,8 +234,9 @@ hunter:    {device: nesdr, run: sdrdsp, command: hunt, band: 868, threshold: 12}
 - The interpreter and the checkout default to `python3` and this
   repository; `SDRBOX_SDRDSP_PYTHON` and `SDRBOX_SDRDSP_DIR` change them (the
   interpreter must have GNU Radio, which a venv usually does not).
-- **Never transmit.** Only `rx`, `record`, `multi`, `hunt` and `invent`
-  (always `invent live`, receive only) are accepted. A station
+- **Never transmit.** The allowed station commands are `rx`, `record`,
+  `multi`, `edge-iq`, `hunt` and `invent` (always `invent live`, receive
+  only). A station
   with `command: tx-test` (or any TX command, or a TX word in `args`) fails
   validation when the stations file loads, and the final command line is
   checked again before it runs, so a station built in code is refused too.
@@ -233,7 +245,9 @@ The end-to-end test `tests/test_sdrbox_sdrdsp.py` (GNU Radio CI job) makes a
 recording of a carrier keyed in Morse with `sdrdsp testsignal --morse`, runs
 a `run: sdrdsp` station on it through sdrbox's Manager and Supervisor, and
 checks that the decoded text, and in another run each key-down as a signal
-event, arrive in the manager's feed.
+event, arrive in the manager's feed. A second fixture combines two
+frequencies in one recording and checks that the controller receives
+Morse and APRS messages with the correct channel labels.
 
 ## Example stations.yaml
 

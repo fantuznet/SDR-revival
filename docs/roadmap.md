@@ -128,13 +128,45 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 [Milestone](https://github.com/fantuznet/SDR-revival/milestone/4)
 
-- Detect stalled sample flow without restarting a healthy decoder on a
-  quiet channel. Evaluate per-station limits, receive-only remote streams
-  and shared captures independently. Live ADS-B JSON already uses runtime
-  storage ([#175](https://github.com/fantuznet/SDR-revival/issues/175)).
-- Keep backup archives private. Assess a narrow service request for
-  dashboard backups, with bounded execution and status-only responses
-  ([#176](https://github.com/fantuznet/SDR-revival/issues/176)).
+Start with [one supervised station](unattended-stations.md) on a host
+without transmission enabled. Record the baseline, then test recovery
+and resource limits before adding shared channels or a remote reader.
+
+The [v0.17.0 release](releases/v0.17.0.md) already puts live readsb and
+dump1090 JSON in the service runtime directory when available. The store
+records changed observations and periodic samples. Keep this behavior
+when adding [receiver supervision](https://github.com/fantuznet/SDR-revival/issues/175).
+
+| Priority | Milestone | Acceptance check |
+| --- | --- | --- |
+| P1 | [Detect stalled receivers](station-health.md) | Stop a sample source, recover with a bounded retry budget, and leave an idle channel running. |
+| P1 | [Private backups](https://github.com/fantuznet/SDR-revival/issues/176) | Request, verify and preview on a packaged host. Keep archives private and restore at the console. |
+| P1 | [Station resource limits](station-limits.md) | Reject unsupported limits before opening the device. Prove cleanup on failure, restart and stop. |
+| P2 | [Shared captures](shared-capture.md) | Route several channels through one capture and one exclusive radio lease. Test cancellation and aggregate limits. |
+| P2 | [Receive-only edge streaming](edge-iq.md) | Keep tuning under the operator’s control and bound stream size, concurrent readers and stalled transfers. |
+
+For a package upgrade, preserve the existing station file and run the
+existing stations first. Enable the [private socket](security.md#dashboard-backups)
+separately. Run a backup, check the result and verify that an interrupted
+write leaves the previous snapshot usable. Use a disposable installation
+for any restore test.
+
+### Parallel qualification and later work
+
+- **Receiver reliability first.** Use the hardware milestone above for
+  the six bring-up records and bias measurements. Compare Airspy timeouts
+  under native capture and OpenWebRX+ with timestamps. Keep the USB
+  enumeration failure with an external clock separate from streaming
+  timeouts after enumeration.
+- **Navigation.** Trusted HTTPS is available. The mobile location check
+  still needs a real phone. Three of the four tracking requests have
+  software coverage. Automatic bearings need a qualified receiver.
+- **OpenWebRX+.** Installer runs and unchanged device lists avoid
+  unnecessary restarts. Replacing a device can still interrupt listeners.
+  Revisit live reconfiguration when an upstream interface supports it.
+- **Transmit safety.** Country-specific allocation checks and conducted
+  band-edge measurements take priority over automation. A reviewed
+  country table and measured emissions are separate requirements.
 
 Future proposals in [Ideas from the community](ideas.md) need explicit
 resource limits and a simulated or recorded test case. Evaluate read-only

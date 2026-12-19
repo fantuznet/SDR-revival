@@ -196,7 +196,7 @@ install -D -m 0644 "$REPO/systemd/sdrbox-firstboot.service" "$R/usr/lib/systemd/
 for u in sdrbox-profile.service sdrbox-profile-packages.service sdr-box-storage@.service sdrbox-gpu.service \
          sdrbox-openwebrx-restart.path sdrbox-openwebrx-restart.service \
          sdrbox-suite-restart.path sdrbox-suite-restart.service \
-         sdrbox-clean.service sdrbox-clean.timer; do
+         sdrbox-archive.socket sdrbox-archive@.service sdrbox-clean.service sdrbox-clean.timer; do
   install -D -m 0644 "$REPO/systemd/$u" "$R/usr/lib/systemd/system/$u"
 done
 install -D -m 0644 "$REPO/system/udev-61-sdr-box-storage.rules" "$R/usr/lib/udev/rules.d/61-sdr-box-storage.rules"

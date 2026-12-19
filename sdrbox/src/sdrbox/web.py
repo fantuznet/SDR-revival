@@ -758,7 +758,7 @@ def create_app(
 
     @app.post("/api/stations/{name}/start")
     def start(name: str):
-        job = guard(manager.start_station, name)
+        job = guard(lambda: manager.start_station(name, manual=True))
         return job.summary()
 
     @app.post("/api/stations/{name}/stop")

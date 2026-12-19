@@ -198,8 +198,11 @@ class Receiver(gr.hier_block2):
         self.level = analog.probe_avg_mag_sqrd_c(0, 2e-4)
         self.connect(self, self.chan, self.demod, self)
         self.connect(self.chan, self.level)
-        if probe is not None:
-            self.connect(self.chan, probe)
+        # GNU Radio connects the native block. Keep its Python callbacks
+        # alive after multi.build returns, through the final stop() flush.
+        self.probe = probe
+        if self.probe is not None:
+            self.connect(self.chan, self.probe)
 
     def level_db(self):
         return 10 * math.log10(max(self.level.level(), 1e-20))

@@ -143,15 +143,28 @@ configured [`remotes`](../docs/raspberry-pi.md) are queried for edge radios.
 | `ais-catcher` | AIS-catcher (ships, map on :8100) | any ([docs/ais-acars.md](../docs/ais-acars.md)) |
 | `acarsdec` | acarsdec (aircraft messages) | any |
 
-Any station, and any device, takes `bias_tee: true` to power an LNA or
-active antenna on the antenna socket; off by default, never on a DC-shorted
-antenna. Which radios have one and how each job gets it:
+On supported radios a station or device can request `bias_tee: true` to
+power an LNA or active antenna. Keep it off until you have verified the
+load. Edge IQ stations require antenna power off. See
 [docs/bias-tee.md](../docs/bias-tee.md).
 
-`run: recorder` uses `scripts/record-iq.sh` (SigMF). Any station can add
-`args: [...]` for extra flags. Decoders that print JSON lines (rtl_433,
+`run: recorder` uses `scripts/record-iq.sh` (SigMF). Extra flags in
+`args: [...]` are unavailable on shared captures, edge IQ stations and
+jobs using progress checks. Decoders that print JSON lines (rtl_433,
 AIS-catcher) feed the dashboard's Decoded panel (Overview page); Direwolf and multimon-ng
 text lines are parsed into the same kind of message.
+
+## Unattended stations
+
+Enable [progress checks](../docs/station-health.md) only for stations
+with a periodic indicator. Linux hosts can also apply [per-station
+budgets](../docs/station-limits.md). The dashboard displays the operator’s
+settings. Configure these options in the station file.
+
+Use [shared capture](../docs/shared-capture.md) for several channels on a
+single receiver or [edge IQ](../docs/edge-iq.md) to send a fixed receive
+channel over SSH. The System page supports [private backup
+requests](../docs/security.md#dashboard-backups) with a separate local socket.
 
 ## Message store
 
@@ -223,11 +236,11 @@ Failed stations are started again by themselves, and `rules:` react to
 decodes (alerts, timed station starts): see
 [maintenance.md](../docs/maintenance.md#recovery-stations-come-back-by-themselves).
 
-`run: sdrdsp` runs this repository's GNU Radio receiver (`command: rx`,
-`record` or `multi`), with `source: file:<rec>.sigmf-meta` to replay a
-recording instead of the radio; its signal and Morse events feed the
-Decoded panel too. `tx-test` is refused: sdrbox never transmits. See
-[architecture.md](../docs/architecture.md#sdrdsp-jobs).
+For `run: sdrdsp`, use `command: rx` for one channel and `command: multi`
+for several. Set `source: file:<rec>.sigmf-meta` on a single-channel or
+inline group station to replay a recording. Signal, Morse and APRS events
+appear in the Decoded panel. Stations are receive-only. See the
+[full command list](../docs/architecture.md#sdrdsp-jobs).
 
 `run: openwebrx` stations give their device to OpenWebRX+: sdrbox writes
 OpenWebRX+'s device list and restarts the container. See

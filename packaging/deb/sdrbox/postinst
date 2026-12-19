@@ -52,7 +52,7 @@ case "$1" in
     # Shipped but not enabled by the package (docs/security.md: enable with
     # systemctl enable --now sdr-box-firewall sdrbox-backup.timer). Recording
     # their state lets postrm purge remove the links an admin created.
-    for unit in sdr-box-firewall.service sdrbox-backup.timer; do
+    for unit in sdr-box-firewall.service sdrbox-backup.timer sdrbox-archive.socket; do
       deb-systemd-helper update-state "$unit" >/dev/null || true
     done
     if deb-systemd-helper debian-installed 'sdrbox.service'; then

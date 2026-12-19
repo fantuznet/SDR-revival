@@ -270,5 +270,7 @@ never transmits.
   SoapySDR's Python module. Where that fails (no sdrdsp on the box, radio
   still busy), the station starts with the older setting or the program's
   default, and tuning is not retried for an hour.
-- Stations whose frequency sdrbox cannot know (`sdrdsp multi` without
-  `freq`) and recordings played back are left alone.
+- Automatic tuning skips `sdrdsp multi` jobs, including [shared
+  captures](shared-capture.md). An inline group can use a single numeric
+  `gain` for the entire passband. Playback uses the recording as captured.
+  [Edge IQ](edge-iq.md) uses the receiver's default gain.

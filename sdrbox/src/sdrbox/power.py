@@ -161,8 +161,18 @@ class PowerExtension(Extension):
             if not dev["present"] and self._was_active.get(name):
                 restart = self._was_active[name]
                 reason = f"dropped off the bus while {restart} ran"
-            else:
-                failed = [s for s in dev["stations"] if states[s]["state"] == "failed"]
+            elif not dev["active"]:
+                # A local limit or missed progress marker does not establish a
+                # USB fault. A past failure must not interrupt a new receiver.
+                failed = [
+                    s
+                    for s in dev["stations"]
+                    if states[s]["state"] == "failed"
+                    and not any(
+                        (states[s].get("job") or {}).get(key)
+                        for key in ("limit_error", "stall_error")
+                    )
+                ]
                 if failed:
                     restart, reason = failed[0], f"{failed[0]} failed"
             if dev["active"]:

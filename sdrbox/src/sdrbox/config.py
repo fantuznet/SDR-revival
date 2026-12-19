@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from . import biastee, sdrdsp_jobs
+from . import biastee, edgeiq, flowhealth, sdrdsp_jobs, stationlimits
 from .inventory import Device, local_drivers
 from .paths import native
 from .units import parse_hz
@@ -81,6 +81,11 @@ class Station:
     autostart: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def manual_only(self) -> bool:
+        """A one-shot IQ offer always needs a fresh Start request."""
+        return self.run == "sdrdsp" and edge_iq(self.extra)
+
 
 @dataclass(frozen=True)
 class Config:
@@ -127,6 +132,21 @@ def _mapping(what: str, raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError(f"{what}: expected a mapping, got {type(raw).__name__}")
     return raw
+
+
+def edge_iq(fields: dict[str, Any]) -> bool:
+    """Match the same command spelling accepted by sdrdsp_jobs.validate."""
+    return str(fields.get("command", "")).strip() == "edge-iq"
+
+
+def _supervision(st: Station, spec: DeviceSpec) -> None:
+    flowhealth.validate(st)
+    if "limits" in st.extra:
+        if st.run in ("openwebrx", "free"):
+            raise ValueError("limits need a supervised decoder, recorder or sdrdsp process")
+        stationlimits.parse(st.extra["limits"])
+    if st.manual_only:
+        edgeiq.validate_station(st, spec)
 
 
 def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> Station:
@@ -195,7 +215,7 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
         raise ConfigError(f"station {name!r}: decoder must be a name, got {decoder!r}")
     if decoder is not None:
         decoder = decoder_name(decoder)
-    return Station(
+    station = Station(
         name=name,
         device=device,
         run=run,
@@ -211,6 +231,11 @@ def _station(name: str, raw: dict[str, Any], devices: dict[str, DeviceSpec]) -> 
             **({"gain_mode": gain_mode} if gain_mode else {}),
         },
     )
+    try:
+        _supervision(station, devices[device])
+    except ValueError as exc:
+        raise ConfigError(f"station {name!r}: {exc}") from None
+    return station
 
 
 def _ppm(name: str, raw: Any) -> float:

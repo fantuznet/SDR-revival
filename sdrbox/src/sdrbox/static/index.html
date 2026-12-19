@@ -429,7 +429,11 @@ function describe(st) {
   if (st.run === "sdrdsp") {
     const x = st.extra || {};
     const src = x.source ? " from " + String(x.source).split("/").pop() : "";
+    if (x.command === "multi" && Array.isArray(x.channels)) {
+      return `Shared capture @ ${hz(st.freq)} · ${x.channels.length} channels (${x.channels.map(c => c.name).join(", ")})`;
+    }
     if (x.command === "multi") return "sdrdsp multi: " + String(x.receivers || "").split("/").pop();
+    if (x.command === "edge-iq") return `Receive-only IQ @ ${hz(st.freq)} · ${x.seconds} s · edit on the box`;
     if (x.command === "invent") return "sdrdsp invent live: " + x.name + (st.freq ? " @ " + hz(st.freq) : "") + src;
     if (x.command === "hunt") return "sdrdsp hunt " + (x.band || "433") + " MHz" + src;
     if (x.command === "record") return "sdrdsp recording " + hz(st.freq) + (x.channel ? " (" + x.channel + " slice)" : "") + src;
@@ -437,6 +441,16 @@ function describe(st) {
     return "sdrdsp " + String(x.mode || "").toUpperCase() + " @ " + hz(st.freq) + ev + src;
   }
   return st.decoder + " @ " + hz(st.freq);
+}
+
+function stationPolicy(st) {
+  const job = st.job || {}, limits = st.extra?.limits, parts = [];
+  if (job.limit_error) return '<br><span class="small" style="color:var(--fail)">Station limits failed. Check the log.</span>';
+  if (job.stall_timeout) parts.push(`Stall timeout ${job.stall_timeout} s`);
+  else if (st.extra?.stall_timeout) parts.push(`Configured timeout ${st.extra.stall_timeout} s`);
+  if (job.stalls) parts.push(`${job.stalls} stall${job.stalls === 1 ? "" : "s"}`);
+  if (limits) parts.push("Limits configured");
+  return parts.length ? `<br><span class="small muted">${esc(parts.join(" · "))}</span>` : "";
 }
 
 function render(s) {
@@ -473,13 +487,13 @@ function render(s) {
     s.stations.map((x) => `<tr>
       <td class="st-name"><b>${esc(x.name)}</b>${x.autostart ? ' <span class="tag">auto</span>' : ""}${x.bias_tee ? ` <span class="tag" title="${BIAS_TITLE}">bias tee</span>` : ""}${x.quick ? ' <span class="tag" title="Started from the radio\'s menu, not in the stations file">menu</span>' : ""}</td>
       <td class="st-dev">${esc(x.device)}</td><td class="st-job">${esc(describe(x))}<span class="muted small st-on"> · ${esc(x.device)}</span></td>
-      <td class="st-state"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}</td>
+      <td class="st-state"><span class="dot ${dotFor(x.state)}" style="display:inline-block"></span> ${esc(x.state)}${x.job && x.job.restarts ? ` <span class="muted small">(${x.job.restarts} restarts)</span>` : ""}${x.job && x.job.missing ? `<br><span class="small" style="color:var(--fail)">${esc(x.job.missing)} is not installed</span> <span class="muted small">(sdrbox extras)</span>` : ""}${stationPolicy(x)}</td>
       <td class="st-act">${["running", "held", "restarting", "starting"].includes(x.state)
             ? `<button data-action="stop" data-station="${esc(x.name)}">Stop</button>`
             : `<button data-action="start" data-station="${esc(x.name)}">Start</button>`}
           ${x.state === "failed" ? `<button data-action="stop" data-station="${esc(x.name)}" title="Stop automatic retries and keep the failure log">Stop</button>` : ""}
           ${x.job && x.job.command ? `<button data-action="log" data-station="${esc(x.name)}">Log</button>` : `<button class="slot" disabled tabindex="-1" aria-hidden="true">Log</button>`}
-          ${s.editable && !x.quick ? `<button data-action="edit" data-station="${esc(x.name)}">Edit</button>` : ""}</td></tr>`).join(""));
+          ${s.editable && !x.quick && x.extra?.command !== "edge-iq" ? `<button data-action="edit" data-station="${esc(x.name)}">Edit</button>` : ""}</td></tr>`).join(""));
   $("add-station").hidden = !s.editable;
 
   const cls = {PASS: "ok", WARN: "warn", FAIL: "fail"};
@@ -652,7 +666,9 @@ async function editStation(name) {
   editing = name;
   const st = name ? (editConf.stations[name] || {}) : {run: "decoder", autostart: false};
   $("edit-title").textContent = name ? "Edit station " + name : "Add station";
+  const locked = Boolean(st.limits || st.stall_timeout);
   $("f-name").value = name || "";
+  $("f-name").readOnly = locked;
   $("f-device").innerHTML = editConf.devices.map((d) => `<option ${d === st.device ? "selected" : ""}>${esc(d)}</option>`).join("");
   $("f-decoders").innerHTML = (editConf.decoders || []).map((d) => `<option value="${esc(d)}">`).join("");
   $("f-run").innerHTML = editConf.run_types.map((t) => `<option ${t === st.run ? "selected" : ""}>${esc(t)}</option>`).join("");
@@ -660,9 +676,12 @@ async function editStation(name) {
   $("f-decoder").value = st.decoder ?? ""; $("f-profiles").value = (st.profiles || []).join(", ");
   $("f-autostart").checked = st.autostart ?? true;
   $("f-bias").value = st.bias_tee === true ? "on" : st.bias_tee === false ? "off" : "";
-  $("f-more").value = Object.entries(st).filter(([k]) => !KNOWN.includes(k) && k !== "args").map(([k, v]) => yamlLine(k, v)).join("\n");
-  $("edit-note").textContent = `Saved to ${editConf.path} with a backup of the old file.` + (st.args ? " Its args are kept; edit them in the file." : "");
-  $("edit-err").textContent = ""; $("edit-delete").hidden = !name;
+  const kept = ["args", "limits", "stall_timeout"].filter(k => k in st);
+  $("f-more").value = Object.entries(st).filter(([k]) => !KNOWN.includes(k) && !kept.includes(k)).map(([k, v]) => yamlLine(k, v)).join("\n");
+  $("edit-note").textContent = `Saved to ${editConf.path} with a backup of the old file.` +
+    (kept.length ? ` Kept from the file · ${kept.join(", ")}.` : "") +
+    (locked ? " Edit supervision settings, rename or delete this station on the box." : "");
+  $("edit-err").textContent = ""; $("edit-delete").hidden = !name || locked;
   $("edit-dlg").showModal();
 }
 async function saveStation() {

@@ -282,3 +282,63 @@ def test_acars_station_through_sdrdsp_iq_runs(tmp_path):
     )
     p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0 and "decoding 3 channels" in p.stderr, p.stderr[-2000:]
+
+
+def test_receiver_keeps_python_probe_alive_after_construction():
+    """The native scheduler needs both work() and stop() after the builder returns."""
+    import gc
+    import weakref
+
+    from sdrdsp.chains import Receiver
+    from sdrdsp.eventprobe import EventProbe
+
+    probe = EventProbe("morse", 48000, freq=144700000, name="beacon")
+    ref = weakref.ref(probe)
+    receiver = Receiver(240000, -50000, "nbfm", probe=probe)
+    del probe
+    gc.collect()
+    assert ref() is not None
+    assert receiver.probe is ref()
+
+
+@pytest.mark.parametrize("acceleration", ["off", "cpu"])
+def test_two_channels_share_one_recording_and_one_lease(tmp, monkeypatch, acceleration):
+    """Real channelizer and probes. Each decoder must report only its own RF slice."""
+    from sdrdsp.sigmf_io import write_samples
+    from sdrdsp.testsignal import make_iq
+
+    monkeypatch.setenv("SDRDSP_ACCEL", acceleration)
+    monkeypatch.setenv("PYTHONFAULTHANDLER", "1")
+    rate = 240000
+    iq = make_iq("nbfm", 4, rate, 50000, aprs=3, snr_db=45)
+    iq += make_iq("nbfm", 4, rate, -50000, morse="CQ", snr_db=45, seed=2)
+    meta = write_samples(tmp / "both", iq, rate, 144750000)
+    mgr = manager_for(
+        {
+            "command": "multi",
+            "freq": "144.75M",
+            "rate": rate,
+            "source": f"file:{meta}",
+            "channels": [
+                {"name": "beacon", "freq": "144.7M", "events": "morse"},
+                {"name": "packet", "freq": "144.8M", "events": "aprs"},
+            ],
+        },
+        tmp,
+    )
+    try:
+        job = mgr.start_station("cw")
+        assert mgr.leases.holds(job.device) == 1
+        assert wait_for(lambda: job.state in ("finished", "failed")), list(job.log)
+        assert job.state == "finished", (job.exit_code, list(job.log))
+        assert wait_for(lambda: mgr.leases.holds(job.device) == 0)
+        assert job.restarts == 0
+        rows = [m["data"] for m in mgr.feed]
+        assert {(r["channel"], r["freq"], r["event"]) for r in rows} == {
+            ("beacon", 144700000, "morse"),
+            ("packet", 144800000, "aprs"),
+        }
+        assert [r["text"] for r in rows if r["channel"] == "beacon"] == ["CQ"]
+        assert sum(r.get("src") == "N0CALL-9" for r in rows) == 3
+    finally:
+        mgr.shutdown()
