@@ -49,6 +49,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - APRS-IS hops (`TCPIP*`, `qAR` and the like) no longer count as
   digipeaters. Mic-E and compressed positions are stored with lat/lon.
+- A receive job started from a dashboard panel or a radio's feature menu
+  (Pagers' Listen, for example) on the radio that transmits now starts
+  again after a transmission from the Transmit page. Freeing the HackRF or bladeRF for TX
+  forgot such a job: it stayed stopped, the radio sat idle, and a HackRF's
+  PortaPack kept showing the last transmit frequency. A station that cannot
+  be resumed is now named in the live feed and in the TX audit log
+  (`resume_errors`).
 
 ## [0.14.0] - 2026-12-18
 
