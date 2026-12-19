@@ -15,6 +15,7 @@ Modes (all identify with the licence callsign):
               after it; the whole recording bandwidth must fit in one band
 """
 
+import math
 import re
 
 import numpy as np
@@ -224,6 +225,10 @@ def summary(
     Raises PlanError or bands.TxNotAllowed when the transmission is refused.
     """
     call = callsign(call)
+    if not (isinstance(wpm, (int, float)) and math.isfinite(wpm) and 5 <= wpm <= 60):
+        raise PlanError("--wpm must be between 5 and 60")
+    if not (isinstance(carrier_s, (int, float)) and math.isfinite(carrier_s) and carrier_s >= 0):
+        raise PlanError("--carrier-seconds must be 0 or more")
     rate = None
     rec = None
     kind = str(device).partition(":")[0].lower()

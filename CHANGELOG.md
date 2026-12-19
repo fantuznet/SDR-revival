@@ -56,6 +56,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   drops an armed request.
 - The Transmit page's watchdog also counts on the monotonic clock, so a
   wall clock stepped back (NTP, a boot without RTC) cannot hold it off.
+- `sdrdsp tx-test` refuses `--wpm` outside 5 to 60 and a negative
+  `--carrier-seconds` with a message instead of a traceback.
+- The Inventions panel clamps catalogue ratings to whole stars from 0 to 5
+  and escapes the run time, so a bad catalogue value can neither break the
+  list nor reach the page as markup.
 - Restore a paused receiver when an overlapping TX guard request selects
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station

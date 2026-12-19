@@ -346,6 +346,9 @@ def test_tx_check_command_needs_no_radio():
     r = run("tx-test", "hackrf", "144.8M", "cw", "--callsign", "HB9GUS", "--check",
             "--rate", "fast")  # fmt: skip
     assert r.returncode == 3 and "--rate" in json.loads(r.stdout)["refused"]
+    for bad in (("--wpm", "0"), ("--wpm", "-5"), ("--carrier-seconds", "-1")):
+        r = run("tx-test", "hackrf", "144.8M", "cw", "--callsign", "HB9GUS", "--check", *bad)
+        assert r.returncode == 3 and bad[0] in json.loads(r.stdout)["refused"], r.stderr
     r = run("tx-test", "rtlsdr", "144.8M", "cw", "--callsign", "HB9GUS", "--check")
     assert r.returncode != 0 and "only hackrf and bladerf" in r.stderr
     r = run("tx-bands")

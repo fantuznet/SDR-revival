@@ -66,7 +66,9 @@
   let items = [], current = null, files = [], status = null;
   let armed = null;        // radio whose running job the next Start click replaces
   let liveFetched = 0, liveKey = "";
-  const stars = (n) => "★".repeat(n) + `<span class="muted">${"★".repeat(5 - n)}</span>`;
+  // Ratings come from sdrdsp's catalogue: clamp to a whole 0..5 so a bad value can neither throw nor inject markup.
+  const rating = (n) => Math.min(5, Math.max(0, Math.round(Number(n)) || 0));
+  const stars = (n) => "★".repeat(rating(n)) + `<span class="muted">${"★".repeat(5 - rating(n))}</span>`;
   const quickName = (name, dev) => `invent-${name}@${dev}`;
 
   let catalogueState = "loading";  // loading | ok | failed
@@ -124,7 +126,7 @@
     if (!current) return;
     renderList();
     $("iv-title").textContent = current.title;
-    $("iv-meta").innerHTML = `<b>${esc(current.name)}</b> · inventive ${current.inventiveness}/5 · useful ${current.usefulness}/5 · difficulty ${current.difficulty}/5<br>
+    $("iv-meta").innerHTML = `<b>${esc(current.name)}</b> · inventive ${rating(current.inventiveness)}/5 · useful ${rating(current.usefulness)}/5 · difficulty ${rating(current.difficulty)}/5<br>
       <span class="muted">Hardware:</span> ${esc(current.hardware)}`;
     const g = current.guide || {};
     const freqs = (g.freqs || []).map((f) => `<li><b>${esc(hz(f.freq))}</b>: ${esc(f.what)}</li>`).join("");
@@ -217,7 +219,7 @@
   function showResult(res) {
     const head = `<div><span class="dot ${res.ok ? "ok" : "fail"}" style="display:inline-block"></span>
       <b>${esc(res.name)}</b> ${res.how === "demo" ? "demo" : "on " + esc(res.input || "")}: ${res.ok ? "ok" : "check failed"}
-      <span class="muted small">${res.seconds} s</span></div>`;
+      <span class="muted small">${esc(String(Number(res.seconds)))} s</span></div>`;
     const warns = (res.warnings || []).map((w) => `<div class="small" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join("");
     $("iv-result").innerHTML = head + warns + `<div id="iv-chart"></div>
       <details><summary class="small">Full result (JSON)</summary><pre style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:320px;overflow:auto">${esc(JSON.stringify(res.result, null, 2))}</pre></details>`;
