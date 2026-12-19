@@ -44,19 +44,20 @@ recording to look at; this tool has no command to play it back on air.
 (`--out`, 48 kS/s centred on `--freq`) and key nothing. They transmit only
 with `--tx hackrf` or `--tx bladerf`, and then:
 
-1. **Band check.** The signal and the radio's LO (100 kHz below it, which
-   leaks) must sit inside one band of the TX band list
-   (`/etc/sdrdsp/tx-bands.toml`, or `config/tx-bands.toml` in a checkout;
-   built in: 2 m, 70 cm, 23 cm; see [hardware.md](hardware.md)). Anything else is
-   refused before the radio is opened.
+1. **Band check.** The full signal and the radio's local oscillator (LO)
+   must fit inside one [allowed TX band](transmit.md#limits). The shared
+   planner checks 100 kHz below the signal first and tries 100 kHz above if
+   the lower LO falls outside the band. It also checks the offset against
+   the sample rate before opening the radio.
 2. **Identification.** `--callsign` is required; every transmission ends
    with `DE <CALL>` in Morse (an FM tone for FM signals). Chat messages
    also carry the callsign as their AX.25 source.
 3. **Dummy load first.** `--dummy-load` confirms a dummy load or a
    filtered antenna; the HackRF and bladeRF put out strong harmonics.
-4. **TX guard.** sdrbox pauses the receive stations near the frequency for
-   the length of the transmission (`--no-guard` only when no receiver can be
-   hit), exactly like `sdrdsp tx-test`.
+4. **TX guard.** Before the gadget opens the device, sdrbox pauses receive
+   stations near the full signal span, including LO leakage. If the radio
+   fails to open, the gadget releases the guard. Use `--no-guard` only
+   when no receiver can be affected.
 
 Pick a frequency your national band plan sets aside for the mode (digital
 or experimental segments) and keep the power at the lowest gain.

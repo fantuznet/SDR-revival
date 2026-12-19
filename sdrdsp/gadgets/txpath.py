@@ -10,7 +10,7 @@
    and the gain starts at the radio's lowest useful value.
 
 Baseband arrives at 48 kS/s centred on the signal; GNU Radio resamples it
-to the radio rate and shifts it `lo_offset` above the LO.
+to the radio rate and applies the signed shift from the LO.
 """
 
 from __future__ import annotations
@@ -20,12 +20,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .. import morse, sigmf_io
-from ..bands import TxNotAllowed, check_tx
+from .. import morse, sigmf_io, txplan
+from ..bands import TxNotAllowed, occupied_span
 from ..units import fmt_hz
 from .common import GadgetError
 
 RATE = 48000
+TX_RATE = txplan.DEFAULT_TX_RATE
 ID_TONE = 800.0
 ID_DEV = 2500.0
 
@@ -36,6 +37,7 @@ class Plan:
     lo: float
     band: str
     seconds: float
+    span: tuple[float, float]
 
 
 def with_id(iq: np.ndarray, callsign: str, fm: bool, wpm: float = 20.0) -> np.ndarray:
@@ -53,13 +55,14 @@ def with_id(iq: np.ndarray, callsign: str, fm: bool, wpm: float = 20.0) -> np.nd
     return np.concatenate((iq, gap, 0.7 * ident, gap)).astype(np.complex64)
 
 
-def plan(freq: float, bw: float, seconds: float, lo_offset: float = 100e3) -> Plan:
-    lo = freq - lo_offset
+def plan(
+    freq: float, bw: float, seconds: float, lo_offset: float = txplan.DEFAULT_LO_OFFSET
+) -> Plan:
     try:
-        band = check_tx(freq, lo, bw)
-    except TxNotAllowed as exc:
+        lo, band = txplan.plan_offset(freq, bw, lo_offset, tx_rate=TX_RATE)
+    except (TxNotAllowed, txplan.PlanError) as exc:
         raise GadgetError(f"refused: {exc}") from None
-    return Plan(freq, lo, band.name, seconds)
+    return Plan(freq, lo, band.name, seconds, occupied_span(freq, lo, bw))
 
 
 def dry_run(base: str, iq: np.ndarray, p: Plan, what: str) -> str:
@@ -121,32 +124,32 @@ def transmit(args, iq: np.ndarray, p: Plan) -> None:  # pragma: no cover - needs
     gain = dev.tx_default_gain if args.gain is None else args.gain
     if not gmin <= gain <= gmax:
         raise GadgetError(f"TX gain for {spec.kind} must be {gmin}..{gmax} dB")
-    tx_rate = 2e6
-    tb = gr.top_block("sdrdsp gadget tx")
-    sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
-    sink.set_sample_rate(0, tx_rate)
-    sink.set_frequency(0, p.lo)
-    if spec.kind == "hackrf":
-        sink.set_gain(0, "AMP", 0.0)
-        sink.set_gain(0, "VGA", float(gain))
-    else:
-        sink.set_gain(0, float(gain))
-    tb.connect(tx_baseband(iq, tx_rate, p.freq - p.lo), sink)
     guarded = False
     if not args.no_guard:
         try:
-            got = txguard.begin(args.sdrbox, p.freq, spec.kind, p.seconds + 30)
+            got = txguard.begin(args.sdrbox, p.freq, spec.kind, p.seconds + 30, span=p.span)
         except txguard.GuardUnavailable as exc:
             raise GadgetError(
                 f"{exc}. Start sdrbox (its TX guard pauses receivers near {fmt_hz(p.freq)}), "
                 "or add --no-guard if no receiver can be hit"
             ) from None
         guarded = True
-        print(
-            "TX guard: paused " + (", ".join(sorted(got.get("paused") or {})) or "none"),
-            file=sys.stderr,
-        )
     try:
+        if guarded:
+            print(
+                "TX guard: paused " + (", ".join(sorted(got.get("paused") or {})) or "none"),
+                file=sys.stderr,
+            )
+        tb = gr.top_block("sdrdsp gadget tx")
+        sink = soapy.sink(spec.soapy_args(), "fc32", 1, "", "", [""], [""])
+        sink.set_sample_rate(0, TX_RATE)
+        sink.set_frequency(0, p.lo)
+        if spec.kind == "hackrf":
+            sink.set_gain(0, "AMP", 0.0)
+            sink.set_gain(0, "VGA", float(gain))
+        else:
+            sink.set_gain(0, float(gain))
+        tb.connect(tx_baseband(iq, TX_RATE, p.freq - p.lo), sink)
         print(f"transmitting {p.seconds:.1f} s on {fmt_hz(p.freq)} ({p.band})", file=sys.stderr)
         tb.run()
     finally:

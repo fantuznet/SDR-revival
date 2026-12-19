@@ -9,6 +9,7 @@ sdrbox requires a login.
 from __future__ import annotations
 
 import json
+import math
 import os
 import ssl
 import urllib.error
@@ -67,7 +68,7 @@ def begin(url: str, freq: float, device: str, seconds: float, opener=None, span=
     """`span` (low, high): everything that goes on air, the LO leak included."""
     body = {"freq": int(freq), "device": device, "seconds": seconds}
     if span is not None:
-        body["low"], body["high"] = int(span[0]), int(span[1])
+        body["low"], body["high"] = math.floor(span[0]), math.ceil(span[1])
     return _post(url, "/api/tx/begin", body, opener, _token())
 
 

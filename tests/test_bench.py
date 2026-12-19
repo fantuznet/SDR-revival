@@ -296,8 +296,13 @@ def test_guard_client_posts_with_token(monkeypatch, tmp_path):
     assert req.full_url == "http://box:8080/api/tx/begin"
     assert req.get_header("X-sdrbox") == "1" and req.get_header("Authorization") == "Bearer tok"
     assert json.loads(req.data) == {"freq": 145500000, "device": "hackrf", "seconds": 40}
+    txguard.begin(
+        "http://box:8080", 145.5e6, "hackrf", 40, opener=opener, span=(145400000.5, 145505000.5)
+    )
+    body = json.loads(seen[-1].data)
+    assert (body["low"], body["high"]) == (145400000, 145505001)
     txguard.end("http://box:8080", opener=opener)
-    assert seen[1].full_url.endswith("/api/tx/end")
+    assert seen[-1].full_url.endswith("/api/tx/end")
 
 
 def test_guard_client_token_file_and_errors(monkeypatch, tmp_path):

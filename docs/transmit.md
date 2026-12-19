@@ -171,6 +171,14 @@ the built-in 2 m, 70 cm and 23 cm.
 ([regions.md](regions.md)). The bladeRF needs the XB-200 for 2 m; the
 device's `options:` (for example `xb200: auto`) are passed to sdrdsp.
 
+A configured file must contain 1 to 128 `[[band]]` entries in at most
+64 KiB. Each entry needs a printable, nonblank name of up to 80 characters
+and positive finite frequencies with `low < high`. One malformed entry
+rejects the whole file. An explicit `SDRDSP_TX_BANDS` path must point to a
+readable file. The built-in list applies only when no file was configured
+or installed. Check the allocations for your licence and country before
+editing the list. The software checks the configured limits only.
+
 ## Audit log
 
 Every arm, refusal, transmission, stop and end is one JSON line in

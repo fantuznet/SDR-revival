@@ -11,7 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- Gadget transmissions use the same frequency planner as the main tools.
+  The receiver guard covers the occupied channel and oscillator before a
+  device opens. Invalid or missing explicitly selected band files now block
+  transmission. Operators still need to verify their local allocations.
 
 ## [0.16.0] - 2026-12-19
 
