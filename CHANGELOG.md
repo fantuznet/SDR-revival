@@ -22,7 +22,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   named signal, Morse or APRS channels on one leased receiver.
 - A fixed [receive-only IQ stream](docs/edge-iq.md) supports a restricted
   reader over SSH on Linux. The operator sets the frequency and duration.
-
 - An optional [local backup service](docs/security.md#dashboard-backups)
   lets the authenticated System page request a private snapshot, verify
   an archive and preview the file count. Restore stays on the host.
@@ -31,6 +30,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - The System page keeps the newest 200 backup entries from a bounded
   directory scan and identifies partial results.
+
+### Fixed
+
+- Keep each channel’s event decoder alive until GNU Radio finishes
+  processing. A multi-channel recording could otherwise stop before
+  reporting its decoded messages.
 
 ## [0.17.0] - 2026-12-19
 
