@@ -880,10 +880,14 @@
   const NEAR = 16;
   const KIND = {"edge node": {colour: "#7b3fbf", shape: "circle"}, "TDOA node": {colour: "#e07b00", shape: "diamond"}, box: {colour: "#000", shape: "cross"}};
 
-  async function loadStations() {
+  async function loadStations(signal) {
     try {
-      const r = await api("/api/location");
-      if (r.ok) { const j = await r.json(); stations = j.stations || []; return j; }
+      const r = await api("/api/location", {signal});
+      if (r.ok) {
+        const j = await r.json();
+        if (!signal?.aborted) stations = j.stations || [];
+        return j;
+      }
     } catch { /* no positions: nothing to draw */ }
     return null;
   }
@@ -1209,12 +1213,20 @@
     const ms = m.measured || {points: []};
     if (ms.omitted_simulated) $("rm-note").textContent += " Simulated readings excluded from the heatmap.";
     else if (ms.points.some(p => p.simulated)) $("rm-note").textContent += " Survey readings are simulated.";
+    fillResults(m, ms);
+    if (m.cached === true) {
+      $("rm-summary").append(" · Cached result" + (m.time ? " from " + sdrbox.when(m.time) : ""));
+    }
+    draw();
+  }
+
+  function fillResults(m, ms) {
     if (m.source === "none") {
       if (m.repeaters?.total) {
         $("rm-note").textContent = "Directory sites only. Add open data or readings to estimate RF conditions.";
         $("rm-summary").textContent = m.repeaters.total + " amateur radio listings in this area.";
         $("rm-sites").innerHTML = '<tr><td class="empty">No RF data in this area.</td></tr>';
-      } else if (terrain?.available_tiles) {
+      } else if (m.terrain?.available_tiles) {
         $("rm-note").textContent = "";
         $("rm-summary").textContent = "Elevation only. Add open data or measured points to estimate RF conditions.";
         $("rm-sites").innerHTML = '<tr><td class="empty">No RF data in this area.</td></tr>';
@@ -1223,7 +1235,6 @@
         $("rm-sites").innerHTML = '<tr><td class="empty">No map yet.</td></tr>';
       }
       $("rm-strip").innerHTML = "";
-      draw();
       return;
     }
     const env = Object.entries(m.environment_cells).filter(([, c]) => c).map(([k, c]) => `${k} ${Math.round(100 * c / (m.cells * m.cells))} %`).join(", ");
@@ -1241,14 +1252,12 @@
     if (m.source === "measured") {
       // The strip is the open-data estimate for other bands: there is none here yet.
       $("rm-strip").innerHTML = `<tr><td class="empty">Other bands need open data for this area, or readings in them.</td></tr>`;
-      draw();
       return;
     }
     $("rm-strip").innerHTML = "<tr><th>Band</th>" + m.strip.map((b) => `<th>${esc(b.band)}</th>`).join("") + "</tr>" +
       "<tr><td class='small muted'>Score here</td>" + m.strip.map((b) => `<td style="background:${colour(b.score, true)};color:#000">${b.score}</td>`).join("") + "</tr>" +
       "<tr><td class='small muted'>Noise dB</td>" + m.strip.map((b) => `<td>${b.noise_db}</td>`).join("") + "</tr>" +
       "<tr><td class='small muted'>Best nearby</td>" + m.strip.map((b) => `<td>${b.best}</td>`).join("") + "</tr>";
-    draw();
   }
 
   // ---- the open data behind the heatmap: what the box keeps, get, import ----
@@ -1367,7 +1376,8 @@
   // replaces the one still being computed, here and on the server, and
   // Cancel stops it. Terrain shading can take minutes on a slow PC, so the
   // panel says how long it has been working.
-  let inflight = null, stopBusy = null;
+  let inflight = null;
+  const MAP_PROGRESS_DELAY_MS = 400;
   // Keep the download tied to the area the user inspected. A new area
   // requires its own local check. Map and layer changes never fetch tiles.
   let terrainArea = "", terrainBusy = false, terrainInfo = null;
@@ -1496,12 +1506,29 @@
     $("rm-terrain").disabled = demo;
     const terrain = !demo && $("rm-terrain").checked;
     const elevation = !demo && $("rm-layer").value === "elevation_m";
-    if (!stopBusy) stopBusy = sdrbox.running ? sdrbox.running($("rm-go"), "Working") : () => {};
-    $("rm-cancel").hidden = false;
-    $("rm-busy").hidden = false;
-    $("rm-busy").textContent = terrain ? "Shading transmitters behind the terrain: this takes a while (up to a few minutes on a slow PC)." : "Computing the map…";
+    // A cached map often arrives before a progress message would be useful.
+    $("rm-go").disabled = true;
     $("rm-card").setAttribute("aria-busy", "true");
+    let stopBusy, waitingForTerrain = terrain;
+    const delay = setTimeout(() => {
+      stopBusy = sdrbox.running?.($("rm-go"), "Loading");
+      $("rm-cancel").hidden = false;
+      $("rm-busy").textContent = waitingForTerrain
+        ? "Loading the map… Terrain shading can take a few minutes." : "Loading the map…";
+      $("rm-busy").hidden = false;
+    }, MAP_PROGRESS_DELAY_MS);
     const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), 200000);
+    function stopProgress() {
+      clearTimeout(delay);
+      clearTimeout(timer);
+      stopBusy?.();
+      $("rm-go").disabled = false;
+      $("rm-cancel").hidden = true;
+      $("rm-busy").hidden = true;
+      $("rm-card").removeAttribute("aria-busy");
+    }
+    // Clean up synchronously on replacement, before the new request starts.
+    ctl.signal.addEventListener("abort", stopProgress, {once: true});
     try {
       const q = new URLSearchParams({freq: $("rm-freq").value.trim(), radius: $("rm-radius").value, cells: $("rm-cells").value,
         demo: $("rm-demo").checked ? "1" : "0", terrain: terrain ? "1" : "0"});
@@ -1509,6 +1536,8 @@
       if (elevation) q.set("elevation", "1");
       const r = await api("/api/rfmap?" + q, {signal: ctl.signal});
       if (inflight !== ctl) return;  // a newer request took over
+      waitingForTerrain = false;
+      $("rm-busy").hidden = true;
       if (r.status === 499) return clearMap("Cancelled.");
       if (!r.ok) {
         const reason = (await r.json().catch(() => ({}))).detail || r.statusText;
@@ -1521,11 +1550,13 @@
           !Array.isArray(next.measured?.points) || !Array.isArray(next.layers?.score)) {
         return clearMap(versionHint);
       }
-      map = next;
-      hiSite = -1;
-      await loadStations();
-      if ($("rm-survey").checked) loadSurvey();
+      await loadStations(ctl.signal);
       if (inflight !== ctl) return;
+      if (ctl.signal.aborted) throw ctl.signal.reason;
+      map = next;
+      map.cached = r.headers?.get("X-RFMap-Cache") === "hit";
+      hiSite = -1;
+      if ($("rm-survey").checked) loadSurvey();
       fill();
       checkTerrain();
       loadData();
@@ -1535,12 +1566,8 @@
         ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 200 s: try less detail or without terrain." : "Cancelled.")
         : "sdrbox did not answer: " + e.message);
     } finally {
-      clearTimeout(timer);
-      if (inflight === ctl) {
-        inflight = null; stopBusy(); stopBusy = null;
-        $("rm-cancel").hidden = true; $("rm-busy").hidden = true;
-        $("rm-card").removeAttribute("aria-busy");
-      }
+      if (!ctl.signal.aborted) stopProgress();
+      if (inflight === ctl) inflight = null;
     }
   }
 

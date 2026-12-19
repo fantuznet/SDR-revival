@@ -55,14 +55,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import json
 import os
 import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from .invent import PanelError, Slot, sdrdsp_json
+from .rfmap_inputs import input_stamp
 
 # What `sdrdsp rfmap-fetch` says when it cannot reach Overpass, and what the panel shows.
 OFFLINE_PREFIX = "could not get the open data ("
@@ -71,8 +74,11 @@ OFFLINE_TEXT = (
     "The details are in the sdrbox log. Offline, import an Overpass file instead."
 )
 
-CACHE_S = 120.0
+# Recheck map inputs on every visit. Time is a backstop for age-based data
+# advisories. Bound the encoded responses separately from their count.
+CACHE_S = 3600.0
 CACHE_MAX = 16
+CACHE_BYTES = 32 << 20
 # Terrain shading takes seconds per map on a fast PC, minutes on a slow one.
 TIMEOUT_S = 180.0
 # Overpass retries busy answers with pauses: up to about three minutes.
@@ -81,6 +87,69 @@ MAX_IMPORT_BYTES = 64 * 1024 * 1024
 MAX_REPEATER_BYTES = 2 << 20
 IMPORT_KINDS = ("repeaters", "transmitters", "opencellid", "wigle", "overpass", "measurements")
 RADII = ("2k", "5k", "10k", "15k", "25k", "40k")
+
+
+class _MapCache:
+    """Process-local LRU. Never keep the expanded grid of Python objects."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
+        self._size = 0
+        self._generation = 0
+
+    def clear(self):
+        with self._lock:
+            self._generation += 1  # reject results still being computed
+            self._entries.clear()
+            self._size = 0
+
+    def lookup(self, key: tuple) -> tuple[bytes | None, int]:
+        with self._lock:
+            item = self._entries.get(key)
+            if item:
+                created, body = item
+                if time.monotonic() - created < CACHE_S:
+                    self._entries.move_to_end(key)
+                    return body, self._generation
+                self._size -= len(self._entries.pop(key)[1])
+            return None, self._generation
+
+    def remember(self, key: tuple, body: bytes, generation: int):
+        with self._lock:
+            if self._generation != generation or len(body) > CACHE_BYTES:
+                return
+            if key in self._entries:
+                self._size -= len(self._entries.pop(key)[1])
+            while len(self._entries) >= CACHE_MAX or self._size + len(body) > CACHE_BYTES:
+                self._size -= len(self._entries.popitem(last=False)[1][1])
+            self._entries[key] = (time.monotonic(), body)
+            self._size += len(body)
+
+
+async def _map_for_request(request, slot: Slot, compute, *args):
+    """A cached replacement never starts another worker to stop the old one.
+    Stop only the disconnected viewer's calculation, even across tabs.
+    """
+    owner = threading.Event()
+
+    async def disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        owner.set()
+        await asyncio.to_thread(slot.cancel, owner)
+
+    watcher = asyncio.create_task(disconnect())
+    try:
+        return await asyncio.to_thread(compute, *args, owner=owner)
+    except asyncio.CancelledError:
+        owner.set()
+        await asyncio.shield(asyncio.to_thread(slot.cancel, owner))
+        raise
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
 
 
 def make_extension(args, config, manager):
@@ -161,7 +230,7 @@ def make_extension(args, config, manager):
         page = "spectrum"
 
         def __init__(self):
-            self._cache: dict[tuple, tuple[float, dict]] = {}
+            self._cache = _MapCache()
             # Only the newest map matters: a new request stops the one before.
             self.slot = Slot()
             # Store changes (get an area, import, forget): one at a time.
@@ -220,15 +289,6 @@ def make_extension(args, config, manager):
                     self._terrain_generation += 1
                 self._terrain_gate.release()
 
-        def _store_stamp(self) -> float:
-            """Newest change in the store, so an import shows up at once."""
-            if not store:
-                return 0.0
-            try:
-                return max((p.stat().st_mtime for p in Path(store).glob("*.json")), default=0.0)
-            except OSError:
-                return 0.0
-
         def compute(
             self,
             freq: str,
@@ -239,9 +299,13 @@ def make_extension(args, config, manager):
             terrain: bool,
             spot: tuple[float, float] | None = None,
             elevation: bool = False,
-        ) -> dict:
-            here = spot or location()
-            generation = self._terrain_generation if terrain or elevation else 0
+            *,
+            owner: threading.Event | None = None,
+        ) -> tuple[bytes, bool]:
+            box = location()
+            here = spot or box
+            uses_dem = terrain or elevation
+            stamp = input_stamp(store, terrain=uses_dem)
             key = (
                 freq,
                 radius,
@@ -250,15 +314,16 @@ def make_extension(args, config, manager):
                 demo,
                 terrain,
                 elevation,
-                generation,
+                self._terrain_generation if uses_dem else 0,
                 here,
-                self._store_stamp(),
+                spot is not None,
+                box is not None,
+                stamp,
                 self.directory.generation,
             )
-            now = time.time()
-            hit = self._cache.get(key)
-            if hit and now - hit[0] < CACHE_S:
-                return hit[1]
+            hit, generation = self._cache.lookup(key)
+            if hit is not None:
+                return hit, True
             argv = [
                 "rfmap",
                 "--freq",
@@ -280,7 +345,7 @@ def make_extension(args, config, manager):
                 argv.append("--terrain")
             if elevation:
                 argv.append("--elevation")
-            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True)
+            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True, owner=owner)
             if (res.get("source") == "demo" and not demo) or "measured_db" not in (
                 res.get("layers") or {}
             ):
@@ -288,18 +353,23 @@ def make_extension(args, config, manager):
                     "The SDR DSP helper returned an older RF map format. Update sdrbox and "
                     "sdrdsp together, restart the dashboard and reload this page."
                 )
-            res["time"] = now
+            res["time"] = time.time()
             res["spot"] = spot is not None
-            if len(self._cache) >= CACHE_MAX:
-                self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]))
-            self._cache[key] = (now, res)
-            return res
+            res["has_location"] = box is not None
+            # Encode once off the event loop. An in-flight CLI import or tile
+            # update must not make a mixed snapshot reusable on the next visit.
+            body = json.dumps(
+                res, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode()
+            if stamp is not None and stamp == input_stamp(store, terrain=uses_dem):
+                self._cache.remember(key, body, generation)
+            return body, False
 
         def routes(self, app):
-            from fastapi import HTTPException, Request
+            from fastapi import HTTPException, Request, Response
 
-            @app.get("/api/rfmap")
             async def rfmap(
+                request,
                 freq: str = "145M",
                 radius: str = "15k",
                 cells: int = 61,
@@ -324,7 +394,9 @@ def make_extension(args, config, manager):
                 count = max(1, min(int(count), 10))
                 spot = check_spot(lat, lon)
                 try:
-                    res = await asyncio.to_thread(
+                    body, hit = await _map_for_request(
+                        request,
+                        self.slot,
                         self.compute,
                         str(int(hz)),
                         radius,
@@ -337,7 +409,17 @@ def make_extension(args, config, manager):
                     )
                 except PanelError as exc:
                     raise HTTPException(499 if str(exc) == "cancelled" else 422, str(exc)) from None
-                return {**res, "has_location": location() is not None}
+                return Response(
+                    body,
+                    media_type="application/json",
+                    headers={
+                        "X-RFMap-Cache": "hit" if hit else "miss",
+                        "Cache-Control": "no-store",
+                    },
+                )
+
+            rfmap.__annotations__["request"] = Request
+            app.get("/api/rfmap")(rfmap)
 
             def check_spot(lat, lon) -> tuple[float, float] | None:
                 if lat is None and lon is None:

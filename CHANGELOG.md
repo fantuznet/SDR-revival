@@ -11,7 +11,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- RF Map reuses recent calculations across dashboard visits and shows the
+  calculation time. The controller checks local survey, open data, repeater
+  and terrain inputs before reuse. A disconnected request releases its
+  calculation without stopping another viewer's work.
 
 ## [0.16.1] - 2026-12-19
 
