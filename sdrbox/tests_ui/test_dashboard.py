@@ -342,7 +342,9 @@ def _captures_replay_and_compare(page, server, before):
     expect(page.locator("#wb-out")).to_contain_text("Decodes")
     # A finished replay of the open recording can be written into it.
     newest = page.locator("#wb-runs a[data-show]").first
-    expect(page.locator("#wb-runs button[data-stop]")).to_have_count(0, timeout=20000)
+    # Demo replays print three lines 1-4 s apart (up to 12 s) and the Runs
+    # list refreshes about every 10 s, so allow well over 22 s.
+    expect(page.locator("#wb-runs button[data-stop]")).to_have_count(0, timeout=45000)
     newest.click()
     page.click("#wb-ann")
     expect(page.locator("#wb-ann-msg")).to_contain_text("in the file", timeout=15000)
