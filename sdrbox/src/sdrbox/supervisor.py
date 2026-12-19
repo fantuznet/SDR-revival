@@ -355,14 +355,15 @@ class Supervisor:
             job._scope = scope
             code = None
             try:
+                argv, options = oscompat.station_process(scope.wrap(job.argv))
                 proc = subprocess.Popen(
-                    scope.wrap(job.argv),
+                    argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     # Read bounded binary chunks below. Text readline() grows
                     # without limit when a broken decoder never writes '\n'.
                     bufsize=0,
-                    **oscompat.GROUP,
+                    **options,
                 )
             except stationlimits.LimitError as exc:
                 job.log.append(str(exc))

@@ -1,6 +1,7 @@
 """A named group is one station, one tuner and one supervisor lease."""
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from sdrbox.inventory import Device, SimulatedBackend
 from sdrbox.leases import DeviceBusy
 from sdrbox.manager import Manager, StationError
 
-from sdrbox import commands, config, supervisor
+from sdrbox import commands, config, oscompat, supervisor
 
 CHANNELS = [
     {"name": "local", "freq": "144.8M", "events": "aprs"},
@@ -85,6 +86,27 @@ def test_one_radio_and_independent_channels():
     assert Path(plan["device"].removeprefix("file:")).name == "cw.sigmf-meta"
     assert "settings" not in plan
     assert not commands.restarts(replay.stations["watch"])
+
+
+def test_native_windows_station_preserves_inline_json_and_environment(monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "parent")
+    monkeypatch.setenv("SDRDSP_ACCEL", "cpu")
+    root = r"C:\Radio tools\SDR"
+    payload = json.dumps({"device": r"file:C:\IQ recordings\both.sigmf-meta"})
+    native = [root + r"\python.exe", "-m", "sdrdsp", "multi", "--shared", payload]
+    command = ["env", f"PYTHONPATH={root}", *native]
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    argv, options = oscompat.station_process(command)
+    assert argv == native
+    assert options["env"]["PYTHONPATH"] == root
+    assert options["env"]["SDRDSP_ACCEL"] == "cpu"
+    assert os.environ["PYTHONPATH"] == "parent"
+    assert options == {**oscompat.GROUP, "env": options["env"]}
+    assert command == ["env", f"PYTHONPATH={root}", *native]
+    for other in (["sh", "-c", "echo pipeline"], ["env", "X=1", *native], ["env"]):
+        assert oscompat.station_process(other) == (other, oscompat.GROUP)
+    monkeypatch.setattr(oscompat, "WINDOWS", False)
+    assert oscompat.station_process(command) == (command, oscompat.GROUP)
 
 
 def test_shared_requires_exact_identity_even_without_explicit_power():

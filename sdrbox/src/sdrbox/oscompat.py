@@ -48,6 +48,24 @@ def sample_out(rate: int | str | None = None) -> str:
     return f"fd:{SAMPLE_FD}" + (f":{rate}" if rate is not None else "")
 
 
+def station_process(argv: list[str]) -> tuple[list[str], dict]:
+    """Pass native sdrdsp arguments straight to Windows Python.
+
+    The bundle's MSYS2 env.exe can interpret an inline JSON plan containing
+    drive letters as a path list. Set PYTHONPATH on the child directly so
+    quotes and paths survive. Keep shell pipelines and Linux wrappers intact.
+    """
+    if (
+        WINDOWS
+        and argv[:1] == ["env"]
+        and argv[3:5] == ["-m", "sdrdsp"]
+        and argv[1].startswith("PYTHONPATH=")
+    ):
+        env = {**os.environ, "PYTHONPATH": argv[1].removeprefix("PYTHONPATH=")}
+        return argv[2:], {**GROUP, "env": env}
+    return argv, GROUP
+
+
 def signal_group(pid: int, sig: int, *, fallback: Callable[[], None] | None = None) -> None:
     """Send ``sig`` to the process group led by ``pid`` (see the module docstring)."""
     if not WINDOWS:
