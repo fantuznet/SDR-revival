@@ -138,18 +138,17 @@ run `sdrbox firmware status` again.
 
 ## Clock: reference lock and the Airspy's stored correction
 
-`sdrbox firmware status` also says, per radio, which clock it runs on:
+`sdrbox firmware status` reports the evidence each idle receiver provides.
 
-- **Airspy R2**: from its Si5351C clock chip (`airspy_si5351c`, read only).
-  The firmware picks the clock input or its own 25 MHz crystal **once, at
-  power-up**, and only for exactly 10 MHz. So a GPSDO connected after the
-  Airspy was plugged in is not used: `status` says "a signal is on the clock
-  input now, but it was not there at power-up: unplug and replug". "Booted on
-  the external reference, but no signal now" means the GPSDO or cable went
-  away since.
-- **HackRF**: `hackrf_clock -i` (CLKIN signal present or not). The HackRF
-  switches to CLKIN by itself when a stream starts. With a PortaPack, its own
-  reference oscillator also shows up as a signal on CLKIN.
+- **Airspy R2** uses a Si5351C clock chip. Firmware checks the input at
+  power-up and selects its 10 MHz plan or its own 25 MHz crystal.
+  A later signal can be present while the crystal remains selected.
+  `airspy_si5351c` reads the selected inputs, initialization and loss
+  flags. These registers cannot establish the actual input frequency.
+- **HackRF** reports CLKIN signal presence through `hackrf_clock -i`.
+  Stock firmware selects at stream start. A PortaPack can provide a
+  signal from its own oscillator. Check the
+  [source indicator and clock routing](clock-reference.md#checking-a-receiver-on-debian).
 - **bladeRF**: `bladeRF-cli -e "print vctcxo_tamer"` on a bladeRF 1 (the
   tamer mode the FPGA holds now; there is no lock flag), `print clock_ref` and
   `print clock_sel` on a bladeRF 2.0 micro (REFIN/ADF4002 lock, clock input).

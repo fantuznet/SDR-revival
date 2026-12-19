@@ -114,7 +114,9 @@ The **GPS** panel shows:
   be writable even when editing the stations file is disabled.
 
 For an external 10 MHz reference (`clock: external`), an ephemeris-based
-measurement within 0.2 ppm displays **locked**. A rough Doppler estimate
+measurement within 0.2 ppm displays **within tolerance**. This checks
+frequency error only. The API retains `locked` for this tolerance check.
+A rough Doppler estimate
 displays **lock unknown**. The radio's `ppm:` stays 0.
 
 Apply uses a single reading from the current server session, valid for

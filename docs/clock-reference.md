@@ -1,9 +1,15 @@
 # Clock reference and GPSDO status
 
-sdrbox can tell you whether each radio is running from the 10 MHz GPS-disciplined
-oscillator (GPSDO) or from its own crystal. It also shows what the box can see of the GPSDO
-itself. Everything on this page is read only: sdrbox never changes a clock
-setting, never transmits and never flashes anything to answer these questions.
+Use **Spectrum & RF → Clock reference** to check an idle receiver against
+its expected input. Select **Probe** beside one radio, or **Probe idle
+radios** to check the configured local receivers in sequence. The dashboard
+counts new readings and labels older results with their time. A skipped or
+failed check cannot validate the previous observation.
+
+The receiver, GPS-disciplined oscillator (GPSDO) and GNSS receiver provide
+different evidence. A signal at an input cannot establish its frequency
+or prove that a particular GPSDO is locked. The probes read hardware
+without transmitting, writing flash or changing power.
 
 ```sh
 sdrbox clock            # read the idle radios, then report
@@ -24,7 +30,7 @@ Each HackRF, Airspy R2 and bladeRF gets one of these states:
 | State | Meaning |
 | --- | --- |
 | on the external reference | The radio uses the 10 MHz input. A bladeRF 1 is in this state when its tamer is set to listen to that input. |
-| reference signal present, not in use yet | A signal is on the input, but the radio has not switched to it. A HackRF switches at its next stream start. An Airspy switches only at power-up. |
+| input signal present, source unconfirmed | HackRF detected CLKIN, or the Airspy R2 still uses its crystal while an input is present. |
 | set up for the reference, but no signal now | An Airspy that booted on the reference and has since lost it, or a bladeRF 2.0 micro whose ADF4002 PLL reports no lock. |
 | on its own crystal | No reference in use. |
 | unknown | Shown with the reason: the radio is in use, the vendor tool is missing, or the read failed. |
@@ -39,7 +45,7 @@ Each state is compared with the radio's `clock:` setting in the stations file. T
 | Radio | Read with | Limits |
 | --- | --- | --- |
 | HackRF One | `hackrf_clock -i` | This only says whether a clock signal is on CLKIN now. The firmware chooses between CLKIN and its crystal each time a stream starts (`activate_best_clock_source`). The tool cannot open a radio that is streaming, so sdrbox cannot tell which clock a running stream chose. **With a PortaPack**, the PortaPack's own reference oscillator is switched onto CLKIN when no external clock is found, and `hackrf_clock` reports it as a signal too. sdrbox therefore answers "cannot tell" for a PortaPack HackRF. During a stream, the PortaPack screen shows **EXT** (the 10 MHz), **PPK** (its own oscillator) or **HRF** (the HackRF crystal). |
-| Airspy R2 | `airspy_si5351c -n 0 -r`, `-n 15 -r` | Shows which input the clock chip's PLLs use and whether a signal is on the clock input now. The firmware chooses the input once, at power-up. The Airspy Mini has no clock input. |
+| Airspy R2 | `airspy_si5351c -n 0 -r`, `-n 15 -r` | Shows PLL inputs, loss of input and live PLL status. Initialization, mixed sources and ambiguous replies cannot confirm lock. The firmware chooses the input once, at power-up. The Airspy Mini has no clock input. |
 | bladeRF 1 (x40, x115) | `bladeRF-cli -e "print vctcxo_tamer"` | The tamer mode the FPGA holds now: Disabled, 1 PPS or 10 MHz. The FPGA has no lock flag for the tamer. "10 MHz" therefore means the tamer is listening to the input, not that a signal is there. sdrbox does not set the mode. Use `bladeRF-cli -e "set vctcxo_tamer 10MHz"` ([bring-up](bringup.md#radios-that-take-the-10-mhz)). |
 | bladeRF 2.0 micro | `bladeRF-cli -e "print clock_ref" -e "print clock_sel"` | Shows whether REFIN feeds the ADF4002 PLL, whether that PLL reports lock, and the clock input (onboard VCTCXO or CLKIN). |
 
@@ -67,20 +73,95 @@ gpsd: localhost:2947        # or "gps.lan", "[::1]:2947"
 
 `sdrbox check` rejects a malformed `gpsd:` section. The dashboard reuses each gpsd reading for 10 s, and only one connection to gpsd is open at a time.
 
+## Set the expected clock
+
+With [station editing](dashboard.md#editing-stations) enabled, probe the
+idle receiver. Within two minutes select **Internal** or **External 10 MHz**
+and choose **Save expectation**. This changes `clock:` in the stations
+file, backs up the previous file and updates the running controller.
+Dashboard edits preserve comments only in the backup. An external reference
+requires zero `ppm:`. The editor refuses to erase a correction, change a
+busy receiver or save against a different serial or changed device settings.
+A probe creates no persistent configuration change on its own.
+
+The selector sets the reference used for comparison and calibration.
+Hardware and firmware control the physical clock path. A small frequency
+error on a trusted carrier is a useful independent check, even when several
+sources could explain the reading.
+
+## Checking a receiver on Debian
+
+1. Start with antenna power off and disconnect unverified accessories.
+   Record the receiver model, firmware, port and GPSDO output configuration.
+   For a Leo Bodnar unit, record the selected output and drive strength
+   as well as its frequency. The [Precision](https://www.leobodnar.com/shop/index.php?main_page=product_info&products_id=234)
+   and [Mini](https://www.leobodnar.com/shop/index.php?main_page=product_info&products_id=301)
+   specify different output powers into 50 Ω. Confirm the waveform and level
+   under the intended load before connecting a reference. Airspy specifies
+   [10 MHz, 3.3 V CMOS at startup](https://github.com/airspy/airspyone_host/wiki/Troubleshooting#how-to-check-external-clock-is-active).
+2. If the Airspy fails at USB startup, read the existing kernel log before
+   changing anything. Compare enumeration on the same direct USB port with
+   the reference disconnected, with the radio powered down for cabling changes.
+
+   ```sh
+   sudo journalctl -k -b --no-pager | grep -Ei 'usb|airspy|xhci' | tail -60
+   # After a reboot, use the previous boot if the journal retained it
+   sudo journalctl -k -b -1 --no-pager | grep -Ei 'usb|airspy|xhci' | tail -60
+   lsusb -d 1d50:60a1
+   ```
+
+   Device descriptor or enumeration errors occur before a dashboard probe
+   can open the receiver. If the device does enumerate, stop any active
+   station and check `airspy_info` and the clock panel. Distinguish a driver
+   already holding the device from a disappearing USB device. The
+   [R2](https://airspy.com/airspy-r2/) has an MCX reference input.
+   In [R2 firmware rc10-6](https://github.com/airspy/airspyone_firmware/blob/v1.0.0-rc10-6/common/airspy_nos_conf.c#L288-L334),
+   PLL B feeds the processor from either clock plan. Only the external
+   plan uses PLL A for the tuner. The processor also derives its
+   [USB clock](https://github.com/airspy/airspyone_firmware/blob/v1.0.0-rc10-6/common/airspy_core.c#L550-L571)
+   from that signal. A bad startup reference can therefore affect USB
+   before the host can read the clock registers. A reference attached
+   later can appear without being selected. The Mini has no clock input.
+
+   Linux [USB protocol error](https://docs.kernel.org/driver-api/usb/error-codes.html)
+   `-71` (`EPROTO`) during descriptor or address setup can also result
+   from device firmware, USB signalling or a missing response. An automatic
+   port power cycle is a recovery attempt. It cannot establish the cause.
+   Compare the same port and cable with the reference absent before changing
+   USB settings or considering a firmware update.
+3. For [HackRF One](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)
+   check CLKIN with the radio idle. CLKIN and P22 pin 2 share a single input.
+   **Never drive both simultaneously.** Confirm the PortaPack revision and
+   clock routing before attaching a second source. Stock firmware chooses
+   the clock at stream start. In
+   [Mayhem](https://github.com/portapack-mayhem/mayhem-firmware/blob/next/firmware/application/clock_manager.cpp),
+   check whether external TCXO detection is disabled. On versions with a
+   source indicator, record **EXT**, **PPK** or **HRF** during reception.
+   The PortaPack can supply its own oscillator when external detection fails.
+   A positive `hackrf_clock -i` alone cannot distinguish these cases.
+   On a Mayhem setup, `1d50:6018` with product **PortaPack Mayhem** and a
+   serial interface identifies a different USB mode from the HackRF One
+   receiver (`1d50:6089`). Enter HackRF mode for the host probe.
+4. Compare the panel result and a receive-only carrier or DAB measurement
+   with the reference disconnected and with a verified reference present.
+   Record signal quality and uncertainty. Keep serial numbers and unrelated
+   kernel log lines private. No firmware update is required for this test.
+
 ## Where readings are kept
 
 The last reading of each radio is kept in `/var/lib/sdrbox/clockref.json`. When that file is not writable, sdrbox uses `~/.cache/sdrbox/clockref.json` instead. The `SDRBOX_CLOCKREF_CACHE` environment variable overrides both.
 
 When readings are loaded, the newest reading of each radio wins across those files. The file holds at most 64 radios, and a file over 256 KiB is ignored. `sudo sdrbox firmware status`, `sudo sdrbox clock` and the dashboard's **Probe idle radios** button all add to it.
 
-The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio.
+The periodic health check uses these readings. A radio whose last reading (at most 7 days old) disagrees with its `clock:` setting logs a `clock reference` WARN; one that agrees logs a PASS. The health check opens no radio. It skips disconnected receivers and the last failed dashboard probe until a new successful reading.
 
 ## Dashboard and API
 
 | Endpoint | What it does |
 | --- | --- |
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
-| `POST /api/clock/probe` | Reads the idle configured radios now. Only one probe runs at a time; a second one gets 409. |
+| `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
+| `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
 
 **Probe idle radios** checks one configured local radio at a time. The
 dashboard uses the serial from the resolved inventory. It skips remote

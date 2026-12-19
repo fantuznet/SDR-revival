@@ -124,8 +124,9 @@ indicative targets. Accuracy depends on the signal and the hardware.
 An Airspy can also keep its correction in its own flash, so every program
 gets it without a `ppm:` line: `sdrbox firmware calibrate airspy --from-log
 <name>` after a measurement ([firmware.md](firmware.md#sdrbox-firmware-calibrate-airspy)).
-`sdrbox firmware status` shows whether each Airspy R2 and HackRF is really
-on the 10 MHz reference.
+[Clock reference](clock-reference.md) checks the Airspy R2 PLL status and
+HackRF CLKIN presence. A PortaPack can supply its own signal on CLKIN.
+The probe cannot identify the GPSDO or measure its frequency.
 
 With a suitable antenna the **GPS** panel can measure idle radios in the
 background and [log precise readings](gps.md#how-the-clock-measurement-works).
@@ -320,6 +321,10 @@ python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna
 ```
 
 ## Antenna ranking
+
+Sweep gains are requested values. SoapyHackRF can switch on its RF
+amplifier at overall RX gain settings of 52 dB and above. The amplifier
+and the antenna bias tee have independent controls.
 
 The noise floor (`floor_dbfs_hz`) is a density in dBFS/Hz. The strongest
 tone (`peak_dbfs`) uses coherent Hann-window scaling in dBFS. A tone

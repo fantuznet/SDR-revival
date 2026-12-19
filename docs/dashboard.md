@@ -602,19 +602,25 @@ A snapshot gives way when a station starts on its radio.
 ## Calibration panel
 
 Open **Spectrum & RF → Calibration** to measure a free radio against DAB
-or a continuous carrier. Check the antenna and bias tee first. A real
-measurement goes to the clock log. Review it before choosing **Save** to
-update the stations file. See [Calibration](calibration.md) for supported
-references, quality checks and history export.
+or a continuous carrier. Check the antenna and bias tee first. Review a
+real clock measurement before choosing **Save** to update the stations file.
+
+Use **Noise sweep** with a labelled antenna to compare bands and gains.
+The dashboard limits each sweep to eight bands, eight gains, 128 captures
+and 67,108,864 samples. Review the antenna ranking and choose **Download
+report (Markdown)** to export recent results. See
+[Calibration](calibration.md) for power checks and capture limits.
 
 ## Clock reference panel
 
-**Spectrum & RF → Clock reference** lists each configured HackRF, Airspy and
-bladeRF: what it runs from (the external 10 MHz reference or its own
-crystal), when that was read, and whether it matches its `clock:` setting. A
-busy radio shows its last reading. **Probe idle radios** checks the idle, configured local radios one at a time; a skipped radio (remote, busy, no unique serial) shows the reason and keeps its last reading. Below the table: gpsd's fix,
-satellites and PPS, kernel PPS sources, and Leo Bodnar or u-blox USB devices
-(presence only). See [clock-reference.md](clock-reference.md).
+Under **Spectrum & RF → Clock reference**, choose **Probe** beside a
+receiver or **Probe idle radios**. The dashboard shows the expected
+clock, available evidence, reading time and any reason a probe was skipped.
+With editing enabled, save the expected clock after a successful probe.
+The firmware selects the physical input. The GPSDO section reports gpsd,
+PPS and USB observations separately. Follow the
+[Airspy and PortaPack checks](clock-reference.md#checking-a-receiver-on-debian)
+before connecting a reference.
 
 ## Traffic map
 
@@ -1031,7 +1037,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
 | `POST /api/calibration/measure`, `POST /api/calibration/apply` | measure DAB or a continuous carrier, apply a verified correction with station editing enabled |
 | `GET /api/calibration/history.json` | download recent clock history, including GPS |
-| `GET /api/clock`, `POST /api/clock/probe` | which clock each radio runs from (last readings, opens no radio), and gpsd/PPS/USB GPSDO status; probe reads the idle radios now ([clock reference](clock-reference.md)) |
+| `POST /api/calibration/noise`, `GET /api/calibration/report.md` | run an antenna sweep or download a recent Markdown report |
+| `GET /api/clock`, `POST /api/clock/probe` | review last readings or probe idle radios. Add `?device=airspy` to the probe for a single configured receiver |
+| `POST /api/clock/expectation` | save a recently probed receiver's [expected clock](clock-reference.md#set-the-expected-clock) with editing enabled |
 | `GET /api/tdoa?last=` | TDOA nodes, references, hunt state and the latest fixes ([TDOA](tdoa.md#hunt-mode-and-the-live-map)) |
 | `POST /api/tdoa/hunt?on=true` / `false`, `POST /api/tdoa/run` | start or stop hunt mode, one fix now |
 | `GET /api/tdoa/nodes` | each TDOA node: how it records, reachable, round trip, clock offset, radio state |

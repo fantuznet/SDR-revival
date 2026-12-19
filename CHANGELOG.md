@@ -11,7 +11,28 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Check a single receiver in **Clock reference** and save its expected
+  reference with station editing enabled. Physical selection stays with
+  the receiver. See [Debian checks](docs/clock-reference.md#checking-a-receiver-on-debian).
+- Run bounded noise sweeps, compare antennas and download a calibration
+  report in the dashboard. Compare floors in dBFS/Hz separately from tone
+  peaks, choose FFT averaging and inspect levels in the kiosk.
+- Open sender trails from the feed, Callsigns and Tracks. Plot sampled
+  Fox hunt levels by radio, frequency and bandwidth. Dire Wolf audio
+  levels, pager bursts and live channel measurements show distinct units.
+- Open indexed recordings in Captures and place Lab measurement boxes
+  from the keyboard. Annotations use the available decoder or mode width.
+
+### Fixed
+
+- Reject ambiguous HackRF CLKIN replies, unstable Airspy PLL readings and
+  unsupported sample rates. Failed dashboard probes keep previous readings
+  labelled as historical. Antenna power checks distinguish driver feedback
+  from measured voltage. Autotune errors now reach shell callers.
+- Map APRS objects under their owners. ACARS keys use the `acars:` prefix
+  to avoid collisions with other senders.
 
 ## [0.16.2] - 2026-12-19
 
