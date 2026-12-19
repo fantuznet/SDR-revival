@@ -31,6 +31,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Respect `--no-autostart` during recovery. Keep automated retries, rule
+  starts and USB power cycles from interfering with an active TX guard.
 - Fetch satellite orbital elements again every 12 hours while sdrbox runs.
   They were kept from startup, so passes drifted on a box left running for
   weeks. A failed fetch keeps the old elements and shows a health warning.

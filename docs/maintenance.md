@@ -100,7 +100,16 @@ says "recovered" and the waits start from 1 minute again next time. It looks
 at the USB bus only when a try is due, so it does not open radios every few
 seconds ([issue 117](https://github.com/fantuznet/sdr-revival/issues/117)).
 
-It leaves alone what someone did on purpose, and what a restart cannot fix:
+With `serve --no-autostart`, the box skips boot starts and their retries.
+Recovery can still restart a failed station that you started manually.
+
+While the TX guard is active, automatic receiver recovery and USB power
+cycling wait. This does not consume a recovery attempt. The guard skips
+new rule starts and keeps scheduled starts within their usual retry window.
+If a temporary run ends during TX, the previous station can resume only
+when the guard ends.
+
+Recovery also skips the following jobs and radios.
 
 - a station stopped with **Stop**, until it is started again;
 - every station of a radio freed with **Free** (for SDR++ or GNU Radio),
