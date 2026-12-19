@@ -18,6 +18,28 @@ The dashboard's [RF map panel](dashboard.md#rf-map-panel) draws the same
 layers in the browser, per band, with the quiet sites on top. Open it directly
 at `https://<box>:8080/spectrum#p-rf-map`.
 
+## Revisit a map
+
+Return to **Spectrum & RF → RF map** with the same band, position, radius,
+grid and terrain options. **Cached result from** shows when the box
+calculated the map. A new page still asks the box for the latest result.
+The browser redraws the layers and checks the current stations separately.
+It does not need to save a copy of the map or your coordinates.
+
+The controller keeps up to 16 maps in RAM, with a shared limit of 32 MiB
+of encoded results. It evicts the least recently used maps first. Each
+result expires one hour after calculation or when the controller restarts.
+The cache is independent of street tiles, downloaded terrain and kept areas.
+
+On each request the box checks the local inputs. New survey readings,
+imports, repeater directory changes and relevant terrain updates trigger a
+fresh calculation. The check uses file identity, size and timestamps, so
+an external edit that preserves all of these can go unnoticed until expiry.
+The box skips reuse if it cannot verify the files or the scan would exceed
+1,024 directory entries. A fresh calculation uses local data and does not
+start a download. In the browser network inspector, the response header
+`X-RFMap-Cache` on `GET /api/rfmap` shows `hit` or `miss`.
+
 ## Download terrain in the dashboard
 
 1. Open **Spectrum & RF → RF map**. Leave **made-up demo town** off.

@@ -8,6 +8,57 @@ from urllib.parse import parse_qs, urlsplit
 from test_dashboard import api, expect, go, log_in, page, server, show  # noqa: F401
 
 
+def test_cached_map_replaces_pending_terrain_on_revisit(page):
+    log_in(page)
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    summary = page.locator("#rm-summary")
+    expect(summary).to_contain_text("no map yet", timeout=30000)
+    with page.expect_response(re.compile(r"/api/rfmap\?.*demo=1")) as first:
+        page.check("#rm-demo")
+    generated = first.value.json()["time"]
+    expect(summary).to_contain_text("145 MHz", timeout=30000)
+
+    go(page, "home")
+    go(page, "spectrum")
+    show(page, "#rm-card")
+    expect(summary).to_contain_text("no map yet", timeout=30000)
+    # Hold only terrain requests until aborted. The other maps use the real server.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = (url, opts) =>
+          String(url).startsWith("/api/rfmap?") && url.includes("terrain=1")
+            ? new Promise((_, reject) => opts.signal.addEventListener(
+                "abort", () => reject(opts.signal.reason), {once: true}))
+            : original(url, opts);
+    }""")
+    page.check("#rm-terrain")
+    busy = page.locator("#rm-busy")
+    expect(busy).to_be_visible()
+    expect(busy).to_contain_text("Terrain")
+    # Inspect the same turn as the change so a flash cannot escape the assertion.
+    assert page.locator("#rm-demo").evaluate("""box => {
+        box.click();
+        return document.getElementById("rm-busy").hidden &&
+          document.getElementById("rm-cancel").hidden &&
+          document.getElementById("rm-go").textContent === "Show";
+    }""")
+    timestamp = page.evaluate("t => sdrbox.when(t)", generated)
+    expect(summary).to_contain_text("score at map centre")
+    expect(summary).to_contain_text("Cached result from " + timestamp)
+    expect(page.locator("#rm-go")).to_be_enabled()
+    page.select_option("#rm-band", "50.2M")
+    expect(summary).to_contain_text("50.2 MHz", timeout=30000)
+    expect(summary).not_to_contain_text("Cached result")
+
+    page.uncheck("#rm-demo")
+    page.click("#rm-cancel")
+    expect(page.locator("#rm-err")).to_contain_text("Cancelled")
+    expect(summary).to_be_empty()
+    expect(busy).to_be_hidden()
+    expect(page.locator("#rm-go")).to_be_enabled()
+
+
 def test_terrain_from_an_empty_map(page, server):
     # Intercept only the external acquisition step. All status and elevation
     # requests use the running controller and its actual DSP subprocess.
