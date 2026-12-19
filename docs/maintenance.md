@@ -1,15 +1,18 @@
 # Unattended running: housekeeping, alerts, watchdogs
 
 A box that runs for months in a club shack, with nobody looking at the
-dashboard, needs to look after itself and to say when it can't. Three parts
+dashboard, needs to look after itself and to say when it can't. These parts
 do that; all are on by default except the alerts, which need somewhere to
-send to.
+send to, and the rules, which you write.
 
 | Part | What it does | Where |
 | --- | --- | --- |
 | `sdrbox clean` | Frees disk space before it runs out; gives files that `sudo` runs left behind back to sdrbox | `sdrbox-clean.timer`, hourly |
 | Alerts | A message (phone push, chat, e-mail) when a station fails, a radio goes away or the disk fills, and when it is fixed | `alerts:` in the stations file |
 | Watchdogs | sdrbox is restarted when it hangs, not only when it crashes; a Raspberry Pi reboots when its kernel hangs | `sdrbox.service`, Pi images |
+| Recovery | A station that failed is started again (1 min, 5 min, 15 min, then hourly); a radio missing at boot gets its start-at-boot station once it shows up | on by default; `autopilot:` in the stations file, Automation panel |
+| Rules | React to decodes: an alert when a callsign comes back or an aircraft squawks 7700, a station started for a while when a pager says so | `rules:` in the stations file, Automation panel |
+| Schedules | Orbital elements are fetched again every 12 h; a run that cannot start (radio off the bus) is tried again every 30 s until its window ends | `schedules:` ([sdrbox/README.md](../sdrbox/README.md#schedules-and-satellite-passes)) |
 
 ## Housekeeping: `sdrbox clean`
 
@@ -73,6 +76,145 @@ sdrbox alerts test       # sends a test message to every target, prints ok or th
 A public ntfy.sh topic can be read by anyone who guesses its name: pick a
 long one, or run your own ntfy server. The dashboard's demo mode never sends
 alerts.
+
+The **Test alert** button in the Overview's Automation panel does the same
+from the dashboard (once a minute at most), and the panel lists the targets
+and the problems alerted on right now.
+
+## Recovery: stations come back by themselves
+
+The supervisor restarts a decoder that exits, but gives up after five quick
+tries (about a minute): a radio that dropped off USB (Airspy error -71, a
+loose cable) fails every one of them, and the station would stay down until
+someone pressed Start. Recovery takes over from there. Every few seconds it
+looks for
+
+- a station whose job **failed** (the supervisor gave up), and
+- the **start-at-boot station** of a radio that has none running and never
+  had one since sdrbox started (the radio was missing at boot, or was
+  plugged in later),
+
+and starts it again after 1 minute, then 5, then 15, then every hour, until
+it runs. A station that has run for 5 minutes counts as recovered: the feed
+says "recovered" and the waits start from 1 minute again next time. It looks
+at the USB bus only when a try is due, so it does not open radios every few
+seconds ([issue 117](https://github.com/fantuznet/sdr-revival/issues/117)).
+
+It leaves alone what someone did on purpose, and what a restart cannot fix:
+
+- a station stopped with **Stop**, until it is started again;
+- every station of a radio freed with **Free** (for SDR++ or GNU Radio),
+  until a station is started on it;
+- a program that is not installed (the job says which: `sdrbox extras`);
+- one-shot jobs such as timed recordings;
+- a radio a schedule is using at the moment (the schedule tries again on
+  its own, see below).
+
+While a station waits, the health check shows a WARN line `recovery` with
+the number of tries and the last error, so alerts at `level: WARN` report
+it; the failed job is already a FAIL. The Automation panel lists each
+station waiting, with **Try now**, and a switch to turn recovery off. With
+`--auto-power-cycle` and a `power:` hub port on the radio
+([monitoring.md](monitoring.md)), the power watcher also cycles the port of
+a failed radio; the two work together.
+
+```yaml
+autopilot:
+  recover: true                 # default; false turns recovery off
+  retry: [1m, 5m, 15m, 1h]      # waits between tries (the last one repeats)
+```
+
+The dashboard switches are kept in `/var/lib/sdrbox/autopilot.json`
+(`--autopilot-state`), so they survive a restart; the stations file gives
+the starting point.
+
+## Rules: react to what the box hears
+
+A `rules:` section turns decodes into actions, the way rtl_433 users wire
+Home Assistant automations or SatNOGS stations post observations. Each rule
+says what to look for and what to do:
+
+```yaml
+rules:
+  emergency-squawk:             # an aircraft squawks an emergency code
+    kind: adsb
+    match: {squawk: "7[567]00"}
+    alert: "Aircraft {label} ({ident}) squawks {data.squawk}"
+  friend-is-back:               # a watched APRS station is heard again
+    kind: aprs
+    ident: [HB9XYZ-*]
+    back_after: 2h
+    alert: "{ident} is back on {station}"
+  record-the-net:               # a page announces the net: record it
+    station: pagers
+    match: {text: "(?i).*net starts.*"}
+    start: net-recorder
+    for: 30m
+    cooldown: 2h
+```
+
+What to look for (all given must match):
+
+| Key | Matches |
+| --- | --- |
+| `station` | the station that decoded it; a name or list, wildcards `*` `?` |
+| `kind` | the kind of decode, as the Tracks panel names it: `adsb`, `ais`, `aprs`, `pager`, `acars`, `sensor`, ... |
+| `ident` | the sender (aircraft hex, MMSI, callsign, pager address, sensor id); wildcards, any case |
+| `match` | `field: regular expression`, matched against the whole value; dotted names reach inside (`pos.alt`) |
+| `back_after` | only when the sender is heard again after at least this long (30 min or more: the feed marks returns after 30 min) |
+
+What to do:
+
+| Key | Does |
+| --- | --- |
+| `alert` | send this text to the targets of the `alerts:` section; `{station}`, `{kind}`, `{ident}`, `{label}`, `{rule}` and `{data.field}` are filled in; `alert: true` sends a standard line |
+| `start` + `for` | start this station (from the stations file) for a while, 10 minutes by default, then put back what ran before |
+| `preempt` | `true` lets `start` take a radio running something other than its start-at-boot station |
+| `cooldown` | fire at most once this often for each sender (default 5m; 0 = every decode) |
+| `enabled` | `false` to keep a rule written but off |
+
+A rule with neither `alert` nor `start` only counts: the panel shows how
+often it fired and when. ADS-B rules see each aircraft from readsb's
+`aircraft.json` when it is stored (first seen, a new flight or squawk, then
+once a minute).
+
+Limits that keep a chatty decoder from flooding anything: at most 50 rules,
+30 alert messages an hour from rules in all (more are counted as dropped),
+20 alerts waiting to be sent, 16 station starts waiting, and a rule's
+`start` never takes a radio a schedule is using, nor (without `preempt`) a
+radio someone started a station on. Stations only receive: no rule can
+make the box transmit. A bad rule is refused when the stations file is
+loaded, like any other mistake in it (`sdrbox check`).
+
+The Automation panel lists the rules with how often each fired, when, and
+what came of it (alert sent, station started, or why not), with a switch per
+rule and one for all of them, and the recent automation events.
+
+## Schedules on a box left alone
+
+Two things made long unattended runs go wrong, both fixed:
+
+- **Orbital elements.** They were fetched once when sdrbox started and kept
+  until it restarted, so after weeks a satellite pass started minutes off.
+  The scheduler now fetches them again every 12 hours in the background,
+  keeps the old ones if the fetch fails, and shows the failure in the health
+  check (WARN `orbital elements`) as well as on the Schedule panel. A pass
+  that already ran is not run again when fresh elements move it by a few
+  seconds.
+- **A run that could not start.** If its radio was off the bus at the start
+  time, the run was marked failed and lost. It is now tried again every
+  30 seconds until its window ends (the Schedule panel shows "retrying" and
+  why; the health check WARNs `schedule`), and only marked failed then.
+
+## Transmitting unattended: not done
+
+Automation never transmits. TX stays behind the TX guard
+([transmit.md](transmit.md)), which needs a person to turn it on and to
+start each transmission within the licence's bands and country. An
+unattended beacon (an APRS position or WSPR on a timer, which a licence
+allows) would need its own design: a schedule entry that asks the TX guard,
+a power and duty-cycle limit, an automatic stop, and a log of every
+transmission. That is proposed, not built.
 
 ## Watchdogs
 

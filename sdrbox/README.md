@@ -190,13 +190,21 @@ schedules:
   NORAD number. NOAA 15, 18 and 19 were switched off in 2025.
 - Pass prediction needs `pip install 'sdrbox[sat]'` (the small `sgp4`
   package). Orbital elements come from CelesTrak as OMM JSON (by catalog
-  number), cached in `/var/lib/sdrbox/tle` for 12 h; offline boxes can point
-  `satellites: {tle_file: ...}` or `--tle-file` at a TLE or OMM file.
+  number), cached in `/var/lib/sdrbox/tle` for 12 h and fetched again every
+  12 h while sdrbox runs (the old ones stay in use if that fails); offline
+  boxes can point `satellites: {tle_file: ...}` or `--tle-file` at a TLE or
+  OMM file.
 - A scheduled run takes the device from whatever runs on it (logged). Two
   runs on one device that overlap: the higher `priority` wins, then the one
   that starts first; the other is skipped and shown with the reason.
 - If someone stops the scheduled station by hand, or starts another on its
   device, sdrbox leaves the device alone at the end of the run.
+- A run that cannot start (its radio is off the bus) is tried again every
+  30 s until its window ends; the Schedule panel shows it as "retrying".
+
+Failed stations are started again by themselves, and `rules:` react to
+decodes (alerts, timed station starts): see
+[maintenance.md](../docs/maintenance.md#recovery-stations-come-back-by-themselves).
 
 `run: sdrdsp` runs this repository's GNU Radio receiver (`command: rx`,
 `record` or `multi`), with `source: file:<rec>.sigmf-meta` to replay a
@@ -216,6 +224,8 @@ OpenWebRX+'s device list and restarts the container. See
 `GET /api/messages?q=&kind=&station=&since=&until=&limit=&offset=`,
 `GET /api/messages/stats`, `GET /api/messages/export.csv` (same filters),
 `GET /api/schedule?hours=24`, `POST /api/schedule/{name}/run-now`,
+`GET|POST /api/autopilot`, `POST /api/autopilot/rules/{name}`,
+`POST /api/autopilot/recover/{station}`, `POST /api/alerts/test`,
 `GET /api/events` (live updates), `GET /api/stations/{name}/log`,
 `GET /api/config`, `PUT|DELETE /api/stations/{name}` (with `--allow-edit`),
 `GET /metrics` (Prometheus), `POST /api/devices/{name}/power-cycle`,

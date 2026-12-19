@@ -13,11 +13,29 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Start failed stations again by themselves: after 1 minute, 5, 15, then
+  every hour, until they run. A radio missing at boot gets its start-at-boot
+  station once it is plugged in. Stop and Free are respected
+  (`autopilot:`, docs/maintenance.md).
+- React to decodes with `rules:`: an alert when a sender comes back or an
+  aircraft squawks 7700, or a station started for a while, with cooldowns
+  and hourly limits. ADS-B aircraft from readsb count too.
+- Automation panel on the Overview: switches for recovery, rules and each
+  rule, stations waiting with Try now, rule counts and results, recent
+  events, alert targets and a Test alert button.
 - Download HearHam once or enable daily updates on the box. RF Map and
   Ham radio find nearby repeater outputs locally, including offline.
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+
+### Fixed
+
+- Fetch satellite orbital elements again every 12 hours while sdrbox runs.
+  They were kept from startup, so passes drifted on a box left running for
+  weeks. A failed fetch keeps the old elements and shows a health warning.
+- Retry a scheduled run whose radio was off the bus every 30 seconds until
+  its window ends, instead of giving it up at the first try.
 
 ## [0.15.0] - 2026-12-19
 
