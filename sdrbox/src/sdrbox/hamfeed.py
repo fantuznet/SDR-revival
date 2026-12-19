@@ -1,0 +1,184 @@
+"""Box-wide, opt-in acquisition of a public receive directory.
+
+Only the bounded DSP worker uses the network. It takes no coordinates. A
+successful update swaps one complete snapshot for the previous one. The
+small, separate opt-in marker survives a restart, never a Forget action.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import stat
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from .hamlocal import rfmap_folder
+from .invent import PanelError, Slot, sdrdsp_json
+
+INTERVAL = 24 * 3600
+COOLDOWN = 3600
+TIMEOUT = 45
+MAX_BYTES = 8 << 20
+MAX_ROWS = 50_000
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        tmp = Path(staging) / path.name
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+
+
+class Directory:
+    def __init__(self, args, manager):
+        self.manager = manager
+        self.generation = 0
+        self.folder = None
+        with contextlib.suppress(ImportError):
+            self.folder = rfmap_folder(args)
+        self.offline = bool(
+            getattr(args, "spacewx_offline", False)
+            or getattr(args, "spacewx_from_dir", None)
+            or getattr(args, "simulate", None) is not None
+            or getattr(getattr(manager, "settings", None), "demo", False)
+        )
+        self._lock = threading.Lock()
+        self._slot = Slot()
+        self._retry = 0.0
+        self._error = ""
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread = None
+
+    def _mtime(self, name):
+        try:
+            info = (self.folder / name).lstat()
+            if stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_BYTES:
+                return info.st_mtime
+        except OSError:
+            pass
+        return None
+
+    def status(self):
+        reason = ""
+        location = getattr(getattr(self.manager, "settings", None), "location", None)
+        if not self.folder:
+            reason = "Install sdrdsp or set --rfmap-dir to use the repeater directory."
+        elif self.offline:
+            reason = "HearHam downloads are off in offline, demo and saved-response modes."
+        elif not location:
+            reason = "Save the box position to find nearby repeaters."
+        updated = self._mtime("hearham.json") if self.folder else None
+        enabled = bool(self.folder and self._mtime("hearham.auto"))
+        cooldown = max(0, math.ceil(self._retry - time.monotonic()))
+        if updated:
+            cooldown = max(cooldown, math.ceil(COOLDOWN - max(0, time.time() - updated)))
+        return dict(
+            enabled=enabled,
+            available=not reason,
+            reason=reason,
+            updated=updated,
+            busy=self._lock.locked(),
+            retry_after=cooldown,
+            error=self._error,
+        )
+
+    def apply(self, action):
+        if not self._lock.acquire(blocking=False):
+            raise PanelError("A HearHam update is already running.")
+        try:
+            self._apply(action)
+        except OSError:
+            self._error = "Cannot update the repeater directory. Check free space and permissions."
+            raise PanelError(self._error) from None
+        finally:
+            self._lock.release()
+            self._wake.set()
+        return self.status()
+
+    def _apply(self, action):
+        current = self.status()
+        if not self.folder or self._stop.is_set():
+            raise PanelError(current["reason"] or "The dashboard is stopping.")
+        marker = self.folder / "hearham.auto"
+        snapshot = self.folder / "hearham.json"
+        if action in ("disable", "forget"):
+            marker.unlink(missing_ok=True)
+            if action == "forget":
+                snapshot.unlink(missing_ok=True)
+                self.generation += 1
+            self._error = ""
+            return
+        if not current["available"]:
+            raise PanelError(current["reason"])
+        if action == "daily" and not current["enabled"]:
+            return
+        if (
+            action == "refresh"
+            or not current["updated"]
+            or time.time() - current["updated"] >= INTERVAL
+        ):
+            if current["retry_after"]:
+                raise PanelError("Please wait before downloading HearHam again.")
+            self._retry = time.monotonic() + COOLDOWN
+            try:
+                answer = sdrdsp_json(["rfmap-hearham"], TIMEOUT, slot=self._slot)
+                rows = answer.get("sites")
+                if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
+                    raise PanelError("Invalid HearHam directory.")
+                data = json.dumps(
+                    rows, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                ).encode()
+                if len(data) > MAX_BYTES or self._stop.is_set():
+                    raise PanelError("HearHam update stopped.")
+            except (PanelError, ValueError, OSError, AttributeError, TypeError):
+                self._error = "HearHam update failed. Check the connection and try again later. Existing listings were kept."
+                raise PanelError(self._error) from None
+            _write(snapshot, data)
+            self.generation += 1
+            self._error = ""
+        if action == "enable":
+            _write(marker, b"daily\n")
+            self._error = ""
+
+    def wake(self, _location=None):
+        self._wake.set()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            state = self.status()
+            if not state["enabled"] or not state["available"]:
+                self._wake.wait()
+                continue
+            age = max(0, time.time() - state["updated"]) if state["updated"] else INTERVAL
+            delay = max(INTERVAL - age, state["retry_after"])
+            if delay > 0:
+                self._wake.wait(min(delay, INTERVAL))
+            elif state["busy"]:
+                self._wake.wait(60)
+            else:
+                with contextlib.suppress(PanelError):
+                    self.apply("daily")
+
+    def start(self):
+        if self.offline or not self.folder or (self._thread and self._thread.is_alive()):
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="hearham", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        self._slot.cancel()
+        if self._thread:
+            self._thread.join(2)

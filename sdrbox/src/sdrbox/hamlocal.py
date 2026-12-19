@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 import math
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -19,9 +21,30 @@ DAY = 86400
 # RF Map stores JSON after merging multiple CSV files. Keep the same row caps
 # as its importer, with separate byte limits on the serialized snapshots.
 MAX_DIRECTORY = 10_000
+MAX_HEARHAM = 50_000
 MAX_POINTS = 20_000
 MAX_DIRECTORY_BYTES = 8 << 20
 MAX_POINT_BYTES = 16 << 20
+
+
+def rfmap_folder(args) -> Path:
+    """Share the RF Map worker's store even when it uses another interpreter."""
+    explicit = getattr(args, "rfmap_dir", None)
+    context = os.environ.get("SDRDSP_CONTEXT")
+    if explicit and Path(explicit).is_absolute():
+        return Path(explicit)
+    if not explicit and context and Path(context).is_absolute():
+        return Path(context) / "rfmap"
+
+    from sdrdsp.context.store import default_dir
+
+    folder = Path(explicit) if explicit else default_dir() / "rfmap"
+    if not folder.is_absolute():
+        # sdrdsp_json starts the panel in its own working directory.
+        from .sdrdsp_jobs import default_repo_dir
+
+        return default_repo_dir() / folder
+    return folder
 
 
 def _rows(folder, filename, maximum, count):
@@ -45,13 +68,35 @@ def _valid(lat, lon):
     return _between(lat, -90, 90) and _between(lon, -180, 180)
 
 
-def _directory(folder, home):
-    matches = []
-    for row in _rows(folder, "repeaters.json", MAX_DIRECTORY_BYTES, MAX_DIRECTORY):
+def _listings(folder, notes):
+    loaded = False
+    for source, filename, limit in (
+        ("CSV", "repeaters.json", MAX_DIRECTORY),
+        ("HearHam", "hearham.json", MAX_HEARHAM),
+    ):
+        try:
+            rows = _rows(folder, filename, MAX_DIRECTORY_BYTES, limit)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, RecursionError):
+            notes.append(f"Could not read the {source} directory.")
+            continue
+        loaded = True
+        for row in rows:
+            yield source, row
+    if not loaded and not notes:
+        notes.append("Enable HearHam or choose Import repeater CSV in RF Map.")
+
+
+def _directory(folder, home, notes):
+    matches = {}
+    for source, row in _listings(folder, notes):
         point = row.get("lat"), row.get("lon")
         name, freq, mode = row.get("name"), row.get("freq"), row.get("mode", "")
         if (
             not _valid(*point)
+            # One degree of latitude spans at least 110 km, including near the poles.
+            or abs(point[0] - home[0]) * 110 > RADIUS_KM
             or type(freq) is not int
             or not 9000 <= freq <= 6_000_000_000
             or not isinstance(name, str)
@@ -64,10 +109,13 @@ def _directory(folder, home):
             continue
         km = distance_km(home, point)
         if km <= RADIUS_KM:
-            matches.append((km, name.strip(), freq, mode, point))
-    matches.sort()
-    return [
-        dict(
+            # Match RF Map's directory key. The manual entry comes first.
+            name = name.strip()
+            key = name.casefold(), freq, round(point[0], 5), round(point[1], 5)
+            matches.setdefault(key, (km, name, freq, mode, point, source))
+    sites = []
+    for km, name, freq, mode, point, source in heapq.nsmallest(MAX_SITES, matches.values()):
+        site = dict(
             name=name,
             freq=freq,
             mode=mode,
@@ -75,8 +123,10 @@ def _directory(folder, home):
             bearing=round(bearing_deg(home, point), 1) % 360,
             heard=[],
         )
-        for km, name, freq, mode, point in matches[:MAX_SITES]
-    ], len(matches)
+        if source == "HearHam":
+            site["source"] = "hearham"
+        sites.append(site)
+    return sites, len(matches)
 
 
 def _aprs(store, now, notes):
@@ -129,7 +179,7 @@ def _survey(folder, home, now, frequencies):
 
 
 def nearby(args, manager, now: float, *, wspr_calls=frozenset()) -> dict:
-    """Nearest imported output frequencies. wspr_calls is the 24 h set from Ham info."""
+    """Nearest locally stored output frequencies. wspr_calls is the 24 h set from Ham info."""
     settings = getattr(manager, "settings", None)
     home = getattr(settings, "location", None)
     if not isinstance(home, (tuple, list)) or len(home) < 2 or not _valid(*home[:2]):
@@ -139,23 +189,18 @@ def nearby(args, manager, now: float, *, wspr_calls=frozenset()) -> dict:
             "note": "Set the station position to find nearby repeaters.",
         }
     try:
-        folder = getattr(args, "rfmap_dir", None)
-        if folder:
-            folder = Path(folder)
-        else:
-            from sdrdsp.context.store import default_dir
-
-            folder = default_dir() / "rfmap"
-        sites, total = _directory(folder, home)
+        folder = rfmap_folder(args)
     except ImportError:
-        return {"sites": [], "total": 0, "note": "Install sdrdsp or specify --rfmap-dir."}
-    except FileNotFoundError:
-        return {"sites": [], "total": 0, "note": "Import a repeater directory in RF Map."}
-    except (ValueError, OSError, RecursionError):
-        return {"sites": [], "total": 0, "note": "Could not read the RF Map repeater directory."}
+        return {
+            "sites": [],
+            "total": 0,
+            "note": "Install sdrdsp or give --rfmap-dir an absolute path.",
+        }
     notes = []
+    sites, total = _directory(folder, home, notes)
     if not sites:
-        notes.append("No valid directory entries within 100 km.")
+        if not notes:
+            notes.append("No valid directory entries within 100 km.")
     elif getattr(settings, "demo", False) or getattr(args, "simulate", None) is not None:
         notes.append("Simulation. Local reception and survey matches are disabled.")
     else:

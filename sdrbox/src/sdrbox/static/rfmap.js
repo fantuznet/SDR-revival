@@ -147,7 +147,19 @@
       </div>
       <details class="small" id="rm-ham">
         <summary>HAM repeaters and sites <span class="muted" id="rm-ham-count"></span></summary>
-        <p>Diamonds show directory listings and amateur sites tagged on OpenStreetMap.
+        <div id="rm-hearham" hidden>
+          <p>The box downloads the <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam directory</a>
+            (about 10 MB) and finds nearby sites locally. HearHam sees the box’s network address
+            and receives no coordinates. Daily updates run even with the browser closed.</p>
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            <button id="rm-hearham-fetch" class="primary" disabled>Download HearHam</button>
+            <button id="rm-hearham-auto" disabled>Enable daily updates</button>
+            <button id="rm-hearham-forget" hidden>Forget HearHam</button>
+          </div>
+          <div id="rm-hearham-status" class="muted" role="status"></div>
+          <div id="rm-hearham-error" class="err" role="alert"></div>
+        </div>
+        <p>Diamonds mark approximate sites. Activity is unverified.
           Select an output frequency to change the map. Only a survey takes a reading.</p>
         <div class="row" style="flex-wrap:wrap">
           <label><input type="checkbox" id="rm-ham-show" checked> Plot sites</label>
@@ -462,14 +474,17 @@
   function frequencyButton(freq) {
     return `<button class="small" data-rx="${Number(freq)}">${Number(freq) / 1e6} MHz</button>`;
   }
+  function siteSource(site) {
+    return site.source === "hearham" ? "HearHam" : site.source === "osm" ? "OpenStreetMap" : "CSV";
+  }
   function fillDirectory() {
     repeaters = selectedSites();
     const total = map.repeaters?.total || 0, kept = map.repeaters?.sites?.length || 0;
     $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " from nearest " + kept + " of " + total : ""}`;
     $("rm-ham-table").innerHTML = repeaters.length
-      ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th></tr>" +
-        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "OSM · unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td></tr>`).join("") + "</table>"
-      : "<p>No matching sites here. Get open data or import a CSV with output frequencies.</p>";
+      ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th><th>Source</th></tr>" +
+        repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
+      : "<p>No matching sites here. Check the band filter or try a larger area.</p>";
   }
   function fillProfile() {
     const rows = map.profile?.rows || [], total = map.profile?.total || 0;
@@ -503,6 +518,80 @@
   // tune a radio, change the saved position or start a survey.
   const requested = new URLSearchParams(location.search).get("rx_hz");
   if (location.hash === "#p-rf-map" && /^\d{4,10}$/.test(requested || "")) selectFrequency(Number(requested));
+
+  // Daily downloads belong to the box. Opening or moving the map only reads
+  // local status. The source never receives the user's location or map bounds.
+  const feedUrl = "/api/rfmap/hearham";
+  let feed = null, feedRead = null, feedTimer = null, feedAction = "";
+  function showFeed(problem = "") {
+    const busy = !!feedAction || feed?.busy;
+    const cooling = feed?.retry_after > 0;
+    const status = [];
+    if (feed) {
+      status.push(feed.enabled ? (feed.available ? "Daily updates on" : "Daily updates paused") : "Daily updates off");
+      status.push(feed.updated ? "Downloaded " + new Date(feed.updated * 1000).toLocaleString() : "No local copy");
+      if (!feed.available) status.push(feed.reason);
+      else if (cooling) status.push("Refresh available in " + Math.ceil(feed.retry_after / 60) + " min");
+    }
+    if (busy) status.push("Updating…");
+    $("rm-hearham-status").textContent = status.filter(Boolean).join(" · ");
+    $("rm-hearham-error").textContent = problem || feed?.error || "";
+    $("rm-hearham-error").hidden = !$("rm-hearham-error").textContent;
+    $("rm-hearham-fetch").textContent = feed?.updated ? "Refresh HearHam" : "Download HearHam";
+    $("rm-hearham-fetch").disabled = busy || !feed?.available || cooling;
+    $("rm-hearham-auto").textContent = feed?.enabled ? "Stop daily updates" : "Enable daily updates";
+    const fresh = feed?.updated && Date.now() / 1000 - feed.updated < 86400;
+    $("rm-hearham-auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !fresh)));
+    $("rm-hearham-forget").hidden = !feed?.updated;
+    $("rm-hearham-forget").disabled = busy;
+  }
+  async function checkFeed(problem = "") {
+    clearTimeout(feedTimer);
+    feedRead?.abort();
+    $("rm-hearham").hidden = !!window.SDRBOX_REPLAY || $("rm-demo").checked;
+    if ($("rm-hearham").hidden || feedAction) return;
+    const ctl = new AbortController();
+    feedRead = ctl;
+    try {
+      const r = await api(feedUrl, {signal: ctl.signal});
+      if (!r.ok) throw new Error();
+      const next = await r.json();
+      if (ctl.signal.aborted) return;
+      const changed = feed?.busy && feed.updated !== next.updated;
+      feed = next;
+      showFeed(problem);
+      if (changed) load();
+      else if (feed.busy || feed.retry_after > 0) {
+        feedTimer = setTimeout(() => checkFeed(), feed.busy ? 5000 : Math.min(feed.retry_after, 86400) * 1000);
+      }
+    } catch {
+      if (ctl.signal.aborted) return;
+      feed = null;
+      showFeed(problem || "HearHam status unavailable. Press Show to retry.");
+    }
+  }
+  async function changeFeed(action) {
+    if (!feed || feedAction || $("rm-hearham").hidden) return;
+    if (action === "forget" && !confirm("Remove the HearHam directory and stop daily updates? CSV imports and OpenStreetMap data will stay on the box.")) return;
+    clearTimeout(feedTimer);
+    feedRead?.abort();
+    feedAction = action;
+    showFeed();
+    let problem = "";
+    try {
+      const r = await api(feedUrl + "?action=" + action, {method: "POST"});
+      if (!r.ok) problem = (await r.json().catch(() => ({}))).detail || "Could not update HearHam.";
+    } catch {
+      problem = "Could not reach the box. Check HearHam status before retrying.";
+    } finally {
+      feedAction = "";
+    }
+    if (problem || action === "disable" || $("rm-hearham").hidden) checkFeed(problem);
+    else load();
+  }
+  $("rm-hearham-fetch").addEventListener("click", () => changeFeed("refresh"));
+  $("rm-hearham-auto").addEventListener("click", () => changeFeed(feed?.enabled ? "disable" : "enable"));
+  $("rm-hearham-forget").addEventListener("click", () => changeFeed("forget"));
 
   // ---- the last antenna survey: its direction ring as wedges from the box ----
   // Shows which way the antenna is blocked against the streets and buildings
@@ -1066,7 +1155,7 @@
     }
     const sites = repeaterMarks.filter(r => Math.hypot(r.x - x * k, r.y - y * k) <= 10);
     if (sites.length) {
-      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "OSM · amateur site", site.mode].filter(Boolean).join(" · ")).join(" / ");
+      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / ");
       tip.hidden = false;
       tip.style.left = Math.max(0, Math.min(x + 12, w - 260)) + "px";
       tip.style.top = y + 12 + "px";
@@ -1386,6 +1475,7 @@
 
   async function load() {
     if (inflight) inflight.abort();
+    checkFeed();
     cancelPendingPosition();
     if (radioFrequency !== $("rm-freq").value.trim() || $("rm-demo").checked) {
       stopWalk();

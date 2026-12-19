@@ -114,7 +114,9 @@
           <span id="hw-local-note" role="status"></span>
         </div>
         <div class="hw-list" id="hw-sites"></div>
-        <div class="small muted">Select an output to map its frequency around the box. Callsign matches can be on any band.
+        <div class="small muted">Select an output to map its frequency around the box.
+          <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam</a>
+          positions are approximate. Callsign matches can be on any band.
           A survey measures the noise floor across 1 MHz. Neither confirms repeater activity.</div>
       </details>
       <div id="hw-body"></div>
@@ -276,7 +278,8 @@
     const table = rows.map(s => {
       const output = Number(s.freq);
       const reading = s.survey ? num(s.survey.floor_db, 1) + " dBFS · " + ago(s.survey.time, res.now) : "—";
-      return `<tr><td><b>${esc(s.name)}</b></td>
+      const source = s.source === "hearham" ? "HearHam" : "CSV";
+      return `<tr><td><b>${esc(s.name)}</b><br><span class="muted">${source}</span></td>
         <td><a href="${spectrum}?rx_hz=${output}#p-rf-map" title="View frequency in RF Map">${output / 1e6} MHz</a></td>
         <td>${esc(s.mode || "—")}</td><td>${num(s.km, 1)} km · ${num(s.bearing)}°</td>
         <td>${esc(s.heard.join(", ") || "—")}</td><td>${reading}</td></tr>`;

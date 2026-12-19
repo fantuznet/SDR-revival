@@ -29,6 +29,7 @@ def test_nearby_repeater_links_and_satellite_downlinks(page):
                         },
                         {
                             "name": "TEST <A>",
+                            "source": "hearham",
                             "mode": "DMR",
                             "freq": 439500000,
                             "km": 8.4,
@@ -73,6 +74,9 @@ def test_nearby_repeater_links_and_satellite_downlinks(page):
     sites = page.locator("#hw-sites")
     expect(sites).to_contain_text("HB9ABC")
     expect(sites).to_contain_text("TEST <A>")
+    expect(sites).to_contain_text("HearHam")
+    expect(sites).to_contain_text("CSV")
+    expect(page.locator("#hw-local")).to_contain_text("approximate")
     expect(sites).to_contain_text("APRS")
     expect(sites).to_contain_text("-78.1 dBFS")
     expect(sites).to_contain_text("321°")
@@ -95,7 +99,8 @@ def test_nearby_repeater_links_and_satellite_downlinks(page):
     expect(page.locator("#rm-card")).to_be_in_viewport()
     assert "/spectrum?rx_hz=145625000#p-rf-map" in page.url
     assert not any(
-        url.hostname == "db.satnogs.org" or url.path == "/api/rfmap/measure" for url in requested
+        url.hostname in {"db.satnogs.org", "hearham.com"} or url.path == "/api/rfmap/measure"
+        for url in requested
     )
 
 
