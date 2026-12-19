@@ -49,6 +49,12 @@ case "$1" in
         deb-systemd-helper update-state "$unit" >/dev/null || true
       fi
     done
+    # Shipped but not enabled by the package (docs/security.md: enable with
+    # systemctl enable --now sdr-box-firewall sdrbox-backup.timer). Recording
+    # their state lets postrm purge remove the links an admin created.
+    for unit in sdr-box-firewall.service sdrbox-backup.timer; do
+      deb-systemd-helper update-state "$unit" >/dev/null || true
+    done
     if deb-systemd-helper debian-installed 'sdrbox.service'; then
       deb-systemd-helper unmask 'sdrbox.service' >/dev/null || true
       if deb-systemd-helper --quiet was-enabled 'sdrbox.service'; then
@@ -91,6 +97,10 @@ case "$1" in
         echo 'sdrbox: invalid SoapyRemote policy; disabled sdr-soapyremote.service' >&2
       fi
 
+      # The restart requests from the dashboard (OpenWebRX+, the whole suite)
+      # and the housekeeping timer work from now on, not only after a reboot.
+      # On install and upgrade; deb-systemd-invoke leaves a disabled unit alone.
+      deb-systemd-invoke start 'sdrbox-openwebrx-restart.path' 'sdrbox-suite-restart.path' 'sdrbox-clean.timer' >/dev/null 2>&1 || true
       if [ -n "$2" ]; then
         # Upgrade: restart the controller only if it was running.
         if ! systemctl try-restart sdrbox.service >/dev/null 2>&1; then
@@ -98,7 +108,6 @@ case "$1" in
         fi
       else
         # Fresh install on a running system: configure now if radios are plugged in.
-        deb-systemd-invoke start 'sdrbox-clean.timer' >/dev/null 2>&1 || true
         deb-systemd-invoke start 'sdrbox-firstboot.service' >/dev/null 2>&1 || true
       fi
     fi

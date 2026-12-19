@@ -87,7 +87,7 @@ sdrbox firmware status               # firmware versions; updates: docs/firmware
 
 sudo ./scripts/04-workstation.sh      # build tools, decoders, Python, data folders, logging, USB tuning
 
-cd openwebrx && docker compose up -d
+sudo ./scripts/12-openwebrx.sh        # OpenWebRX+: Docker if needed, then openwebrx/docker-compose.yml up -d
 docker exec -it openwebrx openwebrx admin adduser <name>
 # then http://<box-ip>:8073 and docs/openwebrx-devices.md
 ```
@@ -118,9 +118,26 @@ releases (`0.10.0+git20261217.134512.ge1b094d`), so `dpkg -l sdrbox` shows
 which commit is installed. The checkout always wins: if what is installed
 sorts higher (a build from another branch, or the older `+gitN` numbering),
 the install says so and replaces it anyway. When an OpenWebRX+ container
-made from `openwebrx/docker-compose.yml` exists, the install also runs
-`docker compose up -d` on it, so changes to the compose file (image, USB
-access) take effect; this restarts OpenWebRX+ only if something changed.
+made from `openwebrx/docker-compose.yml` exists, the install compares it with
+the compose file: the service definition (image reference, ports, USB access,
+volumes; Compose's config hash) and the image the reference resolves to. Only
+when one of them differs does it run `docker compose up -d`, which recreates
+the container and cuts listeners off for about 10 s; the output names what
+changed. An unchanged container is left as it is ("OpenWebRX+ unchanged"),
+running or stopped. Settings in `/var/lib/openwebrx` are not part of this
+check: sdrbox restarts OpenWebRX+ itself when it changes the device list
+there ([OpenWebRX+ device setup](openwebrx-devices.md)).
+
+Package upgrades keep an edited `/etc/sdrbox/stations.yaml` without a
+prompt: the installers pass dpkg `--force-confdef --force-confold`, so the
+admin's copy of a changed configuration file wins. Copies that an earlier
+install without `--with-debs` (or `04-workstation.sh`) put in `/etc` and
+`/usr/local` (the blacklist, the udev rule, the health-check, firewall and
+backup units, `sdr-record`, `sdr-check`) would hide the packaged ones and
+their updates: `--with-debs` removes each copy that matches the packaged
+file and enables its unit again from `/usr/lib`. A copy that differs is kept
+and the install warns about it. Once the packages are installed, the scripts
+no longer write those copies.
 
 On a PC the install turns off the distribution's `soapyremote-server`
 (SoapySDRServer as root on every interface, which would lend the radios to
@@ -217,7 +234,14 @@ see [security.md](security.md).
 
 `sdr-healthcheck.timer` runs `02-check-devices.sh all --quick` daily at 04:30,
 stopping OpenWebRX+ for about two minutes. Results go to
-`/var/log/sdr-box/health.log`, one tab-separated line per check.
+`/var/log/sdr-box/health.log`, one tab-separated line per check. A radio
+that a station, OpenWebRX+ or SDR++ holds is not opened: it gets a WARN
+("in use by another program") instead of a FAIL. With several RTL sticks,
+the free ones are still tested. Each radio tool is stopped after 60 seconds
+(`SDRBOX_TOOL_TIMEOUT`), a stream test after twice its length plus a minute,
+and the whole check after 20 minutes, so a hung radio cannot stall it. Its SoapySDR
+view asks only the drivers of the radios it tested
+(`SoapySDRUtil --find=driver=<name>`), not the audio and network modules.
 
 ```bash
 systemctl list-timers sdr-healthcheck.timer

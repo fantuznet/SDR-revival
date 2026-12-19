@@ -181,3 +181,56 @@ def test_fallback_reap_never_waits_indefinitely():
         processio.bounded_communicate(proc, 0.1, stdout_limit=10, stderr_limit=10)
     assert proc.waits == [0.1, 5, 5]
     assert proc.kills == 2
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in multimon-ng is a #! script")
+def test_pager_mode_probe_is_bounded(tmp_path, small_budget, monkeypatch):
+    from sdrbox import pagers
+
+    def tool(name, body):
+        path = tmp_path / name
+        path.write_text(f"#!{PY}\n{body}\n")
+        path.chmod(0o755)
+        return str(path)
+
+    ok = tool("ok", "import os; os.write(2, b'Available demodulators: FLEX \\xff\\n')")
+    assert pagers.multimon_modes(binary=ok) == {"FLEX", "\ufffd"}
+    flood = tool("flood", "import os\nwhile True: os.write(2, b'Available demodulators: X\\n')")
+    assert pagers.multimon_modes(binary=flood) is None
+    held = tool(
+        "held",
+        "import subprocess, sys\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "print('Available demodulators: FLEX')",
+    )
+    assert pagers.multimon_modes(binary=held) is None
+    monkeypatch.setattr(pagers, "PROBE_TIMEOUT_S", 0.2)
+    slow = tool("slow", "import time; time.sleep(30)")
+    assert pagers.multimon_modes(binary=slow) is None
+
+
+@pytest.mark.checkout
+def test_sdrdsp_bounded_runner_on_this_platform(monkeypatch):
+    """sdrdsp's own copy of the bounded runner (its suite has no Windows job)."""
+    import sys
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from sdrdsp import procio as dsp
+
+    monkeypatch.setattr(dsp, "STDOUT_MAX", 64)
+    monkeypatch.setattr(dsp, "STDERR_MAX", 64)
+    r = dsp.run_bounded(py("import os; os.write(1, b'a'*61 + b'\\r\\n\\xff')"), timeout=10)
+    assert (r.returncode, r.stdout) == (0, "a" * 61 + "\n\ufffd")
+    r = dsp.run_bounded(py("import os, time; os.write(2, b'!'*65); time.sleep(30)"), timeout=20)
+    assert (r.returncode, r.stdout, r.stderr) == (125, "", "child stderr exceeded 64 bytes")
+    with pytest.raises(subprocess.TimeoutExpired):
+        dsp.run_bounded(py("import time; time.sleep(30)"), timeout=0.2)
+    inherit = (
+        "import subprocess, sys; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])"
+    )
+    r = dsp.run_bounded(py(inherit), timeout=20)
+    assert r.returncode == 125 and r.stdout == ""
+    assert "pipe remained open" in r.stderr
+    assert sys.modules["sdrdsp.procio"] is dsp

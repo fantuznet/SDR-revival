@@ -42,3 +42,14 @@ docker exec -e OWRX_PASSWORD=ci-test-password openwebrx openwebrx admin --nonint
 docker exec openwebrx openwebrx admin listusers | tee /dev/stderr | grep -qw ci-user
 docker exec openwebrx openwebrx admin hasuser ci-user
 echo "OK: openwebrx admin adduser works in the pinned image"
+
+# 01-install.sh's openwebrx_apply (lib.sh) must recognise the container it
+# would make as unchanged and leave it running, untouched (#116).
+started=$(docker inspect -f '{{.State.StartedAt}}' openwebrx)
+# shellcheck source=scripts/lib.sh
+apply_log=$(source "$REPO/scripts/lib.sh" && COMPOSE_PROJECT_NAME=openwebrx openwebrx_apply "$data/compose.yml")
+printf '%s\n' "$apply_log"
+grep -q 'OpenWebRX+ unchanged' <<<"$apply_log"
+[[ $(docker inspect -f '{{.State.StartedAt}}' openwebrx) == "$started" ]] \
+  || { echo "openwebrx_apply restarted an unchanged container" >&2; exit 1; }
+echo "OK: an unchanged OpenWebRX+ container is left running"

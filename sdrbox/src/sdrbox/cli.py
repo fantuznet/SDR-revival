@@ -731,7 +731,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--no-autostart", action="store_true", help="start no station at launch")
     serve.add_argument("--health-interval", type=float, default=300, help="seconds between checks")
     serve.add_argument("--health-log", default=str(native("/var/log/sdr-box/health.log")))
-    serve.add_argument("--data-dir", help="recordings and decoder output (default /srv/sdr)")
+    serve.add_argument(
+        "--data-dir",
+        help="recordings and decoder output (default SDR_DATA from /etc/sdr-box.conf, /srv/sdr)",
+    )
     serve.add_argument(
         "--openwebrx-url", type=http_url, default=None, help="HTTP(S) link shown on the dashboard"
     )

@@ -30,6 +30,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from . import boxconf
 from .sdrdsp_jobs import default_python, default_repo_dir
 
 TIMEOUT_S = 120.0
@@ -321,7 +322,7 @@ def make_extension(args, config, manager):
     from .extensions import Extension
 
     settings = getattr(manager, "settings", None)
-    data_dir = Path(settings.data_dir) if settings else Path("/srv/sdr")
+    data_dir = Path(settings.data_dir) if settings else boxconf.data_dir()
 
     class Invent(Extension):
         name = "invent"

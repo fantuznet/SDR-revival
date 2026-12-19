@@ -113,6 +113,9 @@ WINDOWS_SKIP_TESTS = {
     "test_perf.py::test_save_load_list": "an unwritable /proc folder",
     # the Linux installer (bash scripts/components.sh); Windows refuses installs
     "test_components.py::test_shell_and_python_read_the_same_table": "bash installer",
+    "test_components.py::test_extras_install_openwebrx_runs_only_its_own_step": "bash installer",
+    # differential test against scripts/lib.sh run in bash
+    "test_boxconf.py::test_values_match_lib_sh_exactly": "bash is WSL",
     "test_components.py::test_install_defaults_dry_run_skips_and_lists": "bash installer",
     "test_components.py::test_extras_install_refuses_unknown_and_dry_runs": "no installs",
     # file modes (0640, 0600) and Linux health sources

@@ -206,6 +206,11 @@ memory for the radios:
   network and server storage drivers and all firmware load a moment later
   from the system itself ([`slim-initrd.sh`](live/slim-initrd.sh)). Less for
   the PC's firmware to read from a slow stick.
+- **SDR++ fallback**. GitHub Actions fetches the pinned release asset using
+  the job's read-only token before starting the build container. Only the
+  package enters the build. The installer checks the pinned SHA-256, package
+  name and architecture before use. Local builds can still download the
+  pinned package directly.
 - **No duplicate or build-only files**: the root filesystem carries no second
   initramfs (the installer makes one for the installed system), no C
   compiler or build headers when nothing else needs them (they built the

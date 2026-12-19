@@ -15,9 +15,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import boxconf
 from .paths import native
 
-HUNT_DIR = native("/srv/sdr/hunt")
 SALT_FILE = native("/var/lib/sdrbox/bestiary.salt")
 CACHE_S = 30.0
 # The live status asks every second. Building the bestiary reads and parses
@@ -59,7 +59,7 @@ def make_extension(args, config, manager):
         hunt_dir = Path(args.hunt_dir)
     else:
         settings = getattr(manager, "settings", None)
-        hunt_dir = Path(settings.data_dir) / "hunt" if settings else HUNT_DIR
+        hunt_dir = Path(settings.data_dir) / "hunt" if settings else boxconf.data_dir() / "hunt"
     db_arg = getattr(args, "db", None)
     salt_file = Path(getattr(args, "bestiary_salt", None) or SALT_FILE)
 

@@ -18,7 +18,8 @@
 #              opt  = not by default; `sdrbox extras` offers it
 #              no   = does not fit this platform (the reason is in docs/platforms.md)
 #   proves   programs (on PATH, or an absolute path; py:MODULE = a module
-#            python3 imports) that show it is installed;
+#            python3 imports; docker:NAME = a Docker container of that name
+#            exists, as far as the caller may ask Docker) that show it is installed;
 #            the first one is required,
 #            the others may be missing where a distro lacks them (partial)
 #   install  how to add it, run as root from the repository folder:
@@ -35,4 +36,4 @@ more-decoders    | base | base | opt  | no   | wsjtx,fldigi,satdump,welle-io,gns
 desktop          | base | base | no   | no   | sdrpp,gqrx,inspectrum                          | apt:@desktop                    | Desktop SDR apps: SDR++, Gqrx, Inspectrum
 gpu              | opt  | base | no   | no   | vulkaninfo                                     | apt:@gpu                        | GPU acceleration for sdrdsp (Vulkan, sdrdsp accel)
 kiosk            | opt  | opt  | base | no   | /usr/lib/sdr-box/kiosk/sdr-kiosk               | scripts/07-kiosk.sh install     | Touch-screen kiosk: the dashboard full screen on an attached display
-openwebrx        | base | no   | no   | no   | docker                                         | scripts/01-install.sh           | OpenWebRX+ web receiver (Docker container)
+openwebrx        | base | no   | no   | no   | docker:openwebrx                               | scripts/12-openwebrx.sh         | OpenWebRX+ web receiver (Docker container)

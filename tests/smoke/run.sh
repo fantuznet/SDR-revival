@@ -133,6 +133,42 @@ check "guard refuses SoapySDR TX direction" refused SoapySDRUtil --args=driver=h
 check "guard allows hackrf_transfer -r" allowed hackrf_transfer -r /tmp/x -f 100000000 -n 10
 check "guard allows bladeRF rx with a tmp path" allowed bladeRF-cli -e "rx config file=/tmp/tmp.5tx3/b.sc16 n=1; rx start"
 
+# ---------------------------------------------------------------- 02-check-devices.sh
+# The daily health check: radios held by a program are skipped (every ID of a
+# type, every such device), and a hung radio tool is stopped.
+CHECK="$HERE/../../scripts/02-check-devices.sh"
+USYS="$W/usb"; mkdir -p "$USYS"
+usbdev() { # usbdev <name> <vid:pid> <bus> <dev> [driver of interface 0]
+  local d="$USYS/$1"; mkdir -p "$d/$1:1.0"
+  echo "${2%%:*}" > "$d/idVendor"; echo "${2##*:}" > "$d/idProduct"
+  echo "$3" > "$d/busnum"; echo "$4" > "$d/devnum"
+  [[ -z ${5:-} ]] || ln -s "/sys/bus/usb/drivers/$5" "$d/$1:1.0/driver"
+}
+usbdev 1-1 0bda:2838 1 4 usbfs
+usbdev 1-2 0bda:2832 1 6 usbfs
+usbdev 4-1 2cf0:5250 4 2 usbfs
+helpers() { SDRBOX_SYSFS_USB="$USYS" bash -c 'source "$0"; "$@"' "$HERE/../../scripts/lib.sh" "$@"; }
+check "usb_all_busy: both RTL IDs held" helpers usb_all_busy 0bda:2838 0bda:2832
+check "usb_all_busy: bladeRF 2.0 micro held" helpers usb_all_busy 2cf0:5246 1d50:6066 2cf0:5250
+check "usb_all_busy: nothing plugged in is not busy" bash -c "! SDRBOX_SYSFS_USB='$USYS' bash -c 'source \"\$0\"; usb_all_busy 1d50:60a1' '$HERE/../../scripts/lib.sh'"
+devcheck() { # devcheck <args...> -> RC, OUT (02-check-devices.sh with the stubs)
+  RUN=$((RUN + 1)); OUT="$W/out-$RUN.txt"; LAST_OUT="$OUT"; : > "$W/calls-$RUN.log"
+  env -i HOME="$W" PATH="$BIN" SMOKE_SCENARIO=pass SMOKE_CALLS="$W/calls-$RUN.log" SMOKE_HANG="${HANG:-}" \
+    SDRBOX_SYSFS_USB="$USYS" SDRBOX_LOG_DIR="$W/log" SDRBOX_TEST_SECS=1 SDRBOX_TOOL_TIMEOUT=1 SDRBOX_STREAM_SLACK=1 \
+    SDRBOX_AIRSPY_RATE=8192 SDRBOX_HACKRF_RATE=8192 bash "$CHECK" "$@" > "$OUT" 2>&1
+  RC=$?
+}
+devcheck rtlsdr
+check "RTL sticks used by stations: WARN, exit 0" bash -c "[[ $RC == 0 ]] && grep -q 'rtlsdr identify: in use by another program' '$OUT'"
+check "busy RTL sticks are not opened" bash -c "! grep -q '^rtl_test' '$W/calls-$RUN.log'"
+rm "$USYS/1-2/1-2:1.0/driver"
+devcheck rtlsdr
+check "one free RTL stick of two is still tested" grep -q '^rtl_test -t' "$W/calls-$RUN.log"
+start=$SECONDS; HANG=airspy_info devcheck airspy
+check "a hung airspy_info is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 15 ]] && grep -q 'airspy identify: airspy_info could not open' '$OUT'"
+start=$SECONDS; HANG=hackrf_transfer devcheck hackrf
+check "a hung hackrf_transfer is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 20 ]] && grep -q 'hackrf_transfer hung' '$OUT'"
+
 # ---------------------------------------------------------------- never transmitted
 check "no transmit command in any run" bash -c "! grep -E '^hackrf_transfer .*(^| )-(t|c|R)|^bladeRF-cli .*(^|[ ;])tx|direction=TX' '$CALLS'"
 check "some captures did run" grep -q '^hackrf_transfer -r' "$CALLS"

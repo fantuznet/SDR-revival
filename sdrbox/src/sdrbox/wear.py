@@ -31,6 +31,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from . import boxconf
 from .processio import run_admin as _run
 
 BOX_CONF = Path("/etc/sdr-box.conf")
@@ -53,16 +54,10 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 
 def conf_value(key: str, default: str, conf: Path = BOX_CONF) -> str:
-    """KEY=value from /etc/sdr-box.conf (last one wins), else default."""
-    value = default
-    try:
-        for line in conf.read_text().splitlines():
-            line = line.strip()
-            if line.startswith(f"{key}="):
-                value = line.split("=", 1)[1].split("#", 1)[0].strip().strip("\"'")
-    except OSError:
-        pass
-    return value
+    """KEY=value from /etc/sdr-box.conf (last one wins), else default.
+
+    Same grammar as scripts/lib.sh (see boxconf)."""
+    return boxconf.value(key, default, conf)
 
 
 def _flag(value: str) -> bool | None:
@@ -78,6 +73,8 @@ def system_media(
     root: str = "/", sys: Path = Path("/sys"), live_medium: Path = Path("/run/live/medium")
 ) -> str:
     """What the root filesystem sits on: sd, emmc, live, disk or unknown."""
+    if not hasattr(os, "major"):  # Windows: no block-device numbers
+        return "unknown"
     try:
         dev = os.stat(root).st_dev
     except OSError:

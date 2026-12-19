@@ -280,7 +280,8 @@ if [[ $INSTALL == 1 ]]; then
   note_downgrades "${STAGED[@]}"
   # This checkout's build is what was asked for, even if older than what is
   # installed (another branch, an older scheme): apt refuses that under -y.
-  "${SUDO[@]}" apt-get install -y --allow-downgrades "${STAGED[@]}"
+  # KEEP_CONFFILES: an edited /etc/sdrbox/stations.yaml is kept, no prompt.
+  "${SUDO[@]}" apt-get install -y --allow-downgrades "${KEEP_CONFFILES[@]}" "${STAGED[@]}"
   verify_installed_debs "${STAGED[@]}"
   exit 0
 fi
