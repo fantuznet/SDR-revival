@@ -81,6 +81,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Build the CI comparison from all four primary benchmark reports and
+  keep optional reruns separate. A missing or duplicate primary report
+  now fails the comparison. CI job containers use a second mirror on
+  the first manual rerun unless the repository specifies a registry.
 - Cancel dashboard experiments and waterfall workers as a process group.
   Retain bounded diagnostics, retry busy pager capability checks and keep
   the last VOLK error even after long progress output.
