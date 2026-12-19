@@ -21,7 +21,7 @@ put what a radio amateur checks before operating in one place:
 | Weather | Now: condition, temperature and feels-like, dew point, humidity, pressure and its 3-hour tendency, wind and gusts, cloud, visibility. Next 24 h: temperature, rain chance, pressure. Next 3 days: min/max, rain, gusts | Open-Meteo forecast for the station |
 | Weather for radio | Hints: thunderstorms (QRN; unplug antennas), gusts (masts, beams), icing (SWR, ice load), heavy rain (10 GHz rain scatter), fog (inversions), and a 24-hour tropo strip with super-refraction and ducts from the forecast's pressure levels | `sdrdsp/localwx.py` and the tropo model ([propagation.md](propagation.md)) |
 | Satellite passes | The next passes of the ISS, the satellites in the stations file's `ham:` section, and every scheduled satellite | orbital elements, as for [schedules](architecture.md) (needs `sgp4`) |
-| Nearby repeaters | Up to 64 nearest listed outputs within 100 km, true bearing, mode and separate matches from the box | Imported RF Map directory, WSPR log, APRS message store and RF surveys |
+| Nearby repeaters | Up to 64 nearest listed outputs within 100 km, true bearing, mode and separate matches from the box | Local HearHam and CSV directories, WSPR log, APRS message store and RF surveys |
 | Satellite downlinks | Receive frequencies, modes and descriptions by NORAD catalogue number | SatNOGS DB, fetched on demand |
 | This box | Decodes per kind and per hour for 24 h, decodes per band (from the station frequencies), distinct ADS-B aircraft per hour, WSPR spots per band, APRS stations | the message store and the WSPR / APRS logs |
 | References | Band plans, Swiss and international rules, space-weather, magnetic-field, weather and propagation services | the list below |
@@ -54,10 +54,13 @@ local `satellites.tle_file` to predict passes without fetching elements.
 ## Nearby repeaters
 
 1. Set the station position. Open **Ham radio → Ham info → Nearby repeaters**.
-   **Manage directory in RF Map** opens the [directory import](rf-map.md#regional-repeaters-and-survey-profiles).
-   Use a CSV you are permitted to use, with output frequencies in MHz.
-   Generic OpenStreetMap site tags lack verified output channels and stay
-   on the map. DARC and USKA are external references you can open separately.
+   Choose **Manage directory in RF Map** and
+   [enable daily updates](rf-map.md#find-nearby-repeaters-without-a-csv)
+   or download the HearHam directory once. The box matches the global
+   listings to your location locally. You can also import a permitted
+   CSV with output frequencies in MHz. Manual entries take priority for
+   duplicate listings. OpenStreetMap sites appear on RF Map only. DARC
+   and USKA are external references you can open separately.
 2. Give the box a minute to refresh its local statistics. The list uses the
    station position, even when RF Map is exploring another spot. Filter the
    nearest 64 listings within 100 km by name, mode or MHz. Bearing is

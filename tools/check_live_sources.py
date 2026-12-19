@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sdrbox" / "src"))
 
 from sdrbox.hamdownlinks import Catalogue
+from sdrbox.processio import bounded_run
 
 from sdrdsp import spacewx
 from sdrdsp.context import sources
@@ -127,6 +128,23 @@ def main() -> int:
         failed += not channels
     except LookupError as exc:
         rows.append(("SatNOGS ISS", 0, f"{time.monotonic() - t:.1f} s", str(exc)))
+    # Match the dashboard worker's limits. Do not publish the directory or
+    # any station position in the log, just the accepted listing count.
+    t = time.monotonic()
+    feed = bounded_run(
+        [sys.executable, "-m", "sdrdsp.panel", "rfmap-hearham"],
+        timeout=45,
+        stdout_limit=8 << 20,
+        stderr_limit=4096,
+        cwd=str(Path(__file__).resolve().parent.parent),
+    )
+    if feed.timed_out or feed.error or feed.returncode:
+        rows.append(("HearHam", 0, f"{time.monotonic() - t:.1f} s", "download or parser failed"))
+        failed += 1
+    else:
+        count = len(json.loads(feed.stdout)["sites"])
+        rows.append(("HearHam", count, f"{time.monotonic() - t:.1f} s", "public outputs"))
+        failed += not count
     if not args.skip_overpass:
         t = time.monotonic()
         try:

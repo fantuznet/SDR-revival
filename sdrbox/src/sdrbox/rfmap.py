@@ -432,7 +432,7 @@ def make_extension(args, config, manager):
                 if action in ("refresh", "enable"):
                     if not state["available"]:
                         raise HTTPException(403, state["reason"])
-                    if state["retry_after"] and (action == "refresh" or not state["updated"]):
+                    if state["retry_after"] and (action == "refresh" or not state["fresh"]):
                         raise HTTPException(
                             429,
                             "Please wait before downloading HearHam again.",

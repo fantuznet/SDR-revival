@@ -332,7 +332,7 @@ def rfmap(
         "note": note,
         "data": data,
         "needs_data": data is not None and source in ("none", "measured"),
-        "repeaters": repeaters.nearby(scene.repeaters, bounds, lat, lon)
+        "repeaters": repeaters.nearby(scene.repeaters, bounds, lat, lon, freq)
         if placed
         else {"total": 0, "sites": []},
         "profile": measured.profile(near),

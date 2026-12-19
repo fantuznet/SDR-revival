@@ -222,6 +222,14 @@ OpenWebRX+'s device list and restarts the container. See
 `GET /api/tx`, `POST /api/tx/begin|end` (TX guard), `GET /api/regions`,
 `GET /api/spectrum/sources`, `GET /api/spectrum/stream` (live spectrum),
 `GET /api/pagers`, `POST /api/pagers/start|decode|demo` (Pagers panel).
+[RF Map repeater listings](../docs/rf-map.md#find-nearby-repeaters-without-a-csv)
+use `GET /api/rfmap/hearham` for local status and
+`POST /api/rfmap/hearham?action=refresh|enable|disable|forget` for a
+one-time download, daily updates, pausing updates or deleting the snapshot.
+The shared cache holds at most 50,000 listings and 8 MiB. The single
+download worker accepts up to 24 MiB, 16 KiB per record and 45 seconds
+per download. Manual CSV imports keep their separate limits.
+
 Interactive docs at `/docs`. Details, editing and login:
 [docs/dashboard.md](../docs/dashboard.md).
 

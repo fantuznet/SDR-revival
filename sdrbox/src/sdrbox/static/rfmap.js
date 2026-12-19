@@ -461,7 +461,9 @@
     repeaterMarks = [];
     if (!$("rm-ham-show").checked) return;
     ctx.save();
-    for (const site of repeaters) {
+    // Multi-band towers can share coordinates. Paint the selected channel last.
+    const ordered = repeaters.slice().sort((a, b) => (a.freq === map.freq) - (b.freq === map.freq));
+    for (const site of ordered) {
       const x = p.x(site.lon), y = p.y(site.lat);
       repeaterMarks.push({site, x, y});
       ctx.beginPath();
@@ -480,7 +482,7 @@
   function fillDirectory() {
     repeaters = selectedSites();
     const total = map.repeaters?.total || 0, kept = map.repeaters?.sites?.length || 0;
-    $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " from nearest " + kept + " of " + total : ""}`;
+    $("rm-ham-count").textContent = `· ${repeaters.length} listed${total > kept ? " shown from " + kept + " of " + total + " · exact matches first" : ""}`;
     $("rm-ham-table").innerHTML = repeaters.length
       ? "<table><tr><th>Call / site</th><th>Output</th><th>Mode</th><th>Distance</th><th>Source</th></tr>" +
         repeaters.map(r => `<tr><td>${esc(r.name)}</td><td>${r.freq ? frequencyButton(r.freq) : "Unknown"}</td><td>${esc(r.mode || "—")}</td><td>${esc(r.km)} km</td><td>${siteSource(r)}</td></tr>`).join("") + "</table>"
@@ -540,8 +542,7 @@
     $("rm-hearham-fetch").textContent = feed?.updated ? "Refresh HearHam" : "Download HearHam";
     $("rm-hearham-fetch").disabled = busy || !feed?.available || cooling;
     $("rm-hearham-auto").textContent = feed?.enabled ? "Stop daily updates" : "Enable daily updates";
-    const fresh = feed?.updated && Date.now() / 1000 - feed.updated < 86400;
-    $("rm-hearham-auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !fresh)));
+    $("rm-hearham-auto").disabled = busy || (!feed?.enabled && (!feed?.available || (cooling && !feed.fresh)));
     $("rm-hearham-forget").hidden = !feed?.updated;
     $("rm-hearham-forget").disabled = busy;
   }
@@ -1155,6 +1156,7 @@
     }
     const sites = repeaterMarks.filter(r => Math.hypot(r.x - x * k, r.y - y * k) <= 10);
     if (sites.length) {
+      sites.sort((a, b) => (b.site.freq === map.freq) - (a.site.freq === map.freq));
       tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / ");
       tip.hidden = false;
       tip.style.left = Math.max(0, Math.min(x + 12, w - 260)) + "px";

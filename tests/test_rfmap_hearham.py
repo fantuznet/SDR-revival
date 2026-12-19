@@ -198,3 +198,18 @@ def test_bad_cache_is_ignored(tmp_path, monkeypatch):
     assert not list(hearham.cached(tmp_path))
     monkeypatch.setattr(hearham, "CACHE_BYTES", 2)
     assert not list(hearham.cached(tmp_path))
+
+
+def test_exact_output_survives_a_dense_map(tmp_path, monkeypatch):
+    from sdrdsp import panel
+    from sdrdsp.rfmap import repeaters
+
+    monkeypatch.setattr(repeaters, "MAX_MARKERS", 2)
+    records = [
+        dict(name="TEST", freq=freq, lat=lat, lon=7, mode="FM")
+        for freq, lat in [(145000000, 46.51), (145100000, 46.52), (439500000, 46.55)]
+    ]
+    (tmp_path / "hearham.json").write_text(json.dumps(records))
+    view = panel.rfmap(439500000, 46.5, 7, 15000, 21, 3, 1000, tmp_path, False)
+    assert view["repeaters"]["total"] == 3
+    assert [s["freq"] for s in view["repeaters"]["sites"]] == [439500000, 145000000]

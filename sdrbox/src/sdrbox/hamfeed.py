@@ -17,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 
+from .fileio import FileBoundaryError, read_regular_bytes_rooted
 from .hamlocal import rfmap_folder
 from .invent import PanelError, Slot, sdrdsp_json
 
@@ -25,6 +26,7 @@ COOLDOWN = 3600
 TIMEOUT = 45
 MAX_BYTES = 8 << 20
 MAX_ROWS = 50_000
+OPT_IN = b"daily\n"
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -56,6 +58,15 @@ class Directory:
         self._wake = threading.Event()
         self._thread = None
 
+    def _enabled(self):
+        if not self.folder:
+            return False
+        try:
+            flag = read_regular_bytes_rooted(self.folder, self.folder / "hearham.auto", len(OPT_IN))
+            return flag.data == OPT_IN
+        except (FileBoundaryError, OSError):
+            return False
+
     def _mtime(self, name):
         try:
             info = (self.folder / name).lstat()
@@ -75,15 +86,17 @@ class Directory:
         elif not location:
             reason = "Save the box position to find nearby repeaters."
         updated = self._mtime("hearham.json") if self.folder else None
-        enabled = bool(self.folder and self._mtime("hearham.auto"))
+        enabled = self._enabled()
         cooldown = max(0, math.ceil(self._retry - time.monotonic()))
-        if updated:
-            cooldown = max(cooldown, math.ceil(COOLDOWN - max(0, time.time() - updated)))
+        now = time.time()
+        if updated and updated <= now:
+            cooldown = max(cooldown, math.ceil(COOLDOWN - (now - updated)))
         return dict(
             enabled=enabled,
             available=not reason,
             reason=reason,
             updated=updated,
+            fresh=bool(updated and 0 <= now - updated < INTERVAL),
             busy=self._lock.locked(),
             retry_after=cooldown,
             error=self._error,
@@ -119,11 +132,7 @@ class Directory:
             raise PanelError(current["reason"])
         if action == "daily" and not current["enabled"]:
             return
-        if (
-            action == "refresh"
-            or not current["updated"]
-            or time.time() - current["updated"] >= INTERVAL
-        ):
+        if action == "refresh" or not current["fresh"]:
             if current["retry_after"]:
                 raise PanelError("Please wait before downloading HearHam again.")
             self._retry = time.monotonic() + COOLDOWN
@@ -144,7 +153,7 @@ class Directory:
             self.generation += 1
             self._error = ""
         if action == "enable":
-            _write(marker, b"daily\n")
+            _write(marker, OPT_IN)
             self._error = ""
 
     def wake(self, _location=None):
@@ -159,7 +168,7 @@ class Directory:
             if not state["enabled"] or not state["available"]:
                 self._wake.wait()
                 continue
-            age = max(0, time.time() - state["updated"]) if state["updated"] else INTERVAL
+            age = max(0, time.time() - state["updated"]) if state["fresh"] else INTERVAL
             delay = max(INTERVAL - age, state["retry_after"])
             if delay > 0:
                 self._wake.wait(min(delay, INTERVAL))

@@ -28,7 +28,7 @@ def test_directory_updates_plot_and_preserve_imports(page, server):
                 if cache.exists():
                     route.fulfill(status=422, json={"detail": "Provider <offline>"})
                     return
-                exact = {**row, "name": "TEST-C", "lat": 47.41, "freq": 145000000}
+                exact = {**row, "name": "TEST-C", "freq": 145000000}
                 cache.write_text(json.dumps([row, exact, {**row, "name": "FAR", "lat": 55}]))
                 status.update(updated=1800000000)
             elif query == "action=forget":
@@ -56,7 +56,8 @@ def test_directory_updates_plot_and_preserve_imports(page, server):
     expect(table).not_to_contain_text("FAR")
     hover_centre(page, "#rm-canvas")
     expect(page.locator("#rm-tip")).to_contain_text("TEST-A · 145.625 MHz · FM · HearHam")
-    # The exact frequency marker is gold, even without a heatmap or map tiles.
+    assert page.locator("#rm-tip").text_content().startswith("TEST-C · 145 MHz")
+    # A second output at the same position must not obscure the gold marker.
     assert page.locator("#rm-canvas").evaluate("""cv => {
       const rgba = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
       for (let i = 0; i < rgba.length; i += 4) {

@@ -110,6 +110,8 @@ def test_failed_refresh_keeps_previous_snapshot_and_backs_off(tmp_path, monkeypa
     info = client.get(API).json()
     assert info["error"] and not info["busy"] and not info["enabled"]
     assert info["retry_after"] and ext.directory.generation == 0
+    assert not info["fresh"]
+    assert client.post(API + "?action=enable").status_code == 429
     assert client.post(API + "?action=refresh").status_code == 429
     assert list(tmp_path.iterdir()) == [path] and path.read_bytes() == old
 
@@ -168,3 +170,10 @@ def test_stale_cache_automatically_refreshes_without_browser(tmp_path, monkeypat
         assert calls == [True]
     finally:
         ext.stop()
+
+
+@pytest.mark.parametrize("flag", [b"", b"off", b"daily\nextra"])
+def test_only_an_explicit_preference_can_schedule_downloads(tmp_path, flag):
+    (tmp_path / "hearham.auto").write_bytes(flag)
+    ext, _ = panel(tmp_path)
+    assert not ext.directory.status()["enabled"]

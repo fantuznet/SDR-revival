@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- Download HearHam once or enable daily updates on the box. RF Map and
+  Ham radio find nearby repeater outputs locally, including offline.
+  Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
 - Read FLEX 1600 pages from a recording with the built-in decoder
