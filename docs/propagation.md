@@ -3,7 +3,7 @@
 `sdrdsp prop` models how radio gets from A to B over real terrain, how the
 weather bends it, and when each amateur band is likely open from the site.
 The TX-window planner only advises: nothing here keys a transmitter or
-widens what sdrdsp may transmit on (`config/tx-bands.toml` and the licence
+widens what sdrdsp may transmit on (`/etc/sdrdsp/tx-bands.toml` and the licence
 decide that, see [regions.md](regions.md)).
 
 ```sh

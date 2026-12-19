@@ -62,7 +62,7 @@ DEVICES = {
         default_gain=30,
         gain_range=(0, 116),  # Soapy sums LNA, VGA and AMP
         tx=True,
-        tx_gain_range=(0, 47),  # VGA only; the 14 dB amp needs --allow-amp
+        tx_gain_range=(0, 47),  # VGA only; the amp (about 11 dB) needs --allow-amp
         tx_default_gain=0,
         notes="RX amp stays off unless you add --setting amp=1; it is easy to overload. "
         "Antenna port power (3.3 V, 50 mA): --setting bias_tx=true.",

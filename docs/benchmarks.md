@@ -14,7 +14,7 @@ sdrbox perf check a.json --baseline perf/baselines.json     # fail past the base
 sdrbox perf baseline a.json --baseline perf/baselines.json  # record a new baseline
 ```
 
-The dashboard's **Benchmarks** panel lists saved reports and compares them.
+The **Benchmarks** panel on the dashboard's Lab page lists saved reports and compares them.
 No radio is opened and nothing is transmitted.
 
 ## What is measured
@@ -267,7 +267,7 @@ These hold whatever the numbers say, from most to least effect:
 Every pull request runs the quick benchmarks on all four runners and holds
 the signal side to [`perf/baselines.json`](../perf/baselines.json): one
 entry per distro, processor, CPU feature level, VOLK profile and mode
-(`debian-trixie-x86-64-x86-64-v3-quick`, ...).
+(`debian-trixie-x86-64-x86-64-v4-quick`, ...).
 Each sdrdsp result says how it may move (its `guard` field):
 
 | Kind | Numbers | Fails when |
