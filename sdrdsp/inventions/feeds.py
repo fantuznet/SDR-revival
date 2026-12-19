@@ -33,6 +33,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import procio
+
 # Dire Wolf will not start without a config file: a receive-only one.
 WINDOWS = sys.platform == "win32"
 # Dire Wolf for Windows has no "null" output device: name the first sound card
@@ -149,11 +151,17 @@ class Pipe:
     def stop(self) -> None:
         if self.proc.poll() is None and WINDOWS:
             # No process groups to signal: end the shell and its pipe as a tree.
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(self.proc.pid)],
-                capture_output=True,
-                check=False,
-            )
+            # Its few status lines are never read: discard them, and do not let
+            # a wedged taskkill hold up shutdown.
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(self.proc.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=procio.TASKKILL_TIMEOUT,
+                )
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(5)
             return
