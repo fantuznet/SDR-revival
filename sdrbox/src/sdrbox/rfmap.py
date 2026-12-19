@@ -127,6 +127,31 @@ class _MapCache:
             self._size += len(body)
 
 
+async def _map_for_request(request, slot: Slot, compute, *args):
+    """A cached replacement never starts another worker to stop the old one.
+    Stop only the disconnected viewer's calculation, even across tabs.
+    """
+    owner = threading.Event()
+
+    async def disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        owner.set()
+        await asyncio.to_thread(slot.cancel, owner)
+
+    watcher = asyncio.create_task(disconnect())
+    try:
+        return await asyncio.to_thread(compute, *args, owner=owner)
+    except asyncio.CancelledError:
+        owner.set()
+        await asyncio.shield(asyncio.to_thread(slot.cancel, owner))
+        raise
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
 def make_extension(args, config, manager):
     from .extensions import Extension
 
@@ -274,6 +299,8 @@ def make_extension(args, config, manager):
             terrain: bool,
             spot: tuple[float, float] | None = None,
             elevation: bool = False,
+            *,
+            owner: threading.Event | None = None,
         ) -> tuple[bytes, bool]:
             box = location()
             here = spot or box
@@ -318,7 +345,7 @@ def make_extension(args, config, manager):
                 argv.append("--terrain")
             if elevation:
                 argv.append("--elevation")
-            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True)
+            res = sdrdsp_json(argv, TIMEOUT_S, slot=self.slot, replace=True, owner=owner)
             if (res.get("source") == "demo" and not demo) or "measured_db" not in (
                 res.get("layers") or {}
             ):
@@ -341,8 +368,8 @@ def make_extension(args, config, manager):
         def routes(self, app):
             from fastapi import HTTPException, Request, Response
 
-            @app.get("/api/rfmap")
             async def rfmap(
+                request,
                 freq: str = "145M",
                 radius: str = "15k",
                 cells: int = 61,
@@ -367,7 +394,9 @@ def make_extension(args, config, manager):
                 count = max(1, min(int(count), 10))
                 spot = check_spot(lat, lon)
                 try:
-                    body, hit = await asyncio.to_thread(
+                    body, hit = await _map_for_request(
+                        request,
+                        self.slot,
                         self.compute,
                         str(int(hz)),
                         radius,
@@ -388,6 +417,9 @@ def make_extension(args, config, manager):
                         "Cache-Control": "no-store",
                     },
                 )
+
+            rfmap.__annotations__["request"] = Request
+            app.get("/api/rfmap")(rfmap)
 
             def check_spot(lat, lon) -> tuple[float, float] | None:
                 if lat is None and lon is None:

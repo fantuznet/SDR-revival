@@ -111,6 +111,7 @@ class Slot:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
+        self._owner: threading.Event | None = None
         self.what = ""
         self.since = 0.0
 
@@ -124,8 +125,19 @@ class Slot:
         with self._lock:
             return self._proc is not None
 
-    def start(self, argv: list[str], what: str, replace: bool, **popen) -> subprocess.Popen:
+    def start(
+        self,
+        argv: list[str],
+        what: str,
+        replace: bool,
+        *,
+        owner: threading.Event | None = None,
+        **popen,
+    ) -> subprocess.Popen:
         with self._lock:
+            # A disconnected request must neither launch nor replace a newer job.
+            if owner is not None and owner.is_set():
+                raise PanelError("cancelled")
             if self._proc is not None:
                 if not replace:
                     raise PanelError(
@@ -134,6 +146,7 @@ class Slot:
                     )
                 self._stop_locked()
             self._proc = subprocess.Popen(argv, **(oscompat.GROUP | popen))
+            self._owner = owner
             self.what, self.since = what, time.time()
             return self._proc
 
@@ -142,11 +155,13 @@ class Slot:
         with self._lock:
             if self._proc is not proc:
                 return True  # cancelled or replaced while its pipes were draining
-            self._proc = None
+            self._proc = self._owner = None
             return False
 
-    def cancel(self) -> bool:
+    def cancel(self, owner: threading.Event | None = None) -> bool:
         with self._lock:
+            if owner is not None and owner is not self._owner:
+                return False
             return self._stop_locked()
 
     def _stop_locked(self) -> bool:
@@ -155,7 +170,7 @@ class Slot:
             return False
         with contextlib.suppress(OSError):
             oscompat.signal_group(proc.pid, oscompat.SIGKILL, fallback=proc.kill)
-        self._proc = None
+        self._proc = self._owner = None
         return True
 
 
@@ -164,6 +179,7 @@ def sdrdsp_json(
     timeout: float = TIMEOUT_S,
     slot: Slot | None = None,
     replace: bool = False,
+    owner: threading.Event | None = None,
 ) -> dict:
     """Run `python3 -m sdrdsp.panel ARGS` and return its JSON; PanelError on failure.
 
@@ -178,7 +194,7 @@ def sdrdsp_json(
 
     def start(cmd, **kwargs):
         nonlocal proc
-        proc = slot.start(cmd, " ".join(args[:2]), replace, **kwargs)
+        proc = slot.start(cmd, " ".join(args[:2]), replace, owner=owner, **kwargs)
         return proc
 
     if not _panel_slots.acquire(blocking=False):
