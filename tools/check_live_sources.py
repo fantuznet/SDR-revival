@@ -11,6 +11,7 @@ a source that should always return data returned nothing or failed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -29,6 +30,7 @@ from sdrbox.processio import bounded_run
 from sdrdsp import spacewx
 from sdrdsp.context import sources
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
+from sdrdsp.rfmap import hearham
 from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
@@ -139,7 +141,15 @@ def main() -> int:
         cwd=str(Path(__file__).resolve().parent.parent),
     )
     if feed.timed_out or feed.error or feed.returncode:
-        rows.append(("HearHam", 0, f"{time.monotonic() - t:.1f} s", "download or parser failed"))
+        # Only report fixed diagnostics. The worker may have seen untrusted text.
+        detail = "worker or response validation failed"
+        if feed.timed_out:
+            detail = "45 s worker deadline exceeded"
+        else:
+            with contextlib.suppress(ValueError):
+                if json.loads(feed.stdout) == {"error": hearham.DOWNLOAD_ERROR}:
+                    detail = "connection or transfer failed"
+        rows.append(("HearHam", 0, f"{time.monotonic() - t:.1f} s", detail))
         failed += 1
     else:
         count = len(json.loads(feed.stdout)["sites"])

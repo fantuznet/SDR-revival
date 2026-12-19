@@ -150,8 +150,10 @@ Daily updates are off by default. Once enabled, the dashboard service
 checks for a due download after a restart and refreshes the cache even
 with the browser closed. It pauses without a saved position, in simulation,
 with saved space weather responses or with `--spacewx-offline`. A failed
-refresh keeps the last good copy. New download attempts are limited to
-one per hour. **Stop daily updates** keeps the offline copy. **Forget
+refresh keeps the last good copy. The box starts at most one refresh
+per hour. If a connection times out, resets or loses its route before a
+response arrives, it retries once within the same 45-second limit.
+**Stop daily updates** keeps the offline copy. **Forget
 HearHam** stops updates and removes that copy. Neither changes your
 manual entries, OpenStreetMap areas or survey readings.
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import os
 import stat
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -18,6 +20,7 @@ CACHE_BYTES = 8 << 20
 MAX_ROW_BYTES = 16 << 10
 MAX_ROWS = 50_000
 IO_TIMEOUT = 10
+DOWNLOAD_ERROR = "could not download the HearHam directory"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -137,8 +140,25 @@ def _parse(stream, length=None) -> list[dict]:
     return list(unique.values())
 
 
+def _open(request):
+    """Retry one lost connection before a response, inside the same worker deadline."""
+    opener = urllib.request.build_opener(_NoRedirect())
+    try:
+        return opener.open(request, timeout=IO_TIMEOUT)
+    except urllib.error.HTTPError:
+        raise
+    except OSError as exc:
+        cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        if not isinstance(cause, (TimeoutError, ConnectionResetError)) and getattr(
+            cause, "errno", None
+        ) not in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+            raise
+    time.sleep(1)
+    return opener.open(request, timeout=IO_TIMEOUT)
+
+
 def download() -> list[dict]:
-    """Fetch once in the time-limited RF Map worker. Never return a partial feed."""
+    """Read at most one response body. Never return a partial feed."""
     request = urllib.request.Request(
         ENDPOINT,
         headers={
@@ -148,9 +168,7 @@ def download() -> list[dict]:
         },
     )
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(
-            request, timeout=IO_TIMEOUT
-        ) as response:
+        with _open(request) as response:
             headers = response.headers
             if (
                 response.status != 200
@@ -170,7 +188,7 @@ def download() -> list[dict]:
         exc.close()
         raise ValueError(f"HearHam returned HTTP {exc.code}") from None
     except (OSError, http.client.HTTPException) as exc:
-        raise ValueError("could not download the HearHam directory") from exc
+        raise ValueError(DOWNLOAD_ERROR) from exc
 
 
 def cached(folder: Path):

@@ -1,9 +1,12 @@
 """Synthetic public directory records, no network or attached radio."""
 
+import errno
 import io
 import json
+import ssl
 import urllib.error
 from email.message import Message
+from unittest.mock import Mock
 
 import pytest
 
@@ -142,21 +145,66 @@ def test_fixed_endpoint_and_response_limits(monkeypatch, status, mime, encoding,
     assert response.closed
 
 
-@pytest.mark.parametrize("redirect", [True, False])
-def test_network_errors_do_not_expose_response_body(monkeypatch, redirect):
-    body = io.BytesIO(b"untrusted response")
+def fake_opener(monkeypatch, *results):
+    opener = Mock()
+    opener.open.side_effect = results
+    monkeypatch.setattr(urllib.request, "build_opener", lambda handler: opener)
+    return opener
 
-    class Opener:
-        def open(self, request, timeout):
-            if redirect:
-                raise urllib.error.HTTPError(request.full_url, 302, "moved", {}, body)
+
+@pytest.mark.parametrize("code", [302, 429, 503])
+def test_http_errors_close_without_retry_or_exposing_body(monkeypatch, code):
+    body = io.BytesIO(b"untrusted response")
+    error = urllib.error.HTTPError(hearham.ENDPOINT, code, "untrusted message", {}, body)
+    opener = fake_opener(monkeypatch, error)
+    with pytest.raises(ValueError, match=f"^HearHam returned HTTP {code}$"):
+        hearham.download()
+    assert body.closed and opener.open.call_count == 1
+
+
+def test_temporary_open_failure_retries_only_once(monkeypatch):
+    waits = []
+    monkeypatch.setattr(hearham.time, "sleep", waits.append)
+    response = io.BytesIO(feed(row()))
+    response.status = 200
+    response.headers = Message()
+    response.headers["Content-Type"] = "application/json"
+    opener = fake_opener(monkeypatch, urllib.error.URLError(TimeoutError()), response)
+    assert hearham.download()[0]["freq"] == 145_625_000
+    assert response.closed and opener.open.call_count == 2
+    for call in opener.open.call_args_list:
+        assert call.args[0].full_url == hearham.ENDPOINT
+        assert call.kwargs["timeout"] == hearham.IO_TIMEOUT
+
+    opener = fake_opener(monkeypatch, ConnectionResetError(), TimeoutError())
+    with pytest.raises(ValueError, match="could not download"):
+        hearham.download()
+    assert opener.open.call_count == 2
+    unreachable = urllib.error.URLError(OSError(errno.ENETUNREACH, "unreachable"))
+    opener = fake_opener(monkeypatch, unreachable, unreachable)
+    with pytest.raises(ValueError, match="could not download"):
+        hearham.download()
+    assert opener.open.call_count == 2 and waits == [1, 1, 1]
+
+
+def test_tls_failure_and_interrupted_body_do_not_retry(monkeypatch):
+    opener = fake_opener(monkeypatch, urllib.error.URLError(ssl.SSLCertVerificationError()))
+    with pytest.raises(ValueError, match="could not download"):
+        hearham.download()
+    assert opener.open.call_count == 1
+
+    class Interrupted(io.BytesIO):
+        def read(self, size):
             raise TimeoutError
 
-    monkeypatch.setattr(hearham.urllib.request, "build_opener", lambda handler: Opener())
-    with pytest.raises(ValueError, match="HearHam"):
+    response = Interrupted()
+    response.status = 200
+    response.headers = Message()
+    response.headers["Content-Type"] = "application/json"
+    opener = fake_opener(monkeypatch, response)
+    with pytest.raises(ValueError, match="could not download"):
         hearham.download()
-    if redirect:
-        assert body.closed
+    assert response.closed and opener.open.call_count == 1
 
 
 def test_cache_automatic_directory_and_manual_precedence(tmp_path, monkeypatch):
