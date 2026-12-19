@@ -22,9 +22,12 @@ sudo sdrbox clean                # do it (the timer runs this every hour)
 sdrbox clean --last              # the last run's result
 ```
 
-**Free space.** When the data disk or the system disk has less free space
-than `MIN_FREE_GB` in `/etc/sdr-box.conf` (20 GB; on a small disk 15 % of
-it), it frees space in this order and stops as soon as there is enough:
+**Free space.** Set `MIN_FREE_GB` in `/etc/sdr-box.conf` to a non-negative
+whole number of GB. The default is 20 GB, capped at 15% of each disk.
+The controller logs and ignores invalid entries. The shell scripts reject
+the file until you correct them. If either the data disk or system disk
+falls below the threshold, cleanup follows the steps below until it frees
+enough space.
 
 1. downloaded package files (`apt-get clean`);
 2. Docker image layers nothing uses (`docker image prune`, dangling only:

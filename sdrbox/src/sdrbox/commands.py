@@ -813,10 +813,10 @@ def restarts(st: Station) -> bool:
     return st.run != "recorder"
 
 
-def demo_command(st: Station) -> list[str]:
+def demo_command(st: Station, s: Settings) -> list[str]:
     """A stand-in job: prints one JSON line every few seconds."""
     if st.run == "sdrdsp":
-        return sdrdsp_jobs.demo_command(st)
+        return sdrdsp_jobs.demo_command(st, s)
     sample = _DEMO_OUTPUT.get(decoder_name(st.decoder), {"note": f"{st.run} running"})
     code = (
         "import json,random,sys,time\n"
@@ -848,7 +848,7 @@ def build(
         except ValueError as exc:
             raise CommandError(f"station {st.name!r}: {exc}") from None
     if argv is not None and s.demo:
-        return demo_command(st)
+        return demo_command(st, s)
     return argv
 
 

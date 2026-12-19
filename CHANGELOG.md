@@ -81,6 +81,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- GPS capture and clock correction now release only their own hold on the
+  radio. GPS help and simulated recordings use the configured data folder.
+  The controller and setup scripts both require whole, non-negative GB
+  for `MIN_FREE_GB`.
 - Use elapsed time for TX guard expiry so clock adjustments cannot shorten
   or extend a pause. Editing the transmit frequency cancels confirmation
   on the first keystroke.

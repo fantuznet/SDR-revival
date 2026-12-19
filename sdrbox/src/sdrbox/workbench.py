@@ -681,7 +681,7 @@ class Replays:
             if self.settings.demo:
                 from .commands import demo_command
 
-                argv, decoder = demo_command(st), st.decoder or "sdrdsp"
+                argv, decoder = demo_command(st, self.settings), st.decoder or "sdrdsp"
                 argv = [*argv[:2], argv[2].replace("while True:", "for _ in range(3):")]
             else:
                 argv, decoder = replay_plan(st, capture, self.settings, realtime)
