@@ -121,7 +121,7 @@ class MetricsExtension(Extension):
         manager: Any,
         data_dir: Path | None = None,
         kernel_cmd: Sequence[str] | None = KERNEL_CMD,
-        min_free_gb: float = 20.0,
+        min_free_gb: float | None = None,
         sys_class: Path = Path("/sys/class"),
         proc: Path = Path("/proc"),
         gpu: Any = None,
@@ -230,6 +230,16 @@ class MetricsExtension(Extension):
             return None
         return usage.free, usage.total
 
+    def min_free_bytes(self, total: int) -> int:
+        """Free space the disk check asks for: --min-free-gb when given, else
+        what `sdrbox clean` frees up to (MIN_FREE_GB, at most 15 % of a small
+        disk), so the WARN clears once clean has run."""
+        if self.min_free_gb is not None:
+            return int(self.min_free_gb * 1e9)
+        from . import clean
+
+        return clean.min_free_bytes(total)
+
     def health(self) -> list[Result]:
         out: list[Result] = []
         with self._lock:
@@ -248,13 +258,14 @@ class MetricsExtension(Extension):
         disk = self.disk()
         if disk is not None:
             free_gb = disk[0] / 1e9
-            if free_gb < self.min_free_gb / 4:
+            want_gb = self.min_free_bytes(disk[1]) / 1e9
+            if free_gb < want_gb / 4:
                 out.append(
                     Result(
                         "disk", "free space", "FAIL", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
                     )
                 )
-            elif free_gb < self.min_free_gb:
+            elif free_gb < want_gb:
                 out.append(
                     Result(
                         "disk", "free space", "WARN", f"{free_gb:.1f} GB left (sudo sdrbox clean)"
@@ -388,7 +399,7 @@ def make_extension(args, config, manager) -> MetricsExtension | None:
         manager,
         data_dir=data_dir,
         kernel_cmd=kernel,
-        min_free_gb=getattr(args, "min_free_gb", 20.0),
+        min_free_gb=getattr(args, "min_free_gb", None),
     )
 
 
@@ -400,5 +411,9 @@ def add_serve_args(parser) -> None:
         help="command that follows the kernel log for USB errors ('' turns it off)",
     )
     parser.add_argument(
-        "--min-free-gb", type=float, default=20.0, help="warn below this much free disk"
+        "--min-free-gb",
+        type=float,
+        default=None,
+        help="warn below this much free disk, fail below a quarter of it (default: what "
+        "`sdrbox clean` keeps free: MIN_FREE_GB, at most 15%% of a small disk)",
     )

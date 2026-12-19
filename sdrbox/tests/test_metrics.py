@@ -74,6 +74,29 @@ def test_health_disk_levels(client, tmp_path, monkeypatch):
     assert e.health() == []
 
 
+def test_health_disk_threshold_matches_clean_by_default(client, tmp_path, monkeypatch):
+    """A 32 GB SD card with 6 GB free: clean has nothing to do (15 % cap), so the
+    health check must not WARN forever and send the user to clean."""
+    from sdrbox import wear
+
+    monkeypatch.setattr(wear, "conf_value", lambda key, default, conf=None: default)
+    m = client.manager
+    e = ext_for(m, tmp_path)  # no --min-free-gb
+    assert e.min_free_gb is None
+    card = int(32e9)
+    monkeypatch.setattr(e, "disk", lambda: (int(6e9), card))
+    assert [r for r in e.health() if r.device == "disk"] == []
+    monkeypatch.setattr(e, "disk", lambda: (int(3e9), card))  # below 15 % = 4.8 GB
+    assert [r.status for r in e.health() if r.device == "disk"] == ["WARN"]
+    monkeypatch.setattr(e, "disk", lambda: (int(1e9), card))  # below a quarter of that
+    assert [r.status for r in e.health() if r.device == "disk"] == ["FAIL"]
+    # A big disk keeps MIN_FREE_GB (20 GB by default).
+    monkeypatch.setattr(e, "disk", lambda: (int(15e9), int(1e12)))
+    assert [r.status for r in e.health() if r.device == "disk"] == ["WARN"]
+    monkeypatch.setattr(wear, "conf_value", lambda key, default, conf=None: "10")
+    assert [r for r in e.health() if r.device == "disk"] == []
+
+
 def test_broken_extra_check_is_reported(client):
     m = client.manager
     m.health_checks.append(lambda: 1 / 0)
