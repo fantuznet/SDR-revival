@@ -18,6 +18,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Manual CSV listings take priority for matching entries.
 - Show explicitly tagged OpenStreetMap repeater outputs in RF Map. Keep
   amateur sites with unknown frequencies visible as landmarks.
+- Measure recordings on the Lab page's capture waterfall. Hover reads
+  frequency, time and level; a dragged box gives Δt, bandwidth and a symbol
+  rate. Zoom recomputes any time slice at full resolution.
+- Stop a running replay from the Runs panel. Write a finished replay's
+  decodes into its recording as SigMF annotations, or remove them again
+  (`POST /api/captures/{id}/annotate`).
 
 ### Fixed
 
@@ -25,6 +31,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   its radio. A refused Listen request preserves the previous settings.
 - Limit dashboard clock probes to configured idle local radios. A station
   taking over a radio stops its clock helper before reusing the device.
+- Accept the id printed by `sdrbox captures list` in `captures show`,
+  `captures annotate` and `replay`. Ids were never found before; only paths
+  worked.
 
 ## [0.15.0] - 2026-12-19
 

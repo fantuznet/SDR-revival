@@ -309,6 +309,24 @@ def _captures_replay_and_compare(page, server, before):
     row.click()
     expect(page.locator("#wb-axis")).to_contain_text("145.6200 MHz", timeout=30000)
     expect(page.locator("#wb-station option:not([disabled])")).to_contain_text(["watch-2m"])
+    # The waterfall measures: hover reads out frequency, time and level; a
+    # dragged box gives its time, bandwidth and symbol rate; zoom recomputes it.
+    wf = page.locator("#wb-wf")
+    wf.scroll_into_view_if_needed()
+    box = wf.bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.2)
+    expect(page.locator("#wb-cursor")).to_contain_text("MHz")
+    expect(page.locator("#wb-cursor")).to_contain_text("dB")
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.6, steps=4)
+    page.mouse.up()
+    expect(page.locator("#wb-measure")).to_contain_text("Δt")
+    page.fill("#wb-syms", "4")
+    expect(page.locator("#wb-measure")).to_contain_text("4 symbols")
+    page.click("#wb-zoomsel")
+    expect(page.locator("#wb-axis")).to_contain_text("of 1.000 s", timeout=30000)
+    page.click("#wb-full")
+    expect(page.locator("#wb-axis")).not_to_contain_text("of 1.000 s", timeout=30000)
     for _ in range(2):  # demo mode: the stand-in job prints sample decodes
         page.click("#wb-replay")
         expect(page.locator("#wb-err")).to_contain_text("started")
@@ -321,6 +339,14 @@ def _captures_replay_and_compare(page, server, before):
     runs.nth(1).check()
     page.click("#wb-compare")
     expect(page.locator("#wb-out")).to_contain_text("Decodes")
+    # A finished replay of the open recording can be written into it.
+    newest = page.locator("#wb-runs a[data-show]").first
+    expect(page.locator("#wb-runs button[data-stop]")).to_have_count(0, timeout=20000)
+    newest.click()
+    page.click("#wb-ann")
+    expect(page.locator("#wb-ann-msg")).to_contain_text("in the file", timeout=15000)
+    page.click("#wb-ann-rm")
+    expect(page.locator("#wb-ann-msg")).to_contain_text("removed")
     show(page, "#perf-host")
     expect(page.locator("#perf-host")).to_contain_text("This machine")
 

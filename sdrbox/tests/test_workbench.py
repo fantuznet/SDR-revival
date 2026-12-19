@@ -697,3 +697,93 @@ def test_fmt_helpers():
     assert wb._fmt_ts(None) == "-"
     assert wb._device_source({}) == "?"
     time.sleep(0)
+
+
+def test_annotate_api_writes_replaces_and_removes_a_replays_decodes(served):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    path = c.get(f"/api/captures/{cid}").json()["path"]
+    run_id = c.store.start_run("replay", "cw", path, {})
+    c.store.add(
+        "cw", {"event": "morse", "text": "CQ", "t": 0.05, "duration_s": 0.01}, run_id=run_id
+    )
+    c.store.add("cw", {"event": "morse", "text": "no time"}, run_id=run_id)
+    # A running replay is refused: its decodes are not all in yet.
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": run_id}).status_code == 409
+    c.store.end_run(run_id, "done", {})
+    r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"run": run_id, "written": 1, "skipped": 1, "total": 1}
+    # The same run again replaces its annotations instead of adding a copy.
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": run_id}).json()["total"] == 1
+    meta = c.get(f"/api/captures/{cid}").json()["meta"]
+    assert meta["annotations"][0]["core:label"] == "CQ"
+    assert meta["annotations"][0]["sdrbox:source"] == f"run:{run_id}"
+    assert c.get("/api/captures").json()["items"][0]["annotations"] == 1
+    gone = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id, "remove": True})
+    assert gone.status_code == 200 and gone.json()["total"] == 0
+    assert c.get(f"/api/captures/{cid}").json()["meta"]["annotations"] == []
+
+
+def test_annotate_api_refuses_runs_of_other_sources_and_bad_input(served):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    live = c.store.start_run("live", "cw", "rtl (rtlsdr:00000001)", {})
+    c.store.end_run(live, "stopped", {})
+    other = c.store.start_run("replay", "cw", "/elsewhere/x.sigmf-meta", {})
+    c.store.end_run(other, "done", {})
+    for run_id in (live, other):
+        r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+        assert r.status_code == 409 and "not a replay of this recording" in r.json()["detail"]
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": 999}).status_code == 404
+    assert c.post(f"/api/captures/{cid}/annotate", json={"run": "x"}).status_code == 422
+    assert c.post(f"/api/captures/{cid}/annotate", json={}).status_code == 422
+    assert c.post("/api/captures/nope/annotate", json={"run": live}).status_code == 404
+
+
+def test_annotate_api_serialises_metadata_rewrites_and_releases_on_error(served, monkeypatch):
+    c = served
+    cid = c.get("/api/captures").json()["items"][0]["id"]
+    path = c.get(f"/api/captures/{cid}").json()["path"]
+    run_id = c.store.start_run("replay", "cw", path, {})
+    c.store.end_run(run_id, "done", {})
+    c.ext._annotate_lock.acquire()
+    try:
+        r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+        assert r.status_code == 429
+    finally:
+        c.ext._annotate_lock.release()
+
+    def broken(*a, **kw):
+        raise wb.WorkbenchError("metadata must be a single-link regular file")
+
+    monkeypatch.setattr(wb, "write_annotations", broken)
+    r = c.post(f"/api/captures/{cid}/annotate", json={"run": run_id})
+    assert r.status_code == 422 and "single-link" in r.json()["detail"]
+    assert not c.ext._annotate_lock.locked()
+
+
+def test_cli_resolves_capture_ids_from_the_list(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    path = write_capture(data / "recordings" / "sub", seconds=0.1)
+    extra = write_capture(tmp_path / "archive", name="old", seconds=0.1)
+    conf = tmp_path / "s.yaml"
+    conf.write_text(json.dumps({**STATIONS, "store": {"path": str(tmp_path / "db.sqlite")},
+                                "workbench": {"captures": [str(tmp_path / "archive")]}}))  # fmt: skip
+    base = ["--config", str(conf)]
+    code, text = run(*base, "captures", "list", "--data-dir", str(data), "--json")
+    ids = {json.loads(line)["name"]: json.loads(line)["id"] for line in text.splitlines()}
+    assert set(ids) == {"aprs", "old"}
+    code, text = run(*base, "captures", "show", ids["aprs"], "--data-dir", str(data))
+    assert code == 0 and json.loads(text)["path"] == str(path)
+    # Folders from `workbench: captures:` are searched too, as in the list.
+    code, text = run(*base, "captures", "show", ids["old"], "--data-dir", str(data))
+    assert code == 0 and json.loads(text)["path"] == str(extra)
+    code, text = run(*base, "captures", "show", "0123456789ab", "--data-dir", str(data))
+    assert code == 2 and "no capture" in text
+    # A path still works and does not need the folders.
+    assert run("captures", "show", str(path))[0] == 0
+    code, text = run(
+        *base, "captures", "annotate", ids["aprs"], "--run", "7", "--data-dir", str(data)
+    )
+    assert code == 2 and "no run 7" in text
