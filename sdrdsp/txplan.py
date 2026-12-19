@@ -20,7 +20,7 @@ import re
 import numpy as np
 
 from . import morse
-from .bands import check_tx
+from .bands import TxNotAllowed, check_tx
 
 AUDIO_RATE = 48000
 MCW_TONE = 800.0
@@ -33,6 +33,12 @@ MODES = ("cw", "nbfm", "aprs", "playback")
 DEFAULT_MAX_SECONDS = 300.0
 # Sample rates each radio can send (playback goes out at the recording's rate).
 TX_RATES = {"hackrf": (2e6, 20e6), "bladerf": (0.16e6, 40e6)}
+# The signal (offset from the LO plus half its width) must stay inside this
+# fraction of the TX rate: well short of Nyquist (0.5), where it would wrap,
+# and clear of the interpolation filters' transition band.
+OFFSET_FRACTION = 0.4
+DEFAULT_LO_OFFSET = 100e3
+DEFAULT_TX_RATE = 2e6
 
 CALL_RE = re.compile(r"^[A-Z0-9]{1,2}[0-9][A-Z0-9]{0,4}(-([0-9]|1[0-5]))?$")
 
@@ -135,11 +141,45 @@ def occupied_bw(mode, rate=None):
     raise PlanError(f"mode must be one of {', '.join(MODES)}")
 
 
-def plan(freq, mode, lo_offset, rate=None):
-    """Validate and return (lo frequency, band). Playback: LO at the centre."""
-    lo = freq if mode == "playback" else freq - lo_offset
-    band = check_tx(freq, lo, occupied_bw(mode, rate))
-    return lo, band
+def _check_offset(freq, lo, bw, tx_rate):
+    """The signal must sit well inside the TX sample rate around the LO.
+
+    The baseband is shifted by freq - lo at tx_rate; past Nyquist that shift
+    wraps round and the signal goes out somewhere the band check never saw
+    (--lo-offset 1.5M at 2 MS/s puts it 2 MHz below the checked frequency).
+    """
+    if tx_rate is None:
+        return
+    if not tx_rate > 0:
+        raise PlanError("the TX sample rate must be positive")
+    reach = abs(freq - lo) + bw / 2
+    if reach > OFFSET_FRACTION * tx_rate:
+        raise PlanError(
+            f"the signal would sit {reach / 1e3:g} kHz from the LO, more than "
+            f"{OFFSET_FRACTION:g} x the {tx_rate / 1e6:g} MS/s TX rate: lower --lo-offset "
+            "or raise --rate"
+        )
+
+
+def plan(freq, mode, lo_offset, rate=None, tx_rate=None):
+    """Validate and return (lo frequency, band). Playback: LO at the centre.
+
+    The LO goes lo_offset below the signal; when that would leave the band
+    (the CW segment at the bottom of 2 m), it goes lo_offset above instead.
+    `tx_rate` (not playback) is the rate the baseband is sent at.
+    """
+    bw = occupied_bw(mode, rate)
+    if mode == "playback":
+        return freq, check_tx(freq, freq, bw)
+    sides = [freq - lo_offset] if lo_offset == 0 else [freq - lo_offset, freq + lo_offset]
+    refused = None
+    for lo in sides:
+        _check_offset(freq, lo, bw, tx_rate)
+        try:
+            return lo, check_tx(freq, lo, bw)
+        except TxNotAllowed as exc:
+            refused = refused or exc
+    raise refused
 
 
 def recording_info(base):
@@ -169,7 +209,8 @@ def summary(
     mode,
     call,
     *,
-    lo_offset=100e3,
+    lo_offset=DEFAULT_LO_OFFSET,
+    tx_rate=DEFAULT_TX_RATE,
     carrier_s=5.0,
     wpm=18,
     text="",
@@ -185,19 +226,23 @@ def summary(
     call = callsign(call)
     rate = None
     rec = None
+    kind = str(device).partition(":")[0].lower()
+    lo_rate, hi_rate = TX_RATES.get(kind, (0, float("inf")))
+    if mode != "playback" and not lo_rate <= tx_rate <= hi_rate:
+        raise PlanError(
+            f"--rate {tx_rate / 1e6:g} MS/s: {kind} sends {lo_rate / 1e6:g}-{hi_rate / 1e6:g} MS/s"
+        )
     if mode == "playback":
         if not recording:
             raise PlanError("playback needs --file <recording.sigmf-meta>")
         rec = recording_info(recording)
         rate = rec["sample_rate"]
-        kind = str(device).partition(":")[0].lower()
-        lo_rate, hi_rate = TX_RATES.get(kind, (0, float("inf")))
         if not lo_rate <= rate <= hi_rate:
             raise PlanError(
                 f"the recording is {rate / 1e6:g} MS/s; {kind} sends "
                 f"{lo_rate / 1e6:g}-{hi_rate / 1e6:g} MS/s"
             )
-    lo, band = plan(freq, mode, lo_offset, rate)
+    lo, band = plan(freq, mode, lo_offset, rate, None if mode == "playback" else tx_rate)
     if mode in ("cw", "nbfm"):
         seconds = baseband_message(mode, call, carrier_s, wpm, text).size / AUDIO_RATE
         what = f"{'CW beacon' if mode == 'cw' else 'NBFM test tone'} with ID {call}"
@@ -210,6 +255,7 @@ def summary(
         what = f"IQ playback {rec['seconds']:.1f} s at {rate / 1e6:g} MS/s, CW ID {call}"
     if seconds > max_seconds:
         raise PlanError(f"{seconds:.0f} s is longer than the {max_seconds:.0f} s limit")
+    bw = occupied_bw(mode, rate)
     out = {
         "device": device,
         "mode": mode,
@@ -218,7 +264,12 @@ def summary(
         "band": band.name,
         "band_low": band.low,
         "band_high": band.high,
-        "occupied_bw": occupied_bw(mode, rate),
+        "occupied_bw": bw,
+        # Everything that goes on air, the LO leak included (the TX guard
+        # pauses receivers near any of it, not only near the centre).
+        "span_low": min(freq - bw / 2, lo),
+        "span_high": max(freq + bw / 2, lo),
+        "tx_rate": rate if mode == "playback" else tx_rate,
         "seconds": round(seconds, 2),
         "callsign": call,
         "what": what,

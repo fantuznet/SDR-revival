@@ -14,8 +14,9 @@ latest if the transmitter never says it is done.
       pause: [vhf-uhf]     # always pause these during any transmission
       max_seconds: 900     # resume by themselves after this long
 
-API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60},
-POST /api/tx/end, GET /api/tx. Stations whose frequency sdrbox cannot
+API: POST /api/tx/begin {"freq": 145500000, "device": "hackrf", "seconds": 60}
+(optional "low"/"high": the whole span on air, LO leak included), POST
+/api/tx/end, GET /api/tx. Both POSTs answer 409 while the TX page transmits. Stations whose frequency sdrbox cannot
 know (sdrdsp multi) are paused to be safe. Filters and attenuators are
 still needed: see docs/rf-frontend.md.
 
@@ -117,8 +118,17 @@ def station_ranges(st: Station, config: Config) -> list[tuple[int, int]] | None:
     return [(center - half, center + half)]
 
 
-def affected(config: Config, guard: GuardConfig, freq: int) -> dict[str, str]:
-    """Stations a transmission on freq would pause, with the reason for each."""
+def affected(
+    config: Config, guard: GuardConfig, freq: int, span: tuple[int, int] | None = None
+) -> dict[str, str]:
+    """Stations a transmission on freq would pause, with the reason for each.
+
+    `span` (low, high) is everything that goes on air, the LO leak included:
+    a 20 MS/s playback reaches 10 MHz either side of its centre, and the
+    guard distance counts from its edges, not from the centre.
+    """
+    low, high = span if span is not None else (freq, freq)
+    low, high = min(low, freq), max(high, freq)
     out: dict[str, str] = {}
     for st in config.stations.values():
         if st.name in guard.pause:
@@ -129,7 +139,7 @@ def affected(config: Config, guard: GuardConfig, freq: int) -> dict[str, str]:
             out[st.name] = "its band is not known"
             continue
         for lo, hi in ranges:
-            if lo - guard.guard <= freq <= hi + guard.guard:
+            if lo - guard.guard <= high and low <= hi + guard.guard:
                 out[st.name] = f"listens {format_hz(lo)}-{format_hz(hi)}"
                 break
     return out
@@ -194,7 +204,13 @@ class TxGuard(Extension):
                 return name
         return None
 
-    def begin(self, freq: int, device: str | None = None, seconds: float | None = None) -> dict:
+    def begin(
+        self,
+        freq: int,
+        device: str | None = None,
+        seconds: float | None = None,
+        span: tuple[int, int] | None = None,
+    ) -> dict:
         seconds = min(seconds or self.guard.max_seconds, self.guard.max_seconds)
         now = self.clock()
         with self._lock:
@@ -218,7 +234,7 @@ class TxGuard(Extension):
             quick = getattr(self.manager, "quick", {})
             if quick:  # stations started from a radio's menu are guarded the same
                 config = replace(config, stations={**quick, **config.stations})
-            for st, reason in affected(config, self.guard, freq).items():
+            for st, reason in affected(config, self.guard, freq, span).items():
                 if st in running and st not in s.paused:
                     self.manager.stop_station(st)
                     s.paused[st] = reason
@@ -293,6 +309,13 @@ class TxGuard(Extension):
                 "console": self.console.summary() if self.console is not None else None,
             }
 
+        def page_on_air() -> None:
+            # The TX page owns the session while it transmits: a second
+            # transmitter must not join it, and its end must not resume the
+            # receivers under the page's carrier. /api/tx/stop stops the page.
+            if self.console is not None and self.console.current is not None:
+                raise HTTPException(409, "the TX page is on air; stop it with /api/tx/stop")
+
         @app.post("/api/tx/begin")
         def tx_begin(body: Any = Body(None)):  # noqa: B008
             if not isinstance(body, dict) or "freq" not in body:
@@ -300,12 +323,19 @@ class TxGuard(Extension):
             try:
                 freq = parse_hz(body["freq"])
                 seconds = float(body["seconds"]) if body.get("seconds") else None
+                span = None
+                if body.get("low") is not None or body.get("high") is not None:
+                    span = (parse_hz(body.get("low", freq)), parse_hz(body.get("high", freq)))
+                    if not span[0] <= freq <= span[1]:
+                        raise ValueError("low <= freq <= high")
             except (TypeError, ValueError) as exc:
                 raise HTTPException(400, str(exc)) from None
-            return self.begin(freq, body.get("device"), seconds)
+            page_on_air()
+            return self.begin(freq, body.get("device"), seconds, span)
 
         @app.post("/api/tx/end")
         def tx_end():
+            page_on_air()
             return self.end()
 
         if self.console is not None:

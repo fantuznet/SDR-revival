@@ -281,6 +281,29 @@ def test_tx_plan_modes():
         txplan.aprs_message("HB9GUS", "", packets=9)
 
 
+def test_tx_plan_lo_side_and_offset_limits():
+    from sdrdsp import txplan
+
+    # 144.050 MHz CW (2 m CW segment): 100 kHz below leaves the band, so above.
+    cw = txplan.summary("hackrf", 144.05e6, "cw", "HB9GUS")
+    assert cw["lo"] == 144.15e6 and cw["band"] == "2 m"
+    assert (cw["span_low"], cw["span_high"]) == (144.05e6 - 250, 144.15e6)
+    assert txplan.summary("hackrf", 145.5e6, "cw", "HB9GUS")["lo"] == 145.4e6  # below first
+    with pytest.raises(bands.TxNotAllowed):  # the signal itself crosses 144.000 MHz
+        txplan.summary("hackrf", 144.0002e6, "cw", "HB9GUS")
+    # Past Nyquist the offset wraps: LO 144.4 MHz + 1.5 MHz at 2 MS/s goes out
+    # at 143.9 MHz, which the band check (signal 145.9, LO 144.4) never saw.
+    with pytest.raises(txplan.PlanError, match="from the LO"):
+        txplan.summary("hackrf", 145.9e6, "cw", "HB9GUS", lo_offset=1.5e6)
+    ok = txplan.summary("hackrf", 145.9e6, "cw", "HB9GUS", lo_offset=1.5e6, tx_rate=4e6)
+    assert ok["lo"] == 144.4e6 and ok["tx_rate"] == 4e6
+    with pytest.raises(txplan.PlanError, match="sends 2-20 MS/s"):
+        txplan.summary("hackrf", 145.5e6, "nbfm", "HB9GUS", tx_rate=1e6)
+    with pytest.raises(txplan.PlanError, match="sends 2-20 MS/s"):
+        txplan.summary("hackrf", 145.5e6, "nbfm", "HB9GUS", tx_rate=40e6)
+    assert txplan.summary("bladerf", 145.5e6, "nbfm", "HB9GUS", tx_rate=0.5e6)
+
+
 def test_tx_plan_playback(tmp_path):
     from sdrdsp import txplan
 
@@ -317,6 +340,12 @@ def test_tx_check_command_needs_no_radio():
     assert r.returncode == 0 and json.loads(r.stdout)["band"] == "2 m"
     r = run("tx-test", "hackrf", "98.5M", "cw", "--callsign", "HB9GUS", "--check")
     assert r.returncode == 3 and not json.loads(r.stdout)["ok"]
+    r = run("tx-test", "hackrf", "145.9M", "cw", "--callsign", "HB9GUS", "--check",
+            "--lo-offset", "1.5M")  # fmt: skip
+    assert r.returncode == 3 and "from the LO" in json.loads(r.stdout)["refused"]
+    r = run("tx-test", "hackrf", "144.8M", "cw", "--callsign", "HB9GUS", "--check",
+            "--rate", "fast")  # fmt: skip
+    assert r.returncode == 3 and "--rate" in json.loads(r.stdout)["refused"]
     r = run("tx-test", "rtlsdr", "144.8M", "cw", "--callsign", "HB9GUS", "--check")
     assert r.returncode != 0 and "only hackrf and bladerf" in r.stderr
     r = run("tx-bands")
