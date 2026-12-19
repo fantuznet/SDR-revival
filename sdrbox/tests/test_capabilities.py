@@ -40,6 +40,13 @@ def test_ranges_follow_the_converter_boards():
     assert caps.ranges("funcube", {}) == []
 
 
+def test_antenna_power_and_reference_claims_are_model_specific():
+    airspy = caps.hardware_lines("airspy", [])
+    assert any("4.5 V" in line and "50 mA" not in line for line in airspy)
+    assert any("10 MHz" in line and "R2 only" in line for line in airspy)
+    assert any("50 mA max" in line for line in caps.hardware_lines("hackrf", []))
+
+
 def test_spyverter_only_when_the_device_says_so(client):
     from dataclasses import replace
 

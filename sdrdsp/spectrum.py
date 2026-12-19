@@ -169,7 +169,7 @@ def radio(
         from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_RX  # type: ignore[import-not-found]
     except ImportError as exc:
         raise SpectrumError("a radio needs SoapySDR's Python module (python3-soapysdr)") from exc
-    from .devices import parse_spec
+    from .devices import airspy_native_rate, parse_spec
 
     spec = parse_spec(spec_text)
     if spec.kind == "file":
@@ -183,15 +183,13 @@ def radio(
             f"cannot open {spec_text}: {exc or 'not found'}. Is it plugged in, or held by "
             "another program (OpenWebRX+, SDR++, a decoder)?"
         ) from None
+    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
+        try:
+            airspy_native_rate(dev, SOAPY_SDR_RX, rate)
+        except ValueError as exc:
+            raise SpectrumError(str(exc)) from None
     for key, value in settings:
         dev.writeSetting(key, value)
-    if spec.kind == "airspy":  # an R2 ignores a Mini rate without a word
-        offered = [float(r) for r in dev.listSampleRates(SOAPY_SDR_RX, 0)]
-        if offered and not any(abs(rate - r) < 1 for r in offered):
-            raise SpectrumError(
-                f"this Airspy samples at {' or '.join(f'{r / 1e6:g}' for r in sorted(offered))} "
-                f"MS/s, not {rate / 1e6:g}"
-            )
     dev.setSampleRate(SOAPY_SDR_RX, 0, rate)
     confirm_rate(dev, SOAPY_SDR_RX, rate)
     dev.setFrequency(SOAPY_SDR_RX, 0, freq)
@@ -394,7 +392,7 @@ def open_stream(args) -> tuple[Iterator, dict]:
     elif args.source:
         if not args.freq:
             raise SpectrumError("a radio needs --freq")
-        from .devices import check_tuning, parse_spec
+        from .devices import airspy_rate, check_tuning, parse_spec
 
         spec = parse_spec(args.source)
         if spec.kind == "file":
@@ -405,6 +403,8 @@ def open_stream(args) -> tuple[Iterator, dict]:
         settings = _settings(args.setting)
         try:  # the frequency the radio tunes, with the converter boards set
             check_tuning(spec.kind, freq + up, rate, dict(settings))
+            if spec.kind == "airspy" and args.rate is None:
+                rate = airspy_rate(spec.soapy_args())
         except ValueError as exc:
             raise SpectrumError(str(exc)) from None
         src = radio(args.source, freq + up, rate, args.gain, n, args.fps, settings, args.ppm)

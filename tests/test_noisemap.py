@@ -56,13 +56,38 @@ def test_airspy_unknown_rates_fail_with_manual_hint(monkeypatch, captures, rates
     assert not captures
 
 
-def test_explicit_rate_bypasses_discovery_and_keeps_settings(monkeypatch, captures):
+def test_explicit_rate_skips_separate_probe_and_keeps_settings(monkeypatch, captures):
     monkeypatch.setattr(devices, "airspy_rate", lambda _: pytest.fail("unexpected rate probe"))
     main([
         "noisemap", "airspy", "--bands", "144M:146M", "--rate", "3M", "--gains", "15",
         "--setting", "biastee=true",
     ])  # fmt: skip
     assert len(captures) == 1 and captures[0][2:] == (3e6, 15, {"biastee": "true"})
+
+
+@pytest.mark.parametrize("args", [[], ["--rate", "3M"]])
+def test_noisemap_checks_the_open_airspy_before_power_even_after_a_probe(monkeypatch, args):
+    # The optional discovery sees a Mini. The opened radio is an R2 whose
+    # getSampleRate would echo any request, even an unsupported one.
+    monkeypatch.delenv(gainenv.ENV, raising=False)
+    opened = []
+
+    def radio(target):
+        opened.append(target)
+        rates = [3e6, 6e6] if not args and len(opened) == 1 else [2.5e6, 10e6]
+        return SimpleNamespace(
+            listSampleRates=lambda *_: rates,
+            getSampleRate=lambda *_: 3e6,
+            writeSetting=lambda *_: pytest.fail("applied power before checking the rate"),
+        )
+
+    monkeypatch.setitem(sys.modules, "SoapySDR", SimpleNamespace(Device=radio, SOAPY_SDR_RX=0))
+    with pytest.raises(SystemExit, match=r"2\.5 or 10 MS/s, not 3"):
+        main([
+            "noisemap", "airspy:serial=42", "--bands", "144M:146M", *args,
+            "--gains", "15", "--setting", "biastee=true",
+        ])  # fmt: skip
+    assert opened == ["driver=airspy,serial=42"] * (1 if args else 2)
 
 
 @pytest.mark.parametrize("device,rate", [("rtlsdr", 2.4e6), ("bladerf", 5e6), ("hackrf", 8e6)])

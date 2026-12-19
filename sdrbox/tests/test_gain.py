@@ -407,6 +407,30 @@ def test_band_change_means_a_new_tune(box):
     assert plan["needs_tune"] and plan["band"] == "ism868"
 
 
+def test_airspy_tune_does_not_force_r2_rate_on_a_mini(box):
+    m, ext = box
+    station = replace(m.config.stations["fixed"], gain=None)
+    m.config = replace(m.config, stations={**m.config.stations, "fixed": station})
+    plan = json.loads(Path(_hook(m, ext, "fixed")[5]).read_text())
+    assert plan["needs_tune"] and plan["rate"] is None
+    for rate in (plan["rate"], 6_000_000):
+        argv = gain.tune_argv(
+            "python",
+            "airspy:serial=42",
+            plan["freq"],
+            rate,
+            plan["candidates"],
+            mode="quick",
+            around=None,
+            policy=plan["policy"],
+            settings={},
+        )
+        if rate is None:
+            assert "--rate" not in argv
+        else:
+            assert argv[argv.index("--rate") + 1] == "6000000"
+
+
 # -- learning from traffic ---------------------------------------------------------------------
 
 

@@ -4,7 +4,7 @@
     sdrdsp autotune airspy 137.9M --mode full --band 137M:138M   every step
     sdrdsp autotune simulate 433.92M --scenario busy             no radio needed
 
-The radio is opened once and walked up a *ladder* of gain settings, from
+One open radio walks a *ladder* of gain settings, from
 least to most gain (sdrbox passes each radio's real stages with
 --candidates; without it the overall gain goes up in 3 dB steps). At every
 step a short capture gives:
@@ -211,12 +211,14 @@ class SoapyCapture:
     def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
         if soapy is None:
             import SoapySDR as soapy  # type: ignore[import-not-found]
-        from .devices import parse_spec
+        from .devices import airspy_native_rate, parse_spec
 
         self.soapy = soapy
         spec = parse_spec(spec_text)
         self.rx = soapy.SOAPY_SDR_RX
         self.dev = soapy.Device(spec.soapy_args())
+        if spec.kind == "airspy":
+            airspy_native_rate(self.dev, self.rx, rate)
         for k, v in {**spec.device.settings, **settings}.items():
             self.dev.writeSetting(k, str(v))
         self.dev.setSampleRate(self.rx, 0, rate)
@@ -444,20 +446,17 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
 
 
 def cmd_autotune(args) -> int:
+    from .devices import airspy_rate, parse_spec
     from .noisemap import centres as band_centres
     from .noisemap import parse_bands
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
-    rate = parse_hz(args.rate)
+    rate = parse_hz(args.rate) if args.rate is not None else 2.4e6
     if args.band:
         (lo, hi) = parse_bands(args.band)[0]
     else:
         lo = hi = freq
-    centres = [freq]
-    if args.mode == "full" and hi > lo:
-        cs = band_centres(lo, hi, rate)
-        centres = cs if len(cs) <= 3 else [cs[0], cs[len(cs) // 2], cs[-1]]
     ladder = json.loads(args.candidates) if args.candidates else None
     kind = "simulate" if args.device == "simulate" else args.device.partition(":")[0].lower()
     if ladder is None:
@@ -469,6 +468,16 @@ def cmd_autotune(args) -> int:
     for pair in args.setting or []:
         k, _, v = pair.partition("=")
         settings[k] = v
+    if kind == "airspy" and args.rate is None:
+        try:
+            rate = airspy_rate(parse_spec(args.device).soapy_args())
+        except ValueError as exc:
+            print(json.dumps({"event": "autotune", "error": f"cannot open the radio: {exc}"}))
+            return 1
+    centres = [freq]
+    if args.mode == "full" and hi > lo:
+        cs = band_centres(lo, hi, rate)
+        centres = cs if len(cs) <= 3 else [cs[0], cs[len(cs) // 2], cs[-1]]
     if kind == "simulate":
         radio = SimRadio(rate, args.scenario)
         radio.tune(centres[0])
@@ -500,13 +509,21 @@ def cmd_autotune(args) -> int:
     return 0
 
 
+def _run_cli(args) -> None:
+    # The shared dispatcher ignores handler return values. Preserve the
+    # structured JSON error for sdrbox and signal failure to shell callers.
+    status = cmd_autotune(args)
+    if status:
+        raise SystemExit(status)
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("autotune", help="best receive gain for a radio and band (receive only)")
     p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
     p.add_argument("freq", help="frequency to tune at, e.g. 144.8M")
     p.add_argument("--band", help="start:stop; full mode measures across it")
     p.add_argument("--mode", choices=["quick", "full"], default="quick")
-    p.add_argument("--rate", default="2.4M")
+    p.add_argument("--rate", help="sample rate (Airspy auto-detected, otherwise 2.4M)")
     p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
     p.add_argument(
         "--candidates",
@@ -518,4 +535,4 @@ def add_parser(sub) -> None:
     p.add_argument("--setting", action="append", metavar="KEY=VALUE")
     p.add_argument("--steps", action="store_true", help="print every measurement as it happens")
     p.add_argument("--scenario", choices=["quiet", "busy"], default="quiet", help="simulate only")
-    p.set_defaults(fn=cmd_autotune)
+    p.set_defaults(fn=_run_cli)

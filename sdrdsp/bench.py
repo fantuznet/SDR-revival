@@ -143,6 +143,12 @@ def stream_soapy(
 
     rx = soapy.SOAPY_SDR_RX
     sdr = soapy.Device(args)
+    # Noisemap opens a fresh device for each burst. Confirm the receiver's
+    # own rates on this handle, even for an explicit --rate or after a probe.
+    if any(k in ("driver=airspy", "remote:driver=airspy") for k in args.split(",")):
+        from .devices import airspy_native_rate
+
+        airspy_native_rate(sdr, rx, rate)
     for k, v in settings.items():
         sdr.writeSetting(k, str(v))
     sdr.setSampleRate(rx, 0, rate)

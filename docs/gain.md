@@ -116,7 +116,7 @@ background and changes the setting only with good evidence.
 
 ## How the tuner picks a step
 
-`sdrdsp autotune` opens the radio once and walks a *ladder* of settings
+`sdrdsp autotune` keeps the radio open while walking a *ladder* of settings
 from least to most gain. The ladders raise the front-end stages first
 (they set the noise figure) and the baseband stages last: the RTL tuner
 table, Airspy linearity 0 to 21, HackRF LNA 0 to 32 then VGA then LNA 40
@@ -140,6 +140,12 @@ them. The gain decision still uses the burst-resistant, per-bin
 for headroom. A full sweep reports the median density and highest
 spectral peak across tuning points for each gain. Older saved results
 without density show a dash until the next tune.
+
+Airspy tuning defaults to the lowest supported rate advertised by
+the receiver, usually 2.5 MS/s on an R2 or 3 MS/s on a Mini. An explicit
+`--rate` must also be advertised by the attached model. Spectrum and
+noise captures apply the same check before sending antenna power settings.
+The SoapyAirspy sample-rate readback alone can echo an unsupported request.
 
 A step is *usable* when nothing clips, peaks keep `headroom_db` (3 dB)
 below full scale, and no intermodulation or compression has started at it

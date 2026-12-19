@@ -422,3 +422,33 @@ def test_airspy_mini_rate_on_an_r2_is_refused(monkeypatch):
     monkeypatch.setitem(sys.modules, "SoapySDR", mod)
     with pytest.raises(sp.SpectrumError, match=r"2\.5 or 10 MS/s, not 3"):
         next(sp.radio("airspy", 100e6, 3e6, None, 1024, 10))
+
+
+@pytest.mark.parametrize("rates,expected", [([10e6, 2.5e6], 2.5e6), ([6e6, 3e6], 3e6)])
+def test_spectrum_auto_selects_native_airspy_rate(monkeypatch, rates, expected):
+    import types
+
+    from sdrdsp.__main__ import build_parser
+
+    class Airspy(FakeSoapy):
+        def listSampleRates(self, d, c):
+            return rates
+
+    mod = types.SimpleNamespace(Device=Airspy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    args = build_parser().parse_args(["spectrum", "--source", "airspy:serial=42", "--freq", "100M"])
+    source, header = sp.open_stream(args)
+    assert header["sample_rate"] == expected
+    assert len(next(source)[1]) == args.bins * args.average
+    source.close()
+
+
+def test_missing_airspy_rates_fail_before_settings(monkeypatch):
+    import types
+
+    mod = types.SimpleNamespace(Device=FakeSoapy, SOAPY_SDR_RX=0, SOAPY_SDR_CF32="CF32")
+    monkeypatch.setitem(sys.modules, "SoapySDR", mod)
+    FakeSoapy.log = []
+    with pytest.raises(sp.SpectrumError, match="did not advertise"):
+        next(sp.radio("airspy", 100e6, 2.5e6, None, 1024, 10, [("biastee", "true")]))
+    assert FakeSoapy.log == [("open", "driver=airspy")]
