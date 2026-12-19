@@ -245,7 +245,14 @@ else
 fi
 
 info "SoapySDR view"
-have SoapySDRUtil && SoapySDRUtil --find 2>/dev/null | grep -E 'driver|serial|label' | sed 's/^/  /'
+# One find per tested driver: a bare --find also probes desktop audio
+# (Pulse/JACK/ALSA errors in the journal), SSDP on the LAN and every other
+# installed module (#117).
+if have SoapySDRUtil; then
+  for d in "${PRESENT[@]}"; do
+    SoapySDRUtil --find="driver=$d" 2>/dev/null | grep -E 'driver|serial|label' | sed 's/^/  /'
+  done
+fi
 
 echo
 if [[ ! -e "$TMP/failed" ]]; then ok "All checks passed. Log: $LOG"; exit 0; fi

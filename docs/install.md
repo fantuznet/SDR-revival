@@ -233,7 +233,9 @@ that a station, OpenWebRX+ or SDR++ holds is not opened: it gets a WARN
 ("in use by another program") instead of a FAIL. With several RTL sticks,
 the free ones are still tested. Each radio tool is stopped after 60 seconds
 (`SDRBOX_TOOL_TIMEOUT`), a stream test after twice its length plus a minute,
-and the whole check after 20 minutes, so a hung radio cannot stall it.
+and the whole check after 20 minutes, so a hung radio cannot stall it. Its SoapySDR
+view asks only the drivers of the radios it tested
+(`SoapySDRUtil --find=driver=<name>`), not the audio and network modules.
 
 ```bash
 systemctl list-timers sdr-healthcheck.timer
