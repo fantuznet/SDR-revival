@@ -78,3 +78,63 @@ def test_walking_meter_uses_active_settings_only(page):
     page.click("#fx-mark")
     expect(page.locator("#fx-readings tr")).to_have_count(3)
     expect(page.locator("#fx-readings tr").last.locator("td").nth(2)).to_be_empty()
+
+
+def test_meter_drops_levels_on_disconnect_or_silence(page):
+    log_in(page)
+    go(page, "track")
+    show(page, "#fx-go")
+    expect(page.locator("#fx-radio option[value='rtl-3']")).to_be_attached(timeout=15000)
+    page.select_option("#fx-radio", "rtl-3")
+    page.fill("#fx-hunt", "reconnect")
+    # Keep the dashboard's status stream real. Control the Fox stream alone.
+    page.evaluate(
+        """() => {
+          const ES = window.EventSource;
+          window.EventSource = class extends ES {
+            constructor(url, ...args) {
+              if (!url.startsWith('/api/spectrum/stream?')) return new ES(url, ...args);
+              const stream = window.foxStream = new EventTarget();
+              stream.close = () => { stream.readyState = ES.CLOSED; };
+              stream.emit = (name, data) => stream.dispatchEvent(
+                new MessageEvent(name, {data: data && JSON.stringify(data)}));
+              stream.start = () => {
+                stream.readyState = ES.OPEN;
+                stream.emit('start', {label: 'test', frequency: 145750000,
+                  sample_rate: 2400000, bins: 2048});
+              };
+              stream.row = () => stream.emit('row', {
+                data: btoa('U'.repeat(2048)), min_db: -90, max_db: -30});
+              return stream;
+            }
+          };
+        }"""
+    )
+    page.click("#fx-go")
+    mark = page.locator("#fx-mark")
+    page.evaluate("foxStream.start(); foxStream.row()")
+    expect(mark).to_be_enabled()
+    page.evaluate("foxStream.readyState = EventSource.CONNECTING; foxStream.emit('error')")
+    expect(mark).to_be_disabled()
+    page.evaluate("foxStream.start()")
+    expect(mark).to_be_disabled()
+    page.evaluate("foxStream.row()")
+    expect(mark).to_be_enabled()
+    expect(mark).to_be_disabled(timeout=5000)  # no further rows
+    page.fill("#fx-lat", "47")
+    page.fill("#fx-lon", "8")
+    # If timers are throttled, Mark must still recheck the reading's age.
+    page.evaluate(
+        """() => {
+          foxStream.row();
+          const now = performance.now.bind(performance);
+          performance.now = () => now() + 3000;
+          try { document.getElementById("fx-mark").click(); }
+          finally { delete performance.now; }
+        }"""
+    )
+    expect(page.locator("#fx-readings tr").last.locator("td").nth(2)).to_be_empty()
+    expect(page.locator("#fx-plot rect")).to_have_count(0)
+    page.evaluate("foxStream.row()")
+    mark.click()
+    expect(page.locator("#fx-plot rect")).to_have_count(1)

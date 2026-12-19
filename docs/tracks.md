@@ -87,7 +87,7 @@ To get an alert when a watched sender returns, set `ident`, `back_after`
 | --- | --- |
 | Same flight | an ADS-B aircraft and the ACARS messages that name its flight number or ICAO hex |
 | Same operator | APRS stations of one callsign with different SSIDs (HB9XYZ-7, HB9XYZ-9) |
-| Several radios | one sender heard by two or more stations. Rankings use comparable mean levels and exclude audio units and periodic channel readings |
+| Several radios | one sender heard by two or more stations. A ranking requires comparable mean levels from every listed station. Audio units and periodic channel readings are excluded. |
 | Burst decoded | a signal-hunter catch that a decoder understood within 1.5 s and 300 kHz |
 | Together | two senders heard within 2 s of each other at least three times, and in most of the rarer one's bursts: a weather station's sensors, a pager group call |
 
@@ -136,6 +136,9 @@ For a walking hunt with an omnidirectional antenna, leave **Bearing** blank.
 Carry the receiver, keep its gain and antenna setup fixed, and update the
 coordinates at each stop before you press **Mark**. A change of frequency,
 radio or channel width stops the meter. Press **Start meter** to resume.
+If the stream disconnects or no fresh reading arrives for 1.5 seconds,
+the meter clears its level. You can still mark a position, bearing or note
+while waiting for the next reading.
 
 **Level by place** opens automatically for a hunt with positioned levels
 and no bearings. For a mixed hunt, tick the box to switch from the bearing

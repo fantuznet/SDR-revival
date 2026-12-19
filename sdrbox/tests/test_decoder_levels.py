@@ -144,3 +144,17 @@ def test_tracks_do_not_mix_bursts_and_channel_snapshots_or_guess_a_best_radio():
     rows.append((5, "live", "pager", "1", "", {"level_db": -10}))
     assert tracks.build(rows, now=6)["tracks"][0]["stations"]["live"]["level"] is None
     assert "live" not in tracks.one(rows, "pager", "1", now=6, window=3600)["levels"]
+
+
+def test_radio_ranking_requires_comparable_readings_from_every_station():
+    rows = [
+        (1, "a", "pager", "123", "", {"level_db": -19}),
+        (2, "b", "pager", "123", "", {"channel_dbfs": None}),
+    ]
+    assert tracks.build(rows, now=3)["links"][0]["best"] is None
+    rows.append((3, "c", "pager", "123", "", {"level_db": -15}))
+    assert tracks.build(rows, now=4)["links"][0]["best"] is None
+    rows.append((4, "b", "pager", "123", "", {"level_db": -9}))
+    assert tracks.build(rows, now=5)["links"][0]["best"] == "b"
+    rows.append((5, "b", "pager", "123", "", {"channel_dbfs": -12}))
+    assert tracks.build(rows, now=6)["links"][0]["best"] is None

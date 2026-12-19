@@ -462,16 +462,16 @@ def _radio_links(tracks: dict) -> list[dict]:
         ranked = []
         for n, s in t["stations"].items():
             lv = s["levels"]
-            ranked.append((sum(lv) / len(lv) if lv else -999.0, n, s["count"]))
+            ranked.append((sum(lv) / len(lv) if lv else None, n, s["count"]))
         # Dire Wolf's audio scale and periodic channel measurements do not
         # establish which receiver heard a particular packet best.
-        units = {s["unit"] for s in t["stations"].values() if s["levels"]}
-        comparable = len(units) == 1 and units.isdisjoint({"audio", "dBFS (channel)"})
+        # A ranking covers every listed receiver, including those without a level.
+        units = {s.get("unit") for s in t["stations"].values()}
+        comparable = len(units) == 1 and units.isdisjoint({None, "audio", "dBFS (channel)"})
         if comparable:
             ranked.sort(reverse=True)
-        best = ranked[0]
         why = ", ".join(
-            f"{n} {c}x" + (f" {lv:.1f} {t['stations'][n]['unit']}" if lv > -999 else "")
+            f"{n} {c}x" + (f" {lv:.1f} {t['stations'][n]['unit']}" if lv is not None else "")
             for lv, n, c in ranked
         )
         links.append(
@@ -479,7 +479,7 @@ def _radio_links(tracks: dict) -> list[dict]:
                 "type": "several radios",
                 "members": [_member(t)],
                 "stations": [n for _, n, _ in ranked],
-                "best": best[1] if comparable and best[0] > -999 else None,
+                "best": ranked[0][1] if comparable else None,
                 "why": why,
             }
         )
