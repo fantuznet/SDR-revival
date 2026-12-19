@@ -39,6 +39,7 @@ FILES=(
   /usr/lib/sdr-box/scripts/lib.sh
   /usr/lib/sdr-box/scripts/02-check-devices.sh
   /usr/lib/sdr-box/scripts/record-iq.sh
+  /usr/lib/sdr-box/scripts/build-from-source.sh
   /usr/lib/sdr-box/scripts/firewall.sh
   /usr/lib/sdr-box/scripts/soapyremote-guard.sh
   /etc/apt/sources.list.d/sdr-box-backports.sources
@@ -65,7 +66,7 @@ for d in "${DIRS[@]}"; do [[ -d $d ]] && todo+=("$d"); done
 pkgs=()
 if [[ $PACKAGES == 1 ]]; then
   for p in sdrdsp sdrbox sdr-box; do
-    dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null | grep -q '^[ir]' && pkgs+=("$p")
+    dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null | grep '^[ir]' >/dev/null && pkgs+=("$p")
   done
 fi
 

@@ -99,8 +99,7 @@ Pin-Priority: -1
 EOF
 }
 
-secure_boot() { have mokutil && mokutil --sb-state 2>/dev/null | grep -qi 'SecureBoot enabled'; }
-installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
+secure_boot() { have mokutil && mokutil --sb-state 2>/dev/null | grep -i 'SecureBoot enabled' >/dev/null; }
 
 if [[ $mode == dry-run ]]; then
   info "Plan for ${DISTRO} ${CODENAME}:"
@@ -125,7 +124,7 @@ if [[ $mode == check ]]; then
   if [[ $legacy == 1 ]]; then
     if [[ -f $PIN ]]; then ok "apt pin keeps 590+ away ($PIN)"; else fail "no apt pin ($PIN)"; bad=1; fi
   fi
-  if have vulkaninfo && vulkaninfo --summary 2>/dev/null | grep -qi 'NVIDIA'; then ok "Vulkan sees the card"
+  if have vulkaninfo && vulkaninfo --summary 2>/dev/null | grep -i 'NVIDIA' >/dev/null; then ok "Vulkan sees the card"
   else fail "Vulkan does not list the NVIDIA card (nvidia-vulkan-icd / libnvidia-gl-${branch:-580})"; bad=1; fi
   exit "$bad"
 fi
@@ -147,7 +146,7 @@ if [[ $DISTRO == debian ]]; then
   fi
   apt-get update -qq
   install_each "${pkgs[@]}"
-  installed nvidia-kernel-dkms || die "nvidia-kernel-dkms did not install (is non-free enabled?)"
+  package_installed nvidia-kernel-dkms || die "nvidia-kernel-dkms did not install (is non-free enabled?)"
   if secure_boot; then
     warn "Secure Boot is on: enrol the DKMS signing key once, then reboot and confirm in the blue MOK screen:"
     warn "  sudo mokutil --import /var/lib/dkms/mok.pub"
@@ -161,7 +160,7 @@ else
   fi
   [[ $done_ud == 1 ]] || install_each "${pkgs[@]}"
   [[ $headless == 1 ]] && install_each "libnvidia-gl-${branch:-580}"
-  if [[ $legacy == 1 ]] && dpkg-query -W -f='${Package}\n' 'nvidia-dkms-*-open' 'linux-modules-nvidia-*-open-*' 2>/dev/null | grep -q .; then
+  if [[ $legacy == 1 ]] && dpkg-query -W -f='${Package}\n' 'nvidia-dkms-*-open' 'linux-modules-nvidia-*-open-*' 2>/dev/null | grep . >/dev/null; then
     warn "Open kernel modules were installed; they do not drive this card. Removing them."
     apt-get purge -y -qq 'nvidia-dkms-*-open' 'linux-modules-nvidia-*-open-*' >/dev/null 2>&1 || true
     install_each "nvidia-dkms-$branch"

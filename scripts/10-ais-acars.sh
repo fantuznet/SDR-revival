@@ -111,7 +111,7 @@ if [[ $ais == 1 ]]; then
     cmake_install AIS-catcher "${AIS_CMAKE[@]}"
     keep_libs /usr/local/bin/AIS-catcher
     install -D -m 0644 /dev/stdin "$STAMP/ais-catcher.version" <<<"$AIS_COMMIT"
-    ok "$(AIS-catcher -L 2>&1 | grep -m1 "SDR support" || echo "AIS-catcher installed")"
+    ok "$(AIS-catcher -L 2>&1 | awk '/SDR support/ && !found { print; found=1 } END { exit !found }' || echo "AIS-catcher installed")"
   fi
 fi
 
@@ -127,9 +127,9 @@ if [[ $acars == 1 ]]; then
     fetch acarsdec "$ACARSDEC_URL" "$ACARSDEC_TAG" "$ACARSDEC_COMMIT"
     cmake_install acarsdec "${ACARSDEC_CMAKE[@]}"
     keep_libs /usr/local/bin/acarsdec
-    ldd /usr/local/bin/acarsdec | grep -q libacars || die "acarsdec was built without libacars"
+    ldd /usr/local/bin/acarsdec | grep libacars >/dev/null || die "acarsdec was built without libacars"
     install -D -m 0644 /dev/stdin "$STAMP/acarsdec.version" <<<"$ACARSDEC_COMMIT-$LIBACARS_COMMIT"
-    ok "$(acarsdec 2>&1 | grep -m1 Copyright | cut -d' ' -f1-2 || true) installed"
+    ok "$(acarsdec 2>&1 | awk '/Copyright/ && !found { print $1, $2; found=1 }' || true) installed"
   fi
 fi
 ok "Add stations with decoder: ais-catcher (162 MHz) or decoder: acarsdec (131 MHz): docs/ais-acars.md"

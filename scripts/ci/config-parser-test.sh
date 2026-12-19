@@ -8,6 +8,42 @@ source "$REPO/scripts/lib.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
+# A match in the first line must not close a large reply early under
+# pipefail. A failed query must still fail even if it returned a match.
+(
+  dpkg-query() {
+    case "${!#}" in
+      present) awk 'BEGIN {print "ii "; for(i=0;i<100000;i++) print "rc "}' ;;
+      absent) echo "rc " ;;
+      failed) echo "ii "; return 2 ;;
+    esac
+  }
+  package_installed present
+  if package_installed absent || package_installed failed; then
+    echo "FAIL: invalid dpkg query treated as installed" >&2
+    exit 1
+  fi
+)
+
+# A package takeover removes only known old shortcuts and exact copies.
+# Preserve local edits and links to other tools for the operator to review.
+(
+  packaged() { [[ -e $1 ]]; }
+  echo packaged > "$WORK/helper"
+  cp "$WORK/helper" "$WORK/sdr-record"
+  drop_shadow "$WORK/sdr-record" "$WORK/helper" >/dev/null
+  [[ ! -e $WORK/sdr-record ]]
+  ln -s /opt/sdr-box/scripts/record-iq.sh "$WORK/sdr-record"
+  drop_shadow "$WORK/sdr-record" "$WORK/helper" >/dev/null
+  [[ ! -L $WORK/sdr-record ]]
+  ln -s /opt/sdr-box/scripts/local.sh "$WORK/sdr-check"
+  if drop_shadow "$WORK/sdr-check" "$WORK/helper" >/dev/null; then exit 1; fi
+  [[ -L $WORK/sdr-check ]]
+  echo changed > "$WORK/override"
+  if drop_shadow "$WORK/override" "$WORK/helper" >/dev/null; then exit 1; fi
+  [[ $(<"$WORK/override") == changed ]]
+)
+
 cat > "$WORK/valid.conf" <<'EOF'
 # Whitespace, both quote styles and inline comments are accepted.
 SDR_DATA = '/srv/sdr-data'
@@ -144,7 +180,7 @@ EOF
 SDR_BOX_CONF="$WORK/legacy-soapy.conf" "$REPO/scripts/firewall.sh" render > "$WORK/legacy.nft"
 grep -q 'web_ports.*{ 8080 }' "$WORK/legacy.nft"
 grep -q 'dport 55132 counter drop' "$WORK/legacy.nft"
-if grep 'web_ports' "$WORK/legacy.nft" | grep -q 55132; then
+if grep 'web_ports' "$WORK/legacy.nft" | grep 55132 >/dev/null; then
   echo "FAIL: legacy broad policy still grants port 55132" >&2
   exit 1
 fi

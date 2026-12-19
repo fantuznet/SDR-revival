@@ -48,6 +48,36 @@ def test_report_sections_summary_grep_and_redaction(tmp_path):
     assert [c[0] for c in calls] == ["cat", "hackrf_info", "dmesg"]
 
 
+def test_local_overrides_lists_only_shadowed_paths(tmp_path):
+    unit = "sdrbox-backup.service"
+    local = tmp_path / "etc/systemd/system" / unit
+    packaged = tmp_path / "usr/lib/systemd/system" / unit
+    local.parent.mkdir(parents=True)
+    packaged.parent.mkdir(parents=True)
+    local.write_text("private local settings")
+    assert "WARN" not in doctor.local_overrides(tmp_path)
+    packaged.write_text("packaged settings")
+    result = doctor.local_overrides(tmp_path)
+    assert result.count("WARN") == 1
+    assert str(local) in result and str(packaged) in result
+    assert "settings" not in result
+    assert local.read_text() == "private local settings"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux package symlinks")
+def test_local_overrides_understands_shortcuts_and_masks(tmp_path):
+    local = tmp_path / "usr/local/bin/sdr-check"
+    packaged = tmp_path / "usr/bin/sdr-check"
+    local.parent.mkdir(parents=True)
+    packaged.parent.mkdir(parents=True)
+    packaged.write_text("feature")
+    local.symlink_to(packaged)
+    assert "WARN" not in doctor.local_overrides(tmp_path)
+    local.unlink()
+    local.symlink_to(tmp_path / "missing")
+    assert str(local) in doctor.local_overrides(tmp_path)
+
+
 def test_probes_never_transmit_or_flash():
     words = {"-t", "flash", "--load-fpga", "-l", "transfer", "tx", "-w", "-r"}
     for p in doctor.PROBES:

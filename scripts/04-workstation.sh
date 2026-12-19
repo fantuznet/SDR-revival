@@ -93,12 +93,16 @@ else
 fi
 
 info "Command-line shortcuts"
-cp -r "$REPO/scripts" /opt/sdr-box/
-# The sdrbox package has sdr-record and sdr-check in /usr/bin: no second,
-# older copy ahead of them on PATH.
-packaged /usr/bin/sdr-record || ln -sf /opt/sdr-box/scripts/record-iq.sh /usr/local/bin/sdr-record
-ln -sf /opt/sdr-box/scripts/build-from-source.sh  /usr/local/bin/sdr-build
-packaged /usr/bin/sdr-check || ln -sf /opt/sdr-box/scripts/02-check-devices.sh /usr/local/bin/sdr-check
+# Use the same library directory as the packaged lib.sh. Only install a
+# helper if dpkg does not supply it. sdr-build is a workstation extra.
+for tool in sdr-record:record-iq.sh sdr-check:02-check-devices.sh sdr-build:build-from-source.sh; do
+  name=${tool%%:*}
+  helper=${tool#*:}
+  if ! packaged "/usr/bin/$name"; then
+    install_unpackaged 0755 "$REPO/scripts/$helper" "/usr/lib/sdr-box/scripts/$helper"
+    ln -sf "/usr/lib/sdr-box/scripts/$helper" "/usr/local/bin/$name"
+  fi
+done
 ok "sdr-record, sdr-build and sdr-check are on PATH"
 
 usermod -aG plugdev "$TARGET_USER"

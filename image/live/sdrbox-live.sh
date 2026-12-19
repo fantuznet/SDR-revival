@@ -142,7 +142,7 @@ install_candidates() {
     grep -qxF "$dev" <<< "$skip" && continue
     [[ "$(cat "/sys/class/block/${dev##*/}/ro" 2>/dev/null || echo 0)" == 0 ]] || continue
     (( $(blockdev --getsize64 "$dev" 2>/dev/null || echo 0) >= min )) || continue
-    lsblk -rn -o LABEL "$dev" 2>/dev/null | grep -qxE "SDRBOX-DATA|$PERSIST_LABEL" && continue
+    lsblk -rn -o LABEL "$dev" 2>/dev/null | grep -xE "SDRBOX-DATA|$PERSIST_LABEL" >/dev/null && continue
     size="$(lsblk -dno SIZE "$dev" | xargs)"; model="$(lsblk -dno MODEL "$dev" | xargs)"
     serial="$(lsblk -dno SERIAL "$dev" | xargs)"; tran="$(lsblk -dno TRAN "$dev" | xargs)"
     rm_="$(lsblk -dno RM "$dev" | xargs)"; [[ "$rm_" == 1 && -z "$tran" ]] && tran=removable
@@ -252,9 +252,9 @@ cmd_status() {
   disk="$(medium_disk)"
   cat /etc/sdr-box-live-release 2>/dev/null || echo "SDR box live"
   echo "booted from:   ${disk:-RAM or unknown}"
-  if findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; then
+  if findmnt -rn -o TARGET | grep '^/run/live/persistence/' >/dev/null; then
     echo "persistence:   on ($(findmnt -rn -o SOURCE,TARGET | awk '$2 ~ "^/run/live/persistence/" {print $1; exit}'))"
-  elif [[ -n "$disk" ]] && lsblk -rno LABEL "$disk" 2>/dev/null | grep -qx "$PERSIST_LABEL"; then
+  elif [[ -n "$disk" ]] && lsblk -rno LABEL "$disk" 2>/dev/null | grep -x "$PERSIST_LABEL" >/dev/null; then
     echo "persistence:   partition present; boot \"Try with persistence\" to use it"
   else
     echo "persistence:   off (sudo sdrbox-live persistence)"
@@ -325,7 +325,7 @@ cmd_persistence() {
   [[ -z "$medium" || "$disk" == "$medium" ]] || die "$disk is not the current live stick"
   diskseq="$(disk_sequence "$disk")"
   check_live_layout "$disk"
-  if lsblk -rno LABEL "$disk" | grep -qx "$PERSIST_LABEL"; then
+  if lsblk -rno LABEL "$disk" | grep -x "$PERSIST_LABEL" >/dev/null; then
     say "$disk already has a persistence partition. Reboot and pick \"Try with persistence\"."
     return 0
   fi
@@ -804,8 +804,8 @@ EOF
 }
 
 # ------------------------------------------------------------------ selftest
-no_hash() { ! getent shadow "$1" | cut -d: -f2 | grep -q '[$]'; }
-locked() { getent shadow "$1" | cut -d: -f2 | grep -q '^[!*]'; }
+no_hash() { ! getent shadow "$1" | cut -d: -f2 | grep '[$]' >/dev/null; }
+locked() { getent shadow "$1" | cut -d: -f2 | grep '^[!*]' >/dev/null; }
 ssh_up() { systemctl is-active --quiet ssh.service || systemctl is-active --quiet ssh.socket; }
 wait_for() {  # wait_for <seconds> <command...>: retry once a second until it succeeds
   local n=$1; shift
@@ -815,11 +815,11 @@ wait_for() {  # wait_for <seconds> <command...>: retry once a second until it su
 ssh_ready() {  # host keys and a listener on port 22, given up to 90 s after boot
   wait_for 90 test -s /etc/ssh/ssh_host_ed25519_key && wait_for 90 ssh_up && wait_for 30 ssh_listens
 }
-ssh_listens() { command -v ss >/dev/null || return 0; ss -Hltn 'sport = :22' | grep -q .; }
+ssh_listens() { command -v ss >/dev/null || return 0; ss -Hltn 'sport = :22' | grep . >/dev/null; }
 toram_on() {  # live-boot copied the medium to a tmpfs and moved it onto $MEDIUM
   [[ "$(findmnt -n -o FSTYPE "$MEDIUM" 2>/dev/null)" == tmpfs ]]
 }
-persistence_on() { findmnt -rn -o TARGET | grep -q '^/run/live/persistence/'; }
+persistence_on() { findmnt -rn -o TARGET | grep '^/run/live/persistence/' >/dev/null; }
 profile_unit_ok() {
   systemctl is-enabled --quiet sdrbox-profile.service && ! systemctl is-failed --quiet sdrbox-profile.service
 }
@@ -918,7 +918,7 @@ cmd_selftest() {
       kill "$pid" 2>/dev/null || true
       check "dashboard answers (simulated radios)" test "$ok" = 0
       systemctl --failed --no-legend --plain | sed 's/^/  failed unit: /' | tee "$out" || true
-      if systemctl --failed --no-legend --plain | grep -qE '^(sdr|ssh)'; then rc=1; msg+="SDR box or SSH unit failed; "; fi
+      if systemctl --failed --no-legend --plain | grep -E '^(sdr|ssh)' >/dev/null; then rc=1; msg+="SDR box or SSH unit failed; "; fi
       ;;
     toram)
       # Booted with toram: the whole root filesystem was copied to RAM, so the

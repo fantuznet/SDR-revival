@@ -114,6 +114,44 @@ SDR_USB = {
 }
 
 
+def local_overrides(root: Path = Path("/")) -> str:
+    """Report installer shadows by name only. Never open local override files."""
+    pairs = [
+        ("etc/modprobe.d", "usr/lib/modprobe.d", "sdr-box-blacklist.conf"),
+        ("etc/udev/rules.d", "usr/lib/udev/rules.d", "60-sdr-box.rules"),
+        ("usr/local/bin", "usr/bin", "sdr-record"),
+        ("usr/local/bin", "usr/bin", "sdr-check"),
+    ]
+    for unit in (
+        "sdr-healthcheck.service",
+        "sdr-healthcheck.timer",
+        "sdr-box-firewall.service",
+        "sdrbox-backup.service",
+        "sdrbox-backup.timer",
+    ):
+        pairs.append(("etc/systemd/system", "usr/lib/systemd/system", unit))
+
+    lines = []
+    for local_dir, package_dir, name in pairs:
+        local, packaged = root / local_dir / name, root / package_dir / name
+        try:
+            packaged.stat()
+            local.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            lines.append(f"WARN: could not check {local} against {packaged}")
+            continue
+        try:
+            if local.samefile(packaged):
+                continue
+        except OSError:
+            # A local dangling link can also stop a service from loading.
+            pass
+        lines.append(f"WARN: review {local} before relying on updates to {packaged}")
+    return "\n".join(lines) or "No local installer overrides found."
+
+
 def usb_links(sysfs: Path = Path("/sys/bus/usb/devices")) -> str:
     """Each radio's USB port and negotiated speed, with a warning when it is too slow."""
     lines = []
@@ -249,6 +287,7 @@ def report(
         out.append(_section(f"{title}: {path}", redact(_tail(text, limit=80)), note))
     default = (
         ("USB link per radio", usb_links),
+        ("Local installer overrides", local_overrides),
         ("Storage and flash wear", _wear),
         ("Disk space and housekeeping", _clean),
     )

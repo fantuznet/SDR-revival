@@ -469,7 +469,7 @@ install_desktop() {
   mapfile -t desk < <(pkglist desktop)
   for p in "${desk[@]}"; do
     if [[ $p == sdrpp ]]; then
-      if apt-cache policy sdrpp 2>/dev/null | grep -q 'Candidate: [0-9]'; then APT_EXTRA="${BACKPORTS:-}" install_each sdrpp
+      if apt-cache policy sdrpp 2>/dev/null | grep 'Candidate: [0-9]' >/dev/null; then APT_EXTRA="${BACKPORTS:-}" install_each sdrpp
       else install_sdrpp_upstream; fi
     else install_each "$p"; fi
   done
@@ -590,6 +590,12 @@ PY
 # apt -y stops at dpkg's conffile prompt, or fails without a terminal.
 KEEP_CONFFILES=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
+# Drain the full reply even on an early match. grep -q can make a successful
+# producer exit on SIGPIPE, which pipefail reports as a failed package query.
+package_installed() {
+  dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep '^ii' >/dev/null
+}
+
 # packaged <file>: true when an installed package ships <file> (dpkg -S).
 packaged() {
   [[ -e $1 ]] && have dpkg-query && dpkg-query -S "$1" >/dev/null 2>&1
@@ -609,14 +615,22 @@ install_unpackaged() {
 
 # drop_shadow <copy> <packaged-file>: remove <copy>, left in /etc or
 # /usr/local by an earlier script install, once an installed package ships
-# <packaged-file> and the copy is the same file (same bytes, or a link into
-# /opt/sdr-box/scripts). A copy that differs may hold local edits: it is kept
+# <packaged-file> and the copy is identical or a known installer shortcut.
+# A copy that differs may hold local edits: it is kept
 # with a warning, since it overrides the package. Returns 0 when it removed it.
 drop_shadow() {
   local copy=$1 pkgfile=$2
   [[ -e $copy || -L $copy ]] && packaged "$pkgfile" || return 1
-  if { [[ -L $copy ]] && [[ $(readlink "$copy") == /opt/sdr-box/scripts/* ]]; } \
-     || { [[ ! -L $copy ]] && cmp -s "$copy" "$pkgfile"; }; then
+  local shortcut=0
+  if [[ -L $copy ]]; then
+    case "${copy##*/}:$(readlink "$copy")" in
+      sdr-record:/opt/sdr-box/scripts/record-iq.sh|sdr-check:/opt/sdr-box/scripts/02-check-devices.sh)
+        shortcut=1 ;;
+      sdr-record:/usr/lib/sdr-box/scripts/record-iq.sh|sdr-check:/usr/lib/sdr-box/scripts/02-check-devices.sh)
+        if [[ $copy -ef $pkgfile ]]; then shortcut=1; fi ;;
+    esac
+  fi
+  if [[ $shortcut == 1 ]] || { [[ -f $copy && ! -L $copy ]] && cmp -s "$copy" "$pkgfile"; }; then
     rm -f -- "$copy"
     ok "Removed $copy (the package's $pkgfile replaces it)"
     return 0

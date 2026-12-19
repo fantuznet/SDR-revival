@@ -53,7 +53,7 @@ if [[ ! -L "$R/lib" ]]; then rm -f "$R"/lib/udev/hwdb.bin; fi
 bb="$R/usr/bin/busybox"; [[ -x "$bb" ]] || bb="$R/bin/busybox"
 while IFS= read -r -d '' f; do
   rm -f "$f"
-  if [[ -x "$bb" ]] && "$bb" --list 2>/dev/null | grep -qx md5sum; then ln -s /usr/bin/busybox "$f"; fi
+  if [[ -x "$bb" ]] && "$bb" --list 2>/dev/null | grep -x md5sum >/dev/null; then ln -s /usr/bin/busybox "$f"; fi
 done < <(find "$R" -name md5sum -type f -size +1M -print0)
 find "$R" -name md5sum -xtype l -delete
 after=$(du -sk "$R" | cut -f1)

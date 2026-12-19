@@ -32,6 +32,14 @@ if (( ${#keep[@]} > 0 )); then
   echo "  run-time libraries kept for /usr/local/bin: ${keep[*]}"
 fi
 
+# A failed simulation must never be treated as approval to purge. Read all
+# apt output so that pipefail also detects a failure after a matching line.
+extra_purges() {
+  local allowed=$1
+  shift
+  apt-get -s purge "$@" 2>/dev/null | ALLOWED="$allowed" awk '$1 == "Purg" && $2 !~ ENVIRON["ALLOWED"] {print $2}'
+}
+
 # purge_set <label> <regex>: purge the installed packages matching <regex>,
 # but only if apt would remove nothing else with them.
 purge_set() {
@@ -39,20 +47,23 @@ purge_set() {
   local -a set
   mapfile -t set < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}' | grep -E "$re" || true)
   (( ${#set[@]} > 0 )) || { echo "  $label: none installed"; return 0; }
-  extra="$(apt-get -s purge "${set[@]}" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -vE "$re" || true)"
+  if ! extra=$(extra_purges "$re" "${set[@]}"); then
+    echo "WARN: $label kept: apt simulation failed"
+    return 0
+  fi
   if [[ -n "$extra" ]]; then
     # Something else needs part of the set: purge only the members that
     # take nothing outside the set with them.
-    local p ok=()
+    local p other ok=()
     for p in "${set[@]}"; do
-      apt-get -s purge "$p" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -qvE "$re" || ok+=("$p")
+      if other=$(extra_purges "$re" "$p") && [[ -z $other ]]; then ok+=("$p"); fi
     done
     echo "WARN: part of the $label kept; removing all of it would also remove: $(echo "$extra" | tr '\n' ' ')"
     (( ${#ok[@]} > 0 )) || return 0
     set=("${ok[@]}")
     # Each one alone was safe; make sure they are together too (alternatives).
-    if apt-get -s purge "${set[@]}" 2>/dev/null | sed -n 's/^Purg \([^ ]*\).*/\1/p' | grep -qvE "$re"; then
-      echo "WARN: $label kept: its safe members together would still remove something else"
+    if ! extra=$(extra_purges "$re" "${set[@]}") || [[ -n $extra ]]; then
+      echo "WARN: $label kept: cannot confirm that these packages are safe to remove together"
       return 0
     fi
   fi
@@ -77,7 +88,7 @@ fail=0
 for b in /usr/local/bin/*; do
   [[ -f "$b" && -x "$b" ]] || continue
   [[ $(head -c4 "$b" 2>/dev/null | tr -d '\177') == ELF ]] || continue
-  if ldd "$b" 2>/dev/null | grep -q 'not found'; then
+  if ldd "$b" 2>/dev/null | grep 'not found' >/dev/null; then
     echo "FAIL: $b lost a library: $(ldd "$b" | grep 'not found' | tr -s ' \t' ' ')"; fail=1
   fi
 done

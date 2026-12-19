@@ -16,7 +16,7 @@
 # For each device: USB presence (lsusb IDs), driver tool, firmware / FPGA
 # version, a short receive capture checked for dropped samples and a non-flat
 # signal, and USB controller placement (warns when several high-rate radios
-# share one controller). On the bladeRF it also enables the XB-200 transverter.
+# share one controller). On the bladeRF 1 it also enables the XB-200 transverter.
 # Then `sdrbox devices` and `sdrbox check` if sdrbox is installed.
 #
 # Output: a PASS / WARN / FAIL table, and smoke-<time>.json plus
@@ -72,7 +72,11 @@ rx_only() { # rx_only <cmd> <args...>: run a radio command after the TX guard
     printf '[GUARD] refused, could transmit: %s\n' "$*" >&2
     return 97
   fi
-  "$@"
+  if [[ ${1##*/} == SoapySDRUtil ]]; then
+    timeout -k 2s 10s "$@"
+  else
+    "$@"
+  fi
 }
 
 plan() { local c; for c in "$@"; do printf '  would run: %s\n' "$c"; done; }
@@ -239,33 +243,54 @@ smoke_hackrf() {
   judge_capture $dev "$f" $((n * 2)) s8 "$log" $? "$took"
 }
 
-# ---------------------------------------------------------------- bladeRF x115 (+ XB-200)
+# ---------------------------------------------------------------- bladeRF 1 (+ XB-200) and bladeRF 2.0 micro
 smoke_bladerf() {
   local dev=bladerf n=$((BLADERF_RATE * SECS))
   if [[ $DRY_RUN == 1 ]]; then
-    plan "lsusb -d $USB_BLADERF1   (or $USB_BLADERF1_OLD)" "bladeRF-cli -e version -e info" "bladeRF-cli -e 'xb 200 enable'" \
+    plan "lsusb -d $USB_BLADERF1 (or $USB_BLADERF1_OLD, $USB_BLADERF2)" "bladeRF-cli -e version -e info" "bladeRF 1 only: bladeRF-cli -e 'xb 200 enable'" \
       "bladeRF-cli -e 'set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; rx config file=<tmpfile> format=bin n=$n; rx start; rx wait'"
     return
   fi
-  if ! usb_present "$USB_BLADERF1" && ! usb_present "$USB_BLADERF1_OLD"; then
-    record $dev usb FAIL "no bladeRF 1 ($USB_BLADERF1) on USB"; return; fi
-  record $dev usb PASS "bladeRF 1 present"
+  local id found="" model="bladeRF 1"
+  for id in "$USB_BLADERF1" "$USB_BLADERF1_OLD" "$USB_BLADERF2"; do
+    usb_present "$id" || continue
+    if [[ -n $found ]]; then
+      record $dev usb FAIL "multiple bladeRF types detected, connect one type at a time"
+      return
+    fi
+    found=$id
+  done
+  if [[ -z $found ]]; then
+    record $dev usb FAIL "no bladeRF ($USB_BLADERF1, $USB_BLADERF1_OLD or $USB_BLADERF2) on USB"
+    return
+  fi
+  HIGH_RATE_IDS[bladerf]=$found
+  if [[ $found == "$USB_BLADERF2" ]]; then model="bladeRF 2.0 micro"; fi
+  record $dev usb PASS "$model present ($found)"
   need_tool $dev bladeRF-cli || return
   local f="$TMP/bladerf.sc16" log="$TMP/bladerf.log" took out fpga fx3
   local rxcmd="set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; rx config file=$f format=bin n=$n; rx start; rx wait"
-  out=$(rx_only bladeRF-cli -e version -e info 2>&1)
+  if ! out=$(rx_only bladeRF-cli -e version -e info 2>&1); then
+    record $dev firmware FAIL "cannot query $model firmware"
+    return
+  fi
   fpga=$(grep -i 'FPGA version' <<<"$out" | head -n1 | sed 's/.*: *//')
   fx3=$(grep -i 'Firmware version' <<<"$out" | head -n1 | sed 's/.*: *//')
   if grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out" || [[ -z "$fpga" ]]; then
-    record $dev firmware FAIL "FPGA not loaded (hostedx115.rbf in /usr/share/Nuand/bladeRF?)"; return
+    record $dev firmware FAIL "FPGA not loaded for $model (check the board image in /usr/share/Nuand/bladeRF)"; return
   fi
-  if grep -qi 'FPGA size:.*115' <<<"$out"; then record $dev firmware PASS "x115, FPGA $fpga, FX3 ${fx3:-?}"
-  else record $dev firmware WARN "FPGA $fpga, FX3 ${fx3:-?}, but FPGA size is not 115 KLE"; fi
-  # The XB-200 has no ID EEPROM: enabling it is the only check software can do.
-  if out=$(rx_only bladeRF-cli -e "xb 200 enable" 2>&1) && ! grep -qiE 'error|fail' <<<"$out"; then
-    record $dev xb200 PASS "XB-200 enabled (no hardware ID; tune below 300 MHz to confirm)"
+  if [[ $found == "$USB_BLADERF2" ]]; then
+    record $dev firmware PASS "$model, FPGA $fpga, FX3 ${fx3:-?}"
+    record $dev xb200 SKIP "XB-200 applies only to bladeRF 1"
   else
-    record $dev xb200 WARN "XB-200 enable failed: $(tail -n1 <<<"$out")"
+    if grep -qi 'FPGA size:.*115' <<<"$out"; then record $dev firmware PASS "x115, FPGA $fpga, FX3 ${fx3:-?}"
+    else record $dev firmware WARN "FPGA $fpga, FX3 ${fx3:-?}, but FPGA size is not 115 KLE"; fi
+    # The XB-200 has no ID EEPROM: enabling it is the only check software can do.
+    if out=$(rx_only bladeRF-cli -e "xb 200 enable" 2>&1) && ! grep -qiE 'error|fail' <<<"$out"; then
+      record $dev xb200 PASS "XB-200 enabled (no hardware ID; tune below 300 MHz to confirm)"
+    else
+      record $dev xb200 WARN "XB-200 enable failed: $(tail -n1 <<<"$out")"
+    fi
   fi
   [[ $CAPTURE == 1 ]] || return
   timed took rx_only bladeRF-cli -e "$rxcmd" >"$log" 2>&1
@@ -273,7 +298,7 @@ smoke_bladerf() {
 }
 
 # ---------------------------------------------------------------- USB placement
-declare -A HIGH_RATE_IDS=([airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF" [bladerf]="$USB_BLADERF1")
+declare -A HIGH_RATE_IDS=([airspy]="$USB_AIRSPY" [hackrf]="$USB_HACKRF")
 smoke_usb_layout() {
   local d bus ctrl
   declare -A on_ctrl=() n_ctrl=()
@@ -297,6 +322,36 @@ smoke_usb_layout() {
 }
 
 # ---------------------------------------------------------------- sdrbox
+smoke_soapy() {
+  local device driver seen=" " found="" warnings=""
+  if [[ $DRY_RUN != 1 ]] && ! have SoapySDRUtil; then
+    record soapy tool WARN "SoapySDRUtil not installed"
+    return
+  fi
+  for device in "${DEVICES[@]}"; do
+    driver=${device/nesdr/rtlsdr}
+    [[ "$seen" == *" $driver "* ]] && continue
+    seen+="$driver "
+    if [[ $DRY_RUN == 1 ]]; then
+      echo "  would run: SoapySDRUtil --find=driver=$driver"
+    else
+      # Drain the entire output and keep just a match for this local driver.
+      if rx_only SoapySDRUtil "--find=driver=$driver" 2>/dev/null |
+        awk -v driver="$driver" '$1=="driver" && $2=="=" && $3==driver {ok=1} END {exit !ok}'; then
+        found+=" $driver"
+      else
+        warnings+=" $driver"
+      fi
+    fi
+  done
+  if [[ $DRY_RUN == 1 ]]; then return; fi
+  if [[ -n "$warnings" ]]; then
+    record soapy find WARN "drivers seen:$found; missing or failed:$warnings"
+  else
+    record soapy find PASS "drivers seen:$found"
+  fi
+}
+
 smoke_sdrbox() {
   if ! have sdrbox; then record sdrbox installed SKIP "sdrbox not on PATH"; return; fi
   if [[ $DRY_RUN == 1 ]]; then echo "  would run: sdrbox devices; sdrbox check"; return; fi
@@ -383,10 +438,7 @@ main() {
   if [[ $DRY_RUN == 1 ]]; then echo "  would read: lsusb -d <id>, $SYSFS/bus/usb/devices/usb<N>"
   else smoke_usb_layout; fi
   info "SoapySDR"
-  if [[ $DRY_RUN == 1 ]]; then echo "  would run: SoapySDRUtil --find"
-  elif have SoapySDRUtil; then
-    record soapy find PASS "drivers seen: $(rx_only SoapySDRUtil --find 2>/dev/null | sed -n 's/^ *driver *= *//p' | sort -u | paste -sd ' ')"
-  else record soapy tool WARN "SoapySDRUtil not installed"; fi
+  smoke_soapy
   if [[ $RUN_SDRBOX == 1 ]]; then info "sdrbox"; smoke_sdrbox; fi
   if [[ $DRY_RUN == 1 ]]; then info "Dry run: nothing was run; a report would go to $REPORT_DIR"; return 0; fi
   write_report "$REPORT_DIR"
