@@ -294,10 +294,10 @@ def write_c2(path_: str | Path, z: np.ndarray, dial: float) -> Path:
 def decode_iq(path_: str, opts: dict, wsprd: str | None = None) -> list[dict]:
     """Run wsprd on a 2-minute IQ recording; its spots as load() reads them."""
     import shutil
-    import subprocess
     import tempfile
     import time
 
+    from .. import procio
     from ._common import read_iq
 
     exe = wsprd or shutil.which("wsprd")
@@ -310,9 +310,7 @@ def decode_iq(path_: str, opts: dict, wsprd: str | None = None) -> list[dict]:
     stamp = time.strftime("%y%m%d_%H%M", time.gmtime(t0))
     with tempfile.TemporaryDirectory(prefix="wspr-") as tmp:
         c2 = write_c2(Path(tmp) / f"{stamp}.c2", to_c2(iq, rate, centre, dial), dial)
-        p = subprocess.run(
-            [exe, "-a", tmp, str(c2)], cwd=tmp, capture_output=True, text=True, timeout=110
-        )
+        p = procio.run_bounded([exe, "-a", tmp, str(c2)], timeout=110, cwd=tmp)
         if p.returncode not in (0, None):
             raise RuntimeError(f"wsprd failed: {(p.stderr or p.stdout)[-300:]}")
         log = Path(tmp) / "ALL_WSPR.TXT"

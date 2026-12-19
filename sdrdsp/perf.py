@@ -52,7 +52,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import txtiming
+from . import procio, txtiming
 from .afsk import afsk1200, aprs_frames
 
 AREAS = ("stream", "dsp", "decoders", "tx")
@@ -484,6 +484,11 @@ def bench_events(scale: float) -> list[dict]:
     return out
 
 
+# Decoder benchmarks print one line per frame; --scale multiplies the frames.
+# A run over this ceiling is stopped and counts as nothing decoded.
+DECODER_STDOUT_MAX = 8 * 1024 * 1024
+
+
 def bench_multimon(scale: float, workdir: Path) -> list[dict]:
     exe = shutil.which("multimon-ng")
     if not exe:
@@ -495,11 +500,10 @@ def bench_multimon(scale: float, workdir: Path) -> list[dict]:
     audio.tofile(raw)
     seconds = audio.size / rate
     t0 = time.perf_counter()
-    res = subprocess.run(
+    res = procio.run_bounded(
         [exe, "-q", "-t", "raw", "-a", "AFSK1200", str(raw)],
-        capture_output=True,
-        text=True,
         timeout=600,
+        stdout_limit=DECODER_STDOUT_MAX,
     )
     secs = max(time.perf_counter() - t0, 1e-9)
     got = sum(1 for line in res.stdout.splitlines() if "sdrbox perf test packet" in line)
@@ -536,7 +540,7 @@ def bench_atest(scale: float, workdir: Path) -> list[dict]:
         w.writeframes(audio.tobytes())
     seconds = audio.size / rate
     t0 = time.perf_counter()
-    res = subprocess.run([exe, str(path)], capture_output=True, text=True, timeout=600)
+    res = procio.run_bounded([exe, str(path)], timeout=600, stdout_limit=DECODER_STDOUT_MAX)
     secs = max(time.perf_counter() - t0, 1e-9)
     text = res.stdout + res.stderr
     got = 0
@@ -585,9 +589,7 @@ def environment() -> dict:
     exe = shutil.which("volk-config-info")
     if exe:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            env["volk_machine"] = subprocess.run(
-                [exe, "--machine"], capture_output=True, text=True, timeout=10
-            ).stdout.strip()
+            env["volk_machine"] = procio.run_bounded([exe, "--machine"], timeout=10).stdout.strip()
     try:
         cfg = np.show_config(mode="dicts")  # numpy >= 1.26
         blas = cfg.get("Build Dependencies", {}).get("blas", {})
