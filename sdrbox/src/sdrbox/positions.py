@@ -11,10 +11,11 @@ What each kind carries:
   feet, gs in knots, track).
 - ais: AIS-catcher JSON (lat, lon, speed in knots, course, heading). 91/181
   mean "not available" in AIS and are dropped.
-- aprs: Dire Wolf's frame (src, dst, path, info). Plain, compressed, Mic-E,
-  objects and items are decoded here; the store's own lat/lon (plain only)
-  is the fallback. An object's position belongs to the object, not the
-  sender: `ident` says which.
+- aprs: Dire Wolf's frame (src, dst, path, info), read by aprsparse.py
+  (shared with sdrdsp): plain with ambiguity, compressed, Mic-E, objects,
+  items, raw GPS sentences, Maidenhead squares; the frame's own lat/lon is
+  the fallback. An object's position belongs to the object, not the sender,
+  and a third-party packet's to the station inside it (`ident`).
 - anything else (rtl_433 sensors with a GPS, radiosondes, ACARS position
   reports, future decoders): lat/lon (or latitude/longitude) fields.
 - a Maidenhead locator (WSPR, FT8): maidenhead() gives the square's centre
@@ -26,6 +27,8 @@ from __future__ import annotations
 import math
 import re
 from typing import Any
+
+from . import aprsparse
 
 FT_TO_M = 0.3048
 KN_TO_KMH = 1.852
@@ -101,178 +104,35 @@ def locator_of(lat: float, lon: float, chars: int = 6) -> str:
 
 # -- APRS -----------------------------------------------------------------
 
-_POS = re.compile(r"^(\d{2})([\d ]{2}\.[\d ]{2})([NS])(.)(\d{3})([\d ]{2}\.[\d ]{2})([EW])(.)")
-_CSE_SPD = re.compile(r"^(\d{3})/(\d{3})")
-_ALT = re.compile(r"/A=(-?\d{6})")
-_COMPRESSED_TABLE = "/\\ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"
-
-
-def _b91(s: str) -> int:
-    v = 0
-    for ch in s:
-        c = ord(ch) - 33
-        if not 0 <= c < 91:
-            raise ValueError(ch)
-        v = v * 91 + c
-    return v
-
-
-def _plain(body: str) -> dict | None:
-    m = _POS.match(body)
-    if not m:
-        return None
-    # Position ambiguity: spaces stand for digits the sender hid; take the middle.
-    lat_min = float(m[2].replace(" ", "5"))
-    lon_min = float(m[6].replace(" ", "5"))
-    lat = int(m[1]) + lat_min / 60
-    lon = int(m[5]) + lon_min / 60
-    out: dict[str, Any] = {
-        "lat": -lat if m[3] == "S" else lat,
-        "lon": -lon if m[7] == "W" else lon,
-        "symbol": m[4] + m[8],
-    }
-    rest = body[m.end() :]
-    cs = _CSE_SPD.match(rest)
-    if cs and out["symbol"][1] != "_":  # weather stations put the wind there
-        course, speed = int(cs[1]), int(cs[2])
-        if 0 < course <= 360:
-            out["course"] = course % 360
-        out["speed_kmh"] = round(speed * KN_TO_KMH, 1)
-        rest = rest[cs.end() :]
-    out["rest"] = rest
-    return out
-
-
-def _compressed(body: str) -> dict | None:
-    if len(body) < 13 or body[0] not in _COMPRESSED_TABLE:
-        return None
-    try:
-        lat = 90 - _b91(body[1:5]) / 380926
-        lon = -180 + _b91(body[5:9]) / 190463
-    except ValueError:
-        return None
-    out: dict[str, Any] = {"lat": lat, "lon": lon, "symbol": body[0] + body[9]}
-    c, s, t = body[10], body[11], body[12]
-    if c != " ":
-        try:
-            if (ord(t) - 33) & 0x18 == 0x10:  # GGA source: cs is altitude
-                out["alt_m"] = round(1.002 ** _b91(c + s) * FT_TO_M, 1)
-            elif "!" <= c <= "z" and c != "{":
-                out["course"] = ((ord(c) - 33) * 4) % 360
-                out["speed_kmh"] = round((1.08 ** (ord(s) - 33) - 1) * KN_TO_KMH, 1)
-        except ValueError:
-            pass
-    out["rest"] = body[13:]
-    return out
-
-
-def _mic_e(dest: str, info: str) -> dict | None:
-    """Mic-E: latitude in the destination callsign, longitude and motion in the info."""
-    dest = dest.split("-")[0]
-    if len(dest) != 6 or len(info) < 9:
-        return None
-    digits = []
-    for ch in dest:
-        if ch.isdigit():
-            digits.append(int(ch))
-        elif "A" <= ch <= "J":
-            digits.append(ord(ch) - 65)
-        elif "P" <= ch <= "Y":
-            digits.append(ord(ch) - 80)
-        elif ch in "KLZ":
-            digits.append(0)
-        else:
-            return None
-    lat = (
-        digits[0] * 10
-        + digits[1]
-        + (digits[2] * 10 + digits[3] + (digits[4] * 10 + digits[5]) / 100) / 60
-    )
-    north = "P" <= dest[3] <= "Z"
-    offset = 100 if "P" <= dest[4] <= "Z" else 0
-    west = "P" <= dest[5] <= "Z"
-    d = ord(info[1]) - 28 + offset
-    if 180 <= d <= 189:
-        d -= 80
-    elif 190 <= d <= 199:
-        d -= 190
-    m = ord(info[2]) - 28
-    if m >= 60:
-        m -= 60
-    h = ord(info[3]) - 28
-    lon = d + (m + h / 100) / 60
-    sp, dc, se = ord(info[4]) - 28, ord(info[5]) - 28, ord(info[6]) - 28
-    speed = sp * 10 + dc // 10
-    if speed >= 800:
-        speed -= 800
-    course = (dc % 10) * 100 + se
-    if course >= 400:
-        course -= 400
-    out: dict[str, Any] = {
-        "lat": lat if north else -lat,
-        "lon": -lon if west else lon,
-        "symbol": info[8] + info[7],
-        "speed_kmh": round(speed * KN_TO_KMH, 1),
-        "rest": info[9:],
-    }
-    if 0 < course <= 360:
-        out["course"] = course % 360
-    # Altitude: three base-91 characters and a closing "}" (metres + 10000).
-    alt = re.search(r"(.{3})\}", out["rest"])
-    if alt:
-        try:
-            out["alt_m"] = float(_b91(alt[1]) - 10000)
-            out["rest"] = out["rest"].replace(alt[0], "", 1)
-        except ValueError:
-            pass
-    return out
+_APRS_KEYS = ("lat", "lon", "symbol", "course", "speed_kmh", "alt_m", "range_km", "comment",
+              "object", "killed", "ambiguity", "locator", "mic_e")  # fmt: skip
 
 
 def aprs(data: dict) -> dict | None:
     """Position of an APRS frame: {lat, lon, symbol, course, speed_kmh, alt_m,
-    comment, object, digipeated}, or None when it carries no position."""
+    comment, object, killed, ambiguity, locator, mic_e, ident, digipeated}, or
+    None when it carries no position. aprsparse (shared with sdrdsp) reads the
+    packet; ident is the real sender of a third-party packet."""
     info = data.get("info")
     if not isinstance(info, str) or not info:
         return None
+    path = data.get("path") or []
+    path = [str(p) for p in path] if isinstance(path, list) else []
+    src = str(data.get("src") or data.get("from") or "")
     dst = str(data.get("dst") or data.get("to") or "")
-    t, body = info[0], info[1:]
-    name = None
-    pos: dict | None = None
-    if t == ";" and len(body) >= 17:  # object: name(9) live/killed(1) time(7) position
-        name, body = body[:9].strip(), body[17:]
-        pos = _plain(body) or _compressed(body)
-    elif t == ")" and any(c in body[:10] for c in "!_"):  # item: name(3-9) ! or _ position
-        cut = min(i for i in (body.find("!"), body.find("_")) if i >= 0)
-        name, body = body[:cut].strip(), body[cut + 1 :]
-        pos = _plain(body) or _compressed(body)
-    elif t in "/@" and len(body) >= 7:  # timestamp first
-        body = body[7:]
-        pos = _plain(body) or _compressed(body)
-    elif t in "!=":
-        pos = _plain(body) or _compressed(body)
-    elif t in "`'":
-        pos = _mic_e(dst, info)
-    elif "!" in info[:40]:
-        # Some trackers put text before the "!" (allowed within 40 characters).
-        i = info.find("!")
-        pos = _plain(info[i + 1 :]) or _compressed(info[i + 1 :])
-    if pos is None:
+    p = aprsparse.parse(src, dst, path, info)
+    if "lat" in p:
+        pos: dict[str, Any] = {k: p[k] for k in _APRS_KEYS if k in p}
+    else:
         lat, lon = _num(data.get("lat")), _num(data.get("lon"))
         if not valid(lat, lon):
             return None
-        pos = {"lat": lat, "lon": lon, "rest": ""}
-    rest = pos.pop("rest", "") or ""
-    alt = _ALT.search(rest)
-    if alt and "alt_m" not in pos:
-        pos["alt_m"] = round(int(alt[1]) * FT_TO_M, 1)
-    rest = _ALT.sub("", rest).strip()
-    if rest and pos.get("symbol", "  ")[1:] != "_":
-        pos["comment"] = rest[:120]
-    if name:
-        pos["object"] = name
-    path = data.get("path") or []
-    if isinstance(path, list):
-        pos["digipeated"] = any(str(p).endswith("*") for p in path)
+        pos = {"lat": lat, "lon": lon}
+    if "comment" in pos:
+        pos["comment"] = pos["comment"][:120]
+    if "third_party" in p and p.get("from"):
+        pos["ident"] = p["from"]
+    pos["digipeated"] = p["digipeated"]
     pos["lat"], pos["lon"] = round(pos["lat"], 6), round(pos["lon"], 6)
     return pos if valid(pos["lat"], pos["lon"]) else None
 

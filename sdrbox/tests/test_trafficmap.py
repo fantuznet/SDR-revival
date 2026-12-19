@@ -81,7 +81,28 @@ def test_aprs_weather_station_keeps_wind_out_of_course():
 
 def test_aprs_ambiguity_takes_the_middle():
     p = aprs({"dst": "APRS", "info": "!4700.  N/00800.  E>"})
-    assert p["lat"] == pytest.approx(47 + 0.55 / 60, abs=1e-4)
+    # Two hidden digits: somewhere in 47 00.00 to 47 00.99, so 47 00.50.
+    assert p["lat"] == pytest.approx(47 + 0.5 / 60, abs=1e-6) and p["ambiguity"] == 2
+
+
+def test_aprs_formats_the_old_reader_missed():
+    gps = aprs({"dst": "APRS", "info": "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,,,"})
+    assert gps["lat"] == pytest.approx(48.1173, abs=1e-4) and gps["course"] == 84
+    grid = aprs({"dst": "APRS", "info": "[JN36bk]"})
+    assert (grid["lat"], grid["lon"], grid["locator"]) == (46.4375, 6.125, "JN36bk")
+    third = aprs(
+        {
+            "src": "HB9GW",
+            "dst": "APRS",
+            "path": ["WIDE2-1*"],
+            "info": "}W1AW>APRS,TCPIP,HB9GW*:!4903.50N/07201.75W-",
+        }
+    )
+    assert third["ident"] == "W1AW" and third["digipeated"] is True
+    net = aprs({"dst": "APRS", "path": ["TCPIP*", "qAC", "T2"], "info": "!4700.00N/00800.00E>"})
+    assert net["digipeated"] is False  # an APRS-IS hop is not a digipeater
+    phg = aprs({"dst": "APRS", "info": "!4700.00N/00800.00E#PHG5132 Digi"})
+    assert phg["comment"] == "Digi"
 
 
 def test_aprs_object_and_item():
@@ -193,6 +214,25 @@ def test_tracks_group_thin_and_measure():
     obj = next(t for t in out["aprs"] if t["id"] == "aprs:obj:OBJ")
     assert obj["sender"] == "HB9A" and obj["ident"] == "OBJ"
     assert "ism" not in out and out["other"][0]["kind"] == "acars"
+
+
+def test_killed_objects_leave_the_map_and_third_party_senders_get_their_own_track():
+    obj = ";OBJ      {}092345z4700.00N/00800.00E>"
+    rows = [
+        _row(10, "aprs", "HB9A", {"dst": "APRS", "info": obj.format("*")}),
+        _row(11, "aprs", "HB9A", {"dst": "APRS", "info": ";KEEP     *092345z4701.00N/00801.00E>"}),
+        _row(20, "aprs", "HB9A", {"dst": "APRS", "info": obj.format("_")}),
+        _row(
+            21,
+            "aprs",
+            "HB9GW",
+            {"src": "HB9GW", "dst": "APRS", "info": "}W1AW>APRS,TCPIP,HB9GW*:!4702.00N/00802.00E-"},
+        ),
+    ]
+    out = trafficmap.build_tracks(rows)
+    assert {t["id"] for t in out["aprs"]} == {"aprs:obj:KEEP", "aprs:W1AW"}
+    gw = next(t for t in out["aprs"] if t["id"] == "aprs:W1AW")
+    assert gw["ident"] == "W1AW" and gw["sender"] == "HB9GW"
 
 
 def test_thin_keeps_first_and_last():

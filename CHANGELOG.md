@@ -11,11 +11,47 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- Read FLEX 1600 pages from a recording with the built-in decoder
+  (`sdrdsp gadget flex decode`), and write test frames that multimon-ng
+  reads. Each word is repaired up to two bits; a bad word costs only its page.
+- Read 5-tone calls (ZVEI1, ZVEI2, ZVEI3, PZVEI, DZVEI, CCIR, EEA, EIA)
+  from a recording, and write test calls (`sdrdsp gadget selcall`).
+- Read APRS and packet frames from a SigMF or WAV recording without Dire
+  Wolf (`sdrdsp gadget aprs decode`). The built-in AFSK 1200 receiver
+  follows the transmitter's clock, copes with tilted tones and repairs one
+  weak bit or symbol. The chat gadget listens through it.
+- Decode recordings with FLEX and 5-tone, as well as POCSAG, in the
+  dashboard's **Pagers** panel (`decoders` in `POST /api/pagers/decode`).
+- Listen live for every multimon-ng FLEX line (with or without a time,
+  FLEX_NEXT, numeric, tone and group pages) and for 5-tone calls. The
+  Pagers panel offers only the modes the installed multimon-ng has.
+- Keep Dire Wolf's audio level with each APRS frame (`audio_level`, mark and
+  space). Signal tracks show it, and the level of pages from sdrdsp's own
+  pager decoders, as the signal level.
+
+### Changed
+
+- POCSAG repairs up to two wrong bits per codeword, finds a damaged sync
+  word, keeps the batch timing through a lost sync, removes a carrier offset
+  of up to 4 kHz, follows a fast or slow clock and keeps the readable part
+  of a message. `--charset DE` shows German umlauts.
+- **FLEX pages are stored as `FLEX1600`, `FLEX3200` (by speed) instead of
+  `FLEX`.** POCSAG messages from multimon-ng lose the padding spaces.
+- One APRS parser for the traffic map, the store and the APRS invention:
+  position ambiguity as the middle of the box, compressed range, Mic-E
+  messages, altitude and ambiguity, items, killed objects (they leave the
+  map), raw GPS sentences, Maidenhead squares, every weather field,
+  telemetry, PHG/RNG, `!DAO!` precision and third-party packets.
+
 ### Fixed
 
+- APRS-IS hops (`TCPIP*`, `qAR` and the like) no longer count as
+  digipeaters. Mic-E and compressed positions are stored with lat/lon.
 - A receive job started from a dashboard panel or a radio's feature menu
   (Pagers' Listen, for example) on the radio that transmits now starts
-  again after a TX page transmission. Freeing the HackRF or bladeRF for TX
+  again after a transmission from the Transmit page. Freeing the HackRF or bladeRF for TX
   forgot such a job: it stayed stopped, the radio sat idle, and a HackRF's
   PortaPack kept showing the last transmit frequency. A station that cannot
   be resumed is now named in the live feed and in the TX audit log
@@ -50,6 +86,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Keep the TDOA node's recording ID and disk reservation until cleanup
+  finishes. Reject overlapping captures on the same receiver.
 - Detect Airspy R2 and Mini carrier sample rates. Explain unavailable
   receivers, missing location permission and unusable calibration readings.
 - Keep dense maps usable without shadows when the combined terrain work

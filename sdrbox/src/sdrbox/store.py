@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import aprsparse
 from .extensions import Extension
 from .fileio import FileBoundaryError, read_json_object
 from .paths import native
@@ -125,12 +126,37 @@ _DIREWOLF = re.compile(
     r"^(?:\[[\d.]+\]\s*)?(?P<src>[A-Za-z0-9]{1,6}(?:-[A-Za-z0-9]{1,2})?)>"
     r"(?P<dst>[A-Za-z0-9-]+)(?P<path>(?:,[A-Za-z0-9*-]+)*):(?P<info>.*)$"
 )
-_APRS_POS = re.compile(
-    r"^[!=/@](?:\d{6}[hz/])?(?P<lat>\d{4}\.\d{2})(?P<ns>[NS]).(?P<lon>\d{5}\.\d{2})(?P<ew>[EW])"
+# multimon-ng lines start with its mode name, after an optional --label and
+# --timestamp prefix ("2026-12-18 21:10:04: POCSAG1200: Address: ...").
+_MM_START = re.compile(
+    r"(POCSAG\d+: |FLEX_NEXT\||FLEX\||FLEX: |(?:ZVEI[123]|DZVEI|PZVEI|EEA|EIA|CCIR): ?[0-9A-F])"
 )
 _POCSAG = re.compile(
-    r"^(?P<protocol>POCSAG\d+):\s+Address:\s*(?P<address>\d+)\s+Function:\s*(?P<function>\d+)"
-    r"(?:\s+(?P<type>Alpha|Numeric):\s?(?P<message>.*))?$"
+    r"^(?P<protocol>POCSAG\d+):\s+Address:\s*(?P<address>\d+|-)\s+Function:\s*(?P<function>\d+|-)"
+    r"\s*(?:Certainty:\s*-?\d+\s+)?(?:(?P<type>Alpha|Numeric|Skyper):(?P<message>.*))?$"
+)
+# The padding multimon-ng puts after "Alpha:", "Numeric:" and "Skyper:".
+_POCSAG_PAD = {"alpha": 3, "numeric": 1, "skyper": 2}
+_TRAILING_FILL = re.compile(r"(?:<(?:NUL|EOT|ETX)>)+$")
+_FLEX_SPEED = re.compile(
+    r"^(?P<baud>\d{3,4})/(?P<levels>\d)(?:/(?P<frag>[A-Z]))?(?:/(?P<phase>[A-D]))?$"
+)
+_FLEX_COLON = re.compile(
+    r"^FLEX:\s+(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+)?(?P<speed>\d{3,4}/\d(?:/[A-Z])*)\s+"
+    r"(?P<cf>\d+\.\d+)\s+\[(?P<cap>[\d ]+)\]\s+(?P<type>[A-Z]{3})(?: (?P<message>.*))?$"
+)
+_FLEX_TYPES = {
+    "ALN": "alpha",
+    "NUM": "numeric",
+    "SNUM": "numeric",
+    "NNUM": "numeric",
+    "TON": "tone",
+    "BIN": "binary",
+    "HEX": "binary",
+    "UNK": "unknown",
+}
+_SELCALL = re.compile(
+    r"^(?P<protocol>ZVEI[123]|DZVEI|PZVEI|EEA|EIA|CCIR):\s*(?P<tones>[0-9A-F]+)\s*$"
 )
 
 
@@ -145,42 +171,176 @@ def parse_direwolf(line: str) -> dict | None:
         "path": [p for p in m["path"].split(",") if p],
         "info": m["info"],
     }
-    pos = _APRS_POS.match(m["info"])
-    if pos:
-        lat = int(pos["lat"][:2]) + float(pos["lat"][2:]) / 60
-        lon = int(pos["lon"][:3]) + float(pos["lon"][3:]) / 60
-        out["lat"] = round(-lat if pos["ns"] == "S" else lat, 5)
-        out["lon"] = round(-lon if pos["ew"] == "W" else lon, 5)
+    # Every position format (aprsparse.py, shared with sdrdsp), not just plain.
+    pos = aprsparse.parse(out["src"], out["dst"], out["path"], out["info"])
+    if "lat" in pos:
+        out["lat"], out["lon"] = round(pos["lat"], 5), round(pos["lon"], 5)
     return out
 
 
+def _flex_speed(text: str) -> dict:
+    m = _FLEX_SPEED.match(text.strip())
+    if not m:
+        return {}
+    out: dict[str, Any] = {"protocol": f"FLEX{m['baud']}", "levels": int(m["levels"])}
+    if m["phase"] or (m["frag"] and not m["phase"] and len(text.split("/")) == 3):
+        out["phase"] = m["phase"] or m["frag"]
+    return out
+
+
+def _flex_type(tag: str, info: str = "") -> str:
+    tag = tag.strip()
+    if tag == "SMSG":  # FLEX_NEXT short message: "K.TON" or "K.NUM" in the next field
+        return "tone" if info.endswith("TON") else "numeric"
+    if tag.startswith("SEC:"):
+        return "secure"
+    if tag.startswith(("OPR/", "SYS:")):
+        return "system"
+    return _FLEX_TYPES.get(tag, tag.lower())
+
+
+def _capcodes(field: str) -> list[int]:
+    return [int(c) for c in field.strip("[] ").split() if c.isdigit()]
+
+
+def _flex_page(head: dict, caps: list[int], kind: str, message: str) -> dict | None:
+    if not caps or not head:
+        return None
+    out = {**head, "address": caps[0], "type": kind, "message": message.rstrip()}
+    if len(caps) > 1:
+        out["capcodes"] = caps  # a group page: every member capcode
+    return out
+
+
+def _parse_flex(line: str) -> dict | None:
+    """Every FLEX line multimon-ng prints (FLEX and FLEX_NEXT, with or without time)."""
+    if line.startswith("FLEX: "):
+        m = _FLEX_COLON.match(line)
+        if not m:
+            return None
+        head = _flex_speed(m["speed"])
+        return _flex_page(head, _capcodes(m["cap"]), _flex_type(m["type"]), m["message"] or "")
+    parts = line.split("|")
+    if parts[0] == "FLEX_NEXT":
+        # FLEX_NEXT|time|1600/2|07.120.A|capcodes|addr|type|fragment|message
+        if len(parts) < 8 or parts[6] == "FLEXTIME":  # the network's clock, not a page
+            return None
+        head = _flex_speed(parts[2])
+        if head:
+            head["phase"] = parts[3].rsplit(".", 1)[-1]
+        kind = _flex_type(parts[6], parts[7])
+        if "PARTIAL" in parts[7]:
+            head = {**head, "partial": True}
+        return _flex_page(head, _capcodes(parts[4]), kind, "|".join(parts[8:]))
+    # FLEX|[time|]1600/2/K/A|07.120|capcode[ capcode ...]|ALN|message
+    # FLEX|1600/2/A|07.120|[capcode]|NUM 0123
+    i = 2 if len(parts) > 1 and re.match(r"\d{4}-\d\d-\d\d", parts[1]) else 1
+    if len(parts) < i + 4:
+        return None
+    head = _flex_speed(parts[i])
+    caps = _capcodes(parts[i + 2])
+    rest = parts[i + 3 :]
+    tag, _, first = rest[0].partition(" ")
+    message = "|".join(rest[1:]) if not first and len(rest) > 1 else "|".join([first, *rest[1:]])
+    return _flex_page(head, caps, _flex_type(tag), message)
+
+
+def expand_selcall(tones: str) -> str:
+    """5-tone digits as sent: "E" repeats the digit before it (1E345 is 11345)."""
+    out = []
+    for t in tones:
+        out.append(out[-1] if t == "E" and out else t)
+    return "".join(out)
+
+
 def parse_multimon(line: str) -> dict | None:
-    """A POCSAG line (`-t raw -a POCSAG1200`) or a FLEX pipe line from multimon-ng."""
-    line = line.strip()
+    """A POCSAG, FLEX, FLEX_NEXT or 5-tone (ZVEI, CCIR, EEA ...) line from multimon-ng."""
+    start = _MM_START.search(line)
+    if not start:
+        return None
+    line = line[start.start() :].strip()
     m = _POCSAG.match(line)
     if m:
         out: dict[str, Any] = {
             "protocol": m["protocol"],
-            "address": int(m["address"]),
-            "function": int(m["function"]),
+            "address": int(m["address"]) if m["address"] != "-" else None,
+            "function": int(m["function"]) if m["function"] != "-" else None,
         }
         if m["type"]:
-            out["type"] = m["type"].lower()
-            out["message"] = m["message"].rstrip()
+            kind = m["type"].lower()
+            msg = m["message"]
+            pad = _POCSAG_PAD[kind]
+            msg = msg[pad:] if msg[:pad] == " " * pad else msg.lstrip(" ")
+            out["type"] = kind
+            out["message"] = _TRAILING_FILL.sub("", msg.rstrip())
         return out
     if line.startswith("FLEX"):
-        parts = line.split("|")
-        if len(parts) >= 7 and parts[4].strip().isdigit():
-            return {
-                "protocol": parts[0].rstrip(":"),
-                "address": int(parts[4]),
-                "type": parts[5].strip().lower(),
-                "message": "|".join(parts[6:]).strip(),
-            }
+        return _parse_flex(line)
+    m = _SELCALL.match(line)
+    if m:
+        return {
+            "protocol": m["protocol"],
+            "address": expand_selcall(m["tones"]),
+            "tones": m["tones"],
+            "type": "tone",
+            "message": "",
+        }
     return None
 
 
+# Dire Wolf prints how loud each frame was on the line just before it:
+#   HB9XYZ-9 audio level = 45(12/10)   [NONE]   ___|||||
+#   Digipeater WIDE2 (probably HB9AA-2) audio level = 28(10/6)   [SINGLE]   __|||
+# (heard: who was actually received; mark/space: the two tones; [..]: bits
+# Dire Wolf had to fix). The scale is Dire Wolf's own, about 50 is ideal.
+_DW_LEVEL = re.compile(
+    r"^(?:\[[\d.]+\]\s*)?(?:Digipeater )?(?P<heard>[A-Za-z0-9-]+)"
+    r"(?: \(probably (?P<probably>[A-Za-z0-9-]+)\))? audio level = (?P<level>\d+)"
+    r"(?:\((?P<mark>[+-]?\d+)/(?P<space>[+-]?\d+)\))?(?:\s+\[(?P<fix>[^\]]{1,16})\])?"
+)
+DIREWOLF_LEVEL_TTL_S = 2.0  # a level line goes with a frame printed this soon after
+
+
+class DirewolfLines:
+    """Dire Wolf's frames (parse_direwolf), each with the audio level printed before it.
+
+    One instance per station: it keeps only the last level line, for at most
+    DIREWOLF_LEVEL_TTL_S, and hands it to the next frame (APRS half of #113)."""
+
+    def __init__(self, ttl: float = DIREWOLF_LEVEL_TTL_S, clock=time.monotonic):
+        self.ttl, self.clock = ttl, clock
+        self._pending: tuple[float, dict] | None = None
+
+    def __call__(self, line: str) -> dict | None:
+        m = _DW_LEVEL.match(line.strip())
+        if m:
+            level: dict[str, Any] = {"audio_level": int(m["level"]), "heard": m["heard"].upper()}
+            if m["probably"]:
+                level["heard"] = m["probably"].upper()  # a WIDEn-N digipeater: its last hop
+            if m["mark"] is not None:
+                level["audio_mark"], level["audio_space"] = int(m["mark"]), int(m["space"])
+            if m["fix"]:
+                level["fixed"] = m["fix"].strip()
+            self._pending = (self.clock(), level)
+            return None
+        frame = parse_direwolf(line)
+        if frame is None:
+            return None
+        pending, self._pending = self._pending, None
+        if pending and self.clock() - pending[0] <= self.ttl:
+            frame.update(pending[1])
+        return frame
+
+
 TEXT_PARSERS = {"direwolf": parse_direwolf, "multimon": parse_multimon}
+# Decoders whose lines need a little memory (one parser per station or run).
+LINE_PARSERS = {"direwolf": DirewolfLines}
+
+
+def line_parser(decoder: str | None):
+    """A parser for one station's (or one replay's) lines, or None."""
+    factory = LINE_PARSERS.get(decoder or "")
+    return factory() if factory else TEXT_PARSERS.get(decoder or "")
 
 
 # -- times ----------------------------------------------------------------
@@ -780,6 +940,7 @@ class StoreExtension(Extension):
         self._thread: threading.Thread | None = None
         self._last_purge = 0.0
         self.errors = 0
+        self._parsers: dict[tuple[str, str], Any] = {}  # one per configured station
 
     def _decoder(self, station: str) -> str | None:
         st = self.manager.config.stations.get(station) if self.manager else None
@@ -798,7 +959,11 @@ class StoreExtension(Extension):
         self.store.add(station, data, received, self._decoder(station), run_id=run_id)
 
     def on_line(self, station: str, received: float, line: str) -> None:
-        parser = TEXT_PARSERS.get(self._decoder(station) or "")
+        decoder = self._decoder(station) or ""
+        key = (station, decoder)
+        if key not in self._parsers:
+            self._parsers[key] = line_parser(decoder)
+        parser = self._parsers[key]
         msg = parser(line) if parser else None
         if msg is not None:
             # Through the manager so the feed and other features see it too;

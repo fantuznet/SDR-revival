@@ -14,10 +14,13 @@ from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
 from sdrbox.leases import LeaseManager
 from sdrbox.manager import Manager
 from sdrbox.store import (
+    DIREWOLF_LEVEL_TTL_S,
     AircraftPoller,
+    DirewolfLines,
     Store,
     StoreExtension,
     classify,
+    line_parser,
     make_extension,
     parse_direwolf,
     parse_multimon,
@@ -170,6 +173,16 @@ def test_parse_direwolf():
     assert parse_direwolf("Dire Wolf version 1.7") is None
 
 
+def test_parse_direwolf_keeps_the_position_of_every_format():
+    """Mic-E (most handheld radios and trackers) and compressed positions are
+    stored with lat/lon too, not only plain ones."""
+    mic = parse_direwolf("[0.3] HB9M-9>TVUWP0,WIDE1-1:`}7\x1c \x1d3>/")
+    assert mic["lat"] == pytest.approx(46.95, abs=1e-4)
+    assert mic["lon"] == pytest.approx(7.45, abs=1e-4)
+    comp = parse_direwolf("HB9B-11>APRS:=/5L!!<*e7O  !")
+    assert "lat" in comp and "lon" in comp
+
+
 def test_parse_multimon():
     m = parse_multimon("POCSAG1200: Address: 1234567  Function: 0  Alpha:   FIRE ALARM<NUL>")
     assert m == {
@@ -177,13 +190,90 @@ def test_parse_multimon():
         "address": 1234567,
         "function": 0,
         "type": "alpha",
-        "message": "  FIRE ALARM<NUL>",
+        "message": "FIRE ALARM",  # multimon-ng's padding and trailing fill dropped
     }
     assert parse_multimon("POCSAG512: Address:   12  Function: 3")["address"] == 12
     m = parse_multimon("FLEX|2026-12-10 10:00:00|1600/2/K/A|07.120|001234567|ALN|Test|msg")
-    assert m["protocol"] == "FLEX" and m["address"] == 1234567 and m["message"] == "Test|msg"
+    assert m["protocol"] == "FLEX1600" and m["address"] == 1234567 and m["message"] == "Test|msg"
     assert parse_multimon("multimon-ng 1.3.0") is None
     assert parse_multimon("FLEX|short") is None
+
+
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        # POCSAG: lost address, --timestamp and --label prefixes, -v3 certainty
+        (
+            "POCSAG1200: Address:       -  Function: -  Alpha:   ...rest of it",
+            {"address": None, "function": None, "message": "...rest of it"},
+        ),
+        (
+            "2026-12-18 21:10:04: POCSAG2400: Address: 2000000  Function: 1  Numeric: 0123 456",
+            {"protocol": "POCSAG2400", "type": "numeric", "message": "0123 456"},
+        ),
+        (
+            "rx1: POCSAG1200: Address:   88  Function: 3  Certainty:    12  Alpha:     two spaces",
+            {"address": 88, "message": "  two spaces"},
+        ),
+        (
+            "POCSAG512: Address:   99  Function: 3  Skyper:  ABC",
+            {"type": "skyper", "message": "ABC"},
+        ),
+        # FLEX: with and without time, numeric and tone, old "FLEX:" lines, groups
+        (
+            "FLEX|1600/2/K/A|07.120|001234567|ALN|no time",
+            {"protocol": "FLEX1600", "phase": "A", "message": "no time"},
+        ),
+        (
+            "FLEX|1600/2/A|07.120|[001234567]|NUM 0123 456",
+            {"address": 1234567, "type": "numeric", "message": "0123 456"},
+        ),
+        ("FLEX|3200/4/C|01.002|[000123456]|TON ", {"protocol": "FLEX3200", "type": "tone"}),
+        (
+            "FLEX: 2026-12-10 10:00:00 1600/2/A 07.120 [001234567] NUM 911",
+            {"type": "numeric", "message": "911"},
+        ),
+        (
+            "FLEX: 2017-01-01 12:00:00 1600/2/K/A 05.012 [001234567] ALN old style",
+            {"type": "alpha", "message": "old style"},
+        ),
+        (
+            "FLEX|2026-12-10 10:00:00|1600/2/K/A|07.120|002029568 001234567|ALN|group",
+            {"address": 2029568, "capcodes": [2029568, 1234567], "message": "group"},
+        ),
+        # FLEX_NEXT: text with a pipe, a short tone message, a partial page
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.A|0001234567|S|ALN|K.0/1.N1|a|b",
+            {"protocol": "FLEX1600", "address": 1234567, "message": "a|b"},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.B|0001234567|S|SMSG|K.TON|",
+            {"type": "tone", "phase": "B", "message": ""},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|6400/4|02.044.D|0001234567|L|ALN|PARTIAL.N2|half",
+            {"protocol": "FLEX6400", "partial": True, "message": "half"},
+        ),
+        (
+            "FLEX_NEXT|2026-12-10 10:00:00+01:00|1600/2|07.120.A|0001234567|S|SEC:ALN|K.0/1.N1|x",
+            {"type": "secure"},
+        ),
+        # 5-tone: E repeats the digit before it
+        ("ZVEI1: 12E45", {"protocol": "ZVEI1", "address": "12245", "tones": "12E45"}),
+        ("CCIR: 2E3E4", {"address": "22334", "type": "tone"}),
+    ],
+)
+def test_parse_multimon_every_line_format(line, want):
+    m = parse_multimon(line)
+    assert m is not None, line
+    assert {k: m.get(k) for k in want} == want
+
+
+def test_parse_multimon_leaves_out_what_is_not_a_page():
+    assert parse_multimon("FLEX_NEXT|2026-12-10|1600/2|07.120.A|0000000000|B|FLEXTIME|DY|x") is None
+    assert parse_multimon("Enabled demodulators: POCSAG512 FLEX ZVEI1") is None
+    assert parse_multimon("ZVEI1: ") is None
+    assert parse_multimon("FLEX|1600/2/A|07.120|[]|NUM 1") is None
 
 
 def test_parse_time():
@@ -292,6 +382,40 @@ def test_extension_stores_events_and_text_lines(mgr, store):
     kinds = sorted(m["kind"] for m in store.search()["items"])
     assert kinds == ["adsb", "aprs", "pager"]
     assert [m["station"] for m in mgr.feed][-2:] == ["aprs", "pagers"]
+
+
+def test_extension_gives_each_aprs_frame_its_direwolf_level(mgr, store):
+    ext = StoreExtension(store)
+    ext.attach(mgr)
+    job = type("J", (), {"name": "aprs"})()
+    mgr._on_line(job, "HB9XYZ-9 audio level = 47(13/11)   [NONE]   ___|||||")
+    mgr._on_line(job, "[0.4] HB9XYZ-9>APRS,WIDE1-1:!4700.00N/00800.00E>x")
+    mgr._on_line(job, "[0.4] HB9ABC>APRS:>no level line before this one")
+    frames = {m["ident"]: m["data"] for m in store.search(kind="aprs")["items"]}
+    assert frames["HB9XYZ-9"]["audio_level"] == 47 and frames["HB9XYZ-9"]["heard"] == "HB9XYZ-9"
+    assert "audio_level" not in frames["HB9ABC"]
+
+
+def test_direwolf_level_lines():
+    now = [100.0]
+    lines = DirewolfLines(clock=lambda: now[0])
+    assert (
+        lines("Digipeater WIDE2 (probably HB9AA-2) audio level = 28(10/6)   [SINGLE]   __||")
+        is None
+    )
+    frame = lines("[0.3] HB9XYZ-9>APRS,HB9AA-2,WIDE2*:>via a digi")
+    assert frame["src"] == "HB9XYZ-9" and frame["heard"] == "HB9AA-2"
+    assert (frame["audio_level"], frame["audio_mark"], frame["audio_space"]) == (28, 10, 6)
+    assert frame["fixed"] == "SINGLE"
+    assert "audio_level" not in lines("[0.3] HB9XYZ-9>APRS:>the level is used once")
+    lines("N0CALL audio level = 51")  # one number: PSK, the FM demodulator "B"
+    now[0] += DIREWOLF_LEVEL_TTL_S + 1  # too late: it belonged to a frame Dire Wolf dropped
+    assert "audio_level" not in lines("N0CALL>APRS:>later")
+    lines("N0CALL audio level = 51")
+    assert lines("N0CALL>APRS:>now")["audio_level"] == 51
+    assert lines("Dire Wolf version 1.7") is None
+    assert line_parser("direwolf") is not line_parser("direwolf")  # one per station
+    assert line_parser("multimon") is parse_multimon and line_parser("rtl_433") is None
 
 
 def test_extension_polls_running_adsb_jobs_and_purges(mgr, store, tmp_path):

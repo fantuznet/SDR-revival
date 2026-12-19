@@ -502,7 +502,9 @@ def test_pocsag_bch_parity_and_corrections():
     assert pocsag.syndrome_ok(pocsag.IDLE) and pocsag.syndrome_ok(pocsag.SYNC)
     cw = pocsag.codeword(0x12345)
     assert pocsag.correct(cw ^ (1 << 17)) == cw
-    assert pocsag.correct(cw ^ 0b101) is None
+    assert pocsag.correct(cw ^ 0b101) == cw  # two wrong bits: fixed, as BCH(31,21) can
+    assert pocsag.correct(cw ^ 0b101, max_errors=1) is None  # the old one-bit limit
+    assert pocsag.correct(cw ^ 0b10101) is None  # three: refused, not guessed
     words = pocsag.encode(42, "x")
     assert words[0] == pocsag.SYNC and len(words) % 17 == 0
     bits = pocsag.to_bits(words)
@@ -557,6 +559,102 @@ def test_pocsag_cli(tmp_path, capsys):
     assert "no pages" in capsys.readouterr().err
 
 
+LONG_PAGE = (
+    "Fire alarm at Bahnhofstrasse 12, second floor, smoke reported by neighbours. "
+    "Units 3 and 7 respond."
+)
+
+
+def test_pocsag_fixes_every_two_bit_error_and_refuses_every_three_bit_one():
+    cw = pocsag.codeword(0x1ABCDE)
+    assert len(pocsag._ERRORS) == 31 + 465  # every one- and two-bit syndrome is distinct
+    for i in range(32):
+        assert pocsag.fix(cw ^ (1 << i)) == (cw, 1)
+        for j in range(i):
+            assert pocsag.fix(cw ^ (1 << i) ^ (1 << j)) == (cw, 2)
+    for i, j, k in itertools.combinations(range(32), 3):
+        assert pocsag.fix(cw ^ (1 << i) ^ (1 << j) ^ (1 << k)) == (None, -1)
+    assert pocsag.fix(pocsag.IDLE) == (pocsag.IDLE, 0)
+
+
+def test_pocsag_reads_through_a_damaged_and_a_lost_sync_word():
+    bits = pocsag.to_bits(pocsag.encode(1234567, LONG_PAGE))
+    first = pocsag.PREAMBLE_BITS
+    assert len(bits) - first >= 3 * 544  # the message runs over three batches
+    for k in (3, 20):  # two wrong bits in the sync word that starts the page
+        bits[first + k] ^= 1
+    for k in range(0, 32, 2):  # the next sync word wrecked: kept in step mid-message
+        bits[first + 544 + k] ^= 1
+    page = pocsag.decode_bits(bits, details=True)[0]
+    assert (page["ric"], page["text"], page["bad"]) == (1234567, LONG_PAGE, 0)
+
+
+def test_pocsag_unfixable_codeword_keeps_the_rest_of_the_message():
+    bits = pocsag.to_bits(pocsag.encode(16, LONG_PAGE))
+    third_message_word = pocsag.PREAMBLE_BITS + 32 + 32 * (2 * (16 & 7) + 3)
+    for k in (5, 9, 14):  # three wrong data bits: beyond repair, read as received
+        bits[third_message_word + k] ^= 1
+    page = pocsag.decode_bits(bits, details=True)[0]
+    assert page["bad"] == 1 and len(page["text"]) == len(LONG_PAGE)
+    assert sum(a != b for a, b in zip(page["text"], LONG_PAGE, strict=True)) <= 2
+
+
+def test_pocsag_two_percent_bit_errors_still_give_whole_pages():
+    sent = pocsag.to_bits(pocsag.encode(1234567, LONG_PAGE))
+    whole = 0
+    for seed in range(10):
+        rng = np.random.default_rng(100 + seed)
+        bits = [b ^ int(rng.random() < 0.01) for b in sent]
+        whole += any(p["text"] == LONG_PAGE for p in pocsag.decode_bits(bits))
+    assert whole >= 8  # one-bit repair read none of these
+
+
+def test_pocsag_noise_and_a_chance_near_sync_make_no_page():
+    rng = np.random.default_rng(7)
+    assert pocsag.decode_bits(rng.integers(0, 2, 200_000).tolist()) == []
+    real = pocsag.to_bits(pocsag.encode(42, "after the decoy"))
+    decoy = [(pocsag.SYNC >> (31 - i)) & 1 for i in range(32)]
+    decoy[4] ^= 1  # a near-sync in noise 300 bits before the real page
+    bits = decoy + rng.integers(0, 2, 300).tolist() + real
+    assert [p["text"] for p in pocsag.decode_bits(bits)] == ["after the decoy"]
+
+
+def test_pocsag_follows_a_fast_clock_and_a_carrier_off_by_3_khz():
+    from sdrdsp.gadgets.common import mix
+
+    rate = 48000
+    iq = pocsag.modulate(pocsag.to_bits(pocsag.encode(99, LONG_PAGE)), 1200 * 1.003, rate)
+    iq = np.concatenate([np.zeros(4800, np.complex64), iq, np.zeros(4800, np.complex64)])
+    iq = mix(iq, rate, -3000.0)
+    rng = np.random.default_rng(3)
+    iq = iq + 0.2 * (rng.standard_normal(iq.size) + 1j * rng.standard_normal(iq.size))
+    assert pocsag.carrier_offset(iq.astype(np.complex64), rate) == pytest.approx(3000, abs=300)
+    assert [p["text"] for p in pocsag.decode(iq.astype(np.complex64), rate)] == [LONG_PAGE]
+
+
+def _page_with_function(ric, text, kind, function):
+    words = pocsag.encode(ric, text, kind)
+    k = 1 + 2 * (ric & 7)  # after the sync word, in the RIC's frame
+    words[k] = pocsag.codeword(((ric >> 3) << 2) | function)
+    return pocsag.to_bits(words)
+
+
+def test_pocsag_message_kind_control_characters_and_german_umlauts():
+    alpha_as_tone = pocsag.decode_bits(
+        _page_with_function(8, "Gate open", "alpha", 1), details=True
+    )
+    assert (alpha_as_tone[0]["kind"], alpha_as_tone[0]["text"]) == ("alpha", "Gate open")
+    digits_as_alpha = _page_with_function(8, "0123 456-789", "numeric", 3)
+    page = pocsag.decode_bits(digits_as_alpha, details=True)[0]
+    assert (page["kind"], page["text"]) == ("numeric", "0123 456-789")
+    ctrl = pocsag.decode_bits(pocsag.to_bits(pocsag.encode(8, "A\rB")))[0]["text"]
+    assert ctrl == "A<CR>B"
+    de = pocsag.decode_bits(pocsag.to_bits(pocsag.encode(8, "Stra~e {nderung")), charset="DE")
+    assert de[0]["text"] == "Straße änderung"
+    tone = pocsag.decode_bits(pocsag.to_bits(pocsag.encode(8, "", "tone")), details=True)
+    assert (tone[0]["kind"], tone[0]["text"], tone[0]["errors"]) == ("tone", "", 0)
+
+
 def _pager_band(rate=48000, gap_s=1.3, noise=0.05, seed=1):
     """Three pages, one at each speed, with quiet between them."""
     sent = [(1234567, "DAPNET test 512", 512), (2000000, "Hello 1200", 1200), (8, "fast", 2400)]
@@ -574,7 +672,8 @@ def test_pocsag_decode_auto_finds_every_speed_in_order():
     pages = pocsag.decode_auto(iq, 48000)
     assert [(p["ric"], p["text"], p["baud"]) for p in pages] == sent
     assert [p["protocol"] for p in pages] == ["POCSAG512", "POCSAG1200", "POCSAG2400"]
-    assert all(p["kind"] == "alpha" for p in pages)
+    assert all(p["kind"] == "alpha" and p["bad"] == 0 for p in pages)
+    assert all(-20 < p["level_db"] < 0 for p in pages)
     times = [p["time"] for p in pages]
     assert times == sorted(times) and 2.0 < times[0] < 3.5
     only = pocsag.decode_auto(iq, 48000, bauds=(1200,))

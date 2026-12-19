@@ -14,6 +14,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
+    python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
 
 Nothing here receives or transmits: it reads recordings, logs and the RF map
 store, like `sdrdsp invent` and `sdrdsp rfmap` do.
@@ -521,6 +522,56 @@ def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> d
     return {**res, "input": path, "took_s": round(time.time() - started, 2)}
 
 
+PAGER_DECODERS = ("pocsag", "flex", "selcall")
+
+
+def pagers_file(
+    path: str, freq: str | None, baud: str, max_seconds: float, decoders: list[str]
+) -> dict:
+    """POCSAG, FLEX and/or 5-tone in one recording: one list of pages, oldest
+    first, each with ric (POCSAG RIC, FLEX capcode or 5-tone number),
+    protocol, kind and text."""
+    from .gadgets import flex, selcall
+    from .gadgets.common import GadgetError
+
+    bad = [d for d in decoders if d not in PAGER_DECODERS]
+    if bad or not decoders:
+        raise PanelError(f"decoders: some of {', '.join(PAGER_DECODERS)}")
+    started = time.time()
+    hz = parse_hz(freq) if freq else None
+    limit = max(1.0, min(max_seconds, 3600.0))
+    pages: list[dict] = []
+    out: dict = {}
+    try:
+        if "pocsag" in decoders:
+            res = pocsag_file(path, freq, baud, limit)
+            pages += [p | {"kind": p.get("kind") or ""} for p in res["pages"]]
+            out = res
+        if "flex" in decoders:
+            res = flex.decode_file(path, hz, limit)
+            pages += [p | {"ric": p.get("capcode", "")} for p in res["pages"]]
+            out = out or res
+        if "selcall" in decoders:
+            res = selcall.decode_file(path, hz, None, limit)
+            pages += [
+                {"time": c["time"], "protocol": c["protocol"], "ric": c["address"],
+                 "kind": f"5-tone ({c['tones']})", "text": ""}
+                for c in res["calls"]
+            ]  # fmt: skip
+            out = out or res
+    except (GadgetError, OSError, ValueError, KeyError) as exc:
+        raise PanelError(str(exc)) from None
+    return {
+        "frequency": out.get("frequency"),
+        "seconds": out.get("seconds"),
+        "truncated": bool(out.get("truncated")),
+        "decoders": list(decoders),
+        "pages": sorted(pages, key=lambda p: p["time"]),
+        "input": path,
+        "took_s": round(time.time() - started, 2),
+    }
+
+
 def pocsag_demo(rate: int = 48000, seed: int = 7) -> dict:
     """Pages made here, sent through noise at every speed, read back: proof
     the decoder works on this box without a radio or a pager."""
@@ -625,6 +676,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
     g.add_argument("--max-seconds", type=float, default=3600.0)
     sub.add_parser("pocsag-demo")
+    g = sub.add_parser("pagers")
+    g.add_argument("input")
+    g.add_argument("--freq", help="pager channel, if not the recording's centre")
+    g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
+    g.add_argument("--max-seconds", type=float, default=3600.0)
+    g.add_argument("--decoders", default="pocsag", help="comma separated: pocsag,flex,selcall")
     z = sub.add_parser("horizon")
     z.add_argument("--lat", type=float, required=True)
     z.add_argument("--lon", type=float, required=True)
@@ -654,6 +711,9 @@ def _answer(a) -> dict:
         out = pocsag_file(a.input, a.freq, a.baud, a.max_seconds)
     elif a.what == "pocsag-demo":
         out = pocsag_demo()
+    elif a.what == "pagers":
+        decoders = [d.strip() for d in str(a.decoders).split(",") if d.strip()]
+        out = pagers_file(a.input, a.freq, a.baud, a.max_seconds, decoders)
     elif a.what == "horizon":
         try:
             agls = [float(v) for v in str(a.agl).split(",") if v.strip()]
