@@ -19,6 +19,7 @@ from sdrbox.store import Store, StoreExtension
 from sdrbox.supervisor import Supervisor
 
 from sdrbox import config as cfg
+from sdrbox import recordings
 from sdrbox import workbench as wb
 
 STATIONS = {
@@ -414,10 +415,13 @@ def test_annotations(tmp_path):
         {**msg(0, "other", {"event": "morse", "text": "CQ", "t": 3.0}), "label": None},
         msg(0, "aprs", {"src": "N0CALL"}),
     ]  # fmt: skip
-    anns, skipped = wb.annotations_for(runrow(7), msgs, cap)
+    run = runrow(7)
+    run["meta"] = {"station": {"extra": {"mode": "am"}}}
+    anns, skipped = wb.annotations_for(run, msgs, cap)
     assert skipped == 1 and len(anns) == 2
     assert anns[0]["core:sample_start"] == 48000 and anns[0]["core:sample_count"] == 48000
-    assert anns[0]["core:freq_lower_edge"] == 144.8e6 - 6250
+    assert anns[0]["core:freq_lower_edge"] == 144.8e6 - 4500
+    assert anns[0]["core:freq_upper_edge"] == 144.8e6 + 4500
     assert anns[1]["core:label"] == "CQ" and anns[1]["sdrbox:source"] == "run:7"
     assert wb.write_annotations(cap, anns, "run:7") == 2
     assert wb.write_annotations(cap, anns, "run:7") == 2  # replaced, not doubled
@@ -684,6 +688,63 @@ def test_run_detail_route_has_absolute_materialization_cap(served, monkeypatch):
     response = served.get(f"/api/runs/{run_id}?limit=999")
     assert response.status_code == 200
     assert len(response.json()["items"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("extra", "half_width"),
+    [
+        ({"bandwidth_hz": 500}, 250),
+        ({"mode": "wbfm"}, 100_000),
+        ({"bandwidth_hz": -1, "mode": "nbfm"}, 6500),
+        ({"bandwidth_hz": True}, 4500),
+        ({"mode": []}, 4500),
+        ({}, 4500),
+    ],
+)
+def test_overlay_and_annotation_share_decoder_or_saved_mode_edges(served, extra, half_width):
+    capture = served.get("/api/captures").json()["items"][0]
+    meta = wb.run_meta(served.m, "cw")  # the saved receiver uses AM
+    rid = served.store.start_run("replay", "cw", capture["path"], meta)
+    freq = 144_750_000
+    decode = {"event": "morse", "t": 0.05, "freq": freq, **extra}
+    served.store.add("cw", decode, run_id=rid)
+    run = served.get(f"/api/runs/{rid}").json()
+    edges = run["items"][0]["freq_edges_hz"]
+    assert edges == [freq - half_width, freq + half_width]
+    annotations, skipped = wb.annotations_for(run, run["items"], capture)
+    assert skipped == 0
+    assert [annotations[0][f"core:freq_{edge}_edge"] for edge in ("lower", "upper")] == edges
+    assert "freq_edges_hz" not in served.store.run_messages(rid)[0]
+
+
+def test_unknown_width_is_time_only_and_zero_frequency_is_valid():
+    data = {"event": "signal", "state": "close", "freq": 0, "t": 1.0}
+    messages = [msg(1, data={**data, "bandwidth_hz": width}) for width in (0, float("inf"), 12)]
+    annotations, _ = wb.annotations_for(runrow(8), messages, {"sample_rate": 48000})
+    assert "core:freq_lower_edge" not in annotations[0]
+    assert "core:freq_upper_edge" not in annotations[1]
+    assert annotations[2]["core:freq_lower_edge"] == -6
+    assert annotations[2]["core:freq_upper_edge"] == 6
+
+
+def test_recordings_link_exact_indexed_pair_without_another_catalog_scan(served, monkeypatch):
+    folder = served.m.settings.data_dir / "recordings"
+    write_capture(folder / "other", name="aprs", rate=48000, seconds=0.125)
+    write_capture(served.m.settings.data_dir / "iq", name="aprs", rate=48000, seconds=0.01)
+    caps = served.get("/api/captures").json()["items"]
+    by_path = {Path(c["path"]): c["id"] for c in caps}
+    assert len(by_path) == 2
+    monkeypatch.setattr(served.ext.catalog, "scan", lambda: pytest.fail("extra catalogue scan"))
+    ext = recordings.make_extension(None, served.m.config, served.m)
+    ext.routes(served.app)
+    rows = served.get("/api/recordings/items?folder=recordings").json()["items"]
+    assert len(rows) == 2
+    for row in rows:
+        meta = folder / (row["name"] + "-meta")
+        assert by_path[meta] == row["capture_id"] != row["id"]
+        assert served.get(f"/api/captures/{row['capture_id']}").json()["path"] == str(meta)
+    other = served.get("/api/recordings/items?folder=iq").json()["items"][0]
+    assert not other.get("capture_id") and other["seconds"] == 0.01
 
 
 def test_api_without_store(tmp_path):

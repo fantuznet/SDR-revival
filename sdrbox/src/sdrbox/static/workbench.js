@@ -11,9 +11,10 @@
     <div class="card">
       <div class="muted small" id="wb-info">Recordings (SigMF) under the data directory.</div>
       <div style="max-height:260px;overflow:auto;margin-top:6px"><table id="wb-caps"></table></div>
+      <div class="err small" id="wb-open-error" role="alert" tabindex="-1"></div>
       <div id="wb-detail" hidden style="margin-top:12px">
         <div class="row" style="margin-top:0;align-items:center;gap:8px;flex-wrap:wrap">
-          <b id="wb-name"></b>
+          <b id="wb-name" tabindex="-1"></b>
           <select id="wb-station" title="Station whose decoder and settings the replay uses"></select>
           <label class="small"><input type="checkbox" id="wb-realtime"> real time</label>
           <button class="primary" id="wb-replay">Replay</button>
@@ -25,9 +26,22 @@
           <input id="wb-len" type="number" min="0" step="any" style="width:7em" aria-label="Length to show, seconds"><span class="muted">s</span>
           <button class="small" id="wb-show">Show</button>
           <button class="small" id="wb-full">Whole recording</button>
-          <label class="muted" title="Split a dragged box into this many equal symbols: ticks show where each one starts, and the readout gives the symbol rate">symbols in box
+          <label class="muted" title="Split the box into this many equal symbols: ticks show where each one starts, and the readout gives the symbol rate">symbols in box
             <input id="wb-syms" type="number" min="1" max="200" step="1" value="1" style="width:4.5em"></label>
         </div>
+        <details class="small" style="margin-top:6px">
+          <summary>Set measuring box by time and frequency</summary>
+          <form id="wb-box-form" novalidate>
+            <fieldset id="wb-box-fields" class="row" style="align-items:center;gap:6px;flex-wrap:wrap;border:0;padding:0" disabled>
+              <label>Start (s) <input id="wb-t0" type="number" step="any" required style="width:9em"></label>
+              <label>End (s) <input id="wb-t1" type="number" step="any" required style="width:9em"></label>
+              <label>Low (Hz) <input id="wb-f0" type="number" step="any" required style="width:11em"></label>
+              <label>High (Hz) <input id="wb-f1" type="number" step="any" required style="width:11em"></label>
+              <button type="submit" class="small" id="wb-place">Measure box</button>
+            </fieldset>
+            <div role="alert" class="err" id="wb-box-error"></div>
+          </form>
+        </details>
         <div style="position:relative;margin-top:6px">
           <canvas id="wb-wf" width="1024" height="300" style="width:100%;height:300px;border-radius:6px;background:#000;image-rendering:pixelated;cursor:crosshair" title="Hover to read frequency, time and level; drag a box to measure"></canvas>
           <canvas id="wb-ov" width="1024" height="300" style="position:absolute;left:0;top:0;width:100%;height:300px;pointer-events:none"></canvas>
@@ -35,7 +49,7 @@
         </div>
         <div class="muted small" id="wb-axis" style="display:flex;justify-content:space-between"></div>
         <div class="small" id="wb-cursor" aria-live="polite" style="font-variant-numeric:tabular-nums;min-height:1.3em"></div>
-        <div class="small" id="wb-measure" style="font-variant-numeric:tabular-nums"></div>
+        <div class="small" id="wb-measure" aria-live="polite" style="font-variant-numeric:tabular-nums"></div>
         <details style="margin-top:6px"><summary class="small">Metadata</summary><table id="wb-meta" class="small"></table></details>
       </div>
     </div>
@@ -53,17 +67,26 @@
   const $ = (id) => document.getElementById(id);
   let current = null, wf = null, wfBytes = null, overlayRun = null, lastRuns = 0;
   // The time slice the waterfall shows (seconds into the recording; null
-  // length = the whole recording) and the dragged measuring box, in
+  // length = the whole recording) and the measuring box, in
   // recording coordinates {t0, t1, f0, f1}.
   let view = {start: 0, seconds: null}, sel = null, drag = null;
+  let opening = 0, rendering = 0;
   const WF_ROWS = 300, WF_BINS = 1024;
   const picked = new Set(), knownStations = new Set();
 
   const fmtTime = (t) => sdrbox.when(t, {seconds: true});
   const fmtBytes = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : (n / 1e3).toFixed(0) + " kB";
   const label = (m) => m.label || m.data?.text || m.ident || m.kind;
-  const fmtHz = (v) => { const a = Math.abs(v); return a >= 1e6 ? (v / 1e6).toFixed(4) + " MHz" : a >= 1e3 ? (v / 1e3).toFixed(2) + " kHz" : v.toFixed(1) + " Hz"; };
-  const fmtS = (v) => { const a = Math.abs(v); return a >= 1 ? v.toFixed(3) + " s" : a >= 1e-3 ? (v * 1e3).toFixed(3) + " ms" : (v * 1e6).toFixed(1) + " µs"; };
+  // Preserve narrow channel offsets and short intervals late in a recording.
+  const fmtHz = (v) => {
+    if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(v % 100 ? 7 : 4) + " MHz";
+    if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(v % 10 ? 4 : 2) + " kHz";
+    return v.toFixed(1) + " Hz";
+  };
+  const fmtS = (v) => {
+    if (Math.abs(v) >= 1) return v.toFixed(Number.isInteger(v * 1e3) ? 3 : 6) + " s";
+    return Math.abs(v) >= 1e-3 ? (v * 1e3).toFixed(3) + " ms" : (v * 1e6).toFixed(1) + " µs";
+  };
 
   // A perceptual-ish dark-blue -> yellow ramp, 256 entries.
   const ramp = Array.from({length: 256}, (_, i) => {
@@ -82,25 +105,43 @@
       sdrbox.patch($("wb-caps"), `<tr><td class="empty">No recordings yet (sdrdsp record stations save here).</td></tr>`);
       return;
     }
-    sdrbox.patch($("wb-caps"), "<tr><th>Start</th><th>Frequency</th><th>Rate</th><th>Length</th><th>Size</th><th>Radio / station</th><th>Notes</th></tr>" +
+    sdrbox.patch($("wb-caps"), "<tr><th>Capture / start</th><th>Frequency</th><th>Rate</th><th>Length</th><th>Size</th><th>Radio / station</th><th>Notes</th></tr>" +
       res.items.map((c) => `<tr data-id="${esc(c.id)}" style="cursor:pointer${current?.id === c.id ? ";background:var(--bg)" : ""}">
-        <td class="small">${esc((c.start || "").replace("T", " ").slice(0, 19))}</td><td>${esc(hz(c.frequency))}</td>
-        <td>${esc(hz(c.sample_rate).replace("Hz", "S/s"))}</td><td>${c.seconds != null ? c.seconds.toFixed(1) + " s" : "-"}</td>
+        <td class="small"><button class="small">${esc(c.name)}</button> ${esc((c.start || "").replace("T", " ").slice(0, 19))}</td><td>${esc(c.frequency === 0 ? "0 Hz" : hz(c.frequency))}</td>
+        <td>${esc(hz(c.sample_rate).replace("Hz", "S/s"))}</td><td>${c.seconds != null ? esc(fmtS(c.seconds)) : "-"}</td>
         <td>${fmtBytes(c.bytes)}</td><td>${esc(c.station || c.sdrbox?.device || c.hw || "")}</td>
         <td class="small">${c.annotations ? `<span class="tag">${c.annotations} annotations</span> ` : ""}${esc(c.description || "")}</td></tr>`).join(""));
     for (const tr of $("wb-caps").querySelectorAll("tr[data-id]")) tr.onclick = () => open(tr.dataset.id);
   }
 
-  async function open(id) {
+  sdrbox.openCapture = (id) => {
+    if (!/^[0-9a-f]{12}$/.test(id)) return;
+    if (box.classList.contains("folded")) box.querySelector("button.fold").click();
+    open(id, true);
+  };
+
+  async function open(id, reveal = false) {
+    const request = ++opening;
     $("wb-err").textContent = "";
+    $("wb-open-error").textContent = "";
     const r = await api(`/api/captures/${id}`);
-    if (!r.ok) { $("wb-err").textContent = (await r.json()).detail; return; }
+    const result = await r.json();
+    if (request !== opening) return;
+    if (!r.ok) {
+      $("wb-open-error").textContent = result.detail || r.statusText;
+      $("wb-open-error").focus();
+      return;
+    }
     const switched = current?.id !== id;
-    current = await r.json();
+    current = result;
     overlayRun = null;
     if (switched) { view = {start: 0, seconds: null}; sel = null; }
     $("wb-detail").hidden = false;
     $("wb-name").textContent = current.name;
+    if (reveal) {
+      $("wb-name").focus({preventScroll: true});
+      $("wb-detail").scrollIntoView({block: "center"});
+    }
     $("wb-station").innerHTML = current.stations.map((s) =>
       `<option value="${esc(s.name)}" ${s.ok ? "" : "disabled"} title="${esc(s.why || "")}">${esc(s.name)}${s.ok ? "" : " (n/a)"}</option>`).join("");
     const first = current.stations.find((s) => s.ok);
@@ -115,6 +156,12 @@
   }
 
   async function drawWaterfall() {
+    const request = ++rendering;
+    wf = wfBytes = drag = null;
+    $("wb-box-fields").disabled = true;
+    $("wb-box-error").textContent = $("wb-cursor").textContent = "";
+    drawSelection();
+    drawOverlay();
     const cv = $("wb-wf"), ctx = cv.getContext("2d");
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cv.width, cv.height);
     $("wb-axis").innerHTML = "<span>computing waterfall…</span>";
@@ -123,8 +170,10 @@
     if (view.start > 0) q += `&start=${view.start}`;
     if (view.seconds) q += `&seconds=${view.seconds}`;
     const r = await api(`/api/captures/${current.id}/waterfall?${q}`);
-    if (!r.ok) { $("wb-axis").innerHTML = `<span class="err">${esc((await r.json()).detail)}</span>`; return; }
-    wf = await r.json();
+    const result = await r.json();
+    if (request !== rendering) return;
+    if (!r.ok) { $("wb-axis").innerHTML = `<span class="err">${esc(result.detail)}</span>`; return; }
+    wf = result;
     const bytes = wfBytes = Uint8Array.from(atob(wf.data), (c) => c.charCodeAt(0));
     const img = ctx.createImageData(wf.bins, wf.rows);
     for (let i = 0; i < bytes.length; i++) {
@@ -136,10 +185,11 @@
     const lo = wf.frequency - wf.sample_rate / 2, hi = wf.frequency + wf.sample_rate / 2;
     // Say what one pixel is worth, so a measurement's precision is clear.
     const rowS = wf.row_seconds ?? wf.seconds / wf.rows;
-    $("wb-axis").innerHTML = `<span>${(lo / 1e6).toFixed(4)} MHz</span><span title="Each row averages up to 8 FFTs of its slice; colours span the 5th to 99.8th percentile of the levels">${esc(fmtS(wf.start_s))} to ${esc(fmtS(wf.start_s + wf.seconds))} top to bottom${wf.total_seconds && wf.seconds < wf.total_seconds - 1e-6 ? ` of ${esc(fmtS(wf.total_seconds))}` : ""}
-      · ${wf.min_db}…${wf.max_db} dB · ${esc(fmtHz(wf.sample_rate / wf.bins))} × ${esc(fmtS(rowS))} per pixel</span><span>${(hi / 1e6).toFixed(4)} MHz</span>`;
-    $("wb-from").value = +wf.start_s.toFixed(6);
-    $("wb-len").value = +wf.seconds.toFixed(6);
+    $("wb-axis").innerHTML = `<span>${esc(fmtHz(lo))}</span><span title="Each row averages up to 8 FFTs of its slice; colours span the 5th to 99.8th percentile of the levels">${esc(fmtS(wf.start_s))} to ${esc(fmtS(wf.start_s + wf.seconds))} top to bottom${wf.total_seconds && wf.seconds < wf.total_seconds - 1e-6 ? ` of ${esc(fmtS(wf.total_seconds))}` : ""}
+      · ${esc(wf.min_db)}…${esc(wf.max_db)} ${esc(wf.units || "dB")} · ${esc(fmtHz(wf.sample_rate / wf.bins))} × ${esc(fmtS(rowS))} per pixel</span><span>${esc(fmtHz(hi))}</span>`;
+    $("wb-from").value = wf.start_s;
+    $("wb-len").value = wf.seconds;
+    syncBoxFields();
     drawOverlay();
     drawSelection();
   }
@@ -164,8 +214,8 @@
       if (seconds && start + seconds > total) seconds = total - start;
       if (!start && seconds && seconds >= total - 1e-9) seconds = null;
     }
-    // Round so repeated zooms reuse the server's waterfall cache.
-    view = {start: +start.toFixed(6), seconds: seconds ? +seconds.toFixed(6) : null};
+    // Round relative to the value so a sub-microsecond zoom cannot become zero.
+    view = {start: +start.toPrecision(15), seconds: seconds ? +seconds.toPrecision(15) : null};
     drawWaterfall();
   }
 
@@ -183,14 +233,64 @@
     const row = Math.min(wf.rows - 1, Math.floor(p.fy * wf.rows)), bin = Math.min(wf.bins - 1, Math.floor(p.fx * wf.bins));
     const v = wfBytes[row * wf.bins + bin];
     const db = wf.min_db + v / 255 * (wf.max_db - wf.min_db);
-    return v === 0 ? `≤ ${wf.min_db} dB` : v === 255 ? `≥ ${wf.max_db} dB` : `${db.toFixed(1)} dB`;
+    const value = v === 0 ? `≤ ${wf.min_db}` : v === 255 ? `≥ ${wf.max_db}` : db.toFixed(1);
+    return `${value} ${wf.units || "dB"}`;
+  }
+
+  // A keyboard selection and a pointer drag share recording coordinates.
+  // Zoom changes the visible time bounds, never the recording's time origin.
+  function boxLimits() {
+    return {t0: wf.start_s, t1: wf.start_s + wf.seconds,
+      f0: wf.frequency - wf.sample_rate / 2, f1: wf.frequency + wf.sample_rate / 2};
+  }
+
+  function syncBoxFields() {
+    $("wb-box-error").textContent = "";
+    if (!wf) return;
+    const bounds = boxLimits();
+    $("wb-box-fields").disabled = !(bounds.t1 > bounds.t0 && bounds.f1 > bounds.f0);
+    const source = sel || bounds;
+    for (const key of ["t", "f"]) {
+      const start = $("wb-" + key + "0"), end = $("wb-" + key + "1");
+      start.min = end.min = bounds[key + "0"];
+      start.max = end.max = bounds[key + "1"];
+      start.value = Math.min(source[key + "0"], source[key + "1"]);
+      end.value = Math.max(source[key + "0"], source[key + "1"]);
+    }
+  }
+
+  $("wb-box-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!wf || $("wb-box-fields").disabled) return;
+    const {t0, t1, f0, f1} = boxLimits();
+    const start = $("wb-t0").valueAsNumber, end = $("wb-t1").valueAsNumber;
+    const low = $("wb-f0").valueAsNumber, high = $("wb-f1").valueAsNumber;
+    const error = $("wb-box-error");
+    if (!(t0 <= start && start < end && end <= t1)) {
+      error.textContent = `Enter increasing times from ${t0} to ${t1} seconds into the recording.`;
+      return;
+    }
+    if (!(f0 <= low && low < high && high <= f1)) {
+      error.textContent = `Enter increasing frequencies from ${f0} to ${f1} Hz.`;
+      return;
+    }
+    error.textContent = "";
+    drag = null;
+    sel = {t0: start, t1: end, f0: low, f1: high};
+    drawSelection();
+  });
+
+  function clearBox() {
+    sel = drag = null;
+    syncBoxFields();
+    drawSelection();
   }
 
   function drawSelection() {
     const cv = $("wb-sel"), ctx = cv.getContext("2d");
     ctx.clearRect(0, 0, cv.width, cv.height);
     const box = sel || drag;
-    if (!wf || !box) { if (!sel) $("wb-measure").textContent = ""; return; }
+    if (!wf || !box) { $("wb-measure").textContent = ""; return; }
     const lo = wf.frequency - wf.sample_rate / 2;
     const x = (f) => (f - lo) / wf.sample_rate * cv.width, y = (t) => (t - wf.start_s) / wf.seconds * cv.height;
     const x0 = x(Math.min(box.f0, box.f1)), x1 = x(Math.max(box.f0, box.f1));
@@ -220,9 +320,9 @@
       `Δf ${fmtHz(df)} centred on ${fmtHz((f0 + f1) / 2)}`];
     if (n > 1 && dt > 0) parts.push(`${n} symbols of ${fmtS(dt / n)}: ${(n / dt).toFixed(n / dt >= 100 ? 0 : 2)} Bd`);
     const el = $("wb-measure");
-    el.innerHTML = `<span>${esc(parts.join(" · "))}</span> <button class="small" id="wb-zoomsel" ${dt > 0 ? "" : "disabled"}>Zoom to box</button> <button class="small" id="wb-clear">Clear</button>`;
+    el.innerHTML = `<span>${esc(parts.join(" · "))}</span> <button class="small" id="wb-zoomsel" ${dt * wf.sample_rate >= 16 ? "" : 'disabled title="A zoom needs at least 16 samples"'}>Zoom to box</button> <button class="small" id="wb-clear">Clear</button>`;
     $("wb-zoomsel").onclick = () => { const s = sel; sel = null; if (s) showSlice(Math.min(s.t0, s.t1), Math.abs(s.t1 - s.t0)); };
-    $("wb-clear").onclick = () => { sel = null; drawSelection(); };
+    $("wb-clear").onclick = clearBox;
   }
 
   // Annotations of the file (white) and decodes of the chosen replay run (orange).
@@ -236,8 +336,8 @@
     const mark = (t0, t1, f0, f1, text, color) => {
       const x0 = f0 != null ? x(f0) : 0, x1 = f1 != null ? x(f1) : ov.width;
       ctx.strokeStyle = color; ctx.lineWidth = 2;
-      ctx.strokeRect(x0, y(t0), Math.max(3, x1 - x0), Math.max(3, y(t1) - y(t0)));
-      ctx.fillStyle = color; ctx.font = "12px system-ui"; ctx.fillText(text.slice(0, 40), x0 + 3, y(t0) + 12);
+      ctx.strokeRect(x0, y(t0), x1 - x0, Math.max(3, y(t1) - y(t0)));
+      ctx.fillStyle = color; ctx.font = "12px system-ui"; ctx.fillText(String(text).slice(0, 40), x0 + 3, y(t0) + 12);
     };
     for (const a of current.meta.annotations || []) {
       const t0 = a["core:sample_start"] / wf.sample_rate;
@@ -247,8 +347,10 @@
     for (const m of overlayRun?.items || []) {
       const d = m.data || {};
       if (typeof d.t !== "number" || (d.event === "signal" && d.state === "open")) continue;
-      const t1 = d.t, t0 = d.state === "close" ? d.t - (d.duration_s || 0) : d.t;
-      mark(t0, d.state === "close" ? t1 : t0 + (d.duration_s || 0), d.freq ? d.freq - 6250 : null, d.freq ? d.freq + 6250 : null, label(m), "#ff9f1c");
+      const duration = Number.isFinite(d.duration_s) && d.duration_s > 0 ? d.duration_s : 0;
+      const t0 = d.state === "close" ? Math.max(0, d.t - duration) : d.t;
+      const [low, high] = m.freq_edges_hz || [];
+      mark(t0, t0 + duration, low, high, label(m), "#ff9f1c");
     }
   }
 
@@ -273,6 +375,7 @@
     const tiny = Math.abs(drag.t1 - drag.t0) < wf.seconds / wf.rows && Math.abs(drag.f1 - drag.f0) < wf.sample_rate / wf.bins;
     sel = tiny ? null : drag;
     drag = null;
+    syncBoxFields();
     drawSelection();
   };
   wfc.addEventListener("pointerup", finish);
@@ -281,7 +384,7 @@
   $("wb-show").onclick = () => { sel = null; showSlice($("wb-from").value, $("wb-len").value); };
   $("wb-full").onclick = () => { sel = null; showSlice(0, null); };
   for (const id of ["wb-from", "wb-len"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("wb-show").click(); });
-  $("wb-detail").addEventListener("keydown", (e) => { if (e.key === "Escape" && sel) { sel = null; drawSelection(); } });
+  $("wb-detail").addEventListener("keydown", (e) => { if (e.key === "Escape" && (sel || drag)) clearBox(); });
   $("wb-replay").onclick = async () => {
     $("wb-err").textContent = "";
     const r = await api(`/api/captures/${current.id}/replay`, {method: "POST", json: {station: $("wb-station").value, realtime: $("wb-realtime").checked}});

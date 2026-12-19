@@ -128,7 +128,23 @@ annotations instead of adding a second copy. Only decodes that carry a time
 in the recording can be placed: sdrdsp signal and Morse events can, while
 Dire Wolf and multimon-ng lines cannot.
 
+The replay overlay and SigMF writer use the same frequency edges. A
+decoder can supply the full width in Hz as `bandwidth_hz`, `width_hz` or
+`bw_hz`. Otherwise the event mode or the receiver mode saved with the run
+sets the width. The receive filters span 9 kHz for AM, 13 kHz for NBFM,
+200 kHz for WBFM and 40 kHz for IQ. These widths describe the receiver
+passband. They do not measure the occupied bandwidth of the signal.
+Without a known centre and width, the annotation marks time only.
+
 ## In the dashboard
+
+Under **Clean up recordings**, choose **Show** beside a folder. SigMF rows
+include the first capture frequency, sample rate and duration when available.
+Duration uses complete complex samples in the paired data file. A dash
+indicates a missing or unsupported value. **Open in Captures** takes you
+to that recording, even if the panel is folded. The link appears for
+non-empty recordings with a known duration in the current Captures index.
+If a new recording is missing, refresh Captures and reopen the folder.
 
 On the **Lab** page (`/lab`), the **Captures** panel lists the recordings. Click one to see:
 
@@ -146,13 +162,19 @@ The waterfall is a measuring tool, in the spirit of
 
 - **Hover** to read the frequency, the time in the recording and the level
   under the pointer (`≤`/`≥` where the colour scale clips).
+- **Set measuring box by time and frequency** lets you place or adjust a
+  box with the keyboard. Enter start and end times in seconds from the
+  beginning of the recording, then low and high frequencies in Hz. Both
+  ranges must increase and fit inside the visible waterfall. Press Enter
+  or choose **Measure box**. The same fields update after a drag.
 - **Drag** a box to measure it: start and end time, Δt and 1/Δt, bandwidth
   and centre frequency. *Symbols in box* splits the box into that many equal
   parts, draws where each one starts and gives the symbol rate (Bd): line
   the ticks up with the bits of a burst to read its baud rate. Esc or
   **Clear** removes the box.
 - **Zoom to box**, or *Show from … s for … s*, recomputes the waterfall for
-  just that time slice at full resolution; **Whole recording** goes back.
+  just that time slice at full resolution. A box needs at least 16 samples
+  to zoom. **Whole recording** goes back.
   A slice too short for 300 rows of 1024-point FFTs gets fewer rows (and,
   when very short, a smaller FFT) rather than blank rows.
 
@@ -181,11 +203,12 @@ API (same login as the rest, POST needs the `X-Sdrbox` header):
 
 | Endpoint | |
 | --- | --- |
+| `GET /api/recordings/items?folder=recordings` | SigMF rows include `frequency` (Hz), `sample_rate` (S/s), `seconds` and an optional `capture_id` for opening the recording. Keep and cleanup use the recording's own `id`. |
 | `GET /api/captures`, `GET /api/captures/{id}` | catalogue; one capture with its SigMF metadata, runs and replayable stations |
 | `GET /api/captures/{id}/waterfall?rows=&bins=&start=&seconds=` | waterfall, base64 bytes 0–255 |
 | `POST /api/captures/{id}/replay` `{"station": "aprs", "realtime": false}` | starts a replay, answers `{"run": 17}` |
 | `POST /api/captures/{id}/annotate` `{"run": 17}` (`"remove": true` to take them out) | writes a finished replay's decodes as SigMF annotations; answers `written`, `skipped` (no stream time) and the file's `total`. 409 for a running run or a run of another source, 429 while another annotation write runs |
-| `GET /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/stop` | runs, one run with decodes, stop a replay |
+| `GET /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/stop` | runs, one run with decodes, stop a replay. Decodes with stream time include `freq_edges_hz` as a lower and upper edge or `null` for time only. |
 | `GET /api/runs/compare?a=&b=` | comparison (JSON, plus a Markdown `text`) |
 
 Recordings outside `/srv/sdr/recordings` can be listed too:
