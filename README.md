@@ -75,7 +75,7 @@ archives are for building the software yourself, not prebuilt installations.
   <a href="https://fantuznet.github.io/SDR-revival/signals.html"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
   <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
   <br>
-  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 24 radio experiments</a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 35 radio experiments</a>
 </p>
 
 SDR box is a local-first controller that assigns several software-defined
@@ -253,7 +253,7 @@ python3 -m sdrdsp rx file:/tmp/test.sigmf-meta 145.25M nbfm
 python3 -m sdrdsp rx airspy 145.5M nbfm --center 145M --squelch -50
 python3 -m sdrdsp multi config/receivers.example.toml --meter   # many channels, few radios
 make -C gnuradio grc                                            # open the flowgraphs
-make -C gnuradio check                                          # compile + 56 offline tests
+make -C gnuradio check                                          # compile + the offline test suite
 ```
 
 ## Documentation
@@ -278,11 +278,13 @@ Detailed reference:
 | [docs/support-levels.md](docs/support-levels.md) | The difference between implementation, simulated/recorded tests, packaging, physical qualification and endurance evidence |
 | [docs/security-review.md](docs/security-review.md) | P0/P1 remediation evidence and the remaining security qualification/defence-in-depth register |
 | [docs/development-practices.md](docs/development-practices.md) | Project-management, testing/CI, security, performance, documentation and release working agreement |
+| [docs/testing.md](docs/testing.md) | How the project is tested: what runs on every pull request and every night, where each test lives, markers, property-based tests, coverage floors |
 | [docs/platforms.md](docs/platforms.md) | **Capability matrix by platform and radio**: what the PC install, live USB, Pi images and Windows bundle carry, `sdrbox extras`, and which hardware paths are implemented; qualification is tracked separately |
 | [docs/install.md](docs/install.md) | The scripts one at a time, workstation layer, IQ recording, USB ports, health check, `--dry-run`/`--check`, uninstall |
 | [docs/demo-site.md](docs/demo-site.md) | **Demo website**: replays of the dashboard, a TDOA hunt, ADS-B, a waterfall and the inventions on synthetic data; how it is built and published |
 | [docs/storage-and-profiles.md](docs/storage-and-profiles.md) | **External data disk and box profiles**: recordings and validation results on a disk labelled `SDRBOX-DATA`, profiles for RAM-only live boots, permanent installs and Pi cards, zram and live-session speed |
 | [docs/dashboard.md](docs/dashboard.md) | The dashboard: pages by theme (Overview, Decoders, Tracking, Spectrum & RF, Ham radio, Lab, System, Map, Transmit), live view, job logs, editing stations, login token, API |
+| [docs/traffic-map.md](docs/traffic-map.md) | **Map page** (`/map`): APRS, aircraft, ships, sensors, sondes, WSPR spots, satellites and receivers on one map, with trails, a time slider and replay |
 | [docs/transmit.md](docs/transmit.md) | **TX page** (`serve --allow-tx`): CW beacon, test tone, APRS, playback of your recordings from the HackRF or bladeRF; band allowlist, callsign ID, arm and confirm, STOP, audit log |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms and fixes for the first run on the radios; `sdrbox doctor` |
 | [sdrbox/README.md](sdrbox/README.md) | The controller: stations file, decoders, message store, schedules, commands |
@@ -303,7 +305,7 @@ Detailed reference:
 | [docs/calibration.md](docs/calibration.md) | **Calibration**: clock error from DAB+ (no generator), carrier or GPSDO lock, drift log, gain and noise-floor maps, antenna ranking, report |
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/clock-reference.md](docs/clock-reference.md) | **Clock reference**: which radio runs from the 10 MHz GPSDO and which from its crystal (`sdrbox clock`), compared with `clock:`; GPSDO fix, satellites and PPS from gpsd; kernel PPS; read only |
-| [docs/inventions.md](docs/inventions.md) | **Inventions**: 24 receive-only experiments with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
+| [docs/inventions.md](docs/inventions.md) | **Inventions**: 35 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
 | [docs/tracks.md](docs/tracks.md) | **Tracking**: every sender over time across radios and decoders, links (aircraft and its ACARS, several radios, hunter bursts decoded, senders heard together), the live feed's details, and a **fox hunt** panel with a level meter, bearings and where they cross |
 | [docs/gadgets.md](docs/gadgets.md) | **Gadgets** in the spirit of Flipper Zero and PortaPack Mayhem (`sdrdsp gadget`): Flipper `.sub` and Mayhem `.C16` captures to and from SigMF, a ProtoView-style pulse analyzer, a signal hunter, the sensor bestiary, a fox-hunt meter, and for licensed hams a waterfall painter, POCSAG pages and AX.25 chat through the TX guard |
@@ -340,7 +342,7 @@ Detailed reference:
 
 TX only on bands your HB9 licence covers, through a band filter, into a dummy
 load first. The setup scripts never transmit. `python3 -m sdrdsp tx-test` and
-the two TX flowgraphs do, and only inside `config/tx-bands.toml`, with a Morse
+the two TX flowgraphs do, and only inside the TX band allowlist (`sdrdsp tx-bands`), with a Morse
 ID, at the lowest gain, after `--dummy-load`; see
 [gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only).
 `tx-test` first asks sdrbox to pause the receive stations near the TX

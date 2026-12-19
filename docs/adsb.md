@@ -215,7 +215,7 @@ readsb ... --net-bo-port 30005` shows that case.
 
 ### Comparing the receivers
 
-The dashboard's **ADS-B receivers** panel puts the running receivers side
+The **ADS-B receivers** panel on the dashboard's **Tracking** page (`/track`) puts the running receivers side
 by side over the window (15 minutes by default):
 
 | Column | What it tells you |

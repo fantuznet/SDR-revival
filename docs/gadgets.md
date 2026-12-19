@@ -45,8 +45,9 @@ recording to look at; this tool has no command to play it back on air.
 with `--tx hackrf` or `--tx bladerf`, and then:
 
 1. **Band check.** The signal and the radio's LO (100 kHz below it, which
-   leaks) must sit inside one band of `config/tx-bands.toml` (default
-   2 m, 70 cm, 23 cm; see [hardware.md](hardware.md)). Anything else is
+   leaks) must sit inside one band of the TX band list
+   (`/etc/sdrdsp/tx-bands.toml`, or `config/tx-bands.toml` in a checkout;
+   built in: 2 m, 70 cm, 23 cm; see [hardware.md](hardware.md)). Anything else is
    refused before the radio is opened.
 2. **Identification.** `--callsign` is required; every transmission ends
    with `DE <CALL>` in Morse (an FM tone for FM signals). Chat messages
@@ -149,7 +150,7 @@ frequency) and a line in `hunt.jsonl`:
 regions) at 2 MS/s; `--freq` and `--rate` override. `--no-save` keeps only
 the log. As an sdrbox station (`run: sdrdsp`, `command: hunt`) the hunter
 gets its radio like any other job and writes to `<data dir>/hunt`
-(`/srv/sdr/hunt`), where the **Gadgets** dashboard panel shows the latest
+(`/srv/sdr/hunt`), where the **Gadgets** panel on the dashboard's Tracking page shows the latest
 catches (`sdrbox serve --hunt-dir` for another folder):
 
 ```yaml
@@ -182,7 +183,7 @@ Weather watcher, Tyre whisperer, Ding dong, Meter reader, Shiny hunter,
 Crowd (one species with 10 individuals), Night owl (a catch between 01:00
 and 05:00) and Two bands (433 and 868 MHz).
 
-The **Gadgets** dashboard panel builds the same list from the message store
+The **Gadgets** panel (Tracking page) builds the same list from the message store
 (rtl_433 stations, last 30 days) with a random salt kept in
 `/var/lib/sdrbox/bestiary.salt` (`--bestiary-salt`). The
 [ISM census](inventions.md#ism-census) counts and locates the same
@@ -204,7 +205,7 @@ is tuned 100 kHz below the fox so the DC spike stays out of the channel.
 In the last metres the meter saturates: add an attenuator, or turn so your
 body shields the antenna and listen for the dip.
 
-The dashboard's **Fox hunt** panel does the same in the browser on any
+The **Fox hunt** panel on the dashboard's Tracking page does the same in the browser on any
 free radio, and keeps readings with bearings and places to work out where
 the bearings cross: [tracks.md](tracks.md#fox-hunt).
 
@@ -223,7 +224,7 @@ waterfall that scrolls down (SDR++, OpenWebRX, GQRX) shows it upright;
 `--top-first` for the other kind. Text uses a built-in 5x7 font (`~` is a
 heart), `--scale` 2 by default. Pictures: PGM/PBM out of the box, PNG/JPEG
 with python3-pil, shrunk to `--max-columns` (120). Check the result before
-going on air: open `paint.sigmf-meta` in the dashboard's capture workbench
+going on air: open `paint.sigmf-meta` in the capture workbench on the dashboard's Lab page
 (`sdrbox replay`, [workbench.md](workbench.md)), Inspectrum or SDR++.
 
 ## POCSAG pages

@@ -64,7 +64,7 @@ tried on real radios under Windows yet ([docs/bringup.md](bringup.md) applies).
 | Part | Windows | Notes |
 | --- | --- | --- |
 | sdrbox jobs, leases, supervisor, health | yes | jobs stop with Ctrl-Break, then `taskkill /T` |
-| Dashboard, API, message store, schedules | yes | listens on 127.0.0.1 unless you pass `--host 0.0.0.0` |
+| Dashboard, API, message store, schedules | yes | listens on 127.0.0.1 unless you pass `--host 0.0.0.0`; a network listener also needs a login token (`sdrbox token`) and `--ssl-certfile`/`--ssl-keyfile`, or it refuses to start |
 | sdrdsp (rx, record, multi, spectrum, invent, gadgets, weak, TDOA) | yes | GNU Radio 3.10 from conda-forge |
 | SoapySDR: RTL-SDR, Airspy, HackRF, bladeRF | yes | WinUSB through Zadig |
 | Driver tools (`rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`) | yes | |

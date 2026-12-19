@@ -161,13 +161,14 @@ and the whole span must fit inside one band.
 The safety rails, all tested in `tests/`:
 
 - **Band guard.** Before the radio opens, the signal (± its bandwidth) *and*
-  the LO must lie inside one band from `config/tx-bands.toml` (default 2 m,
-  70 cm, 23 cm; copy `config/tx-bands.example.toml` to change it, after
+  the LO must lie inside one band from the allowlist: `$SDRDSP_TX_BANDS`, else
+  `/etc/sdrdsp/tx-bands.toml`, else `config/tx-bands.toml` in a checkout, else
+  the built-in 2 m, 70 cm and 23 cm (copy `config/tx-bands.example.toml` to change it, after
   checking the [BAKOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
   The TX flowgraphs run the same check through their `tx_plan` variable.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
   LO leakage is not on top of it; the guard checks the leak is in band too.
-- **Low power by default.** HackRF VGA 0 dB with the 14 dB amp off
+- **Low power by default.** HackRF VGA 0 dB with the amp (about 11 dB) off
   (`--allow-amp` to enable); bladeRF −20 dB. Both radios are well under
   100 mW even at full gain, but their harmonics are not small: keep the filter.
 - **Explicit confirmation.** Nothing transmits without `--dummy-load`
@@ -199,6 +200,10 @@ make -C gnuradio check        # or: python3 -m pytest -q tests
   events arrive in its message feed; a record job writes SigMF and reports it
 - `tests/test_grc.py`: every `.grc` compiles; the playback flowgraph runs headless;
   the TX flowgraphs refuse out-of-band frequencies and a missing dummy-load answer
+
+The other files in `tests/` cover the rest of sdrdsp, one file per module
+(inventions, gadgets, weak signals, TDOA, GPS, the accelerator and more);
+layout and markers are in [docs/testing.md](../docs/testing.md).
 
 CI runs all of them on Debian 13 and Ubuntu 26.04.
 

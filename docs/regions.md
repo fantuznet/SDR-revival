@@ -61,7 +61,7 @@ decoded content to a public website.
 
 ## Adding a region
 
-Copy a built-in file from `sdrbox/regions/` (installed under
+Copy a built-in file from `sdrbox/src/sdrbox/regions/` (installed under
 `/usr/lib/python3/dist-packages/sdrbox/regions/`) to
 `/etc/sdrbox/regions/<code>.yaml` and edit it. A local file with the code of
 a built-in one replaces it. `$SDRBOX_REGIONS_DIR` points elsewhere for

@@ -1,6 +1,6 @@
 # Traffic map
 
-The dashboard's **Map** page (`/map`, link in the dashboard's header) puts
+The dashboard's **Map** page (`/map`, the **Map** tab in the row of tabs) puts
 everything the box decoded with a position on one map, one layer per kind of
 traffic:
 
@@ -11,7 +11,7 @@ traffic:
 | Ships | AIS-catcher | boat shape along the heading |
 | Sensors with GPS | rtl_433 decodes that carry `lat`/`lon` (most sensors have none and stay off the map) | square |
 | Sondes and other | any other decode with `lat`/`lon` (radiosondes, ACARS position reports, future decoders) | star |
-| WSPR spots | the WSPR log (`--wspr-log`, the same file as the Radio log panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
+| WSPR spots | the WSPR log (`--wspr-log`, the same file as the WSPR and APRS panel) | the sender's locator square, green (strong) to red (weak); the path from the box when zoomed out |
 | Satellites | the satellites in `schedules:` plus `map: satellites:` (default ISS) | where it is, its footprint (where it is above the horizon) and its ground track 30 min back, 90 min ahead |
 | Receivers | the box, edge nodes and TDOA nodes (`/api/location`, set on the RF map) | triangle |
 | Measured antenna coverage | the antenna survey, when the box has it (`/api/survey/layer`) | coloured wedges per direction, one outline per receiver |
@@ -46,7 +46,7 @@ line, for HF).
 - Layer and overlay choices are kept in the browser.
 
 The base map comes from sdrbox's tile proxy (`/api/basemap`, see
-[dashboard.md](dashboard.md#rf-map-panel)): a box without internet shows the
+[dashboard.md](dashboard.md#real-map-above-or-below-the-heatmap)): a box without internet shows the
 tiles it cached before, or the traffic on a plain background. `sdrbox serve
 --map-tiles off` turns tiles off.
 
@@ -59,7 +59,7 @@ traffic coordinates unchanged.
 ## Data
 
 The positions come from the message store (kept 30 days by default,
-[dashboard.md](dashboard.md)), so the map needs `sdrbox serve` with the store
+[message store](../sdrbox/README.md#message-store)), so the map needs `sdrbox serve` with the store
 on; without it only live aircraft are shown. A busy window (many aircraft
 over 24 hours or more) shows the newest 25,000 decodes and says so.
 

@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
@@ -160,7 +160,8 @@ features are found by opening the menu:
 | Listen | 2 m and 70 cm calling frequencies and the 121.5 MHz airband guard, with signal events; the 433 and 868 MHz burst hunter |
 | Record | a Meteor-M LRPT pass |
 | Experiments | every `sdrdsp invent` experiment: the ones this radio can run live (IQ, or a decoder pipe or sweep sdrdsp runs), the rest greyed out with the reason ([live input](inventions.md#live-input-sdrdsp-invent-live)) |
-| Transmit | shown, never started: receive-only radios say so, the HackRF and bladeRF point to `sdrdsp tx-test` |
+| Try it with another program | frees the radio, tuned for another program: FT8 on 20 m (WSJT-X), DAB+ (welle.io), Meteor-M weather images (SatDump), amateur cubesats (gr-satellites), GPS L1 (gnss-sdr); greyed out until the `more-decoders` component is installed |
+| Transmit | shown, never started: receive-only radios say so, the HackRF and bladeRF point to the [Transmit page](transmit.md) (`/tx`) or `sdrdsp tx-test` |
 | About this radio | range (with converter boards), bit depth, sample rates, transmit, bias tee, 10 MHz input |
 
 What the hardware cannot do stays in the list, greyed out, with the reason
@@ -327,7 +328,7 @@ sdrbox calls list --window 30d --search HB9 --csv > calls.csv
 sdrbox calls show HB9XYZ-9
 ```
 
-The **Message log** below it has a time window, **Show more** (up to 1000
+The **Message log** on the **Decoders** page has a time window, **Show more** (up to 1000
 rows) and a click on a sender searches for its messages.
 
 ## Clean up recordings
@@ -540,8 +541,7 @@ references, quality checks and history export.
 **Spectrum & RF → Clock reference** lists each configured HackRF, Airspy and
 bladeRF: what it runs from (the external 10 MHz reference or its own
 crystal), when that was read, and whether it matches its `clock:` setting. A
-busy radio shows its last reading. **Probe idle radios** reads the radios that
-nothing uses, for about a second each. Below the table: gpsd's fix,
+busy radio shows its last reading. **Probe idle radios** checks the idle, configured local radios one at a time; a skipped radio (remote, busy, no unique serial) shows the reason and keeps its last reading. Below the table: gpsd's fix,
 satellites and PPS, kernel PPS sources, and Leo Bodnar or u-blox USB devices
 (presence only). See [clock-reference.md](clock-reference.md).
 

@@ -197,8 +197,8 @@ box now and then: a backup on the same disk does not survive the disk.
 ## Profiles and data disks
 
 A profile (`sdrbox profile export`) carries no password or password hash;
-the dashboard token, other `*token*`/`*.key`/`*secret*` files under
-`/etc/sdrbox` and OpenWebRX+'s users file are left out unless you add
+the dashboard token, other `*token*`/`*.key`/`*.pem`/`*secret*`/`*password*`/`*.psk`
+files under `/etc/sdrbox` and OpenWebRX+'s users file are left out unless you add
 `--with-secrets`. It does carry SSH public keys, which grant logins: only
 apply profiles you made. A profile is applied as root and can change
 stations (which start programs), so an installed box applies profiles from
