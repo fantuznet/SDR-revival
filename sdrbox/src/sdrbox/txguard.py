@@ -236,7 +236,9 @@ class TxGuard(Extension):
                 if first:
                     self.end("could not pause receivers")
                 raise
-            s.until = max(s.until, now + seconds)
+            # Transmission can only start after the last receiver has stopped.
+            # Slow USB shutdown or lock contention must not eat the guard window.
+            s.until = max(s.until, self.clock() + seconds)
             view = s.view()
         self.manager.publish(
             "sdrbox",
@@ -298,8 +300,10 @@ class TxGuard(Extension):
 
     def expire(self) -> dict | None:
         with self._lock:
-            due = self.session is not None and self.clock() >= self.session.until
-        return self.end("max_seconds passed") if due else None
+            if self.session is not None and self.clock() >= self.session.until:
+                # Keep a new begin() from renewing the session between check and end.
+                return self.end("max_seconds passed")
+            return None
 
     # -- extension --------------------------------------------------------
     def _loop(self) -> None:

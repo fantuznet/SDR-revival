@@ -185,6 +185,30 @@ def test_tx_device_by_driver_or_name():
     assert g._tx_device("usrp") is None and g._tx_device(None) is None
 
 
+def test_pause_latency_does_not_shorten_the_guard(monkeypatch):
+    m = make()
+    m.autostart()
+    now = [100.0]
+    g = txguard.TxGuard(m, txguard.GuardConfig(max_seconds=10), clock=lambda: now[0])
+    stop = m.stop_station
+
+    def slow_stop(name):
+        now[0] += 3
+        return stop(name)
+
+    monkeypatch.setattr(m, "stop_station", slow_stop)
+    try:
+        g.begin(144_800_000, seconds=10)
+        assert now[0] > 100
+        assert g.session.until == now[0] + 10
+        now[0] += 9
+        assert g.expire() is None
+        now[0] += 1
+        assert "aprs" in g.expire()["resumed"]
+    finally:
+        m.shutdown()
+
+
 def test_expiry_resumes_by_itself():
     m = make()
     m.autostart()

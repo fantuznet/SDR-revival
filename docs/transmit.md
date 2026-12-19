@@ -152,6 +152,8 @@ The page's longest transmission is also kept 20 s under `tx_guard:
 max_seconds` (start-up slack, Ctrl-C and kill), so the guard never resumes
 the receivers while the transmitter may still be keyed; a `tx_guard:
 max_seconds` of 20 s or less refuses every request and says why.
+The guard counts its requested duration from the last receiver pause. A
+slow receiver shutdown therefore leaves the full interval for transmission.
 
 The gain ranges are those of `sdrdsp tx-test`: HackRF VGA 0 to 47 dB,
 bladeRF -35 to 25 dB. The defaults keep the HackRF at 10 dB and the bladeRF
