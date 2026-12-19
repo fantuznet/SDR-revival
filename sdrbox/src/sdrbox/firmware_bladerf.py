@@ -392,6 +392,74 @@ def detect(runner: fw.Runner) -> tuple[list[fw.Radio], list[str]]:
     return radios, notes
 
 
+# bladeRF-cli `print` lines (host/utilities/bladeRF-cli/src/cmd/printset_impl.c
+# print_vctcxo_tamer, printset_hardware.c print_clock_ref / print_clock_sel).
+TAMER = re.compile(r"VCTCXO tamer mode:\s*(.+?)\s*$", re.I | re.M)
+CLOCK_REF = re.compile(r"Clock reference:\s*(.+?)\s*$", re.I | re.M)
+CLOCK_INPUT = re.compile(r"Clock input:\s*(.+?)\s*$", re.I | re.M)
+
+
+def clock_reference(r: fw.Radio, runner: fw.Runner) -> tuple[str, str]:
+    """(detail, clockref state) of a bladeRF's reference. Only `print`: no `set`.
+
+    bladeRF 1: the VCTCXO tamer mode (Disabled, 1 PPS, 10 MHz). The FPGA keeps
+    no lock flag for the tamer, so "10 MHz" says the tamer listens to the
+    reference input, not that a signal is there. bladeRF 2.0 micro: whether
+    REFIN feeds the ADF4002 PLL and whether that PLL reports lock, and the clock
+    input (onboard VCTCXO or CLKIN). Both live in the FPGA: without a loaded
+    FPGA there is nothing to read. sdrbox never sets them.
+    """
+    if not r.firmware:  # bladeRF-cli could not open it (busy, or no access)
+        return "", ""
+    if not r.fpga:
+        return "reference unknown: no FPGA loaded (the clock settings live in the FPGA)", "unknown"
+    one = r.revision in ("x40", "x115")
+    if not one and r.revision not in ("xA4", "xA5", "xA9"):
+        return "reference unknown: bladeRF model unknown (FPGA size not read)", "unknown"
+    cmds = (
+        ["-e", "print vctcxo_tamer"] if one else ["-e", "print clock_ref", "-e", "print clock_sel"]
+    )
+    code, text = runner([CLI, *device_arg(r.serial), *cmds], 20.0)
+    if code == 127:
+        return "", ""
+    if one:
+        m = TAMER.search(text or "")
+        mode = m.group(1).lower() if m else ""
+        if mode == "10 mhz":
+            return (
+                "VCTCXO tamer set to 10 MHz: the VCTCXO follows the 10 MHz input; "
+                "bladeRF 1 does not report whether the signal is there or the tamer has locked",
+                "external",
+            )
+        if mode == "1 pps":
+            return (
+                "VCTCXO tamer set to 1 PPS: the VCTCXO follows the pulse-per-second input; "
+                "bladeRF 1 does not report lock",
+                "external",
+            )
+        if mode == "disabled":
+            return "VCTCXO tamer off: on its own VCTCXO (factory trim)", "crystal"
+    else:
+        ref = CLOCK_REF.search(text or "")
+        sel = CLOCK_INPUT.search(text or "")
+        if ref:
+            value = ref.group(1).lower()
+            if "adf4002" in value and "unlocked" in value:
+                return (
+                    "REFIN feeds the ADF4002 PLL, but the PLL is not locked: "
+                    "check the 10 MHz signal and refin_freq",
+                    "lost",
+                )
+            if "adf4002" in value and "locked" in value:
+                return "locked: REFIN feeds the ADF4002 PLL, which reports lock", "external"
+            if value.startswith("none") and sel and sel.group(1).lower().startswith("external"):
+                return "clock from CLKIN (clock_sel external), not the 10 MHz REFIN", "external"
+            if value.startswith("none") and sel:
+                return "on its onboard VCTCXO (REFIN not used)", "crystal"
+    last = (text or "").strip().splitlines()[-1:] or [f"exit {code}"]
+    return f"reference unknown (bladeRF-cli print: {last[0][:120]})", "unknown"
+
+
 def parse_lsusb(text: str) -> list[fw.Radio]:
     out = []
     for line in (text or "").splitlines():
@@ -689,6 +757,8 @@ def status_rows(radios: list[fw.Radio]) -> list[dict]:
                 "tools": r.tools,
                 "usb": r.usb,
                 "in_use_by": r.users,
+                "clock": r.clock,
+                "clock_state": r.clock_state,
                 "notes": r.notes,
             }
         )

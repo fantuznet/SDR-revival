@@ -46,6 +46,7 @@ FEATURES: list[str] = [
     "sdrbox.remotes",
     "sdrbox.perf",
     "sdrbox.calibration",
+    "sdrbox.clockref",
     "sdrbox.gps",
     "sdrbox.gain",
     # after gain: its launch hook wraps whatever gain made of the command

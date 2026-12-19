@@ -60,6 +60,8 @@ PROBES: tuple[Probe, ...] = (
     Probe("HackRF", ["hackrf_info"]),
     Probe("bladeRF", ["bladeRF-cli", "-p"]),
     Probe("bladeRF versions", ["bladeRF-cli", "-e", "version"]),
+    # hackrf_clock -i, airspy_si5351c, bladeRF-cli print, gpsd ?WATCH: reads only
+    Probe("Clock reference and GPSDO (sdrbox clock)", ["sdrbox", "clock"], timeout=120),
     Probe("Kernel modules that grab SDRs", ["lsmod"], grep=r"rtl28|dvb|hackrf|airspy|e4000"),
     Probe(
         "Kernel log, USB and SDR lines",
