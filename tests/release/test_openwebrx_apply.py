@@ -8,17 +8,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "scripts" / "lib.sh"
 BASH = shutil.which("bash")
 
-pytestmark = pytest.mark.skipif(
-    BASH is None or sys.platform == "win32", reason="Linux installer script; needs bash"
-)
 
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "$*" >> "$DOCKER_LOG"
@@ -71,45 +68,52 @@ def ups(calls):
     return [c for c in calls if " up -d " in f"{c} "]
 
 
-def test_unchanged_running_container_is_left_alone(tmp_path):
-    r, calls = apply(tmp_path)
-    assert r.returncode == 0, r.stderr
-    assert ups(calls) == []
-    assert not any("restart" in c or "stop" in c for c in calls)
-    assert "unchanged" in r.stdout and "left running" in r.stdout
+@unittest.skipIf(BASH is None or sys.platform == "win32", "Linux installer script; needs bash")
+class OpenwebrxApply(unittest.TestCase):
+    def run_apply(self, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            return apply(Path(tmp), **env)
+
+    def test_unchanged_running_container_is_left_alone(self):
+        r, calls = self.run_apply()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ups(calls), [])
+        self.assertFalse(any("restart" in c or "stop" in c for c in calls))
+        self.assertIn("unchanged", r.stdout)
+        self.assertIn("left running", r.stdout)
+
+    def test_unchanged_stopped_container_stays_stopped(self):
+        r, calls = self.run_apply(RUNNING="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ups(calls), [])
+        self.assertIn("stays stopped", r.stdout)
+
+    def test_a_change_is_applied_and_named(self):
+        cases = [
+            ({"WANT_HASH": "h2"}, "service definition"),
+            ({"IMG_WANT": "sha256:img2"}, "image"),
+            ({"IMG_WANT": ""}, "not on this box yet"),
+            ({"WANT_HASH": ""}, "service definition"),  # Compose cannot hash: let it decide
+        ]
+        for env, reason in cases:
+            with self.subTest(env=env):
+                r, calls = self.run_apply(**env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(ups(calls)), 1)
+                self.assertIn(reason, r.stdout)
+                self.assertIn("recreated", r.stdout)
+
+    def test_compose_that_keeps_the_container_is_reported_truthfully(self):
+        r, calls = self.run_apply(WANT_HASH="h2", RECREATE="0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(ups(calls)), 1)
+        self.assertIn("already matched", r.stdout)
+        self.assertNotIn("recreated", r.stdout)
+
+    def test_compose_failure_is_returned(self):
+        r, _ = self.run_apply(IMG_WANT="sha256:img2", UP_EXIT="1")
+        self.assertEqual(r.returncode, 1)
 
 
-def test_unchanged_stopped_container_stays_stopped(tmp_path):
-    r, calls = apply(tmp_path, RUNNING="false")
-    assert r.returncode == 0, r.stderr
-    assert ups(calls) == []
-    assert "stays stopped" in r.stdout
-
-
-@pytest.mark.parametrize(
-    ("env", "reason"),
-    [
-        ({"WANT_HASH": "h2"}, "service definition"),
-        ({"IMG_WANT": "sha256:img2"}, "image"),
-        ({"IMG_WANT": ""}, "not on this box yet"),
-        ({"WANT_HASH": ""}, "service definition"),  # Compose cannot hash: let it decide
-    ],
-)
-def test_a_change_is_applied_and_named(tmp_path, env, reason):
-    r, calls = apply(tmp_path, **env)
-    assert r.returncode == 0, r.stderr
-    assert len(ups(calls)) == 1
-    assert reason in r.stdout
-    assert "recreated" in r.stdout
-
-
-def test_compose_that_keeps_the_container_is_reported_truthfully(tmp_path):
-    r, calls = apply(tmp_path, WANT_HASH="h2", RECREATE="0")
-    assert r.returncode == 0, r.stderr
-    assert len(ups(calls)) == 1
-    assert "already matched" in r.stdout and "recreated" not in r.stdout
-
-
-def test_compose_failure_is_returned(tmp_path):
-    r, _ = apply(tmp_path, IMG_WANT="sha256:img2", UP_EXIT="1")
-    assert r.returncode == 1
+if __name__ == "__main__":
+    unittest.main()
