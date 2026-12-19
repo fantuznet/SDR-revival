@@ -39,6 +39,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   Benchmarks panel reads the newest 200 reports, at most 4 MiB each, and
   compares at most eight. A report removed after it was ticked no longer
   breaks Compare.
+- Write annotations from a run even when a decode carries a malformed
+  duration, time or frequency. Such fields are left out instead of failing
+  the whole write. Show an error when the Keep button is refused.
 
 ## [0.15.0] - 2026-12-19
 

@@ -1064,7 +1064,13 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
             continue
         if d.get("event") == "signal" and d.get("state") == "open":
             continue  # the close event carries the duration
-        start = t - d.get("duration_s", 0) if d.get("state") == "close" else t
+        duration = d.get("duration_s")
+        if not isinstance(duration, int | float) or not math.isfinite(duration) or duration < 0:
+            duration = None  # decoder output is data: a bad field must not stop the write
+        if not math.isfinite(t):
+            skipped += 1
+            continue
+        start = t - (duration or 0) if d.get("state") == "close" else t
         ann = {
             "core:sample_start": max(0, round(start * rate)),
             "core:label": str(m.get("label") or d.get("text") or m.get("ident") or m["kind"])[:60],
@@ -1074,9 +1080,9 @@ def annotations_for(run: dict, msgs: list[dict], capture: dict) -> tuple[list[di
             "sdrbox:station": run["station"],
             "sdrbox:kind": m["kind"],
         }
-        if isinstance(d.get("duration_s"), int | float):
-            ann["core:sample_count"] = round(d["duration_s"] * rate)
-        if isinstance(d.get("freq"), int | float):
+        if duration is not None:
+            ann["core:sample_count"] = round(duration * rate)
+        if isinstance(d.get("freq"), int | float) and math.isfinite(d["freq"]):
             ann["core:freq_lower_edge"] = d["freq"] - 6250
             ann["core:freq_upper_edge"] = d["freq"] + 6250
         out.append(ann)

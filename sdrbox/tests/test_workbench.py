@@ -403,6 +403,22 @@ def test_annotations(tmp_path):
     assert raw["global"]["core:extensions"][0]["name"] == "sdrbox"
 
 
+def test_annotations_tolerate_malformed_decoder_fields(tmp_path):
+    cap = wb.describe(write_capture(tmp_path, rate=48000, seconds=0.01))
+    msgs = [
+        msg(0, "other", {"event": "signal", "state": "close", "t": 2.0, "duration_s": "long",
+                         "freq": float("nan")}),
+        msg(0, "other", {"event": "morse", "text": "CQ", "t": float("inf")}),
+        msg(0, "other", {"event": "morse", "text": "DE", "t": 1.0, "duration_s": -3}),
+    ]  # fmt: skip
+    anns, skipped = wb.annotations_for(runrow(7), msgs, cap)
+    assert skipped == 1 and len(anns) == 2
+    assert anns[0]["core:sample_start"] == 96000 and "core:sample_count" not in anns[0]
+    assert "core:freq_lower_edge" not in anns[0]
+    assert "core:sample_count" not in anns[1]
+    assert wb.write_annotations(cap, anns, "run:7") == 2
+
+
 def test_annotation_publication_is_private_atomic_and_preserves_mode(tmp_path, monkeypatch):
     path = write_capture(tmp_path, rate=48000, seconds=0.01)
     cap = wb.describe(path)
