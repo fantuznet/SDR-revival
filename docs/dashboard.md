@@ -88,7 +88,9 @@ buttons under it.
   on the command line.
 
 Each panel shows its command-line equivalent. **Back up now**, **Verify**
-and **Send test alert** need `--allow-edit`. The dashboard runs as user
+and **Send test alert** need `--allow-edit`. The dashboard allows one test
+alert per minute across all sessions and disables test sends in demo mode.
+The dashboard runs as user
 `sdr`, which usually cannot write the root-owned `/var/backups/sdrbox`: the
 page then says so and shows the `sudo` command, or point `--archive-dir` at
 a folder `sdr` can write. With `--simulate`, archives go to `--backup-dir`

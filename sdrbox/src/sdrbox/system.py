@@ -25,6 +25,7 @@ out the radio, USB and log probes; the host checks still read this computer.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import platform
 import re
@@ -49,6 +50,7 @@ PLAN_TIMEOUT = 60.0
 WINDOWS = os.name == "nt"
 LINUX_ONLY = "Not on Windows: {} is a Linux tool of the SDR box."
 
+TEST_ALERT_INTERVAL = 60.0
 PROBE_TIMEOUT = 20.0
 # The whole diagnostics report: probes left when this runs out are skipped.
 REPORT_BUDGET = 180.0
@@ -450,6 +452,7 @@ class SystemExtension(Extension):
         self.report_job = Job()
         self._plan_lock = threading.Lock()
         self._send_lock = threading.Lock()
+        self._next_test_at = 0.0
         self.storage = Cached(self._storage, ttl=10)
         self.host = Cached(self._host, ttl=30)
 
@@ -651,6 +654,16 @@ class SystemExtension(Extension):
             if not self._send_lock.acquire(blocking=False):
                 raise HTTPException(409, "A test alert is being sent already.")
             try:
+                now = time.monotonic()
+                if now < self._next_test_at:
+                    retry = math.ceil(self._next_test_at - now)
+                    raise HTTPException(
+                        429,
+                        f"Please wait {retry} s before sending another test alert.",
+                        headers={"Retry-After": str(retry)},
+                    )
+                # Reserve before delivery, including attempts that fail downstream.
+                self._next_test_at = now + TEST_ALERT_INTERVAL
                 host = platform.node()
                 results = alerts.send(
                     s,
