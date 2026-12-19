@@ -33,7 +33,8 @@ It never deletes a file changed in the last hour, a recording whose SigMF
 metadata has annotations or `"sdrbox:keep": true`, anything in a folder
 that holds a `.keep` file, the message database, backups, profiles or your
 `projects` folder. If the disk is still too full afterwards, the run ends
-with exit code 1, `sdrbox doctor` says so under "Disk space and
+with exit code 3 (`sdrbox-clean.service` counts that as done; any other
+failure, exit 1 or 2, fails the unit), `sdrbox doctor` says so under "Disk space and
 housekeeping", and the health check's disk WARN/FAIL stays (and alerts, if
 set up). Age limits still apply as before: `IQ_RETENTION_DAYS` and
 `DECODED_RETENTION_DAYS` in `/etc/sdr-box.conf`.

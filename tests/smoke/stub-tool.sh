@@ -7,6 +7,8 @@ set -u
 tool=$(basename "$0")
 printf '%s %s\n' "$tool" "$*" >> "${SMOKE_CALLS:?}"
 scenario=${SMOKE_SCENARIO:-pass}
+# A radio tool that never returns (SMOKE_HANG=<tool>): the callers' timeouts.
+[[ $tool == "${SMOKE_HANG:-}" ]] && exec sleep 30
 
 # Value following a flag: argval -n "$@"
 argval() { local f=$1; shift; while [[ $# -gt 0 ]]; do [[ $1 == "$f" ]] && { echo "${2:-}"; return; }; shift; done; }

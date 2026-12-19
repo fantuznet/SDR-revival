@@ -44,7 +44,7 @@ trap 'rm -rf "$out"' EXIT
 chmod 0755 "$out"
 DEBS=("$out"/sdrdsp_*_all.deb)
 note_downgrades "${DEBS[@]}"
-apt-get install -y -qq --allow-downgrades "${DEBS[@]}"
+apt-get install -y -qq --allow-downgrades "${KEEP_CONFFILES[@]}" "${DEBS[@]}"
 verify_installed_debs "${DEBS[@]}"
 have sdrdsp || die "sdrdsp is not on PATH after the install"
 ok "sdrdsp $(dpkg-query -W -f='${Version}' sdrdsp) installed (try: sdrdsp --help, sdrdsp invent list)"

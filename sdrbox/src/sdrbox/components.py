@@ -2,7 +2,8 @@
 
 One table (components.txt, next to this file) says what the box offers
 (decoders, ADS-B, AIS/ACARS, the sdrdsp toolkit, desktop apps, GPU, kiosk,
-OpenWebRX+), which programs prove each is installed, how to add it, and
+OpenWebRX+), which programs (or, for OpenWebRX+, which container) prove each
+is installed, how to add it, and
 which platform installs it by default: the PC install, the live USB images
 (and systems installed from them) and the Raspberry Pi SD images. The
 installers and image builds read the same table (scripts/components.sh), so
@@ -128,6 +129,19 @@ def _py_module(name: str) -> bool:
     return r.returncode == 0
 
 
+def _docker_container(name: str) -> bool:
+    """Whether a Docker container `name` exists (running or not). False where
+    Docker is missing or this user may not ask it (sdrbox's user `sdr`)."""
+    docker = shutil.which("docker")
+    if not docker:
+        return False
+    try:
+        r = run_control([docker, "ps", "-aq", "--filter", f"name=^{name}$"], timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def _sdrdsp_checkout() -> bool:
     """sdrbox also runs sdrdsp from a repository checkout (no /usr/bin/sdrdsp),
     which works only where GNU Radio is installed."""
@@ -141,6 +155,8 @@ def _have(prog: str, which: Callable[[str], str | None]) -> bool:
         return bool(which(prog))
     if prog.startswith("py:"):
         return _py_module(prog[3:])
+    if prog.startswith("docker:"):
+        return _docker_container(prog[7:])
     if prog.startswith("/"):
         return os.access(prog, os.X_OK)
     return bool(which(prog)) or (prog == "sdrdsp" and _sdrdsp_checkout())

@@ -3,6 +3,9 @@
 # shellcheck disable=SC2034  # variables here are used by the scripts that source this file
 
 SDRBOX_LOG_DIR="${SDRBOX_LOG_DIR:-/var/log/sdr-box}"
+# Where recordings go when /etc/sdr-box.conf sets no SDR_DATA: the default of
+# config/sdr-box.conf, the packaged tmpfiles rule and sdrbox (storage.py).
+SDR_DATA_DEFAULT=/srv/sdr
 
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 [[ -t 1 ]] || { c_ok=; c_warn=; c_err=; c_dim=; c_off=; }
@@ -184,40 +187,81 @@ confirm() {
 
 # USB vendor:product IDs for the hardware in this box.
 USB_RTLSDR="0bda:2838"      # RTL-SDR Blog V3 and NooElec NESDR (RTL2832U)
+USB_RTLSDR_ALT="0bda:2832"  # RTL2832U sticks with the chip's other ID
 USB_AIRSPY="1d50:60a1"      # Airspy R2
 USB_HACKRF="1d50:6089"      # HackRF One (stock firmware or Mayhem HackRF mode)
 USB_HACKRF_DFU="1fc9:000c"  # HackRF in DFU recovery mode
 USB_BLADERF1="2cf0:5246"    # bladeRF 1 (x40 / x115)
 USB_BLADERF1_OLD="1d50:6066" # bladeRF 1 with very old FX3 firmware
+USB_BLADERF2="2cf0:5250"    # bladeRF 2.0 micro (xA4 / xA9)
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
+
+# _usb_devices <vid:pid...>: the sysfs folder of every such device, one per line.
+_usb_devices() {
+  local d id
+  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
+    [[ -r $d/idVendor && -r $d/idProduct ]] || continue
+    for id in "$@"; do
+      if [[ $(<"$d/idVendor") == "${id%%:*}" && $(<"$d/idProduct") == "${id##*:}" ]]; then
+        echo "$d"; break
+      fi
+    done
+  done
+}
+
+# _usb_driver <sysfs folder>: the driver bound to interface 0, or nothing.
+_usb_driver() {
+  local drv
+  drv=$(readlink "$1/${1##*/}:1.0/driver" 2>/dev/null) || return 0
+  echo "${drv##*/}"
+}
 
 # usb_holder <vid:pid>: who holds interface 0 of the first such device, from sysfs.
 # Prints nothing (free), "usbfs" (a program has it open: OpenWebRX+, an sdrbox job,
 # airspy_rx...) or a kernel driver name such as "airspy" or "dvb_usb_rtl28xxu".
 usb_holder() {
-  local vid=${1%%:*} pid=${1##*:} d drv
-  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
-    [[ -r $d/idVendor && $(<"$d/idVendor") == "$vid" && $(<"$d/idProduct") == "$pid" ]] || continue
-    drv=$(readlink "$d/${d##*/}:1.0/driver" 2>/dev/null) || return 0
-    echo "${drv##*/}"; return 0
-  done
+  local d
+  d=$(_usb_devices "$1" | head -n1)
+  [[ -z $d ]] || _usb_driver "$d"
 }
 
-# usb_user <vid:pid>: "PID command" of a process that has the first such device
-# open (from /proc; as root this sees every process), or nothing.
+# usb_all_busy <vid:pid...>: true when at least one such device is plugged in
+# and a program holds every one of them (usbfs). Two RTL sticks, one used by a
+# station and one free, are not "all busy": the free one is still tested.
+usb_all_busy() {
+  local d n=0
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    [[ $(_usb_driver "$d") == usbfs ]] || return 1
+    n=$((n + 1))
+  done < <(_usb_devices "$@")
+  [[ $n -gt 0 ]]
+}
+
+# usb_any_busy <vid:pid...>: true when a program holds at least one such device.
+usb_any_busy() {
+  local d
+  while IFS= read -r d; do
+    [[ -n $d && $(_usb_driver "$d") == usbfs ]] && return 0
+  done < <(_usb_devices "$@")
+  return 1
+}
+
+# usb_user <vid:pid...>: "PID command" of a process that has one of these
+# devices open (from /proc; as root this sees every process), or nothing.
 usb_user() {
-  local vid=${1%%:*} pid=${1##*:} d node f p
-  for d in "${SDRBOX_SYSFS_USB:-/sys/bus/usb/devices}"/*; do
-    [[ -r $d/idVendor && $(<"$d/idVendor") == "$vid" && $(<"$d/idProduct") == "$pid" ]] || continue
-    node=$(printf '/dev/bus/usb/%03d/%03d' "$(<"$d/busnum")" "$(<"$d/devnum")") || return 0
+  local d node f p
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    node=$(printf '/dev/bus/usb/%03d/%03d' "$(<"$d/busnum")" "$(<"$d/devnum")") || continue
     for f in /proc/[0-9]*/fd/*; do
       [[ $(readlink "$f" 2>/dev/null) == "$node" ]] || continue
       p=${f#/proc/}; p=${p%%/*}
       echo "$p $(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | cut -c1-80)"; return 0
     done
-    return 0
-  done
+  done < <(_usb_devices "$@")
+  return 0
 }
 
 # holder_hint <vid:pid>: one sentence on why a radio's tool cannot open it, or nothing.
@@ -489,6 +533,76 @@ PY
     fi
   fi
   rm -f "$cons" "$log" "$base"
+  return 0
+}
+
+# apt options for installing the box's own .debs: a conffile changed both by
+# the admin (/etc/sdrbox/stations.yaml, written by the wizard and the editor)
+# and in the new package keeps the admin's copy without asking. Without them
+# apt -y stops at dpkg's conffile prompt, or fails without a terminal.
+KEEP_CONFFILES=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+
+# packaged <file>: true when an installed package ships <file> (dpkg -S).
+packaged() {
+  [[ -e $1 ]] && have dpkg-query && dpkg-query -S "$1" >/dev/null 2>&1
+}
+
+# install_unpackaged <mode> <src> <dest> [<packaged-file>]: `install -D -m`,
+# unless an installed package ships <dest> itself or <packaged-file> (the
+# /usr/lib copy of a unit the script would put in /etc/systemd/system).
+# Writing over a package's file is undone by its next upgrade, and a copy in
+# /etc or /usr/local shadows the package's copy and every update to it.
+install_unpackaged() {
+  local mode=$1 src=$2 dest=$3 pkgfile=${4:-$3}
+  if packaged "$dest"; then pkgfile=$dest
+  elif ! packaged "$pkgfile"; then install -D -m "$mode" "$src" "$dest"; return 0; fi
+  info "  $dest: the $(dpkg-query -S "$pkgfile" 2>/dev/null | head -n1 | cut -d: -f1) package provides $pkgfile"
+}
+
+# drop_shadow <copy> <packaged-file>: remove <copy>, left in /etc or
+# /usr/local by an earlier script install, once an installed package ships
+# <packaged-file> and the copy is the same file (same bytes, or a link into
+# /opt/sdr-box/scripts). A copy that differs may hold local edits: it is kept
+# with a warning, since it overrides the package. Returns 0 when it removed it.
+drop_shadow() {
+  local copy=$1 pkgfile=$2
+  [[ -e $copy || -L $copy ]] && packaged "$pkgfile" || return 1
+  if { [[ -L $copy ]] && [[ $(readlink "$copy") == /opt/sdr-box/scripts/* ]]; } \
+     || { [[ ! -L $copy ]] && cmp -s "$copy" "$pkgfile"; }; then
+    rm -f -- "$copy"
+    ok "Removed $copy (the package's $pkgfile replaces it)"
+    return 0
+  fi
+  warn "$copy overrides the packaged $pkgfile; remove it unless you changed it on purpose"
+  return 1
+}
+
+# drop_script_shadows: after the .debs are installed, remove the copies a
+# script-only install (01-install.sh without --with-debs, 04-workstation.sh)
+# left in /etc and /usr/local, which would hide the packaged files. A unit
+# that was enabled through the removed copy is enabled again from /usr/lib.
+drop_script_shadows() {
+  local pair unit reload=0 relink=()
+  for pair in /etc/modprobe.d/sdr-box-blacklist.conf:/usr/lib/modprobe.d/sdr-box-blacklist.conf \
+              /etc/udev/rules.d/60-sdr-box.rules:/usr/lib/udev/rules.d/60-sdr-box.rules \
+              /usr/local/bin/sdr-record:/usr/bin/sdr-record \
+              /usr/local/bin/sdr-check:/usr/bin/sdr-check; do
+    drop_shadow "${pair%%:*}" "${pair#*:}" || true
+  done
+  for unit in sdr-healthcheck.service sdr-healthcheck.timer sdr-box-firewall.service \
+              sdrbox-backup.service sdrbox-backup.timer; do
+    local enabled=0
+    systemctl is-enabled --quiet "$unit" 2>/dev/null && enabled=1
+    if drop_shadow "/etc/systemd/system/$unit" "/usr/lib/systemd/system/$unit"; then
+      reload=1
+      [[ $enabled == 0 ]] || relink+=("$unit")
+    fi
+  done
+  [[ $reload == 1 ]] || return 0
+  if [[ -d /run/systemd/system ]]; then systemctl daemon-reload || true; fi
+  for unit in "${relink[@]}"; do
+    systemctl reenable "$unit" >/dev/null 2>&1 || warn "Could not enable $unit again; by hand: sudo systemctl reenable $unit"
+  done
   return 0
 }
 

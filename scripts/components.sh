@@ -43,10 +43,12 @@ col() {  # col <platform> -> column number in rows
 
 row_of() { rows | awk -F'|' -v id="$1" '$1 == id' ; }
 
-# One proof: a program on PATH, an absolute path, or py:MODULE.
+# One proof: a program on PATH, an absolute path, py:MODULE, or docker:NAME
+# (a container of that name exists; false where Docker cannot be asked).
 proof_ok() {
   case "$1" in
     py:*) (cd / && python3 -c "import ${1#py:}") >/dev/null 2>&1 ;;
+    docker:*) have docker && [[ -n $(timeout 20 docker ps -aq --filter "name=^${1#docker:}\$" 2>/dev/null) ]] ;;
     /*) [[ -x "$1" ]] ;;
     sdrdsp) have sdrdsp || { [[ -f "$REPO/sdrdsp/__main__.py" ]] && (cd / && python3 -c 'from gnuradio import gr') >/dev/null 2>&1; } ;;
     *) have "$1" ;;

@@ -27,7 +27,8 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./lib.sh
 CONF="${SDRBOX_CONF:-/etc/sdr-box.conf}"
 load_sdr_box_conf "$CONF"
-SDR_DATA="${SDR_DATA:-$HOME/sdr-data}"; MIN_FREE_GB="${MIN_FREE_GB:-20}"
+# Not $HOME: under sudo that is /root, out of sight of sdrbox and retention.
+SDR_DATA="${SDR_DATA:-$SDR_DATA_DEFAULT}"; MIN_FREE_GB="${MIN_FREE_GB:-20}"
 
 [[ $# -ge 4 ]] || { sed -n '2,26p' "$0"; exit 1; }
 dev="$1"; label="${6:-}"; bias=0; [[ "${7:-}" == bias ]] && bias=1
