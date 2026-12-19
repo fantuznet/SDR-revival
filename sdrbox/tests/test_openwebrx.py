@@ -3,6 +3,7 @@ import io
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,9 @@ def test_section_restart_list():
         ({"setting": "x"}, "unknown keys"),
         ({"restart": 5}, "restart must be"),
         ({"debounce": "soon"}, "debounce"),
+        ({"debounce": -1}, "debounce"),
+        ({"debounce": float("nan")}, "debounce"),
+        ({"debounce": float("inf")}, "debounce"),
         ({"profiles": {"x": "40m"}}, "expected a mapping"),
         ({"profiles": {"x": {"low": "1M", "high": "2M", "start_mod": "am"}}}, "needs start_freq"),
         ({"profiles": {"x": {"start_freq": "1M", "start_mod": "am"}}}, "needs low and high"),
@@ -456,6 +460,7 @@ def setup(example_config_path, tmp_path):
         runner=runner,
     )
     bridge.attach(manager)
+    bridge.start()
     yield manager, bridge, runner, settings
     bridge.stop()
     manager.shutdown()
@@ -498,6 +503,7 @@ def test_bridge_debounces_bursts(setup):
 
 def test_bridge_ignores_other_stations(setup):
     manager, bridge, _runner, _ = setup
+    bridge.sync()  # finish initial reconciliation
     manager.start_station("adsb")
     assert not bridge.pending
     manager.start_station("airband")
@@ -583,6 +589,167 @@ def test_bridge_render_errors_reach_status_and_feed(example_config_path, tmp_pat
     assert "SpyVerter" in result["errors"][0]
     assert manager.feed[-1]["station"] == "openwebrx"
     manager.shutdown()
+
+
+def test_bridge_waits_for_all_autostart_assignments(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    manager = Manager(conf, SimulatedBackend(DEMO_DEVICES), Settings(demo=True))
+    settings = tmp_path / "settings.json"
+    runner = FakeRunner()
+    bridge = ow.Bridge(conf, manager, ow.BridgeConfig(settings=settings, debounce=0), runner)
+    bridge.attach(manager)
+    try:
+        manager.start_station("wide")
+        assert not bridge.pending and not settings.exists()
+        manager.start_station("vhf-uhf")
+        bridge.start()
+        assert wait_for(lambda: bridge.last_restart is not None)
+        assert len(runner.calls) == 1
+        assert set(sdrs(settings)) == {"sdrbox-airspy", "sdrbox-bladerf"}
+    finally:
+        bridge.stop()
+        manager.shutdown()
+
+
+def test_bridge_repairs_lost_request_but_keeps_web_edits(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.1)
+    request = settings.with_name("restart")
+    bridge.bridge = replace(bridge.bridge, restart=ow.RESTART_REQUEST, request_file=request)
+    manager.start_station("wide")
+    assert bridge.sync()["changed"]
+    assert request.exists() and bridge.status()["verifying"]
+    # An admin save overwrote our assignment from memory before Docker stopped.
+    request.unlink()
+    settings.write_text(json.dumps({**USER_FILE, "receiver_name": "new name"}))
+    assert wait_for(lambda: request.exists() and not bridge.status()["verifying"])
+    assert not runner.calls
+    assert bridge.syncs == 3  # write, repair, read-only check
+    assert json.loads(settings.read_text())["receiver_name"] == "new name"
+    assert set(sdrs(settings)) == {"my-rtl", "sdrbox-airspy"}
+    assert not bridge.errors
+
+
+def test_bridge_abandons_repeated_overwrites_after_one_repair(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.02)
+
+    def competing_save(*args):
+        settings.write_text(json.dumps(USER_FILE))
+        return runner(*args)
+
+    bridge.runner = competing_save
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.errors and not bridge.status()["verifying"])
+    assert "Sync now" in bridge.errors[0]
+    assert bridge.syncs == 3 and len(runner.calls) == 2
+    assert json.loads(settings.read_text()) == USER_FILE
+    assert "Sync now" in manager.feed[-1]["data"]["error"]
+
+
+def test_bridge_remerges_concurrent_edit_before_replace(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    fsync = os.fsync
+    writes = []
+
+    def save(fd):
+        fsync(fd)
+        writes.append(True)
+        if len(writes) == 1:
+            settings.write_text(json.dumps({**USER_FILE, "new_setting": True}))
+
+    monkeypatch.setattr(ow.os, "fsync", save)
+    manager.start_station("wide")
+    bridge.sync()
+    assert len(writes) == 2 and len(runner.calls) == 1
+    assert json.loads(settings.read_text())["new_setting"] is True
+    assert set(sdrs(settings)) == {"my-rtl", "sdrbox-airspy"}
+    assert not list(settings.parent.glob(".settings.json.*"))
+
+
+def test_bridge_ignores_formatting_and_unrelated_edits(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.1)
+    manager.start_station("wide")
+    bridge.sync()
+    current = json.loads(settings.read_text())
+    current["receiver_name"] = "Admin"
+    web_json = json.dumps(current)
+    settings.write_text(web_json)
+    assert wait_for(lambda: not bridge.status()["verifying"])
+    assert len(runner.calls) == 1 and settings.read_text() == web_json
+
+
+def test_bridge_new_assignment_during_restart_supersedes_the_old_check(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.03)
+
+    def switch(*args):
+        result = runner(*args)
+        if len(runner.calls) == 1:
+            assert bridge.sync()["busy"]
+            manager.stop_station("wide")
+            manager.start_station("vhf-uhf")
+        return result
+
+    bridge.runner = switch
+    manager.start_station("wide")
+    assert wait_for(lambda: len(runner.calls) == 2 and not bridge.pending)
+    assert wait_for(lambda: not bridge.status()["verifying"])
+    assert len(runner.calls) == 2 and bridge.syncs == 3
+    assert set(sdrs(settings)) == {"my-rtl", "sdrbox-bladerf"}
+
+
+def test_bridge_reloads_current_station_profiles(setup):
+    manager, bridge, runner, settings = setup
+    manager.start_station("wide")
+    bridge.sync()
+    stations = dict(manager.config.stations)
+    stations["wide"] = replace(stations["wide"], profiles=["fm"])
+    manager.reload(replace(manager.config, stations=stations))
+    assert wait_for(lambda: len(runner.calls) == 2 and not bridge.pending)
+    assert list(sdrs(settings)["sdrbox-airspy"]["profiles"]) == ["fm"]
+
+
+def test_bridge_bounds_repeated_concurrent_writes(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    writes = []
+
+    def competing_save(fd):
+        writes.append(fd)
+        settings.write_text(json.dumps({**USER_FILE, "revision": len(writes)}))
+
+    monkeypatch.setattr(ow.os, "fsync", competing_save)
+    manager.start_station("wide")
+    result = bridge.sync()
+    assert "changed while merging" in result["errors"][0]
+    assert not runner.calls and not result["changed"]
+    assert json.loads(settings.read_text())["revision"] == 2
+    assert not list(settings.parent.glob(".settings.json.*"))
+
+
+def test_bridge_cancel_verification_and_ignore_late_events(setup):
+    manager, bridge, runner, settings = setup
+    manager.start_station("wide")
+    bridge.sync()
+    assert bridge.status()["verifying"]
+    bridge.stop()
+    manager.stop_station("wide")
+    assert not bridge.pending and not bridge.status()["verifying"]
+    assert len(runner.calls) == 1 and "sdrbox-airspy" in sdrs(settings)
+
+
+def test_bridge_settings_budget(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(ow, "MAX_SETTINGS_BYTES", 8)
+    path.write_text("{}      ")
+    assert ow.read_settings(path) == {}
+    with pytest.raises(ow.RenderError, match="exceed"):
+        ow.write_settings(path, {"sdrs": {}})
+    assert path.read_text() == "{}      "
+    path.write_text("{}       ")
+    with pytest.raises(ow.RenderError, match="exceed"):
+        ow.read_settings(path)
 
 
 def test_bridge_start_reconciles_and_stop_cancels(setup):

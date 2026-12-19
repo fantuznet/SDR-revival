@@ -30,7 +30,7 @@
       sdrbox.patch(el, `${devs}
         <table class="small" style="margin-top:8px">
           <tr><td class="muted">Settings</td><td><code>${esc(b.settings)}</code></td></tr>
-          <tr><td class="muted">Last check</td><td>${esc(ago(b.last_sync))}${b.pending ? ' <span class="tag">pending</span>' : ""}</td></tr>
+          <tr><td class="muted">Last check</td><td>${esc(ago(b.last_sync))}${b.pending ? ' <span class="tag">pending</span>' : b.verifying ? ' <span class="tag">checking device list</span>' : ""}</td></tr>
           <tr><td class="muted">Last write</td><td>${b.last_write ? esc(ago(b.last_write)) : b.last_sync ? "not needed, file up to date" : "never"}</td></tr>
           <tr><td class="muted">Last restart</td><td>${restart}</td></tr>
           <tr><td class="muted">Restart with</td><td><code>${esc(b.restart || "(none)")}</code></td></tr>
