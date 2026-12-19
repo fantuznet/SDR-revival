@@ -22,7 +22,9 @@ def test_stall_window_is_bounded_integer(timeout):
 
 @pytest.mark.parametrize("decoder", ["readsb", "dump1090"])
 def test_watch_follows_volatile_path_and_skips_demo(tmp_path, monkeypatch, decoder):
-    monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv(
+        "RUNTIME_DIRECTORY", os.pathsep.join(map(str, (tmp_path, tmp_path / "other")))
+    )
     st = Station("a", "d", "decoder", decoder=decoder, extra={"stall_timeout": 10})
     assert flowhealth.for_station(st, commands.Settings(demo=True)) is None
     assert flowhealth.for_station(st, commands.Settings()) == flowhealth.Watch(

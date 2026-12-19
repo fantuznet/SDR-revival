@@ -66,7 +66,7 @@ def live_json_dir(s: Settings, station: str, env: dict | None = None) -> Path:
     """
     runtime = (os.environ if env is None else env).get("RUNTIME_DIRECTORY", "")
     if runtime and not s.demo:
-        path = Path(runtime.split(":")[0]) / "decoded" / station
+        path = Path(runtime.split(os.pathsep, 1)[0]) / "decoded" / station
         try:
             path.mkdir(parents=True, exist_ok=True)
             return path
