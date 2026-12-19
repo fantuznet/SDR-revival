@@ -2,7 +2,7 @@
 
 Measure receiver clock error and drift, compare antennas and choose gain
 per band. The dashboard and `sdrbox calibrate` share a measurement log.
-The CLI also generates a [calibration report](templates/calibration-report.md).
+Both can generate a [calibration report](templates/calibration-report.md).
 Automated checks use simulated radios and synthetic signals. Physical
 receiver qualification is still pending.
 
@@ -38,7 +38,7 @@ receiver qualification is still pending.
 The controller accepts only the latest verified dashboard measurement per
 radio, for 30 minutes or until a restart. It keeps at most 16 pending
 corrections. A downloaded file cannot supply a correction. Editing is off by
-default. The dashboard view and JSON export cover up to the last 2,048 log
+default. The dashboard view, report and JSON export cover up to the last 2,048 log
 lines within the most recent 1 MiB. If the log reaches 8 MiB, archive it
 before taking more readings from this panel. The CLI reads the full log.
 
@@ -64,11 +64,15 @@ sudo sdrbox bias-tee set airspy off
 Switch it off before reconnecting equipment. Never feed DC into a
 shorted antenna, a signal generator or an unprotected receiver.
 Power shown in history records the requested setting. It cannot establish
-the actual voltage at the connector.
+the actual voltage at the connector. SoapyHackRF can report a failed
+power change while returning the requested state. If that diagnostic
+appears in the helper output, the dashboard and CLI reject the reading
+even when the command succeeds. Check the port before rewiring.
 
 API clients should read the receiver's `receiver_id` from
 `GET /api/calibration` and send it with `confirm_dc: true` when posting
-a powered capture to `/api/calibration/measure`. This includes inherited
+a powered capture to `/api/calibration/measure` or
+`/api/calibration/noise`. This includes inherited
 power. Set `bias_tee: false` to override a powered setting on a supported
 receiver. Refresh the identity after a restart, configuration change or
 radio swap.
@@ -230,6 +234,51 @@ an hour, for example from a systemd timer or cron:
 
 ## Gain and noise-floor maps
 
+### Sweep in the dashboard
+
+1. Open **Spectrum & RF → Calibration**, select a free local receiver
+   and choose **Noise sweep** under **Measurement**. Check the bias tee
+   before connecting the antenna. Changing receiver clears the antenna
+   label and power override and loads the new receiver's defaults.
+2. Enter comma-separated bands such as `144M:146M,430M:440M` and gains
+   such as `0,10,20`. Leave **Sample rate** on **Automatic** for the
+   receiver default or choose the same rate for repeat measurements.
+3. Leave **Antenna label** blank to preview. A label of up to 100
+   printable characters saves a real sweep in the calibration log.
+   Confirm any requested antenna power, then choose **Start noise sweep**.
+   **Cancel** stops the helper. Power can remain on after capture.
+4. Review noise density, peak level, signals, clipping and suggested gain
+   per band. The sweep leaves station settings unchanged. Simulated
+   receivers show illustrative results and never add to the log.
+5. Switch power off before changing antennas. Repeat with a different
+   label and matching settings to update **Antenna ranking**. Use
+   **Refresh ranking** to include readings from another session or the CLI.
+
+The panel shares one calibration slot with clock measurements and leases
+the receiver until the helper exits. It allows up to eight bands and eight
+gains, 128 captures of 0.1 seconds each and 67,108,864 samples in total.
+The deadline is 90 seconds including retunes. Automatic Airspy rate
+selection checks the budget at every possible native rate. Choose a
+specific supported rate or reduce the bands or gains if a sweep is too
+large. Update sdrbox and sdrdsp together for the density and peak fields.
+
+API clients can send a JSON object of up to 4 KiB to
+`POST /api/calibration/noise` using the same authenticated session and
+`X-Sdrbox` header as other dashboard writes. For example, on an unpowered
+receiver named `rtl-aprs` the following request saves two readings.
+
+```json
+{"device":"rtl-aprs","bands":"144M:146M","gains":"0,20","rate":"2.4M","antenna":"roof"}
+```
+
+Omit `antenna` for a preview or `rate` for automatic selection.
+`GET /api/calibration` lists each receiver's available rate choices
+in samples per second, default bands and gains, power controls and
+receiver identity. See [Antenna power](#antenna-power) before enabling DC.
+The response to a sweep includes `rows`, `saved` and `simulated`.
+
+### Sweep from the command line
+
 Run `sdrbox calibrate noise` to see configured names before opening a
 radio. A device name alone runs a preview. To save results for comparison,
 give the antenna a descriptive label. The label identifies a physical
@@ -260,7 +309,7 @@ sweep. Compare labelled results at matching sample rates, antenna power
 settings and gains. Older results without power or rate metadata stay
 in separate groups.
 
-Each sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
+Each CLI sweep allows 64 bands, 64 gain settings and up to 1,024 captures.
 The sample limits are 4,194,304 per capture and 268,435,456 per sweep.
 Total requested dwell time is capped at 300 seconds. Reduce the bands
 or gains if a sweep exceeds these limits. On a radio sdrbox does not
@@ -271,6 +320,13 @@ python3 -m sdrdsp noisemap airspy --bands 1574M:1577M --gains 10,15,20 --antenna
 ```
 
 ## Antenna ranking
+
+The noise floor (`floor_dbfs_hz`) is a density in dBFS/Hz. The strongest
+tone (`peak_dbfs`) uses coherent Hann-window scaling in dBFS. A tone
+between FFT bins can read low. The ranking margin in dB compares the
+peak and floor on the same per-bin scale (`peak_db` minus `floor_db`).
+Subtracting the density directly from the tone level would mix units.
+Older log entries without the new fields retain their per-bin comparison.
 
 Measure each antenna on the same radio, same bands, same gains:
 
@@ -289,6 +345,14 @@ compare. For a true sensitivity number, use a known signal (a beacon, the
 GPSDO-locked HackRF through a fixed attenuator) and compare its level.
 
 ## Report
+
+**Download report (Markdown)** in Calibration exports recent clock
+measurements, antenna rankings and suggested gains as `calibration.md`
+from `GET /api/calibration/report.md`. The report includes configured
+radio names and antenna labels. Review these before sharing. It omits
+the controller hostname, hardware selectors and raw helper output.
+The dashboard allows two concurrent downloads and reports up to 2 MiB.
+Use the CLI for a larger report or the full log.
 
 `sdrbox calibrate report` writes the summary (radios and clocks, drift,
 antenna ranking, suggested gains) in Markdown, ready for the calibration

@@ -4,14 +4,15 @@
   const box = document.createElement("div");
   box.innerHTML = `<h2>Calibration</h2>
     <div class="card">
-      <div class="muted small">Clock error in parts per million (ppm). Positive means the clock runs fast.
-        Choose a free local receiver. A measurement leaves the current correction unchanged.</div>
+      <div class="muted small">Choose a free local receiver to measure clock error or sweep noise across antenna bands.
+        A measurement leaves the current correction unchanged.</div>
       <div id="cal-controls" hidden>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0">
           <label class="small">Radio <select id="cal-radio"></select></label>
-          <label class="small">Reference <select id="cal-method">
+          <label class="small">Measurement <select id="cal-method">
             <option value="dab">DAB+ · Band III</option>
-            <option value="carrier">Known carrier</option></select></label>
+            <option value="carrier">Known carrier</option>
+            <option value="noise">Noise sweep</option></select></label>
           <label class="small" id="cal-dab">Channel <select id="cal-channel"><option value="scan">Scan Band III</option></select></label>
           <label class="small" id="cal-frequency" hidden>Carrier frequency
             <input id="cal-carrier" list="cal-presets" placeholder="e.g. 145M" maxlength="24" size="13">
@@ -22,7 +23,11 @@
               <option value="7.85M">CHU</option><option value="14.67M">CHU</option>
             </datalist>
           </label>
-          <label class="small">Capture <select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
+          <label class="small" id="cal-capture">Capture <select id="cal-duration"><option value="2">2 s</option><option value="5">5 s</option></select></label>
+          <label class="small" hidden>Bands <input id="cal-bands" size="22" maxlength="512" placeholder="144M:146M,430M:440M"></label>
+          <label class="small" hidden>Gains (dB) <input id="cal-gains" size="14" maxlength="128"></label>
+          <label class="small" hidden>Sample rate <select id="cal-rate"></select></label>
+          <label class="small" hidden>Antenna label <input id="cal-antenna" size="16" maxlength="100" placeholder="Blank for preview" autocomplete="off"></label>
           <label class="small" id="cal-power">Bias tee <select id="cal-bias" autocomplete="off">
             <option value="">Radio setting</option>
             <option value="off">Off</option>
@@ -34,12 +39,18 @@
         <label id="cal-warning" hidden><input type="checkbox" id="cal-confirm" autocomplete="off">
           This antenna accepts <span id="cal-volts"></span> DC. Power can stay on after capture.</label>
         <div id="cal-hint" class="small muted"></div>
-        <div id="cal-status" role="status" class="small"></div>
+        <div id="cal-status" role="status" class="small" style="overflow-wrap:anywhere"></div>
+        <div style="overflow-x:auto"><table id="cal-noise" class="small" aria-label="Noise sweep results" hidden></table></div>
         <button type="button" id="cal-save" hidden>Save correction</button>
       </div>
       <div style="overflow-x:auto"><table id="cal-clocks"></table></div>
       <a class="small" id="cal-download" href="/api/calibration/history.json" download hidden>Download recent clock history (JSON)</a>
-      <div id="cal-antennas" class="small" style="margin-top:10px"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px">
+        <b class="small">Antenna ranking</b>
+        <button type="button" id="cal-rank" hidden>Refresh ranking</button>
+        <a id="cal-report" class="small" href="/api/calibration/report.md" download hidden>Download report (Markdown)</a>
+      </div>
+      <div id="cal-antennas" class="small" style="margin-top:6px;overflow-wrap:anywhere"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
@@ -49,19 +60,29 @@
   const device = () => radios.find(r => r.device === $("cal-radio").value);
   const powered = () => $("cal-bias").value ? $("cal-bias").value === "on" : !!device()?.bias;
 
-  function resetPower() {
+  function resetRadio() {
     $("cal-bias").value = "";
     $("cal-confirm").checked = false;
+    $("cal-antenna").value = "";
+    $("cal-bands").value = device()?.bands || "144M:146M";
+    $("cal-gains").value = device()?.gains || "";
+    $("cal-rate").replaceChildren(new Option("Automatic", ""));
+    for (const rate of device()?.rates || []) $("cal-rate").add(new Option(rate / 1e6 + " MS/s", rate));
   }
 
   function update() {
     const radio = device(), busy = !!controller || saving;
     const dab = $("cal-method").options[0];
     dab.disabled = !radio?.dab;
-    if (dab.disabled) $("cal-method").value = "carrier";
+    if (dab.disabled && $("cal-method").value === "dab") $("cal-method").value = "carrier";
     const useDab = $("cal-method").value === "dab";
+    const noise = $("cal-method").value === "noise";
     $("cal-dab").hidden = !useDab;
-    $("cal-frequency").hidden = useDab;
+    $("cal-frequency").hidden = useDab || noise;
+    $("cal-capture").hidden = noise;
+    for (const id of ["cal-bands", "cal-gains", "cal-rate", "cal-antenna"]) $(id).parentElement.hidden = !noise;
+    $("cal-start").textContent = noise ? "Start noise sweep" : "Measure";
+    $("cal-rank").disabled = busy || loading;
     for (const el of box.querySelectorAll("select,input")) el.disabled = busy;
     if (!useDab) $("cal-duration").value = "2";
     $("cal-duration").disabled = busy || !useDab;
@@ -73,15 +94,17 @@
     $("cal-start").disabled = busy || !radio || radio.busy || (powered() && !$("cal-confirm").checked);
     $("cal-save").disabled = busy;
     $("cal-stop").hidden = !controller;
-    const hint = useDab
+    const hint = noise
+      ? "Enter up to 8 start:stop bands and 8 gains, separated by commas. Add a label to save real readings. Leave it blank to preview. Sweeps can take up to 90 seconds."
+      : useDab
       ? "Use a VHF antenna. Scanning can take up to 90 seconds."
       : "Use a verified unmodulated carrier. WWV and CHU need HF reception. A cellular channel centre is not a reference tone.";
     const hints = [];
     if (radio) {
-      hints.push(`Configured ${sign(radio.ppm)} ppm · ${radio.clock} clock.`);
+      if (!noise) hints.push(`Configured ${sign(radio.ppm)} ppm · ${radio.clock} clock. Positive ppm means the clock runs fast.`);
       if (radio.busy) hints.push("Radio busy. Free it in Overview, then return to Calibration.");
-      if (radio.driver === "airspy") hints.push("Airspy sample rate detected at capture.");
-      if (radio.spyverter && useDab) hints.push("Turn off SpyVerter R2 power for VHF pass-through.");
+      if (radio.driver === "airspy" && (!noise || !$("cal-rate").value)) hints.push("Airspy sample rate detected at capture.");
+      if (radio.spyverter && (useDab || noise)) hints.push("Turn off SpyVerter R2 power for VHF pass-through.");
       if (radio.bias_control && !radio.allow_power) hints.push("Switching power on requires --allow-edit.");
       if (powered()) hints.push("Never feed DC into a short or signal generator. Switch power off before rewiring.");
       hints.push(hint);
@@ -99,6 +122,7 @@
   function clearResult() {
     result = null;
     $("cal-save").hidden = true;
+    $("cal-noise").hidden = true;
     message("");
     update();
   }
@@ -110,7 +134,32 @@
     return data;
   }
 
-  $("cal-radio").addEventListener("input", resetPower);
+  function showSweep(data) {
+    const table = $("cal-noise");
+    table.replaceChildren();
+    const headings = table.createTHead().insertRow();
+    for (const title of ["Band", "Gain (dB)", "Floor (dBFS/Hz)", "Peak (dBFS)", "Signals", "Clip (%)", "Suggested gain (dB)"]) {
+      const th = document.createElement("th");
+      th.textContent = title;
+      headings.appendChild(th);
+    }
+    const body = table.createTBody();
+    for (const m of data.rows) {
+      const row = body.insertRow();
+      for (const value of [m.band.map(hz).join(" – "), m.gain, m.floor_dbfs_hz, m.peak_dbfs, m.signals, m.clip_pct, m.suggested_gain ?? "—"]) {
+        row.insertCell().textContent = value;
+      }
+    }
+    const first = data.rows[0];
+    const note = data.simulated ? "Simulation only. No readings logged."
+      : data.saved ? `Saved readings for ${first.antenna}.` : "Preview only. No readings logged.";
+    message(`${first.device} · ${first.rate / 1e6} MS/s · bias tee ${first.bias_tee ? "on" : "off"}. ${note}`, data.saved ? "ok" : "");
+    table.hidden = false;
+  }
+
+  $("cal-radio").addEventListener("input", resetRadio);
+  $("cal-method").addEventListener("input", () => { $("cal-confirm").checked = false; });
+  $("cal-antenna").addEventListener("input", () => { $("cal-confirm").checked = false; });
   $("cal-bias").addEventListener("input", () => { $("cal-confirm").checked = false; });
   $("cal-controls").addEventListener("input", clearResult);
   $("cal-stop").onclick = () => controller?.abort();
@@ -119,11 +168,20 @@
     controller = new AbortController();
     clearResult();
     const channel = $("cal-channel").value, method = $("cal-method").value;
-    message(method === "dab" && channel === "scan" ? "Scanning DAB ensembles…" : "Measuring clock…");
     try {
-      result = await submit("measure", {device: device().device, method, channel,
+      const receiver = {device: device().device,
         receiver_id: device().receiver_id, confirm_dc: $("cal-confirm").checked,
-        bias_tee: $("cal-bias").value ? powered() : null,
+        bias_tee: $("cal-bias").value ? powered() : null};
+      if (method === "noise") {
+        message("Sweeping noise across bands and gains…");
+        const data = await submit("noise", {...receiver, bands: $("cal-bands").value,
+          gains: $("cal-gains").value, rate: $("cal-rate").value, antenna: $("cal-antenna").value});
+        showSweep(data);
+        if (data.saved) refresh();
+        return;
+      }
+      message(method === "dab" && channel === "scan" ? "Scanning DAB ensembles…" : "Measuring clock…");
+      result = await submit("measure", {...receiver, method, channel,
         carrier: $("cal-carrier").value, seconds: Number($("cal-duration").value)});
       const d = result.detail;
       const rate = d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : "";
@@ -181,7 +239,7 @@
   async function load() {
     last = Date.now();
     const r = await api("/api/calibration");
-    if (!r.ok) return;
+    if (!r.ok) throw new Error("Calibration overview unavailable.");
     const res = await r.json();
     if (!controller && !saving && !window.SDRBOX_REPLAY && res.radios) {
       const previous = $("cal-radio").value, previousId = device()?.receiver_id;
@@ -190,8 +248,8 @@
       if (radios.some(r => r.device === previous)) $("cal-radio").value = previous;
       else if (radios.some(r => !r.busy)) $("cal-radio").value = radios.find(r => !r.busy).device;
       if (previousId !== device()?.receiver_id) {
-        resetPower();
-        if (result) clearResult();
+        resetRadio();
+        clearResult();
       }
       if ($("cal-channel").options.length === 1) {
         for (const ch of res.channels) $("cal-channel").add(new Option(ch, ch));
@@ -201,6 +259,7 @@
       update();
     }
     const rows = Object.entries(res.clocks);
+    $("cal-report").hidden = $("cal-rank").hidden = !!window.SDRBOX_REPLAY;
     $("cal-download").hidden = !rows.length || !!window.SDRBOX_REPLAY;
     $("cal-clocks").innerHTML = rows.length
       ? "<tr><th>Radio</th><th>Latest</th><th>Reference</th><th>Range</th><th>Drift/day</th><th>History</th></tr>" +
@@ -211,18 +270,29 @@
       : '<tr><td class="empty">No measurements yet.</td></tr>';
     $("cal-antennas").innerHTML = res.antennas.length
       ? res.antennas.map((g) => `<div><b>${esc(hz(g.band[0]))} – ${esc(hz(g.band[1]))}</b> on ${esc(g.device)} at ${esc(g.gain)} dB${g.rate ? " · " + g.rate / 1e6 + " MS/s" : ""}${g.bias_tee == null ? "" : " · bias tee " + (g.bias_tee ? "on" : "off")}${g.simulated ? " (simulated)" : ""}:
-          ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB)`).join(" · ")}</div>`).join("")
-      : '<span class="muted">Compare two labelled antennas on the same radio at matching rates and gains. Example <code>sdrbox calibrate noise airspy --antenna roof</code></span>';
+          ${g.antennas.map((a, i) => `${i + 1}. ${esc(a.antenna)} (${esc(a.signals)} signals, +${esc(a.margin_db)} dB${a.floor_dbfs_hz == null ? "" : ", " + esc(a.floor_dbfs_hz) + " dBFS/Hz"})`).join(" · ")}</div>`).join("")
+      : '<span class="muted">Choose Noise sweep and measure two labelled antennas on the same radio. Match the bands, sample rate, bias tee and gains. Switch power off before reconnecting equipment.</span>';
   }
 
   let inventory = "", loading = false;
+  async function refresh() {
+    if (loading) return;
+    loading = true;
+    $("cal-rank").disabled = true;
+    try { await load(); }
+    catch { $("cal-antennas").textContent = "Could not refresh ranking. Try again."; }
+    finally {
+      loading = false;
+      $("cal-rank").disabled = !!controller || saving;
+    }
+  }
+  $("cal-rank").onclick = refresh;
   sdrbox.panels.push({ async render(status) {
     if (loading || controller || saving) return;
     // React to the existing dashboard event stream without opening USB devices.
     const revision = JSON.stringify(status.devices?.map(d => [d.name, d.key, d.in_use, d.active]));
     if (revision === inventory && Date.now() - last <= (device()?.busy ? 5000 : 60000)) return;
     inventory = revision;
-    loading = true;
-    try { await load(); } finally { loading = false; }
+    await refresh();
   } });
 })();

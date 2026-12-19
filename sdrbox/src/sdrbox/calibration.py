@@ -33,6 +33,8 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -60,15 +62,42 @@ VIEW_LINES = 2048
 MAX_PENDING = 16
 APPLY_SECONDS = 30 * 60
 CAPTURE_TIMEOUT = 90
+NOISE_OWNER = "noise calibration"
+SWEEP_BODY_BYTES = 4096
+SWEEP_BODY_SECONDS = 5
+SWEEP_BANDS = 8
+SWEEP_GAINS = 8
+SWEEP_CAPTURES = 128
+SWEEP_SAMPLES = 64 * 1024 * 1024
+SWEEP_DWELL = 0.1
+SWEEP_BINS = 1024
+SWEEP_GAIN_RANGE = {"rtlsdr": (0, 49.6), "airspy": (0, 21), "hackrf": (0, 116), "bladerf": (-6, 60)}
+REPORT_SLOTS = 2
+REPORT_BYTES = 2 * VIEW_BYTES
+REPORT_RADIOS = 256
+MAX_RADIO_LABEL = 256
+NOISE_LEVELS = ("floor_dbfs_hz", "peak_dbfs", "bins", "enbw_bins")
+BIAS_ERROR = (
+    "The driver could not set antenna power. The port may still be powered. "
+    "Verify DC is off before reconnecting equipment."
+)
 
 
 # --------------------------------------------------------------------- the log
 
 
 def append(log: Path, entry: dict, *, limit: int | None = None) -> bool:
+    return _append_batch(log, [entry], limit=limit)
+
+
+def _append_batch(log: Path, entries: Sequence[dict], *, limit: int | None) -> bool:
+    """Check the whole sweep against the log budget before writing any row."""
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
-        record = (json.dumps(entry, sort_keys=True, allow_nan=False) + "\n").encode()
+        record = b"".join(
+            (json.dumps(entry, sort_keys=True, allow_nan=False) + "\n").encode()
+            for entry in entries
+        )
         with open(log, "ab") as fh:
             if limit is not None and fh.tell() + len(record) > limit:
                 return False
@@ -152,6 +181,55 @@ def drift(entries: Sequence[dict]) -> dict[str, dict]:
     return out
 
 
+def _number(value, low: float, high: float) -> bool:
+    return type(value) in (float, int) and low <= value <= high
+
+
+def _label(text, maximum: int = 100) -> bool:
+    return isinstance(text, str) and 0 < len(text) <= maximum and text.isprintable()
+
+
+def _valid_noise(row: dict) -> bool:
+    """Validate before sorting, grouping or rendering helper and historic data."""
+    band = row.get("band")
+    return (
+        isinstance(band, list)
+        and len(band) == 2
+        and all(_number(f, 0, 6e9) for f in band)
+        and band[0] < band[1]
+        and _number(row.get("gain"), -120, 120)
+        and _number(row.get("floor_db"), -500, 100)
+        and _number(row.get("peak_db"), row["floor_db"], 100)
+        and _number(row.get("clip_pct"), 0, 100)
+        and type(row.get("signals")) is int
+        and 0 <= row["signals"] <= 1024 * 1024
+        and (row.get("suggested_gain") is None or _number(row["suggested_gain"], -120, 120))
+        and (row.get("rate") is None or _number(row["rate"], 1, 100e6))
+        and (row.get("bias_tee") is None or isinstance(row["bias_tee"], bool))
+        and isinstance(row.get("simulated", False), bool)
+        and (
+            not any(k in row for k in NOISE_LEVELS)
+            or (
+                _number(row.get("floor_dbfs_hz"), -500, 100)
+                and _number(row.get("peak_dbfs"), -500, 100)
+                and row.get("bins") == SWEEP_BINS
+                and _number(row.get("enbw_bins"), 1, 2)
+            )
+        )
+    )
+
+
+def _logged_noise(entries: Sequence[dict]):
+    for e in entries:
+        if (
+            e.get("kind") == "noise"
+            and _label(e.get("device"), MAX_RADIO_LABEL)
+            and _label(e.get("antenna"))
+            and _valid_noise(e)
+        ):
+            yield e
+
+
 def ranking(entries: Sequence[dict]) -> list[dict]:
     """Antennas per band and radio, best first.
 
@@ -161,19 +239,13 @@ def ranking(entries: Sequence[dict]) -> list[dict]:
     fewer signals is a quiet antenna, not a good one.
     """
     groups: dict[tuple, dict[str, dict[float, dict]]] = {}
-    for e in entries:
-        if e.get("kind") == "noise" and e.get("antenna"):
-            # Bin widths and noise floors depend on the sampling rate. Older
-            # logs omit it, so keep those together and separate from new runs.
-            rate = e.get("rate") or 0
-            if type(rate) not in (float, int) or not 0 <= rate <= 100e6:
-                continue
-            bias = e.get("bias_tee")
-            # Keep measurements with unknown power (including old logs)
-            # separate from those with an explicitly powered or unpowered port.
-            power = int(bias) if isinstance(bias, bool) else -1
-            key = (e["device"], tuple(e["band"]), rate, bool(e.get("simulated")), power)
-            groups.setdefault(key, {}).setdefault(e["antenna"], {})[float(e["gain"])] = e
+    for e in _logged_noise(entries):
+        # Older logs omit rate or power. Keep those apart from known settings.
+        rate = e.get("rate") or 0
+        bias = e.get("bias_tee")
+        power = int(bias) if isinstance(bias, bool) else -1
+        key = (e["device"], tuple(e["band"]), rate, bool(e.get("simulated")), power)
+        groups.setdefault(key, {}).setdefault(e["antenna"], {})[float(e["gain"])] = e
     out = []
     for (dev, band, rate, simulated, power), ants in sorted(groups.items()):
         if len(ants) < 2:
@@ -192,6 +264,8 @@ def ranking(entries: Sequence[dict]) -> list[dict]:
                     "signals": e["signals"],
                     "margin_db": round(e["peak_db"] - e["floor_db"], 1),
                     "floor_db": e["floor_db"],
+                    "floor_dbfs_hz": e.get("floor_dbfs_hz"),
+                    "peak_dbfs": e.get("peak_dbfs"),
                 }
             )
         rows.sort(key=lambda r: (-r["signals"], -r["margin_db"]))
@@ -248,6 +322,16 @@ def _power_notice(out, name: str) -> None:
         f"capture. Switch it off with `sdrbox bias-tee set {name} off` before changing antennas.\n"
     )
     out.flush()
+
+
+def _power_failed(output: str) -> bool:
+    # SoapyHackRF can log this at INFO, cache the requested state and return
+    # success. The CLI merges stderr with JSON rows containing user labels.
+    return any(
+        "Failed to apply antenna bias voltage" in line
+        for line in output.splitlines()
+        if not line.lstrip().startswith("{")
+    )
 
 
 def ppm_plans(
@@ -392,6 +476,8 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         data = _json_line(o.output, "calibration" if dab else "bench")
         radio = f"{o.device} ({o.driver})"
         try:
+            if _power_failed(o.output):
+                raise ValueError(BIAS_ERROR)
             if o.exit_code and (reason := _capture_error(o.output)):
                 raise ValueError(reason)
             if not data or o.exit_code:
@@ -450,6 +536,36 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
     return worst
 
 
+def _noise_lines(output: str):
+    for line in output.splitlines():
+        if line.lstrip().startswith("{"):
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(row, dict) and row.get("event") == "noisemap":
+                yield row
+
+
+def _noise_entry(
+    r: cfg.Resolved, row: dict, label: str, power: bool, simulated: bool, now: float
+) -> dict:
+    # Use the controller's identity and antenna label. Never copy raw selectors.
+    return {
+        "kind": "noise",
+        "time": now,
+        "device": r.spec.name,
+        "driver": r.device.driver,
+        "antenna": label,
+        "rate": row.get("rate"),
+        "bias_tee": power,
+        "simulated": simulated,
+        **{k: row[k] for k in ("band", "gain", "floor_db", "peak_db", "signals", "clip_pct")},
+        **{k: row[k] for k in NOISE_LEVELS if k in row},
+        "suggested_gain": row.get("suggested_gain"),
+    }
+
+
 def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
     from .cli import make_backend
     from .inventory import calibration_radios
@@ -468,7 +584,7 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
                 return 0
         return 2
     label = args.antenna.strip() if args.antenna is not None else None
-    if label is not None and (not label or not label.isprintable() or len(label) > 100):
+    if label is not None and not _label(label):
         raise ValueError("--antenna needs a printable label of 1 to 100 characters")
     r = cfg.resolve(conf, calibration_radios(make_backend(args.simulate), conf))[args.device]
     if r.device is None:
@@ -497,50 +613,40 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
         out.write("Simulation only. Choose a separate --log to keep these readings.\n")
     out.write(f"Sweeping {args.device} over {args.bands}...\n")
     code, output = (runner or bench.run)(argv, 900.0)
-    rows = []
-    for line in output.splitlines():
-        if line.lstrip().startswith("{"):
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict) and row.get("event") == "noisemap":
-                rows.append(row)
+    if _power_failed(output):
+        out.write(f"error: {BIAS_ERROR}\n")
+        return 1
+    rows = list(_noise_lines(output))
     if code or not rows:
         tail = (output.strip().splitlines() or ["no output"])[-1]
         out.write(f"error: noisemap failed (exit {code}): {tail}\n")
         return 1
+    if not all(map(_valid_noise, rows)):
+        out.write("error: invalid noise measurement. Check the sdrdsp version.\n")
+        return 1
     lines = [
-        "| Band | Gain | Floor | Strongest | Signals | Clipping | Suggested gain |",
+        "| Band | Gain | Noise floor | Strongest | Signals | Clipping | Suggested gain |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     now = round(time.time(), 1)
     saved = 0
     for row in rows:
         band = f"{format_hz(row['band'][0])}-{format_hz(row['band'][1])}"
+        if "floor_dbfs_hz" in row:
+            floor = f"{row['floor_dbfs_hz']} dBFS/Hz"
+            peak = f"{row['peak_dbfs']} dBFS"
+        else:
+            floor = f"{row['floor_db']} dB"
+            peak = f"{row['peak_db']} dB"
         lines.append(
-            f"| {band} | {row['gain']:g} dB | {row['floor_db']} dB | {row['peak_db']} dB | "
+            f"| {band} | {row['gain']:g} dB | {floor} | {peak} | "
             f"{row['signals']} | {row['clip_pct']} % | {row['suggested_gain']} |"
         )
         if not save:
             continue
         saved += append(
             log,
-            {
-                "kind": "noise",
-                "time": now,
-                "device": args.device,
-                "driver": r.device.driver,
-                "antenna": label,
-                "rate": row.get("rate"),
-                "bias_tee": power,
-                "simulated": args.simulate is not None,
-                **{
-                    k: row[k]
-                    for k in ("band", "gain", "floor_db", "peak_db", "signals", "clip_pct")
-                },
-                "suggested_gain": row.get("suggested_gain"),
-            },
+            _noise_entry(r, row, label, power, args.simulate is not None, now),
         )
     out.write("\n".join(lines) + "\n")
     if save:
@@ -550,6 +656,11 @@ def cmd_noise(args, out, runner: bench.Runner | None = None) -> int:
         out.write(f"Saved {saved} readings for {label!r} to {log}.\n")
         out.write("Measure the other antennas the same way, then `sdrbox calibrate antennas`.\n")
     return 0
+
+
+def _markdown_label(label: str) -> str:
+    """Keep user labels in a single Markdown cell, including in downloaded reports."""
+    return "".join(c if c.isalnum() or c in " .-/" else f"&#{ord(c)};" for c in str(label))
 
 
 def antennas_markdown(ranks: Sequence[dict]) -> str:
@@ -563,14 +674,16 @@ def antennas_markdown(ranks: Sequence[dict]) -> str:
         if g.get("bias_tee") is not None:
             mode += " · bias tee " + ("on" if g["bias_tee"] else "off")
         lines += [
-            f"**{band}** on {g['device']} at {g['gain']:g} dB{rate}{mode}",
+            f"**{band}** on {_markdown_label(g['device'])} at {g['gain']:g} dB{rate}{mode}",
             "",
-            "| Rank | Antenna | Signals | Strongest over floor | Floor |",
-            "| --- | --- | --- | --- | --- |",
+            "| Rank | Antenna | Signals | Strongest over floor | Floor per bin | Noise density | Peak tone |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for i, a in enumerate(g["antennas"], 1):
+            density = "-" if a.get("floor_dbfs_hz") is None else f"{a['floor_dbfs_hz']} dBFS/Hz"
+            peak = "-" if a.get("peak_dbfs") is None else f"{a['peak_dbfs']} dBFS"
             lines.append(
-                f"| {i} | {a['antenna']} | {a['signals']} | {a['margin_db']} dB | {a['floor_db']} dB |"
+                f"| {i} | {_markdown_label(a['antenna'])} | {a['signals']} | {a['margin_db']} dB | {a['floor_db']} dB | {density} | {peak} |"
             )
         lines.append("")
     return "\n".join(lines)
@@ -597,7 +710,7 @@ def report(conf: cfg.Config, entries: Sequence[dict], host: str) -> str:
     """The calibration report (docs/templates/calibration-report.md, filled in)."""
     stats = drift(entries)
     lines = [
-        f"## Calibration report, {host}, {time.strftime('%Y-%m-%d')}",
+        f"## Calibration report, {_markdown_label(host)}, {time.strftime('%Y-%m-%d')}",
         "",
         "### Radios and clocks",
         "",
@@ -608,25 +721,29 @@ def report(conf: cfg.Config, entries: Sequence[dict], host: str) -> str:
         s = stats.get(name)
         latest = f"{s['latest']:+.3f}" if s else "-"
         per_day = f"{s['per_day']:+.3f}" if s and s["per_day"] is not None else "-"
-        lines.append(f"| {name} | {spec.clock} | {spec.ppm:g} | {latest} | {per_day} |")
+        lines.append(
+            f"| {_markdown_label(name)} | {spec.clock} | {spec.ppm:g} | {latest} | {per_day} |"
+        )
     lines += ["", "### Antennas", "", antennas_markdown(ranking(entries))]
-    noise = [e for e in entries if e.get("kind") == "noise"]
+    noise = list(_logged_noise(entries))
     if noise:
         lines += [
             "### Suggested gains",
             "",
-            "| Radio | Antenna | Band | Suggested gain |",
-            "| --- | --- | --- | --- |",
+            "| Radio | Antenna | Band | Suggested gain | Rate | Bias tee | Source |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         seen = {}
         for e in noise:
-            seen[(e["device"], e["antenna"], tuple(e["band"]))] = e.get("suggested_gain")
-        for (dev, ant, band), g in sorted(
-            seen.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])
-        ):
+            rate = f"{e['rate'] / 1e6:g} MS/s" if e.get("rate") else "-"
+            power = {None: "-", True: "on", False: "off"}[e.get("bias_tee")]
+            mode = "simulated" if e.get("simulated") else "receiver"
+            key = (e["device"], e["antenna"], tuple(e["band"]), rate, power, mode)
+            seen[key] = e.get("suggested_gain")
+        for (dev, ant, band, rate, power, mode), g in sorted(seen.items()):
             lines.append(
-                f"| {dev} | {ant} | {format_hz(band[0])}-{format_hz(band[1])} | "
-                f"{'-' if g is None else f'{g:g} dB'} |"
+                f"| {_markdown_label(dev)} | {_markdown_label(ant)} | {format_hz(band[0])}-{format_hz(band[1])} | "
+                f"{'-' if g is None else f'{g:g} dB'} | {rate} | {power} | {mode} |"
             )
         lines.append("")
     lines += [
@@ -709,6 +826,218 @@ def add_commands(sub) -> None:
 # ---------------------------------------------------------------- dashboard/API
 
 
+async def _sweep_body(request) -> dict:
+    """Bound even chunked requests while holding the one calibration slot."""
+    from fastapi import HTTPException
+    from starlette.requests import ClientDisconnect
+
+    payload = bytearray()
+    try:
+        async with asyncio.timeout(SWEEP_BODY_SECONDS):
+            async for chunk in request.stream():
+                if len(payload) + len(chunk) > SWEEP_BODY_BYTES:
+                    raise HTTPException(413, "Noise sweep request exceeds 4 KiB.")
+                payload.extend(chunk)
+        body = json.loads(payload)
+    except TimeoutError:
+        raise HTTPException(408, "Noise sweep request timed out.") from None
+    except ClientDisconnect:
+        raise HTTPException(409, "Calibration cancelled.") from None
+    except (ValueError, RecursionError):
+        raise ValueError("Expected a noise sweep request in JSON.") from None
+    fields = {
+        "device",
+        "receiver_id",
+        "bias_tee",
+        "confirm_dc",
+        "antenna",
+        "bands",
+        "gains",
+        "rate",
+    }
+    if (
+        not isinstance(body, dict)
+        or body.keys() - fields
+        or not _label(body.get("device"), MAX_RADIO_LABEL)
+    ):
+        raise ValueError("Check the noise sweep settings.")
+    return body
+
+
+def _steps(band, rate):
+    # sdrdsp.noisemap centres() uses the middle 80% of the passband.
+    return math.ceil((band[1] - band[0]) / (rate * 0.8))
+
+
+def _default_bands(r: cfg.Resolved) -> str:
+    if _direct_sampling(r):
+        return "7M:7.3M"
+    return "430M:440M" if _tuning_range(r)[0] > 88e6 else DEFAULT_BANDS
+
+
+def _default_gains(r: cfg.Resolved) -> str:
+    return "0,5,10,15,20" if r.device.driver == "airspy" else "0,10,20,30,40"
+
+
+@dataclass
+class _Sweep:
+    bands: list[tuple[int, int]]
+    gains: list[float]
+    rates: tuple[float, ...]
+    label: str
+
+    def argv(self, r, settings, manager) -> list[str]:
+        prefix = _prefix(manager.settings.sdrdsp_dir, manager.settings.sdrdsp_python)
+        target = f"{r.device.driver}:serial={r.device.serial}"
+        bands = ",".join(f"{lo}:{hi}" for lo, hi in self.bands)
+        gains = ",".join(map(str, self.gains))
+        # The label is local metadata, never a helper argument or power setting.
+        argv = [
+            *prefix,
+            "noisemap",
+            target,
+            "--bands",
+            bands,
+            f"--gains={gains}",
+            "--dwell",
+            str(SWEEP_DWELL),
+        ]
+        if len(self.rates) == 1:
+            argv += ["--rate", str(int(self.rates[0]))]
+        for key, value in settings.items():
+            argv += ["--setting", f"{key}={value}"]
+        return argv
+
+    def readings(self, r, rows, power: bool, simulated: bool) -> list[dict]:
+        """Accept only a complete result for this request at one confirmed rate."""
+        expected = {(band, gain) for band in self.bands for gain in self.gains}
+        invalid = "Incomplete or invalid sweep. Check the sample rate and sdrdsp version."
+        if not isinstance(rows, list) or len(rows) != len(expected):
+            raise ValueError(invalid)
+        now = round(time.time(), 1)
+        entries = []
+        eligible = {band: [] for band in self.bands}
+        for row in rows:
+            if not isinstance(row, dict) or not _valid_noise(row):
+                raise ValueError(invalid)
+            band, gain, rate = tuple(row["band"]), row["gain"], row.get("rate")
+            best = row.get("suggested_gain")
+            if (
+                (band, gain) not in expected
+                or rate not in self.rates
+                or (entries and entries[0]["rate"] != rate)
+                or type(row.get("steps")) is not int
+                or row["steps"] != _steps(band, rate)
+                or "floor_dbfs_hz" not in row
+                or not _number(row.get("top_dbfs"), -500, 100)
+                or row["signals"] > row["steps"] * row["bins"] // 2
+                or "suggested_gain" not in row
+                or (best is not None and best not in self.gains)
+            ):
+                raise ValueError(invalid)
+            expected.remove((band, gain))
+            if row["clip_pct"] < 0.01 and row["top_dbfs"] < -1:
+                eligible[band].append(gain)
+            entries.append(_noise_entry(r, row, self.label, power, simulated, now))
+        for row in entries:
+            if row["suggested_gain"] != max(eligible[tuple(row["band"])], default=None):
+                raise ValueError(invalid)
+        return entries
+
+    def demo(self) -> list[dict]:
+        # Deterministic example without opening a radio or requiring sdrdsp.
+        rate = self.rates[0]
+        enbw = 1.5 * SWEEP_BINS / (SWEEP_BINS - 1)
+        rows = []
+        for band in self.bands:
+            best = max((g for g in self.gains if g < 44), default=None)
+            for gain in self.gains:
+                floor = -100 + min(gain, 44) * 0.7
+                peak = min(-50 + gain, -2)
+                rows.append(
+                    {
+                        "band": list(band),
+                        "rate": rate,
+                        "steps": _steps(band, rate),
+                        "gain": gain,
+                        "floor_db": round(floor, 1),
+                        "peak_db": peak,
+                        "bins": SWEEP_BINS,
+                        "enbw_bins": enbw,
+                        "floor_dbfs_hz": round(floor - 10 * math.log10(rate / SWEEP_BINS), 1),
+                        "peak_dbfs": round(peak + 10 * math.log10(enbw), 1),
+                        "signals": 3,
+                        "top_dbfs": min(gain - 45, 0),
+                        "clip_pct": 0.2 if gain >= 44 else 0,
+                        "suggested_gain": best,
+                    }
+                )
+        return rows
+
+
+def _sweep_plan(r: cfg.Resolved, body: dict) -> _Sweep:
+    from .capabilities import CAPS
+    from .spectrum import DEFAULT_RATE
+
+    driver = r.device.driver
+    label = body.get("antenna", "")
+    if label != "" and (not _label(label) or not label.strip()):
+        raise ValueError(
+            "Enter a printable antenna label of up to 100 characters or leave it blank."
+        )
+    text = body.get("bands", _default_bands(r))
+    if not isinstance(text, str) or len(text) > 512 or text.count(",") >= SWEEP_BANDS:
+        raise ValueError(f"Choose up to {SWEEP_BANDS} bands.")
+    low, high = _tuning_range(r)
+    try:
+        bands = []
+        for part in text.split(","):
+            lo, hi = map(parse_freq, part.split(":"))
+            if not low <= lo < hi <= high or (lo, hi) in bands:
+                raise ValueError
+            bands.append((lo, hi))
+    except (ValueError, OverflowError):
+        raise ValueError(
+            f"Enter distinct start:stop bands from {format_hz(low)} to {format_hz(high)}."
+        ) from None
+    text = body.get("gains", "")
+    if not isinstance(text, str) or len(text) > 128 or text.count(",") >= SWEEP_GAINS:
+        raise ValueError(f"Choose up to {SWEEP_GAINS} gains.")
+    low, high = SWEEP_GAIN_RANGE[driver]
+    try:
+        gains = list(map(float, (text or _default_gains(r)).split(",")))
+        if len(set(gains)) != len(gains) or not all(low <= g <= high for g in gains):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"Enter distinct gains between {low:g} and {high:g} dB.") from None
+    requested = body.get("rate", "")
+    rates = CAPS[driver].rates
+    if requested != "":
+        try:
+            if (
+                not isinstance(requested, str)
+                or len(requested) > 24
+                or (rate := parse_freq(requested)) not in rates
+            ):
+                raise ValueError
+        except (ValueError, OverflowError):
+            raise ValueError("Choose a supported sample rate.") from None
+        rates = (rate,)
+    elif driver != "airspy":
+        rates = (DEFAULT_RATE[driver],)
+    # An Airspy can choose any advertised native rate. Budget each possibility
+    # before even opening it to ask, and verify the actual rate in the result.
+    for rate in rates:
+        # The helper omits the five central bins and offsets a narrow band
+        # by one quarter of its width. Leave at least one usable bin.
+        if any((hi - lo) * SWEEP_BINS < 4 * rate for lo, hi in bands):
+            raise ValueError("Band too narrow. Widen it or choose a lower sample rate.")
+        count = len(gains) * sum(_steps(band, rate) for band in bands)
+        if count > SWEEP_CAPTURES or count * int(rate * SWEEP_DWELL) > SWEEP_SAMPLES:
+            raise ValueError("Sweep too large. Choose narrower bands, fewer gains or another rate.")
+    return _Sweep(bands, gains, rates, label.strip())
+
+
 def _capture_error(output: str) -> str | None:
     """Give actionable messages without echoing raw driver errors to the browser."""
     if "Could not query Airspy" in output:
@@ -740,8 +1069,11 @@ def _capture_error(output: str) -> str | None:
 
 async def _capture(request, argv: list[str]) -> dict:
     """Run the same receive-only helper as the CLI, retaining the lease until reaped."""
+    from anyio import CancelScope
     from fastapi import HTTPException
 
+    if await request.is_disconnected():
+        raise HTTPException(409, "Calibration cancelled.")
     # Supply PYTHONPATH directly, including on Windows where "env" is absent.
     try:
         proc = subprocess.Popen(
@@ -780,10 +1112,17 @@ async def _capture(request, argv: list[str]) -> dict:
     finally:
         if not task.done():
             stop()
-            await asyncio.shield(task)
+            # An ASGI cancellation scope can keep interrupting each await.
+            # Hold both the lease and the calibration slot until the reaper exits.
+            with CancelScope(shield=True):
+                await asyncio.shield(task)
     result = task.result()
+    noise = argv[5] == "noisemap"
+    if _power_failed(result.stderr) or _power_failed(result.stdout):
+        raise HTTPException(422, BIAS_ERROR)
     if result.timed_out:
-        raise HTTPException(504, "Calibration timed out. Try a single DAB channel.")
+        hint = "Try fewer bands and gains." if noise else "Try a single DAB channel."
+        raise HTTPException(504, "Calibration timed out. " + hint)
     if result.error:
         raise HTTPException(502, "Calibration helper exceeded its output budget or a pipe failed.")
     if result.returncode:
@@ -791,7 +1130,11 @@ async def _capture(request, argv: list[str]) -> dict:
             raise HTTPException(422, reason)
         if "No module named" in result.stderr:
             raise HTTPException(503, "Install sdrdsp and the radio driver on this box.")
+        if noise:
+            raise HTTPException(422, "Sweep failed. Check band width, receiver rate and USB load.")
         raise HTTPException(422, "Check the antenna, channel, sample rate and radio availability.")
+    if noise:
+        return {"rows": list(_noise_lines(result.stdout))}
     return _json_line(result.stdout, "calibration" if argv[5] == "calibrate" else "bench") or {}
 
 
@@ -905,7 +1248,7 @@ def _reference(r: cfg.Resolved, body: dict) -> tuple[str, int | None, int]:
     return "", carrier, seconds
 
 
-def _check_carrier(r: cfg.Resolved, carrier: float) -> None:
+def _tuning_range(r: cfg.Resolved) -> tuple[float, float]:
     if r.device.driver not in bench.RANGE:
         raise ValueError("Unsupported receiver for carrier calibration.")
     lo, hi = bench.RANGE[r.device.driver]
@@ -913,6 +1256,11 @@ def _check_carrier(r: cfg.Resolved, carrier: float) -> None:
         lo, hi = 500e3, 28.8e6
     elif r.device.driver == "bladerf" and _dab_supported(r):
         lo = 60e3
+    return lo, hi
+
+
+def _check_carrier(r: cfg.Resolved, carrier: float) -> None:
+    lo, hi = _tuning_range(r)
     if not lo <= carrier - _carrier_offset(carrier) < carrier <= hi:
         raise ValueError(
             f"Choose a reference between {format_hz(lo + 100e3)} and {format_hz(hi)} "
@@ -1047,7 +1395,13 @@ def make_extension(args, config, manager):
                 return self._cache[1]
 
         def routes(self, app):
+            from anyio import to_thread
             from fastapi import HTTPException, Request
+
+            from .capabilities import CAPS
+            from .web import ClientBudget, FinalizedStreamingResponse
+
+            downloads = ClientBudget(REPORT_SLOTS)
 
             @app.get("/api/calibration")
             def calibration():
@@ -1074,6 +1428,9 @@ def make_extension(args, config, manager):
                                 "spyverter": r.device.driver == "airspy"
                                 and r.spec.upconverter == cfg.UPCONVERTERS["spyverter"],
                                 "dab": _dab_supported(r),
+                                "rates": CAPS[r.device.driver].rates,
+                                "bands": _default_bands(r),
+                                "gains": _default_gains(r),
                             }
                             for name, r in getattr(manager, "resolved", {}).items()
                             if r.device
@@ -1083,6 +1440,38 @@ def make_extension(args, config, manager):
                         ],
                     )
                 return overview
+
+            def make_report():
+                conf = getattr(manager, "config", config) or cfg.Config({}, {})
+                if len(conf.devices) > REPORT_RADIOS or any(
+                    not _label(name, MAX_RADIO_LABEL) for name in conf.devices
+                ):
+                    raise HTTPException(422, "Use sdrbox calibrate report for this configuration.")
+                # A portable report intentionally omits the host name and radio selectors.
+                text = report(conf, self.entries(), "recent dashboard history").encode()
+                if len(text) > REPORT_BYTES:
+                    raise HTTPException(422, "Report too large. Run sdrbox calibrate report.")
+                return text
+
+            @app.get("/api/calibration/report.md")
+            async def download_report():
+                if not await downloads.acquire():
+                    raise HTTPException(429, "Calibration report downloads busy. Try again.")
+                try:
+                    payload = await to_thread.run_sync(make_report)
+                    return FinalizedStreamingResponse(
+                        iter((payload,)),
+                        media_type="text/markdown",
+                        headers={
+                            "Content-Disposition": 'attachment; filename="calibration.md"',
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                        finalize=downloads.release,
+                    )
+                except BaseException:
+                    await downloads.release()
+                    raise
 
             @app.get("/api/calibration/history.json")
             def history():
@@ -1112,28 +1501,68 @@ def make_extension(args, config, manager):
                     raise HTTPException(409, "The radio is busy. Free it before calibrating.")
                 return r
 
-            async def measure(request: Request, body: dict):
+            @contextmanager
+            def calibration_slot():
                 if not busy.acquire(blocking=False):
                     raise HTTPException(409, "A calibration is already in progress.")
                 try:
+                    yield
+                except DeviceBusy:
+                    raise HTTPException(409, "Radio already in use.") from None
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                finally:
+                    busy.release()
+
+            def power_settings(r, body):
+                bias = body.get("bias_tee")
+                settings = _radio_settings(manager.config, r, bias)
+                power = _bias_state(r, bias)
+                if power and not allow_power(r):
+                    raise HTTPException(403, "Powering this antenna port requires --allow-edit.")
+                if (power or "receiver_id" in body) and body.get("receiver_id") != receiver_id(r):
+                    raise ValueError("Radio changed. Refresh the panel and check antenna power.")
+                if power and body.get("confirm_dc") is not True:
+                    raise ValueError("Confirm that the connected equipment accepts DC power.")
+                return power, settings
+
+            async def capture(request, r, owner, argv):
+                key = r.device.key
+                lease = manager.leases.acquire(key, owner)
+                try:
+                    return await _capture(request, argv)
+                finally:
+                    manager.leases.release(key, owner, lease)
+
+            async def sweep(request: Request):
+                with calibration_slot():
+                    body = await _sweep_body(request)
+                    r = idle_radio(body)
+                    plan = _sweep_plan(r, body)
+                    power, settings = power_settings(r, body)
+                    pending.pop(r.spec.name, None)
+                    if simulated:
+                        rows = plan.demo()
+                    else:
+                        data = await capture(
+                            request, r, NOISE_OWNER, plan.argv(r, settings, manager)
+                        )
+                        rows = data.get("rows")
+                    entries = plan.readings(r, rows, power, simulated)
+                    saved = bool(plan.label) and not simulated
+                    if saved and not _append_batch(log, entries, limit=MAX_LOG_BYTES):
+                        raise HTTPException(
+                            507,
+                            "Could not log sweep. Check permissions and archive logs over 8 MiB.",
+                        )
+                    return {"simulated": simulated, "saved": saved, "rows": entries}
+
+            async def measure(request: Request, body: dict):
+                with calibration_slot():
                     r = idle_radio(body)
                     name = r.spec.name
                     dab, carrier, seconds = _reference(r, body)
-                    bias = body.get("bias_tee")
-                    _radio_settings(manager.config, r, bias)
-                    power = _bias_state(r, bias)
-                    if power and not allow_power(r):
-                        raise HTTPException(
-                            403, "Powering this antenna port requires --allow-edit."
-                        )
-                    if (power or "receiver_id" in body) and body.get("receiver_id") != receiver_id(
-                        r
-                    ):
-                        raise ValueError(
-                            "Radio changed. Refresh the panel and check antenna power."
-                        )
-                    if power and body.get("confirm_dc") is not True:
-                        raise ValueError("Confirm that the connected equipment accepts DC power.")
+                    power, _ = power_settings(r, body)
                     pending.pop(name, None)
                     if simulated:
                         data = _demo_reading(r, dab, carrier, seconds)
@@ -1146,18 +1575,13 @@ def make_extension(args, config, manager):
                             carrier=carrier,
                             seconds=seconds,
                             simulate=False,
-                            bias=bias,
+                            bias=body.get("bias_tee"),
                             sdrdsp_dir=manager.settings.sdrdsp_dir,
                             python=manager.settings.sdrdsp_python,
                         )
                         if not plans:
                             raise ValueError(skipped[0])
-                        key = r.device.key
-                        lease = manager.leases.acquire(key, OWNER)
-                        try:
-                            data = await _capture(request, plans[0].argv)
-                        finally:
-                            manager.leases.release(key, OWNER, lease)
+                        data = await capture(request, r, OWNER, plans[0].argv)
                     reading = _measurement(r, data, dab=dab, carrier=carrier, simulated=simulated)
                     reading["bias_tee"] = power
                     why = None
@@ -1199,16 +1623,12 @@ def make_extension(args, config, manager):
                         pending[name] = (receipt, time.monotonic(), r, reading)
                         result["receipt"] = receipt
                     return result
-                except DeviceBusy:
-                    raise HTTPException(409, "Radio already in use.") from None
-                except ValueError as exc:
-                    raise HTTPException(422, str(exc)) from None
-                finally:
-                    busy.release()
 
             # FastAPI needs the locally imported Request at route registration.
             measure.__annotations__["request"] = Request
+            sweep.__annotations__["request"] = Request
             app.post("/api/calibration/measure")(measure)
+            app.post("/api/calibration/noise")(sweep)
 
             @app.post("/api/calibration/apply")
             def apply(body: dict):
