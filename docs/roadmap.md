@@ -5,7 +5,12 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.16.2
+## Baseline in v0.17.0
+
+[Measurements and navigation in v0.17.0](releases/v0.17.0.md) includes
+receiver clock checks, noise sweeps, spectrum and decoder measurements,
+sender trails and keyboard controls for Lab recordings. Automatic bearings
+and physical receiver qualification remain open.
 
 [RF Map in v0.16.2](releases/v0.16.2.md) checks local inputs before
 reusing a calculation. The dashboard shows when the result was generated.
@@ -92,22 +97,25 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 
 [Milestone](https://github.com/fantuznet/SDR-revival/milestone/3)
 
-- Compare noise density in dBFS/Hz and tone power separately using the
-  same recordings across FFT sizes and sample rates
-  ([#162](https://github.com/fantuznet/SDR-revival/issues/162)). Then add
-  calibration sweeps, antenna ranking and report downloads to the dashboard
-  ([#163](https://github.com/fantuznet/SDR-revival/issues/163)).
-- Make Lab annotations reflect decoder bandwidth, link recordings to
-  captures and allow keyboard measurement
+- The spectrum, gain tools and antenna reports separate noise density in
+  dBFS/Hz from tone power. The dashboard can run a sweep, rank antennas
+  and download the report
+  ([#162](https://github.com/fantuznet/SDR-revival/issues/162),
+  [#163](https://github.com/fantuznet/SDR-revival/issues/163)).
+- Lab uses known decoder or mode bandwidths for annotations. Indexed
+  recordings open in Captures for keyboard or pointer measurements
   ([#165](https://github.com/fantuznet/SDR-revival/issues/165)).
-- Keep Dire Wolf audio levels distinct from native pager dBFS. Add live
-  multimon-ng measurements with explicit missing values
+- The dashboard distinguishes Dire Wolf audio levels, native pager bursts
+  and live channel measurements and labels missing data
   ([#113](https://github.com/fantuznet/SDR-revival/issues/113)).
-- Connect Tracks to the traffic map and handle stale or missing positions
+- Sender links open the selected trail on the traffic map
   ([#177](https://github.com/fantuznet/SDR-revival/issues/177)).
-  Sender-return alerts already use `back_after`. Plot sampled levels by
-  cell for the same radio, frequency and bandwidth. Automatic bearings
-  still need a qualified direction-finding receiver
+  Fox hunt plots measured levels by cell for a matching receiver,
+  frequency and bandwidth. Sender-return alerts use `back_after`.
+
+### Remaining field work
+
+- Automatic bearings need a qualified direction-finding receiver
   ([#114](https://github.com/fantuznet/SDR-revival/issues/114)).
 - Verify [clock inputs](clock-reference.md#checking-a-receiver-on-debian),
   native sample rates and [antenna power](bias-tee.md) on a physical

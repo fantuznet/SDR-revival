@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.17.0] - 2026-12-19
+
+SDR box 0.17.0 brings antenna comparisons, receiver clock checks and
+sender trails into the dashboard. See the [release notes](docs/releases/v0.17.0.md)
+for upgrade instructions and a first test without a radio.
+
 ### Added
 
 - Check a single receiver in **Clock reference** and save its expected
