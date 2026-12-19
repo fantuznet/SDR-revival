@@ -36,6 +36,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
   weeks. A failed fetch keeps the old elements and shows a health warning.
 - Retry a scheduled run whose radio was off the bus every 30 seconds until
   its window ends, instead of giving it up at the first try.
+- Restore a paused receiver when an overlapping TX guard request selects
+  its radio. A refused Listen request preserves the previous settings.
+- Limit dashboard clock probes to configured idle local radios. A station
+  taking over a radio stops its clock helper before reusing the device.
 
 ## [0.15.0] - 2026-12-19
 

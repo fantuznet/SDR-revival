@@ -12,7 +12,7 @@ from dataclasses import replace
 from . import biastee, commands
 from .config import Config, Resolved, Station, resolve, unconfigured
 from .inventory import Backend, discover_radios
-from .leases import LeaseManager
+from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
 
 
@@ -136,7 +136,8 @@ class Manager:
             self.quick[st.name] = st
             try:
                 job = self._start(st, st)
-            except StationError:
+            except (StationError, DeviceBusy):
+                # A refused start must not change the job the TX guard resumes.
                 if old is None:
                     self.quick.pop(st.name, None)
                 else:
