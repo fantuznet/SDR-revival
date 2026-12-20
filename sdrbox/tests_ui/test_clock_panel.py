@@ -63,6 +63,7 @@ def test_save_requires_explicit_action_for_the_measured_radio(page):  # noqa: F8
                     "quality": 0.9,
                     "ppm_timing": 1.233,
                     "ppm_timing_err": 0.01,
+                    "ppm_carrier": 1.236,
                 },
             }
         ),
@@ -75,6 +76,9 @@ def test_save_requires_explicit_action_for_the_measured_radio(page):  # noqa: F8
     page.click("#cal-start")
     save = page.locator("#cal-save")
     expect(save).to_contain_text("Save +1.234 ppm for nesdr")
+    expect(page.locator("#cal-status")).to_contain_text(
+        "timing +1.233 ± 0.010 ppm · carrier +1.236 ppm"
+    )
     page.select_option("#cal-radio", "airspy")
     expect(save).to_be_hidden()
     assert not requests
