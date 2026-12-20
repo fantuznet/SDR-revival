@@ -1226,6 +1226,22 @@ def test_pagers_panel_self_test_listen_and_pages(page):
     expect(page.locator("#pg-live")).not_to_contain_text("running", timeout=15000)
 
 
+def test_tetra_panel_self_test_and_monitor(page):
+    log_in(page)
+    go(page, "decode")
+    show(page, "#tt-card")
+    page.click("#tt-demo")
+    expect(page.locator("#tt-demores")).to_contain_text("Decoder works", timeout=60000)
+    expect(page.locator("#tt-result")).to_contain_text("901-1")
+    expect(page.locator("#tt-result")).to_contain_text("signalling encrypted")
+    expect(page.locator("#tt-freq")).to_have_value("420M")
+    page.select_option("#tt-radio", "hackrf")
+    page.click("#tt-start")
+    expect(page.locator("#tt-live")).to_contain_text("invent-tetra@hackrf", timeout=15000)
+    page.click("#tt-stop")
+    expect(page.locator("#tt-live")).not_to_contain_text("running", timeout=15000)
+
+
 # -- page budget ---------------------------------------------------------------
 # What the page costs a browser on a busy box, against perf/dashboard-budget.json:
 # the first load (transferred, gzip), the live events, the requests panels make

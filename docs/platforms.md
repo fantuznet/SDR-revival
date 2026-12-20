@@ -117,6 +117,7 @@ operation.
 | Experiment: presence (live) | yes | yes | yes | yes |
 | Experiment: navaids (live) | yes | yes | yes | with XB-200 |
 | Experiment: trunk-id (live) | yes | yes | yes | yes |
+| Experiment: tetra (live) | yes | yes | yes | yes |
 | Experiment: doppler-pass (live) | yes | yes | yes | with XB-200 |
 | Experiment: sid (live) | no | with SpyVerter | no | no |
 | Experiment: sferics (live) | no | with SpyVerter | no | no |

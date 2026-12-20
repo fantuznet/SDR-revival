@@ -1,0 +1,169 @@
+"""TETRA panel: live scan results folded per carrier, starting the monitor on a
+radio, scanning a recording and the self-test (python3 -m sdrdsp.panel)."""
+
+import dataclasses
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sdrbox.commands import Settings, build
+from sdrbox.inventory import DEMO_DEVICES, SimulatedBackend
+from sdrbox.leases import LeaseManager
+from sdrbox.manager import Manager
+from sdrbox.store import Store
+from sdrbox.supervisor import Supervisor
+
+from sdrbox import config as cfg
+from sdrbox import tetra
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def sdrdsp_here(monkeypatch):
+    monkeypatch.setenv("SDRBOX_SDRDSP_PYTHON", sys.executable)
+    monkeypatch.setenv("SDRBOX_SDRDSP_DIR", str(ROOT))
+
+
+@pytest.fixture
+def box(example_config_path, tmp_path):
+    conf = cfg.load(example_config_path)
+    conf = dataclasses.replace(conf, sections={**conf.sections, "regions": ["CH"]})
+    m = Manager(
+        conf,
+        SimulatedBackend(DEMO_DEVICES),
+        Settings(demo=True, data_dir=tmp_path / "data"),
+        supervisor=Supervisor(LeaseManager(), backoff=(0.05,)),
+    )
+    m.message_store = Store(tmp_path / "messages.db")
+    ext = tetra.make_extension(None, conf, m)
+    app = FastAPI()
+    ext.routes(app)
+    with TestClient(app) as c:
+        c.manager, c.ext = m, ext
+        yield c
+        m.shutdown()
+
+
+def _block(carriers):
+    return {"event": "invent", "name": "tetra", "freq": 420e6, "result": {"carriers": carriers}}
+
+
+def _carrier(f, net="228-12", la=7, enc="clear: no air-interface encryption offered or seen"):
+    return {
+        "frequency_hz": f,
+        "tetra": True,
+        "network": net,
+        "country": "Switzerland",
+        "colour_code": 3,
+        "location_area": la,
+        "main_carrier": True,
+        "air_encryption": enc.startswith("signalling"),
+        "encryption": enc,
+        "traffic_share": 0.25,
+        "level_db": 20.0,
+    }
+
+
+def test_live_results_fold_into_carriers_and_networks(box):
+    store = box.manager.message_store
+    now = time.time()
+    st = "invent-tetra@hackrf"
+    store.add(st, _block([_carrier(420112480), _carrier(420512500, la=8)]), now - 600)
+    store.add(st, _block([_carrier(420112520, enc="signalling encrypted")]), now - 60)
+    store.add(st, _block([_carrier(419406250, net="208-2", la=300)]), now - 3 * 86400)
+    store.add(st, {"event": "invent", "name": "meteors", "result": {"carriers": []}}, now)
+    res = box.get("/api/tetra").json()
+    assert res["store"] and res["blocks"] == 2 and res["hours"] == 24
+    rows = {r["frequency_hz"]: r for r in res["carriers"]}
+    assert set(rows) == {420_112_500, 420_512_500}  # snapped to the raster
+    assert rows[420_112_500]["heard"] == 2 and rows[420_112_500]["last"] == pytest.approx(now - 60)
+    assert rows[420_112_500]["encryption"] == "signalling encrypted"  # newest kept
+    (net,) = res["networks"]
+    assert net == {
+        "network": "228-12",
+        "country": "Switzerland",
+        "carriers": 2,
+        "location_areas": [7, 8],
+        "air_encryption": True,
+    }
+    week = box.get("/api/tetra?hours=168").json()
+    assert {n["network"] for n in week["networks"]} == {"228-12", "208-2"}
+    assert any("secrecy" in n for n in res["notes"])
+
+
+def test_no_store_still_answers(box):
+    box.manager.message_store = None
+    res = box.get("/api/tetra").json()
+    assert res["store"] is False and res["carriers"] == []
+
+
+def test_monitor_starts_the_tetra_experiment_on_a_radio(box):
+    rec = {r["device"]: r for r in box.get("/api/tetra").json()["receivers"]}
+    assert rec["hackrf"]["ok"] and set(rec) == set(box.manager.config.devices)
+    r = box.post("/api/tetra/listen", json={"device": "hackrf", "freq": "460M"})
+    assert r.status_code == 200, r.text
+    st = box.manager.station("invent-tetra@hackrf")
+    assert st.freq == 460_000_000 and st.extra == {"command": "invent", "name": "tetra"}
+    running = box.get("/api/tetra").json()["running"]
+    assert [(x["station"], x["freq"], x["quick"]) for x in running] == [
+        ("invent-tetra@hackrf", 460_000_000, True)
+    ]
+    m = box.manager
+    real = dataclasses.replace(m.settings, demo=False)
+    argv = " ".join(build(st, m.resolved["hackrf"].device, m.config.devices["hackrf"], real))
+    assert "invent live tetra" in argv and "--freq 460000000" in argv and "--leased" in argv
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "why"),
+    [
+        ({"device": "nope"}, 404, "unknown device"),
+        ({"device": "hackrf", "freq": "145M"}, 409, "between 380 and 921 MHz"),
+        ({"device": "hackrf", "freq": "lots"}, 409, "bad frequency"),
+    ],
+)
+def test_monitor_refuses_what_cannot_run(box, body, code, why):
+    r = box.post("/api/tetra/listen", json=body)
+    assert r.status_code == code, r.text
+    assert why in r.json()["detail"]
+
+
+def test_self_test(box):
+    r = box.post("/api/tetra/demo")
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["ok"] and len(res["scan"]["networks"]) == 2
+
+
+def test_scan_a_recording_from_the_data_folder(box, tmp_path):
+    rec = tmp_path / "data" / "recordings"
+    rec.mkdir(parents=True)
+    subprocess.run(
+        [sys.executable, "-m", "sdrdsp", "tetra", "synth", str(rec / "tt"), "--freq", "420.1125M",
+         "--centre", "420.3M", "--rate", "1.024M", "--seconds", "2", "--mcc", "228"],
+        cwd=ROOT, check=True, capture_output=True,
+    )  # fmt: skip
+    files = box.get("/api/tetra/files").json()["files"]
+    assert [f["path"] for f in files] == ["recordings/tt.sigmf-meta"]
+    r = box.post("/api/tetra/scan", json={"path": "recordings/tt.sigmf-meta"})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["tetra_carriers"] == 1 and res["networks"][0]["mcc"] == 228
+    assert res["input"] == "recordings/tt.sigmf-meta"
+    assert box.get("/api/tetra").json()["last_scan"]["tetra_carriers"] == 1
+    for body in ({"path": "../outside.sigmf-meta"}, {"path": "/etc/passwd"}):
+        assert box.post("/api/tetra/scan", json=body).status_code == 422, body
+    assert box.post("/api/tetra/cancel").json() == {"cancelled": False}
+
+
+def test_fold_caps_the_rows():
+    events = [
+        {"time": 1.0, "data": {"result": {"carriers": [_carrier(400e6 + k * 25e3)]}}}
+        for k in range(tetra.MAX_CARRIERS + 20)
+    ]
+    assert len(tetra.fold(events)) == tetra.MAX_CARRIERS
