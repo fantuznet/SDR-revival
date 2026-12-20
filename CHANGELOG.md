@@ -29,6 +29,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Package smoke tests now exercise private backup creation, verification,
   restore preview and recovery after an interrupted update.
 
+### Fixed
+
+- Cancelling a location pick restores the previous RF map, legend and
+  terrain controls. Phone-sized tests also cover location access, refusal,
+  timeout and manual coordinates.
+
 ## [0.18.2] - 2026-12-20
 
 [SDR box v0.18.2](docs/releases/v0.18.2.md) protects receivers on a shared
