@@ -71,6 +71,7 @@ DEFAULT_AUDIT = native("/var/lib/sdrbox/tx-audit.jsonl")
 TX_SWITCH = native("/etc/sdrbox/tx-enabled")
 # Radio options that matter for TX; RX-only ones (biastee, amp, ...) stay out.
 TX_OPTIONS = ("xb200",)
+TX_BANDS_MAX = 128  # sdrdsp.bands.MAX_BANDS, also bound the ceiling rows
 BANDS_RETRY = 60.0  # seconds before asking sdrdsp for the bands again after a failure
 MODES = {
     "cw": "CW beacon",
@@ -278,6 +279,41 @@ class Transmission:
         }
 
 
+def _valid_limits(data: dict) -> bool:
+    """Check the tx-bands protocol before relying on its licence.
+
+    sdrdsp owns the allocation tables and checks the actual signal and LO.
+    A controller can be installed in a different interpreter from sdrdsp.
+    """
+    ceiling = data.get("ceiling")
+    bands = data["bands"]
+    if data.get("licence") not in ("CH-HB9", "CH-HB3"):
+        return False
+    if (
+        not isinstance(ceiling, list)
+        or not 1 <= len(ceiling) <= TX_BANDS_MAX
+        or not 1 <= len(bands) <= TX_BANDS_MAX
+    ):
+        return False
+    previous = 0
+    for pair in ceiling:
+        if not isinstance(pair, list) or len(pair) != 2:
+            return False
+        low, high = pair
+        if type(low) is not int or type(high) is not int or not previous < low < high:
+            return False
+        previous = high
+    for band in bands:
+        if not isinstance(band, dict):
+            return False
+        low, high = band.get("low"), band.get("high")
+        if type(low) not in (int, float) or type(high) not in (int, float):
+            return False
+        if not any(a <= low < high <= b for a, b in ceiling):
+            return False
+    return True
+
+
 class TxConsole:
     def __init__(
         self,
@@ -374,7 +410,11 @@ class TxConsole:
         """
         country = str((self.licence() or {}).get("country") or "").upper()
         limits = self._bands_licence
-        if not country or not limits or limits.split("-")[0] == country:
+        if not country or not limits or self._bands_error:
+            if self.simulated:
+                return None
+            return "cannot verify TX licence limits: check sdrdsp tx-bands and upgrade sdrdsp if needed"
+        if limits.split("-")[0] == country:
             return None
         where = self._bands_file or "the built-in band list"
         return (
@@ -438,9 +478,9 @@ class TxConsole:
             prefix = ["env", f"PYTHONPATH={s.sdrdsp_dir}", *prefix]
         return prefix, None
 
-    def bands(self) -> list[dict]:
-        """The allowlist from sdrdsp; a failure is kept for a minute (the page polls)."""
-        if self._bands is not None or time.monotonic() < self._bands_retry:
+    def bands(self, *, refresh: bool = False) -> list[dict]:
+        """Cache page polls, but verify current limits before a real arm."""
+        if (self._bands is not None and not refresh) or time.monotonic() < self._bands_retry:
             return self._bands or []
         base, cwd = self._sdrdsp()
         try:
@@ -450,13 +490,17 @@ class TxConsole:
             data = json.loads(res.stdout)
             if not isinstance(data, dict) or not isinstance(data.get("bands"), list):
                 raise ValueError("tx-bands did not return a bands object")
+            if not self.simulated and not _valid_limits(data):
+                raise ValueError("missing or invalid Swiss licence and ceiling in tx-bands")
             self._bands, self._bands_file = data["bands"], data.get("file")
             shape = data.get("shape")
             self._bands_shape = shape if isinstance(shape, dict) else None
             lic = data.get("licence")
             self._bands_licence = lic if isinstance(lic, str) else None
             self._bands_error = None
-        except (OSError, RuntimeError, ValueError) as exc:
+            self._bands_retry = 0.0
+        except (OSError, RuntimeError, ValueError, RecursionError) as exc:
+            self._bands = self._bands_file = self._bands_shape = self._bands_licence = None
             # Capacity is transient; an actual command/format failure is held
             # briefly because the dashboard polls this method.
             if not isinstance(exc, _ControlBusy):
@@ -525,7 +569,7 @@ class TxConsole:
     def _validate(self, body: Any) -> tuple[dict, list[str], Any]:
         if not isinstance(body, dict):
             raise ConsoleError("body must be a JSON object", 400)
-        self.bands()  # the licence limits the reasons compare against
+        self.bands(refresh=not self.simulated)
         if reasons := self.reasons():
             raise ConsoleError("; ".join(reasons), 403)
         if body.get("dummy_load") is not True:

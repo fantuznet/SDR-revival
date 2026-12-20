@@ -134,6 +134,52 @@ def test_band_limits_must_match_licence_country(tmp_path, sdrdsp_env, monkeypatc
     assert any("country FR" in r for r in c.state()["reasons"])
 
 
+@pytest.mark.parametrize("licence", ["CH-HB9", "CH-HB3"])
+def test_real_arm_requires_matching_licence_and_ceiling(tmp_path, sdrdsp_env, monkeypatch, licence):
+    path = tmp_path / "limits.toml"
+    path.write_text(f'licence = "{licence}"\n[[band]]\nname="70 cm"\nlow="430M"\nhigh="440M"\n')
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(path))
+    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    armed = c.arm(GOOD, "x")
+    assert armed["plan"]["band"] == "70 cm"
+    assert c.state()["bands_licence"] == licence and guard.session is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,  # tx-bands fails, even though tx-test --check would accept the request
+        {},  # older sdrdsp
+        {"licence": "CH-HB9"},
+        {"licence": "CH-unknown", "ceiling": [[430000000, 440000000]]},
+        {"licence": "CH-HB9", "ceiling": [[440000000, 430000000]]},
+        {"licence": "CH-HB9", "ceiling": [[True, 440000000]]},
+        {"licence": "CH-HB9", "ceiling": [[144000000, 146000000]]},
+    ],
+)
+def test_real_arm_refuses_unverified_limits_even_after_good_poll(tmp_path, monkeypatch, bad):
+    _, guard, c = make(tmp_path, simulate=False, popen=FakeProc)
+    bands = [{"name": "70 cm", "low": 430000000, "high": 440000000}]
+    limits = {"licence": "CH-HB9", "ceiling": [[430000000, 440000000]]}
+
+    def control(argv, cwd, timeout):
+        if argv[-1] == "tx-bands":
+            if limits is None:
+                return txconsole.ProcessOutput(1, "", "lookup failed")
+            return txconsole.ProcessOutput(0, json.dumps({"bands": bands, **limits}), "")
+        assert argv[-1] == "--check"
+        return txconsole.ProcessOutput(0, '{"ok":true,"band":"70 cm"}', "")
+
+    monkeypatch.setattr(c, "_control", control)
+    assert c.state()["enabled"]
+    limits = bad
+    with pytest.raises(txconsole.ConsoleError, match="licence") as exc:
+        c.arm(GOOD, "x")
+    assert exc.value.status == 403
+    assert not c.armed and guard.session is None and not c.state()["enabled"]
+    assert audit(tmp_path)[-1]["event"] == "refused"
+
+
 def test_devices_are_only_the_transmitters(tmp_path):
     _, _, c = make(tmp_path)
     devs = {d["name"]: d for d in c.devices()}
