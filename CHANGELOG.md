@@ -11,6 +11,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.18.2] - 2026-12-20
+
+[SDR box v0.18.2](docs/releases/v0.18.2.md) protects receivers on a shared
+10 MHz reference and makes interrupted clock changes visible.
+
 ### Fixed
 
 - A TX band file can no longer widen what the box may transmit on
@@ -22,14 +29,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   against the allocations again, `sdrdsp tx-bands` reports the licence and
   its ceiling, and the Transmit page refuses to arm when the band file's
   licence country differs from `licence: country` in the stations file.
-
-## [0.18.2] - 2026-12-20
-
-[SDR box v0.18.2](docs/releases/v0.18.2.md) protects receivers on a shared
-10 MHz reference and makes interrupted clock changes visible.
-
-### Fixed
-
+- The Transmit page checks the current licence and allocation data before
+  arming hardware and stays disabled if the data is missing or invalid.
 - GPS clock commands honor the selected stations file and reject settings
   changes when the file or clock identity cannot be validated. Read-only
   diagnostics remain available.

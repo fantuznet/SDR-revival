@@ -191,7 +191,9 @@ checked against the ceiling again. A licence with no built-in table (any
 country other than CH) is refused rather than left unchecked. The page
 also refuses to arm when the band file's licence country differs from
 `licence: country` in the stations file, and shows the ceiling under
-Licence limits. Power limits and conditions in the table (23 cm from 1240
+Licence limits. Before arming hardware the page requests the current limits.
+If the helper fails or reports incomplete data, update both packages together
+and check `sdrdsp tx-bands` before trying again. Power limits and conditions in the table (23 cm from 1240
 to 1260 MHz only after reporting to OFCOM, 13 cm above 20 W only after
 notifying OFCOM) stay yours to keep.
 
