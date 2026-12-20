@@ -464,28 +464,45 @@ openwebrx_apply() {
 # users file, so no restart is needed. SDRBOX_OWRX_LOGIN=0 skips it.
 # Usage: openwebrx_bridge_login. Never fails the install.
 openwebrx_bridge_login() {
-  local file=/etc/sdrbox/openwebrx-login user=sdrbox pw verb=adduser
+  local file=/etc/sdrbox/openwebrx-login user=sdrbox pw tmp
   [[ ${SDRBOX_OWRX_LOGIN:-1} == 0 ]] && return 0
   id sdr >/dev/null 2>&1 || return 0
   [[ $(docker inspect -f '{{.State.Running}}' openwebrx 2>/dev/null) == true ]] || return 0
-  if docker exec openwebrx openwebrx admin --silent hasuser "$user" >/dev/null 2>&1; then
-    if [[ -s $file ]]; then
+  if docker exec openwebrx openwebrx admin hasuser "$user" >/dev/null 2>&1; then
+    if [[ -f $file && ! -L $file && -s $file ]]; then
       ok "OpenWebRX+ login for sdrbox already set up ($file)"
-      return 0
+    else
+      warn "OpenWebRX+ user $user already exists. Its password was left unchanged. See docs/openwebrx-devices.md"
     fi
-    verb=resetpassword  # the user exists but its password file is gone
+    return 0
   fi
-  pw=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+  if [[ -e $file || -L $file ]]; then
+    warn "$file already exists. No OpenWebRX+ user was created. See docs/openwebrx-devices.md"
+    return 0
+  fi
+  # Stage a private file before adding the account. Preserve any existing
+  # directory permissions and never overwrite a concurrent installer's file.
+  if ! mkdir -p "${file%/*}" || ! tmp=$(mktemp "$file.XXXXXXXX"); then
+    warn "Cannot prepare $file. Skipping the OpenWebRX+ login."
+    return 0
+  fi
+  if ! pw=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_') || [[ ${#pw} != 32 ]] ||
+     ! printf '%s\n' "$pw" >"$tmp" || ! chown sdr "$tmp"; then
+    rm -f -- "$tmp"
+    warn "Cannot prepare a private password file. Skipping the OpenWebRX+ login."
+    return 0
+  fi
   # -e NAME without a value: Docker takes it from this environment, so the
   # password never shows in the process list.
   if ! OWRX_PASSWORD="$pw" docker exec -e OWRX_PASSWORD openwebrx \
-       openwebrx admin --noninteractive "$verb" "$user" >/dev/null 2>&1; then
-    warn "Could not create the OpenWebRX+ user $user; sdrbox restarts OpenWebRX+ to remove a radio (docs/openwebrx-devices.md)"
-    return 0
+       openwebrx admin --noninteractive adduser "$user" >/dev/null 2>&1; then
+    warn "Could not create the OpenWebRX+ user $user. See docs/openwebrx-devices.md"
+  elif ! ln -T -- "$tmp" "$file"; then
+    warn "OpenWebRX+ user $user created but $file could not be installed. See docs/openwebrx-devices.md"
+  else
+    ok "OpenWebRX+ user $user created for sdrbox (password in $file). Restart with sudo systemctl try-restart sdrbox"
   fi
-  install -d -m 0755 /etc/sdrbox
-  (umask 077 && printf '%s\n' "$pw" >"$file.tmp") && chown sdr "$file.tmp" && mv -f "$file.tmp" "$file"
-  ok "OpenWebRX+ user $user created for sdrbox (password in $file); restart sdrbox to use it: sudo systemctl try-restart sdrbox"
+  rm -f -- "$tmp"
 }
 
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.

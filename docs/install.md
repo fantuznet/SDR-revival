@@ -135,9 +135,10 @@ the container and cuts listeners off for about 10 s; the output names what
 changed. An unchanged container is left as it is ("OpenWebRX+ unchanged"),
 running or stopped. Settings in `/var/lib/openwebrx` are not part of this
 check: sdrbox updates OpenWebRX+ itself when it changes the device list
-there ([OpenWebRX+ device setup](openwebrx-devices.md)). The install also
-creates the OpenWebRX+ user `sdrbox` once, so sdrbox can remove a radio from
-OpenWebRX+ without a restart ([fewer restarts](openwebrx-devices.md#fewer-restarts)).
+there ([OpenWebRX+ device setup](openwebrx-devices.md)). The installer
+can create a local OpenWebRX+ user `sdrbox` for live device removal. It
+preserves existing accounts and password files. See
+[fewer restarts](openwebrx-devices.md#fewer-restarts) for setup and opt-out.
 
 Package upgrades keep an edited `/etc/sdrbox/stations.yaml` without a
 prompt: the installers pass dpkg `--force-confdef --force-confold`, so the
