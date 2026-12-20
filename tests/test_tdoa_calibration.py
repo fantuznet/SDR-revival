@@ -580,6 +580,34 @@ def test_dab_scan_rejects_a_strong_tone_and_bounds_correlation(monkeypatch):
     assert len(sizes) >= 4 and max(sizes) <= dabcal.FRAME + 40
 
 
+@pytest.mark.parametrize("ppm", [0.0, -12.7])
+def test_dab_measures_through_a_dc_spike(ppm):
+    # A zero-IF radio adds DC at the centre, where DAB has no carrier. On a
+    # HackRF it was 2.5 times the ensemble and drifted a little.
+    x = dabcal.synthesize(0.5, 211.648e6, ppm)
+    rms = np.sqrt(np.mean(np.abs(x) ** 2))
+    spike = rms * (0.75 - 2.4j) * np.linspace(1, 1.1, len(x))
+    x = (x + spike).astype(np.complex64)
+    assert dabcal.scan_score(x[: int(0.15 * dabcal.RATE)]) > 0.5
+    r = dabcal.measure(x, 211.648e6)
+    assert r.ppm == pytest.approx(ppm, abs=0.05)
+    assert r.ppm_timing == pytest.approx(ppm, abs=0.3)
+    assert r.agree and r.frames >= 4 and r.quality > 0.8 and not r.tone
+
+
+def test_dab_tells_a_tone_from_an_empty_channel():
+    noise = np.random.default_rng(3).normal(0, 0.05, (2, 500_000))
+    noise = (noise[0] + 1j * noise[1]).astype(np.complex64)
+    tone = np.exp(2j * np.pi * np.arange(len(noise)) / 16).astype(np.complex64)
+    # An ensemble under a strong tone is not measured either.
+    covered = dabcal.synthesize(0.5, 211.648e6)[: len(tone)] + tone
+    for x, is_tone in ((noise, False), (noise + (0.3 - 1j), False), (noise + tone, True)):
+        assert dabcal.scan_score(x) < 0.15
+        r = dabcal.measure(x, 211.648e6)
+        assert r.ppm is None and r.to_dict()["tone"] is is_tone
+    assert dabcal.measure(covered, 211.648e6).to_dict()["tone"] is True
+
+
 @pytest.mark.parametrize(
     ("stats", "reason"),
     [({"overflows": 1}, "discontinuous"), ({"rate_configured": 2.4e6}, "sample rate")],
@@ -606,6 +634,39 @@ def test_dab_radio_settings_and_dropped_samples(monkeypatch, stats, reason):
                 "biastee=true",
             ]
         )
+
+
+@pytest.mark.parametrize(("level", "best"), [(0.0012, 48), (0.4, 30)])
+@pytest.mark.parametrize("scan", [False, True])
+def test_hackrf_dab_finds_a_usable_gain(monkeypatch, capsys, level, best, scan):
+    # 8-bit samples with DC: a weak ensemble vanishes below one step at low
+    # gain, a strong one clips at high gain. The amplifier (52 dB up) stays off.
+    from sdrdsp import bench
+
+    iq = dabcal.synthesize(0.5, 211.648e6, 1.3) * 5  # unit power
+    used = []
+
+    def stream(driver, freq, rate, gain, settings, secs, keep):
+        used.append(gain)
+        x = iq[:keep] * level * 10 ** ((gain - 30) / 20) * (freq == 211.648e6) + (0.012 - 0.036j)
+        x = np.clip(np.round(x.real * 128), -128, 127) + 1j * np.clip(
+            np.round(x.imag * 128), -128, 127
+        )
+        stats = bench.StreamStats(samples=keep, elapsed=secs, rate_configured=rate)
+        return stats, (x / 128).astype(np.complex64)
+
+    monkeypatch.setattr(bench, "stream_soapy", stream)
+    pick = ["--scan", "--only", "5C,10B"] if scan else ["10B"]
+    main(["calibrate", "dab", "hackrf:serial=123", *pick, "--seconds", "0.5"])
+    out = last_json(capsys)
+    assert out["channel"] == "10B" and out["gain"] == used[-1] == best and max(used) < 52
+    assert out["agree"] and out["ppm"] == pytest.approx(1.3, abs=0.05)
+    main(["calibrate", "dab", "hackrf:serial=123", "10B", "--seconds", "0.5", "--gain", str(best)])
+    assert last_json(capsys)["gain"] == used[-1] == best
+    used.clear()
+    with pytest.raises(SystemExit, match="no DAB ensemble"):
+        main(["calibrate", "dab", "hackrf:serial=123", "--scan", "--only", "5C,5D"])
+    assert used == [48, 48, 30, 30]
 
 
 @pytest.mark.parametrize(("native", "ppm"), [(2.5e6, -12.7), (3e6, 4.8)])

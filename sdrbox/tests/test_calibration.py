@@ -1040,6 +1040,30 @@ def test_cli_hackrf_reference_scan(conf, tmp_path, monkeypatch, evidence, verdic
             assert "| +0.630 | FAIL |" in text and "10 MHz input" in text
 
 
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [({"tone": True}, "steady tone"), ({"tone": False}, "antenna"), ({}, "antenna")],
+)
+def test_cli_names_a_tone_instead_of_the_antenna(conf, tmp_path, monkeypatch, extra, reason):
+    empty = dict.fromkeys(("ppm", "ppm_timing", "ppm_carrier", "ppm_timing_err"))
+    runner = fake_runner([{"event": "calibration", **DAB_RESULT, **empty, "frames": 0, **extra}])
+    code, text = run(
+        conf,
+        tmp_path / "log.jsonl",
+        "ppm",
+        "rtl",
+        "--dab",
+        "12C",
+        runner=runner,
+        monkeypatch=monkeypatch,
+    )
+    assert code == 1 and "INCONCLUSIVE" in text and reason in text
+    if extra.get("tone"):
+        assert "Try another channel" in text and "Try --dab 12C" not in text
+    else:
+        assert "Try --dab 12C" in text
+
+
 def test_cli_rejects_unreliable_carrier_and_reports_log_failure(conf, tmp_path, monkeypatch):
     log = tmp_path / "log.jsonl"
     result = {"event": "bench", **CARRIER_RESULT, "ppm": 12}

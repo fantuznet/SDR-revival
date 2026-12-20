@@ -480,6 +480,37 @@ def test_make_extension_and_reload(tmp_path):
     m.shutdown()
 
 
+@pytest.mark.parametrize(("cooldown", "count"), [(0, 2), ("5m", 1)])
+def test_delayed_match_respects_cooldown_in_commit_order(manager, monkeypatch, cooldown, count):
+    clock = Clock()
+    rules = parse_rules({"a": {"station": "*", "cooldown": cooldown}})
+    pilot = Autopilot(manager, rules=rules, clock=clock)
+    match = rules[0].matches
+
+    def delayed_match(item):
+        # Simulate a second reader completing a match while the first is delayed.
+        if item["data"]["text"] == "first":
+            clock.t += 1
+            pilot.on_decoded({"station": "pagers", "data": {"text": "second"}})
+        return match(item)
+
+    monkeypatch.setattr(rules[0], "matches", delayed_match)
+    pilot.on_decoded({"station": "pagers", "data": {"text": "first"}})
+    assert pilot.fires["a"]["count"] == count
+    assert pilot.fires["a"]["last"] == clock.t
+
+
+def test_disabled_cooldown_ignores_backward_clock_step(manager):
+    clock = Clock()
+    pilot = Autopilot(
+        manager, rules=parse_rules({"a": {"station": "*", "cooldown": 0}}), clock=clock
+    )
+    for _ in range(2):
+        pilot.on_decoded({"station": "pagers", "data": {}})
+        clock.t -= 1
+    assert pilot.fires["a"]["count"] == 2
+
+
 def test_decoded_listener_runs_in_reader_threads_safely(manager):
     rules = parse_rules({"a": {"station": "*", "cooldown": 0}})
     p = Autopilot(manager, rules=rules)

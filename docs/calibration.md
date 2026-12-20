@@ -150,14 +150,37 @@ correlation (below 0.15), fewer than four frames, a timing uncertainty above
 standard errors. The scan rejects steady tones with high correlation
 across the entire symbol.
 
+The reported ppm is the carrier value. On an Airspy R2 locked to a GPS
+clock the timing read 0.000 ppm on channel 10B and 0.002 to 0.003 ppm on
+12A, each ± 0.002 ppm. The carrier read -0.009 ppm on 10B and +0.117 ppm on
+12A, the same in three runs. A HackRF One on the same clock read +0.029 ppm
+on 10B and +0.02 ppm on 12A, so the transmitter is probably not the cause
+([#210](https://github.com/fantuznet/SDR-revival/issues/210)). Compare
+two channels before correcting a radio by a tenth of a ppm.
+
+The check removes the DC spike that a HackRF and other zero-IF radios add
+at the centre, where DAB has no carrier. On a HackRF it also tries 48, 40
+and 30 dB for a moment and keeps the gain that receives the ensemble best,
+with the amplifier off. A weak ensemble can stay below the radio's 8-bit
+steps at its default 30 dB. `sdrdsp calibrate dab hackrf 12C --gain 40`
+sets one gain. Tested on a real HackRF One with two ensembles, not on a
+bladeRF.
+
+One known limit: when two transmitters of a network arrive about equally
+strong, the timing can jump from one to the other within a recording. The
+result is then several ppm wrong in `sdrdsp`, or INCONCLUSIVE in sdrbox
+([#213](https://github.com/fantuznet/SDR-revival/issues/213)). Try another
+channel.
+
 The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
 DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy
 to filter and convert the samples to 2.048 MS/s. Conversion uses the
 nominal rate ratio to preserve the clock error being measured. Live Airspy
 captures are limited to 10 seconds per measurement, other radios to 20.
 File input still requires 2.048 MS/s. Synthetic signals cover both Airspy
-rates in automated tests. Verify reception on hardware before relying on
-a correction.
+rates in automated tests. The R2 has also measured two live ensembles at
+2.5 MS/s, the Mini has not been tried. Verify reception on your hardware
+before relying on a correction.
 
 ### Airspy troubleshooting
 

@@ -40,6 +40,10 @@ import numpy as np
 
 RATE = 2.048e6
 AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
+# Gains to try when none is given. At its default 30 dB an ensemble can stay
+# below the HackRF's 8-bit steps. SoapyHackRF switches the amplifier on from 52.
+PROBE_GAINS = {"hackrf": (48.0, 40.0, 30.0)}
+PROBE_SECONDS = 0.15
 TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
 TG = 504  # cyclic prefix
 TS = TU + TG
@@ -85,6 +89,7 @@ class DabResult:
     ppm_timing_err: float | None  # 1-sigma uncertainty of ppm_timing
     quality: float  # cyclic-prefix correlation, 0 (noise) .. 1 (clean DAB)
     agree: bool | None  # timing and carrier agree (0.2 ppm, or 3 sigma of timing)
+    tone: bool = False  # every frame was covered by a steady tone
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -98,9 +103,20 @@ class DabResult:
         return {"event": "calibration", "method": "dab", **d}
 
 
+def _without_dc(x: np.ndarray) -> np.ndarray:
+    """A double-precision copy without its mean.
+
+    Zero-IF radios (HackRF, bladeRF) add a DC spike at the centre of the
+    recording. DAB has no carrier there, so nothing of the signal is lost.
+    Removing it per frame also follows a slow drift.
+    """
+    x = np.asarray(x, np.complex128)  # long running sums need double precision
+    return x - x.mean() if len(x) else x
+
+
 def cp_metric(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Cyclic-prefix correlation at every start n, and its normalised size."""
-    x = np.asarray(x, np.complex128)  # long running sums need double precision
+    x = _without_dc(x)
     prod = x[:-TU] * np.conj(x[TU:])
     c = np.concatenate([[0], np.cumsum(prod)])
     gamma = c[TG:] - c[:-TG]
@@ -118,7 +134,7 @@ def null_starts(x: np.ndarray) -> list[int]:
     # Only the initial search needs a whole frame. Keep the double-precision
     # scratch arrays bounded even for a long recording.
     def minimum(lo, hi):
-        p = np.abs(np.asarray(x[lo : hi + TNULL - 1], np.complex128)) ** 2
+        p = np.abs(_without_dc(x[lo : hi + TNULL - 1])) ** 2
         c = np.concatenate([[0], np.cumsum(p)])
         return lo + int(np.argmin(c[TNULL:] - c[:-TNULL]))
 
@@ -158,7 +174,8 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     x = np.asarray(x, np.complex64)
     nulls = []
     phases, quality = [], []
-    for n0 in null_starts(x):
+    starts = null_starts(x)
+    for n0 in starts:
         # Prefix windows only need samples from this frame and 40 samples
         # of overlap. A whole 10 s capture at double precision can exceed 2 GiB.
         gamma, norm = cp_metric(x[n0 : n0 + FRAME + 40])
@@ -177,14 +194,17 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     margin = 200
     usable = [n0 for n0 in nulls if n0 + TNULL - margin >= 0 and n0 + TNULL + TS + margin <= len(x)]
     if len(usable) < 2 or q < 0.15:
-        return DabResult(freq, None, None, None, None, len(nulls), len(phases), None, None, q, None)
+        return DabResult(
+            freq, None, None, None, None, len(nulls), len(phases), None, None, q, None,
+            tone=bool(starts) and not nulls,
+        )  # fmt: skip
     p0 = usable[0] + TNULL
-    ref = x[p0 : p0 + TS]
+    ref = _without_dc(x[p0 : p0 + TS])
     idx, pos = [], []
     for n0 in usable:
         f = round((n0 - usable[0]) / FRAME)
         start = n0 + TNULL - margin
-        pos.append(start + _locate(ref, x[start : start + TS + 2 * margin]))
+        pos.append(start + _locate(ref, _without_dc(x[start : start + TS + 2 * margin])))
         idx.append(f)
     idx_a, pos_a = np.array(idx, float), np.array(pos)
     slope, icpt = np.polyfit(idx_a, pos_a, 1)
@@ -268,8 +288,8 @@ def synthesize(
 
 
 def _continuous_tone(norm: np.ndarray) -> bool:
-    # A strong CW tone (including a DC spike) correlates at *every* lag
-    # position. A real DAB prefix peaks only near each symbol boundary.
+    # A strong CW tone correlates at *every* lag position. A real DAB prefix
+    # peaks only near each symbol boundary. cp_metric has removed the DC spike.
     return bool(np.median(norm[::16]) > 0.5)
 
 
@@ -306,9 +326,10 @@ def cmd_dab(args) -> int:
         if len(names) > len(CHANNELS):
             raise ValueError("DAB scan exceeds the number of channels in Band III")
     capture_rate = RATE
+    gains: tuple = (None,)
     if args.device == "simulate":
 
-        def grab(freq, secs):
+        def grab(freq, secs, gain):
             return synthesize(secs, freq, args.simulate_ppm, seed=int(freq) % 1000)
     else:
         from .bench import stream_soapy
@@ -316,7 +337,9 @@ def cmd_dab(args) -> int:
 
         spec = parse_spec(args.device)
         dev = spec.device
-        gain = dev.default_gain if args.gain is None else args.gain
+        gains = (
+            PROBE_GAINS.get(dev.driver, (dev.default_gain,)) if args.gain is None else (args.gain,)
+        )
         settings = dict(dev.settings)
         for pair in args.setting or []:
             key, sep, value = pair.partition("=")
@@ -334,7 +357,7 @@ def cmd_dab(args) -> int:
             if capture_rate not in (2.5e6, 3e6):
                 raise ValueError("Airspy DAB needs an advertised 2.5 or 3 MS/s rate.")
 
-        def grab(freq, secs):
+        def grab(freq, secs, gain):
             stats, data = stream_soapy(
                 spec.soapy_args(),
                 freq,
@@ -360,21 +383,31 @@ def cmd_dab(args) -> int:
                 return resample_poly(data, int(RATE), int(capture_rate))
             return data
 
+    def score(ch, gain):
+        return round(scan_score(grab(channel_hz(ch), PROBE_SECONDS, gain)), 3)
+
     scores = {}
     if names:
-        for ch in names:
-            scores[ch] = round(scan_score(grab(channel_hz(ch), 0.15)), 3)
-        channel = max(scores, key=scores.get)
-        if scores[channel] < 0.15:
+        # A pass over Band III takes about 40 s on a HackRF: at most two.
+        for gain in dict.fromkeys((gains[0], gains[-1])):
+            scores = {ch: score(ch, gain) for ch in names}
+            channel = max(scores, key=scores.get)
+            if scores[channel] >= 0.15:
+                break
+        else:
             raise SystemExit("error: no DAB ensemble found (antenna for Band III connected?)")
+    # Weak signals need the highest gain, strong ones overload the radio there.
+    gain = gains[0] if len(gains) == 1 else max(gains, key=lambda g: score(channel, g))
     freq = channel_hz(channel)
-    result = measure(grab(freq, seconds), freq)
+    result = measure(grab(freq, seconds, gain), freq)
     out = {
         **result.to_dict(),
         "device": args.device,
         "channel": channel.upper(),
         "capture_rate": capture_rate,
     }
+    if gain is not None:
+        out["gain"] = gain
     if scores:
         out["scan"] = scores
     print(json.dumps(out))
@@ -390,7 +423,7 @@ def add_parser(sub) -> None:
     d.add_argument("--scan", action="store_true", help="measure on the strongest ensemble")
     d.add_argument("--only", help="channels to scan, e.g. 7D,12C,12D")
     d.add_argument("--seconds", type=float, default=5.0, help="up to 20 s (10 s on Airspy)")
-    d.add_argument("--gain", type=float)
+    d.add_argument("--gain", type=float, help="dB (default: the radio's; a HackRF tries three)")
     d.add_argument("--setting", action="append", metavar="KEY=VALUE", help="Soapy setting")
     d.add_argument("--simulate-ppm", type=float, default=0.0, help=argparse.SUPPRESS)
     d.set_defaults(fn=cmd_dab)

@@ -129,6 +129,42 @@ LBE-1418 specifies +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
 The Mini has different levels. Its display gives drive current only.
 Check the level the radio's clock input accepts before raising it.
 
+Measured on one LBE-1418 at 10 MHz with an oscilloscope, output 1 into a
+50 Ω terminator:
+
+| Drive | Peak to peak |
+| --- | --- |
+| 8 mA | 1.06 V |
+| 16 mA | 1.56 V |
+| 24 mA | 1.92 V |
+| 32 mA | 2.10 V (about 0.2 to 2.2 V) |
+
+**Always terminate the cable.** The same output at 16 mA on an open cable
+peaked at about +4.2 V and -2.4 V, outside the 0 to 3.3 V a HackRF accepts.
+For several radios on one output, run one cable, join the radios' Ts
+directly at its end, and put a single 50 Ω terminator on the last T. With
+two channels at once on one such line, the terminated end read about 0.15
+to 2.3 V, but a T in the middle about -0.7 to +3.1 V.
+
+**GPS NOT LOCKED with a good fix.** One older LBE-1418 with a u-blox 7
+receiver reports no GPS lock since an update with the vendor's Firmware
+Doctor, although its receiver has a 3D fix
+([#207](https://github.com/fantuznet/SDR-revival/issues/207)). Its 10 MHz
+is still steered by GPS. Against an oscilloscope it moved by 1.6 ppm when
+the receiver had no fix and no stored drift, and came back with the fix. An
+Airspy R2 running from it measured 0.00 ppm against DAB+. On such a clock:
+
+- Read the receiver's own fix with `lbgpsdo.py gps --poll` from
+  [fantuz/lbgpsdo](https://github.com/fantuz/lbgpsdo).
+  Its output contains your position. sdrbox does not show this fix yet
+  ([#208](https://github.com/fantuznet/SDR-revival/issues/208)).
+- Check that the PLL is locked. After a cold start of the receiver, the PLL
+  once stayed unlocked for almost 20 minutes after the fix came back, and
+  the output wandered. Unplugging the clock and plugging it in again, with
+  the antenna connected, locked it within 12 seconds. A 13 second gap while
+  swapping antennas did not unlock it.
+- The health check below keeps its WARN, because it uses the clock's report.
+
 **Stations file.** Before changing the clock, use `sdrbox check` with
 the same configuration. Both `sdrbox --config FILE gpsdo` and
 `sdrbox gpsdo --config FILE` select that file. Settings, restores and
@@ -188,8 +224,10 @@ not read.
 commands and answers with the documented report layout. They cover the
 encoding, the planner, write-and-verify, the cable guard and the read
 budgets (2 s and 32 reports per status read, one device open at a time,
-eight devices listed at most). None of this has been run against a
-physical Leo Bodnar clock yet. Passive satellite sampling depends on firmware and an existing UBX stream.
+eight devices listed at most). On real hardware, `sdrbox clock` has read
+the lock state, outputs and drive level of one LBE-1418 on Debian 13.
+Changing settings, restore and the LED commands have not been run on a
+physical clock with sdrbox yet. Passive satellite sampling depends on firmware and an existing UBX stream.
 
 ## Set the expected clock
 
@@ -241,6 +279,16 @@ sources could explain the reading.
    before the host can read the clock registers. A reference attached
    later can appear without being selected. The Mini has no clock input.
 
+   An R2 with firmware rc10-6, started with and without 10 MHz from an
+   LBE-1418 (32 mA, terminated, about 0.1 to 2.15 V at the cable), read:
+
+   | | Without 10 MHz | With 10 MHz |
+   | --- | --- | --- |
+   | `airspy_si5351c -n 0 -r` | `0x11`: no input signal | `0x01`: signal present |
+   | `airspy_si5351c -n 15 -r` | `0x00`: PLLs on the crystal | `0x0c`: PLLs on the clock input |
+
+   Start the GPS clock first and plug in the Airspy second.
+
    Linux [USB protocol error](https://docs.kernel.org/driver-api/usb/error-codes.html)
    `-71` (`EPROTO`) during descriptor or address setup can also result
    from device firmware, USB signalling or a missing response. An automatic
@@ -257,6 +305,20 @@ sources could explain the reading.
    source indicator, record **EXT**, **PPK** or **HRF** during reception.
    The PortaPack can supply its own oscillator when external detection fails.
    A positive `hackrf_clock -i` alone cannot distinguish these cases.
+
+   A HackRF One (firmware v2.4.0) with a PortaPack H1, on the same LBE-1418
+   line as the R2 above, read in HackRF mode:
+
+   | | Without 10 MHz | With 10 MHz |
+   | --- | --- | --- |
+   | `hackrf_clock -i` | no clock signal detected | clock signal detected |
+   | `hackrf_debug --si5351c -n 0 -r` | `0x51`: no input signal | `0x01`: signal present, PLLs locked |
+   | `hackrf_debug --si5351c -n 16 -r` | `0x0f`: sample clock from the crystal (read before any stream) | `0x2f`: sample clock from CLKIN (read after a stream) |
+
+   Against DAB+ 10B its timing then read 0.000 and -0.001 ppm (± 0.002).
+   If a radio sees no clock while another on the same line does, first look
+   for the centre pin in its adapter. A missing pin was the cause here.
+
    On a Mayhem setup, `1d50:6018` with product **PortaPack Mayhem** and a
    serial interface identifies a different USB mode from the HackRF One
    receiver (`1d50:6089`). Enter HackRF mode for the host probe.
@@ -308,4 +370,9 @@ radios from the command line.
 
 ## Evidence
 
-The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports. This feature has not yet been checked against a physical GPSDO, gpsd receiver or PPS source.
+The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports.
+
+The Debian 13 observations above cover status reads from one physical
+LBE-1418 and clock selection on an Airspy R2 and a HackRF One. Clock
+writes, physical LBE-142x units, gpsd receivers and PPS sources still
+need field verification.

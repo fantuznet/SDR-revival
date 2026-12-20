@@ -30,7 +30,16 @@ bearings, conducted band-edge measurements and physical voltage checks
 need field evidence. Read-only transmit history and offline preview
 precede any proposal for scheduled transmission.
 
-## Baseline in v0.18.2
+## Baseline in v0.19.0
+
+[SDR box v0.19.0](releases/v0.19.0.md) adds passive clock telemetry,
+read-only LBE-142x status, the hardware report and the first readings from
+a physical LBE-1418 with an Airspy R2 and a HackRF One on its 10 MHz.
+Still open: a longer telemetry sample
+([#206](https://github.com/fantuznet/SDR-revival/issues/206)), a physical
+LBE-142x ([#193](https://github.com/fantuznet/SDR-revival/issues/193)) and
+live device removal on a real box
+([#204](https://github.com/fantuznet/SDR-revival/issues/204)).
 
 [SDR box v0.18.2](releases/v0.18.2.md) guards clock identity and shared
 drive changes, reports interrupted writes and detects missing configured

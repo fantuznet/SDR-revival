@@ -11,10 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.19.0] - 2026-12-20
+
+[SDR box v0.19.0](docs/releases/v0.19.0.md) adds a TETRA network monitor,
+keeps OpenWebRX+ listeners connected through most station changes, and
+checks a HackRF's clock against DAB+.
+
 ### Added
 
 - See which TETRA networks and cells are on the air with the new TETRA
-  monitor (`sdrdsp tetra scan`, `sdrdsp invent live tetra`, and the TETRA
+  monitor (`sdrdsp tetra scan capture.sigmf-meta`, `sdrdsp invent live tetra`, and the TETRA
   networks panel on the Decoders page). For each carrier it shows the
   country and network code, colour code, main carrier and uplink, location
   area, services offered, share of traffic slots and share of encrypted
@@ -55,6 +63,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the pinned OpenWebRX+ container and checks that nothing else changed; not
   yet tried on a box with real radios. See
   [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
+- The clock documentation now has readings from real hardware: LBE-1418
+  output levels, an Airspy R2 and a HackRF One locked to it together, a
+  clock that reports no GPS lock while its 10 MHz follows GPS, and the
+  10 MHz reference input of the SpyVerter R2. See
+  [docs/clock-reference.md](docs/clock-reference.md#leo-bodnar-gps-reference-clock).
 - The web audit history now requires dashboard authentication and returns
   redacted event summaries. Full local audit records remain unchanged.
 - Package smoke tests now exercise private backup creation, verification,
@@ -62,6 +75,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Autopilot counts matching events from concurrent decoder threads when a
+  rule has no cooldown, even if the readers finish out of order
+  ([#205](https://github.com/fantuznet/SDR-revival/issues/205)).
+- `sdrbox calibrate ppm --dab` now works on a HackRF. Its DC spike was taken
+  for a steady tone, and its default gain left weak ensembles below the 8-bit
+  steps. The check removes the spike and tries three gains with the amplifier
+  off. A real tone on the channel now gets its own message
+  ([#212](https://github.com/fantuznet/SDR-revival/issues/212)).
 - Cancelling a location pick restores the previous RF map, legend and
   terrain controls. Phone-sized tests also cover location access, refusal,
   timeout and manual coordinates.
