@@ -51,7 +51,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import oscompat, units
+from . import fileio, oscompat, units
 from .config import ConfigError
 from .leases import DeviceBusy, Lease
 from .paths import native
@@ -93,6 +93,11 @@ GUARD_MARGIN = START_SLACK + STOP_GRACE + 2.0
 TX_OUTPUT_LINE_BYTES = MAX_LINE_BYTES
 TX_RETAINED_LINE_BYTES = 4 * 1024
 TX_AUDIT_OUTPUT_BYTES = 16 * 1024
+AUDIT_WINDOW = 256 * 1024
+AUDIT_LINE = 64 * 1024
+AUDIT_ROWS = 500
+AUDIT_READERS = 2
+AUDIT_EVENTS = ("armed", "refused", "disarmed", "fire", "failed", "stop", "ended")
 TX_OUTPUT_DRAIN_GRACE = 0.5
 TX_CONTROL_STDOUT_BYTES = 64 * 1024
 TX_CONTROL_STDERR_BYTES = 16 * 1024
@@ -196,6 +201,36 @@ def plan_span(plan: dict) -> tuple[int, int] | None:
 
 def _now_iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+
+
+def _audit_summary(data: Any) -> dict | None:
+    """Dashboard history is a projection. Never pass through command or free text."""
+    if not isinstance(data, dict) or data.get("event") not in AUDIT_EVENTS:
+        return None
+    stamp = data.get("time")
+    if not isinstance(stamp, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+]00:00)", stamp
+    ):
+        return None
+    row = {"time": stamp, "event": data["event"]}
+    for key, choices in (("mode", MODES), ("driver", TX_GAIN)):
+        value = data.get(key)
+        if isinstance(value, str) and value in choices:
+            row[key] = value
+    for key, low, high in (
+        ("freq", 1, 10**12),
+        ("gain", -100, 100),
+        ("seconds", 0, 86400),
+        ("exit_code", -(2**31), 2**32 - 1),
+    ):
+        value = data.get(key)
+        if type(value) in (int, float) and low <= value <= high:
+            row[key] = value
+    if isinstance(data.get("amp"), bool):
+        row["amp"] = data["amp"]
+    if data.get("stopped"):
+        row["stopped"] = True
+    return row
 
 
 def _bounded_utf8(text: str, maximum: int) -> str:
@@ -355,6 +390,7 @@ class TxConsole:
         self._bands_error: str | None = None
         self._bands_retry = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
+        self._audit_readers = threading.BoundedSemaphore(AUDIT_READERS)
 
     # -- what is allowed ----------------------------------------------------
     @property
@@ -685,21 +721,26 @@ class TxConsole:
             raise ConsoleError(f"cannot write the TX audit log {path}: {exc}", 503) from None
 
     def audit_tail(self, limit: int = 50) -> list[dict]:
+        """Newest redacted events first. Never hold an RF transition lock for a reader."""
+        if not self._audit_readers.acquire(blocking=False):
+            raise ConsoleError("Audit readers busy. Try again shortly.", 429)
         try:
-            with self.audit_path.open("rb") as fh:
-                fh.seek(0, os.SEEK_END)
-                size = fh.tell()
-                fh.seek(max(0, size - 256 * 1024))
-                lines = fh.read().decode("utf-8", "replace").splitlines()
-            if size > 256 * 1024:
-                lines = lines[1:]  # the first one is cut
-        except OSError:
-            return []
-        out = []
-        for line in lines[-max(1, min(limit, 500)) :]:
-            with contextlib.suppress(ValueError):
-                out.append(json.loads(line))
-        return list(reversed(out))
+            lines = fileio.read_tail_lines(
+                self.audit_path, AUDIT_WINDOW, max(1, min(limit, AUDIT_ROWS))
+            )
+            rows = []
+            for line in reversed(lines):
+                if len(line) <= AUDIT_LINE:
+                    with contextlib.suppress(ValueError, RecursionError):
+                        if row := _audit_summary(json.loads(line.decode("utf-8"))):
+                            rows.append(row)
+            return rows
+        except (OSError, fileio.FileBoundaryError) as exc:
+            if isinstance(exc, FileNotFoundError) or isinstance(exc.__cause__, FileNotFoundError):
+                return []  # The first audit entry creates the log.
+            raise ConsoleError("Cannot read a stable TX audit log. Try again.", 503) from None
+        finally:
+            self._audit_readers.release()
 
     # -- arm, fire, stop -----------------------------------------------------------
     def _expire(self) -> None:
@@ -1137,7 +1178,9 @@ class TxConsole:
 
         @app.get("/api/tx/audit")
         def tx_audit(limit: int = 50):
-            return self.audit_tail(limit)
+            if not self.token_set:
+                raise HTTPException(403, "Dashboard login must be enabled to review TX history.")
+            return call(self.audit_tail, limit)
 
         def tx_arm(request, body=Body(None)):  # noqa: B008
             return call(self.arm, body, client(request))

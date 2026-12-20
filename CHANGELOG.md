@@ -23,9 +23,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
   and counters. No receivers are opened for the report.
 - Compare Airspy stream interruptions with USB and profile events offline
   using `scripts/airspy-report.py` in a source checkout.
+- Review filtered transmit audit summaries and download matching JSON.
+  A browser-only frequency diagram estimates the signal and oscillator
+  placement from existing band metadata without arming the transmitter.
 
 ### Changed
 
+- The web audit history now requires dashboard authentication and returns
+  redacted event summaries. Full local audit records remain unchanged.
 - Package smoke tests now exercise private backup creation, verification,
   restore preview and recovery after an interrupted update.
 
