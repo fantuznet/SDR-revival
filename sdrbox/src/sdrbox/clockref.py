@@ -54,7 +54,7 @@ import yaml
 from . import bodnar, gpsdo, oscompat, qualification
 from . import firmware as fw
 from .extensions import Extension
-from .inventory import Device
+from .inventory import NOT_ANSWERING, Device
 from .leases import Lease
 from .paths import native
 from .processio import run_control
@@ -788,7 +788,7 @@ class ClockExtension(Extension):
         if holder and holder != OWNER:
             return f"held by {holder}"
         if dev.get("in_use"):
-            return "open in another program"
+            return NOT_ANSWERING
         return ""
 
     def cached_evidence(self):
@@ -896,6 +896,12 @@ class ClockExtension(Extension):
         for name, _ in targets:
             self._verified.pop(name, None)
             self._observations.pop(name, None)
+        if any(r.device is None or r.device.get("in_use") for _, r in targets):
+            # The list is minutes old, and the radio may be free or back by now.
+            # If looking again fails, the old list stands and the radio is skipped.
+            with contextlib.suppress(Exception):
+                self.manager.refresh()
+            targets = [(n, r) for n, r in self._radios() if device is None or n == device]
         deadline = time.monotonic() + PROBE_BUDGET
         usb = fw.usb_devices(self.sysfs)
         previous = self.cache.load()

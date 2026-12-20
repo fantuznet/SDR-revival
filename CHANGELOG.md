@@ -11,7 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- **Probe** under Clock reference works on a HackRF right after you free it.
+  If a station was using the radio during the 5-minute check, the dashboard
+  kept it as "open in another program" until the next check, which also
+  blocked calibration and GPS captures. Probe now also looks again for a
+  radio that was busy or unplugged
+  ([#216](https://github.com/fantuznet/SDR-revival/issues/216)).
+- Two parts of the dashboard no longer list the radios at the same moment,
+  which could hide a HackRF or mark it as in use.
+- The reason beside such a radio now says what is known: it is on USB but
+  not answering, perhaps because another program has it open.
 
 ## [0.19.0] - 2026-12-20
 

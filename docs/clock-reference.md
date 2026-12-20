@@ -350,7 +350,10 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 dashboard uses the serial from the resolved inventory. It skips remote
 devices, labels used in place of serials, busy radios and ambiguous USB
 matches. On Linux it also checks the USB holders it can see. The OS and
-driver determine whether another program's handle is visible. A skipped
+driver determine whether another program's handle is visible. If a radio
+was busy or unplugged at the last 5-minute check, Probe looks for it again
+first. "On USB but not answering" means that the driver could not open it:
+usually another program has it, but a radio that hangs looks the same. A skipped
 radio shows the reason and keeps its last reading. Simulated radios
 disable **Probe idle radios**.
 

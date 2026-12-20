@@ -922,13 +922,48 @@ def test_dashboard_does_not_discover_unconfigured_radios(api):
         {"extra": (("in_use", "1"),)},
     ],
 )
-def test_no_vendor_command_for_unsafe_targets(api, fields):
+def test_no_vendor_command_for_unsafe_targets(api, fields, monkeypatch):
     m = api.manager
+    monkeypatch.setattr(m, "refresh", lambda: None)  # looking again finds the same
     r = m.resolved["airspy"]
     m.resolved = {"airspy": replace(r, device=replace(r.device, **fields))}
     result = api.post("/api/clock/probe").json()
     assert result["devices"][0]["reading"]["why_old"]
     assert not api.tools.calls and not m.leases.all()
+
+
+@pytest.mark.parametrize("stale", ["in use", "not plugged in"])
+def test_probe_looks_again_at_a_radio_that_was_unavailable(api, stale):
+    """The list is up to 5 minutes old: the radio may be free or back by now."""
+    m = api.manager
+    r = m.resolved["hackrf"]
+    device = replace(r.device, extra=(("in_use", "1"),)) if stale == "in use" else None
+    m.resolved["hackrf"] = replace(r, device=device, problem="not plugged in")
+    res = api.post("/api/clock/probe?device=hackrf").json()
+    row = {d["name"]: d for d in res["devices"]}["hackrf"]
+    assert row["state"] == "present" and row["reading"]["live"]
+    assert ["hackrf_clock", "-i", "-d", HACKRF] in api.tools.calls
+
+
+def test_probe_does_not_list_the_radios_when_the_target_is_free(api, monkeypatch):
+    monkeypatch.setattr(api.manager, "refresh", lambda: pytest.fail("opened every radio"))
+    assert api.post("/api/clock/probe?device=hackrf").status_code == 200
+
+
+def test_probe_keeps_the_old_list_when_looking_again_fails(api, monkeypatch):
+    m = api.manager
+    r = m.resolved["hackrf"]
+    m.resolved["hackrf"] = replace(r, device=replace(r.device, extra=(("in_use", "1"),)))
+
+    def broken():
+        raise RuntimeError("USB driver failed")
+
+    monkeypatch.setattr(m, "refresh", broken)
+    res = api.post("/api/clock/probe").json()
+    rows = {d["name"]: d for d in res["devices"]}
+    assert "not answering" in rows["hackrf"]["reading"]["why_old"]
+    assert rows["airspy"]["state"] == "external"
+    assert not any(c[0] == "hackrf_clock" for c in api.tools.calls)
 
 
 @pytest.mark.parametrize("driver", ["airspy", "bladerf"])

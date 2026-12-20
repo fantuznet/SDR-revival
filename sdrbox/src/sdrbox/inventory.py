@@ -7,6 +7,7 @@ rest of sdrbox can be developed and tested without hardware.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -211,6 +212,16 @@ def _in_use(dev: Device) -> Device:
     return replace(dev, extra=tuple(sorted(extra.items())))
 
 
+def not_in_use(dev: Device) -> Device:
+    """The radio as it is listed when nothing has it open."""
+    return replace(dev, extra=tuple(kv for kv in dev.extra if kv[0] != "in_use"))
+
+
+# What add_busy can tell about a radio: SoapySDR did not list it. Usually
+# another program has it open, but a radio that hangs looks the same.
+NOT_ANSWERING = "on USB but not answering, perhaps open in another program"
+
+
 class Backend(Protocol):
     def enumerate(self) -> list[Device]: ...
 
@@ -249,6 +260,11 @@ def from_remote(result: dict[str, str], node: str) -> Device | None:
     return Device.from_kwargs(kw)
 
 
+# SoapyHackRF opens each HackRF to list it, so two listings at once hide it
+# from each other. Shared by every backend in the process.
+_LISTING = threading.Lock()
+
+
 class SoapyBackend:
     """Real devices through the SoapySDR Python bindings.
 
@@ -266,9 +282,24 @@ class SoapyBackend:
         self.usb_root = SYSFS_USB
 
     def enumerate(self, *, local_drivers: tuple[str, ...] | None = None) -> list[Device]:
+        with _LISTING:
+            found = self._local(LOCAL_DRIVERS if local_drivers is None else local_drivers)
+        for r in self._remotes:
+            try:
+                results = self._soapy.Device.enumerate(
+                    {"driver": "remote", "remote": r.url, "remote:timeout": "2000000"}
+                )
+            except Exception:  # an unreachable node must not hide the local radios
+                continue
+            for result in results:
+                dev = from_remote({k: result[k] for k in result}, r.name)
+                if dev is not None:
+                    found.append(dev)
+        return found
+
+    def _local(self, queries: tuple[str, ...]) -> list[Device]:
         found = []
         find = self._soapy.Device.enumerate
-        queries = LOCAL_DRIVERS if local_drivers is None else local_drivers
         for driver in queries:
             if not driver or driver in {"audio", "remote"}:
                 continue
@@ -283,17 +314,6 @@ class SoapyBackend:
         if any(driver in queries for driver in OPEN_TO_LIST.values()):
             usb = [d for d in usb_radios(self.usb_root) if d.driver in queries]
             found = add_busy(found, usb, self._seen)
-        for r in self._remotes:
-            try:
-                results = self._soapy.Device.enumerate(
-                    {"driver": "remote", "remote": r.url, "remote:timeout": "2000000"}
-                )
-            except Exception:  # an unreachable node must not hide the local radios
-                continue
-            for result in results:
-                dev = from_remote({k: result[k] for k in result}, r.name)
-                if dev is not None:
-                    found.append(dev)
         return found
 
 

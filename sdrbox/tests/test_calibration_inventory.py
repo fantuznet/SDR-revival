@@ -2,6 +2,8 @@
 
 import io
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -172,3 +174,35 @@ def test_one_shot_commands_query_configured_custom_drivers(tmp_path, discovery, 
     cli.main(["--config", str(path), *command], io.StringIO())
     assert discovery == [{"driver": d} for d in sorted([*SUPPORTED, "lime"])]
     assert None not in discovery
+
+
+def test_two_listings_never_overlap(monkeypatch, discovery):
+    """SoapyHackRF opens each HackRF to list it, so overlapping listings hide it."""
+    soapy = sys.modules["SoapySDR"].Device
+    inside = threading.Lock()
+    overlaps = []
+
+    def find(query):
+        if not inside.acquire(blocking=False):
+            overlaps.append(query)
+            return []
+        try:
+            time.sleep(0.005)
+            return [{"driver": "hackrf", "serial": "busy"}]
+        finally:
+            inside.release()
+
+    monkeypatch.setattr(soapy, "enumerate", find)
+    found = []
+
+    def listing():
+        # A view and the health check can use backends of their own.
+        found.extend(inventory.SoapyBackend().enumerate(local_drivers=("hackrf",)))
+
+    threads = [threading.Thread(target=listing) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert not overlaps
+    assert len(found) == 4 and not any(d.get("in_use") for d in found)
