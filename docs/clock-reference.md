@@ -134,6 +134,9 @@ the same configuration. Both `sdrbox --config FILE gpsdo` and
 `sdrbox gpsdo --config FILE` select that file. Settings, restores and
 LED changes require a valid, nonempty stations file (up to 1 MiB).
 Use the clock's serial in `gpsdo.serial`, especially with multiple clocks.
+On Linux, the open USB handle must also match the detected vendor,
+product and nonempty serial before a settings or LED change. If a clock
+is unplugged, refresh status and verify its identity before proceeding.
 Status and offline planning remain available for diagnosis. Restore accepts
 a regular JSON file up to 16 KiB.
 
