@@ -11,11 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.18.2] - 2026-12-20
+
+[SDR box v0.18.2](docs/releases/v0.18.2.md) protects receivers on a shared
+10 MHz reference and makes interrupted clock changes visible.
+
 ### Fixed
 
 - GPS clock commands honor the selected stations file and reject settings
   changes when the file or clock identity cannot be validated. Read-only
   diagnostics remain available.
+- Changing drive strength on a configured feed needs acknowledgement.
+  Power estimates apply only to the LBE-1418 at 10 MHz.
+- The Clock reference panel renders detected devices, refreshes stale
+  settings after a write error and preserves partial lock readings.
+  Failed transfers report progress without repeating commands.
+- Health checks flag missing configured clocks. Debian upgrades refresh
+  access rules for already attached HID devices.
 
 ## [0.18.1] - 2026-12-20
 

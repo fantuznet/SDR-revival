@@ -257,13 +257,19 @@ class Settings:
             raise BodnarError("; ".join(bad))
         return s
 
+    def estimated_dbm(self, outputs: int) -> float | None:
+        # Only the dual-output LBE-1418 has this documented 10 MHz calibration.
+        if outputs == 2 and (
+            (self.out1 and self.fout1 == REFERENCE_HZ) or (self.out2 and self.fout2 == REFERENCE_HZ)
+        ):
+            return LEVEL_DBM[self.drive_ma]
+        return None
+
     def describe(self, outputs: int = 2) -> list[str]:
         lines = []
         for n, on, f in ((1, self.out1, self.fout1), (2, self.out2, self.fout2))[:outputs]:
             lines.append(f"output {n}: {_hz(f)} {'on' if on else 'OFF'}")
-        lines.append(
-            f"drive: {self.drive_ma} mA (about {LEVEL_DBM[self.drive_ma]:+.1f} dBm into 50 ohm at 10 MHz)"
-        )
+        lines.append(f"drive: {self.drive_ma} mA")
         lines.append(
             f"PLL: GPS {_hz(self.fin)} / N3 {self.n3} = {_hz(self.f3)}, "
             f"x N2 {self.n2_hs}*{self.n2_ls} = {_hz(self.fosc)}, N1_HS {self.n1_hs}, "
@@ -558,23 +564,52 @@ def read_settings(t: Transport) -> Settings:
 
 
 def write_settings(
-    t: Transport, new: Settings, old: Settings, sleep: Callable[[float], None] = time.sleep
+    t: Transport,
+    new: Settings,
+    old: Settings,
+    sleep: Callable[[float], None] = time.sleep,
+    *,
+    outputs: int = 2,
 ) -> list[str]:
     """Send only what changed, in lbgpsdo's order; returns what was sent."""
     bad = new.problems()
     if bad:
         raise BodnarError("; ".join(bad))
-    sent = []
-    sleep(WRITE_PAUSE)
+    commands = []
     if new.pll_key() != old.pll_key():
-        t.set_feature(new.pll_command())
-        sent.append("PLL dividers")
+        commands.append(("PLL dividers", new.pll_command()))
     if new.level != old.level:
-        t.set_feature(_command(CMD_LEVEL, new.level))
-        sent.append("drive level")
+        commands.append(("drive level", _command(CMD_LEVEL, new.level)))
     if (new.out1, new.out2) != (old.out1, old.out2):
-        t.set_feature(_command(CMD_OUTPUT, (1 if new.out1 else 0) | (2 if new.out2 else 0)))
-        sent.append("output enables")
+        enabled = (1 if new.out1 else 0) | (2 if new.out2 else 0)
+        commands.append(("output enables", _command(CMD_OUTPUT, enabled)))
+    if not commands:
+        return []
+    sleep(WRITE_PAUSE)
+    sent = []
+    failure = ""
+    for name, command in commands:
+        try:
+            t.set_feature(command)
+        except (BodnarError, OSError) as exc:
+            failure = f"{name} failed: {exc}. "
+            break
+        sent.append(name)
+    # A failed transfer may still have reached nonvolatile storage. Never
+    # replay or roll back commands. Perform a single independent read-back.
+    sleep(WRITE_PAUSE)
+    progress = f"Commands sent: {', '.join(sent) or 'none confirmed'}. "
+    try:
+        back = read_settings(t)
+    except (BodnarError, OSError) as exc:
+        raise BodnarError(
+            f"{failure}{progress}Clock state unknown: {exc}. Check status before retrying."
+        ) from None
+    if failure or back != new:
+        problem = failure or "The device reports different settings after the write. "
+        raise BodnarError(
+            f"{problem}{progress}Read-back: {', '.join(back.describe(outputs))}. Check status before retrying."
+        )
     return sent
 
 
@@ -640,14 +675,21 @@ def snapshot(
             with _open_lock:
                 t = opener(d.path)
                 try:
-                    st = read_status(t, timeout)
-                    s = read_settings(t)
+                    errors = []
+                    try:
+                        st = read_status(t, timeout)
+                        row["status"] = asdict(st) | {"locked": st.locked}
+                        if st.error:
+                            errors.append(st.error)
+                    except BodnarError as exc:
+                        errors.append(str(exc))
+                    try:
+                        row["settings"] = settings_view(read_settings(t), d.outputs)
+                    except BodnarError as exc:
+                        errors.append(str(exc))
+                    row["error"] = "; ".join(errors)
                 finally:
                     t.close()
-            row["status"] = asdict(st) | {"locked": st.locked}
-            row["settings"] = settings_view(s, d.outputs)
-            if st.error:
-                row["error"] = st.error
         except BodnarError as exc:
             row["error"] = str(exc)
         out.append(row)
@@ -661,7 +703,7 @@ def settings_view(s: Settings, outputs: int = 2) -> dict:
             for n, on, f in ((1, s.out1, s.fout1), (2, s.out2, s.fout2))[:outputs]
         ],
         "drive_ma": s.drive_ma,
-        "drive_dbm": LEVEL_DBM[s.drive_ma],
+        "drive_dbm": s.estimated_dbm(outputs),
         "raw": s.to_json(),
         "problems": s.problems(),
     }
@@ -732,6 +774,7 @@ def apply(
     *,
     feeds: dict[int, list[str]] | None = None,
     force: bool = False,
+    confirm_drive: bool = False,
     dry_run: bool = False,
     opener: Opener = HidrawTransport,
     sleep: Callable[[float], None] = time.sleep,
@@ -744,19 +787,25 @@ def apply(
         try:
             old = read_settings(t)
             new = proposed(old, change, device.outputs)
-            refused = guard(old, new, feeds or {})
+            feeds = feeds or {}
+            if device.outputs == 1 and (feeds.get(2) or old.out2 != new.out2):
+                raise BodnarError("this model has one output; check the backup and feeds")
+            if problems := new.problems():
+                raise BodnarError("; ".join(problems))
+            refused = guard(old, new, feeds)
             if refused and not force:
                 raise BodnarError("; ".join(refused) + " (use --force if the cables changed)")
-            sent: list[str] = []
-            if not dry_run:
-                sent = write_settings(t, new, old, sleep)
-                sleep(WRITE_PAUSE)
-                back = read_settings(t) if sent else new
-                if back != new:
+            if old.level != new.level and any(feeds.values()):
+                cables = "; ".join(
+                    f"output {i}: {', '.join(names)}" for i, names in sorted(feeds.items()) if names
+                )
+                warning = f"Drive changes from {old.drive_ma} to {new.drive_ma} mA for {cables}"
+                if confirm_drive is not True:
                     raise BodnarError(
-                        "the device reports different settings after the write: "
-                        + json.dumps(back.to_json())
+                        f"{warning}. Check input levels and acknowledge with --confirm-drive."
                     )
+                refused.append(warning)
+            sent = [] if dry_run else write_settings(t, new, old, sleep, outputs=device.outputs)
         finally:
             t.close()
     return {
@@ -770,6 +819,8 @@ def apply(
 
 def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) -> None:
     """Blink the LED of output 1 or 2; 0 stops blinking."""
+    if not device.supported:
+        raise BodnarError("this clock does not support identification")
     if output not in (0, 1, 2) or output > device.outputs:
         raise BodnarError(f"output must be 0 (stop) or 1..{device.outputs}")
     with _open_lock:
@@ -841,8 +892,15 @@ def parse_conf(raw: Any, devices: Iterable[str] | None = None) -> GpsdoConf:
 # ------------------------------------------------------------------ text
 
 
-def summary(rows: list[dict], feeds: dict[int, list[str]] | None = None) -> list[str]:
+def summary(
+    rows: list[dict], feeds: dict[int, list[str]] | None = None, serial: str = ""
+) -> list[str]:
     lines = []
+    selected = [
+        r for r in rows if r["supported"] and (not serial or r["serial"].lower() == serial.lower())
+    ]
+    if (serial or feeds) and len(selected) != 1:
+        lines.append("Configured GPS clock missing or ambiguous. Check USB and serial.")
     for r in rows:
         head = f"Leo Bodnar {r['model']}"
         if r["serial"]:
@@ -859,14 +917,15 @@ def summary(rows: list[dict], feeds: dict[int, list[str]] | None = None) -> list
         s = r["settings"]
         if s:
             for o in s["outputs"]:
-                fed = ", ".join((feeds or {}).get(o["n"], []))
+                fed = ", ".join((feeds or {}).get(o["n"], [])) if selected == [r] else ""
                 lines.append(
                     f"  output {o['n']}: {o['text']} {'on' if o['enabled'] else 'OFF'}"
                     + (f" -> {fed}" if fed else "")
                 )
-            lines.append(
-                f"  drive {s['drive_ma']} mA (about {s['drive_dbm']:+.1f} dBm into 50 ohm at 10 MHz)"
-            )
+            drive = f"  drive {s['drive_ma']} mA"
+            if s["drive_dbm"] is not None:
+                drive += f" (about {s['drive_dbm']:+.1f} dBm into 50 ohm at 10 MHz)"
+            lines.append(drive)
         elif r["status"] and r["error"]:
             lines.append(f"  {r['error']}")
     return lines
@@ -875,11 +934,19 @@ def summary(rows: list[dict], feeds: dict[int, list[str]] | None = None) -> list
 def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list[tuple[str, str]]:
     """(PASS|WARN, text) per GPS clock for the periodic health check."""
     out = []
-    for r in rows:
-        if conf.serial and r["serial"].lower() != conf.serial.lower():
-            continue
-        if not r["supported"]:
-            continue
+    matches = [
+        r
+        for r in rows
+        if r["supported"] and (not conf.serial or r["serial"].lower() == conf.serial.lower())
+    ]
+    if conf.serial or any(conf.feeds.values()):
+        if not matches:
+            return [("WARN", "Configured GPS clock missing or unsupported; check USB and serial")]
+        if len(matches) > 1:
+            return [
+                ("WARN", "Multiple GPS clocks match the configured feeds; select a unique serial")
+            ]
+    for r in matches:
         st = r["status"] or {}
         fed = sorted({n for names in conf.feeds.values() for n in names}) or external
         who = f"; radios on this reference: {', '.join(fed)}" if fed else ""
@@ -896,7 +963,12 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
                 )
             )
         s = r["settings"]
+        if not s and st.get("sat_lock") is not None:
+            out.append(("WARN", f"settings not read: {r['error'] or 'no answer'}{who}"))
         if s and conf.feeds:
+            for n, names in conf.feeds.items():
+                if names and n > len(s["outputs"]):
+                    out.append(("WARN", f"output {n} is missing for {', '.join(names)}"))
             for o in s["outputs"]:
                 names = conf.feeds.get(o["n"])
                 if names and (not o["enabled"] or o["hz"] != REFERENCE_HZ):
@@ -921,8 +993,22 @@ def load_conf(path: Path) -> GpsdoConf:
     from . import config as cfg
     from .fileio import read_regular_bytes
 
+    class StationsLoader(yaml.SafeLoader):
+        # Reject duplicate explicit keys before PyYAML silently replaces
+        # the first mapping. Keep YAML merge keys for station templates.
+        def construct_mapping(self, node, deep=False):
+            seen = set()
+            for key, _ in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    continue
+                name = self.construct_object(key, deep=False)
+                if name in seen:
+                    raise BodnarError("duplicate key in stations file")
+                seen.add(name)
+            return super().construct_mapping(node, deep)
+
     try:
-        raw = yaml.safe_load(read_regular_bytes(path, MAX_STATIONS_BYTES).data)
+        raw = yaml.load(read_regular_bytes(path, MAX_STATIONS_BYTES).data, Loader=StationsLoader)
         if not isinstance(raw, dict) or not raw:
             raise BodnarError("empty or invalid stations file")
         c = cfg.parse(raw)
@@ -971,11 +1057,21 @@ def cmd_gpsdo(
             rows = snapshot(devices, opener)
             if args.json:
                 out.write(
-                    json.dumps({"devices": rows, "feeds": conf.feeds, "notes": notes}, indent=2)
+                    json.dumps(
+                        {
+                            "devices": rows,
+                            "feeds": conf.feeds,
+                            "gpsdo_serial": conf.serial,
+                            "notes": notes,
+                        },
+                        indent=2,
+                    )
                     + "\n"
                 )
             else:
-                for line in summary(rows, conf.feeds) or ["no Leo Bodnar GPS clock found on USB"]:
+                for line in summary(rows, conf.feeds, conf.serial) or [
+                    "no Leo Bodnar GPS clock found on USB"
+                ]:
                     out.write(line + "\n")
                 for n in notes:
                     out.write(f"note: {n}\n")
@@ -1029,7 +1125,13 @@ def cmd_gpsdo(
             if change.empty():
                 raise BodnarError("nothing to change: give --out1, --out2, --enable1/2 or --drive")
         res = apply(
-            device, change, feeds=conf.feeds, force=args.force, dry_run=args.dry_run, opener=opener
+            device,
+            change,
+            feeds=conf.feeds,
+            force=args.force,
+            confirm_drive=args.confirm_drive,
+            dry_run=args.dry_run,
+            opener=opener,
         )
     except (BodnarError, OSError, ValueError, RecursionError) as exc:
         out.write(f"error: {exc}\n")
@@ -1042,7 +1144,7 @@ def cmd_gpsdo(
     for line in new.describe(device.outputs):
         out.write(f"  {line}\n")
     for w in res["warnings"]:
-        out.write(f"warning (forced): {w}\n")
+        out.write(f"warning: {w}\n")
     if not res["dry_run"]:
         out.write(
             ("sent " + ", ".join(res["sent"]) if res["sent"] else "nothing changed")
@@ -1080,13 +1182,18 @@ def add_commands(sub) -> None:
     st.add_argument(
         "--drive", type=int, choices=LEVEL_MA, help="drive strength in mA (both outputs)"
     )
-    for q in (st,):
-        q.add_argument("--dry-run", action="store_true", help="show what would be written")
-        q.add_argument("--force", action="store_true", help="ignore the gpsdo: feeds: guard")
     rs = s.add_parser("restore", help="write settings saved by `backup` (or by lbgpsdo.py backup)")
     rs.add_argument("file")
-    rs.add_argument("--dry-run", action="store_true")
-    rs.add_argument("--force", action="store_true", help="ignore the gpsdo: feeds: guard")
+    for q in (st, rs):
+        q.add_argument("--dry-run", action="store_true", help="show what would be written")
+        q.add_argument(
+            "--force", action="store_true", help="override the 10 MHz feed check after rewiring"
+        )
+        q.add_argument(
+            "--confirm-drive",
+            action="store_true",
+            help="acknowledge the shared drive change on connected receivers",
+        )
     bk = s.add_parser("backup", help="save the settings as JSON (lbgpsdo's format)")
     bk.add_argument("file", help="file, or - for standard output")
     idf = s.add_parser("identify", help="blink an output's LED")

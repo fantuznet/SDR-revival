@@ -17,9 +17,11 @@
       <div style="overflow-x:auto"><table id="clk-radios"></table></div>
       <h3 style="margin:12px 0 4px;font-size:14px">GPSDO and GNSS</h3>
       <div id="clk-gnss" class="small"></div>
+      <div id="clk-gpsdo-status" class="small" role="status"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
+  const GPSDO_TIMEOUT_MS = 30000;
   let last = 0, loading = false, sim = false, pending = false, revision = 0;
 
   function el(tag, text, cls) {
@@ -126,16 +128,29 @@
       const read = String(u.lock || "").startsWith("read");
       line(`USB ${u.vendor_id}:${u.product_id} ${u.maker} ${u.product || "(no product name)"}: plugged in, ${read ? "lock read over USB HID below" : "lock state not read"}`);
     }
-    if (!(res.pps || []).length && !(res.usb || []).length) line("No kernel PPS source and no Leo Bodnar or u-blox USB device.", "muted");
+    if (!(res.pps || []).length && !(res.usb || []).length && !(res.bodnar || []).length) line("No kernel PPS source and no Leo Bodnar or u-blox USB device.", "muted");
     line(res.limits.gpsd, "muted");
     bodnar(res);
+    if ((res.bodnar || []).length) line(res.limits.bodnar, "muted");
   }
 
   // Leo Bodnar GPS clock (LBE-1418 / Mini): lock, outputs and, with editing, a settings form.
   function bodnar(res) {
     const out = $("clk-gnss");
+    const clocks = res.bodnar || [];
+    const supported = clocks.filter(g => g.supported);
+    const configured = (res.gpsdo_serial || "").toLowerCase();
+    const serial = g => (g.serial || "").toLowerCase();
     const feeds = res.gpsdo_feeds || {};
-    for (const g of res.bodnar || []) {
+    const hasFeeds = Object.keys(feeds).length > 0;
+    const ambiguous = hasFeeds && !configured && supported.length > 1;
+    if ((configured && !supported.some(g => serial(g) === configured)) || (hasFeeds && !supported.length))
+      out.appendChild(el("div", "Configured GPS clock unavailable. Check its USB connection and serial number.", "warn-text"));
+    if (ambiguous)
+      out.appendChild(el("div", "Several GPS clocks found. Set gpsdo.serial to identify the clock feeding your receivers.", "warn-text"));
+    if (res.editing && res.gpsdo_editing === false && supported.length)
+      out.appendChild(el("div", "Clock settings require a valid stations file. Check the configuration and restart sdrbox.", "warn-text"));
+    for (const g of clocks) {
       const block = out.appendChild(el("div"));
       block.style.margin = "8px 0";
       const st = g.status || {};
@@ -143,28 +158,34 @@
       if (g.serial) head += ` s/n ${g.serial}`;
       if (g.firmware) head += `, firmware ${g.firmware}`;
       const title = block.appendChild(el("div", head));
-      if (st.sat_lock !== null && st.sat_lock !== undefined) {
-        title.append(" ");
-        title.appendChild(el("span", st.sat_lock ? "GPS locked" : "GPS not locked", `tag ${st.sat_lock ? "ok" : "fail"}`));
-        title.append(" ");
-        title.appendChild(el("span", st.pll_lock ? "PLL locked" : "PLL not locked", `tag ${st.pll_lock ? "ok" : "fail"}`));
-        block.appendChild(el("div", `Signal lost ${st.loss_count} times since power-up.`, "muted"));
+      if (g.supported) {
+        for (const [name, lock] of [["GPS", st.sat_lock], ["PLL", st.pll_lock]]) {
+          const [state, cls] = lock === true ? ["locked", "ok"] : lock === false ? ["not locked", "fail"] : ["lock unknown", "warn"];
+          title.append(" ", el("span", name + " " + state, "tag " + cls));
+        }
+        if (Number.isInteger(st.loss_count)) block.appendChild(el("div", `Signal lost ${st.loss_count} times since power-up.`, "muted"));
       }
       if (g.error) block.appendChild(el("div", g.error, g.supported ? "warn-text" : "muted"));
       const s = g.settings;
       if (!s) continue;
+      const unique = supported.length === 1 || (serial(g) && supported.filter(c => serial(c) === serial(g)).length === 1);
+      const selected = g.supported && unique && !ambiguous && (!configured || serial(g) === configured);
+      const cables = selected ? feeds : {};
       for (const o of s.outputs) {
-        const fed = (feeds[o.n] || feeds[String(o.n)] || []).join(", ");
+        const fed = (cables[o.n] || []).join(", ");
         block.appendChild(el("div", `Output ${o.n}: ${o.text} ${o.enabled ? "on" : "OFF"}${fed ? " → " + fed : ""}`,
           fed && (!o.enabled || o.hz !== 10e6) ? "warn-text" : ""));
       }
-      block.appendChild(el("div", `Drive ${s.drive_ma} mA, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`, "muted"));
-      if (res.editing && g.supported) block.appendChild(bodnarForm(g));
+      let drive = `Drive ${s.drive_ma} mA`;
+      if (g.outputs === 2 && Number.isFinite(s.drive_dbm) && s.outputs.some(o => o.enabled && o.hz === 10e6))
+        drive += `, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`;
+      block.appendChild(el("div", drive, "muted"));
+      if (!unique && g.supported) block.appendChild(el("div", "Cannot identify this clock by serial number.", "warn-text"));
+      if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables));
     }
-    if ((res.bodnar || []).length) line(res.limits.bodnar, "muted");
   }
 
-  function bodnarForm(g) {
+  function bodnarForm(g, feeds) {
     const s = g.settings;
     const form = el("div", "", "row");
     form.style.cssText = "align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px";
@@ -183,28 +204,77 @@
     for (const ma of [8, 16, 24, 32]) drive.add(new Option(`${ma} mA`, String(ma)));
     drive.value = String(s.drive_ma);
     form.append(el("span", "Drive", "small"), drive);
-    const status = el("span", "", "small");
-    status.setAttribute("role", "status");
+    const affected = Object.entries(feeds).map(([n, names]) => `output ${n} → ${names.join(", ")}`);
+    const warning = el("label", "", "warn-text");
+    const acknowledge = el("input");
+    acknowledge.type = "checkbox";
+    warning.append(acknowledge, `I checked the new drive level for ${affected.join(" and ")}.`);
+    const check = el("button", "Check plan", "small");
+    const write = el("button", "Write to GPS clock", "small");
+    const status = $("clk-gpsdo-status");
+    const changingDrive = () => Number(drive.value) !== s.drive_ma;
+    const needsConfirmation = () => changingDrive() && affected.length > 0;
+    function update() {
+      warning.hidden = !needsConfirmation();
+      const changed = changingDrive() || f1.value !== s.outputs[0].text || (f2 && f2.value !== s.outputs[1].text);
+      check.disabled = write.disabled = !changed || (needsConfirmation() && !acknowledge.checked);
+    }
+    form.oninput = e => {
+      if (e.target !== acknowledge) acknowledge.checked = false;
+      if (status.dataset.preview) status.textContent = "";
+      update();
+    };
     const send = async (dry) => {
-      const body = {serial: g.serial, drive_ma: Number(drive.value), dry_run: dry};
+      if (pending || sim || (needsConfirmation() && !acknowledge.checked)) return;
+      const body = {serial: g.serial, dry_run: dry};
+      if (changingDrive()) body.drive_ma = Number(drive.value);
+      if (needsConfirmation()) body.confirm_drive = true;
       if (f1.value !== s.outputs[0].text) body.f1 = f1.value;
       if (f2 && f2.value !== s.outputs[1].text) body.f2 = f2.value;
+      pending = true;
+      revision++;
+      const enabled = box.querySelectorAll("button:enabled, select:enabled, input:enabled");
+      for (const item of enabled) item.disabled = true;
+      status.className = "small";
+      status.dataset.preview = dry ? "true" : "";
       status.textContent = dry ? "Planning…" : "Writing…";
-      const r = await api("/api/gpsdo/settings", {method: "POST", json: body});
-      const res = await r.json();
-      if (!r.ok) { status.textContent = String(res.detail || r.statusText); return; }
-      const outs = res.result.new.outputs.map((o) => `${o.n}: ${o.text}`).join(", ");
-      if (dry) { status.textContent = `Would set ${outs}, ${res.result.new.drive_ma} mA.`; return; }
-      show(res);
-      status.textContent = res.result.sent.length ? `Written and read back: ${outs}.` : "Nothing changed.";
+      try {
+        const r = await api("/api/gpsdo/settings", {
+          method: "POST", json: body, signal: AbortSignal.timeout(GPSDO_TIMEOUT_MS),
+        });
+        const res = await r.json();
+        if (!r.ok) throw new Error(res.detail || r.statusText);
+        const outs = res.result.new.outputs.map(o => `${o.n}: ${o.text}`).join(", ");
+        const planned = `${outs}, ${res.result.new.drive_ma} mA.`;
+        if (dry) { status.textContent = "Would set " + planned; return; }
+        show(res);
+        status.textContent = res.result.sent.length ? "Written and read back: " + planned : "Nothing changed.";
+      } catch (e) {
+        status.className = "small warn-text";
+        status.textContent = String(e.message || e);
+        if (!dry) {
+          // A failed response can follow successful commands. Never replay them.
+          $("clk-gnss").replaceChildren();
+          try {
+            const r = await api("/api/clock", {signal: AbortSignal.timeout(GPSDO_TIMEOUT_MS)});
+            if (!r.ok) throw new Error(r.statusText);
+            show(await r.json());
+          } catch {
+            status.append(" Clock state unknown. Check the device before making another change.");
+          }
+        }
+      } finally {
+        last = Date.now();
+        pending = false;
+        for (const item of enabled) if (item.isConnected) item.disabled = false;
+      }
     };
-    const check = el("button", "Check plan", "small");
     check.type = "button";
     check.onclick = () => send(true);
-    const write = el("button", "Write to GPS clock", "small");
     write.type = "button";
     write.onclick = () => send(false);
-    form.append(check, write, status);
+    form.append(warning, check, write);
+    update();
     return form;
   }
 
