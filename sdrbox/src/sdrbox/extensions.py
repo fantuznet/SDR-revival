@@ -70,6 +70,7 @@ FEATURES: list[str] = [
     "sdrbox.foxhunt",
     "sdrbox.tracks",
     "sdrbox.pagers",
+    "sdrbox.tetra",
     "sdrbox.kiosk",
     "sdrbox.firmware",
     "sdrbox.capabilities",

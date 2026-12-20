@@ -683,6 +683,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
     g.add_argument("--max-seconds", type=float, default=3600.0)
     g.add_argument("--decoders", default="pocsag", help="comma separated: pocsag,flex,selcall")
+    t = sub.add_parser("tetra-scan")
+    t.add_argument("input")
+    t.add_argument("--max", type=int, default=16)
+    sub.add_parser("tetra-demo")
     z = sub.add_parser("horizon")
     z.add_argument("--lat", type=float, required=True)
     z.add_argument("--lon", type=float, required=True)
@@ -715,6 +719,16 @@ def _answer(a) -> dict:
     elif a.what == "pagers":
         decoders = [d.strip() for d in str(a.decoders).split(",") if d.strip()]
         out = pagers_file(a.input, a.freq, a.baud, a.max_seconds, decoders)
+    elif a.what == "tetra-scan":
+        from .tetra import scan as tetra_scan
+
+        if not 1 <= a.max <= 64:
+            raise ValueError("--max must be 1 to 64")
+        out = tetra_scan.scan_recording(a.input, a.max)
+    elif a.what == "tetra-demo":
+        from .tetra.cli import demo as tetra_demo
+
+        out = tetra_demo()
     elif a.what == "horizon":
         try:
             agls = [float(v) for v in str(a.agl).split(",") if v.strip()]
