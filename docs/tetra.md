@@ -133,8 +133,12 @@ Ideas taken: osmo-tetra's soft bit stream format for interoperability
 
 ## Not yet
 
-* Neighbour cells (D-NWRK-BROADCAST) and the security class details in the
-  extended services element.
+* A test on a real TETRA signal
+  ([#200](https://github.com/fantuznet/sdr-revival/issues/200)).
+* Neighbour cells, D-NWRK-BROADCAST
+  ([#201](https://github.com/fantuznet/sdr-revival/issues/201)), and the
+  security class details in the extended services element
+  ([#202](https://github.com/fantuznet/sdr-revival/issues/202)).
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
 * DMR: the design keeps a place for it (a monitor per system behind the
