@@ -1,5 +1,6 @@
 """Installer invariants that keep repeat and minimal-container runs safe."""
 
+import os
 import re
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ LIB = (ROOT / "scripts/lib.sh").read_text(encoding="utf-8")
 
 
 class InstallerIdempotence(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Linux installer function; needs POSIX file modes")
     def test_openwebrx_login_preserves_existing_accounts_and_files(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "openwebrx-login"
@@ -32,8 +34,13 @@ openwebrx_bridge_login
 """
 
             def run():
+                # On stdin: lib.sh is longer than some command-line limits.
                 return subprocess.run(
-                    ["bash", "-c", script], cwd=directory, check=True, capture_output=True
+                    ["bash", "-s"],
+                    input=script.encode(),
+                    cwd=directory,
+                    check=True,
+                    capture_output=True,
                 ).stdout
 
             user = path.with_name("user")
