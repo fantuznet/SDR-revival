@@ -11,7 +11,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- A TX band file can no longer widen what the box may transmit on
+  ([#158](https://github.com/fantuznet/sdr-revival/issues/158)). sdrdsp has
+  the Swiss amateur allocations built in (OFCOM table of 27.10.2025, full
+  `CH-HB9` and novice `CH-HB3` licences); the band file names its licence
+  with `licence = "CH-HB9"` (the default) and every band must sit inside one
+  allocation, or the whole file is refused. Every transmission is checked
+  against the allocations again, `sdrdsp tx-bands` reports the licence and
+  its ceiling, and the Transmit page refuses to arm when the band file's
+  licence country differs from `licence: country` in the stations file.
 
 ## [0.18.1] - 2026-12-20
 

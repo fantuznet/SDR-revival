@@ -4,6 +4,11 @@
 #
 # Every TX path (python3 -m sdrdsp tx-test, the TX flowgraphs' guard) refuses
 # a frequency whose signal or LO falls outside these ranges.
+#
+# The licence these bands fall under: CH-HB9 (full) or CH-HB3 (novice).
+# sdrdsp has their OFCOM allocation tables built in; a band outside them
+# rejects the whole file, so this file can narrow the licence, never widen it.
+licence = "CH-HB9"
 
 [[band]]
 name = "2 m"
