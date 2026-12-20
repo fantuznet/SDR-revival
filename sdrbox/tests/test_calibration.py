@@ -1058,6 +1058,10 @@ def test_cli_names_a_tone_instead_of_the_antenna(conf, tmp_path, monkeypatch, ex
         monkeypatch=monkeypatch,
     )
     assert code == 1 and "INCONCLUSIVE" in text and reason in text
+    if extra.get("tone"):
+        assert "Try another channel" in text and "Try --dab 12C" not in text
+    else:
+        assert "Try --dab 12C" in text
 
 
 def test_cli_rejects_unreliable_carrier_and_reports_log_failure(conf, tmp_path, monkeypatch):

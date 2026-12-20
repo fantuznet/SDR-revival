@@ -496,7 +496,7 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         except ValueError as exc:
             detail = str(exc)
             channel = data.get("channel") if data else None
-            if dab and channel in DAB_CHANNELS:
+            if dab and channel in DAB_CHANNELS and data.get("tone") is not True:
                 retry = 10 if o.driver == "airspy" else 20
                 detail += f" Try --dab {channel} --seconds {retry} with a Band III antenna."
             lines.append(f"| {radio} | {method} | - | INCONCLUSIVE | {detail} |")
