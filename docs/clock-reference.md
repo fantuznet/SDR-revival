@@ -141,8 +141,10 @@ Measured on one LBE-1418 at 10 MHz with an oscilloscope, output 1 into a
 
 **Always terminate the cable.** The same output at 16 mA on an open cable
 peaked at about +4.2 V and -2.4 V, outside the 0 to 3.3 V a HackRF accepts.
-For several radios on one output, run one cable from T to T and put a
-single 50 Ω terminator on the last one.
+For several radios on one output, run one cable, join the radios' Ts
+directly at its end, and put a single 50 Ω terminator on the last T. With
+two channels at once on one such line, the terminated end read about 0.15
+to 2.3 V, but a T in the middle about -0.7 to +3.1 V.
 
 **GPS NOT LOCKED with a good fix.** One older LBE-1418 with a u-blox 7
 receiver reports no GPS lock since an update with the vendor's Firmware

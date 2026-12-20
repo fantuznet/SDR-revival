@@ -65,8 +65,10 @@ A sine-wave GPSDO output of +7 to +13 dBm swings negative and must not go
 straight into a 3.3 V clock input: square it up (a distribution amplifier
 with CMOS outputs) or check the input's tolerance first. A splitter divides
 the level (a 2-way splitter loses about 3.5 dB per output), so measure the
-level at each radio's end of the cable. Without a splitter, run one cable
-from T to T with a single 50 Ω terminator on the last T. An open cable can
+level at each radio's end of the cable. Without a splitter, run one
+cable to the radios, join their Ts directly and put a single 50 Ω
+terminator on the last one. Keep radios out of the middle of the line: it
+can ring below 0 V there. An open cable can
 [overshoot far beyond 3.3 V](clock-reference.md#leo-bodnar-gps-reference-clock).
 The HackRF One shares CLKIN
 and P22 pin 2. Check [PortaPack routing](clock-reference.md#checking-a-receiver-on-debian)
