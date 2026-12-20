@@ -64,7 +64,7 @@ import yaml
 from . import biastee, oscompat
 from .config import Resolved
 from .extensions import Extension
-from .inventory import SimulatedBackend
+from .inventory import NOT_ANSWERING, SimulatedBackend
 from .leases import DeviceBusy, Lease
 from .processio import bounded_communicate
 
@@ -732,7 +732,7 @@ class GpsExtension(Extension):
                 elif holder and holder != OWNER:
                     why = f"held by {holder}"
                 elif dev.get("in_use"):
-                    why = "open in another program"
+                    why = NOT_ANSWERING
                 elif time.time() - self.yielded.get(dev.key, 0) < YIELD_S:
                     why = "a station is taking it over"
             item["why"] = why

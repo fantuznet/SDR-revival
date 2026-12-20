@@ -1,8 +1,9 @@
 """Passive u-blox navigation telemetry from a single Leo Bodnar HID session.
 
 The Mini report framing is documented in bvernoux/lbe-142x's model_mini.c.
-Only reports with status bit 7 set carry UBX bytes. No vendor command is
-sent to start a stream. A receiver fix and oscillator lock are independent.
+Only reports with status bit 7 set carry UBX bytes. A passive sample sends
+nothing. On request the receiver is asked once per message: a UBX poll reads a
+value and changes no setting. A receiver fix and oscillator lock are independent.
 """
 
 from __future__ import annotations
@@ -12,13 +13,16 @@ from collections.abc import Callable
 from typing import Protocol
 
 READ_TIMEOUT = 2.0
-MAX_REPORTS = 32
+MAX_REPORTS = 2048  # the time budget ends a sample: one report per USB frame for 2 s
 REPORT_SIZE = 64  # two status bytes, then up to 62 bytes of UBX stream
 MAX_SATELLITES = 64
 MAX_PAYLOAD = 8 + 12 * MAX_SATELLITES
 SYNC = b"\xb5\x62"
 NAV_PVT = b"\x01\x07"
 NAV_SAT = b"\x01\x35"
+NAV_SVINFO = b"\x01\x30"  # satellites on a u-blox 7, which has no NAV-SAT
+ASK = (NAV_PVT, NAV_SVINFO, NAV_SAT)
+ASK_WAIT = 0.6  # seconds for an answer before the next question
 FIXES = ("no fix", "dead reckoning", "2D", "3D", "GNSS + dead reckoning", "time only")
 SYSTEMS = ("GPS", "SBAS", "Galileo", "BeiDou", "IMES", "QZSS", "GLONASS", "NavIC")
 
@@ -38,12 +42,20 @@ def _checksum(data: bytes) -> bytes:
 def _navigation(kind: bytes, payload: bytes, result: dict) -> bool:
     """Publish only a complete supported layout. Never return a raw message."""
     if kind == NAV_PVT:
-        if len(payload) != 92 or payload[20] >= len(FIXES):
+        # 84 bytes on a u-blox 7, 92 since the M8. The fields used are the same.
+        if len(payload) not in (84, 92) or payload[20] >= len(FIXES):
             return False
         result["fix"] = FIXES[payload[20]]
         result["fix_ok"] = bool(payload[21] & 1)  # gnssFixOK
         if result["seen"] is None:
             result["used"] = payload[23]
+        return True
+
+    if kind == NAV_SVINFO:
+        if len(payload) < 8 or len(payload) != 8 + 12 * payload[4]:
+            return False
+        rows = [payload[i : i + 12] for i in range(8, len(payload), 12)]
+        _satellites(result, [(*_svinfo_name(r[1]), r[4], bool(r[2] & 1)) for r in rows])
         return True
 
     # NAV-SAT v1. Its counts and flags always describe the same list, even
@@ -53,18 +65,28 @@ def _navigation(kind: bytes, payload: bytes, result: dict) -> bool:
     satellites = []
     for start in range(8, len(payload), 12):
         system, sv, cno = payload[start : start + 3]
-        satellites.append(
-            {
-                "gnss": SYSTEMS[system] if system < len(SYSTEMS) else f"GNSS {system}",
-                "sv": sv,
-                "cno": cno,
-                "used": bool(payload[start + 8] & 8),  # svUsed
-            }
-        )
-    result["satellites"] = satellites
-    result["seen"] = len(satellites)
-    result["used"] = sum(s["used"] for s in satellites)
+        name = SYSTEMS[system] if system < len(SYSTEMS) else f"GNSS {system}"
+        satellites.append((name, sv, cno, bool(payload[start + 8] & 8)))  # svUsed
+    _satellites(result, satellites)
     return True
+
+
+def _satellites(result: dict, rows: list[tuple[str, int, int, bool]]) -> None:
+    result["satellites"] = [
+        {"gnss": gnss, "sv": sv, "cno": cno, "used": used} for gnss, sv, cno, used in rows
+    ]
+    result["seen"] = len(rows)
+    result["used"] = sum(used for *_, used in rows)
+
+
+def _svinfo_name(sv: int) -> tuple[str, int]:
+    """System and number in it, from the single number a u-blox 7 uses."""
+    if 65 <= sv <= 96:
+        return "GLONASS", sv - 64
+    for first, last, gnss in ((1, 32, "GPS"), (120, 158, "SBAS"), (193, 197, "QZSS")):
+        if first <= sv <= last:
+            return gnss, sv
+    return ("GLONASS" if sv == 255 else "GNSS"), sv
 
 
 def _consume(buffer: bytearray, result: dict, *, final: bool = False) -> None:
@@ -95,7 +117,7 @@ def _consume(buffer: bytearray, result: dict, *, final: bool = False) -> None:
             continue
         pos = end
         kind = buffer[start + 2 : start + 4]
-        if kind not in (NAV_PVT, NAV_SAT):
+        if kind not in ASK:
             stats["unknown"] += 1
         elif _navigation(kind, buffer[start + 6 : end - 2], result):
             stats["decoded"] += 1
@@ -111,9 +133,15 @@ def _consume(buffer: bytearray, result: dict, *, final: bool = False) -> None:
 
 
 def read_telemetry(
-    t: Input, timeout: float = READ_TIMEOUT, *, clock: Callable[[], float] = time.monotonic
+    t: Input,
+    timeout: float = READ_TIMEOUT,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    ask: Callable[[bytes], None] | None = None,
 ) -> dict:
-    """Read one bounded sample. The caller owns the session and handles I/O errors."""
+    """Read one bounded sample. The caller owns the session and handles I/O errors.
+
+    `ask` sends a poll for one message type. Without it nothing is sent."""
     stats = {
         "reports": 0,
         "data_reports": 0,
@@ -133,10 +161,16 @@ def read_telemetry(
     }
     buffer = bytearray()
     deadline = clock() + min(READ_TIMEOUT, max(0.0, timeout))
+    questions, next_ask, decoded = list(ASK) if ask else [], 0.0, 0
     for _ in range(MAX_REPORTS):
         left = deadline - clock()
         if left <= 0:
             break
+        if ask and questions:
+            now = deadline - left
+            if len(questions) == len(ASK) or now >= next_ask or stats["decoded"] > decoded:
+                ask(questions.pop(0))
+                next_ask, decoded = now + ASK_WAIT, stats["decoded"]
         frame = t.read_input(REPORT_SIZE, left)
         if not frame:
             break
@@ -158,14 +192,19 @@ def read_telemetry(
         note = "No clock reports received in the sample window."
     elif not stats["data_reports"] and stats["malformed"]:
         note = "Malformed clock reports. No usable UBX data received."
+    elif not stats["data_reports"] and ask:
+        note = "The receiver did not answer."
     elif not stats["data_reports"]:
-        note = "No UBX stream observed. This firmware may require activation or lack support."
+        note = (
+            "No UBX stream observed. This clock may not send one by itself. "
+            "To ask its receiver once, run: sdrbox gpsdo telemetry --ask"
+        )
     elif not result["available"]:
-        note = "UBX data present. No complete, valid NAV-PVT or NAV-SAT message received."
+        note = "UBX data present. No complete, valid navigation message received."
     elif result["fix"] is None:
         note = "No NAV-PVT fix report received."
     elif result["seen"] is None:
-        note = "No NAV-SAT satellite list received."
+        note = "No satellite list (NAV-SAT or NAV-SVINFO) received."
     else:
         note = ""
     result["note"] = note

@@ -66,7 +66,9 @@ JOB_BAND = {
     "gps": (1573.42e6, 1577.42e6),
 }
 GPS_EVERY_S = 90.0  # a GPS snapshot per sky-view radio this often while listening
-NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "hackrf": 30.0, "bladerf": 30.0}
+# HackRF: the highest round gain with the amplifier off (SoapyHackRF switches it on
+# from 52). At 30 dB its 8-bit steps hid every signal a real antenna brought.
+NOISE_GAIN = {"rtlsdr": 30.0, "airspy": 15.0, "hackrf": 48.0, "bladerf": 30.0}
 DURATIONS = (60, 300, 900, 1800, 3600, 7200)
 MIN_S, MAX_S = 10, 86_400
 LIVE_EVERY_S = 10.0
@@ -226,6 +228,7 @@ def noise_row(line: str) -> dict | None:
         "peak_db": row["peak_db"],
         "signals": int(row["signals"]),
         "clip_pct": row["clip_pct"],
+        **({"adc_limited": row["adc_limited"]} if type(row.get("adc_limited")) is bool else {}),
     }
 
 
@@ -532,6 +535,7 @@ class Survey:
                 "noise": {},
                 "gps": [],  # radios taking GPS snapshots for the sky view
                 "notes": [],
+                "absent": [],  # radios not plugged in when it started
                 "result": None,
             }
             self._wake.clear()
@@ -559,6 +563,24 @@ class Survey:
 
         for rx in run["setup"]["receivers"]:
             dev, job = rx["device"], rx["job"]
+            resolved = self.manager.resolved.get(dev)
+            if resolved is None or resolved.device is None:
+                problem = (resolved and resolved.problem) or "not connected"
+                run["notes"].append(f"{dev}: {problem}, so it took no part in this survey.")
+                run["absent"].append(dev)
+                continue
+            if job == "noise" and not run["setup"]["noise"]:
+                run["notes"].append(
+                    f"{dev}: nothing measured, it is here only for the noise check and that "
+                    "is switched off. Tick 'noise check'."
+                )
+            elif job == "noise" and not (
+                run["setup"]["noise_presets"] or run["setup"]["noise_bands"].strip()
+            ):
+                run["notes"].append(
+                    f"{dev}: nothing measured, it is here only for the noise check and no band "
+                    "is chosen. Pick one under 'Bands for the noise check'."
+                )
             running = self._running_on(dev)
             if job == "gps":
                 if not self._gps_can(dev)["ok"]:
@@ -944,7 +966,7 @@ class Survey:
         receivers = {
             r["device"]: r["antenna"]
             for r in run["setup"]["receivers"]
-            if r["job"] not in ("noise", "gps")
+            if r["job"] not in ("noise", "gps") and r["device"] not in run.get("absent", [])
         }
         skies = {
             r["device"]: (r["antenna"], self._gps_snapshots(run, r["device"], until))

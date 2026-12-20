@@ -13,6 +13,60 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 - Nothing yet.
 
+## [0.19.1] - 2026-12-20
+
+[SDR box v0.19.1](docs/releases/v0.19.1.md) makes the DAB+ clock check hold
+when two transmitters take turns, reads satellites from an LBE-1418 and
+explains survey results that measured nothing.
+
+### Added
+
+- `sdrbox gpsdo telemetry --ask` asks the receiver in a Leo Bodnar clock once
+  for its fix and satellites. An LBE-1418 sends none by itself, so the passive
+  sample always came back empty. Asking changes no setting. It also reads the
+  shorter messages of the u-blox 7 in that clock
+  ([#206](https://github.com/fantuznet/SDR-revival/issues/206)).
+
+### Changed
+
+- `sdrbox calibrate ppm --dab` reports the timing value once it is precise
+  (20 frames, 0.02 ppm). The carrier value depends on the channel, by 0.12 ppm
+  on one Airspy R2. The console shows both
+  ([#210](https://github.com/fantuznet/SDR-revival/issues/210)).
+- The survey's noise check and the RF map measure a HackRF at 48 dB, the
+  highest round gain with its amplifier off, instead of 30 dB. Earlier HackRF
+  noise floors do not compare with new ones.
+
+### Fixed
+
+- DAB+ clock check: when two transmitters of a network take turns being the
+  strongest, the reading could be several ppm wrong. The frames from the less
+  heard one are now left out. Without a clear main one there is no value and
+  a hint to try another channel
+  ([#213](https://github.com/fantuznet/SDR-revival/issues/213)).
+- The timing and carrier values no longer count as agreeing just because the
+  timing is uncertain.
+- Surveys say that a radio was not plugged in. They said that nothing was
+  running on it, and advised picking a job.
+- Surveys say why a radio set to only a noise check measured nothing: no band
+  chosen, or the noise check switched off.
+- Noise checks mark a floor that comes from the radio's own 8-bit steps and
+  not from the antenna, and do not compare it between antennas.
+- The firmware of a Leo Bodnar clock is shown as the vendor and `lsusb` number
+  it. Firmware 1.17 was shown as 1.23.
+- A satellite sample from a Leo Bodnar clock lasts up to two seconds. It ended
+  after 32 reports, about 0.13 s on an LBE-1418.
+- **Probe** under Clock reference works on a HackRF right after you free it.
+  If a station was using the radio during the 5-minute check, the dashboard
+  kept it as "open in another program" until the next check, which also
+  blocked calibration, GPS captures and a survey's noise check. Probe now also looks again for a
+  radio that was busy or unplugged
+  ([#216](https://github.com/fantuznet/SDR-revival/issues/216)).
+- Two parts of the dashboard no longer list the radios at the same moment,
+  which could hide a HackRF or mark it as in use.
+- The reason beside such a radio now says what is known: it is on USB but
+  not answering, perhaps because another program has it open.
+
 ## [0.19.0] - 2026-12-20
 
 [SDR box v0.19.0](docs/releases/v0.19.0.md) adds a TETRA network monitor,

@@ -179,3 +179,32 @@ def test_narrow_map_uses_only_requested_spectrum_but_detects_adc_clipping():
         10 * np.log10(rate / 1024), abs=0.15
     )
     assert row["clip_pct"] > 0.01 and row["suggested_gain"] is None
+
+
+def test_readings_at_the_converter_steps_are_marked():
+    """A HackRF at low gain measures its own 8-bit steps, not the antenna."""
+    rng = np.random.default_rng(4)
+
+    def grab(level):
+        def capture(f, gain, secs):
+            n = int(8e6 * secs)
+            x = rng.normal(0, level, n) + 1j * rng.normal(0, level, n)
+            return (np.round(x.real * 128) / 128 + 1j * np.round(x.imag * 128) / 128).astype(
+                np.complex64
+            )
+
+        return capture
+
+    bands = [(144e6, 146e6)]
+    (quiet,) = noisemap.sweep(grab(0.002), bands, [30], 8e6, 0.01, bits=8)
+    (loud,) = noisemap.sweep(grab(0.04), bands, [72], 8e6, 0.01, bits=8)
+    (unknown,) = noisemap.sweep(grab(0.002), bands, [30], 8e6, 0.01)
+    assert quiet["adc_limited"] is True and loud["adc_limited"] is False
+    assert "adc_limited" not in unknown
+
+
+def test_hackrf_sweep_reaches_the_highest_gain_without_the_amplifier(captures, capsys):
+    main(["noisemap", "hackrf", "--bands", "144M:146M", "--dwell", "0.01"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["gain"] for r in rows] == [0, 10, 20, 30, 40, 48]
+    assert all("adc_limited" in r for r in rows)

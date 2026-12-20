@@ -11,6 +11,8 @@ short burst at each step and measures:
     peak_db     strongest signal
     signals     channels standing 10 dB or more over the floor
     clip_pct    samples at full scale: above ~0.01 % the gain is too high
+    adc_limited the floor is the radio's own 8-bit steps, not the antenna's
+                noise: the gain is too low to judge the antenna
 
 and suggests a gain per band: the highest one that does not clip and keeps
 sample peaks 1 dB under full scale. Run it once per antenna on the
@@ -34,6 +36,8 @@ from .spectrum import MAX_BINS, MIN_BINS, enbw_bins, levels
 NFFT = 1024
 EDGE = 0.1  # fraction of each capture's edges ignored (filter roll-off)
 CLIP = 0.99
+ADC_BITS = {"hackrf": 8, "rtlsdr": 8}  # radios whose sample steps can hide the band noise
+ADC_MARGIN_DB = 4.0
 MAX_BANDS = 64
 MAX_GAINS = 64
 MAX_CAPTURES = 1024
@@ -130,6 +134,12 @@ def suggest_gain(rows: list[dict]) -> float | None:
     return max(ok) if ok else None
 
 
+def adc_floor_db(bits: int, bins: int = NFFT) -> float:
+    """Level per FFT bin of the rounding to `bits` in I and Q, in dBFS."""
+    step = 2.0 ** (1 - bits)
+    return 10 * math.log10(2 * step**2 / 12 / bins)
+
+
 def _burst_samples(rate: float, dwell: float) -> int:
     if not 1 <= rate <= 40e6 or not 0 < dwell <= 5:
         raise ValueError("choose a positive rate up to 40 MS/s and dwell up to 5 seconds")
@@ -162,7 +172,7 @@ def simulated(freq: float, rate: float, gain: float, seconds: float, seed: int) 
     return x
 
 
-def sweep(grab, bands, gains, rate: float, dwell: float) -> list[dict]:
+def sweep(grab, bands, gains, rate: float, dwell: float, *, bits: int | None = None) -> list[dict]:
     if not 1 <= len(bands) <= MAX_BANDS or not 1 <= len(gains) <= MAX_GAINS:
         raise ValueError(f"choose 1–{MAX_BANDS} bands and 1–{MAX_GAINS} gains")
     if any(not -120 <= g <= 120 for g in gains):
@@ -209,6 +219,10 @@ def sweep(grab, bands, gains, rate: float, dwell: float) -> list[dict]:
                     "top_dbfs": round(max(p["top_dbfs"] for p in parts), 1),
                 }
             )
+            if bits is not None:
+                # At this level the floor is the radio's own, whatever antenna is on it.
+                limit = adc_floor_db(bits) + ADC_MARGIN_DB
+                rows[-1]["adc_limited"] = rows[-1]["floor_db"] < limit
     for lo, hi in bands:
         band_rows = [r for r in rows if r["band"] == [lo, hi]]
         best = suggest_gain(band_rows)
@@ -229,6 +243,7 @@ def cmd_noisemap(args) -> int:
             raise ValueError(f"choose up to {MAX_GAINS} gains")
         gains = [float(g) for g in args.gains.split(",")]
     rate = parse_hz(args.rate) if args.rate is not None else None
+    bits = None
     if args.device == "simulate":
         if rate is None:
             rate = 2.4e6
@@ -244,10 +259,13 @@ def cmd_noisemap(args) -> int:
         if spec.kind == "file":
             raise ValueError("noisemap needs a radio or simulate")
         dev = spec.device
+        bits = ADC_BITS.get(spec.kind)
         if gainenv.from_env():
             raise ValueError(f"unset {gainenv.ENV} so fixed stage gains do not override the sweep")
         if args.gains is None and spec.kind == "airspy":
             gains = [0, 5, 10, 15, 20]
+        if args.gains is None and spec.kind == "hackrf":
+            gains.append(48)  # the highest round value with the amplifier off
         gmin, gmax = dev.gain_range
         if any(not gmin <= g <= gmax for g in gains):
             raise ValueError(f"{spec.kind} gains must be between {gmin:g} and {gmax:g} dB")
@@ -288,7 +306,7 @@ def cmd_noisemap(args) -> int:
                 )
             return data
 
-    for row in sweep(grab, bands, gains, rate, args.dwell):
+    for row in sweep(grab, bands, gains, rate, args.dwell, bits=bits):
         row.update(device=args.device, antenna=args.antenna, rate=rate)
         print(json.dumps(row, allow_nan=False), flush=True)
     return 0
@@ -298,7 +316,10 @@ def add_parser(sub) -> None:
     p = sub.add_parser("noisemap", help="noise floor, signals and best gain per band")
     p.add_argument("device", help="rtlsdr[:serial=..], airspy, hackrf, bladerf, or simulate")
     p.add_argument("--bands", required=True, help="start:stop list, e.g. 88M:108M,144M:146M")
-    p.add_argument("--gains", help="gains to try in dB (Airspy 0,5,10,15,20, others 0,10,20,30,40)")
+    p.add_argument(
+        "--gains",
+        help="gains to try in dB (Airspy 0,5,10,15,20, others 0,10,20,30,40, HackRF also 48)",
+    )
     p.add_argument("--rate", help="native rate by default, e.g. 2.5M on Airspy R2, 3M on Mini")
     p.add_argument("--dwell", type=float, default=0.1, help="seconds per step")
     p.add_argument("--antenna", default="", help="label stored with the results")

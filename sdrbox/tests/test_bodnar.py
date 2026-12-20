@@ -275,11 +275,19 @@ def test_find_reads_sysfs_and_skips_joysticks(tmp_path):
     hid("hidraw2", "00001DD2:00002444", "X", "1-4")
     got = bodnar.find(tmp_path / "class", Path("/dev"))
     assert [(d.path, d.product_id, d.serial, d.firmware) for d in got] == [
-        ("/dev/hidraw0", "2210", "ABC123", "1.9"),
-        ("/dev/hidraw2", "2444", "X", "1.9"),
+        ("/dev/hidraw0", "2210", "ABC123", "1.09"),
+        ("/dev/hidraw2", "2444", "X", "1.09"),
     ]
     assert got[0].name == "Leo Bodnar GPS" and got[0].usb_port == "1-2"
     assert bodnar.find(tmp_path / "missing") == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"), [("0117", "1.17"), ("0109", "1.09"), ("0200", "2.00"), ("010a", "1.10")]
+)
+def test_firmware_is_read_like_lsusb_does(raw, shown):
+    """bcdDevice is BCD: 0x0117 is 1.17, not 1.23. Invalid BCD is shown as plain numbers."""
+    assert bodnar.firmware_text(raw) == shown
 
 
 def test_conf_parsing_and_stations_file_check(tmp_path):
@@ -567,3 +575,36 @@ def test_cli_passive_telemetry(as_json, tmp_path):
         bodnar.telemetry(device(), fake)
     assert bodnar.cmd_gpsdo(args, io.StringIO(), opener=fake, finder=lambda: [device()]) == 3
     assert fake.closed and not fake.sent
+
+
+def test_cli_asks_the_receiver_only_on_request(tmp_path):
+    """--ask sends UBX polls, which read a value and change no setting."""
+    from test_bodnar_ubx import packets, pvt, sat
+
+    from sdrbox import cli
+
+    class Asked(FakeHid):
+        def set_feature(self, data):
+            super().set_feature(data)
+            assert data[1] == bodnar.CMD_UBX and data[4:] == bytes(len(data) - 4)
+            self.frames += packets({b"\x01\x07": pvt(), b"\x01\x30": sat()}.get(data[2:4], b""))
+
+        def read_input(self, size, timeout):
+            return self.frames.pop(0) if self.frames else b"\0\0" + bytes(62)
+
+    cfg_path = tmp_path / "stations.yaml"
+    cfg_path.write_text("devices: {}\nstations: {}\n")
+    parser, out = cli.build_parser(), io.StringIO()
+    argv = ["gpsdo", "--config", str(cfg_path), "telemetry"]
+    fake = Asked(SETTINGS, frames=[])
+    assert (
+        bodnar.cmd_gpsdo(parser.parse_args(argv), out, opener=fake, finder=lambda: [device()]) == 3
+    )
+    assert not fake.sent and "--ask" in out.getvalue()
+    argv.append("--ask")
+    out = io.StringIO()
+    assert (
+        bodnar.cmd_gpsdo(parser.parse_args(argv), out, opener=fake, finder=lambda: [device()]) == 0
+    )
+    assert [c[2:4] for c in fake.sent] == [b"\x01\x07", b"\x01\x30"]
+    assert fake.closed and fake.settings == SETTINGS and "43 dB-Hz" in out.getvalue()

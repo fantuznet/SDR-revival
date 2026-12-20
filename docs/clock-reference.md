@@ -92,6 +92,8 @@ configuration protocol. The 1423 reports lock and antenna flags only.
 
 On an LBE-1418 or Mini, choose **Read satellites** for an on-demand
 [passive sample](bodnar-telemetry.md) or use `sdrbox gpsdo telemetry`.
+An LBE-1418 sends no satellite data by itself. Run
+`sdrbox gpsdo telemetry --ask` to ask its receiver once.
 The [optional comparison](bodnar-comparison.md) checks two consecutive
 readings against a separately installed lbgpsdo utility.
 
@@ -350,7 +352,10 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 dashboard uses the serial from the resolved inventory. It skips remote
 devices, labels used in place of serials, busy radios and ambiguous USB
 matches. On Linux it also checks the USB holders it can see. The OS and
-driver determine whether another program's handle is visible. A skipped
+driver determine whether another program's handle is visible. If a radio
+was busy or unplugged at the last 5-minute check, Probe looks for it again
+first. "On USB but not answering" means that the driver could not open it:
+usually another program has it, but a radio that hangs looks the same. A skipped
 radio shows the reason and keeps its last reading. Simulated radios
 disable **Probe idle radios**.
 

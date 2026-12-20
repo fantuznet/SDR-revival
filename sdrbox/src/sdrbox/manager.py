@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from . import biastee, commands, flowhealth
 from .config import Config, Resolved, Station, edge_iq, resolve, unconfigured
-from .inventory import Backend, discover_radios
+from .inventory import Backend, discover_radios, not_in_use
 from .leases import DeviceBusy, LeaseManager
 from .supervisor import HANDOVER, Job, Supervisor
 from .txguard import automation_session
@@ -90,11 +90,22 @@ class Manager:
 
     # -- devices ---------------------------------------------------------
     def refresh(self) -> dict[str, Resolved]:
+        # A radio sdrbox itself has open is not in another program. Left in, that
+        # mark would outlive the station and block the radio until the next look.
+        own = self._own_use()
         found = discover_radios(self.backend, self.config)
+        own |= self._own_use()
+        found = [not_in_use(d) if d.key in own else d for d in found]
         with self._lock:
             self.resolved = resolve(self.config, found)
             self._unnamed = unconfigured(self.config, found)
         return self.resolved
+
+    def _own_use(self) -> set[str]:
+        """Radios that stations and views have open now. A held station only
+        reserves its radio, for a program sdrbox does not run."""
+        held = {j.device for j in self.supervisor.jobs().values() if j.state == "held"}
+        return set(self.leases.all()) - held
 
     def device_key(self, device_name: str) -> str:
         r = self.resolved.get(device_name)

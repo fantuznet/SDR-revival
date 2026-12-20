@@ -595,6 +595,55 @@ def test_dab_measures_through_a_dc_spike(ppm):
     assert r.agree and r.frames >= 4 and r.quality > 0.8 and not r.tone
 
 
+def _two_transmitters(seconds, ppm, switch, delay=150):
+    """The stronger of two network transmitters changes `switch` of the way in."""
+    x = dabcal.synthesize(seconds, 223.936e6, ppm, snr_db=25)
+    late = np.concatenate([np.zeros(delay, x.dtype), x[:-delay]])
+    cut = int(switch * len(x))
+    first, then = x + 0.5 * late, 0.5 * x + late
+    return np.concatenate([first[:cut], then[cut:]]).astype(np.complex64)
+
+
+@pytest.mark.parametrize("ppm,switch", [(0.0, 0.7), (0.0, 0.3), (-12.7, 0.7), (30.0, 0.6)])
+def test_dab_timing_survives_a_jump_between_two_transmitters(ppm, switch):
+    r = dabcal.measure(_two_transmitters(3.0, ppm, switch), 223.936e6)
+    assert r.ppm == pytest.approx(ppm, abs=0.05)
+    assert r.ppm_timing == pytest.approx(ppm, abs=0.05)
+    assert r.agree and 0 < r.jumped < r.frames / 2
+
+
+def test_dab_without_a_main_transmitter_gives_no_value():
+    x = dabcal.synthesize(3.0, 223.936e6, 0.0, snr_db=25)
+    parts = []
+    # Five paths take turns, so no arrival time covers enough of the frames.
+    for i in range(30):
+        delay = 40 * (i % 5)
+        late = np.concatenate([np.zeros(delay, x.dtype), x[: len(x) - delay]])
+        parts.append(late[i * len(x) // 30 : (i + 1) * len(x) // 30])
+    r = dabcal.measure(np.concatenate(parts), 223.936e6)
+    assert r.ppm is None and r.agree is None and r.jumped > 0
+    assert r.to_dict()["jumped"] == r.jumped
+
+
+def test_dab_uncertain_timing_never_agrees():
+    # The limit once widened with the uncertainty, so several ppm "agreed".
+    assert dabcal.agreement(0.117, 0.002, 0.002)
+    assert not dabcal.agreement(0.3, 0.0, 0.002)
+    assert not dabcal.agreement(-4.445, -5.534, 0.555)
+
+
+def test_dab_prefers_precise_timing_over_the_tuner_offset():
+    """A tuner that cannot set the channel exactly shifts the carrier only (#210)."""
+    x = dabcal.synthesize(3.0, 223.936e6, 1.0, snr_db=25)
+    shifted = x * np.exp(-2j * np.pi * 26 * np.arange(len(x)) / dabcal.RATE)
+    r = dabcal.measure(shifted.astype(np.complex64), 223.936e6)
+    assert r.ppm_carrier == pytest.approx(1.0 + 26 / 223.936, abs=0.02)
+    assert r.ppm == r.ppm_timing == pytest.approx(1.0, abs=0.02)
+    # A short recording has too few frames to rely on the timing.
+    short = dabcal.measure(shifted[: int(0.5 * dabcal.RATE)].astype(np.complex64), 223.936e6)
+    assert short.ppm == short.ppm_carrier
+
+
 def test_dab_tells_a_tone_from_an_empty_channel():
     noise = np.random.default_rng(3).normal(0, 0.05, (2, 500_000))
     noise = (noise[0] + 1j * noise[1]).astype(np.complex64)

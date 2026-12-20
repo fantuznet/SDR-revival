@@ -7,6 +7,7 @@ it could not start, health said FAIL, and --auto-power-cycle cut its power.
 
 from pathlib import Path
 
+import pytest
 import yaml
 from sdrbox.config import parse
 from sdrbox.inventory import Device, SimulatedBackend, UsbRadio, add_busy, usb_radios
@@ -143,5 +144,56 @@ stations:
         m.refresh()
         m.start_station("a")
         assert m.supervisor.get("a").handover_until > 0
+    finally:
+        m.shutdown()
+
+
+def test_own_use_is_not_another_program():
+    """A station running during the 5-minute check left "in use" behind after it stopped."""
+    backend = BusyAwareBackend()
+    m = Manager(parse(yaml.safe_load(STATIONS)), backend)
+    key = m.device_key("hackrf")
+    free = m.resolved["hackrf"].device
+    lease = m.leases.acquire(key, "adsb@hackrf")
+    backend.busy = True  # the station's own program has it open
+    m.refresh()
+    m.leases.release(key, "adsb@hackrf", lease)
+    assert m.resolved["hackrf"].device == free
+    assert not m.snapshot()["devices"][0]["in_use"]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_own_use_that_starts_or_ends_during_the_check(ends):
+    backend = BusyAwareBackend()
+    m = Manager(parse(yaml.safe_load(STATIONS)), backend)
+    key = m.device_key("hackrf")
+    if ends:
+        m.leases.acquire(key, "survey")
+    listing = backend.enumerate
+
+    def enumerate_during_change():
+        backend.busy = True
+        found = listing()
+        if ends:
+            m.leases.release(key, "survey")
+        else:
+            m.leases.acquire(key, "survey")
+        return found
+
+    backend.enumerate = enumerate_during_change
+    m.refresh()
+    assert not m.resolved["hackrf"].device.get("in_use")
+
+
+def test_held_station_still_shows_the_other_program():
+    """`run: free` only reserves the radio; SDR++ is the program that has it open."""
+    backend = BusyAwareBackend()
+    m = Manager(parse(yaml.safe_load(STATIONS)), backend)
+    try:
+        m.start_station("explore")
+        assert m.supervisor.get("explore").state == "held"
+        backend.busy = True
+        m.refresh()
+        assert m.resolved["hackrf"].device.get("in_use") == "1"
     finally:
         m.shutdown()
