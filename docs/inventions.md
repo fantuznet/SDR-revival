@@ -72,7 +72,7 @@ python3 -m sdrdsp invent live-list                                 # what each o
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
@@ -86,7 +86,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, tetra, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
@@ -168,13 +168,14 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | 26 | [Trunked-radio traffic: talkgroups, Erlangs and blocking](#trunk-stats) `trunk-stats` | 3 | 4 | 3 | 11 | Airspy or HackRF + trunk-recorder/SDRTrunk |
 | 27 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
 | 28 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
-| 29 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
-| 30 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
-| 31 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
-| 32 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
-| 33 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
-| 34 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
-| 35 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
+| 29 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
+| 30 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 31 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
+| 32 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
+| 33 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
+| 34 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
+| 35 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 36 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
 
 The table and the references are checked against the code by the test
 suite (`tests/test_inventions.py`), so they cannot drift apart. Every
@@ -939,6 +940,43 @@ python3 -m sdrdsp invent run trunk-id /srv/sdr/ch1.sigmf-meta --set offset=12500
 ```
 
 **References.** [ETSI TS 102 361 (DMR air interface)](https://www.etsi.org/deliver/etsi_ts/102300_102399/10236101/) · [ETSI EN 300 392 (TETRA)](https://www.etsi.org/technologies/tetra) · [Signal Identification Wiki](https://www.sigidwiki.com/)
+
+<a id="tetra"></a>
+
+## TETRA network monitor: networks, cells, load and encryption flags
+
+`trunk-id` says "that channel is TETRA". This one reads what every TETRA
+base station broadcasts in the clear so that terminals can find it, for
+every TETRA carrier in a wideband block: the network (country and network
+code, colour code), the cell (main carrier, uplink, location area, the
+services it offers and whether it offers air interface encryption), how
+many slots carry traffic and how much of the signalling is flagged
+encrypted. The full decoder and its limits are in [tetra.md](tetra.md);
+this is the same code as an experiment that a radio can run live.
+
+```mermaid
+flowchart LR
+    rec["wideband block<br/>2-20 MS/s"] --> scan["raster channels<br/>above the noise"]
+    scan --> sync["sync burst: BSCH<br/>MCC, MNC, colour code"]
+    sync --> desc["descramble with<br/>the network identity"]
+    desc --> si["SYSINFO: carrier,<br/>LA, services"]
+    desc --> aach["slot use:<br/>control or traffic"]
+    desc --> enc["PDU headers:<br/>clear or encrypted"]
+```
+
+It never decodes voice or messages, never reads who is talking (addresses
+are skipped) and contains no decryption. In Switzerland and France the
+380-400 MHz public-safety networks are TETRAPOL (Polycom), not TETRA:
+`trunk-id` names them, this monitor does not read them.
+
+```sh
+python3 -m sdrdsp invent demo tetra
+python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4 --out /srv/sdr/tetra
+python3 -m sdrdsp invent run tetra /srv/sdr/tetra.sigmf-meta
+python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s block
+```
+
+**References.** [ETSI EN 300 392-2 (TETRA air interface)](https://www.etsi.org/technologies/tetra) · [osmo-tetra (reference decoder used in CI)](https://osmocom.org/projects/tetra/wiki)
 
 <a id="trunk-stats"></a>
 

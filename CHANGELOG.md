@@ -11,6 +11,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- See which TETRA networks and cells are on the air with the new TETRA
+  monitor (`sdrdsp tetra scan`, `sdrdsp invent live tetra`, and the TETRA
+  networks panel on the Decoders page). For each carrier it shows the
+  country and network code, colour code, main carrier and uplink, location
+  area, services offered, share of traffic slots and share of encrypted
+  signalling. It also measures the radio's frequency error against the
+  cell's announced carrier. It reads only the broadcast system information:
+  no voice, messages or addresses, and no decryption. Tested on synthetic
+  signals and checked against osmo-tetra; not yet tried on a real TETRA
+  signal. See [docs/tetra.md](docs/tetra.md).
+
 ### Changed
 
 - OpenWebRX+ restarts far less often when stations change
@@ -25,8 +38,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
   most `openwebrx: hold:` (10 minutes by default), then restarts once;
   **Sync now** applies it at once. The dashboard's bridge panel shows a held
   change and the last live removal. Without the login, or if live removal
-  fails, sdrbox restarts as before. Tested against a stand-in for
-  OpenWebRX+'s login and remove pages, not yet on a real container. See
+  fails, sdrbox restarts as before. A CI job removes a device live from
+  the pinned OpenWebRX+ container and checks that nothing else changed; not
+  yet tried on a box with real radios. See
   [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
 
 ### Fixed

@@ -178,7 +178,8 @@ for any restore test.
   unnecessary restarts. Removing a device goes live through an OpenWebRX+
   login; adding one still restarts, but waits for listeners to leave
   (up to 10 minutes). Revisit live additions when an upstream interface
-  supports them. The live removal still needs a check on a real container.
+  supports them. The live removal still needs a check on a box with real
+  radios.
 - **Transmit safety.** Country-specific allocation checks and conducted
   band-edge measurements take priority over automation. A reviewed
   country table and measured emissions are separate requirements.

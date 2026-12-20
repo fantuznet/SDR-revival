@@ -129,10 +129,12 @@ sudo systemctl try-restart sdrbox
 ```
 
 Tested against a stand-in HTTP server that follows OpenWebRX+'s login and
-remove routes (`sdrbox/tests/test_openwebrx.py`), and against the OpenWebRX+
-1.2.134 source. Not yet confirmed on a real OpenWebRX+ container; until it
-is, a failed live removal falls back to the restart and says so in the
-Decoded feed.
+remove routes (`sdrbox/tests/test_openwebrx.py`), and in CI against the
+pinned OpenWebRX+ container (`scripts/ci/owrx-admin-test.sh`: it removes one
+device live and checks that the other device, the settings and another admin
+session are untouched; the job only warns when Docker Hub refuses the image).
+Not yet tried on a box with real radios. A failed live removal falls back to
+the restart and says so in the Decoded feed.
 
 ## Why a restart, not a live reload
 
