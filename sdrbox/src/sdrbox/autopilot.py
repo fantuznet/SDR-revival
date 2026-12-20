@@ -589,7 +589,6 @@ class Autopilot:
         """Called for every decode (the supervisor's reader thread): be quick."""
         if not self.rules_on or not self.rules or item.get("station") == "sdrbox":
             return
-        now = self.clock()
         for rule in list(self.rules.values()):
             if not rule.enabled:
                 continue
@@ -602,8 +601,11 @@ class Autopilot:
             who = str((item.get("meta") or {}).get("ident") or item.get("station"))
             key = (rule.name, who)
             with self._lock:
+                # Readers can finish matching in a different order than they started.
+                # Timestamp the decision under the same lock as the cooldown update.
+                now = self.clock()
                 last = self._cool.get(key)
-                if last is not None and now - last < rule.cooldown:
+                if rule.cooldown > 0 and last is not None and now - last < rule.cooldown:
                     continue
                 self._cool[key] = now
                 self._cool.move_to_end(key)
