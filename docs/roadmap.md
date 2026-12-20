@@ -36,7 +36,6 @@ precede any proposal for scheduled transmission.
 two transmitters take turns, reads satellites from an LBE-1418 on request and
 explains survey results that measured nothing.
 
-
 [SDR box v0.19.0](releases/v0.19.0.md) adds passive clock telemetry,
 read-only LBE-142x status, the hardware report and the first readings from
 a physical LBE-1418 with an Airspy R2 and a HackRF One on its 10 MHz.
