@@ -313,7 +313,7 @@ sources could explain the reading.
    | --- | --- | --- |
    | `hackrf_clock -i` | no clock signal detected | clock signal detected |
    | `hackrf_debug --si5351c -n 0 -r` | `0x51`: no input signal | `0x01`: signal present, PLLs locked |
-   | `hackrf_debug --si5351c -n 16 -r`, after a stream | `0x0f`: sample clock from the crystal | `0x2f`: sample clock from CLKIN |
+   | `hackrf_debug --si5351c -n 16 -r` | `0x0f`: sample clock from the crystal (read before any stream) | `0x2f`: sample clock from CLKIN (read after a stream) |
 
    Against DAB+ 10B its timing then read 0.000 and -0.001 ppm (± 0.002).
    If a radio sees no clock while another on the same line does, first look
