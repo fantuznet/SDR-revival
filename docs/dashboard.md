@@ -77,7 +77,10 @@ buttons under it.
   FILE`), because it overwrites settings.
 - **Diagnostics report**: the [`sdrbox doctor`](#diagnostics-sdrbox-doctor)
   report, secrets redacted, to copy or download. All probes share one time
-  limit, so a stuck tool cannot hang the dashboard.
+  limit, so a stuck tool cannot hang the dashboard. **Download hardware JSON**
+  saves a smaller [hardware snapshot](support-levels.md#hardware-snapshot)
+  from existing readings without running any probes. Review both files
+  before sharing them.
 - **Bias tee**: each radio's support, its setting and the stations that turn
   it on ([bias-tee.md](bias-tee.md)). Switching stays on the command line.
 - **Alerts**: targets (kinds only: ntfy topics and webhook addresses are not
@@ -1075,6 +1078,7 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/autopilot/rules/{name}` | `{"enabled": true/false}`: one rule on or off |
 | `POST /api/autopilot/recover/{station}` | try a waiting station now |
 | `POST /api/alerts/test` | Automation panel test alert. Requires `--allow-edit` and configured targets. Shares the System page limit of one test per minute |
+| `GET /api/system/qualification.json` | Download a hardware snapshot from memory. Available without editing. See [fields and limits](support-levels.md#hardware-snapshot). |
 | `GET /api/system/storage`, `/backups`, `/backups/plan?name=`, `/report`, `/biastee`, `/alerts`, `/host` | the [System page](#system-page): storage, archives, a restore dry run, the diagnostics report job, bias tee, alert targets, host checks |
 | `POST /api/system/backups`, `/backups/verify`, `/report`, `/alerts/test` | back up now, verify an archive, generate the report, send a test alert (all but the report need `--allow-edit`) |
 | `POST /api/recordings/preview`, `POST /api/recordings/delete`, `POST /api/recordings/keep` | what `{"folders", "older_than", "larger_than", "ids"}` would delete and its `token`; delete with the same choices and token; set or clear a Keep mark |

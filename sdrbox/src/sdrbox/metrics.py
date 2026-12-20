@@ -156,6 +156,7 @@ class MetricsExtension(Extension):
 
     # -- counting -----------------------------------------------------------
     def attach(self, manager: Any) -> None:
+        manager.metrics = self
         manager.subscribe("line", self._on_line)
         manager.subscribe("message", self._on_message)
         manager.health_checks.append(self.health)

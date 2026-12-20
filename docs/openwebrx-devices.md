@@ -108,6 +108,10 @@ device list still differs after a slow restart, finish the edit, check
 
 ## Diagnosing interrupted Airspy reception
 
+Use the [offline log comparison](airspy-report.md) to count Airspy
+timeouts near USB events and after recorded profile changes. Keep the
+original logs on the host.
+
 To distinguish a bridge restart from an Airspy stream timeout
 ([#115](https://github.com/fantuznet/SDR-revival/issues/115)), use the same
 receiver, USB port, gain and sample rate for each baseline. Record the driver,

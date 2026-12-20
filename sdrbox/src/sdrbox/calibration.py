@@ -39,7 +39,7 @@ from pathlib import Path
 
 import yaml
 
-from . import bench, biastee, oscompat, sdrdsp_jobs
+from . import bench, biastee, oscompat, qualification, sdrdsp_jobs
 from . import config as cfg
 from .editor import EditError, StationsFile
 from .inventory import SimulatedBackend
@@ -1610,6 +1610,8 @@ def make_extension(args, config, manager):
                         )
                     elif reading["ppm"] == r.spec.ppm:
                         why = "Saved in history. This correction is already configured."
+                    if not simulated and not lock_warning:
+                        qualification.remember_calibration(manager, r, reading)
                     result = {
                         **reading,
                         "simulated": simulated,

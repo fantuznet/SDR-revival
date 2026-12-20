@@ -5,6 +5,31 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
+## v0.19.0 hardware reliability and precision timing
+
+[Milestone and open work](https://github.com/fantuznet/SDR-revival/milestone/5)
+
+| Stage | Acceptance evidence |
+| --- | --- |
+| M1 · Protect clock settings | Refuse invalid configuration and mismatched device selections. Acknowledge drive changes and report partial updates without replay. Verify Debian and Ubuntu upgrades. |
+| M2 · Inspect timing | Test passive [satellite samples](bodnar-telemetry.md), [read-only LBE-142x status](bodnar-142x.md) and the [independent reader](bodnar-comparison.md). Keep no data, no fix and unlocked distinct. |
+| M3 · Qualify receivers | Export the [hardware report](support-levels.md). Record the physical clock firmware, load and signal level separately. Compare Airspy startup with [receiver timeout evidence](airspy-report.md). A PortaPack CLKIN indication alone cannot identify the source. |
+| M4 · Exercise unattended operation | Compare idle and stalled receivers, verify station cleanup and listener continuity, and interrupt a staged archive update. The prior snapshot must remain verifiable. |
+| M5 · Verify the release | Check upgraded configuration, browser controls, package ownership and the published inventory. Record simulation, package and physical results separately. |
+
+For the LBE-1418, start [#191](https://github.com/fantuznet/SDR-revival/issues/191)
+with the device connected by USB only. Record the firmware and compare
+non-root status and settings with the vendor tool. No output or bias power
+changes are needed. Reserve independent measurements of both outputs and
+of bias-tee switching for a qualified bench. Keep the USB enumeration
+investigation separate from [#115](https://github.com/fantuznet/SDR-revival/issues/115).
+
+The [hardware milestone](https://github.com/fantuznet/SDR-revival/milestone/1)
+tracks receiver and endurance records. Mobile geolocation, automatic
+bearings, conducted band-edge measurements and physical voltage checks
+need field evidence. Read-only transmit history and offline preview
+precede any proposal for scheduled transmission.
+
 ## Baseline in v0.18.2
 
 [SDR box v0.18.2](releases/v0.18.2.md) guards clock identity and shared

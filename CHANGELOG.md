@@ -19,6 +19,15 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Inspect read-only LBE-1420/1421 status and the LBE-1423 lock and antenna
   indicators. Compare classic clock readings with the optional external
   lbgpsdo utility using `sdrbox gpsdo compare`.
+- Download a bounded hardware report from System using cached measurements
+  and counters. No receivers are opened for the report.
+- Compare Airspy stream interruptions with USB and profile events offline
+  using `scripts/airspy-report.py` in a source checkout.
+
+### Changed
+
+- Package smoke tests now exercise private backup creation, verification,
+  restore preview and recovery after an interrupted update.
 
 ## [0.18.2] - 2026-12-20
 

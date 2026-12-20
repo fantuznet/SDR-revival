@@ -41,6 +41,40 @@ and linked records are authoritative for physical results.
 | bladeRF x115 paths | implemented | simulated RX/TX guard tests | complete [#11](https://github.com/fantuznet/SDR-revival/issues/11), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | Multi-radio operation | implemented | simulated concurrency and fault tests | partial host evidence; complete [#8](https://github.com/fantuznet/SDR-revival/issues/8) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 
+## Hardware snapshot
+
+On **System → Diagnostics report**, choose **Download hardware JSON**.
+The dashboard saves `sdrbox-hardware.json` from memory without stopping
+stations, opening USB devices or running diagnostic tools. The download
+uses the dashboard's normal login policy and works with editing disabled.
+
+- `simulated` identifies a simulated inventory. A snapshot alone cannot
+  qualify hardware. A `null` field means the information was unavailable.
+- Receivers follow configuration order. Each row shows the driver family,
+  presence, configured ppm, expected clock and bias tee default. A station
+  can override that default. The requested power setting cannot confirm
+  the voltage. Record measured voltage separately.
+- **Clock reference** observations come from earlier idle probes in this
+  dashboard process. They can include board, firmware, host library, USB
+  speed and hub count. The last accepted **Calibration** measurement
+  includes the method, offset and capture rate when known. Replaced
+  receivers and remote nodes do not inherit local probe results.
+- The GPSDO section gives cached lock flags and output settings. Check
+  the observation age before drawing conclusions. A lock report cannot
+  verify a physical cable. After a service restart, observations are
+  unavailable until collected again.
+- Active jobs show their configured sample rate, age, restart count and
+  watchdog stalls when available. Overflow and USB error counts refer to
+  matching log lines since the controller started. They cannot establish
+  the exact number of lost samples or sustained throughput.
+
+The report omits device and station names, serial numbers, host names,
+coordinates, reference channels, raw logs, commands and credentials.
+Review the remaining metadata, such as firmware versions and output
+frequencies, before attaching the file to a hardware issue. Up to 32
+radios and eight GPSDOs fit in a report. Check `truncated` for omitted
+rows. The dashboard limits downloads to 64 KiB each and two at once.
+
 ## Physical qualification record
 
 Add one record per tested combination. Do not replace an older result when the

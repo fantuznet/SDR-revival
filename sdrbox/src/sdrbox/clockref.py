@@ -51,7 +51,7 @@ from typing import Any
 
 import yaml
 
-from . import bodnar, gpsdo, oscompat
+from . import bodnar, gpsdo, oscompat, qualification
 from . import firmware as fw
 from .extensions import Extension
 from .inventory import Device
@@ -708,10 +708,12 @@ class ClockExtension(Extension):
         self._child: subprocess.Popen | None = None
         self._state_lock = threading.Lock()
         self.last_probe: float | None = None
+        self._observations: dict[str, tuple[Device, float | None, dict]] = {}
 
     # -- wiring ----------------------------------------------------------------
     def attach(self, manager: Any) -> None:
         self.manager = manager
+        manager.clock_evidence = self.cached_evidence
         preempt = getattr(manager, "preempt", None)
         if preempt is not None:
             preempt.append(self.give_way)
@@ -788,6 +790,12 @@ class ClockExtension(Extension):
         if dev.get("in_use"):
             return "open in another program"
         return ""
+
+    def cached_evidence(self):
+        """A non-blocking, read-only snapshot for System. Never start a probe."""
+        probes = {} if self._probe_lock.locked() else self._observations.copy()
+        gnss = None if self._gpsdo_lock.locked() or self._gnss_lock.locked() else self._gnss
+        return probes, gnss
 
     def gnss(self) -> dict:
         with self._gnss_lock:
@@ -880,8 +888,14 @@ class ClockExtension(Extension):
             raise ClockError("Select a configured radio with a clock input.", 404)
         # A failed retry must revoke the old edit window even if discovery,
         # a vendor command or the cache raises before we publish the results.
+        self._observations = {
+            name: row
+            for name, row in self._observations.items()
+            if (current := self.manager.resolved.get(name)) and current.device == row[0]
+        }
         for name, _ in targets:
             self._verified.pop(name, None)
+            self._observations.pop(name, None)
         deadline = time.monotonic() + PROBE_BUDGET
         usb = fw.usb_devices(self.sysfs)
         previous = self.cache.load()
@@ -915,6 +929,9 @@ class ClockExtension(Extension):
                     radio = self._read_one(name, dev, serial, old, usb_target, deadline)
                     (reading,) = readings_from([radio], self.cache, self.now())
                     fresh[name, dev] = reading
+                    if len(self._observations) < qualification.MAX_RADIOS:
+                        info = qualification.observation(radio, usb_target, reading)
+                        self._observations[name] = (dev, reading.checked, info)
                     verified[name] = (resolved, time.monotonic())
                     skipped.pop(dev.key, None)
                 finally:
