@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.19.0] - 2026-12-20
+
+[SDR box v0.19.0](docs/releases/v0.19.0.md) adds a TETRA network monitor,
+keeps OpenWebRX+ listeners connected through most station changes, and
+checks a HackRF's clock against DAB+.
+
 ### Added
 
 - See which TETRA networks and cells are on the air with the new TETRA

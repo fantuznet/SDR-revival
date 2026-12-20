@@ -155,7 +155,7 @@ the receiver had no fix and no stored drift, and came back with the fix. An
 Airspy R2 running from it measured 0.00 ppm against DAB+. On such a clock:
 
 - Read the receiver's own fix with `lbgpsdo.py gps --poll` from
-  [fantuz/lbgpsdo pull request 6](https://github.com/fantuz/lbgpsdo/pull/6).
+  [fantuz/lbgpsdo](https://github.com/fantuz/lbgpsdo).
   Its output contains your position. sdrbox does not show this fix yet
   ([#208](https://github.com/fantuznet/SDR-revival/issues/208)).
 - Check that the PLL is locked. After a cold start of the receiver, the PLL
