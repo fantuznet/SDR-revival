@@ -392,13 +392,23 @@ def plan(
 # ------------------------------------------------------------------ devices
 
 
+def firmware_text(bcd: str) -> str:
+    """Firmware version from sysfs bcdDevice, as lsusb prints it: 0117 is 1.17.
+
+    A value that is not binary coded decimal is shown as two plain numbers."""
+    v = int(bcd, 16)
+    if f"{v:04x}".isdecimal():
+        return f"{v >> 8:x}.{v & 0xFF:02x}"
+    return f"{v >> 8}.{v & 0xFF}"
+
+
 @dataclass(frozen=True)
 class DeviceInfo:
     path: str  # /dev/hidrawN
     product_id: str
     name: str  # as the device reports it
     serial: str
-    firmware: str  # "1.9", from bcdDevice as lbgpsdo prints it
+    firmware: str  # "1.17", see firmware_text
     usb_port: str = ""
 
     @property
@@ -460,8 +470,7 @@ def find(root: Path = SYSFS_HIDRAW, dev: Path = DEV) -> list[DeviceInfo]:
             usb = (d / "device").resolve().parent.parent
             bcd = _read(usb / "bcdDevice", 8)
             if bcd:
-                v = int(bcd, 16)
-                firmware = f"{v >> 8}.{v & 0xFF}"
+                firmware = firmware_text(bcd)
                 port = usb.name
         except (OSError, ValueError):
             pass

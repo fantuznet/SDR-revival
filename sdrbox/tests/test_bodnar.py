@@ -275,11 +275,19 @@ def test_find_reads_sysfs_and_skips_joysticks(tmp_path):
     hid("hidraw2", "00001DD2:00002444", "X", "1-4")
     got = bodnar.find(tmp_path / "class", Path("/dev"))
     assert [(d.path, d.product_id, d.serial, d.firmware) for d in got] == [
-        ("/dev/hidraw0", "2210", "ABC123", "1.9"),
-        ("/dev/hidraw2", "2444", "X", "1.9"),
+        ("/dev/hidraw0", "2210", "ABC123", "1.09"),
+        ("/dev/hidraw2", "2444", "X", "1.09"),
     ]
     assert got[0].name == "Leo Bodnar GPS" and got[0].usb_port == "1-2"
     assert bodnar.find(tmp_path / "missing") == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"), [("0117", "1.17"), ("0109", "1.09"), ("0200", "2.00"), ("010a", "1.10")]
+)
+def test_firmware_is_read_like_lsusb_does(raw, shown):
+    """bcdDevice is BCD: 0x0117 is 1.17, not 1.23. Invalid BCD is shown as plain numbers."""
+    assert bodnar.firmware_text(raw) == shown
 
 
 def test_conf_parsing_and_stations_file_check(tmp_path):

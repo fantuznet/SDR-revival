@@ -52,6 +52,8 @@ explains survey results that measured nothing.
   chosen, or the noise check switched off.
 - Noise checks mark a floor that comes from the radio's own 8-bit steps and
   not from the antenna, and do not compare it between antennas.
+- The firmware of a Leo Bodnar clock is shown as the vendor and `lsusb` number
+  it. Firmware 1.17 was shown as 1.23.
 - A satellite sample from a Leo Bodnar clock lasts up to two seconds. It ended
   after 32 reports, about 0.13 s on an LBE-1418.
 - **Probe** under Clock reference works on a HackRF right after you free it.
