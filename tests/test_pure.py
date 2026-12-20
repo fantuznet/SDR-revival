@@ -352,7 +352,9 @@ def test_tx_check_command_needs_no_radio():
     r = run("tx-test", "rtlsdr", "144.8M", "cw", "--callsign", "HB9GUS", "--check")
     assert r.returncode != 0 and "only hackrf and bladerf" in r.stderr
     r = run("tx-bands")
-    assert [b["name"] for b in json.loads(r.stdout)["bands"]] == ["2 m", "70 cm", "23 cm"]
+    out = json.loads(r.stdout)
+    assert [b["name"] for b in out["bands"]] == ["2 m", "70 cm", "23 cm"]
+    assert out["licence"] == "CH-HB9" and [144e6, 146e6] in out["ceiling"]
 
 
 def test_tx_bands_file_order(tmp_path, monkeypatch):
@@ -430,3 +432,59 @@ def test_tx_band_boundaries(tmp_path):
         cfg.write_bytes(raw)
         with pytest.raises(bands.TxNotAllowed):
             bands.load_tx_bands(cfg)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '[[band]]\nname="FM"\nlow="88M"\nhigh="108M"',  # broadcast FM (issue 158)
+        '[[band]]\nname="wide 2 m"\nlow="143M"\nhigh="146M"',  # widens a real band
+        '[[band]]\nname="70 cm+"\nlow="430M"\nhigh="440.001M"',
+        '[[band]]\nname="4 m"\nlow="70M"\nhigh="70.5M"',  # spans the gap at 70.0375-70.1125
+        '[[band]]\nname="PMR"\nlow="446M"\nhigh="446.2M"',
+        'licence="CH-HB3"\n[[band]]\nname="23 cm"\nlow="1240M"\nhigh="1300M"',  # not HB3
+        'licence="FR"\n[[band]]\nname="2 m"\nlow="144M"\nhigh="146M"',  # no table
+        'licence=3\n[[band]]\nname="2 m"\nlow="144M"\nhigh="146M"',
+        'country="XX"\n[[band]]\nname="2 m"\nlow="144M"\nhigh="146M"',  # unknown key
+    ],
+)
+def test_band_file_cannot_widen_licence(tmp_path, bad):
+    cfg = tmp_path / "wide.toml"
+    cfg.write_text(bad)
+    with pytest.raises(bands.TxNotAllowed, match=r"wide\.toml"):
+        bands.load_tx_bands(cfg)
+
+
+def test_band_file_may_narrow_licence(tmp_path):
+    cfg = tmp_path / "narrow.toml"
+    cfg.write_text(
+        'licence="ch-hb9"\n'
+        '[[band]]\nname="4 m"\nlow="70.1125M"\nhigh="70.5M"\n'
+        '[[band]]\nname="13 cm"\nlow="2300M"\nhigh="2450M"\n'
+        '[[band]]\nname="2 m FM"\nlow="145.2M"\nhigh="145.6M"\n'
+    )
+    loaded = bands.load_tx_bands(cfg)
+    assert loaded.licence == "CH-HB9" and len(loaded) == 3
+    hb3 = tmp_path / "hb3.toml"
+    hb3.write_text('licence="CH-HB3"\n[[band]]\nname="70 cm"\nlow="430M"\nhigh="440M"\n')
+    assert bands.load_tx_bands(hb3).licence == "CH-HB3"
+
+
+def test_check_tx_holds_ceiling_for_any_list():
+    # A list handed straight to check_tx (no file) still meets the licence.
+    wide = (bands.Band("bad", 88e6, 108e6),)
+    with pytest.raises(bands.TxNotAllowed, match="CH-HB9 amateur allocations"):
+        bands.check_tx(98.5e6, 98.4e6, 10e3, wide)
+    hb3 = bands.TxBands((bands.Band("23 cm", 1240e6, 1300e6),), "CH-HB3")
+    with pytest.raises(bands.TxNotAllowed, match="CH-HB3"):
+        bands.check_tx(1296.2e6, 1296.1e6, 500, hb3)
+
+
+def test_ceiling_tables_are_ordered_and_hold_defaults():
+    for table in bands.LICENCE_CEILINGS.values():
+        assert all(0 < a < b for a, b in table)
+        assert all(table[i][1] < table[i + 1][0] for i in range(len(table) - 1))
+    for b in bands.DEFAULT_TX_BANDS:
+        assert bands.within_ceiling(b.low, b.high, bands.DEFAULT_LICENCE)
+    for b in bands.DEFAULT_TX_BANDS[:2]:
+        assert bands.within_ceiling(b.low, b.high, "CH-HB3")

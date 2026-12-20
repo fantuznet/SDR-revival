@@ -165,6 +165,9 @@ The safety rails, all tested in `tests/`:
   `/etc/sdrdsp/tx-bands.toml`, else `config/tx-bands.toml` in a checkout, else
   the built-in 2 m, 70 cm and 23 cm (copy `config/tx-bands.example.toml` to change it, after
   checking the [BAKOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
+  A band file can only narrow the built-in allocations of the licence it
+  names (`licence = "CH-HB9"` by default, or `CH-HB3`): a band outside them
+  rejects the whole file, and each transmission is checked against them again.
   The TX flowgraphs run the same check through their `tx_plan` variable.
 - **LO offset.** The radio tunes 100 kHz below the signal (`--lo-offset`) so
   LO leakage is not on top of it, or as far above it when below would leave

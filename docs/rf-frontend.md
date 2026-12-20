@@ -57,7 +57,8 @@ The home-made down- and up-converters for the dish (typically for QO-100:
   converter, when it carries the HackRF or the bladeRF, needs the same
   reference and a band-pass filter; transmitting on 13 cm (2400 MHz) is not
   in the default TX band list (`config/tx-bands.toml`), add it there
-  yourself if your licence covers it.
+  yourself if your licence covers it (2300 to 2450 MHz is inside the HB9
+  allocations sdrdsp accepts).
 
 ## Using the oscilloscope and the logic analyzer
 
