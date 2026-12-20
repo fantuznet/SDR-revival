@@ -21,7 +21,7 @@ the demo website is this page fed a recording of
 | Tab | Address | Panels |
 | --- | --- | --- |
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
-| **Decoders** | `/decode` | Message log, Pagers, Sensors |
+| **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
 | **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
@@ -512,6 +512,18 @@ API: `GET /api/pagers?days=7&ric=`, `GET /api/pagers/files`,
 "recordings/...", "freq": "", "baud": "auto", "decoders": "pocsag,flex,selcall"}`;
 `decoders` defaults to `pocsag`), `POST /api/pagers/cancel`
 and `POST /api/pagers/demo`.
+
+## TETRA networks panel
+
+The **TETRA networks** panel lists the TETRA networks and carriers the box
+hears: network (country and network code), location area, whether the
+carrier is a cell's main carrier, its share of traffic slots, how much of
+its signalling is encrypted and when it was last heard. **Monitor live**
+runs the `tetra` experiment on a radio over a band slice (default 420
+MHz); **Scan a recording** reads a SigMF file; **Self-test** scans a
+made-up scene. It reads only the broadcast system information: no voice,
+no messages, no addresses. Details, limits and the API:
+[tetra.md](tetra.md).
 
 ## Gain and sensitivity panel
 

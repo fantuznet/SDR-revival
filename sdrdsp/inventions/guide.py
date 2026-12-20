@@ -36,6 +36,11 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (446.10625e6, "dPMR446 / DMR446 digital channels (446.1-446.2 MHz)"),
         (390e6, "TETRA 380-400 MHz band: identification only, no decoding"),
     ],
+    "tetra": [
+        (420e6, "410-430 MHz: civil TETRA (transport, airports, utilities)"),
+        (460e6, "450-470 MHz: civil TETRA and PMR"),
+        (392.5e6, "390-395 MHz: public-safety downlinks (TETRAPOL in CH/FR, TETRA elsewhere)"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -112,6 +117,7 @@ GET: dict[str, str] = {
     "presence": "python3 -m sdrdsp record rtlsdr 433.92M --rate 1.024M --channel 8k --seconds 300",
     "navaids": "python3 -m sdrdsp record rtlsdr 113M --rate 1.024M --channel 48k --seconds 30",
     "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
+    "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -154,6 +160,9 @@ TIPS: dict[str, str] = {
     "sferics": "VLF needs direct sampling or an upconverter; mains hum masks it indoors.",
     "ism-census": "Only device type, counts and levels are kept; IDs are hashed with a daily salt.",
     "trunk-id": "Identification only: no voice, no decryption.",
+    "tetra": "Broadcast signalling only: no voice, no messages, no addresses, no decryption. "
+    "In CH and FR the 380-400 MHz public-safety networks are TETRAPOL (Polycom), which this "
+    "does not read; trunk-id names them.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",

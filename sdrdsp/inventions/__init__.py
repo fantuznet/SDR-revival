@@ -36,6 +36,7 @@ MODULES = (
     "crystal_tempco",
     "trunk_id",
     "trunk_stats",
+    "tetra_monitor",
     "pmr446",
     "sidereal",
     "refraction",

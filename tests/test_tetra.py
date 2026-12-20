@@ -1,0 +1,244 @@
+"""sdrdsp.tetra: channel coding, PDUs, the receiver, the scan, and osmo-tetra agreement."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from sdrdsp import sigmf_io
+from sdrdsp.tetra import coding, mac, receiver, scan, synth
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+# --- channel coding --------------------------------------------------------
+
+
+@pytest.mark.parametrize("ch", [coding.BSCH, coding.SCH_HD, coding.SCH_F], ids=lambda c: c.name)
+def test_channel_coding_round_trip_with_noise(ch):
+    r = np.random.default_rng(5)
+    seed = coding.scramble_seed(228, 12, 7)
+    msgs = r.integers(0, 2, (40, ch.n_type1)).astype(np.uint8)
+    coded = np.array([ch.encode(m, seed) for m in msgs])
+    assert coded.shape[1] == ch.n_type5
+    soft = (2.0 * coded - 1) + r.normal(0, 0.45, coded.shape)
+    for (bits, ok), m in zip(ch.decode(soft, seed), msgs, strict=True):
+        assert ok and (bits == m).all()
+
+
+def test_wrong_scrambling_code_fails_the_crc():
+    msg = np.random.default_rng(1).integers(0, 2, 124).astype(np.uint8)
+    coded = coding.SCH_HD.encode(msg, coding.scramble_seed(228, 12, 7))
+    [(_, ok)] = coding.SCH_HD.decode(2.0 * coded - 1, coding.scramble_seed(228, 12, 8))
+    assert not ok
+
+
+def test_crc_residue_and_rm_code():
+    t2 = coding.add_crc_tail(np.ones(60, np.uint8))
+    assert coding.crc_ok(t2, 60)
+    t2[3] ^= 1
+    assert not coding.crc_ok(t2, 60)
+    info = np.array([1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1], np.uint8)
+    word = coding.rm3014_encode(info)
+    soft = 2.0 * word - 1
+    soft[[2, 9, 20]] *= -1  # three wrong bits: inside the code's reach
+    bits, errs = coding.rm3014_decode(soft)
+    assert (bits == info).all() and errs == 3
+
+
+def test_scrambler_matches_the_standard_bsch_sequence_start():
+    # BSCH seed (all identity bits zero): the sequence is fixed for every network.
+    seq = coding.scramble_sequence(coding.BSCH_SEED, 32)
+    assert seq.tolist() == coding.scramble_sequence(3, 32).tolist()
+    assert coding.scramble_seed(0, 0, 0) == coding.BSCH_SEED
+
+
+# --- PDUs ------------------------------------------------------------------
+
+
+def test_sync_and_sysinfo_round_trip():
+    s = mac.Sync(mcc=228, mnc=12, colour=7, tn=3, fn=18, mn=42, nwrk_broadcast=2)
+    assert len(s.bits()) == 60
+    assert mac.Sync.parse(s.bits()) == s
+    si = synth.Cell(dl_hz=420.1125e6, encrypted_share=0.5).sysinfo()
+    back = mac.SysInfo.parse(si.bits())
+    assert back == si
+    d = back.describe()
+    assert d["main_carrier_hz"] == 420_112_500 and d["air_encryption"]
+    assert d["uplink_hz"] == 410_112_500  # duplex code 0 in band 4: 10 MHz below
+
+
+def test_raster_and_offsets():
+    assert mac.carrier_fields(419.40625e6) == (4, 776, 1)
+    assert mac.downlink_hz(4, 776, 1) == 419_406_250
+    with pytest.raises(ValueError):
+        mac.carrier_fields(420.001e6)
+
+
+def test_summaries_never_carry_addresses():
+    pdu = mac.resource_header(2) + [1] * 24 + [0] * 100
+    s = mac.summarise(pdu)
+    assert s.kind == "resource" and s.encryption == 2 and not s.extra
+    assert mac.summarise(mac.null_pdu_bits(124)).kind == "null"
+
+
+# --- receiver --------------------------------------------------------------
+
+
+def _cell(**kw):
+    return synth.Cell(mcc=228, mnc=12, colour=7, dl_hz=420.1125e6, **kw)
+
+
+@pytest.mark.parametrize(
+    ("rate", "offset", "snr"),
+    [(144e3, 0.0, 25.0), (250e3, 3_500.0, 12.0), (2.048e6, -400e3, 15.0)],
+)
+def test_receiver_reads_network_cell_load_and_encryption(rate, offset, snr):
+    bits = synth.slot_bits(_cell(encrypted_share=0.3, traffic_share=0.2), 3.0, seed=2)
+    x = synth.iq(bits, rate, offset, snr, seed=2)
+    res = receiver.decode_iq(x, rate, 420.1125e6 - offset, None if offset > -1e5 else offset)
+    assert res["tetra"] and res["bsch_ok"] >= 3
+    assert res["network"]["mcc"] == 228 and res["network"]["country"] == "Switzerland"
+    assert res["network"]["colour_code"] == 7
+    assert res["cell"]["main_carrier_hz"] == 420_112_500 and res["cell"]["is_main_carrier"]
+    assert res["cell"]["air_encryption"]
+    assert res["encryption"] == "mixed: some signalling encrypted"
+    assert 0.1 < res["traffic_share"] < 0.35
+    assert 0.15 < res["signalling"]["encrypted_share"] < 0.5
+    assert abs(res["frequency_hz"] - 420.1125e6) < 30
+    text = json.dumps(res)
+    assert "address" not in text and "ssi" not in text.lower()
+
+
+def test_receiver_survives_clock_drift_and_says_no_on_noise():
+    bits = synth.slot_bits(_cell(), 3.0)
+    x = synth.iq(bits, 250e3, 0, 18)
+    n = len(x)
+    idx = np.arange(0, n - 1, 1.00002)  # a 20 ppm sample clock
+    drifted = np.interp(idx, np.arange(n), x.real) + 1j * np.interp(idx, np.arange(n), x.imag)
+    res = receiver.decode_iq(drifted, 250e3)
+    assert res["tetra"] and res["signalling"]["crc_failures"] == 0
+    noise = np.random.default_rng(3).normal(0, 1, (2, 250_000))
+    res = receiver.decode_iq(noise[0] + 1j * noise[1], 250e3)
+    assert not res["tetra"] and "network" not in res
+
+
+def test_traffic_slots_are_counted_not_decoded():
+    bits = synth.slot_bits(_cell(traffic_share=0.6), 3.0, seed=4)
+    res = receiver.decode_iq(synth.iq(bits, 144e3, 0, 30), 144e3)
+    assert res["slot_usage"]["traffic"] > 50
+    assert res["signalling"]["crc_failures"] == 0  # no traffic slot went to the decoder
+
+
+def test_clear_cell():
+    res = receiver.decode_iq(synth.iq(synth.slot_bits(_cell(), 2.5), 144e3, 0, 30), 144e3)
+    assert res["encryption"] == "clear: no air-interface encryption offered or seen"
+
+
+# --- scan ------------------------------------------------------------------
+
+
+def test_scan_finds_neighbouring_carriers_and_networks():
+    cells = [
+        (_cell(la=7), 0.0),
+        (synth.Cell(mcc=228, mnc=12, colour=7, dl_hz=420.1375e6, la=7), -3.0),
+        (synth.Cell(mcc=208, mnc=2, colour=9, dl_hz=419.40625e6, la=300), -12.0),
+    ]
+    x = synth.scene(cells, 420e6, rate=2.048e6, seconds=2.5, snr_db=30)
+    x = x * np.exp(2j * np.pi * 1700 * np.arange(len(x)) / 2.048e6)
+    res = scan.scan_iq(x, 2.048e6, 420e6)
+    mains = sorted(c["cell"]["main_carrier_hz"] for c in res["carriers"] if c.get("cell"))
+    assert mains == [419_406_250, 420_112_500, 420_137_500]
+    assert {n["mcc"] for n in res["networks"]} == {208, 228}
+    ppm = [c["radio_error_ppm"] for c in res["carriers"] if "radio_error_ppm" in c]
+    assert ppm and all(abs(p - 1700 / 420e6 * 1e6) < 0.2 for p in ppm)
+
+
+def test_scan_budget_caps_the_carriers():
+    cells = [(synth.Cell(dl_hz=420e6 + k * 50e3, mnc=k + 1), 0.0) for k in range(4)]
+    x = synth.scene(cells, 420.1e6, rate=1.024e6, seconds=1.5)
+    res = scan.scan_iq(x, 1.024e6, 420.1e6, max_carriers=2)
+    assert res["decoded"] == 2 and res["capped"]
+
+
+# --- CLI, invention, panel entry point -------------------------------------
+
+
+def _sdrdsp(*args, check=True):
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    p = subprocess.run(
+        [sys.executable, "-m", "sdrdsp", *args], capture_output=True, text=True, env=env, cwd=ROOT
+    )
+    if check:
+        assert p.returncode == 0, p.stderr + p.stdout
+    return p
+
+
+def test_cli_synth_decode_scan_and_demo(tmp_path):
+    base = tmp_path / "t"
+    _sdrdsp("tetra", "synth", str(base), "--freq", "420.1125M", "--centre", "420.2M",
+            "--rate", "1.024M", "--encrypted", "1", "--mcc", "228", "--mnc", "5")  # fmt: skip
+    meta = str(base) + ".sigmf-meta"
+    one = json.loads(_sdrdsp("tetra", "decode", meta, "--freq", "420.1125M").stdout)
+    assert one["network"]["mnc"] == 5 and one["encryption"] == "signalling encrypted"
+    many = json.loads(_sdrdsp("tetra", "scan", meta).stdout)
+    assert many["tetra_carriers"] == 1
+    assert json.loads(_sdrdsp("tetra", "demo").stdout)["ok"]
+    assert json.loads(_sdrdsp("tetra", "bands").stdout)["bands"][1]["band"] == "410-430 MHz"
+    bad = _sdrdsp("tetra", "scan", meta, "--max", "0", check=False)
+    assert bad.returncode == 2 and "error" in json.loads(bad.stdout)
+
+
+def test_invention_run_and_demo(tmp_path):
+    from sdrdsp.inventions import tetra_monitor
+
+    assert tetra_monitor.demo()["ok"]
+    x = synth.iq(synth.slot_bits(_cell(), 2.0), 250e3, 0, 25)
+    meta = str(sigmf_io.write_samples(tmp_path / "r", x, 250e3, 420.1125e6))
+    res = tetra_monitor.run(meta, {})
+    assert res["tetra_carriers"] == 1 and res["networks"][0]["network"] == "228-12"
+    with pytest.raises(ValueError, match=r"1\.1 s"):
+        tetra_monitor.run(str(sigmf_io.write_samples(tmp_path / "s", x[:100_000], 250e3, 0)), {})
+    with pytest.raises(ValueError, match="max"):
+        tetra_monitor.run(meta, {"max": "lots"})
+
+
+def test_no_decryption_or_voice_code_in_the_package():
+    src = "\n".join(p.read_text() for p in (ROOT / "sdrdsp" / "tetra").glob("*.py"))
+    assert not re.search(r"def\s+\w*(decrypt|tea[1-4]|keystream|speech|acelp)", src, re.I)
+
+
+# --- osmo-tetra agreement (CI builds tetra-rx; skipped where it is missing) ----
+
+
+def _tetra_rx() -> str | None:
+    return os.environ.get("TETRA_RX") or shutil.which("tetra-rx")
+
+
+@pytest.mark.skipif(_tetra_rx() is None, reason="osmo-tetra tetra-rx not installed")
+def test_osmo_tetra_reads_our_signal(tmp_path):
+    cell = synth.Cell(mcc=228, mnc=12, colour=7, dl_hz=420.1125e6, encrypted_share=0.4)
+    bits = synth.slot_bits(cell, 3.0, seed=9)
+    path = tmp_path / "t.bits"
+    bits.tofile(path)
+    out = subprocess.run(
+        [_tetra_rx(), str(path)], capture_output=True, text=True, timeout=120
+    ).stdout
+    syncs = re.findall(r"TMB-SAP SYNC CC \S+\(0x(\w+)\).*MCC \S+\((\d+)\) MNC \S+\((\d+)\)", out)
+    assert syncs and all((int(c, 16), int(m), int(n)) == (7, 228, 12) for c, m, n in syncs)
+    si = re.findall(r"BNCH SYSINFO \(DL (\d+) Hz, UL (\d+) Hz\), service_details 0x(\w+)", out)
+    assert si and si[0][:2] == ("420112500", "410112500")
+    assert int(si[0][2], 16) == cell.sysinfo().services
+    encr = {int(e) for e in re.findall(r"RESOURCE Encr=(\d)", out)}
+    assert 0 in encr and encr & {1, 2, 3}
+    # And our own receiver reads the same bits after modulation.
+    res = receiver.decode_iq(synth.iq(bits, 144e3, 0, 30), 144e3)
+    assert res["network"]["mnc"] == 12
