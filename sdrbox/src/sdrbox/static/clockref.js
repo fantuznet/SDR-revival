@@ -123,10 +123,89 @@
         p.alive ? "ok-text" : "muted");
     }
     for (const u of res.usb || []) {
-      line(`USB ${u.vendor_id}:${u.product_id} ${u.maker} ${u.product || "(no product name)"}: plugged in, lock state not read`);
+      const read = String(u.lock || "").startsWith("read");
+      line(`USB ${u.vendor_id}:${u.product_id} ${u.maker} ${u.product || "(no product name)"}: plugged in, ${read ? "lock read over USB HID below" : "lock state not read"}`);
     }
     if (!(res.pps || []).length && !(res.usb || []).length) line("No kernel PPS source and no Leo Bodnar or u-blox USB device.", "muted");
     line(res.limits.gpsd, "muted");
+    bodnar(res);
+  }
+
+  // Leo Bodnar GPS clock (LBE-1418 / Mini): lock, outputs and, with editing, a settings form.
+  function bodnar(res) {
+    const out = $("clk-gnss");
+    const feeds = res.gpsdo_feeds || {};
+    for (const g of res.bodnar || []) {
+      const block = out.appendChild(el("div"));
+      block.style.margin = "8px 0";
+      const st = g.status || {};
+      let head = `Leo Bodnar ${g.model}`;
+      if (g.serial) head += ` s/n ${g.serial}`;
+      if (g.firmware) head += `, firmware ${g.firmware}`;
+      const title = block.appendChild(el("div", head));
+      if (st.sat_lock !== null && st.sat_lock !== undefined) {
+        title.append(" ");
+        title.appendChild(el("span", st.sat_lock ? "GPS locked" : "GPS not locked", `tag ${st.sat_lock ? "ok" : "fail"}`));
+        title.append(" ");
+        title.appendChild(el("span", st.pll_lock ? "PLL locked" : "PLL not locked", `tag ${st.pll_lock ? "ok" : "fail"}`));
+        block.appendChild(el("div", `Signal lost ${st.loss_count} times since power-up.`, "muted"));
+      }
+      if (g.error) block.appendChild(el("div", g.error, g.supported ? "warn-text" : "muted"));
+      const s = g.settings;
+      if (!s) continue;
+      for (const o of s.outputs) {
+        const fed = (feeds[o.n] || feeds[String(o.n)] || []).join(", ");
+        block.appendChild(el("div", `Output ${o.n}: ${o.text} ${o.enabled ? "on" : "OFF"}${fed ? " → " + fed : ""}`,
+          fed && (!o.enabled || o.hz !== 10e6) ? "warn-text" : ""));
+      }
+      block.appendChild(el("div", `Drive ${s.drive_ma} mA, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`, "muted"));
+      if (res.editing && g.supported) block.appendChild(bodnarForm(g));
+    }
+    if ((res.bodnar || []).length) line(res.limits.bodnar, "muted");
+  }
+
+  function bodnarForm(g) {
+    const s = g.settings;
+    const form = el("div", "", "row");
+    form.style.cssText = "align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px";
+    const field = (label, value) => {
+      const input = el("input");
+      input.value = value;
+      input.size = 10;
+      input.setAttribute("aria-label", label);
+      form.append(el("span", label, "small"), input);
+      return input;
+    };
+    const f1 = field("Output 1", s.outputs[0].text);
+    const f2 = g.outputs > 1 ? field("Output 2", s.outputs[1].text) : null;
+    const drive = el("select");
+    drive.setAttribute("aria-label", "Drive strength");
+    for (const ma of [8, 16, 24, 32]) drive.add(new Option(`${ma} mA`, String(ma)));
+    drive.value = String(s.drive_ma);
+    form.append(el("span", "Drive", "small"), drive);
+    const status = el("span", "", "small");
+    status.setAttribute("role", "status");
+    const send = async (dry) => {
+      const body = {serial: g.serial, drive_ma: Number(drive.value), dry_run: dry};
+      if (f1.value !== s.outputs[0].text) body.f1 = f1.value;
+      if (f2 && f2.value !== s.outputs[1].text) body.f2 = f2.value;
+      status.textContent = dry ? "Planning…" : "Writing…";
+      const r = await api("/api/gpsdo/settings", {method: "POST", json: body});
+      const res = await r.json();
+      if (!r.ok) { status.textContent = String(res.detail || r.statusText); return; }
+      const outs = res.result.new.outputs.map((o) => `${o.n}: ${o.text}`).join(", ");
+      if (dry) { status.textContent = `Would set ${outs}, ${res.result.new.drive_ma} mA.`; return; }
+      show(res);
+      status.textContent = res.result.sent.length ? `Written and read back: ${outs}.` : "Nothing changed.";
+    };
+    const check = el("button", "Check plan", "small");
+    check.type = "button";
+    check.onclick = () => send(true);
+    const write = el("button", "Write to GPS clock", "small");
+    write.type = "button";
+    write.onclick = () => send(false);
+    form.append(check, write, status);
+    return form;
   }
 
   function show(res) {

@@ -1,10 +1,14 @@
-# sdr-box: the five radios in this box are readable and writable by group plugdev.
+# sdr-box: the five radios in this box (and a Leo Bodnar GPS clock) are readable and writable by group plugdev.
 # The driver packages add seat (uaccess) access for desktop users; this rule is
 # for service users without a seat, such as `sdr` running sdrbox.service.
 # power/control "on" keeps each radio out of USB autosuspend even when the
 # global usbcore.autosuspend setting (tmpfiles-sdr-box.conf) came after the
 # radio was plugged in: a suspended radio wakes with a reset.
 # IDs as in scripts/lib.sh.
+# Leo Bodnar GPS reference clocks (LBE-1418 two-output 2210, Mini 2211): their
+# hidraw node, so `sdrbox gpsdo` and the dashboard read lock state without root.
+# Only these product ids: the maker's joystick boards share vendor id 1dd2.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1dd2", ATTRS{idProduct}=="2210|2211", MODE="0660", GROUP="plugdev"
 SUBSYSTEM!="usb", GOTO="sdr_box_end"
 ENV{DEVTYPE}!="usb_device", GOTO="sdr_box_end"
 # RTL-SDR Blog V3 and NooElec NESDR (RTL2832U), and sticks with the chip's other ID

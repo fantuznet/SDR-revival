@@ -1,0 +1,358 @@
+"""Leo Bodnar GPS clock (bodnar.py) against a fake HID transport.
+
+The reports follow hamarituc/lbgpsdo and bvernoux/lbe-142x; no physical
+device is attached in CI, so these tests prove the encoding, the planner,
+the guards and the budgets, not behaviour on real hardware."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from sdrbox import bodnar
+from sdrbox import config as cfg
+
+# lbgpsdo's examples/25_10.json: output 1 = 10 MHz, output 2 = 25 MHz.
+EXAMPLE = {
+    "out1": True, "out2": True, "level": 0, "fin": 6000000, "n3": 3, "n2_hs": 10,
+    "n2_ls": 270, "n1_hs": 9, "nc1_ls": 60, "nc2_ls": 24, "skew": 0, "bw": 15,
+}  # fmt: skip
+
+
+def report(s: bodnar.Settings) -> bytes:
+    """The feature report the device would answer with for these settings."""
+    cmd = bytearray(s.pll_command()[1:])  # the PLL command minus report id and opcode...
+    buf = bytearray(bodnar.REPORT_SIZE)
+    buf[2:21] = cmd[1:20]  # ...shares offsets 2..20 with the settings report
+    buf[0] = (1 if s.out1 else 0) | (2 if s.out2 else 0)
+    buf[1] = s.level
+    return bytes(buf)
+
+
+class FakeHid:
+    """A Leo Bodnar clock that applies the commands it receives."""
+
+    def __init__(self, settings: bodnar.Settings, status=(3, 0x00), frames=None, lie=False):
+        self.settings = settings
+        self.status = status
+        self.frames = frames
+        self.sent: list[bytes] = []
+        self.closed = False
+        self.lie = lie
+
+    def __call__(self, path):  # used as the opener
+        self.closed = False
+        return self
+
+    def get_feature(self, report_id, size):
+        assert report_id == bodnar.FEATURE_REPORT_ID and size == bodnar.REPORT_SIZE
+        return report(self.settings)
+
+    def set_feature(self, data):
+        assert len(data) == bodnar.REPORT_SIZE and data[0] == 0
+        self.sent.append(bytes(data))
+        if self.lie:
+            return
+        cmd, s = data[1], self.settings
+        if cmd == bodnar.CMD_OUTPUT:
+            self.settings = bodnar.replace(s, out1=bool(data[2] & 1), out2=bool(data[2] & 2))
+        elif cmd == bodnar.CMD_LEVEL:
+            self.settings = bodnar.replace(s, level=data[2])
+        elif cmd == bodnar.CMD_PLL:
+            got = bodnar.Settings.decode(bytes([0, 0]) + bytes(data[2:]))
+            self.settings = bodnar.replace(got, out1=s.out1, out2=s.out2, level=s.level)
+
+    def read_input(self, size, timeout):
+        if self.frames is not None:
+            return self.frames.pop(0) if self.frames else b""
+        return bytes(self.status) + b"\xff" * 62
+
+    def close(self):
+        self.closed = True
+
+
+def device(pid=bodnar.CLASSIC, serial="0C7B12345678"):
+    return bodnar.DeviceInfo("/dev/hidraw3", pid, "GPS Reference Clock", serial, "1.9", "1-2")
+
+
+SETTINGS = bodnar.Settings(**EXAMPLE)
+
+
+def test_example_settings_decode_and_plan():
+    s = bodnar.Settings.decode(report(SETTINGS))
+    assert s == SETTINGS
+    assert (s.f3, s.fosc, s.fout1, s.fout2) == (2_000_000, 5_400_000_000, 10_000_000, 25_000_000)
+    assert s.problems() == [] and s.drive_ma == 8
+    assert s.to_json() == EXAMPLE  # lbgpsdo backup format round trip
+    assert bodnar.Settings.from_json(EXAMPLE) == s
+
+
+def test_pll_command_layout_matches_lbgpsdo():
+    cmd = SETTINGS.pll_command()
+    assert cmd[0] == 0 and cmd[1] == bodnar.CMD_PLL and len(cmd) == 60
+    assert cmd[2:5] == (6_000_000).to_bytes(3, "little")
+    assert cmd[5:8] == (3 - 1).to_bytes(3, "little")
+    assert cmd[8] == 10 - 4 and cmd[12] == 9 - 4
+    assert cmd[9:12] == (270 - 1).to_bytes(3, "little")
+    assert cmd[13:16] == (60 - 1).to_bytes(3, "little") and cmd[16:19] == (24 - 1).to_bytes(
+        3, "little"
+    )
+    assert cmd[19] == 0 and cmd[20] == 15
+
+
+@pytest.mark.parametrize(
+    "f1,f2",
+    [(10_000_000, None), (10_000_000, 25_000_000), (10_000_000, 7_000_000), (450, None),
+     (1_000_000, None), (27_000_000, None), (432_000_000, None), (800_000_000, None)],
+)  # fmt: skip
+def test_planner_is_exact_and_valid(f1, f2):
+    s = bodnar.plan(f1, f2, current=SETTINGS)
+    assert s.problems() == []
+    assert s.fout1 == f1
+    if f2:
+        assert s.fout2 == f2
+    assert s.fin == SETTINGS.fin  # keeps the GPS frequency already in the device
+
+
+def test_planner_keeps_output_2_when_only_output_1_changes():
+    s = bodnar.plan(10_000_000, current=SETTINGS)
+    assert s.fout2 == 25_000_000
+
+
+def test_planner_refuses_impossible_pairs_and_ranges():
+    with pytest.raises(bodnar.BodnarError, match="outside"):
+        bodnar.plan(100)
+    with pytest.raises(bodnar.BodnarError, match="outside"):
+        bodnar.plan(900_000_000)
+    with pytest.raises(bodnar.BodnarError, match="no divider plan"):
+        bodnar.plan(800_000_000, 799_999_999)
+
+
+def test_problems_flag_bad_dividers_and_ranges():
+    assert any("N2_LS" in p for p in bodnar.replace(SETTINGS, n2_ls=271).problems())
+    assert any("NC1_LS" in p for p in bodnar.replace(SETTINGS, nc1_ls=3).problems())
+    assert any("oscillator" in p for p in bodnar.replace(SETTINGS, n2_ls=200).problems())
+    with pytest.raises(bodnar.BodnarError, match="unknown"):
+        bodnar.Settings.from_json(EXAMPLE | {"x": 1})
+    with pytest.raises(bodnar.BodnarError, match="whole number"):
+        bodnar.Settings.from_json(EXAMPLE | {"fin": "6M"})
+
+
+def test_status_bits_and_snapshot_closes_the_device():
+    fake = FakeHid(SETTINGS, status=(7, 0x01))
+    rows = bodnar.snapshot([device()], fake)
+    st = rows[0]["status"]
+    assert st["sat_lock"] is False and st["pll_lock"] is True and st["loss_count"] == 7
+    assert st["locked"] is False and fake.closed
+    assert rows[0]["settings"]["outputs"][1]["text"] == "25 MHz"
+
+
+def test_status_bit_7_frames_still_carry_lock_bits():
+    # bvernoux: bit 7 = the rest is UBX data; bits 0/1 are valid on every frame.
+    fake = FakeHid(SETTINGS, frames=[b"", b"\x02\x80\xb5\x62"])
+    st = bodnar.read_status(fake, timeout=1.0)
+    assert st.sat_lock and st.pll_lock and st.loss_count == 2
+
+
+def test_status_read_is_bounded_in_time_and_frames():
+    t = [0.0]
+
+    def clock():
+        t[0] += 0.3
+        return t[0]
+
+    fake = FakeHid(SETTINGS, frames=[b"\x00"] * 100)  # short frames forever
+    st = bodnar.read_status(fake, timeout=1.0, clock=clock)
+    assert st.sat_lock is None and "within 1 s" in st.error
+    assert len(fake.frames) > 90  # stopped by the time budget, not by draining
+
+
+def test_unsupported_newer_model_is_listed_not_opened():
+    def opener(path):
+        raise AssertionError("must not open")
+
+    rows = bodnar.snapshot([device(pid="2444")], opener)
+    assert rows[0]["model"] == "LBE-1421" and not rows[0]["supported"]
+    assert "different command set" in rows[0]["error"]
+
+
+def test_open_failure_is_reported_not_raised():
+    def opener(path):
+        raise bodnar.BodnarError("no permission to open /dev/hidraw3")
+
+    rows = bodnar.snapshot([device()], opener)
+    assert rows[0]["status"] is None and "permission" in rows[0]["error"]
+
+
+def test_apply_writes_only_changes_in_order_and_verifies():
+    fake = FakeHid(SETTINGS)
+    res = bodnar.apply(device(), bodnar.Change(drive_ma=24), opener=fake, sleep=lambda s: None)
+    assert res["sent"] == ["drive level"] and [c[1] for c in fake.sent] == [bodnar.CMD_LEVEL]
+    assert fake.settings.level == 2 and fake.closed
+
+    fake = FakeHid(SETTINGS)
+    res = bodnar.apply(
+        device(),
+        bodnar.Change(f1=10_000_000, f2=5_000_000, out2=False),
+        opener=fake,
+        sleep=lambda s: None,
+    )
+    assert res["sent"] == ["PLL dividers", "output enables"]
+    assert fake.settings.fout2 == 5_000_000 and not fake.settings.out2
+
+
+def test_apply_dry_run_writes_nothing():
+    fake = FakeHid(SETTINGS)
+    res = bodnar.apply(device(), bodnar.Change(f1=12_000_000), dry_run=True, opener=fake)
+    assert fake.sent == [] and res["new"]["outputs"][0]["text"] == "12 MHz"
+
+
+def test_apply_detects_a_device_that_ignored_the_write():
+    fake = FakeHid(SETTINGS, lie=True)
+    with pytest.raises(bodnar.BodnarError, match="different settings"):
+        bodnar.apply(device(), bodnar.Change(drive_ma=32), opener=fake, sleep=lambda s: None)
+    assert fake.closed
+
+
+def test_feeds_guard_protects_radios_on_the_cable():
+    feeds = {1: ["airspy", "hackrf"]}
+    fake = FakeHid(SETTINGS)
+    with pytest.raises(bodnar.BodnarError, match="airspy, hackrf: they take 10 MHz"):
+        bodnar.apply(device(), bodnar.Change(f1=12_000_000), feeds=feeds, opener=fake)
+    with pytest.raises(bodnar.BodnarError, match="switching it off"):
+        bodnar.apply(device(), bodnar.Change(out1=False), feeds=feeds, opener=fake)
+    assert fake.sent == []
+    # output 2 is free to change; --force overrides
+    bodnar.apply(
+        device(), bodnar.Change(f2=5_000_000), feeds=feeds, opener=fake, sleep=lambda s: None
+    )
+    res = bodnar.apply(
+        device(),
+        bodnar.Change(out1=False),
+        feeds=feeds,
+        force=True,
+        opener=fake,
+        sleep=lambda s: None,
+    )
+    assert res["warnings"] and not fake.settings.out1
+
+
+def test_mini_has_one_output():
+    fake = FakeHid(SETTINGS)
+    with pytest.raises(bodnar.BodnarError, match="one output"):
+        bodnar.apply(device(pid=bodnar.MINI), bodnar.Change(f2=5_000_000), opener=fake)
+    with pytest.raises(bodnar.BodnarError, match="output must be"):
+        bodnar.identify(device(pid=bodnar.MINI), 2, fake)
+
+
+def test_identify_sends_the_blink_command():
+    fake = FakeHid(SETTINGS)
+    bodnar.identify(device(), 2, fake)
+    assert fake.sent[0][1:3] == bytes([bodnar.CMD_IDENTIFY, 2]) and fake.closed
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs names use ':'")
+def test_find_reads_sysfs_and_skips_joysticks(tmp_path):
+    def hid(name, hid_id, uniq="", usbdir="1-2"):
+        usb = tmp_path / "devices" / usbdir
+        node = usb / f"{usbdir}:1.0" / f"0003:{hid_id}.0001"
+        node.mkdir(parents=True)
+        (usb / "bcdDevice").write_text("0109\n")
+        (node / "uevent").write_text(
+            f"HID_ID=0003:{hid_id}\nHID_NAME=Leo Bodnar\x1b GPS\nHID_UNIQ={uniq}\n"
+        )
+        (tmp_path / "class").mkdir(exist_ok=True)
+        (tmp_path / "class" / name).mkdir()
+        (tmp_path / "class" / name / "device").symlink_to(node)
+
+    hid("hidraw0", "00001DD2:00002210", "ABC123", "1-2")
+    hid("hidraw1", "00001DD2:00001001", "", "1-3")  # a Leo Bodnar joystick board
+    hid("hidraw2", "00001DD2:00002444", "X", "1-4")
+    got = bodnar.find(tmp_path / "class", Path("/dev"))
+    assert [(d.path, d.product_id, d.serial, d.firmware) for d in got] == [
+        ("/dev/hidraw0", "2210", "ABC123", "1.9"),
+        ("/dev/hidraw2", "2444", "X", "1.9"),
+    ]
+    assert got[0].name == "Leo Bodnar GPS" and got[0].usb_port == "1-2"
+    assert bodnar.find(tmp_path / "missing") == []
+
+
+def test_conf_parsing_and_stations_file_check(tmp_path):
+    conf = bodnar.parse_conf(
+        {"serial": "ABC", "feeds": {1: ["airspy"], "2": "hackrf"}}, ["airspy", "hackrf"]
+    )
+    assert conf.feeds == {1: ["airspy"], 2: ["hackrf"]}
+    for bad, words in (
+        ([], "mapping"),
+        ({"feeds": {3: []}}, "1 or 2"),
+        ({"feeds": {1: ["nope"]}}, "not a device"),
+        ({"feeds": {1: ["airspy"], 2: ["airspy"]}}, "both outputs"),
+        ({"colour": 1}, "unknown"),
+    ):
+        with pytest.raises(ValueError, match=words):
+            bodnar.parse_conf(bad, ["airspy", "hackrf"])
+    with pytest.raises(cfg.ConfigError, match="not a device"):
+        cfg.parse({"devices": {}, "stations": {}, "gpsdo": {"feeds": {1: ["ghost"]}}})
+
+
+def test_health_lines():
+    rows = bodnar.snapshot([device()], FakeHid(SETTINGS, status=(1, 0x00)))
+    conf = bodnar.GpsdoConf(feeds={1: ["airspy"], 2: ["hackrf"]})
+    got = bodnar.health_lines(rows, conf, [])
+    assert got[0][0] == "PASS"
+    # output 2 gives 25 MHz but feeds a radio that takes 10 MHz
+    assert got[1][0] == "WARN" and "output 2 feeds hackrf" in got[1][1]
+    rows = bodnar.snapshot([device()], FakeHid(SETTINGS, status=(4, 0x03)))
+    got = bodnar.health_lines(rows, bodnar.GpsdoConf(), ["airspy"])
+    assert got == [
+        ("WARN", "GPS and PLL not locked: the outputs are not GPS-disciplined now; "
+         "radios on this reference: airspy")
+    ]  # fmt: skip
+    # a configured serial that does not match: not judged
+    assert bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), []) == []
+
+
+def test_cli_status_plan_set_backup_restore(tmp_path):
+    fake = FakeHid(SETTINGS)
+    config = tmp_path / "stations.yaml"
+    config.write_text("devices: {}\nstations: {}\n")
+    base = ["--config", str(config)]
+
+    def run(*argv):
+        from sdrbox import cli
+
+        args = cli.build_parser().parse_args(["gpsdo", *base, *argv])
+        out = io.StringIO()
+        code = bodnar.cmd_gpsdo(args, out, opener=fake, finder=lambda: [device()])
+        return code, out.getvalue()
+
+    code, text = run("status")
+    assert code == 0 and "GPS locked, PLL locked, signal lost 3 times" in text
+    assert "output 2: 25 MHz on" in text
+    code, text = run("plan", "10M", "25M")
+    assert code == 0 and "output 2: 25 MHz" in text and fake.sent == []
+    code, text = run("set", "--out1", "10M", "--drive", "16", "--dry-run")
+    assert code == 0 and "would write" in text and fake.sent == []
+    code, text = run("set", "--drive", "16")
+    assert code == 0 and "read back and verified" in text and fake.settings.level == 1
+    code, text = run("set")
+    assert code == 1 and "nothing to change" in text
+    backup = tmp_path / "b.json"
+    assert run("backup", str(backup))[0] == 0
+    assert json.loads(backup.read_text())["level"] == 1
+    backup.write_text(json.dumps(EXAMPLE))
+    code, text = run("restore", str(backup))
+    assert code == 0 and fake.settings == SETTINGS
+    code, text = run("identify", "off")
+    assert code == 0 and fake.sent[-1][1:3] == bytes([bodnar.CMD_IDENTIFY, 0])
+
+
+def test_hz_text():
+    assert bodnar._hz(10_000_000) == "10 MHz"
+    assert bodnar._hz(Fraction(10_000_000, 3)).endswith("(not exact)")
+    assert bodnar._hz(450) == "450 Hz"
