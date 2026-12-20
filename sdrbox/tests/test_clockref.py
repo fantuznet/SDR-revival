@@ -345,8 +345,11 @@ def test_usb_gnss_presence_only(tmp_path):
     assert [g["path"] for g in got] == ["1-1.2", "1-1.3"]
     assert got[0]["maker"] == "Leo Bodnar Electronics"
     assert got[0]["product"] == "Mini GPS Reference Clock[2J"  # control characters dropped
-    assert all(g["lock"].startswith("not read") for g in got)
+    # The Mini (1dd2:2211) is read over USB HID by bodnar.py; u-blox stays presence only.
+    assert got[0]["lock"].startswith("read over USB HID")
+    assert got[1]["lock"].startswith("not read")
     lines = gpsdo.summary(gpsdo.read_gpsd(gpsdo.GpsdTarget(enabled=False)), [], got)
+    assert "lock read over USB HID below" in lines[-2]
     assert "lock state not read" in lines[-1]
 
 
@@ -731,6 +734,7 @@ def api(tmp_path, example_config_path):
         proc=tmp_path / "proc",
         sysfs=tmp_path / "usb",
         pps_root=tmp_path / "pps",
+        bodnar_reader=lambda: [],
     )
     ext.attach(m)
     app = FastAPI()

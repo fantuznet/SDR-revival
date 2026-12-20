@@ -30,6 +30,8 @@ GPSDO information (gpsd, kernel PPS, known USB devices) comes from gpsdo.py.
     sdrbox clock --cached            report the last readings, open nothing
     GET  /api/clock                  last readings, GPSDO status (opens no radio)
     POST /api/clock/probe            probe the idle configured radios now
+    POST /api/gpsdo/settings         change a Leo Bodnar GPS clock's outputs (--allow-edit)
+    POST /api/gpsdo/identify         blink one of its output LEDs (--allow-edit)
 """
 
 from __future__ import annotations
@@ -48,8 +50,8 @@ from typing import Any
 
 import yaml
 
+from . import bodnar, gpsdo, oscompat
 from . import firmware as fw
-from . import gpsdo, oscompat
 from .extensions import Extension
 from .inventory import Device
 from .leases import Lease
@@ -94,7 +96,14 @@ LIMITS = {
         "Fix, satellites and PPS of the GNSS receiver gpsd uses. That is the GPSDO's own "
         "receiver only if gpsd talks to the GPSDO; it says nothing about the 10 MHz cable."
     ),
-    "usb": "Leo Bodnar (1dd2) and u-blox (1546) USB devices: presence only, lock not read.",
+    "usb": (
+        "u-blox (1546) and other Leo Bodnar (1dd2) USB devices: presence only. The Leo Bodnar "
+        "GPS clocks 1dd2:2210 (LBE-1418) and 1dd2:2211 (Mini) are read over USB HID below."
+    ),
+    "bodnar": (
+        "GPS and PLL lock come from the GPS clock's own status report. They say the outputs are "
+        "disciplined, not that a cable reaches a radio: gpsdo: feeds: in the stations file says that."
+    ),
 }
 
 
@@ -431,11 +440,13 @@ def gnss_info(
     reader: Callable[[gpsdo.GpsdTarget], dict] = gpsdo.read_gpsd,
     sysfs: Path = gpsdo.SYSFS_USB,
     pps_root: Path = gpsdo.SYSFS_PPS,
+    bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
 ) -> dict:
     return {
         "gpsd": reader(target),
         "pps": gpsdo.kernel_pps(pps_root),
         "usb": gpsdo.usb_gnss(sysfs),
+        "bodnar": bodnar_reader(),
     }
 
 
@@ -472,6 +483,8 @@ def write_text(rep: dict, readings: list[Reading], out, notes: Iterable[str] = (
         out.write(f": {d['note']}\n" if d["note"] else "\n")
     out.write("GPSDO and GNSS\n")
     for line in gpsdo.summary(rep["gpsd"], rep["pps"], rep["usb"]):
+        out.write(f"  {line}\n")
+    for line in bodnar.summary(rep.get("bodnar") or [], rep.get("gpsdo_feeds")):
         out.write(f"  {line}\n")
     if not rep["pps"] and not rep["usb"]:
         out.write("  no kernel PPS source, no Leo Bodnar or u-blox USB device\n")
@@ -519,6 +532,7 @@ def cmd_clock(
     pps_root: Path = gpsdo.SYSFS_PPS,
     cache: Cache | None = None,
     now: Callable[[], float] = time.time,
+    bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
 ) -> int:
     cache = cache or Cache()
     conf, problem = _load_config(getattr(args, "config", None))
@@ -535,7 +549,14 @@ def cmd_clock(
         readings = readings_from(radios, cache, now())
         cache.save(readings)
     devices = match_devices(readings, conf.devices if conf else {})
-    rep = report(readings, devices, gnss_info(target, gpsd_reader, sysfs, pps_root), now())
+    rep = report(
+        readings, devices, gnss_info(target, gpsd_reader, sysfs, pps_root, bodnar_reader), now()
+    )
+    try:
+        feeds = bodnar.parse_conf(conf.sections.get("gpsdo") if conf else None).feeds
+    except ValueError:
+        feeds = {}  # `sdrbox check` reports it
+    rep["gpsdo_feeds"] = feeds
     if args.json:
         out.write(json.dumps(rep | {"notes": notes}, indent=2) + "\n")
     else:
@@ -648,9 +669,18 @@ class ClockExtension(Extension):
         sysfs: Path = gpsdo.SYSFS_USB,
         pps_root: Path = gpsdo.SYSFS_PPS,
         now: Callable[[], float] = time.time,
+        gpsdo_conf: bodnar.GpsdoConf | None = None,
+        bodnar_reader: Callable[[], list[dict]] = bodnar.snapshot,
+        bodnar_finder: Callable[[], list[bodnar.DeviceInfo]] = bodnar.find,
+        bodnar_opener: bodnar.Opener = bodnar.HidrawTransport,
     ) -> None:
         self.manager = manager
         self.target = target
+        self.gpsdo_conf = gpsdo_conf or bodnar.GpsdoConf()
+        self.bodnar_reader = bodnar_reader
+        self.bodnar_finder = bodnar_finder
+        self.bodnar_opener = bodnar_opener
+        self._gpsdo_lock = threading.Lock()  # one GPS clock change at a time
         self.cache = cache or Cache()
         self.stations_file = stations_file
         self._verified: dict[str, tuple[Any, float]] = {}
@@ -755,7 +785,13 @@ class ClockExtension(Extension):
         with self._gnss_lock:
             t = self.now()
             if self._gnss is None or t - self._gnss[0] >= GPSD_EVERY:
-                info = gnss_info(self.target, self.gpsd_reader, self.sysfs, self.pps_root)
+                info = gnss_info(
+                    self.target,
+                    self.gpsd_reader,
+                    self.sysfs,
+                    self.pps_root,
+                    (lambda: []) if self.is_simulated() else self.bodnar_reader,
+                )
                 self._gnss = (self.now(), info)
             return self._gnss[1]
 
@@ -806,6 +842,7 @@ class ClockExtension(Extension):
             row["editable"] = self._can_edit(name, r)
             devices.append(row)
         rep = report(readings, devices, self.gnss(), now, resolved=True)
+        rep["gpsdo_feeds"] = self.gpsdo_conf.feeds
         rep["simulated"] = sim
         rep["last_probe"] = self.last_probe
         rep["observed"] = sum(r.live for r in readings)
@@ -969,6 +1006,80 @@ class ClockExtension(Extension):
             self._probe_lock.release()
         return self.view()
 
+    # -- Leo Bodnar GPS clock ------------------------------------------------------
+    def _gpsdo_device(self, serial: str | None) -> bodnar.DeviceInfo:
+        if self.is_simulated():
+            raise ClockError("Simulated radios: no GPS clock is changed.", 403)
+        if not self.stations_file or self.stations_file.writable():
+            raise ClockError("Changing the GPS clock requires --allow-edit.", 403)
+        try:
+            return bodnar._select(self.bodnar_finder(), serial or self.gpsdo_conf.serial or None)
+        except bodnar.BodnarError as exc:
+            raise ClockError(str(exc), 404) from None
+
+    def gpsdo_change(self, body: dict) -> dict:
+        allowed = {"serial", "f1", "f2", "out1", "out2", "drive_ma", "dry_run"}
+        if not body or set(body) - allowed:
+            raise ClockError(f"Send only {', '.join(sorted(allowed))}.", 422)
+        try:
+            from .units import parse_freq
+
+            def freq(v: Any) -> int | None:
+                if v in (None, ""):
+                    return None
+                if not isinstance(v, str | int | float) or isinstance(v, bool):
+                    raise ValueError("frequency must be text or a number")
+                return parse_freq(v)
+
+            def flag(v: Any) -> bool | None:
+                if v is None or isinstance(v, bool):
+                    return v
+                raise ValueError("out1/out2 must be true, false or null")
+
+            drive = body.get("drive_ma")
+            if drive is not None and (isinstance(drive, bool) or drive not in bodnar.LEVEL_MA):
+                raise ValueError("drive_ma must be 8, 16, 24 or 32")
+            change = bodnar.Change(
+                f1=freq(body.get("f1")),
+                f2=freq(body.get("f2")),
+                out1=flag(body.get("out1")),
+                out2=flag(body.get("out2")),
+                drive_ma=drive,
+            )
+        except ValueError as exc:
+            raise ClockError(str(exc), 422) from None
+        if change.empty():
+            raise ClockError("Nothing to change.", 422)
+        serial = body.get("serial")
+        if serial is not None and (not isinstance(serial, str) or len(serial) > 40):
+            raise ClockError("serial must be text.", 422)
+        device = self._gpsdo_device(serial)
+        if not self._gpsdo_lock.acquire(blocking=False):
+            raise ClockError("a GPS clock change is already running")
+        try:
+            result = bodnar.apply(
+                device,
+                change,
+                feeds=self.gpsdo_conf.feeds,
+                dry_run=bool(body.get("dry_run")),
+                opener=self.bodnar_opener,
+            )
+        except bodnar.BodnarError as exc:
+            raise ClockError(str(exc), 422) from None
+        finally:
+            self._gpsdo_lock.release()
+        with self._gnss_lock:
+            self._gnss = None  # show the new settings on the next view
+        return {"result": result, **self.view()}
+
+    def gpsdo_identify(self, output: int, serial: str | None = None) -> dict:
+        device = self._gpsdo_device(serial)
+        try:
+            bodnar.identify(device, output, self.bodnar_opener)
+        except bodnar.BodnarError as exc:
+            raise ClockError(str(exc), 422) from None
+        return {"output": output}
+
     # -- health ----------------------------------------------------------------
     def health(self) -> list:
         from .health import Result
@@ -994,6 +1105,10 @@ class ClockExtension(Extension):
             out.append(
                 Result(name, "clock reference", "PASS" if agrees else "WARN", f"{note} ({when})")
             )
+        external = [name for name, r in self._radios() if r.spec.clock == "external"]
+        rows = self.gnss().get("bodnar") or []
+        for level, text in bodnar.health_lines(rows, self.gpsdo_conf, external):
+            out.append(Result("gpsdo", "GPS reference clock", level, text))
         return out
 
     def routes(self, app: Any) -> None:
@@ -1007,6 +1122,20 @@ class ClockExtension(Extension):
         def clock_probe(device: str | None = None) -> dict:
             try:
                 return self.probe(device)
+            except ClockError as exc:
+                raise HTTPException(exc.status, exc.detail) from None
+
+        @app.post("/api/gpsdo/settings")
+        def gpsdo_settings(body: dict[str, Any]) -> dict:
+            try:
+                return self.gpsdo_change(body)
+            except ClockError as exc:
+                raise HTTPException(exc.status, exc.detail) from None
+
+        @app.post("/api/gpsdo/identify")
+        def gpsdo_identify(output: int, serial: str | None = None) -> dict:
+            try:
+                return self.gpsdo_identify(output, serial)
             except ClockError as exc:
                 raise HTTPException(exc.status, exc.detail) from None
 
@@ -1033,4 +1162,8 @@ def make_extension(args, config, manager) -> ClockExtension:
 
         backups = getattr(args, "backup_dir", None)
         stations_file = StationsFile(Path(args.config), Path(backups) if backups else None)
-    return ClockExtension(manager, target, stations_file=stations_file)
+    try:
+        conf = bodnar.parse_conf(config.sections.get("gpsdo") if config else None)
+    except ValueError:
+        conf = bodnar.GpsdoConf()  # `sdrbox check` already refused it
+    return ClockExtension(manager, target, stations_file=stations_file, gpsdo_conf=conf)

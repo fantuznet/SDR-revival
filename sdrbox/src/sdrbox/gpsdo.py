@@ -16,8 +16,9 @@ kernel PPS sources (/sys/class/pps)
     receiver's PPS is reaching the box.
 
 USB devices by vendor id (/sys/bus/usb/devices)
-    Leo Bodnar Electronics (1dd2) and u-blox (1546). Presence only: sdrbox
-    does not read their lock state. Leo Bodnar also makes joystick boards with
+    Leo Bodnar Electronics (1dd2) and u-blox (1546). Presence only here; the
+    Leo Bodnar GPS clocks 1dd2:2210 and 1dd2:2211 are read over USB HID by
+    bodnar.py. Leo Bodnar also makes joystick boards with
     the same vendor id, so the product name is shown as the device reports it.
 
 What none of these can say is whether a radio is locked to the 10 MHz: a
@@ -395,15 +396,21 @@ def usb_gnss(root: Path = SYSFS_USB) -> list[dict]:
         if vid not in KNOWN_USB:
             continue
         maker, usually = KNOWN_USB[vid]
+        pid = _read(d / "idProduct", 8).lower()
+        hid = vid == "1dd2" and pid in ("2210", "2211")
         out.append(
             {
                 "path": d.name,
                 "vendor_id": vid,
-                "product_id": _read(d / "idProduct", 8).lower(),
+                "product_id": pid,
                 "maker": maker,
                 "usually": usually,
                 "product": _text(_read(d / "product", 128)),
-                "lock": "not read: sdrbox only sees that the device is plugged in",
+                "lock": (
+                    "read over USB HID: see the GPS clock lines"
+                    if hid
+                    else "not read: sdrbox only sees that the device is plugged in"
+                ),
             }
         )
         if len(out) >= MAX_USB:
@@ -452,6 +459,10 @@ def summary(gpsd: dict, pps: list[dict], usb: list[dict]) -> list[str]:
         lines.append(
             f"USB {u['vendor_id']}:{u['product_id']} {u['maker']} "
             f"{u['product'] or '(no product name)'} on port {u['path']}: plugged in; "
-            "lock state not read"
+            + (
+                "lock read over USB HID below"
+                if u["lock"].startswith("read")
+                else "lock state not read"
+            )
         )
     return lines
