@@ -55,6 +55,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the pinned OpenWebRX+ container and checks that nothing else changed; not
   yet tried on a box with real radios. See
   [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
+- The clock documentation now has readings from real hardware: LBE-1418
+  output levels, an Airspy R2 locked to it and checked against DAB+, a
+  clock that reports no GPS lock while its 10 MHz follows GPS, and the
+  10 MHz reference input of the SpyVerter R2. See
+  [docs/clock-reference.md](docs/clock-reference.md#leo-bodnar-gps-reference-clock).
 - The web audit history now requires dashboard authentication and returns
   redacted event summaries. Full local audit records remain unchanged.
 - Package smoke tests now exercise private backup creation, verification,

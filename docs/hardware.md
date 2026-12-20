@@ -13,8 +13,8 @@ below. Photos of the actual units on the bench go in
 | --- | --- | --- | --- | --- | --- |
 | RTL-SDR Blog V3 | 24 MHz–1.766 GHz; 0.5–28.8 MHz direct sampling | 8-bit, 2.4 MS/s stable | no | SMA, USB-A | [RTL-SDR Blog V3 user guide](https://www.rtl-sdr.com/v3) |
 | NooElec NESDR | 25 MHz–1.75 GHz | 8-bit, 2.4 MS/s stable | no | SMA or MCX (by model), USB-A | [nooelec.com](https://www.nooelec.com/store/) (pick your model) |
-| Airspy R2 | 24 MHz–1.8 GHz | 12-bit, 10 or 2.5 MS/s | no | SMA, micro-USB | [airspy.com: Airspy R2](https://airspy.com/airspy-r2/) |
-| SpyVerter R2 | HF up to 60 MHz, shifted up 120 MHz | passive upconverter | no | SMA in/out, bias-T powered | [airspy.com: SpyVerter R2](https://airspy.com/spyverter-r2/) |
+| Airspy R2 | 24 MHz–1.8 GHz | 12-bit, 10 or 2.5 MS/s | no | SMA, MCX 10 MHz clock input, micro-USB | [airspy.com: Airspy R2](https://airspy.com/airspy-r2/) |
+| SpyVerter R2 | HF up to 60 MHz, shifted up 120 MHz | passive upconverter | no | SMA in/out, bias-T powered, u.FL 10 MHz reference input inside | [airspy.com: SpyVerter R2](https://airspy.com/spyverter-r2/) |
 | bladeRF x115 (bladeRF 1) | 300 MHz–3.8 GHz | 12-bit, up to 40 MS/s, full duplex | yes | RX SMA, TX SMA, USB 3 | [nuand.com](https://www.nuand.com/) and the [bladeRF wiki](https://github.com/Nuand/bladeRF/wiki) |
 | XB-200 transverter | 60 kHz–300 MHz, filter banks for 50, 144, 222 MHz | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |
 | XB-300 amplifier | PA + LNA for the bladeRF | board for the bladeRF | yes | expansion header, SMA | [nuand.com](https://www.nuand.com/) |

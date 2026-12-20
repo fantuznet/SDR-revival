@@ -42,7 +42,7 @@ clock input.
 | --- | --- | --- | --- |
 | HackRF One | CLKIN (SMA) | 10 MHz square, 3.3 V, never above 3.3 V or below 0 V; high impedance ([HackRF docs](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)) | `hackrf_clock -i` says "clock signal detected"; stock firmware selects at stream start. Check shared P22 and [PortaPack routing](clock-reference.md#checking-a-receiver-on-debian) first |
 | bladeRF x115 | J71 pin 1, ground on J72 pin 2 | 10 MHz (or 1PPS) square, 1.8 V CMOS, 3.3 V tolerant; Nuand fed a 3.3 V GPSDO through a 10 dB attenuator ([Nuand](https://www.nuand.com/?p=4871)) | `bladeRF-cli -e "set vctcxo_tamer 10MHz"`, wait 10 minutes, `print trimdac`; then `flash_init_cal 115 <trim>` stores the trim so it starts calibrated even without the GPSDO |
-| Airspy R2 | MCX reference input | [10 MHz, 3.3 V CMOS](https://github.com/airspy/airspyone_host/wiki/Troubleshooting#how-to-check-external-clock-is-active) for the [R2](https://airspy.com/airspy-r2/) firmware plan. Verify the level at the receiver | Check input selection and PLL status after USB startup |
+| Airspy R2 | MCX reference input | [10 MHz, 3.3 V CMOS](https://github.com/airspy/airspyone_host/wiki/Troubleshooting#how-to-check-external-clock-is-active) for the [R2](https://airspy.com/airspy-r2/) firmware plan. One R2 accepted about 0.1 to 2.15 V from an LBE-1418 at 32 mA; verify the level at the receiver | Check input selection and PLL status after USB startup |
 | RTL-SDR Blog V3, NESDR | none (only by modifying the board) | | measured against the reference, `ppm:` in the stations file |
 
 Mark the radios that run from the reference with `clock: external` in the
@@ -54,9 +54,14 @@ leave it as `clock: internal` with its measured ppm (normally close to 0).
 with `clock:`, and shows the GPSDO's fix and PPS when gpsd sees its receiver
 ([clock-reference.md](clock-reference.md)).
 
-The SpyVerter has its own oscillator: anything received through it carries
-the SpyVerter's error on top of the Airspy's, so calibrate HF with an HF
-carrier (below), not by trusting the Airspy's lock.
+The SpyVerter makes its 120 MHz shift from its own oscillator: anything
+received through it carries the SpyVerter's error on top of the Airspy's,
+so calibrate HF with an HF carrier (below), not by trusting the Airspy's
+lock. The SpyVerter R2 also has an
+[internal 10 MHz reference input](https://airspy.com/spyverter-r2/), a u.FL
+connector on the board [next to the output SMA](https://www.rtl-sdr.com/a-review-of-the-spyverter-r2/).
+It has not been tried here and the level it needs is not documented in
+those sources ([#209](https://github.com/fantuznet/SDR-revival/issues/209)).
 
 ### Carriers for the other radios
 

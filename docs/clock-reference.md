@@ -129,6 +129,39 @@ LBE-1418 specifies +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
 The Mini has different levels. Its display gives drive current only.
 Check the level the radio's clock input accepts before raising it.
 
+Measured on one LBE-1418 at 10 MHz with an oscilloscope, output 1 into a
+50 Ω terminator:
+
+| Drive | Peak to peak |
+| --- | --- |
+| 8 mA | 1.06 V |
+| 16 mA | 1.56 V |
+| 24 mA | 1.92 V |
+| 32 mA | 2.10 V (about 0.2 to 2.2 V) |
+
+**Always terminate the cable.** The same output at 16 mA on an open cable
+peaked at about +4.2 V and -2.4 V, outside the 0 to 3.3 V a HackRF accepts.
+For several radios on one output, run one cable from T to T and put a
+single 50 Ω terminator on the last one.
+
+**GPS NOT LOCKED with a good fix.** One older LBE-1418 with a u-blox 7
+receiver reports no GPS lock since an update with the vendor's Firmware
+Doctor, although its receiver has a 3D fix
+([#207](https://github.com/fantuznet/SDR-revival/issues/207)). Its 10 MHz
+is still steered by GPS. Against an oscilloscope it moved by 1.6 ppm when
+the receiver had no fix and no stored drift, and came back with the fix. An
+Airspy R2 running from it measured 0.00 ppm against DAB+. On such a clock:
+
+- Read the receiver's own fix with `lbgpsdo.py gps --poll` from
+  [fantuz/lbgpsdo pull request 6](https://github.com/fantuz/lbgpsdo/pull/6).
+  Its output contains your position. sdrbox does not show this fix yet
+  ([#208](https://github.com/fantuznet/SDR-revival/issues/208)).
+- Check that the PLL is locked. After a cold start of the receiver, the PLL
+  once stayed unlocked for almost 20 minutes after the fix came back, and
+  the output wandered. Unplugging the clock and plugging it in again, with
+  the antenna connected, locked it within 12 seconds.
+- The health check below keeps its WARN, because it uses the clock's report.
+
 **Stations file.** Before changing the clock, use `sdrbox check` with
 the same configuration. Both `sdrbox --config FILE gpsdo` and
 `sdrbox gpsdo --config FILE` select that file. Settings, restores and
@@ -188,8 +221,10 @@ not read.
 commands and answers with the documented report layout. They cover the
 encoding, the planner, write-and-verify, the cable guard and the read
 budgets (2 s and 32 reports per status read, one device open at a time,
-eight devices listed at most). None of this has been run against a
-physical Leo Bodnar clock yet. Passive satellite sampling depends on firmware and an existing UBX stream.
+eight devices listed at most). On real hardware, `sdrbox clock` has read
+the lock state, outputs and drive level of one LBE-1418 on Debian 13.
+Changing settings, restore and the LED commands have not been run on a
+physical clock with sdrbox yet. Passive satellite sampling depends on firmware and an existing UBX stream.
 
 ## Set the expected clock
 
@@ -240,6 +275,16 @@ sources could explain the reading.
    from that signal. A bad startup reference can therefore affect USB
    before the host can read the clock registers. A reference attached
    later can appear without being selected. The Mini has no clock input.
+
+   An R2 with firmware rc10-6, started with and without 10 MHz from an
+   LBE-1418 (32 mA, terminated, about 0.1 to 2.15 V at the cable), read:
+
+   | | Without 10 MHz | With 10 MHz |
+   | --- | --- | --- |
+   | `airspy_si5351c -n 0 -r` | `0x11`: no input signal | `0x01`: signal present |
+   | `airspy_si5351c -n 15 -r` | `0x00`: PLLs on the crystal | `0x0c`: PLLs on the clock input |
+
+   Start the GPS clock first and plug in the Airspy second.
 
    Linux [USB protocol error](https://docs.kernel.org/driver-api/usb/error-codes.html)
    `-71` (`EPROTO`) during descriptor or address setup can also result
