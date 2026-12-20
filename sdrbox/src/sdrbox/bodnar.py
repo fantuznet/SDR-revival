@@ -1,0 +1,1050 @@
+"""Leo Bodnar GPS reference clocks over USB HID: lock status, outputs, settings.
+
+Supported: the classic two-output Precision GPS Reference Clock (LBE-1418,
+USB 1dd2:2210) and the one-output Mini (1dd2:2211). Both carry a u-blox GPS
+receiver whose time pulse feeds a Silicon Labs Si5328 PLL; the PLL makes the
+outputs. The newer LBE-1420/1421/1423 (1dd2:2443, 2444, 226f) use a different
+command set: they are listed as present, nothing is read from them yet.
+
+The protocol was worked out by others and is documented in their open tools;
+this module is an independent implementation of the same reports, so sdrbox
+needs no extra library (stdlib only, Linux hidraw):
+
+- hamarituc/lbgpsdo (lbgpsdo.py, GPLv3): feature report 9 for the settings,
+  feature commands 1 (outputs), 2 (blink an output LED), 3 (drive level) and
+  4 (PLL dividers), and the two status bytes of each input report.
+- bvernoux/lbe-142x (model_mini.c): the same layout for the Mini, the meaning
+  of status bit 7 (the rest of the report carries u-blox UBX bytes) and the
+  drive-level encoding.
+
+Report layout (byte offsets in the 60-byte feature report, little endian):
+
+    0      outputs enabled: bit 0 = output 1, bit 1 = output 2
+    1      drive level: 0..3 = 8, 16, 24, 32 mA (both outputs)
+    2..4   GPS time-pulse frequency fin, Hz
+    5..7   N3 - 1          input divider          f3   = fin / N3
+    8      N2_HS - 4       feedback dividers      fosc = f3 * N2_HS * N2_LS
+    9..11  N2_LS - 1
+    12     N1_HS - 4       output dividers        fout = fosc / (N1_HS * NCn_LS)
+    13..15 NC1_LS - 1
+    16..18 NC2_LS - 1
+    19     SKEW            output 2 phase, in steps of N1_HS / fosc
+    20     BWSEL           PLL loop bandwidth code
+
+Input report: byte 0 = signal-loss count, byte 1 = status, bit 0 set = no GPS
+lock, bit 1 set = no PLL lock.
+
+Budgets: one device open at a time (a lock), every read bounded in time
+(READ_TIMEOUT) and size (REPORT_SIZE, MAX_FRAMES), at most MAX_DEVICES listed,
+and the file descriptor is closed on every way out. Writes happen only through
+`apply()`, which validates the whole frequency plan first, writes only what
+changed, then reads the settings back and compares.
+
+The device layer is one small class (Transport). Another implementation, such
+as one that calls a maintained lbgpsdo fork, can replace HidrawTransport
+without touching the rest; tests use a fake one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import struct
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass, field, replace
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Protocol
+
+VENDOR = "1dd2"
+CLASSIC = "2210"  # Precision GPS Reference Clock, two outputs (LBE-1418)
+MINI = "2211"  # Mini Precision GPS Reference Clock, one output
+NEWER = {"2443": "LBE-1420", "2444": "LBE-1421", "226f": "LBE-1423"}
+MODELS = {
+    CLASSIC: ("Precision GPS Reference Clock (LBE-1418, two outputs)", 2),
+    MINI: ("Mini Precision GPS Reference Clock (one output)", 1),
+}
+
+SYSFS_HIDRAW = Path("/sys/class/hidraw")
+DEV = Path("/dev")
+REPORT_SIZE = 60
+FEATURE_REPORT_ID = 9  # what lbgpsdo asks for; the device answers with its settings
+READ_TIMEOUT = 2.0  # seconds to wait for one input report
+INPUT_SIZE = 64
+MAX_FRAMES = 32
+MAX_DEVICES = 8
+WRITE_PAUSE = 0.01  # lbgpsdo: the device refuses a write right after a read
+
+CMD_OUTPUT, CMD_IDENTIFY, CMD_LEVEL, CMD_PLL = 1, 2, 3, 4
+LEVEL_MA = (8, 16, 24, 32)
+# Output power into 50 ohm at 10 MHz, from the LBE-1418 product page.
+LEVEL_DBM = {8: 7.7, 16: 11.4, 24: 12.7, 32: 13.3}
+
+# Limits as lbgpsdo applies them (Si5328 datasheet and reference manual,
+# u-blox time pulse, and what its author found by trial).
+FIN_MIN, FIN_MAX = 10_000, 16_000_000
+F3_MIN, F3_MAX = 10_000, 2_000_000
+FOSC_MIN, FOSC_MAX = 4_850_000_000, 5_670_000_000
+FOUT_MIN, FOUT_MAX = 450, 808_000_000
+N3_MAX, N2LS_MAX, NCLS_MAX = 2**19, 2**20, 2**20
+HS_RANGE = range(4, 12)
+
+
+class BodnarError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ settings
+
+
+@dataclass(frozen=True)
+class Settings:
+    out1: bool
+    out2: bool
+    level: int  # 0..3
+    fin: int
+    n3: int
+    n2_hs: int
+    n2_ls: int
+    n1_hs: int
+    nc1_ls: int
+    nc2_ls: int
+    skew: int = 0
+    bw: int = 15
+
+    # -- report <-> settings -------------------------------------------------
+    @classmethod
+    def decode(cls, buf: bytes) -> Settings:
+        if len(buf) < 21:
+            raise BodnarError(f"settings report too short ({len(buf)} bytes)")
+
+        def u24(i: int) -> int:
+            return int.from_bytes(buf[i : i + 3], "little")
+
+        return cls(
+            out1=bool(buf[0] & 1),
+            out2=bool(buf[0] & 2),
+            level=buf[1] & 3,
+            fin=u24(2),
+            n3=u24(5) + 1,
+            n2_hs=buf[8] + 4,
+            n2_ls=u24(9) + 1,
+            n1_hs=buf[12] + 4,
+            nc1_ls=u24(13) + 1,
+            nc2_ls=u24(16) + 1,
+            skew=buf[19],
+            bw=buf[20],
+        )
+
+    def pll_command(self) -> bytes:
+        buf = bytearray(REPORT_SIZE)
+        buf[0] = 0  # report id 0: the kernel sends the rest as the report
+        buf[1] = CMD_PLL
+        for off, value in (
+            (2, self.fin),
+            (5, self.n3 - 1),
+            (9, self.n2_ls - 1),
+            (13, self.nc1_ls - 1),
+            (16, self.nc2_ls - 1),
+        ):
+            buf[off : off + 3] = struct.pack("<I", value)[:3]
+        buf[8] = self.n2_hs - 4
+        buf[12] = self.n1_hs - 4
+        buf[19] = self.skew
+        buf[20] = self.bw
+        return bytes(buf)
+
+    def pll_key(self) -> tuple:
+        return (
+            self.fin, self.n3, self.n2_hs, self.n2_ls, self.n1_hs,
+            self.nc1_ls, self.nc2_ls, self.skew, self.bw,
+        )  # fmt: skip
+
+    # -- frequency plan ----------------------------------------------------
+    @property
+    def f3(self) -> Fraction:
+        return Fraction(self.fin, self.n3)
+
+    @property
+    def fosc(self) -> Fraction:
+        return self.f3 * self.n2_hs * self.n2_ls
+
+    @property
+    def fout1(self) -> Fraction:
+        return self.fosc / (self.n1_hs * self.nc1_ls)
+
+    @property
+    def fout2(self) -> Fraction:
+        return self.fosc / (self.n1_hs * self.nc2_ls)
+
+    @property
+    def drive_ma(self) -> int:
+        return LEVEL_MA[self.level]
+
+    def problems(self) -> list[str]:
+        """Everything lbgpsdo would refuse to upload, in plain words."""
+        out = []
+
+        def need(ok: bool, text: str) -> None:
+            if not ok:
+                out.append(text)
+
+        need(FIN_MIN <= self.fin <= FIN_MAX, "GPS frequency must be 10 kHz to 16 MHz")
+        need(1 <= self.n3 <= N3_MAX, "N3 must be 1 to 524288")
+        need(self.n2_hs in HS_RANGE, "N2_HS must be 4 to 11")
+        need(
+            2 <= self.n2_ls <= N2LS_MAX and self.n2_ls % 2 == 0, "N2_LS must be even, 2 to 1048576"
+        )
+        need(self.n1_hs in HS_RANGE, "N1_HS must be 4 to 11")
+        for name, v in (("NC1_LS", self.nc1_ls), ("NC2_LS", self.nc2_ls)):
+            # Si5328 datasheet: 1 or even. lbgpsdo's range check starts at 2,
+            # which caps it at 708.75 MHz although the device is sold for 800.
+            need(
+                v == 1 or (2 <= v <= NCLS_MAX and v % 2 == 0),
+                f"{name} must be 1 or even, up to 1048576",
+            )
+        need(0 <= self.skew <= max(self.nc2_ls - 2, 0), "SKEW must be 0 to NC2_LS - 2")
+        need(0 <= self.bw <= 15, "BWSEL must be 0 to 15")
+        need(0 <= self.level <= 3, "drive level must be 8, 16, 24 or 32 mA")
+        if out:
+            return out
+        need(
+            F3_MIN <= self.f3 <= F3_MAX, f"phase detector {_hz(self.f3)} is outside 10 kHz to 2 MHz"
+        )
+        need(
+            FOSC_MIN <= self.fosc <= FOSC_MAX,
+            f"oscillator {_hz(self.fosc)} is outside 4.85 to 5.67 GHz",
+        )
+        need(
+            FOUT_MIN <= self.fout1 <= FOUT_MAX,
+            f"output 1 {_hz(self.fout1)} is outside 450 Hz to 808 MHz",
+        )
+        need(
+            FOUT_MIN <= self.fout2 <= FOUT_MAX,
+            f"output 2 {_hz(self.fout2)} is outside 450 Hz to 808 MHz",
+        )
+        return out
+
+    def to_json(self) -> dict:
+        """The settings in lbgpsdo's backup format (`lbgpsdo.py backup`)."""
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, data: Any) -> Settings:
+        if not isinstance(data, dict):
+            raise BodnarError("settings must be a JSON object")
+        names = {f for f in cls.__dataclass_fields__}
+        unknown = set(data) - names
+        if unknown:
+            raise BodnarError(f"unknown settings: {', '.join(sorted(unknown))}")
+        missing = names - set(data) - {"skew", "bw"}
+        if missing:
+            raise BodnarError(f"missing settings: {', '.join(sorted(missing))}")
+        for k, v in data.items():
+            want = bool if k in ("out1", "out2") else int
+            if type(v) is not want:
+                raise BodnarError(
+                    f"{k} must be {'true or false' if want is bool else 'a whole number'}"
+                )
+        s = cls(**data)
+        bad = s.problems()
+        if bad:
+            raise BodnarError("; ".join(bad))
+        return s
+
+    def describe(self, outputs: int = 2) -> list[str]:
+        lines = []
+        for n, on, f in ((1, self.out1, self.fout1), (2, self.out2, self.fout2))[:outputs]:
+            lines.append(f"output {n}: {_hz(f)} {'on' if on else 'OFF'}")
+        lines.append(
+            f"drive: {self.drive_ma} mA (about {LEVEL_DBM[self.drive_ma]:+.1f} dBm into 50 ohm at 10 MHz)"
+        )
+        lines.append(
+            f"PLL: GPS {_hz(self.fin)} / N3 {self.n3} = {_hz(self.f3)}, "
+            f"x N2 {self.n2_hs}*{self.n2_ls} = {_hz(self.fosc)}, N1_HS {self.n1_hs}, "
+            f"NC1 {self.nc1_ls}, NC2 {self.nc2_ls}, BW {self.bw}"
+        )
+        return lines
+
+
+def _hz(value: Fraction | int | float) -> str:
+    v = Fraction(value)
+    exact = v.denominator == 1
+    for unit, scale in (("GHz", 10**9), ("MHz", 10**6), ("kHz", 10**3)):
+        if abs(v) >= scale:
+            text = f"{float(v / scale):.9f}".rstrip("0").rstrip(".")
+            return f"{text} {unit}" + ("" if exact else " (not exact)")
+    return f"{float(v):g} Hz" + ("" if exact else " (not exact)")
+
+
+# ------------------------------------------------------------------ planning
+
+PLAN_BUDGET = 400_000  # candidate oscillator frequencies tried, at most
+FIN_FALLBACKS = (8_000_000, 6_000_000, 12_000_000, 4_000_000, 10_000_000, 5_000_000, 16_000_000)
+
+
+def _feedback(fosc: int, fin: int, budget: list[int]) -> tuple[int, int, int] | None:
+    """(N3, N2_HS, N2_LS) with fin / N3 * N2_HS * N2_LS == fosc exactly and the
+    phase detector as fast as allowed (less PLL noise), or None."""
+    ratio = Fraction(fosc, fin)  # = N2_HS * N2_LS / N3
+    p, q = ratio.numerator, ratio.denominator
+    # N3 = q*k, N2_HS*N2_LS = p*k, f3 = fin / (q*k) must sit in [F3_MIN, F3_MAX]
+    k = max(1, -(-fin // (q * F3_MAX)))
+    while fin / (q * k) >= F3_MIN and q * k <= N3_MAX:
+        budget[0] -= 1
+        if budget[0] <= 0:
+            return None
+        prod = p * k
+        for hs in range(11, 3, -1):
+            if prod % hs:
+                continue
+            ls = prod // hs
+            if ls % 2 == 0 and 2 <= ls <= N2LS_MAX:
+                return q * k, hs, ls
+        k += 1
+    return None
+
+
+def plan(
+    f1: int,
+    f2: int | None = None,
+    *,
+    current: Settings | None = None,
+    fins: Iterable[int] = (),
+) -> Settings:
+    """Dividers that give output 1 = f1 and output 2 = f2 exactly (whole Hz).
+
+    lbgpsdo leaves the dividers to the user; this searches them. It keeps the
+    device's GPS frequency (fin), loop bandwidth, drive level and skew when it
+    can. Output 2 shares the oscillator, so f2 must divide it as well; with no
+    f2 output 2 keeps its frequency if possible, else follows output 1."""
+    for name, f in (("output 1", f1), ("output 2", f2)):
+        if f is not None and not (FOUT_MIN <= f <= FOUT_MAX):
+            raise BodnarError(f"{name} {_hz(f)} is outside 450 Hz to 808 MHz")
+    keep2 = None
+    if f2 is None and current is not None and current.fout2.denominator == 1:
+        keep2 = int(current.fout2)
+    order = []
+    for fin in (*([current.fin] if current else []), *fins, *FIN_FALLBACKS):
+        if FIN_MIN <= fin <= FIN_MAX and fin not in order:
+            order.append(fin)
+    base = current or Settings(True, f2 is not None, 0, order[0], 1, 4, 2, 4, 2, 2)
+    budget = [PLAN_BUDGET]
+    for want2 in (keep2, None) if f2 is None else (f2,):
+        for hs in range(11, 3, -1):
+            lo = -(-FOSC_MIN // (f1 * hs))
+            hi = FOSC_MAX // (f1 * hs)
+            lo += lo % 2
+            ncs = range(max(2, lo), min(hi, NCLS_MAX) + 1, 2)
+            if lo <= 2 and f1 * hs >= FOSC_MIN:
+                ncs = [1, *ncs] if f1 * hs <= FOSC_MAX else []
+            for nc1 in ncs:
+                budget[0] -= 1
+                if budget[0] <= 0:
+                    raise BodnarError("no divider plan found within the search budget")
+                fosc = f1 * hs * nc1
+                if want2 is None:
+                    nc2 = nc1
+                else:
+                    if (f1 * nc1) % want2:
+                        continue
+                    nc2 = f1 * nc1 // want2
+                    if not (nc2 == 1 or (nc2 % 2 == 0 and 2 <= nc2 <= NCLS_MAX)):
+                        continue
+                for fin in order:
+                    fb = _feedback(fosc, fin, budget)
+                    if fb is None:
+                        continue
+                    n3, n2hs, n2ls = fb
+                    s = replace(
+                        base, fin=fin, n3=n3, n2_hs=n2hs, n2_ls=n2ls, n1_hs=hs,
+                        nc1_ls=nc1, nc2_ls=nc2, skew=min(base.skew, max(nc2 - 2, 0)),
+                    )  # fmt: skip
+                    if not s.problems():
+                        return s
+        if f2 is not None:
+            break
+    raise BodnarError(
+        f"no divider plan gives {_hz(f1)}"
+        + (f" and {_hz(f2)}" if f2 else "")
+        + ": output 2 must divide the same 4.85-5.67 GHz oscillator as output 1"
+    )
+
+
+# ------------------------------------------------------------------ devices
+
+
+@dataclass(frozen=True)
+class DeviceInfo:
+    path: str  # /dev/hidrawN
+    product_id: str
+    name: str  # as the device reports it
+    serial: str
+    firmware: str  # "1.9", from bcdDevice as lbgpsdo prints it
+    usb_port: str = ""
+
+    @property
+    def model(self) -> str:
+        if self.product_id in MODELS:
+            return MODELS[self.product_id][0]
+        return NEWER.get(self.product_id, "unknown Leo Bodnar device")
+
+    @property
+    def outputs(self) -> int:
+        return MODELS.get(self.product_id, ("", 2))[1]
+
+    @property
+    def supported(self) -> bool:
+        return self.product_id in MODELS
+
+
+def _read(path: Path, limit: int = 512) -> str:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(limit).decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def _clean(text: str, limit: int = 80) -> str:
+    return "".join(c for c in text if c.isprintable())[:limit]
+
+
+def find(root: Path = SYSFS_HIDRAW, dev: Path = DEV) -> list[DeviceInfo]:
+    """Leo Bodnar GPS clocks among the hidraw devices. Reads sysfs only."""
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+    out = []
+    for d in entries:
+        uevent = dict(
+            line.split("=", 1)
+            for line in _read(d / "device" / "uevent", 2048).splitlines()
+            if "=" in line
+        )
+        parts = uevent.get("HID_ID", "").split(":")
+        if len(parts) != 3 or parts[1][-4:].lower() != VENDOR:
+            continue
+        pid = parts[2][-4:].lower()
+        if pid not in MODELS and pid not in NEWER:
+            continue  # Leo Bodnar joystick boards share the vendor id
+        firmware, port = "", ""
+        try:
+            usb = (d / "device").resolve().parent.parent
+            bcd = _read(usb / "bcdDevice", 8)
+            if bcd:
+                v = int(bcd, 16)
+                firmware = f"{v >> 8}.{v & 0xFF}"
+                port = usb.name
+        except (OSError, ValueError):
+            pass
+        out.append(
+            DeviceInfo(
+                path=str(dev / d.name),
+                product_id=pid,
+                name=_clean(uevent.get("HID_NAME", "")),
+                serial=_clean(uevent.get("HID_UNIQ", ""), 40),
+                firmware=firmware,
+                usb_port=port,
+            )
+        )
+        if len(out) >= MAX_DEVICES:
+            break
+    return out
+
+
+class Transport(Protocol):
+    def get_feature(self, report_id: int, size: int) -> bytes: ...
+    def set_feature(self, data: bytes) -> None: ...
+    def read_input(self, size: int, timeout: float) -> bytes: ...
+    def close(self) -> None: ...
+
+
+def _ioc(nr: int, size: int) -> int:
+    # _IOC(_IOC_READ | _IOC_WRITE, 'H', nr, size) from linux/hidraw.h
+    return (3 << 30) | (size << 16) | (ord("H") << 8) | nr
+
+
+class HidrawTransport:
+    """Linux /dev/hidrawN with the HIDIOC[GS]FEATURE ioctls."""
+
+    def __init__(self, path: str) -> None:
+        if not sys.platform.startswith("linux"):
+            raise BodnarError("reading a Leo Bodnar GPS clock needs Linux (hidraw)")
+        try:
+            self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+        except PermissionError:
+            raise BodnarError(
+                f"no permission to open {path}: install the sdr-box udev rule "
+                "(group plugdev) or run as root"
+            ) from None
+        except OSError as exc:
+            raise BodnarError(f"cannot open {path}: {exc.strerror or exc}") from None
+
+    def get_feature(self, report_id: int, size: int) -> bytes:
+        import fcntl
+
+        buf = bytearray(size)
+        buf[0] = report_id
+        try:
+            n = fcntl.ioctl(self.fd, _ioc(0x07, size), buf, True)
+        except OSError as exc:
+            raise BodnarError(f"reading the settings failed: {exc.strerror or exc}") from None
+        return bytes(buf[: max(0, min(n, size))])
+
+    def set_feature(self, data: bytes) -> None:
+        import fcntl
+
+        buf = bytearray(data)
+        try:
+            fcntl.ioctl(self.fd, _ioc(0x06, len(buf)), buf, True)
+        except OSError as exc:
+            raise BodnarError(f"writing to the device failed: {exc.strerror or exc}") from None
+
+    def read_input(self, size: int, timeout: float) -> bytes:
+        ready, _, _ = select.select([self.fd], [], [], max(0.0, timeout))
+        if not ready:
+            return b""
+        try:
+            return os.read(self.fd, size)
+        except BlockingIOError:
+            return b""
+        except OSError as exc:
+            raise BodnarError(f"reading the status failed: {exc.strerror or exc}") from None
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+
+@dataclass
+class Status:
+    sat_lock: bool | None = None
+    pll_lock: bool | None = None
+    loss_count: int | None = None
+    error: str = ""
+
+    @property
+    def locked(self) -> bool:
+        return bool(self.sat_lock and self.pll_lock)
+
+
+def read_status(
+    t: Transport, timeout: float = READ_TIMEOUT, clock: Callable[[], float] = time.monotonic
+) -> Status:
+    """The two status bytes of the next input report, within `timeout`."""
+    deadline = clock() + timeout
+    for _ in range(MAX_FRAMES):
+        left = deadline - clock()
+        if left <= 0:
+            break
+        frame = t.read_input(INPUT_SIZE, left)
+        if len(frame) >= 2:
+            return Status(
+                sat_lock=not frame[1] & 0x01, pll_lock=not frame[1] & 0x02, loss_count=frame[0]
+            )
+    return Status(error=f"no status report from the device within {timeout:g} s")
+
+
+def read_settings(t: Transport) -> Settings:
+    return Settings.decode(t.get_feature(FEATURE_REPORT_ID, REPORT_SIZE))
+
+
+def write_settings(
+    t: Transport, new: Settings, old: Settings, sleep: Callable[[float], None] = time.sleep
+) -> list[str]:
+    """Send only what changed, in lbgpsdo's order; returns what was sent."""
+    bad = new.problems()
+    if bad:
+        raise BodnarError("; ".join(bad))
+    sent = []
+    sleep(WRITE_PAUSE)
+    if new.pll_key() != old.pll_key():
+        t.set_feature(new.pll_command())
+        sent.append("PLL dividers")
+    if new.level != old.level:
+        t.set_feature(_command(CMD_LEVEL, new.level))
+        sent.append("drive level")
+    if (new.out1, new.out2) != (old.out1, old.out2):
+        t.set_feature(_command(CMD_OUTPUT, (1 if new.out1 else 0) | (2 if new.out2 else 0)))
+        sent.append("output enables")
+    return sent
+
+
+def _command(cmd: int, value: int) -> bytes:
+    buf = bytearray(REPORT_SIZE)
+    buf[1], buf[2] = cmd, value
+    return bytes(buf)
+
+
+# ------------------------------------------------------------------ high level
+
+Opener = Callable[[str], Transport]
+_open_lock = threading.Lock()  # one HID conversation at a time in this process
+
+
+def _select(devices: list[DeviceInfo], serial: str | None) -> DeviceInfo:
+    usable = [d for d in devices if d.supported]
+    if serial:
+        hits = [d for d in usable if d.serial.lower() == serial.lower() or d.path == serial]
+        if not hits:
+            raise BodnarError(f"no Leo Bodnar GPS clock with serial or path {serial}")
+        return hits[0]
+    if not usable:
+        newer = [d for d in devices if not d.supported]
+        if newer:
+            raise BodnarError(f"{newer[0].model} found: sdrbox does not read this model yet")
+        raise BodnarError("no Leo Bodnar GPS clock (1dd2:2210 or 1dd2:2211) found")
+    if len(usable) > 1:
+        raise BodnarError("more than one Leo Bodnar GPS clock: choose one with --serial")
+    return usable[0]
+
+
+def snapshot(
+    devices: list[DeviceInfo] | None = None,
+    opener: Opener = HidrawTransport,
+    timeout: float = READ_TIMEOUT,
+) -> list[dict]:
+    """Status and settings of every Leo Bodnar clock found. Read only."""
+    devices = find() if devices is None else devices
+    out = []
+    for d in devices:
+        row: dict[str, Any] = {
+            "path": d.path,
+            "product_id": d.product_id,
+            "model": d.model,
+            "name": d.name,
+            "serial": d.serial,
+            "firmware": d.firmware,
+            "usb_port": d.usb_port,
+            "outputs": d.outputs,
+            "supported": d.supported,
+            "status": None,
+            "settings": None,
+            "error": "",
+        }
+        if not d.supported:
+            row["error"] = "this model uses a different command set; sdrbox does not read it yet"
+            out.append(row)
+            continue
+        try:
+            with _open_lock:
+                t = opener(d.path)
+                try:
+                    st = read_status(t, timeout)
+                    s = read_settings(t)
+                finally:
+                    t.close()
+            row["status"] = asdict(st) | {"locked": st.locked}
+            row["settings"] = settings_view(s, d.outputs)
+            if st.error:
+                row["error"] = st.error
+        except BodnarError as exc:
+            row["error"] = str(exc)
+        out.append(row)
+    return out
+
+
+def settings_view(s: Settings, outputs: int = 2) -> dict:
+    view = {
+        "outputs": [
+            {"n": n, "enabled": on, "hz": float(f), "exact": f.denominator == 1, "text": _hz(f)}
+            for n, on, f in ((1, s.out1, s.fout1), (2, s.out2, s.fout2))[:outputs]
+        ],
+        "drive_ma": s.drive_ma,
+        "drive_dbm": LEVEL_DBM[s.drive_ma],
+        "raw": s.to_json(),
+        "problems": s.problems(),
+    }
+    return view
+
+
+@dataclass
+class Change:
+    """What the user asked to change. None = leave as it is."""
+
+    f1: int | None = None
+    f2: int | None = None
+    out1: bool | None = None
+    out2: bool | None = None
+    drive_ma: int | None = None
+    raw: Settings | None = None  # a whole settings set (restore)
+
+    def empty(self) -> bool:
+        return all(v is None for v in asdict(self).values())
+
+
+def proposed(old: Settings, change: Change, outputs: int = 2) -> Settings:
+    if change.raw is not None:
+        return change.raw
+    new = old
+    if change.f1 is not None or change.f2 is not None:
+        if outputs < 2 and change.f2 is not None:
+            raise BodnarError("this model has one output")
+        f1 = change.f1 if change.f1 is not None else old.fout1
+        if Fraction(f1).denominator != 1:
+            raise BodnarError("output 1 is not a whole number of Hz now: give its frequency too")
+        new = plan(int(f1), change.f2, current=old)
+    if change.drive_ma is not None:
+        if change.drive_ma not in LEVEL_MA:
+            raise BodnarError("drive must be 8, 16, 24 or 32 mA")
+        new = replace(new, level=LEVEL_MA.index(change.drive_ma))
+    if change.out1 is not None:
+        new = replace(new, out1=change.out1)
+    if change.out2 is not None:
+        if outputs < 2:
+            raise BodnarError("this model has one output")
+        new = replace(new, out2=change.out2)
+    return new
+
+
+REFERENCE_HZ = 10_000_000  # what the radios' clock inputs take
+
+
+def guard(old: Settings, new: Settings, feeds: dict[int, list[str]]) -> list[str]:
+    """Reasons to refuse: an output cabled to radios (`gpsdo: feeds:`) would
+    stop giving 10 MHz or be switched off."""
+    out = []
+    for n, on, f in ((1, new.out1, new.fout1), (2, new.out2, new.fout2)):
+        radios = feeds.get(n) or []
+        if not radios:
+            continue
+        who = ", ".join(radios)
+        if not on:
+            out.append(f"output {n} feeds {who}: switching it off would take away their reference")
+        elif f != REFERENCE_HZ:
+            out.append(f"output {n} feeds {who}: they take 10 MHz, not {_hz(f)}")
+    return out
+
+
+def apply(
+    device: DeviceInfo,
+    change: Change,
+    *,
+    feeds: dict[int, list[str]] | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+    opener: Opener = HidrawTransport,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Plan, guard, write and verify one change. Returns old/new/sent."""
+    if not device.supported:
+        raise BodnarError(f"{device.model}: sdrbox does not write this model")
+    with _open_lock:
+        t = opener(device.path)
+        try:
+            old = read_settings(t)
+            new = proposed(old, change, device.outputs)
+            refused = guard(old, new, feeds or {})
+            if refused and not force:
+                raise BodnarError("; ".join(refused) + " (use --force if the cables changed)")
+            sent: list[str] = []
+            if not dry_run:
+                sent = write_settings(t, new, old, sleep)
+                sleep(WRITE_PAUSE)
+                back = read_settings(t) if sent else new
+                if back != new:
+                    raise BodnarError(
+                        "the device reports different settings after the write: "
+                        + json.dumps(back.to_json())
+                    )
+        finally:
+            t.close()
+    return {
+        "old": settings_view(old, device.outputs),
+        "new": settings_view(new, device.outputs),
+        "sent": sent,
+        "dry_run": dry_run,
+        "warnings": refused,
+    }
+
+
+def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) -> None:
+    """Blink the LED of output 1 or 2; 0 stops blinking."""
+    if output not in (0, 1, 2) or output > device.outputs:
+        raise BodnarError(f"output must be 0 (stop) or 1..{device.outputs}")
+    with _open_lock:
+        t = opener(device.path)
+        try:
+            t.set_feature(_command(CMD_IDENTIFY, output))
+        finally:
+            t.close()
+
+
+# ------------------------------------------------------------------ stations file
+
+
+@dataclass(frozen=True)
+class GpsdoConf:
+    serial: str = ""
+    feeds: dict[int, list[str]] = field(default_factory=dict)
+
+
+def parse_conf(raw: Any, devices: Iterable[str] | None = None) -> GpsdoConf:
+    """`gpsdo:` in the stations file:
+
+    gpsdo:
+      serial: 0C7BB80E7123      # only needed with more than one
+      feeds:                    # which radios each output's cable reaches
+        1: [airspy, hackrf]
+        2: [bladerf]
+    """
+    if raw is None:
+        return GpsdoConf()
+    if not isinstance(raw, dict):
+        raise ValueError("gpsdo: must be a mapping with serial: and feeds:")
+    unknown = set(raw) - {"serial", "feeds"}
+    if unknown:
+        raise ValueError(f"gpsdo: unknown keys {', '.join(sorted(map(str, unknown)))}")
+    serial = raw.get("serial", "")
+    if not isinstance(serial, str | int) or len(str(serial)) > 40:
+        raise ValueError("gpsdo: serial: must be text")
+    feeds_raw = raw.get("feeds") or {}
+    if not isinstance(feeds_raw, dict):
+        raise ValueError("gpsdo: feeds: must map an output number to radio names")
+    known = None if devices is None else set(devices)
+    feeds: dict[int, list[str]] = {}
+    seen: set[str] = set()
+    for k, v in feeds_raw.items():
+        if str(k) not in ("1", "2"):
+            raise ValueError(f"gpsdo: feeds: output {k!r} must be 1 or 2")
+        names = [v] if isinstance(v, str) else v
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise ValueError(f"gpsdo: feeds: {k}: must be a radio name or a list of them")
+        for n in names:
+            if known is not None and n not in known:
+                raise ValueError(f"gpsdo: feeds: {k}: {n!r} is not a device in this file")
+            if n in seen:
+                raise ValueError(f"gpsdo: feeds: {n!r} is listed on both outputs")
+            seen.add(n)
+        feeds[int(k)] = list(names)
+    return GpsdoConf(serial=str(serial), feeds=feeds)
+
+
+# ------------------------------------------------------------------ text
+
+
+def summary(rows: list[dict], feeds: dict[int, list[str]] | None = None) -> list[str]:
+    lines = []
+    for r in rows:
+        head = f"Leo Bodnar {r['model']}"
+        if r["serial"]:
+            head += f" s/n {r['serial']}"
+        if r["firmware"]:
+            head += f", firmware {r['firmware']}"
+        st = r["status"]
+        if st and st["sat_lock"] is not None:
+            gps = "locked" if st["sat_lock"] else "NOT LOCKED"
+            pll = "locked" if st["pll_lock"] else "NOT LOCKED"
+            lines.append(f"{head}: GPS {gps}, PLL {pll}, signal lost {st['loss_count']} times")
+        else:
+            lines.append(f"{head}: {r['error'] or 'status not read'}")
+        s = r["settings"]
+        if s:
+            for o in s["outputs"]:
+                fed = ", ".join((feeds or {}).get(o["n"], []))
+                lines.append(
+                    f"  output {o['n']}: {o['text']} {'on' if o['enabled'] else 'OFF'}"
+                    + (f" -> {fed}" if fed else "")
+                )
+            lines.append(
+                f"  drive {s['drive_ma']} mA (about {s['drive_dbm']:+.1f} dBm into 50 ohm at 10 MHz)"
+            )
+        elif r["status"] and r["error"]:
+            lines.append(f"  {r['error']}")
+    return lines
+
+
+def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list[tuple[str, str]]:
+    """(PASS|WARN, text) per GPS clock for the periodic health check."""
+    out = []
+    for r in rows:
+        if conf.serial and r["serial"].lower() != conf.serial.lower():
+            continue
+        if not r["supported"]:
+            continue
+        st = r["status"] or {}
+        fed = sorted({n for names in conf.feeds.values() for n in names}) or external
+        who = f"; radios on this reference: {', '.join(fed)}" if fed else ""
+        if st.get("sat_lock") is None:
+            out.append(("WARN", f"status not read: {r['error'] or 'no answer'}{who}"))
+        elif st["locked"]:
+            out.append(("PASS", f"GPS and PLL locked, signal lost {st['loss_count']} times so far"))
+        else:
+            lost = [x for x, ok in (("GPS", st["sat_lock"]), ("PLL", st["pll_lock"])) if not ok]
+            out.append(
+                (
+                    "WARN",
+                    f"{' and '.join(lost)} not locked: the outputs are not GPS-disciplined now{who}",
+                )
+            )
+        s = r["settings"]
+        if s and conf.feeds:
+            for o in s["outputs"]:
+                names = conf.feeds.get(o["n"])
+                if names and (not o["enabled"] or o["hz"] != REFERENCE_HZ):
+                    out.append(
+                        ("WARN", f"output {o['n']} feeds {', '.join(names)} but gives "
+                         f"{o['text'] if o['enabled'] else 'nothing (off)'}")
+                    )  # fmt: skip
+    return out
+
+
+# ------------------------------------------------------------------ command
+
+
+def _conf(args) -> tuple[GpsdoConf, list[str]]:
+    from . import config as cfg
+
+    path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
+    if not path.exists():
+        return GpsdoConf(), []
+    try:
+        c = cfg.load(path)
+    except Exception as exc:  # `sdrbox check` reports the details
+        return GpsdoConf(), [f"stations file not used: {exc}"]
+    try:
+        return parse_conf(c.sections.get("gpsdo"), c.devices), []
+    except ValueError as exc:
+        return GpsdoConf(), [str(exc)]
+
+
+def _freq(text: str) -> int:
+    from .units import parse_freq
+
+    hz = parse_freq(text)
+    if hz <= 0:
+        raise BodnarError(f"not a frequency: {text}")
+    return hz
+
+
+def cmd_gpsdo(
+    args, out, opener: Opener = HidrawTransport, finder: Callable[[], list[DeviceInfo]] = find
+) -> int:
+    action = args.gpsdo_action
+    try:
+        if action == "plan":
+            s = plan(_freq(args.f1), _freq(args.f2) if args.f2 else None)
+            if args.json:
+                out.write(json.dumps(s.to_json(), indent=2) + "\n")
+            else:
+                for line in s.describe():
+                    out.write(line + "\n")
+            return 0
+        conf, notes = _conf(args)
+        devices = finder()
+        if action == "status":
+            rows = snapshot(devices, opener)
+            if args.json:
+                out.write(
+                    json.dumps({"devices": rows, "feeds": conf.feeds, "notes": notes}, indent=2)
+                    + "\n"
+                )
+            else:
+                for line in summary(rows, conf.feeds) or ["no Leo Bodnar GPS clock found on USB"]:
+                    out.write(line + "\n")
+                for n in notes:
+                    out.write(f"note: {n}\n")
+            return 0
+        device = _select(devices, args.serial or conf.serial or None)
+        if action == "identify":
+            identify(device, 0 if args.output == "off" else int(args.output), opener)
+            out.write(
+                "stopped blinking\n"
+                if args.output == "off"
+                else f"output {args.output} LED blinks\n"
+            )
+            return 0
+        if action == "backup":
+            with _open_lock:
+                t = opener(device.path)
+                try:
+                    s = read_settings(t)
+                finally:
+                    t.close()
+            text = json.dumps(s.to_json(), indent=2) + "\n"
+            if args.file == "-":
+                out.write(text)
+            else:
+                Path(args.file).write_text(text)
+                out.write(f"saved to {args.file}\n")
+            return 0
+        if action == "restore":
+            raw = Settings.from_json(json.loads(Path(args.file).read_text()))
+            change = Change(raw=raw)
+        else:  # set
+            change = Change(
+                f1=_freq(args.out1) if args.out1 else None,
+                f2=_freq(args.out2) if args.out2 else None,
+                out1={"on": True, "off": False}.get(args.enable1 or ""),
+                out2={"on": True, "off": False}.get(args.enable2 or ""),
+                drive_ma=args.drive,
+            )
+            if change.empty():
+                raise BodnarError("nothing to change: give --out1, --out2, --enable1/2 or --drive")
+        res = apply(
+            device, change, feeds=conf.feeds, force=args.force, dry_run=args.dry_run, opener=opener
+        )
+    except (BodnarError, OSError, json.JSONDecodeError) as exc:
+        out.write(f"error: {exc}\n")
+        return 1
+    if args.json:
+        out.write(json.dumps(res, indent=2) + "\n")
+        return 0
+    new = Settings.from_json(res["new"]["raw"])
+    out.write(("would write" if res["dry_run"] else "written") + ":\n")
+    for line in new.describe(device.outputs):
+        out.write(f"  {line}\n")
+    for w in res["warnings"]:
+        out.write(f"warning (forced): {w}\n")
+    if not res["dry_run"]:
+        out.write(
+            ("sent " + ", ".join(res["sent"]) if res["sent"] else "nothing changed")
+            + "; read back and verified\n"
+        )
+        out.write(
+            "Radios that pick their clock at power-up (Airspy R2) need a power cycle to use a new reference.\n"
+        )
+    return 0
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser(
+        "gpsdo", help="Leo Bodnar GPS reference clock: lock status, outputs, settings"
+    )
+    p.add_argument("--config", help="stations file (default /etc/sdrbox/stations.yaml)")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--serial", help="which GPS clock, when more than one (serial or /dev/hidrawN)")
+    s = p.add_subparsers(dest="gpsdo_action", required=True)
+    s.add_parser("status", help="GPS and PLL lock, signal-loss count, outputs (read only)")
+    pl = s.add_parser("plan", help="show the PLL dividers for output frequencies; opens no device")
+    pl.add_argument("f1", help="output 1, e.g. 10M")
+    pl.add_argument("f2", nargs="?", help="output 2, e.g. 25M")
+    st = s.add_parser("set", help="change output frequencies, enables or drive level")
+    st.add_argument("--out1", metavar="FREQ", help="output 1 frequency, e.g. 10M")
+    st.add_argument(
+        "--out2", metavar="FREQ", help="output 2 frequency (shares the oscillator with output 1)"
+    )
+    st.add_argument("--enable1", choices=("on", "off"))
+    st.add_argument("--enable2", choices=("on", "off"))
+    st.add_argument(
+        "--drive", type=int, choices=LEVEL_MA, help="drive strength in mA (both outputs)"
+    )
+    for q in (st,):
+        q.add_argument("--dry-run", action="store_true", help="show what would be written")
+        q.add_argument("--force", action="store_true", help="ignore the gpsdo: feeds: guard")
+    rs = s.add_parser("restore", help="write settings saved by `backup` (or by lbgpsdo.py backup)")
+    rs.add_argument("file")
+    rs.add_argument("--dry-run", action="store_true")
+    rs.add_argument("--force", action="store_true", help="ignore the gpsdo: feeds: guard")
+    bk = s.add_parser("backup", help="save the settings as JSON (lbgpsdo's format)")
+    bk.add_argument("file", help="file, or - for standard output")
+    idf = s.add_parser("identify", help="blink an output's LED")
+    idf.add_argument("output", choices=("1", "2", "off"))
+    p.set_defaults(func=cmd_gpsdo)

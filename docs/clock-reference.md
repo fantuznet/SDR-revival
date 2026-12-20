@@ -17,6 +17,7 @@ sdrbox clock --cached   # the last reading of each radio; opens no radio
 sdrbox clock --json     # the same, for scripts
 sdrbox clock --gpsd 192.168.1.20:2947   # ask another gpsd
 sdrbox clock --no-gpsd                  # do not connect to gpsd
+sdrbox gpsdo status                     # Leo Bodnar GPS clock: lock and outputs
 ```
 
 The dashboard shows the same information under **Spectrum & RF → Clock reference**.
@@ -61,7 +62,8 @@ SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the 
 | --- | --- | --- |
 | gpsd (default `localhost:2947`) | One `?WATCH` exchange: gpsd's version and receivers, fix mode (no fix, 2D, 3D, time only), satellites used and seen, and whether a PPS arrived. When a PPS arrives, sdrbox also shows the system clock's offset from it. | Each exchange is capped at 2.5 s, 128 KiB, 16 KiB per line and 400 lines. sdrbox closes the socket on every exit path. Positions are not read. The receiver gpsd uses is the GPSDO's own receiver only if gpsd is connected to the GPSDO. gpsd knows nothing about the 10 MHz cable. |
 | Kernel PPS (`/sys/class/pps`) | When each source last recorded a pulse (pps-gpio on a Raspberry Pi, a serial port's DCD line). A pulse in the last 2.5 s counts as pulsing. | Shows that pulses reach the box, not their accuracy. The kernel's `ktimer` test source is not listed. |
-| USB vendor id (`/sys/bus/usb/devices`) | Leo Bodnar Electronics (`1dd2`) and u-blox (`1546`) devices, with the product name the device reports. | Presence only: sdrbox does not read their lock state. Leo Bodnar also uses `1dd2` for joystick boards. |
+| USB vendor id (`/sys/bus/usb/devices`) | Leo Bodnar Electronics (`1dd2`) and u-blox (`1546`) devices, with the product name the device reports. | Presence only for u-blox and the newer Leo Bodnar LBE-1420/1421/1423. Leo Bodnar also uses `1dd2` for joystick boards. |
+| Leo Bodnar GPS clock over USB HID (`/dev/hidraw*`) | The Precision GPS Reference Clock LBE-1418 (`1dd2:2210`) and the Mini (`1dd2:2211`): GPS lock, PLL lock, signal-loss count, output frequencies, enables and drive level. See [Leo Bodnar GPS reference clock](#leo-bodnar-gps-reference-clock). | Lock means the outputs are disciplined. It says nothing about which radio a cable reaches. |
 
 Configure gpsd in the stations file. With no `gpsd:` section, sdrbox asks `localhost:2947`:
 
@@ -72,6 +74,94 @@ gpsd: localhost:2947        # or "gps.lan", "[::1]:2947"
 ```
 
 `sdrbox check` rejects a malformed `gpsd:` section. The dashboard reuses each gpsd reading for 10 s, and only one connection to gpsd is open at a time.
+
+## Leo Bodnar GPS reference clock
+
+sdrbox reads and sets the Leo Bodnar
+[Precision GPS Reference Clock](https://www.leobodnar.com/shop/index.php?main_page=product_info&products_id=234)
+(part LBE-1418, USB `1dd2:2210`, two outputs) and the Mini (`1dd2:2211`,
+one output) over USB. Both have a u-blox GPS receiver whose time pulse
+drives a Silicon Labs Si5328 PLL, which makes the outputs. Leo Bodnar's
+firmware is closed. Its USB HID reports were documented by
+[hamarituc/lbgpsdo](https://github.com/hamarituc/lbgpsdo) and, for the
+Mini, by [bvernoux/lbe-142x](https://github.com/bvernoux/lbe-142x).
+sdrbox implements the same reports on its own, with no extra library.
+The newer LBE-1420, LBE-1421 and LBE-1423 use another command set. sdrbox
+lists them as present and reads nothing from them yet.
+
+```sh
+sdrbox gpsdo status                 # GPS and PLL lock, signal losses, outputs (read only)
+sdrbox gpsdo plan 10M 25M           # PLL dividers for these outputs; opens no device
+sdrbox gpsdo set --out1 10M --dry-run
+sdrbox gpsdo set --out1 10M --out2 25M --drive 16
+sdrbox gpsdo set --enable2 off
+sdrbox gpsdo backup gpsdo.json      # same JSON format as lbgpsdo.py backup
+sdrbox gpsdo restore gpsdo.json
+sdrbox gpsdo identify 1             # blink output 1's LED; identify off stops it
+```
+
+`sdrbox clock` and the dashboard's **Clock reference** panel show the same
+lock and output lines. With `--allow-edit` the panel also has a form to
+change the outputs and drive level, with **Check plan** before **Write to
+GPS clock**.
+
+**Output frequencies.** Both outputs come from one oscillator between 4.85
+and 5.67 GHz: output = oscillator / (N1_HS × NCn_LS). Output 2 must divide
+that oscillator too, so not every pair works. `sdrbox gpsdo plan` searches
+for dividers that give each output exactly, in whole hertz. lbgpsdo leaves
+the dividers to the user. The planner keeps the GPS frequency already in the
+device when it can, and prefers the fastest allowed phase detector. Changing
+only output 1 keeps output 2's frequency when it can. The limits are the
+ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
+2 MHz, outputs 450 Hz to 808 MHz. sdrbox also allows an output divider of 1,
+as the Si5328 datasheet does. lbgpsdo's range check stops at 2, which caps
+output 1 at 708.75 MHz although the clock is sold for 800 MHz. An 800 MHz
+plan has not been tried on a real unit.
+
+**Drive level.** One setting for both outputs: 8, 16, 24 or 32 mA. The
+product page gives +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
+Check the level the radio's clock input accepts before raising it.
+
+**Writes.** sdrbox checks the whole divider plan first. It sends only what
+changed, in lbgpsdo's order (dividers, drive level, output enables). It then
+reads the settings back and reports an error if they differ. The device
+keeps its settings when powered off. An Airspy R2 picks its clock once, at
+power-up, so it needs a power cycle to use a reference that came back or
+changed.
+
+**Which radios a cable reaches.** USB cannot tell. Say it in the stations
+file. Then the health check names those radios when lock is lost, and a
+change that would stop giving them 10 MHz is refused:
+
+```yaml
+gpsdo:
+  serial: 0C7BB80E7123      # only needed with more than one GPS clock
+  feeds:                    # output number -> radios on that cable
+    1: [airspy, hackrf]
+    2: [bladerf]
+```
+
+`sdrbox gpsdo set --force` overrides the refusal after a cable change.
+The dashboard has no override. With no `feeds:`, the health check names
+the radios that have `clock: external`.
+
+**Health check.** Each check reads the clock once, reusing the panel's
+reading for 10 s. It logs `GPS reference clock` PASS when GPS and PLL are
+locked. It logs WARN when either is unlocked or the status cannot be read,
+or when an output in `feeds:` is off or not at 10 MHz.
+
+**Permissions.** The sdr-box udev rule gives group `plugdev` the clock's
+`/dev/hidraw*` node, for `2210` and `2211` only. Without it, run
+`sudo sdrbox gpsdo status`. Reading needs Linux. On Windows the clock is
+not read.
+
+**Limits and evidence.** The tests use a stand-in device that applies the
+commands and answers with the documented report layout. They cover the
+encoding, the planner, write-and-verify, the cable guard and the read
+budgets (2 s and 32 reports per status read, one device open at a time,
+eight devices listed at most). None of this has been run against a
+physical Leo Bodnar clock yet. The u-blox data that some firmware versions
+send in the same reports (satellites, fix) is not decoded.
 
 ## Set the expected clock
 
@@ -162,6 +252,8 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
 | `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
 | `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
+| `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial` and `dry_run`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
+| `POST /api/gpsdo/identify?output=1` | With editing enabled, blink an output's LED. `output=0` stops it. |
 
 **Probe idle radios** checks one configured local radio at a time. The
 dashboard uses the serial from the resolved inventory. It skips remote
@@ -187,4 +279,4 @@ radios from the command line.
 
 ## Evidence
 
-The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. This feature has not yet been checked against a physical GPSDO, gpsd receiver or PPS source.
+The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports. This feature has not yet been checked against a physical GPSDO, gpsd receiver or PPS source.
