@@ -11,7 +11,18 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- See which TETRA networks and cells are on the air with the new TETRA
+  monitor (`sdrdsp tetra scan`, `sdrdsp invent live tetra`, and the TETRA
+  networks panel on the Decoders page). For each carrier it shows the
+  country and network code, colour code, main carrier and uplink, location
+  area, services offered, share of traffic slots and share of encrypted
+  signalling. It also measures the radio's frequency error against the
+  cell's announced carrier. It reads only the broadcast system information:
+  no voice, messages or addresses, and no decryption. Tested on synthetic
+  signals and checked against osmo-tetra; not yet tried on a real TETRA
+  signal. See [docs/tetra.md](docs/tetra.md).
 
 ## [0.18.1] - 2026-12-20
 
