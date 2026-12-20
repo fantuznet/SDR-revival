@@ -35,7 +35,7 @@ def test_focus_draws_only_valid_positions_and_respects_manual_navigation(page, s
     log_in(page)
     page.evaluate(
         """localStorage.setItem("sdrbox.map", JSON.stringify({window:"900", trail:"-1",
-            layers:{aprs:false}, basemap:"off", overlays:{night:false, rings:false}}))"""
+            layers:{aprs:false, sats:false}, basemap:"off", overlays:{night:false, rings:false}}))"""
     )
     now = time.time()
     ident = 'obj:A & "B"'
@@ -63,8 +63,8 @@ def test_focus_draws_only_valid_positions_and_respects_manual_navigation(page, s
     expect(page.locator("input[data-layer=aprs]")).to_be_checked()
     expect(page.locator("#window")).to_have_value("21600")
     assert page.evaluate("sdrmap.state().view") == {"lat": 42, "lon": -1, "z": 9}
-    # Inspect a pixel on the horizontal path west of the marker. All other
-    # trails are disabled. A blank canvas is transparent.
+    # Sample the path west of the marker. Disable satellites in this fixture
+    # because a moving footprint can shade this pixel even with the path hidden.
     path_visible = """() => {
         const c = document.querySelector("#map");
         return !!c.getContext("2d").getImageData(c.width/2 - 40, c.height/2, 1, 1).data[3];
