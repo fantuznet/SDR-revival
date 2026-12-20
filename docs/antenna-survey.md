@@ -72,7 +72,13 @@ radios with no configured power request the sweep explicitly switches
 the port off, even after a powered station. These checks tune the receiver
 directly and do not compensate for an external upconverter's oscillator.
 Noise comparisons match the driver, band, gain, sample rate and requested
-antenna power.
+antenna power. A HackRF is measured at 48 dB, the highest round gain with
+its amplifier off. Earlier versions used 30 dB, so old and new HackRF floors
+do not compare.
+
+A radio set to **only a noise check** needs the noise check on and at least
+one band, or the result says that nothing was measured. A radio that is not
+plugged in takes no part, and the result says so.
 
 **extra bands** takes more, separated by commas or semicolons, as people
 write them: `144:146` or `144-146` (plain numbers are MHz), `430M..440M`,
@@ -204,7 +210,9 @@ show **unverified**.
 - indoors, attic or window: what walls and coated glass cost;
 - for AIS, how much a few metres more height add to the horizon;
 - the noise check: clipping (lower the gain or add a filter) and, for the
-  same kind of radio on two antennas, which antenna brings more noise.
+  same kind of radio on two antennas, which antenna brings more noise. A
+  floor that is only the radio's own 8-bit steps is marked and not compared
+  ([calibration](calibration.md)).
 
 dBFS of different radio types do not compare, so noise is only compared
 between radios of the same kind.

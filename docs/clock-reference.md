@@ -92,6 +92,8 @@ configuration protocol. The 1423 reports lock and antenna flags only.
 
 On an LBE-1418 or Mini, choose **Read satellites** for an on-demand
 [passive sample](bodnar-telemetry.md) or use `sdrbox gpsdo telemetry`.
+An LBE-1418 sends no satellite data by itself. Run
+`sdrbox gpsdo telemetry --ask` to ask its receiver once.
 The [optional comparison](bodnar-comparison.md) checks two consecutive
 readings against a separately installed lbgpsdo utility.
 

@@ -83,6 +83,7 @@ MAX_DEVICES = 8
 WRITE_PAUSE = 0.01  # lbgpsdo: the device refuses a write right after a read
 
 CMD_OUTPUT, CMD_IDENTIFY, CMD_LEVEL, CMD_PLL = 1, 2, 3, 4
+CMD_UBX = 8  # passes a UBX message to the GPS receiver, used here only to ask
 LEVEL_MA = (8, 16, 24, 32)
 # Output power into 50 ohm at 10 MHz, from the LBE-1418 product page.
 LEVEL_DBM = {8: 7.7, 16: 11.4, 24: 12.7, 32: 13.3}
@@ -660,6 +661,13 @@ def _command(cmd: int, value: int) -> bytes:
     return bytes(buf)
 
 
+def _ubx_poll(message: bytes) -> bytes:
+    """Ask the GPS receiver for one UBX message: class, id and no payload."""
+    buf = bytearray(REPORT_SIZE)
+    buf[1], buf[2:4] = CMD_UBX, message
+    return bytes(buf)
+
+
 # ------------------------------------------------------------------ high level
 
 Opener = Callable[[str], Transport]
@@ -690,8 +698,10 @@ def _reader(opener: Opener, path: str) -> Transport:
     return opener(path)
 
 
-def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport) -> dict:
-    """Sample only the existing input stream. No enable or configuration commands."""
+def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport, ask: bool = False) -> dict:
+    """Sample the existing input stream. `ask` polls the receiver once per message.
+
+    A poll reads a value. No enable or configuration command is ever sent."""
     from .bodnar_ubx import read_telemetry
 
     if not device.supported:
@@ -699,9 +709,11 @@ def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport) -> dict:
     if not _open_lock.acquire(blocking=False):
         raise BusyError("GPS clock busy; try another sample later")
     try:
-        t = _reader(opener, device.path)
+        t = opener(device.path) if ask else _reader(opener, device.path)
         try:
-            return read_telemetry(t)
+            if ask and isinstance(t, HidrawTransport):
+                t.verify_writer(device)
+            return read_telemetry(t, ask=(lambda m: t.set_feature(_ubx_poll(m))) if ask else None)
         finally:
             t.close()
     finally:
@@ -1201,7 +1213,7 @@ def cmd_gpsdo(
 
             return bodnar_compare.cmd_compare(args, out, device, opener)
         if action == "telemetry":
-            report = telemetry(device, opener)
+            report = telemetry(device, opener, ask=args.ask)
             if args.json:
                 out.write(json.dumps(report, indent=2) + "\n")
             else:
@@ -1303,7 +1315,12 @@ def add_commands(sub) -> None:
     p.add_argument("--serial", help="which GPS clock, when more than one (serial or /dev/hidrawN)")
     s = p.add_subparsers(dest="gpsdo_action", required=True)
     bodnar_compare.add_command(s)
-    s.add_parser("telemetry", help="sample satellite signals passively for up to two seconds")
+    te = s.add_parser("telemetry", help="sample satellite signals for up to two seconds")
+    te.add_argument(
+        "--ask",
+        action="store_true",
+        help="ask the receiver once for its fix and satellites (changes no setting)",
+    )
     s.add_parser("status", help="GPS and PLL lock, signal-loss count, outputs (read only)")
     pl = s.add_parser("plan", help="show the PLL dividers for output frequencies; opens no device")
     pl.add_argument("f1", help="output 1, e.g. 10M")

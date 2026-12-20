@@ -147,16 +147,17 @@ Disagreement can point to a converter's oscillator, a bad reference input
 or poor reception. The dashboard and CLI reject dropped samples, a weak prefix
 correlation (below 0.15), fewer than four frames, a timing uncertainty above
 0.2 ppm or disagreement beyond the larger of 0.2 ppm and three timing
-standard errors. The scan rejects steady tones with high correlation
-across the entire symbol.
+standard errors (at most 0.3 ppm). The scan rejects steady tones with high
+correlation across the entire symbol.
 
-The reported ppm is the carrier value. On an Airspy R2 locked to a GPS
-clock the timing read 0.000 ppm on channel 10B and 0.002 to 0.003 ppm on
-12A, each ± 0.002 ppm. The carrier read -0.009 ppm on 10B and +0.117 ppm on
-12A, the same in three runs. A HackRF One on the same clock read +0.029 ppm
-on 10B and +0.02 ppm on 12A, so the transmitter is probably not the cause
-([#210](https://github.com/fantuznet/SDR-revival/issues/210)). Compare
-two channels before correcting a radio by a tenth of a ppm.
+The reported ppm is the timing value once it is precise: at least 20 frames
+and an uncertainty of 0.02 ppm or less, which a few seconds of a good signal
+give. Until then it is the carrier value. The carrier also depends on the
+channel. On an Airspy R2 locked to a GPS clock it read -0.009 ppm on 10B and
++0.117 ppm on 12A, where the timing read 0.000 and 0.001 ± 0.002 ppm. A HackRF
+One on the same clock read +0.029 and +0.021 ppm by carrier, 0.000 and -0.011
+± 0.002 ppm by timing. The steps in which a tuner can be set are the likely
+cause ([#210](https://github.com/fantuznet/SDR-revival/issues/210)).
 
 The check removes the DC spike that a HackRF and other zero-IF radios add
 at the centre, where DAB has no carrier. On a HackRF it also tries 48, 40
@@ -166,11 +167,11 @@ steps at its default 30 dB. `sdrdsp calibrate dab hackrf 12C --gain 40`
 sets one gain. Tested on a real HackRF One with two ensembles, not on a
 bladeRF.
 
-One known limit: when two transmitters of a network arrive about equally
-strong, the timing can jump from one to the other within a recording. The
-result is then several ppm wrong in `sdrdsp`, or INCONCLUSIVE in sdrbox
-([#213](https://github.com/fantuznet/SDR-revival/issues/213)). Try another
-channel.
+When two transmitters of a network arrive about equally strong, the arrival
+time can jump from one to the other within a recording. The check uses the
+frames from the one it heard most and leaves the others out (`jumped` in the
+`sdrdsp` output). If fewer than 40 % of the frames agree, it gives no value
+and asks for another channel. Tested with synthetic signals.
 
 The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
 DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy
@@ -325,8 +326,15 @@ scale. The floor rising with gain until it stops rising faster than the
 gain is where the antenna's own noise takes over: more gain past that point
 adds nothing but overload risk.
 
+HackRF and RTL-SDR take 8-bit samples. At low gain their own steps are
+louder than the antenna's noise, and the floor then says nothing about the
+antenna. Such a reading carries `adc_limited: true`. Signals above the floor
+still count. On one HackRF One at 8 MS/s the floor stayed at about -77.5 dBFS
+per bin from 30 to 64 dB of gain and rose only from 72 dB, with the amplifier on.
+
 `sdrbox calibrate noise` runs `sdrdsp noisemap` on the station's radio.
-The Airspy default gains are 0, 5, 10, 15 and 20 dB. The helper queries
+The Airspy default gains are 0, 5, 10, 15 and 20 dB, a HackRF's 0, 10, 20,
+30, 40 and 48 dB. SoapyHackRF switches the amplifier on from 52 dB. The helper queries
 the receiver for its lowest supported native sample rate. Use `--rate`
 to request a specific rate. A mismatch or interrupted capture fails the
 sweep. Compare labelled results at matching sample rates, antenna power

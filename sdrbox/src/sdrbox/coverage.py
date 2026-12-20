@@ -720,6 +720,13 @@ def noise_advice(noise: dict[str, list[dict]]) -> list[str]:
                     f"{device}: samples clip in {band[0] / 1e6:g}-{band[1] / 1e6:g} MHz at gain "
                     f"{row['gain']:g}: a strong nearby signal overloads it. Lower the gain or add a band filter."
                 )
+            if row.get("adc_limited"):
+                tips.append(
+                    f"{device}: the noise floor in {band[0] / 1e6:g}-{band[1] / 1e6:g} MHz at gain "
+                    f"{row['gain']:g} is the radio itself (its 8-bit steps), not the antenna. "
+                    "Signals above it still count. Only a higher gain can show the antenna's noise."
+                )
+                continue
             # Different gain, bandwidth or antenna power can change the noise
             # floor without any change in the local RF environment.
             key = (band, row.get("driver"), row.get("gain"), row.get("rate"), row.get("bias_tee"))

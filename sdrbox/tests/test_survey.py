@@ -1057,3 +1057,90 @@ def test_survey_noise_requires_serial_and_does_not_translate_external_lo(box):
     eng._noise(run, rx)
     assert "serial" in run["noise"]["airspy"][0]["error"]
     assert not manager.leases.all() and not eng.fake_runner.calls
+
+
+def _unplug(manager, *names):
+    for name in names:
+        r = manager.resolved[name]
+        manager.resolved[name] = dataclasses.replace(r, device=None, problem="not plugged in")
+
+
+def test_survey_says_which_radios_are_not_plugged_in(box):
+    """They were described as having nothing running, with advice to pick a job."""
+    manager, eng = box()
+    _unplug(manager, "nesdr", "bladerf")
+    eng.start(
+        {
+            "duration_s": 10,
+            "noise": False,
+            "receivers": [
+                {"device": "nesdr", "job": "running", "antenna": {}},
+                {"device": "bladerf", "job": "adsb", "antenna": {}},
+                {"device": "rtl-v3", "job": "adsb", "antenna": {}},
+            ],
+        }
+    )
+    eng.finish()
+    _wait(eng)
+    notes = eng.run["notes"]
+    assert "nesdr: not plugged in, so it took no part in this survey." in notes
+    assert "bladerf: not plugged in, so it took no part in this survey." in notes
+    assert not any("nothing with positions" in n or "could not start" in n for n in notes)
+    assert [r["device"] for r in eng.run["result"]["receivers"]] == ["rtl-v3"]
+
+
+@pytest.mark.parametrize(
+    "noise,bands,reason", [(True, "", "no band is chosen"), (False, "144:146", "is switched off")]
+)
+def test_noise_only_radio_without_anything_to_measure_is_explained(box, noise, bands, reason):
+    _, eng = box()
+    eng.start(
+        {
+            "duration_s": 10,
+            "noise": noise,
+            "noise_bands": bands,
+            "receivers": [{"device": "hackrf", "job": "noise", "antenna": {}}],
+        }
+    )
+    eng.finish()
+    _wait(eng)
+    assert any(n.startswith("hackrf: ") and reason in n for n in eng.run["notes"])
+
+
+def test_noise_check_runs_on_a_radio_marked_in_use_during_the_survey(box):
+    """The 5-minute check during the survey's own station once blocked the noise check."""
+    from sdrbox.inventory import UsbRadio, add_busy
+
+    manager, eng = box(demo=False)
+    key, seen = manager.device_key("hackrf"), {}
+    listing = manager.backend.enumerate
+
+    def busy_listing():
+        found = listing()
+        usb = [UsbRadio("hackrf", d.serial, "1-4") for d in found if d.key == key]
+        return add_busy([d for d in found if d.key != key], usb, seen | {key: free})
+
+    free = manager.resolved["hackrf"].device
+    lease = manager.leases.acquire(key, "adsb@hackrf")
+    manager.backend.enumerate = busy_listing
+    manager.refresh()
+    manager.leases.release(key, "adsb@hackrf", lease)
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": ""}}
+    eng._noise(run, [{"device": "hackrf", "job": "adsb", "antenna": {"label": "roof"}}])
+    (row,) = run["noise"]["hackrf"]
+    assert "error" not in row and row["floor_db"] == -70.0
+
+
+def test_noise_reading_of_the_radio_itself_is_explained_and_not_compared(box):
+    _, eng = box(demo=False)
+    row = {"event": "noisemap", "band": [144e6, 146e6], "gain": 48, "floor_db": -77.6,
+           "peak_db": -70, "signals": 0, "clip_pct": 0.0, "rate": 8e6, "adc_limited": True}  # fmt: skip
+    eng.runner = lambda *_: (0, json.dumps(row) + "\n")
+    run = {"demo": False, "noise": {}, "setup": {"noise_bands": "144:146"}}
+    eng._noise(run, [{"device": "hackrf", "job": "noise", "antenna": {"label": "roof"}}])
+    (kept,) = run["noise"]["hackrf"]
+    assert kept["adc_limited"] is True
+    loud = {**kept, "floor_db": -60.0, "adc_limited": False}
+    (tip,) = coverage.noise_advice({"hackrf": [kept], "other": [loud]})
+    assert "hackrf" in tip and "the radio itself" in tip
+    assert "adc_limited" not in survey.noise_row(json.dumps({**row, "adc_limited": "yes"}))

@@ -122,6 +122,7 @@ def test_bad_messages_resynchronise_without_decoding_nested_data():
 @pytest.mark.parametrize(
     "invalid",
     [
+        message(ubx.NAV_PVT, bytes(83)),
         message(ubx.NAV_PVT, bytes(91)),
         pvt(6),
         message(ubx.NAV_SAT, bytes(7)),
@@ -159,9 +160,9 @@ def test_short_and_oversize_reports_cannot_splice_a_valid_message():
 
 
 def test_infinite_input_and_slow_source_have_independent_limits():
-    stream = Reports([report(b"\xff" * 62)] * 40)
+    stream = Reports([report(b"\xff" * 62)] * (ubx.MAX_REPORTS + 8))
     result = ubx.read_telemetry(stream, timeout=200, clock=lambda: 0)
-    assert len(stream.waits) == result["stats"]["reports"] == 32
+    assert len(stream.waits) == result["stats"]["reports"] == ubx.MAX_REPORTS
     assert max(stream.waits) == 2
     slow = Reports([report(b"\xff")] * 40)
     ubx.read_telemetry(slow, timeout=1.5, clock=iter([0, 0, 1, 1.5]).__next__)
@@ -178,3 +179,63 @@ def test_device_failure_does_not_retry_or_carry_data_to_another_session():
     with pytest.raises(OSError, match="disconnected"):
         ubx.read_telemetry(Reports(broken()))
     assert not sample(sat()[16:])["available"]
+
+
+def test_messages_once_a_second_are_found_in_a_busy_report_stream():
+    """A real LBE-1418 sends 250 reports per second and one navigation set (#206)."""
+    idle = bytes([0, 0])
+    now = iter(i * 0.002 for i in range(10_000))
+    frames = [idle] * 300 + packets(pvt()) + [idle] * 300
+    result = ubx.read_telemetry(Reports(frames), clock=lambda: next(now))
+    assert result["fix"] == "3D" and result["stats"]["reports"] > 300
+
+
+def svinfo(*sats):
+    """NAV-SVINFO (u-blox 7): channel, sv, flags, quality, C/N0, elevation, azimuth, residual."""
+    data = bytearray(8)
+    data[4] = len(sats)
+    for sv, flags, cno in sats:
+        data += bytes([0, sv, flags, 7, cno, 45, 0, 1, 0, 0, 0, 0])
+    return message(b"\x01\x30", data)
+
+
+def test_older_receivers_layouts_are_read():
+    """The u-blox 7 in an LBE-1418 sends a shorter fix and NAV-SVINFO, not NAV-SAT."""
+    result = sample(message(b"\x01\x07", pvt()[6:90]) + svinfo((5, 1, 40), (70, 0, 12)))
+    assert result["fix"] == "3D" and result["fix_ok"] is True
+    assert (result["seen"], result["used"]) == (2, 1)
+    assert result["satellites"] == [
+        {"gnss": "GPS", "sv": 5, "cno": 40, "used": True},
+        {"gnss": "GLONASS", "sv": 6, "cno": 12, "used": False},
+    ]
+    short = message(b"\x01\x30", bytes(4) + b"\x02\0\0\0" + bytes(12))
+    assert sample(short)["stats"]["malformed"] == 1
+
+
+class Receiver(Reports):
+    """Sends status reports only, and answers the polls it knows."""
+
+    def __init__(self, answers):
+        super().__init__([])
+        self.answers, self.asked, self.queue = answers, [], []
+
+    def ask(self, command):
+        self.asked.append(command)
+        self.queue += packets(self.answers.get(command, b""))
+
+    def read_input(self, size, timeout):
+        self.waits.append(timeout)
+        return self.queue.pop(0) if self.queue else b"\0\0" + bytes(62)
+
+
+def test_asking_polls_each_message_once_and_stops_when_answered():
+    old = Receiver({ubx.NAV_PVT: pvt(), ubx.NAV_SVINFO: svinfo((5, 1, 40))})
+    ticks = iter(i * 0.004 for i in range(10_000))
+    result = ubx.read_telemetry(old, clock=lambda: next(ticks), ask=old.ask)
+    assert old.asked == [ubx.NAV_PVT, ubx.NAV_SVINFO]
+    assert result["fix"] == "3D" and result["used"] == 1 and not result["note"]
+    silent = Receiver({})
+    ticks = iter(i * 0.004 for i in range(10_000))
+    result = ubx.read_telemetry(silent, clock=lambda: next(ticks), ask=silent.ask)
+    assert silent.asked == [ubx.NAV_PVT, ubx.NAV_SVINFO, ubx.NAV_SAT]
+    assert not result["available"] and "did not answer" in result["note"]

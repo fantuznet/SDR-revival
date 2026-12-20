@@ -186,7 +186,7 @@
       const d = result.detail;
       const rate = d.capture_rate ? " · " + d.capture_rate / 1e6 + " MS/s" : "";
       const quality = result.method === "dab"
-        ? `DAB+ ${result.reference}${rate} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · prefix correlation ${d.quality.toFixed(2)}`
+        ? `DAB+ ${result.reference}${rate} · ${d.frames} frames · timing ${sign(d.ppm_timing)} ± ${d.ppm_timing_err.toFixed(3)} ppm · carrier ${sign(d.ppm_carrier)} ppm · prefix correlation ${d.quality.toFixed(2)}`
         : `${hz(result.reference)}${rate} · carrier SNR ${d.carrier_snr_db.toFixed(1)} dB`;
       const note = result.reason || "Saved in history. Verify the reference before applying to the stations file.";
       const state = result.simulated ? "" : result.lock_warning ? "warn" : "ok";

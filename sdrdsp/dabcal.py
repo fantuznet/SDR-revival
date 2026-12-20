@@ -44,6 +44,7 @@ AIRSPY_MAX_SECONDS = 10  # at most 30 million native complex samples
 # below the HackRF's 8-bit steps. SoapyHackRF switches the amplifier on from 52.
 PROBE_GAINS = {"hackrf": (48.0, 40.0, 30.0)}
 PROBE_SECONDS = 0.15
+PRECISE_FRAMES, PRECISE_PPM = 20, 0.02  # from here the timing is the better value
 TU = 2048  # useful symbol (samples at 2.048 MS/s): 1 kHz carrier spacing
 TG = 504  # cyclic prefix
 TS = TU + TG
@@ -79,7 +80,7 @@ def channel_hz(name: str) -> float:
 @dataclass
 class DabResult:
     freq: float
-    ppm: float | None  # the value for the stations file (carrier, refined)
+    ppm: float | None  # the value for the stations file (timing once it is precise)
     ppm_timing: float | None
     ppm_carrier: float | None
     offset_hz: float | None  # where the ensemble appeared vs its nominal centre
@@ -88,8 +89,9 @@ class DabResult:
     timing_rms: float | None  # frame position misfit (samples)
     ppm_timing_err: float | None  # 1-sigma uncertainty of ppm_timing
     quality: float  # cyclic-prefix correlation, 0 (noise) .. 1 (clean DAB)
-    agree: bool | None  # timing and carrier agree (0.2 ppm, or 3 sigma of timing)
+    agree: bool | None  # timing and carrier agree, see agreement()
     tone: bool = False  # every frame was covered by a steady tone
+    jumped: int = 0  # frames left out: they arrived over another path
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -161,6 +163,43 @@ def _locate(ref: np.ndarray, seg: np.ndarray) -> float:
     return _refine(corr, k)
 
 
+def agreement(carrier: float, timing: float, err: float) -> bool:
+    """0.2 ppm, or three standard errors of the timing up to 0.3 ppm.
+
+    Without that end, a timing that is wrong and uncertain agrees with anything."""
+    return bool(abs(carrier - timing) <= min(0.3, max(0.2, 3 * err)))
+
+
+def _main_path(idx: np.ndarray, pos: np.ndarray) -> np.ndarray:
+    """Which frames arrived over the path most of them used.
+
+    Two transmitters of a network can be about equally strong. The position
+    then jumps by their distance whenever the other one takes over, which a
+    straight line through all frames would read as a clock error.
+    """
+    n = len(idx)
+    if n < 4:
+        return np.ones(n, bool)
+    # Medians ignore a few jumps. The longer baseline keeps the slope exact
+    # enough over the recording, and a jump only touches a quarter of the pairs.
+    steps = np.diff(pos) / np.diff(idx)
+    lag = max(1, n // 4)
+    slope = np.median((pos[lag:] - pos[:-lag]) / (idx[lag:] - idx[:-lag]))
+    jitter = 1.4826 * float(np.median(np.abs(steps - np.median(steps)))) / math.sqrt(2)
+    limit = max(3.0, 5 * jitter)  # samples
+    rest = pos - slope * idx
+    keep = np.abs(rest - np.sort(rest)[n // 2]) <= limit
+    for _ in range(3):
+        if np.count_nonzero(keep) < 3:
+            break
+        line = np.polyfit(idx[keep], pos[keep], 1)
+        again = np.abs(pos - np.polyval(line, idx)) <= limit
+        if np.array_equal(again, keep):
+            break
+        keep = again
+    return keep
+
+
 def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     """Both clock estimates from a recording centred on a DAB ensemble.
 
@@ -207,12 +246,20 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
         pos.append(start + _locate(ref, _without_dc(x[start : start + TS + 2 * margin])))
         idx.append(f)
     idx_a, pos_a = np.array(idx, float), np.array(pos)
+    keep = _main_path(idx_a, pos_a)
+    jumped = len(idx) - int(np.count_nonzero(keep))
+    if len(idx) - jumped < max(2, 0.4 * len(idx)):
+        return DabResult(
+            freq, None, None, None, None, len(nulls), len(phases), None, None, q, None,
+            jumped=jumped,
+        )  # fmt: skip
+    idx_a, pos_a = idx_a[keep], pos_a[keep]
     slope, icpt = np.polyfit(idx_a, pos_a, 1)
     res = pos_a - (icpt + slope * idx_a)
     ppm_t = (slope / FRAME - 1) * 1e6
-    if len(idx) > 2:
+    if len(idx_a) > 2:
         sxx = float(np.sum((idx_a - idx_a.mean()) ** 2))
-        ppm_t_err = float(np.sqrt(np.sum(res**2) / (len(idx) - 2) / sxx)) / FRAME * 1e6
+        ppm_t_err = float(np.sqrt(np.sum(res**2) / (len(idx_a) - 2) / sxx)) / FRAME * 1e6
     else:
         ppm_t_err = 0.05 / FRAME * 1e6  # two frames: a twentieth of a sample
     ppm_t_err = max(ppm_t_err, 0.002)
@@ -224,8 +271,12 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
     k = round((predicted - frac) / spacing)
     offset = frac + k * spacing
     ppm_c = -offset / freq * 1e6
-    # Timing too noisy to pick the 1 kHz step for sure: report timing alone.
-    best = ppm_c if 3 * ppm_t_err * 1e-6 * freq < spacing / 2 else ppm_t
+    # The carrier also contains the steps in which a tuner can be set, which
+    # differ per channel. The timing does not, so it is the clock error once
+    # it is precise. Too noisy to pick the 1 kHz step, it stands alone as well.
+    precise = len(idx_a) >= PRECISE_FRAMES and ppm_t_err <= PRECISE_PPM
+    sure = 3 * ppm_t_err * 1e-6 * freq < spacing / 2
+    best = ppm_c if sure and not precise else ppm_t
     return DabResult(
         freq,
         best,
@@ -237,7 +288,8 @@ def measure(x: np.ndarray, freq: float, rate: float = RATE) -> DabResult:
         float(np.sqrt(np.mean(res**2))),
         ppm_t_err,
         q,
-        bool(abs(ppm_c - ppm_t) <= max(0.2, 3 * ppm_t_err)),
+        agreement(ppm_c, ppm_t, ppm_t_err),
+        jumped=jumped,
     )
 
 

@@ -496,7 +496,8 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         except ValueError as exc:
             detail = str(exc)
             channel = data.get("channel") if data else None
-            if dab and channel in DAB_CHANNELS and data.get("tone") is not True:
+            other = data and (data.get("tone") is True or data.get("jumped"))
+            if dab and channel in DAB_CHANNELS and not other:
                 retry = 10 if o.driver == "airspy" else 20
                 detail += f" Try --dab {channel} --seconds {retry} with a Band III antenna."
             lines.append(f"| {radio} | {method} | - | INCONCLUSIVE | {detail} |")
@@ -506,7 +507,8 @@ def cmd_ppm(args, out, runner: bench.Runner | None = None) -> int:
         status, detail = judge_ppm(o.device, conf.devices[o.device], ppm)
         if dab:
             detail += (
-                f" ({reading['reference']}, timing {reading['detail']['ppm_timing']:+.3f} ppm)"
+                f" ({reading['reference']}, timing {reading['detail']['ppm_timing']:+.3f},"
+                f" carrier {reading['detail']['ppm_carrier']:+.3f} ppm)"
             )
         if "capture_rate" in reading["detail"]:
             detail += f", {reading['detail']['capture_rate'] / 1e6:g} MS/s"
@@ -563,6 +565,7 @@ def _noise_entry(
         **{k: row[k] for k in ("band", "gain", "floor_db", "peak_db", "signals", "clip_pct")},
         **{k: row[k] for k in NOISE_LEVELS if k in row},
         "suggested_gain": row.get("suggested_gain"),
+        **({"adc_limited": True} if row.get("adc_limited") is True else {}),
     }
 
 
@@ -876,7 +879,9 @@ def _default_bands(r: cfg.Resolved) -> str:
 
 
 def _default_gains(r: cfg.Resolved) -> str:
-    return "0,5,10,15,20" if r.device.driver == "airspy" else "0,10,20,30,40"
+    # As `sdrdsp noisemap` without --gains.
+    gains = {"airspy": "0,5,10,15,20", "hackrf": "0,10,20,30,40,48"}
+    return gains.get(r.device.driver, "0,10,20,30,40")
 
 
 @dataclass
@@ -1163,6 +1168,10 @@ def _measurement(
     if dab and data.get("ppm") is None:
         if data.get("tone") is True:
             raise ValueError("A steady tone covers this channel. Try another channel.")
+        if data.get("jumped"):
+            raise ValueError(
+                "Several transmitters take turns on this channel. Try another channel."
+            )
         raise ValueError(
             "No reliable DAB signal. Check the Band III antenna and try another channel."
         )
@@ -1187,7 +1196,7 @@ def _measurement(
             data.get("agree") is not True
             or not 0 <= detail["ppm_timing_err"] <= 0.2
             or abs(ppm - detail["ppm_timing"]) > max(0.201, 3 * detail["ppm_timing_err"] + 0.003)
-            or ppm != detail["ppm_carrier"]
+            or ppm not in (detail["ppm_timing"], detail["ppm_carrier"])
         ):
             raise ValueError("DAB timing and carrier disagree or timing is too uncertain.")
         detail["agree"] = True
