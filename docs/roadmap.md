@@ -5,7 +5,14 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.18.0
+## Baseline in v0.18.1
+
+[SDR box v0.18.1](releases/v0.18.1.md) adds Linux USB
+access for the Leo Bodnar LBE-1418 and Mini. The tests use simulated
+devices. Physical qualification still needs a record of the clock model,
+firmware, output level, wiring and receiver behavior. Follow the
+[clock checks](clock-reference.md#leo-bodnar-gps-reference-clock) before
+changing a reference shared by several receivers.
 
 [Unattended operation in v0.18.0](releases/v0.18.0.md) adds station
 progress checks, resource limits, private dashboard backups, shared

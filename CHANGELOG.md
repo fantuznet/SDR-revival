@@ -11,16 +11,30 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.18.1] - 2026-12-20
+
+SDR box 0.18.1 adds Linux USB support for the Leo Bodnar LBE-1418 and
+Mini GPS reference clocks. The [release notes](docs/releases/v0.18.1.md)
+include an offline frequency plan and a read-only first check.
+
 ### Added
 
-- `sdrbox gpsdo` reads and sets the Leo Bodnar Precision GPS Reference
-  Clock (LBE-1418) and the Mini over USB. It shows GPS and PLL lock,
-  signal losses and the outputs, plans exact PLL dividers, writes and
-  verifies settings, and backs them up in lbgpsdo's JSON format. The clock
-  panel and the health check show lock. An optional `gpsdo: feeds:` in the
-  stations file names the radios on each output and protects their 10 MHz.
-  Not yet tried on a physical unit. See
-  [Leo Bodnar GPS reference clock](docs/clock-reference.md#leo-bodnar-gps-reference-clock).
+- Inspect GPS and PLL lock, signal losses, output frequencies and drive
+  level with `sdrbox gpsdo status` or the dashboard’s Clock reference panel.
+  Health checks report loss of lock and missing configured 10 MHz feeds.
+- Plan exact output frequencies, preview settings and verify writes by
+  reading them back. The CLI can back up and restore settings in lbgpsdo
+  JSON format. Map radios to outputs under `gpsdo.feeds` to guard their
+  10 MHz reference. See the [clock guide](docs/clock-reference.md#leo-bodnar-gps-reference-clock)
+  for permissions, supported devices and hardware testing limits.
+
+### Fixed
+
+- The unattended station browser test waits for the first station row
+  before reading dashboard state. This prevents an intermittent test
+  failure when the live indicator appears before the table renders.
 
 ## [0.18.0] - 2026-12-19
 
