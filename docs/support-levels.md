@@ -66,7 +66,9 @@ uses the dashboard's normal login policy and works with editing disabled.
 - Active jobs show their configured sample rate, age, restart count and
   watchdog stalls when available. Overflow and USB error counts refer to
   matching log lines since the controller started. They cannot establish
-  the exact number of lost samples or sustained throughput.
+  the exact number of lost samples or sustained throughput. The hardware
+  snapshot reports `usb_error_lines` as `null` during simulation and
+  whenever the kernel log reader is disabled, unavailable or stopped.
 
 The report omits device and station names, serial numbers, host names,
 coordinates, reference channels, raw logs, commands and credentials.

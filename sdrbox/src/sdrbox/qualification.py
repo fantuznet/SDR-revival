@@ -195,7 +195,7 @@ def report(manager, simulate: bool) -> bytes:
         ],
         "gpsdo_age_s": _age(now, gnss[0]) if gnss else None,
         "gpsdo": [_clock(row) for row in islice(clocks, bodnar.MAX_DEVICES)] if gnss else None,
-        "usb_error_lines": metrics.usb_errors if metrics and metrics.kernel_cmd else None,
+        "usb_error_lines": metrics.monitored_usb_errors if metrics and not simulated else None,
     }
     data = json.dumps(payload, indent=2, allow_nan=False).encode()
     if len(data) > MAX_BYTES:

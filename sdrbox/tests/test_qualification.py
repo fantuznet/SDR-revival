@@ -118,7 +118,7 @@ def test_cached_evidence_and_job_are_allowlisted(manager, tmp_path, monkeypatch)
     for private in (SECRET, SERIAL, "private-device", "47.3705", '"gpsd"', "never-called"):
         assert private not in text
     data = json.loads(text)
-    assert data["gpsdo_age_s"] >= 30 and data["usb_error_lines"] == 1
+    assert data["gpsdo_age_s"] >= 30 and data["usb_error_lines"] is None
     (gps,) = data["gpsdo"]
     assert gps["gps_lock"] and not gps["pll_lock"]
     assert gps["model"] == "LBE-1418" and gps["firmware"] == "0.9"
@@ -139,6 +139,32 @@ def test_cached_evidence_and_job_are_allowlisted(manager, tmp_path, monkeypatch)
         manager.resolved["private-device"] = replace(prior, device=changed)
         row = json.loads(qualification.report(manager, False))["radios"][0]
         assert row["last_idle_probe"] is row["active_job"] is None
+
+
+def test_usb_counter_requires_a_live_watcher_and_real_inventory(manager, monkeypatch):
+    counts = metrics.MetricsExtension(manager, kernel_cmd=["fake-journal"])
+    counts.attach(manager)
+
+    def exported(simulated=False):
+        return json.loads(qualification.report(manager, simulated))["usb_error_lines"]
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("journal unavailable")
+
+    def follow(stream):
+        assert exported() == 0
+        yield "usb 1-1: USB disconnect"
+        assert exported() == 1
+        assert exported(simulated=True) is None
+
+    assert exported() is None
+    monkeypatch.setattr(metrics.subprocess, "Popen", unavailable)
+    counts._watch_kernel()
+    assert exported() is None
+    monkeypatch.setattr(metrics.subprocess, "Popen", lambda *a, **kw: SimpleNamespace(stdout=None))
+    monkeypatch.setattr(metrics, "bounded_output_lines", follow)
+    counts._watch_kernel()
+    assert counts.usb_errors == 1 and exported() is None  # EOF, no longer monitoring
 
 
 def test_simulation_and_bounds(manager):
