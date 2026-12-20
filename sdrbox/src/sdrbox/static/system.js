@@ -188,6 +188,10 @@
        <button class="primary" id="sy-dr-go">Generate report</button>
        <button id="sy-dr-copy" hidden>Copy</button><button id="sy-dr-save" hidden>Download</button>
        <span class="muted small" id="sy-dr-info" style="flex:1 1 220px"></span></div>
+     <div class="row" style="flex-wrap:wrap">
+       <a id="sy-hw-save" href="/api/system/qualification.json" download="sdrbox-hardware.json">Download hardware JSON</a>
+       <span class="muted small">Uses existing readings. No new probes. Review before sharing.</span>
+     </div>
      <div id="sy-dr-out"><div class="empty">Read-only: versions, USB, what each radio's tool sees, recent logs and the stations file check. It can take a minute.</div></div>
      <div class="err" id="sy-dr-err"></div>${cli("sudo sdrbox doctor")}`,
     (s) => reports.due(s));

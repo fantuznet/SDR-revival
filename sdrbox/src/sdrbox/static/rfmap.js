@@ -1026,6 +1026,7 @@
     $("rm-pick").hidden = true; $("rm-locate").hidden = false;
     $("rm-canvas").style.cursor = "";
     $("rm-map-note").textContent = "";
+    $("rm-legend").textContent = "";
     if (quiet) return;
     checkTerrain();
     if (map) fill(); else draw();
@@ -1109,7 +1110,7 @@
     else { pick.mark = null; $("rm-lat").value = ""; $("rm-lon").value = ""; queueDraw(); }
   });
   $("rm-locate").addEventListener("click", startPick);
-  $("rm-pick-cancel").addEventListener("click", endPick);
+  $("rm-pick-cancel").addEventListener("click", () => endPick());
   $("rm-save").addEventListener("click", savePick);
   $("rm-spot-go").addEventListener("click", mapSpot);
   $("rm-zin").addEventListener("click", () => zoom(1 / 2));

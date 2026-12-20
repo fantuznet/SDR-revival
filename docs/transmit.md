@@ -80,6 +80,20 @@ you want to play a recording back on it.
 The page runs `sdrdsp tx-test` for each transmission, the same command you
 can run by hand ([gnuradio/README.md](../gnuradio/README.md#transmit-tests-licensed-amateurs-only)).
 
+## Preview a frequency
+
+The **Frequency preview** card updates as you edit the frequency, mode or
+recording. It uses the band limits and signal widths already loaded by the
+page. The bar marks the estimated signal span and the local oscillator (LO).
+Read the figures below it for the exact estimate, including the distance
+to the closest band edge. A narrow signal can be smaller than one pixel.
+For playback the estimate covers the recording's entire sample rate.
+
+The preview works in the browser without sending a request, running a DSP
+command or arming the radio. As before, editing an armed form disarms it.
+This diagram does not measure emissions, predict filter images or authorize
+a transmission. The existing checks still run when arming and transmitting.
+
 ## Arm, confirm, stop
 
 1. Pick the radio, the mode and the frequency (a plain number is MHz:
@@ -202,9 +216,26 @@ notifying OFCOM) stay yours to keep.
 Every arm, refusal, transmission, stop and end is one JSON line in
 `/var/lib/sdrbox/tx-audit.jsonl`: time (UTC), event, client address, radio,
 frequency, mode, gain, amplifier, the command line, the exit code and why it
-stopped. The page shows the last 25; `GET /api/tx/audit?limit=N` returns
-more. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
-keeps a copy.
+stopped. If the log cannot be written, nothing is armed or sent. `sdrbox backup`
+keeps a copy. Protect this local file and its backups as private data.
+
+The **Audit log** card requires dashboard login even when transmitting is
+off. It follows the latest 25 lines. Choose **Review last 500** for a fixed
+snapshot, then filter by event or mode. **Download JSON** saves only the
+matching rows. **Return to live** resumes the short view. The on-air
+indicator and **STOP** keep updating throughout the review.
+
+The API and download now expose summaries only. They retain UTC time, event
+and any available radio driver, frequency in Hz, mode, gain in dB, amplifier
+flag, elapsed seconds, stop flag and exit code. Client addresses, custom
+device names, callsigns, messages, file paths, command lines, identifiers and
+free-form output stay out of the history response. Timestamps and frequencies
+can still reveal activity. Review the file before sharing.
+
+Each read examines at most the newest 256 KiB and 500 lines. It skips malformed
+records and lines over 64 KiB. Two reads may run at a time. A busy server
+returns HTTP 429. A log that changes during a read or cannot be read safely
+returns HTTP 503. For complete records use the local file.
 
 ## API
 
@@ -218,7 +249,7 @@ All need the login (cookie or `Authorization: Bearer <token>`) and POSTs the
 | `POST /api/tx/fire` | `{"arm_id": "...", "confirm": "HB9GUS"}` |
 | `POST /api/tx/stop` | stops what is on air |
 | `POST /api/tx/disarm` | drops the armed request |
-| `GET /api/tx/audit` | the newest audit lines first |
+| `GET /api/tx/audit?limit=N` | Redacted summaries, newest first. The default is 50 lines, clamped to 1–500. |
 
 ## Trying it without radios
 

@@ -26,6 +26,43 @@ def _browser_names() -> list[str]:
     return names
 
 
+def _check_phone_position(page, origin):
+    """Use the browser's secure loopback context and simulated coordinates."""
+    assert page.evaluate("window.isSecureContext")
+    page.context.grant_permissions(["geolocation"], origin=origin)
+    page.context.set_geolocation({"latitude": 28.27, "longitude": -16.64})
+    page.click("#rm-locate")
+    page.click("#rm-here")
+    expect(page.locator("#rm-lat")).to_have_value("28.27")
+    expect(page.locator("#rm-lon")).to_have_value("-16.64")
+    # Cancelling must restore the survey instead of leaving a picker map.
+    legend = page.locator("#rm-legend")
+    expect(legend).to_contain_text("km wide")
+    page.click("#rm-pick-cancel")
+    expect(legend).not_to_contain_text("km wide")
+    expect(page.locator("#rm-terrain-check")).to_be_enabled(timeout=15000)
+
+    # Native timeouts and permission prompts vary by platform. Inject just
+    # the two error callbacks, retaining the page's normal permission checks.
+    page.evaluate("""() => {
+        const codes = [1, 3];
+        navigator.geolocation.getCurrentPosition = (_, reject) => reject({code: codes.shift()});
+    }""")
+    page.click("#rm-locate")
+    error = page.locator("#rm-pick-err")
+    for message in ("Location permission denied", "Position timed out"):
+        page.click("#rm-here")
+        expect(error).to_contain_text(message)
+        expect(error).to_contain_text("enter coordinates")
+        expect(error).not_to_contain_text("HTTPS")
+    page.fill("#rm-lat", "-34.75")
+    page.fill("#rm-lon", "-58.5")
+    page.locator("#rm-lon").blur()
+    expect(error).to_be_empty()
+    page.click("#rm-spot-go")
+    expect(page.locator("#rm-spot-text")).to_contain_text("-34.75000, -58.50000")
+
+
 @pytest.mark.parametrize("browser_name", _browser_names())
 def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_name, request):
     """Keep the non-Chromium gate small while crossing the important browser boundaries."""
@@ -64,6 +101,11 @@ def test_login_live_updates_storage_and_mobile_map(dashboard_server, browser_nam
             page.go_back()
             expect(survey).to_have_attribute("aria-current", "location")
             expect(page.locator("#p-antenna-survey h2").first).to_be_in_viewport()
+
+            stations = dashboard_server["stations"]
+            before = stations.read_bytes()
+            _check_phone_position(page, dashboard_server["url"])
+            assert stations.read_bytes() == before
 
             # Carry the session across another page using the narrow tab strip.
             page.click("#map-link")

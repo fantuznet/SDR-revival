@@ -640,16 +640,27 @@ def test_bridge_waits_for_all_autostart_assignments(example_config_path, tmp_pat
 
 def test_bridge_repairs_lost_request_but_keeps_web_edits(setup, monkeypatch):
     manager, bridge, runner, settings = setup
-    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.1)
     request = settings.with_name("restart")
-    bridge.bridge = replace(bridge.bridge, restart=ow.RESTART_REQUEST, request_file=request)
+    bridge.bridge = replace(
+        bridge.bridge, restart=ow.RESTART_REQUEST, request_file=request, debounce=30
+    )
+    restart = bridge._restart
+
+    def restart_with_admin_save():
+        restart()
+        if bridge.syncs == 1:
+            # Simulate a consumed request and an admin save before verification
+            # is armed. A slow runner must not race the verification timer.
+            assert request.exists()
+            request.unlink()
+            settings.write_text(json.dumps({**USER_FILE, "receiver_name": "new name"}))
+
+    monkeypatch.setattr(bridge, "_restart", restart_with_admin_save)
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.02)
     manager.start_station("wide")
     assert bridge.sync()["changed"]
-    assert request.exists() and bridge.status()["verifying"]
-    # An admin save overwrote our assignment from memory before Docker stopped.
-    request.unlink()
-    settings.write_text(json.dumps({**USER_FILE, "receiver_name": "new name"}))
-    assert wait_for(lambda: request.exists() and not bridge.status()["verifying"])
+    assert wait_for(lambda: bridge.syncs >= 3 and not bridge.status()["verifying"])
+    assert request.exists()
     assert not runner.calls
     assert bridge.syncs == 3  # write, repair, read-only check
     assert json.loads(settings.read_text())["receiver_name"] == "new name"

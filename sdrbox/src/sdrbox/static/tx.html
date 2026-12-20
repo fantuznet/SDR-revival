@@ -42,6 +42,16 @@
   dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 0; }
   dt { color: var(--muted); }
   dd { margin: 0; }
+  section { min-width: 0; }
+  .audit-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+  .audit-window { max-height: 26rem; overflow: auto; }
+  #audit { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  #audit th { position: sticky; top: 0; background: var(--card); }
+  .placement-track { height: 12px; position: relative; margin: 10px 3px; background: var(--line); border-radius: 2px; }
+  .placement-track span { position: absolute; height: 100%; min-width: 2px; background: var(--accent); }
+  .placement-track #placement-lo { background: var(--warn); height: 18px; top: -3px; }
+  #placement-scale { display: flex; justify-content: space-between; flex-wrap: wrap; }
+  #placement { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -110,8 +120,36 @@
   <section>
     <h2>Limits</h2>
     <div class="card small" id="limits"></div>
+    <h2>Frequency preview</h2>
+    <div class="card small">
+      <div id="placement-note">Enter a frequency to preview its placement.</div>
+      <div id="placement" hidden>
+        <div class="placement-track" aria-hidden="true">
+          <span id="placement-signal"></span><span id="placement-lo"></span>
+        </div>
+        <div class="muted" id="placement-scale"><span></span><span></span></div>
+        <p id="placement-range"></p>
+      </div>
+      <div class="muted">Estimate from the listed band and mode. No radio or waveform is started. Arm performs the full check.</div>
+    </div>
     <h2>Audit log</h2>
-    <div class="card"><table id="audit"></table></div>
+    <div class="card">
+      <div class="audit-tools" id="audit-tools">
+        <select id="audit-event" aria-label="Filter by event">
+          <option value="">All events</option><option>armed</option><option>refused</option>
+          <option>disarmed</option><option>fire</option><option>failed</option><option>stop</option><option>ended</option>
+        </select>
+        <select id="audit-mode" aria-label="Filter by mode">
+          <option value="">All modes</option><option>cw</option><option>nbfm</option><option>aprs</option><option>playback</option>
+        </select>
+        <button id="audit-history" type="button">Review last 500</button>
+        <button id="audit-save" type="button" disabled>Download JSON</button>
+      </div>
+      <p class="muted small" id="audit-state" role="status"></p>
+      <div class="audit-window" tabindex="0" role="region" aria-label="TX audit history">
+        <table id="audit"></table>
+      </div>
+    </div>
   </section>
 </main>
 <div id="login" hidden>
@@ -134,7 +172,7 @@ function parseFreq(text) {
   const m = String(text || "").trim().replace(/_/g, "").match(/^([0-9]*\.?[0-9]+(?:e[0-9]+)?)\s*([kmg]?)(hz)?$/i);
   if (!m) return null;
   let v = parseFloat(m[1]) * ({"": 1, k: 1e3, m: 1e6, g: 1e9}[m[2].toLowerCase()]);
-  if (!m[2] && v < 1e5) v *= 1e6;
+  if (!m[2] && !m[3] && v < 1e5) v *= 1e6;
   return v;
 }
 
@@ -144,12 +182,12 @@ async function api(url, opts = {}) {
   if (method !== "GET") headers["X-Sdrbox"] = "1";
   let body;
   if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
-  const r = await fetch(url, {method, headers, body});
+  const r = await fetch(url, {method, headers, body, signal: opts.signal});
   if (r.status === 401 && !url.startsWith("/api/login")) { showLogin(); throw new Error("login required"); }
   return r;
 }
 async function detail(r) { try { return (await r.json()).detail || r.statusText; } catch { return r.statusText; } }
-function showLogin() { $("login").hidden = false; $("login-token").focus(); clearInterval(timer); timer = null; }
+function showLogin() { clearAudit(); $("login").hidden = false; $("login-token").focus(); clearInterval(timer); timer = null; }
 bindDashboardLogin(begin);
 async function logout() { await api("/api/logout", {method: "POST"}); showLogin(); }
 
@@ -184,20 +222,49 @@ function placement(f) {
     const rec = (state?.recordings || []).find((r) => r.id === $("t-rec").value);
     bw = rec ? rec.sample_rate : undefined; los = [f];
   }
-  if (!shape || bw === undefined) return {band: inBand(f, f), exact: false};
+  if (!shape || !Number.isFinite(bw) || bw <= 0 ||
+      (m !== "playback" && !(Number.isFinite(shape.lo_offset) && shape.lo_offset >= 0)))
+    return {band: inBand(f, f), exact: false};
   for (const lo of los) {
     const band = inBand(Math.min(f - bw / 2, lo), Math.max(f + bw / 2, lo));
-    if (band) return {band, lo, exact: true};
+    if (band) return {band, lo, bw, exact: true};
   }
   return {band: null, near: inBand(f, f), bw, exact: true};
+}
+// This diagram uses only metadata already loaded by the page. It is not a spectrum measurement.
+function previewPlacement(f, p) {
+  $("placement").hidden = true;
+  const note = $("placement-note");
+  if (!f) { note.textContent = "Enter a valid frequency to preview its placement."; return; }
+  if (!p?.exact || !p.band || state?.bands_error) {
+    note.textContent = p?.exact && !state?.bands_error
+      ? "Signal and local oscillator do not fit inside one listed band."
+      : "Preview needs band limits and a known signal width.";
+    return;
+  }
+  const {low, high, name} = p.band;
+  const start = f - p.bw / 2, end = f + p.bw / 2;
+  const margin = Math.min(Math.min(start, p.lo) - low, high - Math.max(end, p.lo));
+  const pct = hz => hz / (high - low) * 100 + "%";
+  const hz = value => value.toLocaleString("en-US", {maximumFractionDigits: 1}) + " Hz";
+  $("placement-signal").style.left = pct(start - low);
+  $("placement-signal").style.width = pct(p.bw);
+  $("placement-lo").style.left = pct(p.lo - low);
+  $("placement-scale").firstElementChild.textContent = mhz(low);
+  $("placement-scale").lastElementChild.textContent = mhz(high);
+  note.textContent = name + " · Signal width " + hz(p.bw) + " · LO " + hz(p.lo);
+  $("placement-range").textContent = "Signal " + hz(start) + " – " + hz(end) +
+    ". The nearest band edge is " + hz(margin) + " away, including the LO.";
+  $("placement").hidden = false;
 }
 function freqHint() {
   const el = $("t-freq-hint"), raw = $("t-freq").value;
   for (const x of document.querySelectorAll(".hint-row")) x.hidden = !raw.trim();
-  if (!raw.trim()) { el.textContent = ""; return; }
   const f = parseFreq(raw);
-  if (f === null) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
-  const p = placement(f);
+  const p = Number.isFinite(f) && f > 0 ? placement(f) : null;
+  previewPlacement(p ? f : null, p);
+  if (!raw.trim()) { el.textContent = ""; return; }
+  if (!p) { el.textContent = "Not a frequency (e.g. 432.5 or 144.8M)"; el.style.color = "var(--fail)"; return; }
   let text = mhz(f);
   if (p.band) text += ` · ${p.band.name}` + (p.exact && p.lo !== f ? ` · LO ${mhz(p.lo)}${p.lo > f ? " (above, band edge)" : ""}` : "");
   else if (p.near) text += ` · in ${p.near.name}, but ${(p.bw / 1e3).toFixed(1)} kHz of signal and the LO do not both fit: move away from the band edge`;
@@ -312,20 +379,95 @@ function render(s) {
   } else { $("plan").dataset.id = ""; }
 }
 
-function renderAudit(rows) {
-  if (!rows.length) { $("audit").innerHTML = `<tr><td class="empty">Nothing transmitted or armed yet. Every arm, transmission and stop is logged here.</td></tr>`; return; }
-  $("audit").innerHTML = "<tr><th>Time (UTC)</th><th>Event</th><th>Details</th></tr>" + rows.slice(0, 25).map((e) => {
-    const bits = [e.device, e.freq ? mhz(e.freq) : "", e.mode, e.gain !== undefined && e.gain !== null ? e.gain + " dB" : "",
-      e.seconds !== undefined ? e.seconds + " s" : "", e.stopped || "", e.reason || "", e.client ? "from " + e.client : ""].filter(Boolean);
-    return `<tr><td>${esc((e.time || "").replace("T", " ").replace("+00:00", ""))}</td><td><b>${esc(e.event)}</b></td><td>${esc(bits.join(" · "))}</td></tr>`;
-  }).join("");
+// The live tail stays at 25 rows. Review fetches one bounded snapshot and
+// freezes only this table, so the on-air state and STOP keep updating.
+let auditRows = [], auditReview = false, auditRequest = null;
+function clearAudit() {
+  auditRequest?.abort();
+  auditRequest = null;
+  auditRows = [];
+  $("audit").replaceChildren();
+  $("audit-state").textContent = "";
+  $("audit-save").disabled = true;
 }
+function filteredAudit() {
+  const event = $("audit-event").value, mode = $("audit-mode").value;
+  return auditRows.filter(e => (!event || event === e.event) && (!mode || mode === e.mode));
+}
+function renderAudit() {
+  const rows = filteredAudit(), table = $("audit");
+  table.replaceChildren();
+  $("audit-save").disabled = !rows.length;
+  $("audit-state").textContent = (auditReview ? "Snapshot · last 500 lines or 256 KiB" : "Live · last 25 lines") +
+    " · " + rows.length + " of " + auditRows.length + " events · Redacted";
+  if (!rows.length) {
+    const cell = table.insertRow().insertCell();
+    cell.className = "empty";
+    cell.textContent = auditRows.length ? "No events match these filters." : "Nothing transmitted or armed yet in this window.";
+    return;
+  }
+  const head = table.createTHead().insertRow();
+  for (const label of ["Time (UTC)", "Event", "Details"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.appendChild(th);
+  }
+  const body = table.createTBody();
+  for (const e of rows) {
+    const row = body.insertRow();
+    row.insertCell().textContent = e.time.slice(0, 19).replace("T", " ");
+    row.insertCell().textContent = e.event;
+    row.insertCell().textContent = [e.driver, mhz(e.freq), e.mode,
+      e.gain != null ? e.gain + " dB" : "", e.amp ? "amp" : "",
+      e.seconds != null ? e.seconds + " s" : "", e.stopped ? "stopped" : "",
+      e.exit_code != null ? "exit " + e.exit_code : ""].filter(Boolean).join(" · ") || "—";
+  }
+}
+async function loadAudit() {
+  if (auditRequest || !$("login").hidden || $("audit-tools").hidden) return;
+  const request = auditRequest = new AbortController();
+  const timer = setTimeout(() => request.abort(), 5000);
+  try {
+    const limit = auditReview ? 500 : 25;
+    const response = await api("/api/tx/audit?limit=" + limit, {signal: request.signal});
+    if (!response.ok) throw new Error(await detail(response));
+    const data = await response.json();
+    if (request.signal.aborted) return;
+    auditRows = data.slice(0, limit);
+    renderAudit();
+  } catch (error) {
+    if (auditRequest === request) {
+      clearAudit();
+      $("audit-state").textContent = "History unavailable. " + error.message;
+    }
+  } finally {
+    clearTimeout(timer);
+    if (auditRequest === request) auditRequest = null;
+  }
+}
+$("audit-history").onclick = () => {
+  clearAudit();
+  auditReview = !auditReview;
+  $("audit-history").textContent = auditReview ? "Return to live" : "Review last 500";
+  loadAudit();
+};
+$("audit-event").onchange = $("audit-mode").onchange = renderAudit;
+$("audit-save").onclick = () => {
+  const rows = filteredAudit();
+  if (!rows.length) return;
+  const link = document.createElement("a");
+  link.download = "tx-history.json";
+  const fields = ["time", "event", "driver", "mode", "freq", "gain", "amp", "seconds", "stopped", "exit_code"];
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, fields, 2)], {type: "application/json"}));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 
 async function load() {
   try {
     const s = await (await api("/api/tx/console")).json();
     render(s);
-    renderAudit(await (await api("/api/tx/audit?limit=25")).json());
+    if (!auditReview) loadAudit();
     $("conn").textContent = "";
   } catch (e) { if ($("login").hidden) $("conn").textContent = "sdrbox not reachable"; }
 }
@@ -385,10 +527,17 @@ $("t-confirm").addEventListener("input", () => {
   $("fire").disabled = !a || !!state.on_air || $("t-confirm").value.trim().toUpperCase() !== a.request.callsign;
 });
 
-function begin() { load(); clearInterval(timer); timer = setInterval(load, 1000); }
+function begin() {
+  auditReview = false;
+  $("audit-history").textContent = "Review last 500";
+  load();
+  clearInterval(timer);
+  timer = setInterval(load, 1000);
+}
 (async () => {
   const auth = await (await fetch("/api/auth")).json().catch(() => ({}));
-  $("logout").hidden = !auth.required;
+  $("logout").hidden = $("audit-tools").hidden = !auth.required;
+  if (!auth.required) $("audit-state").textContent = "Enable dashboard login to review TX history.";
   if (auth.required && !auth.ok) showLogin(); else begin();
 })();
 </script>

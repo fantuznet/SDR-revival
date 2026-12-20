@@ -1,6 +1,8 @@
 """The System page (static/system.js) in a real browser, against
 `sdrbox serve --simulate demo` (the server and page fixtures of test_dashboard.py)."""
 
+import json
+
 from test_dashboard import expect, go, log_in, page, server  # noqa: F401
 
 
@@ -46,6 +48,20 @@ def test_system_page_panels_backup_and_report(page, server):  # noqa: F811
     with page.expect_download() as dl:
         page.click("#sy-dr-save")
     assert dl.value.suggested_filename.startswith("sdrbox-doctor-")
+
+
+def test_hardware_download_without_doctor_or_edits(page):  # noqa: F811
+    log_in(page)
+    go(page, "system")
+    with page.expect_download() as pending:
+        page.get_by_role("link", name="Download hardware JSON").click()
+    download = pending.value
+    assert download.suggested_filename == "sdrbox-hardware.json"
+    text = download.path().read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert data["simulated"] is True and data["gpsdo"] is None
+    assert {"hackrf", "airspy"} <= {r["driver"] for r in data["radios"]}
+    assert "HB9GUS" not in text and "a74068c82f531693" not in text
 
 
 def test_private_snapshot_summary(page):  # noqa: F811

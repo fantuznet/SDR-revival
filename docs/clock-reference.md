@@ -62,7 +62,7 @@ SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the 
 | --- | --- | --- |
 | gpsd (default `localhost:2947`) | One `?WATCH` exchange: gpsd's version and receivers, fix mode (no fix, 2D, 3D, time only), satellites used and seen, and whether a PPS arrived. When a PPS arrives, sdrbox also shows the system clock's offset from it. | Each exchange is capped at 2.5 s, 128 KiB, 16 KiB per line and 400 lines. sdrbox closes the socket on every exit path. Positions are not read. The receiver gpsd uses is the GPSDO's own receiver only if gpsd is connected to the GPSDO. gpsd knows nothing about the 10 MHz cable. |
 | Kernel PPS (`/sys/class/pps`) | When each source last recorded a pulse (pps-gpio on a Raspberry Pi, a serial port's DCD line). A pulse in the last 2.5 s counts as pulsing. | Shows that pulses reach the box, not their accuracy. The kernel's `ktimer` test source is not listed. |
-| USB vendor id (`/sys/bus/usb/devices`) | Leo Bodnar Electronics (`1dd2`) and u-blox (`1546`) devices, with the product name the device reports. | Presence only for u-blox and the newer Leo Bodnar LBE-1420/1421/1423. Leo Bodnar also uses `1dd2` for joystick boards. |
+| USB vendor id (`/sys/bus/usb/devices`) | Leo Bodnar Electronics (`1dd2`) and u-blox (`1546`) devices, with the product name the device reports. | This inventory shows USB presence only. The separate HID reader can query recognized Leo Bodnar clocks. Leo Bodnar also uses `1dd2` for joystick boards. |
 | Leo Bodnar GPS clock over USB HID (`/dev/hidraw*`) | The Precision GPS Reference Clock LBE-1418 (`1dd2:2210`) and the Mini (`1dd2:2211`): GPS lock, PLL lock, signal-loss count, output frequencies, enables and drive level. See [Leo Bodnar GPS reference clock](#leo-bodnar-gps-reference-clock). | Lock means the outputs are disciplined. It says nothing about which radio a cable reaches. |
 
 Configure gpsd in the stations file. With no `gpsd:` section, sdrbox asks `localhost:2947`:
@@ -86,8 +86,14 @@ firmware is closed. Its USB HID reports were documented by
 [hamarituc/lbgpsdo](https://github.com/hamarituc/lbgpsdo) and, for the
 Mini, by [bvernoux/lbe-142x](https://github.com/bvernoux/lbe-142x).
 sdrbox implements the same reports on its own, with no extra library.
-The newer LBE-1420, LBE-1421 and LBE-1423 use another command set. sdrbox
-lists them as present and reads nothing from them yet.
+The newer [LBE-1420, LBE-1421 and LBE-1423](bodnar-142x.md) have
+read-only support. Their status reports are separate from the LBE-1418
+configuration protocol. The 1423 reports lock and antenna flags only.
+
+On an LBE-1418 or Mini, choose **Read satellites** for an on-demand
+[passive sample](bodnar-telemetry.md) or use `sdrbox gpsdo telemetry`.
+The [optional comparison](bodnar-comparison.md) checks two consecutive
+readings against a separately installed lbgpsdo utility.
 
 ```sh
 sdrbox gpsdo status                 # GPS and PLL lock, signal losses, outputs (read only)
@@ -108,9 +114,9 @@ GPS clock**.
 **Output frequencies.** Both outputs come from one oscillator between 4.85
 and 5.67 GHz: output = oscillator / (N1_HS × NCn_LS). Output 2 must divide
 that oscillator too, so not every pair works. `sdrbox gpsdo plan` searches
-for dividers that give each output exactly, in whole hertz. lbgpsdo leaves
-the dividers to the user. The planner keeps the GPS frequency already in the
-device when it can, and prefers the fastest allowed phase detector. Changing
+for dividers that give each output exactly, in whole hertz. The planner
+keeps the GPS frequency already in the device when it can, and prefers
+the fastest allowed phase detector. Changing
 only output 1 keeps output 2's frequency when it can. The limits are the
 ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
 2 MHz, outputs 450 Hz to 808 MHz. sdrbox also allows an output divider of 1,
@@ -173,8 +179,8 @@ when the configured clock cannot be identified, or when an output in
 `feeds:` is missing, off or away from 10 MHz. Lock and settings are reported
 independently if only one read succeeds.
 
-**Permissions.** The sdr-box udev rule gives group `plugdev` the clock's
-`/dev/hidraw*` node, for `2210` and `2211` only. Without it, run
+**Permissions.** The sdr-box udev rule grants group `plugdev` read/write access
+for `2210` and `2211` and read access for `2443`, `2444` and `226f`. Without it, run
 `sudo sdrbox gpsdo status`. Reading needs Linux. On Windows the clock is
 not read.
 
@@ -183,8 +189,7 @@ commands and answers with the documented report layout. They cover the
 encoding, the planner, write-and-verify, the cable guard and the read
 budgets (2 s and 32 reports per status read, one device open at a time,
 eight devices listed at most). None of this has been run against a
-physical Leo Bodnar clock yet. The u-blox data that some firmware versions
-send in the same reports (satellites, fix) is not decoded.
+physical Leo Bodnar clock yet. Passive satellite sampling depends on firmware and an existing UBX stream.
 
 ## Set the expected clock
 
@@ -275,7 +280,8 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
 | `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
 | `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
-| `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial` and `dry_run`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
+| `POST /api/gpsdo/telemetry` | Request one bounded, read-only satellite sample with the clock's USB `serial`. A busy reader returns 409. Repeat requests within five seconds return 429. |
+| `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial`, `dry_run` and `confirm_drive`. A shared drive change on a configured feed requires `confirm_drive: true`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
 | `POST /api/gpsdo/identify?output=1` | With editing enabled, blink an output's LED. `output=0` stops it. |
 
 **Probe idle radios** checks one configured local radio at a time. The

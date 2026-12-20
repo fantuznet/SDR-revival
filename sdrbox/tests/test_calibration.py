@@ -682,6 +682,19 @@ def test_hackrf_power_failure_rejects_successful_helper(dashboard, conf, monkeyp
     assert code == 1 and cal.BIAS_ERROR in text and not ctx.log.exists()
 
 
+def test_snapshot_keeps_latest_calibration_without_target_or_receipt(dashboard):
+    from sdrbox import qualification
+
+    ctx = dashboard()
+    data = ctx.client.post(MEASURE, json=DAB).json()
+    payload = qualification.report(ctx.manager, False).decode()
+    assert data["reference"] not in payload and data["receipt"] not in payload
+    entries = [row["last_calibration"] for row in json.loads(payload)["radios"]]
+    (measured,) = [entry for entry in entries if entry]
+    assert measured["method"] == "dab" and measured["ppm"] == 2.345
+    assert measured["age_s"] >= 0
+
+
 def test_measure_log_apply_and_reload(dashboard, conf):
     ctx = dashboard()
     client = ctx.client

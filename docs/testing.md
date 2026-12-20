@@ -192,9 +192,16 @@ python -m pytest -q sdrbox/tests/test_{archive_bridge,system,unattended_stations
 python -m pytest -q tests/test_{edge_iq,shared_channels,sample_heartbeat}.py
 ```
 
-The GNU Radio jobs run the synthetic recording tests. The package jobs
-check the installed archive worker across Unix identities. The hosted
-Linux smoke job tests cgroup delegation, bounds and descendant cleanup
+The GNU Radio jobs run the synthetic recording tests. In the Debian and
+Ubuntu package jobs, the `sdr` account requests a backup, verification
+and a count-only restore preview over a local socket. The installed worker
+uses synthetic files in a private temporary directory. The test checks
+root-only access, rejection of restore and path requests, and recovery
+after the worker exits during verification. The container passes the
+connected socket to the worker and checks the systemd units separately.
+Socket activation on a booted host still needs a field check.
+
+The hosted Linux smoke job tests cgroup delegation, bounds and descendant cleanup
 in a temporary service. Chromium exercises the [station controls](unattended-stations.md)
 and backup status panel.
 

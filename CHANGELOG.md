@@ -23,6 +23,19 @@ cut one: [docs/releasing.md](docs/releasing.md).
   no voice, messages or addresses, and no decryption. Tested on synthetic
   signals and checked against osmo-tetra; not yet tried on a real TETRA
   signal. See [docs/tetra.md](docs/tetra.md).
+- Sample passive satellite reports and per-satellite signal strengths on
+  an LBE-1418 or Mini with `sdrbox gpsdo telemetry` or **Read satellites**.
+  No configuration, location or stream activation data is sent.
+- Inspect read-only LBE-1420/1421 status and the LBE-1423 lock and antenna
+  indicators. Compare classic clock readings with the optional external
+  lbgpsdo utility using `sdrbox gpsdo compare`.
+- Download a bounded hardware report from System using cached measurements
+  and counters. No receivers are opened for the report.
+- Compare Airspy stream interruptions with USB and profile events offline
+  using `scripts/airspy-report.py` in a source checkout.
+- Review filtered transmit audit summaries and download matching JSON.
+  A browser-only frequency diagram estimates the signal and oscillator
+  placement from existing band metadata without arming the transmitter.
 
 ### Changed
 
@@ -42,6 +55,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   the pinned OpenWebRX+ container and checks that nothing else changed; not
   yet tried on a box with real radios. See
   [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
+- The web audit history now requires dashboard authentication and returns
+  redacted event summaries. Full local audit records remain unchanged.
+- Package smoke tests now exercise private backup creation, verification,
+  restore preview and recovery after an interrupted update.
+
+### Fixed
+
+- Cancelling a location pick restores the previous RF map, legend and
+  terrain controls. Phone-sized tests also cover location access, refusal,
+  timeout and manual coordinates.
 
 ## [0.18.2] - 2026-12-20
 

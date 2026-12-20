@@ -143,6 +143,7 @@ class MetricsExtension(Extension):
         self._seen_usb = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._watching_kernel = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         # Some sensors (disk and NVMe hwmon) answer slowly: read them at most every 30 s.
@@ -156,6 +157,7 @@ class MetricsExtension(Extension):
 
     # -- counting -----------------------------------------------------------
     def attach(self, manager: Any) -> None:
+        manager.metrics = self
         manager.subscribe("line", self._on_line)
         manager.subscribe("message", self._on_message)
         manager.health_checks.append(self.health)
@@ -177,6 +179,13 @@ class MetricsExtension(Extension):
             self.usb_recent.append({"time": time.time(), "line": line.strip()[:300]})
         return True
 
+    @property
+    def monitored_usb_errors(self) -> int | None:
+        """A zero is meaningful only while the kernel log reader is running."""
+        return (
+            self.usb_errors if self._watching_kernel.is_set() and not self._stop.is_set() else None
+        )
+
     def _watch_kernel(self) -> None:
         assert self.kernel_cmd
         try:
@@ -190,6 +199,7 @@ class MetricsExtension(Extension):
         except OSError as exc:
             self.usb_recent.append({"time": time.time(), "line": f"kernel log unavailable: {exc}"})
             return
+        self._watching_kernel.set()
         try:
             for line in bounded_output_lines(self._proc.stdout):
                 if self._stop.is_set():
@@ -200,6 +210,8 @@ class MetricsExtension(Extension):
                 {"time": time.time(), "line": f"kernel log output refused: {exc}"}
             )
             oscompat.signal_group(self._proc.pid, oscompat.SIGKILL)
+        finally:
+            self._watching_kernel.clear()
 
     # -- extension ----------------------------------------------------------
     def start(self) -> None:

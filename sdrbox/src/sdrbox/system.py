@@ -38,7 +38,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import archive_bridge
+from . import archive_bridge, qualification
 from .extensions import Extension
 from .paths import native
 
@@ -661,6 +661,32 @@ class SystemExtension(Extension):
                 raise HTTPException(422, f"Cannot read {name}: {exc}") from None
             except Exception as exc:  # tarfile errors and the like
                 raise HTTPException(422, f"Cannot read {name}: {exc}") from None
+
+        from .web import ClientBudget, FinalizedStreamingResponse
+
+        downloads = ClientBudget(qualification.DOWNLOAD_SLOTS)
+
+        @app.get("/api/system/qualification.json")
+        async def system_qualification():
+            if not await downloads.acquire():
+                raise HTTPException(429, "Hardware downloads busy. Try again.")
+            try:
+                try:
+                    data = qualification.report(self.manager, self.simulate or self.demo)
+                except ValueError:
+                    raise HTTPException(422, "Hardware snapshot unavailable.") from None
+                return FinalizedStreamingResponse(
+                    iter((data,)),
+                    media_type="application/json",
+                    headers={
+                        "Content-Disposition": 'attachment; filename="sdrbox-hardware.json"',
+                        "Cache-Control": "no-store",
+                    },
+                    finalize=downloads.release,
+                )
+            except BaseException:
+                await downloads.release()
+                raise
 
         @app.get("/api/system/report")
         def system_report():
