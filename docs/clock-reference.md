@@ -122,6 +122,14 @@ plan has not been tried on a real unit.
 product page gives +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
 Check the level the radio's clock input accepts before raising it.
 
+**Stations file.** Before changing the clock, use `sdrbox check` with
+the same configuration. Both `sdrbox --config FILE gpsdo` and
+`sdrbox gpsdo --config FILE` select that file. Settings, restores and
+LED changes require a valid, nonempty stations file (up to 1 MiB).
+Use the clock's serial in `gpsdo.serial`, especially with multiple clocks.
+Status and offline planning remain available for diagnosis. Restore accepts
+a regular JSON file up to 16 KiB.
+
 **Writes.** sdrbox checks the whole divider plan first. It sends only what
 changed, in lbgpsdo's order (dividers, drive level, output enables). It then
 reads the settings back and reports an error if they differ. The device

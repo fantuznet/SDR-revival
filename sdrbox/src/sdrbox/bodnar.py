@@ -47,6 +47,7 @@ without touching the rest; tests use a fake one.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import select
@@ -595,6 +596,8 @@ def _select(devices: list[DeviceInfo], serial: str | None) -> DeviceInfo:
         hits = [d for d in usable if d.serial.lower() == serial.lower() or d.path == serial]
         if not hits:
             raise BodnarError(f"no Leo Bodnar GPS clock with serial or path {serial}")
+        if len(hits) > 1:
+            raise BodnarError("multiple GPS clocks match this serial or path")
         return hits[0]
     if not usable:
         newer = [d for d in devices if not d.supported]
@@ -803,9 +806,15 @@ def parse_conf(raw: Any, devices: Iterable[str] | None = None) -> GpsdoConf:
     if unknown:
         raise ValueError(f"gpsdo: unknown keys {', '.join(sorted(map(str, unknown)))}")
     serial = raw.get("serial", "")
-    if not isinstance(serial, str | int) or len(str(serial)) > 40:
-        raise ValueError("gpsdo: serial: must be text")
-    feeds_raw = raw.get("feeds") or {}
+    if (
+        type(serial) not in (str, int)
+        or len(str(serial)) > 40
+        or str(serial) != str(serial).strip()
+        or "/" in str(serial)
+        or not str(serial).isprintable()
+    ):
+        raise ValueError("gpsdo: serial: use the clock serial, not a device path")
+    feeds_raw = raw.get("feeds", {})
     if not isinstance(feeds_raw, dict):
         raise ValueError("gpsdo: feeds: must map an output number to radio names")
     known = None if devices is None else set(devices)
@@ -814,6 +823,8 @@ def parse_conf(raw: Any, devices: Iterable[str] | None = None) -> GpsdoConf:
     for k, v in feeds_raw.items():
         if str(k) not in ("1", "2"):
             raise ValueError(f"gpsdo: feeds: output {k!r} must be 1 or 2")
+        if int(k) in feeds:
+            raise ValueError(f"gpsdo: feeds: duplicate output {k}")
         names = [v] if isinstance(v, str) else v
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             raise ValueError(f"gpsdo: feeds: {k}: must be a radio name or a list of them")
@@ -899,20 +910,37 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
 # ------------------------------------------------------------------ command
 
 
+MAX_STATIONS_BYTES = 1024 * 1024
+MAX_BACKUP_BYTES = 16 * 1024
+
+
+def load_conf(path: Path) -> GpsdoConf:
+    """A write must use the exact stations file the operator selected."""
+    import yaml
+
+    from . import config as cfg
+    from .fileio import read_regular_bytes
+
+    try:
+        raw = yaml.safe_load(read_regular_bytes(path, MAX_STATIONS_BYTES).data)
+        if not isinstance(raw, dict) or not raw:
+            raise BodnarError("empty or invalid stations file")
+        c = cfg.parse(raw)
+        return parse_conf(c.sections.get("gpsdo"), c.devices)
+    except yaml.YAMLError:
+        # Parser diagnostics can include secrets in neighbouring YAML lines.
+        raise BodnarError("invalid YAML in stations file") from None
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
+        raise BodnarError(f"cannot validate stations file ({type(exc).__name__})") from None
+
+
 def _conf(args) -> tuple[GpsdoConf, list[str]]:
     from . import config as cfg
 
-    path = Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)
-    if not path.exists():
-        return GpsdoConf(), []
     try:
-        c = cfg.load(path)
-    except Exception as exc:  # `sdrbox check` reports the details
-        return GpsdoConf(), [f"stations file not used: {exc}"]
-    try:
-        return parse_conf(c.sections.get("gpsdo"), c.devices), []
-    except ValueError as exc:
-        return GpsdoConf(), [str(exc)]
+        return load_conf(Path(getattr(args, "config", None) or cfg.DEFAULT_PATH)), []
+    except BodnarError as exc:
+        return GpsdoConf(), [f"{exc}. Check the file with sdrbox check before changing the clock."]
 
 
 def _freq(text: str) -> int:
@@ -952,7 +980,15 @@ def cmd_gpsdo(
                 for n in notes:
                     out.write(f"note: {n}\n")
             return 0
+        if notes and action != "backup":
+            raise BodnarError(notes[0])
         device = _select(devices, args.serial or conf.serial or None)
+        if action != "backup":
+            if conf.serial and _select(devices, conf.serial) != device:
+                raise BodnarError("selected clock differs from gpsdo.serial in the stations file")
+            if any(conf.feeds.values()) and not conf.serial:
+                _select(devices, None)  # a CLI override cannot disambiguate feed wiring
+
         if action == "identify":
             identify(device, 0 if args.output == "off" else int(args.output), opener)
             out.write(
@@ -976,7 +1012,11 @@ def cmd_gpsdo(
                 out.write(f"saved to {args.file}\n")
             return 0
         if action == "restore":
-            raw = Settings.from_json(json.loads(Path(args.file).read_text()))
+            from .fileio import read_regular_bytes
+
+            raw = Settings.from_json(
+                json.loads(read_regular_bytes(Path(args.file), MAX_BACKUP_BYTES).data)
+            )
             change = Change(raw=raw)
         else:  # set
             change = Change(
@@ -991,7 +1031,7 @@ def cmd_gpsdo(
         res = apply(
             device, change, feeds=conf.feeds, force=args.force, dry_run=args.dry_run, opener=opener
         )
-    except (BodnarError, OSError, json.JSONDecodeError) as exc:
+    except (BodnarError, OSError, ValueError, RecursionError) as exc:
         out.write(f"error: {exc}\n")
         return 1
     if args.json:
@@ -1018,7 +1058,11 @@ def add_commands(sub) -> None:
     p = sub.add_parser(
         "gpsdo", help="Leo Bodnar GPS reference clock: lock status, outputs, settings"
     )
-    p.add_argument("--config", help="stations file (default /etc/sdrbox/stations.yaml)")
+    p.add_argument(
+        "--config",
+        default=argparse.SUPPRESS,
+        help="stations file (default /etc/sdrbox/stations.yaml)",
+    )
     p.add_argument("--json", action="store_true")
     p.add_argument("--serial", help="which GPS clock, when more than one (serial or /dev/hidrawN)")
     s = p.add_subparsers(dest="gpsdo_action", required=True)

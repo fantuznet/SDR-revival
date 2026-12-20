@@ -356,3 +356,56 @@ def test_hz_text():
     assert bodnar._hz(10_000_000) == "10 MHz"
     assert bodnar._hz(Fraction(10_000_000, 3)).endswith("(not exact)")
     assert bodnar._hz(450) == "450 Hz"
+
+
+@pytest.mark.parametrize("subconfig", [False, True])
+@pytest.mark.parametrize("action", ["set", "restore", "identify"])
+@pytest.mark.parametrize(
+    "bad", [None, "", "gpsdo: [", "gpsdo: {feeds: false}", "gpsdo: {feeds: {1: ghost}}"]
+)
+def test_config_errors_never_write(tmp_path, action, subconfig, bad):
+    from sdrbox import cli
+
+    file = tmp_path / "stations.yaml"
+    if bad is not None:
+        file.write_text(bad)
+    backup = tmp_path / "clock.json"
+    backup.write_text(json.dumps(EXAMPLE | {"out1": False}))
+    flags = ["--config", str(file)]
+    start = ["gpsdo", *flags] if subconfig else [*flags, "gpsdo"]
+    args = {
+        "set": ["--enable1", "off", "--force"],
+        "identify": ["1"],
+        "restore": [str(backup), "--force"],
+    }[action]
+    fake = FakeHid(SETTINGS)
+
+    def run(*argv):
+        parsed = cli.build_parser().parse_args(start + list(argv))
+        assert parsed.config == str(file)
+        out = io.StringIO()
+        rc = bodnar.cmd_gpsdo(parsed, out, opener=fake, finder=lambda: [device()])
+        return rc, out.getvalue()
+
+    rc, text = run(action, *args)
+    assert rc == 1 and "stations file" in text and fake.sent == []
+    rc, text = run("status")
+    assert rc == 0 and "GPS locked" in text and "stations file" in text
+
+
+def test_ambiguous_clock_and_feed_config_rejected(tmp_path):
+    for raw in (
+        {"serial": True},
+        {"serial": "/dev/hidraw3"},
+        {"serial": "  "},
+        {"feeds": {1: ["A"], "1": ["B"]}},
+        {"feeds": []},
+    ):
+        with pytest.raises(ValueError):
+            bodnar.parse_conf(raw)
+    with pytest.raises(bodnar.BodnarError, match="multiple"):
+        bodnar._select([device(), device()], device().serial)
+    path = tmp_path / "excess"
+    path.write_bytes(b" " * (1024 * 1024 + 1))
+    with pytest.raises(bodnar.BodnarError, match="stations file"):
+        bodnar.load_conf(path)

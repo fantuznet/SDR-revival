@@ -11,7 +11,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- GPS clock commands honor the selected stations file and reject settings
+  changes when the file or clock identity cannot be validated. Read-only
+  diagnostics remain available.
 
 ## [0.18.1] - 2026-12-20
 
