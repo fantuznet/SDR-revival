@@ -52,6 +52,13 @@ class AirspyReport(unittest.TestCase):
             self.assertNotIn(private, run.stdout)
         return json.loads(run.stdout)
 
+    def assert_rejected(self, *args):
+        run = self.run_cli(*args)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertFalse(run.stdout)
+        self.assertNotIn("private", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
     def test_distinguish_usb_errors_switches_and_timeouts(self):
         self.stream.write_text(
             f"{START} \n{START} {TIMEOUT} private\n"
@@ -93,6 +100,31 @@ class AirspyReport(unittest.TestCase):
         self.assertEqual(native["timeout_messages_per_hour"], 2)
         self.assertIsNone(native["timeouts_near_usb_or_after_marker"]["profile"])
 
+    def test_binary_reads_preserve_crlf_and_embedded_ctrl_z(self):
+        self.stream.write_bytes(f"{START} ignored\x1a\r\n{START} {TIMEOUT}\r\n".encode())
+        self.assertEqual(self.summary()["messages"]["timeout"], 1)
+
+    def test_refuses_symlink(self):
+        self.stream.unlink()
+        try:
+            self.stream.symlink_to(self.usb)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:  # Windows symlink privilege
+                self.skipTest("This Windows account cannot create symbolic links")
+            raise
+        self.assert_rejected()
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX named pipe")
+    def test_refuses_fifo_without_waiting_for_a_writer(self):
+        self.stream.unlink()
+        os.mkfifo(self.stream)
+        self.assert_rejected()
+
+    @unittest.skipUnless(os.name == "nt", "Windows device and stream names")
+    def test_refuses_windows_special_paths(self):
+        for name in ("NUL", r"\\.\pipe\private", str(self.usb) + ":private"):
+            self.assert_rejected("--stream", name)
+
     def test_bad_or_unbounded_inputs_fail_without_reporting_partial_results(self):
         for data in (
             b"private no timestamp",
@@ -103,27 +135,16 @@ class AirspyReport(unittest.TestCase):
             f"{START} {TIMEOUT}\n".encode() * 20001,
         ):
             self.stream.write_bytes(data)
-            failed = self.run_cli()
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertFalse(failed.stdout)
-            self.assertNotIn("private", failed.stderr)
-        self.stream.unlink()
-        self.stream.symlink_to(self.usb)
-        self.assertNotEqual(self.run_cli().returncode, 0)
-        self.stream.unlink()
-        os.mkfifo(self.stream)
-        self.assertNotEqual(self.run_cli().returncode, 0)
-        self.stream.unlink()
+            self.assert_rejected()
         with self.stream.open("wb") as stream:
             stream.truncate(16 * 1024 * 1024 + 1)
-        self.assertNotEqual(self.run_cli().returncode, 0)
+        self.assert_rejected()
         self.stream.write_text("")
         for args in (
+            ("--kernel", self.root),
             ("--window", "0"),
             ("--seconds", "86401"),
             ("--port", "usb"),
             ("--markers", self.root / "private-absent"),
         ):
-            failed = self.run_cli(*args)
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertNotIn("private", failed.stderr)
+            self.assert_rejected(*args)

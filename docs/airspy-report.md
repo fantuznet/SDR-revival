@@ -4,6 +4,13 @@ Use `scripts/airspy-report.py` from the source checkout with Python 3.11 or
 later. It reads local logs and writes aggregate JSON to stdout. It never
 opens a receiver, requests a profile change or contacts the running service.
 
+Collect logs on the Linux receiver. You can analyse copies on Windows
+using `py -3.12 scripts/airspy-report.py` with the same arguments from
+the checkout root. Keep the original log encoding and timestamps. Use
+ordinary local files. Windows UNC paths, device names and alternate
+data streams are refused. The script shares the checkout's file reader
+and requires no SDR installation.
+
 For [#115](https://github.com/fantuznet/SDR-revival/issues/115), compare
 equal periods of [fixed-profile, switching and native reception](openwebrx-devices.md#diagnosing-interrupted-airspy-reception).
 Keep the radio, USB port, gain and baseline rate constant. Record any rate

@@ -6,7 +6,13 @@ import json
 import os
 import re
 import stat
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdrbox" / "src"))
+
+from sdrbox.fileio import open_readonly_shared
 
 MAX_BYTES = 16 * 1024 * 1024  # each of two logs and one optional marker file
 MAX_LINE = 16 * 1024
@@ -32,10 +38,31 @@ def stamp(token):
 
 
 def lines(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as source:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+    path = Path(path)
+    if os.name == "nt":
+        # Reject UNC and device namespaces, reserved names and alternate
+        # data streams before inspecting the file.
+        reserved = (
+            os.path.isreserved(path) if hasattr(os.path, "isreserved") else path.is_reserved()
+        )
+        if path.drive.startswith("\\\\") or ":" in str(path)[len(path.drive) :] or reserved:
+            raise InputError("expected a local log file")
+    before = path.lstat()
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or before.st_size > MAX_BYTES
+        or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise InputError("expected a regular file up to 16 MiB")
+    # The shared reader uses nonblocking, no-follow opens on Unix and opens
+    # the reparse point itself on Windows. Pin the inspected file before reading.
+    with os.fdopen(open_readonly_shared(path), "rb") as source:
+        info = os.fstat(source.fileno())
+        if (
+            not os.path.samestat(before, info)
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_size > MAX_BYTES
+        ):
             raise InputError("expected a regular file up to 16 MiB")
         remaining = MAX_BYTES
         while row := source.readline(MAX_LINE + 1):
