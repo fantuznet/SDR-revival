@@ -32,8 +32,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The Transmit page checks the current licence and allocation data before
   arming hardware and stays disabled if the data is missing or invalid.
 - GPS clock commands honor the selected stations file and reject settings
-  changes when the file or clock identity cannot be validated. Read-only
-  diagnostics remain available.
+  changes when the file or clock identity cannot be validated. The open
+  USB device must match the detected model and serial even if Linux
+  reuses its path. Read-only diagnostics remain available.
 - Changing drive strength on a configured feed needs acknowledgement.
   Power estimates apply only to the LBE-1418 at 10 MHz.
 - The Clock reference panel renders detected devices, refreshes stale

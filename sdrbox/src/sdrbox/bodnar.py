@@ -493,6 +493,29 @@ class HidrawTransport:
         except OSError as exc:
             raise BodnarError(f"cannot open {path}: {exc.strerror or exc}") from None
 
+    def verify_writer(self, device: DeviceInfo) -> None:
+        """Check the opened USB handle, since a hidraw path can be reused."""
+        import fcntl
+
+        if not device.serial:
+            raise BodnarError("clock has no USB serial to verify; changes disabled")
+        # linux/hidraw.h: HIDIOCGRAWINFO and HIDIOCGRAWUNIQ are _IOR,
+        # unlike the bidirectional feature-report ioctls.
+        read = (2 << 30) | (ord("H") << 8)
+        try:
+            info = fcntl.ioctl(self.fd, read | (8 << 16) | 0x03, bytes(8))
+            serial = fcntl.ioctl(self.fd, read | (256 << 16) | 0x08, bytes(256))
+        except OSError as exc:
+            raise BodnarError(f"cannot verify clock identity: {exc.strerror or exc}") from None
+        bus, vendor, product = struct.unpack("=IHH", info)
+        if (
+            bus != 0x03  # BUS_USB
+            or vendor != int(VENDOR, 16)
+            or product != int(device.product_id, 16)
+            or serial.split(b"\0", 1)[0] != device.serial.encode()
+        ):
+            raise BodnarError("clock identity changed; check the USB connection and refresh status")
+
     def get_feature(self, report_id: int, size: int) -> bytes:
         import fcntl
 
@@ -785,6 +808,8 @@ def apply(
     with _open_lock:
         t = opener(device.path)
         try:
+            if isinstance(t, HidrawTransport) and not dry_run:
+                t.verify_writer(device)
             old = read_settings(t)
             new = proposed(old, change, device.outputs)
             feeds = feeds or {}
@@ -826,6 +851,8 @@ def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) 
     with _open_lock:
         t = opener(device.path)
         try:
+            if isinstance(t, HidrawTransport):
+                t.verify_writer(device)
             t.set_feature(_command(CMD_IDENTIFY, output))
         finally:
             t.close()
