@@ -19,8 +19,8 @@ cut one: [docs/releasing.md](docs/releasing.md).
   pressed or another station takes the radio, sdrbox now removes that device
   from the running OpenWebRX+ through its own settings page, and listeners
   on the other devices stay connected. This needs an OpenWebRX+ login for
-  sdrbox: `01-install.sh` and `12-openwebrx.sh` create the user `sdrbox`
-  once, with a random password in `/etc/sdrbox/openwebrx-login`. A change
+  sdrbox. The local bridge installer preserves existing accounts and files
+  and stores a new password in `/etc/sdrbox/openwebrx-login`. A change
   that only adds a device or bands waits while listeners are connected, at
   most `openwebrx: hold:` (10 minutes by default), then restarts once;
   **Sync now** applies it at once. The dashboard's bridge panel shows a held

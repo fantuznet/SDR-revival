@@ -44,17 +44,20 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import http.client
 import json
 import os
+import re
 import shlex
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -96,6 +99,10 @@ DEFAULT_URL = "http://127.0.0.1:8073"
 DEFAULT_HOLD = 600.0  # seconds an additive change may wait for listeners to leave
 HOLD_POLL = 20.0  # how often a held change asks OpenWebRX+ for its listener count
 HTTP_TIMEOUT = 5.0
+MAX_LOGIN_BYTES = 4096
+MAX_METRICS_BYTES = 256 * 1024
+MAX_LIVE_REMOVALS = 8
+MAX_DEVICE_ID_CHARS = 256
 # Written by scripts/lib.sh (openwebrx_bridge_login) for the OpenWebRX+ user
 # sdrbox; used when stations.yaml has no `openwebrx: login:`.
 DEFAULT_LOGIN_USER = "sdrbox"
@@ -461,10 +468,8 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ConfigError("openwebrx: debounce must be a valid non-negative delay") from None
-    url = str(raw.get("url") or DEFAULT_URL).rstrip("/")
-    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
-        raise ConfigError("openwebrx: url must start with http:// or https://")
-    user, password_file = _parse_login(raw.get("login", _DEFAULT))
+    url = _bridge_url(raw.get("url", DEFAULT_URL))
+    user, password_file = _parse_login(raw.get("login", _DEFAULT if url == DEFAULT_URL else False))
     return BridgeConfig(
         settings=Path(str(raw.get("settings", DEFAULT_SETTINGS))).expanduser(),
         restart=restart,
@@ -475,6 +480,15 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
         login_user=user,
         login_password_file=password_file,
     )
+
+
+def _bridge_url(value: Any) -> str:
+    """Only the local container. Numeric loopback avoids DNS and URL ambiguity."""
+    pattern = r"https?://(?:127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?/?"
+    match = re.fullmatch(pattern, value) if isinstance(value, str) else None
+    if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
+        raise ConfigError("openwebrx: url must be a local HTTP(S) origin on 127.0.0.1 or [::1]")
+    return value.removesuffix("/")
 
 
 def _parse_hold(value: Any) -> float:
@@ -512,6 +526,10 @@ def _parse_login(raw: Any) -> tuple[str | None, Path | None]:
     path = str(raw.get("password_file") or "").strip()
     if not user or not path:
         raise ConfigError("openwebrx: login needs both user and password_file")
+    if len(user) > 128 or "\0" in path:
+        raise ConfigError(
+            "openwebrx: login needs a valid password_file and a user of at most 128 characters"
+        )
     return user, Path(path).expanduser()
 
 
@@ -836,11 +854,6 @@ def run_restart(argv, timeout: float = RESTART_TIMEOUT) -> tuple[int, str]:
     return result.returncode, diagnostic or f"exit {result.returncode}"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # report 302 instead of following it
-        return None
-
-
 class OwrxClient:
     """What the bridge asks a running OpenWebRX+ over HTTP.
 
@@ -853,48 +866,96 @@ class OwrxClient:
     """
 
     def __init__(self, bridge: BridgeConfig, timeout: float = HTTP_TIMEOUT):
-        self.url = bridge.url.rstrip("/")
+        self.url = _bridge_url(bridge.url)
         self.user = bridge.login_user
         self.password_file = bridge.login_password_file
         self.timeout = timeout
-        # Local requests: never through a proxy from the environment.
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
     @property
     def can_remove(self) -> bool:
         return bool(self.user and self.password_file)
 
-    def _open(self, path: str, data: bytes | None = None, cookie: str | None = None):
-        req = urllib.request.Request(self.url + path, data=data)
+    def _open(
+        self, path: str, deadline: float, data: bytes | None = None, cookie: str | None = None
+    ):
+        # One direct request, no proxies or redirects. Only metrics need a body.
+        url = urllib.parse.urlsplit(self.url)
+        conn_type = (
+            http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        headers = {"Connection": "close"}
+        if data is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
         if cookie:
-            req.add_header("Cookie", cookie)
-        try:
-            resp = self._opener.open(req, timeout=self.timeout)
-        except urllib.error.HTTPError as exc:  # 3xx with _NoRedirect, 4xx, 5xx
-            resp = exc
-        with contextlib.closing(resp):
-            body = resp.read(256 * 1024)
-            return resp.status if hasattr(resp, "status") else resp.code, resp.headers, body
+            headers["Cookie"] = cookie
+        with contextlib.closing(conn_type(url.hostname, url.port, timeout=remaining)) as conn:
+            conn.connect()
+            conn.auto_open = 0  # never retry a request after the deadline
+            sock = conn.sock
+
+            def abort():
+                # A per-read timeout alone would allow a trickle to hold the sync open.
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            timer = threading.Timer(remaining, abort)
+            timer.daemon = True
+            timer.start()
+            try:
+                conn.request(
+                    "POST" if data is not None else "GET", path, body=data, headers=headers
+                )
+                with conn.getresponse() as response:
+                    body = response.read(MAX_METRICS_BYTES + 1) if path == "/metrics.json" else b""
+                    if len(body) > MAX_METRICS_BYTES:
+                        raise ValueError("OpenWebRX+ metrics are too large")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    return response.status, response.headers, body
+            finally:
+                timer.cancel()
+                timer.join()
 
     def listeners(self) -> int | None:
         """Connected listeners, or None when OpenWebRX+ does not answer."""
         try:
-            code, _headers, body = self._open("/metrics.json")
+            code, _headers, body = self._open("/metrics.json", time.monotonic() + self.timeout)
             if code != 200:
                 return None
             users = json.loads(body)["openwebrx"]["users"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            RecursionError,
+        ):
             return None
         return users if isinstance(users, int) and not isinstance(users, bool) else None
 
-    def _login(self) -> str:
+    def _login(self, deadline: float) -> str:
         assert self.user and self.password_file
         try:
-            password = self.password_file.read_text().strip()
-        except OSError as exc:
-            raise RenderError(f"cannot read {self.password_file}: {exc}") from None
+            fd = os.open(self.password_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as secret:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                    raise RenderError("OpenWebRX+ password requires a private regular file (0600)")
+                raw = secret.read(MAX_LOGIN_BYTES + 1)
+                if len(raw) > MAX_LOGIN_BYTES or not raw.strip():
+                    raise RenderError("OpenWebRX+ password file is empty or too large")
+                password = raw.decode("utf-8").strip()
+        except (OSError, UnicodeError):
+            raise RenderError("cannot read the OpenWebRX+ password file") from None
         data = urllib.parse.urlencode({"user": self.user, "password": password}).encode()
-        _code, headers, _ = self._open("/login", data=data)
+        _code, headers, _ = self._open("/login", deadline, data=data)
         for header in headers.get_all("Set-Cookie") or []:
             name, _, rest = header.partition("=")
             value = rest.split(";", 1)[0]
@@ -905,27 +966,39 @@ class OwrxClient:
             "user, or a password change is pending)"
         )
 
-    def remove(self, ids: list[str]) -> tuple[bool, str]:
+    def remove(
+        self, ids: list[str], *, current: Callable[[], bool] | None = None
+    ) -> tuple[bool, str]:
         """Remove devices live. (ok, detail); ok False leaves the rest to a restart."""
         if not self.can_remove:
             return False, "no openwebrx: login configured"
+        if len(ids) > MAX_LIVE_REMOVALS or any(len(dev) > MAX_DEVICE_ID_CHARS for dev in ids):
+            return False, "device list exceeds live removal limits"
+        deadline = time.monotonic() + self.timeout
+        cookie = None
         try:
-            cookie = self._login()
+            cookie = self._login(deadline)
             for dev in ids:
+                if current and not current():
+                    return False, "bridge stopped"
                 code, headers, _ = self._open(
-                    "/settings/deletesdr/" + urllib.parse.quote(dev, safe=""), cookie=cookie
+                    "/settings/deletesdr/" + urllib.parse.quote(dev, safe=""),
+                    deadline,
+                    cookie=cookie,
                 )
                 where = headers.get("Location", "") or ""
                 if code == 404:
                     continue  # already gone
                 if code not in (301, 302, 303) or "login" in where:
-                    return False, f"removing {dev} failed (HTTP {code} {where})".strip()
-            with contextlib.suppress(OSError):
-                self._open("/logout", cookie=cookie)
+                    return False, f"removing {dev} failed (HTTP {code})"
         except RenderError as exc:
             return False, str(exc)
-        except OSError as exc:
-            return False, f"OpenWebRX+ at {self.url} did not answer ({exc})"
+        except (OSError, http.client.HTTPException, ValueError):
+            return False, f"OpenWebRX+ at {self.url} did not answer"
+        finally:
+            if cookie:
+                with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+                    self._open("/logout", deadline, cookie=cookie)
         return True, "removed live: " + ", ".join(ids)
 
 
@@ -950,6 +1023,8 @@ def leaving(current: dict[str, Any], owned: dict[str, Any]) -> list[str]:
         )
         if new is None or moved:
             out.append(str(key))
+            if len(out) > MAX_LIVE_REMOVALS:
+                break  # enough to select the ordinary write + restart path
     return out
 
 
@@ -971,6 +1046,7 @@ class Bridge(Extension):
         self.runner = runner
         self.client = client if client is not None else OwrxClient(bridge)
         self.held: dict[str, Any] | None = None
+        self._hold_started = 0.0
         self.last_live: dict[str, Any] | None = None
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
@@ -1097,12 +1173,24 @@ class Bridge(Extension):
         gone = leaving(current, sdrs)
         if not gone or not self.client.can_remove:
             return
-        with self._lock:
-            # Same rule as for writes: never publish the shutdown's releases.
-            if generation != self._generation:
-                return
-            ok, detail = self.client.remove(gone)
-        self.last_live = {"time": time.time(), "ok": ok, "detail": detail, "devices": gone}
+
+        def current_generation():
+            with self._lock:
+                return generation == self._generation
+
+        # _sync_lock serializes bridge operations. Keep stop() and event handlers
+        # responsive while a slow server answers, and recheck before each removal.
+        if not current_generation():
+            return
+        ok, detail = self.client.remove(gone, current=current_generation)
+        if not current_generation():
+            return
+        self.last_live = {
+            "time": time.time(),
+            "ok": ok,
+            "detail": detail,
+            "devices": [dev[:MAX_DEVICE_ID_CHARS] for dev in gone[:MAX_LIVE_REMOVALS]],
+        }
         if not ok:
             self.manager.feed.append(
                 {
@@ -1121,12 +1209,20 @@ class Bridge(Extension):
         if merge(current, sdrs) == current or leaving(current, sdrs):
             self.held = None  # nothing to do, or a radio must leave now
             return False
-        users = self.client.listeners()
-        now = time.time()
-        since = self.held["since"] if self.held else now
-        if not users or now - since >= self.bridge.hold:
+        if not self.held:
+            self._hold_started = time.monotonic()
+        if time.monotonic() - self._hold_started >= self.bridge.hold:
             self.held = None
             return False
+        users = self.client.listeners()
+        if not users or time.monotonic() - self._hold_started >= self.bridge.hold:
+            self.held = None
+            return False
+        since = (
+            self.held["since"]
+            if self.held
+            else time.time() - (time.monotonic() - self._hold_started)
+        )
         self.held = {"since": since, "until": since + self.bridge.hold, "listeners": users}
         return True
 
@@ -1152,10 +1248,13 @@ class Bridge(Extension):
             try:
                 if stage != "confirm":
                     self._remove_live(sdrs, generation)
+                    if generation != self._generation:
+                        return {"changed": False, **self.status()}
                 if not force and self._should_hold(sdrs, stage):
                     with self._lock:
                         if self._active and generation == self._generation:
-                            self._arm(HOLD_POLL, "sync")
+                            left = self._hold_started + self.bridge.hold - time.monotonic()
+                            self._arm(max(0, min(HOLD_POLL, left)), "sync")
                     self.last_sync = time.time()
                     self.errors, self.warnings = errors, warnings
                     return {"changed": False, **self.status()}

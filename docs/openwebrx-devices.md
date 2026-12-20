@@ -95,21 +95,36 @@ restarts only when nothing gentler is safe:
 The dashboard's bridge panel shows a held change ("Change held: 2
 listener(s) connected"), the deadline, and the last live removal.
 
-**The login.** `01-install.sh` (when the container exists) and
-`12-openwebrx.sh` create an OpenWebRX+ user `sdrbox` with a random password,
-saved in `/etc/sdrbox/openwebrx-login` (owner `sdr`, mode 0600). sdrbox uses
-that file by default; restart sdrbox once after it is created
-(`sudo systemctl try-restart sdrbox`). It is a full OpenWebRX+ account
-(OpenWebRX+ has no limited roles), so treat the file like a password; it is
-part of `/etc/sdrbox` and therefore of [backups](maintenance.md).
-`SDRBOX_OWRX_LOGIN=0` skips creating it, `openwebrx: login: false` stops
-sdrbox from using it, and
-`docker exec openwebrx openwebrx admin removeuser sdrbox` removes the
-account. To make it by hand:
+**Local bridge account.** When OpenWebRX+ is running, `01-install.sh` and
+`12-openwebrx.sh` can create the OpenWebRX+ user `sdrbox` and save its
+random password in `/etc/sdrbox/openwebrx-login` (owner `sdr`, mode 0600).
+An existing account or file is left untouched. If only one exists, check
+the account with the operator before supplying the matching password file.
+Live removal falls back to a restart when the login cannot be used.
+
+The bridge connects only to HTTP(S) on numeric loopback (`127.0.0.1` or
+`[::1]`). The installer login is selected automatically only for
+`http://127.0.0.1:8073`. For another local port, explicitly configure
+`login` as shown below. Use a regular password file with no group or
+other permissions, at most 4096 bytes. The bridge attempts live removal
+of up to eight devices at once. Login, removals and logout share a
+five-second budget. Larger groups and failures use the normal settings
+update and restart. The dashboard's browser link
+(`--openwebrx-url`) is independent of the local bridge URL.
+
+OpenWebRX+ accounts have full privileges. Protect the password and the
+[backups](maintenance.md) that contain it. Set `SDRBOX_OWRX_LOGIN=0` to
+skip account creation and `openwebrx: {login: false}` to disable its use.
+To remove an account created for this bridge, use
+`docker exec openwebrx openwebrx admin removeuser sdrbox`.
+
+For a new account, the equivalent manual setup in Bash is
 
 ```bash
-docker exec -it openwebrx openwebrx admin adduser sdrbox   # choose a password
-echo 'that-password' | sudo install -m 0600 -o sdr /dev/stdin /etc/sdrbox/openwebrx-login
+docker exec -it openwebrx openwebrx admin adduser sdrbox
+read -rsp 'Repeat the OpenWebRX+ bridge password: ' bridge_password
+printf '%s\n' "$bridge_password" | sudo install -m 0600 -o sdr /dev/stdin /etc/sdrbox/openwebrx-login
+unset bridge_password
 sudo systemctl try-restart sdrbox
 ```
 
