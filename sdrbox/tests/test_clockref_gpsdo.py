@@ -167,3 +167,131 @@ def test_partial_write_invalidates_cached_settings_and_releases_locks(clock, mon
     assert settings["drive_ma"] == 16 and settings["outputs"][1]["enabled"]
     assert len(hid.sent) == 1 and hid.closed
     assert client.post(IDENTIFY).status_code == 200
+
+
+TELEMETRY = "/api/gpsdo/telemetry"
+SAMPLE = {"serial": "classic"}
+
+
+def test_passive_telemetry_uses_dashboard_auth_and_needs_no_edit_rights(clock):
+    from sdrbox.web import create_app
+    from test_bodnar_ubx import packets, pvt, sat
+
+    _, ext, hid = clock
+    ext.stations_file = None
+    hid.frames = packets(pvt() + sat())
+    app = create_app(ext.manager, extensions=[ext], token="test")
+    # No app lifespan here, so no receiver or periodic health worker starts.
+    client = TestClient(app)
+    try:
+        headers = {"X-Sdrbox": "1", "Authorization": "Bearer test"}
+        assert client.post(TELEMETRY, json=SAMPLE).status_code == 403
+        assert client.post(TELEMETRY, json=SAMPLE, headers={"X-Sdrbox": "1"}).status_code == 401
+        response = client.post(TELEMETRY, json=SAMPLE, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        result = response.json()
+        assert result["fix"] == "3D" and result["satellites"][0]["cno"] == 43
+        assert "location" not in response.text and not hid.sent and hid.closed
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"serial": ""},
+        {"serial": "/dev/hidraw0"},
+        {"serial": 7},
+        {"serial": " "},
+        {"serial": "a" * 41},
+        {"serial": "classic\n"},
+        {"serial": ["classic"]},
+        {**SAMPLE, "activate": True},
+    ],
+)
+def test_invalid_telemetry_request_never_scans(clock, body):
+    client, ext, _ = clock
+    ext.bodnar_finder = lambda: pytest.fail("invalid request started a scan")
+    assert client.post(TELEMETRY, json=body).status_code == 422
+
+
+def test_telemetry_refuses_simulation_and_wrong_identity(clock):
+    client, ext, _ = clock
+    ext.bodnar_finder = lambda: pytest.fail("simulated or mismatched clock was scanned")
+    ext.simulated = True
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 403
+    ext.simulated = False
+    assert client.post(TELEMETRY, json={"serial": "other"}).status_code == 409
+
+
+def test_ambiguous_feeds_with_newer_clock_disable_control_and_telemetry(clock):
+    client, ext, hid = clock
+    ext.stations_file.path.write_text(CONFIG.replace("  serial: classic\n", ""))
+    ext.gpsdo_conf = bodnar.GpsdoConf(feeds={1: ["airspy"]})
+    ext.bodnar_finder = lambda: [device(serial="classic"), device(pid="2444", serial="other")]
+    assert client.post(IDENTIFY).status_code == 409
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 409
+    assert not hid.sent and not hid.closed
+
+
+@pytest.mark.parametrize("devices", [[], [device(pid="2444", serial="classic")]])
+def test_missing_or_unsupported_clock_does_not_open_hid_or_repeat_scan(clock, devices):
+    client, ext, hid = clock
+    ext.bodnar_finder = lambda: devices
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 404
+    ext.bodnar_finder = lambda: pytest.fail("failed lookup should enforce cooldown")
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 429
+    assert not hid.sent and not hid.closed
+
+
+def test_telemetry_discards_sample_if_model_changed_at_same_path(clock):
+    client, ext, hid = clock
+    devices = iter([[device(serial="classic")], [device(pid=bodnar.MINI, serial="classic")]])
+    ext.bodnar_finder = lambda: next(devices)
+    response = client.post(TELEMETRY, json=SAMPLE)
+    assert response.status_code == 409 and "changed" in response.json()["detail"]
+    assert hid.closed and not hid.sent
+
+
+def test_telemetry_busy_releases_slot(clock):
+    client, ext, hid = clock
+    with ThreadPoolExecutor(max_workers=1) as pool, bodnar._open_lock:
+        # Releasing the lock on timeout must not strand the test worker.
+        future = pool.submit(client.post, TELEMETRY, json=SAMPLE)
+        assert future.result(timeout=3).status_code == 409
+    assert not ext._gpsdo_lock.locked() and not hid.closed
+
+
+@pytest.mark.fault
+def test_telemetry_disconnect_and_cooldown_bound_all_clocks(clock, monkeypatch):
+    client, ext, hid = clock
+    entered, resume = Event(), Event()
+    read = hid.read_input
+
+    def disconnect(*args):
+        entered.set()
+        assert resume.wait(5)
+        raise OSError("private device information")
+
+    monkeypatch.setattr(hid, "read_input", disconnect)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(client.post, TELEMETRY, json=SAMPLE)
+        try:
+            assert entered.wait(5)
+            assert client.post(TELEMETRY, json=SAMPLE).status_code == 409
+            assert client.post(IDENTIFY).status_code == 409
+        finally:
+            resume.set()
+        failed = first.result(timeout=5)
+    assert failed.status_code == 503 and "private" not in failed.text
+    assert hid.closed and not hid.sent and not ext._gpsdo_lock.locked()
+    with monkeypatch.context() as pause:
+        pause.setattr(ext, "bodnar_finder", lambda: pytest.fail("cooldown must precede scan"))
+        assert client.post(TELEMETRY, json={"serial": "other"}).status_code == 429
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    monkeypatch.setattr(hid, "read_input", read)
+    response = client.post(TELEMETRY, json=SAMPLE)
+    assert response.status_code == 200 and not response.json()["available"]
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 429

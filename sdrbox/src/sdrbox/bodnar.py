@@ -4,7 +4,7 @@ Supported: the classic two-output Precision GPS Reference Clock (LBE-1418,
 USB 1dd2:2210) and the one-output Mini (1dd2:2211). Both carry a u-blox GPS
 receiver whose time pulse feeds a Silicon Labs Si5328 PLL; the PLL makes the
 outputs. The newer LBE-1420/1421/1423 (1dd2:2443, 2444, 226f) use a different
-command set: they are listed as present, nothing is read from them yet.
+command set and expose read-only status through bodnar_142x.
 
 The protocol was worked out by others and is documented in their open tools;
 this module is an independent implementation of the same reports, so sdrbox
@@ -61,6 +61,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import bodnar_142x
+
 VENDOR = "1dd2"
 CLASSIC = "2210"  # Precision GPS Reference Clock, two outputs (LBE-1418)
 MINI = "2211"  # Mini Precision GPS Reference Clock, one output
@@ -97,6 +99,10 @@ HS_RANGE = range(4, 12)
 
 class BodnarError(Exception):
     pass
+
+
+class BusyError(BodnarError):
+    """A nonblocking sample would interfere with another HID operation."""
 
 
 # ------------------------------------------------------------------ settings
@@ -402,7 +408,15 @@ class DeviceInfo:
 
     @property
     def outputs(self) -> int:
+        if self.product_id == bodnar_142x.SINGLE:
+            return 1
+        if self.product_id == bodnar_142x.DIFFERENTIAL:
+            return 0  # no decoded frequency outputs
         return MODELS.get(self.product_id, ("", 2))[1]
+
+    @property
+    def readable(self) -> bool:
+        return self.supported or bodnar_142x.supports(self.product_id)
 
     @property
     def supported(self) -> bool:
@@ -480,11 +494,13 @@ def _ioc(nr: int, size: int) -> int:
 class HidrawTransport:
     """Linux /dev/hidrawN with the HIDIOC[GS]FEATURE ioctls."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, read_only: bool = False) -> None:
         if not sys.platform.startswith("linux"):
             raise BodnarError("reading a Leo Bodnar GPS clock needs Linux (hidraw)")
         try:
-            self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+            self.read_only = read_only
+            access = os.O_RDONLY if read_only else os.O_RDWR
+            self.fd = os.open(path, access | os.O_NONBLOCK | os.O_CLOEXEC)
         except PermissionError:
             raise BodnarError(
                 f"no permission to open {path}: install the sdr-box udev rule "
@@ -507,6 +523,8 @@ class HidrawTransport:
     def set_feature(self, data: bytes) -> None:
         import fcntl
 
+        if self.read_only:
+            raise BodnarError("read-only GPS clock handle")
         buf = bytearray(data)
         try:
             fcntl.ioctl(self.fd, _ioc(0x06, len(buf)), buf, True)
@@ -626,22 +644,68 @@ _open_lock = threading.Lock()  # one HID conversation at a time in this process
 
 
 def _select(devices: list[DeviceInfo], serial: str | None) -> DeviceInfo:
-    usable = [d for d in devices if d.supported]
+    usable = [d for d in devices if d.readable]
     if serial:
-        hits = [d for d in usable if d.serial.lower() == serial.lower() or d.path == serial]
-        if not hits:
+        usable = [d for d in usable if d.serial.lower() == serial.lower() or d.path == serial]
+        if not usable:
             raise BodnarError(f"no Leo Bodnar GPS clock with serial or path {serial}")
-        if len(hits) > 1:
+        if len(usable) > 1:
             raise BodnarError("multiple GPS clocks match this serial or path")
-        return hits[0]
     if not usable:
-        newer = [d for d in devices if not d.supported]
-        if newer:
-            raise BodnarError(f"{newer[0].model} found: sdrbox does not read this model yet")
-        raise BodnarError("no Leo Bodnar GPS clock (1dd2:2210 or 1dd2:2211) found")
+        raise BodnarError("no Leo Bodnar GPS clock found")
     if len(usable) > 1:
         raise BodnarError("more than one Leo Bodnar GPS clock: choose one with --serial")
-    return usable[0]
+    device = usable[0]
+    if not device.supported:
+        raise BodnarError(f"{device.model} is read-only; use gpsdo status")
+    return device
+
+
+def _reader(opener: Opener, path: str) -> Transport:
+    if opener is HidrawTransport:
+        return HidrawTransport(path, read_only=True)
+    return opener(path)
+
+
+def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport) -> dict:
+    """Sample only the existing input stream. No enable or configuration commands."""
+    from .bodnar_ubx import read_telemetry
+
+    if not device.supported:
+        raise BodnarError("satellite telemetry needs an LBE-1418 or Mini")
+    if not _open_lock.acquire(blocking=False):
+        raise BusyError("GPS clock busy; try another sample later")
+    try:
+        t = _reader(opener, device.path)
+        try:
+            return read_telemetry(t)
+        finally:
+            t.close()
+    finally:
+        _open_lock.release()
+
+
+def _status_row(d: DeviceInfo, row: dict, t: Transport, timeout: float) -> None:
+    if not d.supported:
+        try:
+            row["status"], row["settings"] = bodnar_142x.read_status(d.product_id, t)
+            row["error"] = row["status"]["error"]
+        except ValueError as exc:
+            raise BodnarError(str(exc)) from None
+        return
+    errors = []
+    try:
+        st = read_status(t, timeout)
+        row["status"] = asdict(st) | {"locked": st.locked}
+        if st.error:
+            errors.append(st.error)
+    except BodnarError as exc:
+        errors.append(str(exc))
+    try:
+        row["settings"] = settings_view(read_settings(t), d.outputs)
+    except BodnarError as exc:
+        errors.append(str(exc))
+    row["error"] = "; ".join(errors)
 
 
 def snapshot(
@@ -663,31 +727,20 @@ def snapshot(
             "usb_port": d.usb_port,
             "outputs": d.outputs,
             "supported": d.supported,
+            "read_only": d.readable and not d.supported,
             "status": None,
             "settings": None,
             "error": "",
         }
-        if not d.supported:
-            row["error"] = "this model uses a different command set; sdrbox does not read it yet"
+        if not d.readable:
+            row["error"] = "unknown GPS clock model"
             out.append(row)
             continue
         try:
             with _open_lock:
-                t = opener(d.path)
+                t = _reader(opener, d.path)
                 try:
-                    errors = []
-                    try:
-                        st = read_status(t, timeout)
-                        row["status"] = asdict(st) | {"locked": st.locked}
-                        if st.error:
-                            errors.append(st.error)
-                    except BodnarError as exc:
-                        errors.append(str(exc))
-                    try:
-                        row["settings"] = settings_view(read_settings(t), d.outputs)
-                    except BodnarError as exc:
-                        errors.append(str(exc))
-                    row["error"] = "; ".join(errors)
+                    _status_row(d, row, t, timeout)
                 finally:
                     t.close()
         except BodnarError as exc:
@@ -897,7 +950,10 @@ def summary(
 ) -> list[str]:
     lines = []
     selected = [
-        r for r in rows if r["supported"] and (not serial or r["serial"].lower() == serial.lower())
+        r
+        for r in rows
+        if (r["supported"] or r.get("read_only"))
+        and (not serial or r["serial"].lower() == serial.lower())
     ]
     if (serial or feeds) and len(selected) != 1:
         lines.append("Configured GPS clock missing or ambiguous. Check USB and serial.")
@@ -911,17 +967,30 @@ def summary(
         if st and st["sat_lock"] is not None:
             gps = "locked" if st["sat_lock"] else "NOT LOCKED"
             pll = "locked" if st["pll_lock"] else "NOT LOCKED"
-            lines.append(f"{head}: GPS {gps}, PLL {pll}, signal lost {st['loss_count']} times")
+            extra = (
+                f", signal lost {st['loss_count']} times"
+                if st.get("loss_count") is not None
+                else ""
+            )
+            if st.get("mode"):
+                extra += f", {st['mode']} mode"
+            if "antenna_ok" in st:
+                extra += ", antenna OK" if st["antenna_ok"] else ", antenna warning"
+            lines.append(f"{head}: GPS {gps}, PLL {pll}{extra}")
         else:
             lines.append(f"{head}: {r['error'] or 'status not read'}")
         s = r["settings"]
         if s:
             for o in s["outputs"]:
                 fed = ", ".join((feeds or {}).get(o["n"], [])) if selected == [r] else ""
+                state = {True: "on", False: "OFF", None: "enable unknown"}[o["enabled"]]
+                if "power_low" in o:
+                    state += ", low power" if o["power_low"] else ", normal power"
                 lines.append(
-                    f"  output {o['n']}: {o['text']} {'on' if o['enabled'] else 'OFF'}"
-                    + (f" -> {fed}" if fed else "")
+                    f"  output {o['n']}: {o['text']} {state}" + (f" -> {fed}" if fed else "")
                 )
+            if s["drive_ma"] is None:
+                continue
             drive = f"  drive {s['drive_ma']} mA"
             if s["drive_dbm"] is not None:
                 drive += f" (about {s['drive_dbm']:+.1f} dBm into 50 ohm at 10 MHz)"
@@ -937,7 +1006,8 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
     matches = [
         r
         for r in rows
-        if r["supported"] and (not conf.serial or r["serial"].lower() == conf.serial.lower())
+        if (r["supported"] or r.get("read_only"))
+        and (not conf.serial or r["serial"].lower() == conf.serial.lower())
     ]
     if conf.serial or any(conf.feeds.values()):
         if not matches:
@@ -953,7 +1023,12 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
         if st.get("sat_lock") is None:
             out.append(("WARN", f"status not read: {r['error'] or 'no answer'}{who}"))
         elif st["locked"]:
-            out.append(("PASS", f"GPS and PLL locked, signal lost {st['loss_count']} times so far"))
+            extra = (
+                f", signal lost {st['loss_count']} times so far"
+                if st.get("loss_count") is not None
+                else ""
+            )
+            out.append(("PASS", f"GPS and PLL locked{extra}"))
         else:
             lost = [x for x, ok in (("GPS", st["sat_lock"]), ("PLL", st["pll_lock"])) if not ok]
             out.append(
@@ -963,7 +1038,9 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
                 )
             )
         s = r["settings"]
-        if not s and st.get("sat_lock") is not None:
+        if st.get("antenna_ok") is False:
+            out.append(("WARN", "GPS clock reports an antenna warning"))
+        if not s and st.get("sat_lock") is not None and (r["error"] or conf.feeds):
             out.append(("WARN", f"settings not read: {r['error'] or 'no answer'}{who}"))
         if s and conf.feeds:
             for n, names in conf.feeds.items():
@@ -971,7 +1048,14 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
                     out.append(("WARN", f"output {n} is missing for {', '.join(names)}"))
             for o in s["outputs"]:
                 names = conf.feeds.get(o["n"])
-                if names and (not o["enabled"] or o["hz"] != REFERENCE_HZ):
+                if names and o["enabled"] is None:
+                    out.append(
+                        (
+                            "WARN",
+                            f"output {o['n']} feeds {', '.join(names)}: {o['text']}, enable unknown",
+                        )
+                    )
+                elif names and (not o["enabled"] or o["hz"] != REFERENCE_HZ):
                     out.append(
                         ("WARN", f"output {o['n']} feeds {', '.join(names)} but gives "
                          f"{o['text'] if o['enabled'] else 'nothing (off)'}")
@@ -1085,6 +1169,27 @@ def cmd_gpsdo(
             if any(conf.feeds.values()) and not conf.serial:
                 _select(devices, None)  # a CLI override cannot disambiguate feed wiring
 
+        if action == "compare":
+            from . import bodnar_compare
+
+            return bodnar_compare.cmd_compare(args, out, device, opener)
+        if action == "telemetry":
+            report = telemetry(device, opener)
+            if args.json:
+                out.write(json.dumps(report, indent=2) + "\n")
+            else:
+                if report["note"]:
+                    out.write(report["note"] + "\n")
+                if report["available"]:
+                    valid = "valid" if report["fix_ok"] else "unconfirmed"
+                    out.write(f"Fix: {report['fix'] or 'unknown'} ({valid})\n")
+                    for key in ("seen", "used"):
+                        if report[key] is not None:
+                            out.write(f"Satellites {key}: {report[key]}\n")
+                    for sat in report["satellites"]:
+                        status = "used" if sat["used"] else "tracked"
+                        out.write(f"{sat['gnss']} {sat['sv']}: {sat['cno']} dB-Hz ({status})\n")
+            return 0 if report["available"] else 3
         if action == "identify":
             identify(device, 0 if args.output == "off" else int(args.output), opener)
             out.write(
@@ -1157,6 +1262,8 @@ def cmd_gpsdo(
 
 
 def add_commands(sub) -> None:
+    from . import bodnar_compare
+
     p = sub.add_parser(
         "gpsdo", help="Leo Bodnar GPS reference clock: lock status, outputs, settings"
     )
@@ -1168,6 +1275,8 @@ def add_commands(sub) -> None:
     p.add_argument("--json", action="store_true")
     p.add_argument("--serial", help="which GPS clock, when more than one (serial or /dev/hidrawN)")
     s = p.add_subparsers(dest="gpsdo_action", required=True)
+    bodnar_compare.add_command(s)
+    s.add_parser("telemetry", help="sample satellite signals passively for up to two seconds")
     s.add_parser("status", help="GPS and PLL lock, signal-loss count, outputs (read only)")
     pl = s.add_parser("plan", help="show the PLL dividers for output frequencies; opens no device")
     pl.add_argument("f1", help="output 1, e.g. 10M")

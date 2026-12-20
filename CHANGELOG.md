@@ -11,7 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Sample passive satellite reports and per-satellite signal strengths on
+  an LBE-1418 or Mini with `sdrbox gpsdo telemetry` or **Read satellites**.
+  No configuration, location or stream activation data is sent.
+- Inspect read-only LBE-1420/1421 status and the LBE-1423 lock and antenna
+  indicators. Compare classic clock readings with the optional external
+  lbgpsdo utility using `sdrbox gpsdo compare`.
 
 ## [0.18.2] - 2026-12-20
 

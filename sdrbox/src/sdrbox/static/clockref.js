@@ -22,6 +22,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   const GPSDO_TIMEOUT_MS = 30000;
+  let nextSample = 0;
   let last = 0, loading = false, sim = false, pending = false, revision = 0;
 
   function el(tag, text, cls) {
@@ -134,11 +135,103 @@
     if ((res.bodnar || []).length) line(res.limits.bodnar, "muted");
   }
 
-  // Leo Bodnar GPS clock (LBE-1418 / Mini): lock, outputs and, with editing, a settings form.
+  // One passive, time-stamped UBX sample. Render only the navigation summary.
+  function satelliteBars(out, data) {
+    const rows = (data.satellites || []).slice(0, 64);
+    if (!rows.length) return;
+    const list = el("ul");
+    list.setAttribute("aria-label", "Satellite C/N₀ in dB-Hz");
+    list.style.cssText = "list-style:none;margin:5px 0;padding:0;max-height:12em;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:4px 16px";
+    const max = Math.max(60, ...rows.map(s => s.cno));
+    for (const s of rows) {
+      const name = `${s.gnss} ${s.sv}`;
+      const row = el("li");
+      row.style.cssText = "display:flex;align-items:center;gap:6px";
+      const meter = el("meter");
+      meter.setAttribute("aria-label", name);
+      meter.setAttribute("aria-valuetext", s.cno + " dB-Hz");
+      meter.max = max;
+      meter.value = s.cno;
+      meter.style.cssText = "flex:1;min-width:0";
+      row.append(el("span", name), meter, el("span", s.cno + " dB-Hz"),
+        el("span", s.used ? "used" : "unused", s.used ? "tag ok" : "tag"));
+      list.appendChild(row);
+    }
+    out.append(el("div", "Satellite C/N₀ · carrier-to-noise density", "muted"), list);
+  }
+
+  function telemetry(g) {
+    const block = el("div");
+    block.style.marginTop = "5px";
+    const read = el("button", "Read satellites", "small");
+    read.setAttribute("aria-label", "Read satellites for " + g.model + " " + g.serial);
+    const cancel = el("button", "Cancel sample", "small");
+    read.type = cancel.type = "button";
+    cancel.hidden = true;
+    const status = el("span", "One passive USB sample, up to 2 s", "muted");
+    status.setAttribute("role", "status");
+    const chart = el("div");
+    block.append(read, cancel, " ", status, chart);
+    read.onclick = async () => {
+      if (pending || sim) return;
+      const delay = Math.ceil((nextSample - Date.now()) / 1000);
+      chart.replaceChildren();
+      if (delay > 0) { status.textContent = `Wait ${delay} s before another sample.`; return; }
+      pending = true;
+      const start = ++revision;
+      nextSample = Date.now() + 5000;
+      const enabled = box.querySelectorAll("button:enabled, select:enabled, input:enabled");
+      for (const item of enabled) item.disabled = true;
+      const request = new AbortController();
+      const stop = () => {
+        request.abort();
+        status.textContent = "Sample cancelled.";
+      };
+      cancel.hidden = cancel.disabled = false;
+      cancel.onclick = stop;
+      window.addEventListener("pagehide", stop);
+      const timeout = setTimeout(() => {
+        request.abort();
+        status.textContent = "Sample timed out.";
+      }, 8000);
+      status.textContent = "Listening for UBX…";
+      try {
+        const r = await api("/api/gpsdo/telemetry", {
+          method: "POST", json: {serial: g.serial}, signal: request.signal,
+        });
+        const data = await r.json();
+        if (request.signal.aborted || start !== revision || !block.isConnected) return;
+        if (!r.ok) throw new Error(data.detail || r.statusText);
+        const parts = ["Sample at " + new Date().toLocaleTimeString()];
+        if (data.available) {
+          if (data.fix) parts.push(data.fix + (data.fix_ok === false ? " (invalid)" : ""));
+          if (Number.isInteger(data.used)) parts.push(data.used + " used" +
+            (Number.isInteger(data.seen) ? " of " + data.seen + " seen" : ""));
+          if (data.stats?.checksum_errors) parts.push("checksum errors " + data.stats.checksum_errors);
+          satelliteBars(chart, data);
+        }
+        if (data.note) parts.push(data.note);
+        status.textContent = parts.join(" · ");
+      } catch (e) {
+        if (!request.signal.aborted) status.textContent = "Sample failed. " + e.message;
+      } finally {
+        clearTimeout(timeout);
+        window.removeEventListener("pagehide", stop);
+        cancel.hidden = true;
+        cancel.onclick = null;
+        pending = false;
+        last = Date.now();
+        for (const item of enabled) if (item.isConnected) item.disabled = false;
+      }
+    };
+    return block;
+  }
+
+  // Classic and Mini clocks support settings. LBE-142x clocks report status only.
   function bodnar(res) {
     const out = $("clk-gnss");
     const clocks = res.bodnar || [];
-    const supported = clocks.filter(g => g.supported);
+    const supported = clocks.filter(g => g.supported || g.read_only);
     const configured = (res.gpsdo_serial || "").toLowerCase();
     const serial = g => (g.serial || "").toLowerCase();
     const feeds = res.gpsdo_feeds || {};
@@ -148,7 +241,7 @@
       out.appendChild(el("div", "Configured GPS clock unavailable. Check its USB connection and serial number.", "warn-text"));
     if (ambiguous)
       out.appendChild(el("div", "Several GPS clocks found. Set gpsdo.serial to identify the clock feeding your receivers.", "warn-text"));
-    if (res.editing && res.gpsdo_editing === false && supported.length)
+    if (res.editing && res.gpsdo_editing === false && supported.some(g => g.supported))
       out.appendChild(el("div", "Clock settings require a valid stations file. Check the configuration and restart sdrbox.", "warn-text"));
     for (const g of clocks) {
       const block = out.appendChild(el("div"));
@@ -158,30 +251,44 @@
       if (g.serial) head += ` s/n ${g.serial}`;
       if (g.firmware) head += `, firmware ${g.firmware}`;
       const title = block.appendChild(el("div", head));
-      if (g.supported) {
+      if (g.read_only) title.append(" ", el("span", "Read only", "tag"));
+      if (g.supported || g.read_only) {
         for (const [name, lock] of [["GPS", st.sat_lock], ["PLL", st.pll_lock]]) {
           const [state, cls] = lock === true ? ["locked", "ok"] : lock === false ? ["not locked", "fail"] : ["lock unknown", "warn"];
           title.append(" ", el("span", name + " " + state, "tag " + cls));
         }
         if (Number.isInteger(st.loss_count)) block.appendChild(el("div", `Signal lost ${st.loss_count} times since power-up.`, "muted"));
+        if (st.mode) title.append(" ", el("span", "Loop mode " + st.mode, "tag"));
+        if (typeof st.antenna_ok === "boolean")
+          title.append(" ", el("span", st.antenna_ok ? "Antenna OK" : "Antenna warning", st.antenna_ok ? "tag" : "tag warn"));
       }
-      if (g.error) block.appendChild(el("div", g.error, g.supported ? "warn-text" : "muted"));
-      const s = g.settings;
-      if (!s) continue;
+      const error = g.error || st.error;
+      if (error) block.appendChild(el("div", error, "warn-text"));
       const unique = supported.length === 1 || (serial(g) && supported.filter(c => serial(c) === serial(g)).length === 1);
-      const selected = g.supported && unique && !ambiguous && (!configured || serial(g) === configured);
-      const cables = selected ? feeds : {};
-      for (const o of s.outputs) {
-        const fed = (cables[o.n] || []).join(", ");
-        block.appendChild(el("div", `Output ${o.n}: ${o.text} ${o.enabled ? "on" : "OFF"}${fed ? " → " + fed : ""}`,
-          fed && (!o.enabled || o.hz !== 10e6) ? "warn-text" : ""));
-      }
-      let drive = `Drive ${s.drive_ma} mA`;
-      if (g.outputs === 2 && Number.isFinite(s.drive_dbm) && s.outputs.some(o => o.enabled && o.hz === 10e6))
-        drive += `, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`;
-      block.appendChild(el("div", drive, "muted"));
+      const selected = (g.supported || g.read_only) && unique && !ambiguous && (!configured || serial(g) === configured);
       if (!unique && g.supported) block.appendChild(el("div", "Cannot identify this clock by serial number.", "warn-text"));
-      if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables));
+      const cables = selected ? feeds : {};
+      const s = g.settings;
+      for (const o of s?.outputs || []) {
+        const fed = (cables[o.n] || []).join(", ");
+        const state = o.enabled === true ? "on" : o.enabled === false ? "OFF" : "(enable unknown)";
+        const power = typeof o.power_low === "boolean" ? (o.power_low ? " · low power" : " · normal power") : "";
+        block.appendChild(el("div", `Output ${o.n}: ${o.text} ${state}${power}${fed ? " → " + fed : ""}`,
+          fed && (o.enabled !== true || o.hz !== 10e6) ? "warn-text" : ""));
+      }
+      if (g.read_only && !s) block.appendChild(el("div", "Output settings unavailable.", "muted"));
+      if (!g.supported || g.read_only) continue;
+      if (s) {
+        let drive = `Drive ${s.drive_ma} mA`;
+        if (g.outputs === 2 && Number.isFinite(s.drive_dbm) && s.outputs.some(o => o.enabled && o.hz === 10e6))
+          drive += `, about ${s.drive_dbm.toFixed(1)} dBm into 50 Ω at 10 MHz`;
+        block.appendChild(el("div", drive, "muted"));
+        if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables));
+      }
+      if (selected && !sim) {
+        if (/^[!-~]{1,40}$/.test(g.serial || "") && !/[\\/]/.test(g.serial)) block.appendChild(telemetry(g));
+        else block.appendChild(el("div", "A USB serial number is required to read satellites.", "muted"));
+      }
     }
   }
 

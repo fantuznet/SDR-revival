@@ -172,13 +172,13 @@ def test_status_read_is_bounded_in_time_and_frames():
     assert len(fake.frames) > 90  # stopped by the time budget, not by draining
 
 
-def test_unsupported_newer_model_is_listed_not_opened():
+def test_unknown_model_is_not_opened():
     def opener(path):
         raise AssertionError("must not open")
 
-    rows = bodnar.snapshot([device(pid="2444")], opener)
-    assert rows[0]["model"] == "LBE-1421" and not rows[0]["supported"]
-    assert "different command set" in rows[0]["error"]
+    rows = bodnar.snapshot([device(pid="2445")], opener)
+    assert not rows[0]["read_only"] and not rows[0]["supported"]
+    assert "unknown" in rows[0]["error"]
 
 
 def test_open_failure_is_reported_not_raised():
@@ -506,3 +506,64 @@ def test_feed_mapping_is_not_silently_replaced(tmp_path):
     lines = bodnar.summary(rows, {1: ["airspy"]}, "B")
     assert sum("airspy" in line for line in lines) == 1
     assert not any("airspy" in line for line in bodnar.summary(rows, {1: ["airspy"]}))
+
+
+@pytest.mark.parametrize("pid", ["2443", "2444", "226f"])
+def test_read_only_family_never_exposes_legacy_commands(pid):
+    from test_bodnar_142x import report as newer_report
+
+    clock = device(pid=pid)
+
+    class ReadOnly(FakeHid):
+        def get_feature(self, report_id, size):
+            assert (report_id, size) == (0x4B, 60)
+            return bytes(newer_report(flags=0x67))
+
+        def read_input(self, size, timeout):
+            pytest.fail("classic status read for a newer device")
+
+    fake = ReadOnly(SETTINGS)
+    rows = bodnar.snapshot([clock], fake)
+    assert rows[0]["read_only"] and not rows[0]["supported"]
+    assert rows[0]["status"]["locked"] and fake.closed
+    summary = " ".join(bodnar.summary(rows))
+    assert "GPS locked" in summary and "None" not in summary and "mA" not in summary
+    assert "enable unknown" in summary if pid == "2443" else "enable unknown" not in summary
+    health = bodnar.health_lines(rows, bodnar.GpsdoConf(), [])
+    assert health == [("PASS", "GPS and PLL locked")]
+    with pytest.raises(bodnar.BodnarError, match="read-only"):
+        bodnar._select([clock], clock.serial)
+    with pytest.raises(bodnar.BodnarError, match="multiple"):
+        bodnar._select([clock, device()], clock.serial)
+    with pytest.raises(bodnar.BodnarError):
+        bodnar.apply(clock, bodnar.Change(out1=False), opener=fake)
+    with pytest.raises(bodnar.BodnarError):
+        bodnar.identify(clock, 1, fake)
+    with pytest.raises(bodnar.BodnarError):
+        bodnar.telemetry(clock, fake)
+    assert not fake.sent
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_cli_passive_telemetry(as_json, tmp_path):
+    from test_bodnar_ubx import packets, pvt, sat
+
+    from sdrbox import cli
+
+    cfg_path = tmp_path / "stations.yaml"
+    cfg_path.write_text("devices: {}\nstations: {}\n")
+    flags = ["--json"] if as_json else []
+    args = cli.build_parser().parse_args(["gpsdo", "--config", str(cfg_path), *flags, "telemetry"])
+    out = io.StringIO()
+    fake = FakeHid(SETTINGS, frames=packets(pvt() + sat()))
+    assert bodnar.cmd_gpsdo(args, out, opener=fake, finder=lambda: [device()]) == 0
+    assert fake.closed and not fake.sent
+    if as_json:
+        assert json.loads(out.getvalue())["used"] == 1
+    else:
+        assert "43 dB-Hz" in out.getvalue()
+    assert "location" not in out.getvalue()
+    with bodnar._open_lock, pytest.raises(bodnar.BusyError):
+        bodnar.telemetry(device(), fake)
+    assert bodnar.cmd_gpsdo(args, io.StringIO(), opener=fake, finder=lambda: [device()]) == 3
+    assert fake.closed and not fake.sent
