@@ -27,6 +27,7 @@ Omit `--serial` when there is only one clock.
 
 ```sh
 sdrbox gpsdo status
+sdrbox gpsdo compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
 sdrbox gpsdo --serial G42610 compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
 sdrbox gpsdo --json compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
 ```

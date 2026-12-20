@@ -114,8 +114,9 @@ GPS clock**.
 **Output frequencies.** Both outputs come from one oscillator between 4.85
 and 5.67 GHz: output = oscillator / (N1_HS × NCn_LS). Output 2 must divide
 that oscillator too, so not every pair works. `sdrbox gpsdo plan` searches
-for dividers that give each output exactly, in whole hertz. The optional lbgpsdo comparison checks the observed settings independently. The planner keeps the GPS frequency already in the
-device when it can, and prefers the fastest allowed phase detector. Changing
+for dividers that give each output exactly, in whole hertz. The planner
+keeps the GPS frequency already in the device when it can, and prefers
+the fastest allowed phase detector. Changing
 only output 1 keeps output 2's frequency when it can. The limits are the
 ones lbgpsdo uses: GPS frequency 10 kHz to 16 MHz, phase detector 10 kHz to
 2 MHz, outputs 450 Hz to 808 MHz. sdrbox also allows an output divider of 1,
