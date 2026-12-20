@@ -315,6 +315,7 @@ class TxConsole:
         self._bands: list | None = None
         self._bands_file: str | None = None
         self._bands_shape: dict | None = None
+        self._bands_licence: str | None = None
         self._bands_error: str | None = None
         self._bands_retry = 0.0
         self._control_slots = threading.BoundedSemaphore(TX_CONTROL_JOBS)
@@ -361,7 +362,26 @@ class TxConsole:
             out.append(
                 "no callsign: add licence: {country: CH, callsign: <yours>} to the stations file"
             )
+        if mismatch := self.licence_mismatch():
+            out.append(mismatch)
         return out
+
+    def licence_mismatch(self) -> str | None:
+        """The band limits must be those of the country in the stations file.
+
+        Uses the last `sdrdsp tx-bands` answer (arming fetches it first), so
+        it never starts a process under a lock.
+        """
+        country = str((self.licence() or {}).get("country") or "").upper()
+        limits = self._bands_licence
+        if not country or not limits or limits.split("-")[0] == country:
+            return None
+        where = self._bands_file or "the built-in band list"
+        return (
+            f"TX band limits are those of licence {limits} ({where}) but the stations "
+            f'file says licence country {country}: set licence = "{country}-<class>" '
+            "in the band file, or correct the stations file"
+        )
 
     def _driver(self, r: Any) -> str:
         return r.spec.match.get("driver") or (r.device.driver if r.device else "")
@@ -433,6 +453,8 @@ class TxConsole:
             self._bands, self._bands_file = data["bands"], data.get("file")
             shape = data.get("shape")
             self._bands_shape = shape if isinstance(shape, dict) else None
+            lic = data.get("licence")
+            self._bands_licence = lic if isinstance(lic, str) else None
             self._bands_error = None
         except (OSError, RuntimeError, ValueError) as exc:
             # Capacity is transient; an actual command/format failure is held
@@ -503,6 +525,7 @@ class TxConsole:
     def _validate(self, body: Any) -> tuple[dict, list[str], Any]:
         if not isinstance(body, dict):
             raise ConsoleError("body must be a JSON object", 400)
+        self.bands()  # the licence limits the reasons compare against
         if reasons := self.reasons():
             raise ConsoleError("; ".join(reasons), 403)
         if body.get("dummy_load") is not True:
@@ -989,6 +1012,7 @@ class TxConsole:
             armed = next(iter(self.armed.values()), None)
             cur, last = self.current, self.last
         guard = self.guard.guard
+        bands = self.bands()  # before reasons(): they compare the licence limits
         return {
             "enabled": not self.reasons(),
             "reasons": self.reasons(),
@@ -1001,9 +1025,10 @@ class TxConsole:
             "watchdog_slack": START_SLACK,
             "guard": {"guard": guard.guard, "pause": list(guard.pause)},
             "devices": self.devices(),
-            "bands": self.bands(),
+            "bands": bands,
             "bands_file": self._bands_file,
             "band_shape": self._bands_shape,
+            "bands_licence": self._bands_licence,
             "bands_error": self._bands_error,
             "recordings": self.recordings() if "playback" in self.conf.modes else [],
             "armed": (
