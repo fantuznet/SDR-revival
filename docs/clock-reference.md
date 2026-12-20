@@ -159,7 +159,8 @@ Airspy R2 running from it measured 0.00 ppm against DAB+. On such a clock:
 - Check that the PLL is locked. After a cold start of the receiver, the PLL
   once stayed unlocked for almost 20 minutes after the fix came back, and
   the output wandered. Unplugging the clock and plugging it in again, with
-  the antenna connected, locked it within 12 seconds.
+  the antenna connected, locked it within 12 seconds. A 13 second gap while
+  swapping antennas did not unlock it.
 - The health check below keeps its WARN, because it uses the clock's report.
 
 **Stations file.** Before changing the clock, use `sdrbox check` with
