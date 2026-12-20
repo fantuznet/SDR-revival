@@ -53,7 +53,7 @@ be changed from the browser:
 | To | Change |
 | --- | --- |
 | Turn the page on or off | `sudo sdrbox tx on` / `off` |
-| Add a band (6 m, 13 cm, ...) | `/etc/sdrdsp/tx-bands.toml` (copy `/usr/share/sdrdsp/examples/tx-bands.example.toml`); the page shows which file it uses |
+| Add a band (6 m, 13 cm, ...) | `/etc/sdrdsp/tx-bands.toml` (copy `/usr/share/sdrdsp/examples/tx-bands.example.toml`); the page shows which file it uses. Only bands inside your licence's allocations are accepted |
 | More power, the HackRF amplifier, longer transmissions | `tx_console: max_gain`, `allow_amp`, `max_seconds` in the stations file |
 | Which receivers pause | `tx_guard: guard` and `pause` in the stations file |
 | Transmit without pausing anything | `sdrdsp tx-test ... --no-guard` from a shell on the box; the page always uses the guard |
@@ -176,8 +176,24 @@ A configured file must contain 1 to 128 `[[band]]` entries in at most
 and positive finite frequencies with `low < high`. One malformed entry
 rejects the whole file. An explicit `SDRDSP_TX_BANDS` path must point to a
 readable file. The built-in list applies only when no file was configured
-or installed. Check the allocations for your licence and country before
-editing the list. The software checks the configured limits only.
+or installed.
+
+On top of the list sits a built-in licence ceiling: the amateur
+allocations of the licence that the file names in a top-level
+`licence = "CH-HB9"` (the default when the key is missing; `CH-HB3` is the
+novice licence). The tables come from OFCOM's "Art. 6 VVNF Frequency bands
+allocated to the radio amateur service" (27.10.2025, on the
+[OFCOM amateur radio pages](https://www.bakom.admin.ch/en/amateur-radio)).
+A band file can narrow the ceiling but never widen it: a band that does not
+sit inside one allocation (88 to 108 MHz, 143 to 146 MHz, 70.0 to 70.5 MHz
+across the 4 m gap) rejects the whole file, and every transmission is
+checked against the ceiling again. A licence with no built-in table (any
+country other than CH) is refused rather than left unchecked. The page
+also refuses to arm when the band file's licence country differs from
+`licence: country` in the stations file, and shows the ceiling under
+Licence limits. Power limits and conditions in the table (23 cm from 1240
+to 1260 MHz only after reporting to OFCOM, 13 cm above 20 W only after
+notifying OFCOM) stay yours to keep.
 
 ## Audit log
 

@@ -605,10 +605,11 @@ def _transmit(args, spec, tb, bb, tx_rate, lo, gain, secs, soapy):
 
 
 def cmd_tx_bands(args):
-    from .bands import bands_file, load_tx_bands
+    from .bands import bands_file, ceiling, load_tx_bands
     from .txplan import DEFAULT_LO_OFFSET, OFFSET_FRACTION, occupied_bw
 
-    bands = [{"name": b.name, "low": b.low, "high": b.high} for b in load_tx_bands()]
+    loaded = load_tx_bands()
+    bands = [{"name": b.name, "low": b.low, "high": b.high} for b in loaded]
     path = bands_file()
     # How tx-test places a signal, so a page can say before --check whether
     # a frequency fits (playback: the recording's rate, LO at the centre).
@@ -617,7 +618,14 @@ def cmd_tx_bands(args):
         "offset_fraction": OFFSET_FRACTION,
         "occupied_bw": {m: occupied_bw(m) for m in ("cw", "nbfm", "aprs")},
     }
-    out = {"bands": bands, "file": str(path) if path.is_file() else None, "shape": shape}
+    out = {
+        "bands": bands,
+        "file": str(path) if path.is_file() else None,
+        "shape": shape,
+        # The allocations a band file may narrow but never widen.
+        "licence": loaded.licence,
+        "ceiling": [[a, b] for a, b in ceiling(loaded.licence)],
+    }
     print(json.dumps(out))
 
 

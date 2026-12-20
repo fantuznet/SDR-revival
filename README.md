@@ -348,7 +348,8 @@ Detailed reference:
 
 TX only on bands your HB9 licence covers, through a band filter, into a dummy
 load first. The setup scripts never transmit. `python3 -m sdrdsp tx-test` and
-the two TX flowgraphs do, and only inside the TX band allowlist (`sdrdsp tx-bands`), with a Morse
+the two TX flowgraphs do, and only inside the TX band allowlist (`sdrdsp tx-bands`), which can
+narrow but never widen the built-in Swiss HB9 (or HB3) amateur allocations, with a Morse
 ID, at the lowest gain, after `--dummy-load`; see
 [gnuradio/README.md](gnuradio/README.md#transmit-tests-licensed-amateurs-only).
 `tx-test` first asks sdrbox to pause the receive stations near the TX
