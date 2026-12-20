@@ -39,6 +39,22 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- OpenWebRX+ restarts far less often when stations change
+  ([#116](https://github.com/fantuznet/SDR-revival/issues/116)). A restart
+  cuts off every listener for about 10 s. When a station stops, **Free** is
+  pressed or another station takes the radio, sdrbox now removes that device
+  from the running OpenWebRX+ through its own settings page, and listeners
+  on the other devices stay connected. This needs an OpenWebRX+ login for
+  sdrbox. The local bridge installer preserves existing accounts and files
+  and stores a new password in `/etc/sdrbox/openwebrx-login`. A change
+  that only adds a device or bands waits while listeners are connected, at
+  most `openwebrx: hold:` (10 minutes by default), then restarts once;
+  **Sync now** applies it at once. The dashboard's bridge panel shows a held
+  change and the last live removal. Without the login, or if live removal
+  fails, sdrbox restarts as before. A CI job removes a device live from
+  the pinned OpenWebRX+ container and checks that nothing else changed; not
+  yet tried on a box with real radios. See
+  [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
 - The web audit history now requires dashboard authentication and returns
   redacted event summaries. Full local audit records remain unchanged.
 - Package smoke tests now exercise private backup creation, verification,

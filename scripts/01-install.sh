@@ -348,6 +348,7 @@ if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
   info "Checking the OpenWebRX+ container against openwebrx/docker-compose.yml"
   openwebrx_apply ../openwebrx/docker-compose.yml \
     || warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
+  openwebrx_bridge_login
 fi
 
 if [[ $WANT_EXTRAS == 1 ]]; then
