@@ -84,6 +84,11 @@ openwebrx:
   # container (sdrbox has no Docker rights). Or a command, e.g.
   # docker restart openwebrx, if the sdr user may use Docker.
   restart: request
+  # A change that only adds radios or bands waits at most this long while
+  # listeners are connected (0: never wait). Radios leaving OpenWebRX+ go at
+  # once: live with the installer's login (/etc/sdrbox/openwebrx-login, used
+  # by default; login: false turns it off), otherwise by a restart.
+  hold: 10m
   profiles:
     # Built in (IARU Region 1 / Europe), `sdrbox openwebrx bands` lists them:
     #   ham:       160m 80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m 2m-ssb aprs

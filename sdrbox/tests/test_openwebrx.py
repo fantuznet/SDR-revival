@@ -447,6 +447,31 @@ class FakeRunner:
         return self.returncode, "Error: no such container"
 
 
+class FakeClient:
+    """Stands in for a running OpenWebRX+: listener count and live removal."""
+
+    def __init__(self, settings, users=None, can_remove=False, ok=True):
+        self.settings = settings
+        self.users = users
+        self.can_remove = can_remove
+        self.ok = ok
+        self.removed = []
+
+    def listeners(self):
+        return self.users
+
+    def remove(self, ids, *, current=None):
+        self.removed.append(list(ids))
+        if not self.ok:
+            return False, "OpenWebRX+ refused the login"
+        # OpenWebRX+ drops the source in memory and saves the whole file itself.
+        data = json.loads(self.settings.read_text())
+        for dev in ids:
+            data["sdrs"].pop(dev, None)
+        self.settings.write_text(json.dumps(data, indent=4))
+        return True, "removed live: " + ", ".join(ids)
+
+
 @pytest.fixture
 def setup(example_config_path, tmp_path):
     conf = cfg.load(example_config_path)
@@ -459,6 +484,7 @@ def setup(example_config_path, tmp_path):
         manager,
         ow.BridgeConfig(settings=settings, debounce=0.05, profiles=ow.CATALOGUE),
         runner=runner,
+        client=FakeClient(settings),
     )
     bridge.attach(manager)
     bridge.start()
@@ -1049,3 +1075,390 @@ def test_bridge_permission_error_says_how_to_fix(setup, monkeypatch):
     manager.start_station("wide")
     st = bridge.sync()
     assert any("chmod 2775" in e for e in st["errors"])
+
+
+# -- fewer restarts (issue 116) ----------------------------------------------
+
+
+def test_section_hold_url_and_login(tmp_path, monkeypatch):
+    monkeypatch.setattr(ow, "DEFAULT_LOGIN_FILE", tmp_path / "absent")
+    b = ow.parse_section(None)
+    assert (b.url, b.hold, b.login_user) == ("http://127.0.0.1:8073", 600.0, None)
+    b = ow.parse_section(
+        {
+            "url": "http://[::1]:8074/",
+            "hold": "90s",
+            "login": {"user": "sdrbox", "password_file": "/etc/sdrbox/openwebrx-login"},
+        }
+    )
+    assert b.url == "http://[::1]:8074" and b.hold == 90.0
+    assert (b.login_user, b.login_password_file) == (
+        "sdrbox",
+        Path("/etc/sdrbox/openwebrx-login"),
+    )
+    for off in (0, "0", False, "", "off"):
+        assert ow.parse_section({"hold": off}).hold == 0
+    assert ow.parse_section({"login": False}).login_user is None
+
+
+def test_section_uses_the_installers_login_file(tmp_path, monkeypatch):
+    secret = tmp_path / "openwebrx-login"
+    monkeypatch.setattr(ow, "DEFAULT_LOGIN_FILE", secret)
+    assert ow.parse_section(None).login_user is None
+    secret.write_text("pw\n")
+    for raw in (None, {}):
+        b = ow.parse_section(raw)
+        assert (b.login_user, b.login_password_file) == ("sdrbox", secret)
+    assert ow.parse_section({"login": False}).login_password_file is None
+    assert ow.parse_section({"hold": 30}).hold == 30
+    assert ow.parse_section({"url": ow.DEFAULT_URL + "/"}).login_password_file == secret
+    for url in ("http://127.0.0.1:8074", "https://[::1]:8073"):
+        assert ow.parse_section({"url": url}).login_password_file is None
+
+
+@pytest.mark.parametrize(
+    "raw,msg",
+    [
+        ({"url": "owrx.lan:8073"}, "local HTTP"),
+        ({"hold": "soon"}, "hold"),
+        ({"hold": -5}, "hold"),
+        ({"login": "sdrbox"}, "login must be"),
+        ({"login": {"user": "sdrbox"}}, "needs both"),
+        ({"login": {"user": "x", "password_file": "/p", "password": "y"}}, "login must be"),
+    ],
+)
+def test_section_hold_and_login_errors(raw, msg):
+    with pytest.raises(cfg.ConfigError, match=msg):
+        ow.parse_section(raw)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://owrx.lan:8073",
+        "https://192.0.2.2",
+        "http://127.0.0.1:65536",
+        "http://[::1]:0",
+        "http://user:pw@127.0.0.1",
+        "http://127.0.0.1/path",
+        "http://127.0.0.1?settings",
+        "http://localhost:8073",
+    ],
+)
+def test_bridge_keeps_logins_and_metrics_on_loopback(url):
+    with pytest.raises(cfg.ConfigError, match="local HTTP"):
+        ow.parse_section({"url": url, "login": {"user": "x", "password_file": "/p"}})
+    with pytest.raises(cfg.ConfigError, match="local HTTP"):
+        ow.OwrxClient(ow.BridgeConfig(url=url))
+
+
+def test_owrx_rejects_unsafe_passwords_locally(tmp_path, monkeypatch):
+    secret = tmp_path / "login"
+    client = ow.OwrxClient(ow.BridgeConfig(login_user="sdrbox", login_password_file=secret))
+    monkeypatch.setattr(client, "_open", lambda *a, **kw: pytest.fail("unexpected HTTP call"))
+    secret.write_text("secret")
+    secret.chmod(0o644)
+    assert "private regular file" in client.remove(["sdrbox-radio"])[1]
+    secret.chmod(0o600)
+    for data in (b"", b"  ", b"x" * (ow.MAX_LOGIN_BYTES + 1), b"\xff"):
+        secret.write_bytes(data)
+        assert not client.remove(["sdrbox-radio"])[0]
+    secret.unlink()
+    secret.symlink_to(tmp_path / "elsewhere")
+    assert not client.remove(["sdrbox-radio"])[0]
+
+
+def test_owrx_failed_delete_attempts_logout_and_hides_location(tmp_path, monkeypatch):
+    client = ow.OwrxClient(ow.BridgeConfig(login_user="sdrbox", login_password_file=tmp_path))
+    requests = []
+
+    def fake_open(path, deadline, cookie):
+        requests.append(path)
+        return 302, {"Location": "/login?ref=private"}, b""
+
+    monkeypatch.setattr(client, "_login", lambda deadline: "owrx-session=good")
+    monkeypatch.setattr(client, "_open", fake_open)
+    ok, detail = client.remove(["sdrbox-radio"])
+    assert not ok and "private" not in detail
+    assert requests == ["/settings/deletesdr/sdrbox-radio", "/logout"]
+
+
+def test_owrx_batch_has_one_deadline_and_no_extra_requests(tmp_path, monkeypatch):
+    client = ow.OwrxClient(ow.BridgeConfig(login_user="sdrbox", login_password_file=tmp_path))
+    requests = []
+
+    def fake_login(deadline):
+        requests.append(("/login", deadline))
+        return "owrx-session=ok"
+
+    def fake_open(path, deadline, cookie):
+        requests.append((path, deadline))
+        return 302, {"Location": "/settings"}, b""
+
+    monkeypatch.setattr(client, "_login", fake_login)
+    monkeypatch.setattr(client, "_open", fake_open)
+    ids = [f"sdrbox-radio{n}" for n in range(ow.MAX_LIVE_REMOVALS)]
+    assert not client.remove([*ids, "sdrbox-one-too-many"])[0]
+    assert not client.remove(["x" * (ow.MAX_DEVICE_ID_CHARS + 1)])[0]
+    assert not requests
+    assert client.remove(ids)[0]
+    assert len(requests) == len(ids) + 2
+    assert len({deadline for _, deadline in requests}) == 1
+    requests.clear()
+    assert not client.remove(ids, current=lambda: len(requests) < 2)[0]
+    assert [path for path, _ in requests] == [
+        "/login",
+        "/settings/deletesdr/sdrbox-radio0",
+        "/logout",
+    ]
+
+
+def test_owrx_watchdog_interrupts_stalled_http_and_releases_socket(monkeypatch):
+    interrupted, closed = threading.Event(), threading.Event()
+
+    class StalledConnection:
+        def __init__(self, host, port, timeout):
+            self.sock = self
+
+        def connect(self):
+            pass
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            assert interrupted.wait(2)
+            raise ow.http.client.RemoteDisconnected()
+
+        def shutdown(self, how):
+            interrupted.set()
+
+        def close(self):
+            closed.set()
+
+    monkeypatch.setattr(ow.http.client, "HTTPConnection", StalledConnection)
+    client = ow.OwrxClient(ow.BridgeConfig(), timeout=0.1)
+    assert client.listeners() is None
+    assert interrupted.is_set() and closed.is_set()
+
+
+def test_leaving_only_lists_devices_that_must_go_now():
+    current = {
+        "sdrs": {
+            "mine": {"type": "rtl_sdr"},
+            "sdrbox-a": {"type": "airspy", "device": "serial=1", "profiles": {"2m": {}}},
+            "sdrbox-b": {"type": "rtl_sdr", "device": "0002"},
+            "sdrbox-c": {"type": "hackrf", "device": "serial=3"},
+        }
+    }
+    owned = {
+        "sdrbox-a": {"type": "airspy", "device": "serial=1", "profiles": {"fm": {}}},  # bands
+        "sdrbox-b": {"type": "rtl_sdr", "device": "0009"},  # another stick
+        "sdrbox-new": {"type": "airspy"},
+    }
+    assert ow.leaving(current, owned) == ["sdrbox-b", "sdrbox-c"]
+    assert ow.leaving({}, owned) == []
+
+
+def _settled(bridge, runner, calls):
+    """The fixture's first sync (stale entry removal) has run and restarted."""
+    bridge.sync()
+    assert wait_for(lambda: len(runner.calls) >= calls and not bridge.pending)
+
+
+def test_bridge_holds_an_added_device_while_listeners_are_connected(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "HOLD_POLL", 0.05)
+    _settled(bridge, runner, 1)
+    bridge.bridge = replace(bridge.bridge, hold=60)
+    bridge.client.users = 2
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    time.sleep(0.2)
+    assert len(runner.calls) == 1 and "sdrbox-airspy" not in sdrs(settings)
+    held = bridge.status()["held"]
+    assert held["listeners"] == 2 and held["until"] - held["since"] == 60
+    bridge.client.users = 0  # the last listener left
+    assert wait_for(lambda: len(runner.calls) == 2)
+    assert "sdrbox-airspy" in sdrs(settings) and bridge.held is None
+
+
+def test_bridge_hold_has_a_limit(setup):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    bridge.bridge = replace(bridge.bridge, hold=0.3)
+    bridge.client.users = 5
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    assert wait_for(lambda: len(runner.calls) == 2)
+    assert "sdrbox-airspy" in sdrs(settings) and bridge.held is None
+
+
+def test_sync_now_applies_a_held_change(setup):
+    manager, bridge, runner, _settings = setup
+    _settled(bridge, runner, 1)
+    bridge.bridge = replace(bridge.bridge, hold=60)
+    bridge.client.users = 1
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    assert bridge.sync()["changed"] is True
+    assert len(runner.calls) == 2 and bridge.held is None
+
+
+def test_bridge_never_holds_a_device_that_must_leave(setup):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    manager.start_station("wide")
+    bridge.sync()
+    assert len(runner.calls) == 2
+    bridge.bridge = replace(bridge.bridge, hold=60)
+    bridge.client.users = 3
+    manager.stop_station("wide")  # the radio goes to another program: at once
+    assert wait_for(lambda: len(runner.calls) == 3)
+    assert "sdrbox-airspy" not in sdrs(settings) and bridge.held is None
+
+
+def test_bridge_removes_a_device_live_without_restart(setup):
+    manager, bridge, runner, settings = setup
+    bridge.client.can_remove = True
+    manager.start_station("wide")
+    assert wait_for(lambda: len(runner.calls) == 1 and not bridge.pending)
+    bridge.sync()
+    # The stale entry of the fixture left live; wide's airspy needed a restart.
+    assert bridge.client.removed == [["sdrbox-old"]]
+    manager.stop_station("wide")
+    assert wait_for(lambda: len(bridge.client.removed) == 2)
+    assert wait_for(lambda: not bridge.pending)
+    time.sleep(0.1)
+    assert bridge.client.removed[-1] == ["sdrbox-airspy"]
+    assert len(runner.calls) == 1  # no second restart
+    assert set(sdrs(settings)) == {"my-rtl"}
+    live = bridge.status()["last_live"]
+    assert live["ok"] is True and live["devices"] == ["sdrbox-airspy"]
+
+
+def test_bridge_stop_during_live_login_skips_removal_and_restart(setup, monkeypatch):
+    _manager, bridge, runner, settings = setup
+    started, resume = threading.Event(), threading.Event()
+
+    def slow_remove(ids, *, current):
+        started.set()
+        resume.wait(3)
+        assert not current()
+        return False, "stopped"
+
+    monkeypatch.setattr(bridge.client, "remove", slow_remove)
+    bridge.client.can_remove = True
+    try:
+        assert started.wait(2)
+        assert bridge._lock.acquire(timeout=0.5)
+        bridge._lock.release()
+        bridge.stop()
+    finally:
+        resume.set()
+    assert wait_for(lambda: not bridge._sync_lock.locked())
+    assert bridge.last_live is None and not runner.calls
+    assert json.loads(settings.read_text()) == USER_FILE
+
+
+def test_bridge_falls_back_to_restart_when_live_removal_fails(setup):
+    manager, bridge, runner, settings = setup
+    bridge.client.can_remove = True
+    bridge.client.ok = False
+    manager.start_station("wide")
+    assert wait_for(lambda: len(runner.calls) == 1 and not bridge.pending)
+    manager.stop_station("wide")
+    assert wait_for(lambda: len(runner.calls) == 2)
+    assert set(sdrs(settings)) == {"my-rtl"}
+    assert bridge.status()["last_live"]["ok"] is False
+    assert any("live removal failed" in str(e["data"].get("error")) for e in manager.feed)
+
+
+class _FakeOwrx:
+    """A tiny HTTP server with OpenWebRX+'s login, delete and metrics routes."""
+
+    def __init__(self, users=0, password="secret"):
+        import http.server
+
+        owner = self
+        self.users = users
+        self.metrics_body = None
+        self.password = password
+        self.deleted = []
+        self.devices = {"sdrbox-airspy", "mine"}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, body=b"", headers=()):
+                self.send_response(code)
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path == "/metrics.json":
+                    body = json.dumps({"openwebrx": {"users": owner.users}}).encode()
+                    return self._send(200, owner.metrics_body or body)
+                if self.path.startswith("/settings/deletesdr/"):
+                    if "owrx-session=good" not in (self.headers.get("Cookie") or ""):
+                        return self._send(302, headers=[("Location", "/login?ref=settings")])
+                    dev = self.path.rsplit("/", 1)[1]
+                    if dev not in owner.devices:
+                        return self._send(404, b"device not found")
+                    owner.devices.discard(dev)
+                    owner.deleted.append(dev)
+                    return self._send(302, headers=[("Location", "/settings/sdr")])
+                if self.path == "/logout":
+                    return self._send(302, headers=[("Location", "/")])
+                return self._send(404)
+
+            def do_POST(self):
+                from urllib.parse import parse_qs
+
+                data = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                if self.path == "/login" and data.get("password") == [owner.password]:
+                    cookie = ("Set-Cookie", "owrx-session=good; HttpOnly; SameSite=Lax")
+                    return self._send(302, headers=[cookie, ("Location", "/settings")])
+                return self._send(302, headers=[("Location", "/login?ref=settings")])
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def test_owrx_client_against_a_fake_openwebrx(tmp_path):
+    owrx_srv = _FakeOwrx(users=3)
+    try:
+        secret = tmp_path / "login"
+        secret.write_text("secret\n")
+        secret.chmod(0o600)
+        conf = ow.BridgeConfig(url=owrx_srv.url, login_user="sdrbox", login_password_file=secret)
+        client = ow.OwrxClient(conf)
+        assert client.can_remove and client.listeners() == 3
+        owrx_srv.metrics_body = b'{"openwebrx":{"users":2}}' + b" " * ow.MAX_METRICS_BYTES
+        assert client.listeners() is None
+        assert client.remove(["sdrbox-airspy", "sdrbox-gone"]) == (
+            True,
+            "removed live: sdrbox-airspy, sdrbox-gone",
+        )
+        assert owrx_srv.deleted == ["sdrbox-airspy"] and "mine" in owrx_srv.devices
+        secret.write_text("wrong")
+        ok, detail = client.remove(["mine"])
+        assert not ok and "refused the login" in detail and "mine" in owrx_srv.devices
+        ok, detail = ow.OwrxClient(replace(conf, login_password_file=tmp_path / "none")).remove(
+            ["mine"]
+        )
+        assert not ok and "cannot read" in detail
+        assert ow.OwrxClient(ow.BridgeConfig(url=owrx_srv.url)).remove(["mine"])[0] is False
+    finally:
+        owrx_srv.server.shutdown()
+        owrx_srv.server.server_close()
+    # Nobody listening on that port any more: no count, no removal.
+    assert client.listeners() is None
+    secret.write_text("secret")
+    ok, detail = client.remove(["mine"])
+    assert not ok and "did not answer" in detail
