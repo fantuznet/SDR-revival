@@ -370,4 +370,9 @@ radios from the command line.
 
 ## Evidence
 
-The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports. This feature has not yet been checked against a physical GPSDO, gpsd receiver or PPS source.
+The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports.
+
+The Debian 13 observations above cover status reads from one physical
+LBE-1418 and clock selection on an Airspy R2 and a HackRF One. Clock
+writes, physical LBE-142x units, gpsd receivers and PPS sources still
+need field verification.

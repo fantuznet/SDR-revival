@@ -22,7 +22,7 @@ checks a HackRF's clock against DAB+.
 ### Added
 
 - See which TETRA networks and cells are on the air with the new TETRA
-  monitor (`sdrdsp tetra scan`, `sdrdsp invent live tetra`, and the TETRA
+  monitor (`sdrdsp tetra scan capture.sigmf-meta`, `sdrdsp invent live tetra`, and the TETRA
   networks panel on the Decoders page). For each carrier it shows the
   country and network code, colour code, main carrier and uplink, location
   area, services offered, share of traffic slots and share of encrypted
@@ -75,6 +75,9 @@ checks a HackRF's clock against DAB+.
 
 ### Fixed
 
+- Autopilot counts matching events from concurrent decoder threads when a
+  rule has no cooldown, even if the readers finish out of order
+  ([#205](https://github.com/fantuznet/SDR-revival/issues/205)).
 - `sdrbox calibrate ppm --dab` now works on a HackRF. Its DC spike was taken
   for a steady tone, and its default gain left weak ensembles below the 8-bit
   steps. The check removes the spike and tries three gains with the amplifier

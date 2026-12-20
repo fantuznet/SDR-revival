@@ -68,5 +68,8 @@ timestamps, orbit angles and raw message data.
 
 Synthetic HID reports cover reassembly, corruption, missing messages,
 time limits and disconnects. The Mini's documented initialization includes
-vendor commands. Whether a particular Mini or LBE-1418 firmware supplies
-these messages passively still needs verification on a physical clock.
+vendor commands. On one physical LBE-1418, the report limit ended the
+sample after about 0.13 s, often before a navigation message arrived
+([#206](https://github.com/fantuznet/SDR-revival/issues/206)). An empty
+sample does not establish that the receiver has no fix. Passive reception
+on the Mini still needs field verification.
