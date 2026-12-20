@@ -313,8 +313,10 @@ def test_health_lines():
         ("WARN", "GPS and PLL not locked: the outputs are not GPS-disciplined now; "
          "radios on this reference: airspy")
     ]  # fmt: skip
-    # a configured serial that does not match: not judged
-    assert bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), []) == []
+    assert "missing" in bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), [])[0][1]
+    assert bodnar.health_lines([], bodnar.GpsdoConf(), []) == []
+    assert bodnar.health_lines([], conf, [])[0][0] == "WARN"
+    assert "Multiple" in bodnar.health_lines(rows * 2, conf, [])[0][1]
 
 
 def test_cli_status_plan_set_backup_restore(tmp_path):
@@ -356,3 +358,151 @@ def test_hz_text():
     assert bodnar._hz(10_000_000) == "10 MHz"
     assert bodnar._hz(Fraction(10_000_000, 3)).endswith("(not exact)")
     assert bodnar._hz(450) == "450 Hz"
+
+
+@pytest.mark.parametrize("subconfig", [False, True])
+@pytest.mark.parametrize("action", ["set", "restore", "identify"])
+@pytest.mark.parametrize(
+    "bad", [None, "", "gpsdo: [", "gpsdo: {feeds: false}", "gpsdo: {feeds: {1: ghost}}"]
+)
+def test_config_errors_never_write(tmp_path, action, subconfig, bad):
+    from sdrbox import cli
+
+    file = tmp_path / "stations.yaml"
+    if bad is not None:
+        file.write_text(bad)
+    backup = tmp_path / "clock.json"
+    backup.write_text(json.dumps(EXAMPLE | {"out1": False}))
+    flags = ["--config", str(file)]
+    start = ["gpsdo", *flags] if subconfig else [*flags, "gpsdo"]
+    args = {
+        "set": ["--enable1", "off", "--force"],
+        "identify": ["1"],
+        "restore": [str(backup), "--force"],
+    }[action]
+    fake = FakeHid(SETTINGS)
+
+    def run(*argv):
+        parsed = cli.build_parser().parse_args(start + list(argv))
+        assert parsed.config == str(file)
+        out = io.StringIO()
+        rc = bodnar.cmd_gpsdo(parsed, out, opener=fake, finder=lambda: [device()])
+        return rc, out.getvalue()
+
+    rc, text = run(action, *args)
+    assert rc == 1 and "stations file" in text and fake.sent == []
+    rc, text = run("status")
+    assert rc == 0 and "GPS locked" in text and "stations file" in text
+
+
+def test_ambiguous_clock_and_feed_config_rejected(tmp_path):
+    for raw in (
+        {"serial": True},
+        {"serial": "/dev/hidraw3"},
+        {"serial": "  "},
+        {"feeds": {1: ["A"], "1": ["B"]}},
+        {"feeds": []},
+    ):
+        with pytest.raises(ValueError):
+            bodnar.parse_conf(raw)
+    with pytest.raises(bodnar.BodnarError, match="multiple"):
+        bodnar._select([device(), device()], device().serial)
+    path = tmp_path / "excess"
+    path.write_bytes(b" " * (1024 * 1024 + 1))
+    with pytest.raises(bodnar.BodnarError, match="stations file"):
+        bodnar.load_conf(path)
+
+
+@pytest.mark.parametrize("fail", [1, 2, 3, 4])
+@pytest.mark.fault
+def test_interrupted_write_reports_progress_without_resending(fail):
+    class Broken(FakeHid):
+        reads = 0
+        writes = 0
+
+        def set_feature(self, data):
+            self.writes += 1
+            if self.writes == fail:
+                raise bodnar.BodnarError("interrupted")
+            super().set_feature(data)
+
+        def get_feature(self, report_id, size):
+            self.reads += 1
+            if self.reads > 1 and fail == 4:
+                raise bodnar.BodnarError("cannot verify")
+            return super().get_feature(report_id, size)
+
+    fake = Broken(SETTINGS)
+    change = bodnar.Change(f1=20_000_000, drive_ma=16, out2=False)
+    with pytest.raises(bodnar.BodnarError) as exc:
+        bodnar.apply(device(), change, opener=fake, sleep=lambda s: None)
+    text = str(exc.value)
+    sent = ["PLL dividers", "drive level", "output enables"][: fail - 1]
+    assert f"Commands sent: {', '.join(sent) or 'none confirmed'}." in text
+    assert ("Clock state unknown" if fail == 4 else "Read-back") in text
+    assert fake.closed and fake.writes == min(3, fail) and fake.reads == 2
+    if fail == 2:
+        assert "20 MHz" in text and fake.settings.level == 0
+
+
+def test_drive_estimate_and_confirmation(tmp_path):
+    from sdrbox import cli
+
+    for pid, config, estimate in [
+        (bodnar.CLASSIC, SETTINGS, 7.7),
+        (bodnar.MINI, SETTINGS, None),
+        (bodnar.CLASSIC, bodnar.replace(SETTINGS, out1=False), None),
+    ]:
+        row = bodnar.snapshot([device(pid)], FakeHid(config))[0]
+        assert row["settings"]["drive_dbm"] == estimate
+        assert ("dBm" in " ".join(bodnar.summary([row]))) == (estimate is not None)
+    path = tmp_path / "stations.yaml"
+    path.write_text("devices: {airspy: {match: {driver: airspy}}}\ngpsdo: {feeds: {1: airspy}}\n")
+    backup = tmp_path / "backup.json"
+    backup.write_text(json.dumps(EXAMPLE | {"level": 2}))
+    for argv in (["restore", str(backup)], ["set", "--drive", "24"]):
+        fake = FakeHid(SETTINGS)
+        for ack in (False, True):
+            args = cli.build_parser().parse_args(
+                ["gpsdo", "--config", str(path), *argv, "--force"]
+                + (["--confirm-drive"] if ack else [])
+            )
+            out = io.StringIO()
+            rc = bodnar.cmd_gpsdo(args, out, opener=fake, finder=lambda: [device()])
+            assert rc == int(not ack) and len(fake.sent) == int(ack)
+            assert "airspy" in out.getvalue()
+    with pytest.raises(bodnar.BodnarError, match="one output"):
+        bodnar.apply(
+            device(bodnar.MINI),
+            bodnar.Change(raw=bodnar.replace(SETTINGS, out2=False)),
+            opener=FakeHid(SETTINGS),
+        )
+
+
+def test_status_and_settings_can_fail_independently():
+    class BrokenSettings(FakeHid):
+        def get_feature(self, report_id, size):
+            raise bodnar.BodnarError("lost report")
+
+    class BrokenStatus(FakeHid):
+        def read_input(self, size, timeout):
+            raise bodnar.BodnarError("status error")
+
+    rows = bodnar.snapshot([device()], BrokenSettings(SETTINGS))
+    assert rows[0]["status"]["locked"] and rows[0]["settings"] is None
+    assert "lost report" in " ".join(bodnar.summary(rows))
+    assert bodnar.health_lines(rows, bodnar.GpsdoConf(), [])[1][0] == "WARN"
+    rows = bodnar.snapshot([device()], BrokenStatus(SETTINGS))
+    assert rows[0]["status"] is None and rows[0]["settings"]["drive_ma"] == 8
+    assert "status error" in " ".join(bodnar.summary(rows))
+
+
+def test_feed_mapping_is_not_silently_replaced(tmp_path):
+    path = tmp_path / "stations.yaml"
+    path.write_text("gpsdo: {serial: FIRST}\ngpsdo: {}\n")
+    with pytest.raises(bodnar.BodnarError, match="duplicate"):
+        bodnar.load_conf(path)
+    rows = bodnar.snapshot([device(serial="A"), device(serial="B")], FakeHid(SETTINGS))
+    lines = bodnar.summary(rows, {1: ["airspy"]}, "B")
+    assert sum("airspy" in line for line in lines) == 1
+    assert not any("airspy" in line for line in bodnar.summary(rows, {1: ["airspy"]}))

@@ -118,9 +118,21 @@ as the Si5328 datasheet does. lbgpsdo's range check stops at 2, which caps
 output 1 at 708.75 MHz although the clock is sold for 800 MHz. An 800 MHz
 plan has not been tried on a real unit.
 
-**Drive level.** One setting for both outputs: 8, 16, 24 or 32 mA. The
-product page gives +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
+**Drive level.** One setting for both outputs: 8, 16, 24 or 32 mA. The Precision
+LBE-1418 specifies +7.7, +11.4, +12.7 and +13.3 dBm into 50 Ω at 10 MHz.
+The Mini has different levels. Its display gives drive current only.
 Check the level the radio's clock input accepts before raising it.
+
+**Stations file.** Before changing the clock, use `sdrbox check` with
+the same configuration. Both `sdrbox --config FILE gpsdo` and
+`sdrbox gpsdo --config FILE` select that file. Settings, restores and
+LED changes require a valid, nonempty stations file (up to 1 MiB).
+Use the clock's serial in `gpsdo.serial`, especially with multiple clocks.
+On Linux, the open USB handle must also match the detected vendor,
+product and nonempty serial before a settings or LED change. If a clock
+is unplugged, refresh status and verify its identity before proceeding.
+Status and offline planning remain available for diagnosis. Restore accepts
+a regular JSON file up to 16 KiB.
 
 **Writes.** sdrbox checks the whole divider plan first. It sends only what
 changed, in lbgpsdo's order (dividers, drive level, output enables). It then
@@ -128,6 +140,12 @@ reads the settings back and reports an error if they differ. The device
 keeps its settings when powered off. An Airspy R2 picks its clock once, at
 power-up, so it needs a power cycle to use a reference that came back or
 changed.
+
+If an update fails, stop and check `sdrbox gpsdo status`. Earlier commands
+may already have taken effect. The error lists completed transfers and the
+result of one read-back, or reports an unknown state. The software never
+retries a write automatically. The dashboard discards cached settings even
+after an interrupted write.
 
 **Which radios a cable reaches.** USB cannot tell. Say it in the stations
 file. Then the health check names those radios when lock is lost, and a
@@ -142,13 +160,18 @@ gpsdo:
 ```
 
 `sdrbox gpsdo set --force` overrides the refusal after a cable change.
-The dashboard has no override. With no `feeds:`, the health check names
+The dashboard has no override. When a configured cable is affected, both
+`set` and `restore` also require `--confirm-drive` to change drive strength,
+even with `--force`. Check the input limits of **every** connected receiver.
+The dashboard has a separate acknowledgement for this change. With no `feeds:`, the health check names
 the radios that have `clock: external`.
 
 **Health check.** Each check reads the clock once, reusing the panel's
 reading for 10 s. It logs `GPS reference clock` PASS when GPS and PLL are
 locked. It logs WARN when either is unlocked or the status cannot be read,
-or when an output in `feeds:` is off or not at 10 MHz.
+when the configured clock cannot be identified, or when an output in
+`feeds:` is missing, off or away from 10 MHz. Lock and settings are reported
+independently if only one read succeeds.
 
 **Permissions.** The sdr-box udev rule gives group `plugdev` the clock's
 `/dev/hidraw*` node, for `2210` and `2211` only. Without it, run

@@ -5,7 +5,12 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## Baseline in v0.18.1
+## Baseline in v0.18.2
+
+[SDR box v0.18.2](releases/v0.18.2.md) guards clock identity and shared
+drive changes, reports interrupted writes and detects missing configured
+clocks. Physical qualification remains open in
+[#191](https://github.com/fantuznet/SDR-revival/issues/191).
 
 [SDR box v0.18.1](releases/v0.18.1.md) adds Linux USB
 access for the Leo Bodnar LBE-1418 and Mini. The tests use simulated
