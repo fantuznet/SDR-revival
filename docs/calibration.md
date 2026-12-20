@@ -158,18 +158,19 @@ on 10B and +0.02 ppm on 12A, so the transmitter is probably not the cause
 ([#210](https://github.com/fantuznet/SDR-revival/issues/210)). Compare
 two channels before correcting a radio by a tenth of a ppm.
 
-Two known limits of the DAB check:
+The check removes the DC spike that a HackRF and other zero-IF radios add
+at the centre, where DAB has no carrier. On a HackRF it also tries 48, 40
+and 30 dB for a moment and keeps the gain that receives the ensemble best,
+with the amplifier off. A weak ensemble can stay below the radio's 8-bit
+steps at its default 30 dB. `sdrdsp calibrate dab hackrf 12C --gain 40`
+sets one gain. Tested on a real HackRF One with two ensembles, not on a
+bladeRF.
 
-- **HackRF:** on the one tested, the check always ends INCONCLUSIVE, even
-  with a good signal. It takes the radio's DC spike at the centre for a
-  steady tone
-  ([#212](https://github.com/fantuznet/SDR-revival/issues/212)). Until
-  that is fixed, use `--carrier` with a carrier you trust.
-- **Two transmitters of one network, about equally strong:** the timing can
-  jump from one to the other within a recording, and the result is several
-  ppm wrong in `sdrdsp`, or INCONCLUSIVE in sdrbox
-  ([#213](https://github.com/fantuznet/SDR-revival/issues/213)). Try
-  another channel.
+One known limit: when two transmitters of a network arrive about equally
+strong, the timing can jump from one to the other within a recording. The
+result is then several ppm wrong in `sdrdsp`, or INCONCLUSIVE in sdrbox
+([#213](https://github.com/fantuznet/SDR-revival/issues/213)). Try another
+channel.
 
 The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
 DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy

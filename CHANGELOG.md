@@ -67,6 +67,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox calibrate ppm --dab` now works on a HackRF. Its DC spike was taken
+  for a steady tone, and its default gain left weak ensembles below the 8-bit
+  steps. The check removes the spike and tries three gains with the amplifier
+  off. A real tone on the channel now gets its own message
+  ([#212](https://github.com/fantuznet/SDR-revival/issues/212)).
 - Cancelling a location pick restores the previous RF map, legend and
   terrain controls. Phone-sized tests also cover location access, refusal,
   timeout and manual coordinates.

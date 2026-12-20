@@ -1161,6 +1161,8 @@ def _measurement(
                 "Sample rate mismatch. Check the radio's supported rates and USB load."
             )
     if dab and data.get("ppm") is None:
+        if data.get("tone") is True:
+            raise ValueError("A steady tone covers this channel. Try another channel.")
         raise ValueError(
             "No reliable DAB signal. Check the Band III antenna and try another channel."
         )
