@@ -6,6 +6,10 @@ from test_dashboard import expect, log_in, page, server  # noqa: F401
 def test_unattended_station_controls(page):  # noqa: F811
     log_in(page)
     expect(page.locator("#live")).to_have_text("live", timeout=15000)
+    # The stream marks itself live before the next animation frame sets lastStatus.
+    expect(page.locator('#stations button[data-station="watch-2m"]').first).to_be_visible(
+        timeout=15000
+    )
     # Render the hardware-only status as one update before the simulated
     # dashboard supplies the next sample.
     row, edge, feed = page.evaluate("""() => {
