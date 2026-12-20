@@ -35,8 +35,10 @@ sdrbox check            # validates the regions too
 Receiving regions overlap; a licence does not. `sdrdsp tx-test` and the TX
 flowgraphs only use `/etc/sdrdsp/tx-bands.toml` (from
 `config/tx-bands.example.toml`), written for the country that issued your
-licence. Activating FR adds French receive profiles; it does not let the box
-transmit under French rules. Operating from France on a Swiss licence
+licence, and that file can only narrow the built-in allocations of the
+licence it names (`licence = "CH-HB9"`, see
+[transmit.md](transmit.md#limits)). Activating FR adds French receive
+profiles; it does not let the box transmit under French rules. Operating from France on a Swiss licence
 falls under CEPT T/R 61-01 (call `F/HB9GUS`) for visits, which is a matter
 for you, not for the software.
 

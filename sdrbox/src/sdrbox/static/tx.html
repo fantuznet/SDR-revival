@@ -266,6 +266,7 @@ function render(s) {
     <dt>TX guard</dt><dd>pauses receivers within ${mhz(s.guard.guard)}${s.guard.pause.length ? " and " + esc(s.guard.pause.join(", ")) : ""}</dd>
     <dt>Callsign ID</dt><dd>${esc(s.callsign || "not set")}</dd>
     <dt>Band list</dt><dd>${esc(s.bands_file || "built in (2 m, 70 cm, 23 cm)")}</dd>
+    <dt>Licence limits</dt><dd>${esc(s.bands_licence ? s.bands_licence + " amateur allocations (the band list can only narrow them)" : "unknown")}</dd>
     <dt>Turned on by</dt><dd>${esc(s.switched_on_by || "off")}</dd></dl>`;
   freqHint();
 

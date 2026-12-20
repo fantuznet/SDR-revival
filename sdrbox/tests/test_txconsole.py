@@ -117,6 +117,23 @@ def test_off_until_flag_token_and_callsign(tmp_path):
     assert c.reasons() == [] and c.callsign() == "HB9GUS"
 
 
+def test_band_limits_must_match_licence_country(tmp_path, sdrdsp_env, monkeypatch):
+    # Issue 158: the stations file's licence country and the band file's
+    # licence ceiling must agree, or the page refuses to arm.
+    hb9 = tmp_path / "hb9.toml"
+    hb9.write_text('licence = "CH-HB9"\n[[band]]\nname="2 m"\nlow="144M"\nhigh="146M"\n')
+    monkeypatch.setenv("SDRDSP_TX_BANDS", str(hb9))
+    _, _, c = make(tmp_path)
+    st = c.state()
+    assert st["enabled"] and st["bands_licence"] == "CH-HB9"
+    raw = {**RAW, "licence": {"country": "FR", "callsign": "F4XYZ"}}
+    _, _, c = make(tmp_path, raw)
+    with pytest.raises(txconsole.ConsoleError, match="licence CH-HB9") as exc:
+        c.arm({**GOOD, "freq": "145.5M"}, "x")
+    assert exc.value.status == 403
+    assert any("country FR" in r for r in c.state()["reasons"])
+
+
 def test_devices_are_only_the_transmitters(tmp_path):
     _, _, c = make(tmp_path)
     devs = {d["name"]: d for d in c.devices()}
