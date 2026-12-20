@@ -56,7 +56,7 @@ cut one: [docs/releasing.md](docs/releasing.md).
   yet tried on a box with real radios. See
   [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
 - The clock documentation now has readings from real hardware: LBE-1418
-  output levels, an Airspy R2 locked to it and checked against DAB+, a
+  output levels, an Airspy R2 and a HackRF One locked to it together, a
   clock that reports no GPS lock while its 10 MHz follows GPS, and the
   10 MHz reference input of the SpyVerter R2. See
   [docs/clock-reference.md](docs/clock-reference.md#leo-bodnar-gps-reference-clock).

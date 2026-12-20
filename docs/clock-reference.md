@@ -305,6 +305,20 @@ sources could explain the reading.
    source indicator, record **EXT**, **PPK** or **HRF** during reception.
    The PortaPack can supply its own oscillator when external detection fails.
    A positive `hackrf_clock -i` alone cannot distinguish these cases.
+
+   A HackRF One (firmware v2.4.0) with a PortaPack H1, on the same LBE-1418
+   line as the R2 above, read in HackRF mode:
+
+   | | Without 10 MHz | With 10 MHz |
+   | --- | --- | --- |
+   | `hackrf_clock -i` | no clock signal detected | clock signal detected |
+   | `hackrf_debug --si5351c -n 0 -r` | `0x51`: no input signal | `0x01`: signal present, PLLs locked |
+   | `hackrf_debug --si5351c -n 16 -r`, after a stream | `0x0f`: sample clock from the crystal | `0x2f`: sample clock from CLKIN |
+
+   Against DAB+ 10B its timing then read 0.000 and -0.001 ppm (± 0.002).
+   If a radio sees no clock while another on the same line does, first look
+   for the centre pin in its adapter. A missing pin was the cause here.
+
    On a Mayhem setup, `1d50:6018` with product **PortaPack Mayhem** and a
    serial interface identifies a different USB mode from the HackRF One
    receiver (`1d50:6089`). Enter HackRF mode for the host probe.

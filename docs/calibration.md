@@ -153,9 +153,23 @@ across the entire symbol.
 The reported ppm is the carrier value. On an Airspy R2 locked to a GPS
 clock the timing read 0.000 ppm on channel 10B and 0.002 to 0.003 ppm on
 12A, each ± 0.002 ppm. The carrier read -0.009 ppm on 10B and +0.117 ppm on
-12A, the same in three runs. The cause of the difference on 12A is open
-([#210](https://github.com/fantuznet/SDR-revival/issues/210)), so compare
+12A, the same in three runs. A HackRF One on the same clock read +0.029 ppm
+on 10B and +0.02 ppm on 12A, so the transmitter is probably not the cause
+([#210](https://github.com/fantuznet/SDR-revival/issues/210)). Compare
 two channels before correcting a radio by a tenth of a ppm.
+
+Two known limits of the DAB check:
+
+- **HackRF:** on the one tested, the check always ends INCONCLUSIVE, even
+  with a good signal. It takes the radio's DC spike at the centre for a
+  steady tone
+  ([#212](https://github.com/fantuznet/SDR-revival/issues/212)). Until
+  that is fixed, use `--carrier` with a carrier you trust.
+- **Two transmitters of one network, about equally strong:** the timing can
+  jump from one to the other within a recording, and the result is several
+  ppm wrong in `sdrdsp`, or INCONCLUSIVE in sdrbox
+  ([#213](https://github.com/fantuznet/SDR-revival/issues/213)). Try
+  another channel.
 
 The Airspy R2 and Mini receive at 2.5 and 3 MS/s respectively. For live
 DAB, sdrdsp checks the advertised and actual sample rates, then uses SciPy
