@@ -64,5 +64,6 @@ else
 fi
 [[ -n $(docker ps -aq --filter 'name=^openwebrx$') ]] || die "No container named openwebrx after docker compose up"
 ok "OpenWebRX+ is up on port 8073"
+openwebrx_bridge_login
 echo "Next: docker exec -it openwebrx openwebrx admin adduser operator"
 echo "      then http://$(hostname):8073 , log in, Settings > SDR devices (docs/openwebrx-devices.md)"

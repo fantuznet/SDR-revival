@@ -89,7 +89,9 @@ flowchart LR
    apply to the process tree of each configured job.
 5. **OpenWebRX+ bridge** (`sdrbox/openwebrx.py`). Writes the `sdrs` section
    of OpenWebRX+'s settings for the devices assigned to it, then restarts
-   the container. OpenWebRX+ keeps doing the listening UI. Details:
+   the container; a device that leaves is removed live when sdrbox has an
+   OpenWebRX+ login, and an addition waits for listeners to leave (up to
+   10 minutes). OpenWebRX+ keeps doing the listening UI. Details:
    [openwebrx-devices.md](openwebrx-devices.md).
 6. **Health.** Every few minutes: is the device on the bus, which USB
    controller it is on, and for idle devices a short sample read that

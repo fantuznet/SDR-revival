@@ -94,9 +94,9 @@ and attach a dated [qualification record](support-levels.md) to each issue.
 - Compare Airspy streaming, profile changes and connector timeouts against
   timestamped CPU and USB observations
   ([#115](https://github.com/fantuznet/SDR-revival/issues/115)).
-  A genuine device change can still interrupt unrelated listeners
-  ([#116](https://github.com/fantuznet/SDR-revival/issues/116)).
-  See [OpenWebRX+ reload limitations](openwebrx-devices.md#why-a-restart-not-a-live-reload).
+  Adding a device to OpenWebRX+ still restarts it, after listeners leave
+  or `hold:` runs out; removals go live with a login
+  ([fewer restarts](openwebrx-devices.md#fewer-restarts)).
 - Record bias-tee voltage and handover per device
   ([#124](https://github.com/fantuznet/SDR-revival/issues/124)). Band-edge
   qualification needs conducted measurements into a dummy load
@@ -175,8 +175,10 @@ for any restore test.
   still needs a real phone. Three of the four tracking requests have
   software coverage. Automatic bearings need a qualified receiver.
 - **OpenWebRX+.** Installer runs and unchanged device lists avoid
-  unnecessary restarts. Replacing a device can still interrupt listeners.
-  Revisit live reconfiguration when an upstream interface supports it.
+  unnecessary restarts. Removing a device goes live through an OpenWebRX+
+  login; adding one still restarts, but waits for listeners to leave
+  (up to 10 minutes). Revisit live additions when an upstream interface
+  supports them. The live removal still needs a check on a real container.
 - **Transmit safety.** Country-specific allocation checks and conducted
   band-edge measurements take priority over automation. A reviewed
   country table and measured emissions are separate requirements.

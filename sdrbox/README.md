@@ -243,7 +243,9 @@ appear in the Decoded panel. Stations are receive-only. See the
 [full command list](../docs/architecture.md#sdrdsp-jobs).
 
 `run: openwebrx` stations give their device to OpenWebRX+: sdrbox writes
-OpenWebRX+'s device list and restarts the container. See
+OpenWebRX+'s device list and restarts the container, removing a device live
+instead when it has an OpenWebRX+ login and holding additions while
+listeners are connected. See
 [openwebrx-devices.md](../docs/openwebrx-devices.md).
 
 ## API

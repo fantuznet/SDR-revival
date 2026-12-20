@@ -455,6 +455,39 @@ openwebrx_apply() {
   fi
 }
 
+# An OpenWebRX+ account for sdrbox (issue 116), so the bridge can take a radio
+# away from a running OpenWebRX+ through its settings page instead of
+# restarting the container and dropping every listener. Created once with a
+# random password, kept in /etc/sdrbox/openwebrx-login (owner sdr, mode 0600),
+# which sdrbox uses by default (`openwebrx: login: false` turns it off).
+# OpenWebRX+ re-reads its
+# users file, so no restart is needed. SDRBOX_OWRX_LOGIN=0 skips it.
+# Usage: openwebrx_bridge_login. Never fails the install.
+openwebrx_bridge_login() {
+  local file=/etc/sdrbox/openwebrx-login user=sdrbox pw verb=adduser
+  [[ ${SDRBOX_OWRX_LOGIN:-1} == 0 ]] && return 0
+  id sdr >/dev/null 2>&1 || return 0
+  [[ $(docker inspect -f '{{.State.Running}}' openwebrx 2>/dev/null) == true ]] || return 0
+  if docker exec openwebrx openwebrx admin --silent hasuser "$user" >/dev/null 2>&1; then
+    if [[ -s $file ]]; then
+      ok "OpenWebRX+ login for sdrbox already set up ($file)"
+      return 0
+    fi
+    verb=resetpassword  # the user exists but its password file is gone
+  fi
+  pw=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+  # -e NAME without a value: Docker takes it from this environment, so the
+  # password never shows in the process list.
+  if ! OWRX_PASSWORD="$pw" docker exec -e OWRX_PASSWORD openwebrx \
+       openwebrx admin --noninteractive "$verb" "$user" >/dev/null 2>&1; then
+    warn "Could not create the OpenWebRX+ user $user; sdrbox restarts OpenWebRX+ to remove a radio (docs/openwebrx-devices.md)"
+    return 0
+  fi
+  install -d -m 0755 /etc/sdrbox
+  (umask 077 && printf '%s\n' "$pw" >"$file.tmp") && chown sdr "$file.tmp" && mv -f "$file.tmp" "$file"
+  ok "OpenWebRX+ user $user created for sdrbox (password in $file); restart sdrbox to use it: sudo systemctl try-restart sdrbox"
+}
+
 # SDR++ is in Debian 13 backports but not in the Ubuntu 26.04 archive.
 # Fallback: an immutable snapshot of an upstream release asset, identified by
 # GitHub asset ID and checked against scripts/sdrpp-pins.txt before apt sees it.

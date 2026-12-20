@@ -11,7 +11,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Changed
+
+- OpenWebRX+ restarts far less often when stations change
+  ([#116](https://github.com/fantuznet/SDR-revival/issues/116)). A restart
+  cuts off every listener for about 10 s. When a station stops, **Free** is
+  pressed or another station takes the radio, sdrbox now removes that device
+  from the running OpenWebRX+ through its own settings page, and listeners
+  on the other devices stay connected. This needs an OpenWebRX+ login for
+  sdrbox: `01-install.sh` and `12-openwebrx.sh` create the user `sdrbox`
+  once, with a random password in `/etc/sdrbox/openwebrx-login`. A change
+  that only adds a device or bands waits while listeners are connected, at
+  most `openwebrx: hold:` (10 minutes by default), then restarts once;
+  **Sync now** applies it at once. The dashboard's bridge panel shows a held
+  change and the last live removal. Without the login, or if live removal
+  fails, sdrbox restarts as before. Tested against a stand-in for
+  OpenWebRX+'s login and remove pages, not yet on a real container. See
+  [fewer restarts](docs/openwebrx-devices.md#fewer-restarts).
 
 ## [0.18.1] - 2026-12-20
 

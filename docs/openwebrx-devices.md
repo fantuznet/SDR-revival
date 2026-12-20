@@ -3,9 +3,11 @@
 sdrbox manages OpenWebRX+'s device list. A station with `run: openwebrx` in
 `/etc/sdrbox/stations.yaml` gives its device to OpenWebRX+ while it runs;
 stopping it, or starting another station on the same device, takes the
-device back. The bridge updates OpenWebRX+ and requests a container restart
-when the device list changes. You can still add devices by hand in the web UI
-(Settings > SDR devices and profiles); sdrbox leaves those alone.
+device back. The bridge updates OpenWebRX+ when the device list changes and
+avoids restarting the container where it safely can, because a restart cuts
+off every listener for about 10 s ([fewer restarts](#fewer-restarts)). You
+can still add devices by hand in the web UI (Settings > SDR devices and
+profiles); sdrbox leaves those alone.
 
 ## How it works
 
@@ -31,6 +33,9 @@ docker compose up -d
    [automatic recovery](maintenance.md) brings its station online.
 2. After 2 s of quiet (so switching three devices causes one restart), sdrbox
    builds one `sdrs` entry per device held by a running openwebrx station.
+   A device OpenWebRX+ must give up is removed live first, when sdrbox has an
+   OpenWebRX+ login; a change that only adds devices or bands may wait for
+   listeners to leave ([fewer restarts](#fewer-restarts)).
 3. It merges them into `settings.json`: only entries whose id starts with
    `sdrbox-` are replaced or removed; every other setting and every device
    you added yourself stays as it is. The first time it changes the file it
@@ -74,6 +79,46 @@ no serial grabs the first stick of its kind, which may be one sdrbox gave to
 a decoder. Once sdrbox writes `sdrs`, OpenWebRX+'s built-in example devices
 are no longer used.
 
+## Fewer restarts
+
+A restart drops every listener on every device. Since issue
+[#116](https://github.com/fantuznet/SDR-revival/issues/116) the bridge
+restarts only when nothing gentler is safe:
+
+| Change | What sdrbox does |
+| --- | --- |
+| A radio leaves OpenWebRX+ (its station stops, **Free**, or another station takes the radio) | With an OpenWebRX+ login: removes that device live, the same request as **Remove device** in OpenWebRX+'s settings. Listeners on the other devices stay. Without a login, or if the removal fails: writes `settings.json` and restarts at once, as before. Two programs must never hold one radio, so this never waits. |
+| A radio joins OpenWebRX+, or a station's bands change | Waits while listeners are connected (count from OpenWebRX+'s public `/metrics.json`), then writes and restarts once. It waits at most `hold:` (10 minutes by default); **Sync now** applies it at once. With no listener, or when OpenWebRX+ does not answer, it applies at once. |
+| Nothing in the device list changed (reformatted JSON, unrelated web edits) | Nothing. |
+| An install or update run | Recreates the container only when the compose file or image changed (`openwebrx_apply` in `scripts/lib.sh`). |
+
+The dashboard's bridge panel shows a held change ("Change held: 2
+listener(s) connected"), the deadline, and the last live removal.
+
+**The login.** `01-install.sh` (when the container exists) and
+`12-openwebrx.sh` create an OpenWebRX+ user `sdrbox` with a random password,
+saved in `/etc/sdrbox/openwebrx-login` (owner `sdr`, mode 0600). sdrbox uses
+that file by default; restart sdrbox once after it is created
+(`sudo systemctl try-restart sdrbox`). It is a full OpenWebRX+ account
+(OpenWebRX+ has no limited roles), so treat the file like a password; it is
+part of `/etc/sdrbox` and therefore of [backups](maintenance.md).
+`SDRBOX_OWRX_LOGIN=0` skips creating it, `openwebrx: login: false` stops
+sdrbox from using it, and
+`docker exec openwebrx openwebrx admin removeuser sdrbox` removes the
+account. To make it by hand:
+
+```bash
+docker exec -it openwebrx openwebrx admin adduser sdrbox   # choose a password
+echo 'that-password' | sudo install -m 0600 -o sdr /dev/stdin /etc/sdrbox/openwebrx-login
+sudo systemctl try-restart sdrbox
+```
+
+Tested against a stand-in HTTP server that follows OpenWebRX+'s login and
+remove routes (`sdrbox/tests/test_openwebrx.py`), and against the OpenWebRX+
+1.2.134 source. Not yet confirmed on a real OpenWebRX+ container; until it
+is, a failed live removal falls back to the restart and says so in the
+Decoded feed.
+
 ## Why a restart, not a live reload
 
 Checked in the OpenWebRX+ source (luarvique/openwebrx `master` and
@@ -95,9 +140,14 @@ same in both):
 
 So sdrbox cannot make a running OpenWebRX+ re-read the device list without
 either an OpenWebRX+ admin login driving the web forms or a change upstream.
-Until one of those exists the bridge keeps restarting the container, once per
-burst of changes and only when the file changed
-([#116](https://github.com/fantuznet/SDR-revival/issues/116)).
+Removing a device needs only one request with no form (`/settings/deletesdr/<id>`),
+which is what the bridge does with its login. Adding one would mean filling
+the per-type device and profile forms, under an id OpenWebRX+ picks, which is
+too fragile to automate; additions therefore still restart, but wait for
+listeners first ([fewer restarts](#fewer-restarts)). Other projects that
+manage OpenWebRX+ (Docker images, Ansible roles, the Debian package's
+configuration scripts) also write `settings.json` and restart; none we found
+reloads devices live.
 
 OpenWebRX+ saves the entire file from memory. Two independent writers have
 no shared lock. Avoid editing settings during a switch. With `restart: request`,
@@ -148,6 +198,9 @@ openwebrx:
   settings: /var/lib/openwebrx/settings.json   # the default
   restart: request                             # or a command (string or list); "" never restarts
   debounce: 2                                               # seconds of quiet before writing
+  url: http://127.0.0.1:8073                                # where OpenWebRX+ answers (listener count, live removal)
+  hold: 10m                                                 # wait this long at most for listeners to leave; 0 never waits
+  # login: {user: sdrbox, password_file: /etc/sdrbox/openwebrx-login}   # the default when that file exists; false: never
   profiles:
     2m: {start_freq: 145.6M}                                # change one field of a built-in profile
     club-net: {name: "Club net 145.375", low: 145.3M, high: 145.45M,
@@ -249,4 +302,5 @@ profile keys are `name`, `center_freq`, `samp_rate`, `start_freq`,
 
 Only one program can hold a device. Stop the openwebrx station (or press
 "Free" on the dashboard) before using the device in SDR++, SatDump or GNU
-Radio; sdrbox then removes it from OpenWebRX+ and restarts the container.
+Radio; sdrbox then removes it from OpenWebRX+: live when it has an OpenWebRX+
+login, otherwise by restarting the container ([fewer restarts](#fewer-restarts)).

@@ -3,7 +3,17 @@
 When a `run: openwebrx` station starts or stops, sdrbox writes the `sdrs`
 section of OpenWebRX+'s settings for every device currently held by such a
 station, then restarts the container (several changes in a row cause one
-write and one restart).
+write and one restart). A restart drops every listener, so the bridge avoids
+it where it safely can (issue 116):
+
+- A device taken away from OpenWebRX+ is removed live, through OpenWebRX+'s
+  own settings page, when `openwebrx: login:` names an OpenWebRX+ account.
+  Listeners on the other devices stay connected.
+- A change that only adds devices or bands waits while listeners are
+  connected (`openwebrx: hold:`, 10 minutes by default; OpenWebRX+'s public
+  /metrics.json gives the count), then writes and restarts once.
+- A device that must leave OpenWebRX+ and cannot be removed live is written
+  and restarted at once, as before: two programs must never share a radio.
 
 OpenWebRX+ keeps what is set in its web UI in <data_directory>/settings.json
 (/var/lib/openwebrx on the host and in the supplied container). Only entries
@@ -42,6 +52,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -79,6 +92,14 @@ MAX_SETTINGS_BYTES = 8 * 1024 * 1024
 # systemd restart requests are asynchronous. Allow Docker's normal stop
 # timeout and startup, then check once with at most one corrective restart.
 VERIFY_DELAY = 15.0
+DEFAULT_URL = "http://127.0.0.1:8073"
+DEFAULT_HOLD = 600.0  # seconds an additive change may wait for listeners to leave
+HOLD_POLL = 20.0  # how often a held change asks OpenWebRX+ for its listener count
+HTTP_TIMEOUT = 5.0
+# Written by scripts/lib.sh (openwebrx_bridge_login) for the OpenWebRX+ user
+# sdrbox; used when stations.yaml has no `openwebrx: login:`.
+DEFAULT_LOGIN_USER = "sdrbox"
+DEFAULT_LOGIN_FILE = Path("/etc/sdrbox/openwebrx-login")
 
 
 # ---------------------------------------------------------------- profiles
@@ -331,6 +352,10 @@ class BridgeConfig:
     debounce: float = 2.0
     request_file: Path = REQUEST_FILE
     profiles: dict[str, Profile] = field(default_factory=lambda: dict(CATALOGUE))
+    url: str = DEFAULT_URL
+    hold: float = DEFAULT_HOLD
+    login_user: str | None = None
+    login_password_file: Path | None = None
 
     @property
     def restart_text(self) -> str | None:
@@ -401,10 +426,16 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
     for pid, praw in (extra_profiles or {}).items():
         base[str(pid)] = _profile(str(pid), praw, base.get(str(pid)))
     if raw is None:
-        return BridgeConfig(restart=default_restart(), profiles=base)
+        user, password_file = _parse_login(_DEFAULT)
+        return BridgeConfig(
+            restart=default_restart(),
+            profiles=base,
+            login_user=user,
+            login_password_file=password_file,
+        )
     if not isinstance(raw, dict):
         raise ConfigError("openwebrx: expected a mapping")
-    unknown = set(raw) - {"settings", "restart", "debounce", "profiles"}
+    unknown = set(raw) - {"settings", "restart", "debounce", "profiles", "url", "hold", "login"}
     if unknown:
         raise ConfigError(f"openwebrx: unknown keys {', '.join(sorted(unknown))}")
     restart: tuple[str, ...] | None = default_restart()
@@ -430,12 +461,58 @@ def parse_section(raw: Any, extra_profiles: dict[str, Any] | None = None) -> Bri
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ConfigError("openwebrx: debounce must be a valid non-negative delay") from None
+    url = str(raw.get("url") or DEFAULT_URL).rstrip("/")
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ConfigError("openwebrx: url must start with http:// or https://")
+    user, password_file = _parse_login(raw.get("login", _DEFAULT))
     return BridgeConfig(
         settings=Path(str(raw.get("settings", DEFAULT_SETTINGS))).expanduser(),
         restart=restart,
         debounce=debounce,
         profiles=profiles,
+        url=url,
+        hold=_parse_hold(raw.get("hold", DEFAULT_HOLD)),
+        login_user=user,
+        login_password_file=password_file,
     )
+
+
+def _parse_hold(value: Any) -> float:
+    """`hold:` 10m, 90s, a number of seconds, or 0/false/"" to never wait."""
+    from .scheduler import ScheduleError, parse_duration
+
+    if value in (0, None, False, "", "0", "off", "no"):
+        return 0.0
+    try:
+        secs = parse_duration(value).total_seconds()
+    except ScheduleError as exc:
+        raise ConfigError(f"openwebrx: hold: {exc}") from None
+    if secs > threading.TIMEOUT_MAX:
+        raise ConfigError("openwebrx: hold is too long")
+    return secs
+
+
+_DEFAULT = object()
+
+
+def _parse_login(raw: Any) -> tuple[str | None, Path | None]:
+    """`login: {user: sdrbox, password_file: /etc/sdrbox/openwebrx-login}`.
+
+    Not given: the installer's account when its password file exists.
+    false or empty: never log in (always restart to remove a radio)."""
+    if raw is _DEFAULT:
+        if DEFAULT_LOGIN_FILE.exists():
+            return DEFAULT_LOGIN_USER, DEFAULT_LOGIN_FILE
+        return None, None
+    if raw in (None, False, ""):
+        return None, None
+    if not isinstance(raw, dict) or set(raw) - {"user", "password_file"}:
+        raise ConfigError("openwebrx: login must be a mapping with user and password_file")
+    user = str(raw.get("user") or "").strip()
+    path = str(raw.get("password_file") or "").strip()
+    if not user or not path:
+        raise ConfigError("openwebrx: login needs both user and password_file")
+    return user, Path(path).expanduser()
 
 
 # ---------------------------------------------------------------- rendering
@@ -759,15 +836,142 @@ def run_restart(argv, timeout: float = RESTART_TIMEOUT) -> tuple[int, str]:
     return result.returncode, diagnostic or f"exit {result.returncode}"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # report 302 instead of following it
+        return None
+
+
+class OwrxClient:
+    """What the bridge asks a running OpenWebRX+ over HTTP.
+
+    listeners(): the public /metrics.json counter openwebrx.users.
+    remove(): the same request as Settings > SDR devices > Remove device in the
+    web UI (GET /settings/deletesdr/<id> behind a login session). OpenWebRX+
+    shuts that source down in memory and saves settings.json itself; the other
+    devices and their listeners are not touched (owrx/controllers/settings/sdr.py
+    and owrx/sdr.py, MappedSdrSources). There is no JSON API for this.
+    """
+
+    def __init__(self, bridge: BridgeConfig, timeout: float = HTTP_TIMEOUT):
+        self.url = bridge.url.rstrip("/")
+        self.user = bridge.login_user
+        self.password_file = bridge.login_password_file
+        self.timeout = timeout
+        # Local requests: never through a proxy from the environment.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+    @property
+    def can_remove(self) -> bool:
+        return bool(self.user and self.password_file)
+
+    def _open(self, path: str, data: bytes | None = None, cookie: str | None = None):
+        req = urllib.request.Request(self.url + path, data=data)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        try:
+            resp = self._opener.open(req, timeout=self.timeout)
+        except urllib.error.HTTPError as exc:  # 3xx with _NoRedirect, 4xx, 5xx
+            resp = exc
+        with contextlib.closing(resp):
+            body = resp.read(256 * 1024)
+            return resp.status if hasattr(resp, "status") else resp.code, resp.headers, body
+
+    def listeners(self) -> int | None:
+        """Connected listeners, or None when OpenWebRX+ does not answer."""
+        try:
+            code, _headers, body = self._open("/metrics.json")
+            if code != 200:
+                return None
+            users = json.loads(body)["openwebrx"]["users"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return users if isinstance(users, int) and not isinstance(users, bool) else None
+
+    def _login(self) -> str:
+        assert self.user and self.password_file
+        try:
+            password = self.password_file.read_text().strip()
+        except OSError as exc:
+            raise RenderError(f"cannot read {self.password_file}: {exc}") from None
+        data = urllib.parse.urlencode({"user": self.user, "password": password}).encode()
+        _code, headers, _ = self._open("/login", data=data)
+        for header in headers.get_all("Set-Cookie") or []:
+            name, _, rest = header.partition("=")
+            value = rest.split(";", 1)[0]
+            if name.strip() == "owrx-session" and value:
+                return f"owrx-session={value}"
+        raise RenderError(
+            f"OpenWebRX+ refused the login of user {self.user!r} (wrong password, disabled "
+            "user, or a password change is pending)"
+        )
+
+    def remove(self, ids: list[str]) -> tuple[bool, str]:
+        """Remove devices live. (ok, detail); ok False leaves the rest to a restart."""
+        if not self.can_remove:
+            return False, "no openwebrx: login configured"
+        try:
+            cookie = self._login()
+            for dev in ids:
+                code, headers, _ = self._open(
+                    "/settings/deletesdr/" + urllib.parse.quote(dev, safe=""), cookie=cookie
+                )
+                where = headers.get("Location", "") or ""
+                if code == 404:
+                    continue  # already gone
+                if code not in (301, 302, 303) or "login" in where:
+                    return False, f"removing {dev} failed (HTTP {code} {where})".strip()
+            with contextlib.suppress(OSError):
+                self._open("/logout", cookie=cookie)
+        except RenderError as exc:
+            return False, str(exc)
+        except OSError as exc:
+            return False, f"OpenWebRX+ at {self.url} did not answer ({exc})"
+        return True, "removed live: " + ", ".join(ids)
+
+
+def leaving(current: dict[str, Any], owned: dict[str, Any]) -> list[str]:
+    """sdrbox devices OpenWebRX+ has now that must leave it right away.
+
+    Gone from the assignment, or pointing at another radio (type or device
+    string changed). Band or option changes on the same radio are not here:
+    they can wait for listeners to leave."""
+    sdrs = current.get("sdrs")
+    if not isinstance(sdrs, dict):
+        return []
+    out = []
+    for key, entry in sdrs.items():
+        if not str(key).startswith(ID_PREFIX):
+            continue
+        new = owned.get(key)
+        moved = (
+            isinstance(entry, dict) and any(entry.get(k) != new.get(k) for k in ("type", "device"))
+            if new is not None
+            else False
+        )
+        if new is None or moved:
+            out.append(str(key))
+    return out
+
+
 class Bridge(Extension):
     name = "openwebrx"
     script = "openwebrx.js"
 
-    def __init__(self, config, manager, bridge: BridgeConfig, runner: Runner = run_restart):
+    def __init__(
+        self,
+        config,
+        manager,
+        bridge: BridgeConfig,
+        runner: Runner = run_restart,
+        client: OwrxClient | None = None,
+    ):
         self.config = config
         self.manager = manager
         self.bridge = bridge
         self.runner = runner
+        self.client = client if client is not None else OwrxClient(bridge)
+        self.held: dict[str, Any] | None = None
+        self.last_live: dict[str, Any] | None = None
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._timers: dict[str, threading.Timer] = {}
@@ -789,11 +993,12 @@ class Bridge(Extension):
 
     def _on_reload(self, config) -> None:
         # Reloaded stations may have been renamed or reassigned. Keep the
-        # service's settings path and restart command fixed until next launch.
-        profiles = section_for(config).profiles
+        # service's settings path, restart command, URL and login fixed until
+        # next launch; bands and the hold time follow the file.
+        section = section_for(config)
         with self._lock:
             self.config = config
-            self.bridge = replace(self.bridge, profiles=profiles)
+            self.bridge = replace(self.bridge, profiles=section.profiles, hold=section.hold)
             if self._active:
                 self._arm(self.bridge.debounce, "sync")
 
@@ -873,22 +1078,69 @@ class Bridge(Extension):
             return write_settings(path, sdrs, merge_devices=True)
 
     def sync(self) -> dict[str, Any]:
-        """Explicit Sync now consumes a queued debounce and checks current assignments."""
+        """Explicit Sync now consumes a queued debounce and checks current assignments.
+
+        It applies a held change at once, even with listeners connected."""
         if not self._sync_lock.acquire(blocking=False):
             return {"busy": True, "changed": False, **self.status()}
         try:
             with self._lock:
                 self._cancel("sync")
                 generation = self._generation
-            return self._sync("sync", generation)
+            return self._sync("now", generation)
         finally:
             self._sync_lock.release()
+
+    def _remove_live(self, sdrs: dict[str, Any], generation: int) -> None:
+        """Take devices away from a running OpenWebRX+ without a restart."""
+        current = read_settings(self.bridge.settings)
+        gone = leaving(current, sdrs)
+        if not gone or not self.client.can_remove:
+            return
+        with self._lock:
+            # Same rule as for writes: never publish the shutdown's releases.
+            if generation != self._generation:
+                return
+            ok, detail = self.client.remove(gone)
+        self.last_live = {"time": time.time(), "ok": ok, "detail": detail, "devices": gone}
+        if not ok:
+            self.manager.feed.append(
+                {
+                    "station": "openwebrx",
+                    "received": time.time(),
+                    "data": {"error": f"live removal failed, restarting instead: {detail}"},
+                }
+            )
+
+    def _should_hold(self, sdrs: dict[str, Any], stage: str) -> bool:
+        """Hold a change that only adds while listeners are connected."""
+        if stage != "sync" or not self.bridge.restart or self.bridge.hold <= 0:
+            self.held = None
+            return False
+        current = read_settings(self.bridge.settings)
+        if merge(current, sdrs) == current or leaving(current, sdrs):
+            self.held = None  # nothing to do, or a radio must leave now
+            return False
+        users = self.client.listeners()
+        now = time.time()
+        since = self.held["since"] if self.held else now
+        if not users or now - since >= self.bridge.hold:
+            self.held = None
+            return False
+        self.held = {"since": since, "until": since + self.bridge.hold, "listeners": users}
+        return True
 
     def _sync(self, stage: str, generation: int) -> dict[str, Any]:
         self.syncs += 1
         assigned = self.assigned()
         sdrs, errors, warnings = render(assigned, self.bridge)
         changed = False
+        if stage == "now":
+            stage = "sync"
+            self.held = None  # Sync now: apply whatever is held
+            force = True
+        else:
+            force = False
         folder = self.bridge.settings.parent
         if not folder.is_dir() and not sdrs:
             # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
@@ -898,6 +1150,15 @@ class Bridge(Extension):
             )
         else:
             try:
+                if stage != "confirm":
+                    self._remove_live(sdrs, generation)
+                if not force and self._should_hold(sdrs, stage):
+                    with self._lock:
+                        if self._active and generation == self._generation:
+                            self._arm(HOLD_POLL, "sync")
+                    self.last_sync = time.time()
+                    self.errors, self.warnings = errors, warnings
+                    return {"changed": False, **self.status()}
                 # stop() can run while assigned() is taking the snapshot.
                 # Shutdown then releases the holds. Never publish that state.
                 with self._lock:
@@ -1017,6 +1278,11 @@ class Bridge(Extension):
             "last_sync": self.last_sync,
             "last_write": self.last_write,
             "last_restart": self.last_restart,
+            "url": self.bridge.url,
+            "hold": self.bridge.hold,
+            "held": self.held,
+            "live_removal": self.client.can_remove,
+            "last_live": self.last_live,
             "errors": self.errors,
             "warnings": self.warnings,
         }

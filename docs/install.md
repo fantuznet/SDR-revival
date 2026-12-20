@@ -134,8 +134,10 @@ when one of them differs does it run `docker compose up -d`, which recreates
 the container and cuts listeners off for about 10 s; the output names what
 changed. An unchanged container is left as it is ("OpenWebRX+ unchanged"),
 running or stopped. Settings in `/var/lib/openwebrx` are not part of this
-check: sdrbox restarts OpenWebRX+ itself when it changes the device list
-there ([OpenWebRX+ device setup](openwebrx-devices.md)).
+check: sdrbox updates OpenWebRX+ itself when it changes the device list
+there ([OpenWebRX+ device setup](openwebrx-devices.md)). The install also
+creates the OpenWebRX+ user `sdrbox` once, so sdrbox can remove a radio from
+OpenWebRX+ without a restart ([fewer restarts](openwebrx-devices.md#fewer-restarts)).
 
 Package upgrades keep an edited `/etc/sdrbox/stations.yaml` without a
 prompt: the installers pass dpkg `--force-confdef --force-confold`, so the
