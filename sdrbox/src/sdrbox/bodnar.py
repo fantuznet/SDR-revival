@@ -1214,7 +1214,7 @@ def cmd_gpsdo(
                         if report[key] is not None:
                             out.write(f"Satellites {key}: {report[key]}\n")
                     for sat in report["satellites"]:
-                        status = "used" if sat["used"] else "tracked"
+                        status = "used" if sat["used"] else "unused"
                         out.write(f"{sat['gnss']} {sat['sv']}: {sat['cno']} dB-Hz ({status})\n")
             return 0 if report["available"] else 3
         if action == "identify":

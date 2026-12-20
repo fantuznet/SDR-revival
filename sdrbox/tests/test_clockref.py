@@ -335,6 +335,15 @@ def usb(root: Path, name: str, vid: str, pid: str, product: str | None = None) -
         (d / "product").write_text(product)
 
 
+@pytest.mark.parametrize("pid", ["2210", "2211", "2443", "2444", "226f"])
+def test_usb_clock_support_agrees_with_hid_panel(tmp_path, pid):
+    usb(tmp_path, "1-1", "1dd2", pid)
+    usb(tmp_path, "1-2", "1546", pid)
+    usb(tmp_path, "1-3", "1dd2", "9999")
+    clocks = gpsdo.usb_gnss(tmp_path)
+    assert [c["lock"].startswith("read over USB HID") for c in clocks] == [True, False, False]
+
+
 def test_usb_gnss_presence_only(tmp_path):
     usb(tmp_path, "1-1.2", "1dd2", "2211", "Mini GPS Reference Clock\x1b[2J")
     usb(tmp_path, "1-1.3", "1546", "01a8", "u-blox GNSS receiver")
@@ -349,7 +358,7 @@ def test_usb_gnss_presence_only(tmp_path):
     assert got[0]["lock"].startswith("read over USB HID")
     assert got[1]["lock"].startswith("not read")
     lines = gpsdo.summary(gpsdo.read_gpsd(gpsdo.GpsdTarget(enabled=False)), [], got)
-    assert "lock read over USB HID below" in lines[-2]
+    assert "see USB HID clock status below" in lines[-2]
     assert "lock state not read" in lines[-1]
 
 

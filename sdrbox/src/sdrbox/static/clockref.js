@@ -127,7 +127,7 @@
     }
     for (const u of res.usb || []) {
       const read = String(u.lock || "").startsWith("read");
-      line(`USB ${u.vendor_id}:${u.product_id} ${u.maker} ${u.product || "(no product name)"}: plugged in, ${read ? "lock read over USB HID below" : "lock state not read"}`);
+      line(`USB ${u.vendor_id}:${u.product_id} ${u.maker} ${u.product || "(no product name)"}: plugged in, ${read ? "see USB HID clock status below" : "lock state not read"}`);
     }
     if (!(res.pps || []).length && !(res.usb || []).length && !(res.bodnar || []).length) line("No kernel PPS source and no Leo Bodnar or u-blox USB device.", "muted");
     line(res.limits.gpsd, "muted");

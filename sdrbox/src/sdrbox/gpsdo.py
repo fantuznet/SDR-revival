@@ -17,8 +17,8 @@ kernel PPS sources (/sys/class/pps)
 
 USB devices by vendor id (/sys/bus/usb/devices)
     Leo Bodnar Electronics (1dd2) and u-blox (1546). Presence only here; the
-    Leo Bodnar GPS clocks 1dd2:2210 and 1dd2:2211 are read over USB HID by
-    bodnar.py. Leo Bodnar also makes joystick boards with
+    LBE-1418, Mini and supported LBE-142x clocks have separate USB HID
+    status in bodnar.py. Leo Bodnar also makes joystick boards with
     the same vendor id, so the product name is shown as the device reports it.
 
 What none of these can say is whether a radio is locked to the 10 MHz: a
@@ -37,6 +37,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from . import bodnar, bodnar_142x
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 2947
@@ -397,7 +399,7 @@ def usb_gnss(root: Path = SYSFS_USB) -> list[dict]:
             continue
         maker, usually = KNOWN_USB[vid]
         pid = _read(d / "idProduct", 8).lower()
-        hid = vid == "1dd2" and pid in ("2210", "2211")
+        hid = vid == bodnar.VENDOR and (pid in bodnar.MODELS or bodnar_142x.supports(pid))
         out.append(
             {
                 "path": d.name,
@@ -460,7 +462,7 @@ def summary(gpsd: dict, pps: list[dict], usb: list[dict]) -> list[str]:
             f"USB {u['vendor_id']}:{u['product_id']} {u['maker']} "
             f"{u['product'] or '(no product name)'} on port {u['path']}: plugged in; "
             + (
-                "lock read over USB HID below"
+                "see USB HID clock status below"
                 if u["lock"].startswith("read")
                 else "lock state not read"
             )

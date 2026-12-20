@@ -99,8 +99,8 @@ LIMITS = {
         "receiver only if gpsd talks to the GPSDO; it says nothing about the 10 MHz cable."
     ),
     "usb": (
-        "u-blox (1546) and other Leo Bodnar (1dd2) USB devices: presence only. The Leo Bodnar "
-        "GPS clocks 1dd2:2210 (LBE-1418) and 1dd2:2211 (Mini) are read over USB HID below."
+        "See USB HID status for LBE-1418, Mini, LBE-1420, LBE-1421 and LBE-1423 clocks. "
+        "The USB list shows presence only for other Leo Bodnar devices and u-blox receivers."
     ),
     "bodnar": (
         "GPS and PLL lock come from the GPS clock's own status report. They say the outputs are "
