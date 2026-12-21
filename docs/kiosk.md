@@ -76,6 +76,11 @@ Home and End. Levels are limited to the displayed range and change with
 automatic gain. **Floor** shows the receiver's estimated noise density
 in dBFS/Hz when the spectrum stream supplies it.
 
+The saved waterfall checks for new recordings every five minutes. At startup
+it skips the extra scan if the box reports a complete, empty catalogue. If
+the box is busy, each request gets up to two retries, waiting one to five
+seconds each. Longer waits defer to the next scheduled refresh.
+
 SPI screens need a DRM driver overlay (the kind that makes a `/dev/dri/card`
 device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers
 (`fbtft`, `/dev/fb1` only) cannot show the kiosk: cage draws through DRM.

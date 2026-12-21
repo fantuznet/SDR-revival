@@ -3,6 +3,37 @@
 from test_dashboard import expect, open_kiosk, page, server  # noqa: F401
 
 
+def test_kiosk_waits_for_recording_scan(page, server):  # noqa: F811
+    page.add_init_script(
+        """const originalFetch = window.fetch;
+        window.reads = 0;
+        window.fetch = async (url, options) => {
+          if (url === "/api/status") {
+            await new Promise(resolve => { window.finishScan = resolve; });
+            const status = await (await originalFetch(url, options)).json();
+            status.workbench = {captures: 0, capture_catalog_partial: false};
+            return Response.json(status);
+          }
+          if (url === "/api/captures") {
+            window.reads++;
+            return new Response(null, {status: 429, headers: {"Retry-After": "1"}});
+          }
+          return originalFetch(url, options);
+        };"""
+    )
+    open_kiosk(page, server, cards=False)
+    page.wait_for_function("() => !!window.finishScan")
+    assert page.evaluate("live === null && window.reads === 0")
+    page.evaluate("window.finishScan()")
+    page.wait_for_function("() => !!live")
+    assert page.evaluate("window.reads") == 0  # A complete, empty catalogue needs no second scan.
+    # A later refresh still checks for new recordings. Concurrent callers
+    # share one retry budget, and a busy response cannot wedge the next poll.
+    page.evaluate("Promise.all([loadWaterfall(), loadWaterfall()])")
+    assert page.evaluate("window.reads") == 3
+    assert page.evaluate("!waterfallBusy")
+
+
 def test_kiosk_tracks_spectrum_levels(page, server):  # noqa: F811
     open_kiosk(page, server)
     page.click("#tabs button[data-tab=spectrum]")

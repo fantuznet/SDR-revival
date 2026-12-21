@@ -11,7 +11,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- The kiosk waits for the initial recording count before loading the saved
+  waterfall and retries briefly when another scan is using the catalogue.
 
 ## [0.19.1] - 2026-12-20
 

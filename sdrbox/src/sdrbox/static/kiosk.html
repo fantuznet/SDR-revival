@@ -821,12 +821,26 @@ async function loadSlow() {
   } catch (e) { /* the store may be off */ }
   render();
 }
+async function captureRequest(url) {
+  let response = await api(url);
+  for (let retry = 0; response.status === 429 && retry < 2; retry++) {
+    const seconds = Number(response.headers.get("Retry-After") || 1);
+    if (!(seconds >= 0 && seconds <= 5)) break; // Leave longer waits to the normal refresh.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(1, seconds) * 1000));
+    if (!$("login").hidden) break;
+    response = await api(url);
+  }
+  return response;
+}
+let waterfallBusy = false;
 async function loadWaterfall() {
+  if (waterfallBusy || !$("login").hidden) return;
+  waterfallBusy = true;
   try {
-    const r = await api("/api/captures"); if (!r.ok) return;
+    const r = await captureRequest("/api/captures"); if (!r.ok) return;
     const cap = ((await r.json()).items || []).find((c) => c.seconds);
     if (!cap || (S.wfMeta && S.wfMeta.id === cap.id && S.wfMeta.modified === cap.modified)) return;
-    const w = await api(`/api/captures/${encodeURIComponent(cap.id)}/waterfall?rows=240&bins=512`);
+    const w = await captureRequest(`/api/captures/${encodeURIComponent(cap.id)}/waterfall?rows=240&bins=512`);
     if (!w.ok) return;
     const wf = await w.json();
     wf.bytes = Uint8Array.from(atob(wf.data), (ch) => ch.charCodeAt(0));
@@ -834,6 +848,7 @@ async function loadWaterfall() {
     $("wf-name").textContent = cap.name;
     if (tab === "spectrum" && !saverOn) drawWaterfall($("wf-canvas"), $("wf-axis"));
   } catch (e) { /* workbench off or sdrdsp missing */ }
+  finally { waterfallBusy = false; }
 }
 
 function tick() {
@@ -852,7 +867,15 @@ bindDashboardLogin(begin);
 
 let begun = false;
 function begin() {
-  load(); startLive(); loadSlow(); loadWaterfall();
+  // Status and the first live snapshot can both scan the recording catalogue.
+  // Let status warm it first. Keep the periodic refresh independent of cached counts.
+  load().then(() => {
+    if (!$("login").hidden) return;
+    startLive();
+    const wb = S.status && S.status.workbench;
+    if (!wb || wb.captures !== 0 || wb.capture_catalog_partial !== false) loadWaterfall();
+  });
+  loadSlow();
   if (!begun) {
     begun = true;
     setInterval(loadSlow, 30000);
