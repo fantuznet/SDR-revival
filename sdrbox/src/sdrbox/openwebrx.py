@@ -57,6 +57,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -101,6 +102,7 @@ HOLD_POLL = 20.0  # how often a held change asks OpenWebRX+ for its listener cou
 HTTP_TIMEOUT = 5.0
 MAX_LOGIN_BYTES = 4096
 MAX_METRICS_BYTES = 256 * 1024
+MAX_CONTINUITY_EVENTS = 32
 MAX_LIVE_REMOVALS = 8
 MAX_DEVICE_ID_CHARS = 256
 # Written by scripts/lib.sh (openwebrx_bridge_login) for the OpenWebRX+ user
@@ -938,7 +940,7 @@ class OwrxClient:
             RecursionError,
         ):
             return None
-        return users if isinstance(users, int) and not isinstance(users, bool) else None
+        return users if type(users) is int and 0 <= users < 2**31 else None
 
     def _login(self, deadline: float) -> str:
         assert self.user and self.password_file
@@ -1050,6 +1052,10 @@ class Bridge(Extension):
         self.last_live: dict[str, Any] | None = None
         self._lock = threading.Lock()
         self._sync_lock = threading.Lock()
+        self._event_lock = threading.Lock()
+        self._events: deque[dict[str, Any]] = deque(maxlen=MAX_CONTINUITY_EVENTS)
+        self._event_number = 0
+        self._started_at = time.monotonic()
         self._timers: dict[str, threading.Timer] = {}
         self._generation = 0
         self._active = False
@@ -1060,6 +1066,32 @@ class Bridge(Extension):
         self.warnings: list[str] = []
         self.devices: list[dict[str, Any]] = []
         self.syncs = 0
+
+    def _record(self, event: str, listeners: int | None = None) -> None:
+        # Only bridge decisions and counts. Never copy the full status, device
+        # IDs, commands, credentials, URLs, or restart output into a report.
+        with self._event_lock:
+            self._event_number += 1
+            self._events.append(
+                {
+                    "sequence": self._event_number,
+                    "elapsed_ms": round((time.monotonic() - self._started_at) * 1000),
+                    "event": event,
+                    "listeners": listeners,
+                }
+            )
+
+    def continuity(self) -> dict[str, Any]:
+        """A bounded, read-only record of bridge actions, independent of live audio."""
+        with self._event_lock:
+            return {
+                "schema": 1,
+                "demo": bool(self.manager.settings.demo),
+                "live_removal_configured": self.client.can_remove,
+                "hold_seconds": self.bridge.hold,
+                "truncated": self._event_number > len(self._events),
+                "events": list(self._events),
+            }
 
     # -- events ------------------------------------------------------------
     def attach(self, manager) -> None:
@@ -1167,30 +1199,37 @@ class Bridge(Extension):
         finally:
             self._sync_lock.release()
 
-    def _remove_live(self, sdrs: dict[str, Any], generation: int) -> None:
+    def _owns_sync(self, stage: str, generation: int) -> bool:
+        """Under _lock, a newer station event supersedes even Sync now or a check."""
+        owner = threading.current_thread() if stage == "sync" else None
+        return generation == self._generation and self._timers.get("sync") is owner
+
+    def _remove_live(self, sdrs: dict[str, Any], stage: str, generation: int) -> None:
         """Take devices away from a running OpenWebRX+ without a restart."""
         current = read_settings(self.bridge.settings)
         gone = leaving(current, sdrs)
         if not gone or not self.client.can_remove:
             return
 
-        def current_generation():
+        def current_assignment():
             with self._lock:
-                return generation == self._generation
+                return self._owns_sync(stage, generation)
 
         # _sync_lock serializes bridge operations. Keep stop() and event handlers
         # responsive while a slow server answers, and recheck before each removal.
-        if not current_generation():
+        if not current_assignment():
             return
-        ok, detail = self.client.remove(gone, current=current_generation)
-        if not current_generation():
-            return
-        self.last_live = {
-            "time": time.time(),
-            "ok": ok,
-            "detail": detail,
-            "devices": [dev[:MAX_DEVICE_ID_CHARS] for dev in gone[:MAX_LIVE_REMOVALS]],
-        }
+        ok, detail = self.client.remove(gone, current=current_assignment)
+        with self._lock:
+            if not self._owns_sync(stage, generation):
+                return
+            self._record("live_request_ok" if ok else "live_request_failed")
+            self.last_live = {
+                "time": time.time(),
+                "ok": ok,
+                "detail": detail,
+                "devices": [dev[:MAX_DEVICE_ID_CHARS] for dev in gone[:MAX_LIVE_REMOVALS]],
+            }
         if not ok:
             self.manager.feed.append(
                 {
@@ -1200,30 +1239,60 @@ class Bridge(Extension):
                 }
             )
 
-    def _should_hold(self, sdrs: dict[str, Any], stage: str) -> bool:
-        """Hold a change that only adds while listeners are connected."""
-        if stage != "sync" or not self.bridge.restart or self.bridge.hold <= 0:
+    def _release_hold(self, reason: str) -> None:
+        if self.held:
+            self._record(reason)
             self.held = None
-            return False
+
+    def _poll_listeners(
+        self, sdrs: dict[str, Any], stage: str, generation: int
+    ) -> tuple[float, int | None] | None:
+        """Collect the start time and count for an additive change without changing the hold."""
+        if stage != "sync" or not self.bridge.restart or self.bridge.hold <= 0:
+            return None
         current = read_settings(self.bridge.settings)
         if merge(current, sdrs) == current or leaving(current, sdrs):
-            self.held = None  # nothing to do, or a radio must leave now
-            return False
-        if not self.held:
-            self._hold_started = time.monotonic()
+            return None  # nothing to do, or a radio must leave now
+        with self._lock:
+            if not self._owns_sync(stage, generation):
+                return None
+        started = self._hold_started if self.held else time.monotonic()
+        if time.monotonic() - started >= self.bridge.hold:
+            return started, None
+        return started, self.client.listeners()
+
+    def _should_hold(self, started: float, users: int | None) -> bool:
+        """Apply a current poll under _lock, including time spent waiting for metrics."""
+        self._hold_started = started
         if time.monotonic() - self._hold_started >= self.bridge.hold:
-            self.held = None
+            self._release_hold("hold_expired")
             return False
-        users = self.client.listeners()
-        if not users or time.monotonic() - self._hold_started >= self.bridge.hold:
-            self.held = None
+        if users == 0:
+            self._release_hold("listeners_left")
             return False
+        if users is None:
+            if not self.held:
+                # An offline service may need a restart to become reachable.
+                self._record("metrics_unavailable")
+                return False
+            # A missed poll cannot tell us that the last known listener left.
+            if not self.held["stale"]:
+                self._record("metrics_lost")
+        elif not self.held:
+            self._record("hold_started", users)
+        elif self.held["stale"]:
+            self._record("metrics_restored", users)
         since = (
             self.held["since"]
             if self.held
             else time.time() - (time.monotonic() - self._hold_started)
         )
-        self.held = {"since": since, "until": since + self.bridge.hold, "listeners": users}
+        self.held = {
+            "since": since,
+            "until": since + self.bridge.hold,
+            "listeners": users if users is not None else self.held["listeners"],
+            "stale": users is None,
+        }
         return True
 
     def _sync(self, stage: str, generation: int) -> dict[str, Any]:
@@ -1231,12 +1300,6 @@ class Bridge(Extension):
         assigned = self.assigned()
         sdrs, errors, warnings = render(assigned, self.bridge)
         changed = False
-        if stage == "now":
-            stage = "sync"
-            self.held = None  # Sync now: apply whatever is held
-            force = True
-        else:
-            force = False
         folder = self.bridge.settings.parent
         if not folder.is_dir() and not sdrs:
             # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
@@ -1247,21 +1310,24 @@ class Bridge(Extension):
         else:
             try:
                 if stage != "confirm":
-                    self._remove_live(sdrs, generation)
-                    if generation != self._generation:
-                        return {"changed": False, **self.status()}
-                if not force and self._should_hold(sdrs, stage):
-                    with self._lock:
-                        if self._active and generation == self._generation:
-                            left = self._hold_started + self.bridge.hold - time.monotonic()
-                            self._arm(max(0, min(HOLD_POLL, left)), "sync")
-                    self.last_sync = time.time()
-                    self.errors, self.warnings = errors, warnings
-                    return {"changed": False, **self.status()}
-                # stop() can run while assigned() is taking the snapshot.
-                # Shutdown then releases the holds. Never publish that state.
+                    self._remove_live(sdrs, stage, generation)
+                poll = self._poll_listeners(sdrs, stage, generation)
+                # Commit the hold decision and settings only for the assignment
+                # that still owns the sync, even when no metrics were needed.
                 with self._lock:
-                    if generation != self._generation:
+                    if not self._owns_sync(stage, generation):
+                        if self._timers.get("check") is threading.current_thread():
+                            self._arm(0.5, stage)  # keep a check across a no-op reload
+                        return {"changed": False, **self.status()}
+                    if poll is None:
+                        self._release_hold(
+                            "hold_overridden" if stage == "now" else "hold_cancelled"
+                        )
+                    elif self._should_hold(*poll):
+                        left = self._hold_started + self.bridge.hold - time.monotonic()
+                        self._arm(max(0, min(HOLD_POLL, left)), "sync")
+                        self.last_sync = time.time()
+                        self.errors, self.warnings = errors, warnings
                         return {"changed": False, **self.status()}
                     changed = self._merge_devices(sdrs, stage)
             except PermissionError as exc:
@@ -1281,6 +1347,14 @@ class Bridge(Extension):
                     return {"changed": True, **self.status()}
                 self._cancel("check")
             self._restart()
+            result = self.last_restart["ok"]
+            if result is not None:
+                success = (
+                    "restart_requested"
+                    if self.bridge.restart == RESTART_REQUEST
+                    else "restart_command_ok"
+                )
+                self._record(success if result else "restart_failed")
             with self._lock:
                 if self._active and generation == self._generation and self.last_restart["ok"]:
                     self._arm(VERIFY_DELAY, "confirm" if stage == "verify" else "verify")
@@ -1354,6 +1428,17 @@ class Bridge(Extension):
 
     def routes(self, app) -> None:
         from fastapi import HTTPException
+        from fastapi.responses import JSONResponse
+
+        @app.get("/api/openwebrx/continuity.json")
+        async def continuity():
+            return JSONResponse(
+                self.continuity(),
+                headers={
+                    "Cache-Control": "no-store",
+                    "Content-Disposition": 'attachment; filename="sdrbox-openwebrx.json"',
+                },
+            )
 
         @app.post("/api/openwebrx/sync")
         def sync_now():

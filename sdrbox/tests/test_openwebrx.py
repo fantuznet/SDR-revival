@@ -500,7 +500,7 @@ def sdrs(path):
 def test_bridge_writes_on_start_and_stop(setup):
     manager, bridge, runner, settings = setup
     manager.start_station("wide")
-    assert wait_for(lambda: runner.calls)
+    assert wait_for(lambda: runner.calls and not bridge.pending)
     assert runner.calls == [["docker", "restart", "openwebrx"]]
     got = sdrs(settings)
     assert set(got) == {"my-rtl", "sdrbox-airspy"}  # the stale sdrbox entry is gone
@@ -540,9 +540,9 @@ def test_bridge_ignores_other_stations(setup):
 def test_bridge_no_restart_when_nothing_changed(setup):
     manager, bridge, runner, _ = setup
     manager.start_station("wide")
-    assert wait_for(lambda: runner.calls)
+    assert wait_for(lambda: runner.calls and not bridge.pending)
     result = bridge.sync()
-    assert result["changed"] is False and len(runner.calls) == 1
+    assert not result.get("busy") and result["changed"] is False and len(runner.calls) == 1
 
 
 def test_bridge_restart_failure_is_reported(setup):
@@ -804,6 +804,28 @@ def test_bridge_noop_reload_preserves_verification_and_confirmation(setup, monke
     assert wait_for(lambda: not bridge.status()["verifying"])
     assert not request.exists() and not runner.calls
     assert "Sync now" in bridge.errors[0]
+
+
+def test_noop_reload_during_verification_keeps_the_check(setup, monkeypatch):
+    manager, bridge, runner, _settings = setup
+    monkeypatch.setattr(ow, "VERIFY_DELAY", 0.05)
+    assigned = bridge.assigned
+    checks = []
+
+    def snapshot():
+        result = assigned()
+        if bridge._timers.get("check") is threading.current_thread():
+            checks.append(result)
+            if len(checks) == 1:
+                manager.reload(manager.config)
+        return result
+
+    monkeypatch.setattr(bridge, "assigned", snapshot)
+    # Cleanup of the stale entry triggers verification. Starting a station
+    # here would also change its regional profiles on reload.
+    _settled(bridge, runner, 1)
+    assert wait_for(lambda: not bridge.pending and not bridge.status()["verifying"])
+    assert len(checks) == 2 and len(runner.calls) == 1
 
 
 def test_bridge_stop_during_snapshot_never_publishes_empty_assignment(setup, monkeypatch):
@@ -1294,6 +1316,194 @@ def test_bridge_holds_an_added_device_while_listeners_are_connected(setup, monke
     assert "sdrbox-airspy" in sdrs(settings) and bridge.held is None
 
 
+def test_unavailable_metrics_keep_a_known_listener_hold(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    monkeypatch.setattr(ow, "HOLD_POLL", 0.05)
+    _settled(bridge, runner, 1)
+    bridge.client.users = 2
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    deadline = bridge.held["until"]
+    bridge.client.users = None
+    assert wait_for(lambda: (bridge.held or {}).get("stale") or len(runner.calls) > 1)
+    assert len(runner.calls) == 1 and "sdrbox-airspy" not in sdrs(settings)
+    assert bridge.held["listeners"] == 2 and bridge.held["until"] == deadline
+    bridge.client.users = 1
+    assert wait_for(lambda: (bridge.held or {}).get("listeners") == 1)
+    assert not bridge.held["stale"] and bridge.held["until"] == deadline
+    bridge.client.users = 0
+    assert wait_for(lambda: len(runner.calls) == 2 and not bridge.pending)
+    assert "sdrbox-airspy" in sdrs(settings) and bridge.held is None
+
+
+def test_reloading_hold_duration_updates_deadline_during_lost_metrics(setup):
+    manager, bridge, runner, _settings = setup
+    _settled(bridge, runner, 1)
+    bridge.client.users = 2
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    since = bridge.held["since"]
+    bridge.client.users = None
+    manager.reload(replace(manager.config, sections={"openwebrx": {"hold": "2m"}}))
+    assert wait_for(lambda: (bridge.held or {}).get("stale"))
+    assert bridge.status()["held"] == {
+        "since": since,
+        "until": since + 120,
+        "listeners": 2,
+        "stale": True,
+    }
+    assert len(runner.calls) == 1
+
+
+@pytest.mark.parametrize("users", [0, 1])
+def test_a_slow_metrics_poll_cannot_supersede_a_newer_assignment(setup, monkeypatch, users):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    entered, resume = threading.Event(), threading.Event()
+
+    def listeners():
+        entered.set()
+        resume.wait(3)
+        return users
+
+    monkeypatch.setattr(bridge.client, "listeners", listeners)
+    try:
+        manager.start_station("wide")
+        assert entered.wait(2)
+        manager.stop_station("wide")
+    finally:
+        resume.set()
+    assert wait_for(lambda: not bridge.pending)
+    assert len(runner.calls) == 1
+    assert bridge.held is None and set(sdrs(settings)) == {"my-rtl"}
+
+
+@pytest.mark.parametrize("station", ["wide", "vhf-uhf"], ids=["no-change", "leaving"])
+def test_a_superseded_snapshot_cannot_cancel_a_listener_hold(setup, monkeypatch, station):
+    manager, bridge, runner, settings = setup
+    manager.start_station("vhf-uhf")
+    _settled(bridge, runner, 1)
+    bridge.client.users = 2
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    held = bridge.held.copy()
+    original_merge = ow.merge
+
+    def superseded_merge(current, owned):
+        # The stopped station returns while the bridge compares the settings.
+        monkeypatch.setattr(ow, "merge", original_merge)
+        manager.start_station(station)
+        return original_merge(current, owned)
+
+    monkeypatch.setattr(ow, "merge", superseded_merge)
+    bridge.client.users = None
+    manager.stop_station(station)
+    assert wait_for(lambda: (bridge.held or {}).get("stale") or len(runner.calls) > 1)
+    assert bridge.held == {**held, "stale": True}
+    assert [e["event"] for e in bridge.continuity()["events"][-2:]] == [
+        "hold_started",
+        "metrics_lost",
+    ]
+    assert len(runner.calls) == 1 and set(sdrs(settings)) == {"my-rtl", "sdrbox-bladerf"}
+
+
+def test_bridge_trace_of_listener_preserving_station_change(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    monkeypatch.setattr(ow, "HOLD_POLL", 0.05)
+    bridge.client.can_remove = True
+    manager.start_station("wide")
+    manager.start_station("vhf-uhf")
+    bridge.sync()
+    assert wait_for(lambda: not bridge.pending)
+    before = len(runner.calls)
+    first = bridge.continuity()["events"][-1]["sequence"]
+    bridge.client.users = 1
+    manager.stop_station("wide")
+    assert wait_for(lambda: bridge.last_live and not bridge.pending)
+    assert set(sdrs(settings)) == {"my-rtl", "sdrbox-bladerf"}
+    assert bridge.client.removed == [["sdrbox-airspy"]]
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    assert len(runner.calls) == before
+    bridge.client.users = 0
+    assert wait_for(lambda: len(runner.calls) > before and not bridge.pending)
+    assert len(runner.calls) == before + 1
+    trace = [e for e in bridge.continuity()["events"] if e["sequence"] > first]
+    assert [e["event"] for e in trace] == [
+        "live_request_ok",
+        "hold_started",
+        "listeners_left",
+        "restart_command_ok",
+    ]
+    assert trace[1]["listeners"] == 1
+
+
+def test_lost_metrics_do_not_extend_a_hold_or_claim_a_restart(setup, monkeypatch):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    monkeypatch.setattr(ow, "HOLD_POLL", 0.05)
+    bridge.bridge = replace(
+        bridge.bridge, restart=ow.RESTART_REQUEST, request_file=settings.with_name("request")
+    )
+    bridge.client.users = 1
+    manager.start_station("wide")
+    assert wait_for(lambda: bridge.held)
+    bridge.client.users = None
+    assert wait_for(lambda: (bridge.held or {}).get("stale"))
+    bridge._hold_started -= bridge.bridge.hold + 1
+    assert wait_for(lambda: bridge.bridge.request_file.exists() and not bridge.pending)
+    assert len(runner.calls) == 1
+    events = bridge.continuity()["events"]
+    assert [e["event"] for e in events[-4:]] == [
+        "hold_started",
+        "metrics_lost",
+        "hold_expired",
+        "restart_requested",
+    ]
+
+
+def test_continuity_report_is_bounded_redacted_and_read_only(setup):
+    manager, bridge, runner, settings = setup
+    _settled(bridge, runner, 1)
+    for _ in range(ow.MAX_CONTINUITY_EVENTS + 1):
+        bridge._record("hold_started", 1)
+    app = create_app(manager, autostart=False, health_interval=3600, extensions=[bridge])
+    with TestClient(app) as client:
+        before = settings.read_bytes()
+        bridge.last_live = {"detail": "private device name"}
+        response = client.get("/api/openwebrx/continuity.json")
+        assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
+        assert "attachment" in response.headers["Content-Disposition"]
+        report = response.json()
+        assert set(report) == {
+            "schema",
+            "demo",
+            "events",
+            "hold_seconds",
+            "live_removal_configured",
+            "truncated",
+        }
+        assert report["truncated"] and report["demo"]
+        assert len(report["events"]) == ow.MAX_CONTINUITY_EVENTS
+        assert len(response.content) < 4096
+        assert all(
+            set(e) == {"sequence", "elapsed_ms", "event", "listeners"} for e in report["events"]
+        )
+        for private in ("private device name", "no such container", str(settings), "my-rtl"):
+            assert private not in response.text
+        assert len(runner.calls) == 1 and settings.read_bytes() == before
+        assert b"/api/openwebrx/continuity.json" in client.get("/static/openwebrx.js").content
+
+
+@pytest.mark.parametrize("users", [-1, True, 2**31, "1", []])
+def test_metrics_reject_invalid_listener_counts(monkeypatch, users):
+    client = ow.OwrxClient(ow.BridgeConfig())
+    payload = json.dumps({"openwebrx": {"users": users}}).encode()
+    monkeypatch.setattr(client, "_open", lambda *args: (200, None, payload))
+    assert client.listeners() is None
+
+
 def test_bridge_hold_has_a_limit(setup):
     manager, bridge, runner, settings = setup
     _settled(bridge, runner, 1)
@@ -1370,6 +1580,32 @@ def test_bridge_stop_during_live_login_skips_removal_and_restart(setup, monkeypa
     assert wait_for(lambda: not bridge._sync_lock.locked())
     assert bridge.last_live is None and not runner.calls
     assert json.loads(settings.read_text()) == USER_FILE
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["debounced", "sync-now"])
+def test_station_returning_during_live_login_keeps_its_radio(setup, monkeypatch, force):
+    manager, bridge, runner, settings = setup
+    manager.start_station("wide")
+    _settled(bridge, runner, 1)
+    bridge.client.can_remove = True
+    bridge.client.users = 1
+    remove = bridge.client.remove
+
+    def slow_remove(ids, *, current):
+        manager.start_station("wide")
+        if not current():
+            return False, "superseded"
+        return remove(ids)
+
+    monkeypatch.setattr(bridge.client, "remove", slow_remove)
+    manager.stop_station("wide")
+    if force:
+        assert not bridge.sync().get("busy")
+    assert wait_for(lambda: not bridge.pending or bridge.held)
+    assert not bridge.client.removed and bridge.last_live is None
+    assert bridge.held is None and "sdrbox-airspy" in sdrs(settings)
+    assert len(runner.calls) == 1
+    assert [e["event"] for e in bridge.continuity()["events"]] == ["restart_command_ok"]
 
 
 def test_bridge_falls_back_to_restart_when_live_removal_fails(setup):

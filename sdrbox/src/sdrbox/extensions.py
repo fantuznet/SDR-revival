@@ -71,6 +71,7 @@ FEATURES: list[str] = [
     "sdrbox.tracks",
     "sdrbox.pagers",
     "sdrbox.tetra",
+    "sdrbox.dmr",
     "sdrbox.kiosk",
     "sdrbox.firmware",
     "sdrbox.capabilities",

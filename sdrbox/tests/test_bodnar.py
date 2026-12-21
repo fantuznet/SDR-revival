@@ -280,6 +280,13 @@ def test_find_reads_sysfs_and_skips_joysticks(tmp_path):
     ]
     assert got[0].name == "Leo Bodnar GPS" and got[0].usb_port == "1-2"
     assert bodnar.find(tmp_path / "missing") == []
+    for i in range(3, bodnar.MAX_DEVICES + 2):
+        hid(f"hidraw{i}", "00001DD2:00002210", f"clock{i}", f"2-{i}")
+    truncated = bodnar.find(tmp_path / "class", Path("/dev"))
+    assert len(truncated) == bodnar.MAX_DEVICES
+    assert not any(d.inventory_complete for d in truncated)
+    with pytest.raises(bodnar.BodnarError, match="truncated"):
+        bodnar.identify(truncated[0], 1, FakeHid(SETTINGS))
 
 
 @pytest.mark.parametrize(
@@ -318,7 +325,7 @@ def test_health_lines():
     rows = bodnar.snapshot([device()], FakeHid(SETTINGS, status=(4, 0x03)))
     got = bodnar.health_lines(rows, bodnar.GpsdoConf(), ["airspy"])
     assert got == [
-        ("WARN", "GPS and PLL not locked: the outputs are not GPS-disciplined now; "
+        ("WARN", "GPS and PLL not locked according to the clock. Verify the reference independently; "
          "radios on this reference: airspy")
     ]  # fmt: skip
     assert "missing" in bodnar.health_lines(rows, bodnar.GpsdoConf(serial="other"), [])[0][1]
@@ -608,3 +615,62 @@ def test_cli_asks_the_receiver_only_on_request(tmp_path):
     )
     assert [c[2:4] for c in fake.sent] == [b"\x01\x07", b"\x01\x30"]
     assert fake.closed and fake.settings == SETTINGS and "43 dB-Hz" in out.getvalue()
+
+
+@pytest.mark.parametrize("serial", ["", "0", "0000000000", "A B", "bad/name", "A" * 41])
+def test_invalid_identity_keeps_status_but_blocks_commands(serial):
+    clock = device(serial=serial)
+    fake = FakeHid(SETTINGS)
+    rows = bodnar.snapshot([clock], fake)
+    assert rows[0]["status"]["locked"]
+    assert not rows[0]["command_identity_ok"] and not rows[0]["can_query_receiver"]
+    assert "Commands disabled" in " ".join(bodnar.summary(rows))
+    assert bodnar.health_lines(rows, bodnar.GpsdoConf(), [])[0][0] == "WARN"
+    with pytest.raises(bodnar.BodnarError, match="USB serial"):
+        bodnar.apply(clock, bodnar.Change(out1=False), opener=fake, force=True, confirm_drive=True)
+    with pytest.raises(bodnar.BodnarError, match="USB serial"):
+        bodnar.identify(clock, 1, fake)
+    with pytest.raises(bodnar.BodnarError, match="USB serial"):
+        bodnar.telemetry(clock, fake, ask=True)
+    assert not fake.sent and fake.settings == SETTINGS
+
+
+def test_duplicate_serial_is_not_resolved_by_a_unique_device_path():
+    first = device(serial="Ab123")
+    second = bodnar.replace(first, path="/dev/hidraw4", serial="aB123")
+    rows = bodnar.snapshot([first, second], FakeHid(SETTINGS))
+    assert all(r["status"] and not r["command_identity_ok"] for r in rows)
+    with pytest.raises(bodnar.BodnarError, match="same USB serial"):
+        bodnar._select([first, second], first.path)
+    assert bodnar._select([first], first.path) == first
+
+
+def test_old_firmware_disables_receiver_queries_even_on_padded_reports():
+    old = bodnar.replace(device(), firmware="1.05")
+    fake = FakeHid(SETTINGS)
+    row = bodnar.snapshot([old], fake)[0]
+    assert row["command_identity_ok"] and not row["can_query_receiver"]
+    with pytest.raises(bodnar.BodnarError, match=r"Firmware 1\.05"):
+        bodnar.telemetry(old, fake, ask=True)
+    assert not fake.sent
+
+
+def test_cli_keeps_valid_receiver_fix_and_unlocked_clock_separate(tmp_path):
+    from test_bodnar_ubx import packets, pvt, sat
+
+    from sdrbox import cli
+
+    cfg = tmp_path / "stations.yaml"
+    cfg.write_text("devices: {}\nstations: {}\n")
+    args = cli.build_parser().parse_args(["gpsdo", "--config", str(cfg), "telemetry"])
+    frames = [bytes((1, 0x81)) + frame[2:] for frame in packets(pvt() + sat())]
+    out = io.StringIO()
+    assert (
+        bodnar.cmd_gpsdo(
+            args, out, opener=FakeHid(SETTINGS, frames=frames), finder=lambda: [device()]
+        )
+        == 0
+    )
+    text = out.getvalue()
+    assert "Clock GPS: unlocked, PLL: locked" in text
+    assert "disagree" in text and "3D (valid)" in text

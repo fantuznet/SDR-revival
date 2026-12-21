@@ -613,18 +613,20 @@ def test_hunter_rejects_run_budget_before_starting_any_radio(nodes, tmp_path):
 
 
 def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
-    import threading
-
     agents = [
         {"name": f"n{i}", "agent": f"http://n{i}.example", "token_file": ""} for i in range(64)
     ]
     calls = []
     lock = threading.Lock()
+    dispatched = threading.Event()
+    release = threading.Event()
 
     def slow(method, url, token, body, timeout):
         with lock:
             calls.append((method, body and body["start_at"], timeout))
-        time.sleep(0.2)  # deliberately ignores its requested per-call timeout
+            if len(calls) >= 2:
+                dispatched.set()
+        release.wait(2)  # deliberately ignores its requested per-call timeout
         return 0, b"slow node"
 
     monkeypatch.setattr(tdoa, "AGENT_CONTROL_TIMEOUT", 0.02)
@@ -635,21 +637,63 @@ def test_agent_fanout_has_one_aggregate_deadline(tmp_path, monkeypatch):
         data_dir=tmp_path,
         http=slow,
     )
-    started = time.monotonic()
-    with pytest.raises(RuntimeError, match="deadline exceeded"):
-        h._ask_agents(agents, "run", time.time() + 2)
-    elapsed = time.monotonic() - started
-    assert elapsed < 0.4  # independent of 64 × the slow-node delay
-    time.sleep(0.25)  # let deliberately non-cooperative callbacks leave the daemon pool
-    posted_starts = {start for method, start, _ in calls if method == "POST"}
-    assert len(posted_starts) == 1  # every attempted node receives one shared start time
+    # Thread startup can consume the entire 50 ms budget on busy CI hosts.
+    # Keep the real pool, wait and wall-clock bounds. Freeze only the dispatch
+    # clock so queued callbacks do not expire before a worker can run.
+    pool = tdoa._agent_pool()
+    real_wait = tdoa.wait
+    monkeypatch.setattr(tdoa, "time", SimpleNamespace(monotonic=lambda: 0.0))
+
+    def wait_after_dispatch(futures, timeout):
+        assert dispatched.wait(1)
+        return real_wait(futures, timeout=timeout)
+
+    def release_workers():
+        release.set()
+        end = time.monotonic() + 2
+        while pool.tasks.unfinished_tasks and time.monotonic() < end:
+            time.sleep(0.01)
+        assert pool.tasks.unfinished_tasks == 0
+
+    monkeypatch.setattr(tdoa, "wait", wait_after_dispatch)
+    start_at = time.time() + 2
+    try:
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="deadline exceeded"):
+            h._ask_agents(agents, "run", start_at)
+        assert time.monotonic() - started < 0.4
+    finally:
+        release_workers()
+    posted_starts = [start for method, start, _ in calls if method == "POST"]
+    assert len(posted_starts) >= 2 and set(posted_starts) == {start_at}
     calls.clear()
-    started = time.monotonic()
-    with pytest.raises(RuntimeError, match="deadline exceeded"):
-        h._fetch_agents([(agent, None, "run") for agent in agents], tmp_path / "downloads")
-    assert time.monotonic() - started < 0.2
+    dispatched.clear()
+    release.clear()
+    try:
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="deadline exceeded"):
+            h._fetch_agents([(agent, None, "run") for agent in agents], tmp_path / "downloads")
+        assert time.monotonic() - started < 0.2
+    finally:
+        release_workers()
     assert any(method == "GET" for method, *_ in calls)
-    time.sleep(0.25)
+
+
+def test_agent_fanout_skips_calls_expired_before_dispatch(monkeypatch):
+    pool = tdoa._agent_pool()
+    now = 0.0
+
+    def delayed_pool():
+        nonlocal now
+        now += 0.075
+        return pool
+
+    monkeypatch.setattr(tdoa, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(tdoa, "_agent_pool", delayed_pool)
+    calls = []
+    results = tdoa._fanout(list(range(64)), lambda i, left: calls.append(i), 0.05)
+    assert len(results) == 64 and all(isinstance(r, TimeoutError) for r in results)
+    assert calls == []
 
 
 def test_hunter_reports_a_failed_remote_recording(nodes, tmp_path):

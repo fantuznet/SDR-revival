@@ -116,6 +116,14 @@ def add_parser(sub) -> None:
     sc = s.add_parser("scan", help="find and describe every TETRA carrier in a recording")
     sc.add_argument("recording", help="SigMF .sigmf-meta")
     sc.add_argument("--max", type=int, default=16, help="carriers to decode (default 16)")
+    v = s.add_parser("verify", help="compare a saved scan with an independent GPSDO measurement")
+    v.add_argument("report", help="JSON output of tetra scan")
+    v.add_argument("--source", choices=("recording", "synthetic"), required=True)
+    v.add_argument("--radio", choices=(*RADIOS, "other"), required=True)
+    v.add_argument("--gain-db", type=float, required=True, help="receiver gain during recording")
+    v.add_argument(
+        "--gpsdo-ppm", type=float, help="independently measured signed radio error in ppm"
+    )
     de = s.add_parser("decode", help="one carrier in depth")
     de.add_argument("recording", help="SigMF .sigmf-meta")
     de.add_argument("--freq", help="carrier frequency (default: strongest near the centre)")
@@ -163,6 +171,10 @@ def _run(args) -> dict:
         if not 1 <= args.max <= 64:
             raise ValueError("--max must be 1 to 64")
         return scan.scan_recording(args.recording, args.max)
+    if cmd == "verify":
+        from .field import verify
+
+        return verify(args.report, args.source, args.radio, args.gain_db, args.gpsdo_ppm)
     if cmd == "decode":
         if args.freq:
             from .. import sigmf_io

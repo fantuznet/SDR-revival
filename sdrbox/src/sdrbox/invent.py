@@ -19,6 +19,7 @@ the page gets them over the live event stream like every other decode.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import heapq
 import json
@@ -174,6 +175,30 @@ class Slot:
         return True
 
 
+@contextlib.asynccontextmanager
+async def slot_owner(request, slot: Slot):
+    """Cancel only this request's calculation, even if another tab starts one."""
+    owner = threading.Event()
+
+    async def disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        owner.set()
+        await asyncio.to_thread(slot.cancel, owner)
+
+    watcher = asyncio.create_task(disconnect())
+    try:
+        yield owner
+    except asyncio.CancelledError:
+        owner.set()
+        await asyncio.shield(asyncio.to_thread(slot.cancel, owner))
+        raise
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
 def sdrdsp_json(
     args: list[str],
     timeout: float = TIMEOUT_S,
@@ -242,7 +267,7 @@ def sdrdsp_json(
         raise PanelError("sdrdsp printed something that is not JSON") from None
 
 
-def input_listing(data: Path) -> dict:
+def input_listing(data: Path, *, suffixes: tuple[str, ...] = INPUT_SUFFIXES) -> dict:
     """Bounded input-file catalogue with explicit truncation status."""
     heap: list[tuple[float, str, dict]] = []
     if not data.is_dir():
@@ -286,7 +311,7 @@ def input_listing(data: Path) -> dict:
                             stack.append((Path(entry.path), depth + 1))
                             queued_dirs += 1
                         continue
-                    if not entry.name.endswith(INPUT_SUFFIXES) or not entry.is_file(
+                    if not entry.name.endswith(suffixes) or not entry.is_file(
                         follow_symlinks=False
                     ):
                         continue
@@ -443,8 +468,6 @@ def make_extension(args, config, manager):
 
             @app.post("/api/invent/{name}/demo")
             async def demo(name: str, b: dict = Body(default={})):  # noqa: B008
-                import asyncio
-
                 await asyncio.to_thread(known, name)
                 try:
                     seed = int(b.get("seed", 1))
@@ -481,8 +504,6 @@ def make_extension(args, config, manager):
 
             @app.post("/api/invent/{name}/run")
             async def run(name: str, b: dict = Body(default={})):  # noqa: B008
-                import asyncio
-
                 try:
                     options = _option_args(b.get("set", {}))
                     path = inside(data_dir, str(b.get("path", "")))

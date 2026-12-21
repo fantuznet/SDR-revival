@@ -191,6 +191,24 @@ def test_cli_synth_decode_scan_and_demo(tmp_path):
     assert one["network"]["mnc"] == 5 and one["encryption"] == "signalling encrypted"
     many = json.loads(_sdrdsp("tetra", "scan", meta).stdout)
     assert many["tetra_carriers"] == 1
+    report = tmp_path / "scan.json"
+    report.write_text(json.dumps(many))
+    verify = (
+        "tetra",
+        "verify",
+        str(report),
+        "--source",
+        "synthetic",
+        "--radio",
+        "other",
+        "--gain-db",
+        "0",
+    )
+    result = json.loads(_sdrdsp(*verify, "--gpsdo-ppm", "0").stdout)
+    assert result["result"] == "pass" and result["measurements"][0]["mnc"] == 5
+    assert "recording" not in result
+    unknown = _sdrdsp(*verify, check=False)
+    assert unknown.returncode == 1 and json.loads(unknown.stdout)["result"] == "inconclusive"
     assert json.loads(_sdrdsp("tetra", "demo").stdout)["ok"]
     assert json.loads(_sdrdsp("tetra", "bands").stdout)["bands"][1]["band"] == "410-430 MHz"
     bad = _sdrdsp("tetra", "scan", meta, "--max", "0", check=False)

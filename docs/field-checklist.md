@@ -1,7 +1,7 @@
 # Field checklist for clock, listener and TETRA tests
 
-Use one copy per run. The steps target SDR box 0.19.1 and the companion
-lbgpsdo tools. Mark each result **pass**, **fail**, **inconclusive** or
+Use one copy per run. The baseline is SDR box 0.19.1. Steps labelled **0.20**
+use the new controller or DSP tools. Record the exact build tested. Mark each result **pass**, **fail**, **inconclusive** or
 **not run**. Label simulated results separately. See [evidence levels](support-levels.md).
 
 **Clock writes are on hold.** Keep output settings, firmware, antenna,
@@ -44,7 +44,8 @@ private. Share only the observations needed to reproduce the result.
 - [ ] Skip this step under a passive USB policy.
   The optional `sdrbox gpsdo telemetry --ask` sends up to three receiver
   queries without changing settings. Use it only on a known compatible
-  unit. Skip it on firmware 1.05. Note the fix type, validity, satellites
+  unit. Skip it on firmware 1.05. In **0.20** the dashboard also offers
+  **Ask receiver once** on eligible clocks with editing enabled. Note the fix type, validity, satellites
   used and seen, or the reason no data was available. A decoded message
   can report an invalid fix. See [telemetry](bodnar-telemetry.md).
 - [ ] Log the observed [reference at each radio](clock-reference.md)
@@ -86,7 +87,9 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   `lbe142x status -s SERIAL --check` and
   `lbe142x detail -s SERIAL --json`. Check the numbered status report
   (0x4B) on Windows separately from the classic clock. Compare only
-  [fields supported by that model](bodnar-142x.md).
+  [fields supported by that model](bodnar-142x.md). On Linux **0.20**,
+  save a redacted [independent comparison](bodnar-comparison.md) with
+  the companion tool.
 - [ ] For a separate **simulated** desktop run, use
   `lbgpsdo-gui --smoke-test` or `lbgpsdo-gui --simulate fw105`.
   Keep real clocks disconnected from the simulator host. Simulation in
@@ -108,6 +111,9 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   Disconnect the test listener. Verify one restart and B's return.
   In a separate isolated run, hold the listener to check the configured
   timeout (ten minutes by default). Record any interruption before the expected restart.
+- [ ] In **0.20**, use **Download listener report** in the OpenWebRX+
+  bridge and compare the [event sequence](openwebrx-devices.md) with
+  the journal. A restart request alone cannot confirm that audio stopped.
 - [ ] Restore the original station allocation. Log radio stream timeouts
   separately from bridge restarts.
 
@@ -125,7 +131,9 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   synchronisation, the expected MCC/MNC and valid SYSINFO on the same
   carrier. Compare with an independent decoder where available.
 - [ ] Check that the absolute difference from an independently established
-  GPSDO reference is at most **0.5 ppm**. If the reference is unverified,
+  GPSDO reference is at most **0.5 ppm**. In **0.20**, use
+  [tetra verify](tetra.md#compare-a-scan-with-an-independent-gpsdo-reading)
+  with a saved scan to compare individual carriers. If the reference is unverified,
   report the frequency result as inconclusive. Keep only permitted
   broadcast metadata in the report.
 

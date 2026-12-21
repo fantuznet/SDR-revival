@@ -74,6 +74,35 @@ class AptRetry(unittest.TestCase):
         self.assertIn("::warning::apt-get update hit a mirror or network error", proc.stderr)
         self.assertIn("Mirror sync in progress", proc.stderr)  # apt's own message is still shown
 
+    def test_ubuntu_runner_can_refresh_when_optional_microsoft_index_refuses(self):
+        self.env["SDRBOX_APT_ETC"] = str(self.dir)
+        sources = self.dir / "sources.list.d" / "ubuntu.sources"
+        sources.parent.mkdir()
+        sources.write_text("URIs: https://archive.ubuntu.com/ubuntu/\n")
+        failure = "E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/dists/noble/InRelease  403  Forbidden"
+        proc, calls = self.run_apt(["100 " + failure], "update", "-qq")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            calls,
+            [
+                "update -qq",
+                f"-o Dir::Etc::sourcelist={sources} -o Dir::Etc::sourceparts=- update -qq",
+            ],
+        )
+        self.assertIn("Microsoft index unavailable", proc.stderr)
+
+    def test_unrelated_403_preserves_all_signed_sources(self):
+        self.env["SDRBOX_APT_ETC"] = str(self.dir)
+        sources = self.dir / "sources.list.d" / "ubuntu.sources"
+        sources.parent.mkdir()
+        sources.write_text("URIs: https://archive.ubuntu.com/ubuntu/\n")
+        proc, calls = self.run_apt(
+            ["100 E: Failed to fetch https://archive.ubuntu.com/ubuntu/InRelease 403 Forbidden"],
+            "update",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, ["update", "update"])
+
     def test_install_refreshes_indexes_before_trying_again(self):
         proc, calls = self.run_apt(
             ["100 E: Failed to fetch http://deb.debian.org/x.deb  Hash Sum mismatch"],

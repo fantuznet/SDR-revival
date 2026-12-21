@@ -78,6 +78,8 @@ def test_only_marked_frames_contribute_and_sample_stops_early(split):
     # No coordinate, time, raw packet, or unsanitised device data fields.
     assert result.keys() == {
         "available",
+        "clock",
+        "receiver_data",
         "note",
         "stats",
         "fix",
@@ -87,12 +89,15 @@ def test_only_marked_frames_contribute_and_sample_stops_early(split):
         "satellites",
     }
     assert all(type(n) is int for n in result["stats"].values())
+    assert result["clock"] == {"sat_lock": False, "pll_lock": False, "loss_count": 1}
+    assert result["receiver_data"] is True
     assert "private" not in json.dumps(result)
 
 
 def test_partial_sample_is_distinct_from_no_fix_or_zero_reported_satellites():
     missing = ubx.read_telemetry(Reports([]))
     assert not missing["available"] and "No clock reports" in missing["note"]
+    assert missing["receiver_data"] is None and all(v is None for v in missing["clock"].values())
     idle = ubx.read_telemetry(Reports([b"\0\x04" + sat(0)]))
     assert not idle["available"] and "No UBX stream" in idle["note"]
     assert idle["seen"] is idle["used"] is idle["fix"] is None
@@ -105,6 +110,36 @@ def test_partial_sample_is_distinct_from_no_fix_or_zero_reported_satellites():
     invalid = sample(sat() + pvt(0, False))
     assert invalid["fix"] == "no fix" and invalid["fix_ok"] is False
     assert invalid["used"] == 1
+    assert sample(pvt(0, True))["fix_ok"] is False
+
+
+def test_clock_flags_and_receiver_fix_remain_independent():
+    frames = [b"\0\x03", *packets(pvt() + sat())]
+    frames[-1] = b"\2\x81" + frames[-1][2:]
+    result = ubx.read_telemetry(Reports(frames))
+    assert result["clock"] == {"sat_lock": False, "pll_lock": True, "loss_count": 2}
+    assert result["fix"] == "3D" and result["fix_ok"] is True
+
+
+@pytest.mark.parametrize("frames", [[], [b"\x01"], [b"\x00\x80"], [bytes(65)], [b"\3\x01"]])
+def test_no_polls_without_a_receiver_capable_report(frames):
+    result = ubx.read_telemetry(
+        Reports(frames), ask=lambda _: pytest.fail("sent a query without report capacity")
+    )
+    assert not result["available"] and result["fix"] is None
+    if frames == [b"\3\x01"]:
+        assert "Two-byte" in result["note"] and result["receiver_data"] is False
+        assert result["clock"] == {"sat_lock": False, "pll_lock": True, "loss_count": 3}
+    else:
+        assert result["receiver_data"] is None
+
+
+def test_poll_time_counts_against_the_sample_deadline():
+    stream = Reports([bytes(64)] * 2)
+    asked = []
+    ubx.read_telemetry(stream, ask=asked.append, clock=iter([0, 0, 1.95, 2.01]).__next__)
+    assert asked == [ubx.NAV_PVT]
+    assert stream.waits == [2.0]
 
 
 def test_bad_messages_resynchronise_without_decoding_nested_data():

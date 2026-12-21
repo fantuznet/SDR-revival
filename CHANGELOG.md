@@ -11,7 +11,25 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- The clock panel can ask a compatible receiver once. Receiver fix,
+  clock GPS and PLL flags remain separate. The Linux comparison tool now
+  accepts the companion `lbe142x` reader for numbered reports.
+- The OpenWebRX+ bridge exports the latest 32 listener and restart events.
+- `sdrdsp tetra verify` checks a saved scan against an independent
+  reference. The DMR panel and CLI check recorded channel sync, relative
+  slots and colour codes. Live DMR remains deferred.
+
+### Fixed
+
+- Clock commands reject missing, all-zero and duplicate serials and
+  incomplete inventories. Status remains available.
+- An existing OpenWebRX+ listener hold survives a missed metrics poll.
+  The bridge rechecks the assignment after login and before each removal.
+- The kiosk waits for the initial recording count before loading the saved
+  waterfall and retries briefly when another scan is using the catalogue.
+  A stalled request no longer prevents future updates.
 
 ## [0.19.1] - 2026-12-20
 

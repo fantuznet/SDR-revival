@@ -88,12 +88,17 @@ restarts only when nothing gentler is safe:
 | Change | What sdrbox does |
 | --- | --- |
 | A radio leaves OpenWebRX+ (its station stops, **Free**, or another station takes the radio) | With an OpenWebRX+ login: removes that device live, the same request as **Remove device** in OpenWebRX+'s settings. Listeners on the other devices stay. Without a login, or if the removal fails: writes `settings.json` and restarts at once, as before. Two programs must never hold one radio, so this never waits. |
-| A radio joins OpenWebRX+, or a station's bands change | Waits while listeners are connected (count from OpenWebRX+'s public `/metrics.json`), then writes and restarts once. It waits at most `hold:` (10 minutes by default); **Sync now** applies it at once. With no listener, or when OpenWebRX+ does not answer, it applies at once. |
+| A radio joins OpenWebRX+, or a station's bands change | Waits while listeners are connected (count from OpenWebRX+'s public `/metrics.json`), then writes and restarts once. It waits at most `hold:` (10 minutes by default); **Sync now** applies it at once. A zero count releases the change. If the first poll fails, the bridge applies the change so an offline service can start. If a later poll fails during a hold, the original deadline still applies. |
 | Nothing in the device list changed (reformatted JSON, unrelated web edits) | Nothing. |
 | An install or update run | Recreates the container only when the compose file or image changed (`openwebrx_apply` in `scripts/lib.sh`). |
 
-The dashboard's bridge panel shows a held change ("Change held: 2
-listener(s) connected"), the deadline, and the last live removal.
+The dashboard's bridge panel shows the deadline for a held change and the
+last live removal. If the listener count becomes unavailable during a hold,
+the panel marks the last count as stale. The bridge checks again every 20
+seconds, or sooner at the deadline. A newer station change takes precedence
+over an outstanding poll. The bridge checks assignments again after login
+and before each live removal. If a station has already reclaimed the
+radio, the pending removal is discarded.
 
 **Local bridge account.** When OpenWebRX+ is running, `01-install.sh` and
 `12-openwebrx.sh` can create the OpenWebRX+ user `sdrbox` and save its
@@ -135,6 +140,28 @@ device live and checks that the other device, the settings and another admin
 session are untouched; the job only warns when Docker Hub refuses the image).
 Not yet tried on a box with real radios. A failed live removal falls back to
 the restart and says so in the Decoded feed.
+
+## Check listener continuity
+
+Select **Download listener report** in the dashboard's **OpenWebRX+ bridge**
+panel before and after the [two-radio test](field-checklist.md#3-keep-an-openwebrx-listener-connected)
+for [#204](https://github.com/fantuznet/SDR-revival/issues/204).
+The download reads the last 32 bridge decisions from memory via
+`GET /api/openwebrx/continuity.json`. It makes no request to OpenWebRX+.
+Leave **Sync now** alone during the test, as it overrides a hold.
+
+| Step | Expected evidence |
+| --- | --- |
+| Keep listening on A and free B | `live_request_ok` and no restart event. Confirm that audio on A continues. |
+| Start B again while listening | `hold_started` with a positive listener count. A missed poll produces `metrics_lost` without resetting the deadline. |
+| Leave A, or wait out the hold in a separate test | `listeners_left` or `hold_expired`, then one `restart_requested` for systemd or `restart_command_ok` for a successful direct command. |
+
+The report records sequence numbers, elapsed milliseconds since the bridge
+started, listener counts and event names. It omits radio identities, addresses,
+paths, commands and credentials. Check `demo` and `truncated` before comparing
+results. A controller restart clears the history. Verify actual restarts in
+the service journal and check audio separately. A successful request alone
+cannot establish listener continuity.
 
 ## Why a restart, not a live reload
 
