@@ -11,7 +11,7 @@ services:
   tar1090:
     # Upstream publishes only :latest and per-commit tags, so the digest pins it.
     # Dependabot proposes new digests (.github/dependabot.yml).
-    image: ghcr.io/sdr-enthusiasts/docker-tar1090:latest@sha256:efa783a8ef42f57d8ca71b29bfe61d63db1b683eff87b72e305b5250642850c0
+    image: ghcr.io/sdr-enthusiasts/docker-tar1090:latest@sha256:089327c3a9d3ff191bda5079611004943e2e0de0bd60b98364e752d9c479c292
     container_name: tar1090
     restart: unless-stopped
     env_file: .env
