@@ -96,7 +96,9 @@ The dashboard's bridge panel shows the deadline for a held change and the
 last live removal. If the listener count becomes unavailable during a hold,
 the panel marks the last count as stale. The bridge checks again every 20
 seconds, or sooner at the deadline. A newer station change takes precedence
-over an outstanding poll.
+over an outstanding poll. The bridge checks assignments again after login
+and before each live removal. If a station has already reclaimed the
+radio, the pending removal is discarded.
 
 **Local bridge account.** When OpenWebRX+ is running, `01-install.sh` and
 `12-openwebrx.sh` can create the OpenWebRX+ user `sdrbox` and save its

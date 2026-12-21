@@ -1199,31 +1199,37 @@ class Bridge(Extension):
         finally:
             self._sync_lock.release()
 
-    def _remove_live(self, sdrs: dict[str, Any], generation: int) -> None:
+    def _owns_sync(self, stage: str, generation: int) -> bool:
+        """Under _lock, a newer station event supersedes even Sync now or a check."""
+        owner = threading.current_thread() if stage == "sync" else None
+        return generation == self._generation and self._timers.get("sync") is owner
+
+    def _remove_live(self, sdrs: dict[str, Any], stage: str, generation: int) -> None:
         """Take devices away from a running OpenWebRX+ without a restart."""
         current = read_settings(self.bridge.settings)
         gone = leaving(current, sdrs)
         if not gone or not self.client.can_remove:
             return
 
-        def current_generation():
+        def current_assignment():
             with self._lock:
-                return generation == self._generation
+                return self._owns_sync(stage, generation)
 
         # _sync_lock serializes bridge operations. Keep stop() and event handlers
         # responsive while a slow server answers, and recheck before each removal.
-        if not current_generation():
+        if not current_assignment():
             return
-        ok, detail = self.client.remove(gone, current=current_generation)
-        if not current_generation():
-            return
-        self._record("live_request_ok" if ok else "live_request_failed")
-        self.last_live = {
-            "time": time.time(),
-            "ok": ok,
-            "detail": detail,
-            "devices": [dev[:MAX_DEVICE_ID_CHARS] for dev in gone[:MAX_LIVE_REMOVALS]],
-        }
+        ok, detail = self.client.remove(gone, current=current_assignment)
+        with self._lock:
+            if not self._owns_sync(stage, generation):
+                return
+            self._record("live_request_ok" if ok else "live_request_failed")
+            self.last_live = {
+                "time": time.time(),
+                "ok": ok,
+                "detail": detail,
+                "devices": [dev[:MAX_DEVICE_ID_CHARS] for dev in gone[:MAX_LIVE_REMOVALS]],
+            }
         if not ok:
             self.manager.feed.append(
                 {
@@ -1238,24 +1244,26 @@ class Bridge(Extension):
             self._record(reason)
             self.held = None
 
-    def _should_hold(self, sdrs: dict[str, Any], stage: str) -> bool:
-        """Hold a change that only adds while listeners are connected."""
+    def _poll_listeners(
+        self, sdrs: dict[str, Any], stage: str, generation: int
+    ) -> tuple[float, int | None] | None:
+        """Collect the start time and count for an additive change without changing the hold."""
         if stage != "sync" or not self.bridge.restart or self.bridge.hold <= 0:
-            self._release_hold("hold_cancelled")
-            return False
+            return None
         current = read_settings(self.bridge.settings)
         if merge(current, sdrs) == current or leaving(current, sdrs):
-            self._release_hold("hold_cancelled")  # nothing to do, or a radio must leave now
-            return False
-        if not self.held:
-            self._hold_started = time.monotonic()
-        if time.monotonic() - self._hold_started >= self.bridge.hold:
-            self._release_hold("hold_expired")
-            return False
-        users = self.client.listeners()
+            return None  # nothing to do, or a radio must leave now
         with self._lock:
-            if self._timers.get("sync") is not threading.current_thread():
-                return False  # discard obsolete counts and preserve any previous hold
+            if not self._owns_sync(stage, generation):
+                return None
+        started = self._hold_started if self.held else time.monotonic()
+        if time.monotonic() - started >= self.bridge.hold:
+            return started, None
+        return started, self.client.listeners()
+
+    def _should_hold(self, started: float, users: int | None) -> bool:
+        """Apply a current poll under _lock, including time spent waiting for metrics."""
+        self._hold_started = started
         if time.monotonic() - self._hold_started >= self.bridge.hold:
             self._release_hold("hold_expired")
             return False
@@ -1270,9 +1278,7 @@ class Bridge(Extension):
             # A missed poll cannot tell us that the last known listener left.
             if not self.held["stale"]:
                 self._record("metrics_lost")
-            self.held = {**self.held, "stale": True}
-            return True
-        if not self.held:
+        elif not self.held:
             self._record("hold_started", users)
         elif self.held["stale"]:
             self._record("metrics_restored", users)
@@ -1284,8 +1290,8 @@ class Bridge(Extension):
         self.held = {
             "since": since,
             "until": since + self.bridge.hold,
-            "listeners": users,
-            "stale": False,
+            "listeners": users if users is not None else self.held["listeners"],
+            "stale": users is None,
         }
         return True
 
@@ -1294,12 +1300,6 @@ class Bridge(Extension):
         assigned = self.assigned()
         sdrs, errors, warnings = render(assigned, self.bridge)
         changed = False
-        if stage == "now":
-            stage = "sync"
-            self._release_hold("hold_overridden")  # Sync now applies a held change
-            force = True
-        else:
-            force = False
         folder = self.bridge.settings.parent
         if not folder.is_dir() and not sdrs:
             # OpenWebRX+ not set up (yet) and nothing to give it: not an error.
@@ -1310,21 +1310,20 @@ class Bridge(Extension):
         else:
             try:
                 if stage != "confirm":
-                    self._remove_live(sdrs, generation)
-                    if generation != self._generation:
-                        return {"changed": False, **self.status()}
-                hold = not force and self._should_hold(sdrs, stage)
-                # A station may change during a slow metrics request. A
-                # replacement debounce owns the newer assignment. Never
-                # publish this stale snapshot or replace its timer with a poll.
+                    self._remove_live(sdrs, stage, generation)
+                poll = self._poll_listeners(sdrs, stage, generation)
+                # Commit the hold decision and settings only for the assignment
+                # that still owns the sync, even when no metrics were needed.
                 with self._lock:
-                    if generation != self._generation or (
-                        stage == "sync"
-                        and not force
-                        and self._timers.get("sync") is not threading.current_thread()
-                    ):
+                    if not self._owns_sync(stage, generation):
+                        if self._timers.get("check") is threading.current_thread():
+                            self._arm(0.5, stage)  # keep a check across a no-op reload
                         return {"changed": False, **self.status()}
-                    if hold:
+                    if poll is None:
+                        self._release_hold(
+                            "hold_overridden" if stage == "now" else "hold_cancelled"
+                        )
+                    elif self._should_hold(*poll):
                         left = self._hold_started + self.bridge.hold - time.monotonic()
                         self._arm(max(0, min(HOLD_POLL, left)), "sync")
                         self.last_sync = time.time()
