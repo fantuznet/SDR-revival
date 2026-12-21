@@ -38,6 +38,8 @@ and adds signal checks for saved TETRA scans and DMR recordings.
 
 ### Fixed
 
+- The system report now subtracts elapsed time from its probe budget,
+  avoiding a rounding error seen on Windows.
 - Clock commands reject missing, all-zero and duplicate serials and
   incomplete inventories. Status remains available.
 - An existing OpenWebRX+ listener hold survives a missed metrics poll.
