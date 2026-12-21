@@ -207,6 +207,8 @@ for f in /usr/bin/sdrbox /usr/bin/sdrdsp /usr/bin/sdr-record /usr/bin/sdr-check 
          /usr/lib/python3/dist-packages/sdrbox/static/hamwx.js \
          /usr/lib/python3/dist-packages/sdrbox/static/login.js /usr/lib/python3/dist-packages/sdrdsp/rfmap/repeaters.py \
          /usr/lib/python3/dist-packages/sdrbox/static/gnss.js /usr/lib/python3/dist-packages/sdrbox/static/rfmap.js \
+         /usr/lib/python3/dist-packages/sdrbox/dmr.py /usr/lib/python3/dist-packages/sdrbox/static/dmr.js \
+         /usr/lib/python3/dist-packages/sdrdsp/dmr/recording.py /usr/lib/python3/dist-packages/sdrdsp/dmr/receiver.py \
          /usr/lib/python3/dist-packages/sdrdsp/__main__.py /usr/lib/sdr-box/scripts/record-iq.sh /usr/lib/sdr-box/scripts/direwolf-rx.conf \
          /usr/lib/systemd/system/sdrbox.service /usr/lib/systemd/system/sdrbox-firstboot.service \
          /usr/lib/systemd/system/sdr-healthcheck.service /usr/lib/systemd/system/sdr-healthcheck.timer \

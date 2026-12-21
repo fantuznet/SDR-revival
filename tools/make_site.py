@@ -369,6 +369,7 @@ ONCE = [
     # answer the demo request with the recorded no-data response.
     "/api/invent",
     "/api/invent/files",
+    "/api/dmr/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.

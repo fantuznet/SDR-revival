@@ -27,6 +27,7 @@
     python3 -m sdrdsp rfmap   sites --freq 145M          # quiet receive sites from open data
     python3 -m sdrdsp spacewx                            # SFI, Kp, flares, band outlook, grey line
     python3 -m sdrdsp gps     snap hackrf --out /srv/sdr/gps   # GPS satellites, radio clock (ppm)
+    python3 -m sdrdsp dmr     scan rec.sigmf-meta        # DMR base station sync on one channel
     python3 -m sdrdsp tetra   scan rec.sigmf-meta        # TETRA networks, cells, load, encryption flags
     python3 -m sdrdsp hub     fetch swpc-xray            # public data in, your data out (opt-in)
 
@@ -840,8 +841,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_gps(sub)
 
+    from .dmr.cli import add_parser as add_dmr
     from .tetra.cli import add_parser as add_tetra
 
+    add_dmr(sub)
     add_tetra(sub)
 
     from .spacewx import add_parser as add_spacewx

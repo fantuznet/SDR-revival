@@ -683,6 +683,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--baud", default="auto", choices=["auto", "512", "1200", "2400"])
     g.add_argument("--max-seconds", type=float, default=3600.0)
     g.add_argument("--decoders", default="pocsag", help="comma separated: pocsag,flex,selcall")
+    dm = sub.add_parser("dmr-scan")
+    dm.add_argument("input")
+    dm.add_argument("--freq")
+    sub.add_parser("dmr-demo")
     t = sub.add_parser("tetra-scan")
     t.add_argument("input")
     t.add_argument("--max", type=int, default=16)
@@ -719,6 +723,14 @@ def _answer(a) -> dict:
     elif a.what == "pagers":
         decoders = [d.strip() for d in str(a.decoders).split(",") if d.strip()]
         out = pagers_file(a.input, a.freq, a.baud, a.max_seconds, decoders)
+    elif a.what == "dmr-scan":
+        from .dmr.recording import scan as dmr_scan
+
+        out = dmr_scan(a.input, a.freq)
+    elif a.what == "dmr-demo":
+        from .dmr.demo import demo as dmr_demo
+
+        out = dmr_demo()
     elif a.what == "tetra-scan":
         from .tetra import scan as tetra_scan
 

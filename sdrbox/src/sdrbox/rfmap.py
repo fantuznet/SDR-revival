@@ -64,7 +64,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from .invent import PanelError, Slot, sdrdsp_json
+from .invent import PanelError, Slot, sdrdsp_json, slot_owner
 from .rfmap_inputs import input_stamp
 
 # What `sdrdsp rfmap-fetch` says when it cannot reach Overpass, and what the panel shows.
@@ -128,28 +128,8 @@ class _MapCache:
 
 
 async def _map_for_request(request, slot: Slot, compute, *args):
-    """A cached replacement never starts another worker to stop the old one.
-    Stop only the disconnected viewer's calculation, even across tabs.
-    """
-    owner = threading.Event()
-
-    async def disconnect():
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
-        owner.set()
-        await asyncio.to_thread(slot.cancel, owner)
-
-    watcher = asyncio.create_task(disconnect())
-    try:
+    async with slot_owner(request, slot) as owner:
         return await asyncio.to_thread(compute, *args, owner=owner)
-    except asyncio.CancelledError:
-        owner.set()
-        await asyncio.shield(asyncio.to_thread(slot.cancel, owner))
-        raise
-    finally:
-        watcher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watcher
 
 
 def make_extension(args, config, manager):
