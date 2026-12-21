@@ -102,6 +102,39 @@ give each radio its own slice.
 made-up carrier (SigMF). With `--bits FILE` it also writes the bit stream
 one byte per bit, which osmo-tetra's `tetra-rx` reads directly.
 
+## Compare a scan with an independent GPSDO reading
+
+Use an authorised recording and measure the receiver error against a
+known reference independently, at the same settings. The example assumes
+a HackRF at 32 dB and a receiver reading 0.1 ppm high. Substitute the
+actual values. A GPS fix or PLL flag alone cannot establish a 0 ppm error.
+
+```sh
+sdrdsp tetra scan /srv/sdr/tetra.sigmf-meta > scan.json
+sdrdsp tetra verify scan.json --source recording --radio hackrf --gain-db 32 --gpsdo-ppm 0.1
+```
+
+The sign matches the scan. A measured frequency above the advertised
+main carrier gives a positive error. The verifier recomputes ppm from
+those two frequencies for each main carrier with at least two valid BSCH
+decodes, MCC/MNC and SYSINFO. It ignores the scan's rounded ppm summary.
+Check the reported network against the expected network separately.
+
+| Result | Interpretation |
+| --- | --- |
+| `pass` (exit 0) | At least one eligible carrier. All agree with the reference within 0.5 ppm, inclusive. |
+| `fail` (exit 1) | All eligible carriers differ by more than 0.5 ppm. |
+| `inconclusive` (exit 1) | Missing `--gpsdo-ppm`, no eligible carrier, or conflicting measurements. |
+| Input error (exit 2) | Check the JSON, gain, reference and input limits. |
+
+Use `--source synthetic` for generated samples. The source, radio family,
+gain and independent reference are operator declarations. The command
+opens only the saved scan (regular file, at most 256 KiB and 64 carrier
+rows). It cannot certify the hardware or recording origin. The full scan
+contains the recording path. Keep it private and review even the smaller
+comparison report for local restrictions before sharing. See the
+[field checklist](field-checklist.md) for the remaining evidence.
+
 ## Dashboard
 
 The **TETRA networks** panel on the Decoders page:
@@ -141,5 +174,6 @@ Ideas taken: osmo-tetra's soft bit stream format for interoperability
   ([#202](https://github.com/fantuznet/sdr-revival/issues/202)).
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
-* DMR: the design keeps a place for it (a monitor per system behind the
-  same panel), not started.
+* Live DMR monitoring awaits the TETRA field check. The experimental
+  [DMR recording monitor](dmr.md) checks sync and relative slot activity
+  offline.
