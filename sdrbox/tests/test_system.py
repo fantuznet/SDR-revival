@@ -1,5 +1,6 @@
 """The System page's API (sdrbox/system.py): read-only panels, guarded actions."""
 
+import math
 import os
 import sqlite3
 import threading
@@ -206,13 +207,20 @@ def test_windows_says_linux_only(client, tmp_path, monkeypatch):
     assert not (tmp_path / "backups").exists() or list((tmp_path / "backups").iterdir()) == []
 
 
-def test_report_probes_share_one_time_budget():
+def test_report_probes_share_one_time_budget(monkeypatch):
+    # Two reads can observe the same tick. At this tick, adding 1.5 to the
+    # absolute clock crosses 512 and rounding used to inflate the budget.
+    now = math.nextafter(511.0, 0.0)
+    monkeypatch.setattr(system, "time", SimpleNamespace(monotonic=lambda: now))
     calls = []
     runner = system.deadline_runner(1.5, run=lambda argv, t: calls.append(t) or (0, "ok"))
-    assert runner(["x"], 20)[0] == 0 and calls[0] <= 1.5
-    time.sleep(0.6)
+    assert runner(["x"], 20)[0] == 0 and calls == [1.5]
+    now += 0.25
+    assert runner(["x"], 20)[0] == 0 and calls[-1] == 1.25
+    assert runner(["x"], 0.5)[0] == 0 and calls[-1] == 0.5
+    now += 0.25
     code, text = runner(["x"], 20)
-    assert code == 124 and "time limit" in text and len(calls) == 1
+    assert code == 124 and "time limit" in text and len(calls) == 3
 
 
 def test_one_job_at_a_time():

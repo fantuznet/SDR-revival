@@ -296,10 +296,12 @@ def deadline_runner(budget: float, run=None):
     from . import doctor
 
     run = run or doctor.run
-    end = time.monotonic() + budget
+    started = time.monotonic()
 
     def runner(argv: Sequence[str], timeout: float) -> tuple[int, str]:
-        left = end - time.monotonic()
+        # Subtract elapsed time so rounding an absolute deadline cannot
+        # give the first probe more than the entire report budget.
+        left = budget - (time.monotonic() - started)
         if left <= 1:
             return 124, "(skipped: the report's time limit was reached)"
         return run(argv, min(timeout, left))

@@ -140,11 +140,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.19.1` below when a newer release is available. On Ubuntu, enable universe
+`v0.20.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.19.1 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.20.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -157,7 +157,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.19.1          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.20.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs

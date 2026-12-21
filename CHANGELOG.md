@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.20.0] - 2026-12-21
+
+[SDR box v0.20.0](docs/releases/v0.20.0.md) separates the GPS receiver
+fix from the clock's lock indicators, helps diagnose listener interruptions
+and adds signal checks for saved TETRA scans and DMR recordings.
+
 ### Added
 
 - The clock panel can ask a compatible receiver once. Receiver fix,
@@ -20,16 +28,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - `sdrdsp tetra verify` checks a saved scan against an independent
   reference. The DMR panel and CLI check recorded channel sync, relative
   slots and colour codes. Live DMR remains deferred.
+- The [field checklist](docs/field-checklist.md) records what was verified
+  in simulation and what still needs physical equipment.
+
+### Changed
+
+- The ADS-B map uses an updated, pinned tar1090 container image.
+- CI updates Ruff, PyYAML, Hypothesis and the GitHub Pages upload action.
 
 ### Fixed
 
+- The system report now subtracts elapsed time from its probe budget,
+  avoiding a rounding error seen on Windows.
 - Clock commands reject missing, all-zero and duplicate serials and
   incomplete inventories. Status remains available.
 - An existing OpenWebRX+ listener hold survives a missed metrics poll.
   The bridge rechecks the assignment after login and before each removal.
 - The kiosk waits for the initial recording count before loading the saved
   waterfall and retries briefly when another scan is using the catalogue.
-  A stalled request no longer prevents future updates.
+  A stalled request no longer prevents future updates
+  ([#218](https://github.com/fantuznet/SDR-revival/issues/218)).
 
 ## [0.19.1] - 2026-12-20
 

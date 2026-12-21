@@ -44,7 +44,13 @@ bearings, conducted band-edge measurements and physical voltage checks
 need field evidence. Read-only transmit history and offline preview
 precede any proposal for scheduled transmission.
 
-## Baseline in v0.19.1
+## Baseline in v0.20.0
+
+[SDR box v0.20.0](releases/v0.20.0.md) adds GPSDO identity checks,
+a receiver query in the clock panel, OpenWebRX+ continuity reports,
+verification of TETRA scans and a DMR recording check. The next field
+checks cover clock readings, uninterrupted audio during a station change
+and comparison against authorised recordings.
 
 [SDR box v0.19.1](releases/v0.19.1.md) makes the DAB+ clock check hold when
 two transmitters take turns, reads satellites from an LBE-1418 on request and
