@@ -80,6 +80,10 @@ The saved waterfall checks for new recordings every five minutes. At startup
 it skips the extra scan if the box reports a complete, empty catalogue. If
 the box is busy, each request gets up to two retries, waiting one to five
 seconds each. Longer waits defer to the next scheduled refresh.
+The initial status and feed requests share a 10-second timeout. Live updates
+can start even if either stalls. A saved waterfall refresh gets 150 seconds
+in total, including retries and reading the response. If it times out, the
+kiosk keeps the last image and tries again on the next scheduled refresh.
 
 SPI screens need a DRM driver overlay (the kind that makes a `/dev/dri/card`
 device; the named `spi-*` panels add `drm`). Old framebuffer-only drivers

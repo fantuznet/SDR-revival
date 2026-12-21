@@ -26,10 +26,10 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - Clock commands reject missing, all-zero and duplicate serials and
   incomplete inventories. Status remains available.
 - An existing OpenWebRX+ listener hold survives a missed metrics poll.
-  A late poll cannot replace a newer station change.
-
+  The bridge rechecks the assignment after login and before each removal.
 - The kiosk waits for the initial recording count before loading the saved
   waterfall and retries briefly when another scan is using the catalogue.
+  A stalled request no longer prevents future updates.
 
 ## [0.19.1] - 2026-12-20
 
