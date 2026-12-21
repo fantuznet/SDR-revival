@@ -26,8 +26,10 @@
         : '<span class="muted">No device assigned to OpenWebRX+.</span>';
       // Issue 116: a held change waits for listeners; removals may go live.
       const h = b.held;
-      const held = h ? `<div class="small" style="color:var(--warn);margin-top:6px">Change held: ${esc(String(h.listeners))} listener(s) connected. ` +
-        `Applied when they leave, at the latest ${esc(sdrbox.when(h.until))}. Sync now applies it at once.</div>` : "";
+      const held = h ? `<div class="small" style="color:var(--warn);margin-top:6px">Change held until listeners leave or ${esc(sdrbox.when(h.until))}. ` +
+        (h.stale ? `Metrics unavailable. The last count was ${esc(String(h.listeners))}. `
+          : `${esc(String(h.listeners))} listener(s) connected. `) +
+        "Sync now applies the change immediately.</div>" : "";
       const l = b.last_live;
       const live = !b.live_removal ? '<span class="muted">off (restart instead; see docs)</span>'
         : !l ? "on, not used yet"
@@ -40,15 +42,17 @@
         <table class="small" style="margin-top:8px">
           <tr><td class="muted">Settings</td><td><code>${esc(b.settings)}</code></td></tr>
           <tr><td class="muted">Last check</td><td>${esc(ago(b.last_sync))}${b.pending ? ' <span class="tag">pending</span>' : b.verifying ? ' <span class="tag">checking device list</span>' : ""}</td></tr>
-          <tr><td class="muted">Last write</td><td>${b.last_write ? esc(ago(b.last_write)) : b.last_sync ? "not needed, file up to date" : "never"}</td></tr>
-          <tr><td class="muted">Last restart</td><td>${restart}</td></tr>
+          <tr><td class="muted">Last write</td><td>${b.last_write ? esc(ago(b.last_write)) : h ? "waiting for listeners" : b.last_sync ? "not needed, file up to date" : "never"}</td></tr>
+          <tr><td class="muted">${b.restart === "request" ? "Last restart request" : "Last restart"}</td><td>${restart}</td></tr>
           <tr><td class="muted">Restart with</td><td><code>${esc(b.restart || "(none)")}</code></td></tr>
           <tr><td class="muted">Live removal</td><td>${live}</td></tr>
-          <tr><td class="muted">Hold for listeners</td><td>${b.hold ? esc(Math.round(b.hold / 60) + " min at most") : "off"}</td></tr>
+          <tr><td class="muted">Hold for listeners</td><td>${b.hold ? esc((b.hold % 60 ? b.hold + " s" : b.hold / 60 + " min") + " at most") : "off"}</td></tr>
         </table>
         ${held}
         ${problems ? `<div class="small" style="margin-top:6px">${problems}</div>` : ""}
-        <div class="row"><button onclick="sdrbox.post('/api/openwebrx/sync')">Sync now</button></div>`);
+        <div class="row"><button onclick="sdrbox.post('/api/openwebrx/sync')">Sync now</button>
+          <a href="/api/openwebrx/continuity.json" download="sdrbox-openwebrx.json">Download listener report</a>
+        </div>`);
     },
   });
 })();
