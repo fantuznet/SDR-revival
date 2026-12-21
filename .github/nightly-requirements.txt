@@ -1,7 +1,7 @@
 # Pinned test tools for the nightly workflow (and handy locally); Dependabot
 # keeps them current. Property tests (hypothesis) run in every pull request
 # too, through sdrbox's "test" extra.
-hypothesis==6.173.3
+hypothesis==6.177.1
 pytest-randomly==5.1.0
 pytest-repeat==0.9.4
 mutmut==3.10.0
