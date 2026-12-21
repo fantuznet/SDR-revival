@@ -1,0 +1,140 @@
+# Field checklist for clock, listener and TETRA tests
+
+Use one copy per run. The steps target SDR box 0.19.1 and the companion
+lbgpsdo tools. Mark each result **pass**, **fail**, **inconclusive** or
+**not run**. Label simulated results separately. See [evidence levels](support-levels.md).
+
+**Clock writes are on hold.** Keep output settings, firmware, antenna,
+bias power and cabling unchanged. Do not interrupt an in-service reference.
+Only run the station and radio checks on equipment reserved for the test.
+
+| Record locally | Result |
+| --- | --- |
+| UTC start and end, OS, kernel, architecture | |
+| Package versions, source revision if applicable | |
+| Clock model, USB product ID, raw bcdDevice, firmware shown by each tool | |
+| Radio, driver, gain, reference source and load | |
+| Expected result, actual result, reproduction count | |
+
+On Debian, use `dpkg-query -W sdr-box sdrbox sdrdsp` and `uname -srmo`.
+Keep serials, USB paths, coordinates, backups, credentials and recordings
+private. Share only the observations needed to reproduce the result.
+
+## 1. Read the reference on Debian
+
+[Hardware #191](https://github.com/fantuznet/SDR-revival/issues/191) ·
+[Lock disagreement #207](https://github.com/fantuznet/SDR-revival/issues/207) ·
+[Telemetry #208](https://github.com/fantuznet/SDR-revival/issues/208)
+
+- [ ] Use one clock and one reader at a time. Run `sdrbox gpsdo status`
+  as the regular user. Confirm the expected model and identity locally.
+  If the serial is missing, all zeros, duplicated or unexpected, save the
+  observation and stop. Record USB resets separately.
+- [ ] For an LBE-1418, compare report 9 settings with an independent
+  reading, ideally the vendor utility. Close one tool before opening the
+  next. Record the configured outputs, drive and enable state before and
+  after testing. Stop on any unexpected change.
+- [ ] Record the GPS flag, PLL lock and loss counter independently. Check
+  whether the dashboard and CLI agree at the same time. Raw USB `0x0117`
+  appears as 1.17 in SDR box 0.19.1. A different display alone cannot
+  establish a firmware change.
+- [ ] On an LBE-1418 or Mini, try the passive **Spectrum & RF → Clock
+  reference → Read satellites** or `sdrbox gpsdo telemetry`. An empty
+  sample is possible on a healthy LBE-1418. Record it as unavailable.
+- [ ] Skip this step under a passive USB policy.
+  The optional `sdrbox gpsdo telemetry --ask` sends up to three receiver
+  queries without changing settings. Use it only on a known compatible
+  unit. Skip it on firmware 1.05. Note the fix type, validity, satellites
+  used and seen, or the reason no data was available. A decoded message
+  can report an invalid fix. See [telemetry](bodnar-telemetry.md).
+- [ ] Log the observed [reference at each radio](clock-reference.md)
+  separately. A GPS fix, a PLL flag and a configured 10 MHz output cannot
+  verify the signal at a radio. A PortaPack can supply its own clock.
+  If already streaming, note EXT, PPK or HRF on its screen. Leave unknown
+  values unknown. Do not reconnect an Airspy to investigate USB failures
+  during this run.
+
+## 2. Check the companion tools
+
+[Desktop #10](https://github.com/fantuz/lbgpsdo/issues/10) ·
+[Windows #17](https://github.com/fantuz/lbgpsdo/issues/17) ·
+[Receiver controls #23](https://github.com/fantuz/lbgpsdo/pull/23)
+
+Record Linux, Windows and macOS separately. Use the matching
+[companion build](https://github.com/fantuz/lbgpsdo/releases) and
+verify its checksum. Use a verified local
+serial in place of `SERIAL`. Keep simulation off for physical checks.
+
+- [ ] LBE-1418 or Mini. Record `lbgpsdo --version`, `lbgpsdo list`,
+  `lbgpsdo status -s SERIAL --check` and
+  `lbgpsdo detail -s SERIAL --json`. Keep the full output local.
+  Compare settings again after closing the desktop app.
+- [ ] If receiver queries are allowed, compare
+  `lbgpsdo status -s SERIAL --receiver --check` with the previous check.
+  A valid receiver fix can override the clock GPS flag in this second
+  check. The PLL must still be locked. Record both results and any
+  disagreement. Exit 0 means the selected check passed, 3 means unlocked.
+- [ ] If receiver queries are allowed, use a desktop build containing #23.
+  Confirm the selected clock,
+  output settings, loss counter and live GPS and PLL indications.
+  The app can query compatible receivers automatically. On an LBE-1418
+  with firmware 1.05, wait over a minute after detection. Both **Read
+  receiver now** and **every minute** should be disabled and the age
+  should say **not available on this clock**. On a supported clock the
+  controls should be usable. Never unplug a live reference to test this.
+- [ ] LBE-1420, 1421 or 1423. Use `lbe142x list`,
+  `lbe142x status -s SERIAL --check` and
+  `lbe142x detail -s SERIAL --json`. Check the numbered status report
+  (0x4B) on Windows separately from the classic clock. Compare only
+  [fields supported by that model](bodnar-142x.md).
+- [ ] For a separate **simulated** desktop run, use
+  `lbgpsdo-gui --smoke-test` or `lbgpsdo-gui --simulate fw105`.
+  Keep real clocks disconnected from the simulator host. Simulation in
+  the classic utility does not apply to the separate `lbe142x` CLI.
+
+## 3. Keep an OpenWebRX+ listener connected
+
+[Listener hold #204](https://github.com/fantuznet/SDR-revival/issues/204)
+
+- [ ] Reserve two radios, A and B. Confirm **Live removal** is on and
+  [listener hold](openwebrx-devices.md#fewer-restarts) is enabled.
+  Check `stat -c '%U %a' /etc/sdrbox/openwebrx-login` for `sdr 600`.
+  Leave the file contents private.
+- [ ] Listen on A, record the start time and select **Free** on B.
+  Expect a live removal message and continuous audio on A. Check
+  `journalctl -u sdrbox-openwebrx-restart --since '10 minutes ago' --no-pager`
+  against the test timestamps. There should be no restart during removal.
+- [ ] Start B's station again while A is listening. Expect **Change held**.
+  Disconnect the test listener. Verify one restart and B's return.
+  In a separate isolated run, hold the listener to check the configured
+  timeout (ten minutes by default). Record any interruption before the expected restart.
+- [ ] Restore the original station allocation. Log radio stream timeouts
+  separately from bridge restarts.
+
+## 4. Validate a TETRA recording before adding another protocol
+
+[Real carrier #200](https://github.com/fantuznet/SDR-revival/issues/200) ·
+[TETRA guide](tetra.md)
+
+- [ ] Run **Decoders → TETRA networks → Self-test** for a synthetic baseline.
+- [ ] Use an authorised TETRA test signal or recording. Select **Scan a
+  recording** for a 3–4 second sample or **Monitor live** on an idle
+  receiver, then stop it and confirm the radio is released. TETRAPOL
+  cannot serve as a TETRA test source.
+- [ ] Record gain, sample rate and reference evidence. Verify repeated
+  synchronisation, the expected MCC/MNC and valid SYSINFO on the same
+  carrier. Compare with an independent decoder where available.
+- [ ] Check that the absolute difference from an independently established
+  GPSDO reference is at most **0.5 ppm**. If the reference is unverified,
+  report the frequency result as inconclusive. Keep only permitted
+  broadcast metadata in the report.
+
+## Deferred tests
+
+Clock writes, loss-of-signal tests, replugging and firmware changes need
+a separate maintenance decision. Before approving a write, identify one
+device and one supported change, isolate all downstream equipment, verify
+termination, save a fresh backup and agree on recovery and independent
+measurement. A future test must verify read-back, output behaviour, exact
+restoration and lock recovery. Stop on any mismatch. No physical write or
+recovery result follows from this checklist.
