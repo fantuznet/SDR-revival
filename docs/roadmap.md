@@ -5,6 +5,20 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
+## v0.20.0 priorities
+
+Use the [field checklist](field-checklist.md) to distinguish simulated
+checks from observations on a named radio and clock.
+
+| Priority | Acceptance evidence |
+| --- | --- |
+| P0 · Clock identity and lock | Refuse commands on ambiguous or placeholder serials. Display the receiver fix separately from the clock GPS and PLL flags. Investigate [firmware 1.17](https://github.com/fantuznet/SDR-revival/issues/207) with the vendor before a firmware change. |
+| P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
+| P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
+| P1 · TETRA | Verify sync, MCC/MNC and SYSINFO on an authorised recording. Compare each main carrier with an independent reference within 0.5 ppm. |
+| P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
+| P2 · DMR | Compare [recorded sync and colour evidence](dmr.md) with known channels. Defer live reception until TETRA field checks pass. |
+
 ## v0.19.0 hardware reliability and precision timing
 
 [Milestone and open work](https://github.com/fantuznet/SDR-revival/milestone/5)
