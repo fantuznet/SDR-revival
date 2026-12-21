@@ -46,10 +46,12 @@ TRANSIENT='Failed to fetch|Hash Sum mismatch|File has unexpected size|Mirror syn
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 delay="$DELAY"
+ubuntu="${SDRBOX_APT_ETC:-/etc/apt}/sources.list.d/ubuntu.sources"
+scope=()
 for ((i = 1; ; i++)); do
   # stderr goes to a file first and is replayed, so callers that hide
   # stdout (>/dev/null) still see apt's errors.
-  "$REAL" "$@" 2>"$log"
+  "$REAL" "${scope[@]}" "$@" 2>"$log"
   rc=$?
   cat "$log" >&2
   ((rc == 0)) && exit 0
@@ -57,6 +59,15 @@ for ((i = 1; ; i++)); do
   if ((i >= ATTEMPTS)); then
     echo "::error::apt-get $sub failed $i times on mirror or network errors; giving up" >&2
     exit "$rc"
+  fi
+  # Hosted Ubuntu runners also index Microsoft packages. The box needs
+  # none of them. On an isolated 403 retry this update using the signed
+  # Ubuntu sources, without editing the image or changing install commands.
+  if [[ "$sub" == update && -s "$ubuntu" ]] &&
+    grep -Eq '^E: Failed to fetch https://packages[.]microsoft[.]com/.* 403 ' "$log" &&
+    ! grep '^E:' "$log" | grep -Ev '^E: (Failed to fetch https://packages[.]microsoft[.]com/.* 403 |Some index files failed)' >/dev/null; then
+    scope=(-o "Dir::Etc::sourcelist=$ubuntu" -o "Dir::Etc::sourceparts=-")
+    echo "::warning::Microsoft index unavailable. Retrying this update with Ubuntu archives only." >&2
   fi
   echo "::warning::apt-get $sub hit a mirror or network error (try $i of $ATTEMPTS); retrying in ${delay}s" >&2
   if ((i == 2)) && [[ -x "$HARDEN" ]]; then
