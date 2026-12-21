@@ -40,6 +40,9 @@ def run(tmp_path, monkeypatch):
     def invoke(source, *, json_output=True, d=None, fake=None):
         args.json = json_output
         d = d or device()
+        if not d.supported:
+            args.lbgpsdo = None
+            args.lbe142x = exe
         fake = fake or FakeHid(SETTINGS)
         closed = tmp_path / "closed"
         closed.unlink(missing_ok=True)
@@ -158,3 +161,83 @@ def test_invalid_selection_or_native_failure_never_runs_helper(run):
             compare.cmd_compare(args, io.StringIO(), d, lambda _: pytest.fail("opened HID"))
     with pytest.raises(bodnar.BodnarError, match="no status"):
         run("sys.exit(3)", fake=FakeHid(SETTINGS, frames=[]))
+
+
+def numbered(d, flags=0x67):
+    from test_bodnar_142x import report
+
+    class Numbered(FakeHid):
+        def get_feature(self, report_id, size):
+            assert (report_id, size) == (0x4B, 60)
+            return bytes(report(flags))
+
+    row = detail(d)
+    row["status"].update(antenna_ok=True, mode="PLL")
+    row["outputs"] = [
+        {
+            "output": 1,
+            "enabled": None if d.product_id == "2443" else True,
+            "frequency": 10_000_000,
+            "low_level": False,
+            "pps": bool(flags & 0x80),
+        }
+    ]
+    if d.product_id != "2443":
+        row["outputs"].append(
+            {"output": 2, "enabled": True, "frequency": 25_000_000, "low_level": False}
+        )
+    return Numbered(SETTINGS), row
+
+
+@pytest.mark.parametrize("pid", ["2443", "2444", "226f"])
+def test_numbered_report_comparison(run, pid):
+    d = device(pid)
+    fake, row = numbered(d)
+    code, doc = run(emit([row]), d=d, fake=fake)
+    fields = doc["native"]
+    assert code == 0 and fields == doc["lbe142x"] and d.serial not in str(doc)
+    if pid == "226f":
+        assert set(fields) == {"sat_lock", "pll_lock", "antenna_ok"}
+    elif pid == "2443":
+        assert fields["out1"] is None and fields["hz1"] == "10000000"
+    else:
+        assert fields["out2"] and fields["hz2"] == "25000000"
+
+
+def test_numbered_output_and_pulse_mismatch(run):
+    d = device("2444")
+    fake, row = numbered(d, 0xE7)
+    row["outputs"][1]["frequency"] += 1
+    code, doc = run(emit([row]), d=d, fake=fake)
+    assert code == 4 and doc["differences"] == ["hz2"]
+    assert doc["native"]["hz1"] == "1" and doc["lbe142x"]["pps1"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("output", True), ("low_level", 1), ("frequency", -1), ("pps", "1"), ("enabled", 1)],
+)
+def test_bad_numbered_report_is_not_compared(run, field, value):
+    d = device("2444")
+    fake, row = numbered(d)
+    row["outputs"][0][field] = value
+    with pytest.raises(bodnar.BodnarError, match="invalid LBE-142x"):
+        run(emit([row]), d=d, fake=fake)
+
+
+def test_compare_numbered_cli_selection(tmp_path, monkeypatch):
+    from sdrbox import cli
+
+    cfg = tmp_path / "stations.yaml"
+    cfg.write_text("gpsdo: {serial: AA}\ndevices: {}\nstations: {}\n")
+    d = device("2443", serial="AA")
+    fake, row = numbered(d)
+    monkeypatch.setattr(compare, "_detail", lambda device, path: row)
+    args = cli.build_parser().parse_args(
+        ["gpsdo", "--config", str(cfg), "compare", "--lbe142x", "/trusted/lbe142x"]
+    )
+    out = io.StringIO()
+    assert bodnar.cmd_gpsdo(args, out, opener=fake, finder=lambda: [d]) == 0
+    assert "lbe142x" in out.getvalue() and not fake.sent
+    with pytest.raises(bodnar.BodnarError, match="read-only"):
+        bodnar._select([d], d.serial)

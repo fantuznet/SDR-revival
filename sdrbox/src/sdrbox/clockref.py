@@ -30,7 +30,7 @@ GPSDO information (gpsd, kernel PPS, known USB devices) comes from gpsdo.py.
     sdrbox clock --cached            report the last readings, open nothing
     GET  /api/clock                  last readings, GPSDO status (opens no radio)
     POST /api/clock/probe            probe the idle configured radios now
-    POST /api/gpsdo/telemetry        sample passive satellite reports from one USB clock
+    POST /api/gpsdo/telemetry        passive satellite sample or one receiver poll (--allow-edit)
     POST /api/gpsdo/settings         change a Leo Bodnar GPS clock's outputs (--allow-edit)
     POST /api/gpsdo/identify         blink one of its output LEDs (--allow-edit)
 """
@@ -103,8 +103,8 @@ LIMITS = {
         "The USB list shows presence only for other Leo Bodnar devices and u-blox receivers."
     ),
     "bodnar": (
-        "GPS and PLL lock come from the GPS clock's own status report. They say the outputs are "
-        "disciplined, not that a cable reaches a radio: gpsdo: feeds: in the stations file says that."
+        "The clock reports GPS and PLL lock separately from the receiver's fix. "
+        "Output settings and configured feeds cannot verify 10 MHz at a radio."
     ),
 }
 
@@ -808,7 +808,8 @@ class ClockExtension(Extension):
                     self.pps_root,
                     (lambda: []) if self.is_simulated() else self.bodnar_reader,
                 )
-                self._gnss = (self.now(), info)
+                info["gnss_checked"] = self.now()
+                self._gnss = (info["gnss_checked"], info)
             return self._gnss[1]
 
     def view(self, fresh: dict[tuple[str, Device], Reading] | None = None) -> dict:
@@ -1092,28 +1093,34 @@ class ClockExtension(Extension):
     def gpsdo_telemetry(self, body: dict) -> dict:
         """Sample current reports on demand. No streaming activation or position data."""
         serial = body.get("serial")
-        if (
-            set(body) != {"serial"}
-            or not isinstance(serial, str)
-            or not 1 <= len(serial) <= 40
-            or not serial.isascii()
-            or not serial.isprintable()
-            or any(c in serial for c in (" ", "/", "\\"))
-        ):
-            raise ClockError("Supply just the clock's USB serial number.", 422)
+        ask = body.get("ask", False)
+        if set(body) - {"serial", "ask"} or not isinstance(ask, bool):
+            raise ClockError("Supply a USB serial number and an optional boolean ask.", 422)
+        if not isinstance(serial, str) or not bodnar.usable_serial(serial):
+            raise ClockError("Supply a valid, nonzero USB serial number.", 422)
         if self.is_simulated():
             raise ClockError("Simulated radios: no GPS clock is sampled.", 403)
         if not self._gpsdo_lock.acquire(blocking=False):
             raise ClockError("A GPS clock operation is already running.")
+        locked = False
         try:
             now = time.monotonic()
             if now < self._telemetry_after:
                 raise ClockError("Wait five seconds between GPS clock samples.", 429)
             # Reserve before USB enumeration, including failed or missing devices.
             self._telemetry_after = now + TELEMETRY_INTERVAL
-            device = self._select_gpsdo(serial)
-            result = bodnar.telemetry(device, self.bodnar_opener)
-            if self._select_gpsdo(serial) != device:
+            # Polls use the HID command path. Require the same edit rights,
+            # live configuration and exclusive access as a settings change.
+            if ask:
+                locked = self._gnss_lock.acquire(blocking=False)
+                if not locked:
+                    raise ClockError("Clock status read in progress. Try again shortly.")
+            select = self._gpsdo_device if ask else self._select_gpsdo
+            device = select(serial)
+            if ask and not bodnar.can_query_receiver(device):
+                raise ClockError("This clock cannot be queried for receiver data.", 422)
+            result = bodnar.telemetry(device, self.bodnar_opener, ask=ask)
+            if select(serial) != device:
                 raise ClockError("GPS clock changed while sampling. Refresh and try again.")
             return result
         except bodnar.BusyError as exc:
@@ -1123,6 +1130,8 @@ class ClockExtension(Extension):
                 "Cannot read GPS clock reports. Check USB access and retry.", 503
             ) from None
         finally:
+            if locked:
+                self._gnss_lock.release()
             self._gpsdo_lock.release()
 
     def gpsdo_change(self, body: dict) -> dict:

@@ -20,6 +20,10 @@ for checking the antenna path. USB cannot measure output voltage or prove
 a receiver is using the signal. In JSON, `null` means unavailable, including
 the signal-loss count and any drive estimates.
 
+For an independent read on Linux, use
+`sdrbox gpsdo compare --lbe142x /opt/lbgpsdo/lbe142x.py` with a trusted
+executable. See [comparison fields and exit codes](bodnar-comparison.md).
+
 ## How the read works
 
 Each device receives one 60-byte HID feature query for report `0x4B`.

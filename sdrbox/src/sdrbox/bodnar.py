@@ -410,6 +410,7 @@ class DeviceInfo:
     serial: str
     firmware: str  # "1.17", see firmware_text
     usb_port: str = ""
+    inventory_complete: bool = True
 
     @property
     def model(self) -> str:
@@ -432,6 +433,37 @@ class DeviceInfo:
     @property
     def supported(self) -> bool:
         return self.product_id in MODELS
+
+
+def usable_serial(serial: str) -> bool:
+    """A placeholder serial cannot distinguish a clock after USB re-enumeration."""
+    return (
+        0 < len(serial) <= 40
+        and serial.isascii()
+        and serial.isprintable()
+        and not any(c in serial for c in (" ", "/", "\\"))
+        and bool(serial.strip("0"))
+    )
+
+
+def can_query_receiver(device: DeviceInfo) -> bool:
+    return (
+        device.supported
+        and device.inventory_complete
+        and usable_serial(device.serial)
+        and not (device.product_id == CLASSIC and device.firmware in ("1.05", "1.5"))
+    )
+
+
+def _require_identity(device: DeviceInfo) -> None:
+    if not device.inventory_complete:
+        raise BodnarError("GPS clock inventory truncated. Check the connected clocks.")
+    if not usable_serial(device.serial):
+        raise BodnarError("Missing, all-zero or invalid USB serial. Clock commands disabled.")
+
+
+def _unique(device: DeviceInfo, devices: list[DeviceInfo]) -> bool:
+    return sum(d.serial.lower() == device.serial.lower() for d in devices if d.readable) == 1
 
 
 def _read(path: Path, limit: int = 512) -> str:
@@ -465,6 +497,9 @@ def find(root: Path = SYSFS_HIDRAW, dev: Path = DEV) -> list[DeviceInfo]:
         pid = parts[2][-4:].lower()
         if pid not in MODELS and pid not in NEWER:
             continue  # Leo Bodnar joystick boards share the vendor id
+        if len(out) == MAX_DEVICES:
+            # An unseen clock could share the selected serial.
+            return [replace(device, inventory_complete=False) for device in out]
         firmware, port = "", ""
         try:
             usb = (d / "device").resolve().parent.parent
@@ -484,8 +519,6 @@ def find(root: Path = SYSFS_HIDRAW, dev: Path = DEV) -> list[DeviceInfo]:
                 usb_port=port,
             )
         )
-        if len(out) >= MAX_DEVICES:
-            break
     return out
 
 
@@ -523,8 +556,7 @@ class HidrawTransport:
         """Check the opened USB handle, since a hidraw path can be reused."""
         import fcntl
 
-        if not device.serial:
-            raise BodnarError("clock has no USB serial to verify; changes disabled")
+        _require_identity(device)
         # linux/hidraw.h: HIDIOCGRAWINFO and HIDIOCGRAWUNIQ are _IOR,
         # unlike the bidirectional feature-report ioctls.
         read = (2 << 30) | (ord("H") << 8)
@@ -683,7 +715,9 @@ Opener = Callable[[str], Transport]
 _open_lock = threading.Lock()  # one HID conversation at a time in this process
 
 
-def _select(devices: list[DeviceInfo], serial: str | None) -> DeviceInfo:
+def _select(
+    devices: list[DeviceInfo], serial: str | None, *, allow_read_only: bool = False
+) -> DeviceInfo:
     usable = [d for d in devices if d.readable]
     if serial:
         usable = [d for d in usable if d.serial.lower() == serial.lower() or d.path == serial]
@@ -696,7 +730,11 @@ def _select(devices: list[DeviceInfo], serial: str | None) -> DeviceInfo:
     if len(usable) > 1:
         raise BodnarError("more than one Leo Bodnar GPS clock: choose one with --serial")
     device = usable[0]
-    if not device.supported:
+    # A path is a convenience selector. It cannot disambiguate two clocks
+    # with the same serial when a USB device is replaced.
+    if not _unique(device, devices):
+        raise BodnarError("multiple GPS clocks share the same USB serial")
+    if not device.supported and not allow_read_only:
         raise BodnarError(f"{device.model} is read-only; use gpsdo status")
     return device
 
@@ -715,6 +753,10 @@ def telemetry(device: DeviceInfo, opener: Opener = HidrawTransport, ask: bool = 
 
     if not device.supported:
         raise BodnarError("satellite telemetry needs an LBE-1418 or Mini")
+    if ask:
+        _require_identity(device)
+        if not can_query_receiver(device):
+            raise BodnarError("Firmware 1.05 cannot return receiver data. Use gpsdo status.")
     if not _open_lock.acquire(blocking=False):
         raise BusyError("GPS clock busy; try another sample later")
     try:
@@ -761,7 +803,11 @@ def snapshot(
     devices = find() if devices is None else devices
     out = []
     for d in devices:
+        unique = d.inventory_complete and usable_serial(d.serial) and _unique(d, devices)
         row: dict[str, Any] = {
+            "command_identity_ok": unique and d.supported,
+            "can_query_receiver": unique and can_query_receiver(d),
+            "identity_ok": unique,
             "path": d.path,
             "product_id": d.product_id,
             "model": d.model,
@@ -880,10 +926,12 @@ def apply(
     if not device.supported:
         raise BodnarError(f"{device.model}: sdrbox does not write this model")
     with _open_lock:
-        t = opener(device.path)
+        t = _reader(opener, device.path) if dry_run else opener(device.path)
         try:
-            if isinstance(t, HidrawTransport) and not dry_run:
-                t.verify_writer(device)
+            if not dry_run:
+                _require_identity(device)
+                if isinstance(t, HidrawTransport):
+                    t.verify_writer(device)
             old = read_settings(t)
             new = proposed(old, change, device.outputs)
             feeds = feeds or {}
@@ -925,6 +973,7 @@ def identify(device: DeviceInfo, output: int, opener: Opener = HidrawTransport) 
     with _open_lock:
         t = opener(device.path)
         try:
+            _require_identity(device)
             if isinstance(t, HidrawTransport):
                 t.verify_writer(device)
             t.set_feature(_command(CMD_IDENTIFY, output))
@@ -1027,6 +1076,8 @@ def summary(
             lines.append(f"{head}: GPS {gps}, PLL {pll}{extra}")
         else:
             lines.append(f"{head}: {r['error'] or 'status not read'}")
+        if r.get("identity_ok") is False:
+            lines.append("  USB identity missing or ambiguous. Commands disabled.")
         s = r["settings"]
         if s:
             for o in s["outputs"]:
@@ -1068,21 +1119,25 @@ def health_lines(rows: list[dict], conf: GpsdoConf, external: list[str]) -> list
         st = r["status"] or {}
         fed = sorted({n for names in conf.feeds.values() for n in names}) or external
         who = f"; radios on this reference: {', '.join(fed)}" if fed else ""
+        if r.get("identity_ok") is False:
+            out.append(
+                ("WARN", "GPS clock identity is missing or ambiguous. Check USB and serial.")
+            )
         if st.get("sat_lock") is None:
             out.append(("WARN", f"status not read: {r['error'] or 'no answer'}{who}"))
-        elif st["locked"]:
+        elif st["locked"] and r.get("identity_ok") is not False:
             extra = (
                 f", signal lost {st['loss_count']} times so far"
                 if st.get("loss_count") is not None
                 else ""
             )
             out.append(("PASS", f"GPS and PLL locked{extra}"))
-        else:
+        elif not st["locked"]:
             lost = [x for x, ok in (("GPS", st["sat_lock"]), ("PLL", st["pll_lock"])) if not ok]
             out.append(
                 (
                     "WARN",
-                    f"{' and '.join(lost)} not locked: the outputs are not GPS-disciplined now{who}",
+                    f"{' and '.join(lost)} not locked according to the clock. Verify the reference independently{who}",
                 )
             )
         s = r["settings"]
@@ -1210,12 +1265,15 @@ def cmd_gpsdo(
             return 0
         if notes and action != "backup":
             raise BodnarError(notes[0])
-        device = _select(devices, args.serial or conf.serial or None)
+        compare = action == "compare"
+        device = _select(devices, args.serial or conf.serial or None, allow_read_only=compare)
         if action != "backup":
-            if conf.serial and _select(devices, conf.serial) != device:
+            if conf.serial and _select(devices, conf.serial, allow_read_only=compare) != device:
                 raise BodnarError("selected clock differs from gpsdo.serial in the stations file")
             if any(conf.feeds.values()) and not conf.serial:
-                _select(devices, None)  # a CLI override cannot disambiguate feed wiring
+                _select(
+                    devices, None, allow_read_only=compare
+                )  # a CLI override cannot disambiguate feed wiring
 
         if action == "compare":
             from . import bodnar_compare
@@ -1226,11 +1284,20 @@ def cmd_gpsdo(
             if args.json:
                 out.write(json.dumps(report, indent=2) + "\n")
             else:
+                flags = report["clock"]
+                states = {True: "locked", False: "unlocked", None: "unknown"}
+                out.write(
+                    f"Clock GPS: {states[flags['sat_lock']]}, PLL: {states[flags['pll_lock']]}\n"
+                )
                 if report["note"]:
                     out.write(report["note"] + "\n")
                 if report["available"]:
-                    valid = "valid" if report["fix_ok"] else "unconfirmed"
+                    valid = {True: "valid", False: "invalid", None: "unconfirmed"}[report["fix_ok"]]
                     out.write(f"Fix: {report['fix'] or 'unknown'} ({valid})\n")
+                    if flags["sat_lock"] is False and report["fix_ok"] is True:
+                        out.write(
+                            "Receiver fix and clock GPS flag disagree. Check the reference.\n"
+                        )
                     for key in ("seen", "used"):
                         if report[key] is not None:
                             out.write(f"Satellites {key}: {report[key]}\n")
@@ -1248,7 +1315,7 @@ def cmd_gpsdo(
             return 0
         if action == "backup":
             with _open_lock:
-                t = opener(device.path)
+                t = _reader(opener, device.path)
                 try:
                     s = read_settings(t)
                 finally:

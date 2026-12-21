@@ -1,4 +1,4 @@
-"""Passive u-blox navigation telemetry from a single Leo Bodnar HID session.
+"""Bounded u-blox navigation telemetry from a single Leo Bodnar HID session.
 
 The Mini report framing is documented in bvernoux/lbe-142x's model_mini.c.
 Only reports with status bit 7 set carry UBX bytes. A passive sample sends
@@ -46,7 +46,7 @@ def _navigation(kind: bytes, payload: bytes, result: dict) -> bool:
         if len(payload) not in (84, 92) or payload[20] >= len(FIXES):
             return False
         result["fix"] = FIXES[payload[20]]
-        result["fix_ok"] = bool(payload[21] & 1)  # gnssFixOK
+        result["fix_ok"] = payload[20] != 0 and bool(payload[21] & 1)  # gnssFixOK
         if result["seen"] is None:
             result["used"] = payload[23]
         return True
@@ -152,6 +152,8 @@ def read_telemetry(
         "truncated": 0,
     }
     result = {
+        "clock": {"sat_lock": None, "pll_lock": None, "loss_count": None},
+        "receiver_data": None,
         "fix": None,
         "fix_ok": None,
         "used": None,
@@ -166,11 +168,17 @@ def read_telemetry(
         left = deadline - clock()
         if left <= 0:
             break
-        if ask and questions:
+        # Wait for the clock's own status report before sending anything.
+        # An older LBE-1418 can send only the two status bytes. Its receiver
+        # has no return path and must never be queried.
+        if ask and questions and result["receiver_data"]:
             now = deadline - left
             if len(questions) == len(ASK) or now >= next_ask or stats["decoded"] > decoded:
                 ask(questions.pop(0))
                 next_ask, decoded = now + ASK_WAIT, stats["decoded"]
+                left = deadline - clock()
+                if left <= 0:
+                    break
         frame = t.read_input(REPORT_SIZE, left)
         if not frame:
             break
@@ -179,6 +187,15 @@ def read_telemetry(
             stats["malformed"] += 1
             _consume(buffer, result, final=True)  # discontinuity in the byte stream
             continue
+        result["clock"].update(
+            sat_lock=not frame[1] & 0x01, pll_lock=not frame[1] & 0x02, loss_count=frame[0]
+        )
+        if len(frame) > 2:
+            result["receiver_data"] = True
+        elif result["receiver_data"] is None:
+            result["receiver_data"] = False
+            if ask:
+                break
         if not frame[1] & 0x80:
             continue  # keepalives can fall between two parts of a valid packet
         stats["data_reports"] += 1
@@ -190,6 +207,8 @@ def read_telemetry(
     result["available"] = bool(stats["decoded"])
     if not stats["reports"]:
         note = "No clock reports received in the sample window."
+    elif result["receiver_data"] is False:
+        note = "Receiver unavailable. Two-byte clock reports have no room for receiver data."
     elif not stats["data_reports"] and stats["malformed"]:
         note = "Malformed clock reports. No usable UBX data received."
     elif not stats["data_reports"] and ask:

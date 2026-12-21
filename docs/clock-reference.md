@@ -63,7 +63,7 @@ SoapyHackRF's `getHardwareInfo()` also has a "clock source" entry. It reads the 
 | gpsd (default `localhost:2947`) | One `?WATCH` exchange: gpsd's version and receivers, fix mode (no fix, 2D, 3D, time only), satellites used and seen, and whether a PPS arrived. When a PPS arrives, sdrbox also shows the system clock's offset from it. | Each exchange is capped at 2.5 s, 128 KiB, 16 KiB per line and 400 lines. sdrbox closes the socket on every exit path. Positions are not read. The receiver gpsd uses is the GPSDO's own receiver only if gpsd is connected to the GPSDO. gpsd knows nothing about the 10 MHz cable. |
 | Kernel PPS (`/sys/class/pps`) | When each source last recorded a pulse (pps-gpio on a Raspberry Pi, a serial port's DCD line). A pulse in the last 2.5 s counts as pulsing. | Shows that pulses reach the box, not their accuracy. The kernel's `ktimer` test source is not listed. |
 | USB vendor id (`/sys/bus/usb/devices`) | Leo Bodnar Electronics (`1dd2`) and u-blox (`1546`) devices, with the product name the device reports. | This inventory shows USB presence only. The separate HID reader can query recognized Leo Bodnar clocks. Leo Bodnar also uses `1dd2` for joystick boards. |
-| Leo Bodnar GPS clock over USB HID (`/dev/hidraw*`) | The Precision GPS Reference Clock LBE-1418 (`1dd2:2210`) and the Mini (`1dd2:2211`): GPS lock, PLL lock, signal-loss count, output frequencies, enables and drive level. See [Leo Bodnar GPS reference clock](#leo-bodnar-gps-reference-clock). | Lock means the outputs are disciplined. It says nothing about which radio a cable reaches. |
+| Leo Bodnar GPS clock over USB HID (`/dev/hidraw*`) | The Precision GPS Reference Clock LBE-1418 (`1dd2:2210`) and the Mini (`1dd2:2211`) report GPS lock, PLL lock, signal-loss count, output frequencies, enables and drive level. See [Leo Bodnar GPS reference clock](#leo-bodnar-gps-reference-clock). | These flags describe the clock's reported state. Verify the receiver's fix and the signal at each connected radio separately. |
 
 Configure gpsd in the stations file. With no `gpsd:` section, sdrbox asks `localhost:2947`:
 
@@ -92,8 +92,12 @@ configuration protocol. The 1423 reports lock and antenna flags only.
 
 On an LBE-1418 or Mini, choose **Read satellites** for an on-demand
 [passive sample](bodnar-telemetry.md) or use `sdrbox gpsdo telemetry`.
-An LBE-1418 sends no satellite data by itself. Run
-`sdrbox gpsdo telemetry --ask` to ask its receiver once.
+Some units send no satellite data by themselves. On a compatible clock
+choose **Ask receiver once** with editing enabled, or run
+`sdrbox gpsdo telemetry --ask` to request a fix and satellite list.
+The clock lock flags and receiver fix appear separately in the sample.
+An LBE-1418 on firmware 1.05 lacks room for receiver data in its reports.
+It still supplies the clock flags. No poll is sent to that firmware.
 The [optional comparison](bodnar-comparison.md) checks two consecutive
 readings against a separately installed lbgpsdo utility.
 
@@ -151,15 +155,17 @@ to 2.3 V, but a T in the middle about -0.7 to +3.1 V.
 **GPS NOT LOCKED with a good fix.** One older LBE-1418 with a u-blox 7
 receiver reports no GPS lock since an update with the vendor's Firmware
 Doctor, although its receiver has a 3D fix
-([#207](https://github.com/fantuznet/SDR-revival/issues/207)). Its 10 MHz
-is still steered by GPS. Against an oscilloscope it moved by 1.6 ppm when
+([#207](https://github.com/fantuznet/SDR-revival/issues/207)). In that
+test the 10 MHz output moved by 1.6 ppm against an oscilloscope when
 the receiver had no fix and no stored drift, and came back with the fix. An
 Airspy R2 running from it measured 0.00 ppm against DAB+. On such a clock:
 
-- Read the receiver's own fix with `lbgpsdo.py gps --poll` from
-  [fantuz/lbgpsdo](https://github.com/fantuz/lbgpsdo).
-  Its output contains your position. sdrbox does not show this fix yet
+- Read the receiver's own fix with `sdrbox gpsdo telemetry --ask`.
+  A valid fix and a negative GPS flag trigger a discrepancy warning
   ([#208](https://github.com/fantuznet/SDR-revival/issues/208)).
+  The separate `lbgpsdo.py gps --poll` command from
+  [fantuz/lbgpsdo](https://github.com/fantuz/lbgpsdo) includes your
+  position. Keep that output private.
 - Check that the PLL is locked. After a cold start of the receiver, the PLL
   once stayed unlocked for almost 20 minutes after the fix came back, and
   the output wandered. Unplugging the clock and plugging it in again, with
@@ -173,8 +179,10 @@ the same configuration. Both `sdrbox --config FILE gpsdo` and
 LED changes require a valid, nonempty stations file (up to 1 MiB).
 Use the clock's serial in `gpsdo.serial`, especially with multiple clocks.
 On Linux, the open USB handle must also match the detected vendor,
-product and nonempty serial before a settings or LED change. If a clock
-is unplugged, refresh status and verify its identity before proceeding.
+product and unique serial before a settings change, LED command or
+receiver poll. If the serial is missing, all zeros or duplicated, or the
+inventory is incomplete, stop and verify the hardware identity. If a
+clock is unplugged, refresh status before proceeding.
 Status and offline planning remain available for diagnosis. Restore accepts
 a regular JSON file up to 16 KiB.
 
@@ -211,8 +219,9 @@ The dashboard has a separate acknowledgement for this change. With no `feeds:`, 
 the radios that have `clock: external`.
 
 **Health check.** Each check reads the clock once, reusing the panel's
-reading for 10 s. It logs `GPS reference clock` PASS when GPS and PLL are
-locked. It logs WARN when either is unlocked or the status cannot be read,
+reading for 10 s. It logs `GPS reference clock` PASS for a uniquely
+identified clock reporting both GPS and PLL lock. It logs WARN when
+either is unlocked or the status cannot be read,
 when the configured clock cannot be identified, or when an output in
 `feeds:` is missing, off or away from 10 MHz. Lock and settings are reported
 independently if only one read succeeds.
@@ -344,7 +353,7 @@ The periodic health check uses these readings. A radio whose last reading (at mo
 | `GET /api/clock` | Each configured HackRF, Airspy and bladeRF with its last reading, whether it is busy, and whether it agrees with `clock:`. Also gpsd, kernel PPS, USB devices and these limits. Opens no radio. |
 | `POST /api/clock/probe` | Checks idle configured radios, or one with `?device=airspy`. A concurrent probe gets 409. The response counts new readings in `observed`. |
 | `POST /api/clock/expectation` | With editing enabled, send JSON containing `device`, `serial`, `previous` and `clock` after a successful probe. Both clock values must be `internal` or `external`. |
-| `POST /api/gpsdo/telemetry` | Request one bounded, read-only satellite sample with the clock's USB `serial`. A busy reader returns 409. Repeat requests within five seconds return 429. |
+| `POST /api/gpsdo/telemetry` | Send the clock's USB `serial` for a passive satellite sample. Add `"ask": true` to explicitly poll a compatible receiver once with editing enabled. The optional field must be a JSON boolean. Both modes share a five-second cooldown (429). A busy reader returns 409. |
 | `POST /api/gpsdo/settings` | With editing enabled, change a Leo Bodnar clock: JSON with any of `f1`, `f2` (frequencies such as `"10M"`), `out1`, `out2` (true or false), `drive_ma`, plus optional `serial`, `dry_run` and `confirm_drive`. A shared drive change on a configured feed requires `confirm_drive: true`. Refused with 422 when the plan is impossible or `gpsdo: feeds:` protects the output. |
 | `POST /api/gpsdo/identify?output=1` | With editing enabled, blink an output's LED. `output=0` stops it. |
 

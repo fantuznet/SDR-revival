@@ -320,3 +320,74 @@ def test_sample_error_is_text_and_never_retried(dashboard_page):  # noqa: F811
     sample.click()
     expect(box).to_contain_text("Wait 5 s")
     assert requests == [{"serial": "clock1"}]
+
+
+def test_explicit_clock_poll_distinguishes_fix_and_lock_and_expires(dashboard_page):  # noqa: F811
+    page = dashboard_page
+    unit = clock()
+    unit.update(firmware="1.17", can_query_receiver=True, command_identity_ok=True)
+    unit["status"].update(sat_lock=False)
+    requests = []
+
+    def sample(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(
+            json={
+                "available": True,
+                "fix": "3D",
+                "fix_ok": True,
+                "used": 9,
+                "clock": {"sat_lock": False, "pll_lock": True, "loss_count": 3},
+                "satellites": [{"gnss": "GPS", "sv": 8, "cno": 43, "used": True}],
+            }
+        )
+
+    page.route("**/api/gpsdo/telemetry", sample)
+    box = panel(
+        page,
+        {
+            "devices": [],
+            "gpsdo_editing": True,
+            "gnss_checked": 1_700_000_000,
+            "limits": {"bodnar": "Output limits"},
+            "bodnar": [unit],
+        },
+    )
+    expect(box).to_contain_text("Clock status snapshot")
+    assert not requests
+    box.get_by_role("button", name="Ask receiver once").click()
+    expect(box).to_contain_text("Clock GPS not locked · PLL locked · Receiver 3D (valid)")
+    expect(box).to_contain_text("Check the PLL and radio reference separately")
+    expect(box.get_by_text("GPS not locked", exact=True)).to_be_visible()
+    expect(box.get_by_role("meter")).to_have_count(1)
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    expect(box).to_contain_text("Sample expired")
+    expect(box.get_by_role("meter")).to_have_count(0)
+    expect(box).not_to_contain_text("Receiver 3D")
+    assert requests == [{"serial": "clock1", "ask": True}]
+
+
+def test_incompatible_or_unidentified_clocks_never_offer_queries(dashboard_page):  # noqa: F811
+    old = clock()
+    old.update(firmware="1.05", can_query_receiver=False, command_identity_ok=True)
+    placeholder = clock("0000000000")
+    placeholder.update(can_query_receiver=True)
+    duplicate = clock("CLOCK2")
+    duplicate.update(can_query_receiver=True)
+    unsafe = clock("truncated")
+    unsafe.update(can_query_receiver=False, command_identity_ok=False)
+    box = panel(
+        dashboard_page,
+        {
+            "devices": [],
+            "gpsdo_editing": True,
+            "limits": {"bodnar": "Output limits"},
+            "bodnar": [old, placeholder, duplicate, clock("clock2"), unsafe],
+        },
+    )
+    expect(box).to_contain_text("Receiver data unavailable on this firmware")
+    expect(box).to_contain_text("Cannot identify this clock")
+    expect(box.get_by_role("button", name="Ask receiver once")).to_have_count(0)
+    expect(box.get_by_role("button", name="Read satellites")).to_have_count(0)
+    expect(box.get_by_role("button", name="Write to GPS clock")).to_have_count(1)
+    expect(box.get_by_text("GPS locked", exact=True)).to_have_count(5)

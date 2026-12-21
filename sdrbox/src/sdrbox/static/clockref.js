@@ -23,6 +23,7 @@
   const $ = (id) => document.getElementById(id);
   const GPSDO_TIMEOUT_MS = 30000;
   let nextSample = 0;
+  let expireSample = null;
   let last = 0, loading = false, sim = false, pending = false, revision = 0;
 
   function el(tag, text, cls) {
@@ -104,6 +105,8 @@
     const out = $("clk-gnss");
     out.replaceChildren();
     const line = (text, cls) => out.appendChild(el("div", text, cls));
+    if (Number.isFinite(res.gnss_checked))
+      line("Clock status snapshot · " + new Date(res.gnss_checked * 1000).toLocaleTimeString(), "muted");
     const g = res.gpsd || {};
     const where = `${g.host}:${g.port}`;
     if (!g.enabled) line("gpsd: off", "muted");
@@ -135,7 +138,7 @@
     if ((res.bodnar || []).length) line(res.limits.bodnar, "muted");
   }
 
-  // One passive, time-stamped UBX sample. Render only the navigation summary.
+  // One time-stamped UBX sample. Render only the navigation summary.
   function satelliteBars(out, data) {
     const rows = (data.satellites || []).slice(0, 64);
     if (!rows.length) return;
@@ -160,20 +163,29 @@
     out.append(el("div", "Satellite C/N₀ · carrier-to-noise density", "muted"), list);
   }
 
-  function telemetry(g) {
+  function telemetry(g, canAsk) {
     const block = el("div");
     block.style.marginTop = "5px";
     const read = el("button", "Read satellites", "small");
     read.setAttribute("aria-label", "Read satellites for " + g.model + " " + g.serial);
+    const poll = el("button", "Ask receiver once", "small");
+    poll.setAttribute("aria-label", "Ask receiver once for " + g.model + " " + g.serial);
     const cancel = el("button", "Cancel sample", "small");
-    read.type = cancel.type = "button";
+    read.type = poll.type = cancel.type = "button";
     cancel.hidden = true;
-    const status = el("span", "One passive USB sample, up to 2 s", "muted");
+    const status = el("span", canAsk
+      ? "Read passively or ask for a fix and satellite list. Neither changes settings."
+      : "One passive USB sample, up to 2 s", "muted");
     status.setAttribute("role", "status");
     const chart = el("div");
-    block.append(read, cancel, " ", status, chart);
-    read.onclick = async () => {
+    block.append(read);
+    if (canAsk) block.append(" ", poll);
+    block.append(cancel, " ", status, chart);
+    read.onclick = () => sample(false);
+    poll.onclick = () => sample(true);
+    async function sample(ask) {
       if (pending || sim) return;
+      expireSample?.();
       const delay = Math.ceil((nextSample - Date.now()) / 1000);
       chart.replaceChildren();
       if (delay > 0) { status.textContent = `Wait ${delay} s before another sample.`; return; }
@@ -194,24 +206,47 @@
         request.abort();
         status.textContent = "Sample timed out.";
       }, 8000);
-      status.textContent = "Listening for UBX…";
+      status.textContent = ask ? "Asking receiver…" : "Listening for UBX…";
       try {
+        const body = {serial: g.serial};
+        if (ask) body.ask = true;
         const r = await api("/api/gpsdo/telemetry", {
-          method: "POST", json: {serial: g.serial}, signal: request.signal,
+          method: "POST", json: body, signal: request.signal,
         });
         const data = await r.json();
         if (request.signal.aborted || start !== revision || !block.isConnected) return;
         if (!r.ok) throw new Error(data.detail || r.statusText);
         const parts = ["Sample at " + new Date().toLocaleTimeString()];
+        const st = data.clock || {};
+        for (const [name, lock] of [["Clock GPS", st.sat_lock], ["PLL", st.pll_lock]]) {
+          if (typeof lock === "boolean") parts.push(name + (lock ? " locked" : " not locked"));
+        }
+        if (!data.fix) parts.push("Receiver fix unavailable");
         if (data.available) {
-          if (data.fix) parts.push(data.fix + (data.fix_ok === false ? " (invalid)" : ""));
+          if (data.fix) parts.push("Receiver " + data.fix + (data.fix_ok === true ? " (valid)" :
+            data.fix_ok === false ? " (invalid)" : " (validity unknown)"));
           if (Number.isInteger(data.used)) parts.push(data.used + " used" +
             (Number.isInteger(data.seen) ? " of " + data.seen + " seen" : ""));
           if (data.stats?.checksum_errors) parts.push("checksum errors " + data.stats.checksum_errors);
           satelliteBars(chart, data);
         }
+        if (data.fix_ok === true && st.sat_lock === false)
+          chart.prepend(el("div", "Receiver has a valid fix but the clock reports no GPS lock. Check the PLL and radio reference separately.", "warn-text"));
+        if (data.receiver_data === false) poll.hidden = true;
         if (data.note) parts.push(data.note);
         status.textContent = parts.join(" · ");
+        // Focus inside the panel suppresses automatic refresh. Expire a
+        // reading even then, and when navigating away with the page cached.
+        const expire = () => {
+          clearTimeout(timer);
+          window.removeEventListener("pagehide", expire);
+          expireSample = null;
+          chart.replaceChildren();
+          status.textContent = "Sample expired. Read again for current status.";
+        };
+        const timer = setTimeout(expire, 15000);
+        expireSample = expire;
+        window.addEventListener("pagehide", expire);
       } catch (e) {
         if (!request.signal.aborted) status.textContent = "Sample failed. " + e.message;
       } finally {
@@ -223,7 +258,7 @@
         last = Date.now();
         for (const item of enabled) if (item.isConnected) item.disabled = false;
       }
-    };
+    }
     return block;
   }
 
@@ -264,9 +299,11 @@
       }
       const error = g.error || st.error;
       if (error) block.appendChild(el("div", error, "warn-text"));
-      const unique = supported.length === 1 || (serial(g) && supported.filter(c => serial(c) === serial(g)).length === 1);
+      const validSerial = /^[!-~]{1,40}$/.test(g.serial || "") && !/[\\/]/.test(g.serial) && !/^0+$/.test(g.serial);
+      const unique = validSerial && g.identity_ok !== false && supported.filter(c => serial(c) === serial(g)).length === 1
+        && (!g.supported || g.command_identity_ok !== false);
       const selected = (g.supported || g.read_only) && unique && !ambiguous && (!configured || serial(g) === configured);
-      if (!unique && g.supported) block.appendChild(el("div", "Cannot identify this clock by serial number.", "warn-text"));
+      if (!unique && (g.supported || g.read_only)) block.appendChild(el("div", "Cannot identify this clock by serial number. Check USB identity before sending commands.", "warn-text"));
       const cables = selected ? feeds : {};
       const s = g.settings;
       for (const o of s?.outputs || []) {
@@ -286,8 +323,9 @@
         if (selected && !sim && (res.gpsdo_editing ?? res.editing)) block.appendChild(bodnarForm(g, cables));
       }
       if (selected && !sim) {
-        if (/^[!-~]{1,40}$/.test(g.serial || "") && !/[\\/]/.test(g.serial)) block.appendChild(telemetry(g));
-        else block.appendChild(el("div", "A USB serial number is required to read satellites.", "muted"));
+        if (g.can_query_receiver === false && ["1.05", "1.5"].includes(g.firmware))
+          block.appendChild(el("div", "Receiver data unavailable on this firmware. Clock status remains available.", "muted"));
+        else block.appendChild(telemetry(g, res.gpsdo_editing === true && g.can_query_receiver === true));
       }
     }
   }
@@ -386,6 +424,7 @@
   }
 
   function show(res) {
+    expireSample?.();
     sim = !!res.simulated;
     radios(res);
     gnss(res);

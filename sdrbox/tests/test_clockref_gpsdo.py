@@ -1,6 +1,7 @@
 """Dashboard clock operations on simulated HID reports only."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 
@@ -171,6 +172,7 @@ def test_partial_write_invalidates_cached_settings_and_releases_locks(clock, mon
 
 TELEMETRY = "/api/gpsdo/telemetry"
 SAMPLE = {"serial": "classic"}
+POLL = {**SAMPLE, "ask": True}
 
 
 def test_passive_telemetry_uses_dashboard_auth_and_needs_no_edit_rights(clock):
@@ -197,6 +199,89 @@ def test_passive_telemetry_uses_dashboard_auth_and_needs_no_edit_rights(clock):
         client.close()
 
 
+def test_receiver_poll_needs_origin_token_and_edit_permission(clock):
+    from sdrbox.web import create_app
+
+    _, ext, hid = clock
+    ext.stations_file = None
+    ext.bodnar_finder = lambda: pytest.fail("unauthorised clock scan")
+    client = TestClient(create_app(ext.manager, extensions=[ext], token="test"))
+    try:
+        headers = {"X-Sdrbox": "1", "Authorization": "Bearer test"}
+        bad_origin = {**headers, "Origin": "https://other.invalid"}
+        assert client.post(TELEMETRY, json=POLL).status_code == 403
+        assert client.post(TELEMETRY, json=POLL, headers={"X-Sdrbox": "1"}).status_code == 401
+        assert client.post(TELEMETRY, json=POLL, headers=bad_origin).status_code == 403
+        assert client.post(TELEMETRY, json=POLL, headers=headers).status_code == 403
+        assert not hid.sent and not hid.closed
+    finally:
+        client.close()
+
+
+def test_explicit_poll_has_no_settings_commands_and_reuses_sample_budget(clock, monkeypatch):
+    from test_bodnar_ubx import packets, pvt, svinfo
+
+    client, _, hid = clock
+    hid.frames = [bytes(64)]
+    send = hid.set_feature
+
+    def reply(data):
+        send(data)
+        assert data[1] == bodnar.CMD_UBX and not any(data[4:])
+        response = {b"\x01\x07": pvt(), b"\x01\x30": svinfo((5, 1, 40))}
+        hid.frames.extend(packets(response[data[2:4]]))
+
+    monkeypatch.setattr(hid, "set_feature", reply)
+    response = client.post(TELEMETRY, json=POLL)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["fix_ok"] and result["clock"]["sat_lock"] is False
+    assert result["seen"] == 1 and "location" not in response.text
+    assert [cmd[2:4] for cmd in hid.sent] == [b"\x01\x07", b"\x01\x30"]
+    assert hid.closed and hid.settings == SETTINGS
+    assert client.post(TELEMETRY, json=SAMPLE).status_code == 429
+
+
+def test_query_revalidates_config_and_refuses_old_firmware(clock):
+    client, ext, hid = clock
+    ext.stations_file.path.write_text("gpsdo: {}")
+    assert client.post(TELEMETRY, json=POLL).status_code == 409
+    ext.stations_file.path.write_text(CONFIG)
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext.bodnar_finder = lambda: [replace(device(serial="classic"), firmware="1.05")]
+    assert client.post(TELEMETRY, json=POLL).status_code == 422
+    assert not hid.sent and not hid.closed
+    assert not ext._gnss_lock.locked() and not ext._gpsdo_lock.locked()
+
+
+def test_poll_excludes_status_reads_and_refuses_duplicate_targets(clock):
+    client, ext, hid = clock
+    with ext._gnss_lock:
+        assert client.post(TELEMETRY, json=POLL).status_code == 409
+        assert ext._gnss_lock.locked()
+    ext._telemetry_after -= clockref.TELEMETRY_INTERVAL
+    ext.bodnar_finder = lambda: [device(serial="classic"), device(serial="CLASSIC")]
+    assert client.post(TELEMETRY, json=POLL).status_code == 404
+    assert not hid.sent and not hid.closed
+    assert not ext._gnss_lock.locked() and not ext._gpsdo_lock.locked()
+
+
+def test_receiver_sample_discarded_if_configuration_changes(clock, monkeypatch):
+    client, ext, hid = clock
+    send = hid.set_feature
+
+    def concurrent_change(data):
+        send(data)
+        ext.stations_file.path.write_text("gpsdo: {}")
+
+    monkeypatch.setattr(hid, "set_feature", concurrent_change)
+    hid.frames = [bytes(64)]
+    response = client.post(TELEMETRY, json=POLL)
+    assert response.status_code == 409 and "configuration changed" in response.json()["detail"]
+    assert hid.closed and len(hid.sent) == 1 and hid.sent[0][1] == bodnar.CMD_UBX
+    assert not ext._gnss_lock.locked() and not ext._gpsdo_lock.locked()
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -208,6 +293,11 @@ def test_passive_telemetry_uses_dashboard_auth_and_needs_no_edit_rights(clock):
         {"serial": "a" * 41},
         {"serial": "classic\n"},
         {"serial": ["classic"]},
+        {"serial": "0000000000", "ask": True},
+        {**SAMPLE, "ask": "true"},
+        {**SAMPLE, "ask": 1},
+        {**SAMPLE, "ask": None},
+        {**POLL, "stream": True},
         {**SAMPLE, "activate": True},
     ],
 )
