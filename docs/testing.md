@@ -4,7 +4,7 @@ How the SDR box is tested, where each kind of test lives, what runs on every
 pull request and what runs every night, and how to add a test. No radios are
 needed for any of it: sdrbox runs against simulated devices, sdrdsp against
 synthetic recordings. Hardware checks are a separate, manual step
-([bringup.md](bringup.md)).
+([bring-up](bringup.md) and [field checklist](field-checklist.md)).
 
 ## What runs when
 
