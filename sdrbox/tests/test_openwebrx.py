@@ -821,7 +821,8 @@ def test_noop_reload_during_verification_keeps_the_check(setup, monkeypatch):
         return result
 
     monkeypatch.setattr(bridge, "assigned", snapshot)
-    manager.start_station("wide")
+    # Cleanup of the stale entry triggers verification. Starting a station
+    # here would also change its regional profiles on reload.
     _settled(bridge, runner, 1)
     assert wait_for(lambda: not bridge.pending and not bridge.status()["verifying"])
     assert len(checks) == 2 and len(runner.calls) == 1
