@@ -369,13 +369,74 @@ def blade(revision="x40", fpga="0.15.3", firmware="2.4.0"):
     return fw.Radio(kind="bladerf", serial=BLADE, revision=revision, fpga=fpga, firmware=firmware)
 
 
+@pytest.mark.parametrize("revision", ["x40", "x115"])
+@pytest.mark.parametrize("tamer", ["Disabled", "10 MHz", "1 PPS"])
+@pytest.mark.parametrize("smb", ["Input", "Output", "Disabled", "Unavailable"])
+def test_classic_clock_sources(revision, tamer, smb):
+    calls = []
+
+    def run(argv, timeout):
+        calls.append(argv)
+        text = f"  VCTCXO tamer mode: {tamer}\n\n  SMB Mode:   {smb}\n"
+        if smb == "Output":
+            text += "  SMB Output: 10000000 + 0/1 Hz\n"
+        return 0, text
+
+    detail, state = bladerf.clock_reference(blade(revision), run)
+    if smb == "Input":
+        assert state == "external" and "J62" in detail and "38.4 MHz" in detail
+    elif tamer == "Disabled":
+        assert state == "crystal" and "onboard" in detail and "factory" not in detail
+    else:
+        assert state == "external" and "J71" in detail and tamer in detail
+    assert smb.lower() in detail.lower()
+    if state == "external":
+        assert "unverified" in detail and "lock" in detail
+    assert calls == [
+        [
+            "bladeRF-cli",
+            "-d",
+            f"*:serial={BLADE}",
+            "-e",
+            "print vctcxo_tamer",
+            "-e",
+            "print smb_mode",
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "reply"),
+    [
+        (0, ""),
+        (0, "SMB Mode: Unknown"),
+        (0, "SMB Mode: Unsupported"),
+        (0, "SMB Mode: \nSMB Output: 38.4 MHz (reference clock)"),
+        (0, "SMB Mode: Disabled\nSMB Mode: Input"),
+        (0, "VCTCXO tamer mode: 10 MHz\nSMB Mode: Disabled"),
+        (1, "SMB Mode: Output\nError reading frequency"),
+        (1, "SMB Mode: Input"),
+        (124, "SMB Mode: Disabled"),
+    ],
+)
+def test_classic_clock_incomplete_or_failed_read(code, reply):
+    text = "  VCTCXO tamer mode: Disabled\n" + reply
+    detail, state = bladerf.clock_reference(blade(), lambda a, t: (code, text))
+    assert state == "unknown" and "onboard" not in detail
+
+
+def test_classic_clock_needs_serial():
+    radio = blade()
+    radio.serial = ""
+    detail, state = bladerf.clock_reference(radio, lambda *_: pytest.fail("unscoped clock probe"))
+    assert state == "unknown" and "serial" in detail
+
+
 @pytest.mark.parametrize(
     ("revision", "text", "state", "words"),
     [
-        ("x40", "  VCTCXO tamer mode: 10 MHz\n", "external", "does not report"),
-        ("x115", "  VCTCXO tamer mode: 1 PPS\n", "external", "1 PPS"),
-        ("x40", "  VCTCXO tamer mode: Disabled\n", "crystal", "own VCTCXO"),
-        ("x40", "  VCTCXO tamer mode: Unknown\n", "unknown", "Unknown"),
+        ("x40", "  VCTCXO tamer mode: Unknown\n  SMB Mode: Disabled\n", "unknown", "tamer"),
+        ("x115", "  SMB Mode: Output\n", "unknown", "tamer"),
         (
             "xA4",
             "  Clock reference: REFIN to ADF4002 (locked)\n  Clock input:     Onboard VCTCXO\n",
@@ -413,6 +474,8 @@ def test_bladerf_reference(revision, text, state, words):
     assert got == state and words in detail
     cmd = calls[0]
     assert cmd[:3] == ["bladeRF-cli", "-d", f"*:serial={BLADE}"]
+    if revision.startswith("xA"):
+        assert cmd[3:] == ["-e", "print clock_ref", "-e", "print clock_sel"]
     printed = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-e"]
     assert printed and all(p.startswith("print ") for p in printed)  # never `set`
 
@@ -438,7 +501,7 @@ def test_probe_clocks_gives_each_radio_a_state():
             reg = argv[argv.index("-n") + 1]
             return 0, f"[{int(reg):3d}] -> 0x{0x0C if reg == '15' else 0x00:02x}\n"
         if argv[0] == "bladeRF-cli":
-            return 0, "  VCTCXO tamer mode: Disabled\n"
+            return 0, "  VCTCXO tamer mode: Disabled\n  SMB Mode: Disabled\n"
         return 127, ""
 
     radios = [
