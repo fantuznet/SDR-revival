@@ -41,15 +41,17 @@ clock input.
 | Radio | Input | What it wants | What you can check |
 | --- | --- | --- | --- |
 | HackRF One | CLKIN (SMA) | 10 MHz square, 3.3 V, never above 3.3 V or below 0 V; high impedance ([HackRF docs](https://hackrf.readthedocs.io/en/latest/external_clock_interface.html)) | `hackrf_clock -i` says "clock signal detected"; stock firmware selects at stream start. Check shared P22 and [PortaPack routing](clock-reference.md#checking-a-receiver-on-debian) first |
-| bladeRF x115 | J71 pin 1, ground on J72 pin 2 | 10 MHz (or 1PPS) square, 1.8 V CMOS, 3.3 V tolerant; Nuand fed a 3.3 V GPSDO through a 10 dB attenuator ([Nuand](https://www.nuand.com/?p=4871)) | `bladeRF-cli -e "set vctcxo_tamer 10MHz"`, wait 10 minutes, `print trimdac`; then `flash_init_cal 115 <trim>` stores the trim so it starts calibrated even without the GPSDO |
+| bladeRF Classic x40 / x115 | **J71 pin 1** signal, **J71 pin 2** ground | 10 MHz or 1 PPS logic, **0–1.8 V** including transients. Verify pin 1 and scope the receiver end under the intended load before connecting. Use level conversion for 3.3 V. | [Cabling and tamer setup](bladerf.md#add-a-gps-reference-on-j71). Leave CLK (J62) disconnected with the XB-200. Check both modes with `sdrbox clock`. |
 | Airspy R2 | MCX reference input | [10 MHz, 3.3 V CMOS](https://github.com/airspy/airspyone_host/wiki/Troubleshooting#how-to-check-external-clock-is-active) for the [R2](https://airspy.com/airspy-r2/) firmware plan. One R2 accepted about 0.1 to 2.15 V from an LBE-1418 at 32 mA; verify the level at the receiver | Check input selection and PLL status after USB startup |
 | RTL-SDR Blog V3, NESDR | none (only by modifying the board) | | measured against the reference, `ppm:` in the stations file |
 
 Mark the radios that run from the reference with `clock: external` in the
 stations file. sdrbox then refuses a `ppm:` for them (they need none), and
 `sdrbox bench --carrier` fails them if they read more than 0.2 ppm off,
-which warrants checking the reference path and measurement quality. For the bladeRF, tame once and store the trim, then
-leave it as `clock: internal` with its measured ppm (normally close to 0).
+which warrants checking the reference path and measurement quality.
+On a Classic, select `clock: external` for an active J71 tamer or a standalone
+[J62 input](bladerf.md#when-to-use-j62). With only a stored trim, leave
+`clock: internal` and use the measured ppm.
 `sdrbox clock` reports the evidence available from each idle radio, compares it
 with `clock:`, and shows the GPSDO's fix and PPS when gpsd sees its receiver
 ([clock-reference.md](clock-reference.md)).
@@ -96,7 +98,7 @@ opens the radios itself.
 | --- | --- | --- | --- |
 | 1. Host | #8 | `sudo sdrbox doctor`; check "USB link per radio" and the USB tree | Every radio on the link it needs (bladeRF 5000 Mbit/s, others 480), usbfs limit 0, no USB errors in the kernel log |
 | 2. Each radio alone, terminator on | #9 to #12 | `sdrbox bench <name> --seconds 60` | 0 dropped samples, rate within 0.5 %, level recorded |
-| 3. Clock | #9 to #12 | GPSDO on the radios that take it; `sdrbox bench --carrier <F> --seconds 30` with a carrier from the GPSDO | `clock: external` radios within 0.2 ppm (locked); each RTL stick's ppm written to the stations file, the Blog V3 within about 2 ppm of 0 |
+| 3. Clock | #9 to #12 | GPSDO on the radios that take it; `sdrbox bench --carrier <F> --seconds 30` with a carrier from the GPSDO | `clock: external` radios within 0.2 ppm of the test carrier; each RTL stick's ppm written to the stations file, the Blog V3 within about 2 ppm of 0 |
 | 4. First signals, antenna on | #9 to #12 | OpenWebRX+ or `sdrdsp rx`: FM broadcast, airband; the ADS-B station with its own antenna ([adsb.md](adsb.md)) | Audio clear; aircraft on the map at :8078 and in the dashboard feed |
 | 5. All together | #13 | `sdrbox bench --together --seconds 600` | 0 dropped samples on every radio over 10 minutes |
 | 6. Long run | #13 | `sudo systemctl start sdrbox`, 24 hours with the usual stations | Health log clean; `sdrbox_stream_overflows_total` and `sdrbox_usb_errors_total` stay at 0 ([monitoring.md](monitoring.md)); temperatures below 70 °C |

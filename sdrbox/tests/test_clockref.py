@@ -554,6 +554,14 @@ def reading(state="external", checked=1000.0, serial=HACKRF, kind="hackrf", deta
     )
 
 
+def test_cache_discards_legacy_tamer_only_reading(tmp_path):
+    cache = clockref.Cache([tmp_path / "clock.json"])
+    legacy = "VCTCXO tamer off: on its own VCTCXO (factory trim)"
+    cache.save([reading("crystal", serial=BLADE, kind="bladerf", detail=legacy), reading()])
+    assert cache.find("bladerf", BLADE) is None
+    assert cache.find("hackrf", HACKRF)["state"] == "external"
+
+
 def test_cache_round_trip_and_newest_wins(tmp_path):
     a, b = tmp_path / "a" / "c.json", tmp_path / "b" / "c.json"
     clockref.Cache([b]).save([reading("crystal", 2000.0)])
@@ -847,6 +855,40 @@ def test_api_view_opens_nothing_and_probe_reads_idle_radios(api):
     view = api.get("/api/clock").json()
     assert {d["name"]: d["state"] for d in view["devices"]}["hackrf"] == "present"
     assert api.tools.calls == [] and view["last_probe"]
+
+
+def test_api_classic_smb_input_then_incomplete_probe(api):
+    smb = "  SMB Mode:   Input\n"
+
+    def classic(argv, timeout):
+        assert argv[:3] == ["bladeRF-cli", "-d", f"*:serial={BLADE}"]
+        if "info" in argv:
+            return 0, (
+                f"Serial #: {BLADE}\nFPGA size: 115 KLE\n"
+                "FPGA version: 0.15.3\nFirmware version: 2.4.0\n"
+            )
+        assert argv[3:] == ["-e", "print vctcxo_tamer", "-e", "print smb_mode"]
+        return 0, "VCTCXO tamer mode: Disabled\n" + smb
+
+    def probe():
+        res = api.post("/api/clock/probe?device=bladerf").json()
+        assert not api.manager.leases.all()
+        return res["observed"], next(d for d in res["devices"] if d["name"] == "bladerf")
+
+    api.ext.runner = classic
+    observed, row = probe()
+    assert observed == 1 and row["reading"]["live"]
+    assert row["clock"] == "internal" and row["agrees"] is False
+    assert row["state"] == "external" and "selected" in row["reading"]["state_text"]
+    assert "J62" in row["reading"]["detail"] and "unverified" in row["reading"]["detail"]
+    assert "selected" in row["note"]
+
+    smb = ""  # a truncated reply cannot supersede or validate the previous observation
+    observed, stale = probe()
+    assert observed == 0 and not stale["reading"]["live"]
+    assert stale["reading"]["checked"] == row["reading"]["checked"]
+    assert "SMB" in stale["reading"]["why_old"] and stale["agrees"] is None
+    assert not any(r.device == "bladerf" for r in api.ext.health())
 
 
 def test_api_probe_skips_busy_radios_and_shows_last_known(api):

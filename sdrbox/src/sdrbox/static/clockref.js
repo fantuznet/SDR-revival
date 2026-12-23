@@ -1,5 +1,4 @@
-// Clock reference panel: which clock each radio runs from (GPSDO 10 MHz or its
-// own crystal) and what gpsd, kernel PPS and USB say about the GPSDO.
+// Clock reference panel: radio input selection and independent GPSDO status.
 // Every value from the API is set as text: no HTML is built from data.
 (() => {
   const {api} = sdrbox;
@@ -65,7 +64,7 @@
         const select = el("select");
         select.setAttribute("aria-label", "Expected clock for " + d.name);
         select.add(new Option("Internal", "internal"));
-        select.add(new Option("External 10 MHz", "external"));
+        select.add(new Option(d.driver === "bladerf" ? "External reference" : "External 10 MHz", "external"));
         select.value = d.clock;
         const save = el("button", "Save expectation", "small");
         save.type = "button";

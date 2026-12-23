@@ -22,12 +22,12 @@
 # RTL sticks usually all ship as serial 00000001: give each its own first
 # (`sdrbox rtl-serial`, one stick plugged in at a time), e.g. 00001090 for
 # the ADS-B one. ppm: measured clock error (`sdrbox bench --carrier`).
-# clock: external for radios fed from the 10 MHz GPS reference (HackRF CLKIN,
-# Airspy R2); they need no ppm.
+# clock: external for a reference input or active tamer. Keep ppm at zero.
+# This bladeRF uses its onboard oscillator. With the XB-200 leave J62 open.
+# See docs/bladerf.md for J71 signal levels and wiring.
 # bias_tee: true on a radio powers its antenna socket for every job (LNA on
 # the mast, active antenna); a station's own bias_tee: wins. Off by default:
-# never with a DC-shorted antenna. The NESDR and the bladeRF x115 have none. The bladeRF is tamed once and keeps its trim
-# (docs/bringup.md, "Clock reference").
+# never with a DC-shorted antenna. The NESDR and the bladeRF x115 have none.
 devices:
   rtl-v3:  {match: {driver: rtlsdr, serial: "00000001"}}   # ADS-B antenna
   nesdr:   {match: {driver: rtlsdr, serial: "00000002"}}   # VHF/UHF antenna

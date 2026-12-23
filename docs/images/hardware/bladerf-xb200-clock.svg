@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="1010" viewBox="0 0 1160 1010"
+     role="img" aria-labelledby="title description" font-family="Inter, Helvetica, Arial, sans-serif"
+     stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Optional 10 MHz GPS reference for a bladeRF 1.0 with an XB-200</title>
+  <desc id="description">
+    Use a compatible logic buffer to deliver a 0–1.8 V square wave to J71 pin 1 and ground to J71 pin 2.
+    Check the waveform under the intended load before connecting it. Voltages above 1.8 V can damage the FPGA.
+    Verify the pin 1 marking on the lower board. The drawing shows the header location only. Leave CLK J62 disconnected.
+  </desc>
+
+  <g id="heading">
+    <rect x="0" y="0" width="1160" height="1010" fill="#FAFBF9" />
+    <text x="53" y="54" font-weight="700" font-size="30" fill="#145ECC">SDR-revival</text>
+    <text x="1108" y="52" font-weight="700" text-anchor="end" font-size="23" letter-spacing="3" fill="#426073">OPTIONAL REFERENCE</text>
+    <text x="50" y="124" font-weight="700" font-size="54" letter-spacing="-1.2" fill="#112D40">GPS clock for the bladeRF 1.0</text>
+    <text x="54" y="173" font-size="29" fill="#426073">USB at the top. The lower board is shown with the XB-200 hidden.</text>
+    <path d="M53 201 H1107" stroke="#CCDADD" stroke-width="2" fill="none" />
+  </g>
+
+  <g id="lower-board">
+    <rect x="663" y="270" width="389" height="546" rx="21" fill="#E3EAEB" />
+    <rect x="653" y="258" width="389" height="546" rx="21" fill="#173B4D" stroke="#112D40" stroke-width="3" />
+    <rect x="663" y="268" width="369" height="526" rx="13" fill="none" stroke="#34596B" stroke-width="2" />
+    <circle cx="680" cy="285" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="680" cy="285" r="11" fill="#DAE4E5" />
+    <path d="M675 290 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="680" cy="777" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="680" cy="777" r="11" fill="#DAE4E5" />
+    <path d="M675 782 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="1015" cy="285" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="1015" cy="285" r="11" fill="#DAE4E5" />
+    <path d="M1010 290 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="1015" cy="777" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="1015" cy="777" r="11" fill="#DAE4E5" />
+    <path d="M1010 782 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <rect x="796" y="242" width="62" height="71" rx="4" fill="#AFC0CA" stroke="#112D40" stroke-width="3" />
+    <rect x="804" y="249" width="46" height="60" rx="1" fill="#D1DAE1" />
+    <rect x="893" y="245" width="47" height="61" rx="6" fill="#061F2E" stroke="#142E3F" stroke-width="3" />
+    <rect x="891" y="242" width="51" height="14" rx="3" fill="#0A1A26" />
+    <text x="827" y="353" font-weight="700" text-anchor="middle" font-size="24" fill="#B1C4CE">USB</text>
+    <text x="917" y="353" font-weight="700" text-anchor="middle" font-size="24" fill="#B1C4CE">DC</text>
+    <rect x="677" y="329" width="36" height="116" rx="5" fill="#0A2331" stroke="#5A798B" />
+    <circle cx="687" cy="341" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="356" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="371" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="386" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="401" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="416" r="3.6" fill="#A48C5C" />
+    <circle cx="687" cy="431" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="341" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="356" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="371" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="386" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="401" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="416" r="3.6" fill="#A48C5C" />
+    <circle cx="703" cy="431" r="3.6" fill="#A48C5C" />
+    <rect x="801" y="393" width="136" height="81" rx="6" fill="#102E3F" stroke="#34596B" stroke-width="2" />
+    <text x="869" y="442" font-weight="700" text-anchor="middle" font-size="27" fill="#80A1B2">FPGA</text>
+    <rect x="657" y="602" width="27" height="9" fill="#C0A65D" />
+    <rect x="657" y="618" width="27" height="9" fill="#C0A65D" />
+    <rect x="657" y="634" width="27" height="9" fill="#C0A65D" />
+    <rect x="738" y="667" width="213" height="62" rx="6" fill="#547383" stroke="#34596B" stroke-width="2" />
+    <text x="844" y="708" font-weight="700" text-anchor="middle" font-size="31" fill="#F3FAFC">bladeRF</text>
+    <g transform="translate(767 804) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+    </g>
+    <g transform="translate(933 804) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+    </g>
+    <text x="767" y="775" font-weight="700" text-anchor="middle" font-size="26" fill="#B1C4CE">TX</text>
+    <text x="933" y="775" font-weight="700" text-anchor="middle" font-size="26" fill="#B1C4CE">RX</text>
+  </g>
+
+  <g id="unused-smb-port">
+    <rect x="1018" y="623" width="36" height="32" rx="2" fill="#A6B6BE" stroke="#112D40" stroke-width="2" />
+    <rect x="1052" y="631" width="26" height="16" rx="1" fill="#8EA7B2" stroke="#112D40" stroke-width="2" />
+    <path d="M1064 620 l37 37 M1064 657 l37 -37" stroke="#FCFAF6" stroke-width="12" fill="none" />
+    <path d="M1064 620 l37 37 M1064 657 l37 -37" stroke="#B9470B" stroke-width="7" fill="none" />
+    <text x="1000" y="646" font-weight="700" text-anchor="end" font-size="26" fill="#FFBF96">CLK J62</text>
+  </g>
+
+  <g id="tamer-header">
+    <rect x="666" y="502" width="60" height="83" rx="6" fill="#0B3136" stroke="#6EE7CE" stroke-width="4" />
+    <circle cx="684" cy="520" r="6.5" fill="#93F5E0" />
+    <circle cx="684" cy="544" r="6.5" fill="#93F5E0" />
+    <circle cx="684" cy="568" r="6.5" fill="#93F5E0" />
+    <circle cx="708" cy="520" r="6.5" fill="#93F5E0" />
+    <circle cx="708" cy="544" r="6.5" fill="#93F5E0" />
+    <circle cx="708" cy="568" r="6.5" fill="#93F5E0" />
+    <text x="748" y="541" font-weight="700" font-size="36" fill="#89F4DC">J71</text>
+    <text x="748" y="577" font-size="27" fill="#D9F4F1">Mini expansion</text>
+  </g>
+
+  <g id="clock-source">
+    <rect x="52" y="251" width="483" height="101" rx="13" fill="#E9F1FA" stroke="#B5D2F0" stroke-width="2" />
+    <path d="M79 317 h13 v-34 h22 v34 h22 v-34 h17" stroke="#145ECC" stroke-width="6" fill="none" />
+    <text x="177" y="293" font-weight="700" font-size="31" fill="#112D40">Leo Bodnar GPSDO</text>
+    <text x="178" y="330" font-size="27" fill="#426073">10 MHz output</text>
+    <path d="M124 353 V392" stroke="#145ECC" stroke-width="8" fill="none" />
+    <path d="M112 384 l12 13 12 -13" stroke="#145ECC" stroke-width="7" fill="none" />
+    <text x="165" y="386" font-weight="700" font-size="25" fill="#145ECC">50 Ω coax</text>
+  </g>
+
+  <g id="level-conversion">
+    <rect x="52" y="411" width="483" height="107" rx="12" fill="#E6F4F0" stroke="#8ECFC0" stroke-width="2" />
+    <text x="79" y="455" font-weight="700" font-size="34" fill="#007966">1.8 V logic buffer</text>
+    <text x="79" y="492" font-size="27" fill="#112D40">Match its input to the GPSDO.</text>
+  </g>
+
+  <g id="tamer-wiring">
+    <path d="M119 518 V564 Q119 579 134 579 H540 Q560 579 560 559 V552 Q560 535 576 535 H614" stroke="#007966" stroke-width="7" fill="none" />
+    <path d="M603 526 l11 9 -11 9" stroke="#007966" stroke-width="6" fill="none" />
+    <path d="M78 518 V620 Q78 644 102 644 H565 Q588 644 588 620 V571 Q588 554 614 554" stroke="#426073" stroke-width="6" fill="none" />
+    <path d="M639 504 H630 V584 H639 M631 544 H652" stroke="#426073" stroke-width="2.5" fill="none" />
+    <text x="149" y="563" font-weight="700" font-size="28" fill="#007966">J71 pin 1 · 0–1.8 V signal</text>
+    <text x="149" y="629" font-weight="700" font-size="28" fill="#426073">J71 pin 2 · Ground</text>
+  </g>
+
+  <g id="checks">
+    <text x="53" y="708" font-weight="700" font-size="29" fill="#112D40">Find the pin 1 mark on the PCB.</text>
+    <text x="53" y="749" font-size="28" fill="#426073">Only the header location is shown.</text>
+    <text x="53" y="788" font-size="28" fill="#426073">Use a scope to check the voltage</text>
+    <text x="53" y="827" font-size="28" fill="#426073">under load before connecting J71.</text>
+  </g>
+
+  <g id="clock-warning">
+    <path d="M53 889 H1107" stroke="#CCDADD" stroke-width="2" fill="none" />
+    <text x="53" y="935" font-weight="700" font-size="33" fill="#B9470B">Leave CLK (J62) open with the XB-200 fitted.</text>
+    <text x="53" y="979" font-size="27" fill="#112D40">The tamer uses 10 MHz on J71 to trim the onboard 38.4 MHz oscillator.</text>
+  </g>
+</svg>

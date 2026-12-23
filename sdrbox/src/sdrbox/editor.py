@@ -221,7 +221,7 @@ class StationsFile:
         self, device: str, ppm: float, *, expected_spec: cfg.DeviceSpec | None = None
     ) -> Saved:
         """Set a device's clock correction (`ppm:`), e.g. from a GPS measurement.
-        A radio on the external 10 MHz reference (`clock: external`) keeps 0."""
+        A radio on an external reference (`clock: external`) keeps 0."""
         try:
             ppm = float(ppm)
         except (TypeError, ValueError):
@@ -237,7 +237,7 @@ class StationsFile:
             raise EditError(f"device {device!r} is not a mapping; edit {self.path}")
         if str(entry.get("clock", "internal")).lower() == "external":
             raise EditError(
-                f"{device} runs from the external 10 MHz reference (clock: external): "
+                f"{device} expects an external reference (clock: external): "
                 "its ppm stays 0; a GPS reading far from 0 means it is not locked"
             )
         entry = dict(entry)

@@ -11,7 +11,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Fixed
+
+- The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
+  jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
+  Leave J62 disconnected with the XB-200 fitted
+  ([#228](https://github.com/fantuznet/SDR-revival/issues/228)).
+- On x40 and x115, the clock probe now detects J62 input even when the
+  J71 tamer is off. Incomplete SMB reads no longer imply an onboard clock.
+  The dashboard distinguishes reference selection from verified lock
+  ([#229](https://github.com/fantuznet/SDR-revival/issues/229)).
 
 ## [0.20.0] - 2026-12-21
 

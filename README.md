@@ -238,7 +238,7 @@ has completed physical qualification; follow the linked support record above.
 | RTL-SDR Blog V3 | OpenWebRX+: ADS-B 1090 MHz, 24 hours |
 | NooElec NESDR | OpenWebRX+: airband or marine VHF |
 | Airspy R2 + SpyVerter R2 | OpenWebRX+: HF via SpyVerter, or 2 m / 70 cm |
-| bladeRF x115 + XB-200 (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
+| [bladeRF x115 + XB-200](docs/bladerf.md) (XB-300 spare) | OpenWebRX+: 6 m, 2 m, 1.25 m; TX bench |
 | HackRF One + PortaPack (Mayhem) | Free for SDR++ exploring and GNU Radio TX |
 
 ## GNU Radio, and the sdrdsp tools

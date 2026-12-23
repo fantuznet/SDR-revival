@@ -31,8 +31,7 @@ class DeviceSpec:
     ppm: float = 0.0
     # Where uhubctl can switch the radio's power: (hub location, port), e.g. ("1-1", "2").
     power: tuple[str, str] | None = None
-    # "external": the radio runs from the 10 MHz reference (GPSDO) instead of
-    # its own crystal, so its clock error is ~0 and `ppm` must stay 0.
+    # "external" expects a reference input or an active tamer. Keep ppm at zero.
     clock: str = "internal"
     # LO of an upconverter fitted in front of the radio (Hz), 0 = none. Only
     # what is written here counts: nothing assumes a SpyVerter is fitted.
@@ -263,8 +262,7 @@ def _power(name: str, raw: Any) -> tuple[str, str] | None:
     return hub, port
 
 
-# Radios that can run from an external 10 MHz reference (docs/bringup.md):
-# HackRF One (CLKIN), Airspy R2 (clock input), bladeRF 1 (VCTCXO tamer).
+# Radios with a reference input, including bladeRF Classic J71 and J62 (docs/bladerf.md).
 EXTERNAL_CLOCK_DRIVERS = ("hackrf", "airspy", "bladerf")
 CLOCKS = ("internal", "external")
 
@@ -282,7 +280,7 @@ def _clock(name: str, raw: dict[str, Any], ppm: float) -> str:
             )
         if ppm:
             raise ConfigError(
-                f"device {name!r}: a radio on the external 10 MHz reference needs no ppm "
+                f"device {name!r}: a radio on an external reference needs no ppm "
                 f"correction; remove 'ppm: {ppm:g}'"
             )
     return clock

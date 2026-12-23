@@ -53,7 +53,9 @@ flowchart TB
     gpsdo -->|"10 MHz"| scope{{"Check on the scope first:<br/>shape, high and low level,<br/>never below 0 V"}}
     scope --> split["Splitter or<br/>distribution amplifier"]
     split -->|"3.3 V square"| hclk["HackRF One<br/>CLKIN (SMA)"]
-    split -->|"via 10 dB attenuator<br/>1.8 V CMOS, 3.3 V tolerant"| bclk["bladeRF x115<br/>J71 pin 1 (tamer)"]
+    split -->|"Separate branch"| buf["1.8 V logic buffer"]
+    buf -->|"Scope under load before connecting"| check["Verify 0–1.8 V including transients"]
+    check --> bclk["bladeRF Classic J71 tamer<br/>pin 1 signal, pin 2 ground<br/>J62 open with XB-200"]
     split -->|"Verify input level and load"| aclk["Airspy R2<br/>MCX clock input"]
     split -.->|"not tried yet"| spyclk["SpyVerter R2<br/>10 MHz on u.FL, inside"]
     gpsdo -->|"1PPS (optional)"| la["Logic analyzer<br/>timing checks"]
@@ -61,11 +63,15 @@ flowchart TB
     hclk & bclk & aclk -->|"clock: external"| bench["sdrbox bench --carrier /<br/>calibrate ppm: within 0.2 ppm"]
 ```
 
+For the [bladeRF Classic](bladerf.md#add-a-gps-reference-on-j71), use a
+separate, level-converted branch. A fixed pad alone cannot establish a
+safe level. Keep J71 off the 3.3 V line and the shared T connections below.
+
 A sine-wave GPSDO output of +7 to +13 dBm swings negative and must not go
 straight into a 3.3 V clock input: square it up (a distribution amplifier
 with CMOS outputs) or check the input's tolerance first. A splitter divides
 the level (a 2-way splitter loses about 3.5 dB per output), so measure the
-level at each radio's end of the cable. Without a splitter, run one
+level at each radio's end of the cable. For compatible inputs only, without a splitter, run one
 cable to the radios, join their Ts directly and put a single 50 Ω
 terminator on the last one. Keep radios out of the middle of the line: it
 can ring below 0 V there. An open cable can

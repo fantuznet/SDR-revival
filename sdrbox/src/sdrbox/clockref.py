@@ -2,8 +2,7 @@
 
 For every HackRF, Airspy R2 and bladeRF the answer is one of:
 
-    external   on the external reference (10 MHz from the GPSDO, or a bladeRF 1
-               tamer listening to it)
+    external   external reference selected (on Classic, mode only, no lock indication)
     present    HackRF CLKIN detects a signal, or the Airspy input is live
                while its clock still runs from the crystal
     lost       set up for the reference, but no signal now (an Airspy that
@@ -16,7 +15,7 @@ firmware.probe_clocks and docs/clock-reference.md for the limits):
 
     HackRF      hackrf_clock -i: is a clock signal on CLKIN now
     Airspy R2   airspy_si5351c: which input the PLLs use, and a signal now
-    bladeRF 1   bladeRF-cli -e "print vctcxo_tamer"
+    bladeRF 1   bladeRF-cli -e "print vctcxo_tamer" -e "print smb_mode"
     bladeRF 2   bladeRF-cli -e "print clock_ref" -e "print clock_sel"
 
 A radio a program streams from cannot be opened by these tools, so the last
@@ -60,7 +59,7 @@ from .paths import native
 from .processio import run_control
 
 STATES = {
-    "external": "on the external reference",
+    "external": "external reference selected",
     "present": "input signal present, source unconfirmed",
     "lost": "set up for the reference, but no signal now",
     "crystal": "on its own crystal",
@@ -90,9 +89,9 @@ LIMITS = {
         "If absent, check the USB kernel log before retrying. The Mini has no clock input."
     ),
     "bladerf": (
-        "bladeRF-cli print reads the bladeRF 1 tamer mode (no lock flag exists) or the "
-        "bladeRF 2.0 micro REFIN/ADF4002 lock and clock input. Needs a loaded FPGA; not "
-        "readable while a program streams. sdrbox never changes these settings."
+        "On bladeRF 1, J62 SMB input selects 38.4 MHz. Otherwise check the J71 tamer. "
+        "Neither mode verifies signal or lock. The 2.0 micro reports REFIN/ADF4002 lock "
+        "and clock input. The probe needs an idle radio with a loaded FPGA and reads only."
     ),
     "gpsd": (
         "Fix, satellites and PPS of the GNSS receiver gpsd uses. That is the GPSDO's own "
@@ -133,7 +132,10 @@ def agreement(
         return None, "CLKIN has a signal. Firmware unknown, so a PortaPack oscillator is possible."
     if config_clock == "external":
         if state == "external":
-            return True, f"is set to `clock: external` and {label} runs on the reference"
+            return (
+                True,
+                f"is set to `clock: external` and {label} has an external reference selected",
+            )
         if state == "present" and portapack:
             return None, (
                 "is set to `clock: external`; a signal is on CLKIN, but with a PortaPack it "
@@ -156,7 +158,7 @@ def agreement(
         return None, ""
     if state == "external":
         return False, (
-            f"says `clock: internal`, but {label} runs on the external reference: "
+            f"says `clock: internal`, but {label} has an external reference selected: "
             "set `clock: external` (a ppm correction would be applied on top of it)"
         )
     if state == "present" and hackrf and not portapack:
@@ -259,12 +261,16 @@ def _valid(entry: Any) -> dict | None:
         return None
     if isinstance(checked, bool) or not isinstance(checked, int | float) or checked <= 0:
         return None
+    detail = str(entry.get("detail") or "")[:400]
+    # Older Classic readings checked only the tamer and could misidentify J62 input.
+    if kind == "bladerf" and detail.startswith("VCTCXO tamer "):
+        return None
     return {
         "kind": kind,
         "serial": serial[:64],
         "board": str(entry.get("board") or "")[:64],
         "state": state,
-        "detail": str(entry.get("detail") or "")[:400],
+        "detail": detail,
         "checked": float(checked),
         "mayhem": entry.get("mayhem") if isinstance(entry.get("mayhem"), bool) else None,
     }
