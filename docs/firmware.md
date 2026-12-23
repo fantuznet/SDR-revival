@@ -149,10 +149,11 @@ run `sdrbox firmware status` again.
   Stock firmware selects at stream start. A PortaPack can provide a
   signal from its own oscillator. Check the
   [source indicator and clock routing](clock-reference.md#checking-a-receiver-on-debian).
-- **bladeRF**: `bladeRF-cli -e "print vctcxo_tamer"` on a bladeRF 1 (the
-  tamer mode the FPGA holds now; there is no lock flag), `print clock_ref` and
-  `print clock_sel` on a bladeRF 2.0 micro (REFIN/ADF4002 lock, clock input).
-  Read only when an FPGA is loaded.
+- **bladeRF**: Classic reads `print vctcxo_tamer` and `print smb_mode`
+  together by serial. [J62 input](bladerf.md#when-to-use-j62) selects an
+  external 38.4 MHz reference even if J71 is off. Neither mode confirms
+  lock. The 2.0 micro reads `print clock_ref` and `print clock_sel`
+  (REFIN/ADF4002 lock, clock input). Both require a loaded FPGA.
 
 A radio in use by another program cannot be read; `status` then shows its
 last reading and when it was taken ("last known 14:02:11: ..."). When the

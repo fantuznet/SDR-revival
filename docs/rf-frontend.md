@@ -154,9 +154,10 @@ The 10 MHz GPSDO is the box's reference. The HackRF (CLKIN) and the Airspy
 R2 can run from it, the bladeRF's oscillator is trimmed to it, and the RTL
 sticks are measured against carriers derived from it. Levels, wiring and
 the order of the measurements: [bringup.md](bringup.md#clock-reference).
-Distribute it with a proper 10 MHz distribution amplifier or a resistive
-splitter plus attenuators per output, never by daisy-chaining clock inputs,
-and check each output on the scope with the radio connected.
+Use a distribution amplifier or suitable splitter. For the
+[bladeRF Classic J71 input](bladerf.md#add-a-gps-reference-on-j71), use a
+separate logic buffer and verify 0–1.8 V under the intended load before
+connection. A fixed attenuator alone cannot establish a safe level.
 
 ## Grounding and lightning
 

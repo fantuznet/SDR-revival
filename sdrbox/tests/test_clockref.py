@@ -369,13 +369,74 @@ def blade(revision="x40", fpga="0.15.3", firmware="2.4.0"):
     return fw.Radio(kind="bladerf", serial=BLADE, revision=revision, fpga=fpga, firmware=firmware)
 
 
+@pytest.mark.parametrize("revision", ["x40", "x115"])
+@pytest.mark.parametrize("tamer", ["Disabled", "10 MHz", "1 PPS"])
+@pytest.mark.parametrize("smb", ["Input", "Output", "Disabled", "Unavailable"])
+def test_classic_clock_sources(revision, tamer, smb):
+    calls = []
+
+    def run(argv, timeout):
+        calls.append(argv)
+        text = f"  VCTCXO tamer mode: {tamer}\n\n  SMB Mode:   {smb}\n"
+        if smb == "Output":
+            text += "  SMB Output: 10000000 + 0/1 Hz\n"
+        return 0, text
+
+    detail, state = bladerf.clock_reference(blade(revision), run)
+    if smb == "Input":
+        assert state == "external" and "J62" in detail and "38.4 MHz" in detail
+    elif tamer == "Disabled":
+        assert state == "crystal" and "onboard" in detail and "factory" not in detail
+    else:
+        assert state == "external" and "J71" in detail and tamer in detail
+    assert smb.lower() in detail.lower()
+    if state == "external":
+        assert "unverified" in detail and "lock" in detail
+    assert calls == [
+        [
+            "bladeRF-cli",
+            "-d",
+            f"*:serial={BLADE}",
+            "-e",
+            "print vctcxo_tamer",
+            "-e",
+            "print smb_mode",
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "reply"),
+    [
+        (0, ""),
+        (0, "SMB Mode: Unknown"),
+        (0, "SMB Mode: Unsupported"),
+        (0, "SMB Mode: \nSMB Output: 38.4 MHz (reference clock)"),
+        (0, "SMB Mode: Disabled\nSMB Mode: Input"),
+        (0, "VCTCXO tamer mode: 10 MHz\nSMB Mode: Disabled"),
+        (1, "SMB Mode: Output\nError reading frequency"),
+        (1, "SMB Mode: Input"),
+        (124, "SMB Mode: Disabled"),
+    ],
+)
+def test_classic_clock_incomplete_or_failed_read(code, reply):
+    text = "  VCTCXO tamer mode: Disabled\n" + reply
+    detail, state = bladerf.clock_reference(blade(), lambda a, t: (code, text))
+    assert state == "unknown" and "onboard" not in detail
+
+
+def test_classic_clock_needs_serial():
+    radio = blade()
+    radio.serial = ""
+    detail, state = bladerf.clock_reference(radio, lambda *_: pytest.fail("unscoped clock probe"))
+    assert state == "unknown" and "serial" in detail
+
+
 @pytest.mark.parametrize(
     ("revision", "text", "state", "words"),
     [
-        ("x40", "  VCTCXO tamer mode: 10 MHz\n", "external", "does not report"),
-        ("x115", "  VCTCXO tamer mode: 1 PPS\n", "external", "1 PPS"),
-        ("x40", "  VCTCXO tamer mode: Disabled\n", "crystal", "own VCTCXO"),
-        ("x40", "  VCTCXO tamer mode: Unknown\n", "unknown", "Unknown"),
+        ("x40", "  VCTCXO tamer mode: Unknown\n  SMB Mode: Disabled\n", "unknown", "tamer"),
+        ("x115", "  SMB Mode: Output\n", "unknown", "tamer"),
         (
             "xA4",
             "  Clock reference: REFIN to ADF4002 (locked)\n  Clock input:     Onboard VCTCXO\n",
@@ -413,6 +474,8 @@ def test_bladerf_reference(revision, text, state, words):
     assert got == state and words in detail
     cmd = calls[0]
     assert cmd[:3] == ["bladeRF-cli", "-d", f"*:serial={BLADE}"]
+    if revision.startswith("xA"):
+        assert cmd[3:] == ["-e", "print clock_ref", "-e", "print clock_sel"]
     printed = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-e"]
     assert printed and all(p.startswith("print ") for p in printed)  # never `set`
 
@@ -438,7 +501,7 @@ def test_probe_clocks_gives_each_radio_a_state():
             reg = argv[argv.index("-n") + 1]
             return 0, f"[{int(reg):3d}] -> 0x{0x0C if reg == '15' else 0x00:02x}\n"
         if argv[0] == "bladeRF-cli":
-            return 0, "  VCTCXO tamer mode: Disabled\n"
+            return 0, "  VCTCXO tamer mode: Disabled\n  SMB Mode: Disabled\n"
         return 127, ""
 
     radios = [
@@ -489,6 +552,14 @@ def reading(state="external", checked=1000.0, serial=HACKRF, kind="hackrf", deta
     return clockref.Reading(
         kind=kind, serial=serial, state=state, detail=detail, checked=checked, live=True
     )
+
+
+def test_cache_discards_legacy_tamer_only_reading(tmp_path):
+    cache = clockref.Cache([tmp_path / "clock.json"])
+    legacy = "VCTCXO tamer off: on its own VCTCXO (factory trim)"
+    cache.save([reading("crystal", serial=BLADE, kind="bladerf", detail=legacy), reading()])
+    assert cache.find("bladerf", BLADE) is None
+    assert cache.find("hackrf", HACKRF)["state"] == "external"
 
 
 def test_cache_round_trip_and_newest_wins(tmp_path):
@@ -784,6 +855,40 @@ def test_api_view_opens_nothing_and_probe_reads_idle_radios(api):
     view = api.get("/api/clock").json()
     assert {d["name"]: d["state"] for d in view["devices"]}["hackrf"] == "present"
     assert api.tools.calls == [] and view["last_probe"]
+
+
+def test_api_classic_smb_input_then_incomplete_probe(api):
+    smb = "  SMB Mode:   Input\n"
+
+    def classic(argv, timeout):
+        assert argv[:3] == ["bladeRF-cli", "-d", f"*:serial={BLADE}"]
+        if "info" in argv:
+            return 0, (
+                f"Serial #: {BLADE}\nFPGA size: 115 KLE\n"
+                "FPGA version: 0.15.3\nFirmware version: 2.4.0\n"
+            )
+        assert argv[3:] == ["-e", "print vctcxo_tamer", "-e", "print smb_mode"]
+        return 0, "VCTCXO tamer mode: Disabled\n" + smb
+
+    def probe():
+        res = api.post("/api/clock/probe?device=bladerf").json()
+        assert not api.manager.leases.all()
+        return res["observed"], next(d for d in res["devices"] if d["name"] == "bladerf")
+
+    api.ext.runner = classic
+    observed, row = probe()
+    assert observed == 1 and row["reading"]["live"]
+    assert row["clock"] == "internal" and row["agrees"] is False
+    assert row["state"] == "external" and "selected" in row["reading"]["state_text"]
+    assert "J62" in row["reading"]["detail"] and "unverified" in row["reading"]["detail"]
+    assert "selected" in row["note"]
+
+    smb = ""  # a truncated reply cannot supersede or validate the previous observation
+    observed, stale = probe()
+    assert observed == 0 and not stale["reading"]["live"]
+    assert stale["reading"]["checked"] == row["reading"]["checked"]
+    assert "SMB" in stale["reading"]["why_old"] and stale["agrees"] is None
+    assert not any(r.device == "bladerf" for r in api.ext.health())
 
 
 def test_api_probe_skips_busy_radios_and_shows_last_known(api):

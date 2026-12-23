@@ -7,6 +7,9 @@ the repo holds no third-party photos. For real photos, the makers' pages are
 below. Photos of the actual units on the bench go in
 [`images/photos/`](images/photos/README.md).
 
+For the bladeRF x40 and x115, see the [XB-200 receive cabling and J71/J62
+clock diagrams](bladerf.md).
+
 ## The radios
 
 | Radio | Range | ADC, rate | TX | Connectors | Maker's page (photos, manuals) |

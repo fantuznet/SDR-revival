@@ -30,7 +30,7 @@ Each HackRF, Airspy R2 and bladeRF gets one of these states:
 
 | State | Meaning |
 | --- | --- |
-| on the external reference | The radio uses the 10 MHz input. A bladeRF 1 is in this state when its tamer is set to listen to that input. |
+| external reference selected | The radio has selected an external input or enabled a tamer. On bladeRF Classic this describes configuration only. Signal and lock remain unverified. |
 | input signal present, source unconfirmed | HackRF detected CLKIN, or the Airspy R2 still uses its crystal while an input is present. |
 | set up for the reference, but no signal now | An Airspy that booted on the reference and has since lost it, or a bladeRF 2.0 micro whose ADF4002 PLL reports no lock. |
 | on its own crystal | No reference in use. |
@@ -39,7 +39,7 @@ Each HackRF, Airspy R2 and bladeRF gets one of these states:
 Each state is compared with the radio's `clock:` setting in the stations file. The comparison works in both directions:
 
 - `clock: external` on a radio that runs from its crystal is reported as a mismatch.
-- `clock: internal` on a radio that runs from the reference is also a mismatch. Its `ppm:` correction would then be applied on top of an exact clock.
+- `clock: internal` with an external reference selected is also a mismatch. A `ppm:` correction could interfere with the reference.
 
 ### How each radio is read, and what that cannot tell
 
@@ -47,10 +47,24 @@ Each state is compared with the radio's `clock:` setting in the stations file. T
 | --- | --- | --- |
 | HackRF One | `hackrf_clock -i` | This only says whether a clock signal is on CLKIN now. The firmware chooses between CLKIN and its crystal each time a stream starts (`activate_best_clock_source`). The tool cannot open a radio that is streaming, so sdrbox cannot tell which clock a running stream chose. **With a PortaPack**, the PortaPack's own reference oscillator is switched onto CLKIN when no external clock is found, and `hackrf_clock` reports it as a signal too. sdrbox therefore answers "cannot tell" for a PortaPack HackRF. During a stream, the PortaPack screen shows **EXT** (the 10 MHz), **PPK** (its own oscillator) or **HRF** (the HackRF crystal). |
 | Airspy R2 | `airspy_si5351c -n 0 -r`, `-n 15 -r` | Shows PLL inputs, loss of input and live PLL status. Initialization, mixed sources and ambiguous replies cannot confirm lock. The firmware chooses the input once, at power-up. The Airspy Mini has no clock input. |
-| bladeRF 1 (x40, x115) | `bladeRF-cli -e "print vctcxo_tamer"` | The tamer mode the FPGA holds now: Disabled, 1 PPS or 10 MHz. The FPGA has no lock flag for the tamer. "10 MHz" therefore means the tamer is listening to the input, not that a signal is there. sdrbox does not set the mode. Use `bladeRF-cli -e "set vctcxo_tamer 10MHz"` ([bring-up](bringup.md#radios-that-take-the-10-mhz)). |
+| bladeRF 1 (x40, x115) | `bladeRF-cli -d '*:serial=SERIAL' -e "print vctcxo_tamer" -e "print smb_mode"` | The two queries read J71 and J62 in the same session. Neither verifies the signal or lock. |
 | bladeRF 2.0 micro | `bladeRF-cli -e "print clock_ref" -e "print clock_sel"` | Shows whether REFIN feeds the ADF4002 PLL, whether that PLL reports lock, and the clock input (onboard VCTCXO or CLKIN). |
 
-The bladeRF settings live in the FPGA. sdrbox reads them only when an FPGA is already loaded, and only from a bladeRF that `sdrbox firmware status` could open.
+For either bladeRF family the probe requires an idle radio with a loaded
+FPGA. It never sets the clock. On a Classic, substitute the actual serial
+in the command above. See the [cabling diagrams](bladerf.md) before
+connecting a reference.
+
+| Classic J62 SMB mode | How to interpret J71 |
+| --- | --- |
+| `Input` | J62 selects external 38.4 MHz even when the J71 tamer is disabled. |
+| `Disabled`, `Output` or `Unavailable` | A J71 value of `10 MHz` or `1 PPS` selects external discipline. `Disabled` means the onboard oscillator. An unreadable tamer leaves the source unknown. |
+| Missing, ambiguous or unsupported response, or CLI failure | The current source is unknown. An older reading may appear with its timestamp. |
+
+The XB-200 can reserve J62, which explains `Unavailable`. The J71 tamer
+remains usable. A frequency printed for SMB **output** only describes what
+the port supplies. Older cached Classic readings that lack the J62 check
+are discarded on upgrade.
 
 None of these tools can open a radio that another program is streaming from. A radio that sdrbox cannot open because it is in use does not lose its state: sdrbox shows the **last reading** with its time and why it is old, for example `last known, read 14:02:11; now radio in use by sdrdsp (pid 4242)`. sdrbox reads only radios that nothing has open. When run as a normal user, `sdrbox clock` cannot see processes that belong to the sdrbox service, so a read can fail on a radio the service is using. It then falls back to the last reading in the same way.
 
@@ -147,7 +161,9 @@ Measured on one LBE-1418 at 10 MHz with an oscilloscope, output 1 into a
 
 **Always terminate the cable.** The same output at 16 mA on an open cable
 peaked at about +4.2 V and -2.4 V, outside the 0 to 3.3 V a HackRF accepts.
-For several radios on one output, run one cable, join the radios' Ts
+Keep [bladeRF J71](bladerf.md#add-a-gps-reference-on-j71) on a separate,
+level-converted 0–1.8 V branch. For compatible inputs sharing one output,
+run one cable, join the radios' Ts
 directly at its end, and put a single 50 Ω terminator on the last T. With
 two channels at once on one such line, the terminated end read about 0.15
 to 2.3 V, but a T in the middle about -0.7 to +3.1 V.
@@ -243,8 +259,9 @@ physical clock with sdrbox yet. Passive satellite sampling depends on firmware a
 ## Set the expected clock
 
 With [station editing](dashboard.md#editing-stations) enabled, probe the
-idle receiver. Within two minutes select **Internal** or **External 10 MHz**
-and choose **Save expectation**. This changes `clock:` in the stations
+idle receiver. Within two minutes choose **Internal** or the external
+option (**External reference** for bladeRF, **External 10 MHz** for the
+others), then select **Save expectation**. This changes `clock:` in the stations
 file, backs up the previous file and updates the running controller.
 Dashboard edits preserve comments only in the backup. An external reference
 requires zero `ppm:`. The editor refuses to erase a correction, change a
@@ -385,6 +402,11 @@ radios from the command line.
 ## Evidence
 
 The tests use the vendors' documented output, taken from the hackrf, bladeRF and airspyone sources, a fake gpsd on a loopback socket, and simulated sysfs trees. The fake gpsd covers success, silence, garbage, oversized lines, floods and refused connections. A stand-in HID device covers the Leo Bodnar reports.
+
+Simulated Classic tests cover x40 and x115, all four SMB modes, both tamer
+inputs, disabled taming and failed reads. A dashboard test checks that an
+incomplete second reply cannot validate a cached J62 reading. Physical
+bladeRF qualification remains open in [#11](https://github.com/fantuznet/SDR-revival/issues/11).
 
 The Debian 13 observations above cover status reads from one physical
 LBE-1418 and clock selection on an Airspy R2 and a HackRF One. Clock

@@ -393,52 +393,65 @@ def detect(runner: fw.Runner) -> tuple[list[fw.Radio], list[str]]:
 
 
 # bladeRF-cli `print` lines (host/utilities/bladeRF-cli/src/cmd/printset_impl.c
-# print_vctcxo_tamer, printset_hardware.c print_clock_ref / print_clock_sel).
-TAMER = re.compile(r"VCTCXO tamer mode:\s*(.+?)\s*$", re.I | re.M)
+# print_vctcxo_tamer / print_smb_mode, printset_hardware.c print_clock_ref / print_clock_sel).
 CLOCK_REF = re.compile(r"Clock reference:\s*(.+?)\s*$", re.I | re.M)
 CLOCK_INPUT = re.compile(r"Clock input:\s*(.+?)\s*$", re.I | re.M)
+
+
+def _classic_reference(text: str) -> tuple[str, str]:
+    """J62 can replace the oscillator that J71 disciplines. Neither read proves lock."""
+    modes = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        key = key.strip().lower()
+        if not sep or key not in ("smb mode", "vctcxo tamer mode"):
+            continue  # "SMB Output" describes the output frequency, not the source.
+        if key in modes:
+            return f"reference unknown: duplicate {key}", "unknown"
+        modes[key] = value.strip().lower()
+
+    smb = modes.get("smb mode")
+    if smb == "input":
+        return "J62 SMB input selected (38.4 MHz), signal and lock unverified", "external"
+    if smb not in ("disabled", "output", "unavailable"):
+        return "reference unknown: missing or unrecognized J62 SMB mode", "unknown"
+
+    # The XB-200 can reserve the SMB clock. J71 remains usable in that case.
+    tamer = modes.get("vctcxo tamer mode")
+    if tamer == "disabled":
+        return f"J62 SMB {smb}, J71 tamer off, onboard VCTCXO selected", "crystal"
+    if tamer in ("10 mhz", "1 pps"):
+        source = "10 MHz" if tamer == "10 mhz" else "1 PPS"
+        return f"J62 SMB {smb}, J71 tamer set to {source}, signal and lock unverified", "external"
+    return f"reference unknown: J62 SMB {smb}, missing or unrecognized J71 tamer mode", "unknown"
 
 
 def clock_reference(r: fw.Radio, runner: fw.Runner) -> tuple[str, str]:
     """(detail, clockref state) of a bladeRF's reference. Only `print`: no `set`.
 
-    bladeRF 1: the VCTCXO tamer mode (Disabled, 1 PPS, 10 MHz). The FPGA keeps
-    no lock flag for the tamer, so "10 MHz" says the tamer listens to the
-    reference input, not that a signal is there. bladeRF 2.0 micro: whether
-    REFIN feeds the ADF4002 PLL and whether that PLL reports lock, and the clock
-    input (onboard VCTCXO or CLKIN). Both live in the FPGA: without a loaded
-    FPGA there is nothing to read. sdrbox never sets them.
+    Classic reads the J71 tamer and J62 clock mode in one device session.
+    The 2.0 micro reports REFIN/ADF4002 lock and its onboard or CLKIN selection.
     """
     if not r.firmware:  # bladeRF-cli could not open it (busy, or no access)
         return "", ""
     if not r.fpga:
-        return "reference unknown: no FPGA loaded (the clock settings live in the FPGA)", "unknown"
+        return "reference unknown: no FPGA loaded", "unknown"
     one = r.revision in ("x40", "x115")
     if not one and r.revision not in ("xA4", "xA5", "xA9"):
         return "reference unknown: bladeRF model unknown (FPGA size not read)", "unknown"
+    if one and not r.serial:
+        return "reference unknown: missing bladeRF serial", "unknown"
     cmds = (
-        ["-e", "print vctcxo_tamer"] if one else ["-e", "print clock_ref", "-e", "print clock_sel"]
+        ["-e", "print vctcxo_tamer", "-e", "print smb_mode"]
+        if one
+        else ["-e", "print clock_ref", "-e", "print clock_sel"]
     )
     code, text = runner([CLI, *device_arg(r.serial), *cmds], 20.0)
     if code == 127:
         return "", ""
     if one:
-        m = TAMER.search(text or "")
-        mode = m.group(1).lower() if m else ""
-        if mode == "10 mhz":
-            return (
-                "VCTCXO tamer set to 10 MHz: the VCTCXO follows the 10 MHz input; "
-                "bladeRF 1 does not report whether the signal is there or the tamer has locked",
-                "external",
-            )
-        if mode == "1 pps":
-            return (
-                "VCTCXO tamer set to 1 PPS: the VCTCXO follows the pulse-per-second input; "
-                "bladeRF 1 does not report lock",
-                "external",
-            )
-        if mode == "disabled":
-            return "VCTCXO tamer off: on its own VCTCXO (factory trim)", "crystal"
+        if code == 0:
+            return _classic_reference(text or "")
     else:
         ref = CLOCK_REF.search(text or "")
         sel = CLOCK_INPUT.search(text or "")

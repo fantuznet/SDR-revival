@@ -1,0 +1,366 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="1430" viewBox="0 0 1160 1430"
+     role="img" aria-labelledby="title description" font-family="Inter, Helvetica, Arial, sans-serif"
+     stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Receive cabling for a bladeRF 1.0 and XB-200</title>
+  <desc id="description">
+    With the USB port at the top, connect USB 3.0 to the computer and the antenna to RXANT J12 on the upper right.
+    Use a short 50 Ω SMA cable from RXIF J3 to RX J53 on the lower board. Leave TX off.
+    For the custom receive path, bridge RXFILT-ANT J9 and RXFILT J8 with a second jumper or an appropriate filter.
+  </desc>
+
+  <g id="heading">
+    <rect x="0" y="0" width="1160" height="1430" fill="#FAFBF9" />
+    <text x="53" y="54" font-weight="700" font-size="30" fill="#145ECC">SDR-revival</text>
+    <text x="1108" y="52" font-weight="700" text-anchor="end" font-size="23" letter-spacing="3.6" fill="#426073">RECEIVE ONLY</text>
+    <text x="50" y="127" font-weight="700" font-size="63" letter-spacing="-1.7" fill="#112D40">bladeRF 1.0 + XB-200</text>
+    <text x="54" y="176" font-size="30" fill="#426073">USB at the top. Keep the boards stacked.</text>
+    <path d="M53 205 H1107" stroke="#CCDADD" stroke-width="2" fill="none" />
+  </g>
+
+  <g id="computer-and-usb">
+    <path d="M241 291 H319 Q365 291 365 338 V390" stroke="#FAFBF9" stroke-width="23" fill="none" />
+    <path d="M241 291 H319 Q365 291 365 338 V390" stroke="#145ECC" stroke-width="16" fill="none" />
+    <path d="M241 291 H319 Q365 291 365 338 V390" stroke="#4E92EA" stroke-width="5" fill="none" />
+    <rect x="83" y="234" width="164" height="109" rx="11" fill="#112D40" />
+    <rect x="93" y="244" width="144" height="88" rx="4" fill="#E7F4FF" />
+    <path d="M97 260 h136" stroke="#B3D7EA" fill="none" />
+    <path d="M97 278 h136" stroke="#B3D7EA" fill="none" />
+    <path d="M97 296 h136" stroke="#B3D7EA" fill="none" />
+    <path d="M97 314 h136" stroke="#B3D7EA" fill="none" />
+    <path d="M110 249 v77" stroke="#B3D7EA" fill="none" />
+    <path d="M137 249 v77" stroke="#B3D7EA" fill="none" />
+    <path d="M164 249 v77" stroke="#B3D7EA" fill="none" />
+    <path d="M191 249 v77" stroke="#B3D7EA" fill="none" />
+    <path d="M218 249 v77" stroke="#B3D7EA" fill="none" />
+    <path d="M98 310 l12 -4 7 5 11 -3 6 -23 5 24 10 4 7 -6 4 -31 5 -21 6 18 3 30 6 7 9 -3 8 4 8 -15 6 11 9 3 12 -4" stroke="#145ECC" stroke-width="3.5" fill="none" />
+    <path d="M66 346 H264 Q264 358 247 358 H83 Q66 358 66 346" stroke="#112D40" fill="#112D40" />
+    <rect x="249" y="278" width="19" height="26" rx="3" fill="#145ECC" />
+    <circle cx="462" cy="277" r="24" fill="#145ECC" stroke="#FFFFFF" stroke-width="3" />
+    <text x="462" y="287" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">1</text>
+    <text x="501" y="288" font-weight="700" font-size="35" fill="#145ECC">USB 3.0</text>
+    <text x="502" y="329" font-size="28" fill="#426073">Connect directly to the PC.</text>
+  </g>
+
+  <g id="lower-board">
+    <rect x="99" y="398" width="570" height="808" rx="27" fill="#E3EAEB" />
+    <rect x="90" y="389" width="570" height="808" rx="25" fill="#78919E" stroke="#112D40" stroke-width="3" />
+    <rect x="94" y="385" width="562" height="807" rx="22" fill="#36596B" stroke="#112D40" stroke-width="2" />
+    <circle cx="122" cy="413" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="122" cy="413" r="11" fill="#DAE4E5" />
+    <path d="M117 418 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="628" cy="413" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="628" cy="413" r="11" fill="#DAE4E5" />
+    <path d="M623 418 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="122" cy="1161" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="122" cy="1161" r="11" fill="#DAE4E5" />
+    <path d="M117 1166 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <circle cx="628" cy="1161" r="15" fill="#72919C" stroke="#0A2435" stroke-width="2" />
+    <circle cx="628" cy="1161" r="11" fill="#DAE4E5" />
+    <path d="M623 1166 l10 -10" stroke="#6E8590" stroke-width="4" fill="none" />
+    <text x="159" y="425" font-weight="700" font-size="25" fill="#DBE9ED">bladeRF</text>
+    <rect x="327" y="378" width="76" height="62" rx="4" fill="#9DACB3" stroke="#112D40" stroke-width="3" />
+    <rect x="335" y="382" width="60" height="55" rx="1" fill="#D3DDDF" />
+    <rect x="337" y="345" width="56" height="42" rx="6" fill="#145ECC" stroke="#112D40" stroke-width="2" />
+    <rect x="345" y="337" width="40" height="22" rx="4" fill="#145ECC" />
+    <path d="M353 343 h24" stroke="#8CB7F9" stroke-width="2.7" fill="none" />
+    <path d="M353 349 h24" stroke="#8CB7F9" stroke-width="2.7" fill="none" />
+    <path d="M353 355 h24" stroke="#8CB7F9" stroke-width="2.7" fill="none" />
+    <rect x="438" y="377" width="52" height="65" rx="5" fill="#142C39" stroke="#0C2637" stroke-width="3" />
+    <rect x="435" y="377" width="58" height="15" rx="3" fill="#0B222F" />
+    <text x="504" y="421" font-weight="700" font-size="22" fill="#B1C4CE">DC</text>
+  </g>
+
+  <g id="xb-200">
+    <rect x="98" y="458" width="556" height="634" rx="13" fill="#0C2636" />
+    <rect x="98" y="450" width="554" height="630" rx="12" fill="#173B4D" stroke="#0A2634" stroke-width="3" />
+    <rect x="109" y="461" width="532" height="608" rx="6" fill="none" stroke="#395B69" stroke-width="1.5" />
+    <path d="M300 806 h89 l40 40 h90" stroke="#274C5E" stroke-width="3" fill="none" />
+    <path d="M300 816 h84 l40 40 h95" stroke="#274C5E" stroke-width="3" fill="none" />
+    <path d="M300 826 h79 l40 40 h100" stroke="#274C5E" stroke-width="3" fill="none" />
+    <path d="M151 590 h40 l55 55 h83" stroke="#294E5F" stroke-width="3" fill="none" />
+    <path d="M151 599 h31 l55 55 h92" stroke="#294E5F" stroke-width="3" fill="none" />
+    <path d="M151 608 h22 l55 55 h101" stroke="#294E5F" stroke-width="3" fill="none" />
+    <rect x="592" y="651" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="658" r="4" fill="#73968F" />
+    <circle cx="618" cy="658" r="4" fill="#73968F" />
+    <rect x="592" y="669" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="676" r="4" fill="#73968F" />
+    <circle cx="618" cy="676" r="4" fill="#73968F" />
+    <rect x="592" y="687" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="694" r="4" fill="#73968F" />
+    <circle cx="618" cy="694" r="4" fill="#73968F" />
+    <rect x="592" y="705" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="712" r="4" fill="#73968F" />
+    <circle cx="618" cy="712" r="4" fill="#73968F" />
+    <rect x="592" y="723" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="730" r="4" fill="#73968F" />
+    <circle cx="618" cy="730" r="4" fill="#73968F" />
+    <rect x="592" y="741" width="36" height="14" fill="#264E54" />
+    <circle cx="602" cy="748" r="4" fill="#73968F" />
+    <circle cx="618" cy="748" r="4" fill="#73968F" />
+    <g transform="translate(268 574) rotate(45)">
+      <rect x="-30" y="-12" width="60" height="26" rx="3" fill="#0F2C3E" stroke="#436273" stroke-width="1.3" />
+      <rect x="-29" y="-8" width="5" height="18" rx="1" fill="#587586" />
+    </g>
+    <g transform="translate(345 618) rotate(45)">
+      <rect x="-30" y="-12" width="60" height="26" rx="3" fill="#0F2C3E" stroke="#436273" stroke-width="1.3" />
+      <rect x="-29" y="-8" width="5" height="18" rx="1" fill="#587586" />
+    </g>
+    <g transform="translate(244 677) rotate(-45)">
+      <rect x="-30" y="-12" width="60" height="26" rx="3" fill="#0F2C3E" stroke="#436273" stroke-width="1.3" />
+      <rect x="-29" y="-8" width="5" height="18" rx="1" fill="#587586" />
+    </g>
+    <g transform="translate(314 708) rotate(-45)">
+      <rect x="-30" y="-12" width="60" height="26" rx="3" fill="#0F2C3E" stroke="#436273" stroke-width="1.3" />
+      <rect x="-29" y="-8" width="5" height="18" rx="1" fill="#587586" />
+    </g>
+    <text x="144" y="807" font-weight="700" font-size="43" letter-spacing="-0.6" fill="#F6FCFF">XB-200</text>
+    <text x="144" y="844" font-size="26" fill="#B8CED8">Upper board</text>
+  </g>
+
+  <g id="unused-tx-ports">
+    <text x="139" y="980" font-size="24" fill="#B1C4CE">Leave TX off</text>
+    <g transform="translate(98 569) rotate(180)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+    </g>
+    <text x="138" y="579" font-weight="700" font-size="24" fill="#B1C4CE">TXANT</text>
+    <g transform="translate(98 937) rotate(180)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+    </g>
+    <text x="137" y="946" font-weight="700" font-size="24" fill="#B1C4CE">TXIF</text>
+    <g transform="translate(330 500)">
+      <rect x="-22" y="-22" width="44" height="44" rx="6" fill="#748B96" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="20" fill="#8AA0AB" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="14" fill="#D3DFE3" stroke="#A4B9C4" stroke-width="2" />
+      <circle cx="0" cy="0" r="5" fill="#112D40" />
+    </g>
+    <g transform="translate(134 730)">
+      <rect x="-22" y="-22" width="44" height="44" rx="6" fill="#748B96" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="20" fill="#8AA0AB" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="14" fill="#D3DFE3" stroke="#A4B9C4" stroke-width="2" />
+      <circle cx="0" cy="0" r="5" fill="#112D40" />
+    </g>
+  </g>
+
+  <g id="antenna">
+    <path d="M1023 515 V536 Q1023 569 988 569 H709" stroke="#FAFBF9" stroke-width="23" fill="none" />
+    <path d="M1023 515 V536 Q1023 569 988 569 H709" stroke="#007966" stroke-width="16" fill="none" />
+    <path d="M1023 515 V536 Q1023 569 988 569 H709" stroke="#27AC91" stroke-width="5" fill="none" />
+    <path d="M1023 507 V395 M971 394 L1023 448 L1075 394" stroke="#007966" stroke-width="11" fill="none" />
+    <circle cx="1023" cy="395" r="8" fill="#007966" />
+    <circle cx="971" cy="394" r="8" fill="#007966" />
+    <circle cx="1075" cy="394" r="8" fill="#007966" />
+    <rect x="1007" y="490" width="32" height="37" rx="5" fill="#255567" />
+    <rect x="1003" y="513" width="40" height="10" rx="2" fill="#66848D" />
+    <circle cx="727" cy="437" r="24" fill="#007966" stroke="#FFFFFF" stroke-width="3" />
+    <text x="727" y="447" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">2</text>
+    <text x="765" y="448" font-weight="700" font-size="34" fill="#007966">Antenna</text>
+    <text x="712" y="494" font-size="29" fill="#426073">Use RXANT.</text>
+    <g transform="translate(652 569)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#E8AD47" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#FFE7A6" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#FFE7A6" stroke="#905A1B" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#E8AD47" stroke="#905A1B" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M27 -15 L33 -20 H55 L61 -13 V13 L55 20 H33 L27 15 Z" stroke="#905A1B" stroke-width="2" fill="#E8AD47" />
+      <rect x="32" y="-14" width="24" height="8" rx="1" fill="#FFE7A6" />
+      <rect x="33" y="11" width="22" height="6" rx="1" fill="#905A1B" />
+      <rect x="60" y="-12" width="17" height="24" rx="1" fill="#405C6B" />
+      <rect x="64" y="-12" width="3" height="24" fill="#79929E" />
+      <rect x="70" y="-12" width="3" height="24" fill="#79929E" />
+    </g>
+    <text x="608" y="579" font-weight="700" text-anchor="end" font-size="30" fill="#74F2CD">RXANT</text>
+    <text x="607" y="610" font-weight="700" text-anchor="end" font-size="23" fill="#B4F5E0">J12</text>
+  </g>
+
+  <g id="custom-rx-path">
+    <text x="549" y="510" font-weight="700" text-anchor="end" font-size="26" fill="#E0D1FF">RXFILT-ANT</text>
+    <text x="564" y="720" font-weight="700" text-anchor="end" font-size="27" fill="#E0D1FF">RXFILT</text>
+    <text x="563" y="750" font-weight="700" text-anchor="end" font-size="22" fill="#E0D1FF">J8</text>
+    <text x="546" y="481" font-weight="700" text-anchor="end" font-size="22" fill="#E0D1FF">J9</text>
+    <g transform="translate(592 500)">
+      <rect x="-22" y="-22" width="44" height="44" rx="6" fill="#C18939" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="20" fill="#E9AA46" stroke="#704617" stroke-width="2" />
+      <circle cx="0" cy="0" r="14" fill="#FFEDC7" stroke="#FFE49A" stroke-width="2" />
+      <circle cx="0" cy="0" r="5" fill="#112D40" />
+      <circle cx="0" cy="0" r="29" fill="none" stroke="#CEB6FF" stroke-width="4" />
+    </g>
+    <g transform="translate(419 728)">
+      <rect x="-22" y="-22" width="44" height="44" rx="6" fill="#C18939" stroke="#112D40" stroke-width="2" />
+      <circle cx="0" cy="0" r="20" fill="#E9AA46" stroke="#704617" stroke-width="2" />
+      <circle cx="0" cy="0" r="14" fill="#FFEDC7" stroke="#FFE49A" stroke-width="2" />
+      <circle cx="0" cy="0" r="5" fill="#112D40" />
+      <circle cx="0" cy="0" r="29" fill="none" stroke="#CEB6FF" stroke-width="4" />
+    </g>
+    <path d="M592 500 C579 541 385 523 385 636 Q385 694 419 728" stroke="#1A2942" stroke-width="24" fill="none" />
+    <path d="M592 500 C579 541 385 523 385 636 Q385 694 419 728" stroke="#CAA9FC" stroke-width="16" fill="none" />
+    <path d="M592 500 C579 541 385 523 385 636 Q385 694 419 728" stroke="#7440B7" stroke-width="8" fill="none" stroke-dasharray="14 12" />
+    <circle cx="592" cy="500" r="12" fill="#7440B7" stroke="#E3D3F9" stroke-width="4" />
+    <circle cx="419" cy="728" r="12" fill="#7440B7" stroke="#E3D3F9" stroke-width="4" />
+    <circle cx="390" cy="609" r="24" fill="#7440B7" stroke="#FFFFFF" stroke-width="3" />
+    <text x="390" y="619" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">4</text>
+  </g>
+
+  <g id="intermediate-frequency">
+    <text x="607" y="930" font-weight="700" text-anchor="end" font-size="31" fill="#FFB985">RXIF</text>
+    <text x="606" y="961" font-weight="700" text-anchor="end" font-size="23" fill="#FFCCA5">J3</text>
+    <text x="236" y="1043" font-weight="700" text-anchor="middle" font-size="25" fill="#B1C4CE">DAC</text>
+    <text x="498" y="1043" font-weight="700" text-anchor="middle" font-size="25" fill="#B1C4CE">ADC</text>
+    <g transform="translate(236 1080) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M27 -15 L33 -20 H55 L61 -13 V13 L55 20 H33 L27 15 Z" stroke="#637F8C" stroke-width="2" fill="#97AAB2" />
+      <rect x="32" y="-14" width="24" height="8" rx="1" fill="#C8D5D9" />
+      <rect x="33" y="11" width="22" height="6" rx="1" fill="#637F8C" />
+    </g>
+    <g transform="translate(498 1080) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M27 -15 L33 -20 H55 L61 -13 V13 L55 20 H33 L27 15 Z" stroke="#637F8C" stroke-width="2" fill="#97AAB2" />
+      <rect x="32" y="-14" width="24" height="8" rx="1" fill="#C8D5D9" />
+      <rect x="33" y="11" width="22" height="6" rx="1" fill="#637F8C" />
+    </g>
+    <text x="152" y="1172" font-weight="700" font-size="26" fill="#B1C4CE">TX</text>
+    <g transform="translate(267 1194) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#97AAB2" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#C8D5D9" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#C8D5D9" stroke="#637F8C" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#97AAB2" stroke="#637F8C" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#637F8C" stroke-width="1.6" fill="none" />
+    </g>
+    <text x="347" y="1172" font-weight="700" font-size="29" fill="#FFC296">RX J53</text>
+    <path d="M730 937 H741 Q780 937 780 985 V1236 Q780 1327 690 1327 H549 Q482 1327 482 1271" stroke="#FAFBF9" stroke-width="23" fill="none" />
+    <path d="M730 937 H741 Q780 937 780 985 V1236 Q780 1327 690 1327 H549 Q482 1327 482 1271" stroke="#B9470B" stroke-width="16" fill="none" />
+    <path d="M730 937 H741 Q780 937 780 985 V1236 Q780 1327 690 1327 H549 Q482 1327 482 1271" stroke="#F78335" stroke-width="5" fill="none" />
+    <g transform="translate(652 937)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#E8AD47" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#FFE7A6" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#FFE7A6" stroke="#905A1B" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#E8AD47" stroke="#905A1B" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M27 -15 L33 -20 H55 L61 -13 V13 L55 20 H33 L27 15 Z" stroke="#905A1B" stroke-width="2" fill="#E8AD47" />
+      <rect x="32" y="-14" width="24" height="8" rx="1" fill="#FFE7A6" />
+      <rect x="33" y="11" width="22" height="6" rx="1" fill="#905A1B" />
+      <rect x="60" y="-12" width="17" height="24" rx="1" fill="#405C6B" />
+      <rect x="64" y="-12" width="3" height="24" fill="#79929E" />
+      <rect x="70" y="-12" width="3" height="24" fill="#79929E" />
+    </g>
+    <g transform="translate(482 1194) rotate(90)">
+      <rect x="-24" y="-15" width="40" height="30" rx="3" fill="#E8AD47" stroke="#112D40" stroke-width="2" />
+      <rect x="-24" y="-8" width="29" height="16" rx="1" fill="#34596B" />
+      <rect x="-24" y="-2" width="24" height="4" rx="1" fill="#FFE7A6" />
+      <rect x="-1" y="-20" width="15" height="40" rx="2" fill="#FFE7A6" stroke="#905A1B" stroke-width="2" />
+      <rect x="14" y="-13" width="35" height="26" rx="2" fill="#E8AD47" stroke="#905A1B" stroke-width="2" />
+      <path d="M18 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M23 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M28 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M33 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M38 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M43 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M48 -12 v24" stroke="#905A1B" stroke-width="1.6" fill="none" />
+      <path d="M27 -15 L33 -20 H55 L61 -13 V13 L55 20 H33 L27 15 Z" stroke="#905A1B" stroke-width="2" fill="#E8AD47" />
+      <rect x="32" y="-14" width="24" height="8" rx="1" fill="#FFE7A6" />
+      <rect x="33" y="11" width="22" height="6" rx="1" fill="#905A1B" />
+      <rect x="60" y="-12" width="17" height="24" rx="1" fill="#405C6B" />
+      <rect x="64" y="-12" width="3" height="24" fill="#79929E" />
+      <rect x="70" y="-12" width="3" height="24" fill="#79929E" />
+    </g>
+    <path d="M767 1195 L780 1212 793 1195" stroke="#B9470B" stroke-width="7" fill="none" />
+    <path d="M621 1314 L604 1327 621 1340" stroke="#B9470B" stroke-width="7" fill="none" />
+    <text x="98" y="1312" font-weight="700" font-size="33" fill="#112D40">bladeRF 1.0</text>
+    <text x="98" y="1350" font-size="28" fill="#426073">Lower board</text>
+  </g>
+
+  <g id="filter-instructions">
+    <path d="M704 623 H1106" stroke="#D1DCE1" stroke-width="2" fill="none" />
+    <circle cx="731" cy="676" r="24" fill="#7440B7" stroke="#FFFFFF" stroke-width="3" />
+    <text x="731" y="686" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">4</text>
+    <text x="768" y="687" font-weight="700" font-size="33" fill="#7440B7">Custom path</text>
+    <text x="707" y="736" font-size="28" fill="#426073">For HF or broadcast FM,</text>
+    <text x="707" y="773" font-size="28" fill="#426073">use a second jumper</text>
+    <text x="707" y="810" font-size="28" fill="#426073">between J9 and J8.</text>
+    <text x="707" y="847" font-size="28" fill="#426073">The built-in filters work</text>
+    <text x="707" y="884" font-size="28" fill="#426073">without this jumper.</text>
+  </g>
+
+  <g id="jumper-instructions">
+    <circle cx="780" cy="1075" r="24" fill="#B9470B" stroke="#FFFFFF" stroke-width="3" />
+    <text x="780" y="1085" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">3</text>
+    <circle cx="836" cy="998" r="24" fill="#B9470B" stroke="#FFFFFF" stroke-width="3" />
+    <text x="836" y="1008" font-weight="700" text-anchor="middle" font-size="28" fill="#FFFFFF">3</text>
+    <text x="873" y="1009" font-weight="700" font-size="33" fill="#B9470B">RXIF to RX</text>
+    <text x="814" y="1058" font-size="28" fill="#426073">Run a short coax</text>
+    <text x="814" y="1095" font-size="28" fill="#426073">jumper from J3 to</text>
+    <text x="814" y="1132" font-size="28" fill="#426073">J53 on the lower</text>
+    <text x="814" y="1169" font-size="28" fill="#426073">board. Leave</text>
+    <text x="814" y="1206" font-size="28" fill="#426073">ADC unused.</text>
+  </g>
+
+  <g id="coax-specification">
+    <path d="M53 1375 H1107" stroke="#CCDADD" stroke-width="2" fill="none" />
+    <text x="580" y="1413" font-weight="700" text-anchor="middle" font-size="26" letter-spacing="-0.25" fill="#112D40">Use 50 Ω coax jumpers with standard male SMA plugs at both ends.</text>
+  </g>
+</svg>

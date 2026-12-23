@@ -54,7 +54,8 @@ Nothing here is needed for the box itself; each line says what it enables.
 | Item | Why | Notes |
 | --- | --- | --- |
 | 10 MHz distribution amplifier or 4-way splitter | One GPSDO feeding three radios at the right level | CMOS outputs suit the 3.3 V clock inputs; a passive splitter loses about 6 dB on 4 ways |
-| SMA attenuators (10 dB, 20 dB) | bladeRF clock input level; TX bench | |
+| SMA attenuators (10 dB, 20 dB) | TX bench | |
+| 1.8 V logic buffer | [bladeRF J71 GPS reference](bladerf.md#add-a-gps-reference-on-j71), verify levels under load | |
 | GPS modules with PPS for remote Pi nodes | Better timing at [TDOA](tdoa.md) nodes far from the GPSDO | Optional: the DAB+ reference corrects start offsets without them |
 | Band III (174–240 MHz) antenna, or use a VHF one | [DAB+ clock measurement](calibration.md#clock-error-ppm) | Any VHF antenna that hears DAB+ will do |
 | Short, labelled coax jumpers | Same cable length to each clock input | Labels with the radio's stations-file name |
