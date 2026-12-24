@@ -36,6 +36,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -373,6 +374,9 @@ ONCE = [
     "/api/dmr/files",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=0&terrain=0",
     "/api/rfmap?freq=145M&radius=15k&cells=61&demo=1&terrain=0",
+    # 3D reception map: its first questions (made-up receptions).
+    "/api/reception?days=30",
+    "/api/reception/site",
     # Sensors, callsign log and cleanup panels, as their scripts ask first.
     "/api/sensors?window=24h",
     "/api/callsigns?window=7d",
@@ -448,6 +452,26 @@ def _demo_files(tmp: Path) -> Path:
     return stations
 
 
+def clearest_way(got: dict | None) -> str | None:
+    """The request the 3D reception map makes for its clearest reflected
+    signal (the query exactly as static/reception.js writes it)."""
+    pts = (got or {}).get("points") or {"rows": []}
+    rows = [dict(zip(pts["fields"], r, strict=True)) for r in pts["rows"]]
+    beyond = pts["paths"].index("beyond") if rows else None
+    rows = [r for r in rows if r["path"] == beyond and r["stronger_db"] is not None]
+    if not rows:
+        return None
+    p = max(rows, key=lambda r: r["stronger_db"])
+    query = {
+        "lat": f"{p['lat']:.5f}".rstrip("0").rstrip("."),
+        "lon": f"{p['lon']:.5f}".rstrip("0").rstrip("."),
+        "kind": pts["kinds"][p["kind"]],
+        "device": pts["devices"][p["device"]],
+        "alt": p["alt_m"],
+    }
+    return "/api/reception/path?" + urllib.parse.urlencode(query)
+
+
 def record_dashboard(seconds: float, tick: float) -> dict:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -508,6 +532,9 @@ def record_dashboard(seconds: float, tick: float) -> dict:
                 frames.append({"t": t, "get": {u: _get(base + u)[1] for u in TIMED}})
                 time.sleep(max(0.0, tick - (time.time() - t0 - t)))
             once = {u: _get(base + u)[1] for u in ONCE}
+            way = clearest_way(once.get("/api/reception?days=30"))
+            if way:  # what "Show the clearest one" asks
+                once[way] = _get(base + way)[1]
             caps = once.get("/api/captures") or {}
             # Record details and one full waterfall per synthetic recording.
             for c in caps.get("items", [])[:3]:

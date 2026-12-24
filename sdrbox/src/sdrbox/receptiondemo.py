@@ -1,0 +1,132 @@
+"""Two weeks of made-up receptions for `sdrbox --simulate demo` (reception.py)."""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
+
+from . import coverage
+from .reach3d import FREQS, LOSS, Place, classify, elevation, ground_key, merge, slant_km
+
+if TYPE_CHECKING:
+    from .reception import History
+
+
+class Demo:
+    """Two weeks of made-up receptions in the made-up landscape: the antenna
+    first behind a chimney, then moved, with a metal roof still in the way."""
+
+    MOVED_DAYS_AGO = 6.0
+    DAYS = 14.0
+    AT_1KM = 12.0  # dB: 330 km in free space at the decoder's limit below
+    LIMIT_DB = -38.0
+    LABELS = ("Behind the chimney", "Moved to the ridge of the roof")
+
+    def __init__(self, home: tuple[float, float], place: Place, devices: tuple[str, str], now: float,
+                 heights: Callable[[list[tuple[float, float]]], dict], seed: int = 5):  # fmt: skip
+        self.home, self.place, self.devices, self.now = home, place, devices, now
+        self.heights = heights
+        self.rng = random.Random(seed)
+
+    @staticmethod
+    def pattern(setup: int, az: float, deg: float) -> float:
+        """The made-up antenna's gain (dB): a collinear with something beside it."""
+        gain = 1.2 * math.cos(math.radians(2 * az - 40)) - 11 * max(0.0, deg / 90) ** 0.8
+        wall, half, low, loss = ((318, 36, 26, 16.0), (205, 24, 7, 13.0))[setup]
+        off = abs(coverage.angle_diff(az, wall))
+        if off < half and deg < low:
+            gain -= loss * min(1.0, (half - off) / 8)
+        return gain
+
+    def _aircraft(self, setup: int, start: float, end: float) -> Iterable[tuple]:
+        rng = self.rng
+        t = start
+        k = 0
+        while t < end:
+            t += rng.expovariate(1 / 600.0)
+            k += 1
+            track = rng.choice((35, 62, 118, 215, 242, 298, 305, 340)) + rng.uniform(-9, 9)
+            side = rng.uniform(-260, 260)
+            alt = rng.choice((3200, 5200, 8800, 10100, 10700, 11300, 11900)) * rng.uniform(
+                0.97, 1.03
+            )
+            ident = f"demo{k:05x}"
+            along = -330.0
+            while along < 330:
+                along += 16.0 + rng.uniform(-2, 2)  # one stored position a minute
+                km = math.hypot(side, along)
+                az = (track + math.degrees(math.atan2(side, along))) % 360
+                yield t + (along + 330) * 4.2, ident, az, km, alt
+
+    def receptions(self) -> Iterable[tuple[int, str, str, str, float, dict, float | None]]:
+        """(setup, kind, device, ident, time, reception, ground)."""
+        moved = self.now - self.MOVED_DAYS_AGO * 86400
+        first = self.now - self.DAYS * 86400
+        rng, base = self.rng, self.place.ground_m
+        device, second = self.devices
+        for setup, start, end in ((0, first, moved), (1, moved, self.now)):
+            for ts, ident, az, km, alt in self._aircraft(setup, start, end):
+                if ts >= end or km < 2:
+                    continue
+                sight, agl = self.place.sight(device)
+                deg = elevation(km, alt - base - agl)
+                path, lost = classify(sight, az, km, deg, FREQS["adsb"])
+                if path == "beyond" and 50 < az < 175 and km > 60 and rng.random() < 0.5:
+                    lost = rng.uniform(9, 15)  # bounced off a mountain on the other side
+                level = self.AT_1KM - 20 * math.log10(slant_km(km, alt - base)) - lost
+                level += self.pattern(setup, az, deg) + rng.gauss(0, 1.6)
+                if level < self.LIMIT_DB:
+                    continue
+                lat, lon = coverage.destination(*self.home, az, km)
+                yield setup, "adsb", device, ident, ts, {
+                    "lat": lat, "lon": lon, "alt_m": alt, "level": min(level, -1.5), "freq": None,
+                }, None  # fmt: skip
+        # APRS stations on the ground: some in sight, some behind the hills.
+        spots = []
+        for k in range(46):
+            km = 4 + 78 * rng.random() ** 1.3
+            spots.append(
+                (f"HB9D{k:02d}", *coverage.destination(*self.home, rng.uniform(0, 360), km))
+            )
+        grounds = self.heights([(la, lo) for _, la, lo in spots])
+        for ident, la, lo in spots:
+            ground = grounds.get(ground_key("aprs", la, lo))
+            r = {"lat": la, "lon": lo, "alt_m": None, "level": None, "freq": None}
+            got = self.place.cell(r, "aprs", second, ident, 0.0, ground)
+            if got is None or got[1][LOSS] > 30 + 6 * rng.random():
+                continue
+            for _ in range(rng.randint(4, 30)):
+                ts = rng.uniform(first, self.now)
+                yield int(ts >= moved), "aprs", second, ident, ts, r, ground
+        # Radiosondes: a slow climb to 30 km, high above the horizon.
+        for day in range(int(self.DAYS)):
+            for hour in (0, 12):
+                t0 = first + day * 86400 + hour * 3600
+                az, km, drift = 231 + rng.uniform(-3, 3), 38.0, rng.uniform(0.2, 1.1)
+                for minute in range(0, 95, 3):
+                    alt = 600 + minute * 310
+                    az2 = az - drift * minute * 0.8
+                    lat, lon = coverage.destination(
+                        *self.home, az2 % 360, abs(km - drift * minute * 0.5) + 3
+                    )
+                    r = {"lat": lat, "lon": lon, "alt_m": alt, "level": None, "freq": None}
+                    got = self.place.cell(r, "other", second, "sonde", 0.0, None)
+                    if got is None or got[1][LOSS] > 25:
+                        continue
+                    ts = t0 + minute * 60
+                    yield int(ts >= moved), "other", second, f"RS{day:02d}{hour:02d}", ts, r, None
+
+    def fill(self, history: History) -> None:
+        history.clear()
+        ids = [
+            history.add_setup(self.now - self.DAYS * 86400, self.LABELS[0], self.home),
+            history.add_setup(self.now - self.MOVED_DAYS_AGO * 86400, self.LABELS[1], self.home),
+        ]
+        batch: dict[int, dict[tuple, list]] = {i: {} for i in ids}
+        for setup, kind, device, ident, ts, r, ground in self.receptions():
+            got = self.place.cell(r, kind, device, ident, ts, ground)
+            if got:
+                merge(batch[ids[setup]], (int(ts // 86400), *got[0]), got[1])
+        history.add(batch, {"last_ts": self.now})

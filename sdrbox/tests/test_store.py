@@ -82,6 +82,27 @@ def test_add_search_filters(store):
     assert page["total"] == 5 and [m["kind"] for m in page["items"]] == ["aprs", "ism"]
 
 
+def test_scan_reads_on_in_short_steps_and_skips_replays(store):
+    assert store.scan(0, 10, ["adsb"]) == ([], 0, 0)
+    t0 = 1_800_000_000.0
+    for i in range(5):
+        store.add("adsb", ADSB, t0 + i, "readsb")
+        store.add("ism", ISM, t0 + i, "rtl_433")
+    old = store.start_run("replay", "adsb", "roof.sigmf", {})
+    live = store.start_run("live", "adsb", "rtl", {})
+    store.add("adsb", ADSB, t0 + 50, "readsb", run_id=old)
+    store.add("adsb", ADSB, t0 + 60, "readsb", run_id=live)
+    # At most `span` ids per call, also when none of them match.
+    rows, cursor, newest = store.scan(0, 4, ["adsb"])
+    assert [r[0] for r in rows] == [1, 3] and (cursor, newest) == (4, 12)
+    assert rows[0][1:5] == (t0, "adsb", "adsb", "4b1805")
+    assert store.scan(1, 1, ["adsb"]) == ([], 2, 12)
+    rows, cursor, newest = store.scan(cursor, 1000, ["adsb", "ism"])
+    assert cursor == newest == 12 and rows[-1][1] == t0 + 60
+    assert t0 + 50 not in [r[1] for r in rows]
+    assert store.scan(12, 1000, ["adsb"]) == ([], 12, 12)
+
+
 def test_materialized_query_and_panel_row_limits_are_absolute(store, monkeypatch):
     run_id = store.start_run("replay", "ism", "capture", {})
     for i in range(4):

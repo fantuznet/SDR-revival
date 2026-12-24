@@ -36,6 +36,8 @@
     if (url in rec.once) return rec.once[url];
     // A whole-recording waterfall would give the wrong time scale for a zoom.
     if (path.endsWith("/waterfall") && /[?&](start|seconds)=/.test(url)) return undefined;
+    // Another place's terrain or another filter would be a wrong answer here.
+    if (path.startsWith("/api/reception")) return undefined;
     // Same path, other query (message filters, log lengths): the closest we have.
     for (let k = i; k >= 0; k--) {
       for (const u of Object.keys(rec.frames[k].get)) if (u.split("?")[0] === path) return rec.frames[k].get[u];

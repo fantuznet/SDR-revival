@@ -47,6 +47,7 @@ def test_default_items_follow_the_stations_file(box, monkeypatch):
     )
     items = {i.name: i for i in backup.default_items(box.stations)}
     assert items["messages"].path == box.db and items["messages"].kind == "sqlite"
+    assert items["reception"].path == box.db.with_name("reception.db")
     assert items["openwebrx"].path == box.owrx
     assert items["stations"].path == box.stations
     broken = box.root / "broken.yaml"

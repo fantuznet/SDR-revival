@@ -25,8 +25,9 @@ The dashboard's Map page (/map) draws one layer per kind of traffic:
 The positions come from the message store (store.py, kept 30 days by
 default) through positions.position_of. The base map tiles come from
 /api/basemap (basemap.py); receivers, edge and TDOA nodes from
-/api/location (rfmap.py); measured antenna coverage from /api/survey/layer
-and ADS-B range per receiver from /api/adsb/compare when those exist.
+/api/location (rfmap.py); measured antenna coverage from /api/survey/layer,
+ADS-B range per receiver from /api/adsb/compare and the received points of
+the last 30 days from /api/reception/layer when those exist.
 """
 
 from __future__ import annotations
@@ -660,6 +661,7 @@ def make_extension(args, config, manager):
                 return {
                     "survey": "/api/survey/layer" in paths,
                     "adsbrange": "/api/adsb/compare" in paths,
+                    "reception": "/api/reception/layer" in paths,
                 }
 
             @app.get("/api/map/traffic")

@@ -23,7 +23,7 @@ the demo website is this page fed a recording of
 | **Overview** | `/` | Receivers (each radio's card and menu), Stations, Health, Decoded (newest decodes), [GNSS-SDR](gps.md#one-run-from-overview), Schedule, Automation ([recovery, rules, alerts](maintenance.md#recovery-stations-come-back-by-themselves)), OpenWebRX+ bridge |
 | **Decoders** | `/decode` | Message log, Pagers, [TETRA networks](tetra.md#dashboard), [DMR networks](dmr.md#dashboard), Sensors |
 | **Tracking** | `/track` | ADS-B receivers, GPS, TDOA (direction finding and hunting), Gadgets (signal hunter, bestiary), Tracks (senders over time and their links), Fox hunt ([tracks.md](tracks.md)) |
-| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
+| **Spectrum & RF** | `/spectrum` | Live spectrum, RF map, Antenna survey, [3D reception map](reception-3d.md), Gain & sensitivity, Calibration, [Clock reference](clock-reference.md) |
 | **Ham radio** | `/ham` | Ham info (space weather, bands), WSPR and APRS, Callsign log |
 | **Lab** | `/lab` | Captures and Runs, Clean up recordings, Benchmarks, Invent |
 | **System** | `/system` | Storage, Backups, Diagnostics report, Bias tee, Alerts, Host ([below](#system-page)) |
@@ -950,6 +950,16 @@ with their likely cause, the radio horizon and terrain skyline, a noise
 check per band, a comparison with the previous survey and advice. The RF
 map's **antenna survey** checkbox shows the last survey's directions as
 wedges from the box. Details: [antenna-survey.md](antenna-survey.md).
+
+## 3D reception map panel
+
+The **3D reception map** panel shows the space this antenna covers as a
+shaded shape over the terrain, with a point for every place a signal came
+from. It fills itself from the positions in all stored decodes, keeps them
+longer than the message store does, and tells a direct line of sight from a
+signal that bent over a ridge or was reflected. The antenna positioning
+helper compares every direction with an antenna that hears evenly and says
+what to change. Details: [reception-3d.md](reception-3d.md).
 
 ## Job logs
 

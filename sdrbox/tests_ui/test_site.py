@@ -171,6 +171,19 @@ def test_dashboard_spectrum_replays_rfmap_demo(open_page):
     expect(pg.locator("#rm-summary")).to_contain_text("no map yet", timeout=10_000)
 
 
+def test_dashboard_replays_the_3d_reception_map(open_page):
+    """The recorded receptions, one recorded path; other filters say that they
+    are not in the recording instead of showing something else."""
+    pg = open_page("dashboard/spectrum.html")
+    pg.locator("#r3-card").scroll_into_view_if_needed()
+    expect(pg.locator("#r3-compass svg")).to_be_visible(timeout=15_000)
+    expect(pg.locator("#r3-new")).to_be_disabled()
+    pg.locator("#r3-best").click()
+    expect(pg.locator("#r3-verdict")).to_contain_text("Not in direct sight", timeout=10_000)
+    pg.select_option("#r3-kind", "aprs")
+    expect(pg.locator("#r3-err")).to_contain_text("not in this recording")
+
+
 def test_dashboard_system_page_replays(open_page):
     """The System page draws every panel from the recording; its buttons
     only say that this is a replay."""

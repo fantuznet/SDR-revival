@@ -216,7 +216,7 @@ the card or lose at power-off (`SDR_OFFLOAD=auto` in `/etc/sdr-box.conf`;
 | What | On the data disk | Without it |
 | --- | --- | --- |
 | Recordings, decoder output, captures | the data folder itself | the system disk, card or RAM |
-| Decoded-message database | `state/<hostname>/messages.db` (copied from the old one the first time) | `/var/lib/sdrbox/messages.db` |
+| Decoded-message database, and `reception.db` beside it ([3D reception map](reception-3d.md)) | `state/<hostname>/messages.db` (copied from the old one the first time) | `/var/lib/sdrbox/messages.db` |
 | System journal | `state/<hostname>/journal`, on ext4, xfs, btrfs or f2fs | RAM |
 
 The journal moves only where `/var/log/journal` links to

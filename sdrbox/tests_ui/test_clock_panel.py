@@ -163,7 +163,10 @@ def test_probe_only_selected_receiver_and_save_policy(page):  # noqa: F811
 def test_clock_table_and_page_order_on_a_phone(page):  # noqa: F811
     log_in(page)
     go(page, "spectrum")
-    names = ["Live spectrum", "RF map", "Antenna survey", "Gain", "Calibration", "Clock reference"]
+    names = [
+        "Live spectrum", "RF map", "Antenna survey", "3D reception map", "Gain", "Calibration",
+        "Clock reference",
+    ]  # fmt: skip
     expect(page.locator("#jump a")).to_have_count(len(names))
     for link, name in zip(page.locator("#jump a").all(), names, strict=True):
         expect(link).to_contain_text(name)
