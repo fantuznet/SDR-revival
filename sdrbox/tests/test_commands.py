@@ -12,6 +12,7 @@ from sdrbox import config as cfg
 
 RTL = Device("rtlsdr", "00000001")
 AIR = Device("airspy", "a7")
+linux_only = pytest.mark.skipif(os.name == "nt", reason="runs the station's bash script")
 S = commands.Settings(scripts_dir=Path("/opt/box/scripts"), data_dir=Path("/srv/sdr"))
 
 
@@ -93,6 +94,7 @@ def run_bladerf_adsb(tmp_path, version, **station_kw):
     return done.returncode, done.stderr, log.read_text() if log.exists() else ""
 
 
+@linux_only
 @pytest.mark.parametrize("fx3", ["2.5.0", "2.6.0-git-09c82087", "v2.10.1", "3.0.0"])
 def test_bladerf_adsb_is_decoded_from_samples_on_new_fx3_firmware(tmp_path, fx3):
     """Firmware from 2.5.0 on refuses Nuand's 2021 ADS-B FPGA image (#262)."""
@@ -112,6 +114,7 @@ ONLY_A_WARNING = (
 )
 
 
+@linux_only
 @pytest.mark.parametrize("version", [OLD_FX3, f"{ONLY_A_WARNING}\n{OLD_FX3}", "not found"])
 def test_bladerf_adsb_keeps_the_fpga_decoder_on_older_firmware(tmp_path, version):
     code, _, calls = run_bladerf_adsb(tmp_path, version)
@@ -119,6 +122,7 @@ def test_bladerf_adsb_keeps_the_fpga_decoder_on_older_firmware(tmp_path, version
     assert "bladeRF_adsb max 10 6" in calls and "ifile" not in calls
 
 
+@linux_only
 def test_bladerf_adsb_says_what_to_do_when_an_old_image_is_loaded(tmp_path):
     refused = "[ERROR] FPGA v0.11.1 was detected. Firmware v2.6.0 requires FPGA v0.16.0 or later."
     code, err, calls = run_bladerf_adsb(tmp_path, refused)
