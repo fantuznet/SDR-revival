@@ -17,8 +17,8 @@ from sdrbox.manager import Manager
 from sdrbox.store import Store, StoreExtension
 from sdrbox.supervisor import Supervisor
 
-from sdrbox import config as cfg
 from sdrbox import capabilities, dmr, dmr_heard, monitors
+from sdrbox import config as cfg
 
 ROOT = Path(__file__).resolve().parents[2]
 
