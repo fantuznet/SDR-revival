@@ -206,11 +206,17 @@ def test_sdrbox_knows_the_same_live_experiments():
 
 @pytest.mark.parametrize(
     ("name", "kind", "offset"),
-    [("gps-tof", "rtlsdr", 0.0), ("echo-tof", "hackrf", 0.0), ("hydrogen", "rtlsdr", None)],
+    [
+        ("gps-tof", "rtlsdr", 0.0),
+        ("echo-tof", "hackrf", 0.0),
+        ("dmr", "hackrf", 0.0),
+        ("hydrogen", "rtlsdr", None),
+    ],
 )
 def test_wideband_spread_signals_are_tuned_centred(monkeypatch, name, kind, offset):
     """GPS (and a DAB block) fill the whole block: tuning a quarter of the rate
-    away to dodge the DC spike pushed L1 half out of an RTL-SDR capture."""
+    away to dodge the DC spike pushed L1 half out of an RTL-SDR capture. The DMR
+    scan would lose the lower repeaters of the slice."""
     import sdrdsp.sources
     from sdrdsp.devices import parse_spec
     from sdrdsp.inventions import live

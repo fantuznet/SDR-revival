@@ -41,6 +41,12 @@ FREQS: dict[str, list[tuple[float, str]]] = {
         (460e6, "450-470 MHz: civil TETRA and PMR"),
         (392.5e6, "390-395 MHz: public-safety downlinks (TETRAPOL in CH/FR, TETRA elsewhere)"),
     ],
+    "dmr": [
+        (438.8e6, "438.2-439.425 MHz: amateur 70 cm repeater outputs (IARU Region 1 plan)"),
+        (446.1e6, "446.0-446.2 MHz: licence-free DMR446 handhelds"),
+        (145.7e6, "145.6-145.8 MHz: amateur 2 m repeater outputs"),
+        (460e6, "440-470 MHz: company networks"),
+    ],
     "doppler-pass": [
         (145.825e6, "ISS APRS digipeater"),
         (437.8e6, "amateur satellite beacons (435-438 MHz)"),
@@ -118,6 +124,7 @@ GET: dict[str, str] = {
     "navaids": "python3 -m sdrdsp record rtlsdr 113M --rate 1.024M --channel 48k --seconds 30",
     "trunk-id": "python3 -m sdrdsp record rtlsdr 446.00625M --rate 1.024M --channel 96k --seconds 30",
     "tetra": "python3 -m sdrdsp record hackrf 420M --rate 10M --seconds 4",
+    "dmr": "python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4",
     "doppler-pass": "python3 -m sdrdsp record rtlsdr 145.825M --rate 1.024M --channel 48k --seconds 600",
     "sid": "python3 -m sdrdsp record rtlsdr 23.4k --setting direct_samp=2 --rate 1.024M --channel 48k --seconds 3600",
     "sferics": "python3 -m sdrdsp record rtlsdr 10k --setting direct_samp=2 --rate 1.024M --channel 96k --seconds 600",
@@ -163,6 +170,9 @@ TIPS: dict[str, str] = {
     "tetra": "Broadcast signalling only: no voice, no messages, no addresses, no decryption. "
     "In CH and FR the 380-400 MHz public-safety networks are TETRAPOL (Polycom), which this "
     "does not read; trunk-id names them.",
+    "dmr": "Never content: no voice, no messages, no radio or talkgroup numbers, no decryption. "
+    "Many repeaters transmit only while somebody talks: let it run for a while, or record "
+    "during a conversation.",
     "wspr": "HF: the HackRF tunes it directly (a long wire, an HF filter helps); the Airspy R2 "
     "needs a SpyVerter. Add --set rx_loc=<your locator> for distances. Spots are public: "
     "`sdrdsp hub fetch wspr` gets them without a receiver.",

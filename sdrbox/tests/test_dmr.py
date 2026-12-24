@@ -1,4 +1,4 @@
-"""Recorded DMR checks never reserve a radio or return a payload."""
+"""Recorded DMR checks never reserve a radio or return a payload (live: test_dmr_live.py)."""
 
 import json
 import sys
@@ -65,7 +65,6 @@ def test_fixture_and_silent_recording(box, tmp_path):
     assert quiet.json()["channels"] == [] and "No DMR found" in quiet.json()["note"]
     wrong = box.post("/api/dmr/scan", json={"path": name, "freq": "144M"})
     assert wrong.status_code == 422 and "12.5 kHz" in wrong.text
-    assert box.post("/api/dmr/listen").status_code == 404
 
 
 def test_bad_inputs_never_start_a_worker(box, monkeypatch):

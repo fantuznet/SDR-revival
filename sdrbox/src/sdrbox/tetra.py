@@ -24,14 +24,13 @@ active region's secrecy note is shown with the panel.
 from __future__ import annotations
 
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import boxconf
+from . import boxconf, monitors
 from .invent import PanelError, Slot, inside, list_inputs, sdrdsp_json
 
-FEATURE = "invent-tetra"
+NAME = "tetra"  # the experiment
 DEFAULT_HZ = 420_000_000
 FREQ_RANGE = (370e6, 940e6)  # TETRA bands 380-400, 410-430, 450-470, 870-921 MHz
 SCAN_TIMEOUT_S = 300.0
@@ -141,45 +140,6 @@ def make_extension(args, config, manager):
             self._demo: dict | None = None
             self.last_scan: dict | None = None
 
-        def receivers(self) -> list[dict]:
-            from .capabilities import menu
-
-            try:
-                entries = menu(manager)
-            except Exception as exc:  # no radios configured: say why, keep the panel
-                return [{"device": "", "ok": False, "why": str(exc)}]
-            out = []
-            for dev, entry in entries.items():
-                item = next((f for f in entry["features"] if f["id"] == FEATURE), None)
-                if item is None:
-                    continue
-                row = {"device": dev, "driver": entry["driver"], "ok": item["ok"]}
-                if not item["ok"]:
-                    row["why"] = item.get("why", "")
-                out.append(row)
-            return out
-
-        def running(self) -> list[dict]:
-            stations = {**manager.config.stations, **getattr(manager, "quick", {})}
-            jobs = manager.supervisor.jobs()
-            out = []
-            for name, st in stations.items():
-                x = st.extra or {}
-                if st.run != "sdrdsp" or x.get("command") != "invent" or x.get("name") != "tetra":
-                    continue
-                job = jobs.get(name)
-                out.append(
-                    {
-                        "station": name,
-                        "device": st.device,
-                        "freq": st.freq or DEFAULT_HZ,
-                        "state": job.state if job else "stopped",
-                        "since": job.started_at if job else None,
-                        "quick": name not in manager.config.stations,
-                    }
-                )
-            return out
-
         def heard(self, hours: float) -> dict:
             store = getattr(manager, "message_store", None)
             if store is None:
@@ -202,11 +162,8 @@ def make_extension(args, config, manager):
             }
 
         def listen(self, device: str, freq: Any) -> dict:
-            from .capabilities import station_for
-
             hz = parse_freq(freq if freq not in (None, "") else DEFAULT_HZ)
-            st = station_for(device, FEATURE, manager, freq=hz)
-            return manager.start_quick(replace(st, freq=hz)).summary()
+            return monitors.listen(manager, NAME, device, hz)
 
         def scan(self, rel: str) -> dict:
             path = inside(data_dir, rel)
@@ -244,8 +201,8 @@ def make_extension(args, config, manager):
                 hours = max(0.1, min(hours, 24 * 30.0))
                 return {
                     "default_hz": DEFAULT_HZ,
-                    "receivers": self.receivers(),
-                    "running": self.running(),
+                    "receivers": monitors.receivers(manager, NAME),
+                    "running": monitors.running(manager, NAME, DEFAULT_HZ),
                     "notes": region_notes(config),
                     "hours": hours,
                     "scanning": self.slot.view(),
@@ -281,7 +238,6 @@ def make_extension(args, config, manager):
                 return await asyncio.to_thread(answer, self.demo)
 
         def status(self) -> dict[str, Any] | None:
-            run = [r for r in self.running() if r["state"] in ("running", "starting")]
-            return {"monitoring": [r["station"] for r in run]} if run else None
+            return monitors.status(manager, NAME)
 
     return Tetra()

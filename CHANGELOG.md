@@ -19,6 +19,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   flagged as encrypted. No voice, messages, radio or talkgroup numbers, and
   no decryption. CI compares the decoder with DSDcc, also on a public
   off-air sample ([docs/dmr.md](docs/dmr.md)).
+- **Decoders → DMR networks → Monitor** runs the same scan live on a radio
+  (`sdrdsp invent live dmr`) and lists the channels heard over hours or
+  days, with the time calls were on the air in each slot. Tested on made-up
+  signals and simulated radios, not yet on a real one
+  ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 - `sdrdsp dmr bands`, `dmr synth` and `dmr demo --networks` help plan
   captures and test without a radio.
 - [Offline field report](docs/field-checklist.md#review-saved-reports-offline)

@@ -1,20 +1,21 @@
-# DMR networks in a recording
+# DMR networks
 
-The box can find every Digital Mobile Radio (DMR) channel in a recording
-and tell what each one says about itself: colour code, how busy its two
-time slots are, which Tier III network it belongs to and whether calls are
-flagged as encrypted. The decoder is the box's own (`sdrdsp/dmr/`, numpy
-only) and the sibling of the [TETRA monitor](tetra.md). It works on
-recordings. Live monitoring waits for the TETRA field check
-([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
+The box can find every Digital Mobile Radio (DMR) channel in a slice of a
+band, live or in a recording, and tell what each one says about itself:
+colour code, how busy its two time slots are, which Tier III network it
+belongs to and whether calls are flagged as encrypted. The decoder is the
+box's own (`sdrdsp/dmr/`, numpy only) and the sibling of the
+[TETRA monitor](tetra.md).
 
 Evidence (see [support-levels.md](support-levels.md)): **simulated**, plus
 one public off-air sample. [DSDcc](https://github.com/f4exb/dsdcc), an
 independent decoder, reads the made-up signal in CI, and both agree on
 the DMR repeater sample in DSDcc's source package: colour code 4, slot 1
 idle, slot 2 in use. The box also reads its calls as clear. That sample is
-audio after the FM detector, turned back into IQ for the test. **No recording made by the
-box's own radios has been checked yet**
+audio after the FM detector, turned back into IQ for the test. The live
+monitor has run on made-up signals, replayed recordings of them and
+simulated radios. **Neither a recording nor live reception from the box's
+own radios has been checked yet**
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 
 ## What it reads, and what it never reads
@@ -32,8 +33,8 @@ box's own radios has been checked yet**
 
 Never read: speech, messages, radio and talkgroup numbers, talker names,
 positions, key numbers. The blocks that carry them are checked for errors,
-the fields above are taken out, and the rest is dropped. No result, log or
-API answer contains them. There is **no decryption and no voice decoder**
+the fields above are taken out, and the rest is dropped. No result, log,
+stored message or API answer contains them. There is **no decryption and no voice decoder**
 in the box, and a test fails if such names appear in `sdrdsp/dmr/`.
 
 Telecommunications secrecy: company radio is not meant for the public and
@@ -51,10 +52,12 @@ python3 -m sdrdsp dmr bands                      # bands, captures per radio
 python3 -m sdrdsp record rtlsdr 439M --rate 2.4M --seconds 4 --out /srv/sdr/dmr
 python3 -m sdrdsp dmr networks /srv/sdr/dmr.sigmf-meta
 python3 -m sdrdsp dmr scan /srv/sdr/dmr.sigmf-meta --freq 438.5M   # one channel
+# live: one scan per 2.5 s block, each printed as a line of JSON
+python3 -m sdrdsp invent live dmr rtlsdr --freq 438.8M
 ```
 
 Many repeaters transmit only while somebody talks, so record during a
-conversation. 2 to 4 seconds are enough. An encryption flag comes at the
+conversation, or let the live monitor run for a while. 2 to 4 seconds are enough. An encryption flag comes at the
 start of a call and then every 360 ms, and a Tier III site repeats its
 identity several times a second.
 
@@ -67,22 +70,59 @@ self-test of the sync check alone.
 
 The **DMR networks** panel on the Decoders page:
 
-* **Find channels** searches the whole recording and lists the channels
-  and the Tier III networks they belong to.
+* **Monitor live**: pick a radio and the centre of a band slice (default
+  438.8 MHz, the amateur 70 cm repeater outputs), then press **Monitor**.
+  It takes the radio over from the job it runs now, like every Start
+  button. The radio runs the [`dmr` experiment](inventions.md#dmr) until
+  **Stop**.
+  The line below shows which slice it hears and when the last scan came,
+  or why there was none.
+* **Channels heard live** lists every channel of the last hour, day or
+  week: the facts above, the time voice and data were on the air in each
+  slot, and when it was last heard.
+* **Find channels** searches the full width of a recording and lists the
+  channels and the Tier III networks they belong to.
 * **Check one channel** looks at a single frequency, or at the centre of
   the recording if the field is empty.
 * **Run self-test** decodes a made-up band with six channels, one of them
   with an encrypted call.
 
 The file list shows up to 300 of the newest SigMF recordings in the box's
-data folder. One check runs at a time. **Cancel**, or leaving the page,
-stops it. The time limit is 45 seconds for one channel and 120 for a
-whole recording.
+data folder. One check runs at a time. **Cancel the check**, or leaving
+the page, stops it. The time limit is 45 seconds for one channel and 120
+for a whole recording. A live monitor keeps running when you leave.
 
-API: `GET /api/dmr/files`, `POST /api/dmr/networks`
+API: `GET /api/dmr?hours=24` (radios, monitors, channels heard),
+`POST /api/dmr/listen` (`{"device": "rtl", "freq": "438.8M"}`),
+`GET /api/dmr/files`, `POST /api/dmr/networks`
 (`{"path": "recordings/x.sigmf-meta"}`), `POST /api/dmr/scan` (the same
 with an optional `"freq": "438.5M"`), `POST /api/dmr/networks/demo` and
-`POST /api/dmr/demo`.
+`POST /api/dmr/demo`. A station in the stations file does the same as
+**Monitor**:
+`dmr: {device: rtl, run: sdrdsp, command: invent, name: dmr, freq: 438.8M}`.
+
+### How the live list is made
+
+Every scan becomes one message in the [message store](architecture.md),
+about 35,000 a day for each monitor, kept as long as other messages (30
+days unless `retention_days` says otherwise). The panel merges them:
+
+* Sightings less than 4.5 kHz apart are one channel, so a radio that
+  drifts while it warms up does not make new rows. Two radios with very
+  different frequency errors may.
+* Frequency, level, colour code and network are the newest ones read.
+  Makers add up. A channel with both clear and encrypted calls shows
+  `mixed`.
+* Call time counts only bursts that could be read, 60 ms each. On a weak
+  signal the real time is longer. A slot whose number could not be read
+  is left without one.
+* At most 300 channels and 10,000 stored results per hour are read. The
+  panel says when that leaves channels out.
+
+A scan covers the width the radio delivers by default: 2.4 MHz with an
+RTL-SDR, 2.5 MHz with an Airspy R2, 4 MHz with a HackRF, 5 MHz with a
+bladeRF, a little less at the edges.
+While the box transmits near the slice, scans pause.
 
 ## Read a result
 
@@ -123,6 +163,8 @@ flowchart LR
     bits --> out["checked fields:<br/>colour, network,<br/>use, flags"]
 ```
 
+* DC: the constant that zero-IF radios add at the tuned frequency is
+  measured and taken out, so a channel there is still found.
 * Channels: signals at least 8 dB over the noise with quiet gaps 6.25 kHz
   to either side, so neighbours on a 12.5 kHz raster stay apart and wider
   signals (broadcast FM, TETRA) are left out. No raster is assumed.
@@ -136,7 +178,10 @@ Budgets: the first 4 seconds or 80 million samples of a recording for
 `networks`, 2 seconds or 16 million for `scan`; 64 signals; 256 KiB of
 metadata. The file is read in blocks, so memory does not grow with its
 length. A 2-second recording at 20 MS/s took about 2 seconds and 220 MB
-on a 4-core cloud machine.
+on a 4-core cloud machine. A live block of 2.5 seconds with eight
+channels took 0.6 seconds at 2.4 MS/s and 0.9 at 5 MS/s. A Raspberry Pi
+has not been measured; if the analysis is slower than the radio, blocks are dropped and
+the station's log says so.
 
 A recording needs one capture starting at sample zero, a positive centre
 frequency and 24 kS/s to 20 MS/s in `cf32_le`, `ci16_le`, `ci8` or `cu8`.
@@ -158,10 +203,8 @@ slot as the common language of the CI check, and its sample recording.
 
 ## Not yet
 
-* A recording from the box's own radios
+* A check of recordings and live reception on the box's own radios
   ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
-* Live monitoring
-  ([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
 * Names for vendor trunking systems. The scan reports the maker only
   ([#237](https://github.com/fantuznet/sdr-revival/issues/237)).
 * Tier III neighbour sites and channel plans

@@ -183,13 +183,12 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   report the frequency result as inconclusive. Keep only permitted
   broadcast metadata in the report.
 
-## 5. Check the DMR scan on a known repeater
+## 5. Check the DMR monitor on a known repeater
 
 [Known repeater #235](https://github.com/fantuznet/sdr-revival/issues/235) ·
 [DMR guide](dmr.md)
 
-This needs a build newer than 0.20.0. It uses recordings only and does
-not add live DMR reception.
+This needs a build newer than 0.20.0.
 
 - [ ] Run **Decoders → DMR networks → Run self-test** for a synthetic
   baseline.
@@ -200,6 +199,10 @@ not add live DMR reception.
   radio.
 - [ ] Record radio, gain, sample rate, level and readable share. Keep the
   recording private and report only these numbers.
+- [ ] Press **Monitor** on the same radio with the repeater inside the
+  slice, and let it run for an hour. The repeater must be in **Channels
+  heard live** with the same colour code, and its call time must be
+  plausible. Press **Stop** and confirm that the radio is released.
 
 ## Deferred tests
 

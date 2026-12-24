@@ -28,8 +28,8 @@ RADIOS = {"airspy": (2.5e6, "ci16_le"), "hackrf": (2e6, "ci8")}
 
 # What Max's two radios can run live, with no converter fitted.
 BOTH = {
-    "meteors", "hydrogen", "presence", "navaids", "trunk-id", "tetra", "doppler-pass",
-    "aprs", "ism-census", "pmr446", "coax-light",
+    "meteors", "hydrogen", "presence", "navaids", "trunk-id", "tetra", "dmr",
+    "doppler-pass", "aprs", "ism-census", "pmr446", "coax-light",
     "gps-tof", "echo-tof", "moon-echo", "faraday", "radio-check", "talk-o-meter", "band-music",
 }  # fmt: skip
 HACKRF_ONLY = {"clocks", "wspr", "spectrum-watch"}  # HF / 2.4 GHz

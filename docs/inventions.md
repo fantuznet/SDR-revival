@@ -1,6 +1,6 @@
 # Inventions: fun and useful things to do with the box
 
-Thirty-five experiments for the radios on the desk (three RTL sticks,
+Thirty-seven experiments for the radios on the desk (three RTL sticks,
 Airspy R2, bladeRF x115 with XB-200, HackRF with PortaPack), the 10 MHz
 GPSDO, the antennas, the dish and the Raspberry Pi nodes, chosen for a
 house near a busy airport. Each one comes with the physics behind it, what
@@ -72,7 +72,7 @@ python3 -m sdrdsp invent live-list                                 # what each o
 
 | Kind | Experiments | Each update |
 | --- | --- | --- |
-| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
+| IQ from a radio | meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, doppler-pass, sid, sferics, clocks, wspr (decoded by wsprd every 2 minutes), gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | one block (`--seconds`) |
 | text, fed from a radio by sdrdsp | aprs (Dire Wolf), ism-census (rtl_433), pmr446, spectrum-watch, coax-light (power sweep) | the last lines, every `--every` s |
 | text lines only | remote-id, trunk-stats, inmarsat, wifi-census, aircraft-weather and sky-bingo (`json:<dir>/aircraft.json`) | the last lines received, every `--every` s |
 | not live | passive-radar (two coherent channels), crystal-tempco, sidereal, refraction (hours or days of data), johnson-noise, gain-linearity (measurement steps), fuzz (makes its own inputs) | record, then `run` |
@@ -86,7 +86,7 @@ Airspy R2 and the HackRF One, with no converter fitted:
 
 | Experiment | Airspy R2 | HackRF One | Why not |
 | --- | --- | --- | --- |
-| meteors, hydrogen, presence, navaids, trunk-id, tetra, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
+| meteors, hydrogen, presence, navaids, trunk-id, tetra, dmr, doppler-pass, gps-tof, echo-tof, moon-echo, faraday, radio-check, talk-o-meter, band-music | yes | yes | |
 | aprs, ism-census, pmr446, coax-light | yes | yes | coax-light: the Airspy sweeps from 24 MHz |
 | clocks, wspr | with a SpyVerter | yes | HF: the Airspy R2 starts at 24 MHz (clocks: measure a harmonic, `--freq 30M`) |
 | spectrum-watch | `--span` below 1.8 GHz | yes (hackrf_sweep) | 2.4 GHz is above the Airspy R2 |
@@ -110,6 +110,8 @@ Each line is `{"event": "invent", "name": ..., "block" or "update": n,
 temporary SigMF file and given to the experiment's `run()`, so live and
 recorded data go through the same code. Zero-IF radios (RTL-SDR, HackRF,
 bladeRF) are tuned 250 kHz off and the channel cut out beside the DC spike.
+Wideband blocks are tuned a quarter of their width off instead, except for
+`gps-tof`, `echo-tof` and `dmr`, which stay centred on `--freq`.
 
 **Receive only, and polite to sdrbox.** Before opening a radio by hand,
 `live` asks the local sdrbox (`--sdrbox`, default `https://127.0.0.1:8080`,
@@ -169,13 +171,14 @@ difficulty (hardware and fiddling). **Score** = 2 Inv + 2 Use - Diff.
 | 27 | [GPS satellites and their signal's time of flight](#gps-tof) `gps-tof` | 4 | 3 | 3 | 11 | Airspy R2 or HackRF, active GPS antenna (bias tee) |
 | 28 | [Faraday rotation: ionospheric electron content from satellite fades](#faraday) `faraday` | 5 | 2 | 3 | 11 | Airspy R2 or HackRF, linear 2 m antenna |
 | 29 | [TETRA network monitor: networks, cells, load and encryption flags](#tetra) `tetra` | 3 | 4 | 3 | 11 | Any radio over a TETRA band, 400 MHz antenna |
-| 30 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
-| 31 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
-| 32 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
-| 33 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
-| 34 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
-| 35 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
-| 36 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
+| 30 | [DMR network monitor: repeaters, slot use and encryption flags](#dmr) `dmr` | 3 | 4 | 3 | 11 | Any radio over a DMR band, 70 cm antenna |
+| 31 | [The sidereal day and the length of the year from drift scans](#sidereal) `sidereal` | 4 | 2 | 2 | 10 | Fixed dish or horn + LNA, any radio |
+| 32 | [Moon echo of the GRAVES radar, found by its predicted Doppler](#moon-echo) `moon-echo` | 5 | 2 | 4 | 10 | Airspy R2 or HackRF, 2 m Yagi aimed at the Moon |
+| 33 | [Gain linearity: 1 dB compression and dynamic range per gain setting](#gain-linearity) `gain-linearity` | 2 | 4 | 2 | 10 | Airspy R2 or HackRF, a step attenuator |
+| 34 | [Talk-o-meter: speech versus music on an FM station](#talk-o-meter) `talk-o-meter` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF, FM antenna |
+| 35 | [Sky bingo: a daily plane-spotting card filled in by ADS-B](#sky-bingo) `sky-bingo` | 3 | 2 | 1 | 9 | Airspy R2 or HackRF at 1090 MHz (readsb) |
+| 36 | [WiFi client counter with distance rings](#wifi-census) `wifi-census` | 2 | 3 | 2 | 8 | Monitor-mode WiFi card (no SDR) |
+| 37 | [Band music: turn a band's activity into a melody (WAV)](#band-music) `band-music` | 3 | 1 | 1 | 7 | HackRF sweep or any recording |
 
 The table and the references are checked against the code by the test
 suite (`tests/test_inventions.py`), so they cannot drift apart. Every
@@ -977,6 +980,41 @@ python3 -m sdrdsp invent live tetra hackrf --freq 420M     # one scan per 2.5 s 
 ```
 
 **References.** [ETSI EN 300 392-2 (TETRA air interface)](https://www.etsi.org/technologies/tetra) · [osmo-tetra (reference decoder used in CI)](https://osmocom.org/projects/tetra/wiki)
+
+<a id="dmr"></a>
+
+## DMR network monitor: repeaters, slot use and encryption flags
+
+`trunk-id` says "that channel is DMR". This one reads what the channel
+says about itself, for every DMR signal in a wideband block: colour code,
+Tier III network and site, equipment maker, whether each of the two time
+slots carried voice, data or nothing, and whether calls were flagged as
+encrypted. The full decoder and its limits are in [dmr.md](dmr.md); this
+is the same code as an experiment that a radio can run live.
+
+```mermaid
+flowchart LR
+    rec["wideband block<br/>2-20 MS/s"] --> scan["narrow signals<br/>above the noise"]
+    scan --> sync["sync words on a<br/>30 ms grid"]
+    sync --> st["slot types:<br/>colour code, use"]
+    sync --> ctl["control blocks:<br/>network, site, maker"]
+    sync --> lc["call headers:<br/>encryption flag only"]
+```
+
+It never decodes voice or messages, drops the radio and talkgroup numbers
+and contains no decryption. Many repeaters transmit only while somebody
+talks, so one quiet block says little. Let it run: the dashboard's
+[DMR networks panel](dmr.md#dashboard) collects the channels heard over
+hours or days.
+
+```sh
+python3 -m sdrdsp invent demo dmr
+python3 -m sdrdsp record rtlsdr 438.8M --rate 2.4M --seconds 4 --out /srv/sdr/dmr
+python3 -m sdrdsp invent run dmr /srv/sdr/dmr.sigmf-meta
+python3 -m sdrdsp invent live dmr rtlsdr --freq 438.8M     # one scan per 2.5 s block
+```
+
+**References.** [ETSI TS 102 361 (DMR air interface)](https://www.etsi.org/deliver/etsi_ts/102300_102399/10236101/) · [DSDcc (reference decoder used in CI)](https://github.com/f4exb/dsdcc)
 
 <a id="trunk-stats"></a>
 
