@@ -174,6 +174,6 @@ Ideas taken: osmo-tetra's soft bit stream format for interoperability
   ([#202](https://github.com/fantuznet/sdr-revival/issues/202)).
 * Secondary control channels and carriers without sync bursts are reported
   only as "pi/4-DQPSK, no sync burst".
-* Live DMR monitoring awaits the TETRA field check. The experimental
-  [DMR recording monitor](dmr.md) checks sync and relative slot activity
-  offline.
+* DMR has its own decoder for recordings: [DMR networks](dmr.md). Live DMR
+  monitoring waits for the TETRA field check above
+  ([#236](https://github.com/fantuznet/sdr-revival/issues/236)).

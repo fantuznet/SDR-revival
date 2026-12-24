@@ -1,72 +1,168 @@
-# DMR signal check
+# DMR networks in a recording
 
-Check one recorded 12.5 kHz channel for repeated Digital Mobile Radio
-(DMR) base station synchronization. This preview runs locally, without a
-radio or network connection. It reports aggregate sync counts and, when
-verified, the colour code. It skips speech, messages, subscriber IDs and
-call details. Use recordings you have permission to inspect and keep
-private recordings off issue trackers.
+The box can find every Digital Mobile Radio (DMR) channel in a recording
+and tell what each one says about itself: colour code, how busy its two
+time slots are, which Tier III network it belongs to and whether calls are
+flagged as encrypted. The decoder is the box's own (`sdrdsp/dmr/`, numpy
+only) and the sibling of the [TETRA monitor](tetra.md). It works on
+recordings. Live monitoring waits for the TETRA field check
+([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
 
-## Try it
+Evidence (see [support-levels.md](support-levels.md)): **simulated**, plus
+one public off-air sample. [DSDcc](https://github.com/f4exb/dsdcc), an
+independent decoder, reads the made-up signal in CI, and both agree on
+the DMR repeater sample in DSDcc's source package: colour code 4, slot 1
+idle, slot 2 in use. The box also reads its calls as clear. That sample is
+audio after the FM detector, turned back into IQ for the test. **No recording made by the
+box's own radios has been checked yet**
+([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 
-On **Decoders → DMR signal check**, select **Run self-test**. The
-synthetic fixture should show 14 syncs across relative slots A and B
-(12 and 2) and colour code 7.
+## What it reads, and what it never reads
 
-For your own SigMF recording, select **Refresh files** and choose a
-recording from the box's data folder. Leave the frequency blank for the
-recording centre or enter a channel such as `438.5M`, then select
-**Check channel**. **Cancel** stops the current check. The panel lists up
-to 300 of the newest metadata files it can find during a bounded walk.
-The helper runs one check at a time with a 45-second limit. Disconnecting
-the request cancels that check.
+| Read | From |
+| --- | --- |
+| Channel frequency and level | the spectrum and the carrier offset |
+| Repeater, radio without a repeater, or direct mode with its slot | the sync word |
+| Colour code (0-15) | slot type and embedded signalling of most bursts |
+| Use of each slot: voice, data, control or idle | slot types and sync, with the slot number from the repeater's announcement channel (CACH) |
+| Tier III network size, network number and site, control channel or not | Short LC and the control blocks C_ALOHA and C_BCAST |
+| Equipment maker | feature set ID in calls and vendor control blocks |
+| Encryption: clear, encrypted or mixed | privacy bit of each call's link control, and the privacy header |
+| Algorithm number such as `0x21` | privacy header |
 
-The equivalent commands print JSON.
+Never read: speech, messages, radio and talkgroup numbers, talker names,
+positions, key numbers. The blocks that carry them are checked for errors,
+the fields above are taken out, and the rest is dropped. No result, log or
+API answer contains them. There is **no decryption and no voice decoder**
+in the box, and a test fails if such names appear in `sdrdsp/dmr/`.
+
+Telecommunications secrecy: company radio is not meant for the public and
+its content is protected in Switzerland and France. The dashboard panel
+shows your region's note. Use recordings you may inspect, keep recordings
+of other people's traffic private, and never attach them to an issue.
+Amateur repeaters are the natural first target.
+
+## Use
 
 ```sh
-sdrdsp dmr demo
-sdrdsp dmr scan example.sigmf-meta
-sdrdsp dmr scan example.sigmf-meta --freq 438.5M
+python3 -m sdrdsp dmr demo --networks            # self-test on a made-up band
+python3 -m sdrdsp dmr bands                      # bands, captures per radio
+# record the amateur 70 cm repeater outputs, then look
+python3 -m sdrdsp record rtlsdr 439M --rate 2.4M --seconds 4 --out /srv/sdr/dmr
+python3 -m sdrdsp dmr networks /srv/sdr/dmr.sigmf-meta
+python3 -m sdrdsp dmr scan /srv/sdr/dmr.sigmf-meta --freq 438.5M   # one channel
 ```
 
-The dashboard uses `GET /api/dmr/files`, `POST /api/dmr/demo` and
-`POST /api/dmr/scan`. A scan takes a relative path and an optional frequency.
+Many repeaters transmit only while somebody talks, so record during a
+conversation. 2 to 4 seconds are enough. An encryption flag comes at the
+start of a call and then every 360 ms, and a Tier III site repeats its
+identity several times a second.
 
-```json
-{"path":"recordings/example.sigmf-meta","freq":"438.5M"}
-```
+`dmr networks` examines the 32 strongest signals (`--max`, up to 64).
+`dmr synth OUT --colour 7 --slot1 voice --slot2 encrypted --network small:31:5`
+writes a made-up channel to a SigMF file. `dmr demo` is the shorter
+self-test of the sync check alone.
 
-## Interpret a result
+## Dashboard
+
+The **DMR networks** panel on the Decoders page:
+
+* **Find channels** searches the whole recording and lists the channels
+  and the Tier III networks they belong to.
+* **Check one channel** looks at a single frequency, or at the centre of
+  the recording if the field is empty.
+* **Run self-test** decodes a made-up band with six channels, one of them
+  with an encrypted call.
+
+The file list shows up to 300 of the newest SigMF recordings in the box's
+data folder. One check runs at a time. **Cancel**, or leaving the page,
+stops it. The time limit is 45 seconds for one channel and 120 for a
+whole recording.
+
+API: `GET /api/dmr/files`, `POST /api/dmr/networks`
+(`{"path": "recordings/x.sigmf-meta"}`), `POST /api/dmr/scan` (the same
+with an optional `"freq": "438.5M"`), `POST /api/dmr/networks/demo` and
+`POST /api/dmr/demo`.
+
+## Read a result
+
+`dmr networks` prints one entry per channel:
 
 | Field | Meaning |
 | --- | --- |
-| `dmr` | At least three base station sync markers line up on a common 30 ms slot grid. False means unconfirmed. |
-| `sync_count` | Total verified markers in the examined sample. Some bursts carry no sync. Idle transmissions can carry sync too. |
-| `slot_syncs` | Counts in two alternating slots. A starts at the first verified marker. Absolute slot numbers and traffic occupancy remain unknown. |
-| `data_syncs`, `voice_syncs` | Counts by sync pattern only. Reversed I/Q polarity swaps these patterns. |
-| `colour_code` | A value from 0 through 15 requires at least two exact Golay (20,8) slot types agreeing on the colour code. Missing or conflicting evidence gives null. |
-| `source`, `frequency_hz`, `seconds` | Synthetic or recorded input, requested tuning and actual sample duration analysed. |
+| `frequency_hz`, `level_db` | Measured frequency, including your radio's own error, and level over the noise. |
+| `mode`, `type` | `repeater`, `mobile`, `direct-1` or `direct-2`. The type is `tier3`, `manufacturer` (vendor control blocks seen), `conventional` or `simplex`. |
+| `colour_code` | At least two readings, and 80 % of them, must agree. Otherwise null. |
+| `system`, `control_channel` | Tier III identity as sent. Some radios show network and site one higher. |
+| `slots` | Bursts by use, `traffic_share` (voice and data among the bursts read) and `encryption` per slot. Slots are 1 and 2, or A and B when the numbers could not be read. |
+| `encryption` | `clear`, `encrypted`, `mixed`, or `unknown` if a call was heard but not its flag. Null without calls. |
+| `readable_share` | Share of the repeater's bursts that could be read. Low values mean a weak or disturbed signal. |
+| `failed_checks` | Blocks dropped because their checksum was wrong. |
+| `iq_swapped` | The recording has I and Q swapped. Frequencies are corrected for it. |
 
-The existing `trunk-id` experiment uses waveform features. Continuous
-4FSK at 4,800 symbols/s can resemble P25. This check additionally looks
-for the two ETSI TS 102 361-1 downlink sync patterns after frequency
-translation, FM detection and root raised cosine filtering. It checks
-eight timing phases per symbol and fits residual tuning error up to
-±1.8 kHz. Mobile, direct-mode and reverse-channel sync are outside its
-scope.
+`networks` groups the Tier III channels by network. `capped` says that
+more signals were found than examined.
 
-## Recording requirements and evidence
+`dmr scan` keeps the fields of the v0.20.0 check (`sync_count`,
+`slot_syncs`, `data_syncs`, `voice_syncs`), which count base station sync
+words in two relative slots, and adds the description above as `channel`.
+`dmr` is true for repeaters and for radios without one.
 
-- Use one stationary capture at sample zero, with a positive centre
-  frequency and a sample rate of 24 kS/s to 20 MS/s. The full channel
-  must fit in the recording. Use conventional I/Q order.
-- Supply regular `.sigmf-meta` and `.sigmf-data` files without links.
-  Metadata is limited to 256 KiB. Supported formats are `cf32_le`,
-  `ci16_le`, `ci8` and `cu8`.
-- The check reads the first two seconds or 16 million complex samples,
-  whichever is shorter, in blocks of up to 262,144 samples. Minimum input
-  is 70 ms. Prefer one to two seconds because sync can be sparse.
-- [Evidence level](support-levels.md) is simulated. Tests include
-  synthetic positive and negative controls, retuning and clock drift.
-  An authorised real downlink recording with an independently confirmed
-  colour code remains the next validation step.
+A channel that is not listed is not proof of silence. It may have been
+quiet, too weak, or closer than 9 kHz to a stronger signal.
+
+## How it works
+
+```mermaid
+flowchart LR
+    iq["IQ<br/>24 kS/s - 20 MS/s"] --> sp["spectrum:<br/>narrow signals<br/>over the noise"]
+    sp --> ch["one FFT per block:<br/>every channel<br/>at 48 kS/s"]
+    ch --> fm["FM detector,<br/>matched filter,<br/>4 800 symbols/s"]
+    fm --> sync["sync words on a<br/>30 ms grid"]
+    sync --> bits["slot types, CACH,<br/>control blocks"]
+    bits --> out["checked fields:<br/>colour, network,<br/>use, flags"]
+```
+
+* Channels: signals at least 8 dB over the noise with quiet gaps 6.25 kHz
+  to either side, so neighbours on a 12.5 kHz raster stay apart and wider
+  signals (broadcast FM, TETRA) are left out. No raster is assumed.
+* Sync: at least three sync words on one 30 ms grid. Frequency error up
+  to ±2.5 kHz is measured on each and removed.
+* Error correction: Golay (20,8), quadratic residue (16,7), Hamming and
+  the block product code, then CRC or Reed-Solomon checks. A block that
+  fails its check is counted and dropped.
+
+Budgets: the first 4 seconds or 80 million samples of a recording for
+`networks`, 2 seconds or 16 million for `scan`; 64 signals; 256 KiB of
+metadata. The file is read in blocks, so memory does not grow with its
+length. A 2-second recording at 20 MS/s took about 2 seconds and 220 MB
+on a 4-core cloud machine.
+
+A recording needs one capture starting at sample zero, a positive centre
+frequency and 24 kS/s to 20 MS/s in `cf32_le`, `ci16_le`, `ci8` or `cu8`.
+Links are refused.
+
+## Compared with other open-source DMR decoders
+
+| Project | What it does | Why the box does not use it directly |
+| --- | --- | --- |
+| [DSDcc](https://github.com/f4exb/dsdcc) (C++, GPL-3.0) | One channel from FM audio: slot types, radio and talkgroup numbers, voice | Built around content, one channel at a time. Packaged in Debian and Ubuntu, so CI uses it as the reference |
+| [dsd-fme](https://github.com/lwvmobile/dsd-fme) (C, ISC-style) | Speech, trunking and position maps for many digital modes | Built around content; installs from source |
+| [SDRTrunk](https://github.com/DSheirer/sdrtrunk) (Java, GPL-3.0) | Decodes trunked radio systems, DMR included | A desktop application built around calls |
+| [digiham](https://github.com/jketterl/digiham/) (GPL-3.0) | DMR and YSF decoding behind OpenWebRX | Already on the box for listening to one channel in the browser |
+| [ok-dmrlib](https://pypi.org/project/ok-dmrlib/) (AGPL-3.0), [dmr-utils3](https://pypi.org/project/dmr-utils3/) (Python) | Channel coding and block parsing | Libraries without radio input. Used while writing the decoder to cross-check every code |
+
+What the box needed is different: an overview of a whole band without
+touching content. Taken from DSDcc: one colour code and burst kind per
+slot as the common language of the CI check, and its sample recording.
+
+## Not yet
+
+* A recording from the box's own radios
+  ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
+* Live monitoring
+  ([#236](https://github.com/fantuznet/sdr-revival/issues/236)).
+* Names for vendor trunking systems. The scan reports the maker only
+  ([#237](https://github.com/fantuznet/sdr-revival/issues/237)).
+* Tier III neighbour sites and channel plans
+  ([#238](https://github.com/fantuznet/sdr-revival/issues/238)).

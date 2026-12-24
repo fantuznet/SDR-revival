@@ -433,6 +433,28 @@ jobs:
       - name: Build tetra-rx and compare
         run: scripts/ci/tetra-reference.sh
 
+  dmr-reference:
+    # The DMR monitor against an independent decoder: DSDcc (the distribution's
+    # package) reads sdrdsp's made-up signal, and both agree on the off-air
+    # sample in DSDcc's source package.
+    name: DMR vs DSDcc (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: ${{ vars.CI_REGISTRY || (github.run_attempt == '2' && 'mirror.gcr.io/library') || 'public.ecr.aws/docker/library' }}/${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Compare with DSDcc
+        run: scripts/ci/dmr-reference.sh
+
   adsb-map:
     # The real readsb accepts the command line sdrbox gives it, and the pinned
     # tar1090 container reads readsb's Beast port and serves the map.
@@ -688,7 +710,7 @@ jobs:
     # job above passed, so new jobs never need a settings change.
     name: CI gate
     if: ${{ !cancelled() }}
-    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, ais-acars, tetra-reference, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf, windows]
+    needs: [lint, packages, venv, sdrbox, gnuradio, install, upgrade, installer, ui, scripts, adsb-build, ais-acars, tetra-reference, dmr-reference, adsb-map, owrx-admin, image-configs, pi-configs, kiosk, edge, vulkan, perf, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

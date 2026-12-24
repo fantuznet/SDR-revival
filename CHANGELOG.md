@@ -13,9 +13,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- `sdrdsp dmr networks` and **Decoders → DMR networks → Find channels** list
+  every DMR channel in a wideband recording: colour code, Tier III network
+  and site, equipment maker, use of both time slots and whether calls are
+  flagged as encrypted. No voice, messages, radio or talkgroup numbers, and
+  no decryption. CI compares the decoder with DSDcc, also on a public
+  off-air sample ([docs/dmr.md](docs/dmr.md)).
+- `sdrdsp dmr bands`, `dmr synth` and `dmr demo --networks` help plan
+  captures and test without a radio.
 - [Offline field report](docs/field-checklist.md#review-saved-reports-offline)
   summarizes saved Airspy, HackRF and GPSDO observations and checks the
   OpenWebRX+ event sequence between two listener reports.
+
+### Changed
+
+- `sdrdsp dmr scan` and `POST /api/dmr/scan` describe the channel in a new
+  `channel` field. `dmr` is now also true for radios without a repeater.
+  The panel **DMR signal check** is now **DMR networks**.
 
 ### Fixed
 
