@@ -205,6 +205,10 @@ box** keeps it in `/var/lib/sdrbox/wigle.json` (`$SDRBOX_WIGLE_FILE`), which
 only sdrbox's user can read and backups leave out. **Forget the account**
 deletes it.
 
+The card count and the WiGLE account are tested with saved answers, and not yet
+on a real card or account
+([#276](https://github.com/fantuznet/SDR-revival/issues/276)).
+
 The [`wifi-census` invention](inventions.md#wifi-census) counts devices
 (clients) around the box. It is not a source for this map.
 
