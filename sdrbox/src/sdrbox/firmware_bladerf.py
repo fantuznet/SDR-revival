@@ -25,7 +25,9 @@ versioned file):
 
 Everything else that writes to flash follows firmware.py: the person types
 the serial, the old flash region is backed up first (`flash_backup`), and
-`sdrbox firmware restore` writes it back (`flash_restore`).
+`sdrbox firmware restore` writes it back (`flash_restore`). bladeRF-cli's exit
+code says nothing about an -e command, so those are judged by what they left
+(`backup_problem`) and printed (`cli_error`).
 """
 
 from __future__ import annotations

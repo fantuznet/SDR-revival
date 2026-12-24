@@ -26,6 +26,8 @@ with a summary of every probe that failed or is missing.
 | HackRF missing, PortaPack screen on | the PortaPack runs its own apps | On the PortaPack, open the **HackRF** mode app; only then does the PC see `1d50:6089` |
 | HackRF shows as `1fc9:000c` | DFU recovery mode | `sdrbox firmware recover` ([firmware.md](firmware.md#hackrf-recovery)), then flash Mayhem again (never stock HackRF firmware) |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
+| `sdrbox firmware flash` or `erase-autoload` on a bladeRF stops with `child stderr exceeded 524288 bytes` | sdrbox v0.14.0 to v0.20.0 reported an error because `bladeRF-cli` logs every flash page | Nothing was written if it stopped at a `flash_backup` step. Update sdrbox and run the command again ([firmware.md](firmware.md#bladerf-fx3-firmware-and-fpga-images)) |
+| `FPGA v0.15.3 needs FX3 firmware 2.4.0 or later` | the bladeRF's USB firmware is older than the FPGA image | `sudo sdrbox firmware erase-autoload`, replug, `sudo sdrbox firmware flash bladerf-fx3`, replug. With a PC attached, libbladeRF then loads the FPGA by itself |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 | "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 

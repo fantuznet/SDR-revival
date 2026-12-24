@@ -1741,7 +1741,8 @@ def add_commands(sub) -> None:
         p.add_argument(
             "--ignore-bundle",
             action="store_true",
-            help="bladeRF: allow an image newer than the installed libbladeRF's Nuand release",
+            help="bladeRF: allow an image newer than the installed libbladeRF's Nuand release, "
+            "or too new for the board's FX3 firmware",
         )
 
     def writing(p):

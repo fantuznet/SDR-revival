@@ -261,6 +261,10 @@ release: 2023.02 (libbladeRF 2.5, FPGA v0.15.x, FX3 v2.4.0) and 2025.10
 package libbladeRF 2.5.0 (Nuand's 2024.05 snapshot), so by default sdrbox picks FPGA v0.15.3 and FX3
 v2.4.0 there and says that newer ones exist. An image from a newer release
 than the installed libbladeRF is refused unless you pass `--ignore-bundle`.
+Hosted v0.14.0 to v0.15.3 also need FX3 v2.4.0 or later on the board, and
+v0.16.0 needs v2.6.0 (libbladeRF's own compatibility table). `flash` refuses
+an FPGA image that is too new for the board's FX3 firmware, and `load` warns.
+Update the FX3 firmware first in that case.
 
 **Checks before anything runs**, on top of the general ones above:
 `bladeRF-cli -p` and `-e info -e version` give the serial, the FPGA size
@@ -271,16 +275,32 @@ FX3 older than v2.2.0 on a 2.0 micro (it would enumerate as a bladeRF 1),
 an FX3 update over firmware older than v1.5.3 (Nuand says to use the
 bootloader then), an FX3 update while an FPGA is stored in flash (Nuand
 recommends erasing it first: `sdrbox firmware erase-autoload`), and a
-board a program holds open.
+board a program holds open. FX3 firmware older than v2.3.1 cannot say whether
+the FPGA came from flash. The FX3 update then only warns: if the board shows
+an old FPGA version that is not the one installed on the PC, it is probably
+stored in flash, so run `erase-autoload` first.
 
 **Flash writes** (`flash bladerf-fx3`, `flash bladerf-hosted` for autoload,
 `erase-autoload`) need the serial typed, like every other write. Before
 each, sdrbox reads the calibration region and the region it is about to
-replace into backups (`bladeRF-cli -e "flash_backup <file> cal|fw|fpga115"`),
-with a `.json` note; `sdrbox firmware restore <backup>` writes one back with
+replace into backups (`bladeRF-cli -e "flash_backup <file> cal|fw|fpga115"`;
+`erase-autoload` saves the FPGA region only), with a `.json` note; `sdrbox firmware restore <backup>` writes one back with
 `flash_restore`. The calibration region (FPGA size, VCTCXO trim) is never
 written. A stored FPGA makes the board configure itself at power-up (about
 12 s for an x115); only a bladeRF without a PC needs that.
+
+An x115 FPGA region is 14080 flash pages, and `bladeRF-cli` logs every one.
+sdrbox shows that as one line for each 10 % and does not depend on how much
+the tool prints. `bladeRF-cli` also exits 0 when a `flash_backup`,
+`flash_restore` or `recover` command fails, so sdrbox reads its error text and
+checks each backup before it writes: the file's own SHA-256, its region, and
+that the flash was read to the end. If a backup fails, nothing is written and
+the file is renamed to `.bin.incomplete`, which `backups` does not list. A
+`.bin` without its `.json` note comes from a run of an older version that
+stopped. `sdrbox firmware backups` says whether that file is intact; prefer a
+new backup, because an intact file can still come from an incomplete read.
+These checks were tested with a simulated `bladeRF-cli`; the run on a real x115
+is [issue 241](https://github.com/fantuznet/SDR-revival/issues/241).
 
 ## bladeRF recovery
 

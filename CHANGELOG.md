@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox firmware flash` and `erase-autoload` on a bladeRF no longer stop with
+  "child stderr exceeded 524288 bytes". `bladeRF-cli` logs every flash page,
+  about 1.2 MB for an x115 FPGA. Flash steps on every radio now show progress
+  while they run and are judged by their result, not by how much they log
+  ([#240](https://github.com/fantuznet/SDR-revival/issues/240)).
+- A flash backup that fails now always stops the write. `bladeRF-cli` exits 0
+  when `flash_backup`, `flash_restore` or `recover` fails, so sdrbox could
+  write without a backup or report a failed restore as done. Failed backups
+  are renamed to `.incomplete` and are not offered for restore.
+- `sdrbox firmware flash bladerf-hosted` refuses an FPGA image that needs newer
+  FX3 firmware than the bladeRF has, and names the update to run first.
 - The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
   jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
   Leave J62 disconnected with the XB-200 fitted
