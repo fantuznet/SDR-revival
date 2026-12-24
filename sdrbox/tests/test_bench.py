@@ -249,3 +249,54 @@ def test_judge_radio_on_the_10_mhz_reference():
     loose = judged(result(ppm=-2.6), spec=spec, carrier=144.3e6)
     assert loose.checks[-1][1] == "FAIL" and "not locked" in loose.checks[-1][2]
     assert loose.status == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "disabled", "bypass", "50M", "144M", "222M", "auto1db", "auto3db", "auto", "custom"],
+)
+def test_bladerf_bench_and_dashboard_agree(value):
+    from sdrbox import capabilities
+
+    options = {} if value is None else {"xb200": value}
+    radio = {"match": {"driver": "bladerf"}, "options": options}
+    config = cfg.parse({"devices": {"b": radio}})
+    found = [Device.from_kwargs(d) for d in DEMO_DEVICES]
+    radios = cfg.resolve(config, found)
+    enabled = value not in (None, "disabled", "bypass")
+    ranges = capabilities.ranges("bladerf", options)
+    assert ranges == [(60e3 if enabled else 300e6, 3800e6)]
+    for freq in (98.5e6, 433.92e6):
+        plans, _ = bench.plan(config, radios, freq=freq)
+        assert bool(plans) == capabilities.reaches(ranges, freq) == (enabled or freq >= 300e6)
+        if plans:
+            settings = [a for a in plans[0].argv if a.startswith("xb200=")]
+            expected = "disabled" if value == "bypass" else value
+            assert settings == ([] if value is None else [f"xb200={expected}"])
+
+
+def test_bladerf_filter_typo_is_not_an_expansion_board():
+    from sdrbox import capabilities
+
+    options = {"xb200": "atuo"}
+    with pytest.raises(cfg.ConfigError, match=r"xb200.*atuo.*auto"):
+        cfg.parse({"devices": {"b": {"match": {"driver": "bladerf"}, "options": options}}})
+    with pytest.raises(ValueError, match="xb200"):
+        capabilities.ranges("bladerf", options)
+
+
+def test_bench_separate_converter_shifts_only_out_of_range_tunings():
+    radio = {
+        "match": {"driver": "bladerf"},
+        "options": {"xb200": "disabled"},
+        "upconverter": "250M",
+    }
+    config = cfg.parse({"devices": {"b": radio}})
+    radios = cfg.resolve(config, [Device.from_kwargs(d) for d in DEMO_DEVICES])
+    for freq, tuned in ((98.5e6, 348.5e6), (433.92e6, 433.92e6)):
+        plans, _ = bench.plan(config, radios, freq=freq, carrier=freq + 100e3)
+        argv = plans[0].argv
+        assert plans[0].freq == freq
+        assert argv[7] == str(int(tuned))
+        assert argv[argv.index("--carrier") + 1] == str(int(tuned + 100e3))
+    assert not bench.plan(config, radios, freq=10e6)[0]

@@ -22,6 +22,21 @@ class ConfigError(ValueError):
     pass
 
 
+# The controller and DSP install independently. Keep this list in sync with
+# sdrdsp.devices and SoapyBladeRF's case-sensitive XB-200 filter names.
+XB200_FILTERS = ("disabled", "50M", "144M", "222M", "auto1db", "auto3db", "auto", "custom")
+
+
+def xb200_filter(options: dict) -> str:
+    """Return the driver spelling. Absence does not request a hardware change."""
+    value = options.get("xb200", "disabled")
+    if value == "bypass":
+        return "disabled"
+    if value not in XB200_FILTERS:
+        raise ValueError(f"unknown xb200 filter {value!r}, choose {', '.join(XB200_FILTERS)}")
+    return value
+
+
 @dataclass(frozen=True)
 class DeviceSpec:
     name: str
@@ -321,6 +336,8 @@ def parse(data: dict[str, Any]) -> Config:
             for k, v in _mapping(f"device {name!r}: options", raw.get("options")).items()
         }
         try:
+            if "xb200" in options:
+                options["xb200"] = xb200_filter(options)
             # biastee / bias_tx / biastee_rx in options: the old spelling
             options, from_options = biastee.split_options(f"device {name!r}", options)
             bias = biastee.parse_flag(f"device {name!r}", raw.get("bias_tee"))

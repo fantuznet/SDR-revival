@@ -158,6 +158,28 @@ def rate_problem(kind: str, rate: float) -> str:
     return f"{DEVICES[kind].label} samples at {words} MS/s, not {rate / 1e6:g} MS/s"
 
 
+# The controller and DSP install independently. Keep this list in sync with
+# sdrbox.config and SoapyBladeRF's case-sensitive XB-200 filter names.
+XB200_FILTERS = ("disabled", "50M", "144M", "222M", "auto1db", "auto3db", "auto", "custom")
+
+
+def xb200_filter(options: dict) -> str:
+    """Return the driver spelling. Absence does not request a hardware change."""
+    value = options.get("xb200", "disabled")
+    if value == "bypass":
+        return "disabled"
+    if value not in XB200_FILTERS:
+        raise ValueError(f"unknown xb200 filter {value!r}, choose {', '.join(XB200_FILTERS)}")
+    return value
+
+
+def driver_settings(settings: dict) -> dict:
+    """Validate before opening a device. Leave omitted settings untouched."""
+    if "xb200" not in settings:
+        return settings
+    return {**settings, "xb200": xb200_filter(settings)}
+
+
 def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, float]]:
     """RF ranges the radio tunes with the converter settings given (XB-200,
     RTL direct sampling); the radio's own range first."""
@@ -165,11 +187,7 @@ def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, floa
     merged = {**dev.settings, **(settings or {})}
     lo, hi = dev.rx_range
     out = [(lo, hi)]
-    if kind == "bladerf" and str(merged.get("xb200", "disabled")).lower() not in (
-        "disabled",
-        "bypass",
-        "",
-    ):
+    if kind == "bladerf" and xb200_filter(merged) != "disabled":
         out = [(60e3, hi)]  # XB-200 transverter: down to 60 kHz
     if kind == "rtlsdr" and str(merged.get("direct_samp", "0")) in ("1", "2"):
         out.append((0.5e6, 28.8e6))  # direct sampling (Blog V3 HF input)
