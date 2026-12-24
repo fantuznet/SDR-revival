@@ -190,7 +190,11 @@ def _read_run(symbols: np.ndarray, slots: np.ndarray, mode: str, r: _Reading) ->
     types, type_errors = coding.GOLAY.decode(soft[:, SLOT_TYPE])
     emb, emb_errors = coding.QR.decode(soft[:, EMB])
     data_ok = data & (type_errors <= 2)
-    neither = ~data & ~voice
+    # A silent stretch or a bare carrier reads as the all-zero codeword.
+    payload = symbols[:, 12:]
+    error = np.abs(np.abs(np.abs(payload) - 2) - 1).mean(axis=1)
+    modulated = (error < 0.6) & (payload.std(axis=1) > 1)
+    neither = ~data & ~voice & modulated
 
     colours = Counter((types[data & (type_errors <= 1)] >> 4).tolist())
     colours += Counter((emb[neither & (emb_errors == 0)] >> 3).tolist())

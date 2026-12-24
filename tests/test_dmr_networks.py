@@ -116,6 +116,15 @@ def test_parsers_drop_addresses():
         assert link.parse_lc(alias) is None
 
 
+def test_result_does_not_depend_on_who_talks():
+    """Other addresses, speech and data in the same calls: the same answer."""
+    ch = synth.Channel(colour=2, slots=("encrypted", "data"), system=HOME, fid=0x10)
+    results = [decoder.decode(synth.baseband(ch, 2.0, seed), synth.BASE_RATE) for seed in (1, 2, 3)]
+    for got in results:
+        assert abs(got.pop("offset_hz")) < 10
+    assert results[0] == results[1] == results[2]
+
+
 def test_system_code_sizes():
     for model in range(4):
         code = link.SystemCode(model, 1, 2)
@@ -200,6 +209,14 @@ def test_recording_with_swapped_iq(tmp_path):
     assert len(got) == 1 and got[0]["iq_swapped"] and got[0]["colour_code"] == 13
     assert abs(got[0]["frequency_hz"] - ch.freq_hz) < 60 and got[0]["encryption"] == "clear"
     assert not decoder.decode(_noisy(ch), 48_000)["iq_swapped"]
+
+
+@pytest.mark.parametrize("gap", [0, np.exp(2j * np.pi * 648 / 48_000 * np.arange(48_000))])
+def test_pause_in_the_middle_is_not_colour_code_zero(gap):
+    x = _noisy(synth.Channel(colour=6, slots=("voice", "idle"), mode="direct-1"), 2.5)
+    x[48_000:96_000] = gap  # a squelched recorder or a bare carrier
+    got = decoder.decode(x, 48_000)
+    assert got["colour_code"] == 6 and got["encryption"] == "clear"
 
 
 def test_nothing_found_in_other_signals():
