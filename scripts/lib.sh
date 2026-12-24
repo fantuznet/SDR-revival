@@ -462,8 +462,12 @@ OWRX_LOCAL=${SDRBOX_OWRX_COMPOSE:-/etc/sdrbox/openwebrx.yml}
 openwebrx_files() {
   local owner mode
   OWRX_FILES=(-f "$1")
-  [[ -e $OWRX_LOCAL ]] || return 0
-  read -r owner mode < <(stat -Lc '%u %a' "$OWRX_LOCAL")
+  [[ -e $OWRX_LOCAL || -L $OWRX_LOCAL ]] || return 0
+  if [[ ! -f $OWRX_LOCAL || -L $OWRX_LOCAL ]] ||
+     ! read -r owner mode < <(stat -c '%u %a' -- "$OWRX_LOCAL"); then
+    warn "$OWRX_LOCAL must be a regular Compose file, not a symbolic link"
+    return 1
+  fi
   if [[ $owner != 0 && $owner != "$EUID" ]] || (( 8#$mode & 8#022 )); then
     warn "$OWRX_LOCAL must belong to root and be writable by root only: sudo chown root: $OWRX_LOCAL; sudo chmod 644 $OWRX_LOCAL"
     return 1

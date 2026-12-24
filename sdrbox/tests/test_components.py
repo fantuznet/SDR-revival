@@ -421,6 +421,15 @@ def test_an_update_without_owner_settings_uses_one_compose_file(tmp_path):
 
 @pytest.mark.checkout
 @linux_only
+def test_openwebrx_refuses_a_dangling_override_before_running_compose(tmp_path):
+    (tmp_path / "openwebrx.yml").symlink_to(tmp_path / "missing.yml")
+    done, calls = openwebrx_apply(tmp_path)
+    assert done.returncode == 1 and "openwebrx.yml" in done.stdout + done.stderr
+    assert not calls
+
+
+@pytest.mark.checkout
+@linux_only
 @pytest.mark.parametrize("kw", [{"bad": True}, {"mode": 0o666}, {"mode": 0o664}])
 def test_an_update_leaves_the_container_alone_when_the_owners_file_is_unusable(tmp_path, kw):
     done, calls = openwebrx_apply(tmp_path, "services: {}\n", **kw)

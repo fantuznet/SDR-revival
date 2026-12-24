@@ -357,7 +357,9 @@ def _truthy(v: Any) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
-def fit(profile: Profile, dtype: DeviceType) -> tuple[int, int]:
+def fit(
+    profile: Profile, dtype: DeviceType, *, limits: tuple[int, int] | None = None
+) -> tuple[int, int]:
     """(center_freq, samp_rate) for a profile on a device type.
 
     The smallest good rate whose usable 90 % covers the band; if none does,
@@ -374,7 +376,7 @@ def fit(profile: Profile, dtype: DeviceType) -> tuple[int, int]:
         center = min(max(profile.start_freq, profile.low + usable / 2), profile.high - usable / 2)
     center = int(round(center / 1000) * 1000)
     if dtype.dc_offset and profile.id not in DC_WIDE:
-        return _beside(profile, dtype, center, rate)
+        return _beside(profile, dtype, center, rate, limits)
     return center, rate
 
 
@@ -386,26 +388,34 @@ DC_EDGE, DC_SHIFT = 100_000, 250_000
 DC_WIDE = {"adsb", "dab"}
 
 
-def _beside(profile: Profile, dtype: DeviceType, center: int, rate: int) -> tuple[int, int]:
+def _beside(
+    profile: Profile, dtype: DeviceType, center: int, rate: int, limits: tuple[int, int] | None
+) -> tuple[int, int]:
     """A centre that keeps the DC offset away and the same bandwidth of the band in view."""
     low, high, start = profile.low, profile.high, profile.start_freq
     whole = high - low <= rate * 0.9
     half = rate * 0.45
     for c in (high + DC_EDGE, low - DC_EDGE):
-        if low >= c - half and high <= c + half:
-            return round(c / 1000) * 1000, rate
+        candidate = round(c / 1000) * 1000
+        if limits and not limits[0] <= candidate <= limits[1]:
+            continue
+        if low >= candidate - half and high <= candidate + half:
+            return candidate, rate
     if abs(center - start) >= DC_SHIFT:
         return center, rate
     # A rate somebody chose stays: a decoder may need it.
     for r in (rate,) if profile.rate else (r for r in dtype.rates if r >= rate):
         half = r * 0.45
-        for c in (start + DC_SHIFT, start - DC_SHIFT):
+        for shifted in (start + DC_SHIFT, start - DC_SHIFT):
+            c = round(shifted / 1000) * 1000
+            if limits and not limits[0] <= c <= limits[1]:
+                continue
             if (
                 (c - half <= low and high <= c + half)
                 if whole
                 else (low <= c - half and c + half <= high)
             ):
-                return round(c / 1000) * 1000, r
+                return c, r
     return center, rate
 
 
@@ -703,7 +713,9 @@ def render_device(
                 f"(known: {', '.join(sorted(bridge.profiles))}, groups "
                 f"{', '.join(GROUPS)} or all; add it under openwebrx: profiles:)"
             )
-        center, rate = fit(prof, dtype)
+        converted = bool(lo) and not down and prof.high <= CONVERTER_TOP
+        offset = lo if converted else down
+        center, rate = fit(prof, dtype, limits=(low - offset, high - offset))
         out: dict[str, Any] = {
             "name": prof.name,
             "center_freq": center,
@@ -712,8 +724,7 @@ def render_device(
             "start_mod": prof.start_mod,
             "tuning_step": prof.tuning_step,
         }
-        converted = bool(lo) and not down and prof.high <= CONVERTER_TOP
-        tuned = center + (lo if converted else down)
+        tuned = center + offset
         if lo and not down:
             # Every profile says whether it goes through the converter, so
             # switching bands in OpenWebRX+ switches the LO with it.

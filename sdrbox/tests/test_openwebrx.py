@@ -341,6 +341,13 @@ def test_render_bladerf_xb200():
         ow.render_device(st, spec, BLADE, ow.BridgeConfig())
 
 
+def test_render_bladerf_keeps_a_custom_band_at_the_tuning_limit():
+    st, spec = station({"driver": "bladerf"}, **owrx(["edge"]))
+    profile = ow.Profile("edge", "Edge", 3_799_900_000, 3_800_000_000, 3_799_950_000, "am", 1)
+    entry, _ = ow.render_device(st, spec, BLADE, ow.BridgeConfig(profiles={"edge": profile}))
+    assert entry["profiles"]["edge"]["center_freq"] == 3_799_800_000
+
+
 def test_render_bladerf_starts_with_a_fixed_gain():
     # No gain means AGC to the connector, which an old bladeRF FPGA refuses.
     def gain(match="bladerf", dev=BLADE, **kw):

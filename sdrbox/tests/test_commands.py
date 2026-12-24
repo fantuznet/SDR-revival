@@ -299,7 +299,8 @@ def test_rtl_433_on_a_bladerf_stays_beside_the_dc_offset():
     with pytest.raises(commands.CommandError, match="up to 2M"):
         commands.build(st, BLADE, spec, S)
     st, spec = station(run="decoder", decoder="rtl_433", freq="868.3M", args=["-R", "19"])
-    assert commands.build(st, BLADE, spec, S)[2].endswith("-F json -R 19")
+    argv = commands.build(st, BLADE, spec, S)
+    assert argv[-1].endswith("-F json -R 19")  # flags belong to the decoder only
 
 
 def test_recorder_and_extra_args():

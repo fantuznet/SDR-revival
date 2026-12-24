@@ -472,8 +472,6 @@ def _rtl_433_bladerf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) ->
 
 
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
-    if dev.driver == "bladerf":
-        return _rtl_433_bladerf(st, dev, spec, s)
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
     local_rtl = dev.driver == "rtlsdr" and not dev.remote
     target = f":{dev.serial}" if local_rtl else dev.soapy_args()
@@ -955,4 +953,8 @@ def _build(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]
         ) from None
     if st.decoder != decoder_name(st.decoder):
         st = replace(st, decoder=decoder_name(st.decoder))
+    if builder is _rtl_433 and dev.driver == "bladerf":
+        # The pipeline already quotes extra arguments for the decoder. Do
+        # not also pass them as positional arguments to the outer shell.
+        return _rtl_433_bladerf(st, dev, spec, s)
     return builder(st, dev, spec, s) + extra

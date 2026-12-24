@@ -103,8 +103,8 @@ services:
 ```
 
 `sudo ./scripts/12-openwebrx.sh` applies it, and every update merges it over
-`openwebrx/docker-compose.yml` again. It must belong to root and be writable by
-root only, because it decides what Docker runs. If the file can't be used, the
+`openwebrx/docker-compose.yml` again. Use a regular file owned by root and
+writable only by root. The scripts reject symbolic links. If the file can't be used, the
 scripts say so and leave the container as it is. A `docker compose` command you
 type yourself needs both files (`-f`); with one file it puts the stock image
 back. Your image doesn't follow OpenWebRX+ updates: rebuild it when the pinned
