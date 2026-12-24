@@ -1,20 +1,27 @@
-// Recorded signals and a synthetic fixture only. The helper returns counts.
+// DMR panel: which DMR channels a recording holds, who runs them, how busy
+// the two time slots are and whether calls are flagged as encrypted.
+// Recorded signals and made-up ones only. The helper returns counts and
+// network fields, never voice, messages or radio and talkgroup numbers.
 (() => {
   const box = document.createElement("div");
-  box.innerHTML = `<h2>DMR signal check <span class="sub">one recorded channel · preview</span></h2>
+  box.innerHTML = `<h2>DMR networks <span class="sub">channels, slot use and encryption flags, from recordings</span></h2>
     <div class="card" id="dmr-card" style="overflow-wrap:anywhere">
-      Check a SigMF recording for repeated DMR base-station sync. No audio, messages or subscriber IDs are decoded.
+      <div class="muted small">Reads what a DMR channel says about itself: colour code, network and site, use of both time slots,
+        encryption flags. No audio, messages or subscriber IDs are decoded.</div>
       <div class="row" style="flex-wrap:wrap;align-items:center">
         <select id="dmr-file" style="flex:2 1 220px;max-width:100%" aria-label="DMR recording" disabled></select>
         <button id="dmr-refresh">Refresh files</button>
-        <input id="dmr-freq" type="text" maxlength="32" placeholder="Recording centre" aria-label="DMR channel frequency"
-          aria-describedby="dmr-hint" style="width:155px">
-        <button class="primary" id="dmr-scan" disabled>Check channel</button>
+        <button class="primary" id="dmr-networks" disabled>Find channels</button>
         <button id="dmr-demo">Run self-test</button>
         <button id="dmr-cancel" hidden>Cancel</button>
       </div>
-      <div class="muted small" style="margin-top:6px" id="dmr-hint">Leave the frequency blank for the centre or enter a channel such as 438.5M.
-        Checks up to 2 seconds or 16 million samples, whichever comes first.</div>
+      <div class="row" style="flex-wrap:wrap;align-items:center">
+        <input id="dmr-freq" type="text" maxlength="32" placeholder="Recording centre" aria-label="DMR channel frequency"
+          aria-describedby="dmr-hint" style="width:155px">
+        <button id="dmr-scan" disabled>Check one channel</button>
+      </div>
+      <div class="muted small" style="margin-top:6px" id="dmr-hint"><b>Find channels</b> searches up to 4 seconds of the whole recording.
+        <b>Check one channel</b> looks at one frequency such as 438.5M, or the centre if left blank.</div>
       <div class="muted small" id="dmr-files"></div>
       <div class="muted small" id="dmr-notes"></div>
       <div id="dmr-error" role="alert" class="err small" hidden></div>
@@ -25,14 +32,17 @@
           <div id="dmr-note" class="muted small"></div>
         </div>
       </div>
+      <div style="max-height:320px;overflow:auto;white-space:nowrap"><table id="dmr-channels" aria-label="DMR channels"></table></div>
+      <div style="overflow:auto;white-space:nowrap"><table id="dmr-nets" aria-label="Tier III networks"></table></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById("dmr-" + id);
+  const TYPES = {tier3: "Tier III", manufacturer: "repeater, vendor signalling", conventional: "repeater", simplex: "no repeater"};
   let loaded = false, listing = false, active = null;
 
   function controls() {
     $("file").disabled = !!active || listing || !$("file").value;
-    $("freq").disabled = $("scan").disabled = $("file").disabled;
+    $("freq").disabled = $("scan").disabled = $("networks").disabled = $("file").disabled;
     $("refresh").disabled = !!active || listing;
     $("demo").disabled = !!active;
     $("cancel").hidden = !active;
@@ -65,30 +75,81 @@
     }
   }
 
-  function show(result, label) {
-    const verdict = result.dmr ? "DMR sync verified · " + result.sync_count + " markers" : "Signal unconfirmed";
+  // Tables are built from text nodes: a recording's metadata is never markup.
+  function table(id, heads, rows) {
+    const line = (tag, cells) => {
+      const tr = document.createElement("tr");
+      for (const cell of cells) {
+        const el = document.createElement(tag);
+        el.append(...[cell ?? ""].flat());
+        tr.append(el);
+      }
+      return tr;
+    };
+    $(id).replaceChildren(...(rows.length ? [line("th", heads), ...rows.map((r) => line("td", r))] : []));
+  }
+
+  function encryption(text) {
+    if (!text) return "";
+    const dot = document.createElement("span");
+    dot.className = "dot " + ({clear: "ok", encrypted: "fail"}[text] || "warn");
+    return [dot, text === "unknown" ? "not seen" : text];
+  }
+
+  const network = (s) => (s ? `${s.net} (${s.model}), site ${s.site}` : "");
+  const mhz = (f) => (f / 1e6).toFixed(5);
+
+  function slot(channel, names) {
+    const s = channel.slots.find((x) => names.includes(x.slot));
+    if (!s) return "";
+    const use = s.bursts, busy = Math.round((s.traffic_share || 0) * 100);
+    if (busy) return `${(use.data || 0) > (use.voice || 0) ? "data" : "voice"} ${busy} %` + (s.encryption === "encrypted" ? ", encrypted" : "");
+    return use.control ? "control" : use.idle ? "idle" : "";
+  }
+
+  function channels(list) {
+    table("channels", ["MHz", "Kind", "Colour", "Network", "Maker", "Slot 1", "Slot 2", "Encryption", "Level"],
+      list.map((c) => [mhz(c.frequency_hz), (TYPES[c.type] || c.type) + (c.control_channel ? ", control channel" : ""),
+        c.colour_code ?? "?", network(c.system), c.makers.join(", "), slot(c, ["1", "A"]), slot(c, ["2", "B"]),
+        encryption(c.encryption), c.level_db == null ? "" : c.level_db + " dB"]));
+  }
+
+  function showNetworks(result, label) {
+    const n = result.channels.length;
+    $("summary").textContent = `${label} · ${n} DMR channel${n === 1 ? "" : "s"}` +
+      ("ok" in result ? (result.ok ? " · self-test passed" : " · self-test failed") : "");
+    $("detail").textContent = [sdrbox.hz(result.centre_hz), result.seconds + " s",
+      `${result.examined} of ${result.signals} narrow signals examined` + (result.capped ? ", strongest first" : "")].join("   /   ");
+    $("note").textContent = result.note;
+    channels(result.channels);
+    table("nets", ["Tier III network", "Sites", "Channels", "Control channel"], result.networks.map((x) =>
+      [`${x.net} (${x.model})`, x.sites.join(", "), x.channels.length, x.control_channels.map(mhz).join(", ")]));
+  }
+
+  function showChannel(result, label) {
+    const verdict = result.dmr ? "DMR sync verified" : "Signal unconfirmed";
     $("summary").textContent = label + " · " + verdict;
     const fields = [sdrbox.hz(result.frequency_hz), result.seconds + " s"];
-    if (result.dmr) {
+    if (result.sync_count) {
       const [a, b] = result.slot_syncs;
-      fields.push("Relative slot A · " + a, "B · " + b,
-        "Colour code · " + (result.colour_code ?? "unknown"));
+      fields.push(result.sync_count + " base station markers", "Relative slot A · " + a, "B · " + b);
     }
     $("detail").textContent = fields.join("   /   ");
     $("note").textContent = result.note + (result.dmr ? "" : " Waveform alone can be ambiguous with P25.");
-    $("result").hidden = false;
+    channels(result.channel ? [{frequency_hz: result.frequency_hz, ...result.channel}] : []);
   }
 
-  async function check(demo) {
-    const path = $("file").value;
-    const json = demo ? undefined : {path, freq: $("freq").value.trim()};
+  async function run(button, path, json, show, label) {
     active = new AbortController();
     $("error").hidden = $("result").hidden = true;
+    table("channels", [], []);
+    table("nets", [], []);
     controls();
-    const done = sdrbox.running($(demo ? "demo" : "scan"), "Checking");
+    const done = sdrbox.running($(button), "Checking");
     try {
-      const result = await request(demo ? "demo" : "scan", {method: "POST", json, signal: active.signal});
-      show(result, demo ? "Synthetic self-test" : path);
+      const result = await request(path, {method: "POST", json, signal: active.signal});
+      show(result, label);
+      $("result").hidden = false;
     } catch (error) {
       $("error").textContent = active.signal.aborted ? "Check cancelled." : error.message;
       $("error").hidden = false;
@@ -100,8 +161,9 @@
   }
 
   $("refresh").onclick = files;
-  $("scan").onclick = () => check(false);
-  $("demo").onclick = () => check(true);
+  $("networks").onclick = () => run("networks", "networks", {path: $("file").value}, showNetworks, $("file").value);
+  $("scan").onclick = () => run("scan", "scan", {path: $("file").value, freq: $("freq").value.trim()}, showChannel, $("file").value);
+  $("demo").onclick = () => run("demo", "networks/demo", undefined, showNetworks, "Synthetic self-test");
   // Disconnect only this tab's request. A late cancel cannot kill another scan.
   $("cancel").onclick = () => active?.abort();
   window.addEventListener("pagehide", () => active?.abort());
