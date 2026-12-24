@@ -164,6 +164,21 @@ def build_tracks(
     return out
 
 
+def adsb_paths(manager: Any) -> dict[str, Path]:
+    """The aircraft.json of every ADS-B station."""
+    from .commands import live_json_dir
+    from .config import decoder_name
+    from .store import ADSB_DECODERS
+
+    s, conf = getattr(manager, "settings", None), getattr(manager, "config", None)
+    out: dict[str, Path] = {}
+    for name, st in (getattr(conf, "stations", None) or {}).items() if s is not None else ():
+        if decoder_name(st.decoder or "") in ADSB_DECODERS:
+            with contextlib.suppress(Exception):
+                out[name] = live_json_dir(s, name) / "aircraft.json"
+    return out
+
+
 def live_aircraft(paths: dict[str, Path], now: float) -> list[dict]:
     """Store-shaped rows from each ADS-B station's aircraft.json (seconds old):
     the store keeps one row a minute per aircraft, the map wants it now."""
@@ -558,22 +573,6 @@ def make_extension(args, config, manager):
         def stop(self) -> None:
             self._stop.set()
 
-        def _adsb_paths(self) -> dict[str, Path]:
-            from .commands import live_json_dir
-            from .config import decoder_name
-            from .store import ADSB_DECODERS
-
-            s = settings()
-            conf = getattr(manager, "config", None)
-            if s is None or conf is None:
-                return {}
-            out = {}
-            for name, st in conf.stations.items():
-                if decoder_name(st.decoder or "") in ADSB_DECODERS:
-                    with contextlib.suppress(Exception):
-                        out[name] = live_json_dir(s, name) / "aircraft.json"
-            return out
-
         def traffic(self, window: float, until: float | None, layers: set[str]) -> dict:
             now = time.time()
             live = until is None
@@ -603,7 +602,7 @@ def make_extension(args, config, manager):
                         "are on the map. Pick a shorter time."
                     )
             if "adsb" in layers and until >= now - 5:
-                rows += live_aircraft(self._adsb_paths(), now)
+                rows += live_aircraft(adsb_paths(manager), now)
             if demo():
                 rows += [r for r in demo_rows(here, since, until) if _layer(r["kind"]) in layers]
             tracks = build_tracks(rows, here, now)

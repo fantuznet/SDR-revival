@@ -561,7 +561,12 @@ def _reception_dem(a):
 
     if a.demo:
         land = dems.demo_landscape()
-        return dems.SyntheticDEM(lambda la, lo: land.fn(la - a.lat + 46.5, lo - a.lon + 7.0)), None
+        try:
+            home = [float(v) for v in a.demo_at.split(",")] if a.demo_at else [a.lat, a.lon]
+            lat, lon = home
+        except ValueError:
+            raise PanelError("--demo-at wants lat,lon") from None
+        return dems.SyntheticDEM(lambda la, lo: land.fn(la - lat + 46.5, lo - lon + 7.0)), None
     folder = Path(a.dem) if a.dem else dem_dir()
     return dems.DEM(folder, fetch=False), folder
 
@@ -608,11 +613,13 @@ def reception(a) -> dict:
             raise PanelError("--agl wants 1 to 8 heights up to 1000 m")
         if not 9 <= a.cells <= 161:
             raise PanelError("--cells must be 9 to 161")
+        sweeps = {f"{v:g}": sight.Sweep(dem, (a.lat, a.lon, v)) for v in agls}
         out = {
             "ground_m": round(float(np.asarray(dem.height(a.lat, a.lon)).reshape(-1)[0]), 1),
             "radius_km": sight.RADIUS_M / 1000,
-            "sight": {f"{v:g}": sight.sight_lines(dem, (a.lat, a.lon, v)) for v in agls},
+            "sight": {h: sight.sight_lines(dem, w.site, sweep=w) for h, w in sweeps.items()},
             "relief": sight.relief(dem, a.lat, a.lon, sight.RADIUS_M, a.cells),
+            "cover": {h: sight.cover(dem, w, a.cells) for h, w in sweeps.items()},
         }
     out["dem_dir"] = None if folder is None else str(folder)
     out["missing_tiles"] = len(getattr(dem, "missing_tiles", ()))
@@ -831,6 +838,7 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument("--lon", type=float, required=True)
         q.add_argument("--dem", help="terrain tiles folder")
         q.add_argument("--demo", action="store_true", help="the made-up landscape")
+        q.add_argument("--demo-at", help="lat,lon it is moved to (default: --lat, --lon)")
         if name == "reception-site":
             q.add_argument("--agl", default="10", help="antenna heights (m), comma separated")
             q.add_argument("--cells", type=int, default=81, help="relief grid cells per side")

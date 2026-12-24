@@ -15,6 +15,9 @@ them into
     helper     what limits each weak direction (terrain, or something close
                to the antenna) and where a directional antenna would help
     change     before and after "I moved or changed the antenna"
+    plan       what another height or place would see over the terrain
+    trend      level and covered area over time, and a warning when they fall
+    live       what is received right now, seen the same way
 
 The path of each reception compares the target's elevation with the terrain
 skyline in that direction (sdrdsp.propagation.sight, 4/3 earth):
@@ -29,6 +32,9 @@ skyline in that direction (sdrdsp.propagation.sight, 4/3 earth):
     GET  /api/reception?days=30&kind=&device=&setup=&survey=
     GET  /api/reception/site              terrain relief around the antenna
     GET  /api/reception/path?lat=&lon=..  one point: profile, ridges, reflectors
+    GET  /api/reception/plan?height=15&lat=&lon=  another height or place
+    GET  /api/reception/trend             level and area per day, week, month
+    GET  /api/reception/live?trail=900    senders heard in the last minutes
     GET  /api/reception/layer?days=30     points for the traffic map (204: none)
     POST /api/reception/setup             {"label": ..}: the antenna changed now
     POST /api/reception/restart           forget all, read the stored decodes again
@@ -49,7 +55,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from . import coverage
+from . import coverage, reachplan
+from .airheight import AirHeights, undulation
 from .reach3d import (
     ALT,
     DEG,
@@ -57,9 +64,13 @@ from .reach3d import (
     GROUND_KINDS,
     KINDS,
     KM,
+    LABELS,
     LAT,
+    LEVEL,
+    LEVELS,
     LON,
     LOSS,
+    PATHS,
     N,
     Place,
     Sight,
@@ -71,6 +82,7 @@ from .reach3d import (
     ground_key,
     merge,
     received,
+    share_of,
     sky_dots,
 )
 
@@ -88,6 +100,17 @@ MAX_DAYS = 3650
 MAX_LABEL = 80
 HEIGHTS_PER_CALL = 400
 NO_HOME = "Set the box position first: RF map → Pick a spot…, then Save as position."
+MAX_PLAN_KM = 300.0
+TREND_S = 1800.0  # an answer over all kept blocks is good for this long
+HEALTH_S = 6 * 3600.0
+# How old the last position of a sender may be to count as live.
+LIVE_S = {"adsb": 60.0, "ais": 900.0, "other": 300.0, "aprs": 3600.0, "ism": 3600.0,
+          "acars": 1800.0}  # fmt: skip
+MAX_TRAIL_S = 3600.0
+MAX_LIVE = 500
+LIVE_ROWS = 4000
+TRAIL_POINTS = 60
+LAYER_ALTS = (1500, 3000, 10_000)  # m above the sea: outlines for the traffic map
 DEFAULT_AGL = 5.0  # what coverage.antenna() assumes until the survey is answered
 
 
@@ -106,6 +129,13 @@ def block(day: int, today: int) -> int:
     if today - (week + 6) > DAILY_DAYS:
         return week
     return day
+
+
+def block_days(day: int, today: int) -> int:
+    """How many days the block that starts on `day` covers."""
+    if today - (day // 28 * 28 + 27) > WEEKLY_DAYS:
+        return 28
+    return 7 if today - (day // 7 * 7 + 6) > DAILY_DAYS else 1
 
 
 class History:
@@ -261,6 +291,24 @@ class History:
                 merge(out, r[:6], r[6:])
         return out
 
+    def blocks(self, setup: int, kind: str, device: str) -> Iterable[tuple[int, dict]]:
+        """(first day, cells) of every time block of one radio and band."""
+        with self._lock:
+            days = [d for (d,) in self._db.execute(
+                "SELECT DISTINCT day FROM cells WHERE setup = ? AND kind = ? AND device = ?"
+                " ORDER BY day", (setup, kind, device),
+            )]  # fmt: skip
+        for day in days:
+            out: dict[tuple, list] = {}
+            with self._lock:
+                for r in self._db.execute(
+                    f"SELECT kind, device, az, el, rng, path, {self.COLUMNS} FROM cells"
+                    " WHERE setup = ? AND day = ? AND kind = ? AND device = ?",
+                    (setup, day, kind, device),
+                ):
+                    merge(out, r[:6], r[6:])
+            yield day, out
+
     def compact(self, today: int) -> int:
         """Merge old days into weeks and old weeks into months; returns the
         number of cells left. Over the limit, the oldest blocks go."""
@@ -396,6 +444,11 @@ class Reception:
         self._caught_up = False
         self._compacted = 0
         self._answers: OrderedDict[tuple, dict] = OrderedDict()
+        self.air = AirHeights()
+        self._usual: dict[tuple[str, str], float] = {}  # level at 1 km, for live senders
+        self._planning = threading.Lock()  # one comparison at a time: it costs seconds
+        self._plans: OrderedDict[tuple, dict] = OrderedDict()
+        self._trend: tuple[float, tuple, dict] | None = None
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -478,7 +531,10 @@ class Reception:
 
     # -- the site: terrain and where the antenna stands -------------------------
     def _terrain_args(self, what: str, home: tuple[float, float], *more: str) -> list[str]:
-        demo = ["--demo"] if self.demo else []
+        demo = []
+        if self.demo:
+            here = self.home() or home
+            demo = ["--demo", f"--demo-at={here[0]:.9f},{here[1]:.9f}"]
         return [what, "--lat", f"{home[0]:.9f}", "--lon", f"{home[1]:.9f}", *more, *demo]
 
     @staticmethod
@@ -527,6 +583,8 @@ class Reception:
         hist = self.history()
         kept = hist.fact("site")
         key = [round(home[0], 6), round(home[1], 6), heights]
+        if kept and "cover" not in kept["site"]:
+            kept = None  # kept by an earlier version
         if kept and kept["key"] == key and kept["stamp"] == self._stamp(kept["site"]["dem_dir"]):
             if self._site is None or self._heights != heights or self._place.home != home:
                 self._put_place(home, heights, kept["site"])
@@ -578,7 +636,7 @@ class Reception:
             points = ";".join(f"{la},{lo}" for la, lo in part)
             try:
                 got = self.panel(
-                    self._terrain_args("reception-heights", self._place.home, "--points", points),
+                    self._terrain_args("reception-heights", self._place.home, f"--points={points}"),
                     120.0,
                 )["heights"]
                 found = dict(zip(part, got, strict=True))
@@ -671,6 +729,8 @@ class Reception:
                 continue  # from an earlier place, whose terrain is gone
             if r["freq"] is None and kind not in ("adsb", "ais"):
                 r["freq"] = self._tuned(station)
+            if kind == "adsb":
+                self._true_height(r, ts, learn=True)
             ground = grounds.get(ground_key(kind, r["lat"], r["lon"]))
             cell = self._place.cell(r, kind, device, ident, ts, ground)
             if cell:
@@ -678,6 +738,15 @@ class Reception:
         if batch or upto > cursor:
             hist.add(batch, {"cursor": upto, "last_ts": last_ts})
         return upto < newest
+
+    def _true_height(self, r: dict, ts: float, learn: bool = False) -> None:
+        """An aircraft's height above the sea, like the terrain (airheight.py)."""
+        baro, geom = r.get("baro_m"), r.get("geom_m")
+        if learn and baro is not None and geom is not None:
+            self.air.learn(ts, baro, geom)
+        alt = self.air.above_sea(ts, r["lat"], r["lon"], baro, geom)
+        if alt is not None:
+            r["alt_m"] = alt
 
     def _tuned(self, station: str) -> float | None:
         find = getattr(self.manager, "station", None)
@@ -781,6 +850,9 @@ class Reception:
             "terrain": site is not None,
             "note": self.terrain_note,
             "relief": site["relief"] if site else None,
+            # Per antenna height: how high above the ground something has to be
+            # to be in direct sight, on the relief's grid.
+            "cover": site.get("cover") if site else None,
             "demo": self.demo,
         }
 
@@ -902,6 +974,9 @@ class Reception:
                         before = old
             out = analyse(cells, place, self.antenna)
             out["setup"] = setups[index]["id"] if index >= 0 else None
+            if index == len(setups) - 1 and not kind and not device:
+                self._usual = {(s["kind"], s["device"]): s["usual_db"] for s in out["sources"]
+                               if s["usual_db"] is not None}  # fmt: skip
             if before is not None and out["judged"]:
                 j = out["judged"]
                 since = block(int(before["until"] // 86400) - days + 1, today) if days else None
@@ -938,7 +1013,212 @@ class Reception:
             "on": self.note is None,
             "note": self.note,
             "caught_up": self._caught_up or self.demo,
+            "air": self._air_state(),
         }
+
+    def _air_state(self) -> dict | None:
+        """How far pressure altitudes are off at cruise height right now."""
+        home = self.home()
+        off = None if self.demo or home is None else self.air.offset(self.air.newest, 10_000.0)
+        if off is None:
+            return None
+        return {"at_10km_m": round(off - undulation(*home)), "samples": self.air.samples}
+
+    # -- another height or place ----------------------------------------------------
+    def plan(self, height: float, lat: float | None = None, lon: float | None = None) -> dict:
+        """What the antenna would see over the terrain from another height above
+        the ground, here or somewhere else, against where it stands now."""
+        home, _ = self._ready()
+        if self._site is None:
+            raise ReceptionError(self.terrain_note or "No terrain tiles for this place.")
+        if not 0.5 <= height <= reachplan.MAX_HEIGHT_M:
+            raise ReceptionError(f"The height must be 0.5 to {reachplan.MAX_HEIGHT_M:.0f} m.")
+        at = home if lat is None or lon is None else (lat, lon)
+        away = coverage.distance_km(*home, *at)
+        if away > MAX_PLAN_KM:
+            raise ReceptionError(f"That place is more than {MAX_PLAN_KM:.0f} km away.")
+        if away < 0.03:  # the same terrain cell
+            at, away = home, 0.0
+        got = self.answer(30)
+        judged = got["judged"]
+        height_now = self._place.height_of(judged["device"] if judged else "")
+        key = (home, at, round(height, 1), height_now, self._places,
+               json.dumps(judged))  # fmt: skip
+        with self._open:
+            if key in self._plans:
+                return self._plans[key]
+        if not self._planning.acquire(blocking=False):
+            raise ReceptionError("Another comparison is still running. Try again in a moment.")
+        try:
+            heights = reachplan.ladder(height, height_now)
+            site = self.panel(
+                self._terrain_args(
+                    "reception-site", at, "--agl", ",".join(f"{h:g}" for h in heights)
+                ),
+                300.0,
+            )
+        finally:
+            self._planning.release()
+        aircraft = judged and judged["kind"] == "adsb"
+        high = float((judged["ceiling_m"] if aircraft else None) or reachplan.AIRLINER_M)
+        low = self._place.ground_m + reachplan.LOW_M
+        share = min(1.0, (share_of(got["sectors"]) if aircraft else None) or 1.0)
+
+        def view(site: dict, h: float) -> dict:
+            name = f"{h:g}"
+            return reachplan.view(site["sight"][name], (site.get("cover") or {}).get(name),
+                                  float(site["ground_m"]), h, high, low, share)  # fmt: skip
+
+        then = view(site, round(height, 1))
+        here = site if not away else self._site
+        name = round(height_now, 1)
+        if f"{name:g}" not in here["sight"]:
+            raise ReceptionError("The terrain around the antenna is still being read.")
+        now = view(here, name)
+        blocked = (got["helper"] or {}).get("blocked") or []
+        shadow = next((r for r in blocked if (r.get("up_to_deg") or 90) < 60), None)
+        out = {
+            "lat": at[0],
+            "lon": at[1],
+            "away_km": round(away, 2),
+            "azimuth": round(coverage.bearing_deg(*home, *at)) if away else None,
+            "high_m": round(high),
+            "low_m": round(low),
+            "share_pct": round(100 * share),
+            "now": now,
+            "then": then,
+            "ladder": [
+                {k: v[k] for k in ("height_m", "high_km2", "low_km2", "ground_pct")}
+                for v in (view(site, h) for h in heights)
+            ],
+            "cells": site["relief"]["cells"],
+            "radius_km": site["relief"]["radius_km"],
+            "cover": (site.get("cover") or {}).get(f"{round(height, 1):g}"),
+            "terrain_note": _tiles_note(site),
+            **reachplan.compare(now, then, away, shadow),
+        }
+        with self._open:
+            self._plans[key] = out
+            while len(self._plans) > 12:
+                self._plans.popitem(last=False)
+        return out
+
+    # -- over time ------------------------------------------------------------------
+    def trend(self, max_age: float = TREND_S) -> dict:
+        """Level and area per time block, for the radio and band that show the
+        antenna best, over all its setups at this place."""
+        home, hist = self._ready()
+        setups = [
+            s for s in hist.setups()
+            if coverage.distance_km(*home, s["lat"], s["lon"]) <= MOVED_KM
+        ]  # fmt: skip
+        ids, kept = tuple(s["id"] for s in setups), self._trend
+        if kept and kept[1] == ids and time.monotonic() - kept[0] < max_age:
+            return kept[2]
+        judged = self.answer(30)["judged"]
+        out: dict[str, Any] = {"judged": judged, "blocks": [], "setups": [], "warning": None}
+        if judged is None or not setups:
+            return out
+        today = int(self.clock() // 86400)
+        rows = reachplan.trend(
+            (s["id"], day * 86400.0, block_days(day, today), cells)
+            for s in setups
+            for day, cells in hist.blocks(s["id"], judged["kind"], judged["device"])
+        )
+        for r in rows:
+            r["open"] = r["start"] // 86400 + r["days"] > today  # still filling
+        out["blocks"] = rows
+        used = {r["setup"] for r in rows}
+        out["setups"] = [
+            {"id": s["id"], "label": s["label"], "started": s["started"]}
+            for s in setups if s["id"] in used
+        ]  # fmt: skip
+        out["warning"] = reachplan.warning(rows, setups[-1]["id"])
+        self._trend = (time.monotonic(), ids, out)
+        return out
+
+    def health(self) -> list:
+        """For the periodic health check, and so for alerts: the antenna."""
+        from .health import Result
+
+        if self.demo or not self._caught_up or self.home() is None:
+            return []
+        got = self.trend(HEALTH_S)
+        if not got["blocks"]:
+            return []
+        name, bad = got["judged"]["device"], got["warning"]
+        if bad:
+            return [Result(name, "antenna", "WARN", bad["text"])]
+        return [Result(name, "antenna", "PASS", "level and reach as before")]
+
+    # -- right now ------------------------------------------------------------------
+    def live(self, trail: float = 0.0) -> dict:
+        """Every sender heard in the last minutes, placed like the history:
+        direction, height, and the path its signal took."""
+        home, hist = self._ready()
+        now = self.clock()
+        trail = max(0.0, min(trail, MAX_TRAIL_S))
+        if not self._usual:
+            self.answer(30)
+        rows = self._live_rows(now, trail)
+        keys = {ground_key(k, r["lat"], r["lon"]) for _, _, k, _, _, r in rows if k in GROUND_KINDS}
+        grounds = hist.grounds(keys)
+        senders: dict[tuple, dict] = {}
+        for ts, device, kind, ident, label, r in sorted(rows, key=lambda x: x[0]):
+            ground = grounds.get(ground_key(kind, r["lat"], r["lon"]))
+            cell = self._place.cell(r, kind, device, ident, ts, ground)
+            if cell is None:
+                continue
+            path, v = cell[0][5], cell[1]
+            az = coverage.bearing_deg(*home, r["lat"], r["lon"])
+            s = senders.setdefault((kind, device, ident), {"trail": []})
+            s["trail"].append([round(az, 1), v[KM], round(v[ALT]), path])
+            usual = self._usual.get((kind, device))
+            against = None if usual is None or not v[LEVELS] else round(v[LEVEL] - usual, 1)
+            s.update(
+                id=f"{kind}:{device}:{ident}", ident=ident, kind=kind, device=device,
+                label=label or s.get("label"), lat=round(r["lat"], 5), lon=round(r["lon"], 5),
+                alt_m=round(v[ALT]), km=v[KM], azimuth=round(az, 1), elevation=round(v[DEG], 2),
+                path=path, against_db=against, ts=round(ts, 1),
+            )  # fmt: skip
+        out = [s for s in senders.values() if now - s["ts"] <= LIVE_S[s["kind"]]]
+        out.sort(key=lambda s: -s["ts"])
+        for s in out:
+            step = max(1, math.ceil(len(s["trail"]) / TRAIL_POINTS))
+            s["trail"] = s["trail"][::-1][::step][::-1] if trail else []
+        counts = {p: sum(s["path"] == p for s in out) for p in PATHS}
+        return {"time": now, "senders": out[:MAX_LIVE], "heard": len(out), "paths": counts,
+                "demo": self.demo}  # fmt: skip
+
+    def _live_rows(self, now: float, trail: float) -> list[tuple]:
+        """(time, radio, kind, ident, label, reception), any order."""
+        if self.demo:
+            from .receptiondemo import live_rows
+
+            names = [*self.radios(), "demo-1090"]
+            return live_rows(self.home(), self._place, names[0], now, trail)
+        from .trafficmap import adsb_paths, live_aircraft
+
+        items = live_aircraft(adsb_paths(self.manager), now)
+        store = self.store()
+        if store is not None:
+            for kinds, back in (("adsb", trail), ("ais,aprs,other,ism,acars", 3600.0)):
+                if back:
+                    items += store.search(kind=kinds, since=now - back, limit=LIVE_ROWS)["items"]
+        out = []
+        for it in items:
+            kind, data = it["kind"], it.get("data")
+            r = received(kind, data) if kind in LABELS and isinstance(data, dict) else None
+            device = self.device_of(it["station"]) if r else None
+            if device is None:
+                continue
+            if r["freq"] is None and kind not in ("adsb", "ais"):
+                r["freq"] = self._tuned(it["station"])
+            if kind == "adsb":
+                self._true_height(r, it["time"])
+            ident = it.get("ident") or it["station"]
+            out.append((it["time"], device, kind, ident, it.get("label"), r))
+        return out
 
     def _sky(self, since: float, setups: list[dict]) -> dict | None:
         """The GPS panel's snapshots since the antenna was last changed."""
@@ -971,8 +1251,22 @@ class Reception:
         if not got["points"]["rows"]:
             return None
         home = (got["home"]["lat"], got["home"]["lon"])
+        sight, agl = self._place.sight(got["judged"]["device"])
+        base = self._place.ground_m + agl
         return {
             "home": got["home"],
+            "terrain": sight.terrain,
+            # How far the terrain lets aircraft at some heights be seen.
+            "limits": [
+                {
+                    "alt_m": alt,
+                    "polygon": coverage.polygon(
+                        home, [sight.reach(a + 1, alt - base) for a in range(0, 360, 2)], 2
+                    ),
+                }
+                for alt in LAYER_ALTS
+                if alt > base + 300
+            ],
             "days": days,
             "judged": got["judged"],
             "points": got["points"],
@@ -1015,6 +1309,9 @@ def make_extension(args, config, manager):
 
         def attach(self, manager) -> None:
             manager.reception = self.engine
+            checks = getattr(manager, "health_checks", None)
+            if checks is not None:
+                checks.append(self.engine.health)
 
         def start(self) -> None:
             self.engine.start()
@@ -1073,6 +1370,22 @@ def make_extension(args, config, manager):
             ):
                 freq = FREQS[known_kind(kind) or "adsb"]
                 return await ask(eng.path_to, lat, lon, alt, freq, device)
+
+            @app.get("/api/reception/plan")
+            async def plan(
+                height: float = Query(ge=0.5, le=reachplan.MAX_HEIGHT_M),
+                lat: float | None = Query(None, ge=-89, le=89),
+                lon: float | None = Query(None, ge=-180, le=180),
+            ):
+                return await ask(eng.plan, height, lat, lon)
+
+            @app.get("/api/reception/trend")
+            async def trend():
+                return await ask(eng.trend)
+
+            @app.get("/api/reception/live")
+            async def live(trail: float = Query(0, ge=0, le=MAX_TRAIL_S)):
+                return await ask(eng.live, trail)
 
             @app.get("/api/reception/layer")
             async def layer(days: int = Query(30, ge=0, le=MAX_DAYS)):

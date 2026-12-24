@@ -180,6 +180,14 @@ def test_dashboard_replays_the_3d_reception_map(open_page):
     expect(pg.locator("#r3-new")).to_be_disabled()
     pg.locator("#r3-best").click()
     expect(pg.locator("#r3-verdict")).to_contain_text("Not in direct sight", timeout=10_000)
+    expect(pg.locator("#r3-trend svg")).to_have_count(2, timeout=10_000)
+    pg.locator("#r3-live").check()
+    expect(pg.locator("#r3-now")).to_contain_text("direct", timeout=10_000)
+    pg.locator("#r3-go").click()  # 15 m, here: the comparison in the recording
+    expect(pg.locator("#r3-verdict2")).to_be_visible(timeout=10_000)
+    pg.locator("#r3-h").fill("22")
+    pg.locator("#r3-go").click()
+    expect(pg.locator("#r3-planned")).to_contain_text("one comparison only")
     pg.select_option("#r3-kind", "aprs")
     expect(pg.locator("#r3-err")).to_contain_text("not in this recording")
 

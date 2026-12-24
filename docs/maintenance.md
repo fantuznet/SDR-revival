@@ -82,7 +82,9 @@ alerts:
 
 Any one target is enough. The alerts follow the health check (every 5
 minutes; `--health-interval`): one message per new problem, a reminder every
-`repeat_hours` while it lasts, one "resolved" message when it clears.
+`repeat_hours` while it lasts, one "resolved" message when it clears. With
+`level: WARN` that includes an antenna that [hears less than
+before](reception-3d.md#over-time).
 
 ```sh
 sdrbox alerts test       # sends a test message to every target, prints ok or the error

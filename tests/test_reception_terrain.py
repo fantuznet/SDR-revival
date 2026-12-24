@@ -145,6 +145,84 @@ def test_panel_says_when_there_is_no_terrain(capsys, tmp_path):
         capsys, "reception-site", "--lat", "46.5", "--lon", "7.0", "--dem", str(tmp_path)
     )
     assert code != 0 and "Terrain tiles" in out["error"]
-    a = argparse.Namespace(demo=True, lat=60.0, lon=20.0, dem=None)
+    a = argparse.Namespace(demo=True, demo_at=None, lat=60.0, lon=20.0, dem=None)
     land, folder = panel._reception_dem(a)  # the made-up hills follow the box
     assert folder is None and float(np.ravel(land.height(60.0, 20.0))[0]) > 0
+
+
+def cell(rows, cells, north_km, east_km, radius_km):
+    """A value of a relief grid by its place against the antenna."""
+    half = (cells - 1) / 2
+    r = round(half - north_km / radius_km * half)
+    c = round(half + east_km / radius_km * half)
+    return rows[r * cells + c]
+
+
+def test_cover_tells_what_the_antenna_sees_of_the_land():
+    sweep = sight.Sweep(ridge(), (*SITE, 10.0), radius=40_000.0, step=100.0)
+    rows = sight.cover(ridge(), sweep, 81)
+    at = lambda north, east: cell(rows, 81, north, east, 40)  # noqa: E731
+    assert len(rows) == 81 * 81
+    # The corners are outside the circle the terrain was read in.
+    assert rows[0] is None and at(0, 0) == 0
+    assert at(0, 10) == 0  # flat ground before the horizon (13 km from a 10 m mast)
+    assert 0 < at(0, 16) < 60  # the flat top of the wall, just behind its near edge
+    # Behind it: the line from the antenna over the top of its near side.
+    d, wall = 30_000.0, 0.2 * 111_190 * math.cos(math.radians(46.5))
+    slope = (1090 - wall**2 / (2 * KR)) / wall
+    assert at(0, 30) == pytest.approx(10 + slope * d + d**2 / (2 * KR), rel=0.02)
+    # To the west only the curve of the Earth is in the way.
+    horizon = math.sqrt(2 * KR * 10)
+    assert at(0, -35) == pytest.approx((35_000 - horizon) ** 2 / (2 * KR), abs=8)
+
+
+def test_cover_shrinks_as_the_antenna_goes_up_and_keeps_gaps():
+    land = ridge(height=430.0)
+    low, high = (
+        sight.cover(land, sight.Sweep(land, (*SITE, agl), radius=40_000.0, step=200.0), 41)
+        for agl in (5.0, 60.0)
+    )
+    both = [(a, b) for a, b in zip(low, high, strict=True) if a is not None]
+    assert all(b <= a + 1 for a, b in both) and sum(b == 0 for _, b in both) > sum(
+        a == 0 for a, _ in both
+    )
+
+    class Holes:
+        def height(self, lat, lon, missing=0.0):
+            return np.where(np.asarray(lat) > 46.6, missing, 700.0)
+
+    rows = sight.cover(Holes(), sight.Sweep(Holes(), (*SITE, 10.0), radius=40_000.0), 41)
+    assert cell(rows, 41, 20, 0, 40) is None and cell(rows, 41, -4, 0, 40) == 0
+
+
+def test_one_sweep_gives_the_same_sight_lines():
+    site = (*SITE, 10.0)
+    sweep = sight.Sweep(ridge(), site, azimuths=24)
+    assert sight.sight_lines(ridge(), site, sweep=sweep) == sight.sight_lines(
+        ridge(), site, azimuths=24
+    )
+    with pytest.raises(ValueError, match="invalid sight line grid"):
+        sight.Sweep(ridge(), site, step=0)
+
+
+def test_the_demo_landscape_stays_where_it_is_when_another_place_is_tried(capsys):
+    args = ("reception-heights", "--demo", "--points", "46.6,7.2")
+    _, here = run(capsys, *args, "--lat", "46.5", "--lon", "7.0")
+    _, there = run(capsys, *args, "--lat", "46.7", "--lon", "7.3", "--demo-at", "46.5,7.0")
+    _, moved = run(capsys, *args, "--lat", "46.7", "--lon", "7.3")
+    assert here["heights"] == there["heights"] != moved["heights"]
+    code, out = run(capsys, *args, "--lat", "46.7", "--lon", "7.3", "--demo-at", "here")
+    assert code != 0 and "--demo-at wants" in out["error"]
+
+
+def test_places_south_of_the_equator(capsys):
+    code, out = run(
+        capsys, "reception-heights", "--lat=-33.9", "--lon=18.4", "--demo",
+        "--points=-33.9,18.4;-33.8,18.5",
+    )  # fmt: skip
+    assert code == 0 and len(out["heights"]) == 2
+    code, out = run(
+        capsys, "reception-site", "--lat=-33.9", "--lon=18.4", "--demo", "--cells", "21",
+        "--agl", "10",
+    )  # fmt: skip
+    assert code == 0 and len(out["cover"]["10"]) == 441 and 0 in out["cover"]["10"]
