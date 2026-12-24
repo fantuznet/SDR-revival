@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Any
 
 from . import biastee
-from .config import ConfigError, DeviceSpec, Station
+from .config import ConfigError, DeviceSpec, Station, xb200_filter
 from .extensions import Extension
 from .inventory import Device
 from .processio import bounded_run
@@ -560,6 +560,8 @@ def render_device(
         )
     # The bias tee is its own field below (biastee.wanted), never a Soapy device arg.
     opts: dict[str, Any] = biastee.strip_settings({**spec.options})
+    if driver == "bladerf" and "xb200" in opts:
+        opts["xb200"] = xb200_filter(opts)
     if "direct_sampling" in st.extra:
         opts["direct_sampling"] = st.extra["direct_sampling"]
     bias, bias_set = biastee.wanted(st, spec), biastee.explicit(st, spec)
@@ -627,7 +629,7 @@ def render_device(
 
     low, high = dtype.low, dtype.high
     direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
-    if driver == "bladerf" and str(opts.get("xb200", "")).lower() not in ("", "disabled", "bypass"):
+    if driver == "bladerf" and opts.get("xb200", "disabled") != "disabled":
         low = XB200_LOW
     profiles: dict[str, Any] = {}
     skipped: list[str] = []

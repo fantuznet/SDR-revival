@@ -1,7 +1,7 @@
 # Field checklist for clock, listener, TETRA and DMR tests
 
-Use one copy per run. The baseline is SDR box 0.19.1. Steps labelled **0.20**
-use the new controller or DSP tools. Record the exact build tested. Mark each result **pass**, **fail**, **inconclusive** or
+Use one copy per run. Steps labelled **0.20** need SDR box 0.20.0 or later.
+Record the exact build tested. Mark each result **pass**, **fail**, **inconclusive** or
 **not run**. Label simulated results separately. See [evidence levels](support-levels.md).
 
 **Clock writes are on hold.** Keep output settings, firmware, antenna,
@@ -19,6 +19,48 @@ Only run the station and radio checks on equipment reserved for the test.
 On Debian, use `dpkg-query -W sdr-box sdrbox sdrdsp` and `uname -srmo`.
 Keep serials, USB paths, coordinates, backups, credentials and recordings
 private. Share only the observations needed to reproduce the result.
+
+## Review saved reports offline
+
+On Linux, [field-report.py](../scripts/field-report.py) runs with Python 3.11+
+and the standard library. It works with existing SDR box 0.20.0 and
+lbgpsdo 0.4.7 exports. It reads local files only. No installation, device
+access, network access or elevated privileges are needed.
+
+1. In **System → Diagnostics report**, choose **Download hardware JSON**.
+   Use [the saved observations](support-levels.md) from the same run.
+2. Optionally include an existing classic or Mini `lbgpsdo report --json`
+   export. For a new passive sample, first verify identity locally as in
+   section 1 and close other readers. Save the output to a new private
+   file. Keep settings backups and `detail` output out of the report.
+3. For a [listener test](#3-keep-an-openwebrx-listener-connected), save one
+   **Download listener report** export before the station change and
+   another afterwards. Rename them locally to distinguish them.
+
+From the checkout containing the script, substitute the saved file paths.
+The first command needs only the hardware export.
+
+```sh
+python3 -I scripts/field-report.py sdrbox-hardware.json
+python3 -I scripts/field-report.py sdrbox-hardware.json --clock clock.json \
+  --listeners before.json after.json
+```
+
+Use regular local JSON files up to 64 KiB each. Exit 2 means the inputs
+could not be processed. Exit 0 means a summary was generated. Physical
+qualification always requires review.
+
+| Review | Interpretation |
+| --- | --- |
+| GPSDO | Compare capture times, cached age, PLL, clock GPS flag and losses separately. The redacted reports cannot establish a shared identity. Do not infer receiver fix or output accuracy. |
+| Airspy | A missing device or old probe cannot identify why USB enumeration failed. Correlate the affected boot's kernel timestamps with the stream timeout interval for [#115](https://github.com/fantuznet/SDR-revival/issues/115). Leave the wiring unchanged. |
+| HackRF | `present` confirms an input signal only. Record any PortaPack indication separately. A sample rate or a clean log does not verify the reference. |
+| OpenWebRX+ | An observed sequence records live removal, a hold with listeners, release or timeout and a restart request or command. Verify audio and service logs separately. Demo, rollover, no shared baseline, metrics gaps or extra events are inconclusive. |
+
+Keep simulated runs separate. Inspect `truncated`, timestamps, age and
+`null` fields before drawing conclusions. An empty history cannot anchor
+a comparison, and identical event prefixes cannot rule out a service restart.
+Review the summary before sharing it.
 
 ## 1. Read the reference on Debian
 
@@ -75,6 +117,10 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
   A valid receiver fix can override the clock GPS flag in this second
   check. The PLL must still be locked. Record both results and any
   disagreement. Exit 0 means the selected check passed, 3 means unlocked.
+- [ ] For a passive desktop check, first verify that `lbgpsdo-gui --help`
+  lists `--passive`. If it does, start `lbgpsdo-gui --passive`. Check the
+  title, status and disabled receiver and write controls. Older desktops
+  can query the receiver at startup, so use the passive CLI on 0.4.7.
 - [ ] If receiver queries are allowed, use a desktop build containing #23.
   Confirm the selected clock,
   output settings, loss counter and live GPS and PLL indications.

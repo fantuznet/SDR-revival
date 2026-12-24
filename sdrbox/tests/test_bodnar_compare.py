@@ -142,6 +142,24 @@ def test_rejects_ambiguous_failed_or_truncated_output(run, source, error):
     assert "private output" not in str(exc.value)
 
 
+@pytest.mark.parametrize("pid", ["2210", "2444"])
+def test_isolated_helper_import_error_does_not_leak_details(run, pid, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "/private/packages")
+    monkeypatch.setenv("LBGPSDO_SIMULATE", "normal")
+    d = device(pid)
+    fake = numbered(d)[0] if pid == "2444" else FakeHid(SETTINGS)
+    with pytest.raises(bodnar.BodnarError, match=r"installed.*executable") as exc:
+        run(
+            """assert os.getcwd() == "/"
+assert os.environ["PYTHONSAFEPATH"] == os.environ["PYTHONNOUSERSITE"] == "1"
+assert "PYTHONPATH" not in os.environ and "LBGPSDO_SIMULATE" not in os.environ
+sys.exit("private path: ModuleNotFoundError: No module named 'lbgpsdo_hid'")""",
+            d=d,
+            fake=fake,
+        )
+    assert "private" not in str(exc.value)
+
+
 @pytest.mark.fault
 def test_deadline_reaps_helper_and_releases_slot(run, tmp_path, monkeypatch):
     pid = tmp_path / "pid"

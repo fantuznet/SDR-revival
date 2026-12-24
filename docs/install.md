@@ -95,11 +95,13 @@ docker exec -it openwebrx openwebrx admin adduser operator  # choose your own us
 
 ### Checking a bladeRF
 
-Run `./scripts/05-smoke-test.sh --devices bladerf` with one type of
-bladeRF attached. The receive checks recognize bladeRF 1, including older
-FX3 firmware, and bladeRF 2.0 micro. The script checks the USB bus of
-the detected board and skips the XB-200 command on the micro. Use
-`--no-capture` to skip sample recording.
+Connect one bladeRF and run
+`./scripts/05-smoke-test.sh --devices bladerf --no-capture` to identify the
+board and USB bus. Both the smoke test and daily health check recognize
+Classic x40 and x115 boards, including older FX3 firmware, and the 2.0 micro.
+The receive test defaults to 433.92 MHz. Both checks leave the expansion
+and reference clock alone and skip streaming on a Classic unless J62 is
+disabled. See [bladeRF setup](bladerf.md) to opt in to an XB-200.
 
 ### Before and after: dry run and check
 

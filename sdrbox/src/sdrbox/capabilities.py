@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import biastee, components
-from .config import Station
+from .config import Station, xb200_filter
 from .extensions import Extension
 from .sdrdsp_jobs import DRIVERS, INVENT_FEED, INVENT_LIVE, INVENT_NO_RADIO
 from .units import format_hz
@@ -89,11 +89,7 @@ def ranges(driver: str, options: dict[str, Any], upconverter: int = 0) -> list[t
         return []
     lo, hi = caps.rx
     out = [(lo, hi)]
-    if driver == "bladerf" and str(options.get("xb200", "")).lower() not in (
-        "",
-        "disabled",
-        "bypass",
-    ):
+    if driver == "bladerf" and xb200_filter(options) != "disabled":
         out = [(60e3, hi)]
     if driver == "rtlsdr" and str(
         options.get("direct_samp", options.get("direct_sampling", "0"))

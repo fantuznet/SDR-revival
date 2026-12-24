@@ -76,6 +76,9 @@ Review the remaining metadata, such as firmware versions and output
 frequencies, before attaching the file to a hardware issue. Up to 32
 radios and eight GPSDOs fit in a report. Check `truncated` for omitted
 rows. The dashboard limits downloads to 64 KiB each and two at once.
+The [offline field report](field-checklist.md#review-saved-reports-offline)
+can summarize this export alongside saved companion and listener reports.
+Record the physical outcome separately.
 
 ## Physical qualification record
 

@@ -106,8 +106,9 @@ def open_source(
     if freq is None:
         raise ValueError("a frequency is needed for hardware sources")
     tuned = freq + upconverter
-    merged = {**dev.settings, **(settings or {})}
-    from .devices import check_tuning
+    from .devices import check_tuning, driver_settings
+
+    merged = driver_settings({**dev.settings, **(settings or {})})
 
     check_tuning(spec.kind, tuned, rate, merged)
 

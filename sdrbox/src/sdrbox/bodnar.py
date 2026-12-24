@@ -209,13 +209,13 @@ class Settings:
         )
         need(self.n1_hs in HS_RANGE, "N1_HS must be 4 to 11")
         for name, v in (("NC1_LS", self.nc1_ls), ("NC2_LS", self.nc2_ls)):
-            # Si5328 datasheet: 1 or even. lbgpsdo's range check starts at 2,
-            # which caps it at 708.75 MHz although the device is sold for 800.
+            # Si5328 and lbgpsdo 0.4.7 both allow 1 or an even divider.
             need(
                 v == 1 or (2 <= v <= NCLS_MAX and v % 2 == 0),
                 f"{name} must be 1 or even, up to 1048576",
             )
-        need(0 <= self.skew <= max(self.nc2_ls - 2, 0), "SKEW must be 0 to NC2_LS - 2")
+        max_skew = min(255, max(self.nc2_ls - 2, 0))  # one byte in the PLL command
+        need(0 <= self.skew <= max_skew, f"SKEW must be 0 to {max_skew}")
         need(0 <= self.bw <= 15, "BWSEL must be 0 to 15")
         need(0 <= self.level <= 3, "drive level must be 8, 16, 24 or 32 mA")
         if out:
@@ -928,7 +928,8 @@ def apply(
     with _open_lock:
         t = _reader(opener, device.path) if dry_run else opener(device.path)
         try:
-            if not dry_run:
+            # Even a restore preview must identify the open handle used to read the plan.
+            if not dry_run or change.raw is not None:
                 _require_identity(device)
                 if isinstance(t, HidrawTransport):
                     t.verify_writer(device)
@@ -1173,6 +1174,81 @@ MAX_STATIONS_BYTES = 1024 * 1024
 MAX_BACKUP_BYTES = 16 * 1024
 
 
+# The human-readable labels in lbgpsdo 0.4.7 are optional. USB ID and serial
+# are always required together when a file declares any metadata.
+_BACKUP_MODELS = {
+    CLASSIC: "GPS Reference Clock (dual output, LBE-1418 family)",
+    MINI: "Mini GPS Reference Clock (single output)",
+}
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict:
+    data = {}
+    for name, value in pairs:
+        if name in data:
+            raise BodnarError("duplicate JSON field in GPS clock backup")
+        data[name] = value
+    return data
+
+
+def _restore_settings(path: Path, device: DeviceInfo) -> Settings:
+    from .fileio import read_regular_bytes
+
+    _require_identity(device)
+    data = json.loads(
+        read_regular_bytes(path, MAX_BACKUP_BYTES).data, object_pairs_hook=_unique_fields
+    )
+    if not isinstance(data, dict) or "meta" not in data:
+        return Settings.from_json(data)  # legacy unbound settings
+    meta = data.pop("meta")
+    if not isinstance(meta, dict):
+        raise BodnarError("invalid GPS clock backup metadata")
+    if "restore_warning" in meta:
+        raise BodnarError("backup contains a restore warning. Inspect the saved plan offline.")
+    if meta.get("usb_id") != f"{VENDOR}:{device.product_id}" or meta.get("serial") != device.serial:
+        raise BodnarError("backup USB model or serial missing or different from the selected clock")
+    if "model" in meta and meta["model"] != _BACKUP_MODELS[device.product_id]:
+        raise BodnarError("backup model conflicts with the USB identity")
+    labels = ("firmware", "saved", "tool", "reason")  # GUI backups include a reason
+    if set(meta) - {"usb_id", "serial", "model", "fout1", "fout2", *labels}:
+        raise BodnarError("unknown GPS clock backup metadata")
+    for field_name in labels:
+        if field_name in meta:
+            value = meta[field_name]
+            if not isinstance(value, str) or not value.strip() or not value.isprintable():
+                raise BodnarError(f"invalid backup {field_name}")
+    if set(data) != set(Settings.__dataclass_fields__):
+        raise BodnarError("device-bound backup has missing or unknown settings")
+    settings = Settings.from_json(data)
+    for key, hz in (("fout1", settings.fout1), ("fout2", settings.fout2)):
+        if key in meta and meta[key] != {
+            "exact": f"{hz.numerator}/{hz.denominator}",
+            "value": float(hz),
+        }:
+            raise BodnarError(f"backup {key} disagrees with the divider plan")
+    return settings
+
+
+def _save_backup(path: Path, text: str) -> None:
+    """Keep USB serials private and never partially overwrite an existing backup."""
+    import tempfile
+
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise BodnarError("backup destination must be a regular file")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, mode="w", encoding="utf-8", delete=False
+        ) as f:
+            tmp = Path(f.name)
+            f.write(text)
+        tmp.replace(path)
+    except OSError:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        raise
+
+
 def load_conf(path: Path) -> GpsdoConf:
     """A write must use the exact stations file the operator selected."""
     import yaml
@@ -1314,26 +1390,31 @@ def cmd_gpsdo(
             )
             return 0
         if action == "backup":
+            _require_identity(device)
             with _open_lock:
                 t = _reader(opener, device.path)
                 try:
+                    if isinstance(t, HidrawTransport):
+                        t.verify_writer(device)  # read-only identity ioctls
                     s = read_settings(t)
                 finally:
                     t.close()
-            text = json.dumps(s.to_json(), indent=2) + "\n"
+            meta = {"usb_id": f"{VENDOR}:{device.product_id}", "serial": device.serial}
+            if problems := s.problems():
+                meta["restore_warning"] = ". ".join(problems)
+            text = json.dumps({**s.to_json(), "meta": meta}, indent=2) + "\n"
             if args.file == "-":
                 out.write(text)
             else:
-                Path(args.file).write_text(text)
+                _save_backup(Path(args.file), text)
                 out.write(f"saved to {args.file}\n")
+                if problems:
+                    out.write(
+                        "warning: saved for diagnosis only. The clock's plan failed validation.\n"
+                    )
             return 0
         if action == "restore":
-            from .fileio import read_regular_bytes
-
-            raw = Settings.from_json(
-                json.loads(read_regular_bytes(Path(args.file), MAX_BACKUP_BYTES).data)
-            )
-            change = Change(raw=raw)
+            change = Change(raw=_restore_settings(Path(args.file), device))
         else:  # set
             change = Change(
                 f1=_freq(args.out1) if args.out1 else None,
@@ -1423,7 +1504,7 @@ def add_commands(sub) -> None:
             action="store_true",
             help="acknowledge the shared drive change on connected receivers",
         )
-    bk = s.add_parser("backup", help="save the settings as JSON (lbgpsdo's format)")
+    bk = s.add_parser("backup", help="save settings as JSON bound to the USB model and serial")
     bk.add_argument("file", help="file, or - for standard output")
     idf = s.add_parser("identify", help="blink an output's LED")
     idf.add_argument("output", choices=("1", "2", "off"))

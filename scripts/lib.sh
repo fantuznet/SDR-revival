@@ -197,6 +197,43 @@ USB_BLADERF2="2cf0:5250"    # bladeRF 2.0 micro (xA4 / xA9)
 
 usb_present() { lsusb -d "$1" >/dev/null 2>&1; }
 
+# The bladeRF checks open one board only, then pin every further CLI call
+# to its reported serial. Two copies of the same USB ID are ambiguous too.
+bladerf_usb_id() {
+  local id found="" matches
+  for id in "$USB_BLADERF1" "$USB_BLADERF1_OLD" "$USB_BLADERF2"; do
+    matches=$(lsusb -d "$id" 2>/dev/null) || continue
+    [[ -n "$matches" ]] || continue
+    if [[ -n $found || "$matches" == *$'\n'* ]]; then
+      echo "multiple bladeRF boards detected, connect only the intended one"
+      return 1
+    fi
+    found=$id
+  done
+  if [[ -z $found ]]; then
+    echo "no bladeRF ($USB_BLADERF1, $USB_BLADERF1_OLD or $USB_BLADERF2) on USB"
+    return 1
+  fi
+  echo "$found"
+}
+
+# Reject missing and duplicate fields, including conflicting SMB reports.
+bladerf_field() { # bladerf_field "smb mode" <<<"$output"
+  awk -F: -v key="$1" '
+    { k = tolower($1); sub(/^[[:space:]]+/, "", k); sub(/[[:space:]]+$/, "", k); sub(/ #$/, "", k) }
+    k == key { n++; v = $2; sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); if (NF != 2) bad = 1 }
+    END { if (bad || n != 1 || v == "") exit 1; print v }'
+}
+
+bladerf_native_frequency() {
+  [[ $1 =~ ^[0-9]{8,10}$ ]] || return 1
+  if [[ $2 == "$USB_BLADERF2" ]]; then
+    (( 10#$1 >= 47000000 && 10#$1 <= 6000000000 ))
+  else
+    (( 10#$1 >= 300000000 && 10#$1 <= 3800000000 ))
+  fi
+}
+
 # _usb_devices <vid:pid...>: the sysfs folder of every such device, one per line.
 _usb_devices() {
   local d id

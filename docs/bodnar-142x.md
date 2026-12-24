@@ -21,7 +21,7 @@ a receiver is using the signal. In JSON, `null` means unavailable, including
 the signal-loss count and any drive estimates.
 
 For an independent read on Linux, use
-`sdrbox gpsdo compare --lbe142x /opt/lbgpsdo/lbe142x.py` with a trusted
+`sdrbox gpsdo compare --lbe142x /opt/lbgpsdo/lbe142x` with a trusted
 executable. See [comparison fields and exit codes](bodnar-comparison.md).
 
 ## How the read works

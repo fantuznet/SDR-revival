@@ -224,16 +224,10 @@ def _mhz(f: float) -> str:
 
 def radio_ranges(driver: str, upconverter: float = 0.0, settings: dict | None = None) -> list:
     """RF ranges (Hz) a radio reaches, with its converter board or upconverter."""
-    from ..devices import DEVICES
+    from ..devices import DEVICES, rx_ranges
 
-    dev = DEVICES[driver]
-    lo, hi = dev.rx_range
-    settings = {**dev.settings, **(settings or {})}
-    out = [(lo, hi)]
-    if driver == "bladerf" and str(settings.get("xb200", "")) not in ("", "disabled", "bypass"):
-        out = [(60e3, hi)]
-    if driver == "rtlsdr" and str(settings.get("direct_samp", "0")) in ("1", "2"):
-        out.append((0.5e6, 28.8e6))
+    lo, hi = DEVICES[driver].rx_range
+    out = rx_ranges(driver, settings)
     if upconverter > 0:
         out.append((max(1e3, lo - upconverter), max(1e3, hi - upconverter)))
     return out

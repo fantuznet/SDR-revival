@@ -36,7 +36,9 @@ devices:
   # 125 MHz, or the LO). Without it the Airspy covers 24 MHz-1.8 GHz and
   # OpenWebRX+ gets no HF bands for it; with it, HF too. Uncomment if fitted:
   airspy:  {match: {driver: airspy}, clock: external}   # upconverter: spyverter
-  bladerf: {match: {driver: bladerf}, options: {xb200: auto}}
+  bladerf: {match: {driver: bladerf}}
+  # Replace the line above only for a confirmed Classic with an XB-200 and J62 open.
+  # bladerf: {match: {driver: bladerf, serial: "YOUR_SERIAL"}, options: {xb200: auto}}
   hackrf:  {match: {driver: hackrf}, clock: external}
 
 stations:
