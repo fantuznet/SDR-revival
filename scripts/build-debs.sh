@@ -283,6 +283,10 @@ if [[ $INSTALL == 1 ]]; then
   # KEEP_CONFFILES: an edited /etc/sdrbox/stations.yaml is kept, no prompt.
   "${SUDO[@]}" apt-get install -y --allow-downgrades "${KEEP_CONFFILES[@]}" "${STAGED[@]}"
   verify_installed_debs "${STAGED[@]}"
+  if [[ ! -e /etc/sdrbox/openwebrx-login &&
+        $(docker inspect -f '{{.State.Running}}' openwebrx 2>/dev/null) == true ]]; then
+    info "OpenWebRX+ has no login for sdrbox, so freeing a radio restarts it and drops every listener. Create one: sudo ./scripts/12-openwebrx.sh"
+  fi
   exit 0
 fi
 if [[ "$OUT" == "$REPO/dist" ]]; then
