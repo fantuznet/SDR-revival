@@ -242,6 +242,18 @@ HOSTED = BladeTarget(
                 "x115": "603b144ac81ff4ebc254771dd13a379a8d749a5f595232f61d188d2f556e7c02",
             },
         ),
+        # bladeRF 1 only: see BLADERF1_SILENT. The checksums are from Nuand's
+        # page, read on 2026-12-25; the x115 file ran on a real x115 (#256).
+        _hosted(
+            "v0.11.1",
+            "2020-09-12",
+            "2.2.1",
+            "2.1.0",
+            {
+                "x40": "66fe832c2689cd830c31aa299248943823e408bf1e53e6cee9e50a57a4fbf079",
+                "x115": "074a66481242dbdb942a3f47fb87c7a0a3318b4f6860e7157343e6809d09137a",
+            },
+        ),
     ),
     guide=GUIDE_FPGA,
     can_load=True,
@@ -334,23 +346,33 @@ def lib_version(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def default_version(target: BladeTarget, lib: str) -> tuple[Version, str]:
-    """The newest version the installed libbladeRF goes with, and a note."""
+def default_version(target: BladeTarget, lib: str, size: str = "") -> tuple[Version, str]:
+    """The newest version that works with the installed libbladeRF on this board, and a note."""
+    versions = [
+        v
+        for v in target.versions
+        if target.kind != "fpga"
+        or not size
+        or (size in v.files and not (target.name == HOSTED.name and _silent_hosted(size, v.tag)))
+    ] or list(target.versions)
+    newest = versions[0]
     if not lib:
-        v = target.versions[0]
-        return v, f"libbladeRF version unknown; {v.tag} needs libbladeRF {v.libbladerf}+"
-    for v in target.versions:
+        note = f"libbladeRF version unknown; {newest.tag} needs libbladeRF {newest.libbladerf}+"
+        return newest, note
+    for v in versions:
         if not fw._older(lib, v.libbladerf):
-            note = ""
-            if v is not target.versions[0]:
-                newest = target.versions[0]
-                note = (
-                    f"{newest.tag} is out but needs libbladeRF {newest.libbladerf}+ "
-                    f"(installed {lib}); using {v.tag}, from the same Nuand release as "
-                    "your libbladeRF"
-                )
-            return v, note
-    return target.versions[-1], f"libbladeRF {lib} is older than every catalogued version"
+            if v is newest:
+                return v, ""
+            why = (
+                "the newest before it that keeps receiving on a bladeRF 1 (issue #256)"
+                if target.name == HOSTED.name and size in BLADERF1
+                else "from the same Nuand release as your libbladeRF"
+            )
+            return v, (
+                f"{newest.tag} is out but needs libbladeRF {newest.libbladerf}+ "
+                f"(installed {lib}); using {v.tag}, {why}"
+            )
+    return versions[-1], f"libbladeRF {lib} is older than every catalogued version"
 
 
 def reports(version: Version, size: str) -> str:
@@ -727,10 +749,17 @@ def pick(radios: list[fw.Radio], serial: str | None, notes: Sequence[str] = ()) 
     return found[0]
 
 
-X115_WARNING = (
-    "Timestamped reception stalled on an x115 with hosted v0.14.0 and v0.15.3. "
-    "Changing to USB 3 did not fix v0.15.3. Keep a working image. "
-    "See docs/firmware.md and issue #256."
+# On a bladeRF 1 these count one sample too many per packet. libbladeRF then
+# sees a gap after every packet and reception stops within a second, at USB 2
+# and USB 3 (v0.14.0 and v0.15.3 measured on an x115, issue #256; v0.15.0 lies
+# between them). Nuand's hdl/CHANGELOG lists the repair in v0.16.0. v0.11.1 is
+# the last image before the packet mode of v0.12.0, and it keeps receiving.
+BLADERF1 = ("x40", "x115")
+BLADERF1_SILENT = ("v0.15.3", "v0.15.0", "v0.14.0")
+SILENT_WARNING = (
+    "Hosted v0.14.0 to v0.15.3 stop receiving within a second on a bladeRF 1 "
+    "(measured on an x115 at USB 2 and USB 3). v0.11.1 works, and so does v0.16.0 with "
+    "libbladeRF 2.6.0 and FX3 2.6.0. See docs/firmware.md and issue #256."
 )
 
 # OpenWebRX+ shares USB and the host's FPGA files, but ships its own libbladeRF.
@@ -827,9 +856,9 @@ def _web_image_warning(
     return _web_warning(lib)
 
 
-def _affected_hosted(size: str, tag: str) -> bool:
+def _silent_hosted(size: str, tag: str) -> bool:
     # The reported FPGA number alone cannot identify the build (#252).
-    return size == "x115" and tag in {"v0.14.0", "v0.15.3"}
+    return size in BLADERF1 and tag in BLADERF1_SILENT
 
 
 def bundle_problem(target: BladeTarget, version: Version, lib: str) -> str:
@@ -844,9 +873,14 @@ def bundle_problem(target: BladeTarget, version: Version, lib: str) -> str:
 
 
 def fx3_problem(target: BladeTarget, version: Version, firmware: str) -> str:
-    """Why this FPGA image is too new for the board's FX3 firmware; "" if it is not."""
+    """Why this FPGA image and the board's FX3 firmware do not go together; "" if they do."""
     if target.kind != "fpga" or not version.fx3 or not firmware:
         return ""
+    if fw._older(version.tag, LARGE_PACKET_HOSTED) and not fw._older(firmware, LARGE_PACKET_FX3):
+        return (
+            f"FX3 firmware {firmware} needs FPGA v{LARGE_PACKET_HOSTED} or later, not {version.tag} "
+            "(libbladeRF's own compatibility table)."
+        )
     if not fw._older(firmware, version.fx3):
         return ""
     if not fw._older(version.fx3, LARGE_PACKET_FX3):
@@ -959,8 +993,8 @@ def guard(
         )
     if target.warning:
         warnings.append(target.warning)
-    if target.name == HOSTED.name and _affected_hosted(radio.revision, version.tag):
-        warnings.append(X115_WARNING)
+    if target.name == HOSTED.name and _silent_hosted(radio.revision, version.tag):
+        warnings.append(SILENT_WARNING)
     return warnings
 
 
@@ -975,10 +1009,10 @@ def _lib_of(radios: list[fw.Radio], runner: fw.Runner) -> str:
     return lib_version(text) if code == 0 else ""
 
 
-def resolve(target: BladeTarget, tag: str | None, lib: str, out) -> Version:
+def resolve(target: BladeTarget, tag: str | None, lib: str, out, size: str = "") -> Version:
     if tag:
         return target.version(tag)
-    version, note = default_version(target, lib)
+    version, note = default_version(target, lib, size)
     if note:
         out.write(f"note: {note}\n")
     return version
@@ -1019,15 +1053,17 @@ def _fpga_advice(r: fw.Radio, newest: Version, pc: PcImage | None) -> tuple[str,
             f"a {BOARD_OF.get(size, 'bladeRF')} reports {' and '.join(same)} both as FPGA "
             f"{r.fpga}; the PC's hosted image says which one it loads"
         )
-    # Don't recommend replacing a working override or erasing a board's
-    # autoload image in favour of an affected file on the PC.
-    if _affected_hosted(size, newest.tag):
-        return "", f"{note} {X115_WARNING}".strip()
-    if pc and _affected_hosted(size, pc.tag):
-        note = X115_WARNING
-        if r.fpga_source != "host":
-            return "", note
+    # The number of a build that stops receiving, and no other published build.
+    silent = {reports(v, size) for v in HOSTED.versions if _silent_hosted(size, v.tag)}
+    # First a file on the PC that works. Only then may a board forget the image
+    # it autoloads from its own flash.
+    if pc and _silent_hosted(size, pc.tag):
+        return f"hosted image that keeps receiving: {INSTALL}", SILENT_WARNING
+    if r.fpga in silent and not (pc and pc.tag and r.fpga_source != "flash"):
+        note = f"{note} {SILENT_WARNING}".strip()
     if r.fpga_source == "flash":
+        if r.fpga in silent:
+            return "sudo sdrbox firmware erase-autoload (the PC then loads its own image)", note
         if r.fpga and fw._older(r.fpga, expect):
             return (
                 "newer hosted image: sudo sdrbox firmware erase-autoload (the PC then loads its own)",
@@ -1062,7 +1098,7 @@ def status_rows(radios: list[fw.Radio], web_libs: dict[str, str] | None = None) 
         if r.kind != "bladerf":
             continue
         fx3, _ = default_version(FX3, r.tools)
-        hosted, _ = default_version(HOSTED, r.tools)
+        hosted, _ = default_version(HOSTED, r.tools, r.revision)
         if not r.firmware:
             action = "could not open it"
         elif fw.version_key(r.firmware) >= fw.version_key(fx3.tag):
@@ -1132,7 +1168,7 @@ def cmd_fetch(args, out, runner: fw.Runner, fetcher: fw.Fetcher) -> int:
                     )
                 size = found[0].revision if found else "x115"
             lib = _lib_of(radios, runner)
-        version = resolve(target, args.tag, lib, out)
+        version = resolve(target, args.tag, lib, out, size)
         dest = Path(args.dest) if getattr(args, "dest", None) else None
         img = get_image(target, version, size, fetcher, dest, args.sha256)
     except (fw.FirmwareError, OSError, ValueError, KeyError) as exc:
@@ -1231,7 +1267,7 @@ def _checked_image(
         local = Version("local", "", {}, "", str(args.file))
         warnings = guard(target, radio, local, action, args.ignore_bundle)
         return local_image(target, Path(args.file), radio.revision, args.sha256), warnings
-    version = resolve(target, args.tag, radio.tools, out)
+    version = resolve(target, args.tag, radio.tools, out, radio.revision)
     warnings = guard(target, radio, version, action, args.ignore_bundle)
     return get_image(target, version, radio.revision, fetcher, None, args.sha256), warnings
 
@@ -1300,7 +1336,7 @@ def cmd_load(args, out, runner, fetcher, sysfs, proc) -> int:
                 f"Note: a {BOARD_OF.get(radio.revision, 'bladeRF')} reports {tag} as FPGA "
                 f"{said}, so that number does not change.\n"
             )
-        if not web_warning and not _affected_hosted(radio.revision, tag):
+        if not web_warning and not _silent_hosted(radio.revision, tag):
             out.write(
                 f"To keep {tag} after a replug: {INSTALL}{' --tag ' + tag if args.tag else ''}\n"
             )
@@ -1353,18 +1389,13 @@ def cmd_install(args, out, runner, fetcher, sysfs, proc) -> int:
             version = Version("local", "", {}, "", str(args.file))
             img = local_image(target, Path(args.file), size, args.sha256)
         else:
-            version = resolve(target, args.tag, _lib_of(radios, runner), out)
+            version = resolve(target, args.tag, _lib_of(radios, runner), out, size)
             msg = bundle_problem(target, version, _lib_of(radios, runner))
             if msg and not args.ignore_bundle:
                 raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
             warnings += [msg] if msg else []
-            if _affected_hosted(size, version.tag):
-                if not args.tag and not args.dry_run and dest.exists():
-                    raise fw.FirmwareError(
-                        f"{X115_WARNING} Leaving {dest} unchanged. "
-                        f"Replacing it with this build requires --tag {version.tag}."
-                    )
-                warnings.append(X115_WARNING)
+            if _silent_hosted(size, version.tag):
+                warnings.append(SILENT_WARNING)
             img = get_image(target, version, size, fetcher, None, args.sha256)
         if radio and radio.revision == size:
             msg = fx3_problem(target, version, radio.firmware)

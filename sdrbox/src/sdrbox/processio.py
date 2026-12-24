@@ -197,6 +197,7 @@ def bounded_run(
     stderr_tail: bool = False,
     status_only: bool = False,
     on_output: Callable[[str, bytes], None] | None = None,
+    idle_timeout: float | None = None,
 ) -> ProcessOutput:
     """Run a command in a killable group, without inheriting terminal input.
 
@@ -242,6 +243,7 @@ def bounded_run(
             overflow_error=overflow_error,
             stderr_tail=stderr_tail,
             on_output=on_output,
+            idle_timeout=idle_timeout,
         )
     except BaseException:
         with contextlib.suppress(OSError):
@@ -256,7 +258,7 @@ def bounded_run(
 
 
 def run_control(
-    argv: Sequence[str], timeout: float, **options: Any
+    argv: Sequence[str], timeout: float | None, **options: Any
 ) -> subprocess.CompletedProcess[str]:
     """Text adapter for local controls. Never parse partial output as success."""
     if not _control_slots.acquire(blocking=False):
@@ -272,7 +274,7 @@ def run_control(
     finally:
         _control_slots.release()
     if result.timed_out:
-        raise subprocess.TimeoutExpired(argv, timeout)
+        raise subprocess.TimeoutExpired(argv, timeout or options.get("idle_timeout") or 0)
     if result.error:
         return subprocess.CompletedProcess(argv, 125, "", result.error)
     return subprocess.CompletedProcess(argv, result.returncode, result.stdout, result.stderr)
@@ -308,11 +310,13 @@ def bounded_communicate(
     overflow_error: bool = True,
     stderr_tail: bool = False,
     on_output: Callable[[str, bytes], None] | None = None,
+    idle_timeout: float | None = None,
 ) -> ProcessOutput:
     """Drain both pipes with exact retained-byte ceilings.
 
     ``timeout`` is a total process wait (``None`` keeps the caller's existing
-    lifetime policy).  On timeout, fatal overflow or a pipe read failure, ``stop``
+    lifetime policy).  ``idle_timeout`` ends a process that has written nothing
+    for that long, however long it runs otherwise.  On timeout, fatal overflow or a pipe read failure, ``stop``
     is called once; it should terminate the complete process group when the
     child can launch descendants.  Output at or below each limit is retained
     in full, which preserves JSON-at-the-end protocols. With ``stderr_tail``,
@@ -337,6 +341,7 @@ def bounded_communicate(
     errors: list[str] = []
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     limits = {"stdout": stdout_limit, "stderr": stderr_limit}
+    heard = time.monotonic()  # when the child last wrote something
 
     def stop_once() -> None:
         if stopped.is_set():
@@ -361,11 +366,25 @@ def bounded_communicate(
         if terminate:
             stop_once()
 
+    def wait() -> int:
+        """The exit code. TimeoutExpired at the deadline, or after a silent idle_timeout."""
+        if idle_timeout is None:
+            return proc.wait(timeout=timeout)
+        while True:
+            limit = min(deadline, heard + idle_timeout)
+            try:
+                return proc.wait(timeout=max(0.0, limit - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= min(deadline, heard + idle_timeout):
+                    raise
+
     def drain(name: str, stream: Any) -> None:
+        nonlocal heard
         target, limit = buffers[name], limits[name]
         overflow = False
         try:
             for chunk in _pipe_chunks(stream, cancel):
+                heard = time.monotonic()
                 if on_output is not None:
                     with contextlib.suppress(Exception):
                         on_output(name, chunk)
@@ -409,7 +428,7 @@ def bounded_communicate(
             threads.append(thread)
 
         try:
-            returncode = proc.wait(timeout=timeout)
+            returncode = wait()
         except subprocess.TimeoutExpired:
             timed_out = True
             stop_once()
@@ -436,7 +455,10 @@ def bounded_communicate(
 
     error = errors[0] if errors else None
     if timed_out:
-        error = f"child exceeded the {timeout:g}-second limit"
+        if timeout is not None and time.monotonic() >= deadline:
+            error = f"child exceeded the {timeout:g}-second limit"
+        else:
+            error = f"child wrote nothing for {idle_timeout:g} seconds"
     return ProcessOutput(
         returncode=returncode,
         stdout=buffers["stdout"].decode("utf-8", "replace"),

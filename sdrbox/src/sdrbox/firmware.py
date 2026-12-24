@@ -1142,7 +1142,7 @@ def cmd_status(
             said = row["fpga_reports"]
             out.write(
                 f"  FPGA {row['fpga']}{src.get(row['fpga_source'], '')}"
-                f"  newest hosted for this libbladeRF {row['fpga_latest']}"
+                f"  hosted image for this board and libbladeRF: {row['fpga_latest']}"
                 f"{f' (reports {said})' if said and 'v' + said != row['fpga_latest'] else ''}"
                 f"{'  -> ' + row['fpga_action'] if row['fpga_action'] else ''}\n"
             )

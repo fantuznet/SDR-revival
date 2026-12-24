@@ -815,7 +815,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, out=None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args, out or sys.stdout)
+    try:
+        return args.func(args, out or sys.stdout)
+    except KeyboardInterrupt:
+        return 130  # what a shell reports for Ctrl-C
 
 
 if __name__ == "__main__":

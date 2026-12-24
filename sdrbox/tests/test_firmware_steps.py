@@ -6,7 +6,9 @@ tests are about software behaviour only: no radio was flashed.
 
 import io
 import re
+import signal
 import stat
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 from fake_bladerf_cli import SERIAL, image
 from helpers import py, wait_for
+from sdrbox.cli import main
 from test_firmware_bladerf import args, catalogue, info  # noqa: F401
 
 from sdrbox import firmware as fw
@@ -65,7 +68,7 @@ def test_flash_survives_more_log_than_the_capture_limit(cli):
 
 def test_old_fx3_firmware_stops_the_fpga_write_before_any_step(cli):
     cli.radio.write_text(info(fw_version="2.2.0", fpga="0.6.0", speed="Hi-Speed"))
-    code, text = flash(cli)
+    code, text = flash(cli, tag="v0.15.3")
     assert code == 1 and "sdrbox firmware flash bladerf-fx3" in text
     assert cli.finished() == [] and not cli.backups.exists()
     code, text = flash(cli, target="bladerf-fx3")
@@ -199,6 +202,90 @@ def test_live_step_reports_timeout_missing_tool_and_broken_output():
     log = firmware_steps.StepLog(out)
     log.feed("stderr", b"x" * 40000 + b"\nend")
     log.close()
+
+
+def test_steps_that_write_are_told_from_steps_that_only_read():
+    writes = firmware_steps.writes_flash
+    dev = ["-d", "*:serial=1"]
+    assert writes(["bladeRF-cli", *dev, "-L", "hostedx115.rbf"])
+    assert writes(["bladeRF-cli", *dev, "-L", "X"])
+    assert writes(["bladeRF-cli", *dev, "-f", "bladeRF_fw.img"])
+    assert writes(["bladeRF-cli", *dev, "-e", "flash_restore /b/x.bin"])
+    assert writes(["hackrf_spiflash", "-d", "1", "-w", "x.bin"])
+    assert writes(["airspy_spiflash", "-w", "x.bin"])
+    assert not writes(["bladeRF-cli", *dev, "-e", "flash_backup /b/-w.bin cal"])
+    assert not writes(["bladeRF-cli", *dev, "-l", "hostedx115.rbf"])
+    assert not writes(["hackrf_spiflash", "-r", "x.bin"])
+    assert not writes(["airspy_spiflash", "-r", "x.bin", "-l", "65536"])
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+@pytest.mark.parametrize("option", ["-w", "-r"])
+def test_a_signal_waits_for_a_write_and_stops_a_read(tmp_path, name, option):
+    """Issue 242: Ctrl-C, `kill` and a closed terminal ended the tool in the middle of a write."""
+    if oscompat.WINDOWS:
+        pytest.skip("POSIX signals and a script with a #! line")
+    started, ended, go = (tmp_path / n for n in ("started", "ended", "go"))
+    tool = tmp_path / "hackrf_spiflash"
+    tool.write_text(
+        f'#!/bin/sh\necho begin; touch "{started}"\n'
+        f'while [ ! -e "{go}" ]; do sleep 0.05; done\n'
+        f'echo end; touch "{ended}"\n'
+    )
+    tool.chmod(0o755)
+    code = (
+        "import sys\nfrom sdrbox import firmware as fw, firmware_steps\n"
+        f"argv = [{str(tool)!r}, {option!r}, 'x.bin']\n"
+        "print(firmware_steps.run_step(fw.run, argv, 20, sys.stdout), flush=True)\n"
+    )
+    run = subprocess.Popen(py(code), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        assert wait_for(started.exists, timeout=20)
+        run.send_signal(getattr(signal, name))
+        if option == "-r":
+            assert run.wait(10) != 0
+            go.touch()
+            assert not wait_for(ended.exists, timeout=0.5)
+            return
+        assert not wait_for(lambda: run.poll() is not None, timeout=0.7)
+        go.touch()
+        text, _ = run.communicate(timeout=10)
+    finally:
+        go.touch()
+        if run.poll() is None:
+            run.kill()
+            run.wait()
+    assert ended.exists() and run.returncode != 0
+    assert "not stopping" in text and "has ended (exit 0)" in text
+
+
+def test_ctrl_c_during_an_fpga_write_lets_the_tool_finish(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_BLADERF", "ctrl-c")
+    out = io.StringIO()
+    with pytest.raises(KeyboardInterrupt):
+        fw.cmd_flash(cli.args(no_backup=True), out, fetcher=cli.fetch)
+    assert cli.finished() == ["-L hostedx115.rbf"]
+    assert "bladeRF-cli has ended (exit 0)" in out.getvalue()
+    # sdrbox handles the next Ctrl-C itself again.
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_ctrl_c_ends_a_command_without_a_traceback(monkeypatch):
+    def stopped(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(fw, "detect", stopped)
+    assert main(["firmware", "status", "--offline"], io.StringIO()) == 130
+
+
+def test_a_step_may_take_long_as_long_as_it_reports_progress():
+    code = "import time\nfor i in range(8): print(i, flush=True); time.sleep(0.15)"
+    out = io.StringIO()
+    assert firmware_steps.run_live(py(code), 0.8, out)[0] == 0
+    code = "import time\nprint(1, flush=True); time.sleep(20)"
+    out = io.StringIO()
+    assert firmware_steps.run_live(py(code), 0.8, out)[0] == 124
+    assert "no output for 1 s" in out.getvalue()
 
 
 def test_overflow_is_only_waived_for_a_child_that_may_finish():

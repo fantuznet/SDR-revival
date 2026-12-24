@@ -14,7 +14,7 @@ checks from observations on a named radio and clock.
 | --- | --- |
 | P0 · Clock identity and lock | Refuse commands on ambiguous or placeholder serials. Display the receiver fix separately from the clock GPS and PLL flags. Investigate [firmware 1.17](https://github.com/fantuznet/SDR-revival/issues/207) with the vendor before a firmware change. |
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
-| P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Make [writes survive an interruption](https://github.com/fantuznet/SDR-revival/issues/242). |
+| P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Writes now [finish before Ctrl-C or a closed terminal](firmware.md#bladerf-fx3-firmware-and-fpga-images) ends sdrbox. |
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
 | P1 · TETRA | Done on 2026-12-24 with a bladeRF x115: sync, MCC/MNC, SYSINFO and main carriers within 0.5 ppm of a DAB+ reference ([results](tetra.md)). |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |

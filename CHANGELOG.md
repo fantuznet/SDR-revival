@@ -13,6 +13,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- **bladeRF 1: reception no longer stops after a moment.** The hosted FPGA
+  images v0.14.0 to v0.15.3 miscount samples on an x40 or x115, and Debian
+  installs v0.14.0. `sdrbox firmware` now picks v0.11.1 for these boards
+  (v0.16.0 with libbladeRF 2.6.0). `sudo sdrbox firmware install
+  bladerf-hosted` puts it in place without writing to the radio
+  ([docs/firmware.md](docs/firmware.md#which-fpga-image-the-pc-loads),
+  [#256](https://github.com/fantuznet/SDR-revival/issues/256)).
+- Ctrl-C, `kill` and a closed terminal no longer stop a firmware write
+  halfway. sdrbox lets the vendor tool finish first. Long writes have no
+  fixed time limit any more, only a limit on silence
+  ([#242](https://github.com/fantuznet/SDR-revival/issues/242)).
 - `sdrbox profile packages` without root said nothing useful and ended in an
   error trace when packages were waiting. It now says to use `sudo`.
 - For developers: the tests that failed on a real Debian 13 box pass there
