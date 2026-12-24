@@ -27,7 +27,8 @@ Runner = Callable[[Sequence[str], float], tuple[int, str]]
 # libbladeRF, backend/usb/usb.c: "Reading page 1025 (0%)...", "Erasing block 4 (0%)..."
 PROGRESS = re.compile(r"\b(Erasing|Reading|Writing) (?:page|block) \d+ \((\d{1,3})%\)")
 PROGRESS_STEP = 10
-QUEUE_LINES = 1000
+# More than hackrf_spiflash's one line per 256 bytes for a whole 1 MB flash.
+QUEUE_LINES = 10_000
 
 
 class StepLog:
