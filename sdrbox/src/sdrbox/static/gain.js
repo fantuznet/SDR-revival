@@ -139,7 +139,7 @@
             <input data-freq style="flex:none;width:130px" value="${firstFreq ? (firstFreq / 1e6).toFixed(3) + "M" : ""}" placeholder="frequency, e.g. 144.8M" aria-label="Frequency to tune at">
             <select data-mode aria-label="Tune mode" style="flex:none;width:auto"><option value="quick">quick</option><option value="full">full sweep</option></select>
             <label title="Stop the station using this radio while tuning, then start it again"><input type="checkbox" data-pause> pause the station</label>
-            <button data-tune class="primary">Tune now</button><button data-cancel hidden>Cancel</button></div></div>
+            <button data-tune class="primary">Tune now</button>${radio.calibrates ? `<button data-calibrate title="Measure and remove the bladeRF's constant offset at this frequency. Receives only. Also done at every station start.">Calibrate now</button>` : ""}<button data-cancel hidden>Cancel</button></div></div>
         <div><b class="small">Set by hand</b> <span class="muted small">pinned per band, wins over tuning</span>
           <div data-controls>${controls(radio)}</div>
           <div class="row small" style="flex-wrap:wrap"><input data-band list="gn-bands" placeholder="band, e.g. 2m" aria-label="Band to pin" style="width:130px">
@@ -158,6 +158,11 @@
       el.querySelector("[data-cancel]").hidden = true;
       if (res) showLast(res);
       load();
+    });
+    const cal = el.querySelector("[data-calibrate]");
+    if (cal) cal.addEventListener("click", async () => {
+      if (await run(cal, "Calibrating", "/api/gain/calibrate", {device: radio.name,
+        freq: el.querySelector("[data-freq]").value.trim(), pause: el.querySelector("[data-pause]").checked})) load();
     });
     el.querySelector("[data-cancel]").addEventListener("click", () => api("/api/gain/cancel", {method: "POST"}).catch(() => {}));
     el.querySelector("[data-pin]").addEventListener("click", async (e) => {
@@ -253,13 +258,13 @@
           : s.why_not ? esc(s.why_not) : a && a.label ? `<b>${esc(a.label)}</b> (${esc(a.source)})` : "program default";
         return `<div><span class="dot ${s.state === "running" ? "ok" : "muted"}"></span>${esc(s.station)} · ${esc(s.band)}${s.freq ? " · " + esc(hz(s.freq)) : ""} · ${what}</div>`;
       }).join("") : `<span class="muted">No stations on this radio.</span>`);
-      patch(el.querySelector("[data-bands]"), radio.bands.length ? `<table class="small"><tr><th>Band</th><th>Setting</th><th>From</th><th>Floor (dBFS/Hz)</th><th>Floor rise</th><th>SNR</th><th>Headroom</th><th>When</th><th>Decodes per setting</th><th></th></tr>` +
+      patch(el.querySelector("[data-bands]"), radio.bands.length ? `<table class="small"><tr><th>Band</th><th>Setting</th><th>From</th><th>Floor (dBFS/Hz)</th><th>Floor rise</th><th>SNR</th><th>Headroom</th><th>When</th>${radio.calibrates ? "<th>Offset removed</th>" : ""}<th>Decodes per setting</th><th></th></tr>` +
         radio.bands.map((b) => {
           const m = b.measure || {};
           const traffic = Object.entries(b.traffic).map(([lab, t]) => `${esc(lab)}: ${t.per_hour}/h (${t.msgs} in ${t.hours} h${t.snr !== null ? `, SNR ${t.snr}` : ""})`).join("<br>");
           const setting = b.pin ? `<b>${esc(b.pin_label)}</b> 📌` : `<b>${esc(b.label || "-")}</b>${b.trial ? ` · trying ${esc(b.trial.label)}` : ""}`;
           return `<tr><td>${esc(b.band_key)}</td><td>${setting}</td><td>${esc(b.pin ? "pinned" : b.method || "-")}${b.failed ? ` <span class="err" title="${esc(b.failed)}">⚠</span>` : ""}</td>
-            <td>${esc(m.floor_dbfs_hz ?? "-")}</td><td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td><td>${traffic || "-"}</td>
+            <td>${esc(m.floor_dbfs_hz ?? "-")}</td><td>${dB(m.rise_db)}</td><td>${dB(m.snr_db)}</td><td>${dB(m.headroom_db)}</td><td>${age(b.tuned_at)}</td>${radio.calibrates ? `<td>${b.dc ? `<span title="I ${esc(b.dc.i)}, Q ${esc(b.dc.q)} at ${esc(b.dc.label)}">${age(b.dc.at)}</span>` : "-"}${b.dc_failed ? ` <span class="err" title="${esc(b.dc_failed)}">⚠</span>` : ""}</td>` : ""}<td>${traffic || "-"}</td>
             <td><button class="small" data-use="${esc(b.band_key)}" title="Load into the sliders">Edit</button> <button class="small" data-forget="${esc(b.band_key)}">Forget</button></td></tr>`;
         }).join("") + "</table>" : `<div class="empty">Nothing stored yet: press Tune now, or start a station.</div>`);
       patch(el.querySelector("[data-tx]"), radio.tx ? `<b>TX stages</b>: ${radio.tx.stages.map((s) => `${esc(s.name)} ${esc(stageText(s))}`).join(" · ")}

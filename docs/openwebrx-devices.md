@@ -92,6 +92,29 @@ restarts only when nothing gentler is safe:
 | Nothing in the device list changed (reformatted JSON, unrelated web edits) | Nothing. |
 | An install or update run | Recreates the container only when the compose file or image changed (`openwebrx_apply` in `scripts/lib.sh`). |
 
+**Your own container settings.** To run another OpenWebRX+ image, or to share
+more folders with it, write only the changes to `/etc/sdrbox/openwebrx.yml`:
+
+```yaml
+services:
+  openwebrx:
+    image: my-openwebrxplus:1.2.133
+    pull_policy: never          # the image exists only on this box
+```
+
+`sudo ./scripts/12-openwebrx.sh` applies it, and every update merges it over
+`openwebrx/docker-compose.yml` again. Use a regular file owned by root and
+writable only by root. The scripts reject symbolic links. If the file can't be used, the
+scripts say so and leave the container as it is. A `docker compose` command you
+type yourself needs both files (`-f`); with one file it puts the stock image
+back. Your image doesn't follow OpenWebRX+ updates: rebuild it when the pinned
+version changes.
+
+A bladeRF with FX3 firmware 2.5.0 or later needs this today. The pinned image
+has libbladeRF 2022.11, which loses 0.6 % of the samples with that firmware and
+fills the log with false overflow messages
+([#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+
 The dashboard's bridge panel shows the deadline for a held change and the
 last live removal. If the listener count becomes unavailable during a hold,
 the panel marks the last count as stale. The bridge checks again every 20
@@ -320,6 +343,12 @@ cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
 118-137 MHz; an RTL-SDR shows only a part of each. A profile can instead fix
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
+
+On a bladeRF, sdrbox tunes beside the frequency a band opens on. The radio
+adds a constant (a DC offset) at its centre, which hides weak signals there.
+Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
+`ism433` samples at 4 MS/s for this. `adsb`, `dab` and `fm-low` fill the whole
+view and stay centred. A `center` you set is kept.
 
 Take your time when browsing many bands. OpenWebRX+ (1.2.133) counts band
 changes less than 10 seconds apart, and four or five quick ones in a row make

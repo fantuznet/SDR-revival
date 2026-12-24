@@ -27,7 +27,8 @@ with a summary of every probe that failed or is missing.
 | HackRF shows as `1fc9:000c` | DFU recovery mode | `sdrbox firmware recover` ([firmware.md](firmware.md#hackrf-recovery)), then flash Mayhem again (never stock HackRF firmware) |
 | bladeRF in `lsusb`, `bladeRF-cli -p` says nothing | old FX3 firmware (`1d50:6066`) or no access | `./scripts/03-update-firmware.sh bladerf-fx3`; check the udev rule with `./scripts/01-install.sh --check` |
 | `sdrbox firmware flash` or `erase-autoload` on a bladeRF stops with `child stderr exceeded 524288 bytes` | sdrbox v0.14.0 to v0.20.0 reported an error because `bladeRF-cli` logs every flash page | Nothing was written if it stopped at a `flash_backup` step. Update sdrbox and run the command again ([firmware.md](firmware.md#bladerf-fx3-firmware-and-fpga-images)) |
-| `FPGA v0.15.3 needs FX3 firmware 2.4.0 or later` | the bladeRF's USB firmware is older than the FPGA image | `sudo sdrbox firmware erase-autoload`, replug, `sudo sdrbox firmware flash bladerf-fx3`, replug. With a PC attached, libbladeRF then loads the FPGA by itself |
+| `FPGA v0.15.3 needs FX3 firmware 2.4.0 or later` | the bladeRF's USB firmware is older than the FPGA image | Check the board, FX3 and PC image with `sdrbox firmware status` before changing anything. Review the [compatibility and recovery instructions](firmware.md#bladerf-fx3-firmware-and-fpga-images) and the x115 note below. |
+| `sdrbox firmware status` still shows FPGA 0.14.0 on a bladeRF x40 or x115 after `load bladerf-hosted` | a bladeRF 1 reports v0.15.0 and v0.15.3 as 0.14.0 too | Nothing is wrong. Look at the "PC's hosted image" line of `status`, which names the file and its version ([firmware.md](firmware.md#which-fpga-image-the-pc-loads)). sdrbox 0.21.0 and earlier asked for a `load` anyway |
 | "Permission denied" opening any radio as your user | not in group `plugdev` yet | Log out and in again (or reboot) after the install; `id` must list plugdev |
 | "Permission denied" writing `/var/log/sdr-box/health.log`, or a check says it logs to `~/.local/state/sdr-box` | not in group `plugdev` yet, or a log created before this fix | Log out and in after the install; `sudo systemd-tmpfiles --create sdr-box.conf` sets the logs to 0664 group plugdev. Reading them never needs sudo |
 
@@ -58,7 +59,24 @@ sudo dpkg-reconfigure bladerf-fpga-hostedx115   # retry the download
 ls /usr/share/Nuand/bladeRF/                    # hostedx115.rbf must be there
 ```
 
+Check the [PC image and compatibility](firmware.md#which-fpga-image-the-pc-loads)
+before replacing a working override. An x115 lost samples with both v0.14.0
+and v0.15.3 in [the recorded tests](https://github.com/fantuznet/SDR-revival/issues/256).
+Preview the proposed installation first.
+
+```bash
+sudo sdrbox firmware install bladerf-hosted --dry-run
+sdrbox firmware status                          # "PC's hosted image" names the file
+```
+
 Use the x115 image only (not x40, xA4 or xA9).
+
+The bladeRF loses its FPGA image each time it is unplugged. The OpenWebRX+
+container reads the same two folders as the box, `/usr/etc/Nuand/bladeRF` and
+`/usr/share/Nuand/bladeRF`. If its log says "FPGA bitstream file not found",
+the container is from before these folders were shared: run
+`scripts/12-openwebrx.sh`. Until then, open the bladeRF once on the box
+(`bladeRF-cli -e version`), then start the station again.
 
 ## Streams drop when several radios run together
 

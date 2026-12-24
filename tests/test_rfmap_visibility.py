@@ -140,7 +140,7 @@ def test_panel_reuses_one_terrain_mask_for_the_whole_strip(tmp_path, monkeypatch
 def test_dense_city_returns_unshaded_map_and_strip_without_sampling_paths(tmp_path, monkeypatch):
     # At 25 km the 61x61 main grid alone fits. The shared 21x21 band strip
     # takes the whole request over 256 million samples.
-    sites = [transmitter(7.5 + i / 20000) for i in range(110)]
+    sites = [transmitter(7.5 + i / 20000) for i in range(200)]
     (tmp_path / "transmitters.json").write_text(json.dumps(sites))
     np.full((10, 10), 500, dtype=">i2").tofile(tmp_path / "N46E007.hgt")
     model.check_visibility(model.Scene(emitters=sites), 46.5, 7.5, 25000, [(61, (125e6,))])

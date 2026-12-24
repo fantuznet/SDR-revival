@@ -32,6 +32,7 @@ cleanup() {
 }
 trap cleanup EXIT
 sed -e '/device_cgroup_rules:/,+1d' -e '\#- /dev/bus/usb:/dev/bus/usb#d' \
+  -e '\#- /usr/.*/Nuand/bladeRF:#d' \
   -e 's|- /var/lib/openwebrx:/var/lib/openwebrx|- ./state:/var/lib/openwebrx|' \
   -e 's/"8073:8073"/"127.0.0.1::8073"/' docker-compose.yml > "$data/compose.yml"
 "${compose[@]}" config --format json | jq -e --arg state "$data/state" '

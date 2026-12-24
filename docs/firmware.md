@@ -5,7 +5,7 @@
 | Airspy R2 / Mini | v1.0.0-rc10-6 ([releases](https://github.com/airspy/airspyone_firmware/releases)) | `sdrbox firmware flash airspy` (or `scripts/03-update-firmware.sh airspy <file.bin>`) | Unplug while writing |
 | Airspy HF+ family | Airspy's changelog ([hfplus_changelog.txt](https://airspy.com/downloads/hfplus_changelog.txt)) | Report only (`sdrbox firmware status`); Airspy's Windows flasher, through Airspy support | Flash from this box |
 | bladeRF FX3 (x40, x115, 2.0 micro) | v2.4.0 with libbladeRF 2.5 (Debian 13, Ubuntu 26.04), v2.6.0 with libbladeRF 2.6 ([FX3 images](https://www.nuand.com/fx3_images/)) | `sdrbox firmware flash bladerf-fx3` | Flash FX3 with an FPGA image stored in flash (`sdrbox firmware erase-autoload` first; `flash` refuses otherwise) |
-| bladeRF FPGA, hosted | `hosted<size>.rbf` v0.15.3 / v0.16.0, same rule ([FPGA images](https://www.nuand.com/fpga_images/)) | libbladeRF loads it from `/usr/share/Nuand/bladeRF/` at every open; `sdrbox firmware load bladerf-hosted` loads another version now (RAM) | Use an image of another size (`sdrbox firmware` refuses) |
+| bladeRF FPGA, hosted | `hosted<size>.rbf` v0.15.3 / v0.16.0, same rule ([FPGA images](https://www.nuand.com/fpga_images/)) | libbladeRF loads it from the PC at every open (Debian 13 ships v0.14.0 in `/usr/share/Nuand/bladeRF/`); `sudo sdrbox firmware install bladerf-hosted` puts a verified newer one where libbladeRF looks first ([below](#which-fpga-image-the-pc-loads)); `sdrbox firmware load bladerf-hosted` loads another version now (RAM) | Use an image of another size (`sdrbox firmware` refuses) |
 | bladeRF FPGA, ADS-B | Nuand's `adsb<size>.rbf` (2021) | Loaded at runtime by the ADS-B station ([adsb.md](adsb.md#with-a-bladerf)), or `sdrbox firmware load bladerf-adsb` | Store it in flash (refused: every program would find a non-standard FPGA) |
 | HackRF One + PortaPack | Mayhem latest stable, v2.4.0 at the time of writing ([releases](https://github.com/portapack-mayhem/mayhem-firmware/releases)) | `sdrbox firmware flash mayhem`, following Mayhem's [update guide](https://github.com/portapack-mayhem/mayhem-firmware/wiki/Update-firmware) | Flash stock HackRF firmware: it removes the PortaPack UI (`sdrbox firmware` refuses without `--replace-mayhem`) |
 | HackRF One, bare | Stock v2026.01.3 ([releases](https://github.com/greatscottgadgets/hackrf/releases)) | `sdrbox firmware flash hackrf`, following the [HackRF guide](https://hackrf.readthedocs.io/en/latest/updating_firmware.html) | Use a `.dfu` file with `hackrf_spiflash`, or a `.bin` with `dfu-util` |
@@ -16,8 +16,8 @@
 `sdrbox firmware` does what the vendors' support pages describe, with the
 vendors' own tools (`hackrf_spiflash`, `airspy_spiflash`, `dfu-util`), and
 adds the checks a box full of old radios needs. It never flashes on its own:
-`status` and `fetch` write nothing to a radio, and `flash` asks you to type
-the radio's serial number first.
+`status` and `fetch` write nothing to a radio, `install` writes only to the
+PC, and `flash` asks you to type the radio's serial number first.
 
 ```sh
 sdrbox firmware status              # model, revision, host tools, USB, installed firmware, latest release
@@ -33,6 +33,7 @@ sdrbox firmware restore ~/.cache/sdrbox/firmware/backups/hackrf-213a4e4f-2026121
 sdrbox firmware recover             # HackRF DFU steps; --run loads stock firmware into RAM
 sdrbox firmware list bladerf-hosted # bladeRF: catalogue of Nuand's FX3 and FPGA images
 sdrbox firmware load bladerf-adsb   # bladeRF: FPGA image into RAM now (gone at power-off)
+sudo sdrbox firmware install bladerf-hosted   # bladeRF: verified FPGA image where libbladeRF looks first (PC only)
 sdrbox firmware flash bladerf-fx3   # bladeRF: FX3 firmware to flash, after the serial is typed
 sdrbox firmware erase-autoload      # bladeRF: remove an FPGA stored in flash (bladeRF-cli -L X)
 sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads FX3 into RAM
@@ -47,7 +48,7 @@ sdrbox firmware recover bladerf     # bladeRF FX3 bootloader steps; --run loads 
 | `mayhem-nightly` | PortaPack Mayhem daily build | same | Newest `nightly-tag-YYYY-MM-DD`; untested, so it carries a warning |
 | `airspy` | Airspy R2 / Mini | [airspy/airspyone_firmware](https://github.com/airspy/airspyone_firmware/releases) | Newest by default |
 | `bladerf-fx3` | bladeRF FX3 USB firmware, every model (v2.2.0+) | [Nuand FX3 images](https://www.nuand.com/fx3_images/) | v2.6.0, v2.4.0, v2.3.2 (v2.2.0 left out: Nuand's file and its published SHA-256 differ); default follows libbladeRF (below) |
-| `bladerf-hosted` | bladeRF standard FPGA, x40, x115, xA4, xA5, xA9 | [Nuand FPGA images](https://www.nuand.com/fpga_images/) | v0.16.0, v0.15.3, v0.15.0, v0.14.0; `load` (RAM) or `flash` (autoload) |
+| `bladerf-hosted` | bladeRF standard FPGA, x40, x115, xA4, xA5, xA9 | [Nuand FPGA images](https://www.nuand.com/fpga_images/) | v0.16.0, v0.15.3, v0.15.0, v0.14.0; `load` (RAM), `install` (the PC's copy) or `flash` (autoload) |
 | `bladerf-adsb` | Nuand's ADS-B decoder FPGA, all five sizes | [Nuand/bladeRF-adsb](https://github.com/Nuand/bladeRF-adsb), files on nuand.com | One build (2021); `load` only; refused by FX3 firmware 2.5.0 and later ([adsb.md](adsb.md#with-a-bladerf)) |
 | `bladerf-wiphy` | Nuand's bladeRF-wiphy 802.11 modem FPGA | [bladeRF-wiphy](https://www.nuand.com/bladeRF-wiphy/) | v0.15.3, v0.14.0; **2.0 micro xA9 only**, refused elsewhere; `load` only |
 
@@ -263,8 +264,76 @@ v2.4.0 there and says that newer ones exist. An image from a newer release
 than the installed libbladeRF is refused unless you pass `--ignore-bundle`.
 Hosted v0.14.0 to v0.15.3 also need FX3 v2.4.0 or later on the board, and
 v0.16.0 needs v2.6.0 (libbladeRF's own compatibility table). `flash` refuses
-an FPGA image that is too new for the board's FX3 firmware, and `load` warns.
-Update the FX3 firmware first in that case.
+an FPGA image that is too new for the board's FX3 firmware, and `load` and
+`install` warn. Update the FX3 firmware first in that case.
+
+### Which FPGA image the PC loads
+
+libbladeRF loads the first `hosted<size>.rbf` it finds, in this order (its
+`file_find` in `helpers/file.c`): the folder in `$BLADERF_SEARCH_DIR`, the
+running program's folder, the current folder, `~/.config/Nuand/bladeRF/`,
+`~/.Nuand/bladeRF/`, `<prefix>/etc/Nuand/bladeRF/`,
+`<prefix>/share/Nuand/bladeRF/`, `/etc/Nuand/bladeRF/` and
+`/usr/share/Nuand/bladeRF/`. `<prefix>` is `/usr` for the Debian and Ubuntu
+packages and `/usr/local` for a build from source; sdrbox reads it from the
+installed library.
+
+Debian 13's `bladerf-fpga-hostedx115` package (0.2024.05-1) installs
+`/usr/share/Nuand/bladeRF/hostedx115.rbf` with the SHA-256 of Nuand's
+**v0.14.0**. Its libbladeRF 2.5.0 normally selects v0.15.3 in sdrbox.
+Ubuntu's package was not checked.
+
+**x115 owners using timestamped streams should keep a working image.**
+On the [x115 tested in issue 256](https://github.com/fantuznet/SDR-revival/issues/256),
+v0.14.0 and v0.15.3 stalled on USB 2. Switching to USB 3 did not fix
+v0.15.3. The following combinations worked on that radio.
+
+- With Debian 13's libbladeRF 2.5.0 and FX3 2.4.0, v0.11.1 worked on both
+  USB speeds. Issue 256 records the file and SHA-256. For a local copy,
+  use `install --file <path> --sha256 <sum>` after checking Nuand's checksum.
+- With libbladeRF 2.6.0 and FX3 2.6.0, v0.16.0 worked on USB 3. That setup
+  also required rebuilding the SoapySDR bladeRF module against libbladeRF
+  2.6.0. Check the library version inside OpenWebRX+ separately.
+
+For the x115, `status` suppresses upgrade advice when the default is either
+affected build. `install` warns and requires an explicit `--tag` before
+replacing an existing override with one of those builds. A dry run can
+preview the selection. Removing an override may expose Debian's v0.14.0.
+
+```sh
+sudo sdrbox firmware install bladerf-hosted --dry-run           # check the selection first
+sudo sdrbox firmware install bladerf-hosted                     # install a suitable default
+sudo sdrbox firmware install bladerf-hosted --remove --dry-run  # preview removal
+sudo sdrbox firmware install bladerf-hosted --remove            # remove the override
+```
+
+`install` downloads the image, checks Nuand's SHA-256, and writes it to
+`<prefix>/etc/Nuand/bladeRF/` (`/usr/etc/Nuand/bladeRF/` on Debian). That
+folder comes before the distribution's copy, and no package owns it, so
+updates leave it alone. It writes nothing to the radio: the board gets the
+new image the next time a program opens it with an empty FPGA, so after a
+replug or power cut. The same version rules apply as for `load`: an image
+newer than the installed libbladeRF's release needs `--ignore-bundle`, and an
+FX3 firmware that is too old gets a warning.
+
+**A bladeRF 1 can't show which hosted build it runs.** Nuand's bladeRF 1
+FPGA reports version 0.14.0 for v0.14.0, v0.15.0 and v0.15.3: its
+`fpga_version.h` stayed at 0.14.0 until the 2025.10 release, where it became
+0.16.0. Only the 2.0 micro's number follows the release. So `bladeRF-cli`
+and `sdrbox firmware status` show FPGA 0.14.0 on an x115 even after a
+successful `load` of v0.15.3. `status` therefore names the PC's file and its
+version by SHA-256, for example:
+
+```text
+  FPGA 0.14.0 (loaded by the PC)  newest hosted for this libbladeRF v0.15.3 (reports 0.14.0)
+  PC's hosted image: /usr/etc/Nuand/bladeRF/hostedx115.rbf = v0.15.3 (Nuand SHA-256)
+```
+
+It suggests `install` only when that file is older than the newest image
+for the installed libbladeRF, or when there is no file at all. `status` looks
+in the folders of the user who runs it, so a station user's own
+`~/.config/Nuand/bladeRF/` is not seen; the program's folder and the current
+folder are not checked either.
 
 **Checks before anything runs**, on top of the general ones above:
 `bladeRF-cli -p` and `-e info -e version` give the serial, the FPGA size
@@ -278,7 +347,8 @@ recommends erasing it first: `sdrbox firmware erase-autoload`), and a
 board a program holds open. FX3 firmware older than v2.3.1 cannot say whether
 the FPGA came from flash. The FX3 update then only warns: if the board shows
 an old FPGA version that is not the one installed on the PC, it is probably
-stored in flash, so run `erase-autoload` first.
+stored in flash, so run `erase-autoload` first. `sdrbox firmware status`
+says the same when the FPGA version is not the one the PC's file reports.
 
 **Flash writes** (`flash bladerf-fx3`, `flash bladerf-hosted` for autoload,
 `erase-autoload`) need the serial typed, like every other write. Before

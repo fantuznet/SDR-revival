@@ -17,20 +17,26 @@ def opened(page):
 
 def drawn(page):
     """Different colours in the middle of the 3D picture, read from a screenshot
-    made by the page itself (the drawing buffer is empty after each frame)."""
+    made by the page itself (the drawing buffer is empty after each frame). A
+    drawing that was already due takes the click's place and is gone by the
+    next frame: then look again."""
     return page.evaluate(
-        """() => new Promise((done) => requestAnimationFrame(() => {
+        """() => new Promise((done) => {
           const gl = document.querySelector("#r3-gl"), c = document.createElement("canvas");
           c.width = 80; c.height = 50;
-          const ctx = c.getContext("2d");
-          document.querySelector('[data-look="tilt"]').click();
-          requestAnimationFrame(() => {
-            ctx.drawImage(gl, 0, 0, 80, 50);
-            const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
-            for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
-            done(seen.size);
-          });
-        }))"""
+          const ctx = c.getContext("2d", {willReadFrequently: true});
+          const look = (left) => {
+            document.querySelector('[data-look="tilt"]').click();
+            requestAnimationFrame(() => {
+              ctx.clearRect(0, 0, 80, 50);
+              ctx.drawImage(gl, 0, 0, 80, 50);
+              const d = ctx.getImageData(0, 0, 80, 50).data, seen = new Set();
+              for (let i = 0; i < d.length; i += 4) seen.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+              if (seen.size > 1 || !left) done(seen.size); else look(left - 1);
+            });
+          };
+          requestAnimationFrame(() => look(20));
+        })"""
     )
 
 

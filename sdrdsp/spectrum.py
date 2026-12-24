@@ -45,7 +45,7 @@ import numpy as np
 from . import sigmf_io
 from .units import parse_hz as parse_freq
 
-MAX_BINS = 4096
+MAX_BINS = 16384
 MIN_BINS = 64
 MAX_FPS = 30.0
 # How fast the colour range follows the band: about 3 s at 10 rows/s.

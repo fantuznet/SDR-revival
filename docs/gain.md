@@ -53,7 +53,8 @@ gain_stages: {lna: 6, rxvga1: 30, rxvga2: 9} # bladeRF
 
 Values snap to the radio's steps. Stages left out keep the programs'
 usual defaults. Every program gets the same setting: the tools that open
-the radio themselves get their own flags (rtl_433 `-g`, readsb `--gain`,
+the radio themselves get their own flags (rtl_433 `-g` except on a bladeRF,
+where sdrdsp opens the radio for it, readsb `--gain`,
 `--hackrf-vgagain`, AIS-catcher `-gr`/`-gm`/`-gf`, bladeRF_adsb lna and
 VGAs, airspy_adsb and acarsdec the nearest linearity step), and sdrdsp
 sets each SoapySDR gain element from `$SDRDSP_GAIN_ELEMENTS`.
@@ -89,6 +90,32 @@ the next time it starts, and gets its old setting back when it returns.
 
 The store is `/var/lib/sdrbox/gain/tuning.json` (in backups). OpenWebRX+
 stations keep setting their gain per profile in OpenWebRX+.
+
+## Remove the bladeRF's DC offset
+
+A bladeRF 1 (x40, x115) adds a constant at the frequency it is tuned to, about
+ten times its noise on 2026-12-24. The best correction depends on the gain and
+the frequency. The gain launcher measures the correction at station startup
+using the selected receive gain. It checks the hardware serial and FPGA
+size with `bladeRF-cli info` before changing receiver settings. When an XB-200
+is configured it also checks the J62 mode. Only a confirmed Classic with a
+matching serial can proceed to `cal dc rx`. The calibration receives only.
+The launcher can retry a busy identity check but never replays the calibration
+command. A failed check or calibration leaves the station free to start.
+
+- To set a band up: pin its gain, then start the station. Every later start,
+  also after a reboot or a replug, repeats the calibration with that pin.
+- After changing the antenna, press **Calibrate now** or restart the station.
+  sdrbox does not notice a changed antenna.
+- The panel's **Offset removed** column shows when each band was last
+  calibrated. The radio holds one correction at a time, so the stored values
+  are for information and are measured again at each start.
+
+`dc_calibration: false` under `autotune:` disables the gain launcher's
+calibration and the manual gain calibration controls. The [ADS-B software
+decoder](adsb.md#with-a-bladerf) still performs its own calibration. OpenWebRX+
+opens the radio itself and changes bands on its own. The gain calibration
+skips remote and simulated radios and the bladeRF 2.0.
 
 ## Tune before launch, refine with traffic
 
@@ -199,6 +226,12 @@ and bladeRF their TX stages and the TX page's caps.
   noise floor and SNR per step (red: overload or intermodulation). A radio
   in use is only tuned with *pause the station*: the station stops for the
   run and starts again with the new setting.
+- **Calibrate now** (bladeRF 1): removes the radio's DC offset at the frequency
+  in the same row, with the band's pinned or tuned gain. The dashboard
+  reserves the radio while calibrating. *Pause the station* can temporarily
+  stop a restarting receiver. A manual Stop or Free, a station or radio
+  change, or an active TX guard prevents automatic resumption. Stop
+  one-shot jobs, edge transfers and external programs yourself first.
 - **Set by hand**: sliders for every stage (or the Airspy preset and step);
   **Pin for band** fixes it for that radio and band, over anything tuned.
 - **Auto-tune policy**: the settings of the next section, kept in the gain
@@ -215,6 +248,7 @@ sdrbox gain stages hackrf                    # stages, ranges, ladder
 sdrbox gain show                             # what is stored, per radio and band
 sudo sdrbox gain tune airspy 137.9M          # quick tune now (radio must be free)
 sudo sdrbox gain tune airspy 137.9M --full   # every step, across the band
+sudo sdrbox gain calibrate bladerf 1090M     # idle bladeRF 1 only, outside the dashboard
 sudo sdrbox gain pin hackrf 2m LNA=32,VGA=20,AMP=0
 sudo sdrbox gain pin airspy wxsat linearity:16
 sudo sdrbox gain unpin hackrf 2m
@@ -241,6 +275,7 @@ autotune:                 # all optional
   trial_hours: 6
   min_messages: 30
   tune_timeout: 25
+  dc_calibration: true    # bladeRF 1: remove its DC offset at every start
 
 stations:
   ism:   {device: nesdr, run: decoder, decoder: rtl_433, freq: 433.92M}   # tuned

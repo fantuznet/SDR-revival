@@ -11,6 +11,7 @@ a source that should always return data returned nothing or failed.
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import json
 import os
@@ -29,8 +30,11 @@ from sdrbox.processio import bounded_run
 
 from sdrdsp import spacewx
 from sdrdsp.context import sources
+from sdrdsp.panel import STRIP
 from sdrdsp.propagation import dem, loss, terrain, tropo, windows
-from sdrdsp.rfmap import hearham
+from sdrdsp.rfmap import cli as rfcli
+from sdrdsp.rfmap import hearham, registers
+from sdrdsp.rfmap import model as rfmodel
 from sdrdsp.rfmap import sources as rf
 
 LAT, LON = 46.5, 7.0  # the project's made-up example point
@@ -155,17 +159,55 @@ def main() -> int:
         count = len(json.loads(feed.stdout)["sites"])
         rows.append(("HearHam", count, f"{time.monotonic() - t:.1f} s", "public outputs"))
         failed += not count
+    # Each register whole, as the dashboard gets it: does the format still hold,
+    # and what does it weigh?
+    with tempfile.TemporaryDirectory() as d:
+        for ident in registers.REGISTERS:
+            t = time.monotonic()
+            try:
+                got = registers.fetch(Path(d), ident)
+                kept = (Path(d) / f"register_{ident}.json").stat().st_size
+                kinds = collections.Counter(e["kind"] for e in registers.emitters(Path(d)))
+                rows.append((f"register {ident}", got["sites"], f"{time.monotonic() - t:.1f} s",
+                             f"{got['emitters']} transmitters, {kept / 1e6:.1f} MB kept; so far {dict(kinds)}"))  # fmt: skip
+            except Exception as exc:
+                rows.append(
+                    (f"register {ident}", 0, f"{time.monotonic() - t:.1f} s", f"FAILED: {exc}")
+                )
+                failed += 1
+        # How many of them the map of a town, Bern, has to work out, and whether
+        # their terrain shadows still fit the map's budget.
+        scene = rfcli.load_scene(Path(d), dict(south=46.8, north=47.1, west=7.2, east=7.6))
+        bands = tuple(hz for _, hz in STRIP)
+        for radius in (15_000, 25_000, 40_000):
+            t = time.monotonic()
+            m = rfmodel.build(scene, 46.95, 7.44, 145e6, radius, 61)
+            took = f"{time.monotonic() - t:.1f} s"
+            try:
+                grids = [(61, (145e6,)), (21, bands)]
+                paths = rfmodel.check_visibility(scene, 46.95, 7.44, radius, grids)
+                shadows = f"terrain {paths / 1e6:.0f} M samples"
+            except rfmodel.VisibilityLimit:
+                shadows = "terrain is over the budget"
+            near = rfmodel.relevant(scene, 46.95, 7.44, radius, 145e6)
+            rows.append((f"RF map of Bern, {radius // 1000} km", len(near), took,
+                         f"{len(scene.emitters)} loaded; {shadows}; "
+                         f"total power up to {m.overload_dbm.max():.0f} dBm"))  # fmt: skip
     if not args.skip_overpass:
-        t = time.monotonic()
-        try:
-            data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04))
-            parsed = rf.parse_overpass(data)
-            rows.append(("overpass", len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
-                         ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
-        except Exception as exc:
-            # The public Overpass server is often busy (502/504) even after
-            # retries; report it without failing the run.
-            rows.append(("overpass", 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+        for server in rf.OVERPASS_SERVERS:
+            name = server.split("/")[2]
+            os.environ["SDRDSP_OVERPASS"] = server
+            t = time.monotonic()
+            try:
+                data = rf.fetch_overpass((LAT - 0.03, LON - 0.04, LAT + 0.03, LON + 0.04), tries=2)
+                parsed = rf.parse_overpass(data)
+                rows.append((name, len(data.get("elements", [])), f"{time.monotonic() - t:.1f} s",
+                             ", ".join(f"{k} {len(v)}" for k, v in parsed.items())))  # fmt: skip
+            except Exception as exc:
+                # The public servers are often busy (502/504) even after
+                # retries; report it without failing the run.
+                rows.append((name, 0, f"{time.monotonic() - t:.1f} s", f"busy or down: {exc}"))
+        os.environ.pop("SDRDSP_OVERPASS")
     if not args.skip_dem:
         t = time.monotonic()
         try:

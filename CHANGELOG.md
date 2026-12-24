@@ -13,10 +13,42 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Added
 
+- The gain launcher can calibrate RX DC offset for a verified local bladeRF
+  Classic at station startup. The panel shows the last calibration per band.
+  **Calibrate now** and `sdrbox gain calibrate` repeat the measurement.
+  Tests used simulated devices. Live reception outside ADS-B remains unverified
+  ([docs/gain.md](docs/gain.md#remove-the-bladerfs-dc-offset)).
 - 17 more OpenWebRX+ bands: long wave, 2200 m, 630 m, 4 m, 9 cm, the missing
   short-wave broadcast bands, and windows for the ends of FM and the upper
   airband. Stations with `all` or the matching group get them on their own
   ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- `sudo sdrbox firmware install bladerf-hosted` puts a verified Nuand hosted
+  FPGA image in `<prefix>/etc/Nuand/bladeRF/`, where libbladeRF looks before
+  the distribution's copy and which package updates leave alone. `--remove`
+  goes back to the distribution's file. Use `--dry-run` to preview either
+  operation ([#251](https://github.com/fantuznet/SDR-revival/issues/251)).
+  On an x115, timestamped reception stalled with v0.14.0 and v0.15.3.
+  Installing either over an existing override requires an explicit tag
+  ([#256](https://github.com/fantuznet/SDR-revival/issues/256)).
+- `sdrbox firmware status` names the hosted image the PC loads (the first
+  file in libbladeRF's search order) and identifies known versions by
+  SHA-256. The PC image and the FPGA's reported version appear separately.
+- **RF map: zoom and move** with buttons, drag, Ctrl + wheel, two fingers or
+  the keyboard. **Map this view** calculates the area on screen. **Pick a
+  spot** also takes coordinates, Maidenhead locators and links from map sites
+  ([docs/rf-map.md](docs/rf-map.md#zoom-move-and-pick-a-spot)).
+- **RF map: official Swiss transmitters.** One click gets OFCOM's registers of
+  radio and TV transmitters (channels and power) and mobile base stations. On
+  the command line: `sdrdsp rfmap register ch-broadcast`
+  ([docs/rf-map.md](docs/rf-map.md#official-registers)). OpenStreetMap areas
+  now also bring trams, trolleybus wires, wind turbines and solar plants:
+  press **Refresh this area** for areas you already have.
+- **RF map: count WiFi networks** with the box's own WiFi card or your WiGLE
+  account, from the panel. Only numbers are kept
+  ([docs/rf-map.md](docs/rf-map.md#wifi-networks)).
+- **Live spectrum: zoom** on a strip that shows the whole span, a band menu,
+  FFTs of up to 16,384 bins and fixed colour levels
+  ([docs/dashboard.md](docs/dashboard.md#zoom)).
 - 3D reception map on **Spectrum & RF**: the space the antenna covers as a
   shaded shape over the terrain, a point for every place a signal came from
   on any band, the antenna's pattern over the sky, and advice for placing the
@@ -28,12 +60,50 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Changed
 
+- The RF map's settings sit beside the map in sections that fold away. On a
+  phone the map comes first, and the antenna survey and clock reference show
+  one block per radio.
+- The Spectrum & RF panels appear in the documented order: live spectrum, RF
+  map, antenna survey, 3D reception map, gain, calibration, clock reference.
+- RF map: base stations weaken faster with distance, and their bands no longer
+  cover 2.4 GHz WiFi or phone uplinks. Church towers and other masts without
+  antennas no longer count as transmitters.
+- If overpass-api.de does not answer, the RF map asks a second public server.
 - The dashboard's status message is about a third smaller. `GET /api/status`
   sends each feature's `label`, `group` and `run` once in `feature_names`
   instead of once per radio. `GET /api/features` is unchanged.
 
 ### Fixed
 
+- OpenWebRX+ can open a bladeRF that was just plugged in. Its container now
+  reads the box's FPGA images; before, it had none and failed until another
+  program had opened the radio
+  ([#257](https://github.com/fantuznet/SDR-revival/issues/257)).
+- An update no longer replaces your own OpenWebRX+ image with the stock one.
+  Put your changes in `/etc/sdrbox/openwebrx.yml`
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md),
+  [#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+- Sensors (rtl_433) on a bladeRF: the radio's DC offset sat right on the
+  sensors and hid them. The radio now tunes 250 kHz beside them, as for pagers,
+  APRS, AIS and ACARS, and rtl_433 sets its detection level itself. Checked
+  with artificial signals, not yet on the air
+  ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal)).
+- OpenWebRX+ on a bladeRF: 42 bands, among them APRS, ISM 433 and most ham
+  bands, are tuned beside the frequency they open on, because the radio's DC
+  offset hides weak signals at its centre. ISM 433 now samples at 4 MS/s. Not
+  yet checked on the air
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
+- The gain panel could keep showing an old setting when two changes were saved
+  within a few milliseconds.
+- RF map WiFi: a network seen many times in a WiGLE export counts once,
+  packed exports (`.csv.gz`) import, and places nobody counted show a number
+  typical of the land use instead of 0. WiGLE totals no longer land on one
+  cell in the middle of their square.
+- RF map: an Overpass answer cut short by the server's limits is refused
+  instead of leaving quiet-looking holes. The heatmap no longer sits half a
+  cell off the street map.
+- The RF map documentation named `wifi-census` as a map source. It counts
+  devices, not networks, and never fed the map.
 - The antenna survey no longer counts positions the antenna did not hear from
   their sender: aircraft from TIS-B, ADS-R, ADS-C or MLAT and repeated AIS
   messages. They could make an antenna look better than it is
@@ -47,6 +117,12 @@ cut one: [docs/releasing.md](docs/releasing.md).
   loaded, it says to replug the bladeRF
   ([#262](https://github.com/fantuznet/SDR-revival/issues/262),
   [docs/adsb.md](docs/adsb.md#with-a-bladerf)).
+- On a bladeRF 1 (x40, x115), `sdrbox firmware status` kept asking for
+  `load bladerf-hosted`, even right after a load. Nuand's bladeRF 1 builds of
+  v0.15.0 and v0.15.3 report FPGA 0.14.0, so the number cannot change. Status
+  now compares the PC's file with the catalogue, and `load` says how to keep
+  the image after a replug
+  ([#252](https://github.com/fantuznet/SDR-revival/issues/252)).
 
 ## [0.21.0] - 2026-12-24
 

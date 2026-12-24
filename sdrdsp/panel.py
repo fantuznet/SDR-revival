@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -59,6 +60,7 @@ LAYERS = (
     "inband_dbm",
     "overload_dbm",
     "wifi_per_km2",
+    "wifi_counted",
     "category",
 )
 MAX_EMITTERS = 400
@@ -183,7 +185,7 @@ def rfmap(
     dem_dir: str | None = None,
     elevation: bool = False,
 ) -> dict:
-    from .rfmap import cli, measured, model, repeaters
+    from .rfmap import cli, measured, model, registers, repeaters
     from .rfmap import store as rstore
 
     placed = lat is not None and lon is not None and not use_demo
@@ -272,6 +274,15 @@ def rfmap(
     def inside(la, lo) -> bool:
         return south <= la <= north and west <= lo <= east
 
+    # On this frequency first, then the strongest: a town has more base stations
+    # than a map can show.
+    drawn = sorted(
+        (e for e in scene.emitters if inside(e["lat"], e["lon"])),
+        key=lambda e: (
+            not any(lo <= freq <= hi for lo, hi in e.get("bands", [])),
+            -(e.get("eirp_dbm") or 0),
+        ),
+    )
     emitters = [
         {
             "lat": e["lat"],
@@ -280,10 +291,10 @@ def rfmap(
             "name": e.get("name", ""),
             "eirp_dbm": e.get("eirp_dbm"),
             "inband": any(lo <= freq <= hi for lo, hi in e.get("bands", [])),
+            **({"info": e["info"]} if e.get("info") else {}),
         }
-        for e in scene.emitters
-        if inside(e["lat"], e["lon"])
-    ][:MAX_EMITTERS]
+        for e in drawn[:MAX_EMITTERS]
+    ]
     lines = [
         {"kind": ln.get("kind", ""), "kv": ln.get("kv"), "points": ln["points"]}
         for ln in scene.lines
@@ -311,6 +322,7 @@ def rfmap(
         "inband_dbm": _grid(m.inband_dbm, -199),
         "overload_dbm": _grid(m.overload_dbm, -199),
         "wifi_per_km2": _grid(m.wifi_per_km2),
+        "wifi_counted": _grid(m.wifi_counted),
         "category": _grid(m.category.astype(float)),
         "measured_db": _grid(fused["layer"]),
     }
@@ -326,8 +338,23 @@ def rfmap(
             "missing_cells": int(np.count_nonzero(~np.isfinite(heights))),
             "has_voids": reader.has_voids,
         }
+    used = {e.get("source") for e in scene.emitters}
+    credits = [r["credit"] for ident, r in registers.REGISTERS.items() if ident in used]
+    counted = bool(np.isfinite(m.wifi_counted).any())
+    # Known but not counted anywhere: a typical value for that land use.
+    guessed = bool((np.isfinite(m.wifi_per_km2) & ~np.isfinite(m.wifi_counted)).any())
+    heard = [w for w in scene.wifi if not w.get("area_km2")]
+    wifi = {
+        "basis": {(0, 0): "none", (0, 1): "estimated", (1, 0): "counted", (1, 1): "both"}[
+            counted, guessed
+        ],
+        "cells": len(heard),
+        "networks": int(sum(w.get("count", 1) for w in heard)),
+        "tiles": len(scene.wifi) - len(heard),
+    }
     return {
         "source": source,
+        "wifi": wifi,
         "terrain": coverage,
         "terrain_warning": terrain_warning,
         "note": note,
@@ -362,6 +389,8 @@ def rfmap(
         },
         "sites": rounded(sites),
         "emitters": rounded(emitters, 5),
+        "emitters_left_out": len(drawn) - len(emitters),
+        "credits": credits,
         "lines": rounded(lines, 5),
         "scene": {
             "emitters": len(scene.emitters),
@@ -390,14 +419,7 @@ def rfmap_data(a) -> dict:
     )
     if a.what == "rfmap-import":
         try:
-            from .rfmap import repeaters
-
-            text = (
-                repeaters.read_csv(Path(a.input))
-                if a.kind == "repeaters"
-                else Path(a.input).read_text(encoding="utf-8", errors="replace")
-            )
-            res = rstore.import_text(folder, a.kind, text, a.replace)
+            res = rstore.import_file(folder, a.kind, Path(a.input), a.replace)
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None
         return {**res, **rstore.summary(folder)}
@@ -409,6 +431,29 @@ def rfmap_data(a) -> dict:
         except (OSError, ValueError) as exc:
             raise PanelError(str(exc)) from None
         return {"added": len(got), "total": total}
+    if a.what == "rfmap-register":
+        from .rfmap import registers
+
+        try:
+            got = registers.fetch(folder, a.name)
+        except (OSError, ValueError) as exc:
+            raise PanelError(f"could not get the register ({exc})") from None
+        return {"register": got, **rstore.summary(folder)}
+    if a.what == "rfmap-wifi-count":
+        try:
+            kept = rstore.add_wifi_count(folder, a.lat, a.lon, a.count)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"wifi_count": kept, **rstore.summary(folder)}
+    if a.what == "rfmap-wigle":
+        name, token = os.environ.get("WIGLE_API_NAME"), os.environ.get("WIGLE_API_TOKEN")
+        if not (name and token):
+            raise PanelError("your WiGLE API name and token are needed (wigle.net > Account)")
+        try:
+            got = rstore.fetch_wigle(folder, a.lat, a.lon, radius, a.tiles, name, token)
+        except (OSError, ValueError) as exc:
+            raise PanelError(str(exc)) from None
+        return {"wigle": got, **rstore.summary(folder)}
     if a.what == "rfmap-points":
         from .rfmap import measured
 
@@ -439,7 +484,7 @@ def rfmap_data(a) -> dict:
                 "Offline, import an Overpass file instead"
             ) from None
         return {"fetched": meta, **rstore.summary(folder)}
-    out = rstore.summary(folder)
+    out = rstore.summary(folder, lat=a.lat, lon=a.lon)
     if have:
         s_, w_, n_, e_ = rstore.bbox_around(a.lat, a.lon, radius)
         out["coverage"] = rstore.coverage(
@@ -719,6 +764,16 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument("--lon", type=float)
         q.add_argument("--radius", default="15k")
         q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    for name in ("rfmap-wifi-count", "rfmap-wigle"):
+        q = sub.add_parser(name)
+        q.add_argument("--lat", type=float, required=True)
+        q.add_argument("--lon", type=float, required=True)
+        if name == "rfmap-wigle":  # $WIGLE_API_NAME and $WIGLE_API_TOKEN, never arguments
+            q.add_argument("--radius", default="15k")
+            q.add_argument("--tiles", type=int, default=5)
+        else:
+            q.add_argument("--count", type=int, required=True)
+        q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     q = sub.add_parser("rfmap-import")
     q.add_argument("kind")
     q.add_argument("input")
@@ -729,9 +784,10 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     q = sub.add_parser("rfmap-points")
     q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
-    q = sub.add_parser("rfmap-forget")
-    q.add_argument("name")
-    q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
+    for name in ("rfmap-forget", "rfmap-register"):
+        q = sub.add_parser(name)
+        q.add_argument("name")
+        q.add_argument("--dir", help="RF map store (default <context store>/rfmap)")
     h = sub.add_parser("hamwx")
     h.add_argument("--lat", type=float, required=True)
     h.add_argument("--lon", type=float, required=True)

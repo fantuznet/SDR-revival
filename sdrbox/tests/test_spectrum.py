@@ -1,6 +1,7 @@
 """Live spectrum view: sdrdsp spectrum feeds shared between pages, leases, API."""
 
 import asyncio
+import base64
 import json
 import subprocess
 import threading
@@ -373,7 +374,19 @@ def test_sources_lists_radios_and_recordings(setup):
     assert devs["far"]["rate"] == 1e6 and devs["blade"]["freq"] == 433.92e6
     assert not devs["gone"]["ok"] and not devs["gone"]["present"]
     assert res["captures"][0]["name"] == "cap" and res["captures"][0]["sample_rate"] == 1e6
-    assert res["simulated"] is False and 1024 in res["bins"]
+    assert res["simulated"] is False and 1024 in res["bins"] and max(res["bins"]) == 16384
+    bands = {b["id"]: b for b in res["bands"]}
+    assert (bands["2m"]["start"], bands["2m"]["stop"]) == (144e6, 146e6)
+    assert bands["40m"]["group"] == "Shortwave" and bands["2m"]["group"] == "Amateur"
+    assert all(0 < b["start"] < b["stop"] <= 6e9 and b["label"] for b in res["bands"])
+
+
+def test_the_finest_row_fits_the_line_limit():
+    """A row is one JSON line with a byte per bin in base64."""
+    row = {"type": "row", "t": 123456.789, "min_db": -123.4, "max_db": -100.1,
+           "floor_dbfs_hz": -170.1234, "peak_dbfs": -100.1234,
+           "data": base64.b64encode(bytes(max(sp.BINS))).decode()}  # fmt: skip
+    assert len(json.dumps(row)) < sp.MAX_OUTPUT_LINE_BYTES * 0.9
 
 
 def test_api(setup):

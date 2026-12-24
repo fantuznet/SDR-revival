@@ -3,6 +3,8 @@
 # pinned container from openwebrx/docker-compose.yml (port 8073, settings and
 # users in /var/lib/openwebrx). Safe to re-run: an existing container is
 # recreated only when the compose file or its image changed (openwebrx_apply).
+# Your own changes belong in /etc/sdrbox/openwebrx.yml, a second compose file
+# that is merged over the first and that updates keep.
 # `sudo sdrbox extras install openwebrx` runs this (components.txt).
 #
 # Usage: sudo ./12-openwebrx.sh [--dry-run]
@@ -29,7 +31,7 @@ if [[ $DRY == 1 ]]; then
   else
     info "would install Docker and Compose v2 (docker.io and the distribution's Compose package)"
   fi
-  info "would run: docker compose -f $COMPOSE up -d"
+  info "would run: docker compose -f $COMPOSE$([[ ! -e $OWRX_LOCAL ]] || echo " -f $OWRX_LOCAL") up -d"
   exit 0
 fi
 
@@ -60,7 +62,8 @@ if [[ -n $(docker ps -aq --filter 'name=^openwebrx$' --filter label=com.docker.c
   openwebrx_apply "$COMPOSE" || die "docker compose could not update the OpenWebRX+ container"
 else
   info "Starting OpenWebRX+ ($COMPOSE)"
-  docker compose -f "$COMPOSE" up -d --remove-orphans
+  openwebrx_files "$COMPOSE" || die "OpenWebRX+ was not started"
+  docker compose "${OWRX_FILES[@]}" up -d --remove-orphans
 fi
 [[ -n $(docker ps -aq --filter 'name=^openwebrx$') ]] || die "No container named openwebrx after docker compose up"
 ok "OpenWebRX+ is up on port 8073"

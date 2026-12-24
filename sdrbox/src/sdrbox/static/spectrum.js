@@ -3,6 +3,9 @@
 // server-sent events from /api/spectrum/stream (sdrdsp spectrum on the box).
 // Measuring: trace averaging, max/min hold, two markers with a delta, the
 // noise floor, a channel power around marker 1 and CSV export of the trace.
+// A closer look at part of the span: drag across the overview strip to pick it,
+// or use the buttons, Ctrl + wheel, a drag, two fingers or the keyboard. It
+// shows the rows already here: the radio is not touched.
 (() => {
   const {esc, api} = sdrbox;
   // The maths behind the readouts, kept free of the DOM (the UI tests call it).
@@ -49,6 +52,37 @@
     },
     // dB per bin to dB per Hz: the bin's noise bandwidth is enbw bins wide.
     perHz: (dbBin, h, n, enbw) => dbBin - 10 * Math.log10(enbw * h.sample_rate / n),
+    // A closer look is a window {a, b} on the span, as fractions of it.
+    window(a, width) {
+      const w = Math.min(1, width), from = Math.max(0, Math.min(1 - w, a));
+      return {a: from, b: from + w};
+    },
+    // The window f times as wide, never under `least`, with what is at `at`
+    // (0..1 of the window) staying where it is.
+    zoom(win, f, at, least) {
+      const w = win.b - win.a, next = Math.max(Math.min(1, least), Math.min(1, w * f));
+      return math.window(win.a + at * (w - next), next);
+    },
+    // The part a..b of a row in so many columns. Several bins in one column
+    // show their strongest (or weakest), so a narrow carrier never vanishes.
+    pool(row, a, b, columns, weakest = false) {
+      const out = new Float32Array(columns), n = row.length, step = (b - a) * n / columns;
+      for (let c = 0; c < columns; c++) {
+        if (step <= 1) { out[c] = row[Math.min(n - 1, Math.floor(a * n + (c + 0.5) * step))]; continue; }
+        const from = Math.floor(a * n + c * step + 1e-6), to = Math.min(n, Math.ceil(a * n + (c + 1) * step - 1e-6));
+        let v = row[from];
+        for (let i = from + 1; i < to; i++) if (weakest ? row[i] < v : row[i] > v) v = row[i];
+        out[c] = v;
+      }
+      return out;
+    },
+    // Round frequencies inside low..high, at most so many steps apart, clear of the edges.
+    ticks(low, high, most) {
+      const raw = (high - low) / most, ten = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((k) => k * ten).find((k) => k >= raw * 0.999);
+      const edge = 0.04 * (high - low), out = [];
+      for (let k = Math.ceil((low + edge) / step); k * step <= high - edge; k++) out.push(k * step);
+      return out;
+    },
     csv(h, cols) {
       const names = Object.keys(cols), n = cols[names[0]].length;
       const out = ["freq_hz," + names.join(",")];
@@ -64,6 +98,7 @@
     <div class="card" id="sp-card">
       <div class="row" style="margin-top:0;align-items:center;gap:8px;flex-wrap:wrap">
         <select id="sp-source" title="A radio no station uses, or a recording" style="flex:2;min-width:160px"></select>
+        <select id="sp-band" title="Tune to the middle of a band, as wide as this radio shows it" aria-label="Band" style="flex:0 1 auto;width:150px"><option value="">Band…</option></select>
         <label class="small">MHz <input id="sp-freq" type="number" step="0.001" style="width:110px" title="Centre frequency"></label>
         <select id="sp-rate" title="Sample rate = width shown" style="flex:0 0 auto"></select>
         <select id="sp-bins" title="FFT size" style="flex:0 0 auto"></select>
@@ -81,19 +116,29 @@
         <label title="Keep the strongest level of each bin"><input type="checkbox" id="sp-peak"> max hold</label>
         <label title="Keep the weakest level of each bin"><input type="checkbox" id="sp-min"> min hold</label>
         <button id="sp-reset" title="Start averaging and holds again">Reset</button>
-        <button id="sp-pk" title="Put marker 1 on the strongest bin">Peak</button>
+        <button id="sp-pk" title="Put marker 1 on the strongest bin on screen">Peak</button>
         <label title="Channel power is measured over this width around marker 1">channel <input id="sp-chbw" type="number" min="0.1" step="0.1" value="12.5" style="width:64px"> kHz</label>
         <button id="sp-mclear" title="Remove the markers">Clear markers</button>
-        <button id="sp-csv" title="Download the trace (and holds) as CSV" disabled>CSV</button>
+        <button id="sp-csv" title="Download the trace (and holds) of the whole span as CSV" disabled>CSV</button>
+        <span id="sp-levels"><label title="The level range follows the band"><input type="checkbox" id="sp-auto" checked> auto levels</label>
+          <span id="sp-fixed" hidden><input id="sp-low" type="number" step="5" aria-label="Lowest level shown, dB" style="width:68px"> to
+          <input id="sp-top" type="number" step="5" aria-label="Highest level shown, dB" style="width:68px"> dB</span></span>
       </div>
       <div class="small" id="sp-meas" style="margin-top:4px;min-height:1.2em;font-variant-numeric:tabular-nums" title="Click the spectrum for marker 1, shift-click for marker 2"></div>
       <div class="muted small" id="sp-info" style="margin-top:6px">Pick a radio no station is using, or a recording, and press Start.</div>
-      <div style="position:relative;margin-top:8px" id="sp-wrap">
-        <canvas id="sp-trace" width="1024" height="160" style="width:100%;height:160px;display:block;border-radius:6px 6px 0 0;background:#0b0e13"></canvas>
-        <canvas id="sp-wf" width="1024" height="260" hidden style="width:100%;height:260px;display:block;border-radius:0 0 6px 6px;background:#000;image-rendering:pixelated"></canvas>
-        <div id="sp-cursor" class="small" style="position:absolute;top:4px;right:8px;color:#cfd6e4;pointer-events:none"></div>
+      <div id="sp-zoom" class="row" role="group" aria-label="Zoom" hidden>
+        <button id="sp-zout" aria-label="Zoom out" title="Zoom out (−)">−</button>
+        <button id="sp-zin" aria-label="Zoom in" title="Zoom in (+)">+</button>
+        <button id="sp-zfit" aria-label="Show the whole span" title="Show the whole span (Home)">⤢</button>
+        <button id="sp-zmark" title="A closer look around marker 1">to marker 1</button>
+        <canvas id="sp-over" aria-hidden="true" title="The whole span. Drag across a part to look closer, drag that part to move it"></canvas>
       </div>
-      <div class="muted small" id="sp-axis" style="display:flex;justify-content:space-between"></div>
+      <div style="position:relative;margin-top:8px" id="sp-wrap">
+        <canvas id="sp-trace" tabindex="0" aria-label="Spectrum" title="Click for marker 1, shift-click for marker 2. Ctrl + wheel, + and − zoom; drag or the arrow keys move">Spectrum</canvas>
+        <canvas id="sp-wf" hidden>Waterfall</canvas>
+        <div id="sp-cursor" class="small"></div>
+      </div>
+      <div class="muted small" id="sp-axis"></div>
     </div>`;
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
@@ -106,6 +151,10 @@
   });
   let sources = null, es = null, head = null, peak = null, last = null, wanted = false, started = false;
   let avg = null, avgN = 0, avgFloor = 0, low = null;  // averaged trace (linear power), min hold
+  let win = {a: 0, b: 1};  // the part of the span on screen
+  let rows = [];           // the waterfall's rows, newest first: {bytes, lo, hi} in dB
+  const DEPTH = 260;       // rows kept and shown
+  let fixed = null;        // [lowest, highest] dB shown, null: follow the band
   const fps = 10;
   const marks = [null, null];  // marker frequencies (Hz): they stay put on a retune
   // A receiver chosen on Overview preselects the source, never starts it.
@@ -152,6 +201,12 @@
       if (first) $("sp-source").value = first.value;
       pickDefaults();
     }
+    if ($("sp-band").options.length < 2 && sources.bands) {
+      const groups = [...new Set(sources.bands.map((b) => b.group))];
+      $("sp-band").innerHTML = '<option value="">Band…</option>' + groups.map((g) => `<optgroup label="${esc(g)}">` +
+        sources.bands.filter((b) => b.group === g).map((b) => `<option value="${esc(b.id)}">${esc(b.label)}</option>`).join("") + "</optgroup>").join("");
+      offerBands();
+    }
     if (!$("sp-bins").options.length) {
       $("sp-bins").innerHTML = sources.bins.map((b) => `<option value="${b}">${b} bins</option>`).join("");
       $("sp-bins").value = "1024";
@@ -171,9 +226,29 @@
       `Reduce FFT size or FFTs per row for ${fps} independent rows/s.`;
   }
 
+  // Only bands this radio reaches; the widest rate it has when a band is wider.
+  function offerBands() {
+    const s = sel(), item = s?.kind === "device" ? s.item : null;
+    $("sp-band").disabled = !item;
+    for (const o of $("sp-band").querySelectorAll("option[value]:not([value=''])")) {
+      const b = sources.bands.find((x) => x.id === o.value), mid = (b.start + b.stop) / 2;
+      o.disabled = !item || (item.min_freq != null && mid < item.min_freq) || (item.max_freq != null && mid > item.max_freq);
+    }
+  }
+  function tuneBand() {
+    const b = sources?.bands?.find((x) => x.id === $("sp-band").value), rates = [...$("sp-rate").options].map((o) => Number(o.value));
+    $("sp-band").value = "";
+    if (!b || sel()?.kind !== "device") return;
+    $("sp-freq").value = mhz((b.start + b.stop) / 2);
+    $("sp-rate").value = String(rates.find((r) => r * 0.9 >= b.stop - b.start) ?? rates.at(-1));
+    timing();
+    start();
+  }
+
   function pickDefaults() {
     const s = sel();
     const isDev = s && s.kind === "device";
+    if (sources?.bands) offerBands();
     $("sp-freq").disabled = $("sp-rate").disabled = $("sp-gain").disabled = !isDev;
     if (!s || !s.item) return;
     if (isDev) {
@@ -230,24 +305,39 @@
     });
   }
 
-  // Before the first Start: a short hint on the trace instead of 420 px of black.
-  function placeholder() {
-    const tr = $("sp-trace"), c = tr.getContext("2d");
-    if (tr.clientWidth) tr.width = tr.clientWidth;  // 1:1 pixels: the text is not stretched
-    c.fillStyle = "#0b0e13"; c.fillRect(0, 0, tr.width, tr.height);
-    c.fillStyle = "#8a93a6"; c.textAlign = "center"; c.textBaseline = "middle";
-    c.font = "14px system-ui, sans-serif";
-    c.fillText("Pick a radio and press Start", tr.width / 2, tr.height / 2);
-    c.textAlign = "start"; c.textBaseline = "alphabetic";
+  // One canvas pixel per screen pixel, drawn in CSS pixels: sharp lines, and
+  // text that keeps its size on a phone.
+  function prepare(cv) {
+    const W = cv.clientWidth, H = cv.clientHeight, k = Math.min(2, window.devicePixelRatio || 1);
+    if (!W || !H) return null;
+    const w = Math.round(W * k), h = Math.round(H * k);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const c = cv.getContext("2d");
+    c.setTransform(w / W, 0, 0, h / H, 0, 0);
+    c.fillStyle = "#0b0e13"; c.fillRect(0, 0, W, H);
+    return {c, W, H};
   }
 
+  // Before the first Start: a short hint on the trace instead of 420 px of black.
+  function placeholder() {
+    const p = prepare($("sp-trace"));
+    if (!p) return;
+    p.c.fillStyle = "#8a93a6"; p.c.textAlign = "center"; p.c.textBaseline = "middle";
+    p.c.font = "14px system-ui, sans-serif";
+    p.c.fillText("Pick a radio and press Start", p.W / 2, p.H / 2);
+    p.c.textAlign = "start"; p.c.textBaseline = "alphabetic";
+  }
+
+  let before = null;  // the span shown last: a retune keeps the closer look if it still fits
   function setup() {
-    const wf = $("sp-wf"), tr = $("sp-trace");
-    wf.hidden = false; started = true;
-    wf.width = tr.width = head.bins;
-    const ctx = wf.getContext("2d"); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, wf.width, wf.height);
-    const lo = head.frequency - head.sample_rate / 2, hi = head.frequency + head.sample_rate / 2;
-    $("sp-axis").innerHTML = `<span>${mhz(lo)} MHz</span><span>${mhz(head.frequency)} MHz</span><span>${mhz(hi)} MHz</span>`;
+    $("sp-wf").hidden = $("sp-zoom").hidden = false; started = true;
+    rows = [];
+    if (before) {
+      const at = (f) => (f - math.lo(head)) / head.sample_rate, a = at(before.low), b = at(before.high);
+      win = !whole() && a >= 0 && b <= 1 && b - a >= least() ? {a, b} : {a: 0, b: 1};
+    }
+    before = {low: freqOf(0), high: freqOf(1)};
+    show();
     const what = head.source === "simulated" ? "simulated band" : head.source === "recording" ? "recording, looped" : "radio";
     const gain = head.source !== "radio" ? "" : head.gain === "auto" || head.gain === undefined
       ? " · AGC (levels move with it)" : ` · gain ${head.gain} dB`;
@@ -256,6 +346,83 @@
          `${head.bins} bins (${(head.sample_rate / head.bins / 1e3).toFixed(2)} kHz) · ` +
          `${head.average || 1} FFTs/row · up to ${+speed.toFixed(2)} rows/s · ${what}${gain}`);
     $("sp-csv").disabled = true;
+  }
+
+  // ---- the closer look ----
+  const least = () => Math.min(1, 16 / head.bins);  // 16 bins across is as close as it gets
+  const whole = () => win.b - win.a > 0.9999;
+  const freqOf = (at) => math.lo(head) + (win.a + at * (win.b - win.a)) * head.sample_rate;  // 0..1 across the screen
+  const widthText = (w) => (w >= 999500 ? +(w / 1e6).toFixed(3) + " MHz" : +(w / 1e3).toFixed(w < 1e4 ? 2 : 1) + " kHz");
+
+  let queued = false;
+  function setWindow(next) {
+    if (!head) return;
+    win = next;
+    before = {low: freqOf(0), high: freqOf(1)};
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; if (head) show(); });
+  }
+  const zoomBy = (f, at = 0.5) => head && setWindow(math.zoom(win, f, at, least()));
+
+  // Everything that depends on the window, from the rows already here.
+  function show() {
+    const w = win.b - win.a;
+    $("sp-zin").disabled = w <= least() * 1.001;
+    $("sp-zout").disabled = $("sp-zfit").disabled = whole();
+    paintWaterfall();
+    axis();
+    redraw();
+  }
+
+  function axis() {
+    const from = freqOf(0), to = freqOf(1), W = $("sp-axis").clientWidth || 800;
+    const at = math.ticks(from, to, Math.max(2, Math.floor(W / 90))), step = at.length > 1 ? at[1] - at[0] : to - from;
+    const digits = Math.max(0, Math.min(6, 6 - Math.floor(Math.log10(step) + 1e-6)));
+    const across = Math.round((win.b - win.a) * head.bins), finer = $("sp-bins").options.length && Math.max(...[...$("sp-bins").options].map((o) => +o.value)) > head.bins;
+    $("sp-axis").innerHTML = `<div class="sp-ticks" aria-hidden="true">${at.map((f) => `<span style="left:${((f - from) / (to - from) * 100).toFixed(3)}%">${(f / 1e6).toFixed(digits)}</span>`).join("")}</div>
+      <div>${whole() ? `${mhz(from)} to ${mhz(to)} MHz` : `<b>${mhz(from)} to ${mhz(to)} MHz</b>, ${widthText(to - from)} of ${widthText(head.sample_rate)}`} · centre ${mhz(head.frequency)} MHz${
+      !whole() && across < 100 ? ` · ${across} bins across${finer ? ": a larger FFT size shows more" : ""}` : ""}</div>`;
+  }
+
+  // One row of the waterfall into an image, in the colours of the level range.
+  function paintRow(img, y, r, W) {
+    const v = math.pool(r.bytes, win.a, win.b, W), [L, H] = fixed || [r.lo, r.hi];
+    const gain = (r.hi - r.lo) / (H - L), offset = (r.lo - L) / (H - L) * 255;
+    for (let x = 0, k = 4 * W * y; x < W; x++, k += 4) {
+      const [R, G, B] = ramp[Math.max(0, Math.min(255, Math.round(v[x] * gain + offset)))];
+      img.data[k] = R; img.data[k + 1] = G; img.data[k + 2] = B; img.data[k + 3] = 255;
+    }
+  }
+  function waterfall() {
+    const wf = $("sp-wf"), W = Math.round(wf.clientWidth * Math.min(2, window.devicePixelRatio || 1));
+    return W ? {wf, W, c: wf.getContext("2d")} : null;
+  }
+  function paintWaterfall() {
+    const to = waterfall();
+    if (!to) return;
+    to.wf.width = to.W; to.wf.height = DEPTH;
+    to.c.fillStyle = "#000"; to.c.fillRect(0, 0, to.W, DEPTH);
+    if (!rows.length) return;
+    const img = to.c.createImageData(to.W, rows.length);
+    rows.forEach((r, y) => paintRow(img, y, r, to.W));
+    to.c.putImageData(img, 0, 0);
+  }
+
+  // The whole span, with the part on screen lit.
+  function overview(db, lo, hi) {
+    const p = prepare($("sp-over"));
+    if (!p) return;
+    const {c, W, H} = p, top = math.pool(db, 0, 1, Math.round(W));
+    c.beginPath(); c.moveTo(0, H);
+    top.forEach((v, x) => c.lineTo(x + 0.5, H - 1 - Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * (H - 3)));
+    c.lineTo(W, H); c.closePath();
+    c.fillStyle = "rgba(122,162,255,.55)"; c.fill();
+    if (whole()) return;
+    c.fillStyle = "rgba(11,14,19,.72)";
+    c.fillRect(0, 0, win.a * W, H); c.fillRect(win.b * W, 0, W - win.b * W, H);
+    c.strokeStyle = "#ffe678"; c.lineWidth = 1.5;
+    c.strokeRect(win.a * W + 0.75, 0.75, Math.max(3, (win.b - win.a) * W - 1.5), H - 1.5);
   }
 
   const units = () => (head && head.units) || "dB";
@@ -269,15 +436,17 @@
 
   function draw(row) {
     const bytes = Uint8Array.from(atob(row.data), (c) => c.charCodeAt(0));
-    const n = bytes.length, wf = $("sp-wf"), ctx = wf.getContext("2d");
-    // Waterfall: shift everything down one row, the new one goes on top.
-    ctx.drawImage(wf, 0, 0, n, wf.height - 1, 0, 1, n, wf.height - 1);
-    const img = ctx.createImageData(n, 1);
-    for (let i = 0; i < n; i++) {
-      const [R, G, B] = ramp[bytes[i]];
-      img.data[4 * i] = R; img.data[4 * i + 1] = G; img.data[4 * i + 2] = B; img.data[4 * i + 3] = 255;
+    const n = bytes.length, to = waterfall();
+    rows.unshift({bytes, lo: row.min_db, hi: row.max_db});
+    if (rows.length > DEPTH) rows.pop();
+    if (to && to.wf.width !== to.W) paintWaterfall();
+    else if (to) {
+      // Shift everything down one row, the new one goes on top.
+      to.c.drawImage(to.wf, 0, 0, to.W, DEPTH - 1, 0, 1, to.W, DEPTH - 1);
+      const img = to.c.createImageData(to.W, 1);
+      paintRow(img, 0, rows[0], to.W);
+      to.c.putImageData(img, 0, 0);
     }
-    ctx.putImageData(img, 0, 0);
     // Trace, in dB: lo + byte / 255 * (hi - lo).
     const live = new Float32Array(n);
     for (let i = 0; i < n; i++) live[i] = row.min_db + bytes[i] / 255 * (row.max_db - row.min_db);
@@ -310,15 +479,23 @@
       ? density + 10 * Math.log10(enbw() * head.sample_rate / n) : math.floor(db);
     last = {row, db, density, floor};
     $("sp-csv").disabled = false;
-    trace(row.min_db, row.max_db, db);
-    measure();
+    redraw();
   }
 
   function trace(lo, hi, db) {
-    const tr = $("sp-trace"), c = tr.getContext("2d"), W = tr.width, H = tr.height, n = db.length;
+    const p = prepare($("sp-trace"));
+    if (!p) return;
+    const {c, W, H} = p, n = db.length, wide = win.b - win.a;
     const y = (v) => H - (v - lo) / (hi - lo) * H;
-    c.fillStyle = "#0b0e13"; c.fillRect(0, 0, W, H);
-    c.strokeStyle = "rgba(255,255,255,.08)"; c.fillStyle = "rgba(255,255,255,.45)"; c.font = `${Math.max(10, W / 90)}px system-ui`;
+    const x = (at) => (at - win.a) / wide * W;             // from 0..1 of the span
+    const xBin = (i) => x((i + 0.5) / n);
+    const from = freqOf(0), to = freqOf(1);
+    c.strokeStyle = "rgba(255,255,255,.08)"; c.lineWidth = 1; c.font = "11px system-ui, sans-serif";
+    for (const f of math.ticks(from, to, Math.max(2, Math.floor(W / 90)))) {
+      const X = (f - from) / (to - from) * W;
+      c.beginPath(); c.moveTo(X, 0); c.lineTo(X, H); c.stroke();
+    }
+    c.fillStyle = "rgba(255,255,255,.45)";
     for (let v = Math.ceil(lo / 10) * 10; v < hi; v += 10) {
       c.beginPath(); c.moveTo(0, y(v)); c.lineTo(W, y(v)); c.stroke();
       c.fillText(`${v} ${units()}`, 4, y(v) - 2);
@@ -326,19 +503,25 @@
     // Stations of this radio, where they sit in the span.
     c.fillStyle = "rgba(245,165,36,.9)"; c.strokeStyle = "rgba(245,165,36,.45)";
     for (const st of markers()) {
-      const x = math.xOf(head, st.freq, W, n);
-      if (x < 0 || x > W) continue;
-      c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); c.fillText(st.name, x + 3, 12);
+      const X = x(math.xOf(head, st.freq, 1, n));
+      if (X < 0 || X > W) continue;
+      c.beginPath(); c.moveTo(X, 0); c.lineTo(X, H); c.stroke(); c.fillText(st.name, X + 3, 12);
     }
     // The channel-power band around marker 1.
     const ch = marks[0] !== null ? math.channel(head, db, marks[0], chanHz(), enbw(), last.floor) : null;
     if (ch) {
-      const x0 = ch.i0 / n * W, x1 = (ch.i1 + 1) / n * W;
+      const x0 = x(ch.i0 / n), x1 = x((ch.i1 + 1) / n);
       c.fillStyle = "rgba(122,162,255,.12)"; c.fillRect(x0, 0, Math.max(1, x1 - x0), H);
     }
     const line = (arr, color) => {
-      c.strokeStyle = color; c.lineWidth = Math.max(1, W / 800); c.beginPath();
-      for (let i = 0; i < n; i++) { const X = (i + 0.5) / n * W, Y = y(arr[i]); i ? c.lineTo(X, Y) : c.moveTo(X, Y); }
+      c.strokeStyle = color; c.lineWidth = 1.2; c.beginPath();
+      if (wide * n > 1.5 * W) {
+        // Several bins to a pixel: from the weakest to the strongest of them.
+        const columns = Math.round(W), top = math.pool(arr, win.a, win.b, columns), foot = math.pool(arr, win.a, win.b, columns, true);
+        for (let k = 0; k < columns; k++) { c.lineTo(k + 0.5, y(foot[k])); c.lineTo(k + 0.5, y(top[k])); }
+      } else {
+        for (let i = Math.max(0, Math.floor(win.a * n) - 1); i <= Math.min(n - 1, Math.ceil(win.b * n)); i++) c.lineTo(xBin(i), y(arr[i]));
+      }
       c.stroke();
     };
     if (low) line(low, "rgba(120,200,140,.75)");
@@ -349,7 +532,8 @@
       if (f === null) return;
       const i = math.nearestBin(head, f, n);
       if (i < 0 || i >= n) return;
-      const X = (i + 0.5) / n * W, Y = Math.min(H - 2, Math.max(12, y(db[i])));
+      const X = xBin(i), Y = Math.min(H - 2, Math.max(12, y(db[i])));
+      if (X < -1 || X > W + 1) return;
       c.strokeStyle = k ? "rgba(120,220,200,.9)" : "rgba(255,230,120,.9)"; c.fillStyle = c.strokeStyle;
       c.beginPath(); c.moveTo(X, 0); c.lineTo(X, H); c.stroke();
       c.fillText(String(k + 1), X + 3, Y - 3);
@@ -386,7 +570,14 @@
     $("sp-meas").textContent = parts.join(" · ");
   }
 
-  function redraw() { if (last && head) { trace(last.row.min_db, last.row.max_db, last.db); measure(); } }
+  const levels = () => fixed || (last ? [last.row.min_db, last.row.max_db] : null);
+  function redraw() {
+    $("sp-zmark").disabled = !head || marks[0] === null || Math.abs(marks[0] - head.frequency) > head.sample_rate / 2;
+    if (!last || !head) return;
+    trace(...levels(), last.db);
+    overview(last.db, ...levels());
+    measure();
+  }
 
   function download() {
     if (!head || !last) return;
@@ -404,12 +595,57 @@
 
   // Frequency and level under the pointer; click for marker 1, shift-click
   // for marker 2; double-click a radio's view to centre there.
-  const posFreq = (e) => {
+  const across = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    return math.freqAt(head, e.clientX - r.left, r.width, head.bins);
+    return (e.clientX - r.left) / r.width;
   };
+  const posFreq = (e) => math.freqAt(head, win.a + across(e) * (win.b - win.a), 1, head.bins);
+  // Fingers or the mouse on the picture: drag moves a closer look, two fingers
+  // zoom. `dragged`: the last press did that, so its click sets no marker.
+  const touching = new Map();
+  let grab = null, dragged = false;
+  const grip = () => {
+    const at = [...touching.values()].slice(0, 2);
+    return {mid: at.reduce((sum, v) => sum + v, 0) / at.length, apart: at.length > 1 ? Math.abs(at[0] - at[1]) : 0};
+  };
+  const hold = () => { grab = touching.size ? {...grip(), win} : null; };
   for (const id of ["sp-trace", "sp-wf"]) {
-    $(id).addEventListener("mousemove", (e) => {
+    const cv = $(id);
+    cv.addEventListener("pointerdown", (e) => {
+      if (!head || e.button > 0) return;
+      if (!touching.size) dragged = false;
+      touching.set(e.pointerId, across(e));
+      hold();
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!grab || !touching.has(e.pointerId)) return;
+      touching.set(e.pointerId, across(e));
+      const now = grip(), w = grab.win.b - grab.win.a;
+      if (!dragged) {
+        if (touching.size < 2 && (whole() || Math.abs(now.mid - grab.mid) * cv.clientWidth < 4)) return;
+        dragged = true;
+        try { cv.setPointerCapture(e.pointerId); } catch { /* already lifted */ }
+        cv.style.cursor = "grabbing";
+      }
+      const f = now.apart ? grab.apart / Math.max(0.02, now.apart) : 1;
+      const next = Math.max(least(), Math.min(1, w * f));
+      setWindow(math.window(grab.win.a + grab.mid * w - now.mid * next, next));
+    });
+    const release = (e) => {
+      if (!touching.delete(e.pointerId)) return;
+      if (touching.size) dragged = true;
+      hold();
+      cv.style.cursor = "";
+    };
+    cv.addEventListener("pointerup", release);
+    cv.addEventListener("pointercancel", release);
+    cv.addEventListener("wheel", (e) => {
+      if (!head || !(e.ctrlKey || e.metaKey)) return;  // the plain wheel scrolls the page
+      e.preventDefault();
+      const d = e.deltaMode ? e.deltaY * 33 : e.deltaY;
+      zoomBy(2 ** Math.max(-1, Math.min(1, d * (e.ctrlKey && Math.abs(d) < 40 ? 0.015 : 0.005))), across(e));
+    }, {passive: false});
+    cv.addEventListener("mousemove", (e) => {
       if (!head) return;
       const f = posFreq(e);
       let lvl = "";
@@ -419,18 +655,82 @@
       }
       $("sp-cursor").textContent = `${fmtF(f)} MHz${lvl}`;
     });
-    $(id).addEventListener("click", (e) => {
-      if (!head) return;
+    cv.addEventListener("click", (e) => {
+      if (!head || dragged) return;
       marks[e.shiftKey ? 1 : 0] = posFreq(e);
       redraw();
     });
-    $(id).addEventListener("mouseleave", () => { $("sp-cursor").textContent = ""; });
-    $(id).addEventListener("dblclick", (e) => {
+    cv.addEventListener("mouseleave", () => { $("sp-cursor").textContent = ""; });
+    cv.addEventListener("dblclick", (e) => {
       const s = sel();
       if (!head || !s || s.kind !== "device" || head.source === "recording") return;
       $("sp-freq").value = mhz(posFreq(e)); start();
     });
   }
+  $("sp-trace").addEventListener("keydown", (e) => {
+    if (!head || e.ctrlKey || e.metaKey || e.altKey) return;
+    const w = win.b - win.a;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") setWindow(math.window(win.a + (e.key === "ArrowLeft" ? -0.2 : 0.2) * w, w));
+    else if (e.key === "+" || e.key === "=") zoomBy(1 / 2);
+    else if (e.key === "-" || e.key === "_") zoomBy(2);
+    else if (e.key === "Home" || e.key === "0") setWindow({a: 0, b: 1});
+    else return;
+    e.preventDefault();
+  });
+
+  // The overview: drag across a part to look closer there, drag that part or
+  // one of its edges, or click elsewhere to go there.
+  let picking = null;
+  $("sp-over").addEventListener("pointerdown", (e) => {
+    if (!head || e.button > 0) return;
+    const at = across(e), near = 7 / $("sp-over").clientWidth;
+    const edge = whole() ? null : Math.abs(at - win.a) < near ? win.b : Math.abs(at - win.b) < near ? win.a : null;
+    picking = {at: edge ?? at, down: e.clientX, move: edge === null && !whole() && at > win.a && at < win.b, win, moved: false};
+    $("sp-over").setPointerCapture(e.pointerId);
+  });
+  $("sp-over").addEventListener("pointermove", (e) => {
+    if (!picking || (!picking.moved && Math.abs(e.clientX - picking.down) < 4)) return;
+    picking.moved = true;
+    const at = Math.max(0, Math.min(1, across(e))), {a, b} = picking.win;
+    if (picking.move) setWindow(math.window(a + at - picking.at, b - a));
+    else setWindow(math.window(Math.min(at, picking.at), Math.max(least(), Math.abs(at - picking.at))));
+  });
+  $("sp-over").addEventListener("pointerup", (e) => {
+    if (picking && !picking.moved && !whole()) { const w = win.b - win.a; setWindow(math.window(across(e) - w / 2, w)); }
+    picking = null;
+  });
+  $("sp-over").addEventListener("pointercancel", () => { picking = null; });
+
+  $("sp-zin").addEventListener("click", () => zoomBy(1 / 2));
+  $("sp-zout").addEventListener("click", () => zoomBy(2));
+  $("sp-zfit").addEventListener("click", () => setWindow({a: 0, b: 1}));
+  $("sp-zmark").addEventListener("click", () => {
+    if (!head || marks[0] === null) return;
+    const w = Math.max(least(), Math.min(1 / 8, win.b - win.a));
+    setWindow(math.window(math.xOf(head, marks[0], 1, head.bins) - w / 2, w));
+  });
+  $("sp-band").addEventListener("change", tuneBand);
+
+  // The level range: following the band, or fixed so that two pictures compare.
+  function setLevels() {
+    const auto = $("sp-auto").checked;
+    if (auto) fixed = null;
+    else if (!fixed) fixed = (levels() || [-110, -30]).map((v, k) => 5 * (k ? Math.ceil(v / 5) : Math.floor(v / 5)));
+    else {
+      const next = [parseFloat($("sp-low").value), parseFloat($("sp-top").value)];
+      if (next.every((v) => Math.abs(v) <= 250) && next[1] - next[0] >= 5) fixed = next;
+    }
+    $("sp-fixed").hidden = auto;
+    [$("sp-low").value, $("sp-top").value] = fixed || ["", ""];
+    if (head) { paintWaterfall(); redraw(); }
+  }
+  for (const id of ["sp-auto", "sp-low", "sp-top"]) $(id).addEventListener("change", setLevels);
+
+  // What is on screen, for other scripts and the browser tests.
+  sdrbox.spectrum = {
+    view: () => (head ? {low: freqOf(0), high: freqOf(1), whole: whole()} : null),
+    levels,
+  };
 
   $("sp-source").addEventListener("change", () => {
     if (requested) {
@@ -451,7 +751,8 @@
   $("sp-chbw").addEventListener("input", redraw);
   $("sp-pk").addEventListener("click", () => {
     if (!head || !last) return;
-    marks[0] = math.binFreq(head, math.peak(last.db), last.db.length);
+    const n = last.db.length;  // of the bins whose middle is on screen
+    marks[0] = math.binFreq(head, math.peak(last.db, Math.ceil(win.a * n - 0.5), Math.floor(win.b * n - 0.5)), n);
     redraw();
   });
   $("sp-mclear").addEventListener("click", () => { marks[0] = marks[1] = null; redraw(); });
@@ -467,11 +768,11 @@
   });
   window.addEventListener("pagehide", () => { if (es) es.close(); });
 
+  new ResizeObserver(() => { if (head) show(); else if (!started) placeholder(); }).observe($("sp-wrap"));
   let lastLoad = Date.now();
   sdrbox.panels.push({
     async render() {
       // The radios' busy state changes with the stations; refresh now and then.
-      if (!started && $("sp-trace").clientWidth && $("sp-trace").width !== $("sp-trace").clientWidth) placeholder();
       if (Date.now() - lastLoad > 10000 && !es) { lastLoad = Date.now(); await loadSources(); }
     },
   });

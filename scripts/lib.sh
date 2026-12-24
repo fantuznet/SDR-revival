@@ -450,6 +450,36 @@ install_docker() {
   return 0
 }
 
+# The owner's own settings for the container (another image, more folders): a
+# Compose file merged over openwebrx/docker-compose.yml. Updates never write it.
+OWRX_LOCAL=${SDRBOX_OWRX_COMPOSE:-/etc/sdrbox/openwebrx.yml}
+
+# Set OWRX_FILES to the -f options for docker compose. Returns 1 when the
+# owner's file can't be used, so that nobody falls back to the stock image
+# without being told. The file decides what Docker runs as root: only root (or
+# whoever runs this) may be able to write it.
+# Usage: openwebrx_files <compose file>
+openwebrx_files() {
+  local owner mode
+  OWRX_FILES=(-f "$1")
+  [[ -e $OWRX_LOCAL || -L $OWRX_LOCAL ]] || return 0
+  if [[ ! -f $OWRX_LOCAL || -L $OWRX_LOCAL ]] ||
+     ! read -r owner mode < <(stat -c '%u %a' -- "$OWRX_LOCAL"); then
+    warn "$OWRX_LOCAL must be a regular Compose file, not a symbolic link"
+    return 1
+  fi
+  if [[ $owner != 0 && $owner != "$EUID" ]] || (( 8#$mode & 8#022 )); then
+    warn "$OWRX_LOCAL must belong to root and be writable by root only: sudo chown root: $OWRX_LOCAL; sudo chmod 644 $OWRX_LOCAL"
+    return 1
+  fi
+  OWRX_FILES+=(-f "$OWRX_LOCAL")
+  if ! docker compose "${OWRX_FILES[@]}" config -q; then
+    warn "docker compose can't use $OWRX_LOCAL (message above)"
+    return 1
+  fi
+  info "OpenWebRX+: your settings in $OWRX_LOCAL are applied on top"
+}
+
 # Bring the OpenWebRX+ container made from openwebrx/docker-compose.yml up to
 # date, touching it only when something it is made from changed (#116): the
 # service definition (image reference, ports, USB passthrough, volumes, which
@@ -460,12 +490,13 @@ install_docker() {
 # restarts OpenWebRX+ itself when it changes the device list there.
 # Usage: openwebrx_apply <compose file>. Returns 1 when Compose failed.
 openwebrx_apply() {
-  local compose=$1 want have ref img_want img_have before after running
-  local -a why=()
-  want=$(docker compose -f "$compose" config --hash openwebrx 2>/dev/null | awk '$1 == "openwebrx" {print $2}')
+  local want have ref img_want img_have before after running
+  local -a why=() OWRX_FILES=()
+  openwebrx_files "$1" || return 1
+  want=$(docker compose "${OWRX_FILES[@]}" config --hash openwebrx 2>/dev/null | awk '$1 == "openwebrx" {print $2}')
   have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' openwebrx 2>/dev/null)
   [[ -n $want && $want == "$have" ]] || why+=("service definition")
-  ref=$(docker compose -f "$compose" config --images 2>/dev/null | head -n1)
+  ref=$(docker compose "${OWRX_FILES[@]}" config --images 2>/dev/null | head -n1)
   img_want=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)
   img_have=$(docker inspect -f '{{.Image}}' openwebrx 2>/dev/null)
   if [[ -z $img_want ]]; then why+=("image ${ref:-?} not on this box yet")
@@ -483,7 +514,7 @@ openwebrx_apply() {
   reasons=$(printf '%s, ' "${why[@]}")
   info "OpenWebRX+ changed (${reasons%, }): applying it with docker compose"
   before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' openwebrx 2>/dev/null)
-  docker compose -f "$compose" up -d --remove-orphans >/dev/null 2>&1 || return 1
+  docker compose "${OWRX_FILES[@]}" up -d --remove-orphans >/dev/null 2>&1 || return 1
   after=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' openwebrx 2>/dev/null)
   if [[ -n $before && $before == "$after" ]]; then
     ok "OpenWebRX+ container already matched; Compose left it running"

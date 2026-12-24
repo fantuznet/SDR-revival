@@ -136,7 +136,7 @@ jobs:
         env:
           DISTRO: ${{ matrix.distro }}
           ARCH: ${{ matrix.arch }}
-          REGISTRY: ${{ vars.CI_REGISTRY || 'public.ecr.aws/docker/library' }}
+          REGISTRY: ${{ vars.CI_REGISTRY || (github.run_attempt == '2' && 'public.ecr.aws/docker/library') || 'mirror.gcr.io/library' }}
         run: |
           case "$DISTRO" in
             debian) image=$REGISTRY/debian:trixie; keyring=debian-archive-keyring ;;

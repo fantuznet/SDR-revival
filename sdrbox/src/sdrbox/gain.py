@@ -37,12 +37,14 @@ refinement after traffic.
       hackrf_rx_amp: false    # let the tuner try the HackRF's RF amp
       trial_hours: 6
       min_messages: 30
+      dc_calibration: true    # bladeRF 1: remove its DC offset at every start
 
 The dashboard's Gain panel changes these too (kept in the gain store).
 
     sdrbox gain show                       stored settings per radio and band
     sdrbox gain stages hackrf              the radio's stages, ranges, ladder
     sdrbox gain tune airspy 137.9M         quick tune now (radio must be free)
+    sdrbox gain calibrate bladerf 1090M    remove a bladeRF 1's DC offset now
     sdrbox gain pin hackrf 2m LNA=32,VGA=20,AMP=0
     sdrbox gain unpin hackrf 2m
     sdrbox gain forget hackrf [2m]
@@ -61,11 +63,13 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Any
 
-from . import biastee, gainmodel, gainstore, oscompat, sdrdsp_jobs
+from . import biastee, dccal, gainmodel, gainstore, oscompat, sdrdsp_jobs
 from .config import ConfigError, DeviceSpec, Station
 from .extensions import Extension
-from .inventory import Device
+from .inventory import Device, SimulatedBackend
+from .leases import DeviceBusy
 from .processio import bounded_communicate, run_control
+from .txguard import automation_session
 from .units import format_hz, parse_freq
 
 RUNS = ("decoder", "recorder", "sdrdsp")
@@ -314,7 +318,22 @@ def _field_names(cls) -> set[str]:
     return {f.name for f in fields(cls)}
 
 
-def launch(path: Path, out=sys.stdout, execute=None, runner=None) -> int:
+def calibrate_dc(store, plan: dict, dev: Device, spec: DeviceSpec, setting, say, runner=None):
+    """Remove the radio's DC offset at this band and gain. Never stops the station."""
+    where = (store, plan["radio"], plan["driver"], plan["band_key"])
+    try:
+        res = dccal.run(dev, spec, plan["freq"] + plan["offset"], setting, runner)
+    except dccal.NotNeeded:
+        return
+    except (dccal.CalError, gainmodel.GainError) as exc:
+        gainstore.save_dc(*where, None, str(exc))
+        say(f"warning: the DC offset stays, calibration failed ({exc})")
+        return
+    gainstore.save_dc(*where, res)
+    say(f"DC offset removed for {plan['band']} (I {res['i']}, Q {res['q']})")
+
+
+def launch(path: Path, out=sys.stdout, execute=None, runner=None, calibrator=None) -> int:
     """`sdrbox gain launch PLAN`: what the supervisor runs for a tuned station."""
     from . import commands
 
@@ -371,6 +390,8 @@ def launch(path: Path, out=sys.stdout, execute=None, runner=None) -> int:
         st, extra_env = apply_setting(st, driver, setting)
         env.update(extra_env)
         say(f"{gainmodel.label(driver, setting)} ({source})")
+    if dccal.wanted(plan["policy"], dev, st):
+        calibrate_dc(store, plan, dev, spec, setting if setting else st.gain, say, calibrator)
     argv = commands.build(st, dev, spec, settings)
     gainstore.set_applied(
         store,
@@ -430,6 +451,9 @@ class Gain(Extension):
     def policy(self) -> dict:
         return self.store.policy(self.section)
 
+    def _simulated(self) -> bool:
+        return self.manager.settings.demo or isinstance(self.manager.backend, SimulatedBackend)
+
     def attach(self, manager) -> None:
         manager.launch_hooks.append(self.hook)
         manager.subscribe("message", self._message)
@@ -448,6 +472,10 @@ class Gain(Extension):
         if tunable(st, dev):
             return argv
         policy = self.policy()
+        if self._simulated():
+            # Persist the decision in the launch plan, also for simulated
+            # inventories with real-looking serials and demo jobs disabled.
+            policy = {**policy, "dc_calibration": False}
         driver = dev.driver
         band, bkey, freq, offset = where(st, resolved.spec)
         rungs = ladder_for(driver, policy)
@@ -465,7 +493,8 @@ class Gain(Extension):
             )
         except gainmodel.GainError as exc:
             raise ConfigError(f"station {st.name!r}: gain_stages: {exc}") from None
-        if dec.setting is None and not dec.needs_tune:
+        calibrate = dccal.wanted(policy, dev, st)
+        if dec.setting is None and not dec.needs_tune and not calibrate:
             gainstore.set_applied(self.store, st.name, None)
             return argv
         plan = {
@@ -719,6 +748,8 @@ class Gain(Extension):
                         "method": rec.get("method"),
                         "measure": rec.get("measure"),
                         "failed": rec.get("failed"),
+                        "dc": rec.get("dc"),
+                        "dc_failed": rec.get("dc_failed"),
                         "steps": rec.get("steps") or [],
                         "traffic": {
                             lab: {
@@ -760,6 +791,7 @@ class Gain(Extension):
                     "driver": driver,
                     "key": key,
                     "present": r.device is not None,
+                    "calibrates": not self._simulated() and dccal.wanted(policy, r.device),
                     "stages": [s.as_dict() for s in gainmodel.stages(driver)],
                     "defaults": gainmodel._DEFAULTS[driver],
                     "agc": gainmodel.AGC_NOTE[driver],
@@ -871,17 +903,106 @@ class Gain(Extension):
         }
         return self.last_tune
 
-    def _run_slot(self, argv: list[str], timeout: float) -> dict:
-        from .invent import PanelError
+    @contextlib.contextmanager
+    def _calibration_lease(self, device, resolved, pause):
+        """Hold the receiver for both CLI calls and respect later Stop/Free requests."""
+        m = self.manager
+        key, owner = resolved.device.key, "gain calibration"
+        job = station = lease = None
+        restarted = []
+        try:
+            with automation_session(m) as tx, m._lock:
+                if m.resolved.get(device) != resolved:
+                    raise GainError("receiver changed, refresh the panel")
+                if tx or resolved.device.get("in_use") or self.slot.busy():
+                    raise GainError(f"{device} is busy")
+                active = m.supervisor.active_on(key)
+                if active:
+                    current = active[0]
+                    if (
+                        not pause
+                        or current.edge_iq
+                        or not current.restart
+                        or current.state in ("held", "stopping")
+                        or m.leases.holds(key) != 1
+                    ):
+                        raise GainError(f"{device} is busy with {current.name}, stop it first")
+                    station = m.station(current.name)
+                    if not station or station.device != device:
+                        raise GainError("station changed, refresh the panel")
+                    job = m._stop_job(current.name)
+                    m.emit("stopped", station=current.name)
+                if m.leases.holder(key):
+                    raise GainError(f"{device} is busy with {m.leases.holder(key)}")
+                lease = m.leases.acquire(key, owner)
+            yield restarted
+        except DeviceBusy as exc:
+            raise GainError(f"{device} is busy: {exc}") from None
+        finally:
+            with automation_session(m) as tx, m._lock:
+                if lease:
+                    m.leases.release(key, owner, lease)
+                if (
+                    job
+                    and not tx
+                    and not self._stop.is_set()
+                    and job.name not in m.stopped
+                    and device not in m.freed
+                    and m.station(job.name) == station
+                    and m.resolved.get(device) == resolved
+                    and m.supervisor.get(job.name) is job
+                    and not m.leases.holder(key)
+                ):
+                    self._restart(job.name)
+                    if any(j.name == job.name for j in m.supervisor.active_on(key)):
+                        restarted.append(job.name)
 
-        sdrdsp_dir = self.manager.settings.sdrdsp_dir
+    def calibrate_now(self, device: str, freq_text: Any, pause: bool = False) -> dict:
+        """Remove a bladeRF 1's DC offset for the band of freq now (dashboard),
+        with the band's pinned or tuned gain."""
+        r, driver = self.resolve(device)
+        if r.device is None:
+            raise GainError(f"{device}: {r.problem}")
+        if self._simulated() or not dccal.wanted(self.policy(), r.device):
+            raise GainError(
+                f"{device}: calibration needs an enabled local bladeRF Classic with a hardware serial"
+            )
+        try:
+            freq = float(parse_freq(str(freq_text)))
+        except ValueError as exc:
+            raise GainError(str(exc)) from None
+        offset = int(r.spec.upconverter or 0)
+        band = gainmodel.band_of(freq)
+        bkey = gainstore.band_key(
+            band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
+        )
+        rec = self.store.record(r.device.key, bkey)
+        where = (self.store, r.device.key, driver, bkey)
+        try:
+            setting = rec.get("pin") or rec.get("best")
+            dccal.argv(r.device, r.spec, freq + offset, setting)  # validate before pausing
+            with self._calibration_lease(device, r, pause) as restarted:
+                res = dccal.run(r.device, r.spec, freq + offset, setting, self._popen("DC"))
+                gainstore.save_dc(*where, res)
+        except dccal.CalError as exc:
+            if not isinstance(exc, dccal.NotNeeded):
+                gainstore.save_dc(*where, None, str(exc))
+            raise GainError(f"{device}: {exc}") from None
+        return {"device": device, "band_key": bkey, "restarted": restarted, **res}
+
+    def _run_slot(self, argv: list[str], timeout: float) -> dict:
+        return run_tune(argv, self.manager.settings.sdrdsp_dir, timeout, self._popen("gain tune"))
+
+    def _popen(self, label: str):
+        """Runs one radio program at a time, which Cancel on the dashboard can end."""
+        from .invent import PanelError
 
         def popen(a, **kw):
             t = kw.pop("timeout")
             try:
                 proc = self.slot.start(
                     a,
-                    "gain tune",
+                    label,
                     False,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -903,10 +1024,10 @@ class Gain(Extension):
             if result.timed_out:
                 raise subprocess.TimeoutExpired(a, t)
             if result.error:
-                raise GainError(f"gain tune output refused: {result.error}")
+                raise GainError(f"{label} output refused: {result.error}")
             return subprocess.CompletedProcess(a, result.returncode, result.stdout, result.stderr)
 
-        return run_tune(argv, sdrdsp_dir, timeout, popen)
+        return popen
 
     def pin(self, device: str, band_key: str, setting: Any) -> dict:
         r, driver = self.resolve(device)
@@ -961,6 +1082,16 @@ class Gain(Extension):
                 b.get("freq", ""),
                 str(b.get("mode", "quick")),
                 bool(b.get("pause")),
+            )
+
+        @app.post("/api/gain/calibrate")
+        async def calibrate(b: dict = Body(default={})):  # noqa: B008
+            return await asyncio.to_thread(
+                answer,
+                self.calibrate_now,
+                str(b.get("device", "")),
+                b.get("freq", ""),
+                b.get("pause") is True,
             )
 
         @app.post("/api/gain/cancel")
@@ -1041,6 +1172,9 @@ def parse_setting(text: str) -> Any:
 def cmd_gain(args, out) -> int:
     from . import config as cfg
 
+    if args.gain_cmd in ("calibrate", "launch") and getattr(args, "simulate", None) is not None:
+        out.write("error: hardware calibration and launch are unavailable with --simulate\n")
+        return 2
     if args.gain_cmd == "launch":
         return launch(Path(args.plan), out)
     if args.gain_cmd == "stages":
@@ -1131,7 +1265,7 @@ def cmd_gain(args, out) -> int:
         ok = gainstore.forget(store, r.device.key, args.band)
         out.write("forgotten\n" if ok else "nothing stored\n")
         return 0
-    # tune
+    # tune, calibrate
     policy = store.policy(conf.sections.get("autotune"))
     freq = float(parse_freq(args.freq))
     offset = int(r.spec.upconverter or 0)
@@ -1139,6 +1273,21 @@ def cmd_gain(args, out) -> int:
     bkey = gainstore.band_key(
         band, gainmodel.path_tag(offset, biastee.device_settings(r.spec, driver))
     )
+    if args.gain_cmd == "calibrate":
+        if r.device.get("in_use") or not dccal.wanted(policy, r.device):
+            out.write(
+                "error: calibration needs an enabled idle local bladeRF Classic with a hardware serial\n"
+            )
+            return 2
+        rec = store.record(r.device.key, bkey)
+        try:
+            res = dccal.run(r.device, r.spec, freq + offset, rec.get("pin") or rec.get("best"))
+        except dccal.CalError as exc:
+            out.write(f"error: {exc}\n")
+            return 1
+        gainstore.save_dc(store, r.device.key, driver, bkey, res)
+        out.write(f"{args.device} {bkey}: DC offset removed (I {res['i']}, Q {res['q']})\n")
+        return 0
     rungs = ladder_for(driver, policy)
     cands = candidates(driver, rungs)
     argv = tune_argv(
@@ -1183,6 +1332,11 @@ def add_commands(sub) -> None:
     tu.add_argument("device")
     tu.add_argument("freq")
     tu.add_argument("--full", action="store_true", help="every step, across the band")
+    ca = g.add_parser(
+        "calibrate", help="remove a bladeRF 1's DC offset at a frequency now (radio must be free)"
+    )
+    ca.add_argument("device")
+    ca.add_argument("freq")
     pi = g.add_parser("pin", help="fix a setting for a radio and band")
     pi.add_argument("device")
     pi.add_argument("band", help="band key as `sdrbox gain show` lists it, e.g. 2m")
@@ -1195,5 +1349,5 @@ def add_commands(sub) -> None:
     fo.add_argument("band", nargs="?")
     la = g.add_parser("launch", help="(internal) tune if needed, then run a station")
     la.add_argument("plan")
-    for sp in (sh, stg, tu, pi, un, fo, la):
+    for sp in (sh, stg, tu, ca, pi, un, fo, la):
         sp.set_defaults(func=cmd_gain)

@@ -209,9 +209,36 @@ The **Live spectrum** panel shows a radio's band as it is now: the power
 spectrum on top (with peak hold and the radio's stations marked) and a
 waterfall scrolling under it, up to 10 rows a second. Pick a radio, type the
 centre frequency in MHz, pick the width (sample rate) and the FFT size, and
-press **Start**. Move the pointer over it to read frequency and level;
-double-click to centre there. A recording from the capture workbench plays
-the same way, at its own speed, in a loop.
+press **Start**. Or choose a **Band**: it starts at once in the middle of the
+band, as narrow as still shows all of it, or as wide as the radio goes. Bands
+that the radio cannot tune are greyed out. Move the pointer over the picture
+to read frequency and level. Double-click retunes the radio to centre there. A
+recording from the capture workbench plays the same way, at its own speed, in
+a loop.
+
+### Zoom
+
+The strip above the trace always shows the whole span. Drag across a part of
+it to look closer, drag that part to move it, drag its edges to change the
+width or click elsewhere to jump there. On the trace and the waterfall,
+Ctrl + wheel (⌘ on a Mac) or two fingers zoom around the pointer and a drag
+moves. With the trace in focus, `+` and `−` zoom, the arrow keys move and
+`Home` or `0` shows everything. **to marker 1** looks closely at the marker.
+
+Zooming does not touch the radio or the other pages that show it. The
+waterfall redraws its last 260 rows at the new zoom. When a pixel covers
+several bins, the trace shows the strongest and the weakest of them, so a
+narrow carrier stays visible at any zoom. **Peak** looks only at what is on
+screen. **CSV** always holds the whole span.
+
+Detail comes from the FFT size. At 2.4 MS/s, 1,024 bins are 2.3 kHz apart
+and 16,384 bins are 146 Hz apart. A larger FFT needs more samples for each
+row, so rows come more slowly at low sample rates.
+
+**auto levels** lets the colour range follow the band. Untick it and type the
+lowest and highest dB to compare two bands or antennas with the same colours.
+
+### Levels, markers and averaging
 
 **Gain** takes a number of dB, or stays empty for the radio's automatic gain.
 Under automatic gain the levels move with the band, so the panel says so;
@@ -267,7 +294,7 @@ sampling at 10 MS/s without a word, which would put every signal at the
 wrong place. Spectrum and gain tuning require the driver to confirm the
 requested sample rate within 1 Hz.
 
-![Live spectrum of a simulated 2 m band: carriers, an FM voice channel, packet bursts and a sweeping weak carrier](img/live-spectrum.png)
+![Live spectrum of a simulated 2 m band, zoomed in on a part of it: the strip on top shows the whole span, the red line holds the strongest levels](img/live-spectrum.png)
 
 Only one program can open a radio, so:
 
@@ -670,11 +697,19 @@ stations file's `location:`. Pick a band (80 m to 2.4 GHz) or type a
 frequency, a radius (2 to 40 km) and the detail, then a layer: the
 quietness score, total noise, man-made noise from land use, power lines and
 railways, the strongest transmitter in the band, front-end overload from all
-strong signals, WiFi density, or the ITU-R P.372 environment. Hover a cell
+strong signals, WiFi density (or only the places where somebody counted), or the
+ITU-R P.372 environment. Hover a cell
 for every layer at that spot. On top: the box (cross), the suggested quiet
 sites (numbered, also listed with a map link), transmitters (triangles,
-filled when they are in the band) and lines. A strip shows the box's spot
+filled when they are in the band; mobile base stations are small dots) and
+lines. Hover a transmitter for its name, channels and power. A strip shows the box's spot
 across all the bands.
+
+Zoom with **+** and **−** on the map, Ctrl + wheel, a double-click, two
+fingers or the keyboard, and drag to move. **Map this view** calculates the
+map again for the area on screen
+([zoom, move and pick a spot](rf-map.md#zoom-move-and-pick-a-spot)). The
+settings beside the map fold away and stay as you left them in this browser.
 
 The heatmap is built from what the box knows about the area: open data
 (see [Open data for the area](#open-data-for-the-area)) and your own
@@ -698,9 +733,8 @@ unchanged area can [reuse a computed map](rf-map.md#revisit-a-map).
 
 ### Open data for the area
 
-The line under the map controls says what the box holds for the map on
-screen: how many areas, how much of this map they cover and how old the
-data is.
+The **Open data** section says what the box holds for the map on screen: how
+many areas, how much of this map they cover and how old the data is.
 
 - **HAM repeaters and sites** can
   [download HearHam](rf-map.md#find-nearby-repeaters-without-a-csv) once
@@ -708,8 +742,8 @@ data is.
   on the map and in a table. This lookup sends no coordinates to HearHam.
 - **Get open data for this area** asks OpenStreetMap's Overpass service
   once for the masts (with their FM, DAB, TV or mobile tags), airports,
-  navaids, radars, power lines, substations, electrified railways and land
-  use of the area (the chosen radius around the box or the spot, up to
+  navaids, radars, power lines, substations, electrified railways and trams,
+  wind turbines, solar plants and land use of the area (the chosen radius around the box or the spot, up to
   40 km), and keeps the answer on the box. Every map of that area is then
   computed from the box's own copy, offline too. Several areas are kept
   side by side (home, a hilltop, a club site); a map uses every area that
@@ -718,6 +752,11 @@ data is.
   by itself (each request is deliberate: Overpass is a shared, free
   service with [fair-use limits](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances),
   and the request tells it where the box is).
+- **Swiss radio and TV transmitters** and **Swiss mobile base stations**,
+  offered for maps in Switzerland, download OFCOM's public
+  [registers](rf-map.md#official-registers) once: real channels and powers
+  instead of guesses. The whole file is fetched, so the server does not
+  learn which part interests you.
 - **Import a file…** adds a transmitter or repeater list CSV, an OpenCelliD or WiGLE
   export (WiFi counts only are kept), or an Overpass JSON answer. Imports
   add to what is there (the same transmitter twice counts once); **replace
@@ -734,12 +773,34 @@ panel is always where the panel reads it; `sdrdsp rfmap fetch` run by hand
 as another user lands in that user's folder unless `--dir` points at the
 box's store. `GET /api/rfmap/data?lat=&lon=&radius=`,
 `POST /api/rfmap/fetch` `{"lat", "lon", "radius"}`,
+`POST /api/rfmap/register` `{"id": "ch-broadcast"}`,
 `POST /api/rfmap/import?kind=repeaters|transmitters|opencellid|wigle|overpass|measurements&replace=0`
 (streamed file body, 2 MiB for repeaters or up to 64 MiB otherwise),
 `DELETE /api/rfmap/data/<area or kind>`,
 `GET /api/rfmap/query?lat=&lon=&radius=`.
 One fetch, import or other store mutation runs at a time; a concurrent import
 is rejected before its request body is read.
+
+### WiFi: counted, not guessed
+
+Without a count the WiFi layer shows what is typical of the land use and says
+so. The **WiFi** section replaces that with real numbers:
+
+- **Count with this box's WiFi card** asks the box's own card (not this
+  device's) how many networks it hears, and keeps the number at the box, at
+  this device or where you click. The box needs a WiFi card and `nmcli` or
+  `iw`.
+- **Ask WiGLE for this map** asks wigle.net, with your own free account, how
+  many networks others have seen in each of 25 squares. **remember on the
+  box** keeps the token in a file that only sdrbox's user can read. **Forget
+  the account** deletes it.
+- A WiGLE export from the phone app goes through **Import a file…**, packed
+  or not.
+
+Only numbers are kept, never names or addresses of access points. What each
+way sends and how counts and estimates combine:
+[WiFi networks](rf-map.md#wifi-networks). `GET|POST /api/rfmap/wifi`,
+`GET|POST|DELETE /api/rfmap/wigle`.
 
 ### Measured points: a real survey
 
@@ -811,8 +872,9 @@ Refresh after a receiver or station change. See [regional repeaters and profiles
 
 ### Surveying another spot
 
-**Pick a spot…** turns the canvas into a plain map (see below); click a
-place and **Map this spot** draws the RF map around it instead of around
+**Pick a spot…** turns the panel into a plain map (see below). Click a
+place, or type coordinates, a locator or a map link under **Go to**, and
+**Map this spot** draws the RF map around it instead of around
 the box, for a site you plan to visit or a field day. A note says which
 spot is shown; **Back to the box** returns. The box's position does not
 change. Get or import the open data for the spot as for the box.
@@ -855,9 +917,10 @@ one tile (204 No Content when there is none).
 
 ### Setting the box's position, and the other stations
 
-**Pick a spot…** turns the canvas into a plain map: drag to move
-it, use the wheel or **+**/**−** to zoom, click a place (or type
-lat and lon, or **Use this device's position**, which browsers allow only
+**Pick a spot…** turns the panel into a plain map: drag to move
+it, use the wheel or **+**/**−** to zoom, click a place (or type it under
+**Go to**: coordinates, a Maidenhead locator or a link from a map site; or
+**Use this device's position**, which browsers allow only
 over https or on localhost). **Map this spot** surveys it without moving the
 box ([above](#surveying-another-spot)); **Save as position** writes the stations file's
 `location:` (a backup goes to the backup folder, as for station edits; it
@@ -1072,8 +1135,8 @@ pages open in a LAN browser cannot drive the dashboard.
 | `PUT /api/stations/{name}` | add or change a station: `{"station": {...}, "rename_from": "old"}` |
 | `DELETE /api/stations/{name}` | delete a station |
 | `GET /api/auth`, `POST /api/login`, `POST /api/logout` | login state, log in with `{"token": ...}`, log out |
-| `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations) and recordings for the live spectrum |
-| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
+| `GET /api/spectrum/sources` | radios (free or why not, default tuning, their stations and bands) and recordings for the live spectrum |
+| `GET /api/spectrum/stream?source=device:{name}&freq=&rate=&bins=&fps=&gain=&average=` | server-sent events `start`, `row`, `end`, `error` ([live spectrum](#live-spectrum)); `source=capture:{id}` plays a recording. `bins` is a power of two up to 16384; `gain` is `auto` or -20 to 130 dB; `average` is 1 to 32 FFTs per row (default 4). `start` carries `units` (`dBFS`), `enbw_bins`, `gain` and `average` |
 | `GET /api/spectrum` | the views running now, their pages and rows |
 | `GET /api/gain`; `POST /api/gain/tune`, `/pin`, `/unpin`, `/forget`, `/policy`, `/cancel` | gain stages, stored settings per radio and band, tuning, pins and the auto-tune policy ([gain](gain.md)) |
 | `GET /api/calibration` | clock history and drift per radio, antenna ranking ([calibration](calibration.md)) |
@@ -1103,6 +1166,9 @@ pages open in a LAN browser cannot drive the dashboard.
 | `POST /api/rfmap/terrain/cancel`, `POST /api/rfmap/cancel` | stop a terrain download or map calculation, respectively |
 | `GET /api/rfmap/radios`, `POST /api/rfmap/measure`, `GET /api/rfmap/measurements.csv` | measured points: radios for a reading, one reading here, every reading as CSV ([Measured points](#measured-points-a-real-survey)) |
 | `GET /api/rfmap/data`, `POST /api/rfmap/fetch`, `POST /api/rfmap/import?kind=`, `DELETE /api/rfmap/data/{name}`, `GET /api/rfmap/query` | the RF map's open data: what is kept, get an area once, import a file, forget, the Overpass query for an offline box ([Open data for the area](#open-data-for-the-area)) |
+| `POST /api/rfmap/register` `{"id"}` | download an official transmitter register (`ch-broadcast`, `ch-mobile`) once ([registers](rf-map.md#official-registers)) |
+| `GET /api/rfmap/wifi`, `POST /api/rfmap/wifi` | can the box's WiFi card count networks; count now and keep the number ([WiFi](#wifi-counted-not-guessed)) |
+| `GET`, `POST`, `DELETE /api/rfmap/wigle` | is a WiGLE account remembered; ask WiGLE for this map's counts; forget the account |
 | `GET /api/sensors?window=&min_count=&tpms=&hidden=`, `POST /api/sensors/name` | ISM sensors with readings, min/max, trend and chart; name or hide one ([Sensors panel](#sensors-panel)) |
 | `GET /api/callsigns?window=&q=&all=`, `GET /api/callsigns/{call}`, `GET /api/callsigns/export.csv`, `POST /api/callsigns/note` | callsigns heard, one callsign's messages, CSV, notes and stars ([Callsign log](#callsign-log)) |
 | `GET /api/recordings`, `GET /api/recordings/items?folder=&sort=` | data disk, recordings per folder, one folder's recordings ([Clean up recordings](#clean-up-recordings)) |

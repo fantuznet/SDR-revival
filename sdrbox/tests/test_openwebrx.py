@@ -62,6 +62,24 @@ def test_fit_fixed_values():
     assert ow.fit(prof, ow.DEVICE_TYPES["hackrf"]) == (100_000_000, 1_000_000)
 
 
+def test_fit_keeps_a_bladerf_off_its_own_dc_offset():
+    blade, airspy = ow.DEVICE_TYPES["bladerf"], ow.DEVICE_TYPES["airspy"]
+    assert ow.fit(ow.CATALOGUE["aprs"], blade) == (144_910_000, 2_000_000)  # outside the band
+    assert ow.fit(ow.CATALOGUE["ism433"], blade) == (434_170_000, 4_000_000)  # 2 MS/s: no room
+    assert ow.fit(ow.CATALOGUE["aprs"], airspy)[0] == 144_800_000
+    fixed = ow.Profile("x", "X", 1, 2, 1, "am", 1, center=100_000_000)
+    assert ow.fit(fixed, blade)[0] == 100_000_000  # chosen by the user
+    for prof in ow.CATALOGUE.values():
+        # fm-low fills the whole view; ADS-B and DAB+ are wider than a shift.
+        if prof.center is not None or prof.id in ("fm-low", *ow.DC_WIDE):
+            continue
+        center, rate = ow.fit(prof, blade)
+        assert abs(center - prof.start_freq) >= 100_000, prof.id
+        if prof.high - prof.low <= rate * 0.9:  # still the whole band
+            assert center - rate * 0.45 <= prof.low, prof.id
+            assert prof.high <= center + rate * 0.45, prof.id
+
+
 def test_catalogue_is_sane_on_every_device():
     for prof in ow.CATALOGUE.values():
         assert prof.low <= prof.start_freq <= prof.high, prof.id
@@ -321,6 +339,13 @@ def test_render_bladerf_xb200():
     st, spec = station({"driver": "bladerf"}, **owrx(["2m"]))
     with pytest.raises(ow.RenderError, match="XB-200"):
         ow.render_device(st, spec, BLADE, ow.BridgeConfig())
+
+
+def test_render_bladerf_keeps_a_custom_band_at_the_tuning_limit():
+    st, spec = station({"driver": "bladerf"}, **owrx(["edge"]))
+    profile = ow.Profile("edge", "Edge", 3_799_900_000, 3_800_000_000, 3_799_950_000, "am", 1)
+    entry, _ = ow.render_device(st, spec, BLADE, ow.BridgeConfig(profiles={"edge": profile}))
+    assert entry["profiles"]["edge"]["center_freq"] == 3_799_800_000
 
 
 def test_render_bladerf_starts_with_a_fixed_gain():

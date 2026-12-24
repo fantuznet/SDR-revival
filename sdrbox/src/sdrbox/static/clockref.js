@@ -37,8 +37,8 @@
   function radios(res) {
     const table = $("clk-radios");
     table.replaceChildren();
-    const head = el("tr");
-    for (const h of ["Radio", "Expected clock", "Observation", "Read", "Comparison", "Detail"]) head.appendChild(el("th", h));
+    const head = el("tr"), names = ["Radio", "Expected clock", "Observation", "Read", "Comparison", "Detail"];
+    for (const h of names) head.appendChild(el("th", h));
     table.appendChild(head);
     if (!res.devices.length) {
       const tr = el("tr");
@@ -96,6 +96,7 @@
       if (res.limits[d.driver]) detail.appendChild(el("div", res.limits[d.driver], "muted"));
       if (d.note) detail.appendChild(el("div", d.note, d.agrees === false ? "warn-text" : "muted"));
       tr.appendChild(detail);
+      [...tr.cells].forEach((td, k) => { td.dataset.label = names[k]; });  // a phone shows them in place of the header
       table.appendChild(tr);
     }
   }
