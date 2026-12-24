@@ -271,7 +271,7 @@ def soapy_sweep_lines(
     if soapy is None:
         import SoapySDR as soapy
 
-    from ..devices import DEVICES, driver_settings
+    from ..devices import DEVICES, bypass_unused_xb200, driver_settings
 
     dev = DEVICES[spec.kind]
     rate = float(hw.get("rate") or SWEEP_RATE.get(spec.kind, dev.default_rate))
@@ -281,6 +281,7 @@ def soapy_sweep_lines(
     sdr = soapy.Device(spec.soapy_args())
     for k, v in settings.items():
         sdr.writeSetting(k, str(v))
+    bypass_unused_xb200(sdr, spec.kind, lo + up, settings)
     sdr.setSampleRate(rx, 0, rate)
     gain = dev.default_gain if hw.get("gain") is None else float(hw["gain"])
     if sdr.hasGainMode(rx, 0):

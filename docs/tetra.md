@@ -6,11 +6,18 @@ reads only what every TETRA base station broadcasts in the clear so that
 terminals can find and join it. The decoder is the box's own
 (`sdrdsp/tetra/`, numpy only). OpenWebRX+ has no TETRA decoder.
 
-Evidence level (see [support-levels.md](support-levels.md)): implemented
-and tested on **synthetic signals only**. The generator's bit stream is
-checked against [osmo-tetra](https://osmocom.org/projects/tetra/wiki)'s
-`tetra-rx`, an independent decoder, in CI. **Not yet tried on a real TETRA
-signal**.
+Evidence level (see [support-levels.md](support-levels.md)): tested on
+synthetic signals, whose bit stream
+[osmo-tetra](https://osmocom.org/projects/tetra/wiki)'s `tetra-rx`, an
+independent decoder, also reads in CI, and **on real signals on 2026-12-24**.
+A bladeRF x115 (5 MS/s, gain 45 dB, 4 s per recording) found four Swiss
+networks on 13 carriers between 420 and 431 MHz. Up to 213 synchronisation bursts
+per main carrier passed their checksum, with SYSINFO on each. The eight
+main carrier readings put the radio's error at 0.13 to 0.21 ppm, except one weak
+carrier next to a strong one (-0.24 ppm). A DAB+ measurement minutes
+later gave 0.17 ppm. The 10 MHz GPS clock was not connected that day, and
+no second decoder has read these recordings
+([#200](https://github.com/fantuznet/sdr-revival/issues/200)).
 
 ## What it reads, and what it never reads
 
@@ -115,7 +122,10 @@ sdrdsp tetra verify scan.json --source recording --radio hackrf --gain-db 32 --g
 ```
 
 The sign matches the scan. A measured frequency above the advertised
-main carrier gives a positive error. The verifier recomputes ppm from
+main carrier gives a positive error. `sdrbox calibrate ppm` and
+`sdrdsp calibrate dab` report the error of the radio's **clock**, which has
+the opposite sign: a slow clock (-0.17) makes every signal read high
+(+0.17). Turn the sign around before using their result here. The verifier recomputes ppm from
 those two frequencies for each main carrier with at least two valid BSCH
 decodes, MCC/MNC and SYSINFO. It ignores the scan's rounded ppm summary.
 Check the reported network against the expected network separately.
@@ -166,8 +176,6 @@ Ideas taken: osmo-tetra's soft bit stream format for interoperability
 
 ## Not yet
 
-* A test on a real TETRA signal
-  ([#200](https://github.com/fantuznet/sdr-revival/issues/200)).
 * Neighbour cells, D-NWRK-BROADCAST
   ([#201](https://github.com/fantuznet/sdr-revival/issues/201)), and the
   security class details in the extended services element

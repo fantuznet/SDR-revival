@@ -16,9 +16,9 @@ checks from observations on a named radio and clock.
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
 | P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Make [writes survive an interruption](https://github.com/fantuznet/SDR-revival/issues/242). |
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
-| P1 · TETRA | Verify sync, MCC/MNC and SYSINFO on an authorised recording. Compare each main carrier with an independent reference within 0.5 ppm. |
+| P1 · TETRA | Done on 2026-12-24 with a bladeRF x115: sync, MCC/MNC, SYSINFO and main carriers within 0.5 ppm of a DAB+ reference ([results](tetra.md)). |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
-| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. |
+| P2 · DMR | Check [the channel scan and the live monitor](dmr.md) on a [known repeater](https://github.com/fantuznet/sdr-revival/issues/235) with the box's own radios. Recording an idle repeater passed on 2026-12-24. A call and live reception are still open. |
 
 ## v0.19.0 hardware reliability and precision timing
 
@@ -47,10 +47,10 @@ precede any proposal for scheduled transmission.
 
 ## Baseline in v0.21.0
 
-[SDR box v0.21.0](releases/v0.21.0.md) repairs bladeRF flashing, adds the DMR
-network scan and live monitor, binds clock backups to one clock and makes the
-XB-200 an explicit choice. The next field checks are bladeRF flashing on a
-real x115 ([#241](https://github.com/fantuznet/SDR-revival/issues/241)) and a
+[SDR box v0.21.0](releases/v0.21.0.md) repairs bladeRF flashing and
+reception, adds the DMR network scan and live monitor, binds clock backups
+to one clock and makes the XB-200 an explicit choice. The next field checks
+are bladeRF flashing on a real x115 ([#241](https://github.com/fantuznet/SDR-revival/issues/241)) and a
 known DMR repeater
 ([#235](https://github.com/fantuznet/SDR-revival/issues/235)).
 

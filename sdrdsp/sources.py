@@ -106,7 +106,7 @@ def open_source(
     if freq is None:
         raise ValueError("a frequency is needed for hardware sources")
     tuned = freq + upconverter
-    from .devices import check_tuning, driver_settings
+    from .devices import bypass_unused_xb200, check_tuning, driver_settings
 
     merged = driver_settings({**dev.settings, **(settings or {})})
 
@@ -116,6 +116,7 @@ def open_source(
     widen(src, rate)
     for key, value in merged.items():
         src.write_setting(key, str(value))
+    bypass_unused_xb200(src, spec.kind, tuned, merged)
     src.set_sample_rate(0, rate)
     if bandwidth:
         src.set_bandwidth(0, bandwidth)

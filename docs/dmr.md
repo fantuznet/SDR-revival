@@ -12,10 +12,13 @@ one public off-air sample. [DSDcc](https://github.com/f4exb/dsdcc), an
 independent decoder, reads the made-up signal in CI, and both agree on
 the DMR repeater sample in DSDcc's source package: colour code 4, slot 1
 idle, slot 2 in use. The box also reads its calls as clear. That sample is
-audio after the FM detector, turned back into IQ for the test. The live
+audio after the FM detector, turned back into IQ for the test. On
+2026-12-24 a bladeRF x115 (2.5 MS/s, gain 45 dB) recorded an **amateur
+repeater**: listed at its frequency with the published colour code,
+10.5 dB over the noise, 131 syncs in 4 s, readable share 1.0. Both slots
+were idle, so a call and its time slot are still unchecked. The live
 monitor has run on made-up signals, replayed recordings of them and
-simulated radios. **Neither a recording nor live reception from the box's
-own radios has been checked yet**
+simulated radios, **not yet on the box's own radios**
 ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 
 ## What it reads, and what it never reads
@@ -203,7 +206,8 @@ slot as the common language of the CI check, and its sample recording.
 
 ## Not yet
 
-* A check of recordings and live reception on the box's own radios
+* A call on a known repeater, with its time slot checked against a DMR
+  radio, and live reception on the box's own radios
   ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 * Names for vendor trunking systems. The scan reports the maker only
   ([#237](https://github.com/fantuznet/sdr-revival/issues/237)).

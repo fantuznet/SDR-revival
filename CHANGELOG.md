@@ -15,9 +15,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [0.21.0] - 2026-12-24
 
-[SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing, lists
-the DMR networks around you live or from a recording, and asks before it
-assumes an XB-200 is fitted.
+[SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing and
+reception, lists the DMR networks around you live or from a recording, and
+asks before it assumes an XB-200 is fitted.
 
 ### Added
 
@@ -72,6 +72,16 @@ assumes an XB-200 is fitted.
 - [GPSDO comparison](docs/bodnar-comparison.md) now explains how to select
   a packaged or installed helper when source scripts cannot load the shared
   HID module. The child process retains its isolated environment.
+- A bladeRF 1 with an old FPGA image (before 0.7.0) starts in OpenWebRX+.
+  It has no automatic gain, so the device failed at once. Without `gain:`
+  the station now starts at 30 dB ([#246](https://github.com/fantuznet/SDR-revival/issues/246)).
+- After reception through the XB-200 below 300 MHz, `sdrdsp` hears 300 MHz
+  and up again without `--setting xb200=auto`
+  ([#247](https://github.com/fantuznet/SDR-revival/issues/247), [docs/bladerf.md](docs/bladerf.md)).
+- `build-debs.sh --install` says when OpenWebRX+ has no login for sdrbox,
+  which live removal needs ([#248](https://github.com/fantuznet/SDR-revival/issues/248)).
+- `sdrdsp tetra scan` counts a cell once, not once per carrier.
+- The TETRA and DMR guides describe the first results on real signals.
 - The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
   jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
   Leave J62 disconnected with the XB-200 fitted

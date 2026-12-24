@@ -138,8 +138,11 @@ remove routes (`sdrbox/tests/test_openwebrx.py`), and in CI against the
 pinned OpenWebRX+ container (`scripts/ci/owrx-admin-test.sh`: it removes one
 device live and checks that the other device, the settings and another admin
 session are untouched; the job only warns when Docker Hub refuses the image).
-Not yet tried on a box with real radios. A failed live removal falls back to
-the restart and says so in the Decoded feed.
+On a real box with one radio (2026-12-24), a station start waited while a
+listener was connected, and the bridge asked for the single restart about
+16 s after the listener left. Live removal has not been tried with real radios yet
+([#204](https://github.com/fantuznet/SDR-revival/issues/204)). A failed live
+removal falls back to the restart and says so in the Decoded feed.
 
 ## Check listener continuity
 
@@ -258,7 +261,10 @@ openwebrx:
 `sdrbox serve --openwebrx-settings FILE` overrides the path;
 `--no-openwebrx-bridge` turns the bridge off.
 
-A station's `gain` becomes `rf_gain`, and `direct_sampling` (on the station
+A station's `gain` becomes `rf_gain`. Without one, a bladeRF gets a fixed
+30 dB, because a bladeRF 1 with an FPGA image older than 0.7.0 has no
+automatic gain and OpenWebRX+ then gives up on the device.
+`gain: agc` asks for automatic gain anyway. Also, `direct_sampling` (on the station
 or in the device's `options`) becomes the OpenWebRX+ field of the same name.
 `bias_tee` (on the station, or on the device as `bias_tee:` or the old
 `options: {biastee: true}`) becomes OpenWebRX+'s `bias_tee` field; on an
