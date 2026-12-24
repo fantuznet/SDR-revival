@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -777,3 +778,202 @@ def test_status_spots_an_fpga_that_is_not_the_pc_file(pc):
         "-> FPGA 0.6.0 is not the PC's image (stored in flash?): "
         "sudo sdrbox firmware erase-autoload" in text
     )
+
+
+# -------------------------------------------------- OpenWebRX+ USB packet sizes (#258)
+
+
+def web_stations(tmp_path, match="driver: bladerf", run="openwebrx"):
+    path = tmp_path / "stations.yaml"
+    path.write_text(
+        f"devices:\n  b: {{match: {{{match}}}}}\n"
+        f"stations:\n  web: {{device: b, run: {run}, profiles: [ham], autostart: false}}\n"
+    )
+    return str(path)
+
+
+def web_runner(reply=(0, "installed 0.2022.11-1"), *, firmware="2.4.0", lib="2.6.0"):
+    base = runner(info(fw_version=firmware, lib=lib, fpga="0.14.0 (configured by USB host)"))
+
+    def run(argv, timeout):
+        if argv[0] != "docker":
+            return base(argv, timeout)
+        assert timeout <= 5
+        assert argv[:7] == [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "exec",
+            "--user",
+            "65534:65534",
+            "openwebrx",
+        ]
+        assert "/usr/bin/dpkg-query" in argv and argv[-1] == "libbladerf2"
+        assert not set(argv).intersection({"sh", "bash", "bladeRF-cli", "sudo"})
+        base.calls.append(list(argv))
+        return reply
+
+    run.calls = base.calls
+    return run
+
+
+def test_openwebrx_old_library_suppresses_host_only_upgrade_advice(pc, tmp_path):
+    config = web_stations(tmp_path)
+    put(pc.share, OLD)
+    run = web_runner()
+    text = status(run, config=config)
+    assert "flash bladerf-fx3" not in text and "install bladerf-hosted" not in text
+    assert "OpenWebRX+" in text and "2.4.1" in text and "#258" in text
+    assert "host tools 2.6.0" in text and "#256" in text
+    assert sum(cmd[0] == "docker" for cmd in run.calls) == 1
+    row = json.loads(status(web_runner(), config=config, json=True))["radios"][0]
+    assert row["openwebrx_libbladerf"] == "2.4.1" and row["tools"] == "2.6.0"
+    assert row["latest"] == "v2.6.0" and row["fpga_latest"] == "v0.16.0"
+    assert "flash" not in row["action"] and not row["fpga_action"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (127, "docker is not installed"),
+        (124, "timed out"),
+        (1, "permission denied: secret"),
+        (1, "installed 0.2025.10-2"),
+        (0, "not-installed 0.2025.10-2"),
+        (0, "installed 0.2025.10-2\ninstalled 0.2022.11-1"),
+        (0, "installed 0.2025.10~rc1-2"),
+        (0, "installed 0.2099.12-3"),
+        (0, "installed 0.2025.10-2" + "x" * 128),
+    ],
+)
+def test_unknown_web_library_never_claims_an_old_or_verified_version(pc, tmp_path, reply):
+    run = web_runner(reply)
+    text = status(run, config=web_stations(tmp_path))
+    assert "libbladeRF version unknown" in text and "secret" not in text
+    assert "flash bladerf-fx3" not in text and "install bladerf-hosted" not in text
+    assert "package indicates" not in text
+
+
+def test_compatible_web_package_keeps_normal_host_advice(pc, tmp_path):
+    run = web_runner((0, "installed 0.2025.10-2~bpo12+1\n"))
+    row = json.loads(status(run, config=web_stations(tmp_path), json=True))["radios"][0]
+    assert row["openwebrx_libbladerf"] == "2.6.0"
+    assert "flash bladerf-fx3" in row["action"]
+    assert "install bladerf-hosted" in row["fpga_action"]
+
+
+@pytest.mark.parametrize(
+    ("match", "job"),
+    [
+        ("driver: airspy", "openwebrx"),
+        (f"driver: airspy, serial: {SERIAL}", "openwebrx"),
+        (f"serial: {SERIAL}, node: roof", "openwebrx"),
+        ("serial: deadbeef", "openwebrx"),
+        ("driver: bladerf, node: roof", "openwebrx"),
+        ("driver: bladerf, remote: tcp://edge:55132", "openwebrx"),
+        ("driver: bladerf, serial: deadbeef", "openwebrx"),
+        ("driver: bladerf", "free"),
+    ],
+)
+def test_unrelated_stations_never_access_docker(pc, tmp_path, match, job):
+    run = web_runner()
+    config = web_stations(tmp_path, match, job)
+    row = json.loads(status(run, config=config, json=True))["radios"][0]
+    assert row["openwebrx_libbladerf"] is None and "flash bladerf-fx3" in row["action"]
+    assert not any(cmd[0] == "docker" for cmd in run.calls)
+
+
+def test_one_container_query_for_multiple_radios(tmp_path):
+    run = web_runner()
+    conf = fw.station_config(web_stations(tmp_path))
+    assert blade.openwebrx_libraries(conf, [SERIAL, "second"], run) == {
+        SERIAL: "2.4.1",
+        "second": "2.4.1",
+    }
+    assert len(run.calls) == 1
+
+
+def test_serial_only_openwebrx_station_still_checks_the_matching_bladerf(pc, tmp_path):
+    config = web_stations(tmp_path, f"serial: {SERIAL}")
+    text = status(web_runner(), config=config)
+    assert "package indicates libbladeRF 2.4.1" in text and "flash bladerf-fx3" not in text
+    out = io.StringIO()
+    opts = args(target="bladerf-fx3", config=config, dry_run=True)
+    assert fw.cmd_flash(opts, out, web_runner(), pc.fetch) == 0
+    assert "warning: OpenWebRX+" in out.getvalue()
+
+
+def test_shared_install_checks_offline_web_radio_despite_another_connected_radio(pc, tmp_path):
+    config = web_stations(tmp_path, "driver: bladerf, serial: deadbeef")
+    run = web_runner(firmware="2.6.0")
+    out = io.StringIO()
+    opts = args(config=config, size="x115", dry_run=True)
+    assert fw.cmd_install(opts, out, run, lambda url: NEW) == 0
+    assert "warning: OpenWebRX+ package indicates libbladeRF 2.4.1" in out.getvalue()
+    assert not pc.etc.exists()
+
+
+def test_unreadable_web_assignments_keep_advice_cautious_and_private(pc, tmp_path):
+    config = tmp_path / "stations.yaml"
+    config.write_text("password: [secret\n")
+    run = web_runner()
+    text = status(run, config=str(config))
+    assert "stations file" in text and "secret" not in text
+    assert "libbladeRF version unknown" in text and "flash bladerf-fx3" not in text
+    assert not any(cmd[0] == "docker" for cmd in run.calls)
+
+
+def test_timed_out_query_does_not_discard_station_match(tmp_path):
+    def timeout(argv, seconds):
+        raise subprocess.TimeoutExpired(argv, seconds)
+
+    config = web_stations(tmp_path, f"driver: bladerf, serial: {SERIAL}")
+    assert blade.openwebrx_libraries(fw.station_config(config), [SERIAL], timeout) == {SERIAL: ""}
+
+
+def test_current_fx3_and_old_web_library_warn_even_on_older_host(pc, tmp_path):
+    config = web_stations(tmp_path, f"driver: bladerf, serial: {SERIAL}")
+    run = web_runner((0, "installed 0.2024.05-1"), firmware="2.5.0", lib="2.5.0")
+    text = status(run, config=config)
+    assert "package indicates libbladeRF 2.5.0" in text and "false overflows" in text
+    assert "FX3 up to date" not in text
+    assert "#258" not in status(web_runner(lib="2.5.0"), config=config)
+
+
+def test_web_warning_precedes_flash_confirmation_without_overriding_it(pc, tmp_path):
+    config = web_stations(tmp_path)
+    out = io.StringIO()
+    run = web_runner()
+
+    def decline(prompt):
+        assert "warning: OpenWebRX+" in out.getvalue() and "#258" in out.getvalue()
+        return "no"
+
+    opts = args(target="bladerf-fx3", config=config, ignore_bundle=True)
+    assert fw.cmd_flash(opts, out, run, pc.fetch, ask=decline) == 3
+    assert not any("-f" in cmd or "flash_backup" in cmd[-1] for cmd in run.calls)
+    opts.confirm = SERIAL[-4:]
+    opts.no_backup = True
+    assert fw.cmd_flash(opts, io.StringIO(), run, pc.fetch) == 0
+    assert "-f" in run.calls[-1]
+
+
+@pytest.mark.parametrize("command", [fw.cmd_flash, fw.cmd_load, fw.cmd_install])
+def test_hosted_image_previews_warn_with_no_docker_access(pc, tmp_path, command):
+    config = web_stations(tmp_path)
+    run = web_runner((1, "permission denied"), firmware="2.6.0")
+    out = io.StringIO()
+    assert command(args(config=config, dry_run=True), out, run, lambda url: NEW) == 0, (
+        out.getvalue()
+    )
+    assert "warning: OpenWebRX+ libbladeRF version unknown" in out.getvalue()
+    assert not any("-L" in cmd or "-l" in cmd for cmd in run.calls)
+    assert not pc.etc.exists()
+
+
+def test_older_fx3_preview_does_not_need_a_container(pc, tmp_path):
+    run = web_runner()
+    opts = args(target="bladerf-fx3", tag="v2.4.0", config=web_stations(tmp_path), dry_run=True)
+    out = io.StringIO()
+    assert fw.cmd_flash(opts, out, run, pc.fetch) == 0
+    assert "#258" not in out.getvalue() and not any(cmd[0] == "docker" for cmd in run.calls)

@@ -61,6 +61,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import airspy_cal
+from . import config as cfg
+from .fileio import read_regular_bytes
 from .firmware_steps import run_live, run_step
 from .processio import run_control
 
@@ -70,6 +72,7 @@ Ask = Callable[[str], str]
 
 API = "https://api.github.com/repos/{repo}/releases"
 MAX_DOWNLOAD = 64 * 1024 * 1024  # Mayhem's firmware zip is 8 MB, HackRF's tarball 26 MB
+MAX_STATIONS_BYTES = 1024 * 1024
 
 
 # Boards an image is built for. "one" is the HackRF One, with or without a
@@ -1004,15 +1007,23 @@ def _same_serial(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a.endswith(b) or b.endswith(a))
 
 
-def clock_config_notes(radios: list[Radio], config_path: str | None) -> list[str]:
-    """Stations file says `clock: external`, but the radio is not on the reference."""
-    from . import config as cfg
+def station_config(config_path: str | None) -> cfg.Config | None:
+    """One bounded snapshot for both clock and firmware advice. None means unreadable."""
+    import yaml
 
     path = Path(config_path) if config_path else Path(cfg.DEFAULT_PATH)
     try:
-        conf = cfg.load(path) if path.exists() else None
-    except Exception:  # a broken stations file is reported by `sdrbox check`
-        return []
+        if path == Path(cfg.DEFAULT_PATH) and not path.exists():
+            return cfg.Config({}, {})  # standalone firmware tools, no stations file
+        raw = read_regular_bytes(path, MAX_STATIONS_BYTES).data
+        return cfg.parse(yaml.safe_load(raw) or {})
+    except Exception:  # `sdrbox check` diagnoses broken configs, which can contain credentials
+        return None
+
+
+def clock_config_notes(radios: list[Radio], config_path: str | cfg.Config | None) -> list[str]:
+    """Stations file says `clock: external`, but the radio is not on the reference."""
+    conf = config_path if isinstance(config_path, cfg.Config) else station_config(config_path)
     if conf is None:
         return []
     from . import clockref
@@ -1050,7 +1061,13 @@ def cmd_status(
     radios, notes = detect(runner, sysfs, proc)
     probe_clocks(radios, runner)
     remember_clocks(radios)
-    notes.extend(clock_config_notes(radios, getattr(args, "config", None)))
+    conf = station_config(getattr(args, "config", None))
+    if conf is not None:
+        notes.extend(clock_config_notes(radios, conf))
+    elif any(r.kind == "bladerf" for r in radios):
+        notes.append(
+            "Cannot check OpenWebRX+ assignments. Check the stations file with sdrbox check."
+        )
     latest: dict[str, str] = {}
     if not args.offline:
         for name in {r.target for r in radios if r.target}:
@@ -1099,7 +1116,8 @@ def cmd_status(
             }
         )
     # bladeRF versions come from sdrbox's catalogue of Nuand's pages: no lookup.
-    rows += bladerf.status_rows(radios)
+    serials = [r.serial for r in radios if r.kind == "bladerf"]
+    rows += bladerf.status_rows(radios, bladerf.openwebrx_libraries(conf, serials, runner))
     if args.json:
         out.write(json.dumps({"radios": rows, "notes": notes}, indent=2) + "\n")
         return 0
@@ -1115,6 +1133,11 @@ def cmd_status(
             f"  -> {row['action'] or 'offline'}\n"
         )
         if row["kind"] == "bladerf":
+            if row["openwebrx_libbladerf"] is not None:
+                out.write(
+                    f"  OpenWebRX+ libbladeRF (Debian package): "
+                    f"{row['openwebrx_libbladerf'] or 'unknown'}\n"
+                )
             src = {"flash": " (autoloaded from flash)", "host": " (loaded by the PC)"}
             said = row["fpga_reports"]
             out.write(
