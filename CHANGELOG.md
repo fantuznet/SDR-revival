@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.21.0] - 2026-12-24
+
+[SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing, lists
+the DMR networks around you live or from a recording, and asks before it
+assumes an XB-200 is fitted.
+
 ### Added
 
 - `sdrdsp dmr networks` and **Decoders → DMR networks → Find channels** list

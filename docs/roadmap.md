@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.20.0 priorities
+## v0.21.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock.
@@ -14,6 +14,7 @@ checks from observations on a named radio and clock.
 | --- | --- |
 | P0 · Clock identity and lock | Refuse commands on ambiguous or placeholder serials. Display the receiver fix separately from the clock GPS and PLL flags. Investigate [firmware 1.17](https://github.com/fantuznet/SDR-revival/issues/207) with the vendor before a firmware change. |
 | P1 · Clock qualification | Compare settings and flags on the [LBE-1418](https://github.com/fantuznet/SDR-revival/issues/191) and [142x family](bodnar-142x.md) with independent reads. Physical writes need a separate isolated bench decision. |
+| P1 · bladeRF flashing | Update the FX3 firmware and store an FPGA on a [real x115](https://github.com/fantuznet/SDR-revival/issues/241). Make [writes survive an interruption](https://github.com/fantuznet/SDR-revival/issues/242). |
 | P1 · Listener continuity | Match the [bridge report](openwebrx-devices.md) against real audio and restart logs. Verify one restart after the listener leaves or the configured deadline expires. |
 | P1 · TETRA | Verify sync, MCC/MNC and SYSINFO on an authorised recording. Compare each main carrier with an independent reference within 0.5 ppm. |
 | P1 · Reliability | Keep the kiosk responsive during a catalogue scan. Cover both worker expiry and delayed responses within the TDOA deadline. |
@@ -44,13 +45,20 @@ bearings, conducted band-edge measurements and physical voltage checks
 need field evidence. Read-only transmit history and offline preview
 precede any proposal for scheduled transmission.
 
-## Baseline in v0.20.0
+## Baseline in v0.21.0
+
+[SDR box v0.21.0](releases/v0.21.0.md) repairs bladeRF flashing, adds the DMR
+network scan and live monitor, binds clock backups to one clock and makes the
+XB-200 an explicit choice. The next field checks are bladeRF flashing on a
+real x115 ([#241](https://github.com/fantuznet/SDR-revival/issues/241)) and a
+known DMR repeater
+([#235](https://github.com/fantuznet/SDR-revival/issues/235)).
 
 [SDR box v0.20.0](releases/v0.20.0.md) adds GPSDO identity checks,
 a receiver query in the clock panel, OpenWebRX+ continuity reports,
-verification of TETRA scans and a DMR recording check. The next field
-checks cover clock readings, uninterrupted audio during a station change
-and comparison against authorised recordings.
+verification of TETRA scans and a DMR recording check. Clock readings,
+uninterrupted audio during a station change and comparison against
+authorised recordings still need field checks.
 
 [SDR box v0.19.1](releases/v0.19.1.md) makes the DAB+ clock check hold when
 two transmitters take turns, reads satellites from an LBE-1418 on request and

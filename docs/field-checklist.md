@@ -188,7 +188,7 @@ serial in place of `SERIAL`. Keep simulation off for physical checks.
 [Known repeater #235](https://github.com/fantuznet/sdr-revival/issues/235) ·
 [DMR guide](dmr.md)
 
-This needs a build newer than 0.20.0.
+This needs SDR box 0.21.0 or later.
 
 - [ ] Run **Decoders → DMR networks → Run self-test** for a synthetic
   baseline.
