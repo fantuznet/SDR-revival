@@ -13,6 +13,9 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- [GPSDO comparison](docs/bodnar-comparison.md) now explains how to select
+  a packaged or installed helper when source scripts cannot load the shared
+  HID module. The child process retains its isolated environment.
 - The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
   jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
   Leave J62 disconnected with the XB-200 fitted

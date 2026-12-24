@@ -12,13 +12,25 @@ still need independent verification.
   as your usual account. The selected clock must expose a serial number
   and a Linux `/dev/hidrawN` device. Use a valid stations file. If it
   names a GPSDO serial, select the same device in both commands.
-- Supply a trusted, executable copy of [fantuz/lbgpsdo](https://github.com/fantuz/lbgpsdo)
-  with the `detail --json` interface from [its first pull request](https://github.com/fantuz/lbgpsdo/pull/1).
-  Keep this GPL-licensed utility separate from SDR box. Use the helper's
-  installation instructions for the Python `hid` package and HIDAPI.
-  Its interpreter must be able to import `hid` without a user site,
-  virtual environment activation or `PYTHONPATH`. A wrapper with an
-  absolute interpreter path can select a dedicated virtual environment.
+- Use the absolute path to a trusted executable from a verified
+  [Linux release](https://github.com/fantuz/lbgpsdo/releases), or the
+  console script installed in a dedicated virtual environment, such as
+  `/opt/clock-venv/bin/lbgpsdo`. The Linux archives bundle their HID binding.
+  For a Python install, use a fresh environment with `hidapi`. Installing
+  both `hid` and `hidapi` can make the import ambiguous.
+- Keep this GPL-licensed companion separate from SDR box. Starting with
+  lbgpsdo 0.4.7 the raw Python scripts need a sibling module named
+  `lbgpsdo_hid`. The comparison intentionally ignores `PYTHONPATH` and
+  user site packages and sets `PYTHONSAFEPATH=1`. On Python 3.11 and later
+  this also excludes the script directory. Use the installed executable
+  if you see an import error. Keep those isolation settings in place.
+
+Test the path without opening USB. Replace the example path with the
+absolute path to your installed helper.
+
+```sh
+(cd / && env -i PATH=/bin:/usr/bin LC_ALL=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 /opt/lbgpsdo/lbgpsdo --version)
+```
 
 ## Run a comparison
 
@@ -27,15 +39,15 @@ Omit `--serial` when there is only one clock.
 
 ```sh
 sdrbox gpsdo status
-sdrbox gpsdo compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
-sdrbox gpsdo --serial G42610 compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
-sdrbox gpsdo --json compare --lbgpsdo /opt/lbgpsdo/lbgpsdo.py
+sdrbox gpsdo compare --lbgpsdo /opt/lbgpsdo/lbgpsdo
+sdrbox gpsdo --serial G42610 compare --lbgpsdo /opt/lbgpsdo/lbgpsdo
+sdrbox gpsdo --json compare --lbgpsdo /opt/lbgpsdo/lbgpsdo
 ```
 
 For an LBE-1420, 1421 or 1423 use the matching companion tool instead.
 
 ```sh
-sdrbox gpsdo --json compare --lbe142x /opt/lbgpsdo/lbe142x.py
+sdrbox gpsdo --json compare --lbe142x /opt/lbgpsdo/lbe142x
 ```
 
 Each reader requests the numbered status report once. JSON includes
@@ -48,7 +60,8 @@ comparison deliberately covers only the three verified flag definitions.
 
 The CLI closes the native handle before running the helper once with
 `detail --json`, the selected serial and the device path. Only this
-explicit command invokes the helper. Its arguments request read-only
+explicit command invokes the helper. The redacted `report --json` output
+omits identity fields and cannot replace `detail --json` here. Its arguments request read-only
 operations. Choose the executable carefully because it runs with the
 caller's permissions. The helper receives a minimal environment, no
 terminal input, four seconds of runtime, up to 16 KiB on standard output
