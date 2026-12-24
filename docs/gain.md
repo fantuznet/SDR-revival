@@ -53,7 +53,8 @@ gain_stages: {lna: 6, rxvga1: 30, rxvga2: 9} # bladeRF
 
 Values snap to the radio's steps. Stages left out keep the programs'
 usual defaults. Every program gets the same setting: the tools that open
-the radio themselves get their own flags (rtl_433 `-g`, readsb `--gain`,
+the radio themselves get their own flags (rtl_433 `-g` except on a bladeRF,
+where sdrdsp opens the radio for it, readsb `--gain`,
 `--hackrf-vgagain`, AIS-catcher `-gr`/`-gm`/`-gf`, bladeRF_adsb lna and
 VGAs, airspy_adsb and acarsdec the nearest linearity step), and sdrdsp
 sets each SoapySDR gain element from `$SDRDSP_GAIN_ELEMENTS`.

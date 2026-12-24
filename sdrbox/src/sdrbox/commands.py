@@ -425,14 +425,52 @@ def _dump1090(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[s
     ]
 
 
-# rtl_433 asks for 250 kS/s, which only an RTL-SDR (and a bladeRF) can do:
+# rtl_433 asks for 250 kS/s, which only an RTL-SDR can do directly:
 # the slowest rate each other radio runs at. Airspy R2 2.5M (Mini: 3M), HackRF
 # 2M (its lowest with the baseband filter), set `rate:` to change it.
 RTL433_RATE = {"airspy": 2_500_000, "hackrf": 2_000_000}
 RTL433_RATES = {"airspy": (2_500_000, 3_000_000, 6_000_000, 10_000_000)}
 
 
+# On a bladeRF, rtl_433 reads a slice cut out beside the radio's DC offset.
+RTL433_SLICE, RTL433_SLICE_MAX = 250_000, 2_000_000
+
+
+def _rtl_433_bladerf(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    """`sdrdsp iq | rtl_433`. rtl_433 looks for pulses in the signal's level and
+    tunes right on the sensors, where a bladeRF adds a constant about ten times
+    its noise: weak and medium signals vanish in it. So tune beside them, as for
+    AIS and ACARS. Automatic level: rtl_433's fixed one misses weak sensors."""
+    width = st.rate or RTL433_SLICE  # what rtl_433 reads, as on the other radios
+    if width > RTL433_SLICE_MAX:
+        raise CommandError(
+            f"station {st.name!r}: on a bladeRF rtl_433 reads up to "
+            f"{RTL433_SLICE_MAX / 1e6:g}M, not {width}"
+        )
+    beside = max(DC_OFFSET_HZ, width // 2 + 100_000)
+    # The slice has to end within 80 % of the sampled band: the filter's edges.
+    need = max(FM_PIPE_RATE["bladerf"], int((beside + width / 2) / 0.4))
+    consumer = [
+        *("rtl_433", "-r", "cs16:-", "-f", str(st.freq), "-s", str(width), "-Y", "autolevel"),
+        *("-M", "time:iso", "-M", "level", "-F", "json"),
+        *(str(a) for a in st.extra.get("args", [])),
+    ]
+    return _sdrdsp_pipe(
+        replace(st, rate=-(-need // width) * width),
+        dev,
+        spec,
+        s,
+        command="iq",
+        freq=st.freq or 0,
+        tail=["--channel", str(width), "--out", oscompat.sample_out()],
+        consumer=shlex.join(consumer),
+        dc_offset=beside,
+    )
+
+
 def _rtl_433(st: Station, dev: Device, spec: DeviceSpec, s: Settings) -> list[str]:
+    if dev.driver == "bladerf":
+        return _rtl_433_bladerf(st, dev, spec, s)
     # rtl_433 opens RTL sticks by ":serial" and anything else through SoapySDR.
     local_rtl = dev.driver == "rtlsdr" and not dev.remote
     target = f":{dev.serial}" if local_rtl else dev.soapy_args()

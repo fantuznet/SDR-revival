@@ -26,6 +26,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- Sensors (rtl_433) on a bladeRF: the radio's DC offset sat right on the
+  sensors and hid them. The radio now tunes 250 kHz beside them, as for pagers,
+  APRS, AIS and ACARS, and rtl_433 sets its detection level itself. Checked
+  with artificial signals, not yet on the air
+  ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal)).
 - ADS-B on a bladeRF no longer restarts in a loop with FX3 firmware 2.5.0 or
   later, which refuses Nuand's 2021 ADS-B FPGA image. The station then keeps
   the normal FPGA image and decodes on the PC. If the old image is still
