@@ -52,6 +52,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
   APRS, AIS and ACARS, and rtl_433 sets its detection level itself. Checked
   with artificial signals, not yet on the air
   ([docs/bladerf.md](docs/bladerf.md#why-decoders-tune-beside-the-signal)).
+- OpenWebRX+ on a bladeRF: 42 bands, among them APRS, ISM 433 and most ham
+  bands, are tuned beside the frequency they open on, because the radio's DC
+  offset hides weak signals at its centre. ISM 433 now samples at 4 MS/s. Not
+  yet checked on the air
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).
