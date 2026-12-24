@@ -1,0 +1,79 @@
+name: Start release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version on main, including the v prefix
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: start-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the release metadata on main
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the dispatch commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Harden against mirror and registry outages
+        uses: ./.github/actions/harden
+      - name: Match the stable tag to the version and dated changelog
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          python3 scripts/ci/release.py check --tag "$TAG"
+
+  tag:
+    name: Create an annotated tag and start the release workflow
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      # Deliberately no checkout or third-party actions in the write job.
+      - name: Require green push CI and the same main tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          runs="$repo/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
+          gh api "$runs" | jq -e --arg sha "$GITHUB_SHA" '
+            .workflow_runs[0] | .head_sha == $sha and .head_branch == "main"
+              and .event == "push" and .conclusion == "success"' >/dev/null ||
+            { echo "::error::The latest push CI for this commit must pass first"; exit 1; }
+          [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] ||
+            { echo "::error::main moved. Start again on the new commit"; exit 1; }
+
+          # POST only. Concurrent tag creation must fail without replacing the winner.
+          ref="refs/tags/$TAG"
+          existing=$(gh api "$repo/git/matching-refs/tags/$TAG" |
+            jq -er --arg ref "$ref" '[.[] | select(.ref == $ref)] | length')
+          if [[ "$existing" == 0 ]]; then
+            object=$(gh api --method POST "$repo/git/tags" -f tag="$TAG" \
+              -f message="SDR box ${TAG#v}" -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+            gh api --method POST "$repo/git/refs" -f ref="$ref" -f sha="$object" --silent
+          elif [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            echo "::error::Tag already exists. Inspect the original Release run"
+            exit 1
+          fi
+          # A retry can recover a failed dispatch only on the exact same commit.
+          [[ "$(gh api "$repo/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]] ||
+            { echo "::error::Tag does not resolve to the checked commit"; exit 1; }
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"

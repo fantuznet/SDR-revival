@@ -6,6 +6,9 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  # A tag created by GITHUB_TOKEN does not trigger push workflows.
+  # Start release dispatches this same pipeline on the new tag.
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   validate:
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     name: Validate tag, version and changelog
     runs-on: ubuntu-24.04
     timeout-minutes: 5
