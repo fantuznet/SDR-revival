@@ -92,6 +92,29 @@ restarts only when nothing gentler is safe:
 | Nothing in the device list changed (reformatted JSON, unrelated web edits) | Nothing. |
 | An install or update run | Recreates the container only when the compose file or image changed (`openwebrx_apply` in `scripts/lib.sh`). |
 
+**Your own container settings.** To run another OpenWebRX+ image, or to share
+more folders with it, write only the changes to `/etc/sdrbox/openwebrx.yml`:
+
+```yaml
+services:
+  openwebrx:
+    image: my-openwebrxplus:1.2.133
+    pull_policy: never          # the image exists only on this box
+```
+
+`sudo ./scripts/12-openwebrx.sh` applies it, and every update merges it over
+`openwebrx/docker-compose.yml` again. It must belong to root and be writable by
+root only, because it decides what Docker runs. If the file can't be used, the
+scripts say so and leave the container as it is. A `docker compose` command you
+type yourself needs both files (`-f`); with one file it puts the stock image
+back. Your image doesn't follow OpenWebRX+ updates: rebuild it when the pinned
+version changes.
+
+A bladeRF with FX3 firmware 2.5.0 or later needs this today. The pinned image
+has libbladeRF 2022.11, which loses 0.6 % of the samples with that firmware and
+fills the log with false overflow messages
+([#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+
 The dashboard's bridge panel shows the deadline for a held change and the
 last live removal. If the listener count becomes unavailable during a hold,
 the panel marks the last count as stale. The bridge checks again every 20

@@ -347,7 +347,7 @@ if [[ $WANT_DOCKER == 1 ]] && booted && have docker \
    && [[ -n $(docker ps -aq --filter name='^openwebrx$' --filter label=com.docker.compose.project 2>/dev/null) ]]; then
   info "Checking the OpenWebRX+ container against openwebrx/docker-compose.yml"
   openwebrx_apply ../openwebrx/docker-compose.yml \
-    || warn "Could not update the OpenWebRX+ container; by hand: cd openwebrx && docker compose up -d"
+    || warn "Could not update the OpenWebRX+ container; by hand: sudo ./scripts/12-openwebrx.sh"
   openwebrx_bridge_login
 fi
 

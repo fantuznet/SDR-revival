@@ -39,6 +39,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ can open a bladeRF that was just plugged in. Its container now
+  reads the box's FPGA images; before, it had none and failed until another
+  program had opened the radio
+  ([#257](https://github.com/fantuznet/SDR-revival/issues/257)).
+- An update no longer replaces your own OpenWebRX+ image with the stock one.
+  Put your changes in `/etc/sdrbox/openwebrx.yml`
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md),
+  [#258](https://github.com/fantuznet/SDR-revival/issues/258)).
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).
