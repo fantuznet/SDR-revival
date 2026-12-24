@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from sdrdsp import sigmf_io
-from sdrdsp.tetra import coding, mac, receiver, scan, synth
+from sdrdsp.tetra import coding, mac, mle, receiver, scan, synth
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -255,6 +255,11 @@ def test_invention_run_and_demo(tmp_path):
     meta = str(sigmf_io.write_samples(tmp_path / "r", x, 250e3, 420.1125e6))
     res = tetra_monitor.run(meta, {})
     assert res["tetra_carriers"] == 1 and res["networks"][0]["network"] == "228-12"
+    demo = tetra_monitor.demo()
+    row = next(c for c in demo["carriers"] if c["neighbours"])
+    assert len(row["neighbours"]) == 2 and row["security"] is None
+    assert [c["security"][:7] for c in demo["carriers"] if c["security"]] == ["class 3"]
+    assert set(row["neighbours"][0]) == {"main_carrier_hz", "location_area", "network", "load"}
     with pytest.raises(ValueError, match=r"1\.1 s"):
         tetra_monitor.run(str(sigmf_io.write_samples(tmp_path / "s", x[:100_000], 250e3, 0)), {})
     with pytest.raises(ValueError, match="max"):
@@ -292,3 +297,14 @@ def test_osmo_tetra_reads_our_signal(tmp_path):
     # And our own receiver reads the same bits after modulation.
     res = receiver.decode_iq(synth.iq(bits, 144e3, 0, 30), 144e3)
     assert res["network"]["mnc"] == 12
+    # The neighbour cells: whole in one slot, and in fragments over several frames.
+    for count in (1, 7):
+        near = [mle.Neighbour(i, 700 + i, la=i, mcc=208, mnc=2) for i in range(count)]
+        told = synth.Cell(dl_hz=420.1125e6, neighbours=near)
+        synth.slot_bits(told, 2.2, seed=9).tofile(path)
+        out = subprocess.run(
+            [_tetra_rx(), str(path)], capture_output=True, text=True, timeout=120
+        ).stdout
+        seen = set(re.findall(r"TL-SDU\(MLE\): ([01]+) D-NWRK BROADCAST", out))
+        want = [*mac.put(5, 3), *mle.Broadcast(neighbours=near).bits()]
+        assert seen == {"".join(map(str, want))}

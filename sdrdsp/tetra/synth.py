@@ -4,6 +4,7 @@ The generator builds real downlink timing (slots, frames, multiframes),
 synchronisation bursts with the network identity and SYSINFO, and normal
 bursts carrying either signalling (MAC-RESOURCE PDUs, a chosen share of
 them flagged encrypted, plus null PDUs) or random bits marked as traffic.
+A cell with neighbours announces them once per multiframe.
 Its bit stream can also be written one byte per bit, the input format of
 osmo-tetra's `tetra-rx`, which CI uses to check this encoder against an
 independent decoder.
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import coding, mac, phy
+from . import coding, mac, mle, phy
 
 MAX_SECONDS = 60.0
 MAX_RATE = 10e6
@@ -48,12 +49,17 @@ class Cell:
     encrypted_share: float = 0.0  # of MAC-RESOURCE PDUs
     traffic_share: float = 0.0  # of slots in frames 1-17
     busy_share: float = 0.5  # control slots with a PDU rather than a null PDU
+    security: mac.Security | None = None  # of a cell that offers encryption
+    neighbours: list[mle.Neighbour] = field(default_factory=list)
 
-    def sysinfo(self, hyperframe: int = 0) -> mac.SysInfo:
+    def sysinfo(self, hyperframe: int = 0, extended: bool = False) -> mac.SysInfo:
         band, carrier, offset = mac.carrier_fields(self.dl_hz)
         services = list(self.services)
-        if self.encrypted_share > 0 and mac.AIR_ENCRYPTION not in services:
+        if (self.encrypted_share > 0 or self.security) and mac.AIR_ENCRYPTION not in services:
             services.append(mac.AIR_ENCRYPTION)
+        option = {}
+        if extended and self.security:
+            option = {"option": mac.EXTENDED_SERVICES, "option_value": self.security.raw()}
         return mac.SysInfo(
             main_carrier=carrier,
             band=band,
@@ -65,6 +71,7 @@ class Cell:
             hyperframe=hyperframe,
             la=self.la,
             services=mac.services_mask(services),
+            **option,
         )
 
 
@@ -86,11 +93,17 @@ def slot_bits(cell: Cell, seconds: float, seed: int | None = 1, start_mn: int = 
     net = coding.scramble_seed(cell.mcc, cell.mnc, cell.colour)
     out = np.empty(n_slots * phy.SLOT_BITS, np.uint8)
     tn, fn, mn = 1, 1, start_mn
+    near = []  # the neighbour cells, on timeslot 1 from frame 1 on
+    if cell.neighbours:
+        near = mle.fragments(mle.sdu(mle.Broadcast(neighbours=cell.neighbours)), 268)
     for i in range(n_slots):
         if fn == 18 and tn in (4 - ((mn + 1) % 4), 4 - ((mn + 3) % 4)):
-            sync = mac.Sync(cell.mcc, cell.mnc, cell.colour, tn=tn, fn=fn, mn=mn)
+            sync = mac.Sync(
+                cell.mcc, cell.mnc, cell.colour, tn=tn, fn=fn, mn=mn, nwrk_broadcast=2 * bool(near)
+            )
+            info = cell.sysinfo(extended=mn % 3 == 2)  # the other options are sent more often
             blk1 = coding.BSCH.encode(np.array(sync.bits(), np.uint8), coding.BSCH_SEED)
-            blk2 = coding.SCH_HD.encode(np.array(cell.sysinfo().bits(), np.uint8), net)
+            blk2 = coding.SCH_HD.encode(np.array(info.bits(), np.uint8), net)
             bb = coding.scramble(coding.rm3014_encode(mac.AccessAssign().bits()), net)
             burst = phy.sync_burst(blk1, bb, blk2)
         elif fn == 18:
@@ -98,6 +111,10 @@ def slot_bits(cell: Cell, seconds: float, seed: int | None = 1, start_mn: int = 
             blk = coding.SCH_HD.encode(half, net)
             bb = coding.scramble(coding.rm3014_encode(mac.AccessAssign().bits()), net)
             burst = phy.normal_burst(blk, bb, blk, split=True)
+        elif tn == 1 and fn <= len(near):
+            blk = coding.SCH_F.encode(np.array(near[fn - 1], np.uint8), net)
+            bb = coding.scramble(coding.rm3014_encode(mac.AccessAssign().bits()), net)
+            burst = phy.normal_burst(blk[:216], bb, blk[216:], split=False)
         elif r.random() < cell.traffic_share:
             aach = mac.AccessAssign(header=1, field1=int(r.integers(4, 64)), field2=0)
             bb = coding.scramble(coding.rm3014_encode(aach.bits()), net)

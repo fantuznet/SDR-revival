@@ -11,6 +11,17 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **TETRA networks: neighbour cells and security class.** The monitor reads
+  the list of neighbour cells that a network broadcasts to every radio (main
+  carrier, location area, load), so one receiver sees the layout of the whole
+  network. It also names the security class a cell offers (1, 2 or 3) and
+  whether radios must authenticate. Still no addresses, messages or voice
+  ([docs/tetra.md](docs/tetra.md#neighbour-cells),
+  [#201](https://github.com/fantuznet/SDR-revival/issues/201),
+  [#202](https://github.com/fantuznet/SDR-revival/issues/202)).
+
 ### Fixed
 
 - **bladeRF 1: reception no longer stops after a moment.** The hosted FPGA

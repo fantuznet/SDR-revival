@@ -54,7 +54,13 @@ def _block(carriers, freq=420e6, rate=2.4e6):
     return {"event": "invent", "name": "tetra", "freq": freq, "rate": rate, "result": result}
 
 
-def _carrier(f, net="228-12", la=7, enc="clear: no air-interface encryption offered or seen"):
+def _near(f, la, net="228-12", load="low"):
+    return {"main_carrier_hz": f, "location_area": la, "network": net, "load": load}
+
+
+def _carrier(
+    f, net="228-12", la=7, enc="clear: no air-interface encryption offered or seen", **more
+):
     return {
         "frequency_hz": f,
         "tetra": True,
@@ -67,6 +73,7 @@ def _carrier(f, net="228-12", la=7, enc="clear: no air-interface encryption offe
         "encryption": enc,
         "traffic_share": 0.25,
         "level_db": 20.0,
+        **more,
     }
 
 
@@ -91,6 +98,8 @@ def test_live_results_fold_into_carriers_and_networks(box):
         "carriers": 2,
         "location_areas": [7, 8],
         "air_encryption": True,
+        "security": [],
+        "neighbours": [],
     }
     week = box.get("/api/tetra?hours=168").json()
     assert {n["network"] for n in week["networks"]} == {"228-12", "208-2"}
@@ -118,6 +127,26 @@ def test_a_day_lists_what_was_heard_hours_ago_while_the_monitor_runs(box, monkey
     res = box.get("/api/tetra").json()
     assert res["latest"] == {st: {"time": now - 1, "note": "no samples"}}
     assert res["scans"] == 137
+
+
+def test_neighbour_cells_and_security_class_outlast_the_scans_without_them(box):
+    """A cell says these every few seconds only: most 2.5 s scans come without."""
+    store, now, st = box.manager.message_store, time.time(), "invent-tetra@hackrf"
+    main = 420_112_500
+    said = {"security": "class 3 (changing keys)", "neighbours": [_near(421_500_000, 9)]}
+    later = {"neighbours": [_near(421_500_000, 9, load="high"), _near(420_512_500, 8)]}
+    store.add(st, _block([_carrier(main, **said), _carrier(420_512_500, la=8)]), now - 7200)
+    store.add(st, _block([_carrier(main, **later)]), now - 600)
+    store.add(st, _block([_carrier(main, security=None, neighbours=[])]), now - 5)
+    res = box.get("/api/tetra").json()
+    row = next(r for r in res["carriers"] if r["frequency_hz"] == main)
+    assert row["security"] == "class 3 (changing keys)" and "neighbours" not in row
+    (net,) = res["networks"]
+    assert net["security"] == ["class 3 (changing keys)"]
+    assert net["neighbours"] == [
+        {**_near(420_512_500, 8), "heard": True},
+        {**_near(421_500_000, 9, load="high"), "heard": False},
+    ]
 
 
 def test_no_store_still_answers(box):

@@ -952,9 +952,9 @@ python3 -m sdrdsp invent run trunk-id /srv/sdr/ch1.sigmf-meta --set offset=12500
 base station broadcasts in the clear so that terminals can find it, for
 every TETRA carrier in a wideband block: the network (country and network
 code, colour code), the cell (main carrier, uplink, location area, the
-services it offers and whether it offers air interface encryption), how
-many slots carry traffic and how much of the signalling is flagged
-encrypted. The full decoder and its limits are in [tetra.md](tetra.md);
+services and the security class it offers), the neighbour cells it
+announces, how many slots carry traffic and how much of the signalling is
+flagged encrypted. The full decoder and its limits are in [tetra.md](tetra.md);
 this is the same code as an experiment that a radio can run live.
 
 ```mermaid
@@ -962,7 +962,8 @@ flowchart LR
     rec["wideband block<br/>2-20 MS/s"] --> scan["raster channels<br/>above the noise"]
     scan --> sync["sync burst: BSCH<br/>MCC, MNC, colour code"]
     sync --> desc["descramble with<br/>the network identity"]
-    desc --> si["SYSINFO: carrier,<br/>LA, services"]
+    desc --> si["SYSINFO: carrier,<br/>LA, services, security"]
+    desc --> near["network broadcast:<br/>neighbour cells"]
     desc --> aach["slot use:<br/>control or traffic"]
     desc --> enc["PDU headers:<br/>clear or encrypted"]
 ```

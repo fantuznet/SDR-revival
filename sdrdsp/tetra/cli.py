@@ -11,8 +11,8 @@ python3 -m sdrdsp record airspy 420M --rate 10M --seconds 4 --out /srv/sdr/tetra
 python3 -m sdrdsp record rtlsdr 420.5M --rate 2.4M --seconds 4 --out /srv/sdr/tetra
 
 What it reads: the network (country and network code, colour code), the
-cell (main carrier, uplink, location area, services offered, whether air
-interface encryption is offered), how busy the carrier is (control or
+cell (main carrier, uplink, location area, services offered, security
+class), the neighbour cells it announces to everybody, how busy the carrier is (control or
 traffic slots) and how much of the signalling is encrypted. What it never
 reads: voice, short data messages, who is talking (addresses are skipped),
 or anything behind encryption. There is no decryption in this package.
@@ -79,11 +79,15 @@ def demo(seed: int = 1) -> dict:
     """Two networks, three carriers, one encrypted: found and described from scratch."""
     import numpy as np
 
-    from . import scan, synth
+    from . import mac, mle, scan, synth
 
+    # Cell 8 is on the air here; cell 9 is only announced.
+    near = [mle.Neighbour(8, 820, load=1, la=8), mle.Neighbour(9, 860, load=2, la=9)]
+    one = {"mcc": 901, "mnc": 1, "colour": 3}
+    secure = mac.Security(authentication=True, class3=True)
     cells = [
-        (synth.Cell(mcc=901, mnc=1, colour=3, dl_hz=420.1125e6, la=7, traffic_share=0.3), 0.0),
-        (synth.Cell(mcc=901, mnc=1, colour=3, dl_hz=420.5125e6, la=8, encrypted_share=1.0), -6.0),
+        (synth.Cell(**one, dl_hz=420.1125e6, la=7, traffic_share=0.3, neighbours=near), 0.0),
+        (synth.Cell(**one, dl_hz=420.5125e6, la=8, encrypted_share=1.0, security=secure), -6.0),
         (synth.Cell(mcc=901, mnc=2, colour=9, dl_hz=419.40625e6, la=300), -12.0),
     ]
     x = synth.scene(cells, 420e6, rate=2.048e6, seconds=2.5, snr_db=30, seed=seed)
@@ -100,6 +104,14 @@ def demo(seed: int = 1) -> dict:
         "encrypted_seen": found.get(420512500, {}).get("encryption") == "signalling encrypted",
         "clear_seen": found.get(419406250, {}).get("encryption", "").startswith("clear"),
         "traffic_seen": (found.get(420112500, {}).get("traffic_share") or 0) > 0.1,
+        "neighbours_read": [
+            n["main_carrier_hz"] for n in found.get(420112500, {}).get("neighbours", [])
+        ]
+        == [420_512_500, 421_512_500],
+        "security_class_read": (found.get(420512500, {}).get("cell", {}).get("security") or {}).get(
+            "classes"
+        )
+        == [3],
     }
     return {"ok": all(checks.values()), "checks": checks, "scan": res}
 
