@@ -447,29 +447,12 @@
   }
 
   // -- station position -------------------------------------------------
-  function locatorToLatLon(text) {
-    const s = String(text || "").trim().toUpperCase();
-    if (!/^[A-R]{2}([0-9]{2}([A-X]{2}([0-9]{2})?)?)?$/.test(s)) return null;
-    let lon = (s.charCodeAt(0) - 65) * 20 - 180, lat = (s.charCodeAt(1) - 65) * 10 - 90, w = 20, h = 10;
-    if (s.length >= 4) { lon += +s[2] * 2; lat += +s[3]; w = 2; h = 1; }
-    if (s.length >= 6) { lon += (s.charCodeAt(4) - 65) * 5 / 60; lat += (s.charCodeAt(5) - 65) * 2.5 / 60; w = 5 / 60; h = 2.5 / 60; }
-    if (s.length >= 8) { lon += +s[6] * 0.5 / 60; lat += +s[7] * 0.25 / 60; w = 0.5 / 60; h = 0.25 / 60; }
-    return [+(lat + h / 2).toFixed(5), +(lon + w / 2).toFixed(5)];
-  }
-  function latLonToLocator(lat, lon) {
-    let x = lon + 180, y = lat + 90;
-    const A = (n) => String.fromCharCode(65 + Math.floor(n));
-    let out = A(x / 20) + A(y / 10); x %= 20; y %= 10;
-    out += Math.floor(x / 2) + "" + Math.floor(y); x %= 2; y %= 1;
-    out += String.fromCharCode(97 + Math.floor(x * 12)) + String.fromCharCode(97 + Math.floor(y * 24));
-    return out;
-  }
   let where = null, moved = false;
   function drawWhere() {
     const w = where;
     if (!w) return;
     const loc = w.location;
-    $("hw-pos").textContent = loc ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)} (${latLonToLocator(loc.lat, loc.lon)})${w.alt !== null && w.alt !== undefined ? `, ${w.alt} m` : ""}` : "not set (example point)";
+    $("hw-pos").textContent = loc ? `${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)} (${sdrboxPlace.locator(loc.lat, loc.lon)})${w.alt !== null && w.alt !== undefined ? `, ${w.alt} m` : ""}` : "not set (example point)";
     $("hw-pos-src").textContent = w.source === "dashboard" ? "· set here" : w.source ? "· from the stations file" : "";
     $("hw-forget").hidden = w.source !== "dashboard";
     $("hw-save").disabled = !w.editable;
@@ -489,7 +472,7 @@
   }
   const say = (text, cls = "") => { $("hw-where-msg").className = cls; $("hw-where-msg").textContent = text; };
   $("hw-loc").addEventListener("input", () => {
-    const ll = locatorToLatLon($("hw-loc").value);
+    const ll = sdrboxPlace.centre($("hw-loc").value);
     if (ll) { $("hw-lat").value = ll[0]; $("hw-lon").value = ll[1]; }
   });
   let positionRequest = 0;

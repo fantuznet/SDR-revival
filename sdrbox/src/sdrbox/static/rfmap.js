@@ -9,9 +9,13 @@
 // offline box shows what it has cached, or the RF layer alone. The open data
 // behind the heatmap (masts, power lines, land use) is got once per area from
 // the panel ("Get open data for this area", kept on the box, works offline
-// after) or imported from a file. "Pick a spot" turns the canvas into a plain
-// map: drag to move, wheel or +/- to zoom, click a place, then map that spot
-// (a site to survey) or save it as the box's position (`location:`).
+// after) or imported from a file.
+// The map zooms and moves like any map: the buttons on it, drag, Ctrl + wheel,
+// two fingers, or the keyboard. That is a closer look at the same calculation;
+// "Map this view" calculates the area on screen, in finer cells. "Pick a spot"
+// turns the canvas into a plain map with the same controls (there the plain
+// wheel zooms too): click a place, or type coordinates or a locator, then map
+// that spot (a site to survey) or save it as the box's position (`location:`).
 // Measured points (a real survey): **Measure here** takes one noise reading
 // with a free radio at the map's frequency, tagged with this device's
 // position, a place clicked on the map, or the box's GPS fix / position;
@@ -34,62 +38,156 @@
     lines_db: {label: "Power lines and railways", unit: "dB"},
     inband_dbm: {label: "Strongest transmitter in band", unit: "dBm"},
     overload_dbm: {label: "Front-end overload (all strong signals)", unit: "dBm"},
-    wifi_per_km2: {label: "WiFi networks per km²", unit: "/km²"},
+    wifi_per_km2: {label: "WiFi networks per km² (typical where not counted)", unit: "/km²", log: true},
+    wifi_counted: {label: "WiFi networks per km², counted places only", unit: "/km²", log: true, sparse: true},
     category: {label: "Environment (ITU-R P.372)", unit: "", discrete: true},
   };
+  // Kinds of transmitter as the model names them.
+  const MAST = {fm: "FM", dab: "DAB+", tv: "TV", mobile: "Mobile base station", airport: "Airport", navaid: "Navigation beacon", radar: "Radar",
+    paging: "Paging", wifi: "WiFi", comms: "Mast, use unknown", substation: "Substation", wind_turbine: "Wind turbine", solar_plant: "Solar plant"};
   const CAT_COLOURS = ["#1a9850", "#a6d96a", "#fdae61", "#d73027"];
   const box = document.createElement("div");
   const sel = (id, label, opts) => `<select id="${id}" aria-label="${label}" style="flex:none">${opts}</select>`;
   box.innerHTML = `<h2>RF map <span class="sub">where it is noisy, where it is quiet</span></h2>
     <div class="card" id="rm-card">
-      <div id="rm-workspace">
-      <div id="rm-tools">
-      <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
+      <div class="row" id="rm-bar">
         ${sel("rm-band", "Band", BANDS.map(([f, n]) => `<option value="${f}" ${f === "145M" ? "selected" : ""}>${n} (${f.replace("M", " MHz")})</option>`).join("") + `<option value="">Other…</option>`)}
         <input id="rm-freq" value="145M" aria-label="Frequency" size="8">
         ${sel("rm-radius", "Radius", ["2k", "5k", "10k", "15k", "25k", "40k"].map((r) => `<option value="${r}" ${r === "15k" ? "selected" : ""}>${r.replace("k", " km")} around</option>`).join(""))}
-        ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n}</option>`).join(""))}
+        ${sel("rm-cells", "Detail", [[41, "coarse"], [61, "normal"], [81, "fine"], [101, "finest"]].map(([c, n]) => `<option value="${c}" ${c === 61 ? "selected" : ""}>${n} detail</option>`).join(""))}
+        ${sel("rm-layer", "Layer", Object.entries(LAYERS).map(([k, l]) => `<option value="${k}">${l.label}</option>`).join(""))}
         <button class="primary" id="rm-go">Show</button>
         <button id="rm-cancel" hidden>Cancel</button>
-      </div>
-      <div class="row" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
-        ${sel("rm-layer", "Layer", Object.entries(LAYERS).map(([k, l]) => `<option value="${k}">${l.label}</option>`).join(""))}
-        <label class="small"><input type="checkbox" id="rm-overlay" checked> transmitters, lines, sites</label>
-        <label class="small"><input type="checkbox" id="rm-points" checked> measured points</label>
-        <label class="small" title="A made-up town, to try the panel without any data"><input type="checkbox" id="rm-demo"> made-up demo town</label>
-        <label class="small" title="Model transmitter shadows using local elevation tiles"><input type="checkbox" id="rm-terrain"> terrain shadows <span class="muted">(slow)</span></label>
-        <label class="small" title="Directions where the last antenna survey heard well (green), short (orange) or nothing (red), from the box outward"><input type="checkbox" id="rm-survey"> antenna survey</label>
-      </div>
-      <div class="row" id="rm-maprow" style="margin:0 0 8px;flex-wrap:wrap;align-items:center">
-        ${sel("rm-map", "Real map", [["over", "Real map above the heatmap"], ["under", "Real map below the heatmap"], ["off", "No real map"]].map(([v, n]) => `<option value="${v}">${n}</option>`).join(""))}
-        <button class="small" id="rm-swap" title="Put the real map on the other side of the heatmap">⇅ swap</button>
-        <label class="small" style="display:flex;align-items:center;gap:6px">map
-          <input type="range" id="rm-map-opacity" min="0" max="100" step="5" value="60" aria-label="Real map opacity" style="width:110px">
-          <span id="rm-map-pct" style="min-width:34px">60 %</span></label>
-        <label class="small" style="display:flex;align-items:center;gap:6px">heatmap
-          <input type="range" id="rm-heat-opacity" min="0" max="100" step="5" value="100" aria-label="Heatmap opacity" style="width:110px">
-          <span id="rm-heat-pct" style="min-width:34px">100 %</span></label>
         <button id="rm-locate" title="Pick a place on the map: map that spot (a site to survey) or save it as the box's position">Pick a spot…</button>
       </div>
-      <div class="row" id="rm-pick" hidden style="margin:0 0 8px;flex-wrap:wrap;align-items:center;gap:6px">
-        <span class="small">Drag to move the map, wheel or <button id="rm-zin" aria-label="Zoom in">+</button><button id="rm-zout" aria-label="Zoom out">−</button> to zoom, click a place.</span>
-        <label class="small" id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place" style="flex:none"></select></label>
-        <label class="small">lat <input id="rm-lat" size="9" inputmode="decimal" style="width:90px"></label>
-        <label class="small">lon <input id="rm-lon" size="9" inputmode="decimal" style="width:90px"></label>
-        <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
-        <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
-        <button id="rm-save">Save as position</button>
-        <button id="rm-pick-cancel">Cancel</button>
-        <span class="err small" id="rm-pick-err" role="alert"></span>
-      </div>
-      <div class="muted small" id="rm-map-note" role="status"></div>
-      <div id="rm-spot" class="note" hidden style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <div id="rm-spot" class="note" hidden>
         <span id="rm-spot-text"></span><button class="small" id="rm-spot-back">Back to the box</button>
       </div>
-      <div id="rm-measure" class="small" style="margin:0 0 8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <b>Survey</b>
-        <select id="rm-m-radio" aria-label="Radio for the readings" style="flex:none"><option value="">radios…</option></select>
-        <select id="rm-m-where" aria-label="Where the reading is from" style="flex:none">
+      <div class="err small" id="rm-err" role="alert"></div>
+      <div id="rm-workspace">
+      <div id="rm-display">
+        <div id="rm-stage">
+          <canvas id="rm-canvas" width="840" height="840" tabindex="0" aria-label="RF map" aria-describedby="rm-keys">RF map</canvas>
+          <div id="rm-zoom" role="group" aria-label="Zoom">
+            <button id="rm-zin" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button id="rm-zout" aria-label="Zoom out" title="Zoom out (−)">−</button>
+            <button id="rm-zfit" aria-label="Show the whole map" title="Show the whole map (Home)">⤢</button>
+          </div>
+          <button class="primary small" id="rm-view-go" hidden title="Calculate the RF map for the area on screen"></button>
+          <div class="busy-note" id="rm-busy" role="status" hidden></div>
+          <div id="rm-tip" class="small" hidden></div>
+        </div>
+        <div id="rm-under" class="muted small"><span id="rm-map-note" role="status"></span><span id="rm-attrib"></span></div>
+        <div id="rm-legend" class="small"></div>
+        <div id="rm-keys" class="muted small"></div>
+      </div>
+      <div id="rm-tools" class="small">
+      <div id="rm-pick" role="group" aria-label="Pick a spot" hidden>
+        <b>Pick a spot</b> <span class="muted">Click the map, or type a place.</span>
+        <div class="row">
+          <label>Go to <input id="rm-goto" size="22" placeholder="46.51, 7.0 or JN36ml" title="Coordinates, a locator, or a link copied from a map site. Press Enter." autocomplete="off" spellcheck="false"></label>
+          <button id="rm-here" title="This device's position (the browser asks first; needs https or localhost)">Use this device's position</button>
+        </div>
+        <div class="row">
+          <label id="rm-who-l" hidden>place <select id="rm-who" aria-label="Which station to place"></select></label>
+          <label>lat <input id="rm-lat" size="9" inputmode="decimal"></label>
+          <label>lon <input id="rm-lon" size="9" inputmode="decimal"></label>
+        </div>
+        <div class="row">
+          <button class="primary" id="rm-spot-go" title="Show the RF map around this spot; the box stays where it is">Map this spot</button>
+          <button id="rm-save">Save as position</button>
+          <button id="rm-pick-cancel" title="Leave without a change (Esc)">Cancel</button>
+        </div>
+        <div class="err" id="rm-pick-err" role="alert"></div>
+      </div>
+      <div class="muted small" id="rm-note" role="status"></div>
+      <div id="rm-shade-warning" class="warn-text" role="status"></div>
+      <div id="rm-terrain-note" class="muted" role="status"></div>
+      <details id="rm-sec-data" open>
+        <summary>Open data</summary>
+        <div id="rm-data">
+        <div class="row">
+          <span id="rm-data-text" class="muted">Open data on the box: checking…</span>
+        </div>
+        <div class="row">
+          <button class="small" id="rm-fetch" disabled title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
+          <button class="small" id="rm-import-open" title="Add a transmitter list, OpenCelliD or WiGLE export, or an Overpass file">Import a file…</button>
+          <button class="small" id="rm-areas-open" aria-expanded="false">Kept areas</button>
+        </div>
+        <div id="rm-registers"></div>
+        <div id="rm-import" class="row" hidden>
+          <select id="rm-import-kind" aria-label="What the file is">
+            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
+            <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode)</option>
+            <option value="opencellid">OpenCelliD CSV export</option>
+            <option value="wigle">WiGLE CSV export (counts only are kept)</option>
+            <option value="overpass">Overpass JSON (for a box that is never online)</option>
+            <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
+          </select>
+          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,.gz,text/csv,application/json,application/gzip">
+          <label><input type="checkbox" id="rm-import-replace"> replace what is there</label>
+          <button class="primary small" id="rm-import-go">Import</button>
+          <a id="rm-query" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
+        </div>
+        <div id="rm-areas" hidden></div>
+        <div class="err" id="rm-data-err" role="alert"></div>
+        </div>
+      </details>
+      <details id="rm-sec-display" open>
+        <summary>Display</summary>
+        <div class="row">
+          <label><input type="checkbox" id="rm-overlay" checked> transmitters, lines, sites</label>
+          <label><input type="checkbox" id="rm-points" checked> measured points</label>
+          <label title="Directions where the last antenna survey heard well (green), short (orange) or nothing (red), from the box outward"><input type="checkbox" id="rm-survey"> antenna survey</label>
+          <label title="Model transmitter shadows using local elevation tiles"><input type="checkbox" id="rm-terrain"> terrain shadows <span class="muted">(slow)</span></label>
+          <label title="A made-up town, to try the panel without any data"><input type="checkbox" id="rm-demo"> made-up demo town</label>
+        </div>
+        <div class="row" id="rm-maprow">
+          ${sel("rm-map", "Real map", [["over", "Real map above the heatmap"], ["under", "Real map below the heatmap"], ["off", "No real map"]].map(([v, n]) => `<option value="${v}">${n}</option>`).join(""))}
+          <button class="small" id="rm-swap" title="Put the real map on the other side of the heatmap">⇅ swap</button>
+          <label class="rm-mix">map
+            <input type="range" id="rm-map-opacity" min="0" max="100" step="5" value="60" aria-label="Real map opacity">
+            <span id="rm-map-pct">60 %</span></label>
+          <label class="rm-mix">heatmap
+            <input type="range" id="rm-heat-opacity" min="0" max="100" step="5" value="100" aria-label="Heatmap opacity">
+            <span id="rm-heat-pct">100 %</span></label>
+        </div>
+      </details>
+      <details id="rm-wifi">
+        <summary>WiFi <span class="muted" id="rm-wifi-basis"></span></summary>
+        <p>Where nobody counted networks, the map shows a number typical of the land use. A count here replaces it.
+          Only numbers are kept: no names, no addresses of access points.</p>
+        <div id="rm-wifi-live">
+        <div class="row">
+          <button id="rm-wifi-go" disabled>Count with this box's WiFi card</button>
+          <select id="rm-wifi-where" aria-label="Where the box is now">
+            <option value="box">the box is at its position</option>
+            <option value="device">the box is with this device</option>
+            <option value="click">the box is where I click on the map</option>
+          </select>
+        </div>
+        <div id="rm-wifi-status" class="muted" role="status"></div>
+        <form id="rm-wigle" autocomplete="off">
+          <p>With a free <a href="https://wigle.net/account" target="_blank" rel="noopener noreferrer">WiGLE account</a> the box can ask how many
+            networks others have seen: 25 questions for this map, sent to wigle.net with your account and the edges of each square.</p>
+          <div class="row" id="rm-wigle-account">
+            <label>API name <input id="rm-wigle-name" size="14" maxlength="200" autocomplete="off" spellcheck="false"></label>
+            <label>API token <input id="rm-wigle-token" type="password" size="14" maxlength="200" autocomplete="off"></label>
+            <label><input id="rm-wigle-keep" type="checkbox"> remember on the box</label>
+          </div>
+          <div class="row">
+            <button id="rm-wigle-go" disabled>Ask WiGLE for this map</button>
+            <button id="rm-wigle-forget" type="button" hidden>Forget the account</button>
+          </div>
+        </form>
+        <div id="rm-wifi-err" class="err" role="alert"></div>
+        </div>
+      </details>
+      <details id="rm-sec-survey" open>
+        <summary>Survey</summary>
+      <div id="rm-measure" class="row">
+        <select id="rm-m-radio" aria-label="Radio for the readings"><option value="">radios…</option></select>
+        <select id="rm-m-where" aria-label="Where the reading is from">
           <option value="device">at this device's position</option>
           <option value="click">where I click on the map</option>
           <option value="box">at the box (GPS fix or its position)</option>
@@ -97,10 +195,10 @@
         <button class="small" id="rm-m-refresh" title="Rescan USB and check the box position">Check radios</button>
         <button disabled class="primary small" id="rm-m-go" title="One noise reading at the map's frequency (receive only, about 2 s)">Measure here</button>
         <span class="muted">walk:</span>
-        <select id="rm-m-every" aria-label="Seconds between readings" style="flex:none">${[10, 20, 30, 60].map((v) => `<option value="${v}" ${v === 20 ? "selected" : ""}>every ${v} s</option>`).join("")}</select>
-        <select id="rm-m-move" aria-label="Distance before the next reading" style="flex:none">${[10, 25, 50, 100].map((v) => `<option value="${v}" ${v === 25 ? "selected" : ""}>after ${v} m</option>`).join("")}</select>
+        <select id="rm-m-every" aria-label="Seconds between readings">${[10, 20, 30, 60].map((v) => `<option value="${v}" ${v === 20 ? "selected" : ""}>every ${v} s</option>`).join("")}</select>
+        <select id="rm-m-move" aria-label="Distance before the next reading">${[10, 25, 50, 100].map((v) => `<option value="${v}" ${v === 25 ? "selected" : ""}>after ${v} m</option>`).join("")}</select>
         <button class="small" id="rm-m-walk" title="Take a reading every so often while this device moves (keep the page open)">Start walking</button>
-        <a class="small" id="rm-m-csv" href="/api/rfmap/measurements.csv" download>readings as CSV</a>
+        <a id="rm-m-csv" href="/api/rfmap/measurements.csv" download>readings as CSV</a>
         <span id="rm-m-info" class="muted"></span>
         <label id="rm-bias" hidden>Bias tee
           <select id="rm-bias-mode" autocomplete="off"><option value="">Radio setting</option><option value="off">Force off</option></select>
@@ -111,11 +209,17 @@
         <span id="rm-m-status" class="muted" role="status"></span>
         <span id="rm-m-err" class="err" role="alert"></span>
       </div>
-      <details id="rm-terrain-tools" class="small" style="margin:0 0 8px">
-        <summary>Terrain tiles · elevation and antenna surveys</summary>
+      </details>
+      <details id="rm-profile">
+        <summary>Survey profile <span class="muted" id="rm-profile-count"></span></summary>
+        <p>Noise floor by receiver setup and centre frequency across this map. Levels are relative to the receiver’s full scale. A 1 MHz reading cannot confirm a particular repeater is active.</p>
+        <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
+      </details>
+      <details id="rm-terrain-tools">
+        <summary>Terrain tiles <span class="muted">elevation and antenna surveys</span></summary>
         <p>Check local coverage at the mapped position. Downloading sends the one-degree tile names
           to the public Copernicus GLO-30 bucket on AWS. Tiles stay on this box for offline use.</p>
-        <div class="row" style="flex-wrap:wrap;gap:6px">
+        <div class="row">
           <label>Area <select id="rm-terrain-area"><option value="map">Current map</option>
             <option value="50k">50 km antenna survey</option></select></label>
           <button id="rm-terrain-check" disabled>Check tiles</button>
@@ -131,38 +235,13 @@
           © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under
           COPERNICUS by the European Union and ESA; all rights reserved.</p>
       </details>
-      <div id="rm-terrain-note" class="small muted" role="status"></div>
-      <div id="rm-data" class="small" style="margin:0 0 8px">
-        <div id="rm-data-line" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-          <span id="rm-data-text" class="muted">Open data on the box: checking…</span>
-          <button class="small" id="rm-fetch" disabled title="Ask OpenStreetMap (Overpass) once for the masts, power lines, railways and land use of this area; kept on the box">Get open data for this area</button>
-          <button class="small" id="rm-import-open" title="Add a transmitter list, OpenCelliD or WiGLE export, or an Overpass file">Import a file…</button>
-          <button class="small" id="rm-areas-open" aria-expanded="false">Kept areas</button>
-        </div>
-        <div id="rm-import" hidden style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
-          <select id="rm-import-kind" aria-label="What the file is" style="flex:none">
-            <option value="transmitters">Transmitter list CSV (name,lat,lon,freq_mhz,erp_kw,kind)</option>
-            <option value="repeaters">HAM repeaters CSV (callsign,lat,lon,freq_mhz,mode)</option>
-            <option value="opencellid">OpenCelliD CSV export</option>
-            <option value="wigle">WiGLE CSV export (counts only are kept)</option>
-            <option value="overpass">Overpass JSON (for a box that is never online)</option>
-            <option value="measurements">Measured points CSV (lat,lon,freq_mhz,floor_db)</option>
-          </select>
-          <input type="file" id="rm-import-file" aria-label="File to import" accept=".csv,.json,.txt,text/csv,application/json">
-          <label class="small"><input type="checkbox" id="rm-import-replace"> replace what is there</label>
-          <button class="primary small" id="rm-import-go">Import</button>
-          <a id="rm-query" class="small" download="rfmap-area.overpassql" title="Run it at overpass-turbo.eu on any computer, export the result as raw JSON, import it here">Overpass query for this area</a>
-        </div>
-        <div id="rm-areas" hidden style="margin-top:6px"></div>
-        <div class="err small" id="rm-data-err" role="alert"></div>
-      </div>
-      <details class="small" id="rm-ham">
+      <details id="rm-ham">
         <summary>HAM repeaters and sites <span class="muted" id="rm-ham-count"></span></summary>
         <div id="rm-hearham" hidden>
           <p>The box downloads the <a href="https://hearham.com/repeaters" target="_blank" rel="noopener noreferrer">HearHam directory</a>
             (about 10 MB) and finds nearby sites locally. HearHam sees the box’s network address
             and receives no coordinates. Daily updates run even with the browser closed.</p>
-          <div class="row" style="flex-wrap:wrap;gap:6px">
+          <div class="row">
             <button id="rm-hearham-fetch" class="primary" disabled>Download HearHam</button>
             <button id="rm-hearham-auto" disabled>Enable daily updates</button>
             <button id="rm-hearham-forget" hidden>Forget HearHam</button>
@@ -172,30 +251,13 @@
         </div>
         <p>Diamonds mark approximate sites. Activity is unverified.
           Select an output frequency to change the map. Only a survey takes a reading.</p>
-        <div class="row" style="flex-wrap:wrap">
+        <div class="row">
           <label><input type="checkbox" id="rm-ham-show" checked> Plot sites</label>
           <label>Show <select id="rm-ham-band"><option value="all">All bands</option><option value="band">Current band</option><option value="exact">Exact frequency</option></select></label>
           <button id="rm-ham-import">Import repeater CSV…</button>
         </div>
         <div id="rm-ham-table" style="max-height:220px;overflow:auto"></div>
       </details>
-      <details class="small" id="rm-profile">
-        <summary>Survey profile <span class="muted" id="rm-profile-count"></span></summary>
-        <p>Noise floor by receiver setup and centre frequency across this map. Levels are relative to the receiver’s full scale. A 1 MHz reading cannot confirm a particular repeater is active.</p>
-        <div id="rm-profile-table" style="max-height:240px;overflow:auto"></div>
-      </details>
-      <div id="rm-shade-warning" class="warn-text small" role="status"></div>
-      <div class="muted small" id="rm-note" role="status"></div>
-      <div class="err small" id="rm-err" role="alert"></div>
-      <div class="busy-note" id="rm-busy" hidden></div>
-      </div>
-      <div id="rm-display">
-      <div style="position:relative">
-        <canvas id="rm-canvas" width="840" height="840" style="width:100%;height:auto;display:block;border-radius:8px;background:var(--bg)"></canvas>
-        <div id="rm-tip" class="small" hidden style="position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;max-width:260px;box-shadow:0 2px 6px rgb(0 0 0 / .15)"></div>
-      </div>
-      <div id="rm-attrib" class="muted small" style="text-align:right"></div>
-      <div id="rm-legend" class="small" style="margin-top:4px"></div>
       </div>
       </div>
       <div class="small" id="rm-summary" style="margin-top:6px"></div>
@@ -207,6 +269,7 @@
   document.getElementById("panels-main").appendChild(box);
   const $ = (id) => document.getElementById(id);
   let map = null, hiSite = -1;
+  let mapped = "";  // the area of the last map: another one starts with the whole map
 
   // ---- real map tiles (Web Mercator), drawn on the same canvas ----
   const MAP_KEY = "sdrbox.rfmap.basemap";
@@ -255,10 +318,10 @@
   const tileLon = (x, z) => x / 2 ** z * 360 - 180;
   const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
 
-  // The tiles covering the map at about one tile pixel per canvas pixel.
-  function tilesFor(b, cv) {
+  // The tiles covering the map at about one tile pixel per screen pixel.
+  function tilesFor(b, pixels) {
     const maxZ = basemap.max_zoom ?? 19;
-    let z = Math.ceil(Math.log2(360 * cv.width / ((b.east - b.west) * 256)));
+    let z = Math.ceil(Math.log2(360 * pixels / ((b.east - b.west) * 256)));
     z = Math.max(1, Math.min(z, maxZ));
     for (;;) {
       const n = 2 ** z, lim = (v) => Math.max(0, Math.min(n - 1, v));
@@ -299,29 +362,49 @@
     return t;
   }
 
-  // Returns how many of the tiles were drawn.
-  function drawTiles(ctx, cv, p, alpha, bounds, blend) {
+  // A tile already here that covers this one, and which part of it: shown until
+  // the sharper one arrives, so a zoom never flashes empty.
+  function standIn(z, x, y) {
+    for (let up = 1; up <= 5 && up <= z; up++) {
+      const k = 2 ** up, t = tiles.get(`${z - up}/${Math.floor(x / k)}/${Math.floor(y / k)}`);
+      if (t?.state === "ok") {
+        const w = t.img.width / k, h = t.img.height / k;
+        return [t.img, (x % k) * w, (y % k) * h, w, h];
+      }
+    }
+    return null;
+  }
+
+  // Returns how many of the tiles were drawn. While the map is being moved no
+  // new tile is asked for: only the place it comes to rest is loaded.
+  function drawTiles(ctx, p, alpha, bounds, blend) {
     let drawn = 0, want = 0, waiting = 0;
     ctx.save();
     ctx.globalAlpha = alpha;
     if (blend) ctx.globalCompositeOperation = blend;
     ctx.imageSmoothingQuality = "high";
-    for (const [z, x, y] of tilesFor(bounds, cv)) {
+    const px = ctx.getTransform().a, whole = (v) => Math.round(v * px) / px;  // no seams between tiles
+    for (const [z, x, y] of tilesFor(bounds, p.W * px)) {
       want++;
-      const t = tile(z, x, y);
-      if (t.state === "loading") { waiting++; continue; }
-      if (t.state !== "ok") continue;
-      const x0 = p.x(tileLon(x, z)), x1 = p.x(tileLon(x + 1, z));
-      const y0 = p.y(tileLat(y, z)), y1 = p.y(tileLat(y + 1, z));
-      ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
-      drawn++;
+      const t = moving ? tiles.get(`${z}/${x}/${y}`) || {state: "loading"} : tile(z, x, y);
+      const x0 = whole(p.x(tileLon(x, z))), x1 = whole(p.x(tileLon(x + 1, z)));
+      const y0 = whole(p.y(tileLat(y, z))), y1 = whole(p.y(tileLat(y + 1, z)));
+      if (t.state === "ok") {
+        ctx.drawImage(t.img, x0, y0, x1 - x0, y1 - y0);
+        drawn++;
+        continue;
+      }
+      if (t.state === "loading") waiting++;
+      const part = standIn(z, x, y);
+      if (part) ctx.drawImage(...part, x0, y0, x1 - x0, y1 - y0);
     }
     ctx.restore();
     const note = waiting ? "Loading the map…"
+      : !drawn && pick ? "No map tiles for this area: type the place, or click by the grid."
       : !drawn ? (basemap.offline ? "No map tiles: the box is offline and has none cached for this area. The RF layer works without them."
         : "No map tiles for this area (offline or not cached yet): showing the RF layer alone.")
         : drawn < want ? `Map: ${want - drawn} of ${want} tiles missing (offline?).` : "";
-    $("rm-map-note").textContent = note;
+    say("rm-map-note", note);
     return drawn;
   }
 
@@ -347,77 +430,244 @@
     for (const row of grid) for (const v of row) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     return lo === Infinity ? [0, 0] : [lo, hi];
   }
+  // Where a value sits between the lowest and the highest, 0..1.
+  function share(L, v, lo, hi) {
+    if (hi <= lo) return 0.5;
+    return L.log ? Math.log((1 + v) / (1 + lo)) / Math.log((1 + hi) / (1 + lo)) : (v - lo) / (hi - lo);
+  }
 
-  function project(m, cv) {
-    const b = m.bounds, W = cv.width, H = cv.height;
+  // Text and markup are written only when they change: the map is redrawn on
+  // every step of a drag.
+  const written = new Map();
+  function say(id, text, html = false) {
+    const now = (html ? "h" : "t") + text, el = $(id);
+    if (written.get(id) === now && el.childNodes.length) return;
+    written.set(id, now);
+    if (html) el.innerHTML = text; else el.textContent = text;
+  }
+
+  // ---- what the canvas shows: the whole map, a closer look, or the picker ----
+  const M_PER_DEG = 111320, MIN_R = 150, MAX_R = 200000;
+  let view = null;     // {lat, lon, r} (centre, half width in metres), null: the whole map
+  let moving = false;  // being dragged or zoomed right now
+  let settled = null;
+  const eastDeg = (metres, lat) => metres / (M_PER_DEG * Math.max(0.05, Math.cos(lat * Math.PI / 180)));
+
+  function boundsOf(v) {
+    const dlat = v.r / M_PER_DEG, dlon = eastDeg(v.r, v.lat);
+    return {north: v.lat + dlat, south: v.lat - dlat, west: v.lon - dlon, east: v.lon + dlon};
+  }
+  // The first and last cells are centred on the map's bounds, so half of each
+  // lies outside them. Shown whole: every cell sits under the place it is for.
+  function wholeBounds(m) {
+    const b = m.bounds, dy = (b.north - b.south) / (m.cells - 1) / 2, dx = (b.east - b.west) / (m.cells - 1) / 2;
+    return {north: b.north + dy, south: b.south - dy, west: b.west - dx, east: b.east + dx};
+  }
+  function wholeView() {
+    const b = wholeBounds(map);
+    return {lat: (b.north + b.south) / 2, lon: (b.west + b.east) / 2, r: (b.north - b.south) / 2 * M_PER_DEG};
+  }
+  const current = () => pick || (map && (view || wholeView()));
+  const shown = () => (pick || view ? boundsOf(pick || view) : wholeBounds(map));
+
+  function setView(v) {
+    const next = {lat: Math.max(-85, Math.min(85, v.lat)), lon: ((v.lon + 540) % 360) - 180, r: Math.max(MIN_R, Math.min(MAX_R, v.r))};
+    if (pick) Object.assign(pick, next);
+    else {
+      const all = wholeView(), near = 0.01 * all.r;
+      const same = Math.abs(next.r - all.r) < near && Math.abs(next.lat - all.lat) * M_PER_DEG < near &&
+        Math.abs(next.lon - all.lon) * M_PER_DEG < near;
+      view = same ? null : next;
+    }
+    moving = true;
+    clearTimeout(settled);
+    settled = setTimeout(() => { moving = false; queueDraw(); }, 160);
+    $("rm-tip").hidden = true;
+    queueDraw();
+  }
+
+  // Scales the start view by f and puts what was under `from` under `to` (both
+  // as fractions of the canvas): one rule for buttons, wheel, drag and pinch.
+  function moveView(start, f, from = [0.5, 0.5], to = from) {
+    const b = boundsOf(start), r = Math.max(MIN_R, Math.min(MAX_R, start.r * f));
+    const lat = b.north - from[1] * (b.north - b.south), lon = b.west + from[0] * (b.east - b.west);
+    const centre = lat + (to[1] - 0.5) * 2 * r / M_PER_DEG;
+    setView({lat: centre, lon: lon - (to[0] - 0.5) * 2 * eastDeg(r, centre), r});
+  }
+  const zoom = (f, at) => { const v = current(); if (v) moveView(v, f, at); };
+
+  // The whole map; while picking, the area that would be mapped.
+  function fitView() {
+    if (pick) { const c = pick.mark || [pick.lat, pick.lon]; return setView({lat: c[0], lon: c[1], r: radiusM() * 1.15}); }
+    view = null;
+    queueDraw();
+  }
+  const radiusM = () => parseFloat($("rm-radius").value) * 1000;
+
+  function project(b, W, H = W) {
     return {
+      W, H,
       x: (lon) => (lon - b.west) / (b.east - b.west) * W,
       y: (lat) => (b.north - lat) / (b.north - b.south) * H,
     };
   }
 
-  function draw() {
-    const cv = $("rm-canvas"), ctx = cv.getContext("2d");
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    marks = []; dots = [];  // hover targets of this drawing only
-    if (pick) return drawPick(cv, ctx);
-    if (!map) return;
-    const key = $("rm-layer").value, L = LAYERS[key], grid = map.layers[key];
-    if (!Array.isArray(grid) || !grid.length || grid.some(row => !Array.isArray(row) || row.length !== grid.length)) {
-      $("rm-legend").textContent = L.terrain ? "Choose a real spot and check Terrain tiles." : versionHint;
-      return;
+  // One canvas pixel per screen pixel; the drawing itself is in CSS pixels, so
+  // markers and names keep their size on a phone and on a sharp screen.
+  function prepare(cv) {
+    const W = cv.clientWidth, size = Math.max(200, Math.min(1680, Math.round(W * (window.devicePixelRatio || 1))));
+    if (!W) return null;
+    if (cv.width !== size) cv.width = cv.height = size;
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.setTransform(size / W, 0, 0, size / W, 0, 0);
+    return ctx;
+  }
+
+  function drawFrame(ctx, p, b, colour = "#1d2330") {
+    const x = p.x(b.west), y = p.y(b.north), w = p.x(b.east) - x, h = p.y(b.south) - y;
+    ctx.save();
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([7, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = colour; ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  function drawScale(ctx, p, b) {
+    const metres = (b.north - b.south) * M_PER_DEG, most = metres * 0.3, ten = 10 ** Math.floor(Math.log10(most));
+    const step = [5, 2, 1].find((k) => k * ten <= most) * ten, w = step / metres * p.H;
+    const x = 12, y = p.H - 12, label = step >= 1000 ? step / 1000 + " km" : step + " m";
+    ctx.save();
+    ctx.font = "bold 11px sans-serif"; ctx.textBaseline = "bottom"; ctx.textAlign = "left"; ctx.lineJoin = "round";
+    for (const [width, colour] of [[4, "rgba(255,255,255,.9)"], [1.5, "#1d2330"]]) {
+      ctx.lineWidth = width; ctx.strokeStyle = colour;
+      ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y - 5); ctx.stroke();
     }
-    const n = grid.length;
-    const blank = L.terrain ? !grid.some(row => row.some(Number.isFinite)) : map.source === "none";
-    const [lo, hi] = range(grid), cw = cv.width / n;
-    const p = project(map, cv), why = mapOff(), mode = why ? "off" : $("rm-map").value;
-    const a = blank ? 1 : mapPct() / 100, heat = mode === "off" ? 1 : heatPct() / 100;
-    $("rm-map-note").textContent = why === "off" ? "" : why;
-    $("rm-attrib").innerHTML = mode !== "off" && basemap.attribution ? "Map " + basemap.attribution : "";
-    const placed = map.has_location || map.spot;  // no place, no map to show
-    if (mode === "under" || (blank && placed && mode !== "off")) drawTiles(ctx, cv, p, a, map.bounds);
-    // The heatmap is painted one pixel per cell off screen, then laid on in one
-    // go: see-through cells would otherwise double up where they touch.
-    const off = document.createElement("canvas");
-    off.width = off.height = n;
-    const octx = off.getContext("2d");
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(label, x + 5, y - 3);
+    ctx.fillStyle = "#1d2330"; ctx.fillText(label, x + 5, y - 3);
+    ctx.restore();
+  }
+
+  const finger = matchMedia("(pointer: coarse)");
+  function keysText() {
+    if (finger.matches) return pick ? "Tap to put the mark, drag to move, two fingers to zoom." : view ? "Drag to move, two fingers to zoom." : "Press + for a closer look, then drag it.";
+    return pick ? "Drag to move, wheel to zoom. Keyboard: arrows, + and −, Enter puts the mark in the middle, Esc leaves."
+      : "Drag to move, Ctrl + wheel to zoom. Keyboard: arrows, + and −, Home for the whole map.";
+  }
+
+  // The buttons on the map, for what it shows now.
+  function showControls() {
+    const v = current();
+    say("rm-keys", keysText());
+    $("rm-zin").disabled = !v || v.r <= MIN_R;
+    $("rm-zout").disabled = !v || v.r >= MAX_R;
+    $("rm-zfit").disabled = !pick && (!v || !view);
+    $("rm-zfit").title = pick ? "Show the area to be mapped (Home)" : "Show the whole map (Home)";
+    // Two fingers and drags belong to the page until there is something to move.
+    $("rm-canvas").style.touchAction = pick || view ? "none" : "";
+    const next = moving ? undefined : viewArea();
+    if (next === undefined) return;
+    $("rm-view-go").hidden = !next;
+    if (next) say("rm-view-go", `Map this view (${next.km} km around)`);
+  }
+
+  // What "Map this view" would calculate, null when that is what is here.
+  function viewArea() {
+    if (!view || pick || window.SDRBOX_REPLAY || map.source === "demo" || !(map.has_location || map.spot)) return null;
+    const sizes = [...$("rm-radius").options].map((o) => parseFloat(o.value));
+    const km = sizes.find((k) => k * 1000 >= view.r * 0.85) || sizes.at(-1);
+    const off = sdrboxPlace.between([view.lat, view.lon], map.centre)[0];
+    if (km * 1000 === map.radius_m && off < 0.15 * km) return null;
+    // Around the box again when it is (nearly) in the middle.
+    const box = stations.find((st) => st.kind === "box" && Number.isFinite(st.lat));
+    const home = box && sdrboxPlace.between([view.lat, view.lon], [box.lat, box.lon])[0] < 0.05 * km;
+    return {km, at: home ? null : [+view.lat.toFixed(6), +view.lon.toFixed(6)]};
+  }
+  function mapView() {
+    const next = viewArea();
+    if (!next) return;
+    spot = next.at;
+    $("rm-radius").value = next.km + "k";
+    showSpot();
+    load();
+  }
+
+  // The heatmap, one pixel per cell, kept while only the view changes.
+  let painted = null;
+  function paintCells(key, grid, L, lo, hi) {
+    if (painted?.map === map && painted.key === key) return painted.cells;
+    const n = grid.length, cells = document.createElement("canvas");
+    cells.width = cells.height = n;
+    const c = cells.getContext("2d");
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const v = grid[i][j];
       if (v == null && (L.sparse || L.terrain)) continue;
-      octx.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(hi > lo ? (v - lo) / (hi - lo) : 0.5, L.good, L.terrain);
-      octx.fillRect(j, i, 1, 1);
+      c.fillStyle = v == null ? "rgba(128,128,128,.15)" : L.discrete ? CAT_COLOURS[v] : colour(share(L, v, lo, hi), L.good, L.terrain);
+      c.fillRect(j, i, 1, 1);
     }
+    painted = {map, key, cells};
+    return cells;
+  }
+
+  function draw() {
+    const cv = $("rm-canvas"), ctx = prepare(cv);
+    marks = []; dots = []; masts = [];  // hover targets of this drawing only
+    showControls();
+    if (!ctx) return;
+    if (pick) return drawPick(ctx, cv.clientWidth);
+    if (!map) return;
+    const key = $("rm-layer").value, L = LAYERS[key], grid = map.layers[key];
+    if (!Array.isArray(grid) || !grid.length || grid.some(row => !Array.isArray(row) || row.length !== grid.length)) {
+      say("rm-legend", L.terrain ? "Choose a real spot and check Terrain tiles." : versionHint);
+      return;
+    }
+    const b = shown(), p = project(b, cv.clientWidth);
+    const blank = L.terrain ? !grid.some(row => row.some(Number.isFinite)) : map.source === "none";
+    const [lo, hi] = range(grid), why = mapOff(), mode = why ? "off" : $("rm-map").value;
+    const a = blank ? 1 : mapPct() / 100, heat = mode === "off" ? 1 : heatPct() / 100;
+    const placed = map.has_location || map.spot;  // no place, no map to show
+    const tiled = mode !== "off" && (placed || !blank);
+    if (!tiled) say("rm-map-note", why === "off" ? "" : why);
+    showCredits(tiled);
+    if (tiled && (blank || mode === "under")) drawTiles(ctx, p, a, b);
+    // The heatmap is laid on in one go: see-through cells would otherwise
+    // double up where they touch.
     if (!blank) {
+      const all = wholeBounds(map), x = p.x(all.west), y = p.y(all.north);
       ctx.save();
       ctx.globalAlpha = heat;
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(off, 0, 0, n * cw, n * cw);
+      ctx.drawImage(paintCells(key, grid, L, lo, hi), x, y, p.x(all.east) - x, p.y(all.south) - y);
       ctx.restore();
-      if (mode === "over") drawTiles(ctx, cv, p, a, map.bounds, "multiply");
+      if (mode === "over") drawTiles(ctx, p, a, b, "multiply");
+      if (view) drawFrame(ctx, p, all);
     }
     if ($("rm-overlay").checked) {
       ctx.lineWidth = 2; ctx.strokeStyle = "rgba(60,60,60,.8)";
+      ctx.fillStyle = "rgba(60,60,60,.8)";
       for (const ln of map.lines) {
+        if (ln.points.length === 1) {  // a substation, a wind turbine: a square
+          const x = p.x(ln.points[0][1]), y = p.y(ln.points[0][0]);
+          ctx.fillRect(x - 3, y - 3, 6, 6);
+          masts.push({e: {kind: ln.kind, info: ln.kv ? ln.kv + " kV" : ""}, x, y});
+          continue;
+        }
         ctx.beginPath();
         ln.points.forEach(([la, lo2], k) => (k ? ctx.lineTo(p.x(lo2), p.y(la)) : ctx.moveTo(p.x(lo2), p.y(la))));
         ctx.stroke();
       }
-      for (const e of map.emitters) {
-        const x = p.x(e.lon), y = p.y(e.lat);
-        ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y + 4); ctx.lineTo(x - 5, y + 4); ctx.closePath();
-        ctx.fillStyle = e.inband ? "#2457c5" : "rgba(255,255,255,.85)"; ctx.fill();
-        ctx.strokeStyle = "#1d2330"; ctx.lineWidth = 1; ctx.stroke();
-      }
+      drawMasts(ctx, p);
       map.sites.forEach((s, k) => {
-        // Kept inside the canvas: the quietest cells are often at the edge of the circle.
-        const x = Math.min(Math.max(p.x(s.lon), 12), cv.width - 12), y = Math.min(Math.max(p.y(s.lat), 12), cv.height - 12);
+        // Kept inside the whole map: the quietest cells are often at its edge.
+        const keep = (v, size) => (view ? v : Math.min(Math.max(v, 12), size - 12));
+        const x = keep(p.x(s.lon), p.W), y = keep(p.y(s.lat), p.H);
         ctx.beginPath(); ctx.arc(x, y, k === hiSite ? 11 : 8, 0, 2 * Math.PI);
         ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = k === hiSite ? 3 : 1.5; ctx.stroke();
         ctx.fillStyle = "#000"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(String(k + 1), x, y + 0.5);
       });
     }
-    drawSurvey(ctx, cv, p);
+    drawSurvey(ctx, p);
     drawPoints(ctx, p);
     drawRepeaters(ctx, p);
     // The box itself (or the spot being mapped).
@@ -428,23 +678,64 @@
     }
     // Real places only: not on the made-up demo town.
     if ($("rm-overlay").checked && map.source !== "demo") drawStations(ctx, p, "box");
-    if (blank) {
-      $("rm-legend").textContent = L.terrain ? "No elevation samples here. Open Terrain tiles to check coverage." : "";
-      return;
+    drawScale(ctx, p, b);
+    say("rm-legend", ...legend(L, key, lo, hi, blank));
+  }
+
+  // [text or markup, whether it is markup]
+  function legend(L, key, lo, hi, blank) {
+    if (blank) return [L.terrain ? "No elevation samples here. Open Terrain tiles to check coverage." : "", false];
+    const none = (text) => [`<div class="muted">${text}</div>`, true];
+    if (key === "measured_db" && lo === 0 && hi === 0 && !(map.measured && map.measured.points.length)) {
+      return none("No readings in this band yet: take some (Survey) to fill this layer.");
     }
-    if (L.sparse && lo === 0 && hi === 0 && !(map.measured && map.measured.points.length)) {
-      $("rm-legend").innerHTML = `<div class="muted">No readings in this band yet: take some (Survey) to fill this layer.</div>`;
-      return;
+    if (key === "wifi_counted" && map.wifi && !["counted", "both"].includes(map.wifi.basis)) {
+      return none("Nobody counted networks here yet: see WiFi for three ways to do it.");
     }
     const fmt = (v) => (L.discrete ? "" : (+v.toFixed(2)) + (L.unit ? " " + L.unit : ""));
-    $("rm-legend").innerHTML = L.discrete
-      ? Object.entries(map.categories).map(([c, name]) => `<span style="display:inline-block;width:10px;height:10px;background:${CAT_COLOURS[c]};margin:0 4px 0 10px"></span>${esc(name)}`).join("")
-      : `<div style="display:flex;align-items:center;gap:6px"><span>${esc(fmt(lo))}</span>
-          <span style="flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good, L.terrain)).join(",")})"></span>
-          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells</div>`;
+    const steps = [0, 0.25, 0.5, 0.75, 1].map((t) => colour(t, L.good, L.terrain)).join(",");
+    let out = L.discrete
+      ? Object.entries(map.categories).map(([c, name]) => `<span class="rm-key" style="background:${CAT_COLOURS[c]}"></span>${esc(name)}`).join("")
+      : `<div class="rm-ramp"><span>${esc(fmt(lo))}</span>
+          <span style="background:linear-gradient(90deg,${steps})"></span>
+          <span>${esc(fmt(hi))}</span></div><div class="muted">${esc(L.label)}${L.terrain ? " · gaps are transparent" : L.good ? "" : ": green is quieter"} · ${map.cell_m} m cells${L.log ? " · colours follow the order of magnitude" : ""}</div>`;
+    const wifi = map.wifi || {};
+    if (key === "wifi_per_km2" && wifi.basis === "estimated") out += `<div class="muted">Nobody counted networks here: these are typical numbers for the land use.</div>`;
+    if (key === "wifi_per_km2" && wifi.basis === "both") out += `<div class="muted">Counted where someone did, typical for the land use elsewhere.</div>`;
     if (map.measured && map.measured.points.length && $("rm-points").checked) {
-      $("rm-legend").innerHTML += `<div class="muted">Dots: measured readings, ${["green", "yellow", "red"].map((c, k) => `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #1d2330;background:${pointColour(-6 + 6 * k)}"></span> ${["6 dB quieter", "the survey's median", "6 dB noisier"][k]}`).join(", ")}.</div>`;
+      out += `<div class="muted">Dots: measured readings, ${["green", "yellow", "red"].map((c, k) => `<span class="rm-dot" style="background:${pointColour(-6 + 6 * k)}"></span> ${["6 dB quieter", "the survey's median", "6 dB noisier"][k]}`).join(", ")}.</div>`;
     }
+    if (map.emitters_left_out > 0 && $("rm-overlay").checked) {
+      out += `<div class="muted">${map.emitters_left_out} weaker transmitters are in the calculation but not drawn.</div>`;
+    }
+    return [out, true];
+  }
+
+  // Who the map and the data are from.
+  function showCredits(tilesShown) {
+    const by = [];
+    if (tilesShown && basemap?.attribution) by.push("Map " + basemap.attribution);
+    if (map && !pick) by.push(...(map.credits || []).map(esc));
+    say("rm-attrib", by.join(" · "), true);
+  }
+
+  // Transmitters: triangles, filled when they send in this band. A town has
+  // hundreds of phone masts on other bands: those are small dots.
+  let masts = [];
+  function drawMasts(ctx, p) {
+    ctx.save();
+    ctx.lineWidth = 1; ctx.strokeStyle = "#1d2330";
+    for (const e of map.emitters.slice().reverse()) {
+      const x = p.x(e.lon), y = p.y(e.lat);
+      if (x < -8 || y < -8 || x > p.W + 8 || y > p.H + 8) continue;
+      const small = e.kind === "mobile" && !e.inband;
+      ctx.beginPath();
+      if (small) ctx.arc(x, y, 2.5, 0, 2 * Math.PI);
+      else { ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y + 4); ctx.lineTo(x - 5, y + 4); ctx.closePath(); }
+      ctx.fillStyle = e.inband ? "#2457c5" : "rgba(255,255,255,.85)"; ctx.fill(); ctx.stroke();
+      masts.push({e, x, y});
+    }
+    ctx.restore();
   }
 
   // Directory entries have no assumed power and do not feed the RF model.
@@ -609,11 +900,11 @@
     draw();
   }
 
-  function drawSurvey(ctx, cv, p) {
+  function drawSurvey(ctx, p) {
     if (!$("rm-survey").checked || !survey) return;
     const h = survey.home, b = map.bounds;
     if (h.lat > b.north || h.lat < b.south || h.lon < b.west || h.lon > b.east) return;
-    const x = p.x(h.lon), y = p.y(h.lat), R = Math.hypot(cv.width, cv.height);
+    const x = p.x(h.lon), y = p.y(h.lat), R = Math.hypot(p.W, p.H) + Math.hypot(x - p.W / 2, y - p.H / 2);
     ctx.save();
     ctx.globalAlpha = 0.28;
     for (const s of survey.composite.sectors) {
@@ -635,7 +926,7 @@
     ctx.save();
     for (const pt of map.measured.points) {
       const x = p.x(pt.lon), y = p.y(pt.lat);
-      if (x < -6 || y < -6 || x > ctx.canvas.width + 6 || y > ctx.canvas.height + 6) continue;
+      if (x < -6 || y < -6 || x > p.W + 6 || y > p.H + 6) continue;
       ctx.beginPath(); ctx.arc(x, y, 5.5, 0, 2 * Math.PI);
       ctx.fillStyle = pointColour(pt.rel_db); ctx.fill();
       ctx.strokeStyle = "#1d2330"; ctx.lineWidth = 1.5; ctx.stroke();
@@ -649,8 +940,7 @@
   let surveyRevision = 0;
   function cancelPendingPosition() {
     surveyRevision++;
-    if (clickArmed) $("rm-canvas").style.cursor = "";
-    clickArmed = false;
+    armClick(null);
   }
   const chosenRadio = () => radios.find(r => r.device === $("rm-m-radio").value);
   function updateSurvey() {
@@ -751,7 +1041,17 @@
       $("rm-m-info").textContent = "Press Show to check receivers at this frequency.";
   });
 
-  let reading = false, readings = 0, clickArmed = false;
+  let reading = false, readings = 0;
+  // The next click on the map is for this: a function taking {lat, lon}.
+  let clickArmed = null;
+  function armClick(then) {
+    clickArmed = then;
+    $("rm-canvas").style.cursor = then ? "crosshair" : "";
+  }
+  // Why a click on the map cannot say where something is, or "".
+  function noClick() {
+    return !map || (!map.has_location && !map.spot) || map.source === "demo" ? "Pick a real spot and wait for its map first." : "";
+  }
   async function measureAt(where) {
     if (reading || $("rm-m-go").disabled) return false;
     const radio = chosenRadio();
@@ -800,13 +1100,10 @@
     const revision = surveyRevision;
     $("rm-m-err").textContent = "";
     if (how === "click") {
-      if (!map || (!map.has_location && !map.spot) || map.source === "demo") {
-        $("rm-m-err").textContent = "Pick a real spot and wait for its map first.";
-        return;
-      }
-      clickArmed = true;
+      $("rm-m-err").textContent = noClick();
+      if (noClick()) return;
+      armClick((at) => measureAt({...at, source: "picked"}));
       $("rm-m-status").textContent = "Click the map where the reading is from.";
-      $("rm-canvas").style.cursor = "crosshair";
       return;
     }
     if (how === "box") return measureAt({});
@@ -958,76 +1255,90 @@
   }
 
   // ---- setting the box's position ----
-  // pick: {lat, lon (view centre), r (half width, metres), mark: [lat, lon]}
-  let pick = null, drag = null;
+  // pick: {lat, lon, r (its view), mark: [lat, lon], who}
+  let pick = null;
 
-  function pickBounds(v) {
-    const dlat = v.r / 111320, dlon = v.r / (111320 * Math.cos(v.lat * Math.PI / 180));
-    return {north: v.lat + dlat, south: v.lat - dlat, west: v.lon - dlon, east: v.lon + dlon};
-  }
-
-  function drawPick(cv, ctx) {
-    const b = pickBounds(pick), p = project({bounds: b}, cv);
+  function drawPick(ctx, size) {
+    const b = boundsOf(pick), p = project(b, size), tiled = basemap && basemap.enabled;
     ctx.fillStyle = "rgba(128,128,128,.12)";
-    ctx.fillRect(0, 0, cv.width, cv.height);
-    if (basemap && basemap.enabled) drawTiles(ctx, cv, p, 1, b);
-    else $("rm-map-note").textContent = "No map tiles on this box: type the position, or click by the grid.";
-    $("rm-attrib").innerHTML = basemap && basemap.enabled && basemap.attribution ? "Map " + basemap.attribution : "";
+    ctx.fillRect(0, 0, p.W, p.H);
+    if (tiled) drawTiles(ctx, p, 1, b);
+    else say("rm-map-note", "No map tiles on this box: type the place, or click by the grid.");
+    showCredits(tiled);
     // A light grid helps when there are no tiles.
     ctx.strokeStyle = "rgba(0,0,0,.12)"; ctx.lineWidth = 1;
     for (let k = 1; k < 4; k++) {
-      ctx.beginPath(); ctx.moveTo(k * cv.width / 4, 0); ctx.lineTo(k * cv.width / 4, cv.height);
-      ctx.moveTo(0, k * cv.height / 4); ctx.lineTo(cv.width, k * cv.height / 4); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(k * p.W / 4, 0); ctx.lineTo(k * p.W / 4, p.H);
+      ctx.moveTo(0, k * p.H / 4); ctx.lineTo(p.W, k * p.H / 4); ctx.stroke();
     }
+    // The middle: where Enter puts the mark.
+    ctx.strokeStyle = "rgba(0,0,0,.5)";
+    ctx.beginPath(); ctx.moveTo(p.W / 2 - 6, p.H / 2); ctx.lineTo(p.W / 2 + 6, p.H / 2);
+    ctx.moveTo(p.W / 2, p.H / 2 - 6); ctx.lineTo(p.W / 2, p.H / 2 + 6); ctx.stroke();
     // The other stations, for reference (the one being placed is the red dot).
     drawStations(ctx, p, null, pick.who);
+    const text = [];
     if (pick.mark) {
-      const x = p.x(pick.mark[1]), y = p.y(pick.mark[0]);
+      const [lat, lon] = pick.mark, x = p.x(lon), y = p.y(lat);
+      drawFrame(ctx, p, boundsOf({lat, lon, r: radiusM()}), "#b3261e");
       ctx.beginPath(); ctx.arc(x, y, 9, 0, 2 * Math.PI);
       ctx.fillStyle = "rgba(220,30,30,.85)"; ctx.fill();
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 2 * Math.PI); ctx.fillStyle = "#fff"; ctx.fill();
-    }
-    const km = pick.r * 2 / 1000;
-    $("rm-legend").textContent = `Map ${km >= 10 ? Math.round(km) : km.toFixed(1)} km wide.`;
+      text.push(`Mark in ${sdrboxPlace.locator(lat, lon)}`);
+      const box = placed().find((st) => st.kind === "box");
+      if (box && pick.who !== "this box" || box && (box.lat !== lat || box.lon !== lon)) {
+        const [km, deg] = sdrboxPlace.between([box.lat, box.lon], pick.mark);
+        text.push(`${km < 10 ? km.toFixed(1) : Math.round(km)} km ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8]} of the box`);
+      }
+      text.push(`dashed: the area “Map this spot” calculates (${radiusM() / 1000} km around)`);
+    } else text.push("No mark yet: click the map, press Enter for its middle, or type a place.");
+    drawScale(ctx, p, b);
+    const wide = pick.r / 500;
+    say("rm-legend", `Map ${wide >= 10 ? Math.round(wide) : wide.toFixed(1)} km wide. ` + text.join(" · ") + (pick.mark ? "." : ""));
   }
 
   function setMark(lat, lon, centre) {
     pick.mark = [+lat.toFixed(6), +lon.toFixed(6)];
     $("rm-lat").value = pick.mark[0]; $("rm-lon").value = pick.mark[1];
-    if (centre) { pick.lat = pick.mark[0]; pick.lon = pick.mark[1]; }
+    if (centre) setView({...pick, lat: pick.mark[0], lon: pick.mark[1]});
     queueDraw();
   }
 
   async function startPick() {
     $("rm-pick-err").textContent = "";
+    $("rm-goto").value = "";
+    armClick(null);
+    // On what the map shows; without one, where the box is.
+    const from = map && map.source !== "demo" && (map.has_location || map.spot) ? current() : null;
     const j = await loadStations();
     const here = j && j.location, reason = j ? (j.editable ? null : j.reason) : null;
-    // Start where the map is (a spot being surveyed), else where the box is.
-    const c = spot || (here ? [here.lat, here.lon] : map && map.source !== "demo" ? map.centre : [46.5, 7.0]);
-    pick = {lat: c[0], lon: c[1], r: 3000, mark: null, who: "this box"};
+    const c = spot || (here ? [here.lat, here.lon] : null);
+    pick = {...(from || {lat: c ? c[0] : 46.5, lon: c ? c[1] : 7.0, r: radiusM() * 1.15}), mark: null, who: "this box", radius: $("rm-radius").value};
     const settable = stations.filter((st) => st.settable);
     $("rm-who").innerHTML = [`<option value="this box">this box</option>`, ...settable.map((st) => `<option value="${esc(st.name)}">${esc(st.name)} (${esc(st.kind)})</option>`)].join("");
     $("rm-who-l").hidden = !settable.length;
-    if (spot) setMark(spot[0], spot[1]);
-    else if (here) setMark(here.lat, here.lon);
+    if (c) setMark(c[0], c[1]);
     else { $("rm-lat").value = ""; $("rm-lon").value = ""; }
     if (reason) $("rm-pick-err").textContent = "Can't save the box's position from here: " + reason + " (Map this spot still works).";
     $("rm-save").disabled = !!reason;
     $("rm-pick").hidden = false; $("rm-locate").hidden = true;
     updateTileTools();
     $("rm-canvas").style.cursor = "crosshair";
+    $("rm-canvas").focus({preventScroll: true});
     $("rm-tip").hidden = true;
     queueDraw();
   }
 
+  // quiet: another map is about to be loaded. Otherwise nothing has changed.
   function endPick(quiet) {
-    pick = null; drag = null;
+    if (!quiet) $("rm-radius").value = pick.radius;
+    pick = null; gesture = null; pointers.clear();
     $("rm-pick").hidden = true; $("rm-locate").hidden = false;
     $("rm-canvas").style.cursor = "";
     $("rm-map-note").textContent = "";
     $("rm-legend").textContent = "";
-    if (quiet) return;
+    if (quiet) return queueDraw();
     checkTerrain();
     if (map) fill(); else draw();
   }
@@ -1055,54 +1366,108 @@
     const r = await api("/api/location", {method: "PUT", json: {lat: pick.mark[0], lon: pick.mark[1], station: who}}).catch((e) => ({ok: false, statusText: e.message}));
     if (!r.ok) { $("rm-pick-err").textContent = (r.json ? (await r.json().catch(() => ({}))).detail : "") || r.statusText; return; }
     stations = (await r.json().catch(() => ({}))).stations || stations;
-    endPick();
-    if (who !== "this box") { draw(); return; }  // the RF map is around the box: unchanged
+    endPick(who === "this box");
+    if (who !== "this box") return;  // the RF map is around the box: unchanged
     $("rm-demo").checked = false;
     spot = null; showSpot();
     load();  // the map around the new place
   }
 
-  function zoom(f) { pick.r = Math.max(150, Math.min(200000, pick.r * f)); queueDraw(); }
-
-  function canvasLatLon(ev) {
-    const cv = $("rm-canvas"), r = cv.getBoundingClientRect(), b = pickBounds(pick);
-    const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
-    return [b.north - fy * (b.north - b.south), b.west + fx * (b.east - b.west)];
+  // ---- moving the map: the same everywhere, except that the picker takes the
+  // plain wheel (outside it, the wheel scrolls the page) and a click for a mark ----
+  function fraction(x, y) {
+    const r = $("rm-canvas").getBoundingClientRect();
+    return [(x - r.left) / r.width, (y - r.top) / r.height];
+  }
+  function placeAt([fx, fy]) {
+    const b = shown();
+    return {lat: b.north - fy * (b.north - b.south), lon: b.west + fx * (b.east - b.west)};
   }
 
-  $("rm-canvas").addEventListener("click", (ev) => {
-    if (pick || !clickArmed || !map || map.source === "demo") return;
-    clickArmed = false;
-    $("rm-canvas").style.cursor = "";
-    const r = $("rm-canvas").getBoundingClientRect(), b = map.bounds;
-    const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
-    measureAt({lat: b.north - fy * (b.north - b.south), lon: b.west + fx * (b.east - b.west), source: "picked"});
-  });
+  const pointers = new Map();
+  let gesture = null, dragged = false;  // dragged: the last press moved the map, so its click means nothing
+  function grip() {
+    // One finger or the mouse: where it is. Two fingers: their middle and distance.
+    const at = [...pointers.values()].slice(0, 2);
+    const mid = [0, 1].map((k) => at.reduce((sum, q) => sum + q[k], 0) / at.length);
+    return {mid, apart: at.length > 1 ? Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]) : 0};
+  }
+  function hold() { gesture = pointers.size ? {...grip(), start: {...current()}} : null; }
+
   $("rm-canvas").addEventListener("pointerdown", (ev) => {
-    if (!pick) return;
-    drag = {x: ev.clientX, y: ev.clientY, lat: pick.lat, lon: pick.lon, moved: false};
-    $("rm-canvas").setPointerCapture(ev.pointerId);
+    if (!current() || ev.button > 0) return;
+    // A finger on the whole map scrolls the page: nothing to move yet.
+    if (ev.pointerType === "touch" && !pick && !view) return;
+    if (!pointers.size) dragged = false;
+    pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    hold();
   });
   $("rm-canvas").addEventListener("pointermove", (ev) => {
-    if (!pick || !drag) return;
-    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    drag.moved = true;
-    const r = $("rm-canvas").getBoundingClientRect(), b = pickBounds({...pick, lat: drag.lat, lon: drag.lon});
-    pick.lat = drag.lat + dy / r.height * (b.north - b.south);
-    pick.lon = drag.lon - dx / r.width * (b.east - b.west);
-    queueDraw();
+    if (!gesture || !pointers.has(ev.pointerId)) return;
+    pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    const now = grip();
+    if (!dragged) {
+      if (pointers.size < 2 && Math.hypot(now.mid[0] - gesture.mid[0], now.mid[1] - gesture.mid[1]) < 4) return;
+      dragged = true;
+      for (const id of pointers.keys()) try { $("rm-canvas").setPointerCapture(id); } catch { /* already lifted */ }
+      $("rm-canvas").style.cursor = "grabbing";
+    }
+    moveView(gesture.start, now.apart ? gesture.apart / now.apart : 1, fraction(...gesture.mid), fraction(...now.mid));
   });
-  $("rm-canvas").addEventListener("pointerup", (ev) => {
-    if (!pick || !drag) return;
-    if (!drag.moved) { const [la, lo] = canvasLatLon(ev); setMark(la, lo); }
-    drag = null;
+  function release(ev) {
+    if (!pointers.delete(ev.pointerId)) return;
+    if (pointers.size) { dragged = true; return hold(); }  // one finger of two: carry on with the other
+    gesture = null;
+    $("rm-canvas").style.cursor = pick || clickArmed ? "crosshair" : "";
+    if (pick && !dragged && ev.type === "pointerup") {
+      const at = placeAt(fraction(ev.clientX, ev.clientY));
+      setMark(at.lat, at.lon);
+    }
+  }
+  $("rm-canvas").addEventListener("pointerup", release);
+  $("rm-canvas").addEventListener("pointercancel", release);
+  $("rm-canvas").addEventListener("click", (ev) => {
+    if (pick || dragged || !clickArmed || noClick()) return;
+    const then = clickArmed;
+    armClick(null);
+    then(placeAt(fraction(ev.clientX, ev.clientY)));
+  });
+  $("rm-canvas").addEventListener("dblclick", (ev) => {
+    if (clickArmed) return;
+    ev.preventDefault();
+    zoom(ev.shiftKey ? 2 : 1 / 2, fraction(ev.clientX, ev.clientY));
   });
   $("rm-canvas").addEventListener("wheel", (ev) => {
-    if (!pick) return;
+    if (!current() || !(pick || ev.ctrlKey || ev.metaKey)) return;
     ev.preventDefault();
-    zoom(ev.deltaY > 0 ? 1.5 : 1 / 1.5);
+    // Lines (Firefox) as pixels. A pinch on a touchpad arrives as Ctrl + small steps.
+    const d = ev.deltaMode ? ev.deltaY * 33 : ev.deltaY;
+    zoom(2 ** Math.max(-1, Math.min(1, d * (ev.ctrlKey && Math.abs(d) < 40 ? 0.015 : 0.005))), fraction(ev.clientX, ev.clientY));
   }, {passive: false});
+  $("rm-canvas").addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || !current()) return;
+    const step = {ArrowLeft: [0.2, 0], ArrowRight: [-0.2, 0], ArrowUp: [0, 0.2], ArrowDown: [0, -0.2]}[ev.key];
+    if (step) moveView(current(), 1, [0.5, 0.5], [0.5 + step[0], 0.5 + step[1]]);
+    else if (ev.key === "+" || ev.key === "=") zoom(1 / 2);
+    else if (ev.key === "-" || ev.key === "_") zoom(2);
+    else if (ev.key === "Home" || ev.key === "0") fitView();
+    else if (ev.key === "Enter" && pick) setMark(pick.lat, pick.lon);
+    else return;
+    ev.preventDefault();
+  });
+  $("rm-workspace").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !pick) return;
+    endPick();
+    $("rm-locate").focus({preventScroll: true});
+  });
+  new ResizeObserver(queueDraw).observe($("rm-canvas"));
+  $("rm-view-go").addEventListener("click", mapView);
+  $("rm-goto").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    const at = sdrboxPlace.parse($("rm-goto").value);
+    $("rm-pick-err").textContent = at ? "" : "Type coordinates such as 46.51, 7.0, a locator such as JN36ml, or paste a link from a map site.";
+    if (at) setMark(at[0], at[1], true);
+  });
   $("rm-who").addEventListener("change", () => {
     pick.who = $("rm-who").value;
     const st = stations.find((x) => x.name === pick.who);
@@ -1113,6 +1478,7 @@
   $("rm-pick-cancel").addEventListener("click", () => endPick());
   $("rm-save").addEventListener("click", savePick);
   $("rm-spot-go").addEventListener("click", mapSpot);
+  $("rm-zfit").addEventListener("click", fitView);
   $("rm-zin").addEventListener("click", () => zoom(1 / 2));
   $("rm-zout").addEventListener("click", () => zoom(2));
   for (const id of ["rm-lat", "rm-lon"]) $(id).addEventListener("change", () => {
@@ -1132,69 +1498,79 @@
     try {
       const pos = await sdrboxLocation.current();
       if (!unchanged()) return;
-      pick.r = 1500;
+      pick.r = Math.min(pick.r, 1500);
       setMark(pos.coords.latitude, pos.coords.longitude, true);
     } catch (e) {
       if (unchanged()) $("rm-pick-err").textContent = e.message + " Click the map or enter coordinates.";
     } finally { $("rm-here").disabled = false; }
   });
 
-  function cellAt(ev) {
-    const cv = $("rm-canvas"), r = cv.getBoundingClientRect(), n = map.cells;
-    const j = Math.floor((ev.clientX - r.left) / r.width * n), i = Math.floor((ev.clientY - r.top) / r.height * n);
-    return i >= 0 && j >= 0 && i < n && j < n ? [i, j, ev.clientX - r.left, ev.clientY - r.top, r.width] : null;
+  // [row, column] of the map's cell at a place, null outside the map.
+  function cellAt({lat, lon}) {
+    const b = map.bounds, n = map.cells;
+    const i = Math.round((b.north - lat) / (b.north - b.south) * (n - 1)), j = Math.round((lon - b.west) / (b.east - b.west) * (n - 1));
+    return i >= 0 && j >= 0 && i < n && j < n ? [i, j] : null;
   }
 
-  $("rm-canvas").addEventListener("mousemove", (ev) => {
-    const tip = $("rm-tip");
-    if (!map || pick) return;
-    const c = cellAt(ev);
-    if (!c) { tip.hidden = true; return; }
-    const [i, j, x, y, w] = c, b = map.bounds, n = map.cells;
-    const cv = $("rm-canvas"), k = cv.width / w;
-    const dot = dotAt(x * k, y * k);
+  // The hover box, beside the pointer and inside the map.
+  function showTip(x, y, html) {
+    const tip = $("rm-tip"), room = $("rm-stage");
+    if (!html) { tip.hidden = true; return; }
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(0, x + 12 + w > room.clientWidth ? x - 12 - w : x + 12) + "px";
+    tip.style.top = Math.max(0, y + 12 + h > room.clientHeight ? y - 12 - h : y + 12) + "px";
+  }
+
+  function wifiText(v) {
+    if (v("wifi_counted") != null) return `${v("wifi_counted")}/km² (counted)`;
+    if (v("wifi_per_km2") == null) return "not counted";
+    return map.layers.wifi_counted ? `about ${v("wifi_per_km2")}/km² (typical here, not counted)` : `${v("wifi_per_km2")}/km²`;
+  }
+
+  function hoverText(x, y, at) {
+    const dot = dotAt(x, y);
     if (dot) {
       const d = dot.pt, when = d.time ? sdrbox.when(d.time) : "";
-      tip.innerHTML = `<b>Measured ${d.floor_db} dBFS</b> (${d.rel_db >= 0 ? "+" : ""}${d.rel_db} dB against the survey's median)<br>
+      return `<b>Measured ${d.floor_db} dBFS</b> (${d.rel_db >= 0 ? "+" : ""}${d.rel_db} dB against the survey's median)<br>
         ${esc(hz(d.freq))} · ${esc(d.device)}${d.gain != null ? ` at gain ${d.gain}` : ""} · ${esc(d.source)}${d.simulated ? " · simulated" : ""}<br>
         <span class="muted">${esc(when)} · ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</span>`;
-      tip.hidden = false;
-      tip.style.left = Math.min(x + 12, w - 200) + "px";
-      tip.style.top = y + 12 + "px";
-      return;
     }
-    const sites = repeaterMarks.filter(r => Math.hypot(r.x - x * k, r.y - y * k) <= 10);
+    const sites = repeaterMarks.filter(r => Math.hypot(r.x - x, r.y - y) <= 10);
     if (sites.length) {
       sites.sort((a, b) => (b.site.freq === map.freq) - (a.site.freq === map.freq));
-      tip.textContent = sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / ");
-      tip.hidden = false;
-      tip.style.left = Math.max(0, Math.min(x + 12, w - 260)) + "px";
-      tip.style.top = y + 12 + "px";
-      return;
+      return esc(sites.slice(0, 6).map(({site}) => [site.name, site.freq ? site.freq / 1e6 + " MHz" : "amateur site", site.mode, siteSource(site)].filter(Boolean).join(" · ")).join(" / "));
     }
-    const here = $("rm-overlay").checked ? stationsAt(x * k, y * k) : [];
+    const here = $("rm-overlay").checked ? stationsAt(x, y) : [];
     if (here.length) {
-      tip.innerHTML = (here.length > 1 ? `<b>${here.length} stations here</b><br>` : "") +
+      return (here.length > 1 ? `<b>${here.length} stations here</b><br>` : "") +
         here.map((st) => `<b>${esc(st.name)}</b> <span class="muted">${esc(st.kind)}</span> ${st.lat.toFixed(5)}, ${st.lon.toFixed(5)}`).join("<br>");
-      tip.hidden = false;
-      tip.style.left = Math.min(x + 12, w - 200) + "px";
-      tip.style.top = y + 12 + "px";
-      return;
     }
+    const senders = masts.filter((m) => Math.hypot(m.x - x, m.y - y) <= 7).reverse();
+    if (senders.length) {
+      return senders.slice(0, 5).map(({e}) => `<b>${esc(e.name || MAST[e.kind] || e.kind || "Transmitter")}</b><br>${[e.name ? MAST[e.kind] || e.kind : "", e.info,
+        e.eirp_dbm == null ? "" : `about ${Math.round(e.eirp_dbm)} dBm EIRP`, e.inband ? "in this band" : ""].filter(Boolean).map(esc).join(" · ")}`).join("<br>") +
+        (senders.length > 5 ? `<br><span class="muted">and ${senders.length - 5} more here</span>` : "");
+    }
+    const cell = cellAt(at);
+    if (!cell) return "";
+    const [i, j] = cell, b = map.bounds, n = map.cells;
     const lat = b.north - (i / (n - 1)) * (b.north - b.south), lon = b.west + (j / (n - 1)) * (b.east - b.west);
     const v = (k) => map.layers[k]?.[i]?.[j];
     const show = (k, u) => (v(k) == null ? "none" : `${v(k)}${u}`);
-    const coords = `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>`;
-    tip.innerHTML = coords + ($("rm-layer").value === "elevation_m"
+    return `<b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b><br>` + ($("rm-layer").value === "elevation_m"
       ? `Elevation ${esc(show("elevation_m", " m"))}`
-      : `
-      Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
+      : `Score ${show("score", "")} · ${esc(map.categories[v("category")] || "")}<br>
       Noise ${show("noise_db", " dB")} (land use ${show("manmade_db", " dB")}, lines ${show("lines_db", " dB")})<br>
       In band ${show("inband_dbm", " dBm")} · overload ${show("overload_dbm", " dBm")}<br>
-      WiFi ${show("wifi_per_km2", "/km²")}`);
-    tip.hidden = false;
-    tip.style.left = Math.min(x + 12, w - 200) + "px";
-    tip.style.top = y + 12 + "px";
+      WiFi ${wifiText(v)}`);
+  }
+
+  $("rm-canvas").addEventListener("mousemove", (ev) => {
+    if (!map || pick || gesture) return;
+    const at = fraction(ev.clientX, ev.clientY), size = $("rm-canvas").clientWidth;
+    showTip(at[0] * size, at[1] * size, hoverText(at[0] * size, at[1] * size, placeAt(at)));
   });
   $("rm-canvas").addEventListener("mouseleave", () => { $("rm-tip").hidden = true; });
 
@@ -1202,6 +1578,7 @@
     const m = map;
     fillDirectory();
     fillProfile();
+    $("rm-wifi-basis").textContent = wifiBasis(m.wifi);
     $("rm-shade-warning").textContent = m.terrain_warning || "";
     const terrain = m.terrain;
     $("rm-terrain-note").textContent = !terrain ? "" :
@@ -1219,6 +1596,13 @@
       $("rm-summary").append(" · Cached result" + (m.time ? " from " + sdrbox.when(m.time) : ""));
     }
     draw();
+  }
+
+  // What the WiFi numbers of this map rest on.
+  function wifiBasis(w) {
+    if (!w) return "";
+    const places = [w.cells && `${w.cells} place${w.cells > 1 ? "s" : ""}`, w.tiles && `${w.tiles} WiGLE square${w.tiles > 1 ? "s" : ""}`].filter(Boolean);
+    return places.length ? "counted in " + places.join(" and ") : w.basis === "estimated" ? "typical for the land use, not counted" : "no numbers here";
   }
 
   function fillResults(m, ms) {
@@ -1239,8 +1623,11 @@
       return;
     }
     const env = Object.entries(m.environment_cells).filter(([, c]) => c).map(([k, c]) => `${k} ${Math.round(100 * c / (m.cells * m.cells))} %`).join(", ");
+    const w = m.wifi;
+    const wifi = !w ? `${m.scene.wifi} WiFi cells in the data` : w.networks || w.tiles || w.cells
+      ? `WiFi ${wifiBasis(w)}` : w.basis === "estimated" ? "WiFi typical for the land use" : "no WiFi numbers";
     $("rm-summary").innerHTML = `<b>${esc(hz(m.freq))}</b>: score at map centre <b>${m.here.score}</b>, noise ${m.here.noise_db} dB above thermal ·
-      ${m.scene.emitters} transmitters, ${m.scene.lines} lines, ${m.scene.areas} built-up areas, ${m.scene.wifi} WiFi cells in the data ·
+      ${m.scene.emitters} transmitters, ${m.scene.lines} lines, ${m.scene.areas} built-up areas, ${esc(wifi)} ·
       <b>${ms.points.length}</b> measured point${ms.points.length === 1 ? "" : "s"} in this band${ms.used ? ` (${ms.used} shaping the map)` : ms.points.length ? " (one per radio and gain: two or more shape the map)" : ""}${ms.other_band ? `, ${ms.other_band} in other bands` : ""} ·
       <span class="muted">${esc(env)}</span>`;
     $("rm-sites").innerHTML = m.sites.length
@@ -1286,7 +1673,22 @@
     showData();
   }
 
+  // What the kept lists are called, in the panel's own words.
+  const KEPT = {transmitters: "transmitters", repeaters: "repeaters", opencellid: "OpenCelliD cells", wifi: "WiFi counts",
+    wifi_tiles: "WiGLE squares"};
+
+  // Official transmitter registers: offered where they apply, got whole on
+  // request (so they learn no position), then kept.
+  function showRegisters() {
+    const rows = window.SDRBOX_REPLAY || $("rm-demo").checked ? [] : (data?.registers || []).filter((r) => r.here || r.kept);
+    say("rm-registers", rows.map((r) => `<div class="row"><span>${esc(r.title)} <a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.credit.split(": ").pop())}</a>
+      <span class="${r.stale ? "warn-text" : "muted"}">${r.kept ? `${esc(r.sites)} site${r.sites === 1 ? "" : "s"}, got ${esc(ago(r.age_days))}` : "not on the box"}</span></span>
+      <button class="small" data-register="${esc(r.id)}" title="Download the whole register once; nothing about this place is sent">${r.kept ? "Refresh" : "Get"}</button>
+      ${r.kept ? `<button class="small" data-forget="${esc(r.id)}">Forget</button>` : ""}</div>`).join(""), true);
+  }
+
   function showData() {
+    showRegisters();
     const cov = map && map.data, has = map && (map.has_location || spot);
     if (has && !$("rm-demo").checked) $("rm-query").href = "/api/rfmap/query?" + where();
     else $("rm-query").removeAttribute("href");
@@ -1296,7 +1698,7 @@
     if (!data) { $("rm-data-text").textContent = "Could not read stored areas. Check the dashboard connection and sdrdsp installation."; return; }
     const n = data.areas.length, imp = Object.entries(data.imports || {}).filter(([, c]) => c);
     let text = n ? `Open data on the box: ${n} area${n > 1 ? "s" : ""}` : "No open data on the box yet";
-    if (imp.length) text += (n ? ", " : " · imported: ") + imp.map(([k, c]) => `${c} ${k}`).join(", ");
+    if (imp.length) text += (n ? ", " : " · imported: ") + imp.map(([k, c]) => `${c} ${KEPT[k] || k}`).join(", ");
     const meas = data.measurements || {count: 0};
     if (meas.count) text += `, ${meas.count} measured point${meas.count > 1 ? "s" : ""}`;
     if (cov && !$("rm-demo").checked) {
@@ -1315,21 +1717,23 @@
           <td class="small">${a.counts.emitters} / ${a.counts.lines} / ${a.counts.areas}</td>
           <td><button class="small" data-forget="${esc(a.id)}">Forget</button></td></tr>`).join("") + "</table>"
       : `<div class="empty">No areas kept yet.</div>`) +
-      (imp.length ? `<div style="margin-top:6px">Imported: ${imp.map(([k, c]) => `${c} ${esc(k)} <button class="small" data-forget="${esc(k)}">Forget</button>`).join(" · ")}</div>` : "") +
+      (imp.length ? `<div style="margin-top:6px">Imported: ${imp.map(([k, c]) => `${c} ${esc(KEPT[k] || k)} <button class="small" data-forget="${esc(k)}">Forget</button>`).join(" · ")}</div>` : "") +
       (meas.count ? `<div style="margin-top:6px">Measured: ${meas.count} points${meas.simulated ? ` (${meas.simulated} simulated)` : ""} <a href="/api/rfmap/measurements.csv" download>CSV</a> <button class="small" data-forget="measurements">Forget all</button></div>` : "") +
       `<div class="muted" style="margin-top:4px">Kept in ${esc(data.folder)}.</div>`;
   }
 
-  async function dataCall(url, opts, busyText) {
-    $("rm-data-err").textContent = "";
-    const stop = sdrbox.running ? sdrbox.running($("rm-fetch"), busyText) : () => {};
-    $("rm-data-text").textContent = busyText + "…";
+  // Runs one change of the kept data; the button counts the seconds. Null when
+  // it failed: `where` says why.
+  async function dataCall(url, opts, busyText, button = $("rm-fetch"), where = "rm-data-err") {
+    $(where).textContent = "";
+    const stop = sdrbox.running ? sdrbox.running(button, busyText) : () => {};
+    if (where === "rm-data-err") $("rm-data-text").textContent = busyText + "…";
     try {
       const r = await api(url, opts);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { $("rm-data-err").textContent = j.detail || r.statusText; return null; }
+      if (!r.ok) { $(where).textContent = j.detail || r.statusText; return null; }
       return j;
-    } catch (e) { $("rm-data-err").textContent = "sdrbox did not answer: " + e.message; return null; }
+    } catch (e) { $(where).textContent = "sdrbox did not answer: " + e.message; return null; }
     finally { stop(); showData(); }
   }
 
@@ -1360,7 +1764,7 @@
       load();
     }
   });
-  $("rm-areas").addEventListener("click", async (e) => {
+  async function forget(e) {
     const b = e.target.closest("button[data-forget]");
     if (!b) return;
     // Readings can't be taken again: ask twice.
@@ -1371,7 +1775,89 @@
       return;
     }
     if (await dataCall("/api/rfmap/data/" + encodeURIComponent(b.dataset.forget), {method: "DELETE"}, "Forgetting")) load();
+  }
+  $("rm-areas").addEventListener("click", forget);
+  $("rm-registers").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-register]");
+    if (!b) return forget(e);
+    const j = await dataCall("/api/rfmap/register", {method: "POST", json: {id: b.dataset.register}}, "Getting the register", b);
+    if (j) load();
   });
+
+  // ---- WiFi: how many networks there are, never whose ----
+  // The box's own card, or a WiGLE account. Both answer with numbers per place.
+  let wifiCard = null, wigleSaved = null;
+  function showWifi() {
+    const real = !noClick(), busy = $("rm-wifi-live").getAttribute("aria-busy") === "true";
+    $("rm-wifi-live").hidden = !!window.SDRBOX_REPLAY;
+    $("rm-wifi-go").disabled = busy || !wifiCard?.available;
+    $("rm-wifi-go").title = wifiCard?.why || "Listens for a few seconds with the WiFi card of the box itself, not of this device";
+    if (wifiCard && !wifiCard.available) say("rm-wifi-status", "This box cannot count: " + wifiCard.why);
+    $("rm-wigle-go").disabled = busy || wigleSaved === null || !real;
+    $("rm-wigle-go").title = real ? "" : "Set the box's position or pick a spot first";
+    $("rm-wigle-account").hidden = wigleSaved === true;
+    $("rm-wigle-forget").hidden = wigleSaved !== true;
+  }
+  async function checkWifi() {
+    if (window.SDRBOX_REPLAY || !$("rm-wifi").open) return showWifi();
+    const ask = (url) => api(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [card, account] = await Promise.all([ask("/api/rfmap/wifi"), ask("/api/rfmap/wigle")]);
+    wifiCard = card || {available: false, why: "sdrbox did not answer."};
+    wigleSaved = account ? account.saved === true : null;
+    showWifi();
+  }
+  async function wifiCall(button, busyText, url, json) {
+    say("rm-wifi-status", "");
+    $("rm-wifi-live").setAttribute("aria-busy", "true");
+    showWifi();
+    const j = await dataCall(url, {method: "POST", json}, busyText, button, "rm-wifi-err");
+    $("rm-wifi-live").removeAttribute("aria-busy");
+    showWifi();
+    return j;
+  }
+  async function countWifi(at) {
+    const j = await wifiCall($("rm-wifi-go"), "Counting", "/api/rfmap/wifi", at);
+    if (!j) return;
+    say("rm-wifi-status", `${j.heard} network${j.heard === 1 ? "" : "s"} heard at ${j.position.lat.toFixed(5)}, ${j.position.lon.toFixed(5)}.`);
+    load();
+  }
+  $("rm-wifi-go").addEventListener("click", async () => {
+    const how = $("rm-wifi-where").value;
+    $("rm-wifi-err").textContent = "";
+    if (how === "box") return countWifi({});
+    if (how === "click") {
+      $("rm-wifi-err").textContent = noClick();
+      if (noClick()) return;
+      armClick((at) => countWifi({...at, source: "picked"}));
+      return say("rm-wifi-status", "Click the map where the box is.");
+    }
+    try {
+      const at = deviceFix(await sdrboxLocation.current());
+      await countWifi(at);
+    } catch (e) { $("rm-wifi-err").textContent = e.message + " You can click the map instead."; }
+  });
+  $("rm-wigle").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const at = where(), json = {lat: +at.get("lat"), lon: +at.get("lon"), radius: at.get("radius")};
+    if (!wigleSaved) {
+      Object.assign(json, {name: $("rm-wigle-name").value.trim(), token: $("rm-wigle-token").value.trim(), remember: $("rm-wigle-keep").checked});
+      if (!json.name || !json.token) { $("rm-wifi-err").textContent = "Enter the API name and token of your WiGLE account."; return; }
+    }
+    const j = await wifiCall($("rm-wigle-go"), "Asking WiGLE", "/api/rfmap/wigle", json);
+    if (!j) return checkWifi();
+    const got = j.wigle;
+    say("rm-wifi-status", `WiGLE knows ${got.networks} networks in ${got.tiles} of ${got.wanted} squares.`);
+    $("rm-wifi-err").textContent = [got.error, j.remember_error].filter(Boolean).join(" ");
+    if (json.remember) $("rm-wigle-token").value = "";
+    await checkWifi();
+    load();
+  });
+  $("rm-wigle-forget").addEventListener("click", async () => {
+    const r = await api("/api/rfmap/wigle", {method: "DELETE"}).catch(() => null);
+    $("rm-wifi-err").textContent = r?.ok ? "" : "Could not forget the account.";
+    checkWifi();
+  });
+  $("rm-wifi").addEventListener("toggle", checkWifi);
 
   // One map at a time: a new request (Show, or a changed band or option)
   // replaces the one still being computed, here and on the server, and
@@ -1554,12 +2040,16 @@
       await loadStations(ctl.signal);
       if (inflight !== ctl) return;
       if (ctl.signal.aborted) throw ctl.signal.reason;
+      const area = [next.source === "demo", next.radius_m, ...(next.centre || [])].join();
+      if (area !== mapped) view = null;
+      mapped = area;
       map = next;
       map.cached = r.headers?.get("X-RFMap-Cache") === "hit";
       hiSite = -1;
       if ($("rm-survey").checked) loadSurvey();
       fill();
       checkTerrain();
+      showWifi();
       loadData();
     } catch (e) {
       if (inflight !== ctl) return;
@@ -1581,7 +2071,9 @@
   $("rm-freq").addEventListener("keydown", (e) => { if (e.key === "Enter") { $("rm-band").value = BANDS.some(([f]) => f === $("rm-freq").value.trim()) ? $("rm-freq").value.trim() : ""; load(); } });
   $("rm-go").addEventListener("click", load);
   $("rm-cancel").addEventListener("click", cancel);
-  for (const id of ["rm-radius", "rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
+  for (const id of ["rm-cells", "rm-demo", "rm-terrain"]) $(id).addEventListener("change", load);
+  // While picking, the radius is the size of the dashed area: nothing to load.
+  $("rm-radius").addEventListener("change", () => (pick ? queueDraw() : load()));
   $("rm-demo").addEventListener("change", () => { if ($("rm-demo").checked && spot) { spot = null; showSpot(); } });
   $("rm-layer").addEventListener("change", () => {
     if ($("rm-layer").value !== "elevation_m") return draw();
@@ -1598,7 +2090,37 @@
     showMix(); saveMap(); draw();
   });
   for (const id of ["rm-map-opacity", "rm-heat-opacity"]) $(id).addEventListener("input", () => { saveMap(); queueDraw(); });
-  $("rm-sites").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-site]"); if (tr && !e.target.closest("a")) { hiSite = +tr.dataset.site; draw(); } });
+  $("rm-sites").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-site]"); if (tr && !e.target.closest("a")) showSite(+tr.dataset.site); });
+
+  // A chosen quiet place is brought into view when a closer look left it out.
+  function showSite(k) {
+    hiSite = k;
+    const s = map?.sites[k], b = s && view && !pick ? shown() : null;
+    if (b && (s.lat > b.north || s.lat < b.south || s.lon < b.west || s.lon > b.east)) setView({...view, lat: s.lat, lon: s.lon});
+    draw();
+  }
+
+  // What the map shows, for other scripts and the browser tests.
+  sdrbox.rfmap = {
+    view() {
+      const v = current();
+      return v ? {lat: v.lat, lon: v.lon, r: v.r, whole: !pick && !view, bounds: shown(), map: map?.bounds} : null;
+    },
+  };
+
+  // Each section stays open or closed as it was left. On a phone the long ones
+  // start closed, so the results are within reach.
+  const OPEN_KEY = "sdrbox.rfmap.open";
+  const open = (() => { try { return JSON.parse(localStorage.getItem(OPEN_KEY)) || {}; } catch { return {}; } })();
+  const small = matchMedia("(max-width: 600px)").matches;
+  for (const part of box.querySelectorAll("#rm-tools > details")) {
+    if (small && ["rm-sec-display", "rm-sec-survey"].includes(part.id)) part.open = false;
+    if (typeof open[part.id] === "boolean") part.open = open[part.id];
+    part.querySelector("summary").addEventListener("click", () => {
+      open[part.id] = !part.open;  // the click has not changed it yet
+      try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch { /* private mode */ }
+    });
+  }
 
   // The map is computed on demand (Show, or a change of band), not on every
   // live update: the first time the panel appears it shows the default band.

@@ -107,6 +107,65 @@ window.sdrboxMapLink = {
   },
 };
 
+// A place as people write it: coordinates in the usual notations, a Maidenhead
+// locator, or a link copied from a map site. Everything is worked out in the
+// page: nothing typed here is looked up anywhere.
+window.sdrboxPlace = {
+  // The middle of a locator square (2 to 8 characters), or null.
+  centre(text) {
+    const s = String(text || "").trim().toUpperCase();
+    if (!/^[A-R]{2}([0-9]{2}([A-X]{2}([0-9]{2})?)?)?$/.test(s)) return null;
+    let lon = (s.charCodeAt(0) - 65) * 20 - 180, lat = (s.charCodeAt(1) - 65) * 10 - 90, w = 20, h = 10;
+    if (s.length >= 4) { lon += +s[2] * 2; lat += +s[3]; w = 2; h = 1; }
+    if (s.length >= 6) { lon += (s.charCodeAt(4) - 65) * 5 / 60; lat += (s.charCodeAt(5) - 65) * 2.5 / 60; w = 5 / 60; h = 2.5 / 60; }
+    if (s.length >= 8) { lon += +s[6] * 0.5 / 60; lat += +s[7] * 0.25 / 60; w = 0.5 / 60; h = 0.25 / 60; }
+    return [+(lat + h / 2).toFixed(5), +(lon + w / 2).toFixed(5)];
+  },
+  locator(lat, lon) {
+    let x = Math.min(359.999, lon + 180), y = Math.min(179.999, lat + 90);
+    const letter = (n, from = 65) => String.fromCharCode(from + Math.floor(n));
+    let out = letter(x / 20) + letter(y / 10); x %= 20; y %= 10;
+    out += Math.floor(x / 2) + "" + Math.floor(y); x %= 2; y %= 1;
+    return out + letter(x * 12, 97) + letter(y * 24, 97);
+  },
+  // [lat, lon] in degrees, or null when it is not a place.
+  parse(text) {
+    const s = String(text ?? "").trim().slice(0, 500);
+    const place = (lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) &&
+      Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [+lat.toFixed(6), +lon.toFixed(6)] : null;
+    for (const link of [/[?&]mlat=(-?[\d.]+)&mlon=(-?[\d.]+)/, /#map=[\d.]+\/(-?[\d.]+)\/(-?[\d.]+)/,
+      /\/@(-?[\d.]+),(-?[\d.]+)/, /^geo:(-?[\d.]+),(-?[\d.]+)/i]) {
+      const m = link.exec(s);
+      if (m) return place(+m[1], +m[2]);
+    }
+    if (s.length >= 4 && this.centre(s)) return this.centre(s);
+    // 46,51 7,02: decimal commas.
+    const plain = /^-?\d+,\d+\s*[;\s]\s*-?\d+,\d+$/.test(s) ? s.replace(/(\d),(\d)/g, "$1.$2") : s;
+    const angle = "(-?\\d+(?:\\.\\d+)?)\\s*°?\\s*(?:(\\d+(?:\\.\\d+)?)\\s*['′’](?!')\\s*)?(?:(\\d+(?:\\.\\d+)?)\\s*(?:[\"″”]|'')\\s*)?";
+    const first = /^[NSEW]/i.test(plain), parts = [];
+    const rest = plain.replace(new RegExp(first ? "([NSEW])\\s*" + angle : angle + "([NSEW])?", "gi"), (...m) => {
+      const [side, d, min, sec] = first ? m.slice(1, 5) : [m[4], ...m.slice(1, 4)];
+      const v = Math.abs(+d) + (+(min || 0)) / 60 + (+(sec || 0)) / 3600;
+      const half = (side || "").toUpperCase();
+      const ok = !(min >= 60 || sec >= 60 || (half && d.startsWith("-")));
+      parts.push({half, v: ok ? (d.startsWith("-") || half === "S" || half === "W" ? -v : v) : NaN});
+      return "";
+    });
+    if (parts.length !== 2 || /[^\s,;]/.test(rest)) return null;
+    const [a, b] = parts, axis = (p) => ("NS".includes(p.half) ? "lat" : "lon");
+    if (!a.half && !b.half) return place(a.v, b.v);
+    if (!a.half || !b.half || axis(a) === axis(b)) return null;
+    return axis(a) === "lat" ? place(a.v, b.v) : place(b.v, a.v);
+  },
+  // From one [lat, lon] to another: [km, degrees from north].
+  between([lat1, lon1], [lat2, lon2]) {
+    const rad = Math.PI / 180, la1 = lat1 * rad, la2 = lat2 * rad, dl = (lon2 - lon1) * rad;
+    const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dl / 2) ** 2;
+    const y = Math.sin(dl) * Math.cos(la2), x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dl);
+    return [12742 * Math.asin(Math.min(1, Math.sqrt(h))), (Math.atan2(y, x) / rad + 360) % 360];
+  },
+};
+
 // One decode in the live Decoded feed, with what the box knows about it
 // (tracks.py fills m.meta): what it is and who sent it, the signal level,
 // the radio and frequency of the station, the n-th time this sender is
