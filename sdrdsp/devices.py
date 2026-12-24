@@ -158,6 +158,28 @@ def rate_problem(kind: str, rate: float) -> str:
     return f"{DEVICES[kind].label} samples at {words} MS/s, not {rate / 1e6:g} MS/s"
 
 
+# The controller and DSP install independently. Keep this list in sync with
+# sdrbox.config and SoapyBladeRF's case-sensitive XB-200 filter names.
+XB200_FILTERS = ("disabled", "50M", "144M", "222M", "auto1db", "auto3db", "auto", "custom")
+
+
+def xb200_filter(options: dict) -> str:
+    """Return the driver spelling. Absence does not request a hardware change."""
+    value = options.get("xb200", "disabled")
+    if value == "bypass":
+        return "disabled"
+    if value not in XB200_FILTERS:
+        raise ValueError(f"unknown xb200 filter {value!r}, choose {', '.join(XB200_FILTERS)}")
+    return value
+
+
+def driver_settings(settings: dict) -> dict:
+    """Validate before opening a device. Leave omitted settings untouched."""
+    if "xb200" not in settings:
+        return settings
+    return {**settings, "xb200": xb200_filter(settings)}
+
+
 def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, float]]:
     """RF ranges the radio tunes with the converter settings given (XB-200,
     RTL direct sampling); the radio's own range first."""
@@ -165,11 +187,7 @@ def rx_ranges(kind: str, settings: dict | None = None) -> list[tuple[float, floa
     merged = {**dev.settings, **(settings or {})}
     lo, hi = dev.rx_range
     out = [(lo, hi)]
-    if kind == "bladerf" and str(merged.get("xb200", "disabled")).lower() not in (
-        "disabled",
-        "bypass",
-        "",
-    ):
+    if kind == "bladerf" and xb200_filter(merged) != "disabled":
         out = [(60e3, hi)]  # XB-200 transverter: down to 60 kHz
     if kind == "rtlsdr" and str(merged.get("direct_samp", "0")) in ("1", "2"):
         out.append((0.5e6, 28.8e6))  # direct sampling (Blog V3 HF input)
@@ -189,6 +207,42 @@ def check_tuning(kind: str, tuned: float, rate: float, settings: dict | None = N
     why = rate_problem(kind, rate)
     if why:
         raise ValueError(why)
+
+
+# The direction libbladeRF gives the expansion pins when it enables an XB-200.
+XB200_PINS = 0x3C00383E
+
+
+def bypass_unused_xb200(radio, kind: str, tuned: float, settings: dict) -> bool:
+    """Take a bladeRF's antenna off an XB-200 that an earlier program left in use.
+
+    The FPGA keeps the XB-200's switches until the radio loses power. After
+    reception below 300 MHz the antenna stays on the transverter, so a program
+    that does not ask for the board hears next to nothing at 300 MHz and up.
+    The pin direction tells that the board was enabled since power-up. Asking
+    for it again before tuning to 300 MHz or more selects its bypass.
+    Works on a SoapySDR device and on GNU Radio's soapy source.
+    """
+    asked = str(settings.get("xb200", "disabled")).lower() not in ("disabled", "bypass", "")
+    if kind != "bladerf" or asked or tuned < DEVICES["bladerf"].rx_range[0]:
+        return False
+    read = getattr(radio, "readGPIODir", None) or getattr(radio, "read_gpio_dir", None)
+    write = getattr(radio, "writeSetting", None) or getattr(radio, "write_setting", None)
+    if read is None or write is None:
+        return False
+    try:
+        if int(read("EXPANSION")) & 0xFFFFFFFF != XB200_PINS:
+            return False
+        write("xb200", "auto")
+    except (RuntimeError, TypeError, ValueError):  # a driver or remote without these pins
+        return False
+    return True
+
+
+def soapy_driver(args: str) -> str:
+    """The radio's driver in a Soapy argument string, also behind SoapyRemote."""
+    fields = dict(part.strip().partition("=")[::2] for part in args.split(","))
+    return fields.get("remote:driver") or fields.get("driver", "")
 
 
 @dataclass

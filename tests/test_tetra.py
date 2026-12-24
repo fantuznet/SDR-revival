@@ -162,6 +162,30 @@ def test_scan_finds_neighbouring_carriers_and_networks():
     assert ppm and all(abs(p - 1700 / 420e6 * 1e6) < 0.2 for p in ppm)
 
 
+def test_scan_counts_a_cell_once_however_many_carriers_it_has(monkeypatch):
+    def carrier(y, rate, freq, **_kw):
+        main = 426_087_500 if freq < 428e6 else 425_237_500
+        return {
+            "frequency_hz": freq,
+            "tetra": True,
+            "network": {"mcc": 901, "mnc": 9999, "colour_code": 1},
+            "cell": {
+                "location_area": 7 if freq < 428e6 else 8,
+                "main_carrier_hz": main,
+                "air_encryption": False,
+                "is_main_carrier": False,
+            },
+        }
+
+    found = [(-1.9125e6, 20.0), (-2.4e6, 15.0), (2.1625e6, 12.0)]
+    monkeypatch.setattr(scan, "candidates", lambda *_a: found)
+    monkeypatch.setattr(scan.receiver, "decode_iq", carrier)
+    res = scan.scan_iq(np.zeros(50_000, np.complex64), 5e6, 428e6)
+    (net,) = res["networks"]
+    assert len(net["carriers"]) == 3
+    assert net["cells"] == 2 and net["main_carriers"] == [425_237_500, 426_087_500]
+
+
 def test_scan_budget_caps_the_carriers():
     cells = [(synth.Cell(dl_hz=420e6 + k * 50e3, mnc=k + 1), 0.0) for k in range(4)]
     x = synth.scene(cells, 420.1e6, rate=1.024e6, seconds=1.5)

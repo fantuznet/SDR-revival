@@ -20,7 +20,7 @@ import pytest
 
 from sdrdsp import __main__, panel, sigmf_io
 from sdrdsp.dmr import coding, decoder, demo, link, networks, receiver, synth
-from sdrdsp.inventions import trunk_id
+from sdrdsp.inventions import dmr_monitor, live, trunk_id
 from sdrdsp.tetra import synth as tetra_synth
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -281,6 +281,13 @@ def test_survey_keeps_dmr_apart_from_everything_else(tmp_path):
     assert got["note"].startswith("No DMR found")
 
 
+def test_channel_under_the_spike_of_a_zero_if_radio(tmp_path):
+    channels = [synth.Channel(438.8e6, 3), synth.Channel(438.8125e6, 4)]
+    x = synth.scene(channels, 438.8e6, 1_024_000, 1.0) + 0.5 * np.exp(1j)
+    got = networks.survey(_write(tmp_path, x, 1_024_000, 438.8e6, "cf32_le"))
+    assert [c["colour_code"] for c in got["channels"]] == [3, 4]
+
+
 def test_survey_budget_and_bad_input(tmp_path, monkeypatch):
     channels = [synth.Channel(438e6 + i * 25e3, i, level_db=-i) for i in range(5)]
     x = synth.scene(channels, 438.05e6, 256_000, 0.6)
@@ -349,6 +356,46 @@ def test_networks_self_test(capsys):
     assert got["ok"] and all(got["checks"].values()) and got["source"] == "synthetic"
     assert panel.main(["dmr-demo", "--networks"]) == 0
     assert _json(capsys) == got
+
+
+def test_experiment_on_live_blocks(tmp_path):
+    """A repeater that falls silent, in the blocks a radio delivers."""
+    rate, centre = 1_024_000, 438.8e6
+    busy = [
+        synth.Channel(438.7e6, 7, ("voice", "encrypted"), system=HOME, fid=0x68),
+        synth.Channel(439.0e6, 2, ("idle", "data"), level_db=-6),
+    ]
+    blocks = [(synth.scene(busy[:n], centre, rate, 1.0, 25), rate, centre) for n in (2, 1)]
+    blocks.append((synth.scene([], centre, rate, 1.0, 25), rate, centre))
+    out = []
+    assert live.run_iq("dmr", dmr_monitor, iter(blocks), {"max": "8"}, emit=out.append) == 3
+    assert [o["result"]["dmr_channels"] for o in out] == [2, 1, 0]
+    first, second = out[0]["result"]["channels"]
+    assert abs(first.pop("frequency_hz") - 438.7e6) < 60 and first.pop("level_db") > 10
+    slots = first.pop("slots")
+    assert first == {
+        "type": "tier3",
+        "colour_code": 7,
+        "system": {"model": "small", "net": 31, "site": 5},
+        "control_channel": False,
+        "makers": ["Hytera"],
+        "encryption": "mixed",
+    }
+    assert [(s["slot"], s["encryption"]) for s in slots] == [("1", "clear"), ("2", "encrypted")]
+    assert all(s["voice_bursts"] > 10 and s["data_bursts"] == 0 for s in slots)
+    assert second["slots"][1]["data_bursts"] > 10
+    assert out[0]["result"]["networks"][0]["net"] == 31
+    assert len(json.dumps(out[0])) < 2_000  # every block goes into the message store
+
+    # Unlike the panel's reader, an experiment may run in a linked folder (/tmp on some systems).
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    meta = _write(tmp_path / "link", *blocks[0])
+    assert dmr_monitor.run(str(meta), {})["dmr_channels"] == 2
+    assert dmr_monitor.demo()["ok"]
+    for bad in ("lots", "0", "65"):
+        with pytest.raises(ValueError, match=r"1 to 64|1-64"):
+            dmr_monitor.run(str(meta), {"max": bad})
 
 
 def test_failed_self_test_exits_nonzero(monkeypatch):

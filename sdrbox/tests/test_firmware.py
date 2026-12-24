@@ -4,6 +4,7 @@ import json
 import re
 import tarfile
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -49,6 +50,8 @@ def runner_for(**outputs):
         calls.append(list(argv))
         if argv[0] in outputs:
             out = outputs[argv[0]]
+            if "-r" in argv and "-a" not in argv:  # *_spiflash: the backup of the whole flash
+                Path(argv[argv.index("-r") + 1]).write_bytes(b"OLD-FLASH")
             return out if isinstance(out, tuple) else (0, out)
         return 127, f"({argv[0]} is not installed)"
 
@@ -729,8 +732,6 @@ def spiflash_runner(hackrf_text=HACKRF_STOCK, flash=b"OLD-FLASH"):
             return 0, hackrf_text
         if argv[0] == "hackrf_spiflash":
             if "-r" in argv:
-                from pathlib import Path
-
                 Path(argv[argv.index("-r") + 1]).write_bytes(flash)
             return 0, ""
         return 127, ""

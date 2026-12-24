@@ -400,3 +400,38 @@ def test_airspy_discrete_ranges_do_not_guess_unsupported_rates(monkeypatch):
         devices.airspy_rate("driver=airspy")
     spans.append(SimpleNamespace(minimum=lambda: 3e6, maximum=lambda: 3e6))
     assert devices.airspy_rate("driver=airspy") == 3e6
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "disabled", "bypass", "50M", "144M", "222M", "auto1db", "auto3db", "auto", "custom"],
+)
+def test_bladerf_filters_and_upconverter(value):
+    from sdrdsp.devices import check_tuning, driver_settings, rx_ranges
+    from sdrdsp.inventions.live import radio_ranges
+
+    settings = {} if value is None else {"xb200": value}
+    enabled = value not in (None, "disabled", "bypass")
+    ranges = rx_ranges("bladerf", settings)
+    assert ranges == [(60e3 if enabled else 300e6, 3800e6)]
+    assert radio_ranges("bladerf", settings=settings) == ranges
+    expected = {"xb200": "disabled"} if value == "bypass" else settings
+    assert driver_settings(settings) == expected
+    if enabled:
+        check_tuning("bladerf", 98.5e6, 2e6, settings)
+    else:
+        with pytest.raises(ValueError, match="outside"):
+            check_tuning("bladerf", 98.5e6, 2e6, settings)
+    check_tuning("bladerf", 433.92e6, 2e6, settings)
+    check_tuning("bladerf", 98.5e6 + 250e6, 2e6, settings)
+    assert (50e6, 3550e6) in radio_ranges("bladerf", 250e6, settings)
+
+
+def test_invalid_xb200_never_reaches_driver():
+    from sdrdsp.devices import check_tuning
+
+    for freq in (98.5e6, 433.92e6):
+        with pytest.raises(ValueError, match=r"xb200.*atuo.*auto"):
+            check_tuning("bladerf", freq, 2e6, {"xb200": "atuo"})
+    with pytest.raises(ValueError, match="xb200"):
+        bench.stream_soapy("driver=bladerf", 433.92e6, 2e6, 0, {"xb200": "atuo"}, 1, soapy=object())

@@ -162,31 +162,65 @@ hackrf_stream() {
   else record hackrf stream PASS "$HACKRF_RATE S/s for ${SECS}s, slowest second ${min} MiB/s"; fi
 }
 
-# ---------------------------------------------------------------- bladeRF x115 (and 2.0 micro)
+# ---------------------------------------------------------------- bladeRF Classic and 2.0 micro
+BLADERF_SERIAL=""
+BLADERF_FREQ="${SDRBOX_TEST_FREQ_HZ:-433920000}"
 bladerf_identify() {
-  local micro=0
-  usb_present "$USB_BLADERF2" && micro=1
-  if [[ $micro == 0 ]] && ! usb_present "$USB_BLADERF1" && ! usb_present "$USB_BLADERF1_OLD"; then
-    record bladerf identify FAIL "no bladeRF on USB"; return; fi
-  # Opening a bladeRF loads its FPGA (several seconds); TOOL_SECS covers it.
-  local out; out=$(limited "$TOOL_SECS" bladeRF-cli -e version -e info 2>&1)
-  echo "$out" | grep -E 'FPGA|Firmware|libbladeRF|Serial|USB bus|USB speed|size' | sed 's/^/  /'
-  if grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out"; then
-    record bladerf identify FAIL "FPGA not loaded: is the image (hostedx115.rbf, or hostedxA4/xA9.rbf for a 2.0 micro) in /usr/share/Nuand/bladeRF ?"
-  elif grep -qi 'FPGA size:.*115' <<<"$out" && grep -qi 'FPGA version' <<<"$out"; then
-    record bladerf identify PASS "x115, $(grep -i 'FPGA version' <<<"$out" | head -n1 | xargs), $(grep -i 'Firmware version' <<<"$out" | head -n1 | xargs)"
-  elif [[ $micro == 1 ]] && grep -qi 'FPGA version' <<<"$out"; then
-    record bladerf identify PASS "bladeRF 2.0 micro, $(grep -i 'FPGA version' <<<"$out" | head -n1 | xargs), $(grep -i 'Firmware version' <<<"$out" | head -n1 | xargs)"
-  else
-    record bladerf identify WARN "opened, but could not confirm the model and FPGA version; read the output above"
+  local found out serial size model mode fpga fx3 info
+  if ! found=$(bladerf_usb_id); then
+    record bladerf identify FAIL "$found"
+    return
   fi
-  grep -qi 'USB speed:.*Super' <<<"$out" || warn "bladeRF is not on a USB 3 port: move it to a rear blue port"
+  # Opening a bladeRF loads its FPGA (several seconds). TOOL_SECS covers it.
+  if ! out=$(limited "$TOOL_SECS" bladeRF-cli -e version -e info 2>&1); then
+    record bladerf identify FAIL "cannot query the bladeRF firmware"
+    return
+  fi
+  grep -E 'FPGA|Firmware|libbladeRF|Serial|USB bus|USB speed|size' <<<"$out" | sed 's/^/  /'
+  if grep -qi 'FPGA.*not loaded\|FPGA version:.*Unknown' <<<"$out" || ! grep -qi 'FPGA version:' <<<"$out"; then
+    record bladerf identify FAIL "FPGA not loaded, check the board image in /usr/share/Nuand/bladeRF"
+    return
+  fi
+  info=$out
+  fpga=$(bladerf_field "fpga version" <<<"$info")
+  fx3=$(bladerf_field "firmware version" <<<"$info")
+  serial=$(bladerf_field "serial" <<<"$out")
+  size=$(bladerf_field "fpga size" <<<"$out")
+  size=${size%% *}
+  if [[ ! "$serial" =~ ^[a-fA-F0-9]{8,32}$ || "$serial" =~ ^0+$ ]]; then
+    record bladerf identify WARN "cannot confirm a unique bladeRF serial, skipping stream"
+    return
+  fi
+  if [[ $found == "$USB_BLADERF2" ]]; then
+    model="bladeRF 2.0 micro"
+  elif [[ $size == 40 || $size == 115 ]]; then
+    model="x$size"
+    mode=""
+    if out=$(limited "$TOOL_SECS" bladeRF-cli -d "*:serial=$serial" -e "print smb_mode" 2>&1); then
+      mode=$(bladerf_field "smb mode" <<<"$out")
+    fi
+    if [[ ${mode,,} != disabled ]]; then
+      record bladerf identify WARN "$model J62 ${mode:-unknown}, preserving clock and skipping stream"
+      return
+    fi
+  else
+    record bladerf identify WARN "cannot verify a Classic x40 or x115, skipping stream"
+    return
+  fi
+  if ! bladerf_native_frequency "$BLADERF_FREQ" "$found"; then
+    record bladerf identify WARN "choose a native frequency for $model, skipping stream"
+    return
+  fi
+  BLADERF_SERIAL=$serial
+  record bladerf identify PASS "$model, FPGA $fpga, firmware $fx3"
+  grep -qi 'USB speed:.*Super' <<<"$info" || warn "bladeRF is not on a USB 3 port: move it to a rear blue port"
 }
 
 bladerf_stream() {
+  [[ -n $BLADERF_SERIAL ]] || return 0
   local n=$((BLADERF_RATE * SECS)) out="$TMP/bladerf.txt" t0 t1
   t0=$(date +%s.%N)
-  limited "$(stream_limit)" bladeRF-cli -e "set frequency rx $TEST_FREQ_HZ; set samplerate rx $BLADERF_RATE; \
+  limited "$(stream_limit)" bladeRF-cli -d "*:serial=$BLADERF_SERIAL" -e "set frequency rx $BLADERF_FREQ; set samplerate rx $BLADERF_RATE; \
 rx config file=/dev/null format=bin n=$n; rx start; rx wait" >"$out" 2>&1
   local rc=$?; t1=$(date +%s.%N)
   local took; took=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')

@@ -37,7 +37,7 @@ and linked records are authoritative for physical results.
 | Windows portable bundle | implemented | build and headless smoke tests | real-radio Windows records required |
 | RTL-SDR paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#9](https://github.com/fantuznet/SDR-revival/issues/9) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | Airspy R2 paths | implemented | synthetic/recorded paths in CI | initial Debian 13 evidence; complete [#10](https://github.com/fantuznet/SDR-revival/issues/10), [#115](https://github.com/fantuznet/SDR-revival/issues/115) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
-| HackRF One paths | implemented | simulated RX/TX guard tests | complete [#12](https://github.com/fantuznet/SDR-revival/issues/12), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
+| HackRF One paths | implemented | simulated RX/TX guard tests | initial Debian 13 receive and 10 MHz clock evidence, no transmit; complete [#12](https://github.com/fantuznet/SDR-revival/issues/12), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | bladeRF x115 paths | implemented | simulated RX/TX guard tests | complete [#11](https://github.com/fantuznet/SDR-revival/issues/11), [#124](https://github.com/fantuznet/SDR-revival/issues/124) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 | Multi-radio operation | implemented | simulated concurrency and fault tests | partial host evidence; complete [#8](https://github.com/fantuznet/SDR-revival/issues/8) and [#13](https://github.com/fantuznet/SDR-revival/issues/13) |
 
@@ -76,6 +76,9 @@ Review the remaining metadata, such as firmware versions and output
 frequencies, before attaching the file to a hardware issue. Up to 32
 radios and eight GPSDOs fit in a report. Check `truncated` for omitted
 rows. The dashboard limits downloads to 64 KiB each and two at once.
+The [offline field report](field-checklist.md#review-saved-reports-offline)
+can summarize this export alongside saved companion and listener reports.
+Record the physical outcome separately.
 
 ## Physical qualification record
 

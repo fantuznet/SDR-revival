@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Any
 
 from . import biastee
-from .config import ConfigError, DeviceSpec, Station
+from .config import ConfigError, DeviceSpec, Station, xb200_filter
 from .extensions import Extension
 from .inventory import Device
 from .processio import bounded_run
@@ -322,6 +322,7 @@ DEVICE_TYPES: dict[str, DeviceType] = {
     ),
 }
 RTL_DIRECT = (500_000, 28_800_000)  # RTL-SDR Blog V3 direct sampling (Q branch)
+BLADERF_GAIN = 30  # dB, the same start as sdrdsp
 XB200_LOW = 60_000  # bladeRF with the XB-200 transverter
 # Options OpenWebRX+ has its own fields for; other device options go into the Soapy string.
 OWRX_FIELDS = {"bias_tee", "direct_sampling", "rf_gain", "antenna", "ppm"}
@@ -560,6 +561,8 @@ def render_device(
         )
     # The bias tee is its own field below (biastee.wanted), never a Soapy device arg.
     opts: dict[str, Any] = biastee.strip_settings({**spec.options})
+    if driver == "bladerf" and "xb200" in opts:
+        opts["xb200"] = xb200_filter(opts)
     if "direct_sampling" in st.extra:
         opts["direct_sampling"] = st.extra["direct_sampling"]
     bias, bias_set = biastee.wanted(st, spec), biastee.explicit(st, spec)
@@ -586,6 +589,10 @@ def render_device(
         warnings.append(f"{spec.name}: no serial, OpenWebRX+ takes the first {driver} it finds")
     if st.gain is not None:
         entry["rf_gain"] = st.gain
+    elif driver == "bladerf" and st.extra.get("gain_mode") != "agc":
+        # Without a gain the connector asks for AGC. A bladeRF 1 whose FPGA is
+        # older than 0.7.0 refuses it, and the connector then gives up.
+        entry["rf_gain"] = BLADERF_GAIN
     # The LO in front of the radio: only what the device declares counts. A
     # station offset: without one (a SpyVerter left over in an example file)
     # would offer HF bands the radio cannot hear, so it is ignored. A negative
@@ -627,7 +634,7 @@ def render_device(
 
     low, high = dtype.low, dtype.high
     direct = int(opts.get("direct_sampling", 0) or 0) if driver == "rtlsdr" else 0
-    if driver == "bladerf" and str(opts.get("xb200", "")).lower() not in ("", "disabled", "bypass"):
+    if driver == "bladerf" and opts.get("xb200", "disabled") != "disabled":
         low = XB200_LOW
     profiles: dict[str, Any] = {}
     skipped: list[str] = []

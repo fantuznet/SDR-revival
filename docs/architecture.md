@@ -258,7 +258,7 @@ devices:
   rtl-v3:   {match: {driver: rtlsdr, serial: "00000001"}}
   nesdr:    {match: {driver: rtlsdr, serial: "00000002"}}
   airspy:   {match: {driver: airspy}}
-  bladerf:  {match: {driver: bladerf}, options: {xb200: auto}}
+  bladerf:  {match: {driver: bladerf}}  # XB-200 is opt-in, see docs/bladerf.md
   hackrf:   {match: {driver: hackrf}}
 
 stations:

@@ -58,6 +58,13 @@ def _detail(device: bodnar.DeviceInfo, executable: Path) -> dict:
     if result.error:
         raise bodnar.BodnarError(f"lbgpsdo: {result.error}")
     if result.returncode:
+        # The source scripts import a sibling module from v0.4.7 onward.
+        # Keep the clean environment and never echo a traceback or USB identity.
+        if "No module named 'lbgpsdo_hid'" in result.stderr:
+            raise bodnar.BodnarError(
+                "Clock helper cannot load lbgpsdo_hid. Select an installed CLI executable "
+                "or the standalone Linux binary instead of a source script."
+            )
         raise bodnar.BodnarError(f"lbgpsdo detail exited with code {result.returncode}")
     try:
         rows = json.loads(result.stdout, object_pairs_hook=_unique)

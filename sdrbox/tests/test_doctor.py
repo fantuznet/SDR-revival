@@ -256,6 +256,24 @@ def test_usb_links_flags_slow_ports(tmp_path):
 
 
 @pytest.mark.checkout
+def test_clock_permissions_survive_later_companion_rules():
+    root = Path(__file__).resolve().parents[2]
+    rules = (root / "system/udev-60-sdr-box.rules").read_text()
+    rows = [line for line in rules.splitlines() if 'ATTRS{idVendor}=="1dd2"' in line]
+    modes = {}
+    for line in rows:
+        assert 'SUBSYSTEM=="hidraw"' in line and 'ENV{.SDR_BOX_CLOCK}="1"' in line
+        assert 'GROUP:="plugdev"' in line and "uaccess" not in line
+        products = re.search(r'ATTRS\{idProduct\}=="([^"]+)"', line)[1].split("|")
+        for product in products:
+            assert product not in modes
+            modes[product] = re.search(r'MODE:="([0-7]+)"', line)[1]
+    assert modes == dict.fromkeys(["2210", "2211"], "0660") | dict.fromkeys(
+        ["2443", "2444", "226f"], "0640"
+    )
+
+
+@pytest.mark.checkout
 def test_usb_ids_agree_with_the_udev_rule_and_the_scripts():
     """doctor's speed table, the udev rule and scripts/lib.sh know the same radios."""
     root = Path(__file__).resolve().parents[2]

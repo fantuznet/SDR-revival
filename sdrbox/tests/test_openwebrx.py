@@ -73,7 +73,8 @@ def test_catalogue_is_sane_on_every_device():
 # -- the openwebrx: section ---------------------------------------------------
 
 
-def test_section_defaults():
+def test_section_defaults(monkeypatch, tmp_path):
+    monkeypatch.setattr(ow, "REQUEST_UNIT", tmp_path / "absent")  # this test may run on a box
     b = ow.parse_section(None)
     assert b.settings == ow.DEFAULT_SETTINGS
     assert b.restart == ("docker", "restart", "openwebrx")
@@ -290,6 +291,18 @@ def test_render_bladerf_xb200():
     st, spec = station({"driver": "bladerf"}, **owrx(["2m"]))
     with pytest.raises(ow.RenderError, match="XB-200"):
         ow.render_device(st, spec, BLADE, ow.BridgeConfig())
+
+
+def test_render_bladerf_starts_with_a_fixed_gain():
+    # No gain means AGC to the connector, which an old bladeRF FPGA refuses.
+    def gain(match="bladerf", dev=BLADE, **kw):
+        st, spec = station({"driver": match}, **owrx(["70cm"], **kw))
+        return ow.render_device(st, spec, dev, ow.BridgeConfig())[0].get("rf_gain")
+
+    assert gain() == ow.BLADERF_GAIN == 30
+    assert gain(gain=42) == 42
+    assert gain(gain="agc") is None
+    assert gain("airspy", AIRSPY) is None
 
 
 def test_render_options_antenna_ppm_and_hackrf():
@@ -966,7 +979,8 @@ def test_cli_render_autostart_stations(example_config_path):
     assert code == 0
     got = json.loads(text)["sdrs"]
     assert set(got) == {"sdrbox-airspy", "sdrbox-bladerf"}
-    assert got["sdrbox-bladerf"]["device"] == "serial=b7f3b2c9a1d0e8f6,xb200=auto"
+    assert got["sdrbox-bladerf"]["device"] == "serial=b7f3b2c9a1d0e8f6"
+    assert "2m" not in got["sdrbox-bladerf"]["profiles"]
 
 
 def test_cli_render_station_and_merged(example_config_path, tmp_path):

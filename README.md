@@ -42,7 +42,7 @@
   <br>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/RTL--SDR-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="RTL-SDR implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/Airspy_R2-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="Airspy R2 implemented; physical bring-up in progress" height="20"></a>
-  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="HackRF One implemented; physical qualification pending" height="20"></a>
+  <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/HackRF_One-implemented%20%C2%B7%20bring--up%20in%20progress-0A7BBB" alt="HackRF One implemented; physical bring-up in progress" height="20"></a>
   <a href="docs/support-levels.md"><img src="https://img.shields.io/badge/bladeRF_x115-implemented%20%C2%B7%20qualification%20pending-6C757D" alt="bladeRF x115 implemented; physical qualification pending" height="20"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fantuznet/sdr-revival" alt="License: MIT" height="20"></a>
 </p>
@@ -75,7 +75,7 @@ archives are for building the software yourself, not prebuilt installations.
   <a href="https://fantuznet.github.io/SDR-revival/signals.html"><img src="docs/img/guide-tuner.png" width="48%" alt="Tune the simulated waterfall to a pulsed signal at 650 kHz"></a>
   <a href="https://fantuznet.github.io/SDR-revival/inventions.html"><img src="docs/img/experiment-cards.png" width="48%" alt="Coax measurements and a chart showing six simulated meteor echoes"></a>
   <br>
-  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 36 radio experiments</a>
+  <a href="https://fantuznet.github.io/SDR-revival/signals.html">Explore the waterfall</a> · <a href="https://fantuznet.github.io/SDR-revival/inventions.html">Explore 37 radio experiments</a>
 </p>
 
 SDR box is a local-first controller that assigns several software-defined
@@ -140,11 +140,11 @@ permanent install or Raspberry Pi card. Import from a data disk is opt-in
 On a Debian 13 or Ubuntu 26.04 PC, install from a reviewed release tag rather
 than mutable `main`. Check the latest stable tag on the
 [Releases page](https://github.com/fantuznet/SDR-revival/releases); replace
-`v0.20.0` below when a newer release is available. On Ubuntu, enable universe
+`v0.21.0` below when a newer release is available. On Ubuntu, enable universe
 first with `sudo add-apt-repository universe`.
 
 ```bash
-git clone --branch v0.20.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.21.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, the three packages below, decoders
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -157,7 +157,7 @@ to that tag, then rerun the installer:
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.20.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.21.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs
@@ -308,9 +308,9 @@ Detailed reference:
 | [docs/rf-chain.md](docs/rf-chain.md) | RF chain per radio and 10 MHz clock distribution (Mermaid) |
 | [docs/clock-reference.md](docs/clock-reference.md) | **Clock reference**: which radio runs from the 10 MHz GPSDO and which from its crystal (`sdrbox clock`), compared with `clock:`; GPSDO fix, satellites and PPS from gpsd; kernel PPS; Leo Bodnar GPS clock status, guarded settings, [passive and on-demand satellite readings](docs/bodnar-telemetry.md) and [read-only LBE-142x checks](docs/bodnar-142x.md) |
 | [Field checklist](docs/field-checklist.md) | Verify GPSDO identity and lock flags, OpenWebRX+ listener continuity, TETRA frequency measurements and the DMR channel scan. |
-| [docs/dmr.md](docs/dmr.md) | **DMR networks** (`sdrdsp dmr`, dashboard Decoders page): every DMR channel in a recording with colour code, Tier III network and site, use of both time slots and encryption flags; no voice, no addresses, no decryption; tested on synthetic signals and against DSDcc, including one public off-air sample, not yet on the box's own recordings |
-| [docs/tetra.md](docs/tetra.md) | **TETRA network monitor** (`sdrdsp tetra`, dashboard Decoders page): which TETRA networks and cells are on the air, location areas, load and encryption flags from the broadcast signalling only; no voice, no addresses, no decryption; tested on synthetic signals and against osmo-tetra, not yet on real ones |
-| [docs/inventions.md](docs/inventions.md) | **Inventions**: 36 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification, a TETRA network monitor and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
+| [docs/dmr.md](docs/dmr.md) | **DMR networks** (`sdrdsp dmr`, dashboard Decoders page): every DMR channel in a band slice, live or in a recording, with colour code, Tier III network and site, use of both time slots and encryption flags; no voice, no addresses, no decryption; tested on synthetic signals and against DSDcc, including one public off-air sample, and on one idle amateur repeater received by the box |
+| [docs/tetra.md](docs/tetra.md) | **TETRA network monitor** (`sdrdsp tetra`, dashboard Decoders page): which TETRA networks and cells are on the air, location areas, load and encryption flags from the broadcast signalling only; no voice, no addresses, no decryption; tested on synthetic signals, against osmo-tetra and on real networks received with a bladeRF |
+| [docs/inventions.md](docs/inventions.md) | **Inventions**: 37 receive-only experiments (one is a fuzzer for the box's own parsers) with ratings, diagrams, references and runnable code (`sdrdsp invent`): winds aloft from airliners, drone Remote ID, WSPR and APRS panels, meteor counting, ISM census, hydrogen line, speed of light from a coax stub, Inmarsat wobble, DMR/TETRA/PMR446 identification, TETRA and DMR network monitors and trunked-radio traffic, sidereal day, atmospheric refraction, presence, solar flares, passive radar and more |
 | [docs/data-sharing.md](docs/data-sharing.md) | **Data hub** (`sdrdsp hub`): fetch space weather, WSPR, OpenSky, SatNOGS, SondeHub, aprs.fi and APRS-IS data; export your decodes as JSON lines, GeoJSON or CSV; share with WSPRnet and APRS-IS (opt-in, off by default) |
 | [docs/tracks.md](docs/tracks.md) | **Tracking**: every sender over time across radios and decoders, links (aircraft and its ACARS, several radios, hunter bursts decoded, senders heard together), the live feed's details, and a **fox hunt** panel with a level meter, bearings and where they cross |
 | [docs/gadgets.md](docs/gadgets.md) | **Gadgets** in the spirit of Flipper Zero and PortaPack Mayhem (`sdrdsp gadget`): Flipper `.sub` and Mayhem `.C16` captures to and from SigMF, a ProtoView-style pulse analyzer, a signal hunter, the sensor bestiary, a fox-hunt meter, and for licensed hams a waterfall painter, POCSAG pages and AX.25 chat through the TX guard |

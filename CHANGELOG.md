@@ -11,6 +11,14 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+- Nothing yet.
+
+## [0.21.0] - 2026-12-24
+
+[SDR box v0.21.0](docs/releases/v0.21.0.md) repairs bladeRF flashing and
+reception, lists the DMR networks around you live or from a recording, and
+asks before it assumes an XB-200 is fitted.
+
 ### Added
 
 - `sdrdsp dmr networks` and **Decoders → DMR networks → Find channels** list
@@ -19,8 +27,16 @@ cut one: [docs/releasing.md](docs/releasing.md).
   flagged as encrypted. No voice, messages, radio or talkgroup numbers, and
   no decryption. CI compares the decoder with DSDcc, also on a public
   off-air sample ([docs/dmr.md](docs/dmr.md)).
+- **Decoders → DMR networks → Monitor** runs the same scan live on a radio
+  (`sdrdsp invent live dmr`) and lists the channels heard over hours or
+  days, with the time calls were on the air in each slot. On a bladeRF it
+  listed an idle amateur repeater; a call has not been checked yet
+  ([#235](https://github.com/fantuznet/sdr-revival/issues/235)).
 - `sdrdsp dmr bands`, `dmr synth` and `dmr demo --networks` help plan
   captures and test without a radio.
+- [Offline field report](docs/field-checklist.md#review-saved-reports-offline)
+  summarizes saved Airspy, HackRF and GPSDO observations and checks the
+  OpenWebRX+ event sequence between two listener reports.
 
 ### Changed
 
@@ -30,6 +46,42 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox firmware flash` and `erase-autoload` on a bladeRF no longer stop with
+  "child stderr exceeded 524288 bytes". `bladeRF-cli` logs every flash page,
+  about 1.2 MB for an x115 FPGA. Flash steps on every radio now show progress
+  while they run and are judged by their result, not by how much they log
+  ([#240](https://github.com/fantuznet/SDR-revival/issues/240)).
+- A flash backup that fails now always stops the write. `bladeRF-cli` exits 0
+  when `flash_backup`, `flash_restore` or `recover` fails, so sdrbox could
+  write without a backup or report a failed restore as done. Failed backups
+  are renamed to `.incomplete` and are not offered for restore.
+- `sdrbox firmware flash bladerf-hosted` refuses an FPGA image that needs newer
+  FX3 firmware than the bladeRF has, and names the update to run first.
+- [Classic and Mini backups](docs/clock-reference.md) carry the USB model
+  and serial. Restore validates lbgpsdo CLI and desktop backups against
+  the selected device and refuses unsafe plans and restore warnings.
+- The SDR box udev rule preserves the service's `plugdev` access and
+  read-only LBE-142x group mode alongside the companion utility.
+- [bladeRF setup](docs/bladerf.md) requires an explicit XB-200 selection
+  on a new installation. The smoke and daily checks preserve J62 and
+  skip capture if board identity or clock mode is uncertain
+  ([#231](https://github.com/fantuznet/SDR-revival/issues/231)).
+- The dashboard, planner and DSP agree on XB-200 filter values, reject
+  typos and keep native limits for disabled and bypass modes
+  ([#232](https://github.com/fantuznet/SDR-revival/issues/232)).
+- [GPSDO comparison](docs/bodnar-comparison.md) now explains how to select
+  a packaged or installed helper when source scripts cannot load the shared
+  HID module. The child process retains its isolated environment.
+- A bladeRF 1 with an old FPGA image (before 0.7.0) starts in OpenWebRX+.
+  It has no automatic gain, so the device failed at once. Without `gain:`
+  the station now starts at 30 dB ([#246](https://github.com/fantuznet/SDR-revival/issues/246)).
+- After reception through the XB-200 below 300 MHz, `sdrdsp` hears 300 MHz
+  and up again without `--setting xb200=auto`
+  ([#247](https://github.com/fantuznet/SDR-revival/issues/247), [docs/bladerf.md](docs/bladerf.md)).
+- `build-debs.sh --install` says when OpenWebRX+ has no login for sdrbox,
+  which live removal needs ([#248](https://github.com/fantuznet/SDR-revival/issues/248)).
+- `sdrdsp tetra scan` counts a cell once, not once per carrier.
+- The TETRA and DMR guides describe the first results on real signals.
 - The [bladeRF Classic cabling guide](docs/bladerf.md) shows the XB-200 receive
   jumpers and the separate 0–1.8 V J71 clock input. Ground is J71 pin 2.
   Leave J62 disconnected with the XB-200 fitted

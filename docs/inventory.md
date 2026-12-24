@@ -17,15 +17,17 @@ when they are not needed.
 | RTL-SDR Blog V3 | | V3 | (none) | TCXO, measured | | initial Debian evidence; full record pending | |
 | NooElec NESDR | | (model on the label) | (none) | crystal, measured | | qualification pending | |
 | RTL-SDR #3 | | | (none) | measured | | qualification pending | |
-| Airspy R2 | | R2 | (`airspy_info`) | 10 MHz header, to verify | | initial Debian evidence; full record pending | |
+| Airspy R2 | | R2 | (`airspy_info`) | 10 MHz MCX input, used with the GPSDO | | initial Debian evidence; full record pending | |
 | SpyVerter R2 | (none) | R2 | (none) | own oscillator | | qualification pending | |
 | bladeRF x115 | | bladeRF 1 | (`bladeRF-cli -e version`) | VCTCXO, tamer | | qualification pending | |
 | XB-200 | (none) | | (none) | | | qualification pending | |
 | XB-300 | (none) | | (none) | | | qualification pending | |
-| HackRF One + PortaPack | | r1–r8 (`hackrf_info`) | Mayhem (version) | CLKIN 10 MHz | | qualification pending | |
+| HackRF One + PortaPack | | r1–r8 (`hackrf_info`) | Mayhem (version) | CLKIN 10 MHz, used with the GPSDO | | initial Debian evidence; full record pending | |
 
-The initial Debian entries summarize the host observations in
-[issue #8](https://github.com/fantuznet/SDR-revival/issues/8); they remain
+The initial Debian entries summarize the observations in issues
+[#8](https://github.com/fantuznet/SDR-revival/issues/8) (host),
+[#10](https://github.com/fantuznet/SDR-revival/issues/10) (Airspy) and
+[#12](https://github.com/fantuznet/SDR-revival/issues/12) (HackRF); they remain
 partial until the device-specific fields and bring-up checks are recorded.
 
 The serial is how sdrbox tells radios apart: set each RTL stick's own with

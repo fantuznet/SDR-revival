@@ -530,10 +530,12 @@ no messages, no addresses. Details, limits and the API:
 
 ## DMR networks panel
 
-The **DMR networks** panel reads recordings. **Find channels** lists every
-DMR channel in a SigMF file: colour code, Tier III network and site,
-equipment maker, use of both time slots and whether calls are flagged as
-encrypted. **Check one channel** looks at a single frequency, and **Run
+The **DMR networks** panel lists the DMR channels on the air: colour code,
+Tier III network and site, equipment maker, use of both time slots and
+whether calls are flagged as encrypted. **Monitor** runs the `dmr`
+experiment on a radio over a band slice (default 438.8 MHz) and collects
+what it hears over hours or days. **Find channels** reads a SigMF file,
+**Check one channel** looks at a single frequency in it, and **Run
 self-test** decodes a made-up band. No voice, messages or radio and
 talkgroup numbers. Details, limits and the API: [dmr.md](dmr.md).
 

@@ -141,6 +141,9 @@ def stream_soapy(
     if soapy is None:
         import SoapySDR as soapy
 
+    from .devices import driver_settings
+
+    settings = driver_settings(settings)
     rx = soapy.SOAPY_SDR_RX
     sdr = soapy.Device(args)
     # Noisemap opens a fresh device for each burst. Confirm the receiver's
@@ -151,6 +154,9 @@ def stream_soapy(
         airspy_native_rate(sdr, rx, rate)
     for k, v in settings.items():
         sdr.writeSetting(k, str(v))
+    from .devices import bypass_unused_xb200, soapy_driver
+
+    bypass_unused_xb200(sdr, soapy_driver(args), freq, settings)
     sdr.setSampleRate(rx, 0, rate)
     sdr.setFrequency(rx, 0, freq)
     try:
@@ -291,7 +297,7 @@ def summarize(
 
 
 def cmd_bench(args) -> int:
-    from .devices import airspy_rate, check_tuning, parse_spec
+    from .devices import airspy_rate, check_tuning, driver_settings, parse_spec
     from .units import parse_hz
 
     freq = parse_hz(args.freq)
@@ -330,6 +336,7 @@ def cmd_bench(args) -> int:
         gain = dev.default_gain if args.gain is None else args.gain
         # Setting a bias tee does not extend the radio's tuning range.
         try:
+            settings = driver_settings(settings)
             check_tuning(spec.kind, freq, rate, settings)
         except ValueError as exc:
             raise SystemExit(str(exc)) from None

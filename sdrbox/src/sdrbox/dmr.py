@@ -1,14 +1,27 @@
-"""DMR channels in saved recordings or a synthetic fixture: who, how busy, encrypted or not.
+"""DMR channels, live or in a recording: whose, how busy, encrypted or not.
 
-The helper owns all sample processing. This panel never opens a radio, starts a
-station, or sends sample bytes to the browser. One job at a time per dashboard.
+Live: a radio runs the `dmr` experiment (`sdrdsp invent live dmr`) on a slice of
+a band and scans it every 2.5 s. The results land in the message store, and
+`dmr_heard` folds them into one row per channel. Recordings and the self-test
+run in the sdrdsp helper, one job at a time per dashboard.
+
+Receive only, and never content: no voice, messages, radio or talkgroup
+numbers, and no sample bytes in the browser.
+
+    GET  /api/dmr?hours=24      radios, running monitors, channels and networks heard
+    POST /api/dmr/listen        {"device": "rtl", "freq": "438.8M"}
+    GET  /api/dmr/files         SigMF recordings in the data folder
+    POST /api/dmr/networks      {"path": "recordings/x.sigmf-meta"}: every channel
+    POST /api/dmr/scan          the same with "freq": one channel
+    POST /api/dmr/networks/demo, /api/dmr/demo
 """
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 
-from . import boxconf, fileio
+from . import boxconf, dmr_heard, fileio, monitors
 from .invent import MAX_DEPTH, PanelError, Slot, input_listing, sdrdsp_json, slot_owner
 from .tetra import region_notes
 from .units import parse_freq
@@ -16,6 +29,23 @@ from .units import parse_freq
 TIMEOUT_S = 45
 NETWORKS_TIMEOUT_S = 120  # up to 80 million samples, on small computers too
 SUFFIX = ".sigmf-meta"
+NAME = "dmr"  # the experiment
+DEFAULT_HZ = 438_800_000  # amateur 70 cm repeater outputs
+LIVE_RANGE = (30e6, 1e9)  # DMR is specified for land mobile bands from 30 MHz to 1 GHz
+
+
+def _slice_centre(value) -> int:
+    if value in ("", None):
+        return DEFAULT_HZ
+    try:
+        if not isinstance(value, (str, int, float)) or len(str(value)) > 32:
+            raise ValueError
+        hz = parse_freq(value)
+    except (ValueError, OverflowError):
+        raise ValueError("Use a frequency such as 438.8M.") from None
+    if not LIVE_RANGE[0] <= hz <= LIVE_RANGE[1]:
+        raise ValueError("DMR lives between 30 MHz and 1 GHz.")
+    return hz
 
 
 def _recording(root: Path, body: dict, options: set[str]) -> str:
@@ -79,12 +109,44 @@ def make_extension(args, config, manager):
             self.slot = Slot()
             self.listing = threading.Lock()
             self.working = threading.Lock()
+            self.heard = dmr_heard.Heard()
 
         def stop(self):
             self.slot.cancel()
 
         def routes(self, app):
             from fastapi import HTTPException, Request
+
+            from .leases import DeviceBusy
+            from .manager import StationError
+
+            @app.get("/api/dmr")
+            def live(hours: float = 24.0):
+                hours = max(0.1, min(hours, dmr_heard.MAX_HOURS))
+                store = getattr(manager, "message_store", None)
+                return {
+                    "default_hz": DEFAULT_HZ,
+                    "receivers": monitors.receivers(manager, NAME),
+                    "running": monitors.running(manager, NAME, DEFAULT_HZ),
+                    "hours": hours,
+                    "store": store is not None,
+                    **(self.heard.read(store, hours, time.time()) if store is not None else {}),
+                }
+
+            @app.post("/api/dmr/listen")
+            def listen(body: dict):
+                try:
+                    hz = _slice_centre(body.get("freq"))
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                try:
+                    return monitors.listen(manager, NAME, str(body.get("device") or ""), hz)
+                except ValueError as exc:
+                    message = str(exc)
+                    unknown = message.startswith("unknown device")
+                    raise HTTPException(404 if unknown else 409, message) from None
+                except (StationError, DeviceBusy) as exc:
+                    raise HTTPException(409, str(exc)) from None
 
             @app.get("/api/dmr/files")
             def files():
@@ -161,5 +223,8 @@ def make_extension(args, config, manager):
             @app.post("/api/dmr/networks/demo")
             async def networks_demo(request: Request):
                 return await run(request, ["dmr-demo", "--networks"])
+
+        def status(self):
+            return monitors.status(manager, NAME)
 
     return DMR()

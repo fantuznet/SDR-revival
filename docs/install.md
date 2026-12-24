@@ -11,11 +11,11 @@ universe first with `sudo add-apt-repository universe`.
 ### Install a stable release
 
 Check the [Releases page](https://github.com/fantuznet/SDR-revival/releases)
-and replace `v0.20.0` below when a newer stable version is available. Read its
+and replace `v0.21.0` below when a newer stable version is available. Read its
 upgrade notes before switching an existing box.
 
 ```bash
-git clone --branch v0.20.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
+git clone --branch v0.21.0 --depth 1 https://github.com/fantuznet/sdr-revival.git ~/sdr-box && cd ~/sdr-box
 sudo ./scripts/01-install.sh --with-debs   # drivers, Docker, blacklist, udev, the three packages, default components
 sudo reboot                                # applies the kernel blacklist and your new groups
 cd ~/sdr-box
@@ -28,7 +28,7 @@ docker exec -it openwebrx openwebrx admin adduser operator  # choose your own us
 
 ```bash
 cd ~/sdr-box
-SDRBOX_RELEASE=v0.20.0          # replace with the reviewed newer release tag
+SDRBOX_RELEASE=v0.21.0          # replace with the reviewed newer release tag
 git fetch --depth 1 origin tag "$SDRBOX_RELEASE"
 git switch --detach "$SDRBOX_RELEASE"
 sudo ./scripts/01-install.sh --with-debs   # rebuilds and installs the packages, re-applies openwebrx/docker-compose.yml
@@ -95,11 +95,13 @@ docker exec -it openwebrx openwebrx admin adduser operator  # choose your own us
 
 ### Checking a bladeRF
 
-Run `./scripts/05-smoke-test.sh --devices bladerf` with one type of
-bladeRF attached. The receive checks recognize bladeRF 1, including older
-FX3 firmware, and bladeRF 2.0 micro. The script checks the USB bus of
-the detected board and skips the XB-200 command on the micro. Use
-`--no-capture` to skip sample recording.
+Connect one bladeRF and run
+`./scripts/05-smoke-test.sh --devices bladerf --no-capture` to identify the
+board and USB bus. Both the smoke test and daily health check recognize
+Classic x40 and x115 boards, including older FX3 firmware, and the 2.0 micro.
+The receive test defaults to 433.92 MHz. Both checks leave the expansion
+and reference clock alone and skip streaming on a Classic unless J62 is
+disabled. See [bladeRF setup](bladerf.md) to opt in to an XB-200.
 
 ### Before and after: dry run and check
 

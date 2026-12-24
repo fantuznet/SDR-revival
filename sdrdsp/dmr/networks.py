@@ -38,7 +38,11 @@ NOTHING = (
 
 
 def _spectrum(f, start: int, count: int, bps: int, datatype: str, rate: float):
-    """Averaged power spectrum (centre in the middle) and its bin width."""
+    """Averaged power spectrum (centre in the middle), its bin width and the DC level.
+
+    Zero-IF radios add a constant, a spike at the tuned frequency that would
+    hide a channel there. It is left out of the spectrum.
+    """
     nfft = 1 << max(6, math.ceil(math.log2(rate / 800)))
     size = min(nfft * FRAMES, count // nfft * nfft)
     if not size:
@@ -46,11 +50,15 @@ def _spectrum(f, start: int, count: int, bps: int, datatype: str, rate: float):
     looks = min(SEGMENTS, count // size)
     window = np.hanning(nfft).astype(np.float32)
     power = np.zeros(nfft)
+    constant = 0j
     for i in range(looks):
         f.seek(start + (count - size) * i // max(1, looks - 1) * bps)
-        frames = _samples(f, size, datatype).reshape(-1, nfft) * window
+        frames = _samples(f, size, datatype).reshape(-1, nfft)
+        mean = frames.mean(dtype=complex)
+        constant += mean / looks
+        frames = (frames - np.complex64(mean)) * window
         power += (np.abs(np.fft.fft(frames, axis=1)) ** 2).sum(axis=0)
-    return np.fft.fftshift(power), rate / nfft
+    return np.fft.fftshift(power), rate / nfft, np.complex64(constant)
 
 
 def _smooth(power: np.ndarray, width: int) -> np.ndarray:
@@ -83,7 +91,7 @@ def signals(power: np.ndarray, bin_hz: float) -> list[tuple[float, float]]:
     return [((i - n // 2) * bin_hz, 10 * math.log10(wide[i] / floor)) for i in kept]
 
 
-def _extract(f, start: int, count: int, bps: int, datatype: str, rate: float, offsets):
+def _extract(f, start: int, count: int, datatype: str, rate: float, offsets, constant=0):
     """Cut channels out of the recording by overlap-save. Returns IQ, rate, exact offsets."""
     n = 1 << max(9, math.ceil(math.log2(rate / 16)))
     m = min(n, 8 * round(CHANNEL_RATE / 8 * n / rate))
@@ -108,7 +116,7 @@ def _extract(f, start: int, count: int, bps: int, datatype: str, rate: float, of
         if b:
             x[:have] = x[n - have :].copy()
         fresh = min(left, n - have)
-        x[have : have + fresh] = _samples(f, fresh, datatype)
+        x[have : have + fresh] = _samples(f, fresh, datatype) - constant
         x[have + fresh :] = 0
         left -= fresh
         spectrum = np.fft.fft(x)
@@ -143,12 +151,12 @@ def _survey(f, count: int, bps: int, datatype: str, rate: float, centre: float, 
     if count < 0.1 * rate:
         raise ValueError("Need at least 0.1 s of IQ; 2 to 4 s shows how busy a channel is")
     start = f.tell()
-    power, bin_hz = _spectrum(f, start, count, bps, datatype, rate)
+    power, bin_hz, constant = _spectrum(f, start, count, bps, datatype, rate)
     found = signals(power, bin_hz)
     offsets = [offset for offset, _ in found[:limit]]
     channels = []
     if offsets:
-        iq, out_rate, exact = _extract(f, start, count, bps, datatype, rate, offsets)
+        iq, out_rate, exact = _extract(f, start, count, datatype, rate, offsets, constant)
         for x, offset, (_, level) in zip(iq, exact, found, strict=False):
             ch = decoder.decode(x, out_rate)
             if ch is not None:

@@ -24,7 +24,7 @@ check() { # check <name> <command...>
 BIN="$W/bin"; mkdir -p "$BIN"
 for d in /usr/local/bin /usr/bin /bin; do
   for f in "$d"/*; do
-    n=$(basename "$f")
+    n=${f##*/}
     [[ -e "$BIN/$n" || " ${TOOLS[*]} " == *" $n "* ]] && continue
     ln -s "$f" "$BIN/$n" 2>/dev/null
   done
@@ -75,7 +75,8 @@ check "rtlsdr picked by EEPROM name" grep -q 'RTL-SDR Blog V3 is index 0' "$OUT"
 check "nesdr picked by EEPROM name" grep -q 'NooElec NESDR is index 1' "$OUT"
 check "airspy firmware read" is airspy firmware PASS
 check "bladeRF x115 FPGA read" is bladerf firmware PASS
-check "XB-200 enable checked" is bladerf xb200 PASS
+check "XB-200 never enabled" is bladerf xb200 SKIP
+check "Classic native UHF capture pinned to serial" grep -Fq 'bladeRF-cli -d *:serial=0123456789abcdef -e set frequency rx 433920000' "$W/calls-$RUN.log"
 check "bladeRF on USB 3" is bladerf usb3 PASS
 check "shared controller warned" grep -q 'controller 0000:03:00.0 shared by airspy (bus 3), bladerf (bus 4)' "$OUT"
 check "lone HackRF controller passes" grep -qE 'placement +PASS +controller 0000:00:14.0: hackrf' "$OUT"
@@ -93,7 +94,27 @@ check "no bladeRF 1 accessory command on micro" bash -c "! grep -q 'xb 200' '$W/
 smoke legacy --devices bladerf --no-sdrbox --no-capture
 check "old bladeRF FX3 USB identity" is bladerf usb PASS
 check "old bladeRF USB 2 placement warned" is bladerf usb3 WARN
-check "old bladeRF supports XB-200" is bladerf xb200 PASS
+check "Classic x40 FPGA read" is bladerf firmware PASS
+check "Classic J62 checked read-only" grep -Fxq 'bladeRF-cli -d *:serial=0123456789abcdef -e print smb_mode' "$W/calls-$RUN.log"
+check "no capture on identify-only run" bash -c "! grep -q 'rx start' '$W/calls-$RUN.log'"
+
+smoke zero --devices bladerf --no-sdrbox
+check "all-zero serial skips stream" bash -c "grep -q 'unique bladeRF serial' '$OUT' && ! grep -q 'rx start' '$W/calls-$RUN.log'"
+
+smoke duplicate --devices bladerf --no-sdrbox
+check "same-model bladeRF pair refused" is bladerf usb FAIL
+check "no access to ambiguous pair" bash -c "! grep -q '^bladeRF-cli ' '$W/calls-$RUN.log'"
+
+for mode in Input Output Unavailable missing error conflict; do
+  smoke "j62-$mode" --devices bladerf --no-sdrbox
+  expected=SKIP
+  case "$mode" in missing|error|conflict) expected=WARN ;; esac
+  check "J62 $mode handled safely" is bladerf j62 "$expected"
+  check "J62 $mode left alone" bash -c "! grep -q 'rx start' '$W/calls-$RUN.log'"
+  if [[ "$mode" == Unavailable ]]; then
+    check "no unverified XB-200 identification" grep -q 'expansion identity unknown' "$OUT"
+  fi
+done
 
 smoke mixed --devices bladerf --no-sdrbox
 check "mixed bladeRF types refused" is bladerf usb FAIL
@@ -175,11 +196,19 @@ check "usb_all_busy: bladeRF 2.0 micro held" helpers usb_all_busy 2cf0:5246 1d50
 check "usb_all_busy: nothing plugged in is not busy" bash -c "! SDRBOX_SYSFS_USB='$USYS' bash -c 'source \"\$0\"; usb_all_busy 1d50:60a1' '$HERE/../../scripts/lib.sh'"
 devcheck() { # devcheck <args...> -> RC, OUT (02-check-devices.sh with the stubs)
   RUN=$((RUN + 1)); OUT="$W/out-$RUN.txt"; LAST_OUT="$OUT"; : > "$W/calls-$RUN.log"
-  env -i HOME="$W" PATH="$BIN" SMOKE_SCENARIO=pass SMOKE_CALLS="$W/calls-$RUN.log" SMOKE_HANG="${HANG:-}" \
+  env -i HOME="$W" PATH="$BIN" SMOKE_SCENARIO="${DEV_SCENARIO:-pass}" SMOKE_CALLS="$W/calls-$RUN.log" SMOKE_HANG="${HANG:-}" \
     SDRBOX_SYSFS_USB="$USYS" SDRBOX_LOG_DIR="$W/log" SDRBOX_TEST_SECS=1 SDRBOX_TOOL_TIMEOUT=1 SDRBOX_STREAM_SLACK=1 \
-    SDRBOX_AIRSPY_RATE=8192 SDRBOX_HACKRF_RATE=8192 bash "$CHECK" "$@" > "$OUT" 2>&1
+    SDRBOX_BLADERF_RATE=8192 SDRBOX_AIRSPY_RATE=8192 SDRBOX_HACKRF_RATE=8192 bash "$CHECK" "$@" > "$OUT" 2>&1
   RC=$?
 }
+usbdev 4-2 2cf0:5246 4 3
+DEV_SCENARIO=legacy devcheck bladerf
+check "daily check supports x40" grep -q 'bladerf identify: x40' "$OUT"
+check "daily check uses a serial and native UHF frequency" grep -Fq 'bladeRF-cli -d *:serial=0123456789abcdef -e set frequency rx 433920000' "$W/calls-$RUN.log"
+DEV_SCENARIO=j62-Input devcheck bladerf
+check "daily check preserves active J62" bash -c "grep -q 'preserving clock' '$OUT' && ! grep -q 'rx start' '$W/calls-$RUN.log'"
+DEV_SCENARIO=duplicate devcheck bladerf
+check "daily check refuses a pair" bash -c "[[ $RC == 1 ]] && ! grep -q '^bladeRF-cli ' '$W/calls-$RUN.log'"
 devcheck rtlsdr
 check "RTL sticks used by stations: WARN, exit 0" bash -c "[[ $RC == 0 ]] && grep -q 'rtlsdr identify: in use by another program' '$OUT'"
 check "busy RTL sticks are not opened" bash -c "! grep -q '^rtl_test' '$W/calls-$RUN.log'"
@@ -192,6 +221,7 @@ start=$SECONDS; HANG=hackrf_transfer devcheck hackrf
 check "a hung hackrf_transfer is stopped and FAILs" bash -c "[[ $RC == 1 && $((SECONDS - start)) -lt 20 ]] && grep -q 'hackrf_transfer hung' '$OUT'"
 
 # ---------------------------------------------------------------- never transmitted
+check "no XB or clock changes in any run" bash -c "! grep -Ei '^bladeRF-cli .*([ ;]xb |set (smb_mode|vctcxo_tamer))' '$CALLS'"
 check "no transmit command in any run" bash -c "! grep -E '^hackrf_transfer .*(^| )-(t|c|R)|^bladeRF-cli .*(^|[ ;])tx|direction=TX' '$CALLS'"
 check "some captures did run" grep -q '^hackrf_transfer -r' "$CALLS"
 

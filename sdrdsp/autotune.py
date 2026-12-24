@@ -211,16 +211,18 @@ class SoapyCapture:
     def __init__(self, spec_text: str, freq: float, rate: float, settings: dict, soapy=None):
         if soapy is None:
             import SoapySDR as soapy  # type: ignore[import-not-found]
-        from .devices import airspy_native_rate, parse_spec
+        from .devices import airspy_native_rate, bypass_unused_xb200, driver_settings, parse_spec
 
         self.soapy = soapy
         spec = parse_spec(spec_text)
+        settings = driver_settings({**spec.device.settings, **settings})
         self.rx = soapy.SOAPY_SDR_RX
         self.dev = soapy.Device(spec.soapy_args())
         if spec.kind == "airspy":
             airspy_native_rate(self.dev, self.rx, rate)
-        for k, v in {**spec.device.settings, **settings}.items():
+        for k, v in settings.items():
             self.dev.writeSetting(k, str(v))
+        bypass_unused_xb200(self.dev, spec.kind, freq, settings)
         self.dev.setSampleRate(self.rx, 0, rate)
         confirm_rate(self.dev, self.rx, rate)
         self.rate = rate

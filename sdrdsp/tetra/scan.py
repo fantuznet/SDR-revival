@@ -109,16 +109,24 @@ def scan_iq(x: np.ndarray, rate: float, centre_hz: float, max_carriers: int = MA
         key = f"{net['mcc']}-{net['mnc']}"
         n = networks.setdefault(
             key,
-            {**net, "carriers": [], "location_areas": set(), "main_carriers": set(), "cells": 0},
+            {
+                **net,
+                "carriers": [],
+                "location_areas": set(),
+                "main_carriers": set(),
+                "cells": set(),
+            },
         )
         n["carriers"].append(round(c["frequency_hz"]))
         cell = c.get("cell") or {}
         if cell:
-            n["cells"] += 1
+            # Every carrier of a cell repeats its identity: count the cell once.
+            n["cells"].add((cell["location_area"], cell["main_carrier_hz"]))
             n["location_areas"].add(cell["location_area"])
             n["main_carriers"].add(cell["main_carrier_hz"])
             n["air_encryption"] = n.get("air_encryption", False) or cell["air_encryption"]
     for n in networks.values():
+        n["cells"] = len(n["cells"])
         n["location_areas"] = sorted(n["location_areas"])
         n["main_carriers"] = sorted(n["main_carriers"])
     return {

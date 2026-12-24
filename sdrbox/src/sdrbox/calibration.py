@@ -1228,11 +1228,7 @@ def _direct_sampling(r: cfg.Resolved) -> bool:
 
 
 def _dab_supported(r: cfg.Resolved) -> bool:
-    if r.device.driver == "bladerf" and str(r.spec.options.get("xb200", "disabled")).lower() in (
-        "",
-        "disabled",
-        "bypass",
-    ):
+    if r.device.driver == "bladerf" and cfg.xb200_filter(r.spec.options) == "disabled":
         return False
     return r.device.driver in ("airspy", "rtlsdr", "bladerf", "hackrf") and not _direct_sampling(r)
 
