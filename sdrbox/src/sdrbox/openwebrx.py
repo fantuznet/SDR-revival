@@ -321,6 +321,7 @@ class DeviceType:
     low: int  # tuning range without converters (Hz)
     high: int
     soapy: bool = True  # device string is a SoapySDR query, else the bare serial
+    dc_offset: bool = False  # adds a strong constant at its centre frequency
 
 
 DEVICE_TYPES: dict[str, DeviceType] = {
@@ -333,7 +334,11 @@ DEVICE_TYPES: dict[str, DeviceType] = {
         "hackrf", (2_000_000, 4_000_000, 8_000_000, 10_000_000), 1_000_000, 6_000_000_000
     ),
     "bladerf": DeviceType(
-        "bladerf", (2_000_000, 4_000_000, 5_000_000, 10_000_000), 300_000_000, 3_800_000_000
+        "bladerf",
+        (2_000_000, 4_000_000, 5_000_000, 10_000_000),
+        300_000_000,
+        3_800_000_000,
+        dc_offset=True,
     ),
     "sdrplay": DeviceType(
         "sdrplay", (2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000), 1_000, 2_000_000_000
@@ -367,7 +372,41 @@ def fit(profile: Profile, dtype: DeviceType) -> tuple[int, int]:
         center = (profile.low + profile.high) / 2
     else:
         center = min(max(profile.start_freq, profile.low + usable / 2), profile.high - usable / 2)
-    return int(round(center / 1000) * 1000), rate
+    center = int(round(center / 1000) * 1000)
+    if dtype.dc_offset and profile.id not in DC_WIDE:
+        return _beside(profile, dtype, center, rate)
+    return center, rate
+
+
+# A radio with a strong DC offset hides the channel at its centre. Put the
+# centre outside the band where that fits, else this far from the frequency
+# OpenWebRX+ opens on (sdrdsp shifts by the same 250 kHz).
+DC_EDGE, DC_SHIFT = 100_000, 250_000
+# One signal as wide as the view: no shift that still receives it helps.
+DC_WIDE = {"adsb", "dab"}
+
+
+def _beside(profile: Profile, dtype: DeviceType, center: int, rate: int) -> tuple[int, int]:
+    """A centre that keeps the DC offset away and the same bandwidth of the band in view."""
+    low, high, start = profile.low, profile.high, profile.start_freq
+    whole = high - low <= rate * 0.9
+    half = rate * 0.45
+    for c in (high + DC_EDGE, low - DC_EDGE):
+        if low >= c - half and high <= c + half:
+            return round(c / 1000) * 1000, rate
+    if abs(center - start) >= DC_SHIFT:
+        return center, rate
+    # A rate somebody chose stays: a decoder may need it.
+    for r in (rate,) if profile.rate else (r for r in dtype.rates if r >= rate):
+        half = r * 0.45
+        for c in (start + DC_SHIFT, start - DC_SHIFT):
+            if (
+                (c - half <= low and high <= c + half)
+                if whole
+                else (low <= c - half and c + half <= high)
+            ):
+                return round(c / 1000) * 1000, r
+    return center, rate
 
 
 # ---------------------------------------------------------------- settings

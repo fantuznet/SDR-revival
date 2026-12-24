@@ -26,6 +26,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- OpenWebRX+ on a bladeRF: 42 bands, among them APRS, ISM 433 and most ham
+  bands, are tuned beside the frequency they open on, because the radio's DC
+  offset hides weak signals at its centre. ISM 433 now samples at 4 MS/s. Not
+  yet checked on the air
+  ([docs/openwebrx-devices.md](docs/openwebrx-devices.md#profiles)).
 - ADS-B on a bladeRF 1 receives far more aircraft: about 20 times the messages
   in a test. The station now removes the receiver's constant offset before it
   starts ([docs/adsb.md](docs/adsb.md#with-a-bladerf)).

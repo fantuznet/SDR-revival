@@ -321,6 +321,12 @@ cover 87.5-108 MHz, and `airband` with `airband-high` and `acars` covers
 `center` and `rate`. Any other key in a profile (`initial_squelch_level`,
 `waterfall_levels`, ...) is copied into OpenWebRX+ as it is.
 
+On a bladeRF, sdrbox tunes beside the frequency a band opens on. The radio
+adds a constant (a DC offset) at its centre, which hides weak signals there.
+Where the band is narrow enough, the centre sits outside it, else 250 kHz away.
+`ism433` samples at 4 MS/s for this. `adsb`, `dab` and `fm-low` fill the whole
+view and stay centred. A `center` you set is kept.
+
 Take your time when browsing many bands. OpenWebRX+ (1.2.133) counts band
 changes less than 10 seconds apart, and four or five quick ones in a row make
 it treat you as a robot: it bans your address for 12 hours. Restarting the
