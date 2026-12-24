@@ -1,0 +1,208 @@
+"""Made-up DMR channels for tests and demos without a radio.
+
+A repeater sends both 30 ms slots without a pause, each burst behind a CACH
+with the slot number and a quarter of a Short LC. Slots carry idle bursts,
+control blocks, data, or voice calls (header, privacy header if the call is
+flagged as encrypted, speech frames, terminator). A mobile radio keys its
+transmitter for one slot only.
+
+Speech frames, data and addresses are random bits. There is no vocoder and
+no cipher here, and nothing transmits: the output is an array or a file.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import coding, link
+from .receiver import SYMBOL_RATE, _matched_filter
+
+BASE_SPS = 10
+BASE_RATE = SYMBOL_RATE * BASE_SPS
+MAX_SECONDS = 30.0
+MAX_RATE = 20e6
+MAX_SAMPLES = 40_000_000
+USES = ("idle", "voice", "encrypted", "data", "control")
+SUPERFRAMES = 4  # of 360 ms in each made-up call
+SAMPLE_ALGORITHM = 0x21
+
+
+@dataclass
+class Channel:
+    """One DMR carrier as the generator should invent it."""
+
+    freq_hz: float = 438_500_000.0
+    colour: int = 1
+    slots: tuple[str, str] = ("voice", "idle")
+    system: link.SystemCode | None = None  # makes it a Tier III channel
+    fid: int = 0  # manufacturer feature set of calls and other control blocks
+    mode: str = "repeater"
+    level_db: float = 0.0
+
+    def __post_init__(self):
+        if not 0 <= self.colour <= 15:
+            raise ValueError("the colour code is 0-15")
+        if self.mode not in link.MODES:
+            raise ValueError(f"the mode is one of {', '.join(link.MODES)}")
+        if len(self.slots) != 2 or any(use not in USES for use in self.slots):
+            raise ValueError(f"each slot is one of {', '.join(USES)}")
+
+
+def _data_burst(kind: int, payload: np.ndarray, ch: Channel) -> np.ndarray:
+    """264 bits: 196 payload bits around the slot type and data sync."""
+    st = coding.GOLAY.encode(ch.colour << 4 | kind)
+    sync = coding.int_bits(link.SYNC_WORDS[ch.mode], 48)
+    return np.concatenate([payload[:98], st[:10], sync, st[10:], payload[98:]])
+
+
+def _checked(info: np.ndarray, kind: str) -> np.ndarray:
+    return coding.bptc_encode(np.concatenate([info, coding.crc16(info, kind)]))
+
+
+def _control_block(ch: Channel, r: np.random.Generator) -> np.ndarray:
+    info = r.integers(0, 2, 80).astype(np.uint8)
+    info[:2] = 1, 0
+    if ch.system:
+        info[2:16] = coding.int_bits(link.ALOHA << 8, 14)
+        info[40:54] = ch.system.bits()
+    else:
+        info[2:16] = coding.int_bits(61 << 8 | ch.fid, 14)
+    return _checked(info, "csbk")
+
+
+def _voice_call(ch: Channel, encrypted: bool, r: np.random.Generator) -> list[np.ndarray]:
+    """The bursts of one call in one slot, 60 ms apart."""
+    lc = r.integers(0, 2, 72).astype(np.uint8)
+    lc[:8] = 0  # group call
+    lc[8:16] = coding.int_bits(ch.fid, 8)
+    lc[16:24] = coding.int_bits(0x40 if encrypted else 0, 8)
+
+    def with_lc(name, kind):
+        block = np.concatenate([lc, coding.rs_parity(lc, name)])
+        return _data_burst(kind, coding.bptc_encode(block), ch)
+
+    bursts = [with_lc("header", link.VOICE_HEADER)] * 2
+    if encrypted:
+        info = r.integers(0, 2, 80).astype(np.uint8)
+        info[:16] = coding.int_bits(SAMPLE_ALGORITHM << 8 | ch.fid, 16)
+        bursts.append(_data_burst(link.PI, _checked(info, "pi"), ch))
+    fragments = coding.embedded_lc_encode(lc).reshape(4, 32)
+    sync = coding.int_bits(link.SYNC_WORDS[ch.mode] ^ 0xAAAAAAAAAAAA, 48)
+    for _ in range(SUPERFRAMES):
+        middles = [sync]
+        for lcss, part in zip((1, 3, 3, 2, 0), (*fragments, np.zeros(32, np.uint8)), strict=True):
+            emb = coding.QR.encode(ch.colour << 3 | lcss)
+            middles.append(np.concatenate([emb[:8], part, emb[8:]]))
+        for middle in middles:
+            speech = r.integers(0, 2, 216).astype(np.uint8)
+            bursts.append(np.concatenate([speech[:108], middle, speech[108:]]))
+    bursts.append(with_lc("terminator", link.TERMINATOR))
+    return bursts
+
+
+def _slot_bursts(ch: Channel, use: str, count: int, r: np.random.Generator) -> list:
+    """`count` bursts for one slot. None means the transmitter is off."""
+    out: list = []
+    quiet = None
+    if ch.mode == "repeater":
+        quiet = _data_burst(link.IDLE, coding.bptc_encode(r.integers(0, 2, 96, np.uint8)), ch)
+    while len(out) < count:
+        if use in ("voice", "encrypted"):
+            out += [*_voice_call(ch, use == "encrypted", r), *[quiet] * 4]
+        elif use == "data":
+            header = _checked(r.integers(0, 2, 80, np.uint8), "data")
+            out.append(_data_burst(link.DATA_HEADER, header, ch))
+            out += [_data_burst(7, r.integers(0, 2, 196, np.uint8), ch) for _ in range(6)]
+            out += [quiet] * 3
+        elif use == "control":
+            out.append(_data_burst(link.CSBK, _control_block(ch, r), ch))
+        else:
+            out.append(quiet)
+    return out[:count]
+
+
+def _cach(ch: Channel, count: int, r: np.random.Generator) -> np.ndarray:
+    """24 bits before every burst: slot number and the Short LC in quarters."""
+    info = np.zeros(28, np.uint8)
+    if ch.system:
+        control = "control" in ch.slots
+        info[:4] = coding.int_bits(link.SYS_PARMS if control else link.PAYLOAD_PARMS, 4)
+        info[4:18] = ch.system.bits()
+    else:
+        info[3] = 1  # activity update
+        info[4:] = r.integers(0, 2, 24)
+    parts = coding.short_lc_encode(info).reshape(4, 17)
+    out = np.empty((count, 24), np.uint8)
+    for i in range(count):
+        tact = coding.TACT.encode((i % 2) << 2 | (1, 3, 3, 2)[i % 4])
+        out[i] = np.concatenate([tact, parts[i % 4]])[coding.CACH_ORDER]
+    return out
+
+
+def symbols(ch: Channel, seconds: float, seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Symbol levels (±1, ±3) and whether the transmitter is on, 144 per slot."""
+    r = np.random.default_rng(seed)
+    count = max(4, math.ceil(seconds / 0.03))
+    bits = np.zeros((count, 288), np.uint8)
+    on = np.zeros((count, 144), bool)
+    for slot, use in enumerate(ch.slots):
+        for i, burst in enumerate(_slot_bursts(ch, use, len(range(slot, count, 2)), r)):
+            if burst is not None:
+                bits[2 * i + slot, 24:] = burst
+                on[2 * i + slot, 12:] = True
+    if ch.mode == "repeater":
+        bits[:, :24] = _cach(ch, count, r)
+        on[:] = True
+    pairs = bits.reshape(-1, 2)
+    return (1 - 2.0 * pairs[:, 0]) * (1 + 2 * pairs[:, 1]), on.ravel()
+
+
+def baseband(ch: Channel, seconds: float, seed: int = 1) -> np.ndarray:
+    """Unit-amplitude FM at 48 kS/s."""
+    if not 0 < seconds <= MAX_SECONDS:
+        raise ValueError(f"the length must be 0-{MAX_SECONDS:g} seconds")
+    levels, on = symbols(ch, seconds, seed)
+    length = round(seconds * BASE_RATE)
+    impulses = np.zeros(len(levels) * BASE_SPS)
+    impulses[::BASE_SPS] = levels
+    hz = np.convolve(impulses, _matched_filter(BASE_RATE), mode="same") * (648 * BASE_SPS)
+    iq = np.exp((2j * np.pi / BASE_RATE) * np.cumsum(hz[:length]))
+    if on.all():
+        return iq
+    envelope = np.convolve(np.repeat(on, BASE_SPS).astype(float), np.ones(20) / 20, mode="same")
+    return iq * envelope[:length]
+
+
+def scene(
+    channels: list[Channel],
+    centre_hz: float,
+    rate: float,
+    seconds: float = 2.0,
+    snr_db: float = 25.0,
+    seed: int = 1,
+) -> np.ndarray:
+    """All channels in one recording. The SNR is that of a 0 dB channel in 12.5 kHz."""
+    if not 48_000 <= rate <= MAX_RATE:
+        raise ValueError("the rate must be 48 kS/s to 20 MS/s")
+    n = round(seconds * rate)
+    if n > MAX_SAMPLES:
+        raise ValueError("too many samples: shorten the recording or lower the rate")
+    spectrum = np.zeros(n, complex)
+    for i, ch in enumerate(channels):
+        offset = ch.freq_hz - centre_hz
+        if abs(offset) > rate / 2 - 6_250:
+            raise ValueError("every 12.5 kHz channel must fit in the recording")
+        base = np.fft.fft(baseband(ch, seconds, seed + i))
+        half = min(len(base), n) // 2
+        at = round(offset * n / rate)
+        gain = 10 ** (ch.level_db / 20) * n / len(base)
+        spectrum[np.arange(at, at + half) % n] += base[:half] * gain
+        spectrum[np.arange(at - half, at) % n] += base[-half:] * gain
+    x = np.fft.ifft(spectrum)
+    r = np.random.default_rng(seed)
+    sigma = math.sqrt(10 ** (-snr_db / 10) * rate / 12_500 / 2)
+    x += sigma * (r.normal(size=n) + 1j * r.normal(size=n))
+    return (x / np.abs(x).max()).astype(np.complex64)

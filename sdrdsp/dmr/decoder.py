@@ -1,0 +1,317 @@
+"""Read one DMR channel in depth: who runs it, how busy it is, what is encrypted.
+
+The sync check in `receiver` proves that a channel is DMR. This follows the
+30 ms slot grid through every burst:
+
+* the CACH before each burst of a repeater numbers the two slots and carries
+  the Short LC, four bursts at a time, with the Tier III system identity;
+* slot types and embedded signalling say what each slot carries;
+* control blocks, voice headers and embedded link control say who made the
+  equipment and whether a call is flagged as encrypted.
+
+Speech frames, user data and addresses are never extracted (see `link`).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import numpy as np
+
+from . import coding, link
+from .receiver import MIN_SYNCS, SLOT, SPS, _discriminator
+
+MAX_SECONDS = 4.0
+SYNC_AT = 66  # symbols from the start of the CACH to the sync word
+MAX_GAP = 13  # slots; two calls at once still sync every 12 slots or less
+EDGE_SLOTS = 6  # slots read beyond the first and last sync
+SYNC_MATCH = 0.85  # normalised correlation of a slot's middle with a sync word
+
+# Bit ranges in a 288-bit slot.
+INFO = np.r_[24:122, 190:288]
+SLOT_TYPE = np.r_[122:132, 180:190]
+EMB = np.r_[132:140, 172:180]
+EMBEDDED = slice(140, 172)
+
+
+def _hits(hz: np.ndarray, pattern: np.ndarray) -> list[tuple[int, float, float]]:
+    """(sample, level, frequency offset) of every sync word, either polarity."""
+    span = (len(pattern) - 1) * SPS + 1
+    if len(hz) < span:
+        return []
+
+    def comb(x, weights):
+        kernel = np.zeros(span)
+        kernel[::SPS] = weights
+        return np.correlate(x, kernel, "valid")
+
+    n = len(pattern)
+    p = pattern - pattern.mean()
+    mean = comb(hz, np.full(n, 1 / n))
+    level = comb(hz, p) / (p @ p)
+    centre = mean - pattern.mean() * level
+    power = comb(hz**2, np.full(n, 1 / n)) - mean**2
+    error = np.sqrt(np.maximum(power - level**2 * (p @ p) / n, 0))
+    size = np.abs(level)
+    good = (size > 1250) & (size < 2700) & (np.abs(centre) < 2500) & (error < size / 3)
+    quality = np.where(good, 1 - error / np.maximum(size, 1), 0)
+    near = np.lib.stride_tricks.sliding_window_view(np.pad(quality, SPS), 2 * SPS + 1)
+    peaks = np.flatnonzero(good)
+    peaks = peaks[np.argmax(near[peaks], axis=1) == SPS]
+    return [(int(i), float(size[i]), float(centre[i])) for i in peaks]
+
+
+def _runs(hits: list) -> list[list[tuple]]:
+    """Group hits that stay on one 30 ms grid without a long gap."""
+    runs: list[list] = []
+    for hit in hits:
+        for run in runs:
+            gap = hit[0] - run[-1][0]
+            slots = round(gap / SLOT)
+            if 1 <= slots <= MAX_GAP and abs(gap - slots * SLOT) <= 4:
+                run.append(hit)
+                break
+        else:
+            runs.append([hit])
+    return [run for run in runs if len(run) >= MIN_SYNCS]
+
+
+def _soft_slots(hz: np.ndarray, run: list) -> tuple[np.ndarray, np.ndarray]:
+    """Soft symbols (nominally ±1, ±3) of consecutive slots, and their slot numbers."""
+    at = np.array([h[0] for h in run], float)
+    number = np.concatenate([[0], np.cumsum(np.rint(np.diff(at) / SLOT))])
+    slots = np.arange(-EDGE_SLOTS, number[-1] + EDGE_SLOTS + 1)
+    start = np.interp(slots, number, at)
+    start += np.minimum(slots, 0) * SLOT + np.maximum(slots - number[-1], 0) * SLOT
+    inside = (start >= SYNC_AT * SPS) & (start + 78 * SPS < len(hz))
+    slots, start = slots[inside], start[inside]
+    x = start[:, None] + (np.arange(144) - SYNC_AT) * SPS
+    values = np.interp(x.ravel(), np.arange(len(hz)), hz).reshape(x.shape)
+    level = np.interp(slots, number, [h[1] for h in run])
+    centre = np.interp(slots, number, [h[2] for h in run])
+    return 3 * (values - centre[:, None]) / level[:, None], slots.astype(int)
+
+
+class _Reading:
+    """Evidence gathered over all runs of one channel."""
+
+    def __init__(self):
+        self.colours: Counter = Counter()
+        self.systems: Counter = Counter()
+        self.control: Counter = Counter()
+        self.makers: Counter = Counter()
+        self.algorithms: Counter = Counter()
+        self.short_lc: Counter = Counter()
+        self.use = [Counter(), Counter()]
+        self.privacy = [Counter(), Counter()]  # voice link control: False clear, True flagged
+        self.numbered = 0
+        self.failed = 0
+
+
+def _slot_parity(tact: np.ndarray, errors: np.ndarray, slots: np.ndarray) -> int | None:
+    """0 or 1 so that (slot number + parity) % 2 is the CACH's channel bit."""
+    clean = errors == 0
+    votes = 1 - 2 * ((tact[clean] >> 2 & 1) ^ (slots[clean] % 2))
+    if len(votes) < 4 or abs(votes.sum()) < 0.6 * len(votes):
+        return None
+    return int(votes.sum() < 0)
+
+
+def _read_cach(soft: np.ndarray, slots: np.ndarray, r: _Reading) -> int:
+    bits = np.empty((len(soft), 24))
+    bits[:, coding.CACH_ORDER] = soft[:, :24]
+    tact, errors = coding.TACT.decode(bits[:, :7])
+    lcss = tact & 3
+    for i in np.flatnonzero(lcss == 1):
+        if lcss[i : i + 4].tolist() == [1, 3, 3, 2]:
+            info = coding.short_lc_decode((bits[i : i + 4, 7:] > 0).ravel())
+            if info is None:
+                r.failed += 1
+                continue
+            lc = link.parse_short_lc(info)
+            r.short_lc[lc["opcode"]] += 1
+            if "system" in lc:
+                r.systems[lc["system"]] += 1
+    parity = _slot_parity(tact, errors, slots)
+    if parity is None:
+        return 0
+    r.numbered += 1
+    return parity
+
+
+def _read_blocks(kinds: np.ndarray, hard: np.ndarray, index: np.ndarray, r: _Reading) -> None:
+    """Check and parse the control, voice header and privacy blocks among data bursts."""
+    wanted = np.isin(kinds, (link.PI, link.VOICE_HEADER, link.TERMINATOR, link.CSBK))
+    if not wanted.any():
+        return
+    blocks, clean = coding.bptc_decode(hard[wanted][:, INFO])
+    for kind, slot, block, ok in zip(kinds[wanted], index[wanted], blocks, clean, strict=True):
+        if kind == link.CSBK and ok and coding.crc16_ok(block, "csbk"):
+            c = link.parse_csbk(block)
+            r.control[c["kind"]] += 1
+            r.makers[c["fid"]] += 1
+            if "system" in c:
+                r.systems[c["system"]] += 2  # a 16-bit check, against 8 in the Short LC
+        elif kind == link.PI and ok and coding.crc16_ok(block, "pi"):
+            pi = link.parse_pi(block)
+            r.algorithms[pi["algorithm"]] += 1
+            r.makers[pi["fid"]] += 1
+            r.privacy[slot][True] += 1
+        elif kind in (link.VOICE_HEADER, link.TERMINATOR) and ok:
+            name = "header" if kind == link.VOICE_HEADER else "terminator"
+            if coding.rs_ok(block, name):
+                _note_lc(block[:72], slot, r)
+            else:
+                r.failed += 1
+        else:
+            r.failed += 1
+
+
+def _note_lc(lc: np.ndarray, slot: int, r: _Reading) -> None:
+    call = link.parse_lc(lc)
+    if call:
+        r.privacy[slot][call["privacy"]] += 1
+        r.makers[call["fid"]] += 1
+
+
+def _read_run(symbols: np.ndarray, slots: np.ndarray, mode: str, r: _Reading) -> None:
+    soft = np.empty((len(symbols), 288))
+    soft[:, 0::2] = np.clip(-symbols, -1, 1)
+    soft[:, 1::2] = np.clip(np.abs(symbols) - 2, -1, 1)
+    hard = (soft > 0).astype(np.uint8)
+    parity = _read_cach(soft, slots, r) if mode == "repeater" else 0
+    index = (slots + parity) % 2
+
+    middle = symbols[:, SYNC_AT : SYNC_AT + 24]
+    norm = np.linalg.norm(middle, axis=1) * np.sqrt(24)
+    match = middle @ link.SYNC[mode] / np.maximum(norm, 1e-9)
+    data = match > SYNC_MATCH
+    voice = match < -SYNC_MATCH
+    types, type_errors = coding.GOLAY.decode(soft[:, SLOT_TYPE])
+    emb, emb_errors = coding.QR.decode(soft[:, EMB])
+    data_ok = data & (type_errors <= 2)
+    neither = ~data & ~voice
+
+    colours = Counter((types[data & (type_errors <= 1)] >> 4).tolist())
+    colours += Counter((emb[neither & (emb_errors == 0)] >> 3).tolist())
+    r.colours += colours
+    colour = _agreed(colours)
+    if colour is None:
+        embedded = neither & (emb_errors == 0)
+    else:
+        embedded = neither & (emb_errors <= 1) & (emb >> 3 == colour)
+        data_ok &= types >> 4 == colour
+
+    for i in range(len(slots)):
+        if voice[i] or embedded[i]:
+            r.use[index[i]]["voice"] += 1
+        elif data_ok[i]:
+            r.use[index[i]][link.USE.get(int(types[i]) & 15, "other")] += 1
+        elif mode == "repeater" and 0 <= slots[i] <= slots[-1] - EDGE_SLOTS:
+            r.use[index[i]]["unreadable"] += 1
+    _read_blocks(types[data_ok] & 15, hard[data_ok], index[data_ok], r)
+
+    # Embedded link control: four voice bursts of one slot, marked first to last.
+    lcss = np.where(embedded, emb & 3, 0)
+    for i in np.flatnonzero(lcss == 1):
+        if lcss[i : i + 7 : 2].tolist() == [1, 3, 3, 2]:
+            lc = coding.embedded_lc_decode(hard[i : i + 7 : 2, EMBEDDED].ravel())
+            if lc is None:
+                r.failed += 1
+            else:
+                _note_lc(lc, index[i], r)
+
+
+def _agreed(votes: Counter) -> int | None:
+    """The value at least two readings and 80 % of them agree on."""
+    if not votes:
+        return None
+    value, n = votes.most_common(1)[0]
+    return value if n >= 2 and n >= 0.8 * votes.total() else None
+
+
+def _encryption(clear: int, flagged: int, voice: int) -> str | None:
+    if clear and flagged:
+        return "mixed"
+    if flagged:
+        return "encrypted"
+    if clear:
+        return "clear"
+    return "unknown" if voice else None
+
+
+def _describe(mode: str, hits: list, r: _Reading) -> dict:
+    out = {
+        "mode": mode,
+        "mode_text": link.MODES[mode],
+        "syncs": len(hits),
+        "offset_hz": round(float(np.median([h[2] for h in hits])), 1),
+        "colour_code": _agreed(r.colours),
+        "system": None,
+        "control_channel": False,
+        "makers": sorted({m for fid in r.makers if (m := link.manufacturer(fid))}),
+        "control": dict(r.control),
+        "algorithms": sorted(r.algorithms),
+        "failed_checks": r.failed,
+        "slots": [],
+    }
+    if r.systems:
+        code, votes = r.systems.most_common(1)[0]
+        if votes >= 2:
+            out["system"] = code.describe()
+            out["control_channel"] = bool(r.short_lc[link.SYS_PARMS] or r.control["aloha"])
+    if mode != "repeater":
+        out["type"] = "simplex"
+    elif out["system"]:
+        out["type"] = "tier3"
+    elif r.control["manufacturer"]:
+        out["type"] = "manufacturer"
+    else:
+        out["type"] = "conventional"
+    # On a direct-mode carrier the sync word itself names the slot.
+    names = ["1", "2"] if r.numbered else ["A", "B"]
+    if mode.startswith("direct"):
+        names = [mode[-1]] * 2
+        r.use, r.privacy = ([a + b, Counter()] for a, b in (r.use, r.privacy))
+    for name, use, privacy in zip(names, r.use, r.privacy, strict=True):
+        readable = use.total() - use["unreadable"]
+        if not use.total() or (mode != "repeater" and not readable):
+            continue
+        busy = use["voice"] + use["data"]
+        out["slots"].append(
+            {
+                "slot": name,
+                "bursts": {k: use[k] for k in sorted(use)},
+                "traffic_share": round(busy / readable, 3) if readable else None,
+                "encryption": _encryption(privacy[False], privacy[True], use["voice"]),
+            }
+        )
+    clear = sum(p[False] for p in r.privacy)
+    flagged = sum(p[True] for p in r.privacy)
+    out["encryption"] = _encryption(clear, flagged, sum(u["voice"] for u in r.use))
+    readable = sum(u.total() - u["unreadable"] for u in r.use)
+    busy = sum(u["voice"] + u["data"] for u in r.use)
+    total = sum(u.total() for u in r.use)
+    out["traffic_share"] = round(busy / readable, 3) if readable else None
+    out["readable_share"] = round(readable / total, 3) if total else None
+    return out
+
+
+def decode(iq: np.ndarray, rate: float) -> dict | None:
+    """Describe the DMR signal in one filtered channel, or None without repeated sync."""
+    if not 24_000 <= rate <= 96_000:
+        raise ValueError("DMR channel outside analysis limits")
+    iq = iq[: int(MAX_SECONDS * rate)]
+    if len(iq) < 0.07 * rate:
+        return None
+    hz = _discriminator(iq, rate)
+    found = {name: _runs(_hits(hz, p)) for name, p in link.SYNC.items()}
+    mode = max(found, key=lambda name: sum(map(len, found[name])))
+    if not found[mode]:
+        return None
+    reading = _Reading()
+    for run in found[mode]:
+        symbols, slots = _soft_slots(hz, run)
+        if len(slots):
+            _read_run(symbols, slots, mode, reading)
+    return _describe(mode, [h for run in found[mode] for h in run], reading)

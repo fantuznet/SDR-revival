@@ -126,11 +126,20 @@ def analyse(iq: np.ndarray, rate: float, freq: float, source: str) -> dict:
         raise ValueError("DMR channel outside analysis limits")
     if len(iq) < 0.07 * rate:
         raise ValueError("DMR needs at least 70 ms of IQ; try 0.4 s or longer")
+    from .decoder import decode
+
     bursts = _bursts(_discriminator(iq, rate))
     colours = [c for _, _, c in bursts if c is not None]
     data = sum(is_data for _, is_data, _ in bursts)
+    channel = decode(iq, rate)
+    if bursts:
+        note = "Repeated base-station sync. A and B are relative slots, counts exclude bursts without sync."
+    elif channel:
+        note = "Repeated sync of a radio without a repeater. The marker counts cover base stations only."
+    else:
+        note = "No repeated DMR sync verified. Check tuning or try a longer recording."
     return {
-        "dmr": bool(bursts),
+        "dmr": bool(bursts or channel),
         "source": source,
         "frequency_hz": freq,
         "seconds": round(len(iq) / rate, 6),
@@ -139,9 +148,6 @@ def analyse(iq: np.ndarray, rate: float, freq: float, source: str) -> dict:
         "data_syncs": data,
         "voice_syncs": len(bursts) - data,
         "colour_code": colours[0] if len(colours) >= 2 and len(set(colours)) == 1 else None,
-        "note": (
-            "Repeated base-station sync. A and B are relative slots, counts exclude bursts without sync."
-            if bursts
-            else "No repeated base-station sync verified. Check tuning or try a longer recording."
-        ),
+        "channel": channel,
+        "note": note,
     }
