@@ -32,7 +32,7 @@ refinement after traffic.
       refine: observe         # off | observe | explore
       max_age_days: 14
       headroom_db: 3          # kept under ADC full scale
-      knee_db: 4              # noise floor rise that marks "enough gain"
+      knee_db: 4              # least rise of the noise floor for "enough gain"
       airspy_preset: linearity
       hackrf_rx_amp: false    # let the tuner try the HackRF's RF amp
       trial_hours: 6
@@ -172,6 +172,8 @@ def candidates(driver: str, rungs: list[dict]) -> list[dict]:
                 "total": gainmodel.total_db(driver, r),
             }
         )
+        if driver != "airspy":  # Airspy stages are register steps, not dB
+            out[-1]["gain_db"] = out[-1]["total"]
     return out
 
 

@@ -74,6 +74,68 @@ def test_no_signals_and_no_knee_takes_the_highest_usable_step():
     assert pos == 5 and "ADC" in reason
 
 
+class BladeRf1:
+    """The noise of a bladeRF x115 at 1090 MHz, from the numbers in issue 266.
+
+    2.5 converter steps rms at rxvga1 25 / rxvga2 0 and 12.7 at 30 / 15, 20 dB
+    more gain: so about 2.2 steps are the radio's own and do not grow with the
+    gain. The board's DC offset is in there too, and samples are whole steps.
+    """
+
+    rate = 1e6
+
+    def __init__(self, at_lowest=2.16):
+        self.at_lowest, self.rng, self.total = at_lowest, np.random.default_rng(4), 0.0
+
+    def set(self, cand):
+        self.total = cand["gain_db"]
+
+    def grab(self, seconds):
+        n = int(self.rate * seconds)
+        own = self.at_lowest if self.total <= 5 else 2.16
+        front = 12.5 * 10 ** ((self.total - 51) / 20)
+        z = self.rng.normal(0, 1, n) + 1j * self.rng.normal(0, 1, n)
+        x = z * np.hypot(own, front) / np.sqrt(2) + (50 + 98j)
+        return ((np.round(x.real) + 1j * np.round(x.imag)) / 2048).astype(np.complex64)
+
+
+@pytest.mark.parametrize("mode", ["quick", "full"])
+@pytest.mark.parametrize("at_lowest", [2.16, 1.5])
+def test_a_bladerf1_gets_enough_gain_for_ads_b(mode, at_lowest):
+    """Issue 266: the tune stopped at 25/0 or 30/3, 30/15 decoded two to three times as much."""
+    steps = [(0, 5, 0), (3, 5, 0)] + [(6, v, 0) for v in range(5, 31, 5)]
+    steps += [(6, 30, v) for v in range(3, 31, 3)]
+    ladder = [
+        {"label": f"{a}/{b}/{c}", "total": a + b + c, "gain_db": a + b + c} for a, b, c in steps
+    ]
+    res = autotune.run(BladeRf1(at_lowest), ladder, [1090e6], mode=mode, dwell=0.1)
+    assert res["best"]["label"] in ("6/30/9", "6/30/12", "6/30/15"), res["reason"]
+    assert "tenth" in res["reason"]
+
+
+def test_more_gain_until_the_radios_own_noise_is_a_tenth_of_the_floor():
+    def steps(**kw):
+        # Own noise at -80 dB, the antenna's at -110 dB plus the gain.
+        for i, g in enumerate(range(0, 61, 5)):
+            floor = 10 * np.log10(10**-8 + 10 ** ((g - 110) / 10))
+            yield {
+                "index": i,
+                "floor_db": floor,
+                "top_dbfs": -20,
+                "clip_pct": 0,
+                "snr_db": None,
+            } | {k: v(g) for k, v in kw.items()}
+
+    # 35 dB lifts the floor by 6 dB, but a quarter of it is still the radio's own noise.
+    known, _, _, rows = autotune.decide(list(steps(gain_db=float)))
+    assert rows[known]["gain_db"] == 40
+    # Airspy steps are not in dB: there the rise over the lowest step decides.
+    assert autotune.decide(list(steps()))[0] == 7
+    # A radio that can only use lower steps takes the best of those.
+    pos, *_ = autotune.decide(list(steps(gain_db=float, clip_pct=lambda g: float(g > 35))))
+    assert rows[pos]["gain_db"] == 35
+
+
 def test_measure_reads_floor_clipping_and_ignores_bursts():
     rng = np.random.default_rng(1)
     n = 1 << 16

@@ -28,9 +28,15 @@ The choice, explained (docs/gain.md):
    started at it or below it.
 2. At low gain the ADC's own noise sets the floor, and every dB of gain
    is a dB of sensitivity. Once the antenna and front-end noise lift the
-   floor (the *knee*: `--knee` dB, default 4, over the floor at the lowest
-   gain), more gain only eats headroom.
-3. The pick is the first usable step past the knee, or the step that gives
+   floor, more gain only eats headroom. Two things mark that point. The
+   floor has risen `--knee` dB (default 4) over the floor at the lowest
+   gain. And where the gain of a step is known in dB (`gain_db`: RTL-SDR,
+   HackRF, bladeRF), the noise that does not grow with the gain has become
+   less than a tenth of the floor (SHARE_DB). The rise alone stops too
+   early: 4 dB over the lowest step, 40 % of the floor is still the
+   radio's own (a bladeRF 1 on ADS-B decoded a third of what it could,
+   issue #266).
+3. The pick is the first usable step past both, or the step that gives
    the steady signals their best SNR (within 1 dB) if that is higher; when
    the floor never reaches the knee, the highest usable step. When even the
    lowest step overloads, it is picked with a warning: add a filter or an
@@ -60,6 +66,7 @@ CLIP = 0.99
 SETTLE_S = 0.06  # after a gain change: PLL/AGC registers and USB buffers flush
 STRONG_DB = 15.0  # a bin this far over the floor is a strong, steady signal
 SIGNAL_DB = 10.0
+SHARE_DB = 0.46  # own noise = a tenth of the floor costs this much sensitivity
 
 
 # -- measuring ----------------------------------------------------------------
@@ -150,7 +157,7 @@ def compare(prev: dict, cur: dict, step_db: float | None) -> dict:
 
 def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, tol_db: float = 1.0):
     """Pick a step. steps: dicts with index, floor_db, top_dbfs, clip_pct,
-    snr_db (or None), im_spurs, compressed; in ladder order. Marks each with
+    snr_db (or None), gain_db (or None), im_spurs, compressed; in ladder order. Marks each with
     usable/why and returns (chosen position in steps, reason, warnings)."""
     steps = sorted(steps, key=lambda s: s["index"])
     if not steps:
@@ -192,7 +199,18 @@ def decide(steps: list[dict], headroom_db: float = 3.0, knee_db: float = 4.0, to
         pick, reason = ok[-1], "the floor is still set by the ADC: highest usable gain"
     else:
         pick, reason = knee, f"the floor rose {steps[knee]['floor_db'] - ref:.1f} dB: past the knee"
-        if snr_pick is not None and snr_pick > knee:
+        if all(steps[i].get("gain_db") is not None for i in ok):
+            # The floor as seen at the antenna falls with more gain until the
+            # radio's own noise no longer counts.
+            seen = {i: steps[i]["floor_db"] - steps[i]["gain_db"] for i in ok}
+            enough = min(i for i in ok if seen[i] <= min(seen.values()) + SHARE_DB)
+            if enough > knee:
+                pick = enough
+                reason = (
+                    f"the floor rose {steps[pick]['floor_db'] - ref:.1f} dB, "
+                    "less than a tenth of it is the radio's own noise"
+                )
+        if snr_pick is not None and snr_pick > pick:
             pick = snr_pick
             reason = f"best SNR of the steady signals ({steps[pick]['snr_db']:.1f} dB)"
     if pick == ok[-1] and pick + 1 < len(steps) and not steps[pick + 1]["usable"]:
@@ -333,6 +351,8 @@ def default_ladder(kind: str) -> list[dict]:
     out, g = [], float(lo)
     while g <= hi + 1e-9:
         out.append({"gain": g, "total": g, "label": f"{g:g} dB"})
+        if kind != "airspy":  # its overall gain is a sum of register steps, not dB
+            out[-1]["gain_db"] = g
         g += 3.0
     return out
 
@@ -374,6 +394,7 @@ def run(radio, ladder: list[dict], centres: list[float], *, mode: str = "quick",
             "index": i,
             "label": ladder[i].get("label") or str(i),
             "total": total(i),
+            "gain_db": ladder[i].get("gain_db"),
             "floor_db": round(float(np.median([p["floor_db"] for p in parts])), 2),
             "floor_dbfs_hz": round(float(np.median([p["floor_dbfs_hz"] for p in parts])), 2),
             "peak_dbfs": round(max(p["peak_dbfs"] for p in parts), 2),
@@ -529,7 +550,8 @@ def add_parser(sub) -> None:
     p.add_argument("--dwell", type=float, help="seconds per capture (quick 0.15, full 0.4)")
     p.add_argument(
         "--candidates",
-        help='JSON list of settings, least gain first: [{"elements": {"LNA": 8}, "total": 8}, ...]',
+        help='JSON list of settings, least gain first: [{"elements": {"LNA": 8}, "total": 8, '
+        '"gain_db": 8}, ...] ("gain_db" only when it is really dB)',
     )
     p.add_argument("--around", type=int, help="quick: start near this ladder index")
     p.add_argument("--headroom", type=float, default=3.0, help="dB kept under full scale")

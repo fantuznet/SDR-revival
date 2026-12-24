@@ -20,6 +20,13 @@ cut one: [docs/releasing.md](docs/releasing.md).
   bladerf-hosted` puts it in place without writing to the radio
   ([docs/firmware.md](docs/firmware.md#which-fpga-image-the-pc-loads),
   [#256](https://github.com/fantuznet/SDR-revival/issues/256)).
+- The quick gain tune no longer stops too early. It asked only for a 4 dB
+  higher noise floor, where 40 % of the noise is still the radio's own. On a
+  bladeRF 1 that gave a third to a half of the possible ADS-B messages. RTL-SDR,
+  HackRF and bladeRF now get more gain where the band allows it. Tune again
+  with `sdrbox gain tune` to renew stored settings
+  ([docs/gain.md](docs/gain.md#how-the-tuner-picks-a-step),
+  [#266](https://github.com/fantuznet/SDR-revival/issues/266)).
 - Ctrl-C, `kill` and a closed terminal no longer stop a firmware write
   halfway. sdrbox lets the vendor tool finish first. Long writes have no
   fixed time limit any more, only a limit on silence
