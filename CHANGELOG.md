@@ -61,6 +61,11 @@ cut one: [docs/releasing.md](docs/releasing.md).
 - The RF map no longer stays on "checking…" for ever now and then. The
   dashboard could miss the moment to stop watching a finished request
   ([#285](https://github.com/fantuznet/SDR-revival/issues/285)).
+- **RF map: two pages no longer stop each other.** A phone and a PC that ask
+  for the same map share one calculation. Another map waits for its turn, up
+  to a minute, instead of ending the first one. **Cancel** stops only your own
+  request ([docs/dashboard.md](docs/dashboard.md),
+  [#280](https://github.com/fantuznet/SDR-revival/issues/280)).
 - For developers: the tests that failed on a real Debian 13 box pass there
   ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
 

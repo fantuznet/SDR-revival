@@ -725,8 +725,10 @@ covers offline use, coverage, storage and privacy. **Terrain shadows**
 uses local elevations to model obstructions between transmitters and
 receivers. Large areas, dense transmitter lists and fine grids take
 longer. **Cancel** stops a calculation. Changing a band or map option
-replaces the current calculation. The controller stops a calculation
-when it detects that its browser request has disconnected. Revisiting an
+replaces the current calculation. The box calculates one map at a time.
+Pages that ask for the same map share the result. A page that asks for
+another map waits up to a minute for its turn, then says so. The controller
+stops a calculation when no page waits for it any more. Revisiting an
 unchanged area can [reuse a computed map](rf-map.md#revisit-a-map).
 `GET /api/rfmap?freq=145M&radius=15k&cells=61&count=5&demo=0&terrain=0`
 (`&lat=..&lon=..` for another spot than the box), `POST /api/rfmap/cancel`.

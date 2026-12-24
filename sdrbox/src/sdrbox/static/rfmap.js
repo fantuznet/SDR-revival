@@ -2005,7 +2005,7 @@
         ? "Loading the map… Terrain shading can take a few minutes." : "Loading the map…";
       $("rm-busy").hidden = false;
     }, MAP_PROGRESS_DELAY_MS);
-    const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), 200000);
+    const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), 250000);  // its turn, then the calculation
     function stopProgress() {
       clearTimeout(delay);
       clearTimeout(timer);
@@ -2027,7 +2027,7 @@
       waitingForTerrain = false;
       $("rm-busy").hidden = true;
       // This page did not cancel, or it would not be waiting for the answer.
-      if (r.status === 499) return clearMap("Stopped: another page asked this box for a map, and it calculates one at a time. To get yours, press Show.");
+      if (r.status === 499) return clearMap("Stopped from another page or a script. To get this map, press Show.");
       if (!r.ok) {
         const reason = (await r.json().catch(() => ({}))).detail || r.statusText;
         if (inflight !== ctl) return;
@@ -2056,7 +2056,7 @@
     } catch (e) {
       if (inflight !== ctl) return;
       clearMap(ctl.signal.aborted
-        ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 200 s: try less detail or without terrain." : "Cancelled.")
+        ? (ctl.signal.reason && ctl.signal.reason.name === "TimeoutError" ? "No map after 250 s: try less detail or without terrain." : "Cancelled.")
         : "sdrbox did not answer: " + e.message);
     } finally {
       if (!ctl.signal.aborted) stopProgress();
@@ -2064,9 +2064,9 @@
     }
   }
 
-  async function cancel() {
+  // The box stops the calculation once no other page waits for the same map.
+  function cancel() {
     if (inflight) inflight.abort();
-    await api("/api/rfmap/cancel", {method: "POST"}).catch(() => {});
   }
 
   $("rm-band").addEventListener("change", () => { if ($("rm-band").value) { $("rm-freq").value = $("rm-band").value; load(); } else $("rm-freq").focus(); });

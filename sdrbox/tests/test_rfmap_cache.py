@@ -3,6 +3,8 @@
 import asyncio
 import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +34,67 @@ def maps(tmp_path, monkeypatch):
     ext.routes(app)
     with TestClient(app) as client:
         yield client, ext, store, calls
+
+
+@pytest.fixture
+def slow_maps(maps, monkeypatch):
+    """Maps that take until `ready` is set. `calls` holds each frequency asked for."""
+    client, _ext, _store, _ = maps
+    ready, calls = threading.Event(), []
+
+    def worker(argv, *args, **kwargs):
+        calls.append(argv[argv.index("--freq") + 1])
+        assert ready.wait(10)
+        return {"source": "store", "layers": {"measured_db": [[None]]}, "note": calls[-1]}
+
+    monkeypatch.setattr(rfmap, "sdrdsp_json", worker)
+    with ThreadPoolExecutor(8) as pages:
+
+        def ask(freq):
+            before = len(calls)
+            page = pages.submit(client.get, f"/api/rfmap?freq={freq}")
+            time.sleep(0.2)  # long enough to reach the queue
+            return page, len(calls) - before
+
+        yield ask, ready, calls
+        ready.set()
+
+
+def test_two_pages_share_one_calculation_of_the_same_map(slow_maps):
+    ask, ready, calls = slow_maps
+    first, _ = ask("145M")
+    second, started = ask("145M")
+    assert not started
+    ready.set()
+    one, two = first.result(5), second.result(5)
+    assert one.status_code == two.status_code == 200 and one.content == two.content
+    assert calls == ["145000000"]
+
+
+def test_another_map_waits_for_its_turn(slow_maps):
+    ask, ready, calls = slow_maps
+    first, _ = ask("145M")
+    second, started = ask("433M")
+    third, _ = ask("433M")
+    assert not started and not first.done()
+    ready.set()
+    assert first.result(5).json()["note"] == "145000000"
+    assert second.result(5).json()["note"] == third.result(5).json()["note"] == "433000000"
+    assert calls == ["145000000", "433000000"]
+
+
+def test_waiting_for_a_turn_is_bounded(slow_maps, monkeypatch):
+    ask, ready, calls = slow_maps
+    monkeypatch.setattr(rfmap, "WAIT_S", 0.5)
+    monkeypatch.setattr(rfmap, "MAX_WAITING", 1)
+    first, _ = ask("145M")
+    second, _ = ask("433M")
+    refused = ask("7M")[0].result(5)  # one page waits already
+    late = second.result(5)
+    for answer in (refused, late):
+        assert answer.status_code == 409 and "another page" in answer.json()["detail"]
+    ready.set()
+    assert first.result(5).status_code == 200 and calls == ["145000000"]
 
 
 def test_revisit_avoids_dsp_and_browser_storage(maps):
@@ -127,9 +190,9 @@ def test_disconnect_reaps_map_worker_and_releases_budget(tmp_path, monkeypatch, 
     slot = invent.Slot()
     finished = threading.Event()
 
-    def compute(*, owner):
+    def compute(owner):
         try:
-            invent.sdrdsp_json(["rfmap"], slot=slot, replace=True, owner=owner)
+            invent.sdrdsp_json(["rfmap"], slot=slot, owner=owner)
         finally:
             finished.set()
 
@@ -137,7 +200,8 @@ def test_disconnect_reaps_map_worker_and_releases_budget(tmp_path, monkeypatch, 
         messages = asyncio.Queue()
         messages.put_nowait({"type": "http.request", "body": b""})
         request = SimpleNamespace(receive=messages.get)
-        request_task = asyncio.create_task(rfmap._map_for_request(request, slot, compute))
+        runs = rfmap._Runs(slot)
+        request_task = asyncio.create_task(runs.get(request, "map", compute))
         try:
             while not slot.busy():
                 if request_task.done():
@@ -157,6 +221,41 @@ def test_disconnect_reaps_map_worker_and_releases_budget(tmp_path, monkeypatch, 
             budget.release()
         finally:
             slot.cancel()
+
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+
+
+def test_a_shared_calculation_stops_with_the_last_page_that_wants_it():
+    """Closing one page must not take the map away from another."""
+    stopped = threading.Event()
+
+    class FakeSlot:
+        def cancel(self, owner=None):
+            stopped.set()
+
+    def compute(owner):
+        assert stopped.wait(10)
+        raise invent.PanelError("cancelled")
+
+    async def scenario():
+        runs = rfmap._Runs(FakeSlot())
+        lines = [asyncio.Queue() for _ in range(3)]
+        pages = [
+            asyncio.create_task(runs.get(SimpleNamespace(receive=line.get), key, compute))
+            for line, key in zip(lines, ("map", "map", "other map"), strict=True)
+        ]
+        await asyncio.sleep(0.1)
+        for line in (lines[2], lines[0]):  # a waiting page goes, then the one that began
+            line.put_nowait({"type": "http.disconnect"})
+            await asyncio.sleep(0.1)
+        assert not stopped.is_set() and not pages[1].done()
+        with pytest.raises(invent.PanelError, match="cancelled"):
+            await asyncio.wait_for(pages[2], 3)
+        lines[1].put_nowait({"type": "http.disconnect"})
+        for page in pages[:2]:
+            with pytest.raises(invent.PanelError, match="cancelled"):
+                await asyncio.wait_for(page, 3)
+        assert stopped.is_set()
 
     asyncio.run(asyncio.wait_for(scenario(), 15))
 
