@@ -257,10 +257,12 @@ class Workflows(unittest.TestCase):
         for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
             text = wf.read_text(encoding="utf-8")
             for line in text.splitlines():
-                if line.strip().startswith("container:"):
+                if line.strip().startswith("container:") or (
+                    wf.name == "live-image.yml" and line.strip().startswith("REGISTRY:")
+                ):
                     self.assertIn(
-                        "vars.CI_REGISTRY || (github.run_attempt == '2' && 'mirror.gcr.io/library') "
-                        "|| 'public.ecr.aws/docker/library'",
+                        "vars.CI_REGISTRY || (github.run_attempt == '2' && 'public.ecr.aws/docker/library') "
+                        "|| 'mirror.gcr.io/library'",
                         line,
                         f"{wf.name}: {line}",
                     )

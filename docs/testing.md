@@ -125,11 +125,13 @@ failures, so every Linux job starts with the
   mirror stops answering.
 - **Job containers** are pulled before any hardening step runs. If the
   runner reports a registry data limit while starting the container, use
-  **Re-run failed jobs**. Attempt 2 uses Google's `mirror.gcr.io/library`
-  cache for Debian and Ubuntu. The first and later attempts use
-  `public.ecr.aws/docker/library`. A repository variable named
-  `CI_REGISTRY` overrides both defaults on every attempt. This applies to
-  CI, Benchmarks and Nightly. No workflow automatically retries failed tests.
+  **Re-run failed jobs**. The default for Debian and Ubuntu is Google's
+  `mirror.gcr.io/library` cache. Attempt 2 switches to
+  `public.ecr.aws/docker/library` so a temporary outage of either registry
+  has a recovery path. Later attempts return to the Google mirror. A repository
+  variable named `CI_REGISTRY` overrides both defaults on every attempt.
+  CI, Benchmarks, Nightly and the live USB builder use this order.
+  No workflow automatically retries failed tests.
 - **Docker Hub pulls in steps** (OpenWebRX+, tar1090, the live image build)
   go through `mirror.gcr.io` first and are retried with
   [`scripts/ci/retry.sh`](../scripts/ci/retry.sh), anonymously after a
