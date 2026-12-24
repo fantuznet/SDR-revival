@@ -214,6 +214,39 @@ def position_of(kind: str, data: dict) -> dict | None:
     return _generic(data)
 
 
+# readsb "type" of rows whose position did not come out of the aircraft's own
+# signal: rebroadcast by a ground station (ADS-R, TIS-B), sent over satellite
+# (ADS-C) or computed by a network of other receivers (MLAT).
+RELAYED_ADSB = ("adsr", "tisb", "adsc", "mlat")
+
+
+def heard_direct(kind: str, data: dict) -> bool:
+    """Did this antenna hear the thing at that position itself?
+
+    False when the position was relayed (an APRS digipeater or gateway, an AIS
+    repeater, TIS-B, MLAT) or belongs to something else than the sender (an
+    APRS object, a virtual AIS buoy). Such a decode says nothing about how far
+    or in which direction the antenna hears."""
+    if kind == "adsb":
+        if str(data.get("type") or "").lower().startswith(RELAYED_ADSB):
+            return False
+        # readsb and dump1090 list the fields that came from MLAT or TIS-B.
+        return not any(
+            isinstance(data.get(k), list) and ("lat" in data[k] or "lon" in data[k])
+            for k in ("mlat", "tisb")
+        )
+    if kind == "ais":
+        return not (_num(data.get("repeat")) or data.get("virtual_aid") is True)
+    if kind == "aprs":
+        path = data.get("path") or []
+        info = str(data.get("info") or "")
+        if any("*" in str(p) for p in path) or info.startswith(("}", ";", ")")):
+            return False
+        pos = aprs(data)
+        return pos is None or not (pos["digipeated"] or pos.get("object") or pos.get("ident"))
+    return True
+
+
 def position_ident(pos: dict, ident: str | None) -> str | None:
     """The owner of a fix. Relayed packets and APRS objects have their own map keys."""
     if pos.get("object"):

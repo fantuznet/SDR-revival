@@ -197,6 +197,8 @@ def default_items(config_path: Path) -> list[Item]:
     ):
         pass  # a broken stations file still gets backed up, with the default paths
     items.append(Item("messages", db, "sqlite"))
+    # long-term reception per direction (sdrbox/reception.py), kept beside it
+    items.append(Item("reception", db.with_name("reception.db"), "sqlite"))
     items.append(Item("calibration", native("/var/lib/sdrbox/calibration"), "dir"))
     items.append(Item("tdoa-fixes", native("/var/lib/sdrbox/tdoa"), "dir"))
     items.append(Item("tx-audit", native("/var/lib/sdrbox/tx-audit.jsonl"), "file"))

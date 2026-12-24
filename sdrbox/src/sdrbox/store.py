@@ -761,6 +761,34 @@ class Store:
                 (kind, since, max(1, min(int(limit), MAX_PANEL_ROWS))),
             ).fetchall()
 
+    def scan(self, after: int, span: int, kinds: Iterable[str]) -> tuple[list[tuple], int, int]:
+        """Rows in the order they were stored, for a feature that keeps its own
+        long-term summary: (rows, cursor, newest id). Pass the cursor back as
+        `after`; it has caught up once it equals the newest id.
+
+        Looks at no more than `span` ids per call, whatever they hold, so a
+        call is short even when none of the kinds match. Replayed recordings
+        are left out: they were not received at that time. A row is
+        (id, ts, station, kind, ident, data JSON)."""
+        kinds = list(kinds)
+        marks = ",".join("?" * len(kinds))
+        with self._lock:
+            # One aggregate per SELECT: SQLite then reads the ends of the key.
+            low, high = self._db.execute(
+                "SELECT (SELECT min(id) FROM messages), (SELECT max(id) FROM messages)"
+            ).fetchone()
+            if high is None:
+                return [], 0, 0
+            start = max(int(after), low - 1)
+            upto = min(start + max(1, int(span)), high)
+            rows = self._db.execute(
+                f"SELECT id, ts, station, kind, ident, data FROM messages"
+                f" WHERE id > ? AND id <= ? AND kind IN ({marks}) AND (run_id IS NULL OR"
+                f" run_id NOT IN (SELECT id FROM runs WHERE kind = 'replay')) ORDER BY id",
+                (start, upto, *kinds),
+            ).fetchall()
+        return [tuple(r) for r in rows], upto, high
+
     def idents(self, kind: str, since: float, q: str | None = None) -> list[dict]:
         """Per sender of one kind since `since`: count, first, last, stations, latest message."""
         where, params = "kind = ? AND ts >= ?", [kind, since]

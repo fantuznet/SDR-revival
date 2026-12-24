@@ -14,6 +14,7 @@ Radio), as it runs every sdrdsp job, and reads one JSON document from stdout:
     python3 -m sdrdsp.panel hamwx --lat 46.5 --lon 7.0       space weather, bands, sun
     python3 -m sdrdsp.panel pocsag /srv/sdr/x.sigmf-meta --freq 439.9875M   pager pages
     python3 -m sdrdsp.panel pocsag-demo                      made-up pages, decoded back
+    python3 -m sdrdsp.panel reception-site --lat 46.5 --lon 7.0 --agl 5      sight lines, relief
     python3 -m sdrdsp.panel pagers x.sigmf-meta --decoders pocsag,flex,selcall
 
 Nothing here receives or transmits: it reads recordings, logs and the RF map
@@ -507,6 +508,74 @@ def horizon(lat: float, lon: float, agls: list[float], step: int, dem_dir: str |
     }
 
 
+def _reception_dem(a):
+    """The terrain for the 3D reception map: local tiles, or the made-up
+    landscape moved under the box (--demo)."""
+    from .propagation import dem as dems
+    from .propagation.cli import dem_dir
+
+    if a.demo:
+        land = dems.demo_landscape()
+        return dems.SyntheticDEM(lambda la, lo: land.fn(la - a.lat + 46.5, lo - a.lon + 7.0)), None
+    folder = Path(a.dem) if a.dem else dem_dir()
+    return dems.DEM(folder, fetch=False), folder
+
+
+def _reception_need_ground(dem, folder, lat: float, lon: float) -> None:
+    if folder is None:
+        return
+    if dem.path_for(math.floor(lat), math.floor(lon) if lon != 180 else -180) is None:
+        raise PanelError(
+            "No terrain tiles for this place. Open Spectrum & RF → RF map → Terrain tiles, "
+            "select the 50 km survey area and download the missing tiles."
+        )
+    if not math.isfinite(float(dem.height(lat, lon, missing=np.nan)[0])):
+        raise PanelError("The terrain tile has no ground height at the antenna.")
+
+
+def reception(a) -> dict:
+    """The terrain side of sdrbox's 3D reception map (sdrbox/reception.py)."""
+    from .propagation import sight
+
+    if not (-89 <= a.lat <= 89 and -180 <= a.lon <= 180):
+        raise PanelError("the position must be a latitude up to 89 and a longitude up to 180")
+    dem, folder = _reception_dem(a)
+    if a.what == "reception-heights":
+        try:
+            points = [
+                (float(la), float(lo))
+                for la, lo in (p.split(",") for p in str(a.points).split(";") if p.strip())
+            ]
+        except ValueError:
+            raise PanelError("--points wants lat,lon;lat,lon") from None
+        return {"heights": sight.heights(dem, points)}
+    _reception_need_ground(dem, folder, a.lat, a.lon)
+    if a.what == "reception-path":
+        out = sight.path_report(
+            dem, (a.lat, a.lon, a.agl), (a.to_lat, a.to_lon), a.to_alt, parse_hz(a.freq)
+        )
+    else:
+        try:
+            agls = sorted({float(v) for v in str(a.agl).split(",") if v.strip()})
+        except ValueError:
+            raise PanelError("--agl wants metres, e.g. 5,10") from None
+        if not 1 <= len(agls) <= 8 or not all(0 <= v <= 1000 for v in agls):
+            raise PanelError("--agl wants 1 to 8 heights up to 1000 m")
+        if not 9 <= a.cells <= 161:
+            raise PanelError("--cells must be 9 to 161")
+        out = {
+            "ground_m": round(float(np.asarray(dem.height(a.lat, a.lon)).reshape(-1)[0]), 1),
+            "radius_km": sight.RADIUS_M / 1000,
+            "sight": {f"{v:g}": sight.sight_lines(dem, (a.lat, a.lon, v)) for v in agls},
+            "relief": sight.relief(dem, a.lat, a.lon, sight.RADIUS_M, a.cells),
+        }
+    out["dem_dir"] = None if folder is None else str(folder)
+    out["missing_tiles"] = len(getattr(dem, "missing_tiles", ()))
+    out["available_tiles"] = len(getattr(dem, "available_tiles", ()))
+    out["has_voids"] = bool(getattr(dem, "has_voids", False))
+    return out
+
+
 def pocsag_file(path: str, freq: str | None, baud: str, max_seconds: float) -> dict:
     from .gadgets import pocsag
     from .gadgets.common import GadgetError
@@ -700,6 +769,23 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("--agl", default="10", help="antenna heights above ground, comma separated (m)")
     z.add_argument("--step", type=int, default=10, help="sector width (degrees)")
     z.add_argument("--dem", help="terrain tiles folder")
+    for name in ("reception-site", "reception-heights", "reception-path"):
+        q = sub.add_parser(name)
+        q.add_argument("--lat", type=float, required=True)
+        q.add_argument("--lon", type=float, required=True)
+        q.add_argument("--dem", help="terrain tiles folder")
+        q.add_argument("--demo", action="store_true", help="the made-up landscape")
+        if name == "reception-site":
+            q.add_argument("--agl", default="10", help="antenna heights (m), comma separated")
+            q.add_argument("--cells", type=int, default=81, help="relief grid cells per side")
+        elif name == "reception-heights":
+            q.add_argument("--points", required=True, help="lat,lon;lat,lon;...")
+        else:
+            q.add_argument("--agl", type=float, default=10.0)
+            q.add_argument("--to-lat", type=float, required=True)
+            q.add_argument("--to-lon", type=float, required=True)
+            q.add_argument("--to-alt", type=float, help="metres above sea level (default: ground)")
+            q.add_argument("--freq", required=True)
     a = p.parse_args(argv)
     try:
         out = _answer(a)
@@ -754,6 +840,8 @@ def _answer(a) -> dict:
         except ValueError:
             raise PanelError("--agl wants metres, e.g. 5,10") from None
         out = horizon(a.lat, a.lon, agls, a.step, a.dem)
+    elif a.what.startswith("reception-"):
+        out = reception(a)
     elif a.what == "hamwx":
         from . import spacewx
 
