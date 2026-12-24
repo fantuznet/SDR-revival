@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fake_bladerf_cli import image
 from sdrbox.cli import main
 
 from sdrbox import firmware as fw
@@ -68,6 +69,10 @@ def runner(info_text=None, probe=PROBE, recover="", fail_on=()):
             return (0, info_text) if info_text is not None else (0, info())
         if any(f in argv for f in fail_on):
             return 1, "Failed"
+        if argv[-1].startswith("flash_backup "):
+            _, path, region = argv[-1].split()
+            Path(path).write_bytes(image(region, serial=SERIAL))
+            return 0, "Done reading 1 page"
         return 0, ""
 
     run.calls = calls
@@ -99,7 +104,9 @@ def catalogue(monkeypatch, tmp_path):
         blade.HOSTED,
         versions=(
             blade.Version("v0.16.0", "2025", sums, "2.6.0", "/fpga/v0.16.0/hosted{size}.rbf"),
-            blade.Version("v0.15.3", "2023", sums, "2.5.0", "/fpga/v0.15.3/hosted{size}.rbf"),
+            blade.Version(
+                "v0.15.3", "2023", sums, "2.5.0", "/fpga/v0.15.3/hosted{size}.rbf", fx3="2.4.0"
+            ),
         ),
     )
     adsb = dataclasses.replace(
@@ -246,7 +253,7 @@ def test_guard_refuses_what_does_not_fit():
         blade.guard(blade.HOSTED, radio(), v16, "load")
     warn = blade.guard(blade.HOSTED, radio(), v16, "load", ignore_bundle=True)
     assert any("libbladeRF" in w for w in warn)
-    assert blade.guard(blade.HOSTED, radio(), v153, "load") == []
+    assert blade.guard(blade.HOSTED, radio(fw_version="2.4.0"), v153, "load") == []
     # FX3: too old for the normal path, too old an image for a 2.0 micro.
     with pytest.raises(fw.FirmwareError, match="bootloader"):
         blade.guard(blade.FX3, radio(fw_version="1.5.0"), blade.FX3.versions[1], "flash")
@@ -264,6 +271,70 @@ def test_guard_refuses_what_does_not_fit():
     r.users = ["readsb (pid 7)"]
     with pytest.raises(fw.FirmwareError, match="in use"):
         blade.guard(blade.HOSTED, r, v153, "load")
+
+
+def test_fpga_newer_than_the_fx3_firmware_goes_with():
+    """Max's x115 on 2026-12-24: FX3 2.2.0 and FPGA 0.6.0, asked for hosted v0.15.3."""
+    old = radio(fw_version="2.2.0", fpga="0.6.0")
+    v153 = blade.HOSTED.versions[1]
+    with pytest.raises(fw.FirmwareError, match=r"FX3 firmware 2\.4\.0 or later.*has 2\.2\.0"):
+        blade.guard(blade.HOSTED, old, v153, "flash")
+    for action, ignore in (("flash", True), ("load", False)):
+        warnings = blade.guard(blade.HOSTED, old, v153, action, ignore_bundle=ignore)
+        assert any("flash bladerf-fx3" in w for w in warnings)
+    # Every hosted image names the FX3 firmware it goes with; the unversioned ADS-B one cannot.
+    assert all(v.fx3 for v in blade.HOSTED.versions) and not blade.ADSB.versions[0].fx3
+    # FX3 before 2.3.1 cannot say that an FPGA is stored in flash, so the FX3 update warns.
+    fx3 = blade.FX3.versions[1]
+    assert any("erase-autoload" in w for w in blade.guard(blade.FX3, old, fx3, "flash"))
+    known = radio(fw_version="2.3.2", fpga="0.15.0 (configured by USB host)")
+    assert blade.guard(blade.FX3, known, fx3, "flash") == []
+
+
+def test_read_image_checks_the_whole_file():
+    blob = image("cal", serial=SERIAL)
+    found = blade.read_image(blob)
+    assert found == {"region": "cal", "serial": SERIAL, "address": 0x30000, "length": 256}
+    flipped = blob[:-1] + b"\0"
+    for bad, why in (
+        (b"", "not a bladeRF"),
+        (b"X" * 400, "not a bladeRF"),
+        (blob[:100], "not a bladeRF"),
+        (blob[:-1], "incomplete"),
+        (blob + b"\0", "incomplete"),
+        (flipped, "damaged"),
+    ):
+        with pytest.raises(fw.FirmwareError, match=why):
+            blade.read_image(bad)
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("", ""),
+        ("[INFO @ x/usb.c:619] Reading 1 page starting at page 768", ""),
+        ('\n  Success! Use "open" to switch to this device.\n', ""),
+        ("a\n\n  Error: Checksum mismatch\n\n", "Error: Checksum mismatch"),
+        ("\n  flash_restore: Failed to restore flash region.\n", "flash_restore: Failed"),
+    ],
+)
+def test_cli_error_reads_what_the_exit_code_hides(text, error):
+    found = blade.cli_error(text)
+    assert found.startswith(error) and bool(found) == bool(error)
+
+
+def test_failed_recover_is_not_reported_as_running(catalogue):
+    boot = "\n    Backend:    libusb\n    Bus:        1\n    Address:    7\n"
+    listing = runner(recover=boot)
+
+    def run(argv, timeout):
+        if argv[-1].startswith("recover 1"):
+            return 0, "\n  Error: Operation timed out\n"
+        return listing(argv, timeout)
+
+    out = io.StringIO()
+    assert fw.cmd_recover(args(run=True, confirm="BOOT"), out, run, catalogue.fetch) == 1
+    assert "Operation timed out" in out.getvalue() and "Running" not in out.getvalue()
 
 
 def test_guard_warnings():
@@ -329,7 +400,7 @@ def test_flash_fx3_backs_up_then_writes_after_confirmation(catalogue, tmp_path):
 
 
 def test_flash_hosted_for_autoload_and_adsb_refused(catalogue, tmp_path):
-    run = runner()
+    run = runner(info_text=info(fw_version="2.4.0"))
     out = io.StringIO()
     a = args(confirm="1413", no_backup=True)
     assert fw.cmd_flash(a, out, run, catalogue.fetch) == 0
@@ -350,20 +421,12 @@ def test_erase_autoload_and_restore(catalogue, tmp_path):
     run = runner(info_text=info(fpga="0.15.0 (configured from SPI flash)"))
     out = io.StringIO()
     a = args(backup_dir=str(tmp_path), confirm="1413")
-
-    def writing_run(argv, timeout):
-        code, text = run(argv, timeout)
-        if argv[-1].startswith("flash_backup "):
-            path = argv[-1].split()[1]
-            Path(path).write_bytes(b"BACKUP")
-        return code, text
-
-    assert fw.cmd_erase_autoload(a, out, writing_run) == 0
+    assert fw.cmd_erase_autoload(a, out, run) == 0
     assert run.calls[-1][-2:] == ["-L", "X"]
     (backup,) = tmp_path.glob("bladerf-*-fpga115.bin")
     note = json.loads(backup.with_suffix(".json").read_text())
     assert note["kind"] == "bladerf" and note["region"] == "fpga115"
-    assert note["firmware"] == "0.15.0" and note["sha256"] == sha(b"BACKUP")
+    assert note["firmware"] == "0.15.0" and note["sha256"] == sha(image("fpga115"))
     run2 = runner()
     out = io.StringIO()
     code = fw.cmd_restore(args(backup=str(backup), confirm="1413"), out, run2)

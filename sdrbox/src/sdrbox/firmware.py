@@ -60,6 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import airspy_cal
+from .firmware_steps import run_live, run_step
 from .processio import run_control
 
 Runner = Callable[[Sequence[str], float], tuple[int, str]]
@@ -206,6 +207,10 @@ def run(argv: Sequence[str], timeout: float) -> tuple[int, str]:
     except subprocess.TimeoutExpired:
         return 124, f"({argv[0]} timed out after {timeout:.0f} s)"
     return p.returncode, (p.stdout + p.stderr).strip()
+
+
+# Steps that read or write flash print their log live instead (firmware_steps.py).
+run.live = run_live
 
 
 def fetch(url: str) -> bytes:
@@ -1162,6 +1167,16 @@ def backup_dir(args) -> Path:
     return Path(getattr(args, "backup_dir", None) or cache_dir() / "backups")
 
 
+def set_aside(backup: Path) -> str:
+    """Keep a backup that failed out of `backups` and `restore`; what to tell the user."""
+    kept = ""
+    if backup.exists():
+        bad = backup.with_name(backup.name + ".incomplete")
+        backup.replace(bad)
+        kept = f" What was read is in {bad}: do not restore it."
+    return f"Nothing was written to the radio: the backup has to succeed first.{kept}\n"
+
+
 def write_note(backup: Path, radio: Radio, replaced_by: str, extra: dict | None = None) -> dict:
     """The .json next to a backup: what it is, so restore can check it."""
     data = backup.read_bytes()
@@ -1230,18 +1245,21 @@ def _write(
         backup.parent.mkdir(parents=True, exist_ok=True)
     for step in steps:
         out.write(f"$ {' '.join(step)}\n")
-        code, text = runner(step, 300.0)
-        if text:
-            out.write(text + "\n")
+        code, _ = run_step(runner, step, 300.0, out)
         if code != 0:
             out.write(f"error: {step[0]} exit {code}\n")
+            if backup and "-r" in step:
+                out.write(set_aside(backup))
             if "-w" in step:
                 out.write(
                     "The radio may not boot. HackRF: `sdrbox firmware recover`. "
                     f"Airspy: replug and retry, then see {target.guide}.\n"
                 )
             return 1
-        if backup and "-r" in step and backup.exists():
+        if backup and "-r" in step:
+            if not backup.exists():
+                out.write(f"error: {step[0]} left no backup file\n{set_aside(backup)}")
+                return 1
             extra = {}
             if cal_before is not None:
                 extra["calibration_ppb"] = cal_before.ppb if cal_before.valid else None
@@ -1351,7 +1369,7 @@ def cmd_backups(args, out) -> int:
             f"{note.get('kind', '?')} serial {note.get('serial', '?')}, "
             f"firmware {note.get('firmware') or '?'}, taken {note.get('taken', '?')}"
             if note
-            else "no .json note: restore needs --sha256"
+            else f"no .json note{bladerf.describe_image(path)}: restore needs --sha256"
         )
         out.write(f"{path}\n  {what}\n")
     return 0
@@ -1386,6 +1404,8 @@ def cmd_restore(
             raise FirmwareError(f"{path}: unknown radio kind; pass --kind hackrf|airspy|bladerf")
         radios, notes = detect(runner, sysfs, proc)
         if kind == "bladerf":
+            image = bladerf.read_image(blob)
+            note = {"serial": image["serial"], "region": image["region"], **note}
             radio = bladerf.pick(radios, args.serial, notes)
             target = None
         else:

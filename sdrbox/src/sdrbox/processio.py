@@ -193,8 +193,10 @@ def bounded_run(
     confirmation: str | None = None,
     supervised: bool = False,
     finish_on_overflow: bool = False,
+    overflow_error: bool = True,
     stderr_tail: bool = False,
     status_only: bool = False,
+    on_output: Callable[[str, bytes], None] | None = None,
 ) -> ProcessOutput:
     """Run a command in a killable group, without inheriting terminal input.
 
@@ -237,7 +239,9 @@ def bounded_run(
             stderr_limit=stderr_limit,
             stop=stop,
             finish_on_overflow=finish_on_overflow,
+            overflow_error=overflow_error,
             stderr_tail=stderr_tail,
+            on_output=on_output,
         )
     except BaseException:
         with contextlib.suppress(OSError):
@@ -301,7 +305,9 @@ def bounded_communicate(
     stderr_limit: int,
     stop: Callable[[], None] | None = None,
     finish_on_overflow: bool = False,
+    overflow_error: bool = True,
     stderr_tail: bool = False,
+    on_output: Callable[[str, bytes], None] | None = None,
 ) -> ProcessOutput:
     """Drain both pipes with exact retained-byte ceilings.
 
@@ -312,7 +318,16 @@ def bounded_communicate(
     in full, which preserves JSON-at-the-end protocols. With ``stderr_tail``,
     keep the newest diagnostic bytes, even while draining after overflow.
     This does not change which errors stop the process.
+
+    ``overflow_error=False`` (only with ``finish_on_overflow``) is for a caller
+    that judges the operation by its exit code and its results, not by parsing
+    this output: the excess is dropped and the result carries no error.
+    ``on_output`` gets every chunk (stream name, bytes) on the reader threads.
+    It must return at once, since the child waits while a pipe is full.
+    Its exceptions are ignored.
     """
+    if not overflow_error and not finish_on_overflow:
+        raise ValueError("overflow_error=False needs finish_on_overflow")
     if stdout_limit < 0 or stderr_limit < 0 or (timeout is not None and timeout < 0):
         raise ValueError("output limits and timeout must be non-negative")
     stopper = stop or proc.kill
@@ -351,6 +366,9 @@ def bounded_communicate(
         overflow = False
         try:
             for chunk in _pipe_chunks(stream, cancel):
+                if on_output is not None:
+                    with contextlib.suppress(Exception):
+                        on_output(name, chunk)
                 room = limit - len(target)
                 if stderr_tail and name == "stderr" and len(chunk) > room:
                     # Drop older bytes before appending to stay within the budget.
@@ -360,7 +378,11 @@ def bounded_communicate(
                     target.extend(chunk[:room])
                 if not overflow and len(chunk) > room:
                     overflow = True
-                    fail(f"child {name} exceeded {limit} bytes", terminate=not finish_on_overflow)
+                    if overflow_error:
+                        fail(
+                            f"child {name} exceeded {limit} bytes",
+                            terminate=not finish_on_overflow,
+                        )
         except (OSError, ValueError) as exc:
             fail(f"cannot read child {name}: {exc}")
 

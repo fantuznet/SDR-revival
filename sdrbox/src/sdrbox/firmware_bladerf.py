@@ -30,8 +30,10 @@ the serial, the old flash region is backed up first (`flash_backup`), and
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
+import struct
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -54,6 +56,13 @@ FLASH_REGION = {
     "xA5": "fpgaA5",
     "xA9": "fpgaA9",
 }
+# flash_backup region -> bladerf_image_type in the file it writes (libbladeRF.h).
+IMAGE_TYPES = {"fw": 1, "fpga40": 2, "fpga115": 3, "fpgaA4": 4, "fpgaA9": 5, "cal": 6, "fpgaA5": 11}
+IMAGE_MAGIC = b"bladeRF"
+# After the magic: SHA-256, version (3 x 16 bit), time, serial, reserved, type, address, length.
+IMAGE_HEAD = struct.Struct(">32s3HQ33s128xIII")
+# FX3 firmware before this has no "FPGA source" query (libbladeRF, capabilities.c).
+FX3_FPGA_SOURCE = "2.3.1"
 
 # USB IDs (lsusb, sysfs).
 USB_BLADERF = {("2cf0", "5246"): "bladeRF 1", ("2cf0", "5250"): "bladeRF 2.0 micro"}
@@ -75,6 +84,8 @@ class Version:
     files: dict[str, tuple[int, str]]  # size label (or "fx3") -> (bytes or 0, sha256)
     libbladerf: str  # lowest libbladeRF of the Nuand release that ships it
     path: str  # URL path with {size}
+    # Lowest FX3 firmware libbladeRF accepts with this FPGA (its compatibility.c); "" = not known.
+    fx3: str = ""
 
 
 @dataclass(frozen=True)
@@ -107,10 +118,9 @@ class BladeTarget:
         return tuple(s for s in SIZES if any(s in v.files for v in self.versions))
 
 
-def _hosted(tag: str, date: str, lib: str, sums: dict[str, str]) -> Version:
-    return Version(
-        tag, date, {k: (0, v) for k, v in sums.items()}, lib, f"/fpga/{tag}/hosted{{size}}.rbf"
-    )
+def _hosted(tag: str, date: str, lib: str, fx3: str, sums: dict[str, str]) -> Version:
+    files = {k: (0, v) for k, v in sums.items()}
+    return Version(tag, date, files, lib, f"/fpga/{tag}/hosted{{size}}.rbf", fx3)
 
 
 # SHA-256 values as Nuand publishes them on its FPGA and FX3 pages (checked
@@ -161,6 +171,7 @@ HOSTED = BladeTarget(
             "v0.16.0",
             "2025-05-11",
             "2.6.0",
+            "2.6.0",
             {
                 "xA4": "c0d1ed6a38900629ec7983ddd27b2d438ca7a7d2b897d37364ff0c2511210ace",
                 "xA5": "b85b413c0b305a04bd3fdb604ff6c77a1eac427f07d72251920a60b6a2f5b062",
@@ -173,6 +184,7 @@ HOSTED = BladeTarget(
             "v0.15.3",
             "2023-08-09",
             "2.5.0",
+            "2.4.0",
             {
                 "xA4": "eaa415650b6b00e75f1e28c2a860d8f90577b1f4648b2f7b88a65745f464a6db",
                 "xA5": "d02d07778dfec9b02447aec174c830a5d178448807bdd56830e7da7fceacf5aa",
@@ -185,6 +197,7 @@ HOSTED = BladeTarget(
             "v0.15.0",
             "2023-02-13",
             "2.5.0",
+            "2.4.0",
             {
                 "xA4": "ef94df12726d348ad5b2a9c999063408a952695f91991461775af8f3a26018fd",
                 "xA5": "dbfafb2522a8466e28a6573d33ced334aa4cdc10228a6e0933a307dd88b4a467",
@@ -197,6 +210,7 @@ HOSTED = BladeTarget(
             "v0.14.0",
             "2021-10-04",
             "2.4.1",
+            "2.4.0",
             {
                 "xA4": "8d45843962c3e930eac3d5cb594ba72b98164c9bbccc218f82975ba05d6f0f5c",
                 "xA5": "fae3b8bfee070afdb170014c39b3f56e0935aec8beea62e2d0c9fae7c40ddff5",
@@ -663,6 +677,13 @@ def guard(
                 "erasing it before an FX3 update: run `sdrbox firmware erase-autoload` first "
                 "(it keeps a backup)"
             )
+        if action == "flash" and radio.fpga and _source_unknown(radio):
+            warnings.append(
+                f"FX3 {radio.firmware} cannot tell where the loaded FPGA ({radio.fpga}) came from "
+                f"({FX3_FPGA_SOURCE} and later can). If it is stored in this bladeRF's flash, "
+                "Nuand recommends erasing it before an FX3 update: "
+                "`sdrbox firmware erase-autoload`, then replug."
+            )
     lib = radio.tools
     if version.tag != "local" and lib and fw._older(lib, version.libbladerf):
         msg = (
@@ -671,6 +692,15 @@ def guard(
             f"{version.tag}) or pick an older --tag (`sdrbox firmware list {target.name}`)."
         )
         if not ignore_bundle:
+            raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
+        warnings.append(msg)
+    if target.kind == "fpga" and version.fx3 and fw._older(radio.firmware, version.fx3):
+        msg = (
+            f"FPGA {version.tag} needs FX3 firmware {version.fx3} or later; this bladeRF has "
+            f"{radio.firmware}. Update that first: sdrbox firmware flash bladerf-fx3, then "
+            "replug and run this again."
+        )
+        if action == "flash" and not ignore_bundle:
             raise fw.FirmwareError(msg + " --ignore-bundle goes on anyway.")
         warnings.append(msg)
     if target.kind == "fpga" and radio.fpga_source == "flash" and action == "load":
@@ -807,6 +837,69 @@ def cmd_fetch(args, out, runner: fw.Runner, fetcher: fw.Fetcher) -> int:
     return 0
 
 
+def _source_unknown(radio: fw.Radio) -> bool:
+    return not radio.fpga_source and fw._older(radio.firmware, FX3_FPGA_SOURCE)
+
+
+def read_image(blob: bytes) -> dict:
+    """Header of a `flash_backup` file; FirmwareError unless it is complete and intact.
+
+    libbladeRF puts a SHA-256 of the whole file in it, with that field zeroed
+    (board/bladerf1/image.c, used for every bladeRF).
+    """
+    start = len(IMAGE_MAGIC)
+    if not blob.startswith(IMAGE_MAGIC) or len(blob) < start + IMAGE_HEAD.size:
+        raise fw.FirmwareError("not a bladeRF flash image")
+    digest, *_, serial, kind, address, length = IMAGE_HEAD.unpack_from(blob, start)
+    if len(blob) != start + IMAGE_HEAD.size + length:
+        raise fw.FirmwareError("incomplete bladeRF flash image")
+    if hashlib.sha256(IMAGE_MAGIC + bytes(32) + blob[start + 32 :]).digest() != digest:
+        raise fw.FirmwareError("damaged bladeRF flash image (its checksum does not match)")
+    region = next((name for name, number in IMAGE_TYPES.items() if number == kind), "")
+    text = serial.split(b"\0", 1)[0].decode("ascii", "replace")
+    return {"region": region, "serial": text, "address": address, "length": length}
+
+
+def describe_image(path: Path) -> str:
+    """For a file without its note: ", bladeRF fpga115 region of serial ..., intact"; "" if not ours."""
+    try:
+        with path.open("rb") as f:
+            if f.read(len(IMAGE_MAGIC)) != IMAGE_MAGIC:
+                return ""
+        image = read_image(path.read_bytes())
+    except OSError:
+        return ""
+    except fw.FirmwareError as exc:
+        return f", {exc}"
+    return f", bladeRF {image['region'] or '?'} region of serial {image['serial']}, intact"
+
+
+def backup_problem(path: Path, region: str, text: str) -> str:
+    """Why this `flash_backup` cannot be relied on; "" when it can.
+
+    bladeRF-cli exits 0 when an -e command fails, and libbladeRF loses a page
+    read error: it then saves the rest of the region as zeros, with a valid
+    checksum. Only the missing "Done reading" line shows that.
+    """
+    if not path.exists():
+        return "no backup file was written"
+    try:
+        found = read_image(path.read_bytes())["region"]
+    except (fw.FirmwareError, OSError) as exc:
+        return str(exc)
+    if found != region:
+        return f"the backup holds region {found or '?'}, not {region}"
+    if not re.search(r"\bDone reading \d+ pages?\b", text):
+        return "the flash was not read to the end"
+    return ""
+
+
+def cli_error(text: str) -> str:
+    """The error `bladeRF-cli -e ...` printed, or "". Its exit code is 0 either way."""
+    m = re.search(r"(?m)^\s*((?:Error|flash_\w+|recover)(?: \(.*?\))?: \S.*)$", text or "")
+    return m.group(1) if m else ""
+
+
 def _backup(args, radio: fw.Radio, region: str) -> Path | None:
     if args.no_backup:
         return None
@@ -838,21 +931,23 @@ def _checked_image(
 def _run_steps(out, runner, steps, backups: dict[str, tuple[Path, str]], radio, source) -> int:
     for step in steps:
         out.write(f"$ {shlex.join(step)}\n")
-        code, text = runner(step, 600.0)
-        if text:
-            out.write(text + "\n")
-        if code != 0:
-            out.write(f"error: {step[0]} exit {code}\n")
-            if any(a in step for a in ("-f", "-L")):
+        code, text = fw.run_step(runner, step, 600.0, out)
+        saved = next((b for b in backups.values() if f"flash_backup {b[0]} " in step[-1]), None)
+        problem = f"exit {code}" if code else cli_error(text) if "-e" in step else ""
+        if saved and not problem:
+            problem = backup_problem(*saved, text)
+        if problem:
+            out.write(f"error: {step[0]}: {problem}\n")
+            if saved:
+                out.write(fw.set_aside(saved[0]))
+            else:
                 out.write(
                     "If the bladeRF no longer enumerates, it is not bricked: the FX3 "
                     "bootloader recovers it (`sdrbox firmware recover bladerf`).\n"
                 )
             return 1
-        joined = " ".join(step)
-        for region, (path, _) in backups.items():
-            if f"flash_backup {path}" in joined and path.exists():
-                write_note(path, radio, region, source)
+        if saved:
+            write_note(saved[0], radio, saved[1], source)
     return 0
 
 
@@ -974,7 +1069,12 @@ def cmd_erase_autoload(args, out, runner, ask, sysfs, proc) -> int:
     steps.append([CLI, *dev, "-L", "X"])
     backups = {region: (path, region)} if path else {}
     warnings = []
-    if radio.fpga_source != "flash":
+    if _source_unknown(radio):
+        warnings.append(
+            f"FX3 {radio.firmware} cannot tell whether an FPGA is stored in flash "
+            f"({FX3_FPGA_SOURCE} and later can): there may be nothing to erase"
+        )
+    elif radio.fpga_source != "flash":
         warnings.append("bladeRF-cli does not report an FPGA loaded from flash: may be empty")
     return _flash(
         args,
@@ -1049,8 +1149,8 @@ def cmd_recover(args, out, runner, fetcher, ask) -> int:
         return 3
     code, text = runner(step, 120.0)
     out.write((text + "\n") if text else "")
-    if code != 0:
-        out.write(f"error: {CLI} exit {code}\n")
+    if problem := f"exit {code}" if code else cli_error(text):
+        out.write(f"error: {CLI}: {problem}\n")
         return 1
     out.write("Running from RAM. Now write flash: sdrbox firmware flash bladerf-fx3\n")
     return 0
