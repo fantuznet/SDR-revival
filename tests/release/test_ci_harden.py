@@ -271,6 +271,7 @@ class Workflows(unittest.TestCase):
                 "nightly.yml",
                 "perf.yml",
                 "release.yml",
+                "start-release.yml",
                 "image.yml",
                 "live-image.yml",
                 "pi-image.yml",

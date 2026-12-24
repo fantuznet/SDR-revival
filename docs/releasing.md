@@ -102,7 +102,16 @@ no more than two jobs from one release compete for the publication lock.
    python3 scripts/ci/release.py notes --tag vX.Y.Z --repo fantuznet/sdr-revival
    ```
 
-6. Tag the merge commit on `main` and push the tag:
+6. After the push CI on `main` succeeds, choose **Actions → Start release
+   → Run workflow** on `main` and enter the stable tag, including the `v`.
+   This checks the version and changelog, verifies that the protected branch
+   still points at the tested commit and creates an annotated tag. It starts
+   **Release** explicitly on that tag because a push by `GITHUB_TOKEN`
+   does not start another workflow. If dispatch fails after tag creation,
+   first check for an existing **Release** run. If none started, retry the
+   failed **Start release** job on the same commit. It never moves a tag.
+
+   Alternatively, tag and push the tested merge commit from a local checkout:
 
    ```sh
    git switch main && git pull
