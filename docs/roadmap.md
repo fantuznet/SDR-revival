@@ -5,7 +5,7 @@ work by objective. They carry no fixed delivery dates. A field report can
 change the order. Safety, data loss, privilege boundaries and release
 integrity take priority over features.
 
-## v0.21.0 priorities
+## v0.22.0 priorities
 
 Use the [field checklist](field-checklist.md) to distinguish simulated
 checks from observations on a named radio and clock.
@@ -45,7 +45,13 @@ bearings, conducted band-edge measurements and physical voltage checks
 need field evidence. Read-only transmit history and offline preview
 precede any proposal for scheduled transmission.
 
-## Baseline in v0.21.0
+## Baseline in v0.22.0
+
+[SDR box v0.22.0](releases/v0.22.0.md) adds a 3D reception map,
+checks the OpenWebRX+ library before recommending bladeRF updates,
+and shows both RF paths on the [XB-200](bladerf.md#full-duplex-rxtx-cabling).
+The cabling guide leaves simultaneous operation on the bench to
+[hardware qualification](https://github.com/fantuznet/SDR-revival/issues/11).
 
 [SDR box v0.21.0](releases/v0.21.0.md) repairs bladeRF flashing and
 reception, adds the DMR network scan and live monitor, binds clock backups

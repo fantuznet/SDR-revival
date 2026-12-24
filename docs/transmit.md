@@ -9,6 +9,9 @@ the bands it covers.
 OpenWebRX+ stays receive-only. The page does not touch it, except that the
 TX guard pauses the OpenWebRX+ station near the TX frequency (see below).
 
+For a bladeRF Classic with an XB-200, check the [RX/TX cabling diagram](bladerf.md#full-duplex-rxtx-cabling)
+and fit a rated dummy load at TXANT J2 before a bench test.
+
 ## Turning it on
 
 The page is off until all three of these hold:

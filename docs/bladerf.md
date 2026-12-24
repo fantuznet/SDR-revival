@@ -37,6 +37,31 @@ program that does not ask for the XB-200 then hears next to nothing at
 OpenWebRX+ and other programs, keep `xb200=auto` set on every band, or
 unplug the bladeRF once.
 
+## Full-duplex RX/TX cabling
+
+![USB at the top. Orange TX from J54 to J1, output J2. Green RX into J12, J3 to J53.](images/hardware/bladerf-xb200-duplex.svg)
+
+**Power down before rewiring.** With USB at the top, the transmit sockets
+are on the left and the receive sockets on the right. Keep J62 open.
+Use two short 50 Ω SMA male-to-male jumpers between the stacked boards.
+
+| Path | Inter-board jumper | Antenna or load |
+| --- | --- | --- |
+| TX, left | Lower bladeRF **TX J54** to upper XB-200 **TXIF J1** | **TXANT J2**, upper left. Use a rated 50 Ω dummy load for bench work. For authorized on-air use, fit the appropriate output filter and TX antenna. |
+| RX, right | Upper XB-200 **RXIF J3** to lower bladeRF **RX J53** | Separate RX antenna on **RXANT J12**, upper right. Verify isolation from TX before use. |
+
+Leave the purple paths open when using the onboard filters. If selecting
+a **custom TX** path, put a suitable transmit filter between **TXFILT J11**
+and **TXFILT-ANT J10**. A plain jumper provides no suppression of unwanted
+emissions. The **custom RX** path from J9 to J8 accepts a receive filter or
+jumper. Leave the ADC and DAC ports unused.
+
+Never feed TX directly into RX or share an antenna with a simple splitter.
+Keep TX off until the load, filtering and [receiver protection](rf-frontend.md#transmitting-in-the-same-box)
+are verified. This drawing describes the two physical paths. It does not
+enable simultaneous streams. The [TX controls](transmit.md) still apply
+their normal device reservations and guard rules. OpenWebRX+ is receive-only.
+
 ## Select the expansion in setup
 
 The [packaged example](../sdrbox/examples/stations.yaml), first boot and
@@ -161,6 +186,7 @@ In the same kind of test the offset changed nothing for pagers and APRS.
 ## Nuand references
 
 - [XB-200 connectors and filter selection](https://github.com/Nuand/bladeRF/wiki/Getting-Started%3A-XB200-Transverter-Board#sma-connectors)
+- [Custom TX filter requirement](https://www.nuand.com/libbladeRF-doc/v2.6.0/group___f_n___b_l_a_d_e_r_f1___x_b.html)
 - [Classic schematic, sheet 3](https://www.nuand.com/bladerf.pdf#page=3) and [J71 voltage warning](https://www.nuand.com/libbladeRF-doc/v2.6.0/group___f_n___v_c_t_c_x_o___t_a_m_e_r.html)
 - [SMB clock restrictions](https://www.nuand.com/libbladeRF-doc/v2.6.0/group___f_n___s_m_b___c_l_o_c_k.html) and [CLI implementation](https://github.com/Nuand/bladeRF/blob/master/host/utilities/bladeRF-cli/src/cmd/printset_impl.c)
 - [Two-radio synchronization and triggering](https://github.com/Nuand/bladeRF/blob/master/host/examples/bladeRF-cli/sync_trx/README.md#synchronized-trx)

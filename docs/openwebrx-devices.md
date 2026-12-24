@@ -17,6 +17,11 @@ with this repository's [docker-compose.yml](../openwebrx/docker-compose.yml).
 The sdrbox package creates it as group plugdev (mode 2775), so sdrbox, which
 runs as user `sdr`, can write the device list there.
 
+Docker rotates the receiver's console logs at 10 MiB and keeps up to
+three files. This applies when Compose creates or recreates the container.
+Plan for a brief interruption to listeners on the first update. If logs grow
+quickly, check the radio and driver versions before changing the limits.
+
 Coming from an older checkout that kept it in `openwebrx/data/`? Move it once:
 
 ```bash
@@ -257,11 +262,6 @@ sudo docker stats openwebrx
 Report counts per hour and the duration of listener gaps. Redact device
 serials, listener addresses, location and credentials before sharing any
 log excerpts. A stream timeout by itself does not identify a USB disconnect.
-
-The container keeps the last 30 MB of its log (three files of 10 MB, set in
-`openwebrx/docker-compose.yml`), because a radio in a bad state can write
-1 MB per second. Save the excerpts you need soon after the session. A
-`logging:` block in `/etc/sdrbox/openwebrx.yml` replaces the limit.
 
 ## Settings in stations.yaml
 

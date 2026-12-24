@@ -284,22 +284,29 @@ bound for CPU use per channel.
 
 | Kind | Examples | Fails when |
 | --- | --- | --- |
-| `min` | RX, channelizer, decoder and TX speed | Below 60% of baseline by default, 50% for event decoders and the GPU channelizer, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
+| `min` | RX, channelizer, decoder and TX speed | Below 60% of baseline by default, 50% for event decoders, 40% for whole-process decoders, 25% for the pipe and GNU Radio scheduler |
 | `max` | CPU and memory costs | Above baseline by more than 60% for TX CPU, 80% for RX CPU per channel, 25% plus 40 MB for peak memory, or 10% for GPU plan memory |
 | `max` | GPU channelizer error against CPU, CW key edge error, AFSK bit timing error, TX peak level and underruns | GPU error exceeds twice the baseline plus 5 ppm of peak. Other limits are the baseline plus 25 µs, 10 µs, 0.3 dB or zero extra underruns, respectively. |
 | `exact` | CW rise time, baud and tone frequency, TX sample count, latency and carrier offset | Outside a two-sided tolerance around the baseline, such as ±0.2 ms for rise time or ±0.5 Hz for carrier offset |
 
-Speeds and CPU costs are first divided (or multiplied) by the run's
-**machine speed index**, a fixed FFT and Python workload timed in the same
-run, so a slower runner is not read as a slower change. The GPU channelizer
-(software Vulkan in CI) does not follow that index: on a core 40% faster it
-ran at the same speed. Its numbers fail only when they are past the limit both
-with and without the index. A failing check
-runs all benchmarks once more and the better of the two runs counts. A
-runner that lands on another CPU level than recorded is compared with the
-entry of the same runner and mode, speeds scaled by the speed index. The
-job summary shows every number against its baseline and ends with the
-baseline entry of the run.
+The **machine speed index** comes from a fixed FFT and Python workload
+timed during each run. The guard divides throughput by that index and
+multiplies CPU cost by it. A failing check runs the benchmarks once more.
+The better result for each metric counts.
+
+For the 8, 16 and 32 channel **software Vulkan** benchmarks on a matching
+machine profile, the guard uses the baseline index for both columns. The
+index cancels when comparing results, preserving the recorded units and
+the 60% throughput floor and 180% per-channel CPU ceiling. The reason is
+visible in [#250](https://github.com/fantuznet/SDR-revival/issues/250).
+On the same commit, two Ubuntu x86-64 runners processed 32 channels at
+10.4 and 9.34 MS/s. The single-core indices were 5.15 and 7.17, so using
+each run's index exaggerated the throughput difference.
+
+CPU benchmarks and hardware GPU measurements keep their normal scaling.
+When a runner borrows a baseline from another CPU feature level or VOLK
+profile, all speeds and costs still use each run's own index. The job
+summary identifies the comparison and shows the baseline entry for reuse.
 
 When a change makes something faster, or a number moves on purpose (a new
 filter changes the latency, for example), record the new numbers: copy the

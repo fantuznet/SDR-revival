@@ -41,8 +41,7 @@ Every parser is tested against saved responses in
 `tests/fixtures/context/` (real formats, made-up values), so CI needs no
 network. `context fetch --from-dir DIR` reads such saved files instead of
 the services. The weekly "Live data sources" workflow on GitHub calls the
-real services to catch format changes early. It fails on an answer the
-parsers cannot read. A provider that is down only gets a warning.
+real services to catch format changes early.
 
 The data hub, `sdrdsp hub` ([data-sharing.md](data-sharing.md)), also pulls
 NOAA space weather together with radio networks (WSPR, SondeHub, SatNOGS)

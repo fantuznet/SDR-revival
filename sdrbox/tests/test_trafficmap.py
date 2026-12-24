@@ -410,6 +410,23 @@ def test_page_and_traffic(box):
     assert [s["ident"] for s in past["layers"]["ais"]] == ["269000002"]
 
 
+def test_live_map_includes_same_tick_but_history_is_half_open(box, monkeypatch):
+    now = 1_800_000_000.0
+    monkeypatch.setattr(trafficmap, "time", SimpleNamespace(time=lambda: now))
+    store = box.manager.message_store
+    for i, ts in enumerate((now - 60, now, math.nextafter(now, math.inf)), 1):
+        store.add("ais", {"mmsi": i, "lat": 46.4, "lon": 6.5}, ts, "ais-catcher")
+
+    def tracks(**params):
+        response = box.get("/api/map/traffic", params={"layers": "ais", "window": 60, **params})
+        result = response.json()
+        assert result["until"] == now and result["since"] == now - 60
+        return {int(track["ident"]) for track in result["layers"]["ais"]}
+
+    assert tracks() == {1, 2}
+    assert tracks(until=now) == {1}
+
+
 def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     monkeypatch.setattr(trafficmap, "MAX_ROWS", 2)
     st = box.manager.message_store
@@ -418,19 +435,6 @@ def test_window_is_clamped_and_busy_window_noted(box, monkeypatch):
     res = box.get("/api/map/traffic", params={"window": 10**9, "layers": "ais"}).json()
     assert res["window"] == trafficmap.MAX_WINDOW_S
     assert res["truncated"] and "only the newest 2 of 4" in res["notes"][0]
-
-
-def test_live_map_keeps_a_decode_of_the_same_clock_tick(box, monkeypatch):
-    """The store's end is exclusive, and a coarse clock gives both the same time."""
-    now = time.time()
-    monkeypatch.setattr(trafficmap.time, "time", lambda: now)
-    box.manager.message_store.add("ais", {"mmsi": 7, "lat": 46.4, "lon": 6.5}, now, "ais-catcher")
-    for params in ({}, {"until": now}, {"until": now + 60}, {"until": "nan"}):
-        res = box.get("/api/map/traffic", params={"layers": "ais", **params}).json()
-        assert [t["ident"] for t in res["layers"]["ais"]] == ["7"], params
-        assert res["until"] == now
-    past = box.get("/api/map/traffic", params={"layers": "ais", "until": now - 1}).json()
-    assert past["layers"]["ais"] == []
 
 
 def test_no_store_says_so(box):

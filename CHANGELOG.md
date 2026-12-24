@@ -11,7 +11,24 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- `sdrbox profile packages` without root said nothing useful and ended in an
+  error trace when packages were waiting. It now says to use `sudo`.
+- For developers: the tests that failed on a real Debian 13 box pass there
+  ([#261](https://github.com/fantuznet/SDR-revival/issues/261)).
+
+## [0.22.0] - 2026-12-25
+
+[SDR box v0.22.0](docs/releases/v0.22.0.md) shows where an antenna hears
+signals in 3D, improves bladeRF reception and checks the OpenWebRX+ library
+before suggesting firmware changes.
+
 ### Added
+
+- The [full-duplex diagram](docs/bladerf.md#full-duplex-rxtx-cabling) shows
+  both bladeRF Classic and XB-200 jumpers, the TX load and RX antenna,
+  and when to connect external filters. Transmit controls are unchanged.
 
 - The gain launcher can calibrate RX DC offset for a verified local bladeRF
   Classic at station startup. The panel shows the last calibration per band.
@@ -75,6 +92,23 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ### Fixed
 
+- `sdrbox firmware status` warns when the local OpenWebRX+ libbladeRF
+  package is too old or unknown and withholds risky upgrade commands
+  ([#258](https://github.com/fantuznet/SDR-revival/issues/258)).
+- OpenWebRX+ and tar1090 rotate Docker logs at 10 MB and keep at most three
+  files each after container recreation
+  ([#259](https://github.com/fantuznet/SDR-revival/issues/259)).
+- Live traffic includes messages stamped exactly at the current time.
+  Explicit history ranges still exclude the end time
+  ([#267](https://github.com/fantuznet/SDR-revival/issues/267)).
+- Software Vulkan benchmarks on matching profiles compare throughput and
+  CPU cost directly. A faster single-core FFT no longer creates an apparent
+  slowdown in these results
+  ([#250](https://github.com/fantuznet/SDR-revival/issues/250)).
+- The live data check warns about temporary outages by source. It still
+  fails on malformed responses and missing required data
+  ([#281](https://github.com/fantuznet/SDR-revival/issues/281)).
+
 - OpenWebRX+ can open a bladeRF that was just plugged in. Its container now
   reads the box's FPGA images; before, it had none and failed until another
   program had opened the radio
@@ -123,21 +157,6 @@ cut one: [docs/releasing.md](docs/releasing.md).
   now compares the PC's file with the catalogue, and `load` says how to keep
   the image after a replug
   ([#252](https://github.com/fantuznet/SDR-revival/issues/252)).
-
-- The OpenWebRX+ and aircraft map containers keep the last 30 MB of their
-  logs. Before, a radio in a bad state could fill a small disk within hours.
-  The next update recreates each container once
-  ([#259](https://github.com/fantuznet/SDR-revival/issues/259)).
-- The Map page could leave out a decode stored at the same moment as the
-  request ([#267](https://github.com/fantuznet/SDR-revival/issues/267)).
-- `sdrbox profile packages` without root said nothing useful and ended in an
-  error trace when packages were waiting. It now says to use `sudo`.
-- For developers: the tests that failed on a real Debian 13 box pass there
-  ([#261](https://github.com/fantuznet/SDR-revival/issues/261)), the
-  performance check no longer fails on faster GitHub runners because of the
-  software GPU ([#250](https://github.com/fantuznet/SDR-revival/issues/250)),
-  and the weekly live data check only warns when a provider is down
-  ([#281](https://github.com/fantuznet/SDR-revival/issues/281)).
 
 ## [0.21.0] - 2026-12-24
 

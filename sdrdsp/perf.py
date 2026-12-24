@@ -335,15 +335,6 @@ def bench_receivers(scale: float) -> list[dict]:
     return out
 
 
-# A GPU does not get faster with the CPU's single-core speed, and neither does
-# the software GPU of CI: on a core 40 % faster it was as fast as before. So a
-# number counts as slower only when it is, with and without the speed index.
-GPU_GUARD = {
-    "realtime_x": {"kind": "min", "tol": 0.5, "norm": "either"},
-    "cpu_per_channel": {"kind": "max", "tol": 0.8, "norm": "either"},
-}
-
-
 def bench_accel(scale: float) -> list[dict]:
     """8, 16 and 32 NBFM channels from 10 MS/s: per-channel filters vs the
     shared FFT channelizer on the CPU and on the GPU (Vulkan, when one works)."""
@@ -382,7 +373,6 @@ def bench_accel(scale: float) -> list[dict]:
                 "vulkan": "FFT channelizer, GPU",
                 "cuda": "FFT channelizer, CUDA",
             }[name]
-            extra = {"guard": GPU_GUARD} if name in ("vulkan", "cuda") else {}
             out.append(
                 _result(
                     "dsp",
@@ -394,7 +384,7 @@ def bench_accel(scale: float) -> list[dict]:
                     if name == "vulkan"
                     else (f"CUDA: {cuda.get('name')}" if name == "cuda" else ""),
                     accel=name,
-                    **extra,
+                    **({"vulkan_type": gpu["type"]} if name == "vulkan" else {}),
                     **_cpu_per_channel(seconds, count),
                 )
             )

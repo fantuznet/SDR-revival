@@ -113,6 +113,10 @@ GET /api/map/traffic              tracks per layer
 GET /api/map/satellites           position, footprint and ground track of each satellite
 ```
 
+Live requests include stored decodes up to and including the current clock
+tick. An explicit `until` is exclusive so adjacent history windows can
+share a boundary without duplicating a decode.
+
 A track is `{id, kind, layer, ident, label, stations, first, last, count,
 points: [[time, lat, lon, alt_m], ...], km, bearing, ...}` with the newest
 position's course, speed, symbol and so on. `positions.position_of(kind,
