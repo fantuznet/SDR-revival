@@ -11,8 +11,26 @@ cut one: [docs/releasing.md](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- [Offline field report](docs/field-checklist.md#review-saved-reports-offline)
+  summarizes saved Airspy, HackRF and GPSDO observations and checks the
+  OpenWebRX+ event sequence between two listener reports.
+
 ### Fixed
 
+- [Classic and Mini backups](docs/clock-reference.md) carry the USB model
+  and serial. Restore validates lbgpsdo CLI and desktop backups against
+  the selected device and refuses unsafe plans and restore warnings.
+- The SDR box udev rule preserves the service's `plugdev` access and
+  read-only LBE-142x group mode alongside the companion utility.
+- [bladeRF setup](docs/bladerf.md) requires an explicit XB-200 selection
+  on a new installation. The smoke and daily checks preserve J62 and
+  skip capture if board identity or clock mode is uncertain
+  ([#231](https://github.com/fantuznet/SDR-revival/issues/231)).
+- The dashboard, planner and DSP agree on XB-200 filter values, reject
+  typos and keep native limits for disabled and bypass modes
+  ([#232](https://github.com/fantuznet/SDR-revival/issues/232)).
 - [GPSDO comparison](docs/bodnar-comparison.md) now explains how to select
   a packaged or installed helper when source scripts cannot load the shared
   HID module. The child process retains its isolated environment.
